@@ -99,9 +99,12 @@ async function load(file) {{
  */
 export async function run({{ error = (s) => console.error(s) }} = {{}}) {{
   if (inNode) {{
-    // JSPI's stacks grow, so recursion reaches the interpreters' limit (as the test host).
+    // JSPI's stacks grow, so recursion reaches the interpreters' limit (as the test host); a
+    // Node without JSPI does not know the flag.
     const v8 = await import('node:v8');
-    v8.setFlagsFromString('--experimental-wasm-growable-stacks');
+    if (typeof WebAssembly.Suspending === 'function') {{
+      v8.setFlagsFromString('--experimental-wasm-growable-stacks');
+    }}
     v8.setFlagsFromString('--stack-size=200000');
   }}
   const shim = Uint8Array.from(atob(SHIM), (c) => c.charCodeAt(0));

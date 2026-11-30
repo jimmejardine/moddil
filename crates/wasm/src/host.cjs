@@ -25,10 +25,12 @@ const { Worker, isMainThread, parentPort, workerData } = require('worker_threads
 if (isMainThread) {
   // A task's stack (JSPI's, each promising call's) as deep as a run's calls may go: fixed at
   // about 1 MB, it would overflow before the interpreters' limit. Growable, it grows up to the
-  // stack size (in KiB), within the worker's. Set before the worker's isolate exists; a Node
-  // without these flags ignores them.
+  // stack size (in KiB), within the worker's. Set before the worker's isolate exists, and only
+  // with JSPI: a Node without it does not know the flag, and says so on standard error.
   const v8 = require('v8');
-  v8.setFlagsFromString('--experimental-wasm-growable-stacks');
+  if (typeof WebAssembly.Suspending === 'function') {
+    v8.setFlagsFromString('--experimental-wasm-growable-stacks');
+  }
   v8.setFlagsFromString('--stack-size=200000');
   const w = new Worker(__filename, {
     workerData: process.argv.slice(2),
@@ -196,7 +198,9 @@ if (isMainThread) {
         say({ w: p.record().join(',') });
       } else if (cmd === 'main') {
         const args = JSON.parse(l.split(' ').slice(2).join(' ') || '[]');
-        if (!lines) readAsync();
+        // Without JSPI an observation cannot wait for a promise: it reads its answers as it
+        // always has, and `main` runs to its end before a line is read again.
+        if (!lines && core.jspi) readAsync();
         try {
           say({ s: await p.runMain(Number(a), args) });
         } catch (e) {
