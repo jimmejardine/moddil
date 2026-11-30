@@ -124,7 +124,9 @@ L)
 - Variadic C functions, in each platform's convention.
 - Struct values in callbacks.
 - On the MIR interpreter: `slice_mut` over C memory, borrows of it without copies, hooks C keeps
-  past the call (zlib's `zalloc`), and a trap in a callback raised where it happens.
+  past the call (zlib's `zalloc`), and a trap in a callback raised where it happens. Borrows
+  passed to C without copies matter for secrets too (P73): today a key given to a C crypto call
+  leaves a copy in a scratch buffer no one wipes.
 
 **P23. Documentation tooling** (`crates/syntax`, `crates/sema`, `crates/moddil`; L)
 - `moddil doc`'s pages as the site's fragments (`web.md`: Astro includes them): today it writes
@@ -407,6 +409,60 @@ CPU traces a reference orbit at the camera in `f64` (or wider), and the kernel t
 small difference from it in `f32`, as deep-zoom Mandelbrot viewers do; the power-8 step's
 difference formula is the new part. Then `MIN_DISTANCE` can fall by orders of magnitude.
 
+Cryptography comes from a validated C library through the C ABI, not rewritten in Moddil, so
+Moddil inherits its FIPS validation, audits and security fixes; P71 and P72 are the core, P73 and
+P74 make using it safe, P75 is its first large consumer (Hashiverse needs it).
+
+**P71. Linking a real C library** (`crates/project`, `crates/ffi`, `crates/moddil` link; M).
+`moddil.toml` has only `[c] sources/include/defines/libs`, C sources compiled by the system's
+compiler: a CMake project with assembly, as aws-lc and BoringSSL are, can be neither built nor
+linked by a mod. Needed: `[c] lib_dirs` and `static_libs` (a prebuilt `.a`/`.lib`) and
+`pkg_config`; a `[c.cmake]` step (a source directory and its options, built once into the cache,
+as `[c] sources` are), with the shared library the JIT and the MIR interpreter load made from the
+static one; a test with a small CMake library called from a mod. Open, to decide when it is
+built: how a library's source reaches builds (fetched by URL and pinned by hash into the cache,
+vendored in the repository, or installed on the system).
+
+**P72. `moddil/crypto` over aws-lc** (`mods/crypto`; L). aws-lc: FIPS 140-3 validated, BoringSSL's
+API, and the post-quantum ML-KEM and ML-DSA already in it. A typed Moddil API over it: hashes
+(SHA-2, SHA-3), HMAC, HKDF, AEADs (AES-GCM, ChaCha20-Poly1305), X25519, Ed25519, ECDSA (P-256,
+P-384), RSA (verifying, and for interop), ML-KEM-768 and ML-DSA-65; keys are owned handles freed by
+`Drop`, errors are `fail(CryptoError)`, never C status codes, buffers are slices. Tested against
+Wycheproof's and NIST's vectors. The pure-Moddil SHA-2 and BLAKE3 stay as `crypto::portable`, for
+WASM and the reference interpreter. First without assembly (portable C: no NASM or Go here), then
+with it, then its FIPS build (which needs Go) with its own self-tests, each a step of this item.
+Needs P71.
+
+**P73. Secrets** (`crates/sema`, prelude, `crates/native`; L). `Secret<T>` as
+[`security.md`](security.md) specifies it: redacted in `Debug` and logs, never `Copy`, zeroed on
+drop by volatile writes; `ct_eq` on byte slices; key material from aws-lc held as `Secret`
+handles and cleaned with `OPENSSL_cleanse`. And a policy for traps, where today nothing is
+dropped: a secret's wiping should run on the way out of a trap too.
+
+**P74. A real CSPRNG** (`crates/os`, `mods/rand`, `mods/runtime`; M). `moddil_os::random()` is
+SipHash over a counter, `Rand` has no byte fill, and `below` has modulo bias. The `Entropy` root
+reads the OS's CSPRNG (`getrandom`, `BCryptGenRandom`, `crypto.getRandomValues` on WASM, or
+aws-lc's `RAND_bytes` once P72 is in); `Rand` gains `fill(&mut [u8])`; `below` samples by
+rejection; simulations get a seeded ChaCha20 stream ([`determinism.md`](determinism.md)).
+
+**P75. TLS** (`mods/net`, `mods/crypto`; L). TLS 1.3 from aws-lc's libssl over memory BIOs, so
+Moddil keeps doing the IO: a `TlsConn` wraps a `net::Conn`, its handshake and records suspending
+as Moddil tasks; certificates verified against the OS's roots; the hybrid post-quantum key
+exchange (X25519MLKEM768) by default; `https` in the `http` client and server. Needs P72.
+
+**P76. The `ffi` capability and its audit** (`crates/project`, supply chain; M). Only `unsafe` is
+checked today; [`interop.md`](interop.md) requires `ffi`, apart from it, shown in signatures, in
+`moddil audit` and in diffs, with each mod's C libraries, their versions and hashes, in the
+lockfile.
+
+**P77. Crypto in the browser** (`crates/wasm`, `mods/crypto`; M). WebCrypto through the host, its
+promises suspending as tasks, for what it has (SHA-2, HMAC, HKDF, AES-GCM, ECDSA, Ed25519, X25519),
+and `crypto::portable` for the rest; aws-lc itself in WASM waits for C on WASM (P57).
+
+**P78. `#[constant_time]`** (`crates/mir`; L): the compiler check [`security.md`](security.md)
+specifies, for the Moddil code around the C calls that handles secrets (comparisons, encodings,
+padding).
+
 ## Known limits, with no package yet
 - ThreadSanitizer cannot follow tasks yet: on coroutines' stacks it crashes in
   `__tsan_func_entry`, with or without its fiber calls (`__tsan_switch_to_fiber`, tried and left
@@ -418,7 +474,7 @@ difference formula is the new part. Then `MIN_DISTANCE` can fall by orders of ma
 - The float functions other than `sqrt` are `libm`'s, not yet correctly rounded.
 - `String`'s inline size is 23 on every target (11 on 32-bit targets comes with them), and
   strings are byte by byte in Moddil, so slower in the interpreters.
-- `crypto` is not constant-time.
+- `crypto` is not constant-time: P72 replaces it with aws-lc, keeping it as `crypto::portable`.
 - A trap in a Moddil function called through a `fn` value ends the process natively (it runs
   through its C-ABI wrapper), while the MIR interpreter traps as for any call.
 - AArch64's rule that a struct is not split between registers and the stack holds only as far as
