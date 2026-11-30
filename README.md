@@ -36,6 +36,22 @@ The language itself is defined by the [2027 reference](reference/README.md) and 
 specs follows [`syntax.md`](specs/syntax.md) and the grammar, but not all of it runs yet: the
 [roadmap](specs/roadmap.md) has the milestones and what is still to build.
 
+For **hands-on experience** of what Moddil does best, run the [examples](examples/README.md):
+real programs, each built and tested in CI.
+- The [Mandelbulb](examples/mandelbulb/README.md): GPU kernels written in ordinary Moddil, with
+  the same pure code on the CPU and in a browser.
+- The [FM synthesizer](examples/fmsynth/README.md): `Simd` up to 4× faster than scalar, the
+  same output bits natively and in WASM, and capability-checked file access.
+- [zlib](examples/zlib/README.md), [cabi](examples/cabi/README.md) and
+  [python](examples/python/README.md): calling C, being called from C, and being a Python module.
+
+With the workspace built (see [Building](#building)):
+
+```
+cargo run -p moddil -- run examples/mandelbulb                   # the CPU preview
+cargo run -p moddil -- run examples/fmsynth -- --out demo.wav    # the benchmark, and a WAV to listen to
+```
+
 ## Layout
 
 ```
@@ -46,7 +62,8 @@ crates/       the Rust implementation: the compiler, the MIR and reference inter
               native and WASM backends, the C and Python bindings, and the language server
 mods/         the standard mods, written in Moddil
 tour/         the dogfood tour, the tour/shorty mod
-examples/     the reference examples as programs: Mandelbulb, zlib, a C ABI, a Python module
+examples/     the reference examples as programs: Mandelbulb, an FM synthesizer, zlib, a C ABI,
+              a Python module
 editors/      editor support: the tree-sitter grammar
 model/        the Lean model of the core
 bootstrap/    reserved for after self-hosting
