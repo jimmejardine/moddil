@@ -21,7 +21,7 @@ fn values() -> [int; 14] {
     [0, 1, -1, 2, -7, 65535, 65536, 4294967295, 4294967296, -4294967296, 123456789012, -98765432101, MOST, LEAST]
 }
 
-test "a wide int's arithmetic is int's" {
+test "a wide int's addition, logic and comparisons are int's" {
     let mut ok = true;
     for a in values() {
         ok = ok && back(of(a)) == a && back(wide_neg(of(a))) == 0 -% a;
@@ -29,15 +29,48 @@ test "a wide int's arithmetic is int's" {
         for b in values() {
             let (x, y) = (of(a), of(b));
             ok = ok && back(wide_add(x, y)) == a +% b && back(wide_sub(x, y)) == a -% b;
-            ok = ok && back(wide_mul(x, y)) == a *% b;
             ok = ok && back(wide_and(x, y)) == a & b && back(wide_or(x, y)) == a | b;
             ok = ok && back(wide_xor(x, y)) == a ^ b;
             ok = ok && wide_eq(x, y) == (a == b) && wide_lt(x, y) == (a < b);
             ok = ok && wide_add_overflows(x, y) == a.checked_add(b).is_none();
             ok = ok && wide_sub_overflows(x, y) == a.checked_sub(b).is_none();
+        }
+    }
+    ok  // => true
+}
+
+test "a wide int's multiplication is int's" {
+    let mut ok = true;
+    for a in values() {
+        for b in values() {
+            let (x, y) = (of(a), of(b));
+            ok = ok && back(wide_mul(x, y)) == a *% b;
             ok = ok && wide_mul_overflows(x, y) == a.checked_mul(b).is_none();
+        }
+    }
+    ok  // => true
+}
+
+test "a wide int's division is int's" {
+    let mut ok = true;
+    for a in values() {
+        for b in values() {
+            let (x, y) = (of(a), of(b));
             if b != 0 && !wide_div_overflows(x, y) {
-                ok = ok && back(wide_div(x, y)) == a / b && back(wide_rem(x, y)) == a % b;
+                ok = ok && back(wide_div(x, y)) == a / b;
+            }
+        }
+    }
+    ok  // => true
+}
+
+test "a wide int's remainder is int's" {
+    let mut ok = true;
+    for a in values() {
+        for b in values() {
+            let (x, y) = (of(a), of(b));
+            if b != 0 && !wide_div_overflows(x, y) {
+                ok = ok && back(wide_rem(x, y)) == a % b;
             }
         }
     }

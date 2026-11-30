@@ -157,17 +157,24 @@ pub fn run_tests(text: &str) -> Option<Vec<TestRun>> {
 ///
 /// `None` if the program could not run (see [`run_tests`]).
 pub fn run_program(files: Vec<SourceSpec>, mods: Vec<ModSpec>) -> Option<Vec<TestRun>> {
-    std::thread::Builder::new()
+    let program = std::thread::Builder::new()
         .stack_size(1 << 30)
-        .spawn(move || {
-            let program = Program::new(&files, &mods);
-            (0..program.tests.len())
-                .map(|i| program.run_test(i))
-                .collect()
-        })
+        .spawn(move || Program::new(&files, &mods))
         .ok()?
         .join()
-        .ok()
+        .ok()?;
+    // Each test on a thread of its own, at once: they share only the program, which they read.
+    let program = &program;
+    std::thread::scope(|s| {
+        let running: Vec<_> = (0..program.tests.len())
+            .map(|i| {
+                std::thread::Builder::new()
+                    .stack_size(1 << 30)
+                    .spawn_scoped(s, move || program.run_test(i))
+            })
+            .collect();
+        running.into_iter().map(|h| h.ok()?.join().ok()).collect()
+    })
 }
 
 /// Leaving an expression other than by producing its value.

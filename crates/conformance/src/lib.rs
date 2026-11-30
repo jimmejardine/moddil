@@ -853,19 +853,38 @@ fn run_tests(
         paragraphs: ids.len(),
         ..Report::default()
     };
-    // Every test, and every implementation's run of it, on a thread of its own: they share
-    // nothing, and an area then takes as long as its slowest run, not the sum of them all. The
+    // The tests run a few at a time, each on every implementation at once, on a thread each:
+    // about a core a run. They share nothing, but every run checks a program from scratch,
+    // allocating as it goes, and all of an area's at once (26 files, 130 threads) spent most of
+    // their time waiting on each other: `comptime` took 23 seconds so, and 13 like this. The
     // results are merged in the tests' order, so the report is the same as run one by one.
-    let results: Vec<TestResult> = std::thread::scope(|s| {
-        let running: Vec<_> = tests
-            .iter()
-            .map(|t| s.spawn(|| run_test(repo, t, implementations)))
-            .collect();
-        running
-            .into_iter()
-            .map(|h| h.join().expect("a conformance test's thread"))
-            .collect()
+    let cores = std::thread::available_parallelism().map_or(4, usize::from);
+    let workers = (cores / implementations.len().max(1)).clamp(2, tests.len().max(2));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let done: Vec<std::sync::Mutex<Option<TestResult>>> =
+        tests.iter().map(|_| std::sync::Mutex::new(None)).collect();
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(t) = tests.get(i) else {
+                        return;
+                    };
+                    let r = run_test(repo, t, implementations);
+                    *done[i].lock().expect("a test's slot") = Some(r);
+                }
+            });
+        }
     });
+    let results: Vec<TestResult> = done
+        .into_iter()
+        .map(|m| {
+            m.into_inner()
+                .expect("a test's slot")
+                .expect("every test ran")
+        })
+        .collect();
     let mut cited = BTreeSet::new();
     for r in results {
         report.failures.extend(r.failures);

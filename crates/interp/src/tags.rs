@@ -6,6 +6,10 @@
 //! and its value's `TagFields::field_names`, and hands the names back as a `compile_error`'s
 //! message, which is how compile-time code's text reaches the compiler. Each such program is
 //! kept, by its sources, and each answer, by its request.
+//!
+//! The text is the probe's argument, not part of its source, so the probe's program is the same
+//! for every literal of a tag: it is checked once, and each further literal only runs. (A tag
+//! taking parts, `&[&str]`, has them written into the probe, which is then checked again.)
 
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
@@ -80,12 +84,7 @@ impl TagEvaluator {
         let probe = programs
             .entry(key)
             .or_insert_with(|| build(&request.files, &request.mods));
-        let source = probe_source(
-            &request.module,
-            &request.tag,
-            &request.text,
-            request.parts.as_deref(),
-        );
+        let source = probe_source(&request.module, &request.tag, request.parts.as_deref());
         // The probe is in a module of its own, or, for a tag of the literal's own mod, which may
         // be private to its module, at the end of the tag's file: only the probe's errors count
         // there, for the mod's other code may use the fields not yet found. A tag that does not
@@ -103,9 +102,13 @@ impl TagEvaluator {
                 request.files[i].1
             );
             let file = probe.program.files(&probe.db)[i].source;
-            file.set_text(&mut probe.db).to(text);
+            // Set only if it changed: an input set again, even to the same text, is checked
+            // again.
+            if *file.text(&probe.db) != text {
+                file.set_text(&mut probe.db).to(text);
+            }
             at = (i as u32, request.files[i].1.len() as u32);
-        } else {
+        } else if *probe.file.text(&probe.db) != source {
             probe.file.set_text(&mut probe.db).to(source);
         }
         let db = &probe.db;
@@ -124,12 +127,13 @@ impl TagEvaluator {
         else {
             return TagAnswer::Failed("the tag could not be called".to_string());
         };
+        let text = crate::value::Value::Str(request.text.as_str().into());
         let go = || {
             crate::machine::run(
                 db,
                 probe.program,
                 Item::Fn(f as u32),
-                &[],
+                std::slice::from_ref(&text),
                 &mut |_, _, _| {},
                 Some(FUEL),
                 None,
@@ -181,18 +185,20 @@ fn build(files: &[(String, String, u32, Vec<String>)], mods: &[ModInfo]) -> Prob
     Probe { db, program, file }
 }
 
-/// The extra module: the tag in module `module` called on `text`, and its value's fields given
-/// back as a `compile_error`'s message, a line each: the name, then `!` if every reading has
-/// it, or `?`, then its type's text, if the value gives one (`comptime.tag.fields.3`).
-fn probe_source(module: &[String], tag: &str, text: &str, parts: Option<&[String]>) -> String {
+/// The extra module: a function calling the tag in module `module` on its argument, the
+/// literal's text (or on `parts`, written in), and giving its value's fields back as a
+/// `compile_error`'s message, a line each: the name, then `!` if every reading has it, or `?`,
+/// then its type's text, if the value gives one (`comptime.tag.fields.3`).
+fn probe_source(module: &[String], tag: &str, parts: Option<&[String]>) -> String {
     let mut path = String::from("mod::");
     for m in module {
         path.push_str(m);
         path.push_str("::");
     }
     let mut hashes = String::from("#");
-    while std::iter::once(text)
-        .chain(parts.unwrap_or_default().iter().map(String::as_str))
+    while parts
+        .unwrap_or_default()
+        .iter()
         .any(|t| t.contains(&format!("\"{hashes}")))
     {
         hashes.push('#');
@@ -206,10 +212,10 @@ fn probe_source(module: &[String], tag: &str, text: &str, parts: Option<&[String
                 .collect();
             format!("&[{}]", ps.join(", "))
         }
-        None => format!("r{hashes}\"{text}\"{hashes}"),
+        None => "text".to_string(),
     };
     format!(
-        "fn {PROBE}() {{\n    let value = {path}{tag}({arg});\n    \
+        "fn {PROBE}(text: &str) {{\n    let value = {path}{tag}({arg});\n    \
          let mut out = String::new();\n    let types = value.field_types();\n    let mut i = 0;\n    \
          for (name, every) in value.field_names() {{\n        \
          out.push_str(name.as_str());\n        out.push_str(if every {{ \"!\" }} else {{ \"?\" }});\n        \
