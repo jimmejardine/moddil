@@ -673,8 +673,8 @@ fn fn_attrs(node: &SyntaxNode, src: Src, ds: &mut Vec<Diagnostic>) -> FnAttrs {
     a
 }
 
-/// A wrapped function is free or a method of an inherent impl, not `const`, and has plain
-/// parameters, for now.
+/// A wrapped function is free or a method of an impl (not a trait's own), not `const`, and has
+/// plain parameters, for now.
 fn wrapper_unsupported(
     node: &SyntaxNode,
     container: Container,
@@ -684,7 +684,7 @@ fn wrapper_unsupported(
     let Some(&at) = around.first() else {
         return;
     };
-    let inherent = match container {
+    let in_impl = match container {
         Container::Free => true,
         Container::Impl(_) => node
             .parent()
@@ -692,8 +692,8 @@ fn wrapper_unsupported(
             .is_some_and(|i| crate::wrap::impl_self(&i).is_some()),
         _ => false,
     };
-    let what = if !inherent {
-        Some("a wrapper on a trait's method, or a trait impl's")
+    let what = if !in_impl {
+        Some("a wrapper on a trait's own method (wrap its impls' methods)")
     } else if node
         .child_tokens()
         .take_while(|t| t.kind() != K::FN_KW)

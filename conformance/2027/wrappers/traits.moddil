@@ -1,0 +1,75 @@
+// covers: attr.around.method.2
+
+fn describe<A: Debug>(f: &FnInfo, args: A, inner: impl FnOnce(A) -> String) -> String {
+    let shown = fmt"{args:?}";
+    let r = inner(args);
+    let p = f.path.clone();
+    fmt"{p} {shown} = {r}"
+}
+
+fn plain<A, R>(f: &FnInfo, args: A, inner: impl FnOnce(A) -> R) -> R {
+    inner(args)
+}
+
+trait Named {
+    fn name(&self) -> String;
+}
+
+trait Titled {
+    fn name(&self) -> String;
+    fn rank(&self, by: int) -> int;
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Knight {
+    n: int,
+}
+
+impl Named for Knight {
+    #[around(describe)]
+    fn name(&self) -> String {
+        "Lancelot".to_string()
+    }
+}
+
+impl Titled for Knight {
+    #[around(describe)]
+    fn name(&self) -> String {
+        "Sir Lancelot".to_string()
+    }
+
+    #[around(plain)]
+    fn rank(&self, by: int) -> int {
+        self.n + by
+    }
+}
+
+// Through a trait object too: the impl's method is the wrapped one.
+fn named(x: &dyn Named) -> String {
+    x.name()
+}
+
+test "a trait's impl's method is wrapped, `<Type as Trait>::method::Args` its arguments" {
+    let k = Knight { n: 3 };
+    Named::name(&k)  // => "<Knight as Named>::name <Knight as Named>::name::Args { this: Knight { n: 3 } } = Lancelot"
+    ;
+    Titled::name(&k)  // => "<Knight as Titled>::name <Knight as Titled>::name::Args { this: Knight { n: 3 } } = Sir Lancelot"
+    ;
+    named(&k)  // => "<Knight as Named>::name <Knight as Named>::name::Args { this: Knight { n: 3 } } = Lancelot"
+    ;
+    k.rank(4)  // => 7
+}
+
+test "the arguments are made and matched by the qualified name" {
+    let k = Knight { n: 1 };
+    let a: <Knight as Titled>::name::Args = <Knight as Titled>::name::Args { this: &k };
+    let <Knight as Titled>::name::Args { this } = a;
+    this.n  // => 1
+}
+
+test "`Type::method::Args` where one impl has the method" {
+    let k = Knight { n: 2 };
+    let r: Knight::rank::Args = Knight::rank::Args { this: &k, by: 5 };
+    let Knight::rank::Args { this, by } = r;
+    this.n + by  // => 7
+}

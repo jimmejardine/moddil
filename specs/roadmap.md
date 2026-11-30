@@ -394,10 +394,10 @@ Debug builds and `runtime-sim` report leaked `Rc` cycles with their allocation s
 the runtime keeps the live allocations, and at a run's end (or on asking) finds those only
 reachable from each other.
 
-**P69. Wrapping a trait's methods** (`crates/sema` `wrap.rs`, `crates/refinterp`; M). A method
-of an inherent impl may be wrapped (`attr.around.method.1`); one of a trait, or of a trait's
-impl, is I0001: its hidden items are keyed by type and method (`__Args_Type_method`), which two
-traits' methods of one name would share, and `Type::method::Args` would not say which trait's.
+**P69. Wrapping a trait's own methods** (`crates/sema` `wrap.rs`, `crates/refinterp`; M). A
+method of an impl may be wrapped, a trait's impl's too (`attr.around.method.2`); one a trait
+declares, with its default body, is I0001: its `Args` would be generic over `Self`, and each impl
+not overriding it would need its own expansion.
 
 **P70. Deeper Mandelbulb zoom by perturbation** (`examples/mandelbulb`; L). The flight stops 1e-4
 from the surface, where a pixel is about `f32`'s step near the bulb (2.4e-7): the formula needs

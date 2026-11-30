@@ -301,7 +301,7 @@ pub(crate) fn expand<'t>(
             continue;
         }
         // A wrapped function's items (`attr.around.1`), and those of each wrapped method of an
-        // inherent impl (`attr.around.method.1`).
+        // impl, inherent or of a trait (`attr.around.method.1`).
         if node.kind() == K::FN_ITEM || node.kind() == K::IMPL_ITEM {
             let Src::File(f) = src else {
                 continue;
@@ -329,21 +329,27 @@ pub(crate) fn expand<'t>(
                 let mut path = module.clone();
                 let mut generics = Vec::new();
                 let (key, shown) = match &owner {
-                    Some((ty, _)) => {
-                        path.push(ty.clone());
+                    Some(o) => {
+                        path.push(o.name.clone());
                         generics.extend(crate::wrap::generic_decls(&node));
-                        (format!("{ty}_{name}"), format!("{ty}::{name}::Args"))
+                        (o.key(&name), o.args(&name))
                     }
                     None => (name.clone(), format!("{name}::Args")),
                 };
                 path.push(name.clone());
+                // A trait's impl's method is `<Type as Trait>::method`.
+                let mut path = path.join("::");
+                if let Some(Some((_, tr))) = owner.as_ref().map(|o| &o.trait_) {
+                    let (head, method) = path.rsplit_once("::").unwrap_or(("", &path));
+                    path = format!("<{head} as {tr}>::{method}");
+                }
                 generics.extend(crate::wrap::generic_decls(&func));
                 let named = crate::wrap::Named {
                     key: &key,
                     shown,
-                    path: path.join("::"),
+                    path,
                     generics,
-                    self_ty: owner.as_ref().map(|(_, t)| t.clone()),
+                    self_ty: owner.as_ref().map(|o| o.text.clone()),
                 };
                 let range = first.text_range();
                 let described = crate::wrap::attrs_and_effects(&func);

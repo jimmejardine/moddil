@@ -668,7 +668,7 @@ impl Program {
                 self.declare(module, &name, Def::Item(key.clone()));
                 let mut def = fn_def(&f, user, false, site);
                 if let Some(file) = file {
-                    def.wrapping = self.wrapping(&f, &name, file, module).map(|mut w| {
+                    def.wrapping = self.wrapping(&f, &name, None, file, module).map(|mut w| {
                         w.key = key.clone();
                         std::sync::Arc::new(w)
                     });
@@ -766,10 +766,19 @@ impl Program {
                 // A function without `self` that shares a method's name is kept under
                 // `"name fn"`, which no name can be (`item.impl.same-name.1`).
                 let mut methods: HashMap<String, FnDef> = HashMap::new();
-                // An inherent impl's type, by name, for its wrapped methods
-                // (`attr.around.method.1`).
-                let owner = (!has_trait)
-                    .then(|| type_path(self_ty.syntax()).last().cloned())
+                // The impl's type, by name, for its wrapped methods (`attr.around.method.1`),
+                // and its trait's name and text as written: a trait's impl's are keyed
+                // `Type::<Trait>::method`, which a qualified path's segments give
+                // (`machine::segments`).
+                let owner = type_path(self_ty.syntax()).last().cloned();
+                let trait_named = has_trait
+                    .then(|| {
+                        let text = types[0].syntax().text().to_string();
+                        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                        type_path(types[0].syntax())
+                            .last()
+                            .map(|n| (n.clone(), text))
+                    })
                     .flatten();
                 for f in item.child(K::IMPL_BODY).into_iter().flat_map(|b| {
                     b.children()
@@ -779,8 +788,14 @@ impl Program {
                     let name = f.name().expect("a name").text();
                     let mut def = fn_def(&f, user, destructor, site);
                     if let (Some(file), Some(owner)) = (file, &owner) {
-                        let full = format!("{owner}::{name}");
-                        if let Some(mut w) = self.wrapping(&f, &full, file, module) {
+                        let full = match &trait_named {
+                            Some((t, _)) => format!("{owner}::<{t}>::{name}"),
+                            None => format!("{owner}::{name}"),
+                        };
+                        let shown = trait_named
+                            .as_ref()
+                            .map(|(_, text)| (owner.clone(), text.clone(), name.clone()));
+                        if let Some(mut w) = self.wrapping(&f, &full, shown, file, module) {
                             // Kept among the functions too, under a key no path names, for the
                             // closure its wrapper is given.
                             let key = Program::key(module, &format!("{full} wrapped"));
@@ -847,10 +862,13 @@ impl Program {
 
     /// The wrappers of function `f`, named `name`, in `file` and `module`, if it has any
     /// (`attr.around.1`); its `f::Args` struct is added, with `Debug`, `Clone` and `PartialEq`.
+    /// A trait's impl's method is shown `<Type as Trait>::method`: `trait_impl` is its type's
+    /// name, the trait as written and the method's name.
     fn wrapping(
         &mut self,
         f: &ast::FnItem,
         name: &str,
+        trait_impl: Option<(String, String, String)>,
         file: u32,
         module: usize,
     ) -> Option<Wrapping> {
@@ -913,6 +931,20 @@ impl Program {
             )
             .collect();
         let args = Program::key(module, &format!("{name}::Args"));
+        let mut path = self.file_paths[file as usize].clone();
+        let shown = match trait_impl {
+            Some((ty, tr, method)) => {
+                let shown = format!("<{ty} as {tr}>::{method}");
+                path.push(ty);
+                let head = path.join("::");
+                path = vec![format!("<{head} as {tr}>"), method];
+                shown
+            }
+            None => {
+                path.push(name.to_string());
+                name.to_string()
+            }
+        };
         let fields: Vec<String> = params
             .iter()
             .map(|(n, _)| {
@@ -926,10 +958,10 @@ impl Program {
         self.adts.insert(
             args.clone(),
             AdtInfo {
-                name: format!("{name}::Args"),
+                name: format!("{shown}::Args"),
                 is_enum: false,
                 variants: vec![VariantInfo {
-                    name: format!("{name}::Args"),
+                    name: format!("{shown}::Args"),
                     shape: if fields.is_empty() {
                         Shape::Unit
                     } else {
@@ -947,8 +979,6 @@ impl Program {
                 file: None,
             },
         );
-        let mut path = self.file_paths[file as usize].clone();
-        path.push(name.to_string());
         // Its attributes and its `with` clause's effects, each as written, whitespace squeezed.
         let squeezed = |n: &SyntaxNode| {
             n.text()
@@ -1014,6 +1044,23 @@ impl Program {
                     let key = format!("{k}::{}", segments[n..].join("::"));
                     let adt = self.adts.get(&key)?;
                     return Some((key, &adt.variants[0]));
+                }
+                // `Type::method::Args` of the one trait's impl with that method
+                // (`attr.around.method.2`).
+                (Def::Item(k), n)
+                    if segments.last().is_some_and(|l| l == "Args") && n + 2 == segments.len() =>
+                {
+                    let tail = format!("::{}::Args", segments[n]);
+                    let prefix = format!("{k}::<");
+                    let mut found = self
+                        .adts
+                        .iter()
+                        .filter(|(key, _)| key.starts_with(&prefix) && key.ends_with(&tail));
+                    let (key, adt) = found.next()?;
+                    if found.next().is_some() {
+                        return None;
+                    }
+                    return Some((key.clone(), &adt.variants[0]));
                 }
                 (Def::Item(k), n) => (k, &segments[n..]),
                 (Def::Variant(k, v), n) if n == segments.len() => {

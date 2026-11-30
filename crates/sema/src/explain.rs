@@ -60,14 +60,16 @@ pub fn explain(db: &dyn Db, program: Program) -> Vec<Explained> {
                 .parent()
                 .and_then(|b| b.parent())
                 .and_then(|i| crate::wrap::impl_self(&i));
-            let text =
-                wrapped_body(&node, &attrs, &params, owner.as_ref().map(|(n, _)| n)).map(|t| {
-                    match &owner {
-                        // A method, in an impl of its type.
-                        Some((_, ty)) => format!("impl {ty} {{ {t} }}"),
-                        None => t,
-                    }
-                });
+            let text = wrapped_body(&node, &attrs, &params, owner.as_ref()).map(|t| {
+                match &owner {
+                    // A method, in an impl of its type.
+                    Some(o) => match &o.trait_ {
+                        Some((_, tr)) => format!("impl {tr} for {} {{ {t} }}", o.text),
+                        None => format!("impl {} {{ {t} }}", o.text),
+                    },
+                    None => t,
+                }
+            });
             if let Some(text) = text {
                 out.push(Explained {
                     file: f as u32,
@@ -151,7 +153,7 @@ fn item_at(root: &SyntaxNode, range: TextRange) -> String {
         .and_then(|b| b.parent())
         .and_then(|i| crate::wrap::impl_self(&i))
     {
-        Some((ty, _)) if n.kind() == K::FN_ITEM => format!("{ty}::{name}"),
+        Some(o) if n.kind() == K::FN_ITEM => format!("{}::{name}", o.qualified()),
         _ => name,
     }
 }
@@ -162,13 +164,13 @@ fn wrapped_body(
     node: &SyntaxNode,
     attrs: &[SyntaxNode],
     params: &[(String, bool, String)],
-    owner: Option<&String>,
+    owner: Option<&crate::wrap::Owner>,
 ) -> Option<String> {
     let f = ast::FnItem::cast(node.clone())?;
     let name = f.name()?.text();
     let body = f.body()?;
     let (key, shown) = match owner {
-        Some(ty) => (format!("{ty}_{name}"), format!("{ty}::{name}::Args")),
+        Some(o) => (o.key(&name), o.args(&name)),
         None => (name.clone(), format!("{name}::Args")),
     };
     let info = crate::wrap::info_name(&key);

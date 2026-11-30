@@ -862,13 +862,34 @@ fn is_ctor(v: &Value, ty: &str, variant: &str) -> bool {
 fn segments(node: &SyntaxNode) -> Vec<String> {
     node.child(K::PATH)
         .map(|p| {
-            p.children()
-                .filter(|c| c.kind() == K::PATH_SEGMENT)
-                .filter_map(|s| {
-                    s.child_tokens()
-                        .find(|t| t.kind() == K::IDENT || t.kind().is_keyword())
-                        .map(|t| t.text().to_string())
-                })
+            // `<Type as Trait>::method::Args` is `Type::<Trait>::method::Args`, as a trait's
+            // impl's wrapped method is keyed (`attr.around.method.2`).
+            let qualified = p.child(K::QUALIFIED_PATH).map(|q| {
+                let mut head = q
+                    .children()
+                    .find_map(ast::Type::cast)
+                    .map(|t| crate::program::type_path(t.syntax()))
+                    .unwrap_or_default();
+                if let Some(t) = q
+                    .child(K::PATH)
+                    .and_then(|t| crate::program::type_path(&t).last().cloned())
+                {
+                    head.push(format!("<{t}>"));
+                }
+                head
+            });
+            qualified
+                .unwrap_or_default()
+                .into_iter()
+                .chain(
+                    p.children()
+                        .filter(|c| c.kind() == K::PATH_SEGMENT)
+                        .filter_map(|s| {
+                            s.child_tokens()
+                                .find(|t| t.kind() == K::IDENT || t.kind().is_keyword())
+                                .map(|t| t.text().to_string())
+                        }),
+                )
                 .collect()
         })
         .unwrap_or_default()
