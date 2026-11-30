@@ -1,6 +1,6 @@
 //! Text beyond the prelude's (`text.md`: Graphemes): a text's graphemes, the characters a reader
 //! sees, as Unicode's extended grapheme clusters (UAX #29), from the Unicode data compiled into
-//! the mod (`tools/unicodedata.py`, Unicode 16.0). `use text::Graphemes;` gives `str` its
+//! the mod (`tools/grapheme_data.py`, Unicode 16.0). `use text::Graphemes;` gives `str` its
 //! methods: `"e\u{301}".grapheme_count()` is 1, where its `chars()` are 2.
 
 use mod::data::{KINDS, RANGES};

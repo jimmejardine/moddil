@@ -1,5 +1,5 @@
 //! The Unicode 16.0.0 data the text mod segments graphemes with (UAX #29), generated
-//! by `tools/unicodedata.py` from the Unicode Character Database: do not edit. `RANGES` is
+//! by `tools/grapheme_data.py` from the Unicode Character Database: do not edit. `RANGES` is
 //! where each class starts: six hex digits of the first code point, then the class's letter
 //! (its index in `KINDS`, in `ALPHABET`). `KINDS` is each class: its Grapheme_Cluster_Break
 //! value, its Indic_Conjunct_Break value and whether it is Extended_Pictographic, a letter

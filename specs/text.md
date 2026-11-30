@@ -97,7 +97,7 @@ Strings are not indexed by integers.
   scalar values and positions. *Why:* the Unicode tables are large, and freestanding binaries stay
   small. Counting characters is `s.chars().count()`, visibly O(n). **As built:** `moddil/text`
   has graphemes, `use text::Graphemes;` giving `str` its `graphemes()`, `grapheme_count()` and
-  `grapheme_bounds()`, from Unicode 16.0's data (`tools/unicodedata.py`); words, sentences,
+  `grapheme_bounds()`, from Unicode 16.0's data (`tools/grapheme_data.py`); words, sentences,
   display width and normalisation come later.
 - **A position belongs to its string, by type.** A `StrPos` is a view
   ([`memory.md`: View types](memory.md#view-types)) derived from a borrow of
