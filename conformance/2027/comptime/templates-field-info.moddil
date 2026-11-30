@@ -33,6 +33,9 @@ const fn listed(t: type) -> Impl<Listed> {
                     if const f.type_name == "int" {
                         out.push_str(" (an int)");
                     }
+                    if const f.implements(Listed) {
+                        out.push_str(" (listed)");
+                    }
                     out.push_str("; ");
                 }
             }
@@ -47,6 +50,18 @@ struct Account {
     pub owner: String,
     pub(mod) balance: int,
     pub history: Vec<int>,
+}
+
+// An alias is written as the type it stands for.
+type Cents = int;
+
+type Pairs<T> = Vec<(T, T)>;
+
+#[derive(Listed)]
+struct Ledger {
+    pub total: Cents,
+    pub moves: Pairs<Cents>,
+    pub account: Account,
 }
 
 impl Listed for bool {
@@ -74,4 +89,8 @@ test "a template sees each field's type as text, and whether it is pub" {
     Pair::<bool>::listed()  // => "first: T pub; second: Option<T>; "
     ;
     Shape::listed()  // => "radius: f64 pub; "
+}
+
+test "an alias is the type it stands for; `f.implements` says what the field's type implements" {
+    Ledger::listed()  // => "total: int pub (an int); moves: Vec<(int, int)> pub; account: Account pub (listed); "
 }

@@ -13,6 +13,20 @@ struct Account {
     secret: int,
 }
 
+// A field of a reflected type is visited as one.
+#[derive(Reflect)]
+struct Branch {
+    pub city: String,
+    pub head: Account,
+}
+
+// A generic one's description is made once too.
+#[derive(Reflect)]
+struct Boxed<T> {
+    pub item: T,
+    pub count: int,
+}
+
 #[derive(Reflect)]
 enum Shape {
     Circle { radius: f64 },
@@ -44,6 +58,14 @@ impl Visit for Lines {
 
     fn text(&mut self, name: &str, value: &str) {
         self.out.push_str(&fmt"{name} = {value:?}; ");
+    }
+
+    fn enter(&mut self, name: &str, ty: &str) {
+        self.out.push_str(&fmt"{name}: {ty} {{ ");
+    }
+
+    fn leave(&mut self, name: &str) {
+        self.out.push_str("} ");
     }
 
     fn other(&mut self, name: &str, ty: &str) {
@@ -96,6 +118,23 @@ test "an enum gives its variant, then that variant's fields" {
     let e = seen(&Shape::Empty);
     let empty: &str = &e;
     assert(empty == "variant Empty; ");
+}
+
+test "a field whose type is Reflect is visited as one, between enter and leave" {
+    let b = Branch { city: "Leeds".to_string(), head: account() };
+    let s = seen(&b);
+    let shown: &str = &s;
+    assert(shown == "city = \"Leeds\"; head: Account { owner = \"ada\"; balance = 120; open = true; rate = 1.5; tags: Vec<String>; } ");
+}
+
+test "a description is static data, the same each time, for a generic type too" {
+    let a = Account::type_info();
+    let b = Account::type_info();
+    assert(a == b && a.fields.len() == 5);
+    let g = Boxed::<Account>::type_info();
+    let h = Boxed::<Shape>::type_info();
+    assert(is(&g.name, "Boxed") && g == h);
+    assert(is(&g.fields[0].ty, "T"));
 }
 
 test "ReflectMut sets a pub field by name, of its kind" {

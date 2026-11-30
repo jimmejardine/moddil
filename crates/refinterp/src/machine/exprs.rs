@@ -972,7 +972,7 @@ impl Machine<'_> {
 
     /// `v` with each borrow of a place in `frame` (a task and its frame) pointing to a copy of
     /// that place's value on the heap.
-    fn promoted(&mut self, v: Value, frame: (usize, usize)) -> Value {
+    pub(super) fn promoted(&mut self, v: Value, frame: (usize, usize)) -> Value {
         match v {
             Value::Ref(p, m) if (p.task, p.frame) == frame => {
                 let mut whole = p.clone();

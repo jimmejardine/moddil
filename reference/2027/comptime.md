@@ -18,11 +18,17 @@ error (E1002).
 **comptime.block.1** `const { e }` is an expression whose value is `e`'s, and `e` is compile-time
 code: it names no local, type parameter or const parameter of the body it is in.
 
-**comptime.block.2** In a test, or in a function without type parameters (its own or its
-impl's, and not a trait's) that is not a const item, a `const { }` block is evaluated once, when
-compiling, and its value is static data, as a const's is (**comptime.static.1**): borrowed in
-place (`&const { … }`, a method called on it, indexing it), or copied if its type is `Copy`, or
-cloned if it is `Clone` (**comptime.block.3**). One whose type is neither, used by value, is still
+**comptime.block.2** In a test, or in a function that is not a const item nor a trait's, a
+`const { }` block is evaluated once, when compiling: in a generic function (its own type
+parameters or its impl's) too, where the block's type names none of them, as the block names none
+(**comptime.block.1**), so it has one value for every instantiation. Its value is static data, as
+a const's is (**comptime.static.1**): borrowed in place (`&const { … }`, a method called on it,
+indexing it), or copied if its type is `Copy`, or cloned if it is `Clone` (**comptime.block.3**).
+One whose type is neither, used by value, is still evaluated where it is, each time, so the value
+it gives is owned. A block that traps or runs out of steps when compiling is an error there
+(E1004), as is one whose value cannot be data (E1008).
+
+**comptime.block.3**). One whose type is neither, used by value, is still
 evaluated where it is, each time, so the value it gives is owned. A block that traps or runs out
 of steps when compiling is an error there (E1004), as is one whose value cannot be data (E1008).
 
@@ -172,7 +178,8 @@ way, it is an error (E1007).
 - `f.type_name` and `f.is_pub()` (**comptime.template.field.2**).
 
 **comptime.template.field.2** `f.type_name` is the field's type as text, as the compiler writes
-it (`int`, `Vec<String>`); a generic type's are written with its parameters (`Option<T>`), as
+it (`int`, `Vec<String>`): an alias is written as the type it stands for (`Cents` as `int`), a
+refined type by its name; a generic type's are written with its parameters (`Option<T>`), as
 its impl is one for every argument. `f.is_pub()` says whether code outside the type's module may name the field: a struct's
 field marked `pub`; an enum's variants' fields and a tuple's elements are as visible as their
 type, so it holds for them. A derive that describes a type to other mods, as `moddil/reflect`'s
@@ -180,12 +187,13 @@ type, so it holds for them. A derive that describes a type to other mods, as `mo
 
 **comptime.template.if.1** In a template, `if const c { a } else { b }` is `a` if `c` holds and `b`
 if not (`()` without `else`). Only the branch taken is part of the impl, so only it is checked. `c`
-is reflection: `f.is_refined()`, `f.is_pub()`, `f.name == "…"` or `f.type_name == "…"` (or
-`!=`), `t.is_enum()` (whether the template is instantiated for an enum), `t.is_unit()` and
-`t.is_positional()` (whether a struct `t` has no fields, or positional ones), the same of a
-variant `v`, `v.is_default()` (whether `v` is marked `#[default]`), `v == w` or `!=` of two
-reflected variants, `true` and `false`, joined by `!`, `&&` and `||` (E1007). Outside a template,
-`if const` is not supported yet (I0001).
+is reflection: `f.is_refined()`, `f.is_pub()`, `f.implements(Trait)` (whether the field's type, as
+declared, implements `Trait`, by an impl or a derive; a type parameter does only where every type
+does), `f.name == "…"` or `f.type_name == "…"` (or `!=`), `t.is_enum()` (whether the template is
+instantiated for an enum), `t.is_unit()` and `t.is_positional()` (whether a struct `t` has no
+fields, or positional ones), the same of a variant `v`, `v.is_default()` (whether `v` is marked
+`#[default]`), `v == w` or `!=` of two reflected variants, `true` and `false`, joined by `!`, `&&`
+and `||` (E1007). Outside a template, `if const` is not supported yet (I0001).
 
 **comptime.template.variant.1** In a template instantiated for an enum, `inline for v in
 variants(t) { … }` is its block once for each of the enum's variants, in the order they are

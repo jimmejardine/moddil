@@ -1286,6 +1286,14 @@ impl Machine<'_> {
                         .expect("a reflected field");
                     Ok(Value::Bool(self.field_is_pub(&key, v, i)))
                 }
+                // `f.implements(Trait)` (`comptime.template.if.1`): whether the field's type,
+                // as declared, does; a type parameter does where every type does.
+                "implements" => {
+                    let (_, v, _) = self
+                        .reflected_of(receiver.syntax())
+                        .expect("a reflected field");
+                    Ok(Value::Bool(self.field_implements(&key, v, i, &args[0])))
+                }
                 _ => {
                     let v = self.eval(&args[0])?;
                     let k = refined.expect("a checked refinement");

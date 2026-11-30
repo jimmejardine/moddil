@@ -27,9 +27,10 @@ pub struct FieldInfo {
 }
 
 /// What is given a value's fields (`Reflect::visit_fields`): a method for each kind of field,
-/// each given the field's name and value. A field of another type comes to `other`, by its
-/// type's name; an enum's value first gives its variant's name to `variant`. Each does nothing
-/// unless written.
+/// each given the field's name and value. A field whose type is `Reflect` too is visited as one:
+/// `enter` is given its name and type's name, then its own fields come, then `leave`. A field of
+/// another type comes to `other`, by its type's name; an enum's value first gives its variant's
+/// name to `variant`. Each does nothing unless written.
 pub trait Visit {
     fn variant(&mut self, name: &str) {}
 
@@ -41,14 +42,18 @@ pub trait Visit {
 
     fn text(&mut self, name: &str, value: &str) {}
 
+    fn enter(&mut self, name: &str, ty: &str) {}
+
+    fn leave(&mut self, name: &str) {}
+
     fn other(&mut self, name: &str, ty: &str) {}
 }
 
 /// A type whose description and fields can be looked at when the program runs; derived.
 #[derive_by(reflect)]
 pub trait Reflect {
-    /// The type's description.
-    fn type_info() -> TypeInfo;
+    /// The type's description: static data, made once when compiling.
+    fn type_info() -> &TypeInfo;
 
     /// Gives each reflected field's value to `out`, by its kind, in declared order.
     fn visit_fields(&self, out: &mut dyn Visit);
@@ -58,21 +63,23 @@ pub trait Reflect {
 /// field given to the method of its kind.
 pub const fn reflect(t: type) -> Impl<Reflect> {
     impl Reflect for t {
-        fn type_info() -> TypeInfo {
-            let mut fields = Vec::new();
-            let mut variants = Vec::new();
-            if const t.is_enum() {
-                inline for v in variants(t) {
-                    variants.push(v.name.to_string());
-                }
-            } else {
-                inline for f in fields(t) {
-                    if const f.is_pub() {
-                        fields.push(FieldInfo { name: f.name.to_string(), ty: f.type_name.to_string() });
+        fn type_info() -> &TypeInfo {
+            &const {
+                let mut fields = Vec::new();
+                let mut variants = Vec::new();
+                if const t.is_enum() {
+                    inline for v in variants(t) {
+                        variants.push(v.name.to_string());
+                    }
+                } else {
+                    inline for f in fields(t) {
+                        if const f.is_pub() {
+                            fields.push(FieldInfo { name: f.name.to_string(), ty: f.type_name.to_string() });
+                        }
                     }
                 }
+                TypeInfo { name: t.name.to_string(), fields, variants }
             }
-            TypeInfo { name: t.name.to_string(), fields, variants }
         }
 
         fn visit_fields(&self, out: &mut dyn Visit) {
@@ -89,6 +96,10 @@ pub const fn reflect(t: type) -> Impl<Reflect> {
                                 out.flag(f.name, self.[f]);
                             } else if const f.type_name == "String" {
                                 out.text(f.name, &self.[f]);
+                            } else if const f.implements(Reflect) {
+                                out.enter(f.name, f.type_name);
+                                self.[f].visit_fields(out);
+                                out.leave(f.name);
                             } else {
                                 out.other(f.name, f.type_name);
                             }
@@ -106,6 +117,10 @@ pub const fn reflect(t: type) -> Impl<Reflect> {
                             out.flag(f.name, self.[f]);
                         } else if const f.type_name == "String" {
                             out.text(f.name, &self.[f]);
+                        } else if const f.implements(Reflect) {
+                            out.enter(f.name, f.type_name);
+                            self.[f].visit_fields(out);
+                            out.leave(f.name);
                         } else {
                             out.other(f.name, f.type_name);
                         }

@@ -247,7 +247,11 @@ pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
     for owner in moddil_sema::owners(db, program) {
         let base = owner.item(db);
         let body = &moddil_sema::body(db, owner).body;
-        if !items.freezes_blocks(base) && body.wrapper_args.is_empty() {
+        if !body
+            .exprs
+            .iter()
+            .any(|(_, x)| matches!(x.kind, moddil_sema::hir::ExprKind::ConstBlock(_)))
+        {
             continue;
         }
         let types = moddil_sema::infer(db, owner);

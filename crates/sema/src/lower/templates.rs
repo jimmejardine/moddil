@@ -973,6 +973,10 @@ impl Lowerer<'_> {
                     match method.as_str() {
                         "is_refined" => Some(matches!(ty, Ty::Refined(..))),
                         "is_pub" => Some(self.field_is_pub(k)),
+                        // `f.implements(Trait)`: whether the field's type, as declared, does
+                        // (`comptime.template.if.1`); a type parameter does where every type
+                        // does.
+                        "implements" => self.implements(node, &ty),
                         _ => None,
                     }
                 }
@@ -984,12 +988,31 @@ impl Lowerer<'_> {
                 Code::E1007,
                 node.text_range(),
                 "`if const` decides by reflection: `f.is_refined()`, `f.is_pub()`, \
-                 `f.name == \"…\"`, `f.type_name == \"…\"`, `t.is_enum()`, `is_unit()` and \
+                 `f.implements(Trait)`, `f.name == \"…\"`, `f.type_name == \"…\"`, `t.is_enum()`, `is_unit()` and \
                  `is_positional()` of `t` or a variant `v`, `true` and `false`, with `!`, `&&` \
                  and `||`",
             );
         }
         value
+    }
+
+    /// `f.implements(Trait)`, the method call `node`: whether `ty`, the field's type, implements
+    /// the trait; `None` if the call names no trait.
+    fn implements(&mut self, node: &SyntaxNode, ty: &Ty) -> Option<bool> {
+        let path = node
+            .child(K::ARG_LIST)?
+            .descendants()
+            .into_iter()
+            .find(|n| n.kind() == K::PATH)?;
+        let mut ds = Vec::new();
+        let found = crate::resolve::trait_path(&path, &self.types, &mut ds);
+        self.out.diagnostics.extend(ds);
+        let (tr, _) = found?;
+        let mut solver = crate::traits::Solver::new(self.items, &[]);
+        Some(matches!(
+            solver.implements(ty, &tr),
+            crate::traits::Answer::Yes(_)
+        ))
     }
 
     /// `f.name == "x"` or `f.type_name == "int"` (or `!=`, either way round): whether the names

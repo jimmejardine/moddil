@@ -557,6 +557,85 @@ impl Program {
         Some((def, path.len()))
     }
 
+    /// Type `t`, written in module `module`, as the compiler writes it: each alias in it written
+    /// as the type it stands for (a refined type keeps its name), white space squeezed.
+    pub(crate) fn unaliased(&self, module: usize, t: &SyntaxNode) -> String {
+        let base = t.text_range().start;
+        let text = t.text().to_string();
+        let mut out = String::new();
+        let mut at = 0usize;
+        for n in t.descendants() {
+            if n.kind() != K::PATH_TYPE {
+                continue;
+            }
+            let r = n.text_range();
+            let (s, e) = ((r.start - base) as usize, (r.end - base) as usize);
+            if s < at {
+                continue;
+            }
+            if let Some(alias) = self.alias_text(module, &n) {
+                out.push_str(&text[at..s]);
+                out.push_str(&alias);
+                at = e;
+            }
+        }
+        out.push_str(&text[at..]);
+        out.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    /// The type the alias the `PATH_TYPE` `n` names stands for, written as `unaliased` writes
+    /// it, with its arguments for its parameters; `None` if `n` names no alias.
+    fn alias_text(&self, module: usize, n: &SyntaxNode) -> Option<String> {
+        let path = type_path(n);
+        let (Def::Item(k), used) = self.resolve(module, &path)? else {
+            return None;
+        };
+        let info = self
+            .types
+            .get(&k)
+            .filter(|t| t.pred.is_none() && used == path.len())?;
+        let target = self.unaliased(info.module, info.ty.syntax());
+        let params = info
+            .ty
+            .syntax()
+            .parent()
+            .map(|item| generic_names(&item))
+            .unwrap_or_default();
+        if params.is_empty() {
+            return Some(target);
+        }
+        let args: Vec<String> = n
+            .descendants()
+            .into_iter()
+            .find(|g| g.kind() == K::GENERIC_ARGS)
+            .map(|g| {
+                g.children()
+                    .filter(|a| a.kind() == K::TYPE_ARG)
+                    .filter_map(|a| a.children().find_map(ast::Type::cast))
+                    .map(|a| self.unaliased(module, a.syntax()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        // Each parameter, as a whole word, made its argument.
+        let mut out = String::new();
+        let mut word = String::new();
+        for c in target.chars().chain(std::iter::once('\0')) {
+            if c.is_alphanumeric() || c == '_' {
+                word.push(c);
+                continue;
+            }
+            match params.iter().position(|p| *p == word) {
+                Some(i) if i < args.len() => out.push_str(&args[i]),
+                _ => out.push_str(&word),
+            }
+            word.clear();
+            if c != '\0' {
+                out.push(c);
+            }
+        }
+        Some(out)
+    }
+
     /// The kind of value a type written in module `module` has.
     pub(crate) fn head_in(&self, module: usize, t: &ast::Type) -> Head {
         match t {

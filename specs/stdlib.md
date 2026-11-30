@@ -516,15 +516,15 @@ not the dynamic metaprogramming the [non-goals](requirements.md#non-goals-draft)
 - **Read-only by default.** Deriving `ReflectMut` too lets an editor write fields through it; a
   type with invariants simply does not opt in.
 
-**As built:** [`mods/reflect`](../mods/reflect/src/lib.moddil) has the two derives, each a
-template. `T::type_info()` gives a `TypeInfo`: the type's name, its `pub` fields' names and types
-as text (`Vec<String>`), or an enum's variants' names. `visit_fields(&mut dyn Visit)` gives each
-reflected field's value to the `Visit` method of its kind (`integer`, `float`, `flag`, `text`, or
-`other` by its type's name; an enum first gives its variant). `ReflectMut::set(name, Value)` sets
-a `pub` field of one of those kinds by name. A struct's private fields are left out everywhere,
-even in its own mod: one description serves every reader. An enum's variants' fields are as
-visible as the enum, so all are. The description is built when asked for, not yet kept as static
-data, and a nested reflected value is `other`, not visited.
+**As built:** [`mods/reflect`](../mods/reflect/src/lib.moddil) has the two derives, each a template.
+`T::type_info()` gives a `&TypeInfo`, static data made once when compiling: the type's name, its
+`pub` fields' names and types as text (`Vec<String>`, an alias as the type it stands for), or an
+enum's variants' names. `visit_fields(&mut dyn Visit)` gives each reflected field's value to the
+`Visit` method of its kind (`integer`, `float`, `flag`, `text`; a field whose type is `Reflect` too
+between `enter` and `leave`, its own fields in between; or `other` by its type's name; an enum first
+gives its variant). `ReflectMut::set(name, Value)` sets a `pub` field of one of those kinds by name.
+A struct's private fields are left out everywhere, even in its own mod: one description serves every
+reader. An enum's variants' fields are as visible as the enum, so all are.
 
 ## Fit with the reference examples
 
