@@ -10,13 +10,13 @@ Their design documents are in [`specs/examples/`](../specs/examples/README.md).
 
 ## Built
 
-| Directory | Example | Shows | Built in |
-|---|---|---|---|
-| [`mandelbulb/`](mandelbulb/README.md) | Showcase: fly through the Mandelbulb, ray-marched on WebGPU, with a CPU preview | GPU kernels from ordinary Moddil, the browser, the same pure code on the CPU and the GPU | M2 |
-| [`fmsynth/`](fmsynth/README.md) | A two-operator FM synthesizer with a Schroeder reverb at 48 kHz, a voice at a time against `N` at a time, benchmarked; a demo written as a WAV file | `Simd` (1.8× at 4 voices to 4× at 32, natively), the same bits on every target, `moddil/fs` | P62 |
-| [`zlib/`](zlib/README.md) | C from Moddil: zlib 1.3.1 (vendored) behind a typed API, through `extern "C"`; its strings, its CRC table, and `inflateBack` calling Moddil back | Calling C | M3a, M3c |
-| [`cabi/`](cabi/README.md) | Moddil from C: `#[export]` functions, `#[repr(C)]` structs by pointer and by value, the generated header; C called with the same structs, and calling back | Exporting to C | M3a, M3c |
-| [`python/`](python/README.md) | A Python module in Moddil: `#[export(python)]` functions and a class, built as a wheel | Exporting to Python | M3b |
+| Directory | Example | Shows |
+|---|---|---|
+| [`mandelbulb/`](mandelbulb/README.md) | Showcase: fly through the Mandelbulb, ray-marched on WebGPU, with a CPU preview | GPU kernels from ordinary Moddil, the browser, the same pure code on the CPU and the GPU |
+| [`fmsynth/`](fmsynth/README.md) | A two-operator FM synthesizer with a Schroeder reverb at 48 kHz, a voice at a time against `N` at a time, benchmarked; a demo written as a WAV file | `Simd` (1.8× at 4 voices to 4× at 32, natively), the same bits on every target, `moddil/fs` |
+| [`zlib/`](zlib/README.md) | C from Moddil: zlib 1.3.1 (vendored) behind a typed API, through `extern "C"`; its strings, its CRC table, and `inflateBack` calling Moddil back | Calling C |
+| [`cabi/`](cabi/README.md) | Moddil from C: `#[export]` functions, `#[repr(C)]` structs by pointer and by value, the generated header; C called with the same structs, and calling back | Exporting to C |
+| [`python/`](python/README.md) | A Python module in Moddil: `#[export(python)]` functions and a class, built as a wheel | Exporting to Python |
 
 ```
 moddil run examples/mandelbulb                       # the CPU preview: how many pixels show the surface
