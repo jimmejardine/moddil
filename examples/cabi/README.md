@@ -106,8 +106,5 @@ calling side as `c/main.c` checks the called side. It also calls Moddil back (`t
 - `crates/moddil/tests/projects.rs` runs the Moddil tests natively and on the MIR interpreter,
   and checks that WASM refuses them.
 
-## Status
-
-Built in M3 slice M3a ([`specs/roadmap.md`](../../specs/roadmap.md#how-work-is-built)); structs by
-value and the calls back in M3c. `#[export(python)]` and `moddil build --wheel` export to Python
-(M3b, [`../python`](../python/src/lib.moddil)).
+For exporting to Python, with `#[export(python)]` and `moddil build --wheel`, see
+[`../python`](../python/README.md).

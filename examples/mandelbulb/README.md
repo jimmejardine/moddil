@@ -20,14 +20,17 @@ moddil build --wasm examples/mandelbulb/web -o out/flight.mjs
 
 A page's `?size=WxH` fixes the image's size, and `?frames=N` stops after N frames.
 
-## Status
+## Checks
 
-Since slice S10, numbers ([`specs/roadmap.md`](../../specs/roadmap.md#how-work-is-built)),
-the pure core in `src/` checks, its tests pass, and the CPU preview runs (it lights 386 pixels,
-the same on every platform); `python tools/ci.py examples` checks all three.
+- The pure core's tests run on every runner, and `python tools/ci.py examples` runs the CPU
+  preview, which lights 386 pixels, the same on every platform.
+- `web/` flies in the browser: the kernel is lowered to WGSL and runs on WebGPU, a thread per
+  pixel, in colour with ambient occlusion and soft shadows. Headless Chrome checks its first
+  frame against the CPU simulator's
+  ([`specs/examples/mandelbulb.md`: As built](../../specs/examples/mandelbulb.md#as-built-m2e)).
 
-Since slice M2e, `web/` flies in the browser: the kernel is lowered to WGSL and runs on WebGPU, a
-thread per pixel since M2g, in colour with ambient occlusion and soft shadows, and headless
-Chrome checks its first frame against the simulator's
-([`specs/examples/mandelbulb.md`: As built](../../specs/examples/mandelbulb.md#as-built-m2e)). Still
-missing: `#[export]` and `moddil bind` (so the Svelte app in `web/app/`), and `scope`'s launches.
+## To do
+
+- `#[export]` and `moddil bind`: the Svelte 5 page and overlay in `web/app/`, calling the Moddil
+  side through the bindings `moddil bind` generates.
+- Launching kernels from a `scope`.

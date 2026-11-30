@@ -79,9 +79,7 @@ Some details worth noticing:
 - **CI:** `crates/moddil/tests/projects.rs` runs the tests natively and on the interpreter, and
   checks that WASM refuses them.
 
-## Status
+## To do
 
-Built in M3 slice M3a ([`specs/roadmap.md`](../../specs/roadmap.md#how-work-is-built)); the strings, the
-CRC table, `Stats` by value and the callbacks in slice M3c. Later, header
-import (`#[c_import]`) will read `zlib.h` itself. The shim would still be the portable choice for
-the `uLong` types.
+- Header import (`#[c_import]`), to read `zlib.h` itself. The shim would still be the portable
+  choice for the `uLong` types.

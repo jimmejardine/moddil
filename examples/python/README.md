@@ -66,7 +66,7 @@ take C pieces and give a status, C glue against the stable ABI, and the stubs.
 - `crates/moddil/tests/projects.rs` runs the Moddil tests natively, on the MIR interpreter, and as
   WASM.
 
-## Status
+## To do
 
-Built in M3 slice M3b ([`specs/roadmap.md`](../../specs/roadmap.md#how-work-is-built)). Not yet: `async`
-functions, keyword arguments, methods taking `self` by value, and `Vec` results as arrays.
+- `async` functions, keyword arguments, and methods taking `self` by value.
+- `Vec` results as arrays.
