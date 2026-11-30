@@ -67,6 +67,12 @@ impl Machine<'_> {
         let (base, unit) = self.type_unit(t)?;
         let (x, from) = u::split(v);
         let x = crate::num::typed_text(x, &base);
+        // A `Simd`'s lanes, as many as the type says and of its lane type (`unit.simd.1`).
+        let x = if base.starts_with("Simd<") {
+            self.simd_typed(x, t)
+        } else {
+            x
+        };
         if from.is_one() || from == unit || !u::same_dim(self.program, &from, &unit) {
             return Some(u::quantity(x, unit));
         }
@@ -341,7 +347,24 @@ impl Machine<'_> {
             _ => {}
         }
         // A base's own method: on the number, its result's unit by what it does.
+        let simd = matches!(&x, Value::Adt { ty, .. } if ty == "Simd");
         let (arg_vals, unit) = match name {
+            // A `Simd`'s (`unit.simd.1`): a reduction or a shuffle keeps the unit; a comparison
+            // takes the other side in it and gives a plain mask.
+            "sum" | "min_lane" | "max_lane" if simd => (Vec::new(), Some(xu.clone())),
+            "reverse" | "rotate_left" | "rotate_right" if simd => {
+                (self.eval_all(args)?, Some(xu.clone()))
+            }
+            "eq" | "ne" | "lt" | "le" | "gt" | "ge" | "wrapping_add" | "wrapping_sub" if simd => {
+                let mut vs = Vec::new();
+                for a in args {
+                    let av = self.eval(a)?;
+                    let (ay, au) = u::split(av);
+                    vs.push(u::convert(p, ay, &au, &xu, false, range)?);
+                }
+                let keep = name.starts_with("wrapping");
+                (vs, keep.then(|| xu.clone()))
+            }
             "abs" | "floor" | "ceil" | "trunc" | "fract" | "min" | "max" | "clamp" => {
                 let mut vs = Vec::new();
                 for a in args {
@@ -387,7 +410,7 @@ impl Machine<'_> {
         Ok(Some(match unit {
             Some(w) => match r {
                 // A conversion's `Result`/`Option` keeps the unit on its value.
-                r @ Value::Adt { .. } => r,
+                r @ Value::Adt { .. } if !matches!(&r, Value::Adt { ty, .. } if ty == "Simd") => r,
                 r => u::quantity(r, w),
             },
             None => r,

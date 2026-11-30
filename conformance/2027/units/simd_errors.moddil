@@ -1,0 +1,14 @@
+// covers: unit.simd.1
+
+dimension Length;
+
+unit m: Length;
+unit cm = m / 100;
+
+fn shorter(a: Simd<int, 2>[cm]) -> Simd<int, 2>[m] {
+    a  //~ E0225
+}
+
+fn product(a: Simd<f64, 2>[m]) -> f64 {
+    a.product()  //~ E0227
+}

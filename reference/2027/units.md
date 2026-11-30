@@ -118,6 +118,14 @@ convert it to another number type in its unit (`round::<T>`, `to::<T>`), and `is
 **unit.method.2** `sqrt` gives the unit to the power one half, and `powi(n)` with a literal `n`
 the unit to the power `n`.
 
+**unit.simd.1** A quantity of `Simd<T, N>` ([SIMD](simd.md)), `Simd<f32, 8>[m]`, has its unit on
+every lane: it converts lane by lane as `T` does (an integer lane by a whole factor), and its
+arithmetic is the lanes' with units, as a number's. Its `sum`, `min_lane` and `max_lane` are a
+`T` in its unit; its comparisons take the other side in its unit and give a plain `Mask<N>`,
+whose `blend` of two quantities gives one in the first's unit;
+`abs`, `min`, `max`, `clamp`, `reverse`, `rotate_left` and `rotate_right` keep its unit, and
+`sqrt` gives the unit to the power one half.
+
 **unit.to.1** `x.to_unit::<[u]>()` is `x` in unit `u` of its dimension, and `x.value_in::<[u]>()` its
 number in `u`. An `int` quantity converts to a unit it is not a whole number of with a rounding
 mode: `250[cm].to_unit::<[m]>(Round::NearestEven)` is `2[m]`.

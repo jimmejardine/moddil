@@ -199,3 +199,17 @@ impl<const N: int> Not for Mask<N> {
     #[intrinsic]
     fn not(self) -> Mask<N>;
 }
+
+// A quantity of `Simd` converted to another unit (`unit.simd.1`): each lane multiplied or
+// divided by the factor, or the offset added, as a number of its lane type is.
+fn __simd_scale<T, const N: int>(x: Simd<T, N>, k: T) -> Simd<T, N> {
+    x * Simd::splat(k)
+}
+
+fn __simd_divide<T, const N: int>(x: Simd<T, N>, k: T) -> Simd<T, N> {
+    x / Simd::splat(k)
+}
+
+fn __simd_shift<T, const N: int>(x: Simd<T, N>, k: T) -> Simd<T, N> {
+    x + Simd::splat(k)
+}

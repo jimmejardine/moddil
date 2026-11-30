@@ -352,8 +352,6 @@ way, not checked by the compiler ([`examples/hft-platform.md`](examples/hft-plat
 
 **P61. Units, what is left** ([`units.md`](units.md); `crates/sema`, the runners, `mods/units`; M
 each)
-- Quantities of `Simd`, once P62 builds `Simd`: a conversion of one is E0226 until it has
-  built-in arithmetic.
 - Units in wire contracts across tiers (`units.md`: Across tiers), with P65's data contracts:
   serde writes a quantity as its number today.
 - Exact decimal unit literals for `Fixed` (`101.2550[USD]`, P30): a `Fixed` takes its unit by
@@ -370,7 +368,6 @@ each)
 - Hashiverse's durations and sizes (`500[ms]`, `64[MiB]`) as quantities.
 
 **P62. `Simd`** ([`performance.md`](performance.md); XL), beyond `reference/2027/simd.md`:
-- Quantities of `Simd`, and the `moddil/simd` mod (`dot`, `sum_slice`, `map`, `axpy`).
 - `Mask` values in vector registers, as lane masks of the width their `Simd` uses: today a
   mask is a byte a lane in memory, which a comparison narrows to and `blend` widens from.
 - Vector comparisons and `blend` of 64-bit lanes (WASM has no narrowing of them); vector

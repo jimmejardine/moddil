@@ -1,0 +1,41 @@
+// `moddil/simd`: each function against the same work done one element at a time, with lengths
+// that leave elements past the last whole `N`.
+
+use simd::{add, axpy, dot, scale, sum};
+
+test "a sum is the elements added up" {
+    let xs: [f32; 11] = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0];
+    assert(sum::<f32, 4>(&xs) == 66.0);
+    assert(sum::<f32, 8>(&xs) == 66.0);
+    let is: [int; 5] = [1, 2, 3, 4, 5];
+    assert(sum::<int, 2>(&is) == 15);
+    let none: [f64; 0] = [];
+    assert(sum::<f64, 2>(&none) == 0.0);
+}
+
+test "a float sum adds in lanes, then the tree" {
+    // In lanes of 2: (1e16 + -1e16) and (1.0 + 1.0), then those: 2.0. One by one, 1.0 is lost
+    // against 1e16 and the sum is 1.0.
+    let xs: [f64; 4] = [1e16, 1.0, -1e16, 1.0];
+    assert(sum::<f64, 2>(&xs) == 2.0);
+}
+
+test "a dot product" {
+    let a: [f64; 5] = [1.0, 2.0, 3.0, 4.0, 5.0];
+    let b: [f64; 5] = [5.0, 4.0, 3.0, 2.0, 1.0];
+    assert(dot::<f64, 2>(&a, &b) == 35.0);
+    let c: [i32; 9] = [1, 1, 1, 1, 1, 1, 1, 1, 1];
+    assert(dot::<i32, 4>(&c, &c) == 9);
+}
+
+test "axpy, scale and add, element by element" {
+    let x: [f32; 6] = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let mut y: [f32; 6] = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0];
+    axpy::<f32, 4>(2.0, &x, &mut y);
+    assert(y == [3.0, 5.0, 7.0, 9.0, 11.0, 13.0]);
+    scale::<f32, 4>(0.5, &mut y);
+    assert(y == [1.5, 2.5, 3.5, 4.5, 5.5, 6.5]);
+    let mut out: [f32; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+    add::<f32, 4>(&x, &y, &mut out);
+    assert(out == [2.5, 4.5, 6.5, 8.5, 10.5, 12.5]);
+}

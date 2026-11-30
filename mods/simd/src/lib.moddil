@@ -1,0 +1,117 @@
+//! Slices worked on `N` elements at a time, in the lanes of a `Simd<T, N>`
+//! (`reference/2027/simd.md`), with the elements past the last whole `N` one by one.
+//!
+//! Each function gives the same bits on every target. A sum adds in `N` lanes, then the lanes
+//! in the fixed tree order, then the rest in order: not a scalar loop's order, so a float sum
+//! may differ from one in its last bits. An integer overflows, and traps, as it would one by
+//! one.
+
+/// A number a slice of which these functions work on: one with a zero.
+pub trait Lane: Copy {
+    fn zero() -> Self;
+}
+
+impl Lane for f32 {
+    fn zero() -> f32 {
+        0.0
+    }
+}
+
+impl Lane for f64 {
+    fn zero() -> f64 {
+        0.0
+    }
+}
+
+impl Lane for i32 {
+    fn zero() -> i32 {
+        0
+    }
+}
+
+impl Lane for int {
+    fn zero() -> int {
+        0
+    }
+}
+
+/// The elements of `xs` added up: `sum::<f32, 8>(&xs)`.
+pub fn sum<T: Lane + Add<Output = T>, const N: int>(xs: &[T]) -> T {
+    let mut acc: Simd<T, N> = Simd::splat(T::zero());
+    let mut i = 0;
+    while i + N <= xs.len() {
+        acc = acc + Simd::from_slice(&xs[i..]);
+        i += N;
+    }
+    let mut total = acc.sum();
+    while i < xs.len() {
+        total = total + xs[i];
+        i += 1;
+    }
+    total
+}
+
+/// The dot product of `a` and `b`, which are as long as each other.
+pub fn dot<T: Lane + Add<Output = T> + Mul<Output = T>, const N: int>(a: &[T], b: &[T]) -> T {
+    assert(a.len() == b.len());
+    let mut acc: Simd<T, N> = Simd::splat(T::zero());
+    let mut i = 0;
+    while i + N <= a.len() {
+        let x: Simd<T, N> = Simd::from_slice(&a[i..]);
+        acc = acc + x * Simd::from_slice(&b[i..]);
+        i += N;
+    }
+    let mut total = acc.sum();
+    while i < a.len() {
+        total = total + a[i] * b[i];
+        i += 1;
+    }
+    total
+}
+
+/// `y` becomes `k·x + y`, element by element; `x` is as long as `y`.
+pub fn axpy<T: Lane + Add<Output = T> + Mul<Output = T>, const N: int>(k: T, x: &[T], y: &mut [T]) {
+    assert(x.len() == y.len());
+    let ks: Simd<T, N> = Simd::splat(k);
+    let mut i = 0;
+    while i + N <= y.len() {
+        let v = ks * Simd::from_slice(&x[i..]) + Simd::from_slice(&y[i..]);
+        v.write_to(&mut y[i..]);
+        i += N;
+    }
+    while i < y.len() {
+        y[i] = k * x[i] + y[i];
+        i += 1;
+    }
+}
+
+/// Each element of `xs` multiplied by `k`, in place.
+pub fn scale<T: Lane + Mul<Output = T>, const N: int>(k: T, xs: &mut [T]) {
+    let ks: Simd<T, N> = Simd::splat(k);
+    let mut i = 0;
+    while i + N <= xs.len() {
+        let v = ks * Simd::from_slice(&xs[i..]);
+        v.write_to(&mut xs[i..]);
+        i += N;
+    }
+    while i < xs.len() {
+        xs[i] = k * xs[i];
+        i += 1;
+    }
+}
+
+/// `out` becomes `a + b`, element by element; all three are as long as each other.
+pub fn add<T: Lane + Add<Output = T>, const N: int>(a: &[T], b: &[T], out: &mut [T]) {
+    assert(a.len() == b.len() && a.len() == out.len());
+    let mut i = 0;
+    while i + N <= out.len() {
+        let v: Simd<T, N> = Simd::from_slice(&a[i..]);
+        let v = v + Simd::from_slice(&b[i..]);
+        v.write_to(&mut out[i..]);
+        i += N;
+    }
+    while i < out.len() {
+        out[i] = a[i] + b[i];
+        i += 1;
+    }
+}

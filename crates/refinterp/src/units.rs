@@ -423,6 +423,25 @@ pub(crate) fn convert(
     if from == to {
         return Ok(v);
     }
+    // A `Simd`, lane by lane (`unit.simd.1`).
+    if let Value::Adt {
+        ty,
+        variant,
+        fields,
+    } = &v
+        && ty == "Simd"
+        && let Some(Value::Array(xs)) = fields.first()
+    {
+        let lanes = xs
+            .iter()
+            .map(|x| convert(p, x.clone(), from, to, point, range))
+            .collect::<Result<Vec<_>, _>>()?;
+        return Ok(Value::Adt {
+            ty: ty.clone(),
+            variant: variant.clone(),
+            fields: vec![Value::Array(lanes)],
+        });
+    }
     let v = settled(v);
     let factor = scale(p, from).div(scale(p, to));
     let off = if point {

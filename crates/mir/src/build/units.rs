@@ -33,6 +33,45 @@ impl Builder<'_> {
             Factor::Exact(1, 1) => None,
             f => Some(f),
         };
+        // A `Simd`, lane by lane: the prelude's `__simd_scale`, `__simd_divide` or
+        // `__simd_shift` of the lanes and the constant (`unit.simd.1`).
+        if let Some(lane) = self.items.simd_lane(&ty) {
+            let steps: Vec<(&str, Const)> = factor
+                .map(|f| match scale_step(&lane, f) {
+                    (BinaryOp::Div, c) => ("__simd_divide", c),
+                    (_, c) => ("__simd_scale", c),
+                })
+                .into_iter()
+                .chain(conv.offset.map(|o| ("__simd_shift", constant(&lane, o))))
+                .collect();
+            let Ty::Adt(_, _, args) = &ty else {
+                unreachable!("a `Simd`")
+            };
+            let n = steps.len();
+            for (k, (name, c)) in steps.into_iter().enumerate() {
+                let to = if k + 1 == n {
+                    dest
+                } else {
+                    self.temp(ty.clone())
+                };
+                let callee = moddil_sema::Callee::Fn {
+                    func: self.prelude_fn(name),
+                    args: args.to_vec(),
+                };
+                self.call_into(
+                    None,
+                    callee,
+                    Place::local(to),
+                    vec![value, Operand::Const(c)],
+                    range,
+                );
+                value = self.use_place(Place::local(to), &ty);
+            }
+            if n == 0 {
+                self.cfg.assign(dest, crate::Rvalue::Use(value));
+            }
+            return;
+        }
         let steps: Vec<(BinaryOp, Const)> = factor
             .map(|f| scale_step(&ty, f))
             .into_iter()

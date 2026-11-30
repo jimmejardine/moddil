@@ -1,0 +1,6 @@
+[mod]
+name = "simd_tests"
+edition = "2027"
+
+[dependencies]
+simd = { path = ".." }

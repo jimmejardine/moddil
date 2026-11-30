@@ -383,6 +383,8 @@ impl Checker<'_> {
                 continue;
             }
             let base = self.solver.deep(&p.base);
+            // A `Simd` converts lane by lane, as its lanes' type does (`unit.simd.1`).
+            let base = self.items.simd_lane(&base).unwrap_or(base);
             let conv = self.items.conversion(&from, &to, p.point);
             let identity = conv.factor == Factor::Exact(1, 1) && conv.offset.is_none();
             if identity {
@@ -454,7 +456,23 @@ enum MethodUnit {
     Plain,
 }
 
-fn method_unit(name: &str) -> Option<MethodUnit> {
+fn method_unit(name: &str, simd: bool) -> Option<MethodUnit> {
+    // A `Simd`'s own (`unit.simd.1`): a reduction or lane is in the unit, a comparison takes
+    // the other side in it, and a shuffle keeps it.
+    if simd {
+        match name {
+            "sum" | "min_lane" | "max_lane" => return Some(MethodUnit::Convert),
+            "eq" | "ne" | "lt" | "le" | "gt" | "ge" => return Some(MethodUnit::Ratio),
+            "reverse" | "rotate_left" | "rotate_right" | "wrapping_add" | "wrapping_sub" => {
+                return Some(MethodUnit::Keep);
+            }
+            "fract" | "round" | "to" | "checked_to" | "truncate" | "saturate" | "wrap" | "powi"
+            | "sin" | "cos" | "tan" | "atan2" | "is_nan" | "is_finite" | "signum" => {
+                return None;
+            }
+            _ => {}
+        }
+    }
     Some(match name {
         "abs" | "floor" | "ceil" | "trunc" | "fract" | "min" | "max" | "clamp" => MethodUnit::Keep,
         "round" | "to" | "checked_to" | "truncate" | "saturate" | "wrap" => MethodUnit::Convert,
@@ -519,6 +537,37 @@ impl Checker<'_> {
                 self.no_args(args);
                 self.out.unit_passthrough.insert(e, through);
                 return Some(Ty::quantity(b, v));
+            }
+            // A mask's `blend` (`unit.simd.1`): its operands are of the first's type, a
+            // quantity's unit included, so the second converts to the first's unit.
+            "blend" if u.is_one() && self.items.mask_len(&b).is_some() => {
+                let [first, second] = args else {
+                    return None;
+                };
+                let t = self.infer(*first);
+                let t = self.norm(&t);
+                let (lanes, _) = t.split_unit();
+                // As many lanes as the mask.
+                if let (Ty::Adt(_, _, xs), Some(n)) = (&lanes, self.items.mask_len(&b))
+                    && let Some(len) = xs.get(1)
+                {
+                    self.solver.unify(len, &n);
+                }
+                let t = self.norm(&t);
+                self.check(*second, &t);
+                let (func, mut targs) = self.items.inherent_method(&b, name)?;
+                targs.push(self.items.simd_lane(&lanes).unwrap_or(Ty::Error));
+                self.out
+                    .calls
+                    .insert(e, crate::check::Callee::Fn { func, args: targs });
+                self.out.adjusts.insert(
+                    e,
+                    crate::traits::Adjust {
+                        deref: through,
+                        autoref: None,
+                    },
+                );
+                return Some(t);
             }
             _ if u.is_one() => return None,
             // The quantity in another unit (`unit.to.1`), or its number in one (`unit.with.1`).
@@ -610,7 +659,8 @@ impl Checker<'_> {
             }
             _ => {}
         }
-        let Some(kind) = method_unit(name) else {
+        let simd = self.items.simd_lane(&b).is_some();
+        let Some(kind) = method_unit(name, simd) else {
             // A trait's method (`clone`, `cmp`) is the ordinary call's.
             if self
                 .solver
@@ -644,7 +694,13 @@ impl Checker<'_> {
             );
             return Some(Ty::Error);
         }
-        let Some(func) = self.items.builtin_method(&b, name) else {
+        // A number's method, or a `Simd`'s with the `Simd`'s own arguments first.
+        let found = if simd {
+            self.items.inherent_method(&b, name)
+        } else {
+            self.items.builtin_method(&b, name).map(|f| (f, Vec::new()))
+        };
+        let Some((func, parent)) = found else {
             for &a in args {
                 self.infer(a);
             }
@@ -655,7 +711,8 @@ impl Checker<'_> {
         let sig = &self.items.fns[func as usize];
         let own = sig.generics.params.len() - sig.generics.parent as usize;
         let self_kind = sig.self_kind;
-        let targs = self.own_args(given, own, name_range, name);
+        let mut targs = parent;
+        targs.extend(self.own_args(given, own, name_range, name));
         let (params, ret) = self.instantiate_sig(func, &targs, range);
         let q = Ty::quantity(b.clone(), u.clone());
         let lift = |t: &Ty| if *t == b { q.clone() } else { t.clone() };

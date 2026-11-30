@@ -141,6 +141,7 @@ projects! {
     text => "mods/text/tests",
     time => "mods/time/tests",
     units => "mods/units/tests",
+    simd => "mods/simd/tests",
     mandelbrot => "examples/mandelbrot",
     mandelbulb => "examples/mandelbulb",
     mandelbulb_web => "examples/mandelbulb/web",

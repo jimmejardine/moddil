@@ -1,0 +1,67 @@
+// covers: unit.simd.1
+
+dimension Length;
+dimension Time;
+dimension Temperature;
+
+unit m: Length;
+unit cm = m / 100;
+unit km = 1000 * m;
+unit s: Time;
+unit K: Temperature;
+unit degC = K + 273.15;
+
+test "a Simd of lengths converts lane by lane" {
+    let a: Simd<f64, 4>[m] = Simd::from_array([1.0, 2.0, 3.0, 4.0]).with_unit::<[m]>();
+    let b: Simd<f64, 4>[cm] = a;
+    b.value_in::<[cm]>().to_array()  // => [100.0, 200.0, 300.0, 400.0]
+    ;
+    let c: Simd<f64, 4>[km] = a;
+    c.value_in::<[km]>().to_array()  // => [0.001, 0.002, 0.003, 0.004]
+    ;
+    let i: Simd<int, 2>[m] = Simd::from_array([3, 4]).with_unit::<[m]>();
+    let j: Simd<int, 2>[cm] = i;
+    j.value_in::<[cm]>().to_array()  // => [300, 400]
+}
+
+test "lanes add in one unit and divide into another" {
+    let d: Simd<f32, 4>[m] = Simd::from_array([10.0, 20.0, 30.0, 40.0]).with_unit::<[m]>();
+    let more: Simd<f32, 4>[cm] = Simd::splat(50.0).with_unit::<[cm]>();
+    let total = d + more;
+    total.value_in::<[m]>().to_array()  // => [10.5, 20.5, 30.5, 40.5]
+    ;
+    let t: Simd<f32, 4>[s] = Simd::splat(2.0).with_unit::<[s]>();
+    let v = d / t;
+    v.value_in::<[m / s]>().to_array()  // => [5.0, 10.0, 15.0, 20.0]
+}
+
+test "a sum and a lane are in the unit, a comparison is a plain mask" {
+    let d: Simd<f64, 4>[m] = Simd::from_array([1.0, 2.0, 3.0, 4.0]).with_unit::<[m]>();
+    let total: f64[cm] = d.sum();
+    total  // => 1000.0
+    ;
+    d.max_lane().value_in::<[m]>()  // => 4.0
+    ;
+    let far: Simd<f64, 4>[cm] = Simd::splat(250.0).with_unit::<[cm]>();
+    d.gt(far).to_array()  // => [false, false, true, true]
+    ;
+    d.rotate_left(1).value_in::<[m]>().to_array()  // => [2.0, 3.0, 4.0, 1.0]
+    ;
+    let area = d * d;
+    area.sqrt().value_in::<[m]>().to_array()  // => [1.0, 2.0, 3.0, 4.0]
+}
+
+test "a mask blends quantities, in the first's unit" {
+    let d: Simd<f64, 4>[m] = Simd::from_array([1.0, 2.0, 3.0, 4.0]).with_unit::<[m]>();
+    let cap: Simd<f64, 4>[cm] = Simd::splat(250.0).with_unit::<[cm]>();
+    let capped = d
+        .gt(cap)
+        .blend(cap, d);
+    capped.value_in::<[m]>().to_array()  // => [1.0, 2.0, 2.5, 2.5]
+}
+
+test "points of an affine unit convert with the offset" {
+    let c: Simd<f64, 2>[degC] = Simd::from_array([0.0, 100.0]).with_unit::<[degC]>();
+    let k: Simd<f64, 2>[K] = c;
+    k.value_in::<[K]>().to_array()  // => [273.15, 373.15]
+}

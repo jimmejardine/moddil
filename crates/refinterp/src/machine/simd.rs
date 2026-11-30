@@ -468,20 +468,24 @@ impl Machine<'_> {
                 Value::Tuple(vec![simd(a.to_vec()), simd(b.to_vec())])
             }
             "blend" => {
+                // Quantities (`unit.simd.1`): the second in the first's unit, and the result.
+                let (a, ua) = crate::units::split(self.target(args[1].clone()));
+                let (b, ub) = crate::units::split(self.target(args[2].clone()));
+                let b = crate::units::convert(self.program, b, &ub, &ua, false, range)?;
                 let n = self
                     .known_len(&args[0])
-                    .or(self.known_len(&args[1]))
-                    .or(self.known_len(&args[2]))
+                    .or(self.known_len(&a))
+                    .or(self.known_len(&b))
                     .or(n_here);
                 let m = self.lanes_n(&args[0], n, range)?;
-                let xs = self.lanes_n(&args[1], n, range)?;
-                let ys = self.lanes_n(&args[2], n, range)?;
+                let xs = self.lanes_n(&a, n, range)?;
+                let ys = self.lanes_n(&b, n, range)?;
                 let out = m
                     .into_iter()
                     .zip(xs.into_iter().zip(ys))
                     .map(|(c, (x, y))| if c == Value::Bool(true) { x } else { y })
                     .collect();
-                simd(out)
+                crate::units::quantity(simd(out), ua)
             }
             "mask_splat" => match n_here {
                 Some(n) => mask(vec![args[0] == Value::Bool(true); n]),

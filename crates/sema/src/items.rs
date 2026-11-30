@@ -1124,6 +1124,28 @@ impl ItemTree {
             .find(|&m| self.fns[m as usize].name == name)
     }
 
+    /// The lane count of `ty`, if it is the prelude's `Mask<N>` (`simd.mask.1`).
+    pub fn mask_len(&self, ty: &Ty) -> Option<Ty> {
+        let Ty::Adt(a, _, args) = ty else {
+            return None;
+        };
+        let def = &self.adts[*a as usize];
+        (def.src == Src::Prelude && def.name == "Mask")
+            .then(|| args.first().cloned())
+            .flatten()
+    }
+
+    /// The lane type of `ty`, if it is the prelude's `Simd<T, N>` (`simd.type.1`).
+    pub fn simd_lane(&self, ty: &Ty) -> Option<Ty> {
+        let Ty::Adt(a, _, args) = ty else {
+            return None;
+        };
+        let def = &self.adts[*a as usize];
+        (def.src == Src::Prelude && def.name == "Simd")
+            .then(|| args.first().cloned())
+            .flatten()
+    }
+
     /// The prelude's inherent method `name` of the struct or enum `ty` is an instance of, with
     /// the type arguments it is called with: `Vec::as_slice` for a `Vec<int>`.
     pub fn inherent_method(&self, ty: &Ty, name: &str) -> Option<(u32, Vec<Ty>)> {
