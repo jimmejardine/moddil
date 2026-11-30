@@ -87,7 +87,8 @@ impl<'a> Natives<'a> {
                 if self.items.adts[*a as usize].src == Src::Prelude
                     && matches!(self.items.adts[*a as usize].name.as_str(), "Simd" | "Mask") =>
             {
-                return self.simd(name, args, type_args, stack);
+                let mask = self.items.adts[*a as usize].name == "Mask";
+                return self.simd(name, mask, args, type_args, stack);
             }
             // A byte of the text (`text.string.inline.1`).
             (Ty::Str, "byte_at") => {

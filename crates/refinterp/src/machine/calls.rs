@@ -237,6 +237,8 @@ impl Machine<'_> {
         args: Vec<Value>,
         range: TextRange,
     ) -> Eval {
+        // A `Simd::splat(x)` beside a `Simd` takes its lane count (`simd.make.1`).
+        let args = self.simd_settle(args);
         let head = self.target(args[0].clone()).head();
         // A borrow compares as what it points to (`trait.borrow.eq.1`): each argument, a borrow
         // of a borrow, read once.

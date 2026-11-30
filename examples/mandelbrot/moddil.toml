@@ -1,0 +1,10 @@
+[mod]
+name = "mandelbrot"
+edition = "2027"
+
+[[exe]]
+name = "mandelbrot"
+main = "src/main.moddil"
+
+[dependencies]
+moddil = { path = "../../mods/moddil" }

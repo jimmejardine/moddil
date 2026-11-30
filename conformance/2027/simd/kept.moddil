@@ -1,0 +1,79 @@
+// covers: simd.ops.1, simd.mask.1, simd.reduce.1
+
+fn scaled(a: Simd<f32, 8>, k: f32) -> Simd<f32, 8> {
+    let s: Simd<f32, 8> = Simd::splat(k);
+    a * s
+}
+
+fn clamped_sum(a: Simd<i16, 8>, lo: i16, hi: i16) -> i16 {
+    let low: Simd<i16, 8> = Simd::splat(lo);
+    let high: Simd<i16, 8> = Simd::splat(hi);
+    let a = a
+        .lt(low)
+        .blend(low, a);
+    let a = a
+        .gt(high)
+        .blend(high, a);
+    a.sum()
+}
+
+test "values pass to functions and come back" {
+    let a: Simd<f32, 8> = Simd::from_array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]);
+    let b = scaled(a, 0.5);
+    let c = scaled(b, 4.0) - a;
+    c.to_array()  // => [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+    ;
+    let x: Simd<i16, 8> = Simd::from_array([-50, -5, 0, 5, 50, 500, -500, 7]);
+    clamped_sum(x, -10, 10)  // => 7
+}
+
+test "a loop keeps its lanes" {
+    let mut acc: Simd<f64, 4> = Simd::splat(0.0);
+    let step: Simd<f64, 4> = Simd::from_array([0.5, 1.0, 1.5, 2.0]);
+    let mut i = 0;
+    while i < 10 {
+        acc = acc + step;
+        i += 1;
+    }
+    acc.to_array()  // => [5.0, 10.0, 15.0, 20.0]
+    ;
+    acc.sum()  // => 50.0
+}
+
+test "byte lanes compare and select" {
+    let a: Simd<u8, 16> = Simd::from_array([0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150]);
+    let m = a.ge(Simd::splat(100));
+    m.count()  // => 6
+    ;
+    let b = m.blend(Simd::splat(1), Simd::splat(0));
+    b.sum()  // => 6
+    ;
+    let c: Simd<i8, 16> = Simd::splat(-3);
+    c.lt(Simd::splat(0)).all()  // => true
+}
+
+test "float lanes select by a comparison" {
+    let a: Simd<f32, 8> = Simd::from_array([1.0, -2.0, 3.0, -4.0, 5.0, -6.0, 7.0, -8.0]);
+    let zero: Simd<f32, 8> = Simd::splat(0.0);
+    let pos = a
+        .gt(zero)
+        .blend(a, zero);
+    pos.sum()  // => 16.0
+    ;
+    let wide: Simd<f64, 4> = Simd::from_array([1.0, -2.0, 3.0, -4.0]);
+    wide
+        .lt(Simd::splat(0.0))
+        .blend(Simd::splat(0.0), wide)
+        .to_array()  // => [1.0, 0.0, 3.0, 0.0]
+}
+
+test "a lane in a loop traps when it overflows" {
+    let mut a: Simd<i32, 4> = Simd::splat(2147483600);
+    let one: Simd<i32, 4> = Simd::splat(10);
+    let mut i = 0;
+    while i < 10 {
+        a = a + one  //~ trap
+        ;
+        i += 1;
+    }
+}

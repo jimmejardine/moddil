@@ -5,11 +5,16 @@
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use cranelift_module::Module;
-use moddil_mir::{BinOp, Operand, TrapClass};
-use moddil_sema::{Num, Ty};
+use std::collections::{HashMap, HashSet};
+
+use moddil_mir::{BinOp, Operand, Place, Rvalue, Statement, Terminator, TrapClass};
+use moddil_sema::{Num, Src, Ty};
 use moddil_syntax::TextRange;
 
-use super::{Lower, PlaceRef, Val, clif_type, is_float, signed};
+use super::{Lower, PlaceRef, Val, clif_type, is_float, rvalue_operands, signed};
+
+#[path = "simd_vector.rs"]
+mod vector;
 
 /// A `Simd`'s lane type and lane count, from the call's type arguments.
 fn lane_type(targs: &[Ty]) -> Result<(Ty, usize), String> {
@@ -29,6 +34,112 @@ fn lane_type(targs: &[Ty]) -> Result<(Ty, usize), String> {
 }
 
 impl<M: Module> Lower<'_, '_, '_, M> {
+    /// For a `Simd` whose lanes fill 128-bit vectors exactly: the vector type, and how many.
+    fn vector_shape(&self, ty: &Ty) -> Option<(ir::Type, usize)> {
+        let Ty::Adt(a, _, args) = ty else {
+            return None;
+        };
+        let def = &self.c.items.adts[*a as usize];
+        if def.src != Src::Prelude || def.name != "Simd" {
+            return None;
+        }
+        let (t, n) = lane_type(args).ok()?;
+        let vt = vector::vector_of(clif_type(&t).ok()??)?;
+        let per = vt.lane_count() as usize;
+        (n > 0 && n % per == 0).then_some((vt, n / per))
+    }
+
+    /// The `Simd` locals kept in vector variables: those whose lanes fill whole vectors, that
+    /// are not the result, and that are only ever used whole: never borrowed,
+    /// projected into, dropped, or assigned but by a copy or a call.
+    pub(super) fn vector_locals(
+        &self,
+        borrowed: &HashSet<u32>,
+    ) -> HashMap<usize, (ir::Type, usize)> {
+        let mut out = HashMap::new();
+        for i in 1..self.tys.len() {
+            if !borrowed.contains(&(i as u32))
+                && !(self.closure && i == 1)
+                && let Some(shape) = self.vector_shape(&self.tys[i])
+            {
+                out.insert(i, shape);
+            }
+        }
+        if out.is_empty() {
+            return out;
+        }
+        let mut bad: HashSet<usize> = HashSet::new();
+        let part = |p: &Place, bad: &mut HashSet<usize>| {
+            if !p.projection.is_empty() {
+                bad.insert(p.local.index());
+            }
+        };
+        let operand = |o: &Operand, bad: &mut HashSet<usize>| {
+            if let Operand::Copy(p) | Operand::Move(p) = o {
+                part(p, bad);
+            }
+        };
+        for bb in &self.body.blocks {
+            for st in &bb.statements {
+                match st {
+                    Statement::Assign(p, r) => {
+                        part(p, &mut bad);
+                        if !matches!(r, Rvalue::Use(_)) {
+                            bad.insert(p.local.index());
+                        }
+                        rvalue_operands(r, &mut |o| operand(o, &mut bad));
+                        match r {
+                            Rvalue::Discriminant(q)
+                            | Rvalue::ErrorIs(q, _)
+                            | Rvalue::Ref(_, q)
+                            | Rvalue::InBounds(_, q)
+                            | Rvalue::Len(q)
+                            | Rvalue::SpanOk(_, _, q) => {
+                                bad.insert(q.local.index());
+                            }
+                            _ => {}
+                        }
+                    }
+                    Statement::Assert { cond, parts, .. } => {
+                        operand(cond, &mut bad);
+                        for p in parts {
+                            part(&p.value, &mut bad);
+                        }
+                    }
+                    Statement::Observe { value, .. } => operand(value, &mut bad),
+                    Statement::Read(p) | Statement::AllocTaint { place: p, .. } => {
+                        bad.insert(p.local.index());
+                    }
+                    Statement::StorageDead(_) => {}
+                }
+            }
+            match &bb.terminator {
+                Terminator::SwitchBool { cond, .. } => operand(cond, &mut bad),
+                Terminator::Fail(o) => operand(o, &mut bad),
+                Terminator::Call {
+                    args,
+                    dest,
+                    on_error,
+                    ..
+                } => {
+                    for a in args {
+                        operand(a, &mut bad);
+                    }
+                    part(dest, &mut bad);
+                    if let Some((p, _)) = on_error {
+                        bad.insert(p.local.index());
+                    }
+                }
+                Terminator::Drop { place, .. } => {
+                    bad.insert(place.local.index());
+                }
+                _ => {}
+            }
+        }
+        out.retain(|i, _| !bad.contains(i));
+        out
+    }
+
     /// The address of a `Simd` or `Mask` operand: its value's, or what a borrow of one points
     /// to.
     fn simd_addr(&mut self, o: &Operand) -> Result<ir::Value, String> {
@@ -121,10 +232,106 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         })
     }
 
+    /// A `Mask`'s `!`, `and`, `or`, `any`, `all` or `count`, on its lanes' bytes (each 0 or 1)
+    /// eight at a time.
+    fn mask_words(
+        &mut self,
+        name: &str,
+        n: usize,
+        args: &[Operand],
+        d: &PlaceRef,
+    ) -> Result<(), String> {
+        let mut words = Vec::new();
+        let mut at = 0;
+        while n - at >= 8 {
+            words.push((at as i32, types::I64));
+            at += 8;
+        }
+        for (w, t) in [(4, types::I32), (2, types::I16), (1, types::I8)] {
+            if n - at >= w {
+                words.push((at as i32, t));
+                at += w;
+            }
+        }
+        // A word whose every byte is 1.
+        let ones = |t: ir::Type| (0x0101_0101_0101_0101u64 >> (64 - t.bits())) as i64;
+        let a = self.simd_addr(&args[0])?;
+        let b = match name {
+            "and" | "or" => Some(self.simd_addr(&args[1])?),
+            _ => None,
+        };
+        let mut acc: Option<ir::Value> = None;
+        let mut out = Vec::new();
+        for (off, t) in words {
+            let x = self.load_lane(t, a, off);
+            match name {
+                "mask_not" => {
+                    let k = self.b.ins().iconst(t, ones(t));
+                    out.push((off, self.b.ins().bxor(x, k)));
+                }
+                "and" | "or" => {
+                    let y = self.load_lane(t, b.expect("two masks"), off);
+                    let v = if name == "and" {
+                        self.b.ins().band(x, y)
+                    } else {
+                        self.b.ins().bor(x, y)
+                    };
+                    out.push((off, v));
+                }
+                "any" => {
+                    let x = if t == types::I64 {
+                        x
+                    } else {
+                        self.b.ins().uextend(types::I64, x)
+                    };
+                    acc = Some(match acc {
+                        Some(s) => self.b.ins().bor(s, x),
+                        None => x,
+                    });
+                }
+                "all" => {
+                    let full = self.b.ins().icmp_imm_s(IntCC::Equal, x, ones(t));
+                    acc = Some(match acc {
+                        Some(s) => self.b.ins().band(s, full),
+                        None => full,
+                    });
+                }
+                _ => {
+                    let c = self.b.ins().popcnt(x);
+                    let c = if t == types::I64 {
+                        c
+                    } else {
+                        self.b.ins().uextend(types::I64, c)
+                    };
+                    acc = Some(match acc {
+                        Some(s) => self.b.ins().iadd(s, c),
+                        None => c,
+                    });
+                }
+            }
+        }
+        match name {
+            "any" => {
+                let s = acc.expect("a lane");
+                let v = self.b.ins().icmp_imm_s(IntCC::NotEqual, s, 0);
+                self.write(d, Val::Scalar(v))
+            }
+            "all" | "count" => self.write(d, Val::Scalar(acc.expect("a lane"))),
+            _ => {
+                let dst = self.addr_of(d)?;
+                for (off, v) in out {
+                    self.store_lane(v, dst, off);
+                }
+                Ok(())
+            }
+        }
+    }
+
     /// `Simd`'s and `Mask`'s built-in functions.
     pub(super) fn simd(
         &mut self,
         name: &str,
+        mask: bool,
         targs: &[Ty],
         args: &[Operand],
         d: &PlaceRef,
@@ -137,6 +344,25 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         let lanes = |this: &mut Self, base: ir::Value| -> Vec<ir::Value> {
             (0..n).map(|i| this.load_lane(lt, base, at(i))).collect()
         };
+        // An operator's method is the lane-wise operation; a `Mask`'s `splat` and `!` are its
+        // own.
+        let name = match (name, mask) {
+            ("add", _) => "lane_add",
+            ("sub", _) => "lane_sub",
+            ("mul", _) => "lane_mul",
+            ("div", _) => "lane_div",
+            ("rem", _) => "lane_rem",
+            ("neg", _) => "lane_neg",
+            ("splat", true) => "mask_splat",
+            ("not", true) => "mask_not",
+            (name, _) => name,
+        };
+        if matches!(name, "mask_not" | "and" | "or" | "any" | "all" | "count") {
+            return self.mask_words(name, n, args, d);
+        }
+        if self.simd_vector(name, &t, lt, n, args, d, range)? {
+            return Ok(());
+        }
         match name {
             "mask_splat" => {
                 let x = self.value(&args[0])?;
@@ -340,7 +566,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     self.store_lane(x, dst, at(i));
                 }
             }
-            "select" => {
+            "blend" => {
                 let m = self.simd_addr(&args[0])?;
                 let (a, b) = (self.simd_addr(&args[1])?, self.simd_addr(&args[2])?);
                 let xs = lanes(self, a);

@@ -23,6 +23,9 @@ use wasm_encoder::{BlockType, Instruction as I, MemArg, ValType};
 
 use crate::cfg::{self, Exit};
 
+#[path = "clif_simd.rs"]
+mod simd;
+
 /// The shadow stack's pointer (mutable).
 pub(crate) const SP: u32 = 0;
 /// The lowest address the shadow stack may reach.
@@ -78,6 +81,8 @@ pub(crate) fn vals(t: Type) -> Result<&'static [ValType], String> {
         types::I128 => &[ValType::I64, ValType::I64],
         types::F32 => &[ValType::F32],
         types::F64 => &[ValType::F64],
+        // A 128-bit vector (`simd.*`).
+        t if t.is_vector() && t.bits() == 128 => &[ValType::V128],
         t => return Err(format!("a value of Cranelift type `{t}`")),
     })
 }
@@ -361,6 +366,9 @@ impl Translator<'_> {
             .map(|v| dfg.resolve_aliases(*v))
             .collect();
         let rty = results.first().map(|r| self.ty(*r));
+        if rty.is_some_and(|t| t.is_vector()) || args.iter().any(|a| self.ty(*a).is_vector()) {
+            return self.vector_inst(op, data, &args, &results);
+        }
         match (op, data) {
             (Opcode::Nop, _) => {}
             (Opcode::Iconst, InstructionData::UnaryImm { imm, .. }) => {

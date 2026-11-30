@@ -99,6 +99,7 @@ impl Natives<'_> {
     pub(super) fn simd(
         &self,
         name: &str,
+        mask: bool,
         args: &[Value],
         type_args: &[Ty],
         stack: &mut Stack<'_>,
@@ -131,7 +132,39 @@ impl Natives<'_> {
                 .collect();
             self.mask_value(out)
         };
+        // The operators' methods are the lane-wise ones, and a `Mask`'s `splat` and `!` its own.
+        let name = match (name, mask) {
+            ("add", _) => "lane_add",
+            ("sub", _) => "lane_sub",
+            ("mul", _) => "lane_mul",
+            ("div", _) => "lane_div",
+            ("rem", _) => "lane_rem",
+            ("neg", _) => "lane_neg",
+            ("splat", true) => "mask_splat",
+            ("not", true) => "mask_not",
+            (name, _) => name,
+        };
+        let bools = |i: usize, stack: &Stack<'_>| -> Vec<bool> {
+            lanes(i, stack)
+                .into_iter()
+                .map(|b| b == Value::Bool(true))
+                .collect()
+        };
         Ok(match name {
+            "mask_not" => self.mask_value(bools(0, stack).into_iter().map(|b| !b).collect()),
+            "and" | "or" => {
+                let (a, b) = (bools(0, stack), bools(1, stack));
+                let and = name == "and";
+                let out = a
+                    .into_iter()
+                    .zip(b)
+                    .map(|(x, y)| if and { x && y } else { x || y })
+                    .collect();
+                self.mask_value(out)
+            }
+            "any" => Value::Bool(bools(0, stack).into_iter().any(|b| b)),
+            "all" => Value::Bool(bools(0, stack).into_iter().all(|b| b)),
+            "count" => Value::Int(bools(0, stack).into_iter().filter(|b| *b).count() as i64),
             "splat" => self.simd_value(vec![args[0].clone(); n]),
             "mask_splat" => self.mask_value(vec![args[0] == Value::Bool(true); n]),
             "from_slice" => {
@@ -274,7 +307,7 @@ impl Natives<'_> {
                     self.simd_value(y.to_vec()),
                 ])
             }
-            "select" => {
+            "blend" => {
                 let m = lanes(0, stack);
                 let (a, b) = (lanes(1, stack), lanes(2, stack));
                 let out = m

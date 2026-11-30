@@ -1,0 +1,485 @@
+//! The operations of `Simd` that use 128-bit vector instructions (`simd.*`): loads and stores,
+//! `splat`, float `+ - * /`, `-`, `abs` and `sqrt`, integer `+ -` (checked, or wrapping), and
+//! the first steps of `sum` and of a float `product`. Each gives the bits the lane-by-lane
+//! meaning gives: an integer lane's overflow is found in the vector and traps, and a reduction
+//! adds the same lanes together, in the same order. Lanes past the last whole 128 bits are
+//! done one by one.
+
+use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
+use cranelift_codegen::ir::{self, InstBuilder, types};
+use cranelift_frontend::Variable;
+use cranelift_module::Module;
+use moddil_mir::{BinOp, Operand, TrapClass};
+use moddil_sema::Ty;
+use moddil_syntax::TextRange;
+
+use super::super::{Loc, Lower, PlaceRef, is_float, signed};
+
+/// The 128-bit vector of lanes of type `lt`.
+pub(in super::super) fn vector_of(lt: ir::Type) -> Option<ir::Type> {
+    Some(match lt {
+        types::I8 => types::I8X16,
+        types::I16 => types::I16X8,
+        types::I32 => types::I32X4,
+        types::I64 => types::I64X2,
+        types::F32 => types::F32X4,
+        types::F64 => types::F64X2,
+        _ => return None,
+    })
+}
+
+/// Flags of a `bitcast` between vectors of different lanes: their bytes, in little-endian order.
+fn little() -> ir::MemFlagsData {
+    ir::MemFlagsData::new().with_endianness(ir::Endianness::Little)
+}
+
+/// Memory flags of a vector load or store: the lanes are aligned as one lane is, not as the
+/// vector.
+fn flags() -> ir::MemFlagsData {
+    ir::MemFlagsData::new().with_notrap()
+}
+
+/// Where a `Simd`'s lanes are: in memory, or in vector variables, a 128-bit chunk each.
+enum Lanes {
+    Mem(ir::Value),
+    Vars(Vec<Variable>),
+}
+
+impl<M: Module> Lower<'_, '_, '_, M> {
+    /// Where operand `o`'s lanes are.
+    fn lanes_in(&mut self, o: &Operand) -> Result<Lanes, String> {
+        if let Operand::Copy(p) | Operand::Move(p) = o
+            && p.projection.is_empty()
+            && let Loc::Vecs { vars, .. } = &self.locs[p.local.index()]
+        {
+            return Ok(Lanes::Vars(vars.clone()));
+        }
+        Ok(Lanes::Mem(self.simd_addr(o)?))
+    }
+
+    /// Where the lanes written to `d` go.
+    fn lanes_out(&self, d: &PlaceRef) -> Result<Lanes, String> {
+        if let Some(i) = d.vecs
+            && let Loc::Vecs { vars, .. } = &self.locs[i]
+        {
+            return Ok(Lanes::Vars(vars.clone()));
+        }
+        Ok(Lanes::Mem(self.addr_of(d)?))
+    }
+
+    /// Chunk `j` of `l`, a vector of `vt`.
+    fn chunk(&mut self, l: &Lanes, vt: ir::Type, j: usize) -> ir::Value {
+        match l {
+            Lanes::Vars(vs) => self.b.use_var(vs[j]),
+            Lanes::Mem(a) => self.b.ins().load(vt, flags(), *a, (j * 16) as i32),
+        }
+    }
+
+    fn put_chunk(&mut self, l: &Lanes, j: usize, v: ir::Value) {
+        match l {
+            Lanes::Vars(vs) => self.b.def_var(vs[j], v),
+            Lanes::Mem(a) => {
+                self.b.ins().store(flags(), v, *a, (j * 16) as i32);
+            }
+        }
+    }
+
+    /// Lane `i` of `l`, whose chunks are vectors of `vt`.
+    fn lane_at(&mut self, l: &Lanes, vt: ir::Type, i: usize) -> ir::Value {
+        let per = vt.lane_count() as usize;
+        match l {
+            Lanes::Vars(vs) => {
+                let c = self.b.use_var(vs[i / per]);
+                self.b.ins().extractlane(c, (i % per) as u8)
+            }
+            Lanes::Mem(a) => {
+                let lt = vt.lane_type();
+                self.load_lane(lt, *a, (i as u32 * lt.bytes()) as i32)
+            }
+        }
+    }
+
+    fn put_lane(&mut self, l: &Lanes, vt: ir::Type, i: usize, v: ir::Value) {
+        let per = vt.lane_count() as usize;
+        match l {
+            Lanes::Vars(vs) => {
+                let c = self.b.use_var(vs[i / per]);
+                let c = self.b.ins().insertlane(c, v, (i % per) as u8);
+                self.b.def_var(vs[i / per], c);
+            }
+            Lanes::Mem(a) => {
+                let lt = vt.lane_type();
+                self.store_lane(v, *a, (i as u32 * lt.bytes()) as i32);
+            }
+        }
+    }
+}
+
+impl<M: Module> Lower<'_, '_, '_, M> {
+    /// Whether any lane of integer vector `ov` (of `vt`) is negative: its sign bit set.
+    fn any_negative(&mut self, vt: ir::Type, ov: ir::Value) -> ir::Value {
+        let zero = self.b.ins().iconst(vt.lane_type(), 0);
+        let zero = self.b.ins().splat(vt, zero);
+        let neg = self.b.ins().icmp(IntCC::SignedLessThan, ov, zero);
+        self.b.ins().vany_true(neg)
+    }
+
+    /// `a + b` or `a - b` of integer vectors of `vt`, trapping if a lane overflows unless
+    /// `wrapping`.
+    #[allow(clippy::too_many_arguments)]
+    fn vector_int(
+        &mut self,
+        op: BinOp,
+        t: &Ty,
+        vt: ir::Type,
+        a: ir::Value,
+        b: ir::Value,
+        wrapping: bool,
+        range: TextRange,
+    ) -> Result<ir::Value, String> {
+        let r = if op == BinOp::Add {
+            self.b.ins().iadd(a, b)
+        } else {
+            self.b.ins().isub(a, b)
+        };
+        if wrapping {
+            return Ok(r);
+        }
+        let any = if signed(t) {
+            // A signed lane overflows when the result's sign differs from what the operands'
+            // signs make it: `(a ^ r) & (b ^ r)` for `+`, `(a ^ b) & (a ^ r)` for `-`.
+            let ar = self.b.ins().bxor(a, r);
+            let other = if op == BinOp::Add {
+                self.b.ins().bxor(b, r)
+            } else {
+                self.b.ins().bxor(a, b)
+            };
+            let ov = self.b.ins().band(ar, other);
+            self.any_negative(vt, ov)
+        } else {
+            // An unsigned lane overflows when `a + b < a`, or `a < b` for `a - b`: compared
+            // with the sign bits flipped, as signed numbers.
+            let lane = vt.lane_type();
+            let min = self
+                .b
+                .ins()
+                .iconst(lane, (1i64 << (lane.bits() - 1)).wrapping_neg());
+            let min = self.b.ins().splat(vt, min);
+            let (x, y) = if op == BinOp::Add { (r, a) } else { (a, b) };
+            let x = self.b.ins().bxor(x, min);
+            let y = self.b.ins().bxor(y, min);
+            let below = self.b.ins().icmp(IntCC::SignedLessThan, x, y);
+            self.b.ins().vany_true(below)
+        };
+        let ok = self.b.ins().icmp_imm_s(IntCC::Equal, any, 0);
+        self.check(ok, TrapClass::Overflow, range)?;
+        Ok(r)
+    }
+
+    /// Lanes `x op y` of vectors of `vt` compared, as a mask's bytes (each 0 or 1) written at
+    /// `dst + off`: `vt`'s lanes are 8, 16 or 32 bits.
+    #[allow(clippy::too_many_arguments)]
+    fn vector_compare(
+        &mut self,
+        op: BinOp,
+        t: &Ty,
+        vt: ir::Type,
+        x: ir::Value,
+        y: ir::Value,
+        dst: ir::Value,
+        off: i32,
+    ) {
+        let c = if is_float(t) {
+            let cc = match op {
+                BinOp::Eq => FloatCC::Equal,
+                BinOp::Ne => FloatCC::NotEqual,
+                BinOp::Lt => FloatCC::LessThan,
+                BinOp::Le => FloatCC::LessThanOrEqual,
+                BinOp::Gt => FloatCC::GreaterThan,
+                _ => FloatCC::GreaterThanOrEqual,
+            };
+            self.b.ins().fcmp(cc, x, y)
+        } else {
+            let s = signed(t);
+            let cc = match op {
+                BinOp::Eq => IntCC::Equal,
+                BinOp::Ne => IntCC::NotEqual,
+                BinOp::Lt if s => IntCC::SignedLessThan,
+                BinOp::Le if s => IntCC::SignedLessThanOrEqual,
+                BinOp::Gt if s => IntCC::SignedGreaterThan,
+                BinOp::Ge if s => IntCC::SignedGreaterThanOrEqual,
+                BinOp::Lt => IntCC::UnsignedLessThan,
+                BinOp::Le => IntCC::UnsignedLessThanOrEqual,
+                BinOp::Gt => IntCC::UnsignedGreaterThan,
+                _ => IntCC::UnsignedGreaterThanOrEqual,
+            };
+            self.b.ins().icmp(cc, x, y)
+        };
+        // A true lane is all ones, -1: negated, 1.
+        let ones = self.b.ins().ineg(c);
+        match vt.lane_bits() {
+            8 => {
+                self.b.ins().store(flags(), ones, dst, off);
+            }
+            16 => {
+                let bytes = self.b.ins().snarrow(ones, ones);
+                let w = self.b.ins().bitcast(types::I64X2, little(), bytes);
+                let w = self.b.ins().extractlane(w, 0);
+                self.b.ins().store(flags(), w, dst, off);
+            }
+            _ => {
+                let halves = self.b.ins().snarrow(ones, ones);
+                let bytes = self.b.ins().snarrow(halves, halves);
+                let w = self.b.ins().bitcast(types::I32X4, little(), bytes);
+                let w = self.b.ins().extractlane(w, 0);
+                self.b.ins().store(flags(), w, dst, off);
+            }
+        }
+    }
+
+    /// A mask's bytes at `m + off`, one for each lane of `vt` (8, 16 or 32 bits), as an integer
+    /// vector of `vt`'s shape whose lanes are all ones where the byte is 1.
+    fn vector_mask(&mut self, vt: ir::Type, m: ir::Value, off: i32) -> ir::Value {
+        let bytes = match vt.lane_bits() {
+            8 => self.b.ins().load(types::I8X16, flags(), m, off),
+            16 => {
+                let w = self.b.ins().load(types::I64, flags(), m, off);
+                let v = self.b.ins().splat(types::I64X2, w);
+                self.b.ins().bitcast(types::I8X16, little(), v)
+            }
+            _ => {
+                let w = self.b.ins().load(types::I32, flags(), m, off);
+                let v = self.b.ins().splat(types::I32X4, w);
+                self.b.ins().bitcast(types::I8X16, little(), v)
+            }
+        };
+        let wide = match vt.lane_bits() {
+            8 => bytes,
+            16 => self.b.ins().swiden_low(bytes),
+            _ => {
+                let h = self.b.ins().swiden_low(bytes);
+                self.b.ins().swiden_low(h)
+            }
+        };
+        self.b.ins().ineg(wide)
+    }
+
+    /// `name` in vector instructions, if it is one of those that use them: whether it was.
+    #[allow(clippy::too_many_arguments)]
+    pub(in super::super) fn simd_vector(
+        &mut self,
+        name: &str,
+        t: &Ty,
+        lt: ir::Type,
+        n: usize,
+        args: &[Operand],
+        d: &PlaceRef,
+        range: TextRange,
+    ) -> Result<bool, String> {
+        let Some(vt) = vector_of(lt) else {
+            return Ok(false);
+        };
+        let float = is_float(t);
+        let per = vt.lane_count() as usize;
+        let chunks = n / per;
+        let binary = match name {
+            "lane_add" if float => Some((BinOp::Add, false)),
+            "lane_sub" if float => Some((BinOp::Sub, false)),
+            "lane_mul" if float => Some((BinOp::Mul, false)),
+            "lane_div" if float => Some((BinOp::Div, false)),
+            "lane_add" => Some((BinOp::Add, false)),
+            "lane_sub" => Some((BinOp::Sub, false)),
+            "wrapping_add" if !float => Some((BinOp::Add, true)),
+            "wrapping_sub" if !float => Some((BinOp::Sub, true)),
+            _ => None,
+        };
+        let unary = float && matches!(name, "lane_neg" | "abs" | "sqrt");
+        let reduce = match name {
+            "sum" => Some(BinOp::Add),
+            "product" if float => Some(BinOp::Mul),
+            _ => None,
+        };
+        let compare = match name {
+            "eq" => Some(BinOp::Eq),
+            "ne" => Some(BinOp::Ne),
+            "lt" => Some(BinOp::Lt),
+            "le" => Some(BinOp::Le),
+            "gt" => Some(BinOp::Gt),
+            "ge" => Some(BinOp::Ge),
+            _ => None,
+        };
+        // Comparisons and `blend` move between lanes and a mask's bytes, which WASM cannot
+        // narrow 64-bit lanes to: those stay lane by lane.
+        let masked = (compare.is_some() || name == "blend") && lt.bits() <= 32;
+        if chunks == 0
+            || (binary.is_none() && !unary && reduce.is_none() && !masked && name != "splat")
+        {
+            return Ok(false);
+        }
+        if masked {
+            let (m, a, b) = if name == "blend" {
+                (
+                    Some(self.simd_addr(&args[0])?),
+                    self.lanes_in(&args[1])?,
+                    self.lanes_in(&args[2])?,
+                )
+            } else {
+                (None, self.lanes_in(&args[0])?, self.lanes_in(&args[1])?)
+            };
+            let mut out = Vec::new();
+            for j in 0..chunks {
+                let x = self.chunk(&a, vt, j);
+                let y = self.chunk(&b, vt, j);
+                match (compare, m) {
+                    (Some(op), _) => {
+                        let dst = self.addr_of(d)?;
+                        self.vector_compare(op, t, vt, x, y, dst, (j * per) as i32);
+                    }
+                    (None, Some(m)) => {
+                        let mask = self.vector_mask(vt, m, (j * per) as i32);
+                        let mask = if vt.lane_type().is_float() {
+                            self.b.ins().bitcast(vt, ir::MemFlagsData::new(), mask)
+                        } else {
+                            mask
+                        };
+                        out.push(self.b.ins().bitselect(mask, x, y));
+                    }
+                    _ => unreachable!("a comparison or a blend"),
+                }
+            }
+            let mut tail = Vec::new();
+            for i in chunks * per..n {
+                let x = self.lane_at(&a, vt, i);
+                let y = self.lane_at(&b, vt, i);
+                match (compare, m) {
+                    (Some(op), _) => {
+                        let c = self.binary(op, t, x, y)?;
+                        let dst = self.addr_of(d)?;
+                        self.store_lane(c, dst, i as i32);
+                    }
+                    (None, Some(m)) => {
+                        let c = self.load_lane(types::I8, m, i as i32);
+                        tail.push((i, self.b.ins().select(c, x, y)));
+                    }
+                    _ => unreachable!("a comparison or a blend"),
+                }
+            }
+            if m.is_some() {
+                let dst = self.lanes_out(d)?;
+                for (j, v) in out.into_iter().enumerate() {
+                    self.put_chunk(&dst, j, v);
+                }
+                for (i, v) in tail {
+                    self.put_lane(&dst, vt, i, v);
+                }
+            }
+            return Ok(true);
+        }
+        if name == "splat" {
+            let x = self.value(&args[0])?;
+            let v = self.b.ins().splat(vt, x);
+            let dst = self.lanes_out(d)?;
+            for j in 0..chunks {
+                self.put_chunk(&dst, j, v);
+            }
+            for i in chunks * per..n {
+                self.put_lane(&dst, vt, i, x);
+            }
+            return Ok(true);
+        }
+        if let Some(op) = reduce {
+            if !n.is_multiple_of(per) {
+                return Ok(false);
+            }
+            let a = self.lanes_in(&args[0])?;
+            let mut vs: Vec<ir::Value> = (0..chunks).map(|j| self.chunk(&a, vt, j)).collect();
+            // While the chunks pair off, the tree's step pairs whole chunks: lane `i` with lane
+            // `i + N/2` is chunk `j`'s with chunk `j + chunks/2`'s (`simd.reduce.1`).
+            while vs.len() > 1 && vs.len().is_multiple_of(2) {
+                let h = vs.len() / 2;
+                let mut next = Vec::with_capacity(h);
+                for j in 0..h {
+                    let (x, y) = (vs[j], vs[j + h]);
+                    next.push(match (op, float) {
+                        (BinOp::Add, true) => self.b.ins().fadd(x, y),
+                        (BinOp::Mul, true) => self.b.ins().fmul(x, y),
+                        _ => self.vector_int(BinOp::Add, t, vt, x, y, false, range)?,
+                    });
+                }
+                vs = next;
+            }
+            // The rest of the tree, lane by lane.
+            let mut xs = Vec::new();
+            for v in vs {
+                for l in 0..per {
+                    xs.push(self.b.ins().extractlane(v, l as u8));
+                }
+            }
+            while xs.len() > 1 {
+                let h = xs.len() / 2;
+                let mut next = Vec::with_capacity(h + 1);
+                for i in 0..h {
+                    next.push(self.lane_op(op, t, xs[i], xs[i + h], false, range)?);
+                }
+                if xs.len() % 2 == 1 {
+                    next.push(xs[xs.len() - 1]);
+                }
+                xs = next;
+            }
+            self.write(d, super::super::Val::Scalar(xs[0]))?;
+            return Ok(true);
+        }
+        let a = self.lanes_in(&args[0])?;
+        let b = match binary {
+            Some(_) => Some(self.lanes_in(&args[1])?),
+            None => None,
+        };
+        let mut out = Vec::with_capacity(chunks);
+        for j in 0..chunks {
+            let x = self.chunk(&a, vt, j);
+            let v = match (binary, &b) {
+                (Some((op, wrapping)), Some(b)) => {
+                    let y = self.chunk(b, vt, j);
+                    match (op, float) {
+                        (BinOp::Add, true) => self.b.ins().fadd(x, y),
+                        (BinOp::Sub, true) => self.b.ins().fsub(x, y),
+                        (BinOp::Mul, true) => self.b.ins().fmul(x, y),
+                        (BinOp::Div, true) => self.b.ins().fdiv(x, y),
+                        (op, _) => self.vector_int(op, t, vt, x, y, wrapping, range)?,
+                    }
+                }
+                _ => match name {
+                    "lane_neg" => self.b.ins().fneg(x),
+                    "abs" => self.b.ins().fabs(x),
+                    _ => self.b.ins().sqrt(x),
+                },
+            };
+            out.push(v);
+        }
+        // The lanes past the last whole chunk, one by one.
+        let mut tail = Vec::new();
+        for i in chunks * per..n {
+            let x = self.lane_at(&a, vt, i);
+            let v = match (binary, &b) {
+                (Some((op, wrapping)), Some(b)) => {
+                    let y = self.lane_at(b, vt, i);
+                    self.lane_op(op, t, x, y, wrapping, range)?
+                }
+                _ => match name {
+                    "lane_neg" => self.b.ins().fneg(x),
+                    "abs" => self.b.ins().fabs(x),
+                    _ => self.b.ins().sqrt(x),
+                },
+            };
+            tail.push((i, v));
+        }
+        let dst = self.lanes_out(d)?;
+        for (j, v) in out.into_iter().enumerate() {
+            self.put_chunk(&dst, j, v);
+        }
+        for (i, v) in tail {
+            self.put_lane(&dst, vt, i, v);
+        }
+        Ok(true)
+    }
+}

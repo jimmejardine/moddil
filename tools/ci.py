@@ -233,7 +233,22 @@ def step_examples():
     if not preview:
         print(f"the preview gave {lit!r} (exit {out.returncode}), not 386")
         print(out.stderr)
-    return preview
+    # The Mandelbrot set a pixel at a time and in `Simd` lanes (reference/2027/simd.md): the
+    # same iteration count from both, natively and in WASM.
+    simd = True
+    for runner in ([], ["--wasm"]):
+        args = cmd + ["run"] + runner + ["examples/mandelbrot"]
+        print("$", " ".join(args), flush=True)
+        out = subprocess.run(args, capture_output=True, text=True)
+        count = out.stdout.strip()
+        if out.returncode != 0 or count != "11805486":
+            print(f"the Mandelbrot gave {count!r} (exit {out.returncode}), not 11805486")
+            print(out.stderr)
+            simd = False
+        else:
+            for line in out.stderr.splitlines()[-5:]:
+                print(line)
+    return preview and simd
 
 
 def step_links():

@@ -646,7 +646,7 @@ impl Machine<'_> {
         if let Head::Adt(k) = head
             && (k == "Simd" || k == "Mask")
         {
-            return self.simd_intrinsic(&name, args, range);
+            return self.simd_intrinsic(&name, k == "Mask", args, range);
         }
         let text = |m: &Self, i: usize| text_of(m, &args[i]).expect("text");
         // A `Pattern` (`text.pattern.1`): text, or a character.

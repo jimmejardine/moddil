@@ -1385,6 +1385,7 @@ impl<M: Module> Compiler<'_, M> {
             err_ptr: None,
             point: (0, 0),
             defs: HashMap::new(),
+            through_slot: Default::default(),
         };
         lw.function()?;
         let config = lw.c.module.target_config();
@@ -1484,6 +1485,7 @@ impl<M: Module> Compiler<'_, M> {
             err_ptr: None,
             point: (0, 0),
             defs: HashMap::new(),
+            through_slot: Default::default(),
         };
         let entry = lw.b.create_block();
         lw.b.append_block_params_for_function_params(entry);
@@ -2203,7 +2205,7 @@ fn rvalue_operands(r: &Rvalue, f: &mut impl FnMut(&Operand)) {
 }
 
 /// Where a local is.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Loc {
     /// It has no bytes.
     Nothing,
@@ -2211,6 +2213,12 @@ enum Loc {
     Var(Variable),
     /// Memory, at this address.
     Mem(ir::Value),
+    /// A `Simd` nothing borrows or projects into (`simd.*`): its 128-bit chunks in vector
+    /// variables, and a slot to write it through where a write needs an address.
+    Vecs {
+        vars: Vec<Variable>,
+        slot: ir::Value,
+    },
 }
 
 /// A place, found: where it is and its type.
@@ -2226,12 +2234,15 @@ struct PlaceRef {
     meta: Option<ir::Value>,
     /// For a `[dyn Trait]` place: its elements' vtable.
     vtable: Option<ir::Value>,
+    /// For a whole local kept in vector variables: which.
+    vecs: Option<usize>,
 }
 
 impl PlaceRef {
     /// The place of a `ty` at `addr`.
     fn at(addr: ir::Value, ty: Ty) -> PlaceRef {
         PlaceRef {
+            vecs: None,
             var: None,
             addr: Some(addr),
             ty,
@@ -2285,6 +2296,9 @@ struct Lower<'a, 'c, 'db, M: Module> {
     point: (usize, usize),
     /// Each local assigned once, and what it is assigned (to trace a `select`'s arms).
     defs: HashMap<u32, Rvalue>,
+    /// The `Simd` locals in vector variables just written through their slots, to read back
+    /// once the write is done.
+    through_slot: std::cell::RefCell<HashSet<usize>>,
 }
 
 impl<M: Module> Lower<'_, '_, '_, M> {
@@ -2322,11 +2336,32 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         self.b.switch_to_block(entry);
         let params = self.b.block_params(entry).to_vec();
         let borrowed = self.borrowed();
+        let vectors = self.vector_locals(&borrowed);
         let mut k = 0;
         for i in 0..self.tys.len() {
             let layout = self.c.layouts.of(&self.tys[i])?;
             let pass = pass_of(&layout);
             let arg = (1..=self.body.arg_count).contains(&i);
+            // A `Simd` kept in vector variables, a 128-bit chunk each (`simd.*`); a parameter's
+            // loaded from where it is passed, below.
+            if let Some((vt, chunks)) = vectors.get(&i)
+                && !arg
+            {
+                let zero = self.b.ins().iconst(types::I64, 0);
+                let zero = self.b.ins().splat(types::I64X2, zero);
+                let little = ir::MemFlagsData::new().with_endianness(ir::Endianness::Little);
+                let zero = self.b.ins().bitcast(*vt, little, zero);
+                let vars = (0..*chunks)
+                    .map(|_| {
+                        let v = self.b.declare_var(*vt);
+                        self.b.def_var(v, zero);
+                        v
+                    })
+                    .collect();
+                let slot = self.slot(&layout);
+                self.locs.push(Loc::Vecs { vars, slot });
+                continue;
+            }
             let loc = match (&layout.shape, borrowed.contains(&(i as u32))) {
                 _ if self.closure && i == 1 => {
                     k += 1;
@@ -2367,6 +2402,23 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     }
                     Loc::Mem(addr)
                 }
+            };
+            // A `Simd` parameter kept in vector variables: loaded once, here.
+            let loc = match (loc, vectors.get(&i)) {
+                (Loc::Mem(at), Some((vt, chunks))) if !(self.closure && i == 1) => {
+                    let vars = (0..*chunks)
+                        .map(|j| {
+                            let v = self.b.declare_var(*vt);
+                            let flags = ir::MemFlagsData::new().with_notrap();
+                            let x = self.b.ins().load(*vt, flags, at, (j * 16) as i32);
+                            self.b.def_var(v, x);
+                            v
+                        })
+                        .collect();
+                    let slot = self.slot(&layout);
+                    Loc::Vecs { vars, slot }
+                }
+                (loc, _) => loc,
             };
             self.locs.push(loc);
         }
@@ -2412,6 +2464,9 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             let loc = self.c.srcloc(self.file, bb.terminator_span.start);
             self.b.set_srcloc(loc);
             self.terminator(&bb.terminator, bb.terminator_span)?;
+            // A write through a slot that `set_init` did not read back is on an edge that
+            // left the value unwritten.
+            self.through_slot.borrow_mut().clear();
         }
         self.b.seal_all_blocks();
         Ok(())
@@ -2487,6 +2542,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
     /// Where place `p` is, and its type.
     fn place(&mut self, p: &Place) -> Result<PlaceRef, String> {
         let mut r = PlaceRef {
+            vecs: None,
             var: None,
             addr: None,
             ty: self.tys[p.local.index()].clone(),
@@ -2494,9 +2550,11 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             meta: None,
             vtable: None,
         };
-        match self.locs[p.local.index()] {
-            Loc::Var(v) => r.var = Some(v),
-            Loc::Mem(a) => r.addr = Some(a),
+        match &self.locs[p.local.index()] {
+            Loc::Var(v) => r.var = Some(*v),
+            Loc::Mem(a) => r.addr = Some(*a),
+            Loc::Vecs { .. } if p.projection.is_empty() => r.vecs = Some(p.local.index()),
+            Loc::Vecs { .. } => return Err("a part of a `Simd` kept in registers".to_string()),
             Loc::Nothing => {}
         }
         for proj in &p.projection {
@@ -2520,6 +2578,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                         Val::Unit => return Err("a borrow of a value without bytes".to_string()),
                     };
                     r = PlaceRef {
+                        vecs: None,
                         meta,
                         vtable,
                         var: None,
@@ -2551,6 +2610,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     };
                     let base = self.addr_of(&r)?;
                     r = PlaceRef {
+                        vecs: None,
                         var: None,
                         addr: Some(self.offset(base, off)),
                         ty,
@@ -2576,6 +2636,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     let off = self.b.ins().imul(index, size);
                     let addr = self.b.ins().iadd(base, off);
                     r = PlaceRef {
+                        vecs: None,
                         var: None,
                         addr: Some(addr),
                         ty: (*elem).clone(),
@@ -2606,6 +2667,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     let addr = self.b.ins().iadd(base, scaled);
                     let len = self.b.ins().isub(b, a);
                     r = PlaceRef {
+                        vecs: None,
                         var: None,
                         addr: Some(addr),
                         ty: Ty::Slice(Arc::new(elem)),
@@ -2694,6 +2756,14 @@ impl<M: Module> Lower<'_, '_, '_, M> {
 
     /// The address of a place that is in memory.
     fn addr_of(&self, r: &PlaceRef) -> Result<ir::Value, String> {
+        // A `Simd` in vector variables is written through its slot, and read back from it
+        // once the write is done (`set_init`).
+        if let Some(i) = r.vecs
+            && let Loc::Vecs { slot, .. } = &self.locs[i]
+        {
+            self.through_slot.borrow_mut().insert(i);
+            return Ok(*slot);
+        }
         r.addr
             .ok_or_else(|| "the address of a value kept in a register".to_string())
     }
@@ -2705,6 +2775,25 @@ impl<M: Module> Lower<'_, '_, '_, M> {
 
     /// The value at a place.
     fn read(&mut self, r: &PlaceRef) -> Result<Val, String> {
+        // A `Simd` in vector variables, copied to memory of its own.
+        if let Some(i) = r.vecs {
+            let Loc::Vecs { vars, .. } = &self.locs[i] else {
+                unreachable!("a local in vector variables")
+            };
+            let vars = vars.clone();
+            let l = self.layout(&r.ty)?;
+            let at = self.slot(&l);
+            for (j, v) in vars.into_iter().enumerate() {
+                let x = self.b.use_var(v);
+                self.b.ins().store(
+                    ir::MemFlagsData::new().with_notrap(),
+                    x,
+                    at,
+                    (j * 16) as i32,
+                );
+            }
+            return Ok(Val::Mem(at));
+        }
         if let Some(v) = r.var {
             return Ok(Val::Scalar(self.b.use_var(v)));
         }
@@ -2721,6 +2810,13 @@ impl<M: Module> Lower<'_, '_, '_, M> {
 
     /// Stores `v` at the place.
     fn write(&mut self, r: &PlaceRef, v: Val) -> Result<(), String> {
+        if let Some(i) = r.vecs {
+            let Val::Mem(src) = v else {
+                return Err("a `Simd` that is not in memory".to_string());
+            };
+            self.vecs_from(i, src);
+            return Ok(());
+        }
         if let (Some(var), Val::Scalar(x)) = (r.var, v) {
             self.b.def_var(var, x);
             return Ok(());
@@ -2739,6 +2835,25 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             }
         }
         Ok(())
+    }
+
+    /// Local `i`'s vector variables loaded from the `Simd` at `src`.
+    fn vecs_from(&mut self, i: usize, src: ir::Value) {
+        let Loc::Vecs { vars, .. } = &self.locs[i] else {
+            unreachable!("a local in vector variables")
+        };
+        let vars = vars.clone();
+        for (j, v) in vars.into_iter().enumerate() {
+            let cur = self.b.use_var(v);
+            let t = self.b.func.dfg.value_type(cur);
+            let x = self.b.ins().load(
+                t,
+                ir::MemFlagsData::new().with_notrap(),
+                src,
+                (j * 16) as i32,
+            );
+            self.b.def_var(v, x);
+        }
     }
 
     /// Copies `size` bytes from `src` to `dest`, which do not overlap.
@@ -3007,6 +3122,18 @@ impl<M: Module> Lower<'_, '_, '_, M> {
 
     fn assign_value(&mut self, place: &Place, r: &Rvalue) -> Result<(), String> {
         let dest = self.place(place)?;
+        // One `Simd` in vector variables copied to another: the variables (`simd.*`).
+        if let (Some(i), Rvalue::Use(Operand::Copy(p) | Operand::Move(p))) = (dest.vecs, r)
+            && p.projection.is_empty()
+            && let (Loc::Vecs { vars: to, .. }, Loc::Vecs { vars: from, .. }) =
+                (&self.locs[i], &self.locs[p.local.index()])
+        {
+            for (t, f) in to.clone().into_iter().zip(from.clone()) {
+                let x = self.b.use_var(f);
+                self.b.def_var(t, x);
+            }
+            return Ok(());
+        }
         match r {
             Rvalue::Use(o) => {
                 let v = self.operand(o)?;
@@ -5323,6 +5450,15 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         if place.is_indirect() {
             return;
         }
+        // A `Simd` in vector variables written through its slot: read back (`addr_of`).
+        let i = place.local.index();
+        if place.projection.is_empty() && self.through_slot.borrow_mut().remove(&i) {
+            let Loc::Vecs { slot, .. } = &self.locs[i] else {
+                unreachable!("a local in vector variables")
+            };
+            let slot = *slot;
+            self.vecs_from(i, slot);
+        }
         let parts: Vec<Place> = self
             .flags
             .keys()
@@ -6222,7 +6358,8 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             && items.adts[*a as usize].src == Src::Prelude
             && matches!(items.adts[*a as usize].name.as_str(), "Simd" | "Mask")
         {
-            return self.simd(name, targs, args, d, range);
+            let mask = items.adts[*a as usize].name == "Mask";
+            return self.simd(name, mask, targs, args, d, range);
         }
         let out = match (&self_ty, name) {
             (Ty::Buf(_), _) => return self.buf(name, targs, args, d, range),

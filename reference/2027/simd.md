@@ -4,7 +4,7 @@
 let a: Simd<f32, 4> = Simd::from_array([1.0, 2.0, 3.0, 4.0]);
 let b = a * Simd::splat(2.0) + a;              // [3.0, 6.0, 9.0, 12.0]
 let big = b.gt(Simd::splat(5.0));              // a Mask<4>: [false, true, true, true]
-let kept = big.select(b, Simd::splat(0.0));    // [0.0, 6.0, 9.0, 12.0]
+let kept = big.blend(b, Simd::splat(0.0));     // [0.0, 6.0, 9.0, 12.0]
 let total = kept.sum();                        // 27.0, the same bits on every target
 ```
 
@@ -34,7 +34,7 @@ integer lane wraps instead of trapping.
 An integer lane's `abs` traps where its scalar's would.
 
 **simd.mask.1** `eq`, `ne`, `lt`, `le`, `gt` and `ge` compare lane by lane and give a
-`Mask<N>`, `N` lanes of `bool`. `m.select(a, b)` has `a`'s lane where `m`'s is `true` and `b`'s
+`Mask<N>`, `N` lanes of `bool`. `m.blend(a, b)` has `a`'s lane where `m`'s is `true` and `b`'s
 where it is `false`. A mask has `any()`, `all()`, `count()`, `and`, `or` and `!`, and
 `Mask::splat`, `from_array` and `to_array`.
 

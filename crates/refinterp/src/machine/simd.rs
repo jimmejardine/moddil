@@ -111,6 +111,39 @@ impl Machine<'_> {
         }
     }
 
+    /// `args`, with a `Simd` whose lane count is still to come given another's.
+    pub(super) fn simd_settle(&mut self, args: Vec<Value>) -> Vec<Value> {
+        let pending = |v: &Value| {
+            matches!(v, Value::Adt { ty, variant, .. }
+                if (ty == "Simd" || ty == "Mask") && (variant == "Splat" || variant == "Slice"))
+        };
+        if !args.iter().any(pending) {
+            return args;
+        }
+        let Some(n) = args.iter().find_map(|a| self.known_len(a)) else {
+            return args;
+        };
+        args.into_iter()
+            .map(|a| {
+                if !pending(&a) {
+                    return a;
+                }
+                let ty = match &a {
+                    Value::Adt { ty, .. } => ty.clone(),
+                    _ => unreachable!(),
+                };
+                match self.lanes_n(&a, Some(n), TextRange::default()) {
+                    Ok(xs) => Value::Adt {
+                        variant: ty.clone(),
+                        ty,
+                        fields: vec![Value::Array(xs)],
+                    },
+                    Err(_) => a,
+                }
+            })
+            .collect()
+    }
+
     /// Where type `t` (`Simd<f32, 4>`) names a lane type and count: `v` with that many lanes,
     /// each of that type.
     pub(super) fn simd_typed(&mut self, v: Value, t: &ast::Type) -> Value {
@@ -212,7 +245,26 @@ impl Machine<'_> {
     }
 
     /// `Simd`'s and `Mask`'s built-in function `name` on `args`.
-    pub(super) fn simd_intrinsic(&mut self, name: &str, args: &[Value], range: TextRange) -> Eval {
+    pub(super) fn simd_intrinsic(
+        &mut self,
+        name: &str,
+        is_mask: bool,
+        args: &[Value],
+        range: TextRange,
+    ) -> Eval {
+        // An operator's method is the lane-wise operation; a `Mask`'s `splat` and `!` are its
+        // own.
+        let name = match (name, is_mask) {
+            ("add", _) => "lane_add",
+            ("sub", _) => "lane_sub",
+            ("mul", _) => "lane_mul",
+            ("div", _) => "lane_div",
+            ("rem", _) => "lane_rem",
+            ("neg", _) => "lane_neg",
+            ("splat", true) => "mask_splat",
+            ("not", true) => "mask_not",
+            (name, _) => name,
+        };
         let n_here = self.simd_len();
         let lane = self.memory.type_of("T");
         // Both operands' lanes, the one of known length giving the other's.
@@ -228,7 +280,25 @@ impl Machine<'_> {
             let n = m.known_len(&args[0]).or(n_here);
             Ok(lanes_as(m.lanes_n(&args[0], n, range)?, lane.as_ref()))
         };
+        let truths = |xs: Vec<Value>| -> Vec<bool> {
+            xs.into_iter().map(|b| b == Value::Bool(true)).collect()
+        };
         Ok(match name {
+            "mask_not" => mask(truths(one(self)?).into_iter().map(|b| !b).collect()),
+            "and" | "or" => {
+                let (xs, ys) = pair(self)?;
+                let and = name == "and";
+                mask(
+                    truths(xs)
+                        .into_iter()
+                        .zip(truths(ys))
+                        .map(|(x, y)| if and { x && y } else { x || y })
+                        .collect(),
+                )
+            }
+            "any" => Value::Bool(truths(one(self)?).into_iter().any(|b| b)),
+            "all" => Value::Bool(truths(one(self)?).into_iter().all(|b| b)),
+            "count" => Value::Int(truths(one(self)?).into_iter().filter(|b| *b).count() as i64),
             "splat" => match n_here {
                 Some(n) => simd(vec![args[0].clone(); n]),
                 None => pending("Simd", "Splat", args[0].clone()),
@@ -397,7 +467,7 @@ impl Machine<'_> {
                 let (a, b) = all.split_at(len);
                 Value::Tuple(vec![simd(a.to_vec()), simd(b.to_vec())])
             }
-            "select" => {
+            "blend" => {
                 let n = self
                     .known_len(&args[0])
                     .or(self.known_len(&args[1]))

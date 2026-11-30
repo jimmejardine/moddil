@@ -1,0 +1,69 @@
+// covers: simd.ops.1, simd.ops.2, simd.ops.3, simd.reduce.1
+
+test "wide float lanes" {
+    let a: Simd<f32, 8> = Simd::from_array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]);
+    let b: Simd<f32, 8> = Simd::splat(0.5);
+    (a * b - a / b).to_array()  // => [-1.5, -3.0, -4.5, -6.0, -7.5, -9.0, -10.5, -12.0]
+    ;
+    (-a).abs().sqrt().to_array()[3]  // => 2.0
+    ;
+    let c: Simd<f64, 3> = Simd::from_array([1.0, 4.0, 9.0]);
+    c.sqrt().to_array()  // => [1.0, 2.0, 3.0]
+    ;
+    (c + c).to_array()  // => [2.0, 8.0, 18.0]
+}
+
+test "a wide sum adds in the tree order" {
+    let a: Simd<f32, 8> = Simd::from_array([1e8, 1.0, 1.0, 1.0, -1e8, 1.0, 1.0, 1.0]);
+    a.sum()  // => 6.0
+    ;
+    let b: Simd<f64, 4> = Simd::from_array([1e16, 1.0, -1e16, 1.0]);
+    b.sum()  // => 2.0
+    ;
+    let c: Simd<f64, 4> = Simd::from_array([2.0, 3.0, 4.0, 5.0]);
+    c.product()  // => 120.0
+    ;
+    let i: Simd<i32, 8> = Simd::from_array([1, 2, 3, 4, 5, 6, 7, 8]);
+    i.sum()  // => 36
+}
+
+test "wide integer lanes wrap when asked" {
+    let a: Simd<u8, 16> = Simd::splat(200);
+    let b: Simd<u8, 16> = Simd::splat(100);
+    a.wrapping_add(b).to_array()[15]  // => 44
+    ;
+    b.wrapping_sub(a).to_array()[0]  // => 156
+    ;
+    let c: Simd<i64, 2> = Simd::from_array([9223372036854775807, 1]);
+    c.wrapping_add(Simd::splat(1)).to_array()  // => [-9223372036854775808, 2]
+}
+
+test "a wide unsigned lane traps on overflow" {
+    let a: Simd<u8, 16> = Simd::splat(200);
+    a + Simd::splat(100)  //~ trap
+    ;
+}
+
+test "a wide unsigned lane traps below zero" {
+    let a: Simd<u16, 8> = Simd::splat(1);
+    a - Simd::splat(2)  //~ trap
+    ;
+}
+
+test "a wide signed lane traps on overflow" {
+    let a: Simd<i32, 4> = Simd::from_array([0, 0, 2147483647, 0]);
+    a + Simd::splat(1)  //~ trap
+    ;
+}
+
+test "a wide signed lane traps below its least" {
+    let a: Simd<int, 2> = Simd::from_array([0, -9223372036854775807]);
+    a - Simd::splat(2)  //~ trap
+    ;
+}
+
+test "a sum's step traps on overflow" {
+    let a: Simd<i32, 8> = Simd::from_array([2147483647, 0, 0, 0, 1, 0, 0, 0]);
+    a.sum()  //~ trap
+    ;
+}

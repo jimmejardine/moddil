@@ -59,7 +59,7 @@ test "comparisons give masks, which select" {
     ;
     m.any() && !m.all()  // => true
     ;
-    m.select (a, Simd::splat(0.0)).to_array()  // => [0.0, 5.0, 0.0, 8.0]
+    m.blend(a, Simd::splat(0.0)).to_array()  // => [0.0, 5.0, 0.0, 8.0]
     ;
     (!m).and(a.lt(Simd::splat(2.0))).to_array()  // => [true, false, false, false]
 }

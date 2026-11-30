@@ -43,20 +43,6 @@ impl<T, const N: int> Simd<T, N> {
         N
     }
 
-    // Lane-wise arithmetic (`simd.ops.1`): an integer lane traps as its scalar would.
-    #[intrinsic]
-    fn lane_add(self, rhs: Simd<T, N>) -> Simd<T, N>;
-    #[intrinsic]
-    fn lane_sub(self, rhs: Simd<T, N>) -> Simd<T, N>;
-    #[intrinsic]
-    fn lane_mul(self, rhs: Simd<T, N>) -> Simd<T, N>;
-    #[intrinsic]
-    fn lane_div(self, rhs: Simd<T, N>) -> Simd<T, N>;
-    #[intrinsic]
-    fn lane_rem(self, rhs: Simd<T, N>) -> Simd<T, N>;
-    #[intrinsic]
-    fn lane_neg(self) -> Simd<T, N>;
-
     // Integer lanes that wrap, as `+%`, `-%` and `*%` do (`simd.ops.2`).
     #[intrinsic]
     fn wrapping_add(self, rhs: Simd<T, N>) -> Simd<T, N>;
@@ -132,46 +118,41 @@ impl<T, const N: int> Simd<T, N> {
     fn deinterleave(self, other: Simd<T, N>) -> (Simd<T, N>, Simd<T, N>);
 }
 
+// Lane-wise arithmetic (`simd.ops.1`): an integer lane traps as its scalar would.
 impl<T, const N: int> Add for Simd<T, N> {
     type Output = Simd<T, N>;
-    fn add(self, rhs: Simd<T, N>) -> Simd<T, N> {
-        self.lane_add(rhs)
-    }
+    #[intrinsic]
+    fn add(self, rhs: Simd<T, N>) -> Simd<T, N>;
 }
 
 impl<T, const N: int> Sub for Simd<T, N> {
     type Output = Simd<T, N>;
-    fn sub(self, rhs: Simd<T, N>) -> Simd<T, N> {
-        self.lane_sub(rhs)
-    }
+    #[intrinsic]
+    fn sub(self, rhs: Simd<T, N>) -> Simd<T, N>;
 }
 
 impl<T, const N: int> Mul for Simd<T, N> {
     type Output = Simd<T, N>;
-    fn mul(self, rhs: Simd<T, N>) -> Simd<T, N> {
-        self.lane_mul(rhs)
-    }
+    #[intrinsic]
+    fn mul(self, rhs: Simd<T, N>) -> Simd<T, N>;
 }
 
 impl<T, const N: int> Div for Simd<T, N> {
     type Output = Simd<T, N>;
-    fn div(self, rhs: Simd<T, N>) -> Simd<T, N> {
-        self.lane_div(rhs)
-    }
+    #[intrinsic]
+    fn div(self, rhs: Simd<T, N>) -> Simd<T, N>;
 }
 
 impl<T, const N: int> Rem for Simd<T, N> {
     type Output = Simd<T, N>;
-    fn rem(self, rhs: Simd<T, N>) -> Simd<T, N> {
-        self.lane_rem(rhs)
-    }
+    #[intrinsic]
+    fn rem(self, rhs: Simd<T, N>) -> Simd<T, N>;
 }
 
 impl<T, const N: int> Neg for Simd<T, N> {
     type Output = Simd<T, N>;
-    fn neg(self) -> Simd<T, N> {
-        self.lane_neg()
-    }
+    #[intrinsic]
+    fn neg(self) -> Simd<T, N>;
 }
 
 impl<T, const N: int> Index for Simd<T, N> {
@@ -183,12 +164,8 @@ impl<T, const N: int> Index for Simd<T, N> {
 
 impl<const N: int> Mask<N> {
     // Every lane `b`.
-    fn splat(b: bool) -> Mask<N> {
-        Mask::mask_splat(b)
-    }
-
     #[intrinsic]
-    fn mask_splat(b: bool) -> Mask<N>;
+    fn splat(b: bool) -> Mask<N>;
 
     fn from_array(a: [bool; N]) -> Mask<N> {
         Mask { lanes: a }
@@ -200,74 +177,25 @@ impl<const N: int> Mask<N> {
 
     // For each lane, `a`'s where the mask is `true` and `b`'s where it is `false`.
     #[intrinsic]
-    fn select<T>(self, a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>;
+    fn blend<T>(self, a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>;
 
     // Whether any lane is `true`, whether every one is, and how many are.
-    fn any(self) -> bool {
-        let mut i = 0;
-        while i < N {
-            if self.lanes[i] {
-                return true;
-            }
-            i += 1;
-        }
-        false
-    }
-
-    fn all(self) -> bool {
-        let mut i = 0;
-        while i < N {
-            if !self.lanes[i] {
-                return false;
-            }
-            i += 1;
-        }
-        true
-    }
-
-    fn count(self) -> int {
-        let mut n = 0;
-        let mut i = 0;
-        while i < N {
-            if self.lanes[i] {
-                n += 1;
-            }
-            i += 1;
-        }
-        n
-    }
+    #[intrinsic]
+    fn any(self) -> bool;
+    #[intrinsic]
+    fn all(self) -> bool;
+    #[intrinsic]
+    fn count(self) -> int;
 
     // Lane-wise `&&` and `||`.
-    fn and(self, other: Mask<N>) -> Mask<N> {
-        let mut out = self.lanes;
-        let mut i = 0;
-        while i < N {
-            out[i] = self.lanes[i] && other.lanes[i];
-            i += 1;
-        }
-        Mask { lanes: out }
-    }
-
-    fn or(self, other: Mask<N>) -> Mask<N> {
-        let mut out = self.lanes;
-        let mut i = 0;
-        while i < N {
-            out[i] = self.lanes[i] || other.lanes[i];
-            i += 1;
-        }
-        Mask { lanes: out }
-    }
+    #[intrinsic]
+    fn and(self, other: Mask<N>) -> Mask<N>;
+    #[intrinsic]
+    fn or(self, other: Mask<N>) -> Mask<N>;
 }
 
 impl<const N: int> Not for Mask<N> {
     type Output = Mask<N>;
-    fn not(self) -> Mask<N> {
-        let mut out = self.lanes;
-        let mut i = 0;
-        while i < N {
-            out[i] = !self.lanes[i];
-            i += 1;
-        }
-        Mask { lanes: out }
-    }
+    #[intrinsic]
+    fn not(self) -> Mask<N>;
 }

@@ -319,3 +319,34 @@ fn recursion_in_a_task_traps_at_the_interpreters_depth() {
         None => {}
     }
 }
+
+/// `Simd`'s lowering gives 128-bit vectors (`simd.*`): the CLIF's `f32x4` adds, and so the
+/// module's `f32x4.add`, with the value the lanes give one by one.
+#[test]
+fn simd_lanes_are_v128_vectors() {
+    let text = "fn main() -> f32 {
+        let a: Simd<f32, 8> = Simd::splat(1.5);
+        (a + a).sum()
+    }";
+    let db = Database::default();
+    let file = program(&db, text);
+    let items = moddil_sema::item_tree(&db, file);
+    let main = items.main_fn().expect("a main");
+    let compiled = compile(&db, file, &[Item::Fn(main)]).expect("compiled to WASM");
+    let mut adds = 0;
+    for payload in wasmparser::Parser::new(0).parse_all(&compiled.bytes) {
+        if let Ok(wasmparser::Payload::CodeSectionEntry(body)) = payload {
+            let mut ops = body.get_operators_reader().expect("a body");
+            while !ops.eof() {
+                if matches!(
+                    ops.read().expect("an operator"),
+                    wasmparser::Operator::F32x4Add
+                ) {
+                    adds += 1;
+                }
+            }
+        }
+    }
+    assert!(adds >= 2, "the lanes added as vectors: {adds} `f32x4.add`s");
+    check(text, "24.0");
+}
