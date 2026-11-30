@@ -1,9 +1,9 @@
 [mod]
-name = "mandelbrot"
+name = "fmsynth"
 edition = "2027"
 
 [[exe]]
-name = "mandelbrot"
+name = "fmsynth"
 main = "src/main.moddil"
 
 [dependencies]

@@ -1,0 +1,223 @@
+// `moddil run examples/fmsynth -- --out demo.wav`: benchmarks the synthesizer a voice at a
+// time against `N` voices at a time, for buffers of 64 and 128 samples and 4 to 32 voices, on
+// standard error; then renders a short demo with the vectors, writes it as a WAV file, and
+// returns its samples' sum, the same on every target.
+
+use moddil::fs;
+use moddil::fs::{Fs, FsError};
+use moddil::io::{Stderr, eprintln};
+use moddil::root::{Args, Clock, FsRoot, Stdio};
+
+use mod::{Note, Reverb, Voices, SAMPLE_RATE, write_wav};
+
+/// How many buffers each configuration times: two seconds' worth of the larger.
+type Buffers = int where 1 <= self && self <= 100000;
+
+/// `voices` notes, spread over three octaves, half bright and half bell-like, all held.
+fn chord(voices: int) -> Vec<Note> {
+    let roots: [f32; 4] = [220.0, 261.63, 329.63, 392.0];
+    let mut out: Vec<Note> = Vec::new();
+    let mut i = 0;
+    while i < voices {
+        let octave: f32 = if i % 8 < 4 { 1.0 } else { 0.5 };
+        let bell = i % 2 == 1;
+        out.push(Note { freq: roots[i % 4] * octave, ratio: if bell { 3.5 } else { 1.0 }, index: if bell { 0.35 } else { 1.2 }, on: 0.0, off: 1000.0 });
+        i += 1;
+    }
+    out
+}
+
+/// Microseconds with two decimals, from nanoseconds.
+fn us(nanos: int) -> String {
+    let hundredths = nanos / 10;
+    let frac = hundredths % 100;
+    if frac < 10 { fmt"{hundredths / 100}.0{frac} us" } else { fmt"{hundredths / 100}.{frac} us" }
+}
+
+/// What share of a core `nanos` a buffer of `len` samples takes, at 48 kHz, to a tenth.
+fn cpu(nanos: int, len: int) -> String {
+    // The buffer lasts `len / 48000` seconds.
+    let tenths = nanos * 48000 * 1000 / (len * 1000000000);
+    fmt"{tenths / 10}.{tenths % 10}%"
+}
+
+/// The average and the 99th percentile of `times`.
+fn stats(times: &mut Vec<int>) -> (int, int) {
+    times.sort();
+    let mut sum = 0;
+    let mut i = 0;
+    while i < times.len() {
+        sum += times[i];
+        i += 1;
+    }
+    (sum / times.len(), times[times.len() * 99 / 100])
+}
+
+/// Times `buffers` buffers of `len` samples from `voices` voices and the reverb, both ways,
+/// after 50 untimed, and writes a line of what it found.
+fn measure<const N: int>(clock: &Clock, voices: int, len: int, buffers: int) with err: Stderr {
+    let notes = chord(voices);
+    let gain: f32 = 0.6 / (voices.to::<f32>() ?! "exact");
+    let mut scalar = Voices::new(notes.as_slice(), gain);
+    let mut lanes = Voices::new(notes.as_slice(), gain);
+    let (mut rs, mut rl) = (Reverb::new(), Reverb::new());
+    let mut a: Vec<f32> = Vec::new();
+    let mut b: Vec<f32> = Vec::new();
+    let mut acc: Vec<Simd<f32, N>> = Vec::new();
+    let mut i = 0;
+    while i < len {
+        a.push(0.0);
+        b.push(0.0);
+        acc.push(Simd::splat(0.0));
+        i += 1;
+    }
+    // Untimed first, so caches, and in WASM the engine's compiler, have settled.
+    let mut k = 0;
+    while k < 50 {
+        scalar.render(a.as_mut_slice());
+        rs.process(a.as_mut_slice());
+        lanes.render_lanes::<N>(b.as_mut_slice(), acc.as_mut_slice());
+        rl.process_lanes(b.as_mut_slice());
+        k += 1;
+    }
+    let mut ts: Vec<int> = Vec::new();
+    let mut tl: Vec<int> = Vec::new();
+    let mut worst: f32 = 0.0;
+    let mut k = 0;
+    while k < buffers {
+        let t0 = clock.unix_nanos();
+        scalar.render(a.as_mut_slice());
+        rs.process(a.as_mut_slice());
+        let t1 = clock.unix_nanos();
+        lanes.render_lanes::<N>(b.as_mut_slice(), acc.as_mut_slice());
+        rl.process_lanes(b.as_mut_slice());
+        let t2 = clock.unix_nanos();
+        ts.push(t1 - t0);
+        tl.push(t2 - t1);
+        let mut i = 0;
+        while i < len {
+            let d = (a[i] - b[i]).abs();
+            if d > worst {
+                worst = d;
+            }
+            i += 1;
+        }
+        k += 1;
+    }
+    let (sa, sp) = stats(&mut ts);
+    let (la, lp) = stats(&mut tl);
+    let tenths = if la > 0 { sa * 10 / la } else { 0 };
+    eprintln(fmt"{voices} voices, {len} samples: scalar {us(sa)} (p99 {us(sp)}, {cpu(sa, len)})  Simd<f32, {N}> {us(la)} (p99 {us(lp)}, {cpu(la, len)})  {tenths / 10}.{tenths % 10}x  max error {worst}");
+}
+
+/// Four chords of eight voices each, a second and a half apart, held for 1.2 seconds, with the
+/// reverb's tail after: rendered `N` voices at a time.
+fn demo() -> Vec<f32> {
+    let chords: [[f32; 4]; 4] = [[220.0, 261.63, 329.63, 440.0], [174.61, 220.0, 261.63, 349.23], [130.81, 196.0, 261.63, 329.63], [196.0, 246.94, 293.66, 392.0]];
+    let mut notes: Vec<Note> = Vec::new();
+    let mut c = 0;
+    while c < 4 {
+        let on = 1.5 * (c.to::<f32>() ?! "exact");
+        let mut i = 0;
+        while i < 8 {
+            let bell = i >= 4;
+            notes.push(Note { freq: chords[c][i % 4] * (if bell { 2.0 } else { 1.0 }), ratio: if bell { 3.5 } else { 1.0 }, index: if bell { 0.3 } else { 1.0 }, on: on, off: on + 1.2 });
+            i += 1;
+        }
+        c += 1;
+    }
+    let mut voices = Voices::new(notes.as_slice(), 0.08);
+    let mut reverb = Reverb::new();
+    let len = 128;
+    let mut buf: Vec<f32> = Vec::new();
+    let mut acc: Vec<Simd<f32, 8>> = Vec::new();
+    let mut i = 0;
+    while i < len {
+        buf.push(0.0);
+        acc.push(Simd::splat(0.0));
+        i += 1;
+    }
+    let mut out: Vec<f32> = Vec::new();
+    // Seven and a half seconds, in whole buffers.
+    let total = (7.5 * SAMPLE_RATE).round::<int>(Round::NearestEven) ?! "a few seconds" / len;
+    let mut k = 0;
+    while k < total {
+        voices.render_lanes::<8>(buf.as_mut_slice(), acc.as_mut_slice());
+        reverb.process_lanes(buf.as_mut_slice());
+        let mut i = 0;
+        while i < len {
+            out.push(buf[i]);
+            i += 1;
+        }
+        k += 1;
+    }
+    out
+}
+
+/// The directory `path` is in, or `.`.
+fn dir_of(path: &str) -> String {
+    let ps = fs::parts(path);
+    if ps.len() <= 1 {
+        return ".".to_string();
+    }
+    let mut d = String::new();
+    let mut i = 0;
+    while i + 1 < ps.len() {
+        d = fs::join(&d, &ps[i]);
+        i += 1;
+    }
+    d
+}
+
+fn main(args: Args, stdio: Stdio, clock: Clock, files: FsRoot) -> int {
+    with Stderr = stdio.err {
+        let out = args
+            .text("out")
+            .unwrap_or("fmsynth-demo.wav".to_string());
+        let buffers = try { args.value::<Buffers>("buffers", fallback: 750)? } catch {
+            e => {
+                eprintln(fmt"{e}");
+                return -1;
+            }
+        };
+        eprintln("FM synthesizer, 48 kHz: a voice at a time against N at a time (avg, p99, CPU)".to_string());
+        let sizes: [int; 2] = [64, 128];
+        let counts: [int; 4] = [4, 8, 16, 32];
+        let mut s = 0;
+        while s < 2 {
+            let mut c = 0;
+            while c < 4 {
+                // Two seconds' worth of the larger buffer.
+                let n = buffers * 128 / sizes[s];
+                if counts[c] == 4 {
+                    measure::<4>(&clock, counts[c], sizes[s], n);
+                } else {
+                    measure::<8>(&clock, counts[c], sizes[s], n);
+                }
+                c += 1;
+            }
+            s += 1;
+        }
+        let samples = demo();
+        let mut peak: f32 = 0.0;
+        let mut i = 0;
+        while i < samples.len() {
+            let a = samples[i].abs();
+            if a > peak {
+                peak = a;
+            }
+            i += 1;
+        }
+        let written: Result<(int, int), FsError> = try { with Fs = files.only(dir_of(&out).as_str()) { write_wav(&out, samples.as_slice())? } };
+        match written {
+            Ok((clamped, sum)) => {
+                eprintln(fmt"wrote {out}: {samples.len()} samples, peak {peak}, {clamped} clamped");
+                sum
+            }
+            Err(e) => {
+                eprintln(fmt"cannot write {out}: {e}");
+                -1
+            }
+        }
+    }
+}

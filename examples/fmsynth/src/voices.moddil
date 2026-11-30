@@ -1,0 +1,169 @@
+//! The voices: each a modulator whose sine moves a carrier's phase (two-operator FM), under an
+//! envelope, kept as a structure of arrays, a lane per voice. `render` runs them a voice at a
+//! time; `render_lanes` runs `N` at a time, the same operations on each.
+
+use mod::osc::{sine, sine_lanes, wrap, wrap_lanes};
+
+/// Samples a second.
+pub const SAMPLE_RATE: f32 = 48000.0;
+
+/// A note: its carrier's frequency in Hz, the modulator's as a ratio of it, how far the
+/// modulator moves the carrier's phase (in turns), and when it starts and ends, in seconds.
+#[derive(Clone, Copy, Debug)]
+pub struct Note {
+    pub freq: f32,
+    pub ratio: f32,
+    pub index: f32,
+    pub on: f32,
+    pub off: f32,
+}
+
+/// The voices, a lane per voice: their phases, how far each moves a sample, their notes'
+/// modulation and times, and how loud each is.
+pub struct Voices {
+    count: int,
+    carrier: Vec<f32>,
+    modulator: Vec<f32>,
+    carrier_step: Vec<f32>,
+    modulator_step: Vec<f32>,
+    index: Vec<f32>,
+    on: Vec<f32>,
+    off: Vec<f32>,
+    gain: f32,
+    /// The sample the next buffer starts at.
+    at: int,
+}
+
+impl Voices {
+    /// A voice for each note, each `gain` loud at the envelope's top.
+    pub fn new(notes: &[Note], gain: f32) -> Voices {
+        let mut v = Voices { count: notes.len(), carrier: Vec::new(), modulator: Vec::new(), carrier_step: Vec::new(), modulator_step: Vec::new(), index: Vec::new(), on: Vec::new(), off: Vec::new(), gain, at: 0 };
+        let mut i = 0;
+        while i < notes.len() {
+            let n = notes[i];
+            v.carrier.push(0.0);
+            v.modulator.push(0.0);
+            v.carrier_step.push(n.freq / SAMPLE_RATE);
+            v.modulator_step.push(n.freq * n.ratio / SAMPLE_RATE);
+            v.index.push(n.index);
+            v.on.push(n.on);
+            v.off.push(n.off);
+            i += 1;
+        }
+        v
+    }
+
+    pub fn count(&self) -> int {
+        self.count
+    }
+
+    /// Voice `v`'s envelope at `t` seconds: up to 1 in 5 ms, down to 0.5 in 300 ms, there until
+    /// the note ends, then down to 0 in 400 ms.
+    fn envelope(&self, v: int, t: f32) -> f32 {
+        let since = t - self.on[v];
+        if since <= 0.0 {
+            return 0.0;
+        }
+        let held = if since < 0.005 { since / 0.005 } else if since < 0.305 { 1.0 - 0.5 * (since - 0.005) / 0.3 } else { 0.5 };
+        let after = t - self.off[v];
+        if after <= 0.0 {
+            return held;
+        }
+        let left = 1.0 - after / 0.4;
+        if left <= 0.0 { 0.0 } else { held * left }
+    }
+
+    /// Voice `v`'s envelope, times the gain, at the buffer's start, and how much it moves a
+    /// sample to reach its value at the buffer's end: a straight line, so the inner loop has no
+    /// branches.
+    fn ramp(&self, v: int, len: int) -> (f32, f32) {
+        let t0 = (self.at.to::<f32>() ?! "exact below 2^24 samples") / SAMPLE_RATE;
+        let t1 = ((self.at + len).to::<f32>() ?! "exact below 2^24 samples") / SAMPLE_RATE;
+        let e0 = self.envelope(v, t0) * self.gain;
+        let e1 = self.envelope(v, t1) * self.gain;
+        let n = len.to::<f32>() ?! "a buffer is short";
+        (e0, (e1 - e0) / n)
+    }
+
+    /// The voices' next `out.len()` samples, added up into `out`: a voice at a time.
+    pub fn render(&mut self, out: &mut [f32]) {
+        let len = out.len();
+        let mut i = 0;
+        while i < len {
+            out[i] = 0.0;
+            i += 1;
+        }
+        let mut v = 0;
+        while v < self.count {
+            let (mut env, step) = self.ramp(v, len);
+            let (cs, ms, ix) = (self.carrier_step[v], self.modulator_step[v], self.index[v]);
+            let mut c = self.carrier[v];
+            let mut m = self.modulator[v];
+            let mut i = 0;
+            while i < len {
+                m = wrap(m + ms);
+                let moved = sine(m) * ix;
+                c = wrap(c + cs);
+                let s = sine(wrap(c + moved));
+                out[i] = out[i] + s * env;
+                env = env + step;
+                i += 1;
+            }
+            self.carrier[v] = c;
+            self.modulator[v] = m;
+            v += 1;
+        }
+        self.at += len;
+    }
+
+    /// As `render`, `N` voices at a time in a vector's lanes (the count is a multiple of `N`).
+    /// Each sample's `N` outputs are added into `acc` (as long as `out`), and summed across their
+    /// lanes once, at the end.
+    pub fn render_lanes<const N: int>(&mut self, out: &mut [f32], acc: &mut [Simd<f32, N>]) {
+        let len = out.len();
+        let zero: Simd<f32, N> = Simd::splat(0.0);
+        let mut i = 0;
+        while i < len {
+            acc[i] = zero;
+            i += 1;
+        }
+        let mut g = 0;
+        while g < self.count {
+            let mut e0 = [0.0; N];
+            let mut st = [0.0; N];
+            let mut l = 0;
+            while l < N {
+                let (a, b) = self.ramp(g + l, len);
+                e0[l] = a;
+                st[l] = b;
+                l += 1;
+            }
+            let mut env: Simd<f32, N> = Simd::from_array(e0);
+            let step: Simd<f32, N> = Simd::from_array(st);
+            let cs: Simd<f32, N> = Simd::from_slice(&self.carrier_step[g..]);
+            let ms: Simd<f32, N> = Simd::from_slice(&self.modulator_step[g..]);
+            let ix: Simd<f32, N> = Simd::from_slice(&self.index[g..]);
+            let mut c: Simd<f32, N> = Simd::from_slice(&self.carrier[g..]);
+            let mut m: Simd<f32, N> = Simd::from_slice(&self.modulator[g..]);
+            let mut i = 0;
+            while i < len {
+                m = wrap_lanes(m + ms);
+                let moved = sine_lanes(m) * ix;
+                c = wrap_lanes(c + cs);
+                let s = sine_lanes(wrap_lanes(c + moved));
+                acc[i] = acc[i] + s * env;
+                env = env + step;
+                i += 1;
+            }
+            c.write_to(&mut self.carrier[g..]);
+            m.write_to(&mut self.modulator[g..]);
+            g += N;
+        }
+        let mut i = 0;
+        while i < len {
+            out[i] = acc[i].sum();
+            i += 1;
+        }
+        self.at += len;
+    }
+}

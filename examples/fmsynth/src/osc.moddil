@@ -1,0 +1,53 @@
+//! The oscillators' arithmetic: a phase in turns wrapped into [0, 1), and a sine of it.
+//!
+//! The sine is a parabola refined once (`y = 4t(1 - |t|)`, then `0.225 (y|y| - y) + y`), within
+//! 0.001 of the true one: `*`, `+` and `abs`, which vectorise, and no call to `sin`. The scalar
+//! and the lanes' versions write the same operations in the same order, so give the same bits.
+
+/// `p` wrapped into [0, 1): what is past its last whole turn.
+pub fn wrap(p: f32) -> f32 {
+    p - p.floor()
+}
+
+/// The sine of phase `p`, in turns in [0, 1): `sin(2πp)`, within 0.001.
+pub fn sine(p: f32) -> f32 {
+    // `sin(2πp)` is `sin(πt)` for `t = 1 - 2p`, in (-1, 1].
+    let t: f32 = 1.0 - 2.0 * p;
+    let y = 4.0 * t * (1.0 - t.abs());
+    0.225 * (y * y.abs() - y) + y
+}
+
+/// `wrap`, lane by lane.
+pub fn wrap_lanes<const N: int>(p: Simd<f32, N>) -> Simd<f32, N> {
+    p - p.floor()
+}
+
+/// `sine`, lane by lane: the same operations, in the same order.
+pub fn sine_lanes<const N: int>(p: Simd<f32, N>) -> Simd<f32, N> {
+    let one: Simd<f32, N> = Simd::splat(1.0);
+    let two: Simd<f32, N> = Simd::splat(2.0);
+    let four: Simd<f32, N> = Simd::splat(4.0);
+    let k: Simd<f32, N> = Simd::splat(0.225);
+    let t = one - two * p;
+    let y = four * t * (one - t.abs());
+    k * (y * y.abs() - y) + y
+}
+
+test "the sine is within 0.001 of the true one, and its lanes are its bits" {
+    let mut worst: f32 = 0.0;
+    let mut i = 0;
+    while i < 1000 {
+        let p = (i.to::<f32>() ?! "exact") / 1000.0;
+        let x: f32 = 2.0 * 3.14159265 * p;
+        let err = (sine(p) - x.sin()).abs();
+        if err > worst {
+            worst = err;
+        }
+        i += 1;
+    }
+    assert(worst < 0.0011);
+    let ps: Simd<f32, 4> = Simd::from_array([0.1, 0.35, 0.6, 0.95]);
+    let s = sine_lanes(ps).to_array();
+    assert(s[0] == sine(0.1) && s[1] == sine(0.35) && s[2] == sine(0.6) && s[3] == sine(0.95));
+    assert(wrap(2.25) == 0.25 && wrap(-0.25) == 0.75);
+}

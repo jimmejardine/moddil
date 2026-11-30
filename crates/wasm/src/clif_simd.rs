@@ -228,15 +228,29 @@ impl Translator<'_> {
                     _ => I::F64x2Div,
                 });
             }
-            (Opcode::Fneg | Opcode::Fabs | Opcode::Sqrt, _) => {
+            (
+                Opcode::Fneg
+                | Opcode::Fabs
+                | Opcode::Sqrt
+                | Opcode::Floor
+                | Opcode::Ceil
+                | Opcode::Trunc,
+                _,
+            ) => {
                 self.get(args[0])?;
                 let f64 = lane == types::F64;
                 self.e(match (op, f64) {
                     (Opcode::Fneg, false) => I::F32x4Neg,
                     (Opcode::Fabs, false) => I::F32x4Abs,
                     (Opcode::Sqrt, false) => I::F32x4Sqrt,
+                    (Opcode::Floor, false) => I::F32x4Floor,
+                    (Opcode::Ceil, false) => I::F32x4Ceil,
+                    (Opcode::Trunc, false) => I::F32x4Trunc,
                     (Opcode::Fneg, true) => I::F64x2Neg,
                     (Opcode::Fabs, true) => I::F64x2Abs,
+                    (Opcode::Floor, true) => I::F64x2Floor,
+                    (Opcode::Ceil, true) => I::F64x2Ceil,
+                    (Opcode::Trunc, true) => I::F64x2Trunc,
                     _ => I::F64x2Sqrt,
                 });
             }

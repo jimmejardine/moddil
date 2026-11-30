@@ -1,0 +1,27 @@
+//! A two-operator FM synthesizer with a Schroeder reverb, at 48 kHz, written twice: a voice at a
+//! time in plain `f32`s, and `N` voices at a time in the lanes of a `Simd<f32, N>`
+//! (`reference/2027/simd.md`). Both do the same float operations in the same order on each
+//! voice, so a speedup is the vectors' and nothing else's.
+//!
+//! - `osc`: the phase, wrapped into [0, 1) turns, and a sine of it made of `*`, `+` and `abs`.
+//! - `voices`: each voice a modulator phase-modulating a carrier, under an envelope.
+//! - `reverb`: four combs in parallel, then two allpasses, over the voices' mix.
+//! - `wav`: 16-bit mono PCM, written through `moddil/fs`.
+//!
+//! **Layout.** The voices' state is kept as a structure of arrays: one `Vec<f32>` per parameter,
+//! a lane per voice. The SIMD engine loads `N` voices' state into vectors, runs a whole buffer
+//! on them in registers, and adds each sample's `N` outputs into a buffer of vectors; only at
+//! the end is each sample's vector summed across its lanes, once. The reverb runs on one signal,
+//! so its lanes are time instead: four consecutive samples at once, which is sound because every
+//! delay is longer than four samples, so each reads only what was written before.
+//!
+//! **Caveats.** The voices' outputs are summed in another order (lane by lane, then across the
+//! lanes in `simd.reduce.1`'s tree) than the scalar loop's one after another, so the mix differs
+//! by an ulp or so; everything else is the same bits. The envelope moves once per buffer, in a
+//! straight line between, so the inner loop has no branches; and the four lanes of the reverb's
+//! vectors are four samples, which a 128-bit vector holds exactly.
+
+pub use mod::osc::{sine, sine_lanes, wrap, wrap_lanes};
+pub use mod::reverb::Reverb;
+pub use mod::voices::{Note, Voices, SAMPLE_RATE};
+pub use mod::wav::write_wav;

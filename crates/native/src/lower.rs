@@ -6668,6 +6668,13 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         let x = self.value(&args[0])?;
         Ok(match name {
             "is_nan" => Val::Scalar(self.b.ins().fcmp(FloatCC::Unordered, x, x)),
+            // Exact, or correctly rounded, so the instruction gives the bits libm's does
+            // (`num.float.fn.1`).
+            "floor" => Val::Scalar(self.b.ins().floor(x)),
+            "ceil" => Val::Scalar(self.b.ins().ceil(x)),
+            "trunc" => Val::Scalar(self.b.ins().trunc(x)),
+            "abs" => Val::Scalar(self.b.ins().fabs(x)),
+            "sqrt" => Val::Scalar(self.b.ins().sqrt(x)),
             // The bits, either way (`num.float.bits.1`).
             "to_bits" | "from_bits" => {
                 let to = match (n, name) {

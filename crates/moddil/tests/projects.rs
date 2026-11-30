@@ -143,7 +143,7 @@ projects! {
     units => "mods/units/tests",
     simd => "mods/simd/tests",
     fs => "mods/fs/tests",
-    mandelbrot => "examples/mandelbrot",
+    fmsynth => "examples/fmsynth",
     mandelbulb => "examples/mandelbulb",
     mandelbulb_web => "examples/mandelbulb/web",
     python => "examples/python",

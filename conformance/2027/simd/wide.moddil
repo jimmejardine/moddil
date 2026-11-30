@@ -67,3 +67,18 @@ test "a sum's step traps on overflow" {
     a.sum()  //~ trap
     ;
 }
+
+test "wide lanes round as their scalars do" {
+    let a: Simd<f32, 8> = Simd::from_array([1.5, -1.5, 2.0, -0.5, 0.25, -2.75, 1e9, -0.0]);
+    a.floor().to_array()  // => [1.0, -2.0, 2.0, -1.0, 0.0, -3.0, 1000000000.0, -0.0]
+    ;
+    a.ceil().to_array()  // => [2.0, -1.0, 2.0, -0.0, 1.0, -2.0, 1000000000.0, -0.0]
+    ;
+    a.trunc().to_array()  // => [1.0, -1.0, 2.0, -0.0, 0.0, -2.0, 1000000000.0, -0.0]
+    ;
+    let s: f32 = -0.5;
+    s.ceil()  // => -0.0
+    ;
+    let b: Simd<f64, 4> = Simd::from_array([2.5, -2.5, 0.1, -0.1]);
+    (b - b.floor()).to_array()  // => [0.5, 0.5, 0.1, 0.9]
+}

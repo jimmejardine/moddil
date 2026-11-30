@@ -1,0 +1,157 @@
+//! A Schroeder reverb: four feedback combs in parallel, then two allpasses in series, over one
+//! signal. `process` runs it a sample at a time; `process_lanes` four samples at a time, the
+//! lanes being time: every delay is longer than four samples, so a vector of four reads only
+//! samples written before it, and gives the same bits.
+
+/// The combs' and the allpasses' delays, in samples: Freeverb's, for 48 kHz.
+const DELAYS: [int; 6] = [1215, 1293, 1390, 1476, 605, 480];
+/// How much of a comb's output comes back round: below 1, so it dies away.
+const FEEDBACK: f32 = 0.84;
+/// The allpasses' gain.
+const ALLPASS: f32 = 0.5;
+/// How much of the signal goes in, and how much of the reverb is added to it.
+const INPUT: f32 = 0.2;
+const WET: f32 = 0.3;
+
+/// The delay lines, one after another in `lines`: line `j` starts at `start[j]`, is
+/// `DELAYS[j]` long, and is next read and written at `pos[j]`.
+pub struct Reverb {
+    lines: Vec<f32>,
+    start: [int; 6],
+    pos: [int; 6],
+}
+
+impl Reverb {
+    pub fn new() -> Reverb {
+        let mut lines: Vec<f32> = Vec::new();
+        let mut start = [0; 6];
+        let mut j = 0;
+        while j < 6 {
+            start[j] = lines.len();
+            let mut k = 0;
+            while k < DELAYS[j] {
+                lines.push(0.0);
+                k += 1;
+            }
+            j += 1;
+        }
+        Reverb { lines, start, pos: [0; 6] }
+    }
+
+    /// Comb `j` given `x`: `x` plus its output `DELAYS[j]` samples ago, fed back.
+    fn comb(&mut self, j: int, x: f32) -> f32 {
+        let at = self.start[j] + self.pos[j];
+        let y = x + FEEDBACK * self.lines[at];
+        self.lines[at] = y;
+        self.pos[j] = (self.pos[j] + 1) % DELAYS[j];
+        y
+    }
+
+    /// Allpass `j` given `x`, as Freeverb's.
+    fn allpass(&mut self, j: int, x: f32) -> f32 {
+        let at = self.start[j] + self.pos[j];
+        let held = self.lines[at];
+        self.lines[at] = x + held * ALLPASS;
+        self.pos[j] = (self.pos[j] + 1) % DELAYS[j];
+        held - x
+    }
+
+    /// `buf` with the reverb added to it, a sample at a time.
+    pub fn process(&mut self, buf: &mut [f32]) {
+        let mut i = 0;
+        while i < buf.len() {
+            let x = buf[i];
+            let into = x * INPUT;
+            let c0 = self.comb(0, into);
+            let c1 = self.comb(1, into);
+            let c2 = self.comb(2, into);
+            let c3 = self.comb(3, into);
+            let a = self.allpass(4, ((c0 + c1) + c2) + c3);
+            let a = self.allpass(5, a);
+            buf[i] = x + WET * a;
+            i += 1;
+        }
+    }
+
+    /// Line `j`'s next four samples, as a vector; lane by lane where they wrap round its end.
+    fn read4(&self, j: int) -> Simd<f32, 4> {
+        let (s, p, n) = (self.start[j], self.pos[j], DELAYS[j]);
+        if p + 4 <= n {
+            return Simd::from_slice(&self.lines[s + p..]);
+        }
+        Simd::from_array([self.lines[s + p], self.lines[s + (p + 1) % n], self.lines[s + (p + 2) % n], self.lines[s + (p + 3) % n]])
+    }
+
+    /// Writes `v` as line `j`'s next four samples, and moves on past them.
+    fn write4(&mut self, j: int, v: Simd<f32, 4>) {
+        let (s, p, n) = (self.start[j], self.pos[j], DELAYS[j]);
+        if p + 4 <= n {
+            v.write_to(&mut self.lines[s + p..]);
+        } else {
+            let xs = v.to_array();
+            let mut k = 0;
+            while k < 4 {
+                self.lines[s + (p + k) % n] = xs[k];
+                k += 1;
+            }
+        }
+        self.pos[j] = (p + 4) % n;
+    }
+
+    fn comb4(&mut self, j: int, x: Simd<f32, 4>) -> Simd<f32, 4> {
+        let y = x + Simd::splat(FEEDBACK) * self.read4(j);
+        self.write4(j, y);
+        y
+    }
+
+    fn allpass4(&mut self, j: int, x: Simd<f32, 4>) -> Simd<f32, 4> {
+        let held = self.read4(j);
+        self.write4(j, x + held * Simd::splat(ALLPASS));
+        held - x
+    }
+
+    /// As `process`, four samples at a time (`buf`'s length is a multiple of four).
+    pub fn process_lanes(&mut self, buf: &mut [f32]) {
+        let input: Simd<f32, 4> = Simd::splat(INPUT);
+        let wet: Simd<f32, 4> = Simd::splat(WET);
+        let mut i = 0;
+        while i < buf.len() {
+            let x: Simd<f32, 4> = Simd::from_slice(&buf[i..]);
+            let into = x * input;
+            let c0 = self.comb4(0, into);
+            let c1 = self.comb4(1, into);
+            let c2 = self.comb4(2, into);
+            let c3 = self.comb4(3, into);
+            let a = self.allpass4(4, ((c0 + c1) + c2) + c3);
+            let a = self.allpass4(5, a);
+            (x + wet * a).write_to(&mut buf[i..]);
+            i += 4;
+        }
+    }
+}
+
+test "the reverb's lanes give its samples' bits, and its tail dies away" {
+    let mut a = Reverb::new();
+    let mut b = Reverb::new();
+    let mut x: Vec<f32> = Vec::new();
+    let mut y: Vec<f32> = Vec::new();
+    let mut i = 0;
+    while i < 4096 {
+        let v: f32 = if i == 0 { 1.0 } else { 0.0 };
+        x.push(v);
+        y.push(v);
+        i += 1;
+    }
+    a.process(x.as_mut_slice());
+    b.process_lanes(y.as_mut_slice());
+    let mut same = true;
+    let mut i = 0;
+    while i < 4096 {
+        if x[i] != y[i] {
+            same = false;
+        }
+        i += 1;
+    }
+    assert(same);
+    assert(x[4095].abs() < 0.05);
+}

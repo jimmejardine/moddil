@@ -10,7 +10,7 @@ roadmap ([`specs/roadmap.md`: On the horizon](../specs/roadmap.md#on-the-horizon
 | Directory | Example | Built in, or roadmap item |
 |---|---|---|
 | `mandelbulb/` | Showcase: fly through the Mandelbulb, ray-marched on WebGPU; the first to be built | M2 |
-| [`mandelbrot/`](mandelbrot/README.md) | `Simd`: the Mandelbrot set a pixel at a time and `N` at a time, the same counts on every target, timed | P62 |
+| [`fmsynth/`](fmsynth/README.md) | `Simd`: an FM synthesizer with a reverb, a voice at a time against `N` at a time, benchmarked, and a demo written as a WAV file through `moddil/fs`; the same bits on every target | P62 |
 | [`zlib/`](zlib/src/lib.moddil) | C from Moddil: zlib (vendored) behind a typed API, through `extern "C"`; its strings, its CRC table, and `inflateBack` calling Moddil back | M3a, M3c |
 | [`cabi/`](cabi/src/lib.moddil) | Moddil from C: `#[export]` functions, `#[repr(C)]` structs by pointer and by value, the generated header; C called with the same structs, and calling back | M3a, M3c |
 | [`python/`](python/src/lib.moddil) | A Python module in Moddil: `#[export(python)]` functions and a class, built as a wheel | M3b |

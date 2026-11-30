@@ -32,6 +32,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -233,21 +234,28 @@ def step_examples():
     if not preview:
         print(f"the preview gave {lit!r} (exit {out.returncode}), not 386")
         print(out.stderr)
-    # The Mandelbrot set a pixel at a time and in `Simd` lanes (reference/2027/simd.md): the
-    # same iteration count from both, natively and in WASM.
+    # The FM synthesizer, a voice at a time and in `Simd` lanes (examples/fmsynth): its demo's
+    # WAV, written natively and in WASM, the same bytes, and its sample sum the expected one.
     simd = True
-    for runner in ([], ["--wasm"]):
-        args = cmd + ["run"] + runner + ["examples/mandelbrot"]
-        print("$", " ".join(args), flush=True)
-        out = subprocess.run(args, capture_output=True, text=True)
-        count = out.stdout.strip()
-        if out.returncode != 0 or count != "11805486":
-            print(f"the Mandelbrot gave {count!r} (exit {out.returncode}), not 11805486")
-            print(out.stderr)
+    with tempfile.TemporaryDirectory() as tmp:
+        wavs = []
+        for runner in ([], ["--wasm"]):
+            wav = os.path.join(tmp, "demo{}.wav".format(len(wavs)))
+            args = cmd + ["run"] + runner + ["examples/fmsynth", "--", "--out", wav, "--buffers", "40"]
+            print("$", " ".join(args), flush=True)
+            out = subprocess.run(args, capture_output=True, text=True)
+            total = out.stdout.strip()
+            if out.returncode != 0 or total != "43254":
+                print(f"the synthesizer gave {total!r} (exit {out.returncode}), not 43254")
+                print(out.stderr)
+                simd = False
+            else:
+                for line in out.stderr.splitlines()[-10:]:
+                    print(line)
+            wavs.append(wav)
+        if simd and open(wavs[0], "rb").read() != open(wavs[1], "rb").read():
+            print("the synthesizer's WAV differs between native and WASM")
             simd = False
-        else:
-            for line in out.stderr.splitlines()[-5:]:
-                print(line)
     return preview and simd
 
 

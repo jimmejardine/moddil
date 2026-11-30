@@ -1,5 +1,5 @@
 //! The operations of `Simd` that use 128-bit vector instructions (`simd.*`): loads and stores,
-//! `splat`, float `+ - * /`, `-`, `abs` and `sqrt`, integer `+ -` (checked, or wrapping), and
+//! `splat`, float `+ - * /`, `-`, `abs`, `sqrt`, `floor`, `ceil` and `trunc`, integer `+ -` (checked, or wrapping), and
 //! the first steps of `sum` and of a float `product`. Each gives the bits the lane-by-lane
 //! meaning gives: an integer lane's overflow is found in the vector and traps, and a reduction
 //! adds the same lanes together, in the same order. Lanes past the last whole 128 bits are
@@ -293,7 +293,11 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             "wrapping_sub" if !float => Some((BinOp::Sub, true)),
             _ => None,
         };
-        let unary = float && matches!(name, "lane_neg" | "abs" | "sqrt");
+        let unary = float
+            && matches!(
+                name,
+                "lane_neg" | "abs" | "sqrt" | "floor" | "ceil" | "trunc"
+            );
         let reduce = match name {
             "sum" => Some(BinOp::Add),
             "product" if float => Some(BinOp::Mul),
@@ -451,6 +455,9 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 _ => match name {
                     "lane_neg" => self.b.ins().fneg(x),
                     "abs" => self.b.ins().fabs(x),
+                    "floor" => self.b.ins().floor(x),
+                    "ceil" => self.b.ins().ceil(x),
+                    "trunc" => self.b.ins().trunc(x),
                     _ => self.b.ins().sqrt(x),
                 },
             };
@@ -468,6 +475,9 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 _ => match name {
                     "lane_neg" => self.b.ins().fneg(x),
                     "abs" => self.b.ins().fabs(x),
+                    "floor" => self.b.ins().floor(x),
+                    "ceil" => self.b.ins().ceil(x),
+                    "trunc" => self.b.ins().trunc(x),
                     _ => self.b.ins().sqrt(x),
                 },
             };

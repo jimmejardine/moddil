@@ -1,0 +1,48 @@
+//! A WAV file: 16-bit mono PCM at 48 kHz, written through `moddil/fs`.
+
+use moddil::fs::{Fs, FsError, Writer};
+
+/// `x`'s low `n` bytes, least significant first.
+fn put(w: &mut Writer, x: int, n: int) with fs: Fs, suspend, fail(FsError) {
+    let mut k = 0;
+    while k < n {
+        w.write_byte(((x >> (8 * k)) & 255).wrap::<u8>())?;
+        k += 1;
+    }
+}
+
+/// Writes `samples`, each clamped to [-1, 1] and rounded to 16 bits, as a WAV file at `path`:
+/// how many were clamped, and the sum of the 16-bit values (the same on every target).
+pub fn write_wav(path: &str, samples: &[f32]) -> (int, int) with fs: Fs, suspend, fail(FsError) {
+    let data = samples.len() * 2;
+    let mut w = Writer::create(path)?;
+    w.write_all("RIFF".as_bytes())?;
+    put(&mut w, 36 + data, 4)?;
+    w.write_all("WAVEfmt ".as_bytes())?;
+    put(&mut w, 16, 4)?;
+    // PCM, one channel, 48000 samples a second, 96000 bytes a second, 2 bytes a sample, 16 bits.
+    put(&mut w, 1, 2)?;
+    put(&mut w, 1, 2)?;
+    put(&mut w, 48000, 4)?;
+    put(&mut w, 96000, 4)?;
+    put(&mut w, 2, 2)?;
+    put(&mut w, 16, 2)?;
+    w.write_all("data".as_bytes())?;
+    put(&mut w, data, 4)?;
+    let mut clamped = 0;
+    let mut sum = 0;
+    let mut i = 0;
+    while i < samples.len() {
+        let mut x = samples[i];
+        if x > 1.0 || x < -1.0 {
+            clamped += 1;
+            x = x.clamp(-1.0, 1.0);
+        }
+        let v: int = (x * 32767.0).round::<int>(Round::NearestEven) ?! "clamped into range";
+        sum += v;
+        put(&mut w, v, 2)?;
+        i += 1;
+    }
+    w.close()?;
+    (clamped, sum)
+}
