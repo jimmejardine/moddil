@@ -4,6 +4,10 @@
 //! deterministic runtime (`task.runtime.1`) on the MIR interpreter and natively: every seed must
 //! give the value the tree was made to give, with no trap and, natively, no leak.
 //!
+//! The trees are the tests of one program, checked once: checking is most of the cost (the
+//! prelude's), and running a tree under its seeds little of it. Each test ends in a `// =>` of
+//! the tree's value, so every run checks it.
+//!
 //! `MODDIL_STRESS_TREES` and `MODDIL_STRESS_SEEDS` set how many trees and seeds (natively, a
 //! tenth as many seeds). A tree's interpreted runs go on a thread a core; its native runs share
 //! one compile (`moddil_native::run_test_runs`), one after another, as the runtime's state is
@@ -125,6 +129,32 @@ fn tree(i: u64) -> (String, i64) {
     (text, b.value)
 }
 
+/// Trees 0 to `n` as the tests of one file, each ending in a `// =>` of its value: the file,
+/// each tree's text (for a failure to show), and each one's value.
+fn trees(n: u64) -> (String, Vec<String>, Vec<i64>) {
+    let mut file = String::new();
+    let mut texts = Vec::new();
+    let mut values = Vec::new();
+    for i in 0..n {
+        let (text, want) = tree(i);
+        let checked = text.replace("    v\n}", &format!("    v  // => {want}\n}}"));
+        file.push_str(&checked);
+        file.push('\n');
+        texts.push(checked);
+        values.push(want);
+    }
+    (file, texts, values)
+}
+
+/// The trees' file, checked once: its database and program.
+fn checked(file: &str) -> (Database, Program) {
+    let db = moddil_interp::database();
+    let program = Program::of_project(&db, &project(file));
+    let diagnostics = moddil_interp::diagnostics(&db, program);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}\n{file}");
+    (db, program)
+}
+
 fn project(text: &str) -> Project {
     Project {
         files: vec![File {
@@ -157,10 +187,16 @@ fn count(var: &str, default: u64) -> u64 {
         .unwrap_or(default)
 }
 
-/// Runs test 0 of `program` on the MIR interpreter under seeds 0 to `seeds`, on a thread a
+/// Runs test `index` of `program` on the MIR interpreter under seeds 0 to `seeds`, on a thread a
 /// core, each with its own handle to `db` (sharing what is already worked out): the seeds whose
-/// runs did not end well, and how they ended.
-fn interpreted(db: &Database, program: Program, seeds: u64) -> Vec<(u64, String)> {
+/// runs did not end well, or observed other than `want`, and what they did.
+fn interpreted(
+    db: &Database,
+    program: Program,
+    index: u32,
+    seeds: u64,
+    want: i64,
+) -> Vec<(u64, String)> {
     let next = AtomicU64::new(0);
     let next = &next;
     let threads = std::thread::available_parallelism().map_or(1, usize::from);
@@ -178,15 +214,21 @@ fn interpreted(db: &Database, program: Program, seeds: u64) -> Vec<(u64, String)
                             if seed >= seeds {
                                 return bad;
                             }
+                            let items = moddil_sema::item_tree(&db, program);
+                            let mut got = Vec::new();
                             let r = moddil_interp::run_test_seeded(
                                 &db,
                                 program,
-                                0,
+                                index,
                                 seed,
-                                &mut |_, _, _| {},
+                                &mut |_, _, v| got.push(v.render(items)),
                             );
-                            if let Err(e) = r {
-                                bad.push((seed, format!("{e:?}")));
+                            match r {
+                                Err(e) => bad.push((seed, format!("{e:?}"))),
+                                Ok(_) if got != vec![want.to_string()] => {
+                                    bad.push((seed, format!("observed {got:?}")));
+                                }
+                                Ok(_) => {}
                             }
                         }
                     })
@@ -200,25 +242,24 @@ fn interpreted(db: &Database, program: Program, seeds: u64) -> Vec<(u64, String)
     })
 }
 
-/// Test 0 of `program` natively under each of `runs`, compiled once: the runs that did not end
-/// well, or (with `want`) observed other than it, and what they did.
+/// Test `index` of `program` natively under each of `runs`, compiled once: the runs that did
+/// not end well, or observed other than `want`, and what they did.
 fn native(
     db: &Database,
     program: Program,
+    index: u32,
     runs: &[moddil_native::Options],
-    want: Option<i64>,
+    want: i64,
 ) -> Vec<(usize, String)> {
-    moddil_native::run_test_runs(db, program, 0, runs)
+    moddil_native::run_test_runs(db, program, index, runs)
         .into_iter()
         .enumerate()
         .filter_map(|(k, (observed, r))| {
             let got: Vec<String> = observed.into_iter().map(|(_, _, v)| v).collect();
-            match (r, want) {
-                (Err(e), _) => Some((k, format!("{e:?}"))),
-                (Ok(()), Some(w)) if got != vec![w.to_string()] => {
-                    Some((k, format!("observed {got:?}")))
-                }
-                _ => None,
+            match r {
+                Err(e) => Some((k, format!("{e:?}"))),
+                Ok(()) if got != vec![want.to_string()] => Some((k, format!("observed {got:?}"))),
+                Ok(()) => None,
             }
         })
         .collect()
@@ -236,41 +277,20 @@ fn seeded(seeds: impl Iterator<Item = u64>) -> Vec<moddil_native::Options> {
 
 #[test]
 fn every_order_of_a_task_tree_gives_its_value() {
-    let trees = count("MODDIL_STRESS_TREES", 12);
     let seeds = count("MODDIL_STRESS_SEEDS", 300);
-    for i in 0..trees {
-        let (text, want) = tree(i);
-        let db = moddil_interp::database();
-        let program = Program::of_project(&db, &project(&text));
-        let diagnostics = moddil_interp::diagnostics(&db, program);
-        assert!(diagnostics.is_empty(), "tree {i}: {diagnostics:?}\n{text}");
-        let bad = interpreted(&db, program, seeds);
+    let (file, texts, values) = trees(count("MODDIL_STRESS_TREES", 12));
+    let (db, program) = checked(&file);
+    for (i, (text, &want)) in texts.iter().zip(&values).enumerate() {
+        let index = u32::try_from(i).expect("a few trees");
+        let bad = interpreted(&db, program, index, seeds, want);
         assert!(
             bad.is_empty(),
             "tree {i}, interpreted (seed, how): {bad:?}\n{text}"
         );
-        let bad = native(&db, program, &seeded(0..seeds.div_ceil(10)), None);
+        let bad = native(&db, program, index, &seeded(0..seeds.div_ceil(10)), want);
         assert!(
             bad.is_empty(),
             "tree {i}, native (seed, how): {bad:?}\n{text}"
-        );
-        // The value: a `// =>` on the test's last line, checked by both.
-        let checked = text.replace("    v\n}", &format!("    v  // => {want}\n}}"));
-        let db = moddil_interp::database();
-        let program = Program::of_project(&db, &project(&checked));
-        let checks = [0, 1, seeds / 2, seeds.saturating_sub(1)];
-        for seed in checks {
-            let mut got = Vec::new();
-            let r = moddil_interp::run_test_seeded(&db, program, 0, seed, &mut |_, _, v| {
-                got.push(v.render(moddil_sema::item_tree(&db, program)));
-            });
-            assert!(r.is_ok(), "tree {i}, seed {seed}: {r:?}");
-            assert_eq!(got, vec![want.to_string()], "tree {i}, seed {seed}\n{text}");
-        }
-        let bad = native(&db, program, &seeded(checks.into_iter()), Some(want));
-        assert!(
-            bad.is_empty(),
-            "tree {i}, native, of seeds {checks:?} (run, how): {bad:?}\n{text}"
         );
     }
 }
@@ -281,18 +301,16 @@ fn every_order_of_a_task_tree_gives_its_value() {
 /// slower.)
 #[test]
 fn a_task_tree_gives_its_value_in_parallel() {
-    let trees = count("MODDIL_STRESS_TREES", 12);
     let runs = count("MODDIL_STRESS_SEEDS", 300).div_ceil(15);
-    for i in 0..trees {
-        let (text, want) = tree(i);
-        let checked = text.replace("    v\n}", &format!("    v  // => {want}\n}}"));
-        let db = moddil_interp::database();
-        let program = Program::of_project(&db, &project(&checked));
-        let options = moddil_native::Options {
-            parallel: true,
-            ..Default::default()
-        };
-        let bad = native(&db, program, &vec![options; runs as usize], Some(want));
+    let (file, texts, values) = trees(count("MODDIL_STRESS_TREES", 12));
+    let (db, program) = checked(&file);
+    let options = moddil_native::Options {
+        parallel: true,
+        ..Default::default()
+    };
+    for (i, (text, &want)) in texts.iter().zip(&values).enumerate() {
+        let index = u32::try_from(i).expect("a few trees");
+        let bad = native(&db, program, index, &vec![options; runs as usize], want);
         assert!(
             bad.is_empty(),
             "tree {i}, parallel (run, how): {bad:?}\n{text}"
