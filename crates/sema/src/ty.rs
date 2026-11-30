@@ -79,7 +79,7 @@ pub enum Ty {
     /// (a dimensionless quantity is its base), and its base is never a quantity. Make one with
     /// [`Ty::quantity`]. Units are erased before MIR: there, it is its base.
     Quantity(Arc<Ty>, UnitTy),
-    /// A unit as the argument of a unit parameter (`unit.param.1`): `cm` in `to_unit::<cm>`.
+    /// A unit as the argument of a unit parameter (`unit.param.1`): `cm` in `to_unit::<[cm]>`.
     Units(UnitTy),
     /// A type being inferred, by its index in the checker's table (or [`Ty::HOLE`] in HIR: a
     /// type left for inference, such as the arguments of `Pair::new`).

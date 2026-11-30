@@ -136,7 +136,8 @@ impl Cx<'_> {
             | &PatKind::Ref { pat: s, .. }
             | &PatKind::OfType { pat: s, .. } => self.lower(s),
             &PatKind::Int(v) => {
-                let v = offset(&self.items.base(ty.strip_ref()), v);
+                let v = self.types.pat_int(p, v);
+                let v = offset(&self.items.base(&ty.strip_ref().split_unit().0), v);
                 DPat {
                     ctor: Ctor::Int(v, v),
                     ty,
@@ -170,8 +171,9 @@ impl Cx<'_> {
                 let t = if chars {
                     Ty::Char
                 } else {
-                    self.items.base(ty.strip_ref())
+                    self.items.base(&ty.strip_ref().split_unit().0)
                 };
+                let (lo, hi) = (self.types.pat_int(p, lo), self.types.pat_hi(p, hi));
                 let (lo, hi) = match hi {
                     None => (offset(&t, lo), int_span(&t)),
                     Some(h) if inclusive => (offset(&t, lo), offset(&t, h)),

@@ -87,6 +87,15 @@ impl Checker<'_> {
         let wrong = |found: &str| -> String {
             format!("expected `{shown}`, but this pattern matches {found}")
         };
+        // A quantity's pattern, with its unit (`unit.pat.1`).
+        if matches!(
+            self.body.pats[p].kind,
+            PatKind::Int(_) | PatKind::Range { chars: false, .. }
+        ) && (self.body.pat_units.contains_key(&p) || matches!(expected, Ty::Quantity(..)))
+        {
+            self.quantity_pat(p, expected);
+            return;
+        }
         match &self.body.pats[p].kind {
             PatKind::Missing | PatKind::Wild => {}
             &PatKind::OfType { pat, .. } => self.check_pat(pat, expected, mode),

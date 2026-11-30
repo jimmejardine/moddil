@@ -108,7 +108,7 @@ pub(crate) fn eval<V: Product>(
             let e = exponent(&node.child(K::EXPONENT)?)?;
             V::one().mul_pow(base, e)
         }
-        K::UNIT_PAREN | K::UNIT_SUFFIX => eval(parts.first()?, atom),
+        K::UNIT_PAREN | K::UNIT_SUFFIX | K::UNIT_TYPE => eval(parts.first()?, atom),
         _ => atom(node),
     }
 }

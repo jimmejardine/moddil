@@ -227,6 +227,8 @@ unit_suffix    ::= '[' unit_expr ']'                                  # 100[cm],
 unit_expr      ::= unit_power ( ( '*' | '/' ) unit_power )*
 unit_power     ::= unit_atom ( '^' exponent )?
 unit_atom      ::= simple_path | '(' unit_expr ')'
+unit_tail      ::= '^' exponent ( ( '*' | '/' ) unit_power )*          # after a unit's first name: m/s, m^2
+                 | ( '*' | '/' ) unit_power ( ( '*' | '/' ) unit_power )*
 exponent       ::= '-'? INTEGER | '(' '-'? INTEGER ( '/' INTEGER )? ')'   # rational: m^(1/2)
 number         ::= INTEGER | FLOAT
 
@@ -240,6 +242,7 @@ type_nb        ::= 'impl' bound | 'dyn' bound | type_core            # no bounds
 type_core      ::= path_type
                  | '&' 'mut'? type_nb
                  | '*' ( 'const' | 'mut' ) type_nb
+                 | '[' IDENT unit_tail ']'                            # a compound unit argument: ::<[m/s]>
                  | '[' type ( ';' expr )? ']'                         # array [T; N] or slice [T]
                  | '(' paren_type_rest
                  | !ns '{' member_name ':' type ( ',' member_name ':' type )* ','? '}'   # anonymous record
@@ -295,7 +298,7 @@ path_pat_tail  ::= '(' ( pattern ( ',' pattern )* ','? )? ')'
                  | '@' pattern_no_alt
 field_pats     ::= ( field_pat ( ',' field_pat )* ','? )?
 field_pat      ::= member_name ( ':' pattern )? | '..'
-literal_pat    ::= '-'? number | STRING | CHAR | BYTE | BYTE_STRING | 'true' | 'false'
+literal_pat    ::= '-'? number unit_suffix?? | STRING | CHAR | BYTE | BYTE_STRING | 'true' | 'false'   # 5[cm]
 arm_pattern    ::= pattern ( ':' type )?          # p: Port: a refinement test, only at the top of an arm
 
 # ═══════════════════════════════════════════════════════════════════════════

@@ -542,6 +542,7 @@ family!(/// A type.
         Dyn = DYN_TYPE,
         Effect = EFFECT_TYPE,
         TypeType = TYPE_TYPE,
+        Unit = UNIT_TYPE,
     }
 );
 

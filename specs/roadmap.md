@@ -360,8 +360,8 @@ each)
 - Exchange rates (`Fixed<6>[EUR/USD] * Fixed<4>[USD]`): a `Fixed` `*` across scales, which needs
   const generic arithmetic; and generic `Mul`/`Div` on quantities whose base is not a number.
 - Unit packs' preludes (`use moddil::units::si::prelude::*`).
-- A compound unit in a turbofish (`value_in::<m/s>()`), and a unit written `1/s` (today `s^-1`).
-- Unit literals in patterns, and impls on quantity types.
+- A unit written `1/s` (today `s^-1`).
+- Impls on quantity types.
 - A dimension bound on a unit parameter (`fn f<U: Length>`).
 - `parse_quantity` of `f32`, the sized integers and `Fixed`; the unit name in plain `{x}`.
 - An imperial pack (`ft = 0.3048 * m`, `lb`, `degF`).

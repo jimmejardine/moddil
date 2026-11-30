@@ -1,4 +1,4 @@
-// covers: unit.decl.4, unit.conv.3
+// covers: unit.decl.4, unit.conv.3, unit.param.2
 
 dimension Length;
 dimension Time;
@@ -50,4 +50,22 @@ fn no_number() -> bool[m] {  //~ E0229
 
 fn unit_as_type() -> m {  //~ E0102
     1.0
+}
+
+fn plain_pattern(x: int[m]) -> int {
+    match x {
+        0 => 0,  //~ E0224
+        _ => 1,
+    }
+}
+
+fn inexact_pattern(x: int[m]) -> int {
+    match x {
+        5[cm] => 0,  //~ E0225
+        _     => 1,
+    }
+}
+
+fn bare_unit() -> f64 {
+    2.0[m].value_in::<cm>()  //~ E0102
 }

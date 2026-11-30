@@ -55,9 +55,9 @@ impl Builder<'_> {
 }
 
 impl Builder<'_> {
-    /// `x.to_unit::<u>()` and the like, on a quantity (`unit.to.1`): `x`'s value (read through
+    /// `x.to_unit::<[u]>()` and the like, on a quantity (`unit.to.1`): `x`'s value (read through
     /// its borrow, if it is one), converted where the call's conversion says; or, for
-    /// `x.to_unit::<u>(mode)`, `x · n / d` rounded by the prelude's `__rescale`.
+    /// `x.to_unit::<[u]>(mode)`, `x · n / d` rounded by the prelude's `__rescale`.
     pub(super) fn unit_method(
         &mut self,
         dest: Local,

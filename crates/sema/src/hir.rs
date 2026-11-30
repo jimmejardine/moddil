@@ -97,6 +97,12 @@ pub struct Body {
     /// The unit each number literal written with one has (`unit.lit.1`): `100[cm]` is the
     /// literal `100`, and this records `cm`.
     pub units: std::collections::BTreeMap<ExprId, crate::units::UnitTy>,
+    /// The units of the literal patterns and range bounds written with one (`unit.pat.1`): a
+    /// literal's, or a range's low and high bounds'.
+    pub pat_units: std::collections::BTreeMap<
+        PatId,
+        (Option<crate::units::UnitTy>, Option<crate::units::UnitTy>),
+    >,
     /// Each wrapper's compile-time argument, a `const { }` block (`attr.around.args.1`): computed
     /// once, when compiling, in a generic function too, for it names none of its parameters.
     pub wrapper_args: std::collections::BTreeSet<ExprId>,

@@ -9,7 +9,7 @@ dimension Angle;
 unit rad: Angle;
 
 // `x · n / d`, rounded by `mode`: an integer quantity converted to a unit it is not a whole
-// number of, by `to_unit::<u>(mode)` (`unit.to.1`). `d` is positive.
+// number of, by `to_unit::<[u]>(mode)` (`unit.to.1`). `d` is positive.
 fn __rescale(x: int, n: int, d: int, mode: Round) -> int {
     let p = x * n;
     let q = p / d;

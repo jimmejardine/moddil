@@ -321,7 +321,7 @@ pub(crate) fn walk<V: Prod>(node: &SyntaxNode, atom: &mut dyn FnMut(&SyntaxNode)
                 .unwrap_or(Ratio::ONE);
             V::one().mul_pow(b, e)
         }
-        K::UNIT_PAREN | K::UNIT_SUFFIX => walk(&parts[0], atom),
+        K::UNIT_PAREN | K::UNIT_SUFFIX | K::UNIT_TYPE => walk(&parts[0], atom),
         _ => atom(node),
     }
 }

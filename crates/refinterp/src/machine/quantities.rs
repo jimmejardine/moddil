@@ -252,13 +252,14 @@ impl Machine<'_> {
         Ok((x, y))
     }
 
-    /// The unit a method's turbofish names: `to_unit::<cm>`.
+    /// The unit a method's turbofish names: `to_unit::<[cm]>` or `to_unit::<[m/s]>`.
     fn turbofish_unit(&self, node: &SyntaxNode) -> Option<DynUnit> {
         let args = node.child(K::GENERIC_ARGS)?;
+        // `::<[m/s]>`, or `::<[cm]>` (a slice type's form).
         let t = args
             .descendants()
             .into_iter()
-            .find(|n| n.kind() == K::PATH_TYPE)?;
+            .find(|n| matches!(n.kind(), K::UNIT_TYPE | K::PATH_TYPE))?;
         Some(u::walk::<DynUnit>(
             &t,
             &mut |a| match self.program.unit_named(self.memory.module(), a) {
@@ -493,5 +494,25 @@ impl Machine<'_> {
             }
             r => r,
         }))
+    }
+}
+
+impl Machine<'_> {
+    /// A literal pattern's value `lit` and the scrutinee `v` it is compared with: a quantity's
+    /// number, and the literal converted to its unit from the one it is written with
+    /// (`unit.pat.1`).
+    pub(super) fn pat_number(&self, node: &SyntaxNode, lit: Value, v: Value) -> (Value, Value) {
+        let Value::Quantity(x, su) = v else {
+            return (lit, v);
+        };
+        let x = u::settled(*x);
+        let Some(s) = node.child(K::UNIT_SUFFIX) else {
+            return (lit, x);
+        };
+        let pu = self.unit_of(&s);
+        let p = self.program;
+        let point = u::affine(p, &pu) || u::affine(p, &su);
+        let lit = u::convert(p, lit.clone(), &pu, &su, point, TextRange::default()).unwrap_or(lit);
+        (lit, x)
     }
 }

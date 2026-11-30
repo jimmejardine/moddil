@@ -156,7 +156,12 @@ impl Lowerer<'_> {
                 PatKind::Missing
             }
         };
-        self.alloc_pat(kind, range)
+        let units = self.pat_units(&node);
+        let id = self.alloc_pat(kind, range);
+        if let Some(u) = units {
+            self.out.body.pat_units.insert(id, u);
+        }
+        id
     }
 
     /// A new local for `name`, or the one the first alternative of an or-pattern bound.
@@ -212,6 +217,42 @@ impl Lowerer<'_> {
             }
         }
         (pats, rest)
+    }
+
+    /// The units a literal pattern or a range pattern's bounds are written with (`5[cm]`,
+    /// `unit.pat.1`), if any is.
+    #[allow(clippy::type_complexity)]
+    fn pat_units(
+        &mut self,
+        node: &SyntaxNode,
+    ) -> Option<(Option<crate::units::UnitTy>, Option<crate::units::UnitTy>)> {
+        let lits: Vec<SyntaxNode> = match node.kind() {
+            K::LITERAL_PAT => vec![node.clone()],
+            K::RANGE_PAT => node
+                .children()
+                .filter(|c| c.kind() == K::LITERAL_PAT)
+                .collect(),
+            _ => return None,
+        };
+        let mut units = Vec::new();
+        for l in &lits {
+            units.push(match l.child(K::UNIT_SUFFIX) {
+                Some(s) => {
+                    let mut ds = Vec::new();
+                    let u = crate::resolve::resolve_unit(&s, &self.types, &mut ds);
+                    self.out.diagnostics.extend(ds);
+                    u
+                }
+                None => None,
+            });
+        }
+        if units.iter().all(Option::is_none) {
+            return None;
+        }
+        Some((
+            units.first().cloned().flatten(),
+            units.get(1).cloned().flatten(),
+        ))
     }
 
     pub(super) fn literal_pat(&mut self, node: &SyntaxNode) -> PatKind {

@@ -61,7 +61,9 @@ quantities'.
 **unit.param.1** A type parameter written in a unit (`fn sqr<U>(x: f64[U]) -> f64[U^2]`) is a unit
 parameter: its arguments are units. It is used only in units (E0102).
 
-**unit.param.2** A unit parameter's argument is inferred from the arguments, or given (`to_unit::<cm>`).
+**unit.param.2** A unit parameter's argument is inferred from the arguments, or given in brackets,
+as any unit is written: `to_unit::<[cm]>`, `value_in::<[m/s]>`. A bare unit name is not a type
+argument (E0102).
 A plain number where `f64[U]` is wanted gives `U` no unit.
 
 **unit.conv.1** A quantity where another unit of its dimension is wanted is converted to it:
@@ -92,6 +94,11 @@ converted by its scale: `3.0[m] * 2.0[km^-1]` is `0.006`.
 **unit.op.3** `-x` of a quantity is of its unit. The bitwise operators and shifts are not defined
 on quantities (E0227).
 
+**unit.pat.1** An integer quantity is matched by literal and range patterns written with a unit of
+its dimension (`5[cm]`, `1[mm]..10[cm]`, E0224), each converted to the quantity's unit by a whole
+factor (E0225), an affine unit's with its offset. A plain number does not match a quantity
+(E0224).
+
 **unit.affine.1** A value of an affine unit is a point. A point and a difference (a quantity of
 the dimension in a unit that is not affine) add, and subtract, to a point; two points subtract to
 a difference in the dimension's base unit. Two points do not add, and a point is not multiplied
@@ -111,11 +118,11 @@ convert it to another number type in its unit (`round::<T>`, `to::<T>`), and `is
 **unit.method.2** `sqrt` gives the unit to the power one half, and `powi(n)` with a literal `n`
 the unit to the power `n`.
 
-**unit.to.1** `x.to_unit::<u>()` is `x` in unit `u` of its dimension, and `x.value_in::<u>()` its
+**unit.to.1** `x.to_unit::<[u]>()` is `x` in unit `u` of its dimension, and `x.value_in::<[u]>()` its
 number in `u`. An `int` quantity converts to a unit it is not a whole number of with a rounding
-mode: `250[cm].to_unit::<m>(Round::NearestEven)` is `2[m]`.
+mode: `250[cm].to_unit::<[m]>(Round::NearestEven)` is `2[m]`.
 
-**unit.with.1** `x.with_unit::<u>()` is plain number `x` as a quantity in `u`.
+**unit.with.1** `x.with_unit::<[u]>()` is plain number `x` as a quantity in `u`.
 
 **unit.angle.1** The prelude declares `dimension Angle;` and its base unit `rad`. `sin`, `cos`
 and `tan` take a quantity of an angle in any of its units, converted to radians, and give a plain

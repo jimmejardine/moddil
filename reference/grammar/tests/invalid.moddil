@@ -433,186 +433,184 @@ impl { }
 // ---
 impl * ! { }
 // ---
-impl [ ] ! { }
+impl [ x ^ ] 1 { }
 // ---
-impl ( >>= ) { }
+impl >>= [ ! ] { }
 // ---
-impl { x : ! } {
+( ) { }
+// ---
+impl { x : ! } } { }
 // ---
 impl fn ( ) ) { }
 // ---
-impl _ { } }
+impl _ {
 // ---
-impl type {
+impl { type }
 // ---
-fn x ( ) x from , x ;
+-= fn x ( ) from x , x ;
 // ---
--= fn x ( ) with suspend , suspend ;
+fn fn x ( ) with suspend , suspend ;
 // ---
-test "s" { { } } }
+fn x ( ) requires requires always escape ;
 // ---
-== test "s" { escape }
+test "s" { { == } }
 // ---
-test "s" { escape || }
+test { "s" escape }
 // ---
-test += "s" { .. }
+test "s" += { || escape }
 // ---
-test "s" { escape ; ; }
+test test "s" { .. }
 // ---
-view x { /// doc
-invariant escape
+test "s" escape ; }
 // ---
-view x x { x : ! }
+view x x { /// doc
+invariant escape }
 // ---
-struct x ( /// doc
-! trait ) ;
+view x { x : trait ! }
 // ---
-struct x ( ! pub ) ;
+struct x ( ! /// doc
+) ;
 // ---
-trait x : Self ( /// doc
-) { }
+struct /// doc
+x ( pub ! ) ;
 // ---
-trait x type { type x : Self ; }
+trait x : Self ( ) type { }
 // ---
-x trait { type x = ! ; }
+x trait { type x : Self ; }
 // ---
-trait x { type x = ! | ! } ;
+trait x { type x = ! ; +% }
 // ---
-trait x { const x : ! = ; }
+trait x { type x ! = | ! ; }
 // ---
-impl ! ( with suspend ) { }
+trait x const { x : ! = escape ; }
 // ---
-fn x x ( ) with spawn ;
+impl ! with ( suspend { }
 // ---
-x ( ) with nondet ;
+fn x ( ) with spawn ; ;
 // ---
-fn x ( with ) fail ( ! ) ;
+fn x ( ) ) with nondet ;
 // ---
-fn dimension x ( ) with & ! ;
+fn x ( ) with fail ( ! )
 // ---
-fn x ( ) with Self ; ;
+fn x ( ) with with Self ;
 // ---
-impl ! with ( suspend , suspend ) { { }
+impl ! with ( suspend , suspend ) {
 // ---
-impl ! with suspend , ) { }
+impl ! with ( suspend , ) { spawn }
 // ---
-impl ! spawn { /// doc
+impl ! { default /// doc
 type x ; }
 // ---
-impl default ! { note "s" type x ; }
+impl . ! { note "s" type x ; }
 // ---
-impl ! { pub type . x ; }
+impl ! { pub type ; x ; }
 // ---
-impl ! { default type ; x ; }
+impl ! { default -% type x ; }
 // ---
-impl ! { fn -% x ( ) ; }
+impl ! { fn x ( ; }
 // ---
-impl ! { const x : ! escape ; }
+impl ! ! { const x : ! = escape ; }
 // ---
-const x : ! = escape escape ; ;
+const x : = escape escape ;
 // ---
-const x : = yield escape ;
+const x : : ! = yield escape ;
 // ---
-const x : : ! = return escape ;
+const x : ! if = return escape ;
 // ---
-const x : ! if = break 'a ;
+const const x : ! = break escape ;
 // ---
-const const x : ! = continue 'a ;
+const x : = ! continue 'a ;
 // ---
-const x ! : = | | escape ;
+const x : = | | escape ;
 // ---
-const x : ! = | _ | ;
+const x : ! = | _ escape ;
 // ---
-const x : ! = | _ , _ | escape
+const x : ! = | _ , _ | : escape ;
 // ---
-const : x : ! = | _ , | escape ;
+const x : ! = -= | _ , | escape ;
 // ---
-const x : ! = -= || -> ! { } ;
+const x : ! = || -> ! { }
 // ---
-const x : ! = ;
+const x : ! "s" ;
 // ---
-const x : ! = .. = ;
+const x ! : = .. = escape ;
 // ---
-const x ! : = .. += escape ;
+x : ! = .. += escape ;
 // ---
-x : ! = .. -= escape ;
+const x : ! = .. -= escape gen ;
 // ---
-const x : ! = .. *= escape gen ;
+const x : : ! = .. *= escape ;
 // ---
-const x : : ! = .. /= escape ;
+const const x : ! = .. /= escape ;
 // ---
-const const x : ! = .. %= escape ;
+const x : ! = .. %= ;
 // ---
-const x : ! = .. ^= ;
+const x ! = .. ^= escape ;
 // ---
-const x ! = .. &= escape ;
+const x && : ! = .. &= escape ;
 // ---
-const x && : ! = .. |= escape ;
+const x : ! = .. <<= <<= escape ;
 // ---
-const x : ! = .. >>= >>= escape ;
+const : ! = .. >>= escape ;
 // ---
-const : ! = .. +%= escape ;
+const x ! : = .. +%= escape ;
 // ---
-const x ! : = .. -%= escape ;
+const x : ! = .. -%= ; escape
 // ---
-const x : ! = .. *%= ; escape
+const x : ! = .. *%= escape -= ;
 // ---
-use self -= ;
-// ---
-use super >= ;
+use self >= ;
 // ---
 use ;
 // ---
-use r#"raw "text""# x :: x ;
+use r#"raw "text""# mod ;
 // ---
-use use { x } ;
+use use x :: x ;
 // ---
-use x { , x } ;
+use x { } ;
 // ---
-use { x , 'a } ;
+use { x , 'a x } ;
 // ---
-property "s" for ! < as Self > ( ) { }
+use { x } , ;
 // ---
-property "s" for self ( ) { } }
+property "s" for < < ! as Self > ( ) { }
 // ---
-property "s" <<= for Self ( ) { }
+property "s" <<= for self ( ) { }
 // ---
-property "s" b'c' for super ( ) { }
+property "s" b'c' for Self ( ) { }
 // ---
-property for "s" mod ( ) { }
+property for "s" super ( ) { }
 // ---
-property "s" .. for x :: x ( ) { }
+property "s" for mod ( ) .. { }
 // ---
-property "s" for x :: < > ( ) { in }
+in property "s" for x :: x ( ) { }
 // ---
-unit x : mod :: Self Self ;
+property property "s" for x :: < > ( ) { }
 // ---
-unit x : % x ;
+% unit x : mod :: Self ;
 // ---
-unit x x : self ;
+unit x x : x ;
 // ---
-unit unit x : super ;
+unit unit x : self ;
 // ---
-unit x Self :: Self ;
+unit x : ;
 // ---
-unit x : Self linear [ x ] ;
+unit x : Self :: Self linear ;
 // ---
-unit x invariant = 1 * 1 ;
+unit invariant x : Self [ x ] ;
 // ---
-unit = x 1 / 1 ;
+unit = x 1 * 1 ;
 // ---
-x = ( x ) ;
+x = 1 / 1 ;
 // ---
-dimension x = x where ^ 1 ;
+dimension x = ( where x ) ;
 // ---
-unit x = 1 ^ ( 1 1 ) ;
+dimension x = x ^ 1 1 ;
 // ---
-#![ x ( ( 1.5 ) ]
+impl [ x ^ ( 1 ) ) ] { }
 // ---
-#![ x ( "s" ) ] ]
+#![ x ( 1.5 ) ] ]
 // ---
-== #![ x ( b"s" ) ]
+== #![ x ( r#"raw "text""# ) ]
 // ---
-#![ x ( """
-    text
-    """ )
+#![ x ( b"s" )

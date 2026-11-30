@@ -5,9 +5,10 @@
 use moddil_syntax::TextRange;
 
 use super::Checker;
-use crate::hir::{BinaryOp, ExprId, ExprKind};
+use crate::hir::{BinaryOp, ExprId, ExprKind, PatId, PatKind};
 use crate::units::{Factor, UnitAtom, UnitTy};
 use crate::{Code, Ty};
+use moddil_syntax::ast::IntValue;
 
 /// A conversion found while checking, of expression `expr`'s value (of type `base` in unit
 /// `from`) to unit `to`: of a point (applying offsets) or of a difference.
@@ -424,7 +425,7 @@ impl Checker<'_> {
                         p.range,
                         format!(
                             "an `{name}` in {} is not always a whole number of {}: convert it with \
-                             `.to_unit::<…>(Round::…)`, which says how to round",
+                             `.to_unit::<[…]>(Round::…)`, which says how to round",
                             self.show_unit(&from),
                             self.show_unit(&to)
                         ),
@@ -466,7 +467,7 @@ fn method_unit(name: &str) -> Option<MethodUnit> {
 }
 
 impl Checker<'_> {
-    /// The unit argument of `name::<u>`, which it takes one of.
+    /// The unit argument of `name::<[u]>`, which it takes one of.
     fn unit_arg(
         &mut self,
         name: &str,
@@ -483,7 +484,7 @@ impl Checker<'_> {
         self.report(
             Code::E0202,
             name_range,
-            format!("`{name}` takes a unit: `{name}::<cm>`"),
+            format!("`{name}` takes a unit: `{name}::<[cm]>`"),
         );
         None
     }
@@ -512,7 +513,9 @@ impl Checker<'_> {
         match name {
             // A plain number given a unit (`unit.with.1`): it is the same number.
             "with_unit" if u.is_one() && matches!(b, Ty::Int | Ty::Num(_) | Ty::Adt(..)) => {
-                let v = self.unit_arg(name, name_range, given)?;
+                let Some(v) = self.unit_arg(name, name_range, given) else {
+                    return Some(Ty::Error);
+                };
                 self.no_args(args);
                 self.out.unit_passthrough.insert(e, through);
                 return Some(Ty::quantity(b, v));
@@ -520,7 +523,9 @@ impl Checker<'_> {
             _ if u.is_one() => return None,
             // The quantity in another unit (`unit.to.1`), or its number in one (`unit.with.1`).
             "to_unit" | "value_in" => {
-                let v = self.unit_arg(name, name_range, given)?;
+                let Some(v) = self.unit_arg(name, name_range, given) else {
+                    return Some(Ty::Error);
+                };
                 if !self.items.converts(&u, &v) {
                     self.dimensions_differ(range, &format!("`{name}`"), &u, &v);
                     return Some(Ty::Error);
@@ -623,7 +628,7 @@ impl Checker<'_> {
                 name_range,
                 format!(
                     "`{t}` has no `{name}`: a quantity has the methods that keep or change its \
-                     unit sensibly, and its number in a unit is `value_in::<u>()`"
+                     unit sensibly, and its number in a unit is `value_in::<[u]>()`"
                 ),
             );
             return Some(Ty::Error);
@@ -894,4 +899,105 @@ fn parse_line(name: &str, conv: crate::units::UnitConv, int: bool) -> Option<Str
         Some(o) => format!("{:?}", o.to_f64()),
     };
     Some(format!("{name},{kind},{factor},{offset}\n"))
+}
+
+impl Checker<'_> {
+    /// Pattern `p`, an integer literal or range, where a value of type `expected` is matched,
+    /// either written with a unit (`unit.pat.1`): a quantity's pattern is written with a unit
+    /// of its dimension (E0224), its value converted to the quantity's by a whole factor
+    /// (E0225), and checked against its base.
+    pub(super) fn quantity_pat(&mut self, p: PatId, expected: &Ty) {
+        let range = self.body.pats[p].range;
+        let (b, su) = self.norm(expected).split_unit();
+        let su = self.solver.resolve_units(&su);
+        let (lo, hi, inclusive) = match self.body.pats[p].kind {
+            PatKind::Int(v) => (v, None, true),
+            PatKind::Range {
+                lo, hi, inclusive, ..
+            } => (lo, hi, inclusive),
+            _ => return,
+        };
+        let (lu, hu) = self.body.pat_units.get(&p).cloned().unwrap_or((None, None));
+        let (lu, hu) = (
+            lu.unwrap_or_else(UnitTy::one),
+            hu.unwrap_or_else(UnitTy::one),
+        );
+        let convert = |this: &mut Self, v: IntValue, u: &UnitTy| -> Option<IntValue> {
+            if *u == su {
+                return Some(v);
+            }
+            if !this.items.converts(u, &su) || su.has_vars() {
+                let (a, b) = (this.show_unit(u), this.show_unit(&su));
+                let hint = if u.is_one() {
+                    format!(": a pattern of it is written with a unit, `{v}[{su:?}]`")
+                } else {
+                    String::new()
+                };
+                this.report(
+                    Code::E0224,
+                    range,
+                    format!("this pattern is {a}, and what it matches is {b}{hint}"),
+                );
+                return None;
+            }
+            let point = this.items.is_affine(u) || this.items.is_affine(&su);
+            let conv = this.items.conversion(u, &su, point);
+            let n = conv.factor.as_int();
+            let o = conv.offset.map_or(Some(0), Factor::as_int);
+            let x = v.to_i128();
+            match (n, o, x) {
+                (Some(n), Some(o), Some(x)) => {
+                    match x.checked_mul(n).and_then(|y| y.checked_add(o)) {
+                        Some(y) => Some(IntValue::from(y)),
+                        None => {
+                            this.report(Code::E0204, range, "this pattern's value is too large");
+                            None
+                        }
+                    }
+                }
+                _ => {
+                    let (a, b) = (this.show_unit(u), this.show_unit(&su));
+                    this.report(
+                        Code::E0225,
+                        range,
+                        format!("this pattern in {a} is not a whole number of {b}"),
+                    );
+                    None
+                }
+            }
+        };
+        let Some(lo) = convert(self, lo, &lu) else {
+            return;
+        };
+        let hi = match hi {
+            Some(h) => match convert(self, h, &hu) {
+                Some(h) => Some(h),
+                None => return,
+            },
+            None => None,
+        };
+        let b = self.norm(&b);
+        let int = matches!(b, Ty::Int)
+            || matches!(b, Ty::Num(n) if !n.is_float())
+            || self.solver.table.lit_kind(&b).is_some();
+        if !int {
+            let t = self.show(expected);
+            self.report(
+                Code::E0201,
+                range,
+                format!("expected `{t}`, but this pattern matches an integer"),
+            );
+            return;
+        }
+        if let Some(h) = hi
+            && (h < lo || (h == lo && !inclusive))
+        {
+            self.report(
+                Code::E0214,
+                range,
+                "this range is empty, so the pattern matches nothing",
+            );
+        }
+        self.out.pat_values.insert(p, (lo, hi));
+    }
 }

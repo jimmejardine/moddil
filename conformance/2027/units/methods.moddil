@@ -7,30 +7,31 @@ unit m: Length;
 unit cm = m / 100;
 unit km = 1000 * m;
 unit s: Time;
+unit h = 3600 * s;
 unit deg = rad * 0.017453292519943295;
 
 test "to_unit and value_in" {
-    2.5[m].value_in::<cm>()  // => 250.0
+    2.5[m].value_in::<[cm]>()  // => 250.0
     ;
-    let x: f64[cm] = 2.5[m].to_unit::<cm>();
+    let x: f64[cm] = 2.5[m].to_unit::<[cm]>();
     x  // => 250.0
 }
 
 test "an integer converts with a rounding mode" {
-    250[cm].to_unit::<m>(Round::NearestEven)  // => 2
+    250[cm].to_unit::<[m]>(Round::NearestEven)  // => 2
     ;
-    349[cm].to_unit::<m>(Round::Down)  // => 3
+    349[cm].to_unit::<[m]>(Round::Down)  // => 3
     ;
-    351[cm].to_unit::<m>(Round::Up)  // => 4
+    351[cm].to_unit::<[m]>(Round::Up)  // => 4
 }
 
 test "methods that keep the unit" {
     let e = (-3.0[m]).abs().max(1.0[km]);
-    e.value_in::<m>()  // => 1000.0
+    e.value_in::<[m]>()  // => 1000.0
 }
 
 test "a square root halves the unit" {
-    9.0[m^2].sqrt().value_in::<m>()  // => 3.0
+    9.0[m^2].sqrt().value_in::<[m]>()  // => 3.0
     ;
     let a: f64[m^2] = 3.0[m].powi(2);
     a  // => 9.0
@@ -53,4 +54,12 @@ test "a quantity has its number's traits" {
     x == y  // => true
     ;
     x.clone() < 3.0[m]  // => true
+}
+
+test "a compound unit in brackets" {
+    let v = 90.0[km / h];
+    v.value_in::<[m / s]>()  // => 25.0
+    ;
+    let w: f64[m / s] = v.to_unit::<[m / s]>();
+    w  // => 25.0
 }

@@ -225,19 +225,20 @@ pub(crate) fn resolve_type(t: &ast::Type, scope: &Scope, diags: &mut Vec<Diagnos
             // (`unit.param.1`).
             let unit_param = matches!(&t, Ty::Param(i, _)
                 if scope.params.get(*i as usize).is_some_and(|p| p.unit));
-            if (unit_param || matches!(t, Ty::Units(_)))
-                && node.parent().is_none_or(|p| p.kind() != K::TYPE_ARG)
-            {
+            // As an argument it is written in brackets, `::<[cm]>`, which parses as a slice
+            // type of it.
+            let bracketed = node.parent().is_some_and(|p| {
+                p.kind() == K::SLICE_TYPE && p.parent().is_some_and(|q| q.kind() == K::TYPE_ARG)
+            });
+            if (unit_param || matches!(t, Ty::Units(_))) && !bracketed {
                 let name = path.text().to_string();
-                diags.push(Diagnostic::error(
-                    Code::E0102,
-                    range,
-                    format!(
-                        "`{}` is a unit, not a type: a type with it is `f64[{}]`",
-                        name.trim(),
-                        name.trim()
-                    ),
-                ));
+                let name = name.trim();
+                let why = if node.parent().is_some_and(|p| p.kind() == K::TYPE_ARG) {
+                    format!("a unit argument is written in brackets: `::<[{name}]>`")
+                } else {
+                    format!("`{name}` is a unit, not a type: a type with it is `f64[{name}]`")
+                };
+                diags.push(Diagnostic::error(Code::E0102, range, why));
                 return Ty::Error;
             }
             // A unit as an argument: as a `Ty::Units`.
@@ -262,11 +263,30 @@ pub(crate) fn resolve_type(t: &ast::Type, scope: &Scope, diags: &mut Vec<Diagnos
             };
             Ty::array(elem, len)
         }
+        // `::<[m/s]>`: a compound unit, as a unit parameter's argument (`unit.param.2`).
+        ast::Type::Unit(_) => {
+            if node.parent().is_none_or(|p| p.kind() != K::TYPE_ARG) {
+                diags.push(Diagnostic::error(
+                    Code::E0102,
+                    range,
+                    "a unit in brackets is a unit parameter's argument, not a type",
+                ));
+                return Ty::Error;
+            }
+            match resolve_unit(node, scope, diags) {
+                Some(u) => Ty::Units(u),
+                None => Ty::Error,
+            }
+        }
         ast::Type::Slice(_) => {
             let elem = match node.children().find_map(ast::Type::cast) {
                 Some(t) => resolve_type(&t, scope, diags),
                 None => Ty::Error,
             };
+            // `::<[cm]>`: a unit argument (`unit.param.2`).
+            if let Ty::Units(_) = elem {
+                return elem;
+            }
             if !behind_borrow(node) {
                 diags.push(Diagnostic::error(
                     Code::E0901,
@@ -947,7 +967,7 @@ pub(crate) fn path_type(
                 Some(Def::Type(t)) => {
                     return alias_type(t, one, range, scope, diags);
                 }
-                // A unit, as a unit parameter's argument (`to_unit::<cm>`, `unit.param.2`).
+                // A unit, as a unit parameter's argument (`to_unit::<[cm]>`, `unit.param.2`).
                 Some(Def::Unit(u)) => {
                     no_args(one, diags);
                     return Ty::Units(UnitTy::atom(UnitAtom::Named(u, (*name).into())));

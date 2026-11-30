@@ -463,6 +463,8 @@ impl & ! { }
 // ---
 impl * const ! { }
 // ---
+impl [ x ^ 1 ] { }
+// ---
 impl [ ! ] { }
 // ---
 impl ( ) { }
@@ -640,7 +642,7 @@ dimension x = ( x ) ;
 // ---
 dimension x = x ^ 1 ;
 // ---
-unit x = 1 ^ ( 1 ) ;
+impl [ x ^ ( 1 ) ] { }
 // ---
 #![ x ( 1.5 ) ]
 // ---
@@ -798,6 +800,8 @@ impl & dyn Self { }
 // ---
 impl * mut ! { }
 // ---
+impl [ x * x ] { }
+// ---
 impl [ ! ; escape ] { }
 // ---
 impl ( ! ) { }
@@ -887,11 +891,13 @@ unit x = x ;
 // ---
 unit x = ( 1 ) ;
 // ---
-unit x = 1 ^ - 1 ;
+unit x = 1 ^ 1 ;
 // ---
-unit x = 1 ^ ( - 1 ) ;
+impl [ x ^ - 1 ] { }
 // ---
-unit x = 1 ^ ( 1 / 1 ) ;
+impl [ x ^ ( - 1 ) ] { }
+// ---
+impl [ x ^ ( 1 / 1 ) ] { }
 // ---
 view x where ! : Self ( ) { }
 // ---
@@ -934,6 +940,16 @@ fn x ( [ _ ] ) ;
 fn x ( [ _ , _ ] ) ;
 // ---
 fn x ( [ _ , ] ) ;
+// ---
+impl [ x ^ 1 * x ] { }
+// ---
+impl [ x ^ 1 / x ] { }
+// ---
+impl [ x / x ] { }
+// ---
+impl [ x * x * x ] { }
+// ---
+impl [ x * x / x ] { }
 // ---
 impl ( ! , ) { }
 // ---
@@ -995,6 +1011,8 @@ view x where & ! : Self { }
 // ---
 view x where * const ! : Self { }
 // ---
+view x where [ x ^ 1 ] : Self { }
+// ---
 view x where [ ! ] : Self { }
 // ---
 view x where ( ) : Self { }
@@ -1026,6 +1044,8 @@ view x where ! : Self ( ) with ( suspend , suspend ) { }
 view x where ! : Self ( ) with ( suspend , ) { }
 // ---
 fn x ( - 1 ) ;
+// ---
+fn x ( 1 [ x ] ) ;
 // ---
 fn x ( < ! as Self > ) ;
 // ---

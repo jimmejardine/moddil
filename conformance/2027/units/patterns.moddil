@@ -1,0 +1,47 @@
+// covers: unit.pat.1
+
+dimension Length;
+dimension Temperature;
+
+unit m: Length;
+unit cm = m / 100;
+unit mm = m / 1000;
+unit K: Temperature;
+unit degC = K + 273;
+
+fn size(x: int[mm]) -> int {
+    match x {
+        0[mm]         => 0,
+        1[mm]..10[cm] => 1,
+        10[cm]..=1[m] => 2,
+        _             => 3,
+    }
+}
+
+fn state(t: int[K]) -> &str {
+    match t {
+        -300[degC]..0[degC] => "ice",
+        0[degC]..100[degC]  => "water",
+        _                   => "steam",
+    }
+}
+
+test "a pattern is written in a unit of its dimension" {
+    size(0[mm])  // => 0
+    ;
+    size(5[cm])  // => 1
+    ;
+    size(100[mm])  // => 2
+    ;
+    size(1[m])  // => 2
+    ;
+    size(2[m])  // => 3
+}
+
+test "a point's pattern converts with its offset" {
+    state(250[K])  // => "ice"
+    ;
+    state(300[K])  // => "water"
+    ;
+    state(400[K])  // => "steam"
+}

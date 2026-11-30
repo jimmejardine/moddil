@@ -59,8 +59,8 @@ and a code never changes meaning.
 | E0221 | A `#[kernel]` that is not `fn k(params: &P, out: &mut Tile)`, or that needs handlers, can fail, suspends or spawns, or holds what a GPU does not have | [gpu.kernel.1](gpu.md), [gpu.kernel.2](gpu.md) |
 | E0222 | A C or `#[export]` function with a type C does not have, or with effects, errors or suspension; an `extern` block that is not `extern "C"`; a C function with a body; an `on_trap` that is not one of the result's integers | [ffi.types.1](interop.md), [ffi.extern.1](interop.md), [ffi.export.1](interop.md), [ffi.export.3](interop.md) |
 | E0223 | A `unit` or `dimension` item, or a unit, that is malformed: a name that is no unit or dimension, a definition in terms of itself, an affine unit inside another | [unit.decl.2](units.md), [unit.decl.3](units.md) |
-| E0224 | Quantities of different dimensions where one is needed | [unit.conv.3](units.md), [unit.op.add.1](units.md) |
-| E0225 | An integer quantity converted to a unit it is not a whole number of | [unit.conv.1](units.md) |
+| E0224 | Quantities of different dimensions where one is needed | [unit.conv.3](units.md), [unit.op.add.1](units.md), [unit.pat.1](units.md) |
+| E0225 | An integer quantity converted to a unit it is not a whole number of | [unit.conv.1](units.md), [unit.pat.1](units.md) |
 | E0226 | A unit conversion of a type without built-in arithmetic | [unit.conv.3](units.md) |
 | E0227 | An operation a quantity does not have | [unit.op.3](units.md), [unit.method.1](units.md) |
 | E0228 | A point of an affine unit added to a point, multiplied or divided | [unit.affine.1](units.md) |

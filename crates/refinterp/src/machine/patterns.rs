@@ -90,7 +90,8 @@ impl Machine<'_> {
                     super::text::text_of(self, &self.value_of(src)).as_deref() == Some(&*s)
                 }
                 lit => {
-                    let v = self.value_of(src);
+                    // A quantity's pattern, in its unit (`unit.pat.1`).
+                    let (lit, v) = self.pat_number(node, lit, self.value_of(src));
                     match &v {
                         Value::Num(k, _) => crate::num::as_kind(lit, *k) == v,
                         _ => lit == v,
@@ -98,17 +99,20 @@ impl Machine<'_> {
                 }
             },
             ast::Pat::Range(_) => {
-                let bounds: Vec<Value> = node
-                    .children()
-                    .filter(|c| c.kind() == K::LITERAL_PAT)
-                    .map(|b| literal_pat(&b))
-                    .collect();
+                let scrutinee = self.value_of(src);
+                let mut bounds = Vec::new();
+                let mut value = scrutinee.clone();
+                for b in node.children().filter(|c| c.kind() == K::LITERAL_PAT) {
+                    let (x, v) = self.pat_number(&b, literal_pat(&b), scrutinee.clone());
+                    bounds.push(x);
+                    value = v;
+                }
                 // A `char` is compared by its code point, an integer of any type by its value.
                 let num = |v: &Value| match v {
                     Value::Char(c) => (0, i128::from(u32::from(*c))),
                     v => crate::num::int_key(v),
                 };
-                let x = num(&self.value_of(src));
+                let x = num(&value);
                 let lo = num(bounds.first().expect("a lower bound"));
                 let lo = &lo;
                 let below = match bounds.get(1) {

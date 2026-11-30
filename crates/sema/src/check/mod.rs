@@ -8,6 +8,7 @@
 //! run by [`finish`]: the trait bounds found, the deferred checks (exhaustiveness,
 //! irrefutability, copying out of a borrow), and the pass that resolves every recorded type.
 
+use moddil_syntax::ast::IntValue;
 use std::collections::{HashMap, HashSet};
 
 use la_arena::RawIdx;
@@ -110,9 +111,12 @@ pub struct Inference {
     /// The method calls on quantities that are their receiver's value (`to_unit`, `value_in`,
     /// `with_unit`, `per_radian`; `unit.to.1`), and whether it is read through a borrow.
     unit_passthrough: HashMap<ExprId, bool>,
-    /// The `to_unit::<u>(mode)` calls on `int` quantities (`unit.to.1`): the factor, a ratio
+    /// The `to_unit::<[u]>(mode)` calls on `int` quantities (`unit.to.1`): the factor, a ratio
     /// `n / d`, and whether the receiver is read through a borrow.
     unit_rescales: HashMap<ExprId, (i128, i128, bool)>,
+    /// The values of the patterns written with units, in their scrutinee's unit (`unit.pat.1`):
+    /// a literal's, or a range's bounds.
+    pat_values: HashMap<PatId, (IntValue, Option<IntValue>)>,
     /// The `parse_quantity` calls (`unit.parse.1`): the table of the units they read, and
     /// whether the quantity is an `int`.
     unit_parses: HashMap<ExprId, (String, bool)>,
@@ -258,13 +262,24 @@ impl Inference {
         self.unit_passthrough.get(&e).copied()
     }
 
+    /// Integer pattern `p`'s value (or a range's low bound) `v`, in its scrutinee's unit if it
+    /// is written with one (`unit.pat.1`).
+    pub fn pat_int(&self, p: PatId, v: IntValue) -> IntValue {
+        self.pat_values.get(&p).map_or(v, |x| x.0)
+    }
+
+    /// Range pattern `p`'s high bound `hi`, in its scrutinee's unit (`unit.pat.1`).
+    pub fn pat_hi(&self, p: PatId, hi: Option<IntValue>) -> Option<IntValue> {
+        self.pat_values.get(&p).map_or(hi, |x| x.1)
+    }
+
     /// For `s.parse_quantity::<q>()` (`unit.parse.1`): the table of the units it reads, and
     /// whether the quantity is an `int`.
     pub fn unit_parse(&self, e: ExprId) -> Option<&(String, bool)> {
         self.unit_parses.get(&e)
     }
 
-    /// For `x.to_unit::<u>(mode)` on an `int` quantity (`unit.to.1`): its factor `n / d`, and
+    /// For `x.to_unit::<[u]>(mode)` on an `int` quantity (`unit.to.1`): its factor `n / d`, and
     /// whether `x` is read through a borrow.
     pub fn unit_rescale(&self, e: ExprId) -> Option<(i128, i128, bool)> {
         self.unit_rescales.get(&e).copied()
@@ -932,7 +947,7 @@ struct Checker<'a> {
     anon_fails: Vec<(ExprId, Ty)>,
     /// The integer literals, with their values, to check against the types they get
     /// (`num.lit.1`).
-    literals: Vec<(ExprId, moddil_syntax::ast::IntValue)>,
+    literals: Vec<(ExprId, IntValue)>,
     /// The unit conversions found (`unit.conv.1`), whose factors are known once the units are.
     unit_pending: Vec<units::Pending>,
     /// A sum or difference checked against a quantity type, and that type's unit, which its

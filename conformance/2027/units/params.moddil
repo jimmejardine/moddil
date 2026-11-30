@@ -48,7 +48,7 @@ test "two unit parameters" {
 }
 
 test "a unit given explicitly" {
-    let x = 1.5.with_unit::<m>();
+    let x = 1.5.with_unit::<[m]>();
     let y: f64[cm] = x;
     y  // => 150.0
 }

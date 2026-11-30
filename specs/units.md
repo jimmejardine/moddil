@@ -130,7 +130,7 @@ weakness.
 - **Conversion rules:**
   - floating-point representations convert implicitly;
   - integer representations convert implicitly only when exact (`cm` to `mm`); otherwise the
-    conversion is explicit, with a rounding mode: `.to_unit::<cm>(Round::NearestEven)`;
+    conversion is explicit, with a rounding mode: `.to_unit::<[cm]>(Round::NearestEven)`;
   - fractional integer quantities use fixed point, `Fixed<1>[cm]`; units never carry a scale of their
     own ([`numerics.md`: Decimals for money](numerics.md#decimals-for-money));
   - different dimensions never convert.

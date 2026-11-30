@@ -76,15 +76,23 @@ fn at_literal_pat(p: &mut Parser) -> bool {
     }
 }
 
-/// `literal_pat ::= '-'? number | STRING | CHAR | BYTE | BYTE_STRING | 'true' | 'false'`
+/// `literal_pat ::= '-'? number unit_suffix?? | STRING | CHAR | BYTE | BYTE_STRING | 'true' |
+/// 'false'`: a number may have a unit (`5[cm]`, `unit.pat.1`).
 fn literal_pat(p: &mut Parser) -> CompletedMarker {
     let m = p.start();
-    if p.eat(T!["-"]) {
-        if !p.eat(K::INTEGER) && !p.eat(K::FLOAT) {
+    let number = if p.eat(T!["-"]) {
+        let n = p.eat(K::INTEGER) || p.eat(K::FLOAT);
+        if !n {
             p.error("expected a number");
         }
+        n
     } else {
+        let n = matches!(p.current(), K::INTEGER | K::FLOAT);
         p.bump_any();
+        n
+    };
+    if number && p.at(T!["["]) {
+        super::items::unit_suffix(p);
     }
     m.complete(p, K::LITERAL_PAT)
 }

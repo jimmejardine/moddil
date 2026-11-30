@@ -136,7 +136,7 @@ fn joins(a: &str, b: &str) -> bool {
 fn is_unit(n: &SyntaxNode) -> bool {
     matches!(
         n.kind(),
-        K::UNIT_SUFFIX | K::UNIT_BIN | K::UNIT_POWER | K::UNIT_PAREN | K::EXPONENT
+        K::UNIT_SUFFIX | K::UNIT_BIN | K::UNIT_POWER | K::UNIT_PAREN | K::EXPONENT | K::UNIT_TYPE
     )
 }
 
