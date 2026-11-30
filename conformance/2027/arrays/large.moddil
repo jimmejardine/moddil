@@ -1,0 +1,20 @@
+// covers: type.array.1, expr.array.repeat.1
+
+test "a large array is a local like any other" {
+    let mut a: [u8; 65536] = [0; 65536];
+    a[65535] = 7;
+    a.len()  // => 65536
+    ;
+    a[65535]  // => 7
+}
+
+fn first_half(a: &[int; 4096]) -> int {
+    let [x, ..] = *a;
+    x
+}
+
+test "a pattern looks inside a large array" {
+    let mut b: [int; 4096] = [1; 4096];
+    b[0] = 5;
+    first_half(&b)  // => 5
+}

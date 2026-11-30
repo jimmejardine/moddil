@@ -648,6 +648,15 @@ pub fn runtime_op(items: &moddil_sema::ItemTree, f: u32) -> Option<&'static str>
             "send" => "os_send",
             "close" => "os_close",
             "signals" => "os_signals",
+            "file_open" => "os_file_open",
+            "file_read" => "os_file_read",
+            "file_write" => "os_file_write",
+            "file_close" => "os_file_close",
+            "file_size" => "os_file_size",
+            "file_remove" => "os_file_remove",
+            "file_rename" => "os_file_rename",
+            "dir_create" => "os_dir_create",
+            "dir_list" => "os_dir_list",
             _ => return None,
         });
     }

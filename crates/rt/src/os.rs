@@ -48,6 +48,44 @@ mod native {
             self.0.close(id);
         }
 
+        // The file system (`os.file.1`): `moddil-os`'s.
+
+        pub(crate) fn file_open(&mut self, path: &str, mode: i64) -> i64 {
+            self.0.files().open(path, mode)
+        }
+
+        pub(crate) fn file_read(&mut self, id: i64, out: &mut [u8]) -> i64 {
+            self.0.files().read(id, out)
+        }
+
+        pub(crate) fn file_write(&mut self, id: i64, bytes: &[u8]) -> i64 {
+            self.0.files().write(id, bytes)
+        }
+
+        pub(crate) fn file_close(&mut self, id: i64) -> i64 {
+            self.0.files().close(id)
+        }
+
+        pub(crate) fn file_size(&mut self, path: &str) -> i64 {
+            moddil_os::files::size(path)
+        }
+
+        pub(crate) fn file_remove(&mut self, path: &str) -> i64 {
+            moddil_os::files::remove(path)
+        }
+
+        pub(crate) fn file_rename(&mut self, from: &str, to: &str) -> i64 {
+            moddil_os::files::rename(from, to)
+        }
+
+        pub(crate) fn dir_create(&mut self, path: &str) -> i64 {
+            moddil_os::files::create_dir(path)
+        }
+
+        pub(crate) fn dir_list(&mut self, path: &str, out: &mut [u8]) -> i64 {
+            moddil_os::files::list(path, out)
+        }
+
         pub(crate) fn watch(&mut self, id: usize) {
             self.0.watch(id);
         }
@@ -147,6 +185,17 @@ mod host {
         fn moddil_host_os_take(conn: u32, out: *mut u8, n: u32) -> u32;
         fn moddil_host_os_write(conn: u32, p: *const u8, n: u32) -> u32;
         fn moddil_host_os_close(id: u32);
+        // The file system (`os.file.1`): Node's `fs`, or none (`NO_FS`) in a browser. Each
+        // gives a number of 0 or more, or an error code.
+        fn moddil_host_fs_open(p: *const u8, n: u32, mode: u32) -> f64;
+        fn moddil_host_fs_read(id: u32, out: *mut u8, n: u32) -> f64;
+        fn moddil_host_fs_write(id: u32, p: *const u8, n: u32) -> f64;
+        fn moddil_host_fs_close(id: u32) -> f64;
+        fn moddil_host_fs_size(p: *const u8, n: u32) -> f64;
+        fn moddil_host_fs_remove(p: *const u8, n: u32) -> f64;
+        fn moddil_host_fs_rename(p: *const u8, n: u32, q: *const u8, m: u32) -> f64;
+        fn moddil_host_fs_mkdir(p: *const u8, n: u32) -> f64;
+        fn moddil_host_fs_list(p: *const u8, n: u32, out: *mut u8, cap: u32) -> f64;
         fn moddil_host_os_watch(id: u32);
         fn moddil_host_os_watch_signals();
         fn moddil_host_os_waiting() -> u32;
@@ -229,6 +278,59 @@ mod host {
         pub(crate) fn close(&mut self, id: usize) {
             // SAFETY: as above.
             unsafe { moddil_host_os_close(id as u32) }
+        }
+
+        // The file system (`os.file.1`). SAFETY, for each: the host reads the bytes given and
+        // writes at most `out.len()` bytes, within the call.
+
+        pub(crate) fn file_open(&mut self, path: &str, mode: i64) -> i64 {
+            unsafe { moddil_host_fs_open(path.as_ptr(), path.len() as u32, mode as u32) as i64 }
+        }
+
+        pub(crate) fn file_read(&mut self, id: i64, out: &mut [u8]) -> i64 {
+            unsafe { moddil_host_fs_read(id as u32, out.as_mut_ptr(), out.len() as u32) as i64 }
+        }
+
+        pub(crate) fn file_write(&mut self, id: i64, bytes: &[u8]) -> i64 {
+            unsafe { moddil_host_fs_write(id as u32, bytes.as_ptr(), bytes.len() as u32) as i64 }
+        }
+
+        pub(crate) fn file_close(&mut self, id: i64) -> i64 {
+            unsafe { moddil_host_fs_close(id as u32) as i64 }
+        }
+
+        pub(crate) fn file_size(&mut self, path: &str) -> i64 {
+            unsafe { moddil_host_fs_size(path.as_ptr(), path.len() as u32) as i64 }
+        }
+
+        pub(crate) fn file_remove(&mut self, path: &str) -> i64 {
+            unsafe { moddil_host_fs_remove(path.as_ptr(), path.len() as u32) as i64 }
+        }
+
+        pub(crate) fn file_rename(&mut self, from: &str, to: &str) -> i64 {
+            unsafe {
+                moddil_host_fs_rename(
+                    from.as_ptr(),
+                    from.len() as u32,
+                    to.as_ptr(),
+                    to.len() as u32,
+                ) as i64
+            }
+        }
+
+        pub(crate) fn dir_create(&mut self, path: &str) -> i64 {
+            unsafe { moddil_host_fs_mkdir(path.as_ptr(), path.len() as u32) as i64 }
+        }
+
+        pub(crate) fn dir_list(&mut self, path: &str, out: &mut [u8]) -> i64 {
+            unsafe {
+                moddil_host_fs_list(
+                    path.as_ptr(),
+                    path.len() as u32,
+                    out.as_mut_ptr(),
+                    out.len() as u32,
+                ) as i64
+            }
         }
 
         pub(crate) fn watch(&mut self, id: usize) {

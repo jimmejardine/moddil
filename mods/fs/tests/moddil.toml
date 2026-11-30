@@ -1,0 +1,6 @@
+[mod]
+name = "fs_tests"
+edition = "2027"
+
+[dependencies]
+fs = { path = ".." }

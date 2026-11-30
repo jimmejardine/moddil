@@ -215,7 +215,9 @@ impl Builder<'_> {
     /// match keeps propagating.
     pub(super) fn try_catch(&mut self, e: ExprId, dest: Local, body: ExprId, arms: &[Arm]) {
         let set = self.types.try_errors(e).unwrap_or(Ty::Error);
-        let err = self.cfg.new_local(set.clone(), None);
+        // The error caught, which the scope drops unless an arm moves it out (an arm of `_`
+        // leaves it there).
+        let err = self.temp(set.clone());
         let dispatch = self.cfg.new_block();
         let join = self.cfg.new_block();
         self.targets.push(Target::Catch {

@@ -127,6 +127,32 @@ fn scratch(b: &mut FunctionBuilder<'_>, size: u32) -> ir::Value {
 fn copy_bytes(b: &mut FunctionBuilder<'_>, dest: ir::Value, src: ir::Value, size: u32) {
     let flags = ir::MemFlagsData::trusted();
     let mut at = 0u32;
+    // A large value's 8-byte words in a loop, so the code stays small; the rest one by one.
+    if size > 256 {
+        let words = size / 8;
+        let head = b.create_block();
+        let body = b.create_block();
+        let done = b.create_block();
+        b.append_block_param(head, types::I64);
+        let zero = b.ins().iconst(types::I64, 0);
+        b.ins().jump(head, &[ir::BlockArg::Value(zero)]);
+        b.switch_to_block(head);
+        let i = b.block_params(head)[0];
+        let more = b
+            .ins()
+            .icmp_imm_s(IntCC::SignedLessThan, i, i64::from(words));
+        b.ins().brif(more, body, &[], done, &[]);
+        b.switch_to_block(body);
+        let off = b.ins().imul_imm_s(i, 8);
+        let from = b.ins().iadd(src, off);
+        let to = b.ins().iadd(dest, off);
+        let v = b.ins().load(types::I64, flags, from, 0);
+        b.ins().store(flags, v, to, 0);
+        let next = b.ins().iadd_imm_s(i, 1);
+        b.ins().jump(head, &[ir::BlockArg::Value(next)]);
+        b.switch_to_block(done);
+        at = words * 8;
+    }
     for (n, t) in [
         (8, types::I64),
         (4, types::I32),
@@ -333,6 +359,13 @@ const TASK_FNS: &[(&str, &[char], Option<char>)] = &[
     ("os_take", &['w', 'p', 'w'], Some('w')),
     ("os_send", &['w', 'p', 'w'], Some('b')),
     ("os_close", &['w'], None),
+    ("os_file_open", &['p', 'w', 'w'], Some('w')),
+    ("os_file_read", &['w', 'p', 'w'], Some('w')),
+    ("os_file_write", &['w', 'p', 'w'], Some('w')),
+    ("os_file_close", &['w'], Some('w')),
+    ("os_file_path", &['w', 'p', 'w'], Some('w')),
+    ("os_file_rename", &['p', 'w', 'p', 'w'], Some('w')),
+    ("os_dir_list", &['p', 'w', 'p', 'w'], Some('w')),
     (
         "gpu_dispatch",
         &['p', 'w', 'p', 'w', 'w', 'w', 'w', 'w', 'p', 'w', 'w'],
@@ -427,6 +460,14 @@ pub(crate) fn isa(pic: bool) -> Result<cranelift_codegen::isa::OwnedTargetIsa, S
     if pic {
         flags.set("is_pic", "true").map_err(|e| e.to_string())?;
     }
+    // A frame larger than a page touches each page in order, so it cannot step over the guard
+    // page below a stack (a large array local, `[u8; 65536]`).
+    flags
+        .set("enable_probestack", "true")
+        .map_err(|e| e.to_string())?;
+    flags
+        .set("probestack_strategy", "inline")
+        .map_err(|e| e.to_string())?;
     cranelift_native::builder()
         .map_err(|e| e.to_string())?
         .finish(settings::Flags::new(flags))
@@ -3228,11 +3269,36 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let (elem, stride, len) = (elem.clone(), *stride, *len);
                 let v = self.operand(o)?;
                 let base = self.addr_of(&dest)?;
-                for k in 0..len {
-                    let addr = self.offset(base, k * stride);
-                    let at = PlaceRef::at(addr, elem.clone());
-                    self.write(&at, v)?;
+                // A short array element by element; a long one in a loop, so its code stays
+                // small (`[0; 65536]`).
+                if len <= 16 {
+                    for k in 0..len {
+                        let addr = self.offset(base, k * stride);
+                        let at = PlaceRef::at(addr, elem.clone());
+                        self.write(&at, v)?;
+                    }
+                    return Ok(());
                 }
+                let head = self.b.create_block();
+                let body = self.b.create_block();
+                let done = self.b.create_block();
+                self.b.append_block_param(head, types::I64);
+                let zero = self.b.ins().iconst(types::I64, 0);
+                self.b.ins().jump(head, &[ir::BlockArg::Value(zero)]);
+                self.b.switch_to_block(head);
+                let i = self.b.block_params(head)[0];
+                let more = self
+                    .b
+                    .ins()
+                    .icmp_imm_s(IntCC::SignedLessThan, i, i64::from(len));
+                self.b.ins().brif(more, body, &[], done, &[]);
+                self.b.switch_to_block(body);
+                let off = self.b.ins().imul_imm_s(i, i64::from(stride));
+                let addr = self.b.ins().iadd(base, off);
+                self.write(&PlaceRef::at(addr, elem.clone()), v)?;
+                let next = self.b.ins().iadd_imm_s(i, 1);
+                self.b.ins().jump(head, &[ir::BlockArg::Value(next)]);
+                self.b.switch_to_block(done);
                 Ok(())
             }
             Rvalue::Len(p) => {
@@ -6180,7 +6246,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let r = self.task_call(op, &[]).expect("a number");
                 self.write(d, Val::Scalar(r))
             }
-            "os_arg_len" | "os_listen" => {
+            "os_arg_len" | "os_listen" | "os_file_close" => {
                 let x = self.value(&args[0])?;
                 let r = self.task_call(op, &[x]).expect("a number");
                 self.write(d, Val::Scalar(r))
@@ -6218,6 +6284,38 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let x = self.value(&args[0])?;
                 self.task_call(op, &[x]);
                 Ok(())
+            }
+            // The file system (`os.file.1`).
+            "os_file_open" => {
+                let (p, n) = self.text(&args[0])?;
+                let mode = self.value(&args[1])?;
+                let r = self.task_call(op, &[p, n, mode]).expect("a number");
+                self.write(d, Val::Scalar(r))
+            }
+            "os_file_read" | "os_file_write" => {
+                let file = self.value(&args[0])?;
+                let (p, n) = self.text(&args[1])?;
+                let r = self.task_call(op, &[file, p, n]).expect("a number");
+                self.write(d, Val::Scalar(r))
+            }
+            "os_file_size" | "os_file_remove" | "os_dir_create" => {
+                let what = match op {
+                    "os_file_size" => 0,
+                    "os_file_remove" => 1,
+                    _ => 2,
+                };
+                let what = self.b.ins().iconst(types::I64, what);
+                let (p, n) = self.text(&args[0])?;
+                let r = self
+                    .task_call("os_file_path", &[what, p, n])
+                    .expect("a number");
+                self.write(d, Val::Scalar(r))
+            }
+            "os_file_rename" | "os_dir_list" => {
+                let (p, n) = self.text(&args[0])?;
+                let (q, m) = self.text(&args[1])?;
+                let r = self.task_call(op, &[p, n, q, m]).expect("a number");
+                self.write(d, Val::Scalar(r))
             }
             "os_incoming" => {
                 let x = self.value(&args[0])?;

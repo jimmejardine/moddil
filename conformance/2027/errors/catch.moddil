@@ -80,3 +80,16 @@ test "?! says an error cannot happen" {
     discard(try { check(20)? }, "only checking");
     check(30) ?! "wrong";  //~ trap
 }
+
+// An error an arm of `_` catches is dropped with what it owns, as one bound by name is.
+fn utf8_len(b: Vec<u8>) -> int {
+    try { String::from_utf8(b)?.len() } catch {
+        _ => -1,
+    }
+}
+
+test "a caught error an arm ignores is dropped" {
+    let mut v: Vec<u8> = Vec::new();
+    v.push(255);
+    utf8_len(v)  // => -1
+}

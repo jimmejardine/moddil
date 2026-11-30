@@ -48,6 +48,22 @@ export async function instantiate({ runtime, shim, program, layout, observe, log
   // for when no task is ready, suspending (JSPI) until one comes or its next timer is due.
   const node = typeof process !== 'undefined' && !!process.versions?.node;
   const net = node ? await import('node:net') : null;
+  // The file system (`os.file.1`): Node's `fs`, synchronous; none in a browser. Each call gives 0
+  // or more, or an error code (`os.file.2`).
+  const fs = node ? await import('node:fs') : null;
+  const FS = { NOT_FOUND: -1, DENIED: -2, EXISTS: -3, IS_DIR: -4, NOT_DIR: -5, NO_FS: -6, OTHER: -7 };
+  const fsCode = (e) =>
+    ({ ENOENT: FS.NOT_FOUND, EACCES: FS.DENIED, EPERM: FS.DENIED, EEXIST: FS.EXISTS, EISDIR: FS.IS_DIR, ENOTDIR: FS.NOT_DIR })[e?.code] ??
+    FS.OTHER;
+  const files = [];
+  const fsDo = (f) => {
+    if (!fs) return FS.NO_FS;
+    try {
+      return f();
+    } catch (e) {
+      return fsCode(e);
+    }
+  };
   const os = {
     args: [],
     handles: [],
@@ -153,6 +169,72 @@ export async function instantiate({ runtime, shim, program, layout, observe, log
     moddil_host_os_watch_signals: () => {
       os.signals = true;
     },
+    moddil_host_fs_open: (p, n, mode) =>
+      fsDo(() => {
+        const flags = ['r', 'w', 'a', 'wx'][mode];
+        if (flags === undefined) return FS.OTHER;
+        const fd = fs.openSync(text(p, n), flags);
+        if (fs.fstatSync(fd).isDirectory()) {
+          fs.closeSync(fd);
+          return FS.IS_DIR;
+        }
+        let i = files.indexOf(null);
+        if (i < 0) i = files.push(null) - 1;
+        files[i] = fd;
+        return i;
+      }),
+    moddil_host_fs_read: (id, out, n) =>
+      fsDo(() => {
+        const fd = files[id];
+        if (fd == null) return FS.OTHER;
+        return fs.readSync(fd, new Uint8Array(memory.buffer, out >>> 0, n >>> 0), 0, n >>> 0, null);
+      }),
+    moddil_host_fs_write: (id, p, n) =>
+      fsDo(() => {
+        const fd = files[id];
+        if (fd == null) return FS.OTHER;
+        const b = bytes(p >>> 0, n >>> 0);
+        let k = 0;
+        while (k < b.length) k += fs.writeSync(fd, b, k, b.length - k);
+        return 0;
+      }),
+    moddil_host_fs_close: (id) =>
+      fsDo(() => {
+        const fd = files[id];
+        if (fd == null) return FS.OTHER;
+        files[id] = null;
+        fs.closeSync(fd);
+        return 0;
+      }),
+    moddil_host_fs_size: (p, n) =>
+      fsDo(() => {
+        const s = fs.statSync(text(p, n));
+        return s.isDirectory() ? FS.IS_DIR : s.size;
+      }),
+    moddil_host_fs_remove: (p, n) =>
+      fsDo(() => {
+        const path = text(p, n);
+        if (fs.statSync(path).isDirectory()) fs.rmdirSync(path);
+        else fs.unlinkSync(path);
+        return 0;
+      }),
+    moddil_host_fs_rename: (p, n, q, m) =>
+      fsDo(() => {
+        fs.renameSync(text(p, n), text(q, m));
+        return 0;
+      }),
+    moddil_host_fs_mkdir: (p, n) =>
+      fsDo(() => {
+        fs.mkdirSync(text(p, n));
+        return 0;
+      }),
+    moddil_host_fs_list: (p, n, out, cap) =>
+      fsDo(() => {
+        const names = fs.readdirSync(text(p, n)).sort();
+        const all = new TextEncoder().encode(names.map((s) => s + '\n').join(''));
+        new Uint8Array(memory.buffer).set(all.subarray(0, Math.min(all.length, cap >>> 0)), out >>> 0);
+        return all.length;
+      }),
     moddil_host_os_waiting: () =>
       os.signals ||
       os.handles.some((h) => (h.kind === 'listener' && h.watched) || (h.kind === 'conn' && h.watched && !h.ended))

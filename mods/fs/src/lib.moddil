@@ -1,0 +1,215 @@
+//! The file system (`stdlib.md`: I/O): the `Fs` effect, and reading and writing files through
+//! it. A program reaches the OS's files only through the root capability `FsRoot`
+//! (`moddil::root`), which handles `Fs`; a handler can be narrowed to a directory, or to
+//! reading only (`Narrowed`), before code is given it; and `MemFs` is a file system in memory,
+//! for tests and simulations.
+//!
+//! ```moddil
+//! fn main(files: FsRoot) -> ExitCode {
+//!     with Fs = files.only("out") {
+//!         fs::write("out/hello.txt", "hello".as_bytes())?;
+//!     }
+//!     ExitCode::Ok
+//! }
+//! ```
+//!
+//! Paths are text, `/` or `\` between their parts. Reads and writes are the OS's, unbuffered,
+//! except through a `Writer`, which buffers.
+
+pub use mod::file::{File, Writer};
+pub use mod::mem::MemFs;
+pub use mod::narrow::Narrowed;
+pub use mod::path::{join, parts};
+
+/// How a file is opened.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Mode {
+    /// For reading.
+    Read,
+    /// For writing: created, or emptied.
+    Write,
+    /// For writing at its end: created if missing.
+    Append,
+    /// For writing a file that must not exist yet.
+    CreateNew,
+}
+
+impl Mode {
+    /// Whether it writes.
+    pub fn writes(self) -> bool {
+        self != Mode::Read
+    }
+}
+
+/// What went wrong.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FsErrorKind {
+    /// Nothing is at the path.
+    NotFound,
+    /// The OS does not allow it.
+    Denied,
+    /// Something is already at the path.
+    Exists,
+    /// The path is a directory, where a file is wanted.
+    IsDir,
+    /// A part of the path is not a directory, where one is wanted.
+    NotDir,
+    /// There is no file system: under a test, or in a browser.
+    Unsupported,
+    /// The path is outside the directory a narrowed handler allows.
+    Outside,
+    /// A write through a handler narrowed to reading.
+    ReadOnly,
+    /// A file's bytes are not UTF-8, where text is wanted.
+    NotText,
+    /// Any other failure: the device's, a directory not empty, a bad name.
+    Other,
+}
+
+/// Why a file system operation failed, and on what path.
+#[derive(Clone, Debug)]
+pub struct FsError {
+    pub kind: FsErrorKind,
+    pub path: String,
+}
+
+impl FsError {
+    pub fn new(kind: FsErrorKind, path: &str) -> FsError {
+        FsError { kind, path: path.to_string() }
+    }
+
+    /// The error a `core::os` file function's code (less than 0) stands for (`os.file.2`).
+    pub fn from_code(code: int, path: &str) -> FsError {
+        let kind = match code {
+            -1 => FsErrorKind::NotFound,
+            -2 => FsErrorKind::Denied,
+            -3 => FsErrorKind::Exists,
+            -4 => FsErrorKind::IsDir,
+            -5 => FsErrorKind::NotDir,
+            -6 => FsErrorKind::Unsupported,
+            _  => FsErrorKind::Other,
+        };
+        FsError::new(kind, path)
+    }
+
+    /// The same error, on `path`.
+    pub fn at(self, path: &str) -> FsError {
+        FsError::new(self.kind, path)
+    }
+}
+
+impl Display for FsError {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        let what = match self.kind {
+            FsErrorKind::NotFound    => "not found",
+            FsErrorKind::Denied      => "permission denied",
+            FsErrorKind::Exists      => "already exists",
+            FsErrorKind::IsDir       => "is a directory",
+            FsErrorKind::NotDir      => "not a directory",
+            FsErrorKind::Unsupported => "no file system",
+            FsErrorKind::Outside     => "outside the directories allowed",
+            FsErrorKind::ReadOnly    => "read-only",
+            FsErrorKind::NotText     => "not UTF-8 text",
+            FsErrorKind::Other       => "failed",
+        };
+        out.write_str(fmt"{self.path}: {what}".as_str());
+    }
+}
+
+/// The file system, as an effect (`effects-and-capabilities.md`): `FsRoot` handles it with the
+/// OS's, `MemFs` with one in memory, and `Narrowed` with another's, limited. Files open are
+/// numbers, which only the handler that opened them knows; `File` and `Writer` hold them.
+pub trait Fs {
+    /// Opens the file at `path`: its number.
+    fn open(&self, path: &str, mode: Mode) -> int with suspend, fail(FsError);
+    /// Reads into `out` from file `file`: how many bytes, 0 at its end.
+    fn read(&self, file: int, out: &mut [u8]) -> int with suspend, fail(FsError);
+    /// Writes all of `bytes` to file `file`.
+    fn write(&self, file: int, bytes: &[u8]) with suspend, fail(FsError);
+    /// Closes file `file`; its data is the handler's to keep (the OS's, to write to the device).
+    fn close(&self, file: int) with suspend, fail(FsError);
+    /// The size in bytes of the file at `path`.
+    fn size(&self, path: &str) -> int with suspend, fail(FsError);
+    /// Removes the file, or the empty directory, at `path`.
+    fn remove(&self, path: &str) with suspend, fail(FsError);
+    /// Renames the file or directory at `path` to `to`, replacing a file there.
+    fn rename(&self, path: &str, to: &str) with suspend, fail(FsError);
+    /// Makes a directory at `path`, whose parent exists.
+    fn create_dir(&self, path: &str) with suspend, fail(FsError);
+    /// The names in the directory at `path`, sorted.
+    fn list(&self, path: &str) -> Vec<String> with suspend, fail(FsError);
+}
+
+/// The bytes of the file at `path`.
+pub fn read(path: &str) -> Vec<u8> with fs: Fs, suspend, fail(FsError) {
+    let mut f = File::open(path)?;
+    let all = f.read_to_end()?;
+    f.close()?;
+    all
+}
+
+/// The text of the file at `path`, which is UTF-8.
+pub fn read_to_string(path: &str) -> String with fs: Fs, suspend, fail(FsError) {
+    let bytes = read(path)?;
+    try { String::from_utf8(bytes)? } catch {
+        _ => fail(FsError::new(FsErrorKind::NotText, path)),
+    }
+}
+
+/// Writes `bytes` to the file at `path`, created or emptied.
+pub fn write(path: &str, bytes: &[u8]) with fs: Fs, suspend, fail(FsError) {
+    let mut w = Writer::create(path)?;
+    w.write_all(bytes)?;
+    w.close()?;
+}
+
+/// Whether anything is at `path`.
+pub fn exists(path: &str) -> bool with fs: Fs, suspend, fail(FsError) {
+    try { fs.size(path)? } catch {
+        e => match e.kind {
+            FsErrorKind::NotFound => return false,
+            FsErrorKind::IsDir    => return true,
+            _                     => fail(e),
+        },
+    };
+    true
+}
+
+/// The size in bytes of the file at `path`.
+pub fn size(path: &str) -> int with fs: Fs, suspend, fail(FsError) {
+    fs.size(path)?
+}
+
+/// Removes the file, or the empty directory, at `path`.
+pub fn remove(path: &str) with fs: Fs, suspend, fail(FsError) {
+    fs.remove(path)?;
+}
+
+/// Renames the file or directory at `path` to `to`.
+pub fn rename(path: &str, to: &str) with fs: Fs, suspend, fail(FsError) {
+    fs.rename(path, to)?;
+}
+
+/// Makes a directory at `path`, whose parent exists.
+pub fn create_dir(path: &str) with fs: Fs, suspend, fail(FsError) {
+    fs.create_dir(path)?;
+}
+
+/// Makes a directory at `path` and each missing one above it.
+pub fn create_dir_all(path: &str) with fs: Fs, suspend, fail(FsError) {
+    let ps = parts(path);
+    let mut at = String::new();
+    let mut i = 0;
+    while i < ps.len() {
+        at = join(&at, &ps[i]);
+        if !exists(&at)? {
+            fs.create_dir(&at)?;
+        }
+        i += 1;
+    }
+}
+
+/// The names in the directory at `path`, sorted.
+pub fn list(path: &str) -> Vec<String> with fs: Fs, suspend, fail(FsError) {
+    fs.list(path)?
+}

@@ -419,6 +419,77 @@ impl Machine<'_> {
                 }
                 Value::Unit
             }
+            // The file system (`os.file.1`); none under a test.
+            "os_file_open" | "os_file_size" | "os_file_remove" | "os_dir_create" => {
+                let path = match self.stack.deref(&values[0]) {
+                    Value::Str(s) => s.to_string(),
+                    _ => String::new(),
+                };
+                let mode = values.get(1).map_or(0, int);
+                let r = match self.sched.os() {
+                    None => moddil_os::files::NO_FS,
+                    Some(os) => match name {
+                        "os_file_open" => os.files().open(&path, mode),
+                        "os_file_size" => moddil_os::files::size(&path),
+                        "os_file_remove" => moddil_os::files::remove(&path),
+                        _ => moddil_os::files::create_dir(&path),
+                    },
+                };
+                Value::Int(r)
+            }
+            "os_file_rename" => {
+                let text = |v: &Value| match self.stack.deref(v) {
+                    Value::Str(s) => s.to_string(),
+                    _ => String::new(),
+                };
+                let (from, to) = (text(&values[0]), text(&values[1]));
+                let r = match self.sched.os() {
+                    None => moddil_os::files::NO_FS,
+                    Some(_) => moddil_os::files::rename(&from, &to),
+                };
+                Value::Int(r)
+            }
+            "os_file_read" | "os_dir_list" => {
+                let Value::Ref(p, _) = &values[1] else {
+                    return Value::Int(moddil_os::files::OTHER);
+                };
+                let mut buf = bytes(&self.stack.load(p));
+                let reading = name == "os_file_read";
+                let path = match (reading, self.stack.deref(&values[0])) {
+                    (false, Value::Str(s)) => s.to_string(),
+                    _ => String::new(),
+                };
+                let file = if reading { int(&values[0]) } else { 0 };
+                let r = match self.sched.os() {
+                    None => moddil_os::files::NO_FS,
+                    Some(os) if reading => os.files().read(file, &mut buf),
+                    Some(_) => moddil_os::files::list(&path, &mut buf),
+                };
+                if r > 0 {
+                    self.store_bytes(p, buf.into_iter().map(byte).collect());
+                }
+                Value::Int(r)
+            }
+            "os_file_write" => {
+                let file = int(&values[0]);
+                let data = match &values[1] {
+                    Value::Ref(p, _) => bytes(&self.stack.load(p)),
+                    _ => Vec::new(),
+                };
+                let r = match self.sched.os() {
+                    None => moddil_os::files::NO_FS,
+                    Some(os) => os.files().write(file, &data),
+                };
+                Value::Int(r)
+            }
+            "os_file_close" => {
+                let file = int(&values[0]);
+                let r = match self.sched.os() {
+                    None => moddil_os::files::NO_FS,
+                    Some(os) => os.files().close(file),
+                };
+                Value::Int(r)
+            }
             _ => unreachable!("an `os` function: {name}"),
         }
     }

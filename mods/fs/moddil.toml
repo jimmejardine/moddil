@@ -1,0 +1,7 @@
+[mod]
+name = "moddil.com/fs"
+edition = "2027"
+
+[dependencies]
+collections = { path = "../collections" }
+sync = { path = "../sync" }

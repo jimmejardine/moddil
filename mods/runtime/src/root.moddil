@@ -4,6 +4,7 @@
 
 use core::os;
 use mod::io::StdErr;
+use fs::{Fs, FsError, Mode, Narrowed};
 use net::{Conn, Listener, Net, NetError};
 use rand::Rand;
 
@@ -132,10 +133,98 @@ pub struct Stdio {
     pub err: StdErr,
 }
 
-/// The file system.
+/// The file system: the OS's, which handles `Fs` (`moddil/fs`).
 #[root_capability]
 pub struct FsRoot {
     handle: int,
+}
+
+impl FsRoot {
+    /// The file system, allowed only paths within `dir`.
+    pub fn only(&self, dir: &str) -> Narrowed<FsRoot> {
+        Narrowed::new(FsRoot { handle: self.handle }, dir, false)
+    }
+
+    /// The file system, allowed only to read paths within `dir`.
+    pub fn read_only(&self, dir: &str) -> Narrowed<FsRoot> {
+        Narrowed::new(FsRoot { handle: self.handle }, dir, true)
+    }
+}
+
+/// `code`, a `core::os` file function's (`os.file.2`), or the error it stands for.
+fn checked(code: int, path: &str) -> int with fail(FsError) {
+    if code < 0 {
+        fail(FsError::from_code(code, path));
+    }
+    code
+}
+
+impl Fs for FsRoot {
+    fn open(&self, path: &str, mode: Mode) -> int with suspend, fail(FsError) {
+        let m = match mode {
+            Mode::Read      => os::READ,
+            Mode::Write     => os::WRITE,
+            Mode::Append    => os::APPEND,
+            Mode::CreateNew => os::CREATE_NEW,
+        };
+        checked(os::file_open(path, m), path)?
+    }
+
+    fn read(&self, file: int, out: &mut [u8]) -> int with suspend, fail(FsError) {
+        checked(os::file_read(file, out), "")?
+    }
+
+    fn write(&self, file: int, bytes: &[u8]) with suspend, fail(FsError) {
+        checked(os::file_write(file, bytes), "")?;
+    }
+
+    fn close(&self, file: int) with suspend, fail(FsError) {
+        checked(os::file_close(file), "")?;
+    }
+
+    fn size(&self, path: &str) -> int with suspend, fail(FsError) {
+        checked(os::file_size(path), path)?
+    }
+
+    fn remove(&self, path: &str) with suspend, fail(FsError) {
+        checked(os::file_remove(path), path)?;
+    }
+
+    fn rename(&self, path: &str, to: &str) with suspend, fail(FsError) {
+        checked(os::file_rename(path, to), path)?;
+    }
+
+    fn create_dir(&self, path: &str) with suspend, fail(FsError) {
+        checked(os::dir_create(path), path)?;
+    }
+
+    fn list(&self, path: &str) -> Vec<String> with suspend, fail(FsError) {
+        // The names, as many bytes as `dir_list` says they are.
+        let mut cap = 4096;
+        let mut buf: Vec<u8> = Vec::new();
+        loop {
+            while buf.len() < cap {
+                buf.push(0);
+            }
+            let n = checked(os::dir_list(path, buf.as_mut_slice()), path)?;
+            if n <= cap {
+                buf.truncate(n);
+                break;
+            }
+            cap = n;
+        }
+        let text = try { String::from_utf8(buf)? } catch {
+            _ => fail(FsError::new(fs::FsErrorKind::NotText, path)),
+        };
+        let mut names: Vec<String> = Vec::new();
+        let mut rest: &str = text.as_str();
+        while let Some((name, after)) = rest.split_once("
+") {
+            names.push(name.to_string());
+            rest = after;
+        }
+        names
+    }
 }
 
 /// The network.

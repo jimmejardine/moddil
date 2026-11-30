@@ -1044,6 +1044,9 @@ impl Machine<'_> {
             "arg_count" | "arg_len" | "take" | "wall_clock" => Value::Int(0),
             "random" => Value::Int(4),
             "listen" | "connect" => Value::Int(-1),
+            // No file system (`os.file.2`): `NO_FS`.
+            "file_open" | "file_read" | "file_write" | "file_close" | "file_size"
+            | "file_remove" | "file_rename" | "dir_create" | "dir_list" => Value::Int(-6),
             "send" => Value::Bool(false),
             "write_stderr" => {
                 if let Some(t) = super::text::text_of(self, &args[0]) {

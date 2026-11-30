@@ -1,0 +1,154 @@
+// `moddil/fs`: reading and writing through `Fs`, on a file system in memory, and handlers
+// narrowed to a directory and to reading.
+
+use fs::{File, Fs, FsError, FsErrorKind, MemFs, Mode, Narrowed, Writer, join, parts};
+
+/// Writes `text` at `path` of `m`, through its `Fs` methods.
+fn put(m: &MemFs, path: &str, text: &str) with suspend, fail(FsError) {
+    let id = m.open(path, Mode::Write)?;
+    m.write(id, text.as_bytes())?;
+    m.close(id)?;
+}
+
+fn kind_of(r: Result<(), FsError>) -> Option<FsErrorKind> {
+    match r {
+        Ok(()) => None,
+        Err(e) => Some(e.kind),
+    }
+}
+
+test "paths split into parts, and join" {
+    let p = parts("a/./b\\c");
+    assert(p.len() == 3 && p[0].as_str() == "a" && p[2].as_str() == "c");
+    let q = parts("/etc/x");
+    assert(q.len() == 3 && q[0].as_str() == "/" && q[1].as_str() == "etc");
+    assert(join("out", "a.wav").as_str() == "out/a.wav");
+    assert(join("", "a.wav").as_str() == "a.wav");
+}
+
+test "a file written is read back" {
+    let mem = MemFs::new();
+    with Fs = mem {
+        fs::write("hello.txt", "hello, files".as_bytes())?;
+        assert(fs::read_to_string("hello.txt")?.as_str() == "hello, files");
+        assert(fs::size("hello.txt")? == 12);
+        assert(fs::exists("hello.txt")?);
+        assert(!fs::exists("other.txt")?);
+    }
+}
+
+test "a writer buffers, appends, and a file reads in pieces" {
+    let mem = MemFs::new();
+    with Fs = mem {
+        // Gathered 64 bytes at a time, so 1000 bytes take several writes.
+        let mut w = Writer::create("log")?.with_buffer(64);
+        let mut i = 0;
+        while i < 1000 {
+            w.write_byte((i % 251).wrap::<u8>())?;
+            i += 1;
+        }
+        w.close()?;
+        let mut a = Writer::append("log")?;
+        a.write_all("end".as_bytes())?;
+        a.close()?;
+        assert(fs::size("log")? == 1003);
+        let mut f = File::open("log")?;
+        let mut buf: [u8; 10] = [0; 10];
+        assert(f.read(&mut buf)? == 10);
+        assert(buf[9] == 9);
+        let rest = f.read_to_end()?;
+        assert(rest.len() == 993);
+        assert(rest[990] == 101);
+        f.close()?;
+    }
+}
+
+test "directories hold files, list sorted, and empty ones remove" {
+    let mem = MemFs::new();
+    with Fs = mem {
+        fs::create_dir_all("out/wav")?;
+        fs::write("out/wav/b.wav", "b".as_bytes())?;
+        fs::write("out/wav/a.wav", "a".as_bytes())?;
+        fs::write("out/readme", "r".as_bytes())?;
+        let names = fs::list("out/wav")?;
+        assert(names.len() == 2 && names[0].as_str() == "a.wav" && names[1].as_str() == "b.wav");
+        let top = fs::list("out")?;
+        assert(top.len() == 2 && top[0].as_str() == "readme" && top[1].as_str() == "wav");
+        assert(kind_of(try { fs::remove("out/wav")? }) == Some(FsErrorKind::Other));
+        fs::remove("out/wav/a.wav")?;
+        fs::remove("out/wav/b.wav")?;
+        fs::remove("out/wav")?;
+        assert(fs::list("out")?.len() == 1);
+    }
+}
+
+test "renaming moves a file, and a directory with what is in it" {
+    let mem = MemFs::new();
+    with Fs = mem {
+        fs::create_dir("a")?;
+        fs::write("a/x", "x".as_bytes())?;
+        fs::rename("a", "b")?;
+        assert(fs::read_to_string("b/x")?.as_str() == "x");
+        assert(!fs::exists("a")?);
+        fs::rename("b/x", "y")?;
+        assert(fs::list("b")?.len() == 0);
+        assert(fs::exists("y")?);
+    }
+}
+
+test "the errors say what went wrong" {
+    let mem = MemFs::new();
+    with Fs = mem {
+        fs::write("f", "1".as_bytes())?;
+        fs::create_dir("d")?;
+        assert(kind_of(try { File::open("missing")?.close()? }) == Some(FsErrorKind::NotFound));
+        assert(kind_of(try { Writer::create_new("f")?.close()? }) == Some(FsErrorKind::Exists));
+        assert(kind_of(try { File::open("d")?.close()? }) == Some(FsErrorKind::IsDir));
+        assert(kind_of(try { fs::write("f/g", "x".as_bytes())? }) == Some(FsErrorKind::NotDir));
+        assert(kind_of(try { fs::write("none/g", "x".as_bytes())? }) == Some(FsErrorKind::NotFound));
+        assert(kind_of(try { fs::create_dir("d")? }) == Some(FsErrorKind::Exists));
+        let bad: [u8; 2] = [255, 254];
+        fs::write("bin", &bad)?;
+        assert(kind_of(try {
+            fs::read_to_string("bin")?;
+        }) == Some(FsErrorKind::NotText));
+        let r: Result<int, FsError> = try { fs::size("missing")? };
+        let shown = match r {
+            Ok(_)  => String::new(),
+            Err(e) => fmt"{e}",
+        };
+        assert(shown.as_str() == "missing: not found");
+    }
+}
+
+test "a narrowed handler allows only its directory" {
+    let mem = MemFs::new();
+    mem.create_dir("data")?;
+    put(&mem, "data/in.txt", "in")?;
+    put(&mem, "secret", "s")?;
+    let only = Narrowed::new(mem, "data", false);
+    with Fs = only {
+        assert(fs::read_to_string("data/in.txt")?.as_str() == "in");
+        fs::write("data/out.txt", "out".as_bytes())?;
+        assert(kind_of(try {
+            fs::read("secret")?;
+        }) == Some(FsErrorKind::Outside));
+        assert(kind_of(try {
+            fs::read("data/../secret")?;
+        }) == Some(FsErrorKind::Outside));
+        assert(kind_of(try { fs::rename("data/out.txt", "out.txt")? }) == Some(FsErrorKind::Outside));
+    }
+}
+
+test "a read-only handler refuses writes" {
+    let mem = MemFs::new();
+    mem.create_dir("data")?;
+    put(&mem, "data/in.txt", "in")?;
+    let ro = Narrowed::new(mem, "data", true);
+    with Fs = ro {
+        assert(fs::read_to_string("data/in.txt")?.as_str() == "in");
+        assert(fs::list("data")?.len() == 1);
+        assert(kind_of(try { fs::write("data/x", "x".as_bytes())? }) == Some(FsErrorKind::ReadOnly));
+        assert(kind_of(try { fs::remove("data/in.txt")? }) == Some(FsErrorKind::ReadOnly));
+    }
+}

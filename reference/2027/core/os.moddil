@@ -75,3 +75,66 @@ pub fn close(id: int);
 // 2 for a request to end.
 #[intrinsic]
 pub fn signals() -> Receiver<int>;
+
+// The file system (`os.file.1`). Files open in a run are numbers; reads and writes go to the OS
+// unbuffered. Each function gives 0 or more, or one of the error codes below (`os.file.2`).
+// Under `moddil test`, and in a browser, there is no file system: each gives `NO_FS`.
+
+// Nothing is at the path.
+pub const NOT_FOUND: int = -1;
+// The OS does not allow it.
+pub const DENIED: int = -2;
+// Something is already at the path.
+pub const EXISTS: int = -3;
+// The path is a directory, where a file is wanted.
+pub const IS_DIR: int = -4;
+// A part of the path is not a directory, where one is wanted.
+pub const NOT_DIR: int = -5;
+// There is no file system.
+pub const NO_FS: int = -6;
+// Any other failure.
+pub const OTHER: int = -7;
+
+// How `file_open` opens a file: for reading; for writing, created or emptied; for appending,
+// created if missing; or for writing a file that must not exist yet.
+pub const READ: int = 0;
+pub const WRITE: int = 1;
+pub const APPEND: int = 2;
+pub const CREATE_NEW: int = 3;
+
+// Opens the file at `path` in `mode`: its number.
+#[intrinsic]
+pub fn file_open(path: &str, mode: int) -> int;
+
+// Reads into `out` from file `file`: how many bytes, 0 at its end.
+#[intrinsic]
+pub fn file_read(file: int, out: &mut [u8]) -> int;
+
+// Writes all of `bytes` to file `file`: 0.
+#[intrinsic]
+pub fn file_write(file: int, bytes: &[u8]) -> int;
+
+// Closes file `file`: 0. Its data is the OS's to write to the device.
+#[intrinsic]
+pub fn file_close(file: int) -> int;
+
+// The size in bytes of the file at `path` (a directory gives `IS_DIR`).
+#[intrinsic]
+pub fn file_size(path: &str) -> int;
+
+// Removes the file, or the empty directory, at `path`: 0.
+#[intrinsic]
+pub fn file_remove(path: &str) -> int;
+
+// Renames the file or directory at `path` to `to`, replacing a file there: 0.
+#[intrinsic]
+pub fn file_rename(path: &str, to: &str) -> int;
+
+// Makes a directory at `path`, whose parent exists: 0.
+#[intrinsic]
+pub fn dir_create(path: &str) -> int;
+
+// The names in the directory at `path`, sorted, each followed by a line break, as much as fits
+// in `out`: how many bytes they are in all, more than `out` holds if they did not fit.
+#[intrinsic]
+pub fn dir_list(path: &str, out: &mut [u8]) -> int;

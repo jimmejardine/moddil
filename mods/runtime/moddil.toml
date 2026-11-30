@@ -4,6 +4,7 @@ edition = "2027"
 capabilities = ["os"]
 
 [dependencies]
+fs = { path = "../fs" }
 net = { path = "../net" }
 rand = { path = "../rand" }
 time = { path = "../time" }

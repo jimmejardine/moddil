@@ -1,0 +1,294 @@
+//! A file system in memory: for tests and simulations, where a run must not touch the OS's. It
+//! starts empty but for its root directory; paths are normalised (`parts`), and a `..` in one
+//! is refused.
+
+use collections::TreeMap;
+use sync::Mutex;
+
+use mod::path::{climbs, parts};
+use mod::{Fs, FsError, FsErrorKind, Mode};
+
+pub enum Entry {
+    File(Vec<u8>),
+    Dir,
+}
+
+/// A file open: the path it was opened at, where it reads or writes next, and whether it
+/// writes.
+pub struct Open {
+    path: String,
+    pos: int,
+    writes: bool,
+}
+
+pub struct State {
+    entries: TreeMap<String, Entry>,
+    open: Vec<Option<Open>>,
+}
+
+/// A file system in memory.
+pub struct MemFs {
+    state: Mutex<State>,
+}
+
+impl MemFs {
+    pub fn new() -> MemFs {
+        MemFs { state: Mutex::new(State { entries: TreeMap::new(), open: Vec::new() }) }
+    }
+}
+
+/// `path`'s key: its parts joined by `/`; the root's is empty.
+fn key(path: &str) -> String with fail(FsError) {
+    let ps = parts(path);
+    if climbs(ps.as_slice()) {
+        fail(FsError::new(FsErrorKind::Other, path));
+    }
+    let mut k = String::new();
+    let mut i = 0;
+    while i < ps.len() {
+        if k.len() > 0 && k.as_str() != "/" {
+            k.push_str("/");
+        }
+        k.push_str(&ps[i]);
+        i += 1;
+    }
+    k
+}
+
+/// The key of the directory `k` is in: the root's (empty) for one at the top.
+fn parent(k: &str) -> String {
+    match k.rfind("/") {
+        Some(p) => {
+            let at = p.offset();
+            if at == 0 { "/".to_string() } else { (k.slice_bytes(0..at) ?! "a separator is a boundary").to_string() }
+        }
+        None => String::new(),
+    }
+}
+
+/// Whether `k` is a directory: the root, or one made.
+fn is_dir(st: &State, k: &str) -> bool {
+    if k.len() == 0 || k == "/" {
+        return true;
+    }
+    match st.entries.get(&k.to_string()) {
+        Some(Entry::Dir) => true,
+        _                => false,
+    }
+}
+
+/// The keys directly in directory `k`.
+fn children(st: &State, k: &str) -> Vec<String> {
+    let prefix = if k.len() == 0 || k == "/" { k.to_string() } else { fmt"{k}/" };
+    let mut out: Vec<String> = Vec::new();
+    for (name, _) in st.entries.iter() {
+        if name.starts_with(prefix.as_str()) && name.len() > prefix.len() {
+            let rest = name.slice_bytes(prefix.len()..name.len()) ?! "a prefix ends at a boundary";
+            if !rest.contains("/") {
+                out.push(name.clone());
+            }
+        }
+    }
+    out
+}
+
+/// Fails unless the directory `k` would be in exists.
+fn in_dir(st: &State, k: &str, path: &str) with fail(FsError) {
+    let p = parent(k);
+    if is_dir(st, &p) {
+        return;
+    }
+    match st.entries.get(&p) {
+        Some(Entry::File(_)) => fail(FsError::new(FsErrorKind::NotDir, path)),
+        _                    => fail(FsError::new(FsErrorKind::NotFound, path)),
+    }
+}
+
+impl Fs for MemFs {
+    fn open(&self, path: &str, mode: Mode) -> int with suspend, fail(FsError) {
+        let k = key(path)?;
+        let mut st = self.state.lock();
+        let size = match st.entries.get(&k) {
+            Some(Entry::Dir)        => fail(FsError::new(FsErrorKind::IsDir, path)),
+            Some(Entry::File(data)) => {
+                if mode == Mode::CreateNew {
+                    fail(FsError::new(FsErrorKind::Exists, path));
+                }
+                data.len()
+            }
+            None if mode == Mode::Read => fail(FsError::new(FsErrorKind::NotFound, path)),
+            None                       => {
+                in_dir(&st, &k, path)?;
+                -1
+            }
+        };
+        if is_dir(&st, &k) {
+            fail(FsError::new(FsErrorKind::IsDir, path));
+        }
+        if size < 0 || mode == Mode::Write {
+            st.entries.insert(k.clone(), Entry::File(Vec::new()));
+        }
+        let pos = if mode == Mode::Append && size > 0 { size } else { 0 };
+        let open = Open { path: k, pos, writes: mode.writes() };
+        let mut i = 0;
+        while i < st.open.len() {
+            if st.open[i].is_none() {
+                st.open[i] = Some(open);
+                return i;
+            }
+            i += 1;
+        }
+        st.open.push(Some(open));
+        st.open.len() - 1
+    }
+
+    fn read(&self, file: int, out: &mut [u8]) -> int with suspend, fail(FsError) {
+        let mut st = self.state.lock();
+        let (path, pos) = match st.open.get(file) {
+            Some(Some(o)) => (o.path.clone(), o.pos),
+            _             => fail(FsError::new(FsErrorKind::Other, "")),
+        };
+        let n = match st.entries.get(&path) {
+            Some(Entry::File(data)) => {
+                let n = if data.len() - pos < out.len() { data.len() - pos } else { out.len() };
+                let mut i = 0;
+                while i < n {
+                    out[i] = data[pos + i];
+                    i += 1;
+                }
+                n
+            }
+            _ => 0,
+        };
+        if let Some(Some(o)) = st.open.get_mut(file) {
+            o.pos = pos + n;
+        }
+        n
+    }
+
+    fn write(&self, file: int, bytes: &[u8]) with suspend, fail(FsError) {
+        let mut st = self.state.lock();
+        let (path, pos) = match st.open.get(file) {
+            Some(Some(o)) if o.writes => (o.path.clone(), o.pos),
+            Some(Some(o))             => fail(FsError::new(FsErrorKind::Denied, &o.path)),
+            _                         => fail(FsError::new(FsErrorKind::Other, "")),
+        };
+        if let Some(Entry::File(data)) = st.entries.get_mut(&path) {
+            let mut i = 0;
+            while i < bytes.len() {
+                if pos + i < data.len() {
+                    data[pos + i] = bytes[i];
+                } else {
+                    data.push(bytes[i]);
+                }
+                i += 1;
+            }
+        }
+        if let Some(Some(o)) = st.open.get_mut(file) {
+            o.pos = pos + bytes.len();
+        }
+    }
+
+    fn close(&self, file: int) with suspend, fail(FsError) {
+        let mut st = self.state.lock();
+        let open = match st.open.get(file) {
+            Some(Some(_)) => true,
+            _             => false,
+        };
+        if !open {
+            fail(FsError::new(FsErrorKind::Other, ""));
+        }
+        st.open[file] = None;
+    }
+
+    fn size(&self, path: &str) -> int with suspend, fail(FsError) {
+        let k = key(path)?;
+        let st = self.state.lock();
+        if is_dir(&st, &k) {
+            fail(FsError::new(FsErrorKind::IsDir, path));
+        }
+        match st.entries.get(&k) {
+            Some(Entry::File(data)) => data.len(),
+            _                       => fail(FsError::new(FsErrorKind::NotFound, path)),
+        }
+    }
+
+    fn remove(&self, path: &str) with suspend, fail(FsError) {
+        let k = key(path)?;
+        let mut st = self.state.lock();
+        if k.len() == 0 || k.as_str() == "/" {
+            fail(FsError::new(FsErrorKind::Denied, path));
+        }
+        match st.entries.get(&k) {
+            None             => fail(FsError::new(FsErrorKind::NotFound, path)),
+            Some(Entry::Dir) => {
+                if children(&st, &k).len() > 0 {
+                    fail(FsError::new(FsErrorKind::Other, path));
+                }
+            }
+            Some(Entry::File(_)) => {}
+        }
+        st.entries.remove(&k);
+    }
+
+    fn rename(&self, path: &str, to: &str) with suspend, fail(FsError) {
+        let (k, t) = (key(path)?, key(to)?);
+        let mut st = self.state.lock();
+        if !st.entries.contains_key(&k) {
+            fail(FsError::new(FsErrorKind::NotFound, path));
+        }
+        if is_dir(&st, &t) {
+            fail(FsError::new(FsErrorKind::IsDir, to));
+        }
+        in_dir(&st, &t, to)?;
+        // The entry and, for a directory, everything below it.
+        let mut moved: Vec<String> = Vec::new();
+        let below = fmt"{k}/";
+        for (name, _) in st.entries.iter() {
+            if *name == k || name.starts_with(below.as_str()) {
+                moved.push(name.clone());
+            }
+        }
+        let mut i = 0;
+        while i < moved.len() {
+            let old = moved[i].clone();
+            let rest = old.slice_bytes(k.len()..old.len()) ?! "a prefix ends at a boundary";
+            let new_key = fmt"{t}{rest}";
+            if let Some(e) = st.entries.remove(&old) {
+                st.entries.insert(new_key, e);
+            }
+            i += 1;
+        }
+    }
+
+    fn create_dir(&self, path: &str) with suspend, fail(FsError) {
+        let k = key(path)?;
+        let mut st = self.state.lock();
+        if is_dir(&st, &k) || st.entries.contains_key(&k) {
+            fail(FsError::new(FsErrorKind::Exists, path));
+        }
+        in_dir(&st, &k, path)?;
+        st.entries.insert(k, Entry::Dir);
+    }
+
+    fn list(&self, path: &str) -> Vec<String> with suspend, fail(FsError) {
+        let k = key(path)?;
+        let st = self.state.lock();
+        if !is_dir(&st, &k) {
+            match st.entries.get(&k) {
+                Some(_) => fail(FsError::new(FsErrorKind::NotDir, path)),
+                None    => fail(FsError::new(FsErrorKind::NotFound, path)),
+            }
+        }
+        let skip = if k.len() == 0 || k.as_str() == "/" { k.len() } else { k.len() + 1 };
+        let mut out: Vec<String> = Vec::new();
+        let names = children(&st, &k);
+        let mut i = 0;
+        while i < names.len() {
+            let n = &names[i];
+            out.push((n.slice_bytes(skip..n.len()) ?! "a prefix ends at a boundary").to_string());
+            i += 1;
+        }
+        out
+    }
+}

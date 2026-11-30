@@ -16,6 +16,7 @@ pub use decimal;
 pub use time;
 pub use units;
 pub use simd;
+pub use fs;
 pub use regex;
 pub use gpu;
 pub use web;

@@ -460,6 +460,21 @@ and `crypto::portable` for the rest; aws-lc itself in WASM waits for C on WASM (
 specifies, for the Moddil code around the C calls that handles secrets (comparisons, encodings,
 padding).
 
+**P79. The file system, further** (`mods/fs`, `core::os`, `crates/os`, `crates/rt`; L), beyond
+`os.file.*` and `moddil/fs`:
+- `sync`, to have a file's data reach the device (closing leaves it to the OS); `seek` and reading
+  or writing at an offset; metadata past the size (times, permissions, kind) and symbolic links.
+- `Narrowed` checks paths as text: confinement by the OS as well (`openat2`'s
+  `RESOLVE_BENEATH`, `O_BENEATH`), so a symbolic link inside the directory cannot lead out.
+- File I/O as suspension points on io_uring and IOCP, as the network's are; a browser's file
+  system (OPFS) for WASM there, which has `NO_FS` today.
+- A `Writer` that is linear once P63 builds linear types, so one not closed is an error; and
+  `test "…" with FsRoot` (`security.md`), a test that declares the real file system.
+
+**P80. The MIR interpreter's `Vec` growth** (`crates/interp`; M): pushing onto a `Vec` slows
+more than linearly with its length (20000 pushes take seconds), which keeps larger data out of
+the tests that run on it.
+
 ## Known limits, with no package yet
 - ThreadSanitizer cannot follow tasks yet: on coroutines' stacks it crashes in
   `__tsan_func_entry`, with or without its fiber calls (`__tsan_switch_to_fiber`, tried and left

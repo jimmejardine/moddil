@@ -17,6 +17,8 @@ use std::time::Duration;
 use mio::net::{TcpListener, TcpStream};
 use mio::{Interest, Poll, Token, Waker};
 
+pub mod files;
+
 /// A signal: an interrupt (Ctrl-C, or a `stop` line on standard input) or a request to end.
 pub const INTERRUPT: i64 = 1;
 /// A request to end (SIGTERM, or the console closing).
@@ -63,6 +65,8 @@ pub struct Os {
     /// The wait for readiness, unless a reactor has taken it ([`Os::take_waiter`]).
     waiter: Option<Waiter>,
     waker: Arc<Waker>,
+    /// The files open (`os.file.1`).
+    files: files::Files,
 }
 
 /// What wakes the OS's wait for readiness: a run that ends wakes its reactor so.
@@ -111,7 +115,13 @@ impl Os {
                 events: mio::Events::with_capacity(256),
             }),
             waker,
+            files: files::Files::default(),
         }
+    }
+
+    /// The files the run has open (`os.file.1`).
+    pub fn files(&mut self) -> &mut files::Files {
+        &mut self.files
     }
 
     /// The wait for readiness, for a reactor to wait in, once.

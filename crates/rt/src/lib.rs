@@ -47,8 +47,9 @@ pub use run::{
 };
 pub use run::{
     callback_trapped, export_begin, export_trapped, gpu_dispatch, gpu_frame, gpu_show, os_arg_copy,
-    os_arg_count, os_arg_len, os_channel, os_close, os_connect, os_listen, os_random, os_send,
-    os_take, os_wall_clock, os_write_stderr, trapped,
+    os_arg_count, os_arg_len, os_channel, os_close, os_connect, os_dir_list, os_file_close,
+    os_file_open, os_file_path, os_file_read, os_file_rename, os_file_write, os_listen, os_random,
+    os_send, os_take, os_wall_clock, os_write_stderr, trapped,
 };
 
 /// How many calls deep a run may go, the frame it starts in included: as the MIR interpreter's
@@ -488,6 +489,13 @@ pub fn symbols() -> Vec<(&'static str, *const u8)> {
         ("moddil_rt_os_take", os_take as *const u8),
         ("moddil_rt_os_send", os_send as *const u8),
         ("moddil_rt_os_close", os_close as *const u8),
+        ("moddil_rt_os_file_open", os_file_open as *const u8),
+        ("moddil_rt_os_file_read", os_file_read as *const u8),
+        ("moddil_rt_os_file_write", os_file_write as *const u8),
+        ("moddil_rt_os_file_close", os_file_close as *const u8),
+        ("moddil_rt_os_file_path", os_file_path as *const u8),
+        ("moddil_rt_os_file_rename", os_file_rename as *const u8),
+        ("moddil_rt_os_dir_list", os_dir_list as *const u8),
         ("moddil_rt_clone_sender", clone_sender as *const u8),
         ("moddil_rt_drop_sender", drop_sender as *const u8),
         ("moddil_rt_drop_receiver", drop_receiver as *const u8),

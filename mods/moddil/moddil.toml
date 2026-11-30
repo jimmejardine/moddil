@@ -19,6 +19,7 @@ decimal = { path = "../decimal" }
 time = { path = "../time" }
 units = { path = "../units" }
 simd = { path = "../simd" }
+fs = { path = "../fs" }
 regex = { path = "../regex" }
 gpu = { path = "../gpu" }
 web = { path = "../web" }

@@ -1,0 +1,70 @@
+// covers: os.file.1, os.file.2
+
+use moddil::fs;
+use moddil::fs::{File, Fs, FsError, FsErrorKind, Writer};
+use moddil::root::FsRoot;
+
+/// Whether `r` failed with `kind`.
+fn failed_with(r: Result<(), FsError>, kind: FsErrorKind) -> bool {
+    match r {
+        Ok(()) => false,
+        Err(e) => e.kind == kind,
+    }
+}
+
+/// Files made, read, listed, renamed and removed in `out`, which is empty, leaving
+/// `out/done.txt`.
+fn exercise() -> bool with fs: Fs, suspend, fail(FsError) {
+    fs::create_dir_all("out/sub")?;
+    fs::write("out/sub/a.txt", "hello, disk".as_bytes())?;
+    // Gathered 1000 bytes at a time, so 3000 take several writes.
+    let mut w = Writer::create("out/big.bin")?.with_buffer(1000);
+    let mut i = 0;
+    while i < 3000 {
+        w.write_byte((i % 256).wrap::<u8>())?;
+        i += 1;
+    }
+    w.close()?;
+    let mut a = Writer::append("out/big.bin")?;
+    a.write_all("!".as_bytes())?;
+    a.close()?;
+    let mut ok = fs::size("out/big.bin")? == 3001;
+    let mut f = File::open("out/big.bin")?;
+    let all = f.read_to_end()?;
+    f.close()?;
+    ok = ok && all.len() == 3001 && all[2999] == 183 && all[3000] == 33;
+    ok = ok && fs::read_to_string("out/sub/a.txt")?.as_str() == "hello, disk";
+    let names = fs::list("out")?;
+    ok = ok && names.len() == 2 && names[0].as_str() == "big.bin" && names[1].as_str() == "sub";
+    fs::rename("out/sub/a.txt", "out/sub/b.txt")?;
+    ok = ok && !fs::exists("out/sub/a.txt")? && fs::exists("out/sub/b.txt")?;
+    ok = ok && failed_with(try { File::open("out/missing")?.close()? }, FsErrorKind::NotFound);
+    ok = ok && failed_with(try { Writer::create_new("out/big.bin")?.close()? }, FsErrorKind::Exists);
+    ok = ok && failed_with(try { fs::remove("out/sub")? }, FsErrorKind::Other);
+    fs::remove("out/sub/b.txt")?;
+    fs::remove("out/sub")?;
+    fs::remove("out/big.bin")?;
+    fs::write("out/done.txt", "done".as_bytes())?;
+    ok
+}
+
+fn main(files: FsRoot) -> ExitCode {
+    // Narrowed to `out`; and to reading it, which refuses writes and other directories.
+    let ok = try {
+        let mut ok = false;
+        with Fs = files.only("out") {
+            ok = exercise()?;
+        }
+        with Fs = files.read_only("out") {
+            ok = ok && fs::read_to_string("out/done.txt")?.as_str() == "done";
+            ok = ok && failed_with(try { fs::write("out/x", "x".as_bytes())? }, FsErrorKind::ReadOnly);
+            ok = ok && failed_with(try {
+                fs::read("elsewhere")?;
+            }, FsErrorKind::Outside);
+        }
+        ok
+    } catch {
+        _ => false,
+    };
+    if ok { ExitCode::Ok } else { ExitCode::Software }
+}

@@ -1,0 +1,6 @@
+[mod]
+name = "files"
+edition = "2027"
+
+[dependencies]
+moddil = { path = "../../../../mods/moddil" }

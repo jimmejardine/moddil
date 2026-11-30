@@ -1,4 +1,4 @@
-// covers: os.1, os.cap.1, os.test.1, os.clock.1
+// covers: os.1, os.cap.1, os.test.1, os.clock.1, os.file.2
 
 use core::os;
 
@@ -24,4 +24,25 @@ test "a timeout outlasts the signals that never come" {
         n = s.recv() => n.unwrap_or(-1),
         _ = timer(Duration::seconds(1)).recv() => 0,
     }  // => 0
+}
+
+test "a test has no file system" {
+    let mut buf: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 0];
+    os::file_open("a.txt", os::READ) == os::NO_FS  // => true
+    ;
+    os::file_read(0, &mut buf) == os::NO_FS  // => true
+    ;
+    os::file_write(0, &buf) == os::NO_FS  // => true
+    ;
+    os::file_close(0) == os::NO_FS  // => true
+    ;
+    os::file_size("a.txt") == os::NO_FS  // => true
+    ;
+    os::file_remove("a.txt") == os::NO_FS  // => true
+    ;
+    os::file_rename("a.txt", "b.txt") == os::NO_FS  // => true
+    ;
+    os::dir_create("d") == os::NO_FS  // => true
+    ;
+    os::dir_list(".", &mut buf) == os::NO_FS  // => true
 }

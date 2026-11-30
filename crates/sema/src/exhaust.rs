@@ -356,6 +356,36 @@ impl Cx<'_> {
             return None;
         }
         let ty = &head.ty;
+        // Columns no row looks into are dropped, all at once, not split by constructor: each
+        // constructor would give the same rows, and an array's split into a column per element
+        // would recurse as deep as it is long (`[u8; 4096]`). A column's witness is its first
+        // constructor, as a split's would be, or for an array `_`.
+        let wild_at =
+            |k: usize| v[k].ctor == Ctor::Wild && rows.iter().all(|r| r[k].ctor == Ctor::Wild);
+        if wild_at(0) {
+            let mut k = 0;
+            let mut found = Vec::new();
+            while k < v.len() && wild_at(k) {
+                let t = &v[k].ty;
+                let first = if matches!(t.strip_ref(), Ty::Array(..)) {
+                    Ctor::Wild
+                } else {
+                    let heads: Vec<&DPat> = rows.iter().map(|r| &r[k]).collect();
+                    self.all_ctors(t, &heads)?.into_iter().next()?
+                };
+                let fields = self
+                    .field_types(&first, t)
+                    .into_iter()
+                    .map(|f| Witness::Ctor(Ctor::Wild, f, Vec::new()))
+                    .collect();
+                found.push(Witness::Ctor(first, t.clone(), fields));
+                k += 1;
+            }
+            let rest: Vec<Vec<DPat>> = rows.iter().map(|r| r[k..].to_vec()).collect();
+            let w = self.useful(&rest, &v[k..])?;
+            found.extend(w);
+            return Some(found);
+        }
         let ctors = match &head.ctor {
             Ctor::Wild => {
                 let heads: Vec<&DPat> = rows.iter().map(|r| &r[0]).collect();

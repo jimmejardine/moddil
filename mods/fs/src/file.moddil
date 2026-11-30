@@ -1,0 +1,138 @@
+//! A file open for reading, and one open for writing through a buffer. Each must be closed
+//! (`stdlib.md`: I/O): closing gives a write's last error, and lets the handler forget the
+//! file. Once linear types come (P63), not closing a `Writer` will be an error.
+
+use mod::{Fs, FsError, Mode};
+
+/// How many bytes a `Writer` gathers before it writes them, unless told otherwise.
+const BUFFER: int = 65536;
+
+/// A file open for reading.
+pub struct File {
+    id: int,
+    path: String,
+}
+
+impl File {
+    /// The file at `path`, open for reading.
+    pub fn open(path: &str) -> File with fs: Fs, suspend, fail(FsError) {
+        let id = fs.open(path, Mode::Read)?;
+        File { id, path: path.to_string() }
+    }
+
+    /// Reads into `out`: how many bytes, 0 at the end.
+    pub fn read(&mut self, out: &mut [u8]) -> int with fs: Fs, suspend, fail(FsError) {
+        try { fs.read(self.id, out)? } catch {
+            e => fail(e.at(&self.path)),
+        }
+    }
+
+    /// The rest of its bytes.
+    pub fn read_to_end(&mut self) -> Vec<u8> with fs: Fs, suspend, fail(FsError) {
+        let mut all: Vec<u8> = Vec::new();
+        let mut chunk: [u8; 8192] = [0; 8192];
+        loop {
+            let n = self.read(&mut chunk)?;
+            if n == 0 {
+                break;
+            }
+            let mut i = 0;
+            while i < n {
+                all.push(chunk[i]);
+                i += 1;
+            }
+        }
+        all
+    }
+
+    /// Closes it.
+    pub fn close(self) with fs: Fs, suspend, fail(FsError) {
+        try { fs.close(self.id)? } catch {
+            e => fail(e.at(&self.path)),
+        }
+    }
+}
+
+/// A file open for writing, its bytes gathered and written `limit` at a time (`BUFFER`,
+/// unless `with_buffer` says).
+pub struct Writer {
+    id: int,
+    path: String,
+    buf: Vec<u8>,
+    limit: int,
+}
+
+impl Writer {
+    fn opened(path: &str, mode: Mode) -> Writer with fs: Fs, suspend, fail(FsError) {
+        let id = fs.open(path, mode)?;
+        Writer { id, path: path.to_string(), buf: Vec::new(), limit: BUFFER }
+    }
+
+    /// The file at `path`, created or emptied.
+    pub fn create(path: &str) -> Writer with fs: Fs, suspend, fail(FsError) {
+        Writer::opened(path, Mode::Write)?
+    }
+
+    /// The file at `path`, written at its end; created if missing.
+    pub fn append(path: &str) -> Writer with fs: Fs, suspend, fail(FsError) {
+        Writer::opened(path, Mode::Append)?
+    }
+
+    /// A new file at `path`; it fails if one is there.
+    pub fn create_new(path: &str) -> Writer with fs: Fs, suspend, fail(FsError) {
+        Writer::opened(path, Mode::CreateNew)?
+    }
+
+    /// The same writer, gathering `n` bytes (at least 1) before it writes them.
+    pub fn with_buffer(self, n: int) -> Writer {
+        let mut w = self;
+        w.limit = if n < 1 { 1 } else { n };
+        w
+    }
+
+    /// Writes `bytes`, gathering them until there are enough.
+    pub fn write_all(&mut self, bytes: &[u8]) with fs: Fs, suspend, fail(FsError) {
+        let mut i = 0;
+        while i < bytes.len() {
+            self.buf.push(bytes[i]);
+            i += 1;
+        }
+        if self.buf.len() >= self.limit {
+            self.flush()?;
+        }
+    }
+
+    /// Writes one byte.
+    pub fn write_byte(&mut self, b: u8) with fs: Fs, suspend, fail(FsError) {
+        self.buf.push(b);
+        if self.buf.len() >= self.limit {
+            self.flush()?;
+        }
+    }
+
+    /// Writes what it has gathered.
+    pub fn flush(&mut self) with fs: Fs, suspend, fail(FsError) {
+        if self.buf.len() > 0 {
+            try { fs.write(self.id, self.buf.as_slice())? } catch {
+                e => fail(e.at(&self.path)),
+            };
+            self.buf.clear();
+        }
+    }
+
+    /// Writes what it has gathered, and closes it: a write that fails, fails here at the latest.
+    pub fn close(self) with fs: Fs, suspend, fail(FsError) {
+        let mut w = self;
+        w.flush()?;
+        try { fs.close(w.id)? } catch {
+            e => fail(e.at(&w.path)),
+        }
+    }
+
+    /// Closes it, dropping what it gathered and did not write yet.
+    pub fn abort(self) with fs: Fs, suspend, fail(FsError) {
+        try { fs.close(self.id)? } catch {
+            e => fail(e.at(&self.path)),
+        }
+    }
+}

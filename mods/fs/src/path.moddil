@@ -1,0 +1,65 @@
+//! Paths, as text: parts between `/` or `\`. An absolute path's first part is `/` (or the
+//! drive, `C:`, then `/`); `.` parts are dropped. `..` stays a part, which `Narrowed` refuses.
+
+/// The parts of `path`: `"a/./b\\c"` is `["a", "b", "c"]`, and `"/etc/x"` is
+/// `["/", "etc", "x"]`.
+pub fn parts(path: &str) -> Vec<String> {
+    let bytes = path.as_bytes();
+    let mut out: Vec<String> = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i <= bytes.len() {
+        let end = i == bytes.len();
+        if end || bytes[i] == 47 || bytes[i] == 92 {
+            if i == 0 && !end {
+                out.push("/".to_string());
+            } else if i > start {
+                let part = path.slice_bytes(start..i) ?! "a separator is one byte, a boundary";
+                if part != "." {
+                    out.push(part.to_string());
+                }
+            }
+            start = i + 1;
+        }
+        i += 1;
+    }
+    out
+}
+
+/// `dir` and then `name`, with a `/` between when both have parts.
+pub fn join(dir: &str, name: &str) -> String {
+    if dir.len() == 0 {
+        return name.to_string();
+    }
+    if dir.ends_with("/") || dir.ends_with("\\") {
+        return fmt"{dir}{name}";
+    }
+    fmt"{dir}/{name}"
+}
+
+/// Whether the path with parts `inner` is `outer`'s, or below it.
+pub fn within(inner: &[String], outer: &[String]) -> bool {
+    if inner.len() < outer.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < outer.len() {
+        if inner[i] != outer[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Whether `parts` has a `..`.
+pub fn climbs(parts: &[String]) -> bool {
+    let mut i = 0;
+    while i < parts.len() {
+        if parts[i].as_str() == ".." {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}

@@ -326,6 +326,50 @@ fn a_main_with_root_capabilities_runs_and_builds() {
     );
 }
 
+/// Its `main` makes, reads, lists, renames and removes files through `FsRoot`, narrowed to
+/// `out`, and checks the errors; it leaves `out/done.txt`. Each runner works in a directory of
+/// its own (`os.file.1`).
+#[test]
+fn a_main_reads_and_writes_files_through_fs_root() {
+    let project =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance/2027/main/files");
+    for (k, how) in [&["run"][..], &["run", "--interp"], &["run", "--wasm"]]
+        .into_iter()
+        .enumerate()
+    {
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join("cli")
+            .join(format!("files-{k}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("out")).expect("a temporary directory");
+        let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+            .args(how)
+            .arg(&project)
+            .current_dir(&dir)
+            .output()
+            .expect("moddil runs");
+        assert!(
+            out.status.success(),
+            "{how:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let left: Vec<String> = std::fs::read_dir(dir.join("out"))
+            .expect("the directory is there")
+            .map(|e| {
+                e.expect("an entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(left, ["done.txt"], "{how:?}");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("out/done.txt")).expect("it was written"),
+            "done"
+        );
+    }
+}
+
 #[test]
 fn a_release_build_runs_and_splits_its_line_tables() {
     runtime::ensure();

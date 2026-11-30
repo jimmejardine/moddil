@@ -1171,6 +1171,126 @@ pub unsafe extern "C" fn os_send(conn: u64, p: *const u8, n: u64) -> u8 {
     }))
 }
 
+/// The file system's error code for none (`os.file.2`): under a test.
+const NO_FS: i64 = -6;
+
+/// The `n` bytes of text at `p`.
+///
+/// # Safety
+///
+/// `p` points to `n` bytes of UTF-8.
+#[allow(unsafe_code)]
+unsafe fn text_at(p: *const u8, n: u64) -> String {
+    // SAFETY: as the caller says.
+    unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(p, n as usize)) }.to_string()
+}
+
+/// `core::os::file_open` (`os.file.1`): the file at the `n` bytes of text at `p`, in `mode`.
+///
+/// # Safety
+///
+/// `p` points to `n` bytes of UTF-8.
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_os_file_open")]
+pub unsafe extern "C" fn os_file_open(p: *const u8, n: u64, mode: u64) -> u64 {
+    // SAFETY: as the caller says.
+    let path = unsafe { text_at(p, n) };
+    with(|s| {
+        s.sched
+            .os()
+            .map_or(NO_FS, |os| os.file_open(&path, mode as i64))
+    }) as u64
+}
+
+/// `core::os::file_read`: into the `n` bytes at `out`, from file `id`.
+///
+/// # Safety
+///
+/// `out` points to `n` bytes.
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_os_file_read")]
+pub unsafe extern "C" fn os_file_read(id: u64, out: *mut u8, n: u64) -> u64 {
+    // SAFETY: as the caller says.
+    let buf = unsafe { std::slice::from_raw_parts_mut(out, n as usize) };
+    with(|s| {
+        s.sched
+            .os()
+            .map_or(NO_FS, |os| os.file_read(id as i64, buf))
+    }) as u64
+}
+
+/// `core::os::file_write`: the `n` bytes at `p`, to file `id`.
+///
+/// # Safety
+///
+/// `p` points to `n` bytes.
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_os_file_write")]
+pub unsafe extern "C" fn os_file_write(id: u64, p: *const u8, n: u64) -> u64 {
+    // SAFETY: as the caller says.
+    let bytes = unsafe { std::slice::from_raw_parts(p, n as usize) };
+    with(|s| {
+        s.sched
+            .os()
+            .map_or(NO_FS, |os| os.file_write(id as i64, bytes))
+    }) as u64
+}
+
+/// `core::os::file_close`.
+#[unsafe(export_name = "moddil_rt_os_file_close")]
+pub extern "C" fn os_file_close(id: u64) -> u64 {
+    with(|s| s.sched.os().map_or(NO_FS, |os| os.file_close(id as i64))) as u64
+}
+
+/// `core::os::file_size`, `file_remove` and `dir_create` (`what` 0, 1 and 2), of the path in the
+/// `n` bytes of text at `p`.
+///
+/// # Safety
+///
+/// `p` points to `n` bytes of UTF-8.
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_os_file_path")]
+pub unsafe extern "C" fn os_file_path(what: u64, p: *const u8, n: u64) -> u64 {
+    // SAFETY: as the caller says.
+    let path = unsafe { text_at(p, n) };
+    with(|s| {
+        s.sched.os().map_or(NO_FS, |os| match what {
+            0 => os.file_size(&path),
+            1 => os.file_remove(&path),
+            _ => os.dir_create(&path),
+        })
+    }) as u64
+}
+
+/// `core::os::file_rename`: from the `n` bytes of text at `p` to the `m` at `q`.
+///
+/// # Safety
+///
+/// `p` and `q` point to `n` and `m` bytes of UTF-8.
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_os_file_rename")]
+pub unsafe extern "C" fn os_file_rename(p: *const u8, n: u64, q: *const u8, m: u64) -> u64 {
+    // SAFETY: as the caller says.
+    let (from, to) = unsafe { (text_at(p, n), text_at(q, m)) };
+    with(|s| s.sched.os().map_or(NO_FS, |os| os.file_rename(&from, &to))) as u64
+}
+
+/// `core::os::dir_list`: the names in the directory at the `n` bytes of text at `p`, into the
+/// `cap` bytes at `out`.
+///
+/// # Safety
+///
+/// `p` points to `n` bytes of UTF-8, and `out` to `cap` bytes.
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_os_dir_list")]
+pub unsafe extern "C" fn os_dir_list(p: *const u8, n: u64, out: *mut u8, cap: u64) -> u64 {
+    // SAFETY: as the caller says.
+    let path = unsafe { text_at(p, n) };
+    // SAFETY: as the caller says.
+    let buf = unsafe { std::slice::from_raw_parts_mut(out, cap as usize) };
+    with(|s| s.sched.os().map_or(NO_FS, |os| os.dir_list(&path, buf))) as u64
+}
+
 /// `core::os::close`.
 #[unsafe(export_name = "moddil_rt_os_close")]
 pub extern "C" fn os_close(id: u64) {

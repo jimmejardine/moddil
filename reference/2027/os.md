@@ -22,13 +22,30 @@ OS until the next timer.
 readings need not be in order; the root capability `Clock` reads it (`unix_nanos()`, and `now()`
 as a `time::Timestamp`). It is not a task's time (**task.timer.1**), which timers measure.
 
+**os.file.1** The file system: `file_open(path, mode)` opens a file for reading (`READ`), for
+writing, created or emptied (`WRITE`), at its end, created if missing (`APPEND`), or as a new
+file (`CREATE_NEW`), and gives its number; `file_read` copies its next bytes into a buffer and
+says how many, 0 at its end; `file_write` writes all of a buffer; `file_close` closes it.
+`file_size`, `file_remove` (a file, or an empty directory), `file_rename`, `dir_create` and
+`dir_list` (the names in a directory, sorted, each followed by a line break; it says how many
+bytes they are in all, so a buffer too short can be made longer) work on paths. Reads and writes
+are unbuffered, and closing leaves the data to the OS to write to the device. The root capability
+`FsRoot` handles `moddil/fs`'s `Fs` effect with them, narrowed with `only(dir)` and
+`read_only(dir)`.
+
+**os.file.2** Each file function gives a number of 0 or more, or an error code less than 0:
+`NOT_FOUND` (-1), `DENIED` (-2), `EXISTS` (-3), `IS_DIR` (-4), `NOT_DIR` (-5), `NO_FS` (-6, under
+`moddil test` and in a browser, where there is no file system) or `OTHER` (-7, any other failure,
+such as a directory not empty). `moddil/fs` reads them as an `FsError`.
+
 **os.cap.1** A mod names `core::os` only if its manifest lists the capability,
 `capabilities = ["os"]` under `[mod]` (E0220), and only such a mod (or a stub mod) declares root
 capabilities (**main.root.1**).
 
 **os.test.1** Under `moddil test` there is no OS: there are no arguments, `listen` and `connect` give
 -1, `random` gives the same number each time, `wall_clock` gives 0 (the epoch), `incoming` and
-`arrivals` have no sender, and no signal comes. A test's time is virtual (**task.timer.1**).
+`arrivals` have no sender, no signal comes, and the file functions give `NO_FS`
+(**os.file.2**). A test's time is virtual (**task.timer.1**).
 
 ## Diagnostics
 

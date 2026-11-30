@@ -1,0 +1,88 @@
+//! A handler narrowed (`effects-and-capabilities.md`: Effects are coarse): another's, allowed
+//! only paths in one directory, and, if read-only, no writes. Code given a narrowed `Fs` cannot
+//! reach past it. A path is checked as text: one with a `..` part is refused, and a symbolic
+//! link inside the directory is followed wherever it goes.
+
+use mod::path::{climbs, parts, within};
+use mod::{Fs, FsError, FsErrorKind, Mode};
+
+/// `F`'s file system, allowed only paths within `root`, and no writes if `read_only`.
+pub struct Narrowed<F> {
+    inner: F,
+    root: Vec<String>,
+    read_only: bool,
+}
+
+impl<F: Fs> Narrowed<F> {
+    /// `inner` allowed only paths within `dir`, and no writes if `read_only`.
+    pub fn new(inner: F, dir: &str, read_only: bool) -> Narrowed<F> {
+        Narrowed { inner, root: parts(dir), read_only }
+    }
+
+    /// Narrowed further: to paths within `dir`, which is within this one's.
+    pub fn only(self, dir: &str) -> Narrowed<Narrowed<F>> {
+        Narrowed::new(self, dir, false)
+    }
+
+    /// Narrowed further: to reading paths within `dir`.
+    pub fn read_only(self, dir: &str) -> Narrowed<Narrowed<F>> {
+        Narrowed::new(self, dir, true)
+    }
+
+    /// Fails unless `path` is within the directory, and, for a write, writes are allowed.
+    fn allow(&self, path: &str, writes: bool) with fail(FsError) {
+        let p = parts(path);
+        if climbs(p.as_slice()) || !within(p.as_slice(), self.root.as_slice()) {
+            fail(FsError::new(FsErrorKind::Outside, path));
+        }
+        if writes && self.read_only {
+            fail(FsError::new(FsErrorKind::ReadOnly, path));
+        }
+    }
+}
+
+impl<F: Fs> Fs for Narrowed<F> {
+    fn open(&self, path: &str, mode: Mode) -> int with suspend, fail(FsError) {
+        self.allow(path, mode.writes())?;
+        self.inner.open(path, mode)?
+    }
+
+    // A file's number was given out only for a path allowed, and a write's only if writes are.
+    fn read(&self, file: int, out: &mut [u8]) -> int with suspend, fail(FsError) {
+        self.inner.read(file, out)?
+    }
+
+    fn write(&self, file: int, bytes: &[u8]) with suspend, fail(FsError) {
+        self.inner.write(file, bytes)?;
+    }
+
+    fn close(&self, file: int) with suspend, fail(FsError) {
+        self.inner.close(file)?;
+    }
+
+    fn size(&self, path: &str) -> int with suspend, fail(FsError) {
+        self.allow(path, false)?;
+        self.inner.size(path)?
+    }
+
+    fn remove(&self, path: &str) with suspend, fail(FsError) {
+        self.allow(path, true)?;
+        self.inner.remove(path)?;
+    }
+
+    fn rename(&self, path: &str, to: &str) with suspend, fail(FsError) {
+        self.allow(path, true)?;
+        self.allow(to, true)?;
+        self.inner.rename(path, to)?;
+    }
+
+    fn create_dir(&self, path: &str) with suspend, fail(FsError) {
+        self.allow(path, true)?;
+        self.inner.create_dir(path)?;
+    }
+
+    fn list(&self, path: &str) -> Vec<String> with suspend, fail(FsError) {
+        self.allow(path, false)?;
+        self.inner.list(path)?
+    }
+}
