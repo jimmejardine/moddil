@@ -1,0 +1,273 @@
+// Part of the prelude (`../prelude.md`): portable SIMD (`../simd.md`). A `Simd<T, N>` holds `N`
+// lanes of a number type `T`, and its operations work on every lane at once: as vector
+// instructions where the target has them, and lane by lane otherwise, with the same results. A
+// `Mask<N>` holds a lane-wise comparison's answers.
+
+// `N` lanes of number type `T` (`simd.type.1`).
+#[derive(Clone, Copy, Debug)]
+struct Simd<T, const N: int> {
+    lanes: [T; N],
+}
+
+// `N` lanes of `bool`: what a lane-wise comparison gives (`simd.mask.1`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Mask<const N: int> {
+    lanes: [bool; N],
+}
+
+impl<T, const N: int> Simd<T, N> {
+    // Every lane `x` (`simd.make.1`).
+    #[intrinsic]
+    fn splat(x: T) -> Simd<T, N>;
+
+    // The lanes of `a`, in order.
+    fn from_array(a: [T; N]) -> Simd<T, N> {
+        Simd { lanes: a }
+    }
+
+    // The lanes, as an array.
+    fn to_array(self) -> [T; N] {
+        self.lanes
+    }
+
+    // The first `N` elements of `s`; traps if it has fewer.
+    #[intrinsic]
+    fn from_slice(s: &[T]) -> Simd<T, N>;
+
+    // Writes the lanes to the first `N` elements of `s`; traps if it has fewer.
+    #[intrinsic]
+    fn write_to(self, s: &mut [T]);
+
+    // The number of lanes.
+    fn len(&self) -> int {
+        N
+    }
+
+    // Lane-wise arithmetic (`simd.ops.1`): an integer lane traps as its scalar would.
+    #[intrinsic]
+    fn lane_add(self, rhs: Simd<T, N>) -> Simd<T, N>;
+    #[intrinsic]
+    fn lane_sub(self, rhs: Simd<T, N>) -> Simd<T, N>;
+    #[intrinsic]
+    fn lane_mul(self, rhs: Simd<T, N>) -> Simd<T, N>;
+    #[intrinsic]
+    fn lane_div(self, rhs: Simd<T, N>) -> Simd<T, N>;
+    #[intrinsic]
+    fn lane_rem(self, rhs: Simd<T, N>) -> Simd<T, N>;
+    #[intrinsic]
+    fn lane_neg(self) -> Simd<T, N>;
+
+    // Integer lanes that wrap, as `+%`, `-%` and `*%` do (`simd.ops.2`).
+    #[intrinsic]
+    fn wrapping_add(self, rhs: Simd<T, N>) -> Simd<T, N>;
+    #[intrinsic]
+    fn wrapping_sub(self, rhs: Simd<T, N>) -> Simd<T, N>;
+    #[intrinsic]
+    fn wrapping_mul(self, rhs: Simd<T, N>) -> Simd<T, N>;
+
+    // Each lane's scalar function (`simd.ops.3`).
+    #[intrinsic]
+    fn abs(self) -> Simd<T, N>;
+    #[intrinsic]
+    fn min(self, rhs: Simd<T, N>) -> Simd<T, N>;
+    #[intrinsic]
+    fn max(self, rhs: Simd<T, N>) -> Simd<T, N>;
+    #[intrinsic]
+    fn sqrt(self) -> Simd<T, N>;
+    #[intrinsic]
+    fn floor(self) -> Simd<T, N>;
+    #[intrinsic]
+    fn ceil(self) -> Simd<T, N>;
+    #[intrinsic]
+    fn trunc(self) -> Simd<T, N>;
+
+    // Each lane between `lo`'s and `hi`'s.
+    fn clamp(self, lo: Simd<T, N>, hi: Simd<T, N>) -> Simd<T, N> {
+        self
+            .max(lo)
+            .min(hi)
+    }
+
+    // Lane-wise comparisons (`simd.mask.1`).
+    #[intrinsic]
+    fn eq(self, rhs: Simd<T, N>) -> Mask<N>;
+    #[intrinsic]
+    fn ne(self, rhs: Simd<T, N>) -> Mask<N>;
+    #[intrinsic]
+    fn lt(self, rhs: Simd<T, N>) -> Mask<N>;
+    #[intrinsic]
+    fn le(self, rhs: Simd<T, N>) -> Mask<N>;
+    #[intrinsic]
+    fn gt(self, rhs: Simd<T, N>) -> Mask<N>;
+    #[intrinsic]
+    fn ge(self, rhs: Simd<T, N>) -> Mask<N>;
+
+    // Reductions, in a fixed order (`simd.reduce.1`): the lanes' two halves combined lane by
+    // lane, again and again, so every runner gives the same bits.
+    #[intrinsic]
+    fn sum(self) -> T;
+    #[intrinsic]
+    fn product(self) -> T;
+    #[intrinsic]
+    fn min_lane(self) -> T;
+    #[intrinsic]
+    fn max_lane(self) -> T;
+    #[intrinsic]
+    fn and_lanes(self) -> T;
+    #[intrinsic]
+    fn or_lanes(self) -> T;
+    #[intrinsic]
+    fn xor_lanes(self) -> T;
+
+    // Shuffles (`simd.shuffle.1`).
+    #[intrinsic]
+    fn reverse(self) -> Simd<T, N>;
+    #[intrinsic]
+    fn rotate_left(self, k: int) -> Simd<T, N>;
+    #[intrinsic]
+    fn rotate_right(self, k: int) -> Simd<T, N>;
+    #[intrinsic]
+    fn interleave(self, other: Simd<T, N>) -> (Simd<T, N>, Simd<T, N>);
+    #[intrinsic]
+    fn deinterleave(self, other: Simd<T, N>) -> (Simd<T, N>, Simd<T, N>);
+}
+
+impl<T, const N: int> Add for Simd<T, N> {
+    type Output = Simd<T, N>;
+    fn add(self, rhs: Simd<T, N>) -> Simd<T, N> {
+        self.lane_add(rhs)
+    }
+}
+
+impl<T, const N: int> Sub for Simd<T, N> {
+    type Output = Simd<T, N>;
+    fn sub(self, rhs: Simd<T, N>) -> Simd<T, N> {
+        self.lane_sub(rhs)
+    }
+}
+
+impl<T, const N: int> Mul for Simd<T, N> {
+    type Output = Simd<T, N>;
+    fn mul(self, rhs: Simd<T, N>) -> Simd<T, N> {
+        self.lane_mul(rhs)
+    }
+}
+
+impl<T, const N: int> Div for Simd<T, N> {
+    type Output = Simd<T, N>;
+    fn div(self, rhs: Simd<T, N>) -> Simd<T, N> {
+        self.lane_div(rhs)
+    }
+}
+
+impl<T, const N: int> Rem for Simd<T, N> {
+    type Output = Simd<T, N>;
+    fn rem(self, rhs: Simd<T, N>) -> Simd<T, N> {
+        self.lane_rem(rhs)
+    }
+}
+
+impl<T, const N: int> Neg for Simd<T, N> {
+    type Output = Simd<T, N>;
+    fn neg(self) -> Simd<T, N> {
+        self.lane_neg()
+    }
+}
+
+impl<T, const N: int> Index for Simd<T, N> {
+    type Output = T;
+    fn index(&self, i: int) -> &T {
+        &self.lanes[i]
+    }
+}
+
+impl<const N: int> Mask<N> {
+    // Every lane `b`.
+    fn splat(b: bool) -> Mask<N> {
+        Mask::mask_splat(b)
+    }
+
+    #[intrinsic]
+    fn mask_splat(b: bool) -> Mask<N>;
+
+    fn from_array(a: [bool; N]) -> Mask<N> {
+        Mask { lanes: a }
+    }
+
+    fn to_array(self) -> [bool; N] {
+        self.lanes
+    }
+
+    // For each lane, `a`'s where the mask is `true` and `b`'s where it is `false`.
+    #[intrinsic]
+    fn select<T>(self, a: Simd<T, N>, b: Simd<T, N>) -> Simd<T, N>;
+
+    // Whether any lane is `true`, whether every one is, and how many are.
+    fn any(self) -> bool {
+        let mut i = 0;
+        while i < N {
+            if self.lanes[i] {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
+    fn all(self) -> bool {
+        let mut i = 0;
+        while i < N {
+            if !self.lanes[i] {
+                return false;
+            }
+            i += 1;
+        }
+        true
+    }
+
+    fn count(self) -> int {
+        let mut n = 0;
+        let mut i = 0;
+        while i < N {
+            if self.lanes[i] {
+                n += 1;
+            }
+            i += 1;
+        }
+        n
+    }
+
+    // Lane-wise `&&` and `||`.
+    fn and(self, other: Mask<N>) -> Mask<N> {
+        let mut out = self.lanes;
+        let mut i = 0;
+        while i < N {
+            out[i] = self.lanes[i] && other.lanes[i];
+            i += 1;
+        }
+        Mask { lanes: out }
+    }
+
+    fn or(self, other: Mask<N>) -> Mask<N> {
+        let mut out = self.lanes;
+        let mut i = 0;
+        while i < N {
+            out[i] = self.lanes[i] || other.lanes[i];
+            i += 1;
+        }
+        Mask { lanes: out }
+    }
+}
+
+impl<const N: int> Not for Mask<N> {
+    type Output = Mask<N>;
+    fn not(self) -> Mask<N> {
+        let mut out = self.lanes;
+        let mut i = 0;
+        while i < N {
+            out[i] = !self.lanes[i];
+            i += 1;
+        }
+        Mask { lanes: out }
+    }
+}

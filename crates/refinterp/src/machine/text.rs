@@ -139,6 +139,13 @@ impl Machine<'_> {
     /// (`num.lit.1`), and a `&String` where a `&str` is written is its text
     /// (`text.coerce.1`), as the prelude's `as_str` gives it.
     pub(super) fn typed(&mut self, v: Value, ty: Option<&ast::Type>) -> Value {
+        // A `Simd` whose lane count the type gives (`simd.make.1`).
+        if let Some(t) = ty
+            && let Value::Adt { ty: k, .. } = &v
+            && (k == "Simd" || k == "Mask")
+        {
+            return self.simd_typed(v.clone(), t);
+        }
         // A number where a type with a unit is written: in that unit (`unit.conv.1`).
         if let Some(t) = ty
             && t.syntax().child(K::UNIT_SUFFIX).is_some()
@@ -634,6 +641,12 @@ impl Machine<'_> {
         }
         if let Some(r) = self.task_intrinsic(&name, head, args, range) {
             return r;
+        }
+        // `Simd` and `Mask` (`simd.*`).
+        if let Head::Adt(k) = head
+            && (k == "Simd" || k == "Mask")
+        {
+            return self.simd_intrinsic(&name, args, range);
         }
         let text = |m: &Self, i: usize| text_of(m, &args[i]).expect("text");
         // A `Pattern` (`text.pattern.1`): text, or a character.

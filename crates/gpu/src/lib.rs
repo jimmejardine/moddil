@@ -501,6 +501,13 @@ impl Lowering<'_> {
                 let i = self.wide_ty()?;
                 Some(self.structure("Tile", vec![("x".into(), i), ("y".into(), i)]))
             }
+            // `Simd` is the CPU's; a kernel's own lanes are its threads (`simd.type.1`).
+            Ty::Adt(a, ..)
+                if self.items.adts[*a as usize].src == Src::Prelude
+                    && matches!(self.items.adts[*a as usize].name.as_str(), "Simd" | "Mask") =>
+            {
+                return Err(format!("a `{t}` in a kernel: `Simd` is for the CPU"));
+            }
             Ty::Adt(a, ..) if self.items.adts[*a as usize].is_enum => {
                 let variants = self.variants(&t).expect("an enum");
                 let tag = self.scalar(Scalar::I32);

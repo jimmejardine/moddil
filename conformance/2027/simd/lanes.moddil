@@ -1,0 +1,97 @@
+// covers: simd.type.1, simd.make.1, simd.ops.1, simd.ops.2, simd.ops.3, simd.mask.1, simd.reduce.1, simd.shuffle.1
+
+test "lanes are built, read and written" {
+    let a: Simd<f32, 4> = Simd::from_array([1.0, 2.0, 3.0, 4.0]);
+    a[2]  // => 3.0
+    ;
+    a.len()  // => 4
+    ;
+    let b: Simd<int, 4> = Simd::splat(7);
+    b.to_array()  // => [7, 7, 7, 7]
+    ;
+    let xs = [10, 20, 30, 40, 50];
+    let c: Simd<int, 4> = Simd::from_slice(&xs);
+    c.to_array()  // => [10, 20, 30, 40]
+    ;
+    let mut out = [0, 0, 0, 0, 0];
+    c.write_to(&mut out);
+    out  // => [10, 20, 30, 40, 0]
+}
+
+test "arithmetic is lane by lane" {
+    let a: Simd<f64, 4> = Simd::from_array([1.0, 2.0, 3.0, 4.0]);
+    let b: Simd<f64, 4> = Simd::splat(0.5);
+    (a * b + a).to_array()  // => [1.5, 3.0, 4.5, 6.0]
+    ;
+    (a / b - a).to_array()  // => [1.0, 2.0, 3.0, 4.0]
+    ;
+    (-a).abs().sqrt().to_array()  // => [1.0, 1.4142135623730951, 1.7320508075688772, 2.0]
+    ;
+    let i: Simd<i32, 4> = Simd::from_array([7, -7, 9, 10]);
+    let j: Simd<i32, 4> = Simd::splat(3);
+    (i % j).to_array()  // => [1, -1, 0, 1]
+    ;
+    i.min(j).to_array()  // => [3, -7, 3, 3]
+}
+
+test "integer lanes trap as their scalars do" {
+    let a: Simd<u8, 4> = Simd::from_array([250, 1, 2, 3]);
+    let b: Simd<u8, 4> = Simd::splat(10);
+    a.wrapping_add(b).to_array()  // => [4, 11, 12, 13]
+    ;
+    a + b  //~ trap
+    ;
+}
+
+test "a lane divided by zero traps" {
+    let a: Simd<int, 2> = Simd::from_array([1, 2]);
+    let z: Simd<int, 2> = Simd::from_array([1, 0]);
+    a / z  //~ trap
+    ;
+}
+
+test "comparisons give masks, which select" {
+    let a: Simd<f32, 4> = Simd::from_array([1.0, 5.0, 2.0, 8.0]);
+    let m = a.gt(Simd::splat(3.0));
+    m.to_array()  // => [false, true, false, true]
+    ;
+    m.count()  // => 2
+    ;
+    m.any() && !m.all()  // => true
+    ;
+    m.select (a, Simd::splat(0.0)).to_array()  // => [0.0, 5.0, 0.0, 8.0]
+    ;
+    (!m).and(a.lt(Simd::splat(2.0))).to_array()  // => [true, false, false, false]
+}
+
+test "reductions combine the halves, in a fixed order" {
+    let a: Simd<f64, 4> = Simd::from_array([1e16, 1.0, -1e16, 1.0]);
+    a.sum()  // => 2.0
+    ;
+    let b: Simd<int, 5> = Simd::from_array([3, 1, 4, 1, 5]);
+    b.sum()  // => 14
+    ;
+    b.product()  // => 60
+    ;
+    b.max_lane()  // => 5
+    ;
+    b.min_lane()  // => 1
+    ;
+    b.xor_lanes()  // => 2
+}
+
+test "shuffles" {
+    let a: Simd<int, 4> = Simd::from_array([1, 2, 3, 4]);
+    let b: Simd<int, 4> = Simd::from_array([5, 6, 7, 8]);
+    a.reverse().to_array()  // => [4, 3, 2, 1]
+    ;
+    a.rotate_left(1).to_array()  // => [2, 3, 4, 1]
+    ;
+    a.rotate_right(5).to_array()  // => [4, 1, 2, 3]
+    ;
+    let (lo, hi) = a.interleave(b);
+    (lo.to_array(), hi.to_array())  // => ([1, 5, 2, 6], [3, 7, 4, 8])
+    ;
+    let (ev, od) = lo.deinterleave(hi);
+    (ev.to_array(), od.to_array())  // => ([1, 2, 3, 4], [5, 6, 7, 8])
+}

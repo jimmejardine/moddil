@@ -154,6 +154,8 @@ codes! {
     E0228 = "invalid use of an affine unit",
     /// A unit on a type that is not a number (`unit.type.1`).
     E0229 = "unit on a type that is not a number",
+    /// A `Simd` of a lane type or count it may not have (`simd.type.1`).
+    E0230 = "invalid `Simd` lanes",
     /// An assignment to, or a `&mut` borrow of, a local not declared `mut`.
     E0301 = "mutation of an immutable local",
     /// An assignment through, or a `&mut` borrow through, a shared borrow.

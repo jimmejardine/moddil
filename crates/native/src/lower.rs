@@ -21,6 +21,8 @@
 
 #[path = "frozen.rs"]
 mod frozen;
+#[path = "simd.rs"]
+mod simd;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -6215,6 +6217,13 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             _ => Ty::Unit,
         };
         let name = sig.name.as_str();
+        // `Simd` and `Mask` (`simd.*`).
+        if let Ty::Adt(a, ..) = &self_ty
+            && items.adts[*a as usize].src == Src::Prelude
+            && matches!(items.adts[*a as usize].name.as_str(), "Simd" | "Mask")
+        {
+            return self.simd(name, targs, args, d, range);
+        }
         let out = match (&self_ty, name) {
             (Ty::Buf(_), _) => return self.buf(name, targs, args, d, range),
             (Ty::Int | Ty::Num(_), "checked_to" | "truncate" | "wrap" | "saturate") => {

@@ -3,6 +3,7 @@
 
 mod buf;
 mod cptr;
+mod simd;
 mod text;
 
 use moddil_mir::TrapClass;
@@ -81,6 +82,13 @@ impl<'a> Natives<'a> {
         }
         Ok(match (&self_ty, name) {
             (Ty::Buf(_), _) => return self.buf(name, args, stack),
+            // `Simd` and `Mask` (`simd.*`).
+            (Ty::Adt(a, ..), _)
+                if self.items.adts[*a as usize].src == Src::Prelude
+                    && matches!(self.items.adts[*a as usize].name.as_str(), "Simd" | "Mask") =>
+            {
+                return self.simd(name, args, type_args, stack);
+            }
             // A byte of the text (`text.string.inline.1`).
             (Ty::Str, "byte_at") => {
                 let Value::Str(s) = stack.deref(&args[0]) else {

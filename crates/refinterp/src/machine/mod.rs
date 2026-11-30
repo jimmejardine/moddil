@@ -26,6 +26,7 @@ pub(crate) use fields::FIELDS;
 mod ops;
 mod patterns;
 mod quantities;
+mod simd;
 pub(crate) mod tasks;
 mod text;
 mod wrappers;

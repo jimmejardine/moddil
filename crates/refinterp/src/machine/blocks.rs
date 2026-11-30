@@ -148,6 +148,17 @@ impl Machine<'_> {
         }
         // A literal takes the number type written (`num.lit.1`).
         let src = match l.ty() {
+            // A `Simd` or `Mask` whose lane count the type gives (`simd.make.1`).
+            Some(t)
+                if {
+                    let n = t.syntax().text().to_string();
+                    n.starts_with("Simd<") || n.starts_with("Mask<")
+                } =>
+            {
+                let v = self.eval(&init)?;
+                let v = self.typed(v, Some(&t));
+                Src::Place(self.memory.temp(v), false)
+            }
             // A quantity, in the unit written (`unit.conv.1`).
             Some(t) if t.syntax().child(K::UNIT_SUFFIX).is_some() => {
                 let v = self.eval(&init)?;

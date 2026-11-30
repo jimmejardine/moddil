@@ -1,0 +1,17 @@
+// covers: simd.type.1
+
+fn wide(a: Simd<i128, 2>) -> i128 {  //~ E0230
+    a[0]
+}
+
+fn bools(a: Simd<bool, 4>) -> bool {  //~ E0230
+    a[0]
+}
+
+fn none(m: Mask<0>) -> bool {  //~ E0230
+    m.any()
+}
+
+fn many(a: Simd<u8, 65>) -> u8 {  //~ E0230
+    a[0]
+}

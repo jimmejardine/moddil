@@ -97,6 +97,7 @@ areas!(
     prelude,
     rc,
     refinements,
+    simd,
     slices,
     statements,
     structs,

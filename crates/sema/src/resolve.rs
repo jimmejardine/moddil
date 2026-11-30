@@ -862,6 +862,12 @@ pub(crate) fn adt_args(
                 types
             };
             if arity(&format!("`{}`", def.name), want, types.len(), range, diags) {
+                if def.src == crate::items::Src::Prelude
+                    && matches!(def.name.as_str(), "Simd" | "Mask")
+                    && !simd_args(&types, range, diags)
+                {
+                    return vec![Ty::Error; want];
+                }
                 types
             } else {
                 vec![Ty::Error; want]
@@ -874,6 +880,29 @@ pub(crate) fn adt_args(
             vec![Ty::Error; want]
         }
     }
+}
+
+/// Whether `Simd<T, N>`'s or `Mask<N>`'s arguments are ones it may have (`simd.type.1`): `T`
+/// a number type of at most 64 bits, and from 1 to 64 lanes (E0230).
+fn simd_args(types: &[Ty], range: TextRange, diags: &mut Vec<Diagnostic>) -> bool {
+    let mut ok = true;
+    for t in types {
+        let bad = match t {
+            Ty::Len(n) if !(1..=64).contains(n) => Some(format!(
+                "a `Simd` or `Mask` has from 1 to 64 lanes, not {n}"
+            )),
+            Ty::Num(crate::ty::Num::I128 | crate::ty::Num::U128) => Some(format!(
+                "a `Simd`'s lanes are numbers of at most 64 bits, not `{t}`"
+            )),
+            Ty::Len(_) | Ty::Int | Ty::Num(_) | Ty::Param(..) | Ty::Infer(_) | Ty::Error => None,
+            t => Some(format!("a `Simd`'s lanes are numbers, not `{t}`")),
+        };
+        if let Some(msg) = bad {
+            diags.push(Diagnostic::error(Code::E0230, range, msg));
+            ok = false;
+        }
+    }
+    ok
 }
 
 pub(crate) fn path_type(

@@ -65,6 +65,7 @@ and a code never changes meaning.
 | E0227 | An operation a quantity does not have | [unit.op.3](units.md), [unit.method.1](units.md) |
 | E0228 | A point of an affine unit added to a point, multiplied or divided | [unit.affine.1](units.md) |
 | E0229 | A unit on a type that is not a number | [unit.type.1](units.md) |
+| E0230 | A `Simd` or `Mask` of a lane type that is not a number of at most 64 bits, or with a lane count outside 1 to 64 | [simd.type.1](simd.md) |
 | E0301 | Mutation of an immutable local (assigning, or borrowing with `&mut`; a `let x;` assigned again) | [expr.assign.1](expressions/assignment.md), [borrow.mut.1](borrows.md), [stmt.let.uninit.1](statements.md) |
 | E0302 | Mutation through a shared borrow | [borrow.mut.1](borrows.md) |
 | E0303 | Use of a moved value, or of a `let x;` not yet assigned | [own.move.1](ownership.md), [own.move.partial.1](ownership.md), [stmt.let.uninit.1](statements.md) |
