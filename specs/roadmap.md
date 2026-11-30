@@ -326,7 +326,23 @@ with dependencies of their own, `mod name;` with a generating attribute, and `St
 **P57. Header import through libclang** (`#[c_import]`), with annotation overlays; C on WASM (L).
 
 **P59. The Mandelbulb browser program** as an exported `Flight` the page drives, in the Svelte
-app (M).
+app (`crates/wasm`, `crates/moddil`, `mods/gpu`, `mods/web`, `examples/mandelbulb`; XL).
+`examples/mandelbulb/web/app/src/App.svelte` already says what `Flight` is: `Flight.new(context)`
+(a promise), `frame(input, dt)` each animation frame, `camera()`/`set_camera`, `set_power`,
+`set_iterations` and `max_steps()`, with `Camera` and `Input` plain objects. It needs:
+- WASM exports of a struct with methods (`#[export]` on a struct and its impl, `specs/ui.md`), on
+  a long-lived instance: the glue runs only `main` today, setting up its memory and stacks at
+  each `run`.
+- `moddil bind --lang typescript` (part of P50): the ES module and `.d.ts`, a struct of `pub`
+  fields an interface, one with private fields a class over a handle; and `moddil build
+  --target wasm32-browser`, which the app's `package.json` calls.
+- Exported methods that suspend, as `Promise`s (JSPI's `promising`), and that use capabilities:
+  exports reject effects and suspension today (E0222).
+- A `GpuRoot` on a canvas context the page owns, outside `main`: `core.mjs` makes its own canvas,
+  overlay and input listeners now, and the frame loop is Moddil's (`Window::next_frame`), not the
+  page's.
+- Then `web/` reshaped around `Flight`, the app built in CI, and a browser test of it beside
+  `crates/moddil/tests/web.rs`'s.
 
 **P60. `moddil bench`**, with budgets that fail CI; the HFT hot path's latency is measured that
 way, not checked by the compiler ([`examples/hft-platform.md`](examples/hft-platform.md); L).
