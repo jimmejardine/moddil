@@ -46,6 +46,18 @@ gives its characters in order.
 of type `IterMut<T>` that gives an `&mut` borrow of each element in order. The borrows are of
 different elements, so they can be held together; while any lives, `xs` is borrowed (E0305).
 
+## Sorting
+
+**slice.sort.1** A slice, an array or a `Vec` borrowed with `&mut` has `sort()` (when its elements
+are `Ord`), `sort_by(cmp)`, a closure giving an `Ordering`, and `sort_by_key(key)`, a closure
+giving an `Ord` key. Each sorts in place, stably (equal elements keep their order), with no
+memory of its own and `O(n log n)` comparisons. `is_sorted()` and `is_sorted_by(cmp)` say whether
+each element is no greater than the next. Floats are not `Ord`: `xs.sort_by(|a, b| a.total_cmp(b))`
+sorts them (**num.float.bits.1**).
+
+**slice.swap.1** `xs.swap(i, j)` swaps the elements at `i` and `j` of a slice or an array; it
+traps if either is out of bounds.
+
 ## Buffers and vectors
 
 **coll.buf.1** `Buf<T>` is built-in storage with a fixed capacity, of which a prefix holds

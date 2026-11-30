@@ -45,6 +45,23 @@ impl f32 {
     #[intrinsic]
     fn is_finite(self) -> bool;
 
+    // Its IEEE 754 bits (`num.float.bits.1`), and the float with bits `b`.
+    #[intrinsic]
+    fn to_bits(self) -> u32;
+    #[intrinsic]
+    fn from_bits(b: u32) -> f32;
+
+    // IEEE 754's total order (`num.float.bits.1`): -NaN, -inf, the negatives, -0, +0, the
+    // positives, +inf, +NaN; NaNs by their payloads.
+    fn total_cmp(&self, other: &f32) -> Ordering {
+        let a = self.to_bits().wrap::<i32>();
+        let b = other.to_bits().wrap::<i32>();
+        // A negative's bits other than its sign flipped, so the bits order as signed numbers.
+        let a = a ^ ((a >> 31).wrap::<u32>() >> 1).wrap::<i32>();
+        let b = b ^ ((b >> 31).wrap::<u32>() >> 1).wrap::<i32>();
+        a.cmp(&b)
+    }
+
     // `self` raised to the whole number `n`.
     fn powi(self, n: int) -> f32 {
         let mut r: f32 = 1.0;
@@ -127,6 +144,23 @@ impl f64 {
     fn is_nan(self) -> bool;
     #[intrinsic]
     fn is_finite(self) -> bool;
+
+    // Its IEEE 754 bits (`num.float.bits.1`), and the float with bits `b`.
+    #[intrinsic]
+    fn to_bits(self) -> u64;
+    #[intrinsic]
+    fn from_bits(b: u64) -> f64;
+
+    // IEEE 754's total order (`num.float.bits.1`): -NaN, -inf, the negatives, -0, +0, the
+    // positives, +inf, +NaN; NaNs by their payloads.
+    fn total_cmp(&self, other: &f64) -> Ordering {
+        let a = self.to_bits().wrap::<i64>();
+        let b = other.to_bits().wrap::<i64>();
+        // A negative's bits other than its sign flipped, so the bits order as signed numbers.
+        let a = a ^ ((a >> 63).wrap::<u64>() >> 1).wrap::<i64>();
+        let b = b ^ ((b >> 63).wrap::<u64>() >> 1).wrap::<i64>();
+        a.cmp(&b)
+    }
 
     // `self` raised to the whole number `n`.
     fn powi(self, n: int) -> f64 {

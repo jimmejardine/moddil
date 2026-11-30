@@ -6570,6 +6570,16 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         let x = self.value(&args[0])?;
         Ok(match name {
             "is_nan" => Val::Scalar(self.b.ins().fcmp(FloatCC::Unordered, x, x)),
+            // The bits, either way (`num.float.bits.1`).
+            "to_bits" | "from_bits" => {
+                let to = match (n, name) {
+                    (Num::F32, "to_bits") => types::I32,
+                    (_, "to_bits") => types::I64,
+                    (Num::F32, _) => types::F32,
+                    _ => types::F64,
+                };
+                Val::Scalar(self.b.ins().bitcast(to, ir::MemFlagsData::new(), x))
+            }
             "is_finite" => {
                 let a = self.b.ins().fabs(x);
                 let inf = if n == Num::F32 {

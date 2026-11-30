@@ -688,6 +688,24 @@ impl Machine<'_> {
                     v.expect("an integer conversion gives a value")
                 }
             }
+            // The bits, either way (`num.float.bits.1`).
+            (Head::Num(k), "to_bits" | "from_bits") if k.is_float() => {
+                use crate::num::Kind;
+                let to = match (k, name.as_str()) {
+                    (Kind::F32, "to_bits") => Kind::U32,
+                    (_, "to_bits") => Kind::U64,
+                    (k, _) => *k,
+                };
+                let from = match (k, name.as_str()) {
+                    (k, "to_bits") => *k,
+                    (Kind::F32, _) => Kind::U32,
+                    _ => Kind::U64,
+                };
+                match crate::num::as_kind(self.target(args[0].clone()), from) {
+                    Value::Num(_, bits) => Value::Num(to, bits),
+                    other => unreachable!("a number: {other:?}"),
+                }
+            }
             // The float functions (`num.float.fn.1`).
             (Head::Num(k), _) if k.is_float() && name != "text" => {
                 let x = self.target(args[0].clone());

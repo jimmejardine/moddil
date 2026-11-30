@@ -7,7 +7,7 @@ mod simd;
 mod text;
 
 use moddil_mir::TrapClass;
-use moddil_sema::{Container, ItemTree, Src, Ty};
+use moddil_sema::{Container, ItemTree, Num, Src, Ty};
 
 use crate::stack::Stack;
 use crate::value::{Pointer, Value};
@@ -99,7 +99,7 @@ impl<'a> Natives<'a> {
                 return usize::try_from(i)
                     .ok()
                     .and_then(|i| s.as_bytes().get(i).copied())
-                    .map(|b| Value::Num(moddil_sema::Num::U8, u128::from(b)))
+                    .map(|b| Value::Num(Num::U8, u128::from(b)))
                     .ok_or(TrapClass::IndexOutOfBounds);
             }
             // The conversions (`num.convert.1`): to the type the call names, its last type
@@ -112,6 +112,19 @@ impl<'a> Natives<'a> {
                 } else {
                     v.expect("an integer conversion always gives a value")
                 }
+            }
+            // The bits, either way (`num.float.bits.1`).
+            (Ty::Num(n), "to_bits" | "from_bits") if n.is_float() => {
+                let bits = match stack.deref(&args[0]) {
+                    Value::Num(_, b) => b,
+                    other => unreachable!("a number: {other:?}"),
+                };
+                let to = match (n, name) {
+                    (Num::F32, "to_bits") => Num::U32,
+                    (_, "to_bits") => Num::U64,
+                    (n, _) => *n,
+                };
+                Value::Num(to, bits)
             }
             // The float functions (`num.float.fn.1`).
             (Ty::Num(n), _)

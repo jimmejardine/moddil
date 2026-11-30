@@ -1,0 +1,71 @@
+// covers: slice.sort.1, slice.swap.1
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Card {
+    rank: int,
+    seen: int,
+}
+
+test "sort orders in place" {
+    let mut a: [int; 9] = [5, 3, 9, 1, 5, 7, 2, 8, 0];
+    a.sort();
+    a  // => [0, 1, 2, 3, 5, 5, 7, 8, 9]
+    ;
+    a.is_sorted()  // => true
+    ;
+    let mut v: Vec<String> = Vec::new();
+    v.push("pear".to_string());
+    v.push("apple".to_string());
+    v.push("fig".to_string());
+    v.sort();
+    let first: &str = &v[0];
+    first  // => "apple"
+}
+
+test "sorting is stable" {
+    let mut cards: [Card; 6] = [Card { rank: 2, seen: 0 }, Card { rank: 1, seen: 1 }, Card { rank: 2, seen: 2 }, Card { rank: 1, seen: 3 }, Card { rank: 0, seen: 4 }, Card { rank: 2, seen: 5 }];
+    cards.sort_by_key(|c| c.rank);
+    let mut seen: [int; 6] = [0, 0, 0, 0, 0, 0];
+    let mut i = 0;
+    while i < 6 {
+        seen[i] = cards[i].seen;
+        i += 1;
+    }
+    seen  // => [4, 1, 3, 0, 2, 5]
+}
+
+test "a long run sorts, by any order" {
+    let mut v: Vec<int> = Vec::new();
+    let mut k = 0;
+    while k < 500 {
+        v.push((k * 7919) % 503);
+        k += 1;
+    }
+    v.sort_by(|a, b| b.cmp(a));
+    v[0]  // => 502
+    ;
+    v[499]  // => 0
+    ;
+    v.is_sorted_by(|a, b| b.cmp(a))  // => true
+    ;
+    v.is_sorted()  // => false
+}
+
+test "floats sort by their total order" {
+    let mut xs: [f64; 5] = [2.5, -0.0, -1.0, 0.0, 1e300];
+    xs.sort_by(|a, b| a.total_cmp(b));
+    xs  // => [-1.0, -0.0, 0.0, 2.5, 1e300]
+}
+
+test "swap exchanges two elements" {
+    let mut a: [int; 4] = [1, 2, 3, 4];
+    a.swap(0, 3);
+    a.swap(1, 1);
+    a  // => [4, 2, 3, 1]
+}
+
+test "a swap out of bounds traps" {
+    let mut a: [int; 2] = [1, 2];
+    a.swap(0, 2)  //~ trap
+    ;
+}

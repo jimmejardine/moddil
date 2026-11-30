@@ -80,3 +80,236 @@ impl<T: PartialEq, const N: int> PartialEq for [T; N] {
 }
 
 impl<T: Eq, const N: int> Eq for [T; N] {}
+
+// Sorting (`slice.sort.1`): stable, in place, with no memory of its own. Runs of 20 are sorted by
+// insertion, then merged pairwise by rotations (SymMerge, as Go's `sort.Stable`): `O(n log n)`
+// comparisons and `O(n log² n)` swaps.
+
+impl<T> [T] {
+    // Swaps the elements at `i` and `j`; traps if either is out of bounds.
+    #[track_caller]
+    fn swap(&mut self, i: int, j: int) {
+        if i == j {
+            let _ = &self[i];
+            return;
+        }
+        let (lo, hi) = if i < j { (i, j) } else { (j, i) };
+        let (a, b) = self.split_at_mut(hi);
+        swap(&mut a[lo], &mut b[0]);
+    }
+
+    // Sorts by `cmp`, keeping equal elements in the order they were in.
+    fn sort_by<E>(&mut self, cmp: impl FnMut(&T, &T) -> Ordering with E) with E {
+        let mut cmp = cmp;
+        let n = self.len();
+        let mut block = 20;
+        let mut a = 0;
+        while a < n {
+            let b = if a + block < n { a + block } else { n };
+            __insertion_sort(self, a, b, &mut cmp)?;
+            a = b;
+        }
+        while block < n {
+            let mut a = 0;
+            while a + 2 * block <= n {
+                __sym_merge(self, a, a + block, a + 2 * block, &mut cmp)?;
+                a += 2 * block;
+            }
+            if a + block < n {
+                __sym_merge(self, a, a + block, n, &mut cmp)?;
+            }
+            block *= 2;
+        }
+    }
+
+    // Sorts by the key `key` gives each element, keeping equal keys in order.
+    fn sort_by_key<K: Ord, E>(&mut self, key: impl FnMut(&T) -> K with E) with E {
+        let mut key = key;
+        self.sort_by(|x, y| key(x).cmp(&key(y)))?;
+    }
+
+    // Whether each element is no greater than the next, by `cmp`.
+    fn is_sorted_by<E>(&self, cmp: impl FnMut(&T, &T) -> Ordering with E) -> bool with E {
+        let mut cmp = cmp;
+        let mut i = 1;
+        while i < self.len() {
+            if cmp(&self[i - 1], &self[i]) == Ordering::Greater {
+                return false;
+            }
+            i += 1;
+        }
+        true
+    }
+}
+
+impl<T: Ord> [T] {
+    // Sorts in ascending order, keeping equal elements in order.
+    fn sort(&mut self) {
+        self.sort_by(|x, y| x.cmp(y));
+    }
+
+    fn is_sorted(&self) -> bool {
+        self.is_sorted_by(|x, y| x.cmp(y))
+    }
+}
+
+// Elements `a..b` sorted by insertion.
+fn __insertion_sort<T, F: FnMut(&T, &T) -> Ordering with E, E>(v: &mut [T], a: int, b: int, cmp: &mut F) with E {
+    let mut i = a + 1;
+    while i < b {
+        let mut j = i;
+        while j > a && (*cmp)(&v[j], &v[j - 1]) == Ordering::Less {
+            v.swap(j, j - 1);
+            j -= 1;
+        }
+        i += 1;
+    }
+}
+
+// Sorted runs `a..m` and `m..b` merged into one, stably, by rotations.
+fn __sym_merge<T, F: FnMut(&T, &T) -> Ordering with E, E>(v: &mut [T], a: int, m: int, b: int, cmp: &mut F) with E {
+    if m - a == 1 {
+        // `v[a]` moved to after the elements of `m..b` less than it.
+        let mut i = m;
+        let mut j = b;
+        while i < j {
+            let h = (i + j) / 2;
+            if (*cmp)(&v[h], &v[a]) == Ordering::Less {
+                i = h + 1;
+            } else {
+                j = h;
+            }
+        }
+        let mut k = a;
+        while k < i - 1 {
+            v.swap(k, k + 1);
+            k += 1;
+        }
+        return;
+    }
+    if b - m == 1 {
+        // `v[m]` moved to before the elements of `a..m` greater than it.
+        let mut i = a;
+        let mut j = m;
+        while i < j {
+            let h = (i + j) / 2;
+            if (*cmp)(&v[m], &v[h]) != Ordering::Less {
+                i = h + 1;
+            } else {
+                j = h;
+            }
+        }
+        let mut k = m;
+        while k > i {
+            v.swap(k, k - 1);
+            k -= 1;
+        }
+        return;
+    }
+    let mid = (a + b) / 2;
+    let n = mid + m;
+    let (mut start, mut r) = if m > mid { (n - b, mid) } else { (a, m) };
+    let p = n - 1;
+    while start < r {
+        let c = (start + r) / 2;
+        if (*cmp)(&v[p - c], &v[c]) != Ordering::Less {
+            start = c + 1;
+        } else {
+            r = c;
+        }
+    }
+    let end = n - start;
+    if start < m && m < end {
+        __rotate(v, start, m, end);
+    }
+    if a < start && start < mid {
+        __sym_merge(v, a, start, mid, cmp)?;
+    }
+    if mid < end && end < b {
+        __sym_merge(v, mid, end, b, cmp)?;
+    }
+}
+
+// `v[a..m]` and `v[m..b]` swapped as blocks.
+fn __rotate<T>(v: &mut [T], a: int, m: int, b: int) {
+    let mut i = m - a;
+    let mut j = b - m;
+    while i != j {
+        if i > j {
+            __swap_range(v, m - i, m, j);
+            i -= j;
+        } else {
+            __swap_range(v, m - i, m + j - i, i);
+            j -= i;
+        }
+    }
+    __swap_range(v, m - i, m, i);
+}
+
+fn __swap_range<T>(v: &mut [T], a: int, b: int, n: int) {
+    let mut k = 0;
+    while k < n {
+        v.swap(a + k, b + k);
+        k += 1;
+    }
+}
+
+// An array's and a `Vec`'s sorting: their slice's.
+impl<T, const N: int> [T; N] {
+    #[track_caller]
+    fn swap(&mut self, i: int, j: int) {
+        let all: &mut [T] = &mut self[..];
+        all.swap(i, j);
+    }
+
+    fn sort_by<E>(&mut self, cmp: impl FnMut(&T, &T) -> Ordering with E) with E {
+        let all: &mut [T] = &mut self[..];
+        all.sort_by(cmp)?;
+    }
+
+    fn sort_by_key<K: Ord, E>(&mut self, key: impl FnMut(&T) -> K with E) with E {
+        let all: &mut [T] = &mut self[..];
+        all.sort_by_key(key)?;
+    }
+
+    fn is_sorted_by<E>(&self, cmp: impl FnMut(&T, &T) -> Ordering with E) -> bool with E {
+        let all: &[T] = &self[..];
+        all.is_sorted_by(cmp)?
+    }
+}
+
+impl<T: Ord, const N: int> [T; N] {
+    fn sort(&mut self) {
+        let all: &mut [T] = &mut self[..];
+        all.sort();
+    }
+
+    fn is_sorted(&self) -> bool {
+        let all: &[T] = &self[..];
+        all.is_sorted()
+    }
+}
+
+impl<T> Vec<T> {
+    fn sort_by<E>(&mut self, cmp: impl FnMut(&T, &T) -> Ordering with E) with E {
+        self.as_mut_slice().sort_by(cmp)?;
+    }
+
+    fn sort_by_key<K: Ord, E>(&mut self, key: impl FnMut(&T) -> K with E) with E {
+        self.as_mut_slice().sort_by_key(key)?;
+    }
+
+    fn is_sorted_by<E>(&self, cmp: impl FnMut(&T, &T) -> Ordering with E) -> bool with E {
+        self.as_slice().is_sorted_by(cmp)?
+    }
+}
+
+impl<T: Ord> Vec<T> {
+    fn sort(&mut self) {
+        self.as_mut_slice().sort();
+    }
+
+    fn is_sorted(&self) -> bool {
+        self.as_slice().is_sorted()
+    }
+}

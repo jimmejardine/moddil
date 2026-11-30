@@ -94,3 +94,8 @@ infinities fail.
 `fract`, `min`, `max`, `clamp`, `is_nan` and `is_finite`. They give the same bits on every
 machine; `sqrt` is correctly rounded, as IEEE 754 requires, and the others are within an ulp or so,
 until correctly rounded ones replace them.
+
+**num.float.bits.1** `x.to_bits()` is an `f32`'s IEEE 754 bits as a `u32` (an `f64`'s as a
+`u64`), and `f32::from_bits(b)` the float with bits `b`: a NaN's payload and sign included.
+`x.total_cmp(&y)` orders floats by IEEE 754's total order: a NaN with its sign bit set first, then
+`-inf`, the negatives, `-0.0`, `+0.0`, the positives, `+inf`, and a NaN without it.

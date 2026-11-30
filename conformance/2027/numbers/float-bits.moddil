@@ -1,0 +1,25 @@
+// covers: num.float.bits.1
+
+test "a float's bits, and back" {
+    let x: f32 = 1.0;
+    x.to_bits()  // => 1065353216
+    ;
+    f32::from_bits(1069547520)  // => 1.5
+    ;
+    let y: f64 = -2.0;
+    y.to_bits()  // => 13835058055282163712
+    ;
+    f64::from_bits(y.to_bits())  // => -2.0
+}
+
+test "the total order puts negative zero before zero, and NaN by its sign" {
+    let a: f64 = -0.0;
+    let b: f64 = 0.0;
+    a.total_cmp(&b) == Ordering::Less  // => true
+    ;
+    let inf: f64 = 1.0 / 0.0;
+    let nan = f64::from_bits(9221120237041090560);
+    nan.total_cmp(&inf) == Ordering::Greater  // => true
+    ;
+    (-nan).total_cmp(&(-inf)) == Ordering::Less  // => true
+}

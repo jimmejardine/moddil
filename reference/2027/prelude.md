@@ -10,10 +10,10 @@ behaviour are as written there. The files are one source, joined in this order:
 | [`int.moddil`](prelude/int.moddil) | `int`, `bool` and `()` |
 | [`numbers.moddil`](prelude/numbers.moddil) | the sized integers and the floats, and `Number`, written as templates (**comptime.derive.for.1**); `RadixText` (**expr.fmt.spec.4**) |
 | [`convert.moddil`](prelude/convert.moddil) | conversions between the numbers, rounding, `RangeError` |
-| [`float.moddil`](prelude/float.moddil) | the float functions |
+| [`float.moddil`](prelude/float.moddil) | the float functions, their bits and total order |
 | [`text.moddil`](prelude/text.moddil) | `TextWrite`, `Display`, `char`, `str`, `String`, `Pattern`, `Chars`, `CharIndices`, text positions, UTF-8, `RcStr`, `Measure` and `Padded` |
 | [`fmt.moddil`](prelude/fmt.moddil) | `Debug` (and `debug_pretty` for `{x:#?}`) and `Default` |
-| [`arrays.moddil`](prelude/arrays.moddil) | arrays and slices |
+| [`arrays.moddil`](prelude/arrays.moddil) | arrays and slices, and sorting them |
 | [`iter.moddil`](prelude/iter.moddil) | `Iterator` and `IntoIterator`, the adapters, `FromIterator`, the ranges, the slice and array iterators (`Iter`, `IterMut`) |
 | [`pointers.moddil`](prelude/pointers.moddil) | `Index`, `Deref`, `Box`, `Rc` |
 | [`collections.moddil`](prelude/collections.moddil) | collection literals, `Buf`, `Vec`, `replace` and `swap`, `int`'s `rotate_left`, `Wrapping` and `WrappingInt` (**num.wrap.2**) |
