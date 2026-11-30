@@ -137,8 +137,9 @@ trait TagFields {
     fn field_values(&self, text: &str) -> Option<Vec<Option<String>>>;
 
     // Each field's type, in `field_names`' order, as text (`comptime.tag.fields.3`): `"String"`,
-    // `"Match"` (where it is in the text read, a `core::text::Match`), or a type the prelude's
-    // `FromStr` reads (`"int"`, `"u8"`, `"bool"`, `"char"`). A field given none is a `String`.
+    // `"Match"` (where it is in the text read, a `core::text::Match`), a type the prelude's
+    // `FromStr` reads (`"int"`, `"u8"`, `"f64"`, `"bool"`, `"char"`), or one declared in the
+    // tag's module that implements `FromStr`. A field given none is a `String`.
     fn field_types(&self) -> Vec<String> {
         Vec::new()
     }

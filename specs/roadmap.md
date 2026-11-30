@@ -24,16 +24,6 @@ each area's document ([index](README.md)); what was built is in the git history,
 Python teams and backend teams come before the browser
 ([`adoption.md`: First audiences](adoption.md#first-audiences)).
 
-**P4. Text** (prelude `text`, `crates/sema`; M)
-- `FromStr` for `f32` and `f64`, correctly rounded, so a tagged literal's field may be a float
-  (`comptime.tag.fields.3`, `text.fromstr.1`); and integers outside `int`'s range (`u64`'s top
-  half, `i128`, `u128`), which are read through `int` today.
-- A literal's field of a type of the tag's mod that implements `FromStr`: the generated `read` is
-  in the literal's module, which reaches the tag's mod by whatever path its imports give, so the
-  type needs a name every module can use, as `core::text::Match` has.
-- Fields for a tag taking `&[&str]` of a block literal (`"""…"""`): the probe would split its
-  parts as the lowering does, after dedenting.
-
 **P5. Numbers** (`crates/sema`, `crates/native`, `crates/wasm`, `crates/rt`; L)
 - `usize` and `isize` 32 bits wide on wasm32 (`num.types.2` says a pointer's width; they are 64
   everywhere today): needs 32-bit layouts there, for pointers, borrows and `Buf`, through sema's

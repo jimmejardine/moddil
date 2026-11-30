@@ -80,13 +80,16 @@ pub(crate) fn tag_items(db: &dyn Db, program: Program) -> TagItems {
         if !sig.tag || !sig.is_const || !(takes_text || takes_parts) {
             continue;
         }
-        // A tag taking `&[&str]` is called with the literal's parts (`comptime.tag.2`): those of
-        // a one-line literal, as written but for its braces.
+        // A tag taking `&[&str]` is called with the literal's parts (`comptime.tag.2`), as
+        // written but for its braces: a block's of its lines, dedented, each ending in `\n`, as
+        // the literal's lowering gives them.
         let parts = if takes_parts {
-            if !tagged.raw && lit.starts_with("\"\"\"") {
-                continue;
-            }
-            match split_parts(tagged.body().0) {
+            let parts = if !tagged.raw && lit.starts_with("\"\"\"") {
+                block_parts(lit)
+            } else {
+                split_parts(tagged.body().0)
+            };
+            match parts {
                 Some(p) => Some(p),
                 None => continue,
             }
@@ -180,11 +183,48 @@ pub(crate) fn tag_items(db: &dyn Db, program: Program) -> TagItems {
                 continue;
             }
         };
-        if let Some(bad) = bad_names(&fields) {
+        // A field of a type of the tag's module (`comptime.tag.fields.3`), named by a path the
+        // literal's module reaches it by: `mod::…` in the tag's own mod, else through the
+        // dependency's name.
+        let tag_mod_path = if own {
+            Some("mod".to_string())
+        } else {
+            mods[files[f as usize].mod_ as usize]
+                .deps
+                .iter()
+                .find(|(_, d)| *d == home)
+                .map(|(n, _)| n.clone())
+        };
+        let local = |ty: &str| -> Option<String> {
+            if FIELD_TYPES.contains(&ty) {
+                return None;
+            }
+            // Declared in the tag's module, not imported.
+            let declared = match tree.lookup(sig.module, ty, false) {
+                Some(Def::Adt(a)) => tree.adts[a as usize].module,
+                Some(Def::Type(t)) => tree.types[t as usize].module,
+                _ => return None,
+            };
+            if declared != sig.module {
+                return None;
+            }
+            let mut path = vec![tag_mod_path.clone()?];
+            path.extend(tree.modules[sig.module as usize].path.iter().cloned());
+            path.push(ty.to_string());
+            Some(path.join("::"))
+        };
+        if let Some(bad) = bad_names(&fields, &|ty| local(ty).is_some()) {
             out.diagnostics
                 .push(Diagnostic::error(Code::E1012, range, bad));
             continue;
         }
+        let fields: Vec<(String, bool, String)> = fields
+            .into_iter()
+            .map(|(n, every, ty)| {
+                let ty = local(&ty).unwrap_or(ty);
+                (n, every, ty)
+            })
+            .collect();
         if fields.is_empty() {
             continue;
         }
@@ -193,6 +233,24 @@ pub(crate) fn tag_items(db: &dyn Db, program: Program) -> TagItems {
         }
     }
     out
+}
+
+/// The parts of a `"""` block literal `lit` for a tag taking `&[&str]`: its lines dedented
+/// (`lower::text::block_lines`), each split as `split_parts` splits a line and ending in `\n`, a
+/// hole ending a part; `None` if the block or a brace is bad.
+fn block_parts(lit: &str) -> Option<Vec<String>> {
+    let lines = crate::lower::text::block_lines(lit).ok()?;
+    let mut parts = vec![String::new()];
+    for line in lines {
+        if let Some((_, text)) = line {
+            let mut more = split_parts(text)?.into_iter();
+            let first = more.next().unwrap_or_default();
+            parts.last_mut()?.push_str(&first);
+            parts.extend(more);
+        }
+        parts.last_mut()?.push('\n');
+    }
+    Some(parts)
 }
 
 /// The parts of a literal's text for a tag taking `&[&str]`: split at its holes, `{{` and `}}`
@@ -240,20 +298,21 @@ fn split_parts(inner: &str) -> Option<Vec<String>> {
 }
 
 /// The types a tag may give its literal's fields (`comptime.tag.fields.3`): text, where it is,
-/// and what the prelude's `FromStr` reads.
+/// and what the prelude's `FromStr` reads; and a type of the tag's module.
 const FIELD_TYPES: &[&str] = &[
     "String", "Match", "int", "i8", "i16", "i32", "i128", "u8", "u16", "u32", "u64", "u128",
-    "isize", "usize", "bool", "char",
+    "isize", "usize", "f32", "f64", "bool", "char",
 ];
 
 /// Why the field names `fields` cannot be a struct's, or their types its fields', if they
-/// cannot.
-fn bad_names(fields: &[(String, bool, String)]) -> Option<String> {
+/// cannot: `local` says whether a type is one of the tag's module.
+fn bad_names(fields: &[(String, bool, String)], local: &dyn Fn(&str) -> bool) -> Option<String> {
     for (i, (name, _, ty)) in fields.iter().enumerate() {
-        if !FIELD_TYPES.contains(&ty.as_str()) {
+        if !FIELD_TYPES.contains(&ty.as_str()) && !local(ty) {
             return Some(format!(
                 "this literal's field `{name}` is of type `{ty}`, which a field is not: \
-                 `String`, `Match`, an integer type, `bool` or `char`"
+                 `String`, `Match`, an integer or float type, `bool`, `char`, or a type of the \
+                 tag's module"
             ));
         }
         let (tokens, errors) = moddil_syntax::lex(name);

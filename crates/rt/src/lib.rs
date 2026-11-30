@@ -235,6 +235,14 @@ pub extern "C" fn char_at_byte(ptr: *const u8, len: u64, at: i64) -> u32 {
         .map_or(0x11_0000, u32::from)
 }
 
+/// The bits of the float the text is nearest to, an `f32`'s if `f32` is not 0
+/// (`num::float_bits`).
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_float_bits")]
+pub extern "C" fn float_bits(ptr: *const u8, len: u64, f32: u8) -> u64 {
+    num::float_bits(f32 != 0, text(ptr, len))
+}
+
 /// Whether bytes `a` to `b` of the text are text: in range, in order, on character boundaries.
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_is_between")]
@@ -416,6 +424,7 @@ pub fn symbols() -> Vec<(&'static str, *const u8)> {
         ("moddil_rt_float_fn", float_fn as *const u8),
         ("moddil_rt_float_fn_f32", float_fn_f32 as *const u8),
         ("moddil_rt_char_at_byte", char_at_byte as *const u8),
+        ("moddil_rt_float_bits", float_bits as *const u8),
         ("moddil_rt_is_between", is_between as *const u8),
         ("moddil_rt_str_cmp", str_cmp as *const u8),
         ("moddil_rt_char_is", char_is as *const u8),

@@ -83,6 +83,11 @@ test "a field its type does not read makes `read` give `None`" {
     (flag.read("true") ?! "a flag").on  // => true
     ;
     flag.read("yes")  // => None
+    ;
+    let price = re"(?<p:f64>[0-9.]+)";
+    (price.read("2.5") ?! "a price").p  // => 2.5
+    ;
+    price.read("1.2.3")  // => None
 }
 
 // A const holding a literal names the struct its `read` gives.
@@ -150,9 +155,81 @@ const fn commas(text: &str) -> Vec<String> {
     out
 }
 
+// The names between commas and on lines, none empty.
+const fn names(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i <= text.len() {
+        if i == text.len() || text.byte_at(i) == 44 || text.byte_at(i) == 10 {
+            if i > start {
+                out.push(text.bytes_between(start, i).to_string());
+            }
+            start = i + 1;
+        }
+        i += 1;
+    }
+    out
+}
+
 #[tag]
 const fn keys(parts: &[&str]) -> Keys {
-    Keys { names: commas(parts[0]) }
+    Keys { names: names(parts[0]) }
+}
+
+// A temperature, read from its whole degrees: a type of this mod, which a field may be.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Celsius {
+    pub degrees: int,
+}
+
+impl FromStr for Celsius {
+    fn from_str(s: &str) -> Option<Celsius> {
+        match int::from_str(s) {
+            Some(d) => Some(Celsius { degrees: d }),
+            None    => None,
+        }
+    }
+}
+
+// A tag whose fields, one for each name between commas, are temperatures.
+struct Temps {
+    names: Vec<String>,
+}
+
+impl TagFields for Temps {
+    fn field_names(&self) -> Vec<(String, bool)> {
+        let mut out = Vec::new();
+        for n in self.names.iter() {
+            out.push((n.clone(), true));
+        }
+        out
+    }
+
+    fn field_values(&self, text: &str) -> Option<Vec<Option<String>>> {
+        let values = commas(text);
+        if values.len() != self.names.len() {
+            return None;
+        }
+        let mut out = Vec::new();
+        for v in values.iter() {
+            out.push(Some(v.clone()));
+        }
+        Some(out)
+    }
+
+    fn field_types(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for _ in self.names.iter() {
+            out.push("Celsius".to_string());
+        }
+        out
+    }
+}
+
+#[tag]
+const fn temps(text: &str) -> Temps {
+    Temps { names: commas(text) }
 }
 
 test "a tag of the literal's own mod, taking its parts, gives it fields" {
@@ -163,4 +240,21 @@ test "a tag of the literal's own mod, taking its parts, gives it fields" {
     r.height  // => "4"
     ;
     k.read("5")  // => None
+}
+
+test "a block literal's parts are its lines, dedented, each ending a line" {
+    let k = keys"""
+        width,
+        height
+        """;
+    let r = k.read("3,4") ?! "two values";
+    r.height  // => "4"
+}
+
+test "a field may be of a type of the tag's module that `FromStr` reads" {
+    let t = temps"low,high";
+    let r = t.read("3,21") ?! "two temperatures";
+    r.high  // => Celsius { degrees: 21 }
+    ;
+    t.read("3,warm")  // => None
 }

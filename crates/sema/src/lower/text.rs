@@ -177,7 +177,7 @@ fn block_value(body: &str, raw: bool) -> Result<String, String> {
 /// A `"""` block literal's lines (from its opening quotes), dedented as `block_value` does: for
 /// each, `None` if it is blank, or where its text starts in the literal and the text, without its
 /// indentation or trailing white space. The block's errors are `block_value`'s.
-fn block_lines(lit: &str) -> Result<Vec<Option<(usize, &str)>>, String> {
+pub(crate) fn block_lines(lit: &str) -> Result<Vec<Option<(usize, &str)>>, String> {
     let body = &lit[3..lit.len() - 3];
     block_value(body, true)?;
     let last = body.rfind('\n').unwrap_or(0);

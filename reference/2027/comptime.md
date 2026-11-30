@@ -82,8 +82,9 @@ which would end the literal, except in a raw one (`sqlr#"… {name("x")}"#`).
 **comptime.tag.fields.1** A tagged literal whose tag gives a value that implements the
 prelude's `TagFields` has **fields**: one for each name its value's `field_names()` gives, a
 `String` (or the type the tag gives it, **comptime.tag.fields.3**) if that name's flag says
-every reading has it, or else an `Option` of one. A tag taking `&[&str]` gives them for a
-literal written on one line (**comptime.tag.2**). The literal is then its value in a wrapper that
+every reading has it, or else an `Option` of one. A tag taking `&[&str]` gives them from the
+literal's parts (**comptime.tag.2**), a block's its lines dedented, each ending in a newline, as
+the call is given them. The literal is then its value in a wrapper that
 dereferences to it, so its own methods are the value's (a literal with holes is what its value's
 `bind` gives through it), and that has `read(text: &str)`: an `Option` of a struct with those
 fields, whose values are the value's `field_values(text)`, `None` if that is `None`. A field every
@@ -109,14 +110,15 @@ as a struct's fields are (E1012). Evaluating it is compile-time code as any othe
 `compile_error` in it is reported in the literal's text (**comptime.error.1**, E1010), and a
 trap, running out of fuel, or code it calls that does not compile, is E1004.
 
-**comptime.tag.fields.3** A tag's value gives each field's type with `field_types()`, a type's
-text for each name in order (a field given none is a `String`): `String`; `Match`, where the
-field is in the text read, a `core::text::Match` from the value's `field_spans(text)`; or an
-integer type, `bool` or `char`, the field's text read with the prelude's `FromStr`
-(**text.fromstr.1**), so that `read` gives `None` if a field's text is not one. Another type is
-an error (E1012). A const holding the literal as its value, `const DATE: Regex = re"…";`, is of
-the literal's wrapper around the type written, and `DATE::Fields` names the struct its `read`
-gives (E0102 for a const holding no such literal), so a function can take or give one:
+**comptime.tag.fields.3** A tag's value gives each field's type with `field_types()`, a type's text
+for each name in order (a field given none is a `String`): `String`; `Match`, where the field is in
+the text read, a `core::text::Match` from the value's `field_spans(text)`; an integer or float type,
+`bool` or `char`, the field's text read with the prelude's `FromStr` (**text.fromstr.1**), so that
+`read` gives `None` if a field's text is not one; or a type declared in the tag's module that
+implements `FromStr`, read the same way, which the literal's module names through the tag's mod.
+Another type is an error (E1012). A const holding the literal as its value, `const DATE: Regex =
+re"…";`, is of the literal's wrapper around the type written, and `DATE::Fields` names the struct
+its `read` gives (E0102 for a const holding no such literal), so a function can take or give one:
 
 ```rust
 const DATE: Regex = re"(?<year:int>\d{4})-(?<month:u8>\d{2})";

@@ -32,6 +32,58 @@ test "an integer is read from its decimal digits, in its type's range" {
     byte_of("-1")  // => None
 }
 
+test "a wide integer is read in its whole range" {
+    u64::from_str("18446744073709551615")  // => Some(18446744073709551615)
+    ;
+    u64::from_str("18446744073709551616")  // => None
+    ;
+    i128::from_str("-170141183460469231731687303715884105728")  // => Some(-170141183460469231731687303715884105728)
+    ;
+    i128::from_str("170141183460469231731687303715884105728")  // => None
+    ;
+    u128::from_str("340282366920938463463374607431768211455")  // => Some(340282366920938463463374607431768211455)
+    ;
+    u128::from_str("-0")  // => Some(0)
+    ;
+    u128::from_str("-1")  // => None
+}
+
+test "a float is read from a decimal number, to the nearest value" {
+    f64::from_str("1.5")  // => Some(1.5)
+    ;
+    f64::from_str("-2.5e3")  // => Some(-2500.0)
+    ;
+    f64::from_str(".25")  // => Some(0.25)
+    ;
+    f64::from_str("3.")  // => Some(3.0)
+    ;
+    f64::from_str("1E-2")  // => Some(0.01)
+    ;
+    // The nearest `f64` to 0.1, not a sum of digits' rounded values.
+    f64::from_str("0.1") == Some(0.1)  // => true
+    ;
+    f64::from_str("1e400")  // => None
+    ;
+    f64::from_str("inf")  // => None
+    ;
+    f64::from_str("NaN")  // => None
+    ;
+    f64::from_str("1.2.3")  // => None
+    ;
+    f64::from_str("e5")  // => None
+    ;
+    f64::from_str("1e")  // => None
+    ;
+    f64::from_str("")  // => None
+    ;
+    // An `f32` is read to its own nearest value, not an `f64`'s rounded again.
+    f32::from_str("16777217")  // => Some(16777216.0)
+    ;
+    f32::from_str("1.00000005960464477539062500001") == Some(1.0000001)  // => true
+    ;
+    f32::from_str("1e39")  // => None
+}
+
 test "a bool and a char are read from their text" {
     bool::from_str("true")  // => Some(true)
     ;
