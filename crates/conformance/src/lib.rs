@@ -24,7 +24,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use moddil_project::Project;
-use moddil_sema::Program;
+use moddil_sema::{Database, Program};
 use moddil_syntax::{SyntaxKind, line_col};
 
 /// The edition the suite currently tests.
@@ -75,16 +75,49 @@ pub struct Outcome {
 /// A test read from disk: the program, or the problems reading it.
 pub type Loaded = Result<Project, Vec<moddil_project::Problem>>;
 
+/// A program checked once, by the compiler's front end, for every implementation built on it to
+/// run: each gets a clone, a handle to the same database, which shares what was worked out. Checking is most
+/// of the cost of a conformance test (the prelude's), so it is done once a file, not once an
+/// implementation.
+pub struct Checked {
+    db: Database,
+    program: Program,
+}
+
+impl Checked {
+    /// `project` checked, its diagnostics worked out.
+    pub fn new(project: &Project) -> Checked {
+        let db = moddil_interp::database();
+        let program = Program::of_project(&db, project);
+        moddil_interp::diagnostics(&db, program);
+        Checked { db, program }
+    }
+}
+
+impl Clone for Checked {
+    fn clone(&self) -> Checked {
+        Checked {
+            db: self.db.clone(),
+            program: self.program,
+        }
+    }
+}
+
 /// An implementation of Moddil the suite can run.
 pub trait Implementation: Sync {
     /// Its name, for reports.
     fn name(&self) -> &str;
-    /// Checks the program and, if it has no errors, runs all its tests.
-    fn run(&self, program: &Loaded) -> Outcome;
+    /// Checks the program (or reads `checked`, the front end's check of it, where it is built
+    /// on the front end) and, if it has no errors, runs all its tests.
+    fn run(&self, program: &Loaded, checked: Option<Checked>) -> Outcome;
     /// As [`Implementation::run`], or `None` if it cannot run this program yet (the native
     /// backend, for code it does not compile yet): the file is then skipped for it.
-    fn run_if(&self, program: &Loaded) -> Option<Outcome> {
-        Some(self.run(program))
+    fn run_if(&self, program: &Loaded, checked: Option<Checked>) -> Option<Outcome> {
+        Some(self.run(program, checked))
+    }
+    /// Whether it is built on the compiler's front end, so runs a program [`Checked`] for it.
+    fn compiles(&self) -> bool {
+        true
     }
     /// Whether it checks programs. One that does not (the reference interpreter) only runs tests
     /// that expect no diagnostics.
@@ -112,7 +145,7 @@ impl Implementation for MirInterpreter {
         "MIR interpreter"
     }
 
-    fn run(&self, loaded: &Loaded) -> Outcome {
+    fn run(&self, loaded: &Loaded, checked: Option<Checked>) -> Outcome {
         let project = match loaded {
             Ok(p) => p,
             Err(problems) => {
@@ -126,8 +159,7 @@ impl Implementation for MirInterpreter {
                 return outcome;
             }
         };
-        let db = moddil_interp::database();
-        let program = Program::of_project(&db, project);
+        let Checked { db, program } = checked.expect("a loaded project is checked");
         let mut outcome = Outcome {
             diagnostics: moddil_interp::diagnostics(&db, program)
                 .iter()
@@ -178,12 +210,12 @@ impl Implementation for Native {
         "native"
     }
 
-    fn run(&self, loaded: &Loaded) -> Outcome {
-        self.run_if(loaded).unwrap_or_default()
+    fn run(&self, loaded: &Loaded, checked: Option<Checked>) -> Outcome {
+        self.run_if(loaded, checked).unwrap_or_default()
     }
 
-    fn run_if(&self, loaded: &Loaded) -> Option<Outcome> {
-        run_native(loaded, moddil_native::Options::default())
+    fn run_if(&self, loaded: &Loaded, checked: Option<Checked>) -> Option<Outcome> {
+        run_native(loaded, checked, moddil_native::Options::default())
     }
 
     fn checks(&self) -> bool {
@@ -196,16 +228,16 @@ impl Implementation for NativeParallel {
         "native, parallel"
     }
 
-    fn run(&self, loaded: &Loaded) -> Outcome {
-        self.run_if(loaded).unwrap_or_default()
+    fn run(&self, loaded: &Loaded, checked: Option<Checked>) -> Outcome {
+        self.run_if(loaded, checked).unwrap_or_default()
     }
 
-    fn run_if(&self, loaded: &Loaded) -> Option<Outcome> {
+    fn run_if(&self, loaded: &Loaded, checked: Option<Checked>) -> Option<Outcome> {
         let options = moddil_native::Options {
             parallel: true,
             ..moddil_native::Options::default()
         };
-        run_native(loaded, options)
+        run_native(loaded, checked, options)
     }
 
     fn checks(&self) -> bool {
@@ -218,10 +250,13 @@ impl Implementation for NativeParallel {
 }
 
 /// A file's tests natively, with `options`; `None` if native code does not compile it yet.
-fn run_native(loaded: &Loaded, options: moddil_native::Options) -> Option<Outcome> {
+fn run_native(
+    loaded: &Loaded,
+    checked: Option<Checked>,
+    options: moddil_native::Options,
+) -> Option<Outcome> {
     let project = loaded.as_ref().ok()?;
-    let db = moddil_interp::database();
-    let program = Program::of_project(&db, project);
+    let Checked { db, program } = checked?;
     if moddil_interp::has_errors(&db, program) {
         return None;
     }
@@ -272,14 +307,13 @@ impl Implementation for Wasm {
         "wasm"
     }
 
-    fn run(&self, loaded: &Loaded) -> Outcome {
-        self.run_if(loaded).unwrap_or_default()
+    fn run(&self, loaded: &Loaded, checked: Option<Checked>) -> Outcome {
+        self.run_if(loaded, checked).unwrap_or_default()
     }
 
-    fn run_if(&self, loaded: &Loaded) -> Option<Outcome> {
+    fn run_if(&self, loaded: &Loaded, checked: Option<Checked>) -> Option<Outcome> {
         let project = loaded.as_ref().ok()?;
-        let db = moddil_interp::database();
-        let program = Program::of_project(&db, project);
+        let Checked { db, program } = checked?;
         if moddil_interp::has_errors(&db, program) {
             return None;
         }
@@ -334,7 +368,12 @@ impl Implementation for ReferenceInterpreter {
         "reference interpreter"
     }
 
-    fn run(&self, loaded: &Loaded) -> Outcome {
+    // It reads the program itself, with no front end.
+    fn compiles(&self) -> bool {
+        false
+    }
+
+    fn run(&self, loaded: &Loaded, _: Option<Checked>) -> Outcome {
         let mut outcome = Outcome::default();
         let Ok(project) = loaded else {
             return outcome;
@@ -810,13 +849,29 @@ fn run_test(repo: &Path, t: &Path, implementations: &[&dyn Implementation]) -> T
         return r;
     }
     r.counted = true;
+    let runs: Vec<bool> = implementations
+        .iter()
+        .map(|imp| {
+            !((!imp.checks() && !expected.diagnostics.is_empty())
+                || (expected.native && matches!(imp.name(), "wasm" | "reference interpreter")))
+        })
+        .collect();
+    // Checked once, for every implementation built on the front end that runs it.
+    let compiled = implementations
+        .iter()
+        .zip(&runs)
+        .any(|(imp, run)| *run && imp.compiles());
+    let checked = match &loaded {
+        Ok(project) if compiled => Some(Checked::new(project)),
+        _ => None,
+    };
     let outcomes: Vec<Option<Outcome>> = std::thread::scope(|s| {
         let running: Vec<_> = implementations
             .iter()
-            .map(|imp| {
-                let skip = (!imp.checks() && !expected.diagnostics.is_empty())
-                    || (expected.native && matches!(imp.name(), "wasm" | "reference interpreter"));
-                (!skip).then(|| s.spawn(|| imp.run_if(&loaded)))
+            .zip(&runs)
+            .map(|(imp, run)| {
+                let mine = checked.clone();
+                run.then(|| s.spawn(|| imp.run_if(&loaded, mine)))
             })
             .collect();
         running
@@ -981,7 +1036,7 @@ mod tests {
         };
         compare(
             &expectations(text).expect("valid"),
-            &MirInterpreter.run(&Ok(project)),
+            &MirInterpreter.run(&Ok(project.clone()), Some(Checked::new(&project))),
         )
     }
 
