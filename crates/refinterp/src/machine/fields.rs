@@ -36,7 +36,7 @@ impl Machine<'_> {
                 spec.push_str(&crate::value::string_text(n).unwrap_or_default());
                 spec.push(if *every { '!' } else { '?' });
                 let ty = types.get(i).and_then(crate::value::string_text);
-                spec.push_str(ty.as_deref().unwrap_or("String"));
+                spec.push_str(&self.field_type(&head, ty.as_deref().unwrap_or("String")));
                 spec.push(',');
             }
         }
@@ -45,6 +45,22 @@ impl Machine<'_> {
             variant: spec,
             fields: vec![value],
         })
+    }
+
+    /// A field's type, `ty` as the tag gives it, for its spec: a type of the module the tag's
+    /// value's type is in, by its key (which `type_head` takes), or the text as it is
+    /// (`comptime.tag.fields.3`).
+    fn field_type(&self, head: &crate::value::Head, ty: &str) -> String {
+        let builtin = matches!(ty, "String" | "Match" | "int" | "bool" | "char")
+            || crate::num::Kind::named(ty).is_some();
+        if let (false, crate::value::Head::Adt(k)) = (builtin, head)
+            && let Some(adt) = self.program.adts.get(k)
+            && let Some((crate::program::Def::Item(key), 1)) =
+                self.program.resolve(adt.module, &[ty.to_string()])
+        {
+            return key;
+        }
+        ty.to_string()
     }
 
     /// `w.read(text)` for the wrapper at `w` with fields `spec`: `None` if its value finds none

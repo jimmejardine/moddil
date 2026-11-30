@@ -267,6 +267,17 @@ pub fn text(code: u32, bits: u128) -> String {
     }
 }
 
+/// The bits of the float `text` is nearest to, correctly rounded: an `f32`'s if `f32` says so,
+/// else an `f64`'s (`text.fromstr.1`). `text` is a decimal number, which the prelude's `FromStr`
+/// has checked; a value too large for the type is infinite, and other text gives 0.
+pub fn float_bits(f32: bool, text: &str) -> u64 {
+    if f32 {
+        text.parse::<f32>().map_or(0, |x| u64::from(x.to_bits()))
+    } else {
+        text.parse::<f64>().map_or(0, f64::to_bits)
+    }
+}
+
 /// A float's text with `digits` digits after the point, rounded to the nearest
 /// (`expr.fmt.spec.3`): an `f32` if `f32` says so, else an `f64`, from its bits.
 pub fn fixed_text(f32: bool, bits: u64, digits: usize) -> String {

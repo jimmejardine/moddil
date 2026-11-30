@@ -24,16 +24,6 @@ each area's document ([index](README.md)); what was built is in the git history,
 Python teams and backend teams come before the browser
 ([`adoption.md`: First audiences](adoption.md#first-audiences)).
 
-**P4. Text** (prelude `text`, `crates/sema`; M)
-- `FromStr` for `f32` and `f64`, correctly rounded, so a tagged literal's field may be a float
-  (`comptime.tag.fields.3`, `text.fromstr.1`); and integers outside `int`'s range (`u64`'s top
-  half, `i128`, `u128`), which are read through `int` today.
-- A literal's field of a type of the tag's mod that implements `FromStr`: the generated `read` is
-  in the literal's module, which reaches the tag's mod by whatever path its imports give, so the
-  type needs a name every module can use, as `core::text::Match` has.
-- Fields for a tag taking `&[&str]` of a block literal (`"""…"""`): the probe would split its
-  parts as the lowering does, after dedenting.
-
 **P5. Numbers** (`crates/sema`, `crates/native`, `crates/wasm`, `crates/rt`; L)
 - `usize` and `isize` 32 bits wide on wasm32 (`num.types.2` says a pointer's width; they are 64
   everywhere today): needs 32-bit layouts there, for pointers, borrows and `Buf`, through sema's
@@ -179,15 +169,6 @@ runners; M each)
 - `uN` and `iN` (`numerics.md`): stored in the next standard size, packed to their bits only in a
   `#[repr(packed)]` struct, with overflow traps at the width, and a lint for an odd width outside
   a packed struct.
-
-**P33. Runtime type information** (`mods/reflect`, `crates/sema` templates, `crates/refinterp`;
-M)
-- `TypeInfo` kept as static data, made once when compiling, not built at each `type_info()`: a
-  template's `const { }` holding what an `inline for` builds.
-- A field whose type derives `Reflect` visited as one (a `Visit` method given its fields), not as
-  `other`.
-- `f.type_name` of a field typed by an alias: the compiler writes the type it stands for, the
-  reference interpreter the alias as written.
 
 **P34. Traps unwind only in isolated scopes** (`crates/native`, `crates/wasm`, `crates/rt`; L)
 - Today every internal call returns a status that its caller checks and passes on
@@ -345,7 +326,23 @@ with dependencies of their own, `mod name;` with a generating attribute, and `St
 **P57. Header import through libclang** (`#[c_import]`), with annotation overlays; C on WASM (L).
 
 **P59. The Mandelbulb browser program** as an exported `Flight` the page drives, in the Svelte
-app (M).
+app (`crates/wasm`, `crates/moddil`, `mods/gpu`, `mods/web`, `examples/mandelbulb`; XL).
+`examples/mandelbulb/web/app/src/App.svelte` already says what `Flight` is: `Flight.new(context)`
+(a promise), `frame(input, dt)` each animation frame, `camera()`/`set_camera`, `set_power`,
+`set_iterations` and `max_steps()`, with `Camera` and `Input` plain objects. It needs:
+- WASM exports of a struct with methods (`#[export]` on a struct and its impl, `specs/ui.md`), on
+  a long-lived instance: the glue runs only `main` today, setting up its memory and stacks at
+  each `run`.
+- `moddil bind --lang typescript` (part of P50): the ES module and `.d.ts`, a struct of `pub`
+  fields an interface, one with private fields a class over a handle; and `moddil build
+  --target wasm32-browser`, which the app's `package.json` calls.
+- Exported methods that suspend, as `Promise`s (JSPI's `promising`), and that use capabilities:
+  exports reject effects and suspension today (E0222).
+- A `GpuRoot` on a canvas context the page owns, outside `main`: `core.mjs` makes its own canvas,
+  overlay and input listeners now, and the frame loop is Moddil's (`Window::next_frame`), not the
+  page's.
+- Then `web/` reshaped around `Flight`, the app built in CI, and a browser test of it beside
+  `crates/moddil/tests/web.rs`'s.
 
 **P60. `moddil bench`**, with budgets that fail CI; the HFT hot path's latency is measured that
 way, not checked by the compiler ([`examples/hft-platform.md`](examples/hft-platform.md); L).
@@ -394,10 +391,10 @@ Debug builds and `runtime-sim` report leaked `Rc` cycles with their allocation s
 the runtime keeps the live allocations, and at a run's end (or on asking) finds those only
 reachable from each other.
 
-**P69. Wrapping a trait's methods** (`crates/sema` `wrap.rs`, `crates/refinterp`; M). A method
-of an inherent impl may be wrapped (`attr.around.method.1`); one of a trait, or of a trait's
-impl, is I0001: its hidden items are keyed by type and method (`__Args_Type_method`), which two
-traits' methods of one name would share, and `Type::method::Args` would not say which trait's.
+**P69. Wrapping a trait's own methods** (`crates/sema` `wrap.rs`, `crates/refinterp`; M). A
+method of an impl may be wrapped, a trait's impl's too (`attr.around.method.2`); one a trait
+declares, with its default body, is I0001: its `Args` would be generic over `Self`, and each impl
+not overriding it would need its own expansion.
 
 **P70. Deeper Mandelbulb zoom by perturbation** (`examples/mandelbulb`; L). The flight stops 1e-4
 from the surface, where a pixel is about `f32`'s step near the bulb (2.4e-7): the formula needs

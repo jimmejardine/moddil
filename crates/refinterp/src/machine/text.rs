@@ -828,6 +828,17 @@ impl Machine<'_> {
                     None => return Err(crate::trap(crate::TrapClass::IndexOutOfBounds, range)),
                 }
             }
+            // The bits of the float a decimal number is nearest to (`text.fromstr.1`).
+            (Head::Str, "__float_bits") => {
+                let f32 = matches!(self.target(args[1].clone()), Value::Bool(true));
+                let t = text(self, 0);
+                let bits = if f32 {
+                    t.parse::<f32>().map_or(0, |x| u64::from(x.to_bits()))
+                } else {
+                    t.parse::<f64>().map_or(0, f64::to_bits)
+                };
+                Value::Num(crate::num::Kind::U64, u128::from(bits))
+            }
             (Head::Str, "char_at_byte") => {
                 let Value::Int(at) = self.target(args[1].clone()) else {
                     unreachable!("an `int`")

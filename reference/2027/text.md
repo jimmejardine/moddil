@@ -110,10 +110,13 @@ indentation but has no escapes. A `fmt"""` block is a block in the same way, wit
 ## Formatting
 
 **text.fromstr.1** The prelude's trait `FromStr`, `fn from_str(s: &str) -> Option<Self>`, reads a
-value from its text, `None` if the text is not one: an integer type's from its decimal digits
-after an optional `-` or `+`, of a value in its type's range and in `int`'s; a `bool` from `true`
-or `false`; a `char` from one character; and a `String` from the text as it is. A tagged literal's
-typed fields are read with it (**comptime.tag.fields.3**). Floats are not read yet.
+value from its text, `None` if the text is not one: an integer type's from its decimal digits after
+an optional `-` or `+`, of a value in its type's range (all of it: `u64`'s, `i128`'s and `u128`'s
+too); a float type's from a decimal number, an optional `-` or `+`, digits with an optional `.`
+among or after them, and an optional exponent (`e` or `E`, an optional sign, digits), to the nearest
+value of the type, correctly rounded, and `None` for one too large for the type, or for `inf` or
+`NaN`; a `bool` from `true` or `false`; a `char` from one character; and a `String` from the text as
+it is. A tagged literal's typed fields are read with it (**comptime.tag.fields.3**).
 
 **core.text.1** The `core` mod's `text` module ([source](core/text.moddil)) has `Match`, where
 something is in a text: its `start` and `end` bytes, given to `Match::new(start, end)`, with

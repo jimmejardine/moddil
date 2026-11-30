@@ -394,9 +394,30 @@ impl Lowerer<'_> {
         }
     }
 
+    /// The struct holding wrapped function `f`'s arguments, as a pattern's target.
+    fn args_adt(&mut self, f: u32, range: TextRange) -> Option<(u32, u32)> {
+        match crate::wrap::args_items(self.items, f) {
+            Some((adt, _)) => Some((adt, 0)),
+            None => {
+                let name = self.items.fns[f as usize].name.clone();
+                self.report(
+                    Code::E0102,
+                    range,
+                    format!("`{name}` has no `Args`: only a wrapped function has"),
+                );
+                None
+            }
+        }
+    }
+
     /// The struct or variant a pattern's path names.
     pub(super) fn ctor_pat_target(&mut self, node: &SyntaxNode) -> Option<(u32, u32)> {
         let range = node.text_range();
+        // `<Type as Trait>::method::Args { … }` (`attr.around.method.2`).
+        if let Some(found) = self.qualified_args(node) {
+            let (f, _) = found?;
+            return self.args_adt(f, range);
+        }
         let segments = self.segments(node)?;
         if let [name] = segments.as_slice()
             && let Some(Def::Variant(a, v)) = self.item(name)
@@ -430,26 +451,20 @@ impl Lowerer<'_> {
                 Ok((Def::Variant(a, v), n)) if n == names.len() => Some((a, v)),
                 // `f::Args { … }`, `Type::method::Args { … }` (`attr.around.args.2`).
                 Ok((Def::Fn(f), n)) if n + 1 == names.len() && names[n] == "Args" => {
-                    match crate::wrap::args_items(self.items, f) {
-                        Some((adt, _)) => Some((adt, 0)),
-                        None => {
-                            let name = self.items.fns[f as usize].name.clone();
-                            self.report(
-                                Code::E0102,
-                                range,
-                                format!("`{name}` has no `Args`: only a wrapped function has"),
-                            );
-                            None
-                        }
-                    }
+                    self.args_adt(f, range)
                 }
                 Ok((Def::Adt(a), n))
                     if n + 2 == names.len()
                         && names[n + 1] == "Args"
-                        && let Some(f) = crate::wrap::inherent_method(self.items, a, names[n])
-                        && let Some((adt, _)) = crate::wrap::args_items(self.items, f) =>
+                        && !crate::wrap::methods_named(self.items, a, names[n]).is_empty() =>
                 {
-                    Some((adt, 0))
+                    match crate::wrap::args_method(self.items, a, names[n], range) {
+                        Ok(f) => self.args_adt(f, range),
+                        Err(d) => {
+                            self.error(d);
+                            None
+                        }
+                    }
                 }
                 Ok((Def::Adt(a), n)) if n + 1 == names.len() => {
                     let adt = &self.items.adts[a as usize];

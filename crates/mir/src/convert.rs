@@ -43,6 +43,12 @@ pub fn fixed_text(n: Num, bits: u128, digits: usize) -> String {
     moddil_rt::num::fixed_text(n == Num::F32, bits as u64, digits)
 }
 
+/// The bits of the float decimal number `text` is nearest to, an `f32`'s for `f32`, correctly
+/// rounded (`text.fromstr.1`), as `moddil-rt`'s `float_bits` reads it.
+pub fn float_bits(f32: bool, text: &str) -> u64 {
+    moddil_rt::num::float_bits(f32, text)
+}
+
 /// A float's text in exponent form (`expr.fmt.spec.5`), as `moddil-rt`'s `exp_text` writes it:
 /// `digits` after the point, or as many as it needs if negative.
 pub fn exp_text(n: Num, bits: u128, digits: i64, upper: bool) -> String {

@@ -7,7 +7,7 @@ fn keyword_group() -> bool {
     re"(?<type>a)".is_match("a")  //~ E1012
 }
 
-// A field's type is one the literal can read: `f64` is not yet.
-fn float_group() -> bool {
-    re"(?<x:f64>\d+)".is_match("1")  //~ E1012
+// A field's type is one the literal can read, or the tag's module's: `Vec` is neither.
+fn vec_group() -> bool {
+    re"(?<x:Vec>\d+)".is_match("1")  //~ E1012
 }

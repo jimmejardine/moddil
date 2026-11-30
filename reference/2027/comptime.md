@@ -18,11 +18,17 @@ error (E1002).
 **comptime.block.1** `const { e }` is an expression whose value is `e`'s, and `e` is compile-time
 code: it names no local, type parameter or const parameter of the body it is in.
 
-**comptime.block.2** In a test, or in a function without type parameters (its own or its
-impl's, and not a trait's) that is not a const item, a `const { }` block is evaluated once, when
-compiling, and its value is static data, as a const's is (**comptime.static.1**): borrowed in
-place (`&const { … }`, a method called on it, indexing it), or copied if its type is `Copy`, or
-cloned if it is `Clone` (**comptime.block.3**). One whose type is neither, used by value, is still
+**comptime.block.2** In a test, or in a function that is not a const item nor a trait's, a
+`const { }` block is evaluated once, when compiling: in a generic function (its own type
+parameters or its impl's) too, where the block's type names none of them, as the block names none
+(**comptime.block.1**), so it has one value for every instantiation. Its value is static data, as
+a const's is (**comptime.static.1**): borrowed in place (`&const { … }`, a method called on it,
+indexing it), or copied if its type is `Copy`, or cloned if it is `Clone` (**comptime.block.3**).
+One whose type is neither, used by value, is still evaluated where it is, each time, so the value
+it gives is owned. A block that traps or runs out of steps when compiling is an error there
+(E1004), as is one whose value cannot be data (E1008).
+
+**comptime.block.3**). One whose type is neither, used by value, is still
 evaluated where it is, each time, so the value it gives is owned. A block that traps or runs out
 of steps when compiling is an error there (E1004), as is one whose value cannot be data (E1008).
 
@@ -76,8 +82,9 @@ which would end the literal, except in a raw one (`sqlr#"… {name("x")}"#`).
 **comptime.tag.fields.1** A tagged literal whose tag gives a value that implements the
 prelude's `TagFields` has **fields**: one for each name its value's `field_names()` gives, a
 `String` (or the type the tag gives it, **comptime.tag.fields.3**) if that name's flag says
-every reading has it, or else an `Option` of one. A tag taking `&[&str]` gives them for a
-literal written on one line (**comptime.tag.2**). The literal is then its value in a wrapper that
+every reading has it, or else an `Option` of one. A tag taking `&[&str]` gives them from the
+literal's parts (**comptime.tag.2**), a block's its lines dedented, each ending in a newline, as
+the call is given them. The literal is then its value in a wrapper that
 dereferences to it, so its own methods are the value's (a literal with holes is what its value's
 `bind` gives through it), and that has `read(text: &str)`: an `Option` of a struct with those
 fields, whose values are the value's `field_values(text)`, `None` if that is `None`. A field every
@@ -103,14 +110,15 @@ as a struct's fields are (E1012). Evaluating it is compile-time code as any othe
 `compile_error` in it is reported in the literal's text (**comptime.error.1**, E1010), and a
 trap, running out of fuel, or code it calls that does not compile, is E1004.
 
-**comptime.tag.fields.3** A tag's value gives each field's type with `field_types()`, a type's
-text for each name in order (a field given none is a `String`): `String`; `Match`, where the
-field is in the text read, a `core::text::Match` from the value's `field_spans(text)`; or an
-integer type, `bool` or `char`, the field's text read with the prelude's `FromStr`
-(**text.fromstr.1**), so that `read` gives `None` if a field's text is not one. Another type is
-an error (E1012). A const holding the literal as its value, `const DATE: Regex = re"…";`, is of
-the literal's wrapper around the type written, and `DATE::Fields` names the struct its `read`
-gives (E0102 for a const holding no such literal), so a function can take or give one:
+**comptime.tag.fields.3** A tag's value gives each field's type with `field_types()`, a type's text
+for each name in order (a field given none is a `String`): `String`; `Match`, where the field is in
+the text read, a `core::text::Match` from the value's `field_spans(text)`; an integer or float type,
+`bool` or `char`, the field's text read with the prelude's `FromStr` (**text.fromstr.1**), so that
+`read` gives `None` if a field's text is not one; or a type declared in the tag's module that
+implements `FromStr`, read the same way, which the literal's module names through the tag's mod.
+Another type is an error (E1012). A const holding the literal as its value, `const DATE: Regex =
+re"…";`, is of the literal's wrapper around the type written, and `DATE::Fields` names the struct
+its `read` gives (E0102 for a const holding no such literal), so a function can take or give one:
 
 ```rust
 const DATE: Regex = re"(?<year:int>\d{4})-(?<month:u8>\d{2})";
@@ -172,7 +180,8 @@ way, it is an error (E1007).
 - `f.type_name` and `f.is_pub()` (**comptime.template.field.2**).
 
 **comptime.template.field.2** `f.type_name` is the field's type as text, as the compiler writes
-it (`int`, `Vec<String>`); a generic type's are written with its parameters (`Option<T>`), as
+it (`int`, `Vec<String>`): an alias is written as the type it stands for (`Cents` as `int`), a
+refined type by its name; a generic type's are written with its parameters (`Option<T>`), as
 its impl is one for every argument. `f.is_pub()` says whether code outside the type's module may name the field: a struct's
 field marked `pub`; an enum's variants' fields and a tuple's elements are as visible as their
 type, so it holds for them. A derive that describes a type to other mods, as `moddil/reflect`'s
@@ -180,12 +189,13 @@ type, so it holds for them. A derive that describes a type to other mods, as `mo
 
 **comptime.template.if.1** In a template, `if const c { a } else { b }` is `a` if `c` holds and `b`
 if not (`()` without `else`). Only the branch taken is part of the impl, so only it is checked. `c`
-is reflection: `f.is_refined()`, `f.is_pub()`, `f.name == "…"` or `f.type_name == "…"` (or
-`!=`), `t.is_enum()` (whether the template is instantiated for an enum), `t.is_unit()` and
-`t.is_positional()` (whether a struct `t` has no fields, or positional ones), the same of a
-variant `v`, `v.is_default()` (whether `v` is marked `#[default]`), `v == w` or `!=` of two
-reflected variants, `true` and `false`, joined by `!`, `&&` and `||` (E1007). Outside a template,
-`if const` is not supported yet (I0001).
+is reflection: `f.is_refined()`, `f.is_pub()`, `f.implements(Trait)` (whether the field's type, as
+declared, implements `Trait`, by an impl or a derive; a type parameter does only where every type
+does), `f.name == "…"` or `f.type_name == "…"` (or `!=`), `t.is_enum()` (whether the template is
+instantiated for an enum), `t.is_unit()` and `t.is_positional()` (whether a struct `t` has no
+fields, or positional ones), the same of a variant `v`, `v.is_default()` (whether `v` is marked
+`#[default]`), `v == w` or `!=` of two reflected variants, `true` and `false`, joined by `!`, `&&`
+and `||` (E1007). Outside a template, `if const` is not supported yet (I0001).
 
 **comptime.template.variant.1** In a template instantiated for an enum, `inline for v in
 variants(t) { … }` is its block once for each of the enum's variants, in the order they are

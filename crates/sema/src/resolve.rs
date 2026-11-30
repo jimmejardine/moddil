@@ -1052,9 +1052,15 @@ pub(crate) fn path_type(
                 Ok((Def::Adt(a), n))
                     if n + 2 == segs.len()
                         && last.name == "Args"
-                        && let Some(f) = crate::wrap::inherent_method(tree, a, &segs[n].name) =>
+                        && !crate::wrap::methods_named(tree, a, &segs[n].name).is_empty() =>
                 {
-                    args_alias(f, last, range, scope, diags)
+                    match crate::wrap::args_method(tree, a, &segs[n].name, range) {
+                        Ok(f) => args_alias(f, last, range, scope, diags),
+                        Err(d) => {
+                            diags.push(d);
+                            Ty::Error
+                        }
+                    }
                 }
                 Ok((Def::Adt(a), n)) if n == segs.len() => {
                     let args = adt_args(a, last.args.as_ref(), range, scope, diags);
@@ -1163,9 +1169,68 @@ pub(crate) fn assoc_type(
     Ty::Error
 }
 
+/// `<Type as Trait>::method::Args` in the `PATH` `path`: the wrapped method of `Type`'s impl of
+/// `Trait`, and the `Args` segment (`attr.around.method.2`). `None` if the path is not of that
+/// shape; `Some(None)` after reporting that it names nothing.
+pub(crate) fn qualified_args(
+    path: &SyntaxNode,
+    scope: &Scope,
+    diags: &mut Vec<Diagnostic>,
+) -> Option<Option<(u32, Segment)>> {
+    let after: Vec<SyntaxNode> = path
+        .children()
+        .filter(|c| c.kind() == K::PATH_SEGMENT)
+        .collect();
+    let [method, args] = after.as_slice() else {
+        return None;
+    };
+    let name = |s: &SyntaxNode| {
+        s.child_tokens()
+            .find(|t| t.kind() == K::IDENT)
+            .map(|t| t.text().to_string())
+            .unwrap_or_default()
+    };
+    if name(args) != "Args" {
+        return None;
+    }
+    let range = path.text_range();
+    let q = path.child(K::QUALIFIED_PATH)?;
+    let base = resolve_type(&q.children().find_map(ast::Type::cast)?, scope, diags);
+    let Some((trait_ref, _)) = q.child(K::PATH).and_then(|t| trait_path(&t, scope, diags)) else {
+        return Some(None);
+    };
+    let method = name(method);
+    let f = match &base {
+        Ty::Adt(a, ..) => crate::wrap::trait_method(scope.tree, *a, trait_ref.trait_, &method),
+        _ => None,
+    };
+    let Some(f) = f else {
+        if base != Ty::Error {
+            diags.push(Diagnostic::error(
+                Code::E0102,
+                range,
+                format!("`{base}` has no method `{method}` of `{}`", trait_ref.name),
+            ));
+        }
+        return Some(None);
+    };
+    let seg = Segment {
+        name: "Args".to_string(),
+        range: args.text_range(),
+        args: args.child(K::GENERIC_ARGS),
+    };
+    Some(Some((f, seg)))
+}
+
 /// `<T as Trait>::Name`.
 pub(crate) fn qualified_type(path: &SyntaxNode, scope: &Scope, diags: &mut Vec<Diagnostic>) -> Ty {
     let range = path.text_range();
+    if let Some(found) = qualified_args(path, scope, diags) {
+        return match found {
+            Some((f, seg)) => args_alias(f, &seg, range, scope, diags),
+            None => Ty::Error,
+        };
+    }
     let Some(q) = path.child(K::QUALIFIED_PATH) else {
         return Ty::Error;
     };

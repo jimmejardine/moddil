@@ -107,8 +107,13 @@ function's take its type arguments, `f::Args::<T> { … }`.
 **attr.around.method.1** A method of an inherent impl may be wrapped: its `self` is the field
 `this` of its arguments, of the type `Self`, `&Self` or `&mut Self` its receiver has, and in the
 body `self` is that field again. Its arguments are `Type::method::Args`, `INFO.path` is
-`Type::method` in its mod, and `INFO.params` gives the receiver as the parameter `self`. A
-method of a trait, or of a trait's impl, is not wrapped yet (I0001).
+`Type::method` in its mod, and `INFO.params` gives the receiver as the parameter `self`.
+
+**attr.around.method.2** A method of a trait's impl may be wrapped too: its arguments are
+`<Type as Trait>::method::Args`, and `INFO.path` is `<Type as Trait>::method` in its mod. Where
+`Type` has one method of that name among all its impls, `Type::method::Args` names its arguments
+too; where more than one impl has one, it is ambiguous (E0410). A trait's own method, its default
+body included, is not wrapped (I0001): each impl's is.
 
 **attr.around.order.1** With several wrappers, the first written is outermost: its closure calls
 the second, with the arguments as it gives them, and the last's closure runs the body.
@@ -122,5 +127,5 @@ or effect the function does not have (E0501, E0603): a private function's are in
 around its wrappers: its preconditions before the first wrapper runs, and its postconditions on
 what the first wrapper returns.
 
-**attr.around.limits.1** For now, a wrapped function is a free function or a method of an
-inherent impl, not a `const fn`, whose parameters are names (I0001).
+**attr.around.limits.1** For now, a wrapped function is a free function or a method of an impl,
+not a `const fn`, whose parameters are names (I0001).

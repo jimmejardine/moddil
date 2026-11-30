@@ -122,6 +122,23 @@ impl Memory {
         f(self.lock().frames[task].last_mut().expect("a frame"))
     }
 
+    /// The types the current frame binds, by name, in order: a template's parameter and a
+    /// generic function's.
+    pub(crate) fn type_bindings(&self) -> String {
+        let task = self.task;
+        let s = self.lock();
+        let Some(frame) = s.frames[task].last() else {
+            return String::new();
+        };
+        let mut types: Vec<String> = frame
+            .types
+            .iter()
+            .map(|(n, h)| format!("{n}={h:?}"))
+            .collect();
+        types.sort();
+        types.join(",")
+    }
+
     /// Where const item `key`'s value is, if it has been computed.
     pub(crate) fn static_of(&self, key: &str) -> Option<Pointer> {
         self.lock()

@@ -1,0 +1,41 @@
+// covers: attr.around.method.2
+
+fn plain<A, R>(f: &FnInfo, args: A, inner: impl FnOnce(A) -> R) -> R {
+    inner(args)
+}
+
+trait Named {
+    fn name(&self) -> int;
+}
+
+trait Titled {
+    fn name(&self) -> int;
+}
+
+struct Knight {
+    n: int,
+}
+
+impl Named for Knight {
+    #[around(plain)]
+    fn name(&self) -> int {
+        self.n
+    }
+}
+
+impl Titled for Knight {
+    #[around(plain)]
+    fn name(&self) -> int {
+        self.n + 1
+    }
+}
+
+// Two impls have `name`: which is meant must be said.
+fn ambiguous(a: Knight::name::Args) -> int {  //~ E0410
+    0
+}
+
+// `Named` has no `rank`.
+fn missing(a: <Knight as Named>::rank::Args) -> int {  //~ E0102
+    0
+}

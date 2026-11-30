@@ -557,6 +557,85 @@ impl Program {
         Some((def, path.len()))
     }
 
+    /// Type `t`, written in module `module`, as the compiler writes it: each alias in it written
+    /// as the type it stands for (a refined type keeps its name), white space squeezed.
+    pub(crate) fn unaliased(&self, module: usize, t: &SyntaxNode) -> String {
+        let base = t.text_range().start;
+        let text = t.text().to_string();
+        let mut out = String::new();
+        let mut at = 0usize;
+        for n in t.descendants() {
+            if n.kind() != K::PATH_TYPE {
+                continue;
+            }
+            let r = n.text_range();
+            let (s, e) = ((r.start - base) as usize, (r.end - base) as usize);
+            if s < at {
+                continue;
+            }
+            if let Some(alias) = self.alias_text(module, &n) {
+                out.push_str(&text[at..s]);
+                out.push_str(&alias);
+                at = e;
+            }
+        }
+        out.push_str(&text[at..]);
+        out.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    /// The type the alias the `PATH_TYPE` `n` names stands for, written as `unaliased` writes
+    /// it, with its arguments for its parameters; `None` if `n` names no alias.
+    fn alias_text(&self, module: usize, n: &SyntaxNode) -> Option<String> {
+        let path = type_path(n);
+        let (Def::Item(k), used) = self.resolve(module, &path)? else {
+            return None;
+        };
+        let info = self
+            .types
+            .get(&k)
+            .filter(|t| t.pred.is_none() && used == path.len())?;
+        let target = self.unaliased(info.module, info.ty.syntax());
+        let params = info
+            .ty
+            .syntax()
+            .parent()
+            .map(|item| generic_names(&item))
+            .unwrap_or_default();
+        if params.is_empty() {
+            return Some(target);
+        }
+        let args: Vec<String> = n
+            .descendants()
+            .into_iter()
+            .find(|g| g.kind() == K::GENERIC_ARGS)
+            .map(|g| {
+                g.children()
+                    .filter(|a| a.kind() == K::TYPE_ARG)
+                    .filter_map(|a| a.children().find_map(ast::Type::cast))
+                    .map(|a| self.unaliased(module, a.syntax()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        // Each parameter, as a whole word, made its argument.
+        let mut out = String::new();
+        let mut word = String::new();
+        for c in target.chars().chain(std::iter::once('\0')) {
+            if c.is_alphanumeric() || c == '_' {
+                word.push(c);
+                continue;
+            }
+            match params.iter().position(|p| *p == word) {
+                Some(i) if i < args.len() => out.push_str(&args[i]),
+                _ => out.push_str(&word),
+            }
+            word.clear();
+            if c != '\0' {
+                out.push(c);
+            }
+        }
+        Some(out)
+    }
+
     /// The kind of value a type written in module `module` has.
     pub(crate) fn head_in(&self, module: usize, t: &ast::Type) -> Head {
         match t {
@@ -668,7 +747,7 @@ impl Program {
                 self.declare(module, &name, Def::Item(key.clone()));
                 let mut def = fn_def(&f, user, false, site);
                 if let Some(file) = file {
-                    def.wrapping = self.wrapping(&f, &name, file, module).map(|mut w| {
+                    def.wrapping = self.wrapping(&f, &name, None, file, module).map(|mut w| {
                         w.key = key.clone();
                         std::sync::Arc::new(w)
                     });
@@ -766,10 +845,19 @@ impl Program {
                 // A function without `self` that shares a method's name is kept under
                 // `"name fn"`, which no name can be (`item.impl.same-name.1`).
                 let mut methods: HashMap<String, FnDef> = HashMap::new();
-                // An inherent impl's type, by name, for its wrapped methods
-                // (`attr.around.method.1`).
-                let owner = (!has_trait)
-                    .then(|| type_path(self_ty.syntax()).last().cloned())
+                // The impl's type, by name, for its wrapped methods (`attr.around.method.1`),
+                // and its trait's name and text as written: a trait's impl's are keyed
+                // `Type::<Trait>::method`, which a qualified path's segments give
+                // (`machine::segments`).
+                let owner = type_path(self_ty.syntax()).last().cloned();
+                let trait_named = has_trait
+                    .then(|| {
+                        let text = types[0].syntax().text().to_string();
+                        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                        type_path(types[0].syntax())
+                            .last()
+                            .map(|n| (n.clone(), text))
+                    })
                     .flatten();
                 for f in item.child(K::IMPL_BODY).into_iter().flat_map(|b| {
                     b.children()
@@ -779,8 +867,14 @@ impl Program {
                     let name = f.name().expect("a name").text();
                     let mut def = fn_def(&f, user, destructor, site);
                     if let (Some(file), Some(owner)) = (file, &owner) {
-                        let full = format!("{owner}::{name}");
-                        if let Some(mut w) = self.wrapping(&f, &full, file, module) {
+                        let full = match &trait_named {
+                            Some((t, _)) => format!("{owner}::<{t}>::{name}"),
+                            None => format!("{owner}::{name}"),
+                        };
+                        let shown = trait_named
+                            .as_ref()
+                            .map(|(_, text)| (owner.clone(), text.clone(), name.clone()));
+                        if let Some(mut w) = self.wrapping(&f, &full, shown, file, module) {
                             // Kept among the functions too, under a key no path names, for the
                             // closure its wrapper is given.
                             let key = Program::key(module, &format!("{full} wrapped"));
@@ -847,10 +941,13 @@ impl Program {
 
     /// The wrappers of function `f`, named `name`, in `file` and `module`, if it has any
     /// (`attr.around.1`); its `f::Args` struct is added, with `Debug`, `Clone` and `PartialEq`.
+    /// A trait's impl's method is shown `<Type as Trait>::method`: `trait_impl` is its type's
+    /// name, the trait as written and the method's name.
     fn wrapping(
         &mut self,
         f: &ast::FnItem,
         name: &str,
+        trait_impl: Option<(String, String, String)>,
         file: u32,
         module: usize,
     ) -> Option<Wrapping> {
@@ -913,6 +1010,20 @@ impl Program {
             )
             .collect();
         let args = Program::key(module, &format!("{name}::Args"));
+        let mut path = self.file_paths[file as usize].clone();
+        let shown = match trait_impl {
+            Some((ty, tr, method)) => {
+                let shown = format!("<{ty} as {tr}>::{method}");
+                path.push(ty);
+                let head = path.join("::");
+                path = vec![format!("<{head} as {tr}>"), method];
+                shown
+            }
+            None => {
+                path.push(name.to_string());
+                name.to_string()
+            }
+        };
         let fields: Vec<String> = params
             .iter()
             .map(|(n, _)| {
@@ -926,10 +1037,10 @@ impl Program {
         self.adts.insert(
             args.clone(),
             AdtInfo {
-                name: format!("{name}::Args"),
+                name: format!("{shown}::Args"),
                 is_enum: false,
                 variants: vec![VariantInfo {
-                    name: format!("{name}::Args"),
+                    name: format!("{shown}::Args"),
                     shape: if fields.is_empty() {
                         Shape::Unit
                     } else {
@@ -947,8 +1058,6 @@ impl Program {
                 file: None,
             },
         );
-        let mut path = self.file_paths[file as usize].clone();
-        path.push(name.to_string());
         // Its attributes and its `with` clause's effects, each as written, whitespace squeezed.
         let squeezed = |n: &SyntaxNode| {
             n.text()
@@ -1014,6 +1123,23 @@ impl Program {
                     let key = format!("{k}::{}", segments[n..].join("::"));
                     let adt = self.adts.get(&key)?;
                     return Some((key, &adt.variants[0]));
+                }
+                // `Type::method::Args` of the one trait's impl with that method
+                // (`attr.around.method.2`).
+                (Def::Item(k), n)
+                    if segments.last().is_some_and(|l| l == "Args") && n + 2 == segments.len() =>
+                {
+                    let tail = format!("::{}::Args", segments[n]);
+                    let prefix = format!("{k}::<");
+                    let mut found = self
+                        .adts
+                        .iter()
+                        .filter(|(key, _)| key.starts_with(&prefix) && key.ends_with(&tail));
+                    let (key, adt) = found.next()?;
+                    if found.next().is_some() {
+                        return None;
+                    }
+                    return Some((key.clone(), &adt.variants[0]));
                 }
                 (Def::Item(k), n) => (k, &segments[n..]),
                 (Def::Variant(k, v), n) if n == segments.len() => {

@@ -141,6 +141,11 @@ impl str {
     #[intrinsic]
     fn byte_at(&self, i: int) -> u8;
 
+    // The bits of the float the text, a decimal number (`__is_decimal`), is nearest to,
+    // correctly rounded: an `f32`'s for `f32`, else an `f64`'s; infinite if too large.
+    #[intrinsic]
+    fn __float_bits(&self, f32: bool) -> u64;
+
     // Its bytes, which are UTF-8 (`text.bytes.1`).
     #[intrinsic]
     fn as_bytes(&self) -> &[u8];
@@ -1056,8 +1061,8 @@ trait FromStr {
     fn from_str(s: &str) -> Option<Self>;
 }
 
-// An integer's decimal digits, after an optional `-` or `+`, of a value in its type's range and
-// in `int`'s.
+// An integer's decimal digits, after an optional `-` or `+`, of a value in its type's range:
+// gathered in the type itself, so its whole range is read (`u64`'s top half, `i128`, `u128`).
 #[derive_for(int, i8, i16, i32, i128, u8, u16, u32, u64, u128, isize, usize)]
 const fn int_from_str(t: type) -> Impl<FromStr> {
     impl FromStr for t {
@@ -1071,24 +1076,86 @@ const fn int_from_str(t: type) -> Impl<FromStr> {
             if i == n {
                 return None;
             }
-            // Gathered negated, so the least `int` is read too.
-            let mut v: int = 0;
+            // A negative one gathered negated, so the least value is read too.
+            let ten = 10.checked_to::<t>()?;
+            let mut v = 0.checked_to::<t>()?;
             while i < n {
                 let b = s.byte_at(i);
                 if b < 48 || b > 57 {
                     return None;
                 }
-                let d = (b - 48).checked_to::<int>()?;
-                v = v
-                    .checked_mul(10)?
-                    .checked_sub(d)?;
+                let d = (b - 48).checked_to::<t>()?;
+                v = v.checked_mul(ten)?;
+                v = if negative { v.checked_sub(d)? } else { v.checked_add(d)? };
                 i += 1;
             }
-            if !negative {
-                v = 0.checked_sub(v)?;
-            }
-            v.checked_to::<t>()
+            Some(v)
         }
+    }
+}
+
+// Whether `s` is a decimal number: an optional `-` or `+`, digits with an optional `.` among or
+// after them (a digit at least), and an optional exponent, `e` or `E`, an optional sign and
+// digits. No `inf` or `NaN`.
+fn __is_decimal(s: &str) -> bool {
+    let n = s.len();
+    let mut i = 0;
+    if n > 0 && (s.byte_at(0) == 45 || s.byte_at(0) == 43) {
+        i = 1;
+    }
+    let mut digits = 0;
+    let mut point = false;
+    while i < n {
+        let b = s.byte_at(i);
+        if b >= 48 && b <= 57 {
+            digits += 1;
+        } else if b == 46 && !point {
+            point = true;
+        } else {
+            break;
+        }
+        i += 1;
+    }
+    if digits == 0 {
+        return false;
+    }
+    if i < n && (s.byte_at(i) == 101 || s.byte_at(i) == 69) {
+        i += 1;
+        if i < n && (s.byte_at(i) == 45 || s.byte_at(i) == 43) {
+            i += 1;
+        }
+        let first = i;
+        while i < n && s.byte_at(i) >= 48 && s.byte_at(i) <= 57 {
+            i += 1;
+        }
+        if i == first {
+            return false;
+        }
+    }
+    i == n
+}
+
+// A decimal number (`__is_decimal`), read to the nearest `f32`, correctly rounded; `None` for any
+// other text, or one too large for an `f32`.
+impl FromStr for f32 {
+    fn from_str(s: &str) -> Option<f32> {
+        if !__is_decimal(s) {
+            return None;
+        }
+        let x = f32::from_bits(s.__float_bits(true).checked_to::<u32>()?);
+        if x.is_finite() { Some(x) } else { None }
+    }
+}
+
+// A decimal number, read to the nearest `f64`, correctly rounded; `None` for any other text, or
+// one too large for an `f64`.
+impl FromStr for f64 {
+    fn from_str(s: &str) -> Option<f64> {
+        if !__is_decimal(s) {
+            return None;
+        }
+        let x = f64::from_bits(s.__float_bits(false));
+        if x.is_finite() { Some(x) } else { None }
     }
 }
 

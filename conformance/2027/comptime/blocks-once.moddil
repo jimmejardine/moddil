@@ -60,3 +60,17 @@ test "a block that is Clone is a clone of its static data at each use" {
     ;
     b[4]  // => 16
 }
+
+// In a generic function, a block whose type names no type parameter is static data too: one
+// value for every instantiation, borrowed in place.
+fn table_for<T>(x: T) -> &Vec<int> {
+    &const { squares(6) }
+}
+
+test "a generic function's block is static data, the same for each instantiation" {
+    let a = table_for(1);
+    let b = table_for(true);
+    a.len() + b.len()  // => 12
+    ;
+    a[5]  // => 25
+}

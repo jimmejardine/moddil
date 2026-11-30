@@ -69,6 +69,12 @@ impl Natives<'_> {
             (Ty::Str, "len") => Value::Int(text(stack, 0).len() as i64),
             (Ty::Str, "quoted_text") => str_of(format!("{:?}", text(stack, 0))),
             (Ty::Char, "quoted_text") => str_of(format!("{:?}", ch(stack, 0))),
+            // The bits of the float a decimal number is nearest to (`text.fromstr.1`).
+            (Ty::Str, "__float_bits") => {
+                let f32 = matches!(arg(stack, 1), Value::Bool(true));
+                let bits = moddil_mir::float_bits(f32, &text(stack, 0));
+                Value::Num(moddil_sema::Num::U64, u128::from(bits))
+            }
             (Ty::Str, "char_at_byte") => {
                 let at = arg(stack, 1).as_int();
                 let s = text(stack, 0);

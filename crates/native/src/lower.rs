@@ -295,6 +295,7 @@ struct Rt {
     float_fn: FuncId,
     float_fn_f32: FuncId,
     char_at_byte: FuncId,
+    float_bits: FuncId,
     is_between: FuncId,
     str_cmp: FuncId,
     char_is: FuncId,
@@ -813,6 +814,11 @@ pub(crate) fn build<'db, M: Module>(
             "moddil_rt_char_at_byte",
             &[ptr, types::I64, types::I64],
             Some(types::I32),
+        )?,
+        float_bits: import(
+            "moddil_rt_float_bits",
+            &[ptr, types::I64, types::I8],
+            Some(types::I64),
         )?,
         is_between: import(
             "moddil_rt_is_between",
@@ -6515,6 +6521,12 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let (p, n) = self.text(&args[0])?;
                 let i = self.value(&args[1])?;
                 Val::Scalar(self.rt_call(self.c.rt.char_at_byte, &[p, n, i]))
+            }
+            // The bits of the float a decimal number is nearest to (`text.fromstr.1`).
+            "__float_bits" => {
+                let (p, n) = self.text(&args[0])?;
+                let f32 = self.value(&args[1])?;
+                Val::Scalar(self.rt_call(self.c.rt.float_bits, &[p, n, f32]))
             }
             // Whether two texts are the same text: where they are, and how long (`text.pos.1`).
             "same_text" => {

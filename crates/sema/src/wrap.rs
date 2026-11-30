@@ -42,9 +42,9 @@ pub(crate) fn args_type_name(f: &str) -> String {
     format!("__ArgsType_{f}")
 }
 
-/// The name a wrapped function's hidden items are keyed by: a free function's name, or for a
-/// method of an inherent impl, `Type_method` (`attr.around.method.1`). `None` for a method of a
-/// trait, or of a trait's impl.
+/// The name a wrapped function's hidden items are keyed by: a free function's name, for a
+/// method of an inherent impl `Type_method` (`attr.around.method.1`), and for one of a trait's
+/// impl `Type_Trait_method`. `None` for a trait's own method.
 pub(crate) fn key(items: &crate::ItemTree, sig: &crate::items::FnSig) -> Option<String> {
     match sig.container {
         crate::Container::Free => Some(sig.name.clone()),
@@ -52,6 +52,10 @@ pub(crate) fn key(items: &crate::ItemTree, sig: &crate::items::FnSig) -> Option<
             let imp = &items.impls[k as usize];
             match (&imp.trait_ref, &imp.self_ty) {
                 (None, crate::Ty::Adt(_, n, _)) => Some(format!("{n}_{}", sig.name)),
+                (Some(tr), crate::Ty::Adt(_, n, _)) => {
+                    let t = &items.traits[tr.trait_ as usize].name;
+                    Some(format!("{n}_{t}_{}", sig.name))
+                }
                 _ => None,
             }
         }
@@ -75,36 +79,138 @@ pub(crate) fn args_items(items: &crate::ItemTree, f: u32) -> Option<(u32, Option
     Some((adt, alias))
 }
 
-/// The method `name` of an inherent impl of struct or enum `adt` (`Type::method::Args`).
-pub(crate) fn inherent_method(items: &crate::ItemTree, adt: u32, name: &str) -> Option<u32> {
+/// The methods `name` of the impls of struct or enum `adt`, inherent or of a trait, for
+/// `Type::method::Args`: it names one only when there is one (`attr.around.method.2`).
+pub(crate) fn methods_named(items: &crate::ItemTree, adt: u32, name: &str) -> Vec<u32> {
+    items
+        .fns
+        .iter()
+        .enumerate()
+        .filter_map(|(i, sig)| {
+            let crate::Container::Impl(k) = sig.container else {
+                return None;
+            };
+            let imp = &items.impls[k as usize];
+            (sig.name == name && matches!(imp.self_ty, crate::Ty::Adt(a, ..) if a == adt))
+                .then_some(i as u32)
+        })
+        .collect()
+}
+
+/// The method `Type::name::Args` names: `adt`'s one method `name`, or E0410 where more than one
+/// impl has one, as it says which to write (`<Type as Trait>::name::Args`).
+pub(crate) fn args_method(
+    items: &crate::ItemTree,
+    adt: u32,
+    name: &str,
+    range: moddil_syntax::TextRange,
+) -> Result<u32, crate::Diagnostic> {
+    match methods_named(items, adt, name).as_slice() {
+        [f] => Ok(*f),
+        fs => {
+            let ty = &items.adts[adt as usize].name;
+            let traits: Vec<String> = fs
+                .iter()
+                .filter_map(|f| match items.fns[*f as usize].container {
+                    crate::Container::Impl(k) => items.impls[k as usize]
+                        .trait_ref
+                        .as_ref()
+                        .map(|t| format!("`<{ty} as {}>::{name}::Args`", t.name)),
+                    _ => None,
+                })
+                .collect();
+            Err(crate::Diagnostic::error(
+                crate::diag::Code::E0410,
+                range,
+                format!(
+                    "`{ty}::{name}` is a method of more than one impl of `{ty}`: write {}",
+                    traits.join(" or ")
+                ),
+            ))
+        }
+    }
+}
+
+/// The method `name` of the impl of trait `tr` for struct or enum `adt`
+/// (`<Type as Trait>::method::Args`).
+pub(crate) fn trait_method(items: &crate::ItemTree, adt: u32, tr: u32, name: &str) -> Option<u32> {
     items.fns.iter().enumerate().find_map(|(i, sig)| {
         let crate::Container::Impl(k) = sig.container else {
             return None;
         };
         let imp = &items.impls[k as usize];
         (sig.name == name
-            && imp.trait_ref.is_none()
+            && imp.trait_ref.as_ref().is_some_and(|t| t.trait_ == tr)
             && matches!(imp.self_ty, crate::Ty::Adt(a, ..) if a == adt))
         .then_some(i as u32)
     })
 }
 
-/// For an inherent impl `node`, its self type's name (`Counter` of `impl<T> Counter<T>`) and its
-/// text as written; `None` for a trait's impl.
-pub(crate) fn impl_self(node: &SyntaxNode) -> Option<(String, String)> {
-    if node.kind() != K::IMPL_ITEM || node.token(K::FOR_KW).is_some() {
+/// The impl a wrapped method is in: its self type's name (`Counter` of `impl<T> Counter<T>`)
+/// and text as written, and for a trait's impl, the trait's name and text as written.
+pub(crate) struct Owner {
+    pub(crate) name: String,
+    pub(crate) text: String,
+    pub(crate) trait_: Option<(String, String)>,
+}
+
+impl Owner {
+    /// The key of method `method`'s hidden items (`key`).
+    pub(crate) fn key(&self, method: &str) -> String {
+        match &self.trait_ {
+            Some((t, _)) => format!("{}_{t}_{method}", self.name),
+            None => format!("{}_{method}", self.name),
+        }
+    }
+
+    /// How method `method`'s `Args` is named: `Type::method::Args`, or for a trait's impl
+    /// `<Type as Trait>::method::Args`, which says which trait's.
+    pub(crate) fn args(&self, method: &str) -> String {
+        format!("{}::{method}::Args", self.qualified())
+    }
+
+    /// The impl's type as a path's head: `Type`, or `<Type as Trait>`.
+    pub(crate) fn qualified(&self) -> String {
+        match &self.trait_ {
+            Some((_, t)) => format!("<{} as {t}>", self.name),
+            None => self.name.clone(),
+        }
+    }
+}
+
+/// For impl `node`, the type it is for and the trait it implements, if any (`Owner`).
+pub(crate) fn impl_self(node: &SyntaxNode) -> Option<Owner> {
+    if node.kind() != K::IMPL_ITEM {
         return None;
     }
-    let ty = node.children().find_map(ast::Type::cast)?;
+    let types: Vec<ast::Type> = node.children().filter_map(ast::Type::cast).collect();
+    let (trait_, ty) = match (node.token(K::FOR_KW).is_some(), types.as_slice()) {
+        (false, [ty, ..]) => (None, ty),
+        (true, [tr, ty, ..]) => {
+            let text = squeezed(&tr.syntax().text().to_string());
+            (Some((last_name(&text)?, text)), ty)
+        }
+        _ => return None,
+    };
     let text = squeezed(&ty.syntax().text().to_string());
-    let name = text
-        .split('<')
-        .next()?
-        .rsplit("::")
-        .next()?
-        .trim()
-        .to_string();
-    Some((name, text))
+    Some(Owner {
+        name: last_name(&text)?,
+        text,
+        trait_,
+    })
+}
+
+/// The last segment of a path as written, without its generic arguments (`Counter` of
+/// `a::Counter<T>`).
+fn last_name(text: &str) -> Option<String> {
+    Some(
+        text.split('<')
+            .next()?
+            .rsplit("::")
+            .next()?
+            .trim()
+            .to_string(),
+    )
 }
 
 /// The generic parameters of `node` (a function or impl), each as an alias declares it: a type

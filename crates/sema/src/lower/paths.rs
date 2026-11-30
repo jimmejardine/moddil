@@ -24,6 +24,18 @@ impl Lowerer<'_> {
         }
     }
 
+    /// `<Type as Trait>::method::Args` as the `PATH` in `node` (`resolve::qualified_args`).
+    pub(super) fn qualified_args(
+        &mut self,
+        node: &SyntaxNode,
+    ) -> Option<Option<(u32, crate::resolve::Segment)>> {
+        let path = node.child(K::PATH)?;
+        let mut ds = Vec::new();
+        let found = crate::resolve::qualified_args(&path, &self.types, &mut ds);
+        self.out.diagnostics.extend(ds);
+        found
+    }
+
     /// The type arguments of struct or enum `adt` written on a segment, or holes.
     pub(super) fn adt_args(
         &mut self,
@@ -40,6 +52,11 @@ impl Lowerer<'_> {
     /// What the value path in `node` names, or `None` after reporting why it names nothing.
     pub(super) fn resolve(&mut self, node: &SyntaxNode) -> Option<Resolved> {
         let range = node.text_range();
+        // `<Type as Trait>::method::Args { … }` (`attr.around.method.2`).
+        if let Some(found) = self.qualified_args(node) {
+            let (f, seg) = found?;
+            return self.args_ctor(f, &seg, range);
+        }
         let Some(segs) = node.child(K::PATH).and_then(|p| path_segments(&p)) else {
             self.error(Diagnostic::unsupported(range, "this path"));
             return None;
@@ -194,9 +211,15 @@ impl Lowerer<'_> {
             (Def::Fn(f), [args]) if args.name == "Args" => self.args_ctor(f, args, range),
             (Def::Adt(a), [method, args])
                 if args.name == "Args"
-                    && let Some(f) = crate::wrap::inherent_method(self.items, a, &method.name) =>
+                    && !crate::wrap::methods_named(self.items, a, &method.name).is_empty() =>
             {
-                self.args_ctor(f, args, range)
+                match crate::wrap::args_method(self.items, a, &method.name, range) {
+                    Ok(f) => self.args_ctor(f, args, range),
+                    Err(d) => {
+                        self.error(d);
+                        None
+                    }
+                }
             }
             (Def::Module(_), []) => {
                 self.report(

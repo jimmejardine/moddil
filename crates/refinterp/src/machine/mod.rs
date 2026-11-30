@@ -246,19 +246,17 @@ impl Machine<'_> {
         }
     }
 
-    /// Field `i` of variant `v` of `key`'s type as written, its white space squeezed (a tuple's
-    /// element, of an empty key, has none written).
+    /// Field `i` of variant `v` of `key`'s type as the compiler writes it: as written, with an
+    /// alias written as the type it stands for (`comptime.template.field.2`), its white space
+    /// squeezed (a tuple's element, of an empty key, has none written).
     fn field_type_text(&self, key: &str, v: usize, i: usize) -> String {
-        self.program
-            .adts
-            .get(key)
-            .and_then(|a| a.variants.get(v))
+        let Some(adt) = self.program.adts.get(key) else {
+            return String::new();
+        };
+        adt.variants
+            .get(v)
             .and_then(|x| x.types.get(i).cloned().flatten())
-            .map(|t| {
-                let text = t.syntax().text().to_string();
-                let words: Vec<&str> = text.split_whitespace().collect();
-                words.join(" ")
-            })
+            .map(|t| self.program.unaliased(adt.module, t.syntax()))
             .unwrap_or_default()
     }
 
@@ -278,6 +276,31 @@ impl Machine<'_> {
             // `pub`, not `pub(mod)`, as `mod.vis.2` reads it.
             .and_then(|field| field.child(K::VIS))
             .is_some_and(|vis| vis.token(K::MOD_KW).is_none())
+    }
+
+    /// Whether field `i` of variant `v` of `key`'s type implements the trait the path `tr`
+    /// names, in the code's module (`f.implements(Trait)`).
+    fn field_implements(&self, key: &str, v: usize, i: usize, tr: &ast::Expr) -> bool {
+        let Some(adt) = self.program.adts.get(key) else {
+            return false;
+        };
+        let Some(ty) = adt
+            .variants
+            .get(v)
+            .and_then(|x| x.types.get(i).cloned().flatten())
+        else {
+            return false;
+        };
+        let path = crate::program::type_path(tr.syntax());
+        let Some((crate::program::Def::Item(t), n)) =
+            self.program.resolve(self.memory.module(), &path)
+        else {
+            return false;
+        };
+        n == path.len()
+            && self
+                .program
+                .implements(&self.program.head_in(adt.module, &ty), &t)
     }
 
     fn field_index(&self, v: &Value, name: &str) -> usize {
@@ -658,6 +681,24 @@ impl Machine<'_> {
         if let Some((p, _)) = self.place_of(e)? {
             return Ok(p);
         }
+        // A `const { }` block's value is static data, borrowed in place (`comptime.block.2`):
+        // kept, the first time, for where the block is and the types its frame binds (a
+        // template's type among them), so a borrow of it outlives the call.
+        if let ast::Expr::ConstBlock(_) = e {
+            let key = format!(
+                "const block {:?}:{} {}",
+                self.memory.file(),
+                e.syntax().text_range().start,
+                self.memory.type_bindings()
+            );
+            if let Some(p) = self.memory.static_of(&key) {
+                return Ok(p);
+            }
+            let frame = self.memory.current_frame();
+            let v = self.eval(e)?;
+            let v = self.promoted(v, frame);
+            return Ok(self.memory.add_static(key, v));
+        }
         let v = self.eval(e)?;
         Ok(self.memory.temp(v))
     }
@@ -862,13 +903,34 @@ fn is_ctor(v: &Value, ty: &str, variant: &str) -> bool {
 fn segments(node: &SyntaxNode) -> Vec<String> {
     node.child(K::PATH)
         .map(|p| {
-            p.children()
-                .filter(|c| c.kind() == K::PATH_SEGMENT)
-                .filter_map(|s| {
-                    s.child_tokens()
-                        .find(|t| t.kind() == K::IDENT || t.kind().is_keyword())
-                        .map(|t| t.text().to_string())
-                })
+            // `<Type as Trait>::method::Args` is `Type::<Trait>::method::Args`, as a trait's
+            // impl's wrapped method is keyed (`attr.around.method.2`).
+            let qualified = p.child(K::QUALIFIED_PATH).map(|q| {
+                let mut head = q
+                    .children()
+                    .find_map(ast::Type::cast)
+                    .map(|t| crate::program::type_path(t.syntax()))
+                    .unwrap_or_default();
+                if let Some(t) = q
+                    .child(K::PATH)
+                    .and_then(|t| crate::program::type_path(&t).last().cloned())
+                {
+                    head.push(format!("<{t}>"));
+                }
+                head
+            });
+            qualified
+                .unwrap_or_default()
+                .into_iter()
+                .chain(
+                    p.children()
+                        .filter(|c| c.kind() == K::PATH_SEGMENT)
+                        .filter_map(|s| {
+                            s.child_tokens()
+                                .find(|t| t.kind() == K::IDENT || t.kind().is_keyword())
+                                .map(|t| t.text().to_string())
+                        }),
+                )
                 .collect()
         })
         .unwrap_or_default()
