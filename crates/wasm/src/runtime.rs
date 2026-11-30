@@ -66,7 +66,7 @@ fn read(bytes: &[u8]) -> Result<Runtime, String> {
                 }
             }
             Payload::ImportSection(r) => {
-                for i in r {
+                for i in r.into_imports() {
                     if let TypeRef::Func(t) = i.map_err(e)?.ty {
                         funcs.push(t);
                     }

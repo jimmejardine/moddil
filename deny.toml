@@ -29,6 +29,23 @@ unused-allowed-license = "allow"
 multiple-versions = "warn"
 wildcards = "deny"
 allow-wildcard-paths = true
+# Second copies our dependencies pin among themselves, which no version of ours can unify: each
+# names who holds the older copy. A duplicate not listed here still warns.
+skip = [
+    { crate = "bitflags@1.3.2", reason = "lsp-types 0.97 (via fluent-uri 0.1) and cranelift-jit (via region 3)" },
+    { crate = "hashbrown@0.16.1", reason = "cranelift's gimli 0.33; cranelift-codegen itself has 0.17" },
+    { crate = "mach2@0.4.3", reason = "cranelift-jit (via region 3); cranelift-native has 0.6" },
+    { crate = "rustc-hash@1.1.0", reason = "naga 30; salsa and cranelift have 2" },
+    { crate = "syn@2.0.119", reason = "the windows crates' derive macros and zerocopy (shuttle's rand 0.8); clap, serde, salsa and thiserror have 3" },
+    { crate = "windows-core@0.100.0", reason = "loom's generator, the runtime's `ci.py loom` builds only" },
+    { crate = "windows-implement@0.100.0", reason = "loom's generator" },
+    { crate = "windows-interface@0.100.0", reason = "loom's generator" },
+    { crate = "windows-link@0.100.0", reason = "loom's generator" },
+    { crate = "windows-result@0.100.0", reason = "loom's generator" },
+    { crate = "windows-strings@0.100.0", reason = "loom's generator" },
+    { crate = "windows-sys@0.52.0", reason = "cranelift-jit (via region 3)" },
+    { crate = "windows-sys@0.59.0", reason = "corosensei 0.3" },
+]
 
 [sources]
 unknown-registry = "deny"
