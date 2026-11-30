@@ -1,6 +1,7 @@
 // Dates and instants, checked against Python's `datetime`.
 
-use time::{Date, DateTime, TimeOfDay, Timestamp, Weekday, days_in_month, is_leap_year};
+use time::{Date, DateTime, Instant, TimeOfDay, Timestamp, Weekday, days_in_month, duration, is_leap_year, nanoseconds};
+use units::si::{ms, s};
 
 fn date(y: int, m: int, d: int) -> Date {
     Date::new(y, m, d) ?! "the test's dates are dates"
@@ -91,4 +92,23 @@ test "RFC 3339 instants, with offsets" {
     assert(Timestamp::parse("2023-11-14T24:00:00Z").is_none());
     assert(Timestamp::parse("2023-11-14T22:13:20.Z").is_none());
     assert(Timestamp::parse("2023-11-14T22:13:20+0530").is_none());
+}
+
+test "instants subtract to a duration, and a duration moves an instant" {
+    let a = Timestamp::from_unix_seconds(100);
+    let b = Timestamp::from_unix_seconds(160);
+    let d = b - a;
+    assert(d == Duration::seconds(60));
+    assert(a + d == b);
+    assert(b - d == a);
+    assert(a - b == -d);
+    let i: Instant = a;
+    assert(i == a);
+}
+
+test "durations meet quantities of time" {
+    assert(duration(500[ms]) == Duration::millis(500));
+    assert(duration(2[s]) + Duration::millis(250) == Duration::millis(2250));
+    let q: int[ms] = nanoseconds(Duration::seconds(3)).to_unit::<[ms]>(Round::Down);
+    assert(q == 3000[ms]);
 }

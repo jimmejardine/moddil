@@ -229,8 +229,33 @@ impl Duration {
     fn millis(n: int) -> Duration {
         Duration { nanos: n * 1000000 }
     }
+    fn from_nanos(n: int) -> Duration {
+        Duration { nanos: n }
+    }
     fn nanos(&self) -> int {
         self.nanos
+    }
+}
+
+// Durations add and subtract (`task.timer.1`).
+impl Add for Duration {
+    type Output = Duration;
+    fn add(self, rhs: Duration) -> Duration {
+        Duration { nanos: self.nanos + rhs.nanos }
+    }
+}
+
+impl Sub for Duration {
+    type Output = Duration;
+    fn sub(self, rhs: Duration) -> Duration {
+        Duration { nanos: self.nanos - rhs.nanos }
+    }
+}
+
+impl Neg for Duration {
+    type Output = Duration;
+    fn neg(self) -> Duration {
+        Duration { nanos: -self.nanos }
     }
 }
 

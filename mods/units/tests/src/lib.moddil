@@ -1,6 +1,7 @@
 use decimal::Fixed;
 use units::angle::deg;
 use units::currency::{EUR, USD, USc};
+use units::imperial::{degF, ft, inch, lb, mph};
 use units::information::{B, KiB, MiB};
 use units::si::{K, N, cm, degC, h, kg, km, m, mm, ms, s};
 
@@ -61,4 +62,18 @@ test "text in units" {
     assert(parsed == 2500.0[m]);
     let cents = "3 USD".parse_quantity::<int[USc]>() ?! "dollars";
     assert(cents == 300[USc]);
+}
+
+test "imperial units convert exactly to the SI's" {
+    assert(1[ft] == 12[inch]);
+    let x: f64[m] = 1.0[ft];
+    assert(x == 0.3048[m]);
+    let w: f64[kg] = 1.0[lb];
+    assert(w == 0.45359237[kg]);
+    let boiling: f64[degC] = 212.0[degF];
+    assert(boiling > 99.999[degC] && boiling < 100.001[degC]);
+    let v: f64[km / h] = 60.0[mph];
+    assert(v > 96.56[km / h] && v < 96.57[km / h]);
+    let parsed = "3 ft".parse_quantity::<f64[m]>() ?! "a length";
+    assert(parsed > 0.914[m] && parsed < 0.915[m]);
 }

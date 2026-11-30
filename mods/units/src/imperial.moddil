@@ -1,0 +1,33 @@
+//! US customary and imperial units, each defined exactly by the SI's: lengths, masses, US
+//! volumes, force and pressure, speed, and the Rankine and Fahrenheit scales.
+
+use mod::si::{K, h, kg, m, s};
+
+// Length (`in` is a keyword, so the inch is `inch`).
+pub unit inch = 0.0254 * m;
+pub unit ft = 12 * inch;
+pub unit yd = 3 * ft;
+pub unit mi = 1760 * yd;
+
+// Mass.
+pub unit oz = 0.028349523125 * kg;
+pub unit lb = 16 * oz;
+pub unit st = 14 * lb;
+
+// Speed.
+pub unit mph = mi / h;
+
+// Temperature: Rankine's degree is five ninths of a kelvin, and Fahrenheit's zero is 459.67 of
+// them above absolute zero.
+pub unit degR = K * 5 / 9;
+pub unit degF = degR + 459.67;
+
+// US liquid volume.
+pub unit gal = 231 * inch ^ 3;
+pub unit qt = gal / 4;
+pub unit pt = qt / 2;
+pub unit fl_oz = gal / 128;
+
+// Force and pressure.
+pub unit lbf = lb * 9.80665 * m / s ^ 2;
+pub unit psi = lbf / inch ^ 2;

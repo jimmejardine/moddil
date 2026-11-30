@@ -1,6 +1,7 @@
 //! Times of day, date-times, and instants as nanoseconds since the Unix epoch (leap seconds
 //! are not counted, as in Unix time), with RFC 3339 text.
 
+use units::si::ns;
 use mod::date::{Date, digits, padded};
 use mod::zone::{Zone, ZonedDateTime};
 
@@ -233,4 +234,41 @@ impl Display for Timestamp {
     fn fmt(&self, out: &mut dyn TextWrite) {
         Display::fmt(&self.to_date_time(), out);
     }
+}
+
+/// An instant, by the name `specs/units.md` gives it: a `Timestamp`.
+pub type Instant = Timestamp;
+
+/// Two instants apart: the duration from the right one to the left, negative if it is later.
+impl Sub for Timestamp {
+    type Output = Duration;
+    fn sub(self, rhs: Timestamp) -> Duration {
+        Duration::from_nanos(self.nanos - rhs.nanos)
+    }
+}
+
+/// The instant a duration later.
+impl Add<Duration> for Timestamp {
+    type Output = Timestamp;
+    fn add(self, rhs: Duration) -> Timestamp {
+        Timestamp { nanos: self.nanos + rhs.nanos() }
+    }
+}
+
+/// The instant a duration earlier.
+impl Sub<Duration> for Timestamp {
+    type Output = Timestamp;
+    fn sub(self, rhs: Duration) -> Timestamp {
+        Timestamp { nanos: self.nanos - rhs.nanos() }
+    }
+}
+
+/// A duration given as a quantity of time (`500[ms]`, converted to nanoseconds).
+pub fn duration(q: int[ns]) -> Duration {
+    Duration::from_nanos(q.value_in::<[ns]>())
+}
+
+/// A duration as a quantity of time, in nanoseconds.
+pub fn nanoseconds(d: Duration) -> int[ns] {
+    d.nanos().with_unit::<[ns]>()
 }

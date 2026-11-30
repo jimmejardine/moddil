@@ -1,3 +1,6 @@
 [mod]
 name = "moddil.com/time"
 edition = "2027"
+
+[dependencies]
+units = { path = "../units" }

@@ -4,3 +4,4 @@ edition = "2027"
 
 [dependencies]
 time = { path = ".." }
+units = { path = "../../units" }
