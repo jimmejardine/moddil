@@ -21,7 +21,12 @@ parameters of the code using it; a refinement's predicate and own impls may rely
 0;`: `NonEmpty<int>` is the `Vec<int>`s the predicate holds for, and `NonEmpty::new(v)` infers its
 arguments from `v` (or takes them written, `NonEmpty::<int>::new`). The base must be `Debug` for
 the arguments `new` is called with (E0402). A literal of one whose arguments are the type
-parameters of the code it is in is not supported yet.
+parameters of the code it is in (`fn small<T: HasMax>() -> Lim<T> { 5 }`) is checked when
+compiling for each instance of that code: each set of type arguments a call reaches it with from
+code that is not generic, through other generic functions, methods, trait defaults, closures and
+`dyn` conversions. Each instance's arguments meet the refinement's bounds (E0402), and the
+predicate holds for the literal with them (E1101, naming the instance: "in `small::<Large>`").
+Generic code no call reaches has no instance, and is not checked.
 
 **refine.base.1** An `X` is used as its base: it converts to `T` where a `T` is expected (and a
 `&X` to a `&T`), the base's

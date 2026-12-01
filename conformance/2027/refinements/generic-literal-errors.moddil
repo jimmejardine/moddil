@@ -1,0 +1,51 @@
+// covers: refine.generic.1, refine.lit.1
+
+trait HasMax {
+    const MAX: int;
+}
+
+struct Small {}
+
+impl HasMax for Small {
+    const MAX: int = 10;
+}
+
+struct Large {}
+
+impl HasMax for Large {
+    const MAX: int = 100;
+}
+
+type Lim<T: HasMax> = int where self <= T::MAX;
+
+// It holds for `Large`, but not for `Small`.
+fn fifty<T: HasMax>() -> Lim<T> {
+    50  //~ E1101
+}
+
+// Reached only through another generic function.
+fn twenty<T: HasMax>() -> Lim<T> {
+    20  //~ E1101
+}
+
+fn through<T: HasMax>() -> Lim<T> {
+    twenty::<T>()
+}
+
+// Generic code no call reaches has no instance to check.
+fn never<T: HasMax>() -> Lim<T> {
+    1000
+}
+
+// A fractional literal is checked as an integer one is.
+type Unit = f64 where self <= 1.0;
+
+fn too_much() -> Unit {
+    1.5  //~ E1101
+}
+
+fn main() {
+    let a: int = fifty::<Large>();
+    let b: int = fifty::<Small>();
+    let c: int = through::<Small>();
+}

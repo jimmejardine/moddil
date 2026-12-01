@@ -16,6 +16,7 @@ mod calls;
 mod cmem;
 mod dispatch;
 mod frozen;
+mod instances;
 mod machine;
 mod natives;
 mod num;
@@ -312,7 +313,10 @@ pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
             out.extend(moddil_sema::in_file(items, base, &[d]));
         }
     }
-    // Each literal taken as a refined value satisfies the refinement (`refine.lit.1`).
+    // Each literal taken as a refined value satisfies the refinement (`refine.lit.1`); one of a
+    // generic refinement whose arguments are type parameters, for each instance of the code it
+    // is in (`refine.generic.1`).
+    let mut generic = Vec::new();
     for owner in moddil_sema::owners(db, program) {
         let item = owner.item(db);
         let types = moddil_sema::infer(db, owner);
@@ -321,70 +325,195 @@ pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
         }
         let body = &moddil_sema::body(db, owner).body;
         for (e, refined) in types.refined_literals() {
-            let e = *e;
-            let moddil_sema::Ty::Refined(t, _, type_args) = refined else {
-                continue;
-            };
-            // A generic refinement's, in generic code: its predicate depends on arguments only
-            // an instance knows.
-            if type_args.iter().any(moddil_sema::Ty::has_param) {
-                let d = Diagnostic::unsupported(
-                    body.exprs[e].range,
-                    "a literal of a generic refinement whose arguments are type parameters",
-                );
-                out.extend(moddil_sema::in_file(items, item, &[d]));
+            if refined.has_param() {
+                generic.push((item, *e, refined.clone()));
                 continue;
             }
-            let def = &items.types[*t as usize];
-            let Some(r) = &def.refinement else {
-                continue;
+            let at = Literal {
+                body,
+                e: *e,
+                instance: None,
             };
-            let Some(v) = literal_value(body, e) else {
-                continue;
-            };
-            let why = match machine::run_typed(
-                db,
-                program,
-                (Item::Fn(r.holds), type_args.to_vec()),
-                &[v],
-                &mut |_, _, _| {},
-                Some(FUEL),
-                None,
-                0,
-                Some(0),
-            ) {
-                Ok(Value::Tuple(xs)) if xs.first() == Some(&Value::Bool(true)) => continue,
-                Ok(_) => Diagnostic::error(
-                    Code::E1101,
-                    body.exprs[e].range,
-                    format!(
-                        "this is not a `{}`: `{}` does not hold for it",
-                        def.name, r.clause
-                    ),
-                ),
-                Err(_) => Diagnostic::error(
-                    Code::E1004,
-                    body.exprs[e].range,
-                    format!("checking this is a `{}` when compiling fails", def.name),
-                ),
-            };
-            out.extend(moddil_sema::in_file(items, item, &[why]));
+            if let Some(d) = check_literal(db, program, &at, refined) {
+                out.extend(moddil_sema::in_file(items, item, &[d]));
+            }
         }
+    }
+    if !generic.is_empty() {
+        out.extend(check_instances(db, program, &generic));
     }
     out.sort_by_key(|d| (d.file, d.range.start, d.range.end, d.code));
     out
 }
 
-/// The value of a literal expression of a body.
-fn literal_value(body: &moddil_sema::hir::Body, e: moddil_sema::hir::ExprId) -> Option<Value> {
+/// A literal taken as a refined value: its body and expression, and the instance of generic
+/// code it is checked for, as shown (`f::<Small>`).
+struct Literal<'a> {
+    body: &'a moddil_sema::hir::Body,
+    e: moddil_sema::hir::ExprId,
+    instance: Option<String>,
+}
+
+/// Whether literal `at`, a value of refined type `refined` (its arguments known), is one: E1101
+/// if the predicate does not hold for it, E1004 if checking it fails, E0402 if the arguments do
+/// not meet the refinement's bounds.
+fn check_literal(
+    db: &dyn Db,
+    program: Program,
+    at: &Literal<'_>,
+    refined: &moddil_sema::Ty,
+) -> Option<Diagnostic> {
+    let items = moddil_sema::item_tree(db, program);
+    let moddil_sema::Ty::Refined(t, _, type_args) = refined else {
+        return None;
+    };
+    let def = &items.types[*t as usize];
+    let r = def.refinement.as_ref()?;
+    let range = at.body.exprs[at.e].range;
+    let shown = match &at.instance {
+        Some(i) => format!("`{refined}` (in `{i}`)"),
+        None => format!("`{}`", def.name),
+    };
+    // An instance's arguments meet the refinement's bounds (`type.alias.bound.1`).
+    if at.instance.is_some() {
+        for p in &def.preds {
+            let ty = p.ty.subst(type_args);
+            let tr = p.trait_ref.subst(type_args);
+            if moddil_sema::Solver::new(items, &[]).implements(&ty, &tr) == moddil_sema::Answer::No
+            {
+                return Some(Diagnostic::error(
+                    Code::E0402,
+                    range,
+                    format!("{shown} needs `{ty}: {tr}`"),
+                ));
+            }
+        }
+    }
+    let base = items.base(refined);
+    let v = literal_value(at.body, at.e, &base)?;
+    match machine::run_typed(
+        db,
+        program,
+        (Item::Fn(r.holds), type_args.to_vec()),
+        &[v],
+        &mut |_, _, _| {},
+        Some(FUEL),
+        None,
+        0,
+        Some(0),
+    ) {
+        Ok(Value::Tuple(xs)) if xs.first() == Some(&Value::Bool(true)) => None,
+        Ok(_) => Some(Diagnostic::error(
+            Code::E1101,
+            range,
+            format!("this is not a {shown}: `{}` does not hold for it", r.clause),
+        )),
+        Err(_) => Some(Diagnostic::error(
+            Code::E1004,
+            range,
+            format!("checking this is a {shown} when compiling fails"),
+        )),
+    }
+}
+
+/// The literals of generic refinements in generic code, each checked for every instance of the
+/// code it is in that the program reaches (`refine.generic.1`).
+fn check_instances(
+    db: &dyn Db,
+    program: Program,
+    literals: &[(Item, moddil_sema::hir::ExprId, moddil_sema::Ty)],
+) -> Vec<Diagnostic> {
+    let items = moddil_sema::item_tree(db, program);
+    let mut out = Vec::new();
+    let Some(all) = instances::instances(db, program) else {
+        let (item, e, _) = &literals[0];
+        let body = &moddil_sema::body(db, moddil_sema::Owner::new(db, program, *item)).body;
+        let d = Diagnostic::error(
+            Code::E1004,
+            body.exprs[*e].range,
+            format!(
+                "checking this literal for each instance of the generic code it is in reaches \
+                 more than {} instances",
+                instances::CAP
+            ),
+        );
+        return moddil_sema::in_file(items, *item, &[d]);
+    };
+    let dispatch = dispatch::Dispatch::new(items, Some((db, program)));
+    let mut done = std::collections::HashSet::new();
+    for (item, targs) in &all {
+        for (owner, e, refined) in literals {
+            if owner != item {
+                continue;
+            }
+            let t = dispatch.concrete(refined, targs);
+            if t.has_param() || !done.insert((*item, *e, t.clone())) {
+                continue;
+            }
+            let body = &moddil_sema::body(db, moddil_sema::Owner::new(db, program, *item)).body;
+            let at = Literal {
+                body,
+                e: *e,
+                instance: Some(instance_name(items, *item, targs)),
+            };
+            if let Some(d) = check_literal(db, program, &at, &t) {
+                out.extend(moddil_sema::in_file(items, *item, &[d]));
+            }
+        }
+    }
+    out
+}
+
+/// An instance as shown: `f::<Small>`, or a closure's in one.
+fn instance_name(items: &moddil_sema::ItemTree, item: Item, targs: &[moddil_sema::Ty]) -> String {
+    let args = targs
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let name = match item.owner() {
+        Item::Fn(f) => items.fns[f as usize].name.clone(),
+        Item::Test(t) => format!("test \"{}\"", items.tests[t as usize].name),
+        Item::Closure(..) => "a closure".to_string(),
+    };
+    let named = if args.is_empty() {
+        name
+    } else {
+        format!("{name}::<{args}>")
+    };
+    match item {
+        Item::Closure(..) => format!("a closure in {named}"),
+        _ => named,
+    }
+}
+
+/// The value of a literal expression of a body, as a value of type `base` (a refinement's
+/// base): an integer as an `int` or a sized integer, a fractional number as a float.
+fn literal_value(
+    body: &moddil_sema::hir::Body,
+    e: moddil_sema::hir::ExprId,
+    base: &moddil_sema::Ty,
+) -> Option<Value> {
     use moddil_sema::hir::{ExprKind, UnaryOp};
+    use moddil_sema::{Num, Ty};
+    let float = |x: f64| match base {
+        Ty::Num(Num::F32) => Some(Value::Num(Num::F32, u128::from((x as f32).to_bits()))),
+        Ty::Num(Num::F64) => Some(Value::Num(Num::F64, u128::from(x.to_bits()))),
+        _ => None,
+    };
     Some(match &body.exprs[e].kind {
-        ExprKind::Int(v) => Value::Int(i64::try_from(v.to_i128()?).ok()?),
+        ExprKind::Int(v) => match base {
+            Ty::Num(n) if n.is_float() => float(v.to_i128()? as f64)?,
+            _ => Value::Int(i64::try_from(v.to_i128()?).ok()?),
+        },
+        ExprKind::Float(s) => float(s.replace('_', "").parse::<f64>().ok()?)?,
         ExprKind::Bool(b) => Value::Bool(*b),
         ExprKind::Char(c) => Value::Char(*c),
         ExprKind::Str(s) => Value::Str(s.as_str().into()),
-        ExprKind::Unary(UnaryOp::Neg, x) => match literal_value(body, *x)? {
+        ExprKind::Unary(UnaryOp::Neg, x) => match literal_value(body, *x, base)? {
             Value::Int(v) => Value::Int(v.checked_neg()?),
+            Value::Num(Num::F64, b) => float(-f64::from_bits(b as u64))?,
+            Value::Num(Num::F32, b) => float(-f64::from(f32::from_bits(b as u32)))?,
             _ => return None,
         },
         _ => return None,

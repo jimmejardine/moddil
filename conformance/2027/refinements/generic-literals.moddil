@@ -1,0 +1,69 @@
+// covers: refine.generic.1, refine.lit.1
+
+trait HasMax {
+    const MAX: int;
+    // A trait's default method, holding a literal of one for `Self`.
+    fn least() -> Lim<Self> {
+        0
+    }
+}
+
+struct Small {}
+
+impl HasMax for Small {
+    const MAX: int = 10;
+}
+
+struct Large {}
+
+impl HasMax for Large {
+    const MAX: int = 100;
+}
+
+// A refinement whose predicate depends on its argument.
+type Lim<T: HasMax> = int where self <= T::MAX;
+
+fn five<T: HasMax>() -> Lim<T> {
+    5
+}
+
+// Through another generic function, with its own parameter.
+fn also_five<T: HasMax>() -> Lim<T> {
+    five::<T>()
+}
+
+struct Gauge<T> {
+    at: int,
+}
+
+impl<T: HasMax> Gauge<T> {
+    fn start(&self) -> Lim<T> {
+        3
+    }
+}
+
+fn in_a_closure<T: HasMax>() -> int {
+    let f = || {
+        let x: Lim<T> = 7;
+        x
+    };
+    f()
+}
+
+test "a literal of a generic refinement, checked for each instance" {
+    let a: int = five::<Small>();
+    let b: int = five::<Large>();
+    a + b  // => 10
+    ;
+    let c: int = also_five::<Large>();
+    c  // => 5
+    ;
+    let g: Gauge<Small> = Gauge { at: 0 };
+    let s: int = g.start();
+    s  // => 3
+    ;
+    let l: int = Large::least();
+    l  // => 0
+    ;
+    in_a_closure::<Small>()  // => 7
+}

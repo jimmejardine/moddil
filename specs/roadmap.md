@@ -25,8 +25,6 @@ Python teams and backend teams come before the browser
 ([`adoption.md`: First audiences](adoption.md#first-audiences)).
 
 **P8. The trait system** (`crates/sema`, the MIR interpreter; M)
-- A literal of a generic refinement whose arguments are the type parameters of the code it is in
-  (I0001): its predicate checked when compiling for each instance.
 
 **P9. Closures** (`crates/sema` `check/closures.rs`, `crates/mir`; L)
 - `Copy` closures; `escape`.
