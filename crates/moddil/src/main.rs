@@ -77,6 +77,11 @@ enum Command {
         /// preemption (the default is `many`, unless the manifest's `[[exe]] threads` says).
         #[arg(long)]
         threads: Option<String>,
+        /// Run its components as topology `name` of its `topology.toml` says
+        /// (`dist.topology.1`): `processes` starts a process for each component and then one for
+        /// the rest of the program, telling each the others' addresses.
+        #[arg(long)]
+        topology: Option<String>,
         /// The program's own arguments, after `--` (`Args`, `os.1`).
         #[arg(last = true)]
         args: Vec<String>,
@@ -188,6 +193,31 @@ fn main() -> ExitCode {
     }
     if let Command::Fmt { paths, check } = &cli.command {
         return fmt::run(paths, *check);
+    }
+    if let Command::Run {
+        file,
+        interp,
+        wasm,
+        runtime,
+        threads,
+        topology: Some(name),
+        args,
+    } = &cli.command
+    {
+        let mut flags: Vec<String> = Vec::new();
+        if *interp {
+            flags.push("--interp".into());
+        }
+        if *wasm {
+            flags.push("--wasm".into());
+        }
+        if let Some(r) = runtime {
+            flags.extend(["--runtime".into(), r.clone()]);
+        }
+        if let Some(t) = threads {
+            flags.extend(["--threads".into(), t.clone()]);
+        }
+        return run_topology(file, name, &flags, args);
     }
     let path = match &cli.command {
         Command::Lsp | Command::Fmt { .. } => unreachable!("handled above"),
@@ -1414,6 +1444,115 @@ fn record_contracts(db: &dyn Db, program: Program, project: &moddil_project::Pro
         println!("{}", path.display());
     }
     ExitCode::SUCCESS
+}
+
+/// `moddil run --topology name` (`dist.topology.1`): `single-process` runs the program as it is;
+/// `processes` starts this command again for each component, with `--moddil-serve <component>`
+/// and every component's address as `--moddil-peers`, waits until each listens, then runs the
+/// program with the addresses, and stops the components once it ends.
+fn run_topology(file: &Path, name: &str, flags: &[String], args: &[String]) -> ExitCode {
+    use std::process::Command as Process;
+    let dir = if file.is_dir() {
+        file
+    } else {
+        file.parent().unwrap_or(Path::new("."))
+    };
+    let topology = match moddil_project::topology(dir, name) {
+        Ok(t) => t,
+        Err(why) => {
+            eprintln!("moddil: {why}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let me = match std::env::current_exe() {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("moddil: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let run = |extra: &[String]| {
+        let mut p = Process::new(&me);
+        p.arg("run")
+            .args(flags)
+            .arg(file)
+            .arg("--")
+            .args(args)
+            .args(extra);
+        p
+    };
+    let code = |status: std::process::ExitStatus| {
+        ExitCode::from(status.code().map_or(1, |c| u8::try_from(c).unwrap_or(1)))
+    };
+    match topology.mode.as_str() {
+        "single-process" => match run(&[]).status() {
+            Ok(s) => code(s),
+            Err(e) => {
+                eprintln!("moddil: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        "processes" => {
+            let peers: Vec<String> = topology
+                .components
+                .iter()
+                .map(|(c, at)| format!("{c}={at}"))
+                .collect();
+            let peers = peers.join(",");
+            let mut servers = Vec::new();
+            let stop = |servers: &mut Vec<std::process::Child>| {
+                for s in servers.iter_mut() {
+                    let _ = s.kill();
+                    let _ = s.wait();
+                }
+            };
+            for (component, at) in &topology.components {
+                let extra = [
+                    "--moddil-serve".to_string(),
+                    component.clone(),
+                    "--moddil-peers".to_string(),
+                    peers.clone(),
+                ];
+                match run(&extra).spawn() {
+                    Ok(child) => servers.push(child),
+                    Err(e) => {
+                        eprintln!("moddil: starting `{component}`: {e}");
+                        stop(&mut servers);
+                        return ExitCode::FAILURE;
+                    }
+                }
+                // Ready once it accepts a connection.
+                let start = std::time::Instant::now();
+                while std::net::TcpStream::connect(at.as_str()).is_err() {
+                    let ended = servers
+                        .last_mut()
+                        .and_then(|c| c.try_wait().ok().flatten())
+                        .is_some();
+                    if ended || start.elapsed() > std::time::Duration::from_secs(300) {
+                        eprintln!("moddil: `{component}` is not listening at {at}");
+                        stop(&mut servers);
+                        return ExitCode::FAILURE;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+            }
+            let status = run(&["--moddil-peers".to_string(), peers]).status();
+            stop(&mut servers);
+            match status {
+                Ok(s) => code(s),
+                Err(e) => {
+                    eprintln!("moddil: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        _ => {
+            eprintln!(
+                "moddil: the `sim` mode is not built yet: run `single-process` or `processes`"
+            );
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn report_problem(p: &moddil_project::Problem) {

@@ -892,3 +892,61 @@ fn contracts_are_recorded_and_checked() {
     );
     assert!(moddil(&["check"], &dir).status.success());
 }
+
+/// `moddil run --topology` (`dist.topology.1`): a component and the rest of the program, in one
+/// process and in two, the second calling the first over HTTP. The program is `tests/split`.
+#[test]
+fn a_topology_runs_components_in_processes() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-topology");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("src")).expect("a directory");
+    let mods = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../mods");
+    let mods = mods.display().to_string().replace('\\', "/");
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).expect("written");
+    write(
+        "moddil.toml",
+        &format!(
+            "[mod]\nname = \"split\"\nedition = \"2027\"\n\n[[exe]]\nname = \"split\"\n\
+             main = \"src/main.moddil\"\n\n[dependencies]\n\
+             moddil = {{ path = \"{mods}/moddil\" }}\nremote = {{ path = \"{mods}/remote\" }}\n\
+             serde = {{ path = \"{mods}/serde\" }}\n"
+        ),
+    );
+    write("src/lib.moddil", include_str!("split/src/lib.moddil"));
+    write("src/api.moddil", include_str!("split/src/api.moddil"));
+    write("src/main.moddil", include_str!("split/src/main.moddil"));
+    let port = free_port();
+    write(
+        "topology.toml",
+        &format!(
+            "[topology.dev]\nmode = \"single-process\"\n\n[topology.local]\nmode = \"processes\"\n\
+             api = {{ address = \"127.0.0.1:{port}\" }}\n"
+        ),
+    );
+    for topology in ["dev", "local"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+            .args(["run", "--topology", topology])
+            .arg(&dir)
+            .output()
+            .expect("moddil runs");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success(),
+            "{topology}: {stdout}{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(stdout.trim(), "42", "{topology}");
+    }
+    // Told of a peer that is not there, the call goes over the network, and fails.
+    let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+        .arg("run")
+        .arg(&dir)
+        .args([
+            "--",
+            "--moddil-peers",
+            &format!("api=127.0.0.1:{}", free_port()),
+        ])
+        .output()
+        .expect("moddil runs");
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "1");
+}

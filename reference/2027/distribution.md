@@ -43,3 +43,18 @@ recorded again: an operation removed; a parameter added, or of another type; a r
 type; an error added; a field removed or of another type, or added unless it is an `Option`; a
 variant removed or added; or a struct become an enum, or an enum a struct. Adding an operation,
 removing a parameter or an error, and a component with no recorded contract, are not errors.
+
+**dist.topology.1** A mod's `topology.toml` names its **topologies**: each a table
+`[topology.<name>]` with a `mode`, `single-process`, `processes` or `sim`, and, for
+`processes`, each component's address, `<component> = { address = "host:port" }` (`shop.api`
+for `shop::api`). `moddil run --topology <name>` runs the program as the topology says:
+`single-process` as it is; `processes` starts it once for each component, with the arguments
+`--moddil-serve <component>` and `--moddil-peers <component>=<address>,…`, waits until each
+listens on its address, then starts it once more with `--moddil-peers`, and stops the
+components when that run ends. A program reads its role from its arguments:
+`remote::serving(args)` is the port of the component it is to serve, if it is to serve one, which
+`remote::serve_http(listener, serve)` serves, each operation at `POST /<component>/<operation>`
+with the arguments and the reply as the bodies; and `remote::link(args, net, serve)` is the
+`Remote` handler for the rest: `remote::Http` over `net` to the peers, or, with none,
+`remote::Local`. Over HTTP, an answer `400` is `Incompatible`, and no answer or another is
+`Unavailable`.

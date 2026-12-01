@@ -17,6 +17,7 @@ moddil explain file.moddil [item]  # what its derives, wrappers and tagged liter
 moddil run file.moddil             # run `fn main()` natively and print its result (70 on a trap)
 moddil test file.moddil            # run the file's `test` items natively, checking `// =>` values
 moddil run --interp file.moddil    # the same on the MIR interpreter (and `test --interp`)
+moddil run --topology local dir    # its components as topology.toml's `local` says
 moddil build file.moddil [-o out]  # an executable: `main`'s exit code, 70 on a trap
 moddil build --release file.moddil # linked with lld (or mold), with line tables
 moddil build --wasm file.moddil    # name.mjs, name.wasm, moddil-rt.wasm, name.html

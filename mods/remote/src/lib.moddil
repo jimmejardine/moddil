@@ -1,6 +1,7 @@
 //! Calls between components (`dist.remote.1`): the `Remote` effect a component's client
 //! calls through, its errors, the reply that carries a result or an operation's own error, and
-//! `Local`, the handler that runs the components in this process.
+//! `Local`, the handler that runs the components in this process, and `Http`, which calls them
+//! in other processes.
 //!
 //! What crosses is JSON (`moddil/serde`): an operation's arguments as an object, and its reply
 //! as `{"error": "", "value": result}`, or with `error` the name of the operation's error type
@@ -8,6 +9,8 @@
 
 use serde::{DecodeError, Deserialize, Serialize};
 use serde::json::Encoder;
+use net::{Listener, Net, Port};
+use net::http::{self, Handler, Request, Response, Status};
 
 /// Why a call to another component failed, other than by the operation's own errors.
 #[derive(Debug, Clone)]
@@ -132,4 +135,195 @@ pub fn unknown_operation(component: &str, operation: &str) -> RemoteError {
 /// The error for a component the program does not have.
 pub fn unknown_component(component: &str) -> RemoteError {
     RemoteError::Unavailable(fmt"no component `{component}`")
+}
+
+/// Calls each component over HTTP (`dist.topology.1`): `POST /<component>/<operation>` to its
+/// address, with the arguments as the body and the reply as the answer's. An answer `400` is
+/// `Incompatible`; no answer, or another, is `Unavailable`.
+pub struct Http<N> {
+    net: N,
+    /// Each component's name and address (`127.0.0.1:8080`).
+    peers: Vec<(String, String)>,
+}
+
+impl<N: Net> Http<N> {
+    /// Calls the components at `peers`, each a name and an address, over `net`.
+    pub fn new(net: N, peers: Vec<(String, String)>) -> Http<N> {
+        Http { net, peers }
+    }
+}
+
+impl<N: Net> Remote for Http<N> {
+    fn call(&self, component: &str, operation: &str, arguments: String) -> String with suspend, fail(RemoteError) {
+        let mut address = String::new();
+        for (name, at) in &self.peers {
+            if name.as_str() == component {
+                address = at.clone();
+            }
+        }
+        if address.is_empty() {
+            fail(RemoteError::Unavailable(fmt"no address for `{component}`"));
+        }
+        let url = fmt"http://{address}/{component}/{operation}";
+        let answer = with Net = &self.net {
+            try { http::post(url, &arguments, 0)? } catch {
+                e => fail(RemoteError::Unavailable(e.to_string())),
+            }
+        };
+        match answer.status() {
+            Status::Ok         => answer.body().to_string(),
+            Status::BadRequest => fail(RemoteError::Incompatible(answer.body().to_string())),
+            _                  => fail(RemoteError::Unavailable(answer.body().to_string())),
+        }
+    }
+}
+
+/// Answers each `POST /<component>/<operation>` with what `serve` replies, or `400` with why it
+/// cannot.
+struct Endpoint<F> {
+    serve: F,
+}
+
+impl<F: Fn(&str, &str, &str) -> String with fail(RemoteError)> Handler for Endpoint<F> {
+    fn handle(&self, req: &Request) -> Response with suspend {
+        let path = req.path();
+        let (component, operation) = match path.split_once("/") {
+            Some((_, rest)) => match rest.split_once("/") {
+                Some(parts) => parts,
+                None        => return Response::text(Status::NotFound, fmt"no operation at `{path}`"),
+            },
+            None => return Response::text(Status::NotFound, fmt"no operation at `{path}`"),
+        };
+        try { Response::text(Status::Ok, (self.serve)(component, operation, req.body())?) } catch {
+            e => Response::text(Status::BadRequest, e.to_string()),
+        }
+    }
+}
+
+/// Serves calls to this process's components over HTTP, each connection in a task of its own,
+/// until asked to stop: `serve` is the mod's generated `serve`.
+pub fn serve_http<F: Fn(&str, &str, &str) -> String with fail(RemoteError)>(listener: &Listener, serve: F) with suspend, spawn {
+    let app = Endpoint { serve };
+    scope(|s| {
+        loop {
+            select {
+                conn = listener.accept() => {
+                    s.spawn(|| {
+                        try { http::serve_connection(conn, &app)? } catch {
+                            _ => {}
+                        }
+                    });
+                }
+                _ = stop_requested() => break,
+            }
+        }
+    })
+}
+
+/// The peers `moddil run --topology` gives a process (`--moddil-peers api=127.0.0.1:8080,…`):
+/// each component's name and address.
+fn peers(args: &[String]) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    if let Some(list) = flag(args, "--moddil-peers") {
+        let mut rest: &str = &list;
+        loop {
+            let (entry, more) = match rest.split_once(",") {
+                Some((e, m)) => (e, Some(m)),
+                None         => (rest, None),
+            };
+            if let Some((name, at)) = entry.split_once("=") {
+                out.push((name.to_string(), at.to_string()));
+            }
+            match more {
+                Some(m) => rest = m,
+                None    => break,
+            }
+        }
+    }
+    out
+}
+
+/// The whole number `text` is in decimal digits, if it is one.
+fn number(text: &str) -> Option<int> {
+    if text.is_empty() {
+        return None;
+    }
+    let mut n = 0;
+    for c in text.chars() {
+        let d = match c {
+            '0' => 0,
+            '1' => 1,
+            '2' => 2,
+            '3' => 3,
+            '4' => 4,
+            '5' => 5,
+            '6' => 6,
+            '7' => 7,
+            '8' => 8,
+            '9' => 9,
+            _   => return None,
+        };
+        n = n * 10 + d;
+    }
+    Some(n)
+}
+
+/// The value after flag `name` in `args`, if it is given.
+fn flag(args: &[String], name: &str) -> Option<String> {
+    let mut i = 0;
+    while i + 1 < args.len() {
+        if args[i].as_str() == name {
+            return Some(args[i + 1].clone());
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The port this process serves its component on, if `moddil run --topology` started it to
+/// serve one (`--moddil-serve api`): the port of the component's address among its peers.
+pub fn serving(args: &[String]) -> Option<Port> with fail(RemoteError) {
+    let component = match flag(args, "--moddil-serve") {
+        Some(c) => c,
+        None    => return None,
+    };
+    for (name, at) in peers(args) {
+        if name == component {
+            let n = match at.split_once(":") {
+                Some((_, p)) => match number(p) {
+                    Some(n) => n,
+                    None    => fail(RemoteError::Incompatible(fmt"`{at}` has no port")),
+                },
+                None => fail(RemoteError::Incompatible(fmt"`{at}` has no port")),
+            };
+            return Some(try { Port::new(n)? } catch {
+                _ => fail(RemoteError::Incompatible(fmt"`{at}` has no port")),
+            });
+        }
+    }
+    fail(RemoteError::Unavailable(fmt"no address for `{component}`"))
+}
+
+/// The `Remote` handler for this process (`dist.topology.1`): over HTTP to the peers
+/// `moddil run --topology` gives it, or, with none, `serve` in this process.
+pub enum Link<F, N> {
+    /// Every component in this process.
+    Here(Local<F>),
+    /// The components over HTTP.
+    Over(Http<N>),
+}
+
+/// The `Remote` handler `args` choose: [`Link`].
+pub fn link<F: Fn(&str, &str, &str) -> String with fail(RemoteError), N: Net>(args: &[String], net: N, serve: F) -> Link<F, N> {
+    let peers = peers(args);
+    if peers.is_empty() { Link::Here(Local::new(serve)) } else { Link::Over(Http::new(net, peers)) }
+}
+
+impl<F: Fn(&str, &str, &str) -> String with fail(RemoteError), N: Net> Remote for Link<F, N> {
+    fn call(&self, component: &str, operation: &str, arguments: String) -> String with suspend, fail(RemoteError) {
+        match self {
+            Link::Here(l) => l.call(component, operation, arguments)?,
+            Link::Over(h) => h.call(component, operation, arguments)?,
+        }
+    }
 }

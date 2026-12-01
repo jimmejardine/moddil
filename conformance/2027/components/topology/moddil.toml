@@ -1,0 +1,8 @@
+[mod]
+name = "topology_roles"
+edition = "2027"
+
+[dependencies]
+remote = { path = "../../../../mods/remote" }
+net = { path = "../../../../mods/net" }
+serde = { path = "../../../../mods/serde" }

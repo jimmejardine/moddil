@@ -288,6 +288,10 @@ worker = { address = "127.0.0.1:8081" }
 ```
 
 `moddil run --topology <name>` runs it; `sim` runs every component under the simulation handler.
+For `processes` it starts the program once per component and once more for the rest, telling each
+its role and the addresses in its arguments; the program's `main` hands them to
+`remote::serving` and `remote::link`, so it decides how each component's own handlers (its `Db`)
+are made.
 
 ## Staging
 

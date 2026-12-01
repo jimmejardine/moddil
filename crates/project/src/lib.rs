@@ -743,3 +743,56 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[cfg(test)]
 mod tests;
+
+/// A topology of a mod's `topology.toml` (`dist.topology.1`): how its components are run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Topology {
+    /// `single-process`, `processes` or `sim`.
+    pub mode: String,
+    /// Each component's name, as its module's path (`shop::api`), and its address
+    /// (`127.0.0.1:8080`), for `processes`.
+    pub components: Vec<(String, String)>,
+}
+
+/// The topology `name` of `topology.toml` in `dir`: its `[topology.<name>]` table, with `mode`
+/// and, for each component, `<component> = { address = "host:port" }` (`shop.api` for
+/// `shop::api`).
+///
+/// # Errors
+///
+/// Why it cannot be read: no file, no such topology, or a value that is not one.
+pub fn topology(dir: &Path, name: &str) -> Result<Topology, String> {
+    let path = dir.join("topology.toml");
+    let text = fs::read_to_string(&path)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?
+        .replace("\r\n", "\n");
+    let tables = manifest::parse(&text).map_err(|(_, why)| format!("topology.toml: {why}"))?;
+    let header = format!("topology.{name}");
+    let table = tables
+        .iter()
+        .find(|t| t.name == header)
+        .ok_or_else(|| format!("topology.toml has no topology `{name}`"))?;
+    let mut mode = None;
+    let mut components = Vec::new();
+    for pair in &table.pairs {
+        match (pair.key.as_str(), &pair.value) {
+            ("mode", Value::Str(m)) => mode = Some(m.clone()),
+            (component, Value::Table(fields)) => {
+                let address = fields
+                    .iter()
+                    .find(|(k, _)| k == "address")
+                    .map(|(_, v)| v.clone())
+                    .ok_or_else(|| format!("`{component}` in `{header}` has no `address`"))?;
+                components.push((component.replace('.', "::"), address));
+            }
+            (key, _) => return Err(format!("`{key}` in `{header}` is not a topology's key")),
+        }
+    }
+    let mode = mode.ok_or_else(|| format!("`{header}` has no `mode`"))?;
+    if !["single-process", "processes", "sim"].contains(&mode.as_str()) {
+        return Err(format!(
+            "`{header}`'s mode is `single-process`, `processes` or `sim`, not `{mode}`"
+        ));
+    }
+    Ok(Topology { mode, components })
+}

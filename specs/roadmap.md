@@ -256,7 +256,7 @@ XL): on the CPU pool first, then on WebGPU.
 
 **P47. Distributed programs, v0** ([Staging: distributed programs](#staging-distributed-programs);
 XL): the decisions are in [`distribution.md`: v0](distribution.md#v0-the-decisions), and the work
-is P84 to P88, and P89.
+is P85 to P89.
 
 **P48. The browser**: the Hashiverse web client and the game client (XL, after P42).
 
@@ -439,12 +439,9 @@ padding).
 more than linearly with its length (20000 pushes take seconds), which keeps larger data out of
 the tests that run on it.
 
-**P84. The HTTP `Remote` handler and the topology file** (`mods/net`, `crates/moddil`; L): a
-route per operation with JSON bodies, `topology.toml`, and `moddil run --topology <name>`
-running components as separate processes.
-
-**P85. The simulation `Remote` handler** (`mods/sim`; M): every component in one process under
-`moddil/sim`, with latency, loss, partitions and crashes, replayable from a seed.
+**P85. The simulation `Remote` handler** (`mods/sim`, `mods/remote`, `crates/moddil`; M): every
+component in one process under `moddil/sim`, with latency, loss, partitions and crashes,
+replayable from a seed; and `moddil run --topology` running a topology whose mode is `sim`.
 
 **P86. Deadlines, cancellation and retries across components** (`mods/net`, the `Remote`
 handlers; M): a call's deadline sent with it, cancellation crossing to the callee, and
@@ -484,7 +481,7 @@ still sent, before it is removed.
 
 | Stage | Delivers |
 |---|---|
-| **v0** | Layer A: components and placement, the `Remote` effect over in-process, HTTP and simulated handlers, generated contracts checked against the recorded ones, deadlines and retries, `Untrusted` and `Secret`, a minimal topology file (P84 to P89) |
+| **v0** | Layer A: components and placement, the `Remote` effect over in-process, HTTP and simulated handlers, generated contracts checked against the recorded ones, deadlines and retries, `Untrusted` and `Secret`, a minimal topology file (P85 to P89) |
 | **v1** | One binary per component, OCI images, Compose and Kubernetes adapters, skew checking against deployed contracts, the topology's platform keys |
 | **Later** | Nomad and WASI-platform adapters, generated policies, Temporal/Restate workflow handlers, choreographies |
 

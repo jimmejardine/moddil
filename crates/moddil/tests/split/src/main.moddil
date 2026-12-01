@@ -1,0 +1,23 @@
+use moddil::root::{Args, NetRoot};
+use remote::{Remote, RemoteError};
+
+fn main(args: Args, net: NetRoot) -> int {
+    let all = args.all();
+    let port = try { remote::serving(all.as_slice())? } catch {
+        _ => return 2,
+    };
+    match port {
+        Some(p) => {
+            let listener = try { net.listen(p)? } catch {
+                _ => return 3,
+            };
+            remote::serve_http(&listener, |c: &str, o: &str, a: &str| mod::serve(c, o, a)?);
+            0
+        }
+        None => with Remote = remote::link(all.as_slice(), net, |c: &str, o: &str, a: &str| mod::serve(c, o, a)?) {
+            try { mod::api::client().double(21)? } catch {
+                _ => 1,
+            }
+        },
+    }
+}

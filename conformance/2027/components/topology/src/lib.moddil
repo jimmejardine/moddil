@@ -1,0 +1,54 @@
+// covers: dist.topology.1
+
+use net::Conn;
+use net::{Net, NetError};
+use remote::{Remote, RemoteError};
+
+/// A network with nothing on it: `link` with no peers never uses it.
+struct Nowhere {}
+
+impl Net for Nowhere {
+    fn resolve(&self, host: &str) -> String {
+        host.to_string()
+    }
+
+    fn connect(&self, addr: &str, port: int) -> Conn with suspend, fail(NetError) {
+        fail(NetError::new("nowhere"))
+    }
+}
+
+fn strings(xs: &[&str]) -> Vec<String> {
+    xs.iter().map(|x| x.to_string()).collect()
+}
+
+test "the process a topology starts for a component serves it on its address's port" {
+    let args = strings(&["--moddil-serve", "api", "--moddil-peers", "web=127.0.0.1:8080,api=127.0.0.1:8081"]);
+    match remote::serving(args.as_slice())? {
+        Some(port) => {
+            let n: int = port;
+            n
+        }
+        None => 0,
+    }  // => 8081
+}
+
+test "a process given no role serves nothing" {
+    remote::serving(strings(&["--port", "80"]).as_slice())?.is_none()  // => true
+}
+
+test "with no peers, the link runs the components in this process" {
+    let args = strings(&[]);
+    with Remote = remote::link(args.as_slice(), Nowhere {}, |c: &str, o: &str, a: &str| serve(c, o, a)?) {
+        mod::api::client().double(21)?  // => 42
+    }
+}
+
+test "with peers, the link calls them over the network" {
+    let args = strings(&["--moddil-peers", "api=127.0.0.1:8081"]);
+    with Remote = remote::link(args.as_slice(), Nowhere {}, |c: &str, o: &str, a: &str| serve(c, o, a)?) {
+        try { mod::api::client().double(21)? } catch {
+            RemoteError::Unavailable(_) => -1,
+            _                           => -2,
+        }  // => -1
+    }
+}

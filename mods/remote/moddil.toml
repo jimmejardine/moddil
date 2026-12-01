@@ -3,4 +3,5 @@ name = "moddil.com/remote"
 edition = "2027"
 
 [dependencies]
+net = { path = "../net" }
 serde = { path = "../serde" }
