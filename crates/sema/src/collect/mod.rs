@@ -67,13 +67,27 @@ pub(crate) fn derived_base(db: &dyn Db, program: Program) -> (Expansion, Parse) 
         .map(|n| (Src::Prelude, PRELUDE, n))
         .collect();
     let mut paths = Vec::new();
+    let mut files = Vec::new();
     for (f, file) in program.files(db).iter().enumerate() {
         let root = parse(db, file.source).syntax();
         let text = file.source.text(db).as_str();
         items.extend(root.children().map(|n| (Src::File(f as u32), text, n)));
         paths.push(file.module.clone());
+        let remote = program
+            .mods(db)
+            .get(file.mod_ as usize)
+            .is_some_and(|m| m.deps.iter().any(|(n, _)| n == "remote"));
+        files.push(crate::components::File {
+            index: f as u32,
+            mod_: file.mod_,
+            module: &file.module,
+            root,
+            remote,
+        });
     }
-    let expansion = derive::expand(items.into_iter(), &paths);
+    let mut expansion = derive::expand(items.into_iter(), &paths);
+    // The components' clients and servers (`dist.remote.1`).
+    crate::components::expand(&files, &mut expansion);
     let parse = moddil_syntax::parse(&expansion.text);
     (expansion, parse)
 }
@@ -438,7 +452,9 @@ impl Collector<'_> {
     /// Declares `name` in module `module` (E0103 if the module already has the name).
     fn declare(&mut self, src: Src, name: &str, def: Def, vis: Vis, range: TextRange) {
         // Of derived code, only the items a wrapped function's expansion names have names.
-        if name.is_empty() || (src == Src::Derived && !name.starts_with("__")) {
+        if name.is_empty()
+            || (src == Src::Derived && !name.starts_with("__") && !self.reporter.named(range))
+        {
             return;
         }
         let m = &mut self.tree.modules[self.module as usize];
@@ -683,6 +699,7 @@ impl Collector<'_> {
                 && !self.stub_trait(&tr)
                 && self.derive_fn(&tr).is_none()
                 && self.derive_for_of(node.text_range()).is_none()
+                && !self.reporter.component_code(node.text_range())
             {
                 continue;
             }

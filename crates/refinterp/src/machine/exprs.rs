@@ -899,6 +899,40 @@ impl Machine<'_> {
         {
             return self.context_head(&c);
         }
+        // A block's value, its tail, outside a function's body: the context of the block, or of
+        // the `if` it is a branch of.
+        if parent.kind() == K::BLOCK
+            && let Some(outer) = parent.parent()
+            && outer.kind() != K::FN_ITEM
+            && parent
+                .children()
+                .filter_map(ast::Expr::cast)
+                .last()
+                .is_some_and(|x| *x.syntax() == *node)
+            && !parent
+                .child_tokens()
+                .any(|t| t.kind() == K::SEMI && t.text_range().start > node.text_range().end)
+        {
+            let mut at = if outer.kind() == K::IF_EXPR {
+                outer
+            } else {
+                parent
+            };
+            // An `else if`'s value is the outer `if`'s.
+            while let Some(p) = at.parent().filter(|p| p.kind() == K::IF_EXPR) {
+                at = p;
+            }
+            return self.context_head(&at);
+        }
+        // A template's `[f]: e` (`comptime.template.inline.1`): field `f`'s type, as its struct
+        // declares it.
+        if parent.kind() == K::REFLECTED_FIELD_INIT {
+            let name = parent.children().find_map(ast::Expr::cast)?;
+            let (key, v, i) = self.reflected_of(name.syntax())?;
+            let adt = self.program.adts.get(&key)?;
+            let ty = adt.variants.get(v)?.types.get(i)?.clone()?;
+            return Some(self.program.head_in(adt.module, &ty));
+        }
         let (ty, module) = match parent.kind() {
             K::LET_STMT => (
                 parent.children().find_map(ast::Type::cast)?,

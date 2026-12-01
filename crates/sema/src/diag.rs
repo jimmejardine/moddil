@@ -341,6 +341,9 @@ codes! {
     E0706 = "invalid placement",
     /// A component's code needing an effect its placement may not use (`dist.placement.1`).
     E0707 = "effect not allowed in this placement",
+    /// A component's code calling another component's function directly, not through its
+    /// client (`dist.client.1`).
+    E0708 = "call to another component",
     /// A `match` arm no value can reach.
     W0201 = "unreachable pattern",
     /// Valid Moddil that this implementation does not support yet.

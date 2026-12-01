@@ -15,6 +15,17 @@ pub fn decode<T: Deserialize>(text: &str) -> T with fail(DecodeError) {
     T::deserialize(Decoder { value })?
 }
 
+/// Decodes member `name` of the object `text` is as a `T`, validating it.
+pub fn decode_field<T: Deserialize>(text: &str, name: &str) -> T with fail(DecodeError) {
+    let mut p = Parser { text: String::from_str(text), at: 0 };
+    let value = p.value()?;
+    p.space();
+    if p.at < p.text.len() {
+        fail(p.error("text after the value"));
+    }
+    Decoder { value }.field::<T>(name)?
+}
+
 /// Encodes `value`.
 pub fn encode<T: Serialize>(value: &T) -> String {
     let mut out = Encoder { text: String::new(), fresh: true };

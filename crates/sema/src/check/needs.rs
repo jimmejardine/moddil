@@ -84,7 +84,11 @@ pub(crate) fn inferred(items: &ItemTree, i: u32) -> bool {
         Container::Impl(k) => items.impls[k as usize].trait_ref.is_none(),
         Container::Trait(_) => false,
     };
-    f.src.is_file() && f.has_body && f.vis != Vis::Pub && container && !items.is_main(i)
+    (f.src.is_file() || f.component_code)
+        && f.has_body
+        && f.vis != Vis::Pub
+        && container
+        && !items.is_main(i)
 }
 
 /// `ts` in the canonical order of an effect set, each once.

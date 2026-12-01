@@ -1,0 +1,23 @@
+#![component(server)]
+
+// covers: dist.remote.1
+
+use serde::{Deserialize, Serialize};
+use mod::Db;
+
+/// What `checked` fails with: it crosses typed.
+#[derive(Serialize, Deserialize)]
+pub struct NotFound {
+    pub key: int,
+}
+
+pub fn lookup(key: int) -> int with db: Db {
+    db.get(key)
+}
+
+pub fn checked(key: int) -> int with db: Db, fail(NotFound) {
+    if key < 0 {
+        fail(NotFound { key });
+    }
+    db.get(key)
+}

@@ -13,3 +13,23 @@ or app on a user's machine), `server` (answers requests), `worker` (does work it
 use it as an effect; without it, every placement's may. A function of a component that needs an
 effect its placement is not among, itself or through the functions it calls, is an error (E0707).
 `moddil/fs`'s `Fs` is `#[placement(server, worker, edge, peer)]`: a `client` reads no files.
+
+**dist.remote.1** A mod whose components are called remotely depends on `moddil/remote` (as
+`remote`) and `moddil/serde` (as `serde`). For each component other than a `client`, its
+**operations** are its `pub fn`s with a body: their parameters, result and errors must be
+`Serialize` and `Deserialize`. The component has a `pub struct Client` and a
+`pub fn client() -> Client`, and `Client` has a method for each operation, with the operation's
+parameters after `&self`. The method sends its arguments, as JSON, through the
+`remote::Remote` effect's `call(component, operation, arguments)`, the component named by its
+module's path in its mod. It needs `Remote` and `suspend`, and fails with `remote::RemoteError`
+(`Timeout`, `Unavailable(why)`, `Incompatible(why)` or `Cancelled`) as well as with the
+operation's own errors, which come back as the operation failed with them. The mod's root module
+has a `pub(mod) fn serve(component, operation, arguments) -> String`, which runs an operation for
+its JSON arguments and gives the reply; an unknown component or operation, or arguments that do
+not decode, fail with `Incompatible`. `remote::Local::new(f)` is a `Remote` that answers every
+call with `f`, as `|c, o, a| serve(c, o, a)?` does in one process: the values are still encoded
+and decoded.
+
+**dist.client.1** A component's code calls another component's operations through its client,
+`mod::api::client().op(…)`, never directly (E0708); a module inside a component is part of it,
+and calls its functions directly.

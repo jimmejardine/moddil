@@ -11,6 +11,7 @@
 #[macro_use]
 mod kinds;
 pub mod ast;
+mod components;
 mod doc;
 mod expected;
 mod grammar;
@@ -19,6 +20,7 @@ mod parser;
 mod text;
 mod tree;
 
+pub use components::{ComponentCode, component_code, serve_code};
 pub use doc::{DocExample, doc_examples, doc_links};
 pub use expected::{Expected, Runner, expected};
 pub use kinds::SyntaxKind;

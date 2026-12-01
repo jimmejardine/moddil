@@ -12,6 +12,40 @@ use super::{Checker, index};
 use crate::Callee;
 
 impl Checker<'_> {
+    /// A component's code calls another component's functions only through its client
+    /// (`dist.client.1`): E0708 for a direct call.
+    fn across_components(&mut self, func: u32, range: TextRange) {
+        use super::placement::component_of;
+        let here = match self.owner.owner() {
+            Item::Fn(f) => self.items.fns[f as usize].module,
+            Item::Test(t) => self.items.tests[t as usize].module,
+            _ => return,
+        };
+        let callee = &self.items.fns[func as usize];
+        if !callee.src.is_file() {
+            return;
+        }
+        let (Some((mine, _)), Some((theirs, _))) = (
+            component_of(self.items, here),
+            component_of(self.items, callee.module),
+        ) else {
+            return;
+        };
+        if mine == theirs {
+            return;
+        }
+        let path = self.items.modules[theirs as usize].path.join("::");
+        let name = callee.name.clone();
+        self.report(
+            Code::E0708,
+            range,
+            format!(
+                "`{name}` is another component's: call it through its client, \
+                 `{path}::client().{name}(…)`"
+            ),
+        );
+    }
+
     /// The parameter types and return type of `sig` with type arguments `args`, after bounds on
     /// the arguments are recorded for checking.
     pub(super) fn instantiate_sig(
@@ -20,6 +54,7 @@ impl Checker<'_> {
         args: &[Ty],
         range: TextRange,
     ) -> (Vec<Ty>, Ty) {
+        self.across_components(func, range);
         let sig: &FnSig = &self.items.fns[func as usize];
         let params: Vec<Ty> = sig.params.iter().map(|p| p.ty.subst(args)).collect();
         let mut ret = sig.ret.subst(args);

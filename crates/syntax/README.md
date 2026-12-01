@@ -42,6 +42,9 @@ parse.tree();       // the typed AST (`ast::SourceFile`)
   `ERROR` node, and lists and blocks resume at `;`, `}`, closing delimiters and item keywords. One
   error per position. Every loop makes progress, so the parser always finishes.
 - **Typed AST** (`src/ast.rs`): views over the tree with accessors that return `Option`.
+- **Components' code** (`src/components.rs`): the client, `__serve` and `serve` a component's
+  module makes (`dist.remote.1`), written as source from its syntax, so the compiler and the
+  reference interpreter add the same code.
 
 ## How the parser is kept in step with the grammar
 

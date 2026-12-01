@@ -201,7 +201,7 @@ impl Machine<'_> {
 
     /// The field a reflected name `node` stands for, with the variant it is of: the type's key,
     /// the variant's index (0 for a struct) and the field's.
-    fn reflected_of(&self, node: &SyntaxNode) -> Option<(String, usize, usize)> {
+    pub(super) fn reflected_of(&self, node: &SyntaxNode) -> Option<(String, usize, usize)> {
         if node.kind() != K::PATH_EXPR {
             return None;
         }

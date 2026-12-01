@@ -32,6 +32,12 @@ pub(crate) struct Expansion {
     /// For each impl, in order: its range in `text`, and the source and range of the `derive`
     /// attribute it comes from.
     pub origins: Vec<(TextRange, Src, TextRange)>,
+    /// The ranges of the items whose names are declared: a component's client and `serve`
+    /// (`dist.remote.1`). Other derived items are named only for the compiler's own use.
+    pub named: Vec<TextRange>,
+    /// The ranges of the items a component's code is (`dist.remote.1`): kept, though they are
+    /// impls no derive wrote.
+    pub components: Vec<TextRange>,
 }
 
 /// The name of the hidden `type` item a refinement written in a type at `range` of its file is

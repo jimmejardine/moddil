@@ -1,0 +1,135 @@
+//! Calls between components (`dist.remote.1`): the `Remote` effect a component's client
+//! calls through, its errors, the reply that carries a result or an operation's own error, and
+//! `Local`, the handler that runs the components in this process.
+//!
+//! What crosses is JSON (`moddil/serde`): an operation's arguments as an object, and its reply
+//! as `{"error": "", "value": result}`, or with `error` the name of the operation's error type
+//! and `value` the error.
+
+use serde::{DecodeError, Deserialize, Serialize};
+use serde::json::Encoder;
+
+/// Why a call to another component failed, other than by the operation's own errors.
+#[derive(Debug, Clone)]
+pub enum RemoteError {
+    /// No answer came in time.
+    Timeout,
+    /// The component could not be reached, or has no such operation.
+    Unavailable(String),
+    /// The two sides do not agree on what crosses: a value that does not decode.
+    Incompatible(String),
+    /// The call was cancelled.
+    Cancelled,
+}
+
+impl Display for RemoteError {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        match self {
+            RemoteError::Timeout           => out.write_str("timed out"),
+            RemoteError::Unavailable(why)  => out.write_str(&fmt"unavailable: {why}"),
+            RemoteError::Incompatible(why) => out.write_str(&fmt"incompatible: {why}"),
+            RemoteError::Cancelled         => out.write_str("cancelled"),
+        }
+    }
+}
+
+/// Calling another component: operation `operation` of component `component`, given its
+/// arguments as JSON, gives its reply as JSON.
+pub trait Remote {
+    fn call(&self, component: &str, operation: &str, arguments: String) -> String with suspend, fail(RemoteError);
+}
+
+/// The components of this process, called directly: `serve` is the program's generated
+/// `serve(component, operation, arguments)`, called where the components' own effects are
+/// installed.
+pub struct Local<F> {
+    serve: F,
+}
+
+impl<F> Local<F> {
+    pub fn new(serve: F) -> Local<F> {
+        Local { serve }
+    }
+}
+
+impl<F: Fn(&str, &str, &str) -> String with fail(RemoteError)> Remote for Local<F> {
+    fn call(&self, component: &str, operation: &str, arguments: String) -> String with suspend, fail(RemoteError) {
+        (self.serve)(component, operation, &arguments)?
+    }
+}
+
+/// A reply to send: `error` empty for a result.
+struct Sent<T> {
+    error: String,
+    value: T,
+}
+
+impl<T: Serialize> Serialize for Sent<T> {
+    fn serialize(&self, out: &mut Encoder) {
+        out.begin_object();
+        out.key("error");
+        out.text(&self.error);
+        out.key("value");
+        self.value.serialize(out);
+        out.end_object();
+    }
+}
+
+/// `text` decoded as a `T`, or `Incompatible`.
+fn decoded<T: Deserialize>(text: &str) -> T with fail(RemoteError) {
+    try { serde::json::decode::<T>(text)? } catch {
+        e => fail(RemoteError::Incompatible(e.reason().to_string())),
+    }
+}
+
+/// An operation's arguments, as its component's server decodes them.
+pub fn arguments<T: Deserialize>(text: &str) -> T with fail(RemoteError) {
+    decoded::<T>(text)?
+}
+
+/// The reply that carries result `value`.
+pub fn ok<T: Serialize>(value: T) -> String {
+    serde::json::encode(&Sent { error: String::new(), value })
+}
+
+/// The reply of an operation that gives no value.
+pub fn done() -> String {
+    serde::json::encode(&Sent { error: String::new(), value: 0 })
+}
+
+/// The reply that carries the operation's error `value`, of the type named `error`.
+pub fn failed<T: Serialize>(error: &str, value: T) -> String {
+    serde::json::encode(&Sent { error: error.to_string(), value })
+}
+
+/// Member `name` of reply `text`, as a `T`, or `Incompatible`.
+fn member<T: Deserialize>(text: &str, name: &str) -> T with fail(RemoteError) {
+    try { serde::json::decode_field::<T>(text, name)? } catch {
+        e => fail(RemoteError::Incompatible(e.reason().to_string())),
+    }
+}
+
+/// The name of the error type reply `text` carries, or empty for a result.
+pub fn error_of(text: &str) -> String with fail(RemoteError) {
+    member::<String>(text, "error")?
+}
+
+/// The value reply `text` carries, as a `T`.
+pub fn value_of<T: Deserialize>(text: &str) -> T with fail(RemoteError) {
+    member::<T>(text, "value")?
+}
+
+/// The error for a reply whose error type the operation does not list.
+pub fn unknown_error(name: &str) -> RemoteError {
+    RemoteError::Incompatible(fmt"an error of type `{name}`, which the operation does not list")
+}
+
+/// The error for an operation component `component` does not have.
+pub fn unknown_operation(component: &str, operation: &str) -> RemoteError {
+    RemoteError::Unavailable(fmt"`{component}` has no operation `{operation}`")
+}
+
+/// The error for a component the program does not have.
+pub fn unknown_component(component: &str) -> RemoteError {
+    RemoteError::Unavailable(fmt"no component `{component}`")
+}

@@ -380,6 +380,9 @@ pub struct FnSig {
     /// For a trait's method with contracts: its hidden functions, which each impl's method calls
     /// (`contract.trait.1`).
     pub contract_fns: Option<ContractFns>,
+    /// Whether it is a component's generated code (`dist.remote.1`), whose private functions'
+    /// effects are inferred as a file's are.
+    pub component_code: bool,
     /// Whether it is a const item (`const N: T = e;`), kept as a function with no parameters
     /// whose body is the initialiser: a use of `N` calls it, and its value is computed when
     /// compiling.
@@ -489,6 +492,7 @@ impl FnSig {
             refine: None,
             contract: None,
             contract_fns: None,
+            component_code: false,
             vis,
             module,
             deriver: None,

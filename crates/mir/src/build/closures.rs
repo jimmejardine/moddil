@@ -58,6 +58,24 @@ impl Builder<'_> {
         }
     }
 
+    /// The type of argument `e` as [`Builder::operand`] passes it: after its conversion, if it
+    /// has one.
+    fn passed_ty(&mut self, e: ExprId) -> Ty {
+        if self.unit_conv(e).is_some() {
+            return self.ty(e);
+        }
+        if let Some(w) = self.types.wrapped(e).cloned() {
+            return w;
+        }
+        if let Some(target) = self.coercion(e) {
+            return target;
+        }
+        if let Some((_, to)) = self.types.deref_coercion(e).cloned() {
+            return to;
+        }
+        self.ty(e)
+    }
+
     /// Whether call `e` calls a closure (or a value of a type bounded by a closure trait): its
     /// callee is a closure trait's method, and it is not named by a path.
     pub(super) fn closure_call(&self, e: ExprId, callee: ExprId) -> Option<u32> {
@@ -108,7 +126,9 @@ impl Builder<'_> {
             Operand::Const(Const::Unit)
         } else {
             let ops = self.operands(args);
-            let tys: Vec<Ty> = args.iter().map(|&a| self.ty(a)).collect();
+            // Each argument's type as it is passed: converted, where it is (a `&String` passed
+            // as a `&str`, `type.deref.coerce.1`).
+            let tys: Vec<Ty> = args.iter().map(|&a| self.passed_ty(a)).collect();
             let t = self.temp(Ty::tuple(tys));
             self.cfg
                 .assign(t, Rvalue::Aggregate(AggregateKind::Tuple, ops));

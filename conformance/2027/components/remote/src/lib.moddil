@@ -1,0 +1,32 @@
+// covers: dist.remote.1, dist.client.1
+
+use remote::{Local, Remote, RemoteError};
+
+/// A store only servers and workers reach.
+#[placement(server, worker)]
+pub trait Db {
+    fn get(&self, key: int) -> int;
+}
+
+struct Fixed {
+    value: int,
+}
+
+impl Db for Fixed {
+    fn get(&self, key: int) -> int {
+        self.value + key
+    }
+}
+
+test "a component's operations, called through its client and the in-process handler" {
+    let store = Fixed { value: 10 };
+    with Db = store {
+        with Remote = Local::new(|c: &str, o: &str, a: &str| serve(c, o, a)?) {
+            web::total(5)?  // => 15
+            ;
+            web::found(3)?  // => "3: 13"
+            ;
+            web::found(-1)?  // => "not found: -1"
+        }
+    }
+}

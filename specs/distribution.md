@@ -55,7 +55,7 @@ pub fn send_receipt(order: OrderId) with Email { … }
 
 // src/web.moddil
 #![component(client)]
-… api::checkout(cart) …   // here: with Remote, suspend, fail(RemoteError | CheckoutError)
+… mod::api::client().checkout(cart) …   // with Remote, suspend, fail(RemoteError | CheckoutError)
 ```
 
 - The three modules above are separate files, shown together ([`modules.md`: Mods and modules](modules.md#mods-and-modules)).
@@ -224,7 +224,7 @@ its concrete choices.
 | Question | v0's answer | Why |
 |---|---|---|
 | What a component is | A **module**: `#![component(server)]` at the top of its file | One program, many topologies; deploying a component on its own is v1's concern |
-| How a call becomes remote | A **generated trait** per component, called through the `Remote` effect | In one process, over the network and in simulation, the same code runs under a different handler |
+| How a call becomes remote | A **generated client** per component, `api::client().checkout(cart)`, calling through the `Remote` effect | In one process, over the network and in simulation, the same code runs under a different handler |
 | Wire format | **JSON with a recorded schema**, through `moddil/serde` | Readable, and already derived; a binary format can come once there is a need for one |
 | Transport | **HTTP** over `moddil/net`, beside in-process and simulated | Components run as separate processes from the start; one binary per component is v1 |
 | Placement checks | **Effects per placement**, errors | The effect checker already knows each function's effects |
@@ -238,16 +238,19 @@ a compile error:
 - `server` and `worker`: no browser-only effects;
 - `peer`: both sets of rules, as it is both.
 
-**The generated trait.** For a component `api`, the compiler generates `trait Api`: a method for
-each operation, taking its arguments and failing with `RemoteError` as well as the operation's own
-errors. Arguments, results and errors are `Serialize + Deserialize` (checked).
-- From another component, `api::checkout(cart)` is a call through the `Remote` effect's handler
-  for `Api`, so the caller lists `Remote` and the errors.
+**The client.** For a component `api`, the compiler generates `api::Client` and `api::client()`:
+a method for each operation, taking its arguments and failing with `RemoteError` as well as the
+operation's own errors, and `api`'s side, which runs an operation for its encoded arguments. The
+mod's root module gets `serve(component, operation, arguments)`, which a handler calls.
+Arguments, results and errors are `Serialize + Deserialize` (checked).
+- From another component, `api::client().checkout(cart)` is a call through the `Remote` effect,
+  so the caller lists `Remote` and the errors. Calling `api::checkout` directly is an error.
 - Inside the component it is an ordinary call.
+- The client is a value, not a trait, so the call says it crosses components.
 
 **`Remote` handlers**, chosen by the topology:
-- **In-process:** a direct call. Debug builds still encode and decode each value, so a contract
-  bug shows up without a network.
+- **In-process:** `remote::Local`, around the generated `serve`. It still encodes and decodes each
+  value, so a contract bug shows up without a network.
 - **HTTP:** a route per operation, the arguments and the result as JSON bodies.
 - **Simulation:** over `moddil/sim`'s network, with latency, loss, partitions and crashes,
   replayable from a seed.

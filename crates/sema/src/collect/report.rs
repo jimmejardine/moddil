@@ -61,6 +61,22 @@ impl<'a> Reporter<'a> {
             .and_then(|&(_, s, attr)| s.is_file().then_some(attr))
     }
 
+    /// Whether the derived item at `range` is a component's code (`dist.remote.1`).
+    pub(super) fn component_code(&self, range: TextRange) -> bool {
+        self.expansion
+            .components
+            .iter()
+            .any(|r| r.start <= range.start && range.end <= r.end)
+    }
+
+    /// Whether the derived item at `range` has its name declared (`dist.remote.1`).
+    pub(super) fn named(&self, range: TextRange) -> bool {
+        self.expansion
+            .named
+            .iter()
+            .any(|r| r.start <= range.start && range.end <= r.end)
+    }
+
     /// For an item in the derived source: the source its `derive` attribute is in, and where.
     pub(super) fn origin_src(&self, range: TextRange) -> Option<(Src, TextRange)> {
         self.expansion

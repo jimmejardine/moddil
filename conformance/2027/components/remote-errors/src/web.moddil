@@ -1,0 +1,8 @@
+#![component(client)]
+
+// covers: dist.client.1
+
+// Another component's function is called through its client, never directly.
+pub fn direct(n: int) -> int {
+    mod::api::double(n)  //~ E0708
+}

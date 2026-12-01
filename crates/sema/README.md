@@ -67,6 +67,9 @@ followed by `// =>` on its line is marked as **observed**, so the test harness s
   [`specs/resources.md`](../../specs/resources.md), but checked on MIR (`moddil-mir`), where the
   control-flow graph makes moves and drops precise.
 - **Capabilities:** mod ceilings and root capabilities.
+- **Components:** each component's placement and the effects it allows (`check/placement.rs`),
+  its generated client and `serve` added to the derived source (`components.rs`), and calls
+  across components only through a client (E0708).
 
 Query-based (Salsa), so the language server and agents get check-only results fast
 ([`specs/compiler.md`: Compiler architecture](../../specs/compiler.md#compiler-architecture)).

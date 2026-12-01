@@ -1,0 +1,23 @@
+// covers: type.deref.coerce.1, expr.closure.call.1
+
+struct Holder<F> {
+    f: F,
+}
+
+impl<F: Fn(&str) -> int> Holder<F> {
+    fn run(&self, s: String) -> int {
+        (self.f)(&s)
+    }
+}
+
+fn apply<F: Fn(&str) -> int>(f: F, s: &String) -> int {
+    f(s)
+}
+
+test "deref coercion into a closure call" {
+    let s = "hello".to_string();
+    apply(|x: &str| x.len(), &s)  // => 5
+    ;
+    let h = Holder { f: |x: &str| x.len() };
+    h.run("abc".to_string())  // => 3
+}

@@ -183,8 +183,15 @@ impl Collector<'_> {
             refine: None,
             contract: None,
             contract_fns: None,
+            component_code: src == Src::Derived && self.reporter.component_code(node.text_range()),
             vis: match (src, container) {
                 (Src::File(_), Container::Free | Container::Impl(_)) => super::vis_of(node),
+                // A component's code has the visibility it is written with (`dist.remote.1`).
+                (Src::Derived, Container::Free | Container::Impl(_))
+                    if self.reporter.component_code(node.text_range()) =>
+                {
+                    super::vis_of(node)
+                }
                 _ => crate::items::Vis::Pub,
             },
             module: self.module,

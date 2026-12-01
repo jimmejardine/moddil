@@ -157,6 +157,7 @@ pub fn run_tests(text: &str) -> Option<Vec<TestRun>> {
 ///
 /// `None` if the program could not run (see [`run_tests`]).
 pub fn run_program(files: Vec<SourceSpec>, mods: Vec<ModSpec>) -> Option<Vec<TestRun>> {
+    let files = with_components(files, &mods);
     let program = std::thread::Builder::new()
         .stack_size(1 << 30)
         .spawn(move || Program::new(&files, &mods))
@@ -175,6 +176,39 @@ pub fn run_program(files: Vec<SourceSpec>, mods: Vec<ModSpec>) -> Option<Vec<Tes
             .collect();
         running.into_iter().map(|h| h.ok()?.join().ok()).collect()
     })
+}
+
+/// `files` with the code of their components (`dist.remote.1`) appended: each component's
+/// client and `__serve`, and the root module's `serve`, in a mod that depends on `remote`.
+fn with_components(mut files: Vec<SourceSpec>, mods: &[ModSpec]) -> Vec<SourceSpec> {
+    let remote = |m: u32| {
+        mods.get(m as usize)
+            .is_some_and(|d| d.deps.iter().any(|(n, _)| n == "remote"))
+    };
+    let mut components: Vec<(u32, String)> = Vec::new();
+    for file in files.iter_mut().filter(|f| remote(f.mod_)) {
+        let root = moddil_syntax::parse(&file.text).syntax();
+        let Some(code) = moddil_syntax::component_code(&root, &file.module) else {
+            continue;
+        };
+        for (item, _) in &code.items {
+            file.text.push('\n');
+            file.text.push_str(item);
+        }
+        components.push((file.mod_, file.module.join("::")));
+    }
+    for file in files.iter_mut().filter(|f| f.module.is_empty()) {
+        let mine: Vec<String> = components
+            .iter()
+            .filter(|(m, _)| *m == file.mod_)
+            .map(|(_, c)| c.clone())
+            .collect();
+        if !mine.is_empty() {
+            file.text.push('\n');
+            file.text.push_str(&moddil_syntax::serve_code(&mine));
+        }
+    }
+    files
 }
 
 /// Leaving an expression other than by producing its value.
