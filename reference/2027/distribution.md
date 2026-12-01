@@ -20,7 +20,7 @@ effect its placement is not among, itself or through the functions it calls, is 
 `Serialize` and `Deserialize`. The component has a `pub struct Client` and a
 `pub fn client() -> Client`, and `Client` has a method for each operation, with the operation's
 parameters after `&self`. The method sends its arguments, as JSON, through the
-`remote::Remote` effect's `call(component, operation, arguments)`, the component named by its
+`remote::Remote` effect's `call(component, operation, arguments, deadline)`, the component named by its
 module's path in its mod. It needs `Remote` and `suspend`, and fails with `remote::RemoteError`
 (`Timeout`, `Unavailable(why)`, `Incompatible(why)` or `Cancelled`) as well as with the
 operation's own errors, which come back as the operation failed with them. The mod's root module
@@ -67,3 +67,16 @@ in 1000: a lost request or reply is a `Timeout` after a second, the operation ha
 the reply. `crash(c)` makes calls to component `c` `Unavailable` until `restart(c)`, and
 `partition(c)` makes them `Timeout` until `heal(c)`. The times and losses are drawn from `seed`
 and time is the runtime's, so the same seed gives the same run.
+
+**dist.deadline.1** `client().within(d)` is a client whose calls have the deadline `d`: a call
+gets its answer within `d`, or fails with `Timeout`, and the operation is cancelled once `d` has
+passed. `remote::Local` runs the operation in the caller's task, so cancelling the caller cancels
+it. Over HTTP the deadline goes with the request (`?deadline=<ms>`), the caller waits no longer,
+and the server runs the operation in a scope that is cancelled when the deadline passes
+([task.cancel.1](concurrency.md)). `remote::Simulated` counts the messages' times against it.
+
+**dist.retry.1** An operation marked `#[idempotent]` may be retried. `client().retries(n)` is a
+client whose calls to such an operation are tried up to `n` more times while they fail with
+`Timeout` or `Unavailable`, waiting `remote::backoff(i)` before try `i + 1` (50 milliseconds,
+doubled for each try after the first, up to five seconds). A call to any other operation is tried
+once. There is no fire-and-forget: every call waits for its answer.

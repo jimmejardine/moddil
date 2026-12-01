@@ -257,9 +257,10 @@ Arguments, results and errors are `Serialize + Deserialize` (checked).
 
 **Failures, deadlines and retries.**
 - `RemoteError` is `Timeout`, `Unavailable`, `Incompatible` or `Cancelled`.
-- A call's deadline goes with the request, and cancelling the caller's scope cancels the callee's.
-- An operation marked `#[idempotent]` may be retried, by a policy written at the call or in the
-  topology. There is no fire-and-forget.
+- A call's deadline goes with the request, and cancelling the caller's scope cancels the callee's:
+  `api::client().within(d)`.
+- An operation marked `#[idempotent]` may be retried, by a policy written at the call
+  (`api::client().retries(3)`) or in the topology. There is no fire-and-forget.
 
 **Contracts.**
 - Each component's schema (its operations, and their types' fields and defaults) is generated into

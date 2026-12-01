@@ -52,7 +52,7 @@ fn passes(dir: &str, how: Option<&str>) {
 
 /// The projects that use `moddil/sim`, whose cells assume one task at a time: the parallel
 /// runtime refuses them.
-const ONE_TASK_AT_A_TIME: &[&str] = &["mods/sim/tests", "tour/shorty"];
+const ONE_TASK_AT_A_TIME: &[&str] = &["mods/sim/tests", "mods/remote/tests", "tour/shorty"];
 
 /// For each project, a module of four tests: natively, natively under the parallel runtime, on
 /// the interpreter and as WASM.
@@ -133,6 +133,7 @@ projects! {
     num => "mods/num/tests",
     rand => "mods/rand/tests",
     reflect => "mods/reflect/tests",
+    remote => "mods/remote/tests",
     regex => "mods/regex/tests",
     runtime => "mods/runtime/tests",
     serde => "mods/serde/tests",

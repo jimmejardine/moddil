@@ -256,7 +256,7 @@ XL): on the CPU pool first, then on WebGPU.
 
 **P47. Distributed programs, v0** ([Staging: distributed programs](#staging-distributed-programs);
 XL): the decisions are in [`distribution.md`: v0](distribution.md#v0-the-decisions), and the work
-is P86 to P89.
+is P87 to P90.
 
 **P48. The browser**: the Hashiverse web client and the game client (XL, after P42).
 
@@ -439,10 +439,6 @@ padding).
 more than linearly with its length (20000 pushes take seconds), which keeps larger data out of
 the tests that run on it.
 
-**P86. Deadlines, cancellation and retries across components** (`mods/net`, the `Remote`
-handlers; M): a call's deadline sent with it, cancellation crossing to the callee, and
-`#[idempotent]` operations retried by a policy.
-
 **P87. `Untrusted<T>` and `Secret<T>`** (`crates/sema`, the prelude; L): what arrives from a
 `client` or `peer` untrusted until validated; a `Secret` never crossing to a `client`, with no
 `Display` or `Debug` output.
@@ -454,6 +450,12 @@ its tests run in CI under every topology mode.
 an absent member as `None` for an `Option` field, or as a field's default, so a field can be
 added without breaking a component's contract (`dist.contract.1`); and a field marked deprecated,
 still sent, before it is removed.
+
+**P90. Retry policies in the topology, and cancellation over HTTP** (`crates/project`,
+`crates/moddil`, `mods/remote`, `mods/net`; M): a topology's default deadline and retries for each
+component's calls (`dist.retry.1` takes them only at the call), passed to the program as
+`remote::link` reads its peers; and a caller cancelled before its deadline cancelling the
+operation over HTTP, as the deadline does (`dist.deadline.1`), through the connection's closing.
 
 ## Known limits, with no package yet
 - ThreadSanitizer cannot follow tasks yet: on coroutines' stacks it crashes in
@@ -477,7 +479,7 @@ still sent, before it is removed.
 
 | Stage | Delivers |
 |---|---|
-| **v0** | Layer A: components and placement, the `Remote` effect over in-process, HTTP and simulated handlers, generated contracts checked against the recorded ones, deadlines and retries, `Untrusted` and `Secret`, a minimal topology file (P86 to P89) |
+| **v0** | Layer A: components and placement, the `Remote` effect over in-process, HTTP and simulated handlers, generated contracts checked against the recorded ones, deadlines and retries, `Untrusted` and `Secret`, a minimal topology file (P87 to P90) |
 | **v1** | One binary per component, OCI images, Compose and Kubernetes adapters, skew checking against deployed contracts, the topology's platform keys |
 | **Later** | Nomad and WASI-platform adapters, generated policies, Temporal/Restate workflow handlers, choreographies |
 

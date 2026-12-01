@@ -658,6 +658,9 @@ fn fn_attrs(node: &SyntaxNode, src: Src, ds: &mut Vec<Diagnostic>) -> FnAttrs {
             a.around.push(attr.text_range());
         } else if path == ["intrinsic"] && input.is_none() && src == Src::Prelude {
             a.intrinsic = true;
+        } else if path == ["idempotent"] && input.is_none() && src.is_file() {
+            // A component's operation that may be retried (`dist.retry.1`): its client's
+            // generated code reads it.
         } else {
             ds.push(Diagnostic::unsupported(attr.text_range(), "this attribute"));
         }

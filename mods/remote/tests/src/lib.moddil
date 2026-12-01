@@ -1,0 +1,39 @@
+//! `moddil/remote` over `moddil/sim`'s network, whose cells assume one task at a time: the
+//! parallel runtime refuses it, so this is not a conformance test.
+
+use remote::{Remote, RemoteError};
+
+test "over HTTP, a call's deadline goes with it, and past it the caller times out" {
+    let sim = sim::Sim::new(1);
+    let (server, caller) = (sim.node(), sim.node());
+    let listener = sim.net
+        .endpoint(&server)
+        .listen(80)?;
+    let mut peers = Vec::new();
+    peers.push(("api".to_string(), fmt"{server.addr()}:80"));
+    let mut answers = (0, 0);
+    scope(|s| {
+        s.spawn(|| remote::serve_http(&listener, |c: &str, o: &str, a: &str| serve(c, o, a)?));
+        let http = remote::Http::new(sim.net.endpoint(&caller), peers);
+        with Remote = &http {
+            let late = try {
+                mod::api::client()
+                    .within(Duration::millis(100))
+                    .slow(1)?
+            } catch {
+                RemoteError::Timeout => -1,
+                _                    => -2,
+            };
+            let soon = try {
+                mod::api::client()
+                    .within(Duration::seconds(1))
+                    .slow(2)?
+            } catch {
+                _ => -3,
+            };
+            answers = (late, soon);
+        }
+        s.stop();
+    });
+    answers  // => (-1, 2)
+}

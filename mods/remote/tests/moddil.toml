@@ -1,0 +1,9 @@
+[mod]
+name = "remote_tests"
+edition = "2027"
+
+[dependencies]
+remote = { path = ".." }
+net = { path = "../../net" }
+serde = { path = "../../serde" }
+sim = { path = "../../sim" }

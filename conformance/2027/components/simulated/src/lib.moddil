@@ -63,3 +63,48 @@ test "the same seed loses the same messages" {
     let n = answered(42);
     (n > 0 && n < 40, n == answered(42))  // => (true, true)
 }
+
+// covers: dist.deadline.1, dist.retry.1
+
+test "a call with a deadline gets an answer within it, or times out" {
+    let sim = Simulated::new(7, |c: &str, o: &str, a: &str| serve(c, o, a)?);
+    sim.latency(100, 100);
+    with Remote = &sim {
+        let late = try {
+            mod::api::client()
+                .within(Duration::millis(150))
+                .double(1)?
+        } catch {
+            RemoteError::Timeout => -1,
+            _                    => -2,
+        };
+        (late, mod::api::client()
+            .within(Duration::millis(250))
+            .double(1)?)  // => (-1, 2)
+    }
+}
+
+/// How many of 20 calls to `get` answer, retried up to `retries` times each, on a network of
+/// seed `seed` that loses half its messages; `idempotent` says whether to call `get`, or
+/// `double`, which is not, so it is never retried.
+fn retried(seed: int, retries: int, idempotent: bool) -> int with suspend {
+    let sim = Simulated::new(seed, |c: &str, o: &str, a: &str| serve(c, o, a)?);
+    sim.lose(500);
+    let mut n = 0;
+    with Remote = &sim {
+        for i in 0..20 {
+            let client = mod::api::client().retries(retries);
+            let answer = try { if idempotent { client.get(i)? } else { client.double(i)? } } catch {
+                _ => -1,
+            };
+            if answer >= 0 {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+test "an idempotent operation is retried; another is not" {
+    (retried(3, 30, true), retried(3, 0, true) < 20, retried(3, 30, false) < 20)  // => (20, true, true)
+}

@@ -5,3 +5,11 @@
 pub fn double(n: int) -> int {
     n * 2
 }
+
+// covers: dist.retry.1
+
+/// Reading a value: asking again does no harm.
+#[idempotent]
+pub fn get(n: int) -> int {
+    n + 100
+}

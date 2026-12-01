@@ -20,6 +20,8 @@ struct Operation {
     ret: Option<String>,
     /// The types of the errors it can fail with, as written.
     errors: Vec<String>,
+    /// Whether it is `#[idempotent]`, so a call may be retried (`dist.retry.1`).
+    idempotent: bool,
 }
 
 /// The code of a component: where its `#![component(…)]` is, and each item, with whether its
@@ -91,11 +93,19 @@ fn operations(root: &SyntaxNode) -> Vec<Operation> {
             .child(K::EFFECT_CLAUSE)
             .map(|c| fail_types(&c.text().to_string()))
             .unwrap_or_default();
+        let idempotent = node.children().any(|a| {
+            a.kind() == K::OUTER_ATTR
+                && a.child(K::ATTR)
+                    .and_then(|x| x.child(K::PATH))
+                    .and_then(ast::Path::cast)
+                    .is_some_and(|p| p.segments() == ["idempotent"])
+        });
         out.push(Operation {
             name,
             params,
             ret,
             errors,
+            idempotent,
         });
     }
     out
@@ -137,10 +147,21 @@ pub fn component_code(root: &SyntaxNode, module: &[String]) -> Option<ComponentC
     }
     let component = module.join("::");
     let mut items: Vec<(String, bool)> = vec![
-        ("pub struct Client {}".to_string(), true),
-        ("pub fn client() -> Client { Client {} }".to_string(), true),
+        (
+            "pub struct Client { __deadline: int, __retries: int }".to_string(),
+            true,
+        ),
+        (
+            "pub fn client() -> Client { Client { __deadline: 0, __retries: 0 } }".to_string(),
+            true,
+        ),
     ];
-    let mut methods = String::new();
+    // The policy a call is made with (`dist.deadline.1`, `dist.retry.1`).
+    let mut methods = String::from(
+        "pub fn within(self, deadline: Duration) -> Client { Client { __deadline: \
+         deadline.nanos(), __retries: self.__retries } } pub fn retries(self, n: int) -> Client \
+         { Client { __deadline: self.__deadline, __retries: n } } ",
+    );
     let mut serve = String::new();
     for op in operations(root) {
         let args = format!("__Args_{}", op.name);
@@ -193,10 +214,28 @@ pub fn component_code(root: &SyntaxNode, module: &[String]) -> Option<ComponentC
                 )
             })
             .collect();
+        let send = format!(
+            "__remote.call(\"{component}\", \"{name}\", __arguments.clone(), __deadline)",
+            name = op.name
+        );
+        // An idempotent operation is tried again, as often as the call says, while it times out
+        // or is unavailable.
+        let reply = if op.idempotent {
+            format!(
+                "let mut __reply = String::new(); let mut __tries = 0; loop {{ let __answer: \
+                 Option<String> = try {{ Some({send}?) }} catch {{ __e => {{ if __tries < \
+                 self.__retries && remote::retryable(&__e) {{ None }} else {{ fail(__e) }} }} }}; \
+                 match __answer {{ Some(r) => {{ __reply = r; break; }} None => {{ \
+                 sleep(remote::backoff(__tries)); __tries += 1; }} }} }}"
+            )
+        } else {
+            format!("let __reply = {send}?;")
+        };
         methods.push_str(&format!(
             "pub fn {name}(&self, {fields}){ret} with __remote: remote::Remote, suspend, \
-             fail({fails}) {{ let __reply = __remote.call(\"{component}\", \"{name}\", \
-             serde::json::encode(&{args} {{ {names} }}))?; let __error = \
+             fail({fails}) {{ let __arguments = serde::json::encode(&{args} {{ {names} }}); \
+             let __deadline = if self.__deadline > 0 {{ Some(Duration::from_nanos(\
+             self.__deadline)) }} else {{ None }}; {reply} let __error = \
              remote::error_of(&__reply)?; if __error.is_empty() {{ {result} }} {typed}\
              fail(remote::unknown_error(&__error)) }} ",
             name = op.name,

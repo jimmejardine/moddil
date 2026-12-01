@@ -1,0 +1,7 @@
+#![component(server)]
+
+/// An operation that takes half a second.
+pub fn slow(n: int) -> int with suspend {
+    sleep(Duration::millis(500));
+    n
+}

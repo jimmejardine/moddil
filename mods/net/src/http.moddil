@@ -421,6 +421,11 @@ const PATIENCE: int = 1000;
 /// Sends a `POST` of `body` to `url` (`http://host[:port]/path`), trying again up to `retries`
 /// times when no answer comes.
 pub fn post(url: String, body: &str, retries: int) -> Response with net: Net, suspend, fail(HttpError) {
+    post_within(url, body, retries, Duration::millis(PATIENCE))?
+}
+
+/// `post`, waiting `patience` for each answer.
+pub fn post_within(url: String, body: &str, retries: int, patience: Duration) -> Response with net: Net, suspend, fail(HttpError) {
     let rest = match url.split_once("http://") {
         Some((_, rest)) => rest,
         None            => fail(HttpError::new("only http:// URLs are supported")),
@@ -445,7 +450,7 @@ pub fn post(url: String, body: &str, retries: int) -> Response with net: Net, su
         try { conn.write_text(&request)? } catch {
             e => fail(HttpError::new(e.reason())),
         };
-        if let Some(m) = read_message(&conn, Some(Duration::millis(PATIENCE))) {
+        if let Some(m) = read_message(&conn, Some(patience)) {
             return match Response::parse(&m) {
                 Some(r) => r,
                 None    => fail(HttpError::new("a response that does not parse")),
