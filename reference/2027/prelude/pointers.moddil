@@ -74,13 +74,16 @@ impl<T> DerefMut for Box<T> {
 
 // The allocation: the task it is biased to, the owners that task counts, the owners the other
 // tasks count (atomically; below 0 while that task counts owners the others have let go), the
-// weak count (atomically; the owners together hold one), and the value while an owner lives.
+// weak count (atomically; the owners together hold one), whether the value is still there, and
+// the value, last: in an `Rc<dyn Trait>`'s, a value of any size, which the vtable gives
+// (`rc.dyn.1`).
 struct RcBox<T> {
     owner: int,
     count: int,
     shared: int,
     weak: int,
-    value: Option<T>,
+    alive: bool,
+    value: T,
 }
 
 struct Rc<T> {
@@ -102,7 +105,7 @@ impl<T> ToRc for T {
         // is not it either, so no task takes the owner's count.
         let t = __task_id();
         let owner = if t < 0 { -1 } else { t };
-        let b = Box::new(RcBox { owner, count: 1, shared: 0, weak: 1, value: Some(self) });
+        let b = Box::new(RcBox { owner, count: 1, shared: 0, weak: 1, alive: true, value: self });
         Rc { p: core::ffi::into_raw(b) }
     }
 }
@@ -161,11 +164,12 @@ impl<T> Rc<T> {
             return Err(rc);
         }
         let value = unsafe("p is a live allocation: rc, its only owner, keeps it") {
-            replace(&mut (*rc.p).value, None)
+            (*rc.p).alive = false;
+            core::ptr::read(&(*rc.p).value)
         };
         // The last owner goes, its value already taken: only the allocation is let go.
         drop(rc);
-        Ok(value ?! "an owned rc has its value")
+        Ok(value)
     }
 }
 
@@ -173,11 +177,7 @@ impl<T> Deref for Rc<T> {
     type Output = T;
     fn deref(&self) -> &T {
         unsafe("p is a live allocation, and its value lives while an owner does") {
-            let v = match &(*self.p).value {
-                Some(v) => Some(v),
-                None    => None,
-            };
-            v ?! "an owned rc has its value"
+            &(*self.p).value
         }
     }
 }
@@ -198,10 +198,12 @@ impl<T> Drop for Rc<T> {
             }
         };
         if last {
-            let value = unsafe("the last owner: nothing borrows the value") {
-                replace(&mut (*p).value, None)
+            unsafe("the last owner: nothing borrows the value") {
+                if (*p).alive {
+                    (*p).alive = false;
+                    core::ptr::drop_in_place(&mut (*p).value);
+                }
             };
-            drop(value);
             rc_release(p);
         }
     }
@@ -212,10 +214,11 @@ fn rc_release<T>(p: *mut RcBox<T>) {
     let last = unsafe("p is a live allocation: the caller holds a weak count") {
         core::atomic::fetch_add(&mut (*p).weak, -1, core::atomic::Ordering::AcqRel) == 1
     };
+    // The value is gone by now, dropped or taken: only its memory is freed.
     if last {
-        drop(unsafe("the last count: into_raw's pointer, given back once") {
-            core::ffi::from_raw(p)
-        });
+        unsafe("the last count: into_raw's pointer, given back once") {
+            core::ffi::free_raw(p)
+        };
     }
 }
 

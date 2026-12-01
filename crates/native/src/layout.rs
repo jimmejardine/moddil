@@ -80,6 +80,10 @@ pub enum Shape {
     Empty,
     /// A tuple's or a struct's fields: each one's offset and type, by declared index.
     Fields(Vec<(u32, Ty)>),
+    /// A struct whose last field is unsized, a `dyn` (an `RcBox<dyn Trait>`'s, `rc.dyn.1`):
+    /// its fields' offsets by declared index, the last one's where the others end, before it is
+    /// aligned to the vtable's alignment. The layout's size and alignment are the others'.
+    Tail(Vec<(u32, Ty)>),
     /// An array: its element, the stride and how many.
     Array {
         /// The element type.
@@ -159,7 +163,9 @@ impl<'a> Layouts<'a> {
         match ty {
             Ty::Unit | Ty::Never => Ok(empty()),
             Ty::Ref(_, inner) => {
-                if matches!(**inner, Ty::Str | Ty::Slice(_) | Ty::Dyn(..)) {
+                if matches!(**inner, Ty::Str | Ty::Slice(_) | Ty::Dyn(..))
+                    || self.unsized_adt(inner)
+                {
                     let dyn_slice = matches!(&**inner, Ty::Slice(e) if matches!(**e, Ty::Dyn(..)));
                     return Ok(Layout {
                         size: if dyn_slice { 3 * w } else { 2 * w },
@@ -180,6 +186,16 @@ impl<'a> Layouts<'a> {
             Ty::FnPtr(..) => Ok(scalar(word, None)),
             // A raw pointer to a sized value: an address, which may be anything.
             Ty::Ptr(_, inner) if !matches!(**inner, Ty::Str | Ty::Slice(_) | Ty::Dyn(..)) => {
+                if self.unsized_adt(inner) {
+                    // A pointer to a struct with a `dyn` last field: its address and the
+                    // vtable, as a `dyn` borrow is.
+                    return Ok(Layout {
+                        size: 2 * w,
+                        align: w,
+                        shape: Shape::Wide,
+                        niche: None,
+                    });
+                }
                 Ok(scalar(word, None))
             }
             Ty::Bool => Ok(scalar(types::I8, Some((2, 254)))),
@@ -253,6 +269,20 @@ impl<'a> Layouts<'a> {
                     self.enumeration(ty, def.variants.len() as u32)
                 } else {
                     let ts = self.items.field_types(ty, 0);
+                    if self.unsized_adt(ty) {
+                        return self.tail(&ts);
+                    }
+                    // A last field of a type parameter stays last, so the others are where
+                    // they are whatever its type (`rc.dyn.1`).
+                    let pin = def.variants[0]
+                        .fields
+                        .last()
+                        .is_some_and(|f| matches!(f.ty, Ty::Param(..)));
+                    if pin && !def.repr_c {
+                        let n = ts.len();
+                        let head = self.fields(&ts[..n - 1])?;
+                        return self.pinned(head, &ts[n - 1]);
+                    }
                     let c = def.repr_c;
                     self.fields_in(&ts, c)
                 }
@@ -262,6 +292,69 @@ impl<'a> Layouts<'a> {
                 None => Ok(empty()),
             },
         }
+    }
+
+    /// Whether `ty` is a struct whose last field is a `dyn` (or such a struct), so it has no
+    /// size of its own and a pointer to it is wide (`rc.dyn.1`).
+    pub fn unsized_adt(&self, ty: &Ty) -> bool {
+        let Ty::Adt(a, ..) = ty else {
+            return false;
+        };
+        let def = &self.items.adts[*a as usize];
+        if def.is_enum {
+            return false;
+        }
+        match self.items.field_types(ty, 0).last() {
+            Some(Ty::Dyn(..)) => true,
+            Some(t @ Ty::Adt(..)) => self.unsized_adt(t),
+            _ => false,
+        }
+    }
+
+    /// Fields `head` laid out, then `last` after them, at the next offset its alignment allows.
+    fn pinned(&mut self, head: Layout, last: &Ty) -> Result<Layout, String> {
+        let Shape::Fields(mut fs) = head.shape else {
+            return Err("a struct's fields".to_string());
+        };
+        let l = self.of(last)?;
+        let at = align_up(head.size, l.align);
+        fs.push((at, last.clone()));
+        let align = head.align.max(l.align);
+        let niche = match (head.niche, l.niche) {
+            (Some(a), Some(b)) if b.count > a.count => Some(Niche {
+                offset: b.offset + at,
+                ..b
+            }),
+            (Some(a), _) => Some(a),
+            (None, Some(b)) => Some(Niche {
+                offset: b.offset + at,
+                ..b
+            }),
+            (None, None) => None,
+        };
+        Ok(Layout {
+            size: align_up(at + l.size, align),
+            align,
+            niche,
+            shape: Shape::Fields(fs),
+        })
+    }
+
+    /// A struct of fields `ts` whose last one is unsized: the others laid out, the last where
+    /// they end (aligned when the vtable gives its alignment).
+    fn tail(&mut self, ts: &[Ty]) -> Result<Layout, String> {
+        let n = ts.len();
+        let head = self.fields(&ts[..n - 1])?;
+        let Shape::Fields(mut fs) = head.shape else {
+            return Err("a struct's fields".to_string());
+        };
+        fs.push((head.size, ts[n - 1].clone()));
+        Ok(Layout {
+            size: head.size,
+            align: head.align,
+            niche: None,
+            shape: Shape::Tail(fs),
+        })
     }
 
     /// The fields `ts` of a tuple or struct, reordered by alignment.

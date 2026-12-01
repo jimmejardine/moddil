@@ -43,6 +43,10 @@ pub enum Value {
     /// A `dyn` value a `Box<dyn Trait>` owns (`type.box.dyn.1`): the value, and its type, which
     /// chooses the methods called on it. A pointer goes into it by the field index 0.
     Owned(Box<(Value, Ty)>),
+    /// The value an `Rc<dyn Trait>` shares (`rc.dyn.1`), with its type, which chooses the
+    /// methods called on it through the `dyn`. Unlike [`Value::Owned`] it takes no field
+    /// index: its owners of the value's own type read and change it as if it were not there.
+    Typed(Box<(Value, Ty)>),
     /// A borrow as reported outside the program (an observed value, a result): what it pointed
     /// to, and whether it was `&mut`.
     Borrowed(Box<Value>, bool),
@@ -108,6 +112,7 @@ impl Value {
         !matches!(
             self,
             Value::Owned(_)
+                | Value::Typed(_)
                 | Value::Adt { .. }
                 | Value::Tuple(_)
                 | Value::Array(_)
@@ -189,7 +194,7 @@ impl Value {
             Value::Borrowed(v, false) => format!("&{}", v.render(items)),
             Value::Ref(..) | Value::Dyn(..) => "&…".to_string(),
             Value::Closure(_) => "{closure}".to_string(),
-            Value::Owned(o) => o.0.render(items),
+            Value::Owned(o) | Value::Typed(o) => o.0.render(items),
             Value::Empty => "<moved>".to_string(),
         }
     }

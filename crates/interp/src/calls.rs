@@ -75,15 +75,17 @@ pub(crate) fn plan(
                         args[0] = t;
                     }
                 }
-                // A borrow of the value a `Box<dyn Trait>` owns (`type.box.dyn.1`).
-                Some(Value::Ref(mut ptr, mutable)) => {
-                    if let Value::Owned(o) = stack.load(&ptr) {
-                        let t = o.1;
+                // A borrow of the value a `Box<dyn Trait>` owns (`type.box.dyn.1`), or an
+                // `Rc<dyn Trait>` shares (`rc.dyn.1`).
+                Some(Value::Ref(mut ptr, mutable)) => match stack.peek(&ptr) {
+                    Value::Owned(o) => {
                         ptr.path.push(0);
                         values[0] = Value::Ref(ptr, mutable);
-                        args[0] = t;
+                        args[0] = o.1;
                     }
-                }
+                    Value::Typed(o) => args[0] = o.1,
+                    _ => {}
+                },
                 _ => {}
             }
             Callee::Trait { func: *func, args }

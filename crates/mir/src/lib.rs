@@ -19,6 +19,7 @@ mod build;
 mod convert;
 mod ownership;
 mod pretty;
+mod sized;
 
 pub use build::{mir, mir_of_sound_body};
 pub use ownership::{borrowck, diagnostics, has_errors};

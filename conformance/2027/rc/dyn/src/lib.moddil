@@ -1,0 +1,135 @@
+// covers: rc.dyn.1, generic.dyn.1
+
+use core::cell::UnsafeCell;
+
+trait Shape {
+    fn area(&self) -> int;
+    fn name(&self) -> String {
+        "a shape".to_string()
+    }
+}
+
+struct Sq {
+    s: int,
+}
+
+impl Shape for Sq {
+    fn area(&self) -> int {
+        self.s * self.s
+    }
+}
+
+// A field aligned more than an `int`, so the value starts further into the allocation.
+struct Wide {
+    w: i128,
+    tag: u8,
+}
+
+impl Shape for Wide {
+    fn area(&self) -> int {
+        (self.w.truncate::<int>()) + (self.tag.to::<int>() ?! "fits")
+    }
+    fn name(&self) -> String {
+        "wide".to_string()
+    }
+}
+
+/// Counts how many times it is dropped, in a cell outside it.
+struct Noisy {
+    drops: *mut int,
+}
+
+impl Shape for Noisy {
+    fn area(&self) -> int {
+        0
+    }
+}
+
+impl Drop for Noisy {
+    fn drop(self) {
+        unsafe("drops points to a count that outlives the value") {
+            *self.drops += 1;
+        }
+    }
+}
+
+test "an rc of a value is one of a trait it implements" {
+    let a: Rc<dyn Shape> = Sq { s: 3 }.to_rc();
+    a.area()  // => 9
+    ;
+    a.name()  // => "a shape"
+    ;
+    let w: Rc<dyn Shape> = Wide { w: 40, tag: 2 }.to_rc();
+    w.area()  // => 42
+    ;
+    w.name()  // => "wide"
+}
+
+test "owners share one value, whichever type they see it as" {
+    let sq = Sq { s: 2 }.to_rc();
+    let a: Rc<dyn Shape> = sq.share();
+    let b = a.share();
+    Rc::strong_count(&b)  // => 3
+    ;
+    Rc::ptr_eq(&a, &b)  // => true
+    ;
+    sq.s + b.area()  // => 6
+}
+
+test "shapes of different types in one list" {
+    let shapes: Vec<Rc<dyn Shape>> = [Sq { s: 1 }.to_rc(), Wide { w: 5, tag: 0 }.to_rc()];
+    let mut total = 0;
+    for s in shapes.iter() {
+        total += s.area();
+    }
+    total  // => 6
+}
+
+test "the value is dropped with its last owner, by its own type's drop" {
+    let count = UnsafeCell::new(0);
+    let a: Rc<dyn Shape> = Noisy { drops: count.get() }.to_rc();
+    let b = a.share();
+    let w = b.weak();
+    drop(a);
+    unsafe("count outlives the rcs") {
+        *count.get()
+    }  // => 0
+    ;
+    w.upgrade().is_some()  // => true
+    ;
+    drop(b);
+    unsafe("count outlives the rcs") {
+        *count.get()
+    }  // => 1
+    ;
+    w.upgrade().is_none()  // => true
+}
+
+test "a weak handle as one of a trait" {
+    let a = Sq { s: 5 }.to_rc();
+    let w: Weak<dyn Shape> = a.weak();
+    let up = w.upgrade() ?! "an owner lives";
+    up.area()  // => 25
+}
+
+// Generic code that uses `T` only behind pointers takes an unsized one (`generic.dyn.1`).
+fn total<T: Shape>(rs: &[Rc<T>]) -> int {
+    let mut n = 0;
+    for r in rs.iter() {
+        n += r.area();
+    }
+    n
+}
+
+fn owners<T>(r: &Rc<T>) -> int {
+    Rc::strong_count(r)
+}
+
+test "generic code over Rc<T> takes Rc<dyn Trait>" {
+    let a: Rc<dyn Shape> = Sq { s: 3 }.to_rc();
+    let b: Rc<dyn Shape> = Sq { s: 1 }.to_rc();
+    let list: Vec<Rc<dyn Shape>> = [a.share(), b];
+    total(list.as_slice())  // => 10
+    ;
+    owners(&a)  // => 2
+}

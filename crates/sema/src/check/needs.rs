@@ -476,10 +476,13 @@ impl Checker<'_> {
             self.out.dyn_coercions.insert(e, x.clone());
             return true;
         }
-        // `Box<T>` as `Box<dyn Trait>`, `T` implementing it (`type.box.dyn.1`).
+        // `Box<T>` as `Box<dyn Trait>`, `T` implementing it (`type.box.dyn.1`); and `Rc<T>` or
+        // `Weak<T>` as `Rc<dyn Trait>` or `Weak<dyn Trait>` (`rc.dyn.1`).
         if let (Ty::Adt(a, _, xs), Ty::Adt(b, _, ys)) = (&f, &x)
             && a == b
-            && Some(*a) == self.items.lang("Box")
+            && ["Box", "Rc", "Weak"]
+                .iter()
+                .any(|n| Some(*a) == self.items.lang(n))
             && let Ty::Dyn(tr, fixed) = self.norm(&ys[0])
         {
             let inner = self.norm(&xs[0]);

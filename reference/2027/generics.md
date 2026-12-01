@@ -46,6 +46,13 @@ the trait, the associated type is the one its impl defines.
 `Option<&int>`. A type with such an argument is a view ([Views](views.md)), second-class as a
 borrow is.
 
+**generic.dyn.1** A type parameter may be given a type that has no size of its own, a `dyn
+Trait` (as `T` of an `Rc<dyn Trait>` is), only where the function uses it behind a pointer alone:
+each of its parameters, its result and the values its body holds has the parameter only behind
+`&`, `&mut`, `*const`, `*mut`, `Box`, `Rc` or `Weak`, and each function it passes the parameter to
+does the same. A call that gives such a type to a function that uses it by value is E0605. This
+is found from the function's body; nothing is written for it.
+
 **generic.const.1** A **const parameter**, `const N: int`, stands for a length: it is given by an
 array type's length (`fn len<T, const N: int>(a: &[T; N]) -> int`), inferred from the arguments as
 a type parameter is, or written as an integer (`f::<3>()`). In the item it is the length of array

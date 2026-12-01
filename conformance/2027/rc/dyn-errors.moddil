@@ -1,0 +1,25 @@
+// covers: rc.dyn.1, generic.dyn.1
+
+trait Shape {
+    fn area(&self) -> int;
+}
+
+struct Sq {
+    s: int,
+}
+
+impl Shape for Sq {
+    fn area(&self) -> int {
+        self.s * self.s
+    }
+}
+
+struct Plain {}
+
+// The type implements the trait.
+fn not_a_shape() {
+    let a: Rc<dyn Shape> = Plain {}.to_rc();  //~ E0402
+}
+
+// `dyn` without a borrow is still only a `Box`'s, an `Rc`'s or a `Weak`'s.
+fn in_a_vec(v: Vec<dyn Shape>) {}  //~ E0605

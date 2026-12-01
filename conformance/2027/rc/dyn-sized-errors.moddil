@@ -1,0 +1,35 @@
+// covers: generic.dyn.1
+
+trait Shape {
+    fn area(&self) -> int;
+}
+
+struct Sq {
+    s: int,
+}
+
+impl Shape for Sq {
+    fn area(&self) -> int {
+        self.s * self.s
+    }
+}
+
+// A value is taken out of an rc only by type: an `Rc<dyn Trait>`'s has no size of its own.
+fn unwrap_dyn() {
+    let a: Rc<dyn Shape> = Sq { s: 1 }.to_rc();
+    let r = Rc::try_unwrap(a);  //~ E0605
+    discard(r, "the error is the point");
+}
+
+// A generic function that uses its type by value is not given an unsized one.
+fn take<T>(r: Rc<T>) -> Option<T> {
+    match Rc::try_unwrap(r) {
+        Ok(v)  => Some(v),
+        Err(_) => None,
+    }
+}
+
+fn through_generic() {
+    let a: Rc<dyn Shape> = Sq { s: 1 }.to_rc();
+    let o = take(a);  //~ E0605
+}

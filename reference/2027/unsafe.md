@@ -20,7 +20,10 @@ error (E0219). An `unsafe` block does not make the function it is in unsafe to c
 list it, or in a single file, is an error (E0219). The prelude and `core` may use it.
 
 **core.ptr.1** The `core` mod's `ptr` module ([source](core/ptr.moddil)) holds `cast_mut(p)`,
-which gives the `*mut T` with the address of the `*const T` `p`.
+which gives the `*mut T` with the address of the `*const T` `p`; `drop_in_place(p)`, which drops
+the value at `p` where it is (a `dyn` one as its own type), after which it is not used or dropped
+again; and `read(p)`, which moves the value at `p` out, for a type with a size of its own
+(**generic.dyn.1**).
 
 **core.ptr.2** It also holds `null()` and `null_mut()` (pointers to nothing, C's `NULL`),
 `is_null(p)`, `add(p, n)` and `add_mut(p, n)` (the pointer `n` values of its type on, as C's

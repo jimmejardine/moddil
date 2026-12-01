@@ -501,6 +501,9 @@ impl<'a> Stack<'a> {
             &self.tasks[ptr.task][ptr.frame].locals[ptr.local as usize]
         };
         for &i in &ptr.path {
+            while let Value::Typed(o) = v {
+                v = &o.0;
+            }
             v = match v {
                 Value::Tuple(xs)
                 | Value::Array(xs)
@@ -511,6 +514,15 @@ impl<'a> Stack<'a> {
             };
         }
         v
+    }
+
+    /// The value `ptr` points to as it is kept, a [`Value::Typed`] one with its type: what a
+    /// `dyn` call through it dispatches on.
+    pub(crate) fn peek(&self, ptr: &Pointer) -> Value {
+        if ptr.frame == CMEM || ptr.span.is_some() {
+            return self.load(ptr);
+        }
+        self.at(ptr).clone()
     }
 
     /// How many elements the array, `Buf` or slice at `place` has, without copying them.
@@ -557,7 +569,10 @@ impl<'a> Stack<'a> {
                 other => unreachable!("part of {other:?}"),
             };
         }
-        v.clone()
+        match v {
+            Value::Typed(o) => o.0.clone(),
+            v => v.clone(),
+        }
     }
 
     pub(crate) fn store(&mut self, ptr: &Pointer, value: Value) {
@@ -571,6 +586,9 @@ impl<'a> Stack<'a> {
             &mut self.tasks[ptr.task][ptr.frame].locals[ptr.local as usize]
         };
         for &i in &ptr.path {
+            while let Value::Typed(o) = v {
+                v = &mut o.0;
+            }
             v = match v {
                 Value::Tuple(xs)
                 | Value::Array(xs)

@@ -2694,8 +2694,11 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                         Val::Mem(a) => {
                             let w = self.wb();
                             let p = self.load_word(a, 0);
-                            // A length is an `int`; a vtable, an address.
-                            let m = if matches!(&*inner, Ty::Dyn(..)) {
+                            // A length is an `int`; a vtable, an address (a struct with a `dyn`
+                            // last field's too, `rc.dyn.1`).
+                            let m = if matches!(&*inner, Ty::Dyn(..))
+                                || self.c.layouts.unsized_adt(&inner)
+                            {
                                 self.load_word(a, w)
                             } else {
                                 self.load_len(a, w)
@@ -2724,10 +2727,41 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     r = PlaceRef::at(self.offset(base, ERROR_VALUE), ms[*v as usize].clone());
                 }
                 Projection::Downcast(v) => r.variant = Some(*v),
+                // The last field of a struct whose last field is a `dyn`: where the others end,
+                // aligned to the vtable's alignment, and a `dyn` place with that vtable
+                // (`rc.dyn.1`).
+                Projection::Field(i)
+                    if matches!(&*self.layout(&r.ty)?, Layout { shape: Shape::Tail(fs), .. }
+                        if *i as usize == fs.len() - 1) =>
+                {
+                    let l = self.layout(&r.ty)?;
+                    let Shape::Tail(fs) = &l.shape else {
+                        unreachable!()
+                    };
+                    let (end, ty) = fs[*i as usize].clone();
+                    let vt = r
+                        .meta
+                        .ok_or("a struct with a `dyn` field, without its vtable")?;
+                    let base = self.addr_of(&r)?;
+                    let align = self.load_word(vt, 3 * self.wb());
+                    let up = self.b.ins().iadd_imm_s(align, i64::from(end) - 1);
+                    let mask = self.b.ins().ineg(align);
+                    let off = self.b.ins().band(up, mask);
+                    let addr = self.b.ins().iadd(base, off);
+                    r = PlaceRef {
+                        vecs: None,
+                        var: None,
+                        addr: Some(addr),
+                        ty,
+                        variant: None,
+                        meta: Some(vt),
+                        vtable: None,
+                    };
+                }
                 Projection::Field(i) => {
                     let l = self.layout(&r.ty)?;
                     let (off, ty) = match (&l.shape, r.variant) {
-                        (Shape::Fields(fs), _) => fs[*i as usize].clone(),
+                        (Shape::Tail(fs) | Shape::Fields(fs), _) => fs[*i as usize].clone(),
                         (Shape::Enum { variants, .. }, Some(v)) => {
                             variants[v as usize][*i as usize].clone()
                         }
@@ -3434,6 +3468,40 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 };
                 let v = self.b.ins().iconst(types::I64, k);
                 self.write(&dest, Val::Scalar(v))
+            }
+            // `Rc<T>` or `Weak<T>` as one of a `dyn Trait`: its pointer, with `T`'s vtable
+            // (`rc.dyn.1`).
+            Rvalue::Unsize(o, from)
+                if matches!(self.c.concrete(from, self.targs),
+                    Ty::Adt(b, ..) if ["Rc", "Weak"].iter().any(|n| Some(b) == self.c.items.lang(n))) =>
+            {
+                let from = self.c.concrete(from, self.targs);
+                let Ty::Adt(_, _, args) = &from else {
+                    unreachable!()
+                };
+                let inner = args.first().cloned().ok_or("an `Rc` without its type")?;
+                let Ty::Adt(_, _, to) = &dest.ty else {
+                    return Err(format!("a `{from}` as a `{}`", dest.ty));
+                };
+                let Some(Ty::Dyn(tr, _)) = to.first() else {
+                    return Err(format!("a `{from}` as a `{}`", dest.ty));
+                };
+                let tr = tr.clone();
+                let p = match self.operand(o)? {
+                    Val::Scalar(p) => p,
+                    Val::Mem(a) => self.load_word(a, 0),
+                    Val::Unit => return Err("an `Rc` without its pointer".to_string()),
+                };
+                let vt = self.c.vtable(&inner, &tr)?;
+                let gv = self.c.module.declare_data_in_func(vt, self.b.func);
+                let ptr = self.ptr();
+                let v = self.b.ins().symbol_value(ptr, gv);
+                let a = self.addr_of(&dest)?;
+                let flags = ir::MemFlagsData::trusted();
+                let w = self.wb() as i32;
+                self.b.ins().store(flags, p, a, 0);
+                self.b.ins().store(flags, v, a, w);
+                Ok(())
             }
             Rvalue::Unsize(o, from)
                 if matches!(self.c.concrete(from, self.targs),
@@ -5885,6 +5953,8 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 self.b.switch_to_block(join);
             }
             Shape::Scalar(_) | Shape::Empty | Shape::Wide => {}
+            // Dropped field by field only through its owner (`Rc`'s `drop_in_place`).
+            Shape::Tail(_) => return Err(format!("dropping a `{ty}` as a whole")),
         }
         Ok(())
     }
@@ -6085,9 +6155,56 @@ impl<M: Module> Lower<'_, '_, '_, M> {
     /// A call of the `core` mod's `ffi` module, `name`, into `d` (`ffi.core.1`): a borrow made
     /// of a pointer and a length, a borrow's pointer, and a box to its raw pointer and back. A
     /// box is its `Buf`: its memory's address, its length and its capacity (both 1).
-    fn ffi(&mut self, name: &str, args: &[Operand], d: &PlaceRef) -> Result<(), String> {
+    fn ffi(
+        &mut self,
+        name: &str,
+        targs: &[Ty],
+        args: &[Operand],
+        d: &PlaceRef,
+    ) -> Result<(), String> {
         let flags = ir::MemFlagsData::trusted();
         match name {
+            // The memory `into_raw` gave, freed as the box's would be, its value already gone:
+            // for a struct whose last field is a `dyn`, its size and alignment from the vtable
+            // (`rc.dyn.1`).
+            "free_raw" => {
+                let t = targs
+                    .first()
+                    .cloned()
+                    .ok_or("`free_raw` without its type")?;
+                if self.c.layouts.unsized_adt(&t) {
+                    let Val::Mem(w) = self.operand(&args[0])? else {
+                        return Err("a wide pointer not in memory".to_string());
+                    };
+                    let wb = self.wb();
+                    let p = self.load_word(w, 0);
+                    let vt = self.load_word(w, wb);
+                    let l = self.layout(&t)?;
+                    let (hs, ha) = (i64::from(l.size), i64::from(l.align));
+                    let va = self.load_len(vt, 3 * wb);
+                    let vs = self.load_len(vt, 2 * wb);
+                    // align_up(x, a) = (x + a - 1) & -a
+                    let up = |lw: &mut Self, x: ir::Value, a: ir::Value| {
+                        let x = lw.b.ins().iadd(x, a);
+                        let x = lw.b.ins().iadd_imm_s(x, -1);
+                        let m = lw.b.ins().ineg(a);
+                        lw.b.ins().band(x, m)
+                    };
+                    let hs = self.b.ins().iconst(types::I64, hs);
+                    let off = up(self, hs, va);
+                    let end = self.b.ins().iadd(off, vs);
+                    let ha = self.b.ins().iconst(types::I64, ha);
+                    let bigger = self.b.ins().icmp(IntCC::UnsignedGreaterThan, va, ha);
+                    let align = self.b.ins().select(bigger, va, ha);
+                    let size = up(self, end, align);
+                    return self.heap_free(p, size, align);
+                }
+                let p = self.value(&args[0])?;
+                let l = self.layout(&t)?;
+                let size = self.b.ins().iconst(types::I64, i64::from(l.size));
+                let align = self.b.ins().iconst(types::I64, i64::from(l.align.max(1)));
+                self.heap_free(p, size, align)
+            }
             "slice" | "slice_mut" | "text" => {
                 let p = self.value(&args[0])?;
                 let n = self.value(&args[1])?;
@@ -6204,10 +6321,48 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         args: &[Operand],
         d: &PlaceRef,
     ) -> Result<(), String> {
+        // A pointer's address: a wide one's first word.
+        let addr = |lw: &mut Self, o: &Operand| -> Result<ir::Value, String> {
+            Ok(match lw.operand(o)? {
+                Val::Scalar(p) => p,
+                Val::Mem(w) => lw.load_word(w, 0),
+                Val::Unit => return Err("a pointer without bytes".to_string()),
+            })
+        };
         let v = match name {
             "null" | "null_mut" => {
                 let ptr = self.ptr();
                 self.b.ins().iconst(ptr, 0)
+            }
+            // The value dropped where it is: a `dyn` one by its vtable's drop (`core.ptr.1`).
+            "drop_in_place" => {
+                let t = targs
+                    .first()
+                    .cloned()
+                    .ok_or("`drop_in_place` without its type")?;
+                if let Ty::Dyn(..) = t {
+                    let Val::Mem(w) = self.operand(&args[0])? else {
+                        return Err("a `dyn` pointer not in memory".to_string());
+                    };
+                    let wb = self.wb();
+                    let p = self.load_word(w, 0);
+                    let vt = self.load_word(w, wb);
+                    let glue = self.load_word(vt, wb);
+                    let params = vec![Ty::reference(true, Ty::Unit)];
+                    let span = self.span;
+                    self.emit_call(Run::Indirect(glue, params, Ty::Unit), vec![p], None, span)?;
+                } else {
+                    let p = self.value(&args[0])?;
+                    self.drop_value(p, &t)?;
+                }
+                return Ok(());
+            }
+            // The value at the pointer, moved out (`core.ptr.1`).
+            "read" => {
+                let t = targs.first().cloned().ok_or("`read` without its type")?;
+                let p = self.value(&args[0])?;
+                let v = self.take_at(p, &t)?;
+                return self.write(d, v);
             }
             "is_null" => {
                 let p = self.value(&args[0])?;
@@ -6223,8 +6378,8 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 self.b.ins().iadd(p, by)
             }
             "addr_eq" => {
-                let a = self.value(&args[0])?;
-                let b = self.value(&args[1])?;
+                let a = addr(self, &args[0])?;
+                let b = addr(self, &args[1])?;
                 self.b.ins().icmp(IntCC::Equal, a, b)
             }
             "cast" | "cast_mut_to" => self.value(&args[0])?,
@@ -6571,7 +6726,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             return self.gpu(sig.name.as_str(), targs, args, d);
         }
         if sig.src == Src::Prelude && items.modules[sig.module as usize].path == ["ffi"] {
-            return self.ffi(sig.name.as_str(), args, d);
+            return self.ffi(sig.name.as_str(), targs, args, d);
         }
         if sig.src == Src::Prelude
             && items.modules[sig.module as usize].path == ["ptr"]

@@ -31,6 +31,12 @@ pub fn into_raw<T>(b: Box<T>) -> *mut T;
 #[intrinsic]
 pub fn from_raw<T>(p: *mut T) -> Box<T>;
 
+// Frees the memory `into_raw` gave the pointer for, without dropping the value there, which is
+// dropped or moved out already (`core::ptr::drop_in_place`, `core::ptr::read`). For a pointer to
+// a struct whose last field is a `dyn` (an `RcBox`'s, `rc.dyn.1`), its size is the vtable's.
+#[intrinsic]
+pub fn free_raw<T>(p: *mut T);
+
 // The length of the NUL-terminated string at `p` (`ffi.core.2`): its bytes before the NUL.
 #[intrinsic]
 pub fn c_len(p: *const u8) -> int;

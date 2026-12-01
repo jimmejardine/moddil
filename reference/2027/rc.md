@@ -40,11 +40,20 @@ the allocation ([`specs/memory.md`: Biased reference
 counting](../../specs/memory.md#biased-reference-counting)): that task counts plainly, and the
 others atomically.
 
-An `Rc` that tasks swap is `moddil/sync`'s `AtomicRc`. Not yet: `Rc<dyn Trait>`, and the merge
-queue a parallel runtime hands a last owner to its allocation's task through.
+**rc.dyn.1** `Rc<dyn Trait>` shares a value of some type that implements `Trait`, known only
+through it, and `Weak<dyn Trait>` is a weak handle to one: an `Rc<T>` can be used where an
+`Rc<dyn Trait>` is expected, and a `Weak<T>` where a `Weak<dyn Trait>` is, if `T` implements
+`Trait` (E0402), as a `Box` is converted (**type.box.dyn.1**). The owners share the one value,
+whichever of the two types they see it as, and the last drops it as its own type. What takes the
+value by type, `Rc::try_unwrap`, cannot be given an `Rc<dyn Trait>` (E0605,
+**generic.dyn.1**).
+
+An `Rc` that tasks swap is `moddil/sync`'s `AtomicRc`. Not yet: the merge queue a parallel
+runtime hands a last owner to its allocation's task through.
 
 ## Diagnostics
 
 | Code | Meaning |
 |---|---|
 | E0417 | `.clone()` written on an `Rc` or a `Weak`: it is `.share()` |
+| E0605 | `Rc::try_unwrap` of an `Rc<dyn Trait>`, whose value has no size of its own (**rc.dyn.1**) |

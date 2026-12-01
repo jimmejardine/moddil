@@ -73,7 +73,8 @@ itself through a `Box` (`enum List { Cons(int, Box<List>), Nil }`), which is not
 through it: a `Box<T>` can be used where a `Box<dyn Trait>` is expected if `T` implements `Trait`
 (E0402), as a borrow is converted to a `dyn` borrow (**type.dyn.coerce.1**). `*b` is the value as a
 `dyn Trait` place: its methods run those of its own type, and dropping the box drops the value as
-its own type. `dyn` is written without a borrow only as a `Box`'s argument (E0605).
+its own type. `dyn` is written without a borrow only as an argument of `Box`, `Rc` or `Weak`
+([Rc](rc.md), **rc.dyn.1**; E0605).
 
 **type.impl.ret.1** `-> impl Trait` (or `impl A + B`, with associated types fixed as in a bound:
 `impl Get<Out = T>`) as a function's result type is an **opaque** type: the function's body gives

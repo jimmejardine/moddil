@@ -24,12 +24,6 @@ each area's document ([index](README.md)); what was built is in the git history,
 Python teams and backend teams come before the browser
 ([`adoption.md`: First audiences](adoption.md#first-audiences)).
 
-**P7. Shared and anonymous values** (`crates/sema`, the prelude's `pointers`; L)
-- `Rc<dyn Trait>`: `Rc` is the prelude's, over `*mut RcBox<T>` with `value: Option<T>`, so a
-  `dyn` in it needs a struct whose last field is unsized (its size and alignment from the
-  vtable, the pointer fat) through sema's layout, MIR and every runner; then the coercion, as
-  `Box`'s.
-
 **P8. The trait system** (`crates/sema`, the MIR interpreter; M)
 - A literal of a generic refinement whose arguments are the type parameters of the code it is in
   (I0001): its predicate checked when compiling for each instance.

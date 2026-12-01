@@ -718,11 +718,12 @@ fn behind_borrow(node: &SyntaxNode) -> bool {
         .is_some_and(|p| matches!(p.kind(), K::REF_TYPE | K::IMPL_ITEM))
 }
 
-/// Whether `GENERIC_ARGS` node `args` is a `Box`'s, whose argument may be a `dyn` type.
+/// Whether `GENERIC_ARGS` node `args` is a `Box`'s, an `Rc`'s or a `Weak`'s, whose argument may
+/// be a `dyn` type (`type.box.dyn.1`, `rc.dyn.1`).
 fn boxed_arg(args: &SyntaxNode) -> bool {
     args.parent()
         .and_then(|seg| seg.token(K::IDENT))
-        .is_some_and(|t| t.text() == "Box")
+        .is_some_and(|t| matches!(t.text(), "Box" | "Rc" | "Weak"))
 }
 
 /// The type arguments and associated-type bindings (`Item = int`) of a `GENERIC_ARGS` node.
@@ -737,7 +738,8 @@ pub(crate) fn generic_args(
         match c.kind() {
             K::TYPE_ARG => match c.children().find_map(ast::Type::cast) {
                 // A `Box` owns a value of any type that implements the trait
-                // (`type.box.dyn.1`): `Box<dyn Trait>`, `Box<dyn Fn() with E>`.
+                // (`type.box.dyn.1`): `Box<dyn Trait>`, `Box<dyn Fn() with E>`; an `Rc` or a
+                // `Weak` shares one (`rc.dyn.1`).
                 Some(t)
                     if boxed_arg(node)
                         && let Some(d) = match &t {

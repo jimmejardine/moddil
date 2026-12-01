@@ -110,7 +110,7 @@ and a code never changes meaning.
 | E0602 | An entry point whose call needs an effect nothing installs | [eff.entry.1](effects.md) |
 | E0603 | A need that a function whose effects are written out does not list | [eff.infer.1](effects.md), [eff.method.1](effects.md), [eff.control.1](effects.md), [expr.closure.control.1](expressions/closures.md) |
 | E0604 | An effect other than `fail` on a trait's method or an impl's | [eff.method.1](effects.md) |
-| E0605 | A `dyn` type not behind a borrow or a `Box`, of more than one trait, or of a trait that cannot be used as `dyn` | [type.dyn.1](types.md), [type.box.dyn.1](types.md) |
+| E0605 | A `dyn` type not behind a borrow or a `Box`, `Rc` or `Weak`, of more than one trait, or of a trait that cannot be used as `dyn`; or one given to a function that uses its type by value | [type.dyn.1](types.md), [type.box.dyn.1](types.md), [rc.dyn.1](rc.md), [generic.dyn.1](generics.md) |
 | E0606 | An effect listed twice, or given two handlers by one `with` | [eff.1](effects.md), [eff.with.1](effects.md), [eff.control.1](effects.md) |
 | E0607 | Effects inferred without end | [eff.infer.1](effects.md) |
 | E0608 | A parameter of `main` that is not a root capability (a struct marked `#[root_capability]`), or one taken twice | [main.root.1](items/functions.md) |

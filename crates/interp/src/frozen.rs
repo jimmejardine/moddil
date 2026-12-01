@@ -134,7 +134,9 @@ impl Freezer<'_, '_> {
                 self.pointees[i] = self.part(&pointee)?;
                 Frozen::Ptr(i)
             }
-            Value::Dyn(..) | Value::Owned(_) => return Err("a `dyn` value".to_string()),
+            Value::Dyn(..) | Value::Owned(_) | Value::Typed(_) => {
+                return Err("a `dyn` value".to_string());
+            }
             Value::Closure(_) => return Err("a closure".to_string()),
             Value::Foreign(_) => return Err("a pointer C gave".to_string()),
             Value::FnPtr(_) => return Err("a function pointer".to_string()),

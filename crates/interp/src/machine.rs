@@ -469,6 +469,24 @@ impl<'a> Machine<'a> {
                 if let Some(name) = self.task_native(f) {
                     return self.task_call(name, &[], &values, ret, range);
                 }
+                // A value dropped where it is (`core.ptr.1`): its destructors run, then the
+                // call returns.
+                let sig = &self.dispatch.items().fns[f as usize];
+                if sig.name == "drop_in_place" && sig.src == moddil_sema::Src::Prelude {
+                    let Value::Ref(p, _) = &values[0] else {
+                        unreachable!("a pointer")
+                    };
+                    // An `Rc<dyn Trait>`'s value is dropped as its own type.
+                    let (v, t) = match self.stack.peek(p) {
+                        Value::Typed(o) => *o,
+                        v => (v, type_args[0].clone()),
+                    };
+                    self.stack.store(p, Value::Empty);
+                    let calls = self.dispatch.drop_glue(v, &t, true);
+                    self.stack.store(dest, Value::Unit);
+                    self.stack.start_drops(calls, target);
+                    return None;
+                }
                 match self.natives.call(f, &values, &type_args, &mut self.stack) {
                     Ok(v) if self.buf_allocs(f, &values, &v, dest, target) => return None,
                     Ok(v) => v,
@@ -655,6 +673,40 @@ impl<'a> Machine<'a> {
                     }
                     other => unreachable!("a box: {other:?}"),
                 }
+            }
+            // `Rc<T>` or `Weak<T>` as one of a `dyn Trait` (`rc.dyn.1`): the shared value keeps
+            // its type where it is, as a box's does, for every owner.
+            Rvalue::Unsize(a, from)
+                if matches!(self.concrete(from), Ty::Adt(b, ..)
+                    if ["Rc", "Weak"].iter().any(|n| Some(b) == self.dispatch.items().lang(n))) =>
+            {
+                let Ty::Adt(_, _, args) = self.concrete(from) else {
+                    unreachable!()
+                };
+                let inner = args[0].clone();
+                let v = self.stack.take(a);
+                if let Value::Adt { fields, .. } = &v
+                    && let Some(Value::Ref(p, _)) = fields.first()
+                    && let Value::Adt {
+                        adt,
+                        variant,
+                        mut fields,
+                    } = self.stack.load(p)
+                    && let Some(last) = fields.last_mut()
+                    && !matches!(last, Value::Typed(..) | Value::Empty)
+                {
+                    let x = std::mem::replace(last, Value::Empty);
+                    *last = Value::Typed(Box::new((x, inner)));
+                    self.stack.store(
+                        p,
+                        Value::Adt {
+                            adt,
+                            variant,
+                            fields,
+                        },
+                    );
+                }
+                v
             }
             Rvalue::Unsize(a, from) => {
                 let from = self.concrete(from);

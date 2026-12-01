@@ -160,6 +160,18 @@ impl<'a> Natives<'a> {
                     fields: vec![Value::Buf(crate::value::Cap::new(1), vec![v])],
                 }
             }
+            // Its memory freed, the value there dropped or moved out already.
+            (Ty::Unit, "free_raw") => {
+                stack.free(&pointer(&args[0]));
+                Value::Unit
+            }
+            // The value moved out, the place left empty (`core.ptr.1`).
+            (Ty::Unit, "read") => {
+                let p = pointer(&args[0]);
+                let v = stack.load(&p);
+                stack.store(&p, Value::Empty);
+                v
+            }
             (Ty::Unit, "replace") => {
                 let p = pointer(&args[0]);
                 let old = stack.load(&p);

@@ -46,6 +46,13 @@ pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
                 owner.item(db),
                 borrowck(db, owner),
             ));
+            // The calls that give a type without a size where it is used by value
+            // (`generic.dyn.1`).
+            out.extend(moddil_sema::in_file(
+                items,
+                owner.item(db),
+                crate::sized::dyn_args(db, owner),
+            ));
             // Its closures' bodies too.
             let hir = &moddil_sema::body(db, owner).body;
             for (e, x) in hir.exprs.iter() {

@@ -927,6 +927,32 @@ impl Machine<'_> {
                     )],
                 }
             }
+            // Its memory freed, the value there dropped or moved out already (`core.ptr.1`).
+            (Head::Unit, "free_raw") => {
+                let Value::Ref(p, _) = args[0].clone() else {
+                    unreachable!("a pointer")
+                };
+                self.memory.free(&p);
+                Value::Unit
+            }
+            // A value dropped where it is, or moved out (`core.ptr.1`).
+            (Head::Unit, "drop_in_place") => {
+                let Value::Ref(p, _) = args[0].clone() else {
+                    unreachable!("a pointer")
+                };
+                let v = self.memory.load(&p);
+                self.memory.store(&p, Value::Moved);
+                self.drop_value(v, true, range)?;
+                Value::Unit
+            }
+            (Head::Unit, "read") => {
+                let Value::Ref(p, _) = args[0].clone() else {
+                    unreachable!("a pointer")
+                };
+                let v = self.memory.load(&p);
+                self.memory.store(&p, Value::Moved);
+                v
+            }
             // Compile-time code's error, reached when the program runs (`comptime.error.1`).
             (Head::Unit, "compile_error") => {
                 return Err(crate::trap(crate::TrapClass::Unreachable, range));
