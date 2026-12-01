@@ -796,6 +796,30 @@ impl<'a> Solver<'a> {
                         _ => {}
                     }
                 }
+                // A closure that changes nothing it holds, and holds only `Copy` values, is
+                // `Copy` and `Clone`, within the size cap (`expr.closure.copy.1`). While its
+                // body is checked its captures are not known yet, and none are listed: what it
+                // is asked then is asked again once they are.
+                Ty::Closure(c) => {
+                    let Some(copy) = self.tree.lang_ref("Copy") else {
+                        return Answer::No;
+                    };
+                    if c.kind != crate::ty::ClosureKind::Fn {
+                        return Answer::No;
+                    }
+                    let mut all = Answer::Yes(Source::Builtin);
+                    for t in c.captures.iter() {
+                        match self.implements(t, &copy) {
+                            Answer::Yes(_) => {}
+                            Answer::No => return Answer::No,
+                            Answer::Maybe => all = Answer::Maybe,
+                        }
+                    }
+                    if all != Answer::No && self.tree.size_of(&ty).0 > COPY_CAP {
+                        return Answer::No;
+                    }
+                    return all;
+                }
                 _ => {}
             }
         }

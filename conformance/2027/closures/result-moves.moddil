@@ -2,7 +2,8 @@
 
 // A returned `impl FnOnce` is moved by its call.
 fn twice() -> impl FnOnce() -> int {
-    || 1
+    let s = "ab".to_string();
+    || s.len()
 }
 
 fn main() {

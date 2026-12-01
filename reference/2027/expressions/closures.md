@@ -48,6 +48,13 @@ is second-class, as a borrow is ([Borrows](../borrows.md)): a value holding one 
 ([Views](../views.md)), a field of a struct or enum that is not a view cannot hold one (E0309), and
 the borrows it holds last as long as it does.
 
+**expr.closure.copy.1** A closure is `Copy` and `Clone` if it is `Fn`, changing nothing it holds,
+and each value it holds is `Copy`: shared borrows of what it reads, `Copy` values it owns, and
+handlers. So `let f = |x: int| x + k;` can be passed by value twice, stored in an array
+(`[f; 3]`) and cloned. A closure that changes what it holds (`FnMut`), or holds a value that is not
+`Copy` (a `String` moved in), is moved, and is not `Copy` where a bound asks for one (E0402). The
+size cap of **own.copy.derive.1** applies to what it holds.
+
 **expr.closure.fails.1** A closure's errors are those its body raises. A function with a closure
 parameter can fail with that closure's errors (written `F::Fails` when shown); a call of the
 parameter that is not marked passes them on, as `?` would, so they are its callers' to handle: a

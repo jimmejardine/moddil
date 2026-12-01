@@ -1,0 +1,16 @@
+// covers: expr.closure.copy.1
+
+fn copies<F: Copy>(f: F) -> (F, F) {
+    (f, f)
+}
+
+// It holds a `String`, which it moved in.
+fn owner() -> int {
+    let s = "abc".to_string();
+    let take = |x: int| {
+        let t = s;
+        x + t.len()
+    };
+    copies(take);  //~ E0402
+    0
+}

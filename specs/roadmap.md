@@ -25,9 +25,12 @@ Python teams and backend teams come before the browser
 ([`adoption.md`: First audiences](adoption.md#first-audiences)).
 
 **P8. The trait system** (`crates/sema`, the MIR interpreter; M)
+- A value of an `impl Trait` result is copied, not moved, when its hidden type is `Copy`: the
+  ownership check runs on the revealed types (`crates/mir` `ownership.rs`), so a caller uses
+  more than the bounds say. It should move one unless a bound says `Copy`.
 
 **P9. Closures** (`crates/sema` `check/closures.rs`, `crates/mir`; L)
-- `Copy` closures; `escape`.
+- `escape`.
 
 **P11. Compile-time evaluation** (`crates/sema`, `crates/mir`, the MIR interpreter as evaluator;
 L)

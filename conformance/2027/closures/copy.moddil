@@ -1,0 +1,28 @@
+// covers: expr.closure.copy.1, own.copy.1
+
+fn apply(f: impl Fn(int) -> int, x: int) -> int {
+    f(x)
+}
+
+fn twice<F: Fn(int) -> int + Copy>(f: F) -> int {
+    let g = f;
+    f(1) + g(2)
+}
+
+test "copy" {
+    let k = 10;
+    let f = |x: int| x + k;
+    apply(f, 1) + apply(f, 2)  // => 23
+    ;
+    let fs = [f; 3];
+    fs[2](5)  // => 15
+    ;
+    let g = f.clone();
+    g(0)  // => 10
+    ;
+    let s = "abc".to_string();
+    let h = |x: int| x + s.len();
+    apply(h, 1) + apply(h, 1)  // => 8
+    ;
+    twice(f)  // => 23
+}

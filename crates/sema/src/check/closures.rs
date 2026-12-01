@@ -608,7 +608,11 @@ impl Checker<'_> {
     /// Finds what each closure captures and so its kind, completes the closures' types, chooses
     /// the method each closure call runs, and checks the kinds the bounds need.
     pub(super) fn finish_closures(&mut self) {
-        if self.closures.is_empty() && self.closure_calls.is_empty() && self.kind_reqs.is_empty() {
+        if self.closures.is_empty()
+            && self.closure_calls.is_empty()
+            && self.kind_reqs.is_empty()
+            && self.copy_reqs.is_empty()
+        {
             return;
         }
         self.finish_closures_inner();
@@ -772,6 +776,33 @@ impl Checker<'_> {
                     format!(
                         "this method fails with {}, which the trait's method does not list",
                         extra.join(", ")
+                    ),
+                );
+            }
+        }
+        // `Copy` and `Clone` asked of a closure before its captures were known, asked again
+        // (`expr.closure.copy.1`).
+        for (t, tr, range) in std::mem::take(&mut self.copy_reqs) {
+            let t = f(&self.solver.deep(&t));
+            if !t.any(&|x| matches!(x, Ty::Closure(_))) {
+                continue;
+            }
+            let Some(trait_ref) = self.items.traits.get(tr as usize).map(|d| TraitRef {
+                trait_: tr,
+                name: d.name.as_str().into(),
+                args: Vec::new().into(),
+            }) else {
+                continue;
+            };
+            if self.solver.implements(&t, &trait_ref) == crate::traits::Answer::No {
+                let shown = self.show(&t);
+                self.report(
+                    Code::E0402,
+                    range,
+                    format!(
+                        "`{shown}` does not implement `{}`: a closure is `Copy` and `Clone` only \
+                         if it changes nothing it holds and holds only `Copy` values",
+                        trait_ref.name
                     ),
                 );
             }
@@ -955,8 +986,11 @@ impl Walk<'_, '_> {
         true
     }
 
+    /// Whether a value of `t` is copied, not moved, when used. A closure's captures are not
+    /// known yet here, so one is taken as moved (`expr.closure.copy.1`).
     fn is_copy(&self, t: &Ty) -> bool {
-        crate::traits::Solver::new(self.cx.items, &self.cx.solver.env).is_copy(t)
+        !t.any(&|x| matches!(x, Ty::Closure(_)))
+            && crate::traits::Solver::new(self.cx.items, &self.cx.solver.env).is_copy(t)
     }
 
     fn capture(&mut self, l: LocalId, u: Use) {

@@ -589,6 +589,7 @@ pub(crate) fn check_body<'db>(db: &'db dyn Db, owner: Owner<'db>, fx: &Effects) 
         result_closures: HashSet::new(),
         self_opaque: None,
         kind_reqs: Vec::new(),
+        copy_reqs: Vec::new(),
         assoc_eqs: Vec::new(),
         hint: None,
         refined_results: HashMap::new(),
@@ -941,6 +942,9 @@ struct Checker<'a> {
     self_opaque: Option<(u32, Ty)>,
     /// The closure traits bounds need (`F: Fn(…)`), checked once closures' kinds are known.
     kind_reqs: Vec<(Ty, u32, TextRange)>,
+    /// `Copy` and `Clone` asked of types, asked again of closures once their captures are known
+    /// (`expr.closure.copy.1`).
+    copy_reqs: Vec<(Ty, u32, TextRange)>,
     /// Bounds' fixed associated types (`Output = R`) still to settle: the associated type, the
     /// type it must be, and where.
     assoc_eqs: Vec<(Ty, Ty, TextRange)>,
@@ -1313,6 +1317,11 @@ impl Checker<'_> {
             Some(crate::ty::ClosureKind::Fn | crate::ty::ClosureKind::FnMut)
         ) {
             self.kind_reqs.push((ty.clone(), trait_ref.trait_, range));
+        }
+        if self.items.lang("Copy") == Some(trait_ref.trait_)
+            || self.items.lang("Clone") == Some(trait_ref.trait_)
+        {
+            self.copy_reqs.push((ty.clone(), trait_ref.trait_, range));
         }
         self.obligations.push(Obligation {
             ty,

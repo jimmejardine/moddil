@@ -1460,10 +1460,11 @@ impl Machine<'_> {
             }
         }
         // A borrow is `Copy`, so its `clone` is a copy of it, where what it points to has none
-        // (`&str`'s).
+        // (`&str`'s); and so is a closure that is `Copy` (`expr.closure.copy.1`).
         if found.is_none()
             && name == "clone"
-            && let v @ (Value::Str(_) | Value::Ref(..)) = self.target(value.clone())
+            && let v @ (Value::Str(_) | Value::Ref(..) | Value::Closure(_)) =
+                self.target(value.clone())
         {
             return Ok(v);
         }

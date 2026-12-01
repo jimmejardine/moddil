@@ -27,8 +27,9 @@ out (E0304): `*r` and `r.field` of a type that is not `Copy` cannot be used by v
 **own.copy.1** Values of `Copy` types are copied instead, and the source stays usable: the types
 that implement the prelude's `Copy` trait ([Prelude](prelude.md)). `int`, `bool`, `()`, `!` and
 shared borrows (`&T`) are `Copy`; a tuple is `Copy` if its elements are; a struct or enum is `Copy`
-if it is declared so (**own.copy.derive.1**); and a type parameter is `Copy` if it is bounded by
-`Copy` ([Generics](generics.md)). `&mut T` is not `Copy`.
+if it is declared so (**own.copy.derive.1**); a closure is `Copy` if it changes nothing it holds
+and holds only `Copy` values (**expr.closure.copy.1**); and a type parameter is `Copy` if it is
+bounded by `Copy` ([Generics](generics.md)). `&mut T` is not `Copy`.
 
 **own.copy.derive.1** `#[derive(Copy, Clone)]` before a struct or enum declares it `Copy`, as does
 an impl of `Copy` for it. Every field of it must be `Copy` (a field whose type is a type parameter

@@ -1,0 +1,17 @@
+// covers: expr.closure.copy.1
+
+fn apply(f: impl FnMut(int) -> int, x: int) -> int {
+    let mut f = f;
+    f(x)
+}
+
+// It changes what it holds: each copy would have its own count, so it is moved.
+fn counter() -> int {
+    let mut n = 0;
+    let mut count = |x: int| {
+        n += x;
+        n
+    };
+    apply(count, 1);
+    apply(count, 2)  //~ E0303
+}

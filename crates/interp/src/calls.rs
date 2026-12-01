@@ -149,7 +149,15 @@ pub(crate) fn plan(
                     closure_ty = Some(a.methods[k].1.clone());
                 }
             }
-            t @ Ty::Closure(_) => closure_ty = Some(t),
+            // A call of the closure, not another trait's method of it (`Clone::clone`).
+            t @ Ty::Closure(_)
+                if ["Fn", "FnMut", "FnOnce"].iter().any(|n| {
+                    let items = dispatch.items();
+                    items.lang(n).is_some() && items.trait_of(*func) == items.lang(n)
+                }) =>
+            {
+                closure_ty = Some(t);
+            }
             _ => {}
         }
     }

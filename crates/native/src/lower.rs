@@ -4243,7 +4243,13 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     (Run::Indirect(fp, params, d.ty.clone()), vals)
                 }
                 // A closure called: its body, with its captures (by pointer) and its arguments.
-                Ty::Closure(c) => {
+                // (Another trait's method of it, `Clone::clone`, is the built-in one below.)
+                Ty::Closure(c)
+                    if ["Fn", "FnMut", "FnOnce"].iter().any(|n| {
+                        self.c.items.lang(n).is_some()
+                            && self.c.items.trait_of(*func) == self.c.items.lang(n)
+                    }) =>
+                {
                     let (id, params, ret) = self.c.declare_closure(c)?;
                     let captures = match self.operand(&args[0])? {
                         // Through a borrow (`call`, `call_mut`): the closure itself.
