@@ -5,15 +5,15 @@ sharing are in [`memory.md`](memory.md).
 
 ## Summary
 
-| Rule | One line |
-|---|---|
-| **Drop glue by default** | Dropping a value drops its fields; hand-written destructors are only for raw resources ([Destructors](#destructors)). |
-| **Drop cannot fail or suspend (D9)** | A destructor has an empty effect set, checked by the compiler, and is checked like an entry point (D12). |
-| **Specified drop order** | Reverse declaration order for locals and fields; temporaries at the end of their statement ([When drops run](#when-drops-run)). |
-| **`defer` and `errdefer` (D11)** | `defer` is infallible and runs on every exit; `errdefer` runs on error and cancellation exits and may fail ([`defer` and `errdefer`](#defer-and-errdefer)). |
+| Rule                                       | One line                                                                                                                                                                                |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Drop glue by default**                   | Dropping a value drops its fields; hand-written destructors are only for raw resources ([Destructors](#destructors)).                                                                   |
+| **Drop cannot fail or suspend (D9)**       | A destructor has an empty effect set, checked by the compiler, and is checked like an entry point (D12).                                                                                |
+| **Specified drop order**                   | Reverse declaration order for locals and fields; temporaries at the end of their statement ([When drops run](#when-drops-run)).                                                         |
+| **`defer` and `errdefer` (D11)**           | `defer` is infallible and runs on every exit; `errdefer` runs on error and cancellation exits and may fail ([`defer` and `errdefer`](#defer-and-errdefer)).                             |
 | **Construction may suspend; drop may not** | Creators are ordinary functions that can suspend and fail; teardown that needs I/O is a linear type ([Construction may suspend; drop may not](#construction-may-suspend-drop-may-not)). |
-| **Linear types for fallible cleanup** | A `linear` value must be consumed explicitly (`close`, `commit`, `rollback`) on every path, including cancellation ([Resources: affine and linear](#resources-affine-and-linear)). |
-| **Nothing is lost (D10)** | A cleanup failure on an error path is attached to the primary error as suppressed, never replacing it and never terminating ([Cleanup that can fail](#cleanup-that-can-fail)). |
+| **Linear types for fallible cleanup**      | A `linear` value must be consumed explicitly (`close`, `commit`, `rollback`) on every path, including cancellation ([Resources: affine and linear](#resources-affine-and-linear)).      |
+| **Nothing is lost (D10)**                  | A cleanup failure on an error path is attached to the primary error as suppressed, never replacing it and never terminating ([Cleanup that can fail](#cleanup-that-can-fail)).          |
 
 ## Destructors
 
