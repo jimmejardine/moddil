@@ -100,7 +100,7 @@ pub type Observer = (fn(*mut (), u32, *const u8), *mut ());
 
 /// Installs (or, with `None`, removes) the run's observer.
 pub fn set_observer(o: Option<Observer>) {
-    run::with(|s| s.observer = o);
+    run::report(|r| r.observer = o);
 }
 
 /// Records that the check at `site` failed: the status the code returns, 1 (the run ends) or 3
@@ -124,7 +124,7 @@ pub extern "C" fn trap_tracked(site: u32) -> u8 {
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_fail_at")]
 pub extern "C" fn fail_at(site: u32) {
-    run::with(|s| s.failed = Some(site));
+    run::report(|r| r.failed = Some(site));
 }
 
 /// Held while an `escape` tests and writes its function's slot, so that of tasks escaping at
@@ -157,7 +157,7 @@ pub extern "C" fn escape_unlock() {
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_observe")]
 pub extern "C" fn observe(site: u32, addr: *const u8) {
-    if let Some((f, cx)) = run::with(|s| s.observer) {
+    if let Some((f, cx)) = run::report(|r| r.observer) {
         f(cx, site, addr);
     }
 }
@@ -548,10 +548,10 @@ pub fn symbols() -> Vec<(&'static str, *const u8)> {
 
 /// Takes what this thread's runs have recorded since the last time, leaving it as a new run's.
 pub fn take() -> Record {
-    run::with(|s| Record {
-        trap: s.trap.take(),
-        failed: s.failed.take(),
-    })
+    Record {
+        trap: run::with(|s| s.trap.take()),
+        failed: run::report(|r| r.failed.take()),
+    }
 }
 
 /// This crate's version.

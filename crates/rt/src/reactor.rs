@@ -24,7 +24,12 @@ impl Reactor {
         if s.reactor.is_some() || s.turns.slots() < 2 {
             return;
         }
-        let Some((mut waiter, wake)) = s.sched.os().and_then(|o| o.take_waiter()) else {
+        let waiter = c.os.get().and_then(|o| {
+            o.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take_waiter()
+        });
+        let Some((mut waiter, wake)) = waiter else {
             return;
         };
         s.sched.set_reactor();

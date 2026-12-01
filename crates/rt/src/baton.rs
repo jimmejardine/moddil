@@ -337,7 +337,7 @@ mod jspi {
     use std::num::NonZeroU32;
     use std::sync::{Arc, MutexGuard};
 
-    use crate::run::{Ctx, STACK, Start, State, ctx, enter_task, me, run_task};
+    use crate::run::{Ctx, Start, State, ctx, enter_task, me, run_task};
 
     /// A task's code: its slot in the program's table.
     pub type TaskFn = u32;
@@ -370,12 +370,12 @@ mod jspi {
         fn moddil_call_drop(f: u32, p: *mut u8) -> i32;
     }
 
-    /// What the baton keeps for a run: the tasks not yet started, and the call-site stacks of
-    /// those waiting.
+    /// What the baton keeps for a run: the tasks not yet started, and what those waiting keep
+    /// of the thread's state.
     #[derive(Default)]
     pub(crate) struct Baton {
         pending: HashMap<usize, Start>,
-        stacks: HashMap<usize, Vec<u32>>,
+        locals: HashMap<usize, crate::run::TaskLocals>,
     }
 
     /// Queues task `t`: the host starts its call when it first gets the turn.
@@ -391,15 +391,13 @@ mod jspi {
         if next == me {
             return u8::from(s.aborted);
         }
-        let stack = STACK.with(|st| std::mem::take(&mut *st.borrow_mut()));
-        s.baton.stacks.insert(me, stack);
+        s.baton.locals.insert(me, crate::run::save_locals());
         drop(s);
         // SAFETY: the host's function takes a task's number.
         let r = unsafe { moddil_host_switch(next as u32) };
         enter_task(&ctx(), me);
         let mut s = c.lock();
-        let stack = s.baton.stacks.remove(&me).unwrap_or_default();
-        STACK.with(|st| *st.borrow_mut() = stack);
+        crate::run::restore_locals(s.baton.locals.remove(&me).unwrap_or_default());
         u8::from(r != 0 || s.aborted)
     }
 
@@ -451,7 +449,7 @@ mod jspi {
     pub fn task(t: usize) {
         let c = ctx();
         enter_task(&c, t);
-        STACK.with(|st| st.borrow_mut().clear());
+        crate::run::restore_locals(crate::run::TaskLocals::default());
         let Some(spec) = c.lock().baton.pending.remove(&t) else {
             return;
         };

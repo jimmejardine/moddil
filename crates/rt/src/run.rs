@@ -22,9 +22,28 @@ use crate::sched::{Failure, Op, Outcome, Scheduler, Wait};
 use crate::turns::Turns;
 use crate::{Observer, Trapped};
 
-/// What a run's threads share.
+/// What a run's tasks share to be scheduled, under the run's lock: the scheduler (its tasks,
+/// scopes, channels and timers), the turns and the baton. What does not take part in scheduling
+/// has a lock of its own: the [`Report`], the OS ([`Ctx::os`]); and a task's stack of allocators
+/// is its own ([`TaskLocals`]).
 pub(crate) struct State {
     pub(crate) trap: Option<Trapped>,
+    pub(crate) sched: Scheduler,
+    /// Which tasks run now.
+    pub(crate) turns: Turns,
+    pub(crate) aborted: bool,
+    pub(crate) baton: Baton,
+    /// The parallel runtime's reactor, for a run of `main`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) reactor: Option<crate::reactor::Reactor>,
+}
+
+// SAFETY: what the baton keeps of a task is used only by the thread running that task.
+unsafe impl Send for State {}
+
+/// What a run reports to its host, and what the host gives it: under a lock of its own, which
+/// the run's lock may be held while taking, but not the other way round.
+pub(crate) struct Report {
     pub(crate) failed: Option<u32>,
     pub(crate) observer: Option<Observer>,
     pub(crate) texts: Vec<Box<str>>,
@@ -34,26 +53,21 @@ pub(crate) struct State {
     pub(crate) last_trapped: Option<Trapped>,
     /// What gives a `Trapped`'s text.
     pub(crate) trap_text: Option<crate::host::TrapText>,
-    pub(crate) sched: Scheduler,
-    /// Which tasks run now.
-    pub(crate) turns: Turns,
-    pub(crate) aborted: bool,
-    pub(crate) baton: Baton,
     /// The task tree each task asked the length of, until it copies it.
     pub(crate) trees: std::collections::HashMap<usize, String>,
-    /// Each task's stack of the allocators installed (`alloc.with.1`, `crate::allocs`).
-    pub(crate) allocs: std::collections::HashMap<usize, Vec<[u64; 2]>>,
-    /// The parallel runtime's reactor, for a run of `main`.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) reactor: Option<crate::reactor::Reactor>,
 }
 
-// SAFETY: the observer's context pointer is used only by the task holding the baton, while the
-// host's thread, which owns it, waits.
-unsafe impl Send for State {}
+// SAFETY: the observer's context pointer is the host's, which keeps it for the run and calls
+// only through it while the run's tasks may.
+unsafe impl Send for Report {}
 
 pub(crate) struct Ctx {
     state: Mutex<State>,
+    report: Mutex<Report>,
+    /// The OS of a run of `main`, under a lock of its own: a file's or a socket's call does not
+    /// hold up the scheduling of the run's other tasks. The scheduler holds it too, to poll it;
+    /// it may be taken while the run's lock is held, but not the other way round.
+    pub(crate) os: std::sync::OnceLock<crate::sched::SharedOs>,
     /// How many allocations are not yet freed, not counting those of `const` items' values:
     /// counted without the state's lock, by whichever thread allocates.
     pub(crate) live: AtomicI64,
@@ -80,30 +94,34 @@ thread_local! {
     /// address of each one's state byte: what they allocate lives as long as the program, so it
     /// is not counted; and a trap leaves them not computed (see [`abandon_statics`]).
     static COMPUTING: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+    /// The stack of allocators this thread's task installed (`alloc.with.1`), each a
+    /// `&dyn Alloc` (its data and vtable words), innermost last ([`crate::allocs`]).
+    pub(crate) static ALLOCS: RefCell<Vec<[u64; 2]>> = const { RefCell::new(Vec::new()) };
 }
 
 /// What a task keeps of its thread's state while another runs on the thread: its call sites,
-/// and the `const` values it is computing.
+/// the `const` values it is computing, and its allocators in scope.
 #[derive(Default)]
 pub(crate) struct TaskLocals {
     stack: Vec<u32>,
     computing: Vec<usize>,
+    allocs: Vec<[u64; 2]>,
 }
 
 /// The running task's [`TaskLocals`], taken from its thread.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn save_locals() -> TaskLocals {
     TaskLocals {
         stack: STACK.with(|s| std::mem::take(&mut *s.borrow_mut())),
         computing: COMPUTING.with(|c| std::mem::take(&mut *c.borrow_mut())),
+        allocs: ALLOCS.with(|a| std::mem::take(&mut *a.borrow_mut())),
     }
 }
 
 /// Gives the thread the [`TaskLocals`] of the task about to run on it.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn restore_locals(l: TaskLocals) {
     STACK.with(|s| *s.borrow_mut() = l.stack);
     COMPUTING.with(|c| *c.borrow_mut() = l.computing);
+    ALLOCS.with(|a| *a.borrow_mut() = l.allocs);
 }
 
 /// Counts `n` more allocations not yet freed (fewer, if negative), unless they are a `const`
@@ -147,21 +165,23 @@ fn new_ctx() -> Arc<Ctx> {
     Arc::new(Ctx {
         state: Mutex::new(State {
             trap: None,
+            sched: Scheduler::new(),
+            turns: Turns::new(),
+            aborted: false,
+            baton: Baton::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            reactor: None,
+        }),
+        report: Mutex::new(Report {
             failed: None,
             observer: None,
             texts: Vec::new(),
             host: 0,
             last_trapped: None,
             trap_text: None,
-            sched: Scheduler::new(),
-            turns: Turns::new(),
-            aborted: false,
-            baton: Baton::default(),
             trees: std::collections::HashMap::new(),
-            allocs: std::collections::HashMap::new(),
-            #[cfg(not(target_arch = "wasm32"))]
-            reactor: None,
         }),
+        os: std::sync::OnceLock::new(),
         turn: Condvar::new(),
         live: AtomicI64::new(0),
     })
@@ -186,6 +206,27 @@ pub(crate) fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
         baton::pass_on(&c, s);
     }
     r
+}
+
+/// The run's [`Report`], locked.
+pub(crate) fn report<R>(f: impl FnOnce(&mut Report) -> R) -> R {
+    let c = ctx();
+    let mut r = c
+        .report
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    f(&mut r)
+}
+
+/// The run's OS, if it has one (a run of `main`), locked: `f` is given it, or `None`.
+fn with_os<R>(f: impl FnOnce(Option<&mut crate::os::Os>) -> R) -> R {
+    let c = ctx();
+    match c.os.get() {
+        Some(os) => f(Some(
+            &mut os.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+        )),
+        None => f(None),
+    }
 }
 
 /// The running task's number: read afresh after a task's coroutine may have moved threads.
@@ -330,7 +371,7 @@ fn abort(c: &Ctx, s: &mut State) {
 /// Starts a new run on this thread, as its first task; what earlier runs left is forgotten.
 pub fn begin_run() {
     CTX.with(|c| *c.borrow_mut() = Some(new_ctx()));
-    STACK.with(|s| s.borrow_mut().clear());
+    restore_locals(TaskLocals::default());
     TASK.with(|t| t.set(0));
     running(0);
 }
@@ -354,29 +395,29 @@ pub fn end_run() {
 
 /// Gives the host's functions `host`, for the run.
 pub fn set_host(host: usize) {
-    with(|s| s.host = host);
+    report(|r| r.host = host);
 }
 
 /// What the host gave, for the run.
 pub fn host() -> usize {
-    with(|s| s.host)
+    report(|r| r.host)
 }
 
 /// Keeps text `t` until the run ends, and gives its address.
 pub fn keep_text(t: Box<str>) -> *const u8 {
     let at = t.as_ptr();
-    with(|s| s.texts.push(t));
+    report(|r| r.texts.push(t));
     at
 }
 
 /// Installs what gives a `Trapped`'s text, for the run.
 pub fn set_trap_text(f: crate::host::TrapText) {
-    with(|s| s.trap_text = Some(f));
+    report(|r| r.trap_text = Some(f));
 }
 
 /// The trap of the last isolated scope that failed with one, as [`Trapped`].
 pub fn last_trapped() -> Option<Trapped> {
-    with(|s| s.last_trapped.clone())
+    report(|r| r.last_trapped.clone())
 }
 
 /// Records a trap at `site` in the running task: 3 if an isolated scope takes it (the scope
@@ -528,12 +569,15 @@ pub(crate) struct Start {
     pub(crate) arg: u64,
     out: u64,
     err: u64,
+    /// The allocator in scope where it was started, or zeros (`alloc.task.1`).
+    alloc: [u64; 2],
 }
 
 /// Task `t`'s code, run in its turn, to its end; then the turn is given on (or the run aborted).
 pub(crate) fn run_task(c: &Arc<Ctx>, t: usize, spec: Start) {
     let mut out = vec![0u128; (spec.out as usize).div_ceil(16).max(1)];
     let mut err = vec![0u128; (spec.err as usize).div_ceil(16).max(1)];
+    crate::allocs::begin(spec.alloc);
     let status = baton::call_code(&spec, out.as_mut_ptr().cast(), err.as_mut_ptr().cast());
     // SAFETY: the captures are the task's, given by `alloc`; it has ended.
     unsafe { crate::free(spec.captures as *mut u8, spec.size, spec.align) };
@@ -588,6 +632,7 @@ fn spec_of(spec: &TaskSpec) -> Start {
         arg: spec.arg,
         out: spec.out,
         err: spec.err,
+        alloc: crate::allocs::top(),
     }
 }
 
@@ -649,7 +694,6 @@ pub unsafe extern "C" fn spawn(scope: u64, spec: *const TaskSpec, on: i64) -> u6
         .sched
         .spawn(scope as usize, false, baton::drop_of(spec.drop));
     s.sched.place(t, on, me);
-    crate::allocs::inherit(&mut s, me, t);
     baton::start(&mut s, &c, t, spec_of(spec));
     t as u64
 }
@@ -680,7 +724,6 @@ pub unsafe extern "C" fn scope_run(
         let mut s = c.lock();
         let t = s.sched.spawn(s_id, true, baton::drop_of(spec.drop));
         s.sched.place(t, -1, me);
-        crate::allocs::inherit(&mut s, me, t);
         baton::start(&mut s, &c, t, spec_of(spec));
         s.sched.block(me, Wait::Scope(s_id));
         // The body runs at once, in its owner's turn.
@@ -691,6 +734,7 @@ pub unsafe extern "C" fn scope_run(
         }
     }
     let mut dropped = Vec::new();
+    let mut trapped = None;
     let status = waiting(site, tracked != 0, |s, me| {
         if !s.sched.scope_done(s_id) {
             s.sched.block(me, Wait::Scope(s_id));
@@ -714,7 +758,7 @@ pub unsafe extern "C" fn scope_run(
                 2
             }
             Err(Failure::Trapped(t)) => {
-                s.last_trapped = Some(t);
+                trapped = Some(t);
                 4
             }
             // A task `escape`d to a function outside the scope: the caller unwinds to it, not
@@ -722,6 +766,9 @@ pub unsafe extern "C" fn scope_run(
             Err(Failure::Escape) => 3,
         })
     });
+    if let Some(t) = trapped {
+        report(|r| r.last_trapped = Some(t));
+    }
     let dropped = drop_all(dropped);
     if dropped != 0 { dropped } else { status }
 }
@@ -895,7 +942,12 @@ pub extern "C" fn timer(nanos: i64) -> u64 {
 
 /// For a run of `main`: the OS, with the program's arguments `args` (`os.1`).
 pub fn set_os(args: Vec<String>) {
-    with(|s| s.sched.set_os(crate::sched::RunOs::new(args)));
+    let os = crate::sched::RunOs::new(args);
+    let c = ctx();
+    // A run has one OS: its first.
+    if c.os.set(os.shared()).is_ok() {
+        with(|s| s.sched.set_os(os));
+    }
     start_reactor();
 }
 
@@ -912,19 +964,17 @@ fn start_reactor() {
 /// `core::os::arg_count`.
 #[unsafe(export_name = "moddil_rt_os_arg_count")]
 pub extern "C" fn os_arg_count() -> u64 {
-    with(|s| s.sched.os().map_or(0, |os| os.arg_count()) as u64)
+    with_os(|os| os.map_or(0, |os| os.arg_count()) as u64)
 }
 
 /// `core::os::task_tree_len`: the run's task tree's length, kept for the running task.
 #[unsafe(export_name = "moddil_rt_os_task_tree_len")]
 pub(crate) extern "C" fn os_task_tree_len() -> u64 {
     let me = me();
-    with(|s| {
-        let tree = s.sched.task_tree();
-        let n = tree.len() as u64;
-        s.trees.insert(me, tree);
-        n
-    })
+    let tree = with(|s| s.sched.task_tree());
+    let n = tree.len() as u64;
+    report(|r| r.trees.insert(me, tree));
+    n
 }
 
 /// `core::os::task_tree_copy`: the task tree kept, into the `n` bytes at `out`.
@@ -936,7 +986,7 @@ pub(crate) extern "C" fn os_task_tree_len() -> u64 {
 #[unsafe(export_name = "moddil_rt_os_task_tree_copy")]
 pub(crate) unsafe extern "C" fn os_task_tree_copy(out: *mut u8, n: u64) {
     let me = me();
-    let tree = with(|s| s.trees.remove(&me)).unwrap_or_default();
+    let tree = report(|r| r.trees.remove(&me)).unwrap_or_default();
     let k = tree.len().min(n as usize);
     // SAFETY: the caller gives `n` bytes at `out`.
     unsafe { std::ptr::copy_nonoverlapping(tree.as_ptr(), out, k) };
@@ -945,7 +995,7 @@ pub(crate) unsafe extern "C" fn os_task_tree_copy(out: *mut u8, n: u64) {
 /// `core::os::arg_len`.
 #[unsafe(export_name = "moddil_rt_os_arg_len")]
 pub extern "C" fn os_arg_len(i: u64) -> u64 {
-    with(|s| s.sched.os().map_or(0, |os| os.arg(i as usize).len()) as u64)
+    with_os(|os| os.map_or(0, |os| os.arg(i as usize).len()) as u64)
 }
 
 /// `core::os::arg_copy`: argument `i` into the `n` bytes at `out`.
@@ -956,12 +1006,7 @@ pub extern "C" fn os_arg_len(i: u64) -> u64 {
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_os_arg_copy")]
 pub unsafe extern "C" fn os_arg_copy(i: u64, out: *mut u8, n: u64) {
-    let arg = with(|s| {
-        s.sched
-            .os()
-            .map(|os| os.arg(i as usize))
-            .unwrap_or_default()
-    });
+    let arg = with_os(|os| os.map(|os| os.arg(i as usize)).unwrap_or_default());
     let k = arg.len().min(n as usize);
     // SAFETY: the caller gives `n` bytes at `out`.
     unsafe { std::ptr::copy_nonoverlapping(arg.as_ptr(), out, k) };
@@ -983,7 +1028,7 @@ pub unsafe extern "C" fn os_write_stderr(p: *const u8, n: u64) {
 /// `core::os::wall_clock`: under a test, the epoch, so a run replays.
 #[unsafe(export_name = "moddil_rt_os_wall_clock")]
 pub extern "C" fn os_wall_clock() -> u64 {
-    let real = with(|s| s.sched.os().is_some());
+    let real = with_os(|os| os.is_some());
     if real {
         crate::os::wall_clock() as u64
     } else {
@@ -994,7 +1039,7 @@ pub extern "C" fn os_wall_clock() -> u64 {
 /// `core::os::random`: under a test, a fixed number, so a run replays.
 #[unsafe(export_name = "moddil_rt_os_random")]
 pub extern "C" fn os_random() -> u64 {
-    let real = with(|s| s.sched.os().is_some());
+    let real = with_os(|os| os.is_some());
     if real {
         crate::os::random().max(1) as u64
     } else {
@@ -1025,7 +1070,7 @@ pub unsafe extern "C" fn gpu_dispatch(
     on: u64,
     mode: u64,
 ) -> u64 {
-    if !with(|s| s.sched.os().is_some()) {
+    if !with_os(|os| os.is_some()) {
         return 0;
     }
     // SAFETY: as the caller promises.
@@ -1056,7 +1101,7 @@ pub unsafe extern "C" fn gpu_dispatch(
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_gpu_show")]
 pub unsafe extern "C" fn gpu_show(p: *const u32, n: u64, width: u64, height: u64) {
-    if !with(|s| s.sched.os().is_some()) {
+    if !with_os(|os| os.is_some()) {
         return;
     }
     // SAFETY: as the caller promises.
@@ -1115,7 +1160,7 @@ pub extern "C" fn callback_trapped() {
 #[unsafe(export_name = "moddil_rt_gpu_frame")]
 pub unsafe extern "C" fn gpu_frame(out: *mut i64) {
     let mut words = [0, 0, 0, 0, 0, 0, 0, 1];
-    if with(|s| s.sched.os().is_some()) {
+    if with_os(|os| os.is_some()) {
         crate::os::gpu_frame(&mut words);
     }
     // SAFETY: as the caller promises.
@@ -1126,7 +1171,7 @@ pub unsafe extern "C" fn gpu_frame(out: *mut i64) {
 #[unsafe(export_name = "moddil_rt_os_listen")]
 pub extern "C" fn os_listen(port: u64) -> u64 {
     let port = u16::try_from(port).unwrap_or(0);
-    with(|s| s.sched.os().map_or(-1, |os| os.listen(port))) as u64
+    with_os(|os| os.map_or(-1, |os| os.listen(port))) as u64
 }
 
 /// `core::os::connect`: to `port` at the host named by the `n` bytes at `p`; a connection's
@@ -1142,7 +1187,7 @@ pub unsafe extern "C" fn os_connect(p: *const u8, n: u64, port: u64) -> u64 {
     let host = unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(p, n as usize)) }
         .to_string();
     let port = u16::try_from(port).unwrap_or(0);
-    with(|s| s.sched.os().map_or(-1, |os| os.connect(&host, port))) as u64
+    with_os(|os| os.map_or(-1, |os| os.connect(&host, port))) as u64
 }
 
 /// `core::os::incoming`, `arrivals` and `signals` (kinds 0, 1 and 2): the channel the OS feeds
@@ -1175,7 +1220,7 @@ pub extern "C" fn os_channel(kind: u64, id: u64) -> u64 {
 pub unsafe extern "C" fn os_take(conn: u64, out: *mut u8, n: u64) -> u64 {
     // SAFETY: the caller gives `n` bytes at `out`.
     let buf = unsafe { std::slice::from_raw_parts_mut(out, n as usize) };
-    with(|s| s.sched.os().map_or(0, |os| os.take(conn as usize, buf))) as u64
+    with_os(|os| os.map_or(0, |os| os.take(conn as usize, buf))) as u64
 }
 
 /// `core::os::send`: the `n` bytes at `p` on connection `conn`; 1 if they went.
@@ -1188,10 +1233,8 @@ pub unsafe extern "C" fn os_take(conn: u64, out: *mut u8, n: u64) -> u64 {
 pub unsafe extern "C" fn os_send(conn: u64, p: *const u8, n: u64) -> u8 {
     // SAFETY: the caller gives `n` bytes at `p`.
     let bytes = unsafe { std::slice::from_raw_parts(p, n as usize) }.to_vec();
-    u8::from(with(|s| {
-        s.sched
-            .os()
-            .is_some_and(|os| os.write(conn as usize, &bytes))
+    u8::from(with_os(|os| {
+        os.is_some_and(|os| os.write(conn as usize, &bytes))
     }))
 }
 
@@ -1219,11 +1262,7 @@ unsafe fn text_at(p: *const u8, n: u64) -> String {
 pub unsafe extern "C" fn os_file_open(p: *const u8, n: u64, mode: u64) -> u64 {
     // SAFETY: as the caller says.
     let path = unsafe { text_at(p, n) };
-    with(|s| {
-        s.sched
-            .os()
-            .map_or(NO_FS, |os| os.file_open(&path, mode as i64))
-    }) as u64
+    with_os(|os| os.map_or(NO_FS, |os| os.file_open(&path, mode as i64))) as u64
 }
 
 /// `core::os::file_read`: into the `n` bytes at `out`, from file `id`.
@@ -1236,11 +1275,7 @@ pub unsafe extern "C" fn os_file_open(p: *const u8, n: u64, mode: u64) -> u64 {
 pub unsafe extern "C" fn os_file_read(id: u64, out: *mut u8, n: u64) -> u64 {
     // SAFETY: as the caller says.
     let buf = unsafe { std::slice::from_raw_parts_mut(out, n as usize) };
-    with(|s| {
-        s.sched
-            .os()
-            .map_or(NO_FS, |os| os.file_read(id as i64, buf))
-    }) as u64
+    with_os(|os| os.map_or(NO_FS, |os| os.file_read(id as i64, buf))) as u64
 }
 
 /// `core::os::file_write`: the `n` bytes at `p`, to file `id`.
@@ -1253,17 +1288,13 @@ pub unsafe extern "C" fn os_file_read(id: u64, out: *mut u8, n: u64) -> u64 {
 pub unsafe extern "C" fn os_file_write(id: u64, p: *const u8, n: u64) -> u64 {
     // SAFETY: as the caller says.
     let bytes = unsafe { std::slice::from_raw_parts(p, n as usize) };
-    with(|s| {
-        s.sched
-            .os()
-            .map_or(NO_FS, |os| os.file_write(id as i64, bytes))
-    }) as u64
+    with_os(|os| os.map_or(NO_FS, |os| os.file_write(id as i64, bytes))) as u64
 }
 
 /// `core::os::file_close`.
 #[unsafe(export_name = "moddil_rt_os_file_close")]
 pub extern "C" fn os_file_close(id: u64) -> u64 {
-    with(|s| s.sched.os().map_or(NO_FS, |os| os.file_close(id as i64))) as u64
+    with_os(|os| os.map_or(NO_FS, |os| os.file_close(id as i64))) as u64
 }
 
 /// `core::os::file_size`, `file_remove` and `dir_create` (`what` 0, 1 and 2), of the path in the
@@ -1277,8 +1308,8 @@ pub extern "C" fn os_file_close(id: u64) -> u64 {
 pub unsafe extern "C" fn os_file_path(what: u64, p: *const u8, n: u64) -> u64 {
     // SAFETY: as the caller says.
     let path = unsafe { text_at(p, n) };
-    with(|s| {
-        s.sched.os().map_or(NO_FS, |os| match what {
+    with_os(|os| {
+        os.map_or(NO_FS, |os| match what {
             0 => os.file_size(&path),
             1 => os.file_remove(&path),
             _ => os.dir_create(&path),
@@ -1296,7 +1327,7 @@ pub unsafe extern "C" fn os_file_path(what: u64, p: *const u8, n: u64) -> u64 {
 pub unsafe extern "C" fn os_file_rename(p: *const u8, n: u64, q: *const u8, m: u64) -> u64 {
     // SAFETY: as the caller says.
     let (from, to) = unsafe { (text_at(p, n), text_at(q, m)) };
-    with(|s| s.sched.os().map_or(NO_FS, |os| os.file_rename(&from, &to))) as u64
+    with_os(|os| os.map_or(NO_FS, |os| os.file_rename(&from, &to))) as u64
 }
 
 /// `core::os::dir_list`: the names in the directory at the `n` bytes of text at `p`, into the
@@ -1312,14 +1343,14 @@ pub unsafe extern "C" fn os_dir_list(p: *const u8, n: u64, out: *mut u8, cap: u6
     let path = unsafe { text_at(p, n) };
     // SAFETY: as the caller says.
     let buf = unsafe { std::slice::from_raw_parts_mut(out, cap as usize) };
-    with(|s| s.sched.os().map_or(NO_FS, |os| os.dir_list(&path, buf))) as u64
+    with_os(|os| os.map_or(NO_FS, |os| os.dir_list(&path, buf))) as u64
 }
 
 /// `core::os::close`.
 #[unsafe(export_name = "moddil_rt_os_close")]
 pub extern "C" fn os_close(id: u64) {
-    with(|s| {
-        if let Some(os) = s.sched.os() {
+    with_os(|os| {
+        if let Some(os) = os {
             os.close(id as usize);
         }
     });

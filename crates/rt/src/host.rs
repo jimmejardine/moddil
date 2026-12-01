@@ -105,7 +105,7 @@ pub type TrapText = fn(&Trapped, u32) -> String;
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_trapped")]
 pub extern "C" fn trapped(which: u32, len: *mut u64) -> *const u8 {
-    let text = match (crate::run::with(|s| s.trap_text), crate::last_trapped()) {
+    let text = match (crate::run::report(|r| r.trap_text), crate::last_trapped()) {
         (Some(f), Some(t)) => f(&t, which),
         _ => String::new(),
     };
