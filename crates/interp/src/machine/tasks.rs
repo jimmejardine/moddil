@@ -64,6 +64,9 @@ enum Attempt {
     Unwind,
     /// Unwinding, started already.
     Unwound,
+    /// Unwinding to a function a task of a scope `escape`d to, the task not cancelled
+    /// (`expr.escape.3`).
+    Escaped,
 }
 
 impl Machine<'_> {
@@ -562,6 +565,10 @@ impl Machine<'_> {
             }
             Attempt::Unwind => self.unwind_here(),
             Attempt::Unwound => None,
+            Attempt::Escaped => {
+                self.stack.unwind_top(true);
+                None
+            }
         }
     }
 
@@ -616,6 +623,7 @@ impl Machine<'_> {
                     Ok(v) => Attempt::Done(Ok(v.unwrap_or(Value::Unit))),
                     Err(Failure::Error(e)) => Attempt::Done(Err(e)),
                     Err(Failure::Trapped(t)) => Attempt::Done(Err(self.trapped(&t))),
+                    Err(Failure::Escape) => Attempt::Escaped,
                 }
             }
             Pending::Send(c, v, t) => {

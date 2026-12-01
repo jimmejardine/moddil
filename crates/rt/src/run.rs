@@ -697,6 +697,9 @@ pub unsafe extern "C" fn scope_run(
                 s.last_trapped = Some(t);
                 4
             }
+            // A task `escape`d to a function outside the scope: the caller unwinds to it, not
+            // cancelled (`expr.escape.3`).
+            Err(Failure::Escape) => 3,
         })
     });
     let dropped = drop_all(dropped);

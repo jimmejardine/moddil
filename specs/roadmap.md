@@ -29,11 +29,6 @@ Python teams and backend teams come before the browser
   ownership check runs on the revealed types (`crates/mir` `ownership.rs`), so a caller uses
   more than the bounds say. It should move one unless a bound says `Copy`.
 
-**P9. Closures** (`crates/sched`, `crates/rt`, both interpreters; M)
-- `escape` from a closure a task runs, in a task scope: the first one wins, and the scope's other
-  tasks are cancelled (`specs/closures.md`). An `escape` in another task than its function's
-  ends that task, cancelled, for now.
-
 **P11. Compile-time evaluation** (`crates/sema`, `crates/mir`, the MIR interpreter as evaluator;
 L)
 - A `const { }` block in a generic function, evaluated when compiling for each instance (one

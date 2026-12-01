@@ -1365,6 +1365,22 @@ impl Checker<'_> {
         // A literal nothing gives a type to is an `int` or an `f64` (`num.lit.1`).
         self.solver.table.default_literals();
         self.settle_assoc_eqs();
+        // A closure whose body never gives a value (`|| escape 7`, `|| loop { … }`) gives `()`
+        // where nothing else says what it gives (`expr.closure.diverge.1`).
+        for &c in &self.closures.clone() {
+            let ExprKind::Closure { body, .. } = &self.body.exprs[c].kind else {
+                continue;
+            };
+            let body_ty = self.solver.deep(&self.out.expr_types[index(*body)]);
+            if body_ty != Ty::Never {
+                continue;
+            }
+            if let Ty::Closure(t) = self.solver.deep(&self.out.expr_types[index(c)])
+                && matches!(t.ret, Ty::Infer(_))
+            {
+                self.solver.unify(&t.ret, &Ty::Unit);
+            }
+        }
         let (errors, pending) = std::mem::take(&mut self.obligations).solve(&mut self.solver);
         self.out.diagnostics.extend(errors);
         if let Some(d) = finish::uninferred(self.body, &self.out, &mut self.solver, &pending) {

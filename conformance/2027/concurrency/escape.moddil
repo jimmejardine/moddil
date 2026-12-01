@@ -1,0 +1,59 @@
+// covers: expr.escape.3, expr.escape.1, expr.closure.diverge.1
+
+fn each(v: &Vec<int>, lo: int, hi: int, f: impl Fn(int)) {
+    let mut i = lo;
+    while i < hi {
+        f(v[i]);
+        i += 1;
+    }
+}
+
+fn search(v: &Vec<int>, want: int) -> Option<int> {
+    let half = v.len() / 2;
+    scope(|s| {
+        s.spawn (|| each(v, 0, half, |x| if x == want { escape Some(x * 10) }));
+        s.spawn (|| each(v, half, v.len(), |x| if x == want { escape Some(x * 10) }));
+    });
+    None
+}
+
+test "parallel search" {
+    let v: Vec<int> = [1, 2, 3, 4];
+    search(&v, 3)  // => Some(30)
+    ;
+    search(&v, 1)  // => Some(10)
+    ;
+    search(&v, 9)  // => None
+}
+
+/// One task spins until it is cancelled; the other escapes: the scope ends, its spinner
+/// cancelled.
+fn spin_or_escape() -> int {
+    scope(|s| {
+        s.spawn (|| loop {
+            yield_now();
+        });
+        s.spawn (|| {
+            yield_now();
+            escape 7
+        });
+    });
+    -1
+}
+
+/// Every task escapes: one of their values, the first to.
+fn all_escape() -> int {
+    scope(|s| {
+        s.spawn (|| escape 1);
+        s.spawn (|| escape 2);
+        s.spawn (|| escape 3);
+    });
+    -1
+}
+
+test "the first escape ends the scope, cancelling its other tasks" {
+    spin_or_escape()  // => 7
+    ;
+    let v = all_escape();
+    v >= 1 && v <= 3  // => true
+}

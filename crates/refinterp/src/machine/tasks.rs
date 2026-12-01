@@ -33,6 +33,9 @@ enum Outcome {
 enum Failure {
     Error(Value),
     Trapped(Trap),
+    /// A task `escape`d to the call numbered so, with this value: the first one wins
+    /// (`expr.escape.3`).
+    Escape(u64, Value),
 }
 
 /// What a suspended task waits for.
@@ -800,6 +803,8 @@ impl Machine<'_> {
             Ok(v) => Ok(v),
             Err(Failure::Error(e)) => Err(Flow::Fail(e, range)),
             Err(Failure::Trapped(t)) => Err(Flow::Fail(self.trapped(&t), range)),
+            // On to the function a task `escape`d to (`expr.escape.3`).
+            Err(Failure::Escape(to, v)) => Err(Flow::Escape(to, v)),
         }
     }
 
@@ -1014,6 +1019,14 @@ fn run_task(
         Ok(v) => s.tasks.end(t, Outcome::Value(v)),
         Err(Flow::Fail(e, _)) => s.tasks.end(t, Outcome::Error(e)),
         Err(Flow::Unwind) => s.tasks.end(t, Outcome::Cancelled),
+        // It `escape`d: the first such ends its scope, cancelling the rest (`expr.escape.3`).
+        Err(Flow::Escape(to, v)) => {
+            let scope = s.tasks.states[t].scope;
+            s.tasks.end(t, Outcome::Cancelled);
+            if let Some(sc) = scope {
+                s.tasks.fail(sc, Failure::Escape(to, v));
+            }
+        }
         Err(Flow::Trap(trap, placed)) => {
             s.tasks.trapped.get_or_insert((trap, placed));
             turn.notify_all();

@@ -85,6 +85,9 @@ pub enum Failure<V, T> {
     Error(V),
     /// A trap.
     Trapped(T),
+    /// A task `escape`d to a function outside the scope (`expr.escape.3`): the first one wins,
+    /// its value in that function's slot, and the scope unwinds to it. Not an error.
+    Escape,
 }
 
 /// What a suspended task waits for.
@@ -428,6 +431,11 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
             }
             _ => None,
         };
+        // A task that unwound though nothing cancelled it, nor a trap, `escape`d: the first
+        // such ends its scope, cancelling the rest (`expr.escape.3`).
+        let escaped = matches!(outcome, Outcome::Cancelled)
+            && !self.tasks[t].cancelled
+            && !self.tasks[t].unwinding;
         let mut dropped = Vec::new();
         let task = &mut self.tasks[t];
         task.ended = Some(self.ended);
@@ -446,6 +454,9 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
         }
         if let (Some(e), Some(s)) = (fails, scope) {
             self.fail(s, Failure::Error(e));
+        }
+        if let (true, Some(s)) = (escaped, scope) {
+            self.fail(s, Failure::Escape);
         }
         self.wake();
         dropped

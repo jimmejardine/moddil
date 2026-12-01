@@ -70,6 +70,17 @@ a stored closure (`Box<dyn Fn…>`, a returned `impl Fn`), which may run after i
 from a `defer` block, an anonymous impl's method, a test or a const, which have none to leave
 (E0803).
 
+**expr.escape.3** A task of a scope may `escape` to a function outside the scope, from the
+closure it runs or one that closure calls: the first task to escape wins. Its value is the
+function's result, the scope's other tasks are cancelled, as a failing task cancels them
+([Concurrency](../concurrency.md)), and the scope's call is left as the closures in between are.
+The other tasks' `escape`s, made before they see they are cancelled, are not taken. It is not an
+error: nothing is reported. A parallel search is so an ordinary function:
+`scope(|s| { s.spawn(|| visit(left, |x| if x.ok { escape Some(x) })); … }); None`.
+
+**expr.closure.diverge.1** A closure whose body never gives a value (`|| escape 7`,
+`|| loop { … }`) gives `()` where nothing else says what it gives.
+
 **expr.closure.fails.1** A closure's errors are those its body raises. A function with a closure
 parameter can fail with that closure's errors (written `F::Fails` when shown); a call of the
 parameter that is not marked passes them on, as `?` would, so they are its callers' to handle: a

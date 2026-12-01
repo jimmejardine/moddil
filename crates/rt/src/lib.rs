@@ -125,6 +125,31 @@ pub extern "C" fn fail_at(site: u32) {
     run::with(|s| s.failed = Some(site));
 }
 
+/// Held while an `escape` tests and writes its function's slot, so that of tasks escaping at
+/// once only the first writes it (`expr.escape.3`).
+static ESCAPE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Takes the escape lock, waiting while another task holds it: it is held only for one test
+/// and write.
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_escape_lock")]
+pub extern "C" fn escape_lock() {
+    use std::sync::atomic::Ordering;
+    while ESCAPE
+        .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+        .is_err()
+    {
+        std::hint::spin_loop();
+    }
+}
+
+/// Gives the escape lock back.
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_escape_unlock")]
+pub extern "C" fn escape_unlock() {
+    ESCAPE.store(false, std::sync::atomic::Ordering::Release);
+}
+
 /// Hands the value at `addr` of the observed expression at `site` to the observer, if there is
 /// one.
 #[allow(unsafe_code)]
@@ -415,6 +440,8 @@ pub fn symbols() -> Vec<(&'static str, *const u8)> {
         ("moddil_trapped", trapped as *const u8),
         ("moddil_rt_trap_tracked", trap_tracked as *const u8),
         ("moddil_rt_fail_at", fail_at as *const u8),
+        ("moddil_rt_escape_lock", escape_lock as *const u8),
+        ("moddil_rt_escape_unlock", escape_unlock as *const u8),
         ("moddil_rt_observe", observe as *const u8),
         ("moddil_rt_enter", enter as *const u8),
         ("moddil_rt_leave", leave as *const u8),

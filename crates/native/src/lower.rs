@@ -308,6 +308,8 @@ struct Rt {
     realloc: FuncId,
     memmove: FuncId,
     fail_at: FuncId,
+    escape_lock: FuncId,
+    escape_unlock: FuncId,
     static_begin: FuncId,
     static_end: FuncId,
     convert: FuncId,
@@ -848,6 +850,8 @@ pub(crate) fn build<'db, M: Module>(
         )?,
         memmove: import("moddil_rt_memmove", &[ptr, ptr, types::I64], None)?,
         fail_at: import("moddil_rt_fail_at", &[types::I32], None)?,
+        escape_lock: import("moddil_rt_escape_lock", &[], None)?,
+        escape_unlock: import("moddil_rt_escape_unlock", &[], None)?,
         static_begin: import("moddil_rt_static_begin", &[ptr], Some(types::I8))?,
         static_end: import("moddil_rt_static_end", &[ptr], None)?,
         convert: import(
@@ -4073,7 +4077,23 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             // `escape v` (`expr.escape.1`): the value into the function's slot, then this frame
             // unwinds, as cancelling does; the function's last cleanup finds it there.
             Terminator::Escape { slot, value } => {
+                // Under the escape lock, written only if still `None`: of a scope's tasks, the
+                // first to `escape` wins (`expr.escape.3`).
+                let lock = (self.c.module).declare_func_in_func(self.c.rt.escape_lock, self.b.func);
+                self.b.ins().call(lock, &[]);
+                let target = self.place(slot)?;
+                let d = self.discriminant(&target)?;
+                let none = self.b.ins().icmp_imm_u(IntCC::Equal, d, 0);
+                let write = self.b.create_block();
+                let after = self.b.create_block();
+                self.b.ins().brif(none, write, &[], after, &[]);
+                self.b.switch_to_block(write);
                 self.assign(slot, &Rvalue::Use(value.clone()))?;
+                self.b.ins().jump(after, &[]);
+                self.b.switch_to_block(after);
+                let unlock =
+                    (self.c.module).declare_func_in_func(self.c.rt.escape_unlock, self.b.func);
+                self.b.ins().call(unlock, &[]);
                 self.unwind()?;
             }
         }

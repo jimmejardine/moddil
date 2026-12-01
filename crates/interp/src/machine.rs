@@ -400,7 +400,10 @@ impl<'a> Machine<'a> {
             Terminator::Escape { slot, value } => {
                 let v = self.stack.operand(value);
                 let ptr = self.stack.resolve(slot);
-                self.stack.store(&ptr, v);
+                // The first `escape` of a scope's tasks wins (`expr.escape.3`).
+                if !matches!(self.stack.load(&ptr), Value::Adt { variant: 1, .. }) {
+                    self.stack.store(&ptr, v);
+                }
                 self.stack.unwind_top(true);
             }
             Terminator::Unreachable => unreachable!("MIR reached an unreachable block"),
