@@ -103,11 +103,38 @@ pub(crate) fn run_seeded(
     seed: u64,
     hash_seed: Option<u64>,
 ) -> Result<Value, Stop> {
+    run_typed(
+        db,
+        program,
+        (item, Vec::new()),
+        args,
+        observer,
+        fuel,
+        os,
+        seed,
+        hash_seed,
+    )
+}
+
+/// As [`run_seeded`], for a generic function with its type arguments: a generic refinement's
+/// `holds` checking a literal (`refine.lit.1`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_typed(
+    db: &dyn Db,
+    program: Program,
+    (item, type_args): (Item, Vec<Ty>),
+    args: &[Value],
+    observer: Observer<'_>,
+    fuel: Option<u64>,
+    os: Option<Vec<String>>,
+    seed: u64,
+    hash_seed: Option<u64>,
+) -> Result<Value, Stop> {
     let items = moddil_sema::item_tree(db, program);
     let first = Frame::new(
         body(db, Owner::new(db, program, item)),
         args.to_vec(),
-        Vec::new(),
+        type_args,
         Ret::Top,
     );
     let mut m = Machine {

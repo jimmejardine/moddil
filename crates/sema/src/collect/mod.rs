@@ -737,7 +737,8 @@ impl Collector<'_> {
         if let Some(debug) = self.tree.lang_ref("Debug") {
             let mut found = Vec::new();
             for t in &self.tree.types {
-                if t.refinement.is_none() || t.ty == Ty::Error {
+                // A generic one's is checked where `new` is called (`refine.generic.1`).
+                if t.refinement.is_none() || t.ty == Ty::Error || t.ty.has_param() {
                     continue;
                 }
                 let mut solver = crate::traits::Solver::new(&self.tree, &[]);
@@ -1143,17 +1144,7 @@ impl Collector<'_> {
         } else {
             name
         };
-        let (params, bounded) = self.params(src, None, node.child(K::GENERIC_PARAMS), &[]);
-        let mut ds = Vec::new();
-        for (_, p) in &bounded {
-            if p.child(K::BOUND).is_some() {
-                ds.push(Diagnostic::unsupported(
-                    p.text_range(),
-                    "a bound on a `type` item's type parameter",
-                ));
-            }
-        }
-        self.reporter.report(src, None, ds);
+        let (params, _) = self.params(src, None, node.child(K::GENERIC_PARAMS), &[]);
         self.tree.types.push(crate::items::TypeDef {
             name,
             name_range,
@@ -1163,6 +1154,7 @@ impl Collector<'_> {
             node: node.text_range(),
             ty: Ty::Error,
             params,
+            preds: Vec::new(),
             refinement: None,
         });
     }
@@ -1173,26 +1165,40 @@ impl Collector<'_> {
         let mut ds = Vec::new();
         let pred = node.children().find_map(ast::Expr::cast);
         let params = self.tree.types[k].params.clone();
-        if !params.is_empty()
-            && pred.is_some()
-            && let Some(g) = node.child(K::GENERIC_PARAMS)
-        {
-            ds.push(Diagnostic::unsupported(
-                g.text_range(),
-                "a generic refinement",
-            ));
-        }
+        // The bounds on its parameters (`type.alias.bound.1`): each type parameter's, by its
+        // place among the parameters.
+        let bounded: Vec<(usize, SyntaxNode)> = node
+            .child(K::GENERIC_PARAMS)
+            .map(|g| {
+                g.children()
+                    .filter(|p| matches!(p.kind(), K::TYPE_PARAM | K::CONST_PARAM))
+                    .enumerate()
+                    .filter(|(_, p)| p.kind() == K::TYPE_PARAM)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let preds = crate::resolve::preds_of(
+            node,
+            &bounded,
+            &Scope {
+                params: &params,
+                ..self.scope()
+            },
+            &mut ds,
+        );
         let ty = match node.children().find_map(ast::Type::cast) {
             Some(t) => resolve_type(
                 &t,
                 &Scope {
                     params: &params,
+                    preds: &preds,
                     ..self.scope()
                 },
                 &mut ds,
             ),
             None => Ty::Error,
         };
+        self.tree.types[k].preds = preds.clone();
         let name_range = self.tree.types[k].name_range;
         if pred.is_some() && self.tree.is_view(&ty) {
             ds.push(Diagnostic::error(
@@ -1208,7 +1214,26 @@ impl Collector<'_> {
             return;
         };
         let def = &self.tree.types[k];
-        let refined = Ty::Refined(k as u32, def.name.as_str().into());
+        let refined = Ty::Refined(k as u32, def.name.as_str().into(), def.identity().into());
+        // Its functions are generic as it is (`refine.generic.1`); `new` shows a value its
+        // predicate does not hold for, so the base must be `Debug` for its arguments.
+        let generics = Generics {
+            params: params.clone(),
+            parent: 0,
+            preds,
+        };
+        let mut new_generics = generics.clone();
+        if ty.has_param()
+            && let Some(debug) = self.tree.lang_ref("Debug")
+        {
+            new_generics.preds.push(crate::items::Pred {
+                ty: ty.clone(),
+                trait_ref: debug,
+                assoc: Vec::new(),
+                control: 0,
+                range: name_range,
+            });
+        }
         let param = crate::items::ParamSig {
             name: Some("self".to_string()),
             mutable: false,
@@ -1230,6 +1255,7 @@ impl Collector<'_> {
             track_caller: true,
             is_const: !is_new,
             refine: Some((k as u32, is_new)),
+            generics: generics.clone(),
             ..FnSig::free(name.to_string(), src, def.module, def.vis)
         };
         let holds = self.tree.fns.len() as u32;
@@ -1240,7 +1266,8 @@ impl Collector<'_> {
             Ty::Never,
             false,
         );
-        let new_sig = sig("new", refined, error, true);
+        let mut new_sig = sig("new", refined, error, true);
+        new_sig.generics = new_generics;
         // For a value matched through a borrow, the test of what it points to (`refine.pat.2`).
         let scalar = matches!(ty, Ty::Int | Ty::Num(_) | Ty::Bool | Ty::Char | Ty::Error);
         let by_ref = (!scalar).then(|| {

@@ -451,7 +451,8 @@ impl<'a> Solver<'a> {
             (Ty::Tuple(xs), Ty::Tuple(ys)) => {
                 xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| self.unify(x, y))
             }
-            (Ty::Adt(i, _, xs), Ty::Adt(j, _, ys)) => {
+            (Ty::Adt(i, _, xs), Ty::Adt(j, _, ys))
+            | (Ty::Refined(i, _, xs), Ty::Refined(j, _, ys)) => {
                 i == j && xs.iter().zip(ys.iter()).all(|(x, y)| self.unify(x, y))
             }
             (Ty::Ref(m, x), Ty::Ref(n, y)) | (Ty::Ptr(m, x), Ty::Ptr(n, y)) => {
@@ -578,24 +579,37 @@ impl<'a> Solver<'a> {
     /// An impl of `trait_ref` written for the refinement `ty` itself (`refine.own.1`), which
     /// comes before its base's.
     fn own_impl(&mut self, ty: &Ty, trait_ref: &TraitRef) -> Option<Answer> {
+        let Ty::Refined(k, ..) = ty else { return None };
         for i in 0..self.tree.impls.len() {
             let imp = &self.tree.impls[i];
             let Some(itr) = &imp.trait_ref else { continue };
             if itr.trait_ != trait_ref.trait_
-                || imp.self_ty != *ty
-                || !imp.generics.params.is_empty()
+                || !matches!(&imp.self_ty, Ty::Refined(j, ..) if j == k)
             {
                 continue;
             }
-            let itr = itr.clone();
             let saved = self.table.clone();
-            if itr
-                .args
-                .iter()
-                .zip(trait_ref.args.iter())
-                .all(|(x, y)| self.unify(x, y))
-            {
-                return Some(Answer::Yes(Source::Impl(i as u32, Vec::new())));
+            let args = self.fresh_n(imp.generics.params.len());
+            let self_ty = imp.self_ty.subst(&args);
+            let itr = itr.subst(&args);
+            let preds = imp.generics.preds.clone();
+            let mut ok = self.unify(&self_ty, ty)
+                && itr
+                    .args
+                    .iter()
+                    .zip(trait_ref.args.iter())
+                    .all(|(x, y)| self.unify(x, y));
+            for p in &preds {
+                if !ok {
+                    break;
+                }
+                let pty = self.deep(&p.ty.subst(&args));
+                let ptr = p.trait_ref.subst(&args).map(&mut |t| self.deep(t));
+                ok = self.implements(&pty, &ptr) != Answer::No;
+            }
+            if ok {
+                let args: Vec<Ty> = args.iter().map(|a| self.table.resolve(a)).collect();
+                return Some(Answer::Yes(Source::Impl(i as u32, args)));
             }
             self.table = saved;
         }
@@ -1168,13 +1182,13 @@ impl<'a> Solver<'a> {
     ) -> Option<(u32, Vec<Ty>)> {
         let name = self.tree.fns[func as usize].name.clone();
         // A refinement's `refine` is its `new` (`refine.trait.1`).
-        if let Ty::Refined(k, _) = self.deep(self_ty)
+        if let Ty::Refined(k, _, args) = self.deep(self_ty)
             && self.is_lang(trait_ref.trait_, "Refined")
         {
             return self.tree.types[k as usize]
                 .refinement
                 .as_ref()
-                .map(|r| (r.new, Vec::new()));
+                .map(|r| (r.new, args.to_vec()));
         }
         match self.implements(self_ty, trait_ref) {
             Answer::Yes(Source::Impl(i, args)) => {

@@ -11,8 +11,17 @@ functions (E1001).
 
 **type.alias.generic.1** An alias may be generic, `type Pairs<T> = Vec<(T, T)>;`: each use gives
 its parameters arguments (E0404 for another number), `Pairs<int>` being `Vec<(int, int)>`, or
-leaves them to infer where a type may be inferred. Its parameters have no bounds or defaults, and
-a refinement is not generic, for now.
+leaves them to infer where a type may be inferred. Its parameters have no defaults.
+
+**type.alias.bound.1** An alias's type parameters may have bounds, `type Sorted<T: Ord> = Vec<T>
+where self.is_sorted();`: a use's arguments meet them (E0402) where they are types, not the type
+parameters of the code using it; a refinement's predicate and own impls may rely on them.
+
+**refine.generic.1** A refinement may be generic, `type NonEmpty<T> = Vec<T> where self.len() >
+0;`: `NonEmpty<int>` is the `Vec<int>`s the predicate holds for, and `NonEmpty::new(v)` infers its
+arguments from `v` (or takes them written, `NonEmpty::<int>::new`). The base must be `Debug` for
+the arguments `new` is called with (E0402). A literal of one whose arguments are the type
+parameters of the code it is in is not supported yet.
 
 **refine.base.1** An `X` is used as its base: it converts to `T` where a `T` is expected (and a
 `&X` to a `&T`), the base's

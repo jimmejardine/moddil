@@ -18,7 +18,7 @@ pub(crate) fn check_impls(tree: &ItemTree) -> Vec<Found> {
         let push = |found: &mut Vec<_>, d: Diagnostic| found.push((imp.src, imp.origin, d));
         // A refinement's own methods and impls are written beside it (`refine.own.1`): in the
         // source that declares it. Its own `new` would hide the built-in one.
-        if let Ty::Refined(t, name) = &imp.self_ty {
+        if let Ty::Refined(t, name, _) = &imp.self_ty {
             let def = &tree.types[*t as usize];
             let why = if def.src != imp.src {
                 Some(format!(

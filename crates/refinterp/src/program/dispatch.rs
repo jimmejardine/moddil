@@ -77,7 +77,7 @@ impl Program {
     fn owns(&self, head: &Head, name: &str) -> bool {
         self.impls
             .iter()
-            .any(|i| i.head == *head && i.trait_.as_deref() == Some(name))
+            .any(|i| same_refinement(&i.head, head) && i.trait_.as_deref() == Some(name))
     }
 
     /// The methods called `name` of refinement `head`'s own impls: its inherent ones, then its
@@ -87,7 +87,7 @@ impl Program {
         for traits in [false, true] {
             for (k, i) in self.impls.iter().enumerate() {
                 if i.trait_.is_some() == traits
-                    && i.head == *head
+                    && same_refinement(&i.head, head)
                     && let Some(f) = i.methods.get(name)
                 {
                     out.push(Method::Code(f.clone(), Some(k)));
@@ -162,6 +162,14 @@ impl Program {
     pub(crate) fn trait_method(&self, tr: &str, head: &Head, name: &str) -> Option<Method> {
         if let Head::Refined(_, base) = head {
             if self.owns(head, tr) {
+                for (k, i) in self.impls.iter().enumerate() {
+                    if i.trait_.as_deref() == Some(tr)
+                        && same_refinement(&i.head, head)
+                        && let Some(f) = i.methods.get(name)
+                    {
+                        return Some(Method::Code(f.clone(), Some(k)));
+                    }
+                }
                 return self.trait_method_of(tr, head, name);
             }
             return self.trait_method(tr, base, name);
@@ -257,4 +265,10 @@ impl Program {
             .is_some()
             .then(|| Method::Code(f.clone(), None))
     }
+}
+
+/// Whether two kinds are the same refinement's: by its key alone, as a value's base may be of a
+/// kind its written base is not (a `Vec` literal is an array here).
+fn same_refinement(a: &Head, b: &Head) -> bool {
+    matches!((a, b), (Head::Refined(x, _), Head::Refined(y, _)) if x == y)
 }

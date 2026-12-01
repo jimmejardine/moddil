@@ -39,9 +39,9 @@ pub enum Ty {
     Len(i64),
     /// A struct or enum, by its index in the item tree, with its name and type arguments.
     Adt(u32, Arc<str>, Arc<[Ty]>),
-    /// A refined type (`refine.1`), by its index among the `type` items, with its name. Its values
-    /// are its base's that its predicate holds for.
-    Refined(u32, Arc<str>),
+    /// A refined type (`refine.1`), by its index among the `type` items, with its name and type
+    /// arguments (`refine.generic.1`). Its values are its base's that its predicate holds for.
+    Refined(u32, Arc<str>, Arc<[Ty]>),
     /// A borrow: `&T` (shared) or `&mut T` (exclusive).
     Ref(bool, Arc<Ty>),
     /// A raw pointer (`type.ptr.1`): `*const T` or `*mut T`. It carries no borrow, so nothing
@@ -380,7 +380,9 @@ impl Ty {
             return true;
         }
         match self {
-            Ty::Tuple(ts) | Ty::Adt(_, _, ts) | Ty::Errors(ts) => ts.iter().any(|t| t.any(f)),
+            Ty::Tuple(ts) | Ty::Adt(_, _, ts) | Ty::Refined(_, _, ts) | Ty::Errors(ts) => {
+                ts.iter().any(|t| t.any(f))
+            }
             Ty::Ref(_, t) | Ty::Ptr(_, t) | Ty::Slice(t) | Ty::Buf(t) => t.any(f),
             Ty::FnPtr(ps, r) => ps.iter().any(|t| t.any(f)) || r.any(f),
             Ty::Array(t, n) => t.any(f) || n.any(f),
@@ -412,6 +414,7 @@ impl Ty {
             Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(&mut *f).collect()),
             Ty::Errors(ts) => Ty::errors(ts.iter().map(&mut *f).collect()),
             Ty::Adt(a, n, ts) => Ty::Adt(*a, n.clone(), ts.iter().map(&mut *f).collect()),
+            Ty::Refined(a, n, ts) => Ty::Refined(*a, n.clone(), ts.iter().map(&mut *f).collect()),
             Ty::Ref(m, t) => Ty::Ref(*m, Arc::new(f(t))),
             Ty::Ptr(m, t) => Ty::Ptr(*m, Arc::new(f(t))),
             Ty::FnPtr(ps, r) => Ty::FnPtr(ps.iter().map(&mut *f).collect(), Arc::new(f(r))),
@@ -659,8 +662,8 @@ impl fmt::Debug for Ty {
             Ty::Never => f.write_str("!"),
             Ty::Error => f.write_str("{error}"),
             Ty::Infer(_) => f.write_str("_"),
-            Ty::Param(_, name) | Ty::Refined(_, name) => f.write_str(name),
-            Ty::Adt(_, name, args) => {
+            Ty::Param(_, name) => f.write_str(name),
+            Ty::Adt(_, name, args) | Ty::Refined(_, name, args) => {
                 f.write_str(name)?;
                 if !args.is_empty() {
                     f.write_str("<")?;

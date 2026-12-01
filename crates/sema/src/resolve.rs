@@ -554,7 +554,33 @@ fn alias_type(
             vec![Ty::Error; want]
         }
     };
-    def.ty.subst(&args)
+    alias_bounds(t, &args, range, scope, diags);
+    match def.refinement {
+        Some(_) => Ty::Refined(t, def.name.as_str().into(), args.into()),
+        None => def.ty.subst(&args),
+    }
+}
+
+/// `type` item `t`'s bounds on its parameters, met by `args` where they are known
+/// (`type.alias.bound.1`): E0402 for one that is not.
+fn alias_bounds(t: u32, args: &[Ty], range: TextRange, scope: &Scope, diags: &mut Vec<Diagnostic>) {
+    let def = &scope.tree.types[t as usize];
+    for p in &def.preds {
+        let ty = p.ty.subst(args);
+        if ty.has_param() || ty.has_infer() || ty.has_error() {
+            continue;
+        }
+        let tr = p.trait_ref.subst(args);
+        if crate::traits::Solver::new(scope.tree, scope.preds).implements(&ty, &tr)
+            == crate::traits::Answer::No
+        {
+            diags.push(Diagnostic::error(
+                Code::E0402,
+                range,
+                format!("`{}` needs `{ty}: {tr}`", def.name),
+            ));
+        }
+    }
 }
 
 /// `f::Args` (`Type::method::Args`), written as `seg`: the alias of wrapped function `f`'s
@@ -596,7 +622,7 @@ fn args_alias(
 fn type_of_item(tree: &ItemTree, t: u32) -> Ty {
     let def = &tree.types[t as usize];
     match def.refinement {
-        Some(_) => Ty::Refined(t, def.name.as_str().into()),
+        Some(_) => Ty::Refined(t, def.name.as_str().into(), Vec::new().into()),
         None => def.ty.clone(),
     }
 }

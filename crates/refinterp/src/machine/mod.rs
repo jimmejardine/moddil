@@ -487,7 +487,8 @@ impl Machine<'_> {
                 } else {
                     i
                 };
-                let (Value::Array(xs) | Value::Buf(_, xs)) = self.memory.load(&p) else {
+                // A refined array's elements are its base's (`refine.base.1`).
+                let (Value::Array(xs) | Value::Buf(_, xs)) = self.memory.load(&p).plain() else {
                     // Through `Index` (`expr.index.trait.1`): the element its borrow points to.
                     let head = self.memory.load(&p).head();
                     let m = self

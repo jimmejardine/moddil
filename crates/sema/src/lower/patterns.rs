@@ -128,9 +128,13 @@ impl Lowerer<'_> {
                     ty
                 });
                 match (sub, ty) {
-                    (Some(sub), Some(Ty::Refined(refinement, _))) => {
+                    (Some(sub), Some(Ty::Refined(refinement, _, args))) => {
                         let pat = self.pat(&sub, b);
-                        PatKind::Refined { refinement, pat }
+                        PatKind::Refined {
+                            refinement,
+                            args: args.to_vec(),
+                            pat,
+                        }
                     }
                     (sub, ty) => {
                         if ty != Some(Ty::Error) {

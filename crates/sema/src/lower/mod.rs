@@ -154,10 +154,11 @@ pub fn body<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Lowered {
                 let id = if is_new {
                     let def = &items.types[t as usize];
                     let r = def.refinement.as_ref().expect("a refinement");
+                    // With `new`'s type parameters, which are the refinement's.
                     let holds = cx.alloc(
                         ExprKind::Fn {
                             func: r.holds,
-                            args: Vec::new(),
+                            args: def.identity(),
                         },
                         range,
                     );

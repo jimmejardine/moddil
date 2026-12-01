@@ -320,22 +320,38 @@ pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
             continue;
         }
         let body = &moddil_sema::body(db, owner).body;
-        for &(e, t) in types.refined_literals() {
-            let def = &items.types[t as usize];
+        for (e, refined) in types.refined_literals() {
+            let e = *e;
+            let moddil_sema::Ty::Refined(t, _, type_args) = refined else {
+                continue;
+            };
+            // A generic refinement's, in generic code: its predicate depends on arguments only
+            // an instance knows.
+            if type_args.iter().any(moddil_sema::Ty::has_param) {
+                let d = Diagnostic::unsupported(
+                    body.exprs[e].range,
+                    "a literal of a generic refinement whose arguments are type parameters",
+                );
+                out.extend(moddil_sema::in_file(items, item, &[d]));
+                continue;
+            }
+            let def = &items.types[*t as usize];
             let Some(r) = &def.refinement else {
                 continue;
             };
             let Some(v) = literal_value(body, e) else {
                 continue;
             };
-            let why = match machine::run(
+            let why = match machine::run_typed(
                 db,
                 program,
-                Item::Fn(r.holds),
+                (Item::Fn(r.holds), type_args.to_vec()),
                 &[v],
                 &mut |_, _, _| {},
                 Some(FUEL),
                 None,
+                0,
+                Some(0),
             ) {
                 Ok(Value::Tuple(xs)) if xs.first() == Some(&Value::Bool(true)) => continue,
                 Ok(_) => Diagnostic::error(

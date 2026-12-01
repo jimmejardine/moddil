@@ -100,10 +100,18 @@ impl Checker<'_> {
             PatKind::Missing | PatKind::Wild => {}
             &PatKind::OfType { pat, .. } => self.check_pat(pat, expected, mode),
             // `p: X` (`refine.pat.1`): a value of `X`'s base (or an `X`) tested by its predicate.
-            &PatKind::Refined { refinement, pat } => {
+            PatKind::Refined {
+                refinement,
+                args,
+                pat,
+            } => {
+                let (refinement, pat) = (*refinement, *pat);
+                let args = args.clone();
+                let args: Vec<Ty> = args.iter().map(|t| self.instantiate(t)).collect();
                 let def = &self.items.types[refinement as usize];
-                let refined = Ty::Refined(refinement, def.name.as_str().into());
-                let base = def.ty.clone();
+                let refined = Ty::Refined(refinement, def.name.as_str().into(), args.into());
+                let base = self.items.base(&refined);
+                let def = &self.items.types[refinement as usize];
                 if !self.coerce(expected, &base) && !self.coerce(expected, &refined) {
                     let shown = self.show(expected);
                     let name = def.name.clone();

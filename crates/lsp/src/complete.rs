@@ -172,7 +172,7 @@ fn members(db: &Database, program: Program, file: u32, at: u32) -> Vec<Completio
 /// Whether impls for `impl_ty` apply to a value of `t`, by their outermost type.
 fn same_head(impl_ty: &Ty, t: &Ty) -> bool {
     match (impl_ty, t) {
-        (Ty::Adt(a, ..), Ty::Adt(b, ..)) | (Ty::Refined(a, _), Ty::Refined(b, _)) => a == b,
+        (Ty::Adt(a, ..), Ty::Adt(b, ..)) | (Ty::Refined(a, ..), Ty::Refined(b, ..)) => a == b,
         (Ty::Num(a), Ty::Num(b)) => a == b,
         (Ty::Slice(_), Ty::Slice(_))
         | (Ty::Tuple(_), Ty::Tuple(_))

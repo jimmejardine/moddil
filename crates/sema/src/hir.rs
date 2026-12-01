@@ -668,6 +668,8 @@ pub enum PatKind {
     Refined {
         /// The refinement, by its index among the `type` items.
         refinement: u32,
+        /// Its type arguments as written, holes where they are left to infer.
+        args: Vec<crate::Ty>,
         /// The pattern for the refined value.
         pat: PatId,
     },

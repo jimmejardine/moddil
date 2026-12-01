@@ -231,7 +231,11 @@ impl Inference {
         {
             *c = c.map(&mut |t| erase(&solver.deep(t)));
         }
-        for t in self.wrapped.values_mut() {
+        for t in self
+            .wrapped
+            .values_mut()
+            .chain(self.refined_literals.iter_mut().map(|(_, t)| t))
+        {
             *t = erase(&solver.deep(t));
         }
         for (c, t) in self

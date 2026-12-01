@@ -144,7 +144,7 @@ pub struct Inference {
     /// that gives the struct, and the struct's type.
     field_through: HashMap<ExprId, (Callee, Ty)>,
     literal_calls: HashMap<ExprId, Callee>,
-    refined_literals: Vec<(ExprId, u32)>,
+    refined_literals: Vec<(ExprId, Ty)>,
     /// The integer literals taken as a `Wrapping<T>` (`num.wrap.3`), each with that type: the
     /// literal is a `T`, wrapped where it is used.
     wrapped: HashMap<ExprId, Ty>,
@@ -241,7 +241,7 @@ impl Inference {
 
     /// The literals taken as refined values (`let q: Port = 8080;`), each with its refinement:
     /// compiling checks the predicate holds for them (`refine.lit.1`).
-    pub fn refined_literals(&self) -> &[(ExprId, u32)] {
+    pub fn refined_literals(&self) -> &[(ExprId, Ty)] {
         &self.refined_literals
     }
 
@@ -382,6 +382,7 @@ impl Inference {
             .chain(out.field_through.values_mut().map(|(_, t)| t))
             .chain(out.deref_coercions.values_mut().map(|(_, t)| t))
             .chain(out.wrapped.values_mut())
+            .chain(out.refined_literals.iter_mut().map(|(_, t)| t))
         {
             *t = f(t);
         }

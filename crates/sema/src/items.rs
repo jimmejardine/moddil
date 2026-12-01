@@ -567,8 +567,22 @@ pub struct TypeDef {
     /// An alias's type parameters (`type Pairs<T> = Vec<(T, T)>`, `type.alias.generic.1`): `ty`
     /// names them, and a use gives each an argument.
     pub params: Vec<GenericParam>,
+    /// The bounds on its type parameters (`type.alias.bound.1`), which a use's arguments meet,
+    /// and a refinement's predicate and own impls may rely on.
+    pub preds: Vec<Pred>,
     /// For a refinement: the predicate's text, and the functions `X::holds` and `X::new`.
     pub refinement: Option<Refinement>,
+}
+
+impl TypeDef {
+    /// Its parameters as types: `[T, U]`.
+    pub fn identity(&self) -> Vec<Ty> {
+        self.params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| Ty::Param(i as u32, p.name.as_str().into()))
+            .collect()
+    }
 }
 
 /// What makes a `type` item a refinement.
@@ -913,7 +927,7 @@ impl ItemTree {
     /// The base of a refined type, or the type itself (`refine.base.1`).
     pub fn base(&self, ty: &Ty) -> Ty {
         match ty {
-            Ty::Refined(t, _) => self.types[*t as usize].ty.clone(),
+            Ty::Refined(t, _, args) => self.types[*t as usize].ty.subst(args),
             t => t.clone(),
         }
     }
@@ -1258,8 +1272,8 @@ impl ItemTree {
             return (0, 1);
         }
         match ty {
-            Ty::Refined(t, _) => match self.types.get(*t as usize) {
-                Some(d) => self.size_of_depth(&d.ty, depth + 1),
+            Ty::Refined(t, ..) => match self.types.get(*t as usize) {
+                Some(_) => self.size_of_depth(&self.base(ty), depth + 1),
                 None => (0, 1),
             },
             Ty::Int | Ty::Ref(..) | Ty::Ptr(..) | Ty::FnPtr(..) => (8, 8),

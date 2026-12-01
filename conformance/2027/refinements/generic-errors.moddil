@@ -1,0 +1,19 @@
+// covers: type.alias.bound.1, type.alias.generic.1
+
+struct Plain;
+
+type Sorted<T: Ord> = Vec<T> where self.is_sorted();
+
+type Keyed<K: Hash> = Option<K>;
+
+fn sorted_plain(v: Sorted<Plain>) {}  //~ E0402
+
+fn keyed_plain(k: Keyed<Plain>) {}  //~ E0402
+
+fn arity(v: Sorted<int, int>) {}  //~ E0404
+
+type NonEmpty<T> = Vec<T> where self.len() > 0;
+
+fn make_plain() -> NonEmpty<Plain> {
+    NonEmpty::new([Plain]) ?! "one"  //~ E0402
+}

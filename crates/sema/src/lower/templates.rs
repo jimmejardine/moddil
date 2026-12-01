@@ -853,7 +853,7 @@ impl Lowerer<'_> {
     ) -> ExprId {
         let (_, ty) = self.field_of(k);
         let refined = match ty {
-            Ty::Refined(t, _) => self.items.types[t as usize]
+            Ty::Refined(t, ..) => self.items.types[t as usize]
                 .refinement
                 .as_ref()
                 .map(|r| r.new),

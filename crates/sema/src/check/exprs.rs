@@ -165,10 +165,13 @@ impl Checker<'_> {
             }
             ExprKind::ConstParam(_) => Ty::Int,
             &ExprKind::ConstBlock(x) => self.infer(x),
+            // In the refinement's `new`, whose type parameters are the refinement's.
             &ExprKind::Refine(x, t) => {
-                let base = self.items.types[t as usize].ty.clone();
+                let def = &self.items.types[t as usize];
+                let refined = Ty::Refined(t, def.name.as_str().into(), def.identity().into());
+                let base = def.ty.clone();
                 self.check(x, &base);
-                Ty::Refined(t, self.items.types[t as usize].name.as_str().into())
+                refined
             }
             &ExprKind::Local(l) => self.out.local_types[index(l)].clone(),
             ExprKind::Fn { .. } | ExprKind::AssocFn { .. } | ExprKind::TraitFn { .. } => {
@@ -801,7 +804,7 @@ impl Checker<'_> {
 
     pub(super) fn refined_literal(&mut self, e: ExprId, expected: &Ty) -> Option<Ty> {
         let target = self.norm(expected);
-        let Ty::Refined(t, _) = &target else {
+        let Ty::Refined(..) = &target else {
             return None;
         };
         let literal = match &self.body.exprs[e].kind {
@@ -821,13 +824,12 @@ impl Checker<'_> {
         if !literal {
             return None;
         }
-        let t = *t;
-        let base = self.items.types[t as usize].ty.clone();
+        let base = self.items.base(&target);
         let found = self.infer(e);
         if !self.coerce(&found, &base) {
             return None;
         }
-        self.out.refined_literals.push((e, t));
+        self.out.refined_literals.push((e, target.clone()));
         self.out.expr_types[index(e)] = target.clone();
         Some(target)
     }

@@ -77,13 +77,21 @@ impl Builder<'_> {
             PatKind::Refined {
                 refinement,
                 pat: inner,
+                ..
             } => {
                 let r = self.items.types[refinement as usize]
                     .refinement
                     .as_ref()
                     .expect("a refinement");
                 let (holds, holds_ref) = (r.holds, r.holds_ref);
-                let base = self.items.types[refinement as usize].ty.clone();
+                // The refined type the inner pattern matches, with its type arguments
+                // (`refine.generic.1`).
+                let refined = self.types.pat(inner);
+                let args = match &refined {
+                    Ty::Refined(_, _, args) => args.to_vec(),
+                    _ => Vec::new(),
+                };
+                let base = self.items.base(&refined);
                 let copy = self.is_copy(&base);
                 // Matched through a borrow, a value that is not `Copy` is tested where it is
                 // (`refine.pat.2`).
@@ -99,7 +107,7 @@ impl Builder<'_> {
                         None,
                         moddil_sema::Callee::Fn {
                             func: f,
-                            args: Vec::new(),
+                            args: args.clone(),
                         },
                         Place::local(ok),
                         vec![Operand::Move(Place::local(r))],
@@ -118,10 +126,7 @@ impl Builder<'_> {
                 };
                 self.call_into(
                     None,
-                    moddil_sema::Callee::Fn {
-                        func: holds,
-                        args: Vec::new(),
-                    },
+                    moddil_sema::Callee::Fn { func: holds, args },
                     Place::local(ok),
                     vec![value],
                     range,

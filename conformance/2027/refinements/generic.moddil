@@ -1,0 +1,59 @@
+// covers: refine.generic.1, refine.own.1, type.alias.bound.1, refine.new.1, refine.pat.1, refine.trait.1
+
+type NonEmpty<T> = Vec<T> where self.len() > 0;
+
+type Sorted<T: Ord> = Vec<T> where self.is_sorted();
+
+// Methods of its own, for every `T` (`refine.own.1`).
+impl<T: Clone> NonEmpty<T> {
+    fn last(&self) -> T {
+        self[self.len() - 1].clone()
+    }
+}
+
+fn first<T: Clone>(v: &NonEmpty<T>) -> T {
+    v[0].clone()
+}
+
+fn largest(v: &Sorted<int>) -> int {
+    v[v.len() - 1]
+}
+
+fn make<T: Refined>(v: T::Base) -> Option<T> {
+    try { Some(T::refine(v)?) } catch {
+        _ => None,
+    }
+}
+
+fn describe(v: Vec<int>) -> String {
+    match v {
+        s: NonEmpty<int> => fmt"{s.len()} values",
+        _                => "nothing".to_string(),
+    }
+}
+
+test "a generic refinement" {
+    let v = NonEmpty::new([3, 1, 2]) ?! "not empty";
+    first(&v)  // => 3
+    ;
+    v.last()  // => 2
+    ;
+    let names: NonEmpty<String> = NonEmpty::new(["a".to_string()]) ?! "not empty";
+    first(&names)  // => "a"
+    ;
+    let empty: Vec<int> = [];
+    make::<NonEmpty<int>>(empty).is_none()  // => true
+    ;
+    describe([1, 2])  // => "2 values"
+    ;
+    describe([])  // => "nothing"
+    ;
+    make::<NonEmpty<int>>([4]).map(|v| v.len())  // => Some(1)
+}
+
+test "a bounded one" {
+    let s = Sorted::new([1, 5, 9]) ?! "sorted";
+    largest(&s)  // => 9
+    ;
+    make::<Sorted<int>>([2, 1]).is_none()  // => true
+}

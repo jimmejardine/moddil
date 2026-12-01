@@ -162,11 +162,23 @@ impl Lowerer<'_> {
             // `X::new` of a refinement (`refine.new.1`).
             (Def::Type(t), [item]) => {
                 let def = &self.items.types[t as usize];
+                // Its type arguments, as written or to infer (`refine.generic.1`).
+                let want = def.params.len();
+                let ty_seg = &segs[n - 1];
+                let args = match (&def.refinement, ty_seg.args.as_ref()) {
+                    (None, _) => Vec::new(),
+                    (Some(_), Some(a)) => {
+                        let label = format!("`{}`", def.name);
+                        self.type_args(a, want, &label)
+                    }
+                    (Some(_), None) => vec![Ty::Infer(Ty::HOLE); want],
+                };
+                let def = &self.items.types[t as usize];
                 match &def.refinement {
-                    Some(r) if item.name == "new" => Some(Resolved::Fn(r.new, Vec::new())),
+                    Some(r) if item.name == "new" => Some(Resolved::Fn(r.new, args)),
                     // A function of its own (`refine.own.1`).
                     Some(_) => {
-                        let ty = Ty::Refined(t, def.name.as_str().into());
+                        let ty = Ty::Refined(t, def.name.as_str().into(), args.into());
                         self.of_type(ty, item)
                     }
                     _ => {
