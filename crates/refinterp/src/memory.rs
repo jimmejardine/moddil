@@ -377,6 +377,41 @@ impl Memory {
         v.clone()
     }
 
+    /// Runs `f` on the value at `ptr` (not part of an array), in place, to read it without
+    /// copying it.
+    pub(crate) fn with<R>(&self, ptr: &Pointer, f: impl FnOnce(&Value) -> R) -> R {
+        let s = self.lock();
+        let mut v = if ptr.frame == STATIC {
+            &s.statics[ptr.slot].1
+        } else if ptr.frame == HEAP {
+            &s.heap[&ptr.slot]
+        } else {
+            &s.frames[ptr.task][ptr.frame].vars[ptr.slot].1
+        };
+        for &i in &ptr.path {
+            while let Value::Refined(_, inner) = v {
+                v = inner;
+            }
+            v = match v {
+                Value::Tuple(xs)
+                | Value::Array(xs)
+                | Value::Buf(_, xs)
+                | Value::Adt { fields: xs, .. } => &xs[i],
+                _ => unreachable!("a checked field"),
+            };
+        }
+        f(v)
+    }
+
+    /// The value at `ptr` with each `Buf` in it cut to its first element ([`Value::shallow`]),
+    /// made without copying the rest.
+    pub(crate) fn load_shallow(&self, ptr: &Pointer) -> Value {
+        if ptr.span.is_some() {
+            return self.load(ptr).shallow();
+        }
+        self.with(ptr, Value::shallow)
+    }
+
     /// Runs `f` on the value at `ptr` (not part of an array), in place: what changes a large
     /// value, a `Buf`'s elements, without copying it out and back.
     pub(crate) fn update<R>(&mut self, ptr: &Pointer, f: impl FnOnce(&mut Value) -> R) -> R {

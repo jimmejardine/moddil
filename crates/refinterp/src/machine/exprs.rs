@@ -478,7 +478,12 @@ impl Machine<'_> {
         at: &crate::value::Pointer,
         range: moddil_syntax::TextRange,
     ) -> Eval<()> {
-        let Value::Adt { ty, variant, .. } = self.memory.load(at) else {
+        // Its type and variant, read in place: copying the value would cost its size at each
+        // call of its methods.
+        let Some((ty, variant)) = self.memory.with(at, |v| match v {
+            Value::Adt { ty, variant, .. } => Some((ty.clone(), variant.clone())),
+            _ => None,
+        }) else {
             return Ok(());
         };
         let Some(info) = self.program.adts.get(&ty) else {
@@ -807,7 +812,7 @@ impl Machine<'_> {
             // A borrow's impl is the one for a borrow of what it points to.
             let by_target = match &v {
                 Value::Ref(..) => {
-                    let target = self.target(v.clone()).head();
+                    let target = self.target_shallow(&v).head();
                     self.program
                         .ref_trait_method("IntoIterator", &target, "into_iter")
                 }
@@ -1425,7 +1430,15 @@ impl Machine<'_> {
             let mut parent = p.clone();
             parent.path.truncate(k);
             parent.span = None;
-            let Value::Adt { ty, .. } = self.memory.load(&parent).plain() else {
+            // Its type, read in place: copying the value would cost its size at each change.
+            let Some(ty) = self.memory.with(&parent, |v| match v {
+                Value::Refined(_, v) => match &**v {
+                    Value::Adt { ty, .. } => Some(ty.clone()),
+                    _ => None,
+                },
+                Value::Adt { ty, .. } => Some(ty.clone()),
+                _ => None,
+            }) else {
                 continue;
             };
             let Some(info) = self.program.adts.get(&ty) else {

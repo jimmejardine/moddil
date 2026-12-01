@@ -1,0 +1,15 @@
+// covers: coll.vec.1, coll.buf.1
+
+// A `Vec` grows by doubling: 10000 pushes, then reads, cost in proportion to their number on
+// every implementation.
+test "ten thousand pushes" {
+    let mut v: Vec<int> = Vec::new();
+    for i in 0..10000 {
+        v.push(i);
+    }
+    let mut sum = 0;
+    for i in 0..v.len() {
+        sum += v[i];
+    }
+    (v.len(), sum)  // => (10000, 49995000)
+}

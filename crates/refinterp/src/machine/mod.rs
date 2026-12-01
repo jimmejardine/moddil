@@ -181,6 +181,16 @@ impl Machine<'_> {
         }
     }
 
+    /// What `v` points to, as [`Machine::target`] gives it, but with each `Buf` in it cut to its
+    /// first element: enough to find its impl and the impl's type arguments, which a `Buf` gives
+    /// by its first element, without copying a large value at each call.
+    fn target_shallow(&self, v: &Value) -> Value {
+        match v {
+            Value::Ref(ptr, _) => self.memory.load_shallow(ptr),
+            v => v.shallow(),
+        }
+    }
+
     /// The position of field `name` in `v` (a tuple index, or a struct's or variant's field).
     /// The field a reflected name `node` (a path of one name) stands for: the struct's key and
     /// the field's index.
@@ -381,14 +391,17 @@ impl Machine<'_> {
                         (self.memory.temp(v), false)
                     }
                 };
-                if let Value::Ref(target, _) = self.memory.load(&p) {
+                if let Some(target) = self.memory.with(&p, |v| match v {
+                    Value::Ref(t, _) => Some(t.clone()),
+                    _ => None,
+                }) {
                     p = target;
                     indirect = true;
                 }
                 // A field of what the base dereferences to, if it has none of its own
                 // (`expr.field.deref.1`).
                 if let ast::Expr::Field(_) = e
-                    && let Value::Adt { ty, variant, .. } = self.memory.load(&p)
+                    && let Value::Adt { ty, variant, .. } = self.memory.load_shallow(&p)
                     && ty != FIELDS
                     && (ty == fields::WRAPPER
                         || !self
@@ -411,9 +424,9 @@ impl Machine<'_> {
                             .expect("a checked reflected field");
                         if self.program.adts.get(&key).is_some_and(|a| a.is_enum) {
                             let want = &self.program.adts[&key].variants[v].name;
-                            let is = matches!(
-                                self.memory.load(&p),
-                                Value::Adt { ref variant, .. } if variant == want
+                            let is = self.memory.with(
+                                &p,
+                                |v| matches!(v, Value::Adt { variant, .. } if variant == want),
                             );
                             if !is {
                                 return Err(crate::trap(
@@ -424,7 +437,10 @@ impl Machine<'_> {
                         }
                         i
                     }
-                    _ => self.field_index(&self.memory.load(&p), &member_name(e.syntax())),
+                    _ => {
+                        let name = member_name(e.syntax());
+                        self.memory.with(&p, |v| self.field_index(v, &name))
+                    }
                 };
                 p.path.push(i);
                 Some((p, indirect))
@@ -438,7 +454,10 @@ impl Machine<'_> {
                         (self.memory.temp(v), false)
                     }
                 };
-                if let Value::Ref(target, _) = self.memory.load(&p) {
+                if let Some(target) = self.memory.with(&p, |v| match v {
+                    Value::Ref(t, _) => Some(t.clone()),
+                    _ => None,
+                }) {
                     p = target;
                     indirect = true;
                 }
@@ -454,7 +473,7 @@ impl Machine<'_> {
                     } else {
                         "RangeFrom"
                     };
-                    let head = self.memory.load(&p).head();
+                    let head = self.memory.with(&p, Value::head);
                     let of = Head::Adt(name.to_string());
                     if let Some(m) = self
                         .program
@@ -477,8 +496,8 @@ impl Machine<'_> {
                     Value::Int(i) => i,
                     // An index of another type an impl takes (`Index<Key>`).
                     other => {
-                        let head = self.memory.load(&p).head();
-                        let of = self.target(other.clone()).head();
+                        let head = self.memory.with(&p, Value::head);
+                        let of = self.target_shallow(&other).head();
                         let m = self
                             .program
                             .trait_method_by_arg("Index", &head, "index", &of)
@@ -509,9 +528,18 @@ impl Machine<'_> {
                     i
                 };
                 // A refined array's elements are its base's (`refine.base.1`).
-                let (Value::Array(xs) | Value::Buf(_, xs)) = self.memory.load(&p).plain() else {
+                // Its length, read in place: copying it would cost its size at each index.
+                let len = self.memory.with(&p, |v| match v {
+                    Value::Refined(_, v) => match &**v {
+                        Value::Array(xs) | Value::Buf(_, xs) => Some(xs.len()),
+                        _ => None,
+                    },
+                    Value::Array(xs) | Value::Buf(_, xs) => Some(xs.len()),
+                    _ => None,
+                });
+                let Some(len) = len else {
                     // Through `Index` (`expr.index.trait.1`): the element its borrow points to.
-                    let head = self.memory.load(&p).head();
+                    let head = self.memory.with(&p, Value::head);
                     let m = self
                         .program
                         .trait_method("Index", &head, "index")
@@ -528,7 +556,7 @@ impl Machine<'_> {
                     return Ok(Some((q, true)));
                 };
                 // `expr.index.1`: out of bounds traps.
-                if i < 0 || i as usize >= xs.len() {
+                if i < 0 || i as usize >= len {
                     return Err(crate::trap(
                         crate::TrapClass::IndexOutOfBounds,
                         e.syntax().text_range(),
@@ -546,8 +574,11 @@ impl Machine<'_> {
                         self.memory.temp(v)
                     }
                 };
-                match self.memory.load(&p) {
-                    Value::Ref(target, _) => Some((target, true)),
+                match self.memory.with(&p, |v| match v {
+                    Value::Ref(t, _) => Some(t.clone()),
+                    _ => None,
+                }) {
+                    Some(target) => Some((target, true)),
                     // Through `Deref` (`type.box.1`): the value its borrow points to.
                     _ => {
                         let q = self.deref_place(p, e.syntax().text_range())?;
@@ -687,7 +718,7 @@ impl Machine<'_> {
             q.path.push(0);
             return Ok(Some(q));
         }
-        let head = self.memory.load(&p).head();
+        let head = self.memory.with(&p, Value::head);
         let Some(m) = self.program.trait_method("Deref", &head, "deref") else {
             return Ok(None);
         };

@@ -1001,10 +1001,17 @@ impl Machine<'_> {
                 b.span = Some((start + at, n - at));
                 Value::Tuple(vec![Value::Ref(a, true), Value::Ref(b, true)])
             }
-            (Head::Array | Head::Buf, "len") => match self.target(args[0].clone()) {
-                Value::Array(xs) | Value::Buf(_, xs) => Value::Int(xs.len() as i64),
-                other => unreachable!("a slice: {other:?}"),
-            },
+            // Read in place: copying the elements would cost their number at each call.
+            (Head::Array | Head::Buf, "len") => {
+                let n = match &args[0] {
+                    Value::Ref(p, _) => match p.span {
+                        Some((_, n)) => n,
+                        None => self.memory.with(p, elements_len),
+                    },
+                    v => elements_len(v),
+                };
+                Value::Int(n as i64)
+            }
             (Head::Buf, _) => return self.buf_intrinsic(&name, args, range),
             (Head::Str, "starts_with") => Value::Bool(text(self, 0).starts_with(&pattern(self, 1))),
             (Head::Str, "ends_with") => Value::Bool(text(self, 0).ends_with(&pattern(self, 1))),
@@ -1047,7 +1054,11 @@ impl Machine<'_> {
             let Value::Ref(mut p, _) = v.clone() else {
                 unreachable!("a borrow of a `Buf`")
             };
-            while let Value::Ref(q, _) = m.memory.load(&p) {
+            // Through borrows of borrows, each looked at in place.
+            while let Some(q) = m.memory.with(&p, |v| match v {
+                Value::Ref(q, _) => Some(q.clone()),
+                _ => None,
+            }) {
                 p = q;
             }
             p
@@ -1121,6 +1132,15 @@ impl Machine<'_> {
                 other => unreachable!("no built-in `{other}` for `Buf`"),
             })
         })
+    }
+}
+
+/// How many elements the array or `Buf` `v` has (through a refinement of one).
+fn elements_len(v: &Value) -> usize {
+    match v {
+        Value::Refined(_, v) => elements_len(v),
+        Value::Array(xs) | Value::Buf(_, xs) => xs.len(),
+        other => unreachable!("a slice: {other:?}"),
     }
 }
 

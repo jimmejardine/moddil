@@ -118,6 +118,28 @@ pub(crate) enum Head {
 }
 
 impl Value {
+    /// The value with each `Buf` in it cut to its first element: enough to find its impl and
+    /// the impl's type arguments, without copying a large value.
+    pub(crate) fn shallow(&self) -> Value {
+        match self {
+            Value::Buf(cap, xs) => Value::Buf(
+                cap.clone(),
+                xs.first().map(Value::shallow).into_iter().collect(),
+            ),
+            Value::Tuple(xs) => Value::Tuple(xs.iter().map(Value::shallow).collect()),
+            Value::Adt {
+                ty,
+                variant,
+                fields,
+            } => Value::Adt {
+                ty: ty.clone(),
+                variant: variant.clone(),
+                fields: fields.iter().map(Value::shallow).collect(),
+            },
+            Value::Refined(t, inner) => Value::Refined(t.clone(), Box::new(inner.shallow())),
+            v => v.clone(),
+        }
+    }
     /// The kind of a value, for choosing a method.
     pub(crate) fn head(&self) -> Head {
         match self {

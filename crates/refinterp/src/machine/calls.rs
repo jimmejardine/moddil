@@ -118,7 +118,7 @@ impl Machine<'_> {
             (_, Value::Moved) => {}
             (ast::Type::Ref(_), Value::Ref(p, _)) => {
                 if let Some(inner) = t.syntax().children().find_map(ast::Type::cast) {
-                    let target = self.memory.load(p);
+                    let target = self.memory.load_shallow(p);
                     self.infer_types(&inner, &target, names, out);
                 }
             }
@@ -227,7 +227,7 @@ impl Machine<'_> {
                 if let Some(k) = imp {
                     let i = &self.program.impls[k];
                     if let Some(first) = args.first() {
-                        let self_value = self.target(first.clone());
+                        let self_value = self.target_shallow(first);
                         self.infer_types(&i.self_ty, &self_value, &i.params, &mut types);
                     }
                 }
@@ -247,7 +247,7 @@ impl Machine<'_> {
     ) -> Eval {
         // A `Simd::splat(x)` beside a `Simd` takes its lane count (`simd.make.1`).
         let args = self.simd_settle(args);
-        let head = self.target(args[0].clone()).head();
+        let head = self.target_shallow(&args[0]).head();
         // A borrow compares as what it points to (`trait.borrow.eq.1`): each argument, a borrow
         // of a borrow, read once.
         if head == Head::Ref && matches!(tr, "PartialEq" | "Eq" | "PartialOrd" | "Ord") {
@@ -263,7 +263,7 @@ impl Machine<'_> {
         // An operator's trait may have impls for more than one right operand.
         let by_arg = match args.get(1) {
             Some(b) if matches!(tr, "Add" | "Sub" | "Mul" | "Div" | "Rem") => {
-                let arg = self.target(b.clone()).head();
+                let arg = self.target_shallow(b).head();
                 self.program.trait_method_by_arg(tr, &head, name, &arg)
             }
             _ => None,
@@ -1438,7 +1438,7 @@ impl Machine<'_> {
                         && let Some(first) = values.first()
                     {
                         let i = &self.program.impls[k];
-                        let v = self.target(first.clone());
+                        let v = self.target_shallow(first);
                         self.infer_types(&i.self_ty, &v, &i.params, &mut types);
                     }
                     let own = callee
@@ -1688,7 +1688,14 @@ impl Machine<'_> {
                 (self.memory.temp(v), false)
             }
         };
-        let value = self.memory.load(&place);
+        // The receiver, to find the method by: with each `Buf` in it cut to its first element
+        // (`Value::shallow`), as copying a large value at each call would cost its size. Text
+        // that is parsed, and a tagged literal that is read, are needed whole.
+        let value = if matches!(name.as_str(), "parse_quantity" | "read") {
+            self.memory.load(&place)
+        } else {
+            self.memory.load_shallow(&place)
+        };
         // A quantity's methods (`unit.method.1`), and text read as one (`unit.parse.1`).
         if name == "parse_quantity"
             && let Some(v) = self.parse_quantity(node, &value, range)?
@@ -1757,7 +1764,7 @@ impl Machine<'_> {
         let mut steps = vec![(place.clone(), value.clone(), indirect)];
         let mut at = value.clone();
         while let Value::Ref(q, _) = &at {
-            let next = self.memory.load(q);
+            let next = self.memory.load_shallow(q);
             steps.push((q.clone(), next.clone(), true));
             at = next;
         }
@@ -1775,7 +1782,7 @@ impl Machine<'_> {
                     }
                 }
                 if let Value::Ref(q, mutable) = v {
-                    let inner = self.memory.load(q).head();
+                    let inner = self.memory.with(q, Value::head);
                     for m in self.program.methods(&inner, &name) {
                         match m.self_kind() {
                             Some(SelfKind::Ref) => by_value.push((m, inner.clone())),
@@ -1826,10 +1833,10 @@ impl Machine<'_> {
             let Some(q) = self.deref_place(p, range)? else {
                 break;
             };
-            let mut at = self.memory.load(&q);
+            let mut at = self.memory.load_shallow(&q);
             steps.push((q, at.clone(), true));
             while let Value::Ref(q, _) = &at {
-                let next = self.memory.load(q);
+                let next = self.memory.load_shallow(q);
                 steps.push((q.clone(), next.clone(), true));
                 at = next;
             }
@@ -1887,7 +1894,7 @@ impl Machine<'_> {
             types.insert("Self".to_string(), head.clone());
             if let Some(k) = *imp {
                 let i = &self.program.impls[k];
-                let sv = self.target(values[0].clone());
+                let sv = self.target_shallow(&values[0]);
                 self.infer_types(&i.self_ty, &sv, &i.params, &mut types);
             }
             types.extend(self.turbofish(node.child(K::GENERIC_ARGS), &f.params));
