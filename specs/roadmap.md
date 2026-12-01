@@ -211,9 +211,8 @@ WASM stays single-threaded; Web Workers come later.
 `crates/native`, `crates/mir`; L, before P38 runs two tasks at once). Each item a commit, the
 single-threaded behaviour unchanged. Each commit's message gives single-threaded benchmarks
 before and after (rc-heavy code, locks, tight loops): recorded, not gated.
-- `Rc`'s rebias on a unique transfer (a channel send, a move into a child). The biased counts
-  are built (`rc.task.1`); the last owner is found by reading the owner's count, which holds
-  while one task runs at a time.
+- `Rc`'s counts when two tasks run at once: the last owner is found by reading the owner's
+  count, which holds while one task runs at a time (a unique transfer rebiases, `rc.task.2`).
 - The runtime's state: `crates/rt`'s one mutex split, the scheduler state per worker; a
   thread-safe allocator with per-thread caches. (The allocation count already takes no lock, and
   a lazy `const`'s value is computed by one task while the others wait.)

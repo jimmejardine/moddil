@@ -1,4 +1,4 @@
-// covers: rc.drop.1, rc.task.1
+// covers: rc.drop.1, rc.task.1, rc.task.2
 
 use core::cell::UnsafeCell;
 
@@ -94,4 +94,49 @@ test "a weak handle upgrades in another task" {
         t.join()
     });
     n  // => 7
+}
+
+test "an rc moved to a task alone is shared and dropped there" {
+    let count = UnsafeCell::new(0);
+    let a = Noisy { drops: count.get() }.to_rc();
+    let owners = scope(|s| {
+        let t = s.spawn(|| {
+            // Its only owner, moved here: this task counts its shares now.
+            let a = a;
+            let b = a.share();
+            let c = b.share();
+            let n = Rc::strong_count(&c);
+            drop(b);
+            drop(c);
+            n
+        });
+        t.join()
+    });
+    owners  // => 3
+    ;
+    unsafe("count outlives the rcs") {
+        *count.get()
+    }  // => 1
+}
+
+test "an rc with a weak handle moved to a task keeps its counts right" {
+    let count = UnsafeCell::new(0);
+    let a = Noisy { drops: count.get() }.to_rc();
+    let w = a.weak();
+    let up = scope(|s| {
+        let t = s.spawn(|| {
+            // Moved here, but a weak handle could make another owner: no bias moves.
+            let a = a;
+            let b = a.share();
+            Rc::strong_count(&b)
+        });
+        t.join()
+    });
+    up  // => 2
+    ;
+    w.upgrade().is_none()  // => true
+    ;
+    unsafe("count outlives the rcs") {
+        *count.get()
+    }  // => 1
 }

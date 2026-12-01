@@ -71,6 +71,11 @@ impl<T> DerefMut for Box<T> {
 // owner's count. Under the parallel runtime no task is any allocation's owner (`__task_id` is not
 // the number of a task an `Rc` was made in), so every count is the atomic one, and the owner's
 // stays as it was.
+//
+// An `Rc` moved to another task alone (sent on a channel, moved into a child task) takes its
+// bias with it: the first time that task shares it, if it is the allocation's only owner and no
+// weak handle could make another, the task becomes the owner and counts plainly from then on
+// (`rc.task.2`).
 
 // The allocation: the task it is biased to, the owners that task counts, the owners the other
 // tasks count (atomically; below 0 while that task counts owners the others have let go), the
@@ -122,11 +127,21 @@ impl<T> Rc<T> {
     fn share(&self) -> Rc<T> {
         // Written out here, in `drop` and in `upgrade`, not called: they are what an `Rc` costs.
         let p = self.p;
+        let me = __task_id();
+        let relaxed = core::atomic::Ordering::Relaxed;
         unsafe("p is a live allocation: this owner keeps it") {
-            if core::atomic::load(&(*p).owner, core::atomic::Ordering::Relaxed) == __task_id() {
+            if core::atomic::load(&(*p).owner, relaxed) == me {
                 (*p).count += 1;
+            } else if me >= 0 && (*p).count + core::atomic::load(&(*p).shared, relaxed) == 1 && core::atomic::load(&(*p).weak, core::atomic::Ordering::Acquire) == 1 {
+                // This task holds the only owner and no weak handle could make another, so
+                // nothing else reads or changes the counts: they are moved over to it, and it
+                // counts plainly from now on (`rc.task.2`). (Under the parallel runtime no task
+                // is an owner.)
+                core::atomic::store(&mut (*p).shared, 0, relaxed);
+                (*p).count = 2;
+                core::atomic::store(&mut (*p).owner, me, core::atomic::Ordering::Release);
             } else {
-                core::atomic::fetch_add(&mut (*p).shared, 1, core::atomic::Ordering::Relaxed);
+                core::atomic::fetch_add(&mut (*p).shared, 1, relaxed);
             }
         }
         Rc { p }
