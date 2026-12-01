@@ -187,8 +187,8 @@ impl<'a> Dispatch<'a> {
                     self.glue(x, t, true, out);
                 }
             }
-            (Value::Tuple(xs), Ty::Anon(a)) => {
-                for (x, (_, t)) in xs.into_iter().zip(a.methods.iter()).rev() {
+            (Value::Closure(xs), Ty::Anon(a)) => {
+                for (x, t) in xs.into_iter().zip(a.captures().iter()).rev() {
                     self.glue(x, t, true, out);
                 }
             }

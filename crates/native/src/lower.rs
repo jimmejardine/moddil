@@ -1664,18 +1664,16 @@ impl<M: Module> Compiler<'_, M> {
             Ty::Unit => Vec::new(),
             t => vec![t.clone()],
         };
-        let mut params = vec![Ty::reference(false, anon.clone())];
+        // `&self` or `&mut self`, as the trait's method takes it: a pointer either way.
+        let m = self.items.fns[a.methods[k].0 as usize].self_kind
+            == Some(moddil_sema::SelfKind::RefMut);
+        let mut params = vec![Ty::reference(m, anon.clone())];
         params.extend(elems.iter().cloned());
         let sig = self.signature(&params, &ret, false)?;
         let id = self
             .module
             .declare_anonymous_function(&sig)
             .map_err(|e| e.to_string())?;
-        let l = self.layouts.of(anon)?;
-        let Shape::Fields(fs) = &l.shape else {
-            return Err("an anonymous impl's methods".to_string());
-        };
-        let off = fs[k].0;
         let tl = self.layouts.of(&cparams[1])?;
         let toffs: Vec<u32> = match &tl.shape {
             Shape::Fields(fs) => fs.iter().map(|(o, _)| *o).collect(),
@@ -1697,7 +1695,8 @@ impl<M: Module> Compiler<'_, M> {
             b.switch_to_block(block);
             let ps = b.block_params(block).to_vec();
             let flags = ir::MemFlagsData::trusted();
-            let captures = b.ins().iadd_imm_s(ps[0], i64::from(off));
+            // Its captures are the impl's value (`expr.anon-impl.2`).
+            let captures = ps[0];
             // The arguments, as the tuple the closure takes.
             let slot = b.create_sized_stack_slot(ir::StackSlotData::new(
                 ir::StackSlotKind::ExplicitSlot,
@@ -4197,9 +4196,9 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     vals.extend(self.arguments(&args[1..], &params[1..])?);
                     (Run::Direct(id, ret), vals)
                 }
-                // An anonymous impl's method is a closure of its own: its captures are the
-                // impl's field, its arguments but `self` a tuple (`expr.anon-impl.1`). One it
-                // leaves out is the trait's default, for the impl's type.
+                // An anonymous impl's method is a closure whose captures are the impl's value,
+                // its arguments but `self` a tuple (`expr.anon-impl.2`). One it leaves out is
+                // the trait's default, for the impl's type.
                 Ty::Anon(a) => {
                     let a = a.clone();
                     match a.methods.iter().position(|(m, _)| m == func) {
@@ -4207,19 +4206,14 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                             let Ty::Closure(c) = a.methods[k].1.clone() else {
                                 return Err("an anonymous impl's method".to_string());
                             };
-                            let l = self.layout(&cargs[0])?;
-                            let Shape::Fields(fs) = &l.shape else {
-                                return Err("an anonymous impl's methods".to_string());
-                            };
-                            let off = fs[k].0;
-                            let base = match self.operand(&args[0])? {
+                            // Its captures are the impl's value (`expr.anon-impl.2`).
+                            let captures = match self.operand(&args[0])? {
                                 Val::Scalar(p) | Val::Mem(p) => p,
                                 Val::Unit => {
                                     let ptr = self.ptr();
                                     self.b.ins().iconst(ptr, 8)
                                 }
                             };
-                            let captures = self.offset(base, off);
                             let (id, params, ret) = self.c.declare_closure(&c)?;
                             let tuple = self.tuple_of(&args[1..], &params[1])?;
                             let mut vals = vec![captures];

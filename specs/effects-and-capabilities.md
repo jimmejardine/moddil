@@ -174,8 +174,10 @@ assert(calls == 3);
   and captures its environment like a closure, as Kotlin's `object :` and Java's anonymous classes
   do. It is usable anywhere a trait value is wanted, not only after `with`. Because a handler never
   outlives its `with` block, it may **borrow** locals ([Capability values](#capability-values)).
-- **One instance is shared.** Methods take `&self`, and every task spawned inside the `with` block
-  uses the same handler, so a handler's mutable state lives in sync cells
+  Its methods capture once, together, so what one changes the others see; boxed as a
+  `Box<dyn Trait>`, it owns what it captures, and its `&mut self` methods change that state.
+- **One instance is shared.** A handler's methods take `&self`, and every task spawned inside the
+  `with` block uses the same handler, so a handler's mutable state lives in sync cells
   ([`concurrency.md`: Shared mutable state](concurrency.md#shared-mutable-state)). An anonymous impl
   that captures a local by `&mut` (like `calls` above) is rejected if the block spawns tasks, the same
   rule as for closures ([`closures.md`](closures.md)). Views and closures that hold a handler share

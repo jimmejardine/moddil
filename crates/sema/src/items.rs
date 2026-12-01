@@ -1315,7 +1315,7 @@ impl ItemTree {
             | Ty::Dyn(..)
             | Ty::Errors(_) => (0, 1),
             Ty::Closure(c) => layout(&c.captures),
-            Ty::Anon(a) => layout(&a.methods.iter().map(|(_, t)| t.clone()).collect::<Vec<_>>()),
+            Ty::Anon(a) => layout(&a.captures()),
             Ty::Tuple(ts) => layout(ts),
             Ty::Adt(a, _, _) => {
                 let def = &self.adts[*a as usize];

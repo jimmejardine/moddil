@@ -128,6 +128,17 @@ pub struct AnonTy {
     pub methods: Arc<[(u32, Ty)]>,
 }
 
+impl AnonTy {
+    /// What it captures, once for all its methods (`expr.anon-impl.2`): its value, and each
+    /// method's closure's captures.
+    pub fn captures(&self) -> Arc<[Ty]> {
+        match self.methods.first() {
+            Some((_, Ty::Closure(c))) => c.captures.clone(),
+            _ => Arc::from([]),
+        }
+    }
+}
+
 /// The sized integer and float types (`num.types.1`). `int` (`i64`) is [`Ty::Int`].
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 pub enum Num {

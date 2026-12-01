@@ -131,8 +131,18 @@ from what the closure is used as. A type's function (`Point::at`, `Vec::new`) an
 
 **expr.anon-impl.1** `impl Trait { fn … }` as an expression is a value of a type of its own that
 implements the trait, and its supertraits, each method a closure over the enclosing body's locals
-(**expr.closure.capture.1**). Its methods take `&self` (and cannot name `self` yet); it defines
-each method of the trait and its supertraits that has no default (E0407), and none they do not
-declare (E0408); a method fails only with the errors its trait's method lists (E0502). The trait must be one that can be used as `dyn`
+(**expr.closure.capture.1**). Each method takes `&self` or `&mut self`, as its trait's method does
+(E0409), and cannot name `self` yet; it defines each method of the trait and its supertraits that
+has no default (E0407), and none they do not declare (E0408); a method fails only with the errors
+its trait's method lists (E0502). The trait must be one that can be used as `dyn`
 ([Types](../types.md)). It can be installed as a handler (`with Time = impl Time { … } { … }`) or
-used as a value of its trait, as a `dyn` borrow.
+used as a value of its trait, as a `dyn` borrow (`&dyn Trait`, or `&mut dyn Trait` for its
+`&mut self` methods) or in a `Box<dyn Trait>`.
+
+**expr.anon-impl.2** An anonymous impl captures once for all its methods: each local any of them
+uses, as the strongest of those uses needs (a shared borrow, an `&mut` borrow, or the value), is
+one capture the impl's value holds and every method reaches through `self`, so what one method
+changes the others see. Boxed as a `Box<dyn Trait>` it owns what it captures, moved in (copied,
+if `Copy`) as a stored closure's are (**expr.closure.stored.1**, E0802 for a capture that holds a
+borrow). A `&self` method may change a local the impl borrows `&mut`, but not one it owns, which
+only a `&mut self` method may change; and no method moves out of what the impl captures (E0801).

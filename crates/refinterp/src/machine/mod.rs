@@ -857,6 +857,37 @@ impl Machine<'_> {
                 }
                 *c = std::sync::Arc::new(owned);
             }
+            // An anonymous impl's methods keep what they capture together, once
+            // (`expr.anon-impl.2`).
+            Value::Anon(_, methods) => {
+                let leaving = |p: &Pointer| {
+                    p.task == task && p.frame == frame && p.slot >= mark && p.path.is_empty()
+                };
+                let mut kept: Vec<(Pointer, Pointer)> = Vec::new();
+                for (_, c) in methods.iter_mut() {
+                    if !c.vars.iter().any(|(_, p)| leaving(p)) {
+                        continue;
+                    }
+                    let mut owned = (**c).clone();
+                    for (name, p) in &mut owned.vars {
+                        if !leaving(p) {
+                            continue;
+                        }
+                        let new = match kept.iter().find(|(old, _)| old == p) {
+                            Some((_, new)) => new.clone(),
+                            None => {
+                                let x = self.memory.load(p);
+                                self.memory.store(p, Value::Moved);
+                                let new = self.memory.add_static(format!("{{captured {name}}}"), x);
+                                kept.push((p.clone(), new.clone()));
+                                new
+                            }
+                        };
+                        *p = new;
+                    }
+                    *c = std::sync::Arc::new(owned);
+                }
+            }
             Value::Tuple(xs)
             | Value::Array(xs)
             | Value::Buf(_, xs)

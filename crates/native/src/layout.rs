@@ -205,12 +205,9 @@ impl<'a> Layouts<'a> {
                     niche: None,
                 })
             }
-            // A closure is its captures; an anonymous impl, its methods' closures.
+            // A closure is its captures; an anonymous impl, what its methods capture, once.
             Ty::Closure(c) => self.fields(&c.captures),
-            Ty::Anon(a) => {
-                let ts: Vec<Ty> = a.methods.iter().map(|(_, t)| t.clone()).collect();
-                self.fields(&ts)
-            }
+            Ty::Anon(a) => self.fields(&a.captures()),
             // A refined type is its base.
             Ty::Refined(..) => {
                 let base = self.items.base(ty);

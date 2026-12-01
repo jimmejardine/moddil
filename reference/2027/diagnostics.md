@@ -91,7 +91,7 @@ and a code never changes meaning.
 | E0406 | Two impls of a trait for the same type, or an impl of `Refined` | [item.impl.coherence.1](items/impls.md), [refine.trait.1](refinements.md) |
 | E0407 | An impl that leaves out a method, associated type or const of its trait | [item.impl.trait.1](items/impls.md), [expr.anon-impl.1](expressions/closures.md), [item.const.assoc.1](items/traits.md) |
 | E0408 | An impl that defines something its trait does not declare | [item.impl.trait.1](items/impls.md), [expr.anon-impl.1](expressions/closures.md) |
-| E0409 | An impl's method whose signature differs from the trait's | [item.impl.trait.1](items/impls.md) |
+| E0409 | An impl's method whose signature differs from the trait's | [item.impl.trait.1](items/impls.md), [expr.anon-impl.1](expressions/closures.md) |
 | E0410 | A method that more than one trait gives the type | [expr.method.ambiguous.1](expressions/methods.md) |
 | E0411 | A destructor that is not for the impl's own type and all its type arguments, has bounds, or is for a `Copy` type | [own.drop.destructor.1](ownership.md), [own.copy.derive.1](ownership.md) |
 | E0412 | A call of a destructor | [own.drop.destructor.1](ownership.md) |
@@ -119,7 +119,7 @@ and a code never changes meaning.
 | E0612 | `Alloc` named in a signature | [alloc.ambient.1](alloc.md) |
 | E0613 | In a `with Alloc` block, a need met by a trait's handler installed outside it | [alloc.handler.1](alloc.md) |
 | E0609 | A handler's effect in the bound of a closure parameter, or in a stored or returned closure's type: a closure's needs are met where it is written | [expr.closure.effects.2](expressions/closures.md), [expr.closure.stored.1](expressions/closures.md), [expr.closure.result.1](expressions/closures.md) |
-| E0801 | A closure whose kind is weaker than a bound needs | [expr.closure.param.1](expressions/closures.md) |
+| E0801 | A closure whose kind is weaker than a bound needs, or an anonymous impl's method that changes what it owns without `&mut self`, or moves it out | [expr.closure.param.1](expressions/closures.md), [expr.anon-impl.2](expressions/closures.md) |
 | E0802 | A stored closure (`Box<dyn Fn…>`) that captures a local holding a borrow | [expr.closure.stored.1](expressions/closures.md) |
 | E0701 | A path or import naming an item its module cannot see | [mod.vis.1](modules.md), [mod.use.1](modules.md) |
 | E0702 | A `use` that names nothing, a glob import, or a declared module | [mod.use.1](modules.md), [mod.tree.1](modules.md) |

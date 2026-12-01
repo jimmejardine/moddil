@@ -8,7 +8,7 @@ use super::{Binds, Lowerer, Resolved};
 use crate::hir::{
     Arm, BinaryOp, CompareOp, ExprId, ExprKind, Halt, Handler, LogicOp, PatKind, UnaryOp,
 };
-use crate::items::{Def, Shape};
+use crate::items::{Def, SelfKind, Shape};
 use crate::resolve::{generic_args, path_segments};
 use crate::{Code, Diagnostic, Ty};
 
@@ -1627,16 +1627,39 @@ impl Lowerer<'_> {
                 continue;
             };
             let list = f.child(K::PARAM_LIST);
-            let by_ref = list
-                .as_ref()
-                .and_then(|l| l.child(K::SELF_PARAM))
-                .is_some_and(|s| s.token(K::AMP).is_some() && s.token(K::MUT_KW).is_none());
-            if !by_ref {
+            // `&self` or `&mut self`, as the trait's method takes it (`expr.anon-impl.1`).
+            let written = list.as_ref().and_then(|l| l.child(K::SELF_PARAM)).map(|s| {
+                match (s.token(K::AMP).is_some(), s.token(K::MUT_KW).is_some()) {
+                    (true, false) => SelfKind::Ref,
+                    (true, true) => SelfKind::RefMut,
+                    (false, _) => SelfKind::Value,
+                }
+            });
+            if !matches!(written, Some(SelfKind::Ref | SelfKind::RefMut)) {
                 self.error(Diagnostic::unsupported(
                     f.text_range(),
-                    "a method of an anonymous impl that does not take `&self`",
+                    "a method of an anonymous impl that does not take `&self` or `&mut self`",
                 ));
                 continue;
+            }
+            let wanted = self.items.fns[func as usize].self_kind;
+            if written != wanted {
+                let shown = |k: Option<SelfKind>| match k {
+                    Some(SelfKind::Ref) => "`&self`",
+                    Some(SelfKind::RefMut) => "`&mut self`",
+                    Some(SelfKind::Value) => "`self`",
+                    None => "no `self`",
+                };
+                let t = def.name.clone();
+                self.report(
+                    Code::E0409,
+                    f.text_range(),
+                    format!(
+                        "`{name}` takes {} in `{t}`, not {}",
+                        shown(wanted),
+                        shown(written)
+                    ),
+                );
             }
             let params: Vec<SyntaxNode> = list
                 .into_iter()

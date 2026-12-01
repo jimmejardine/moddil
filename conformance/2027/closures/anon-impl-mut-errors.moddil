@@ -1,0 +1,49 @@
+// covers: expr.anon-impl.1, expr.anon-impl.2
+
+trait Counter {
+    fn next(&mut self) -> int;
+}
+
+trait Peek {
+    fn peek(&self) -> int;
+}
+
+// A method takes `self` as its trait's method does.
+fn wrong_receiver() {
+    let mut n = 0;
+    let c = impl Counter {
+        fn next(&self) -> int {  //~ E0409
+            n
+        }
+    };
+}
+
+fn wrong_receiver_too() {
+    let p = impl Peek {
+        fn peek(&mut self) -> int {  //~ E0409
+            1
+        }
+    };
+}
+
+// A boxed impl owns what it captures: only a `&mut self` method changes it.
+fn changes_what_it_owns() -> Box<dyn Peek> {
+    let mut n = 0;
+    Box::new(impl Peek {
+        fn peek(&self) -> int {  //~ E0801
+            n += 1;
+            n
+        }
+    })
+}
+
+// No method moves out what the impl captures: it is kept for the next call.
+fn moves_out() -> Box<dyn Counter> {
+    let s = "text".to_string();
+    Box::new(impl Counter {
+        fn next(&mut self) -> int {  //~ E0801
+            let t = s;
+            t.len()
+        }
+    })
+}

@@ -735,15 +735,14 @@ impl Builder<'_> {
             }
             ExprKind::Closure { .. } => self.closure_value(dest, e),
             ExprKind::AnonImpl { methods, .. } => {
-                // Its methods' closures, together.
-                let mut ops = Vec::new();
-                for (_, c) in methods {
-                    let t = self.temp(self.ty(c));
-                    self.closure_value(t, c);
-                    ops.push(Operand::Move(Place::local(t)));
+                // What its methods capture, once: each method's closure has these captures
+                // (`expr.anon-impl.2`), so the value is any of theirs.
+                match methods.first() {
+                    Some(&(_, c)) => self.closure_value(dest, c),
+                    None => self
+                        .cfg
+                        .assign(dest, Rvalue::Aggregate(AggregateKind::Tuple, Vec::new())),
                 }
-                self.cfg
-                    .assign(dest, Rvalue::Aggregate(AggregateKind::Tuple, ops));
             }
             // A quantity's conversion (`unit.to.1`): its receiver's value, or rescaled.
             ExprKind::MethodCall { receiver, args, .. }

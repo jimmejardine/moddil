@@ -134,18 +134,16 @@ pub(crate) fn plan(
         }
         c => c,
     };
-    // An anonymous impl's method is a closure of its own: its value is the method's, the
+    // An anonymous impl's method is a closure whose captures are the impl's value
+    // (`expr.anon-impl.2`), called through `self` so what it changes stays in the impl; the
     // arguments but `self` its arguments. One it leaves out is the trait's default.
     let mut closure_ty = None;
     if let Callee::Trait { func, args } = &callee {
         match concrete(dispatch, &args[0]) {
             Ty::Anon(a) => {
                 if let Some(k) = a.methods.iter().position(|(f, _)| f == func) {
-                    let Value::Tuple(methods) = stack.deref(&values[0]) else {
-                        unreachable!("an anonymous impl's value")
-                    };
                     let rest = values.split_off(1);
-                    values = vec![methods[k].clone(), tuple(rest)];
+                    values.push(tuple(rest));
                     closure_ty = Some(a.methods[k].1.clone());
                 }
             }

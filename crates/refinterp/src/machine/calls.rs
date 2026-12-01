@@ -1346,7 +1346,17 @@ impl Machine<'_> {
             }
         }
         // An anonymous impl's method is its closure; one it leaves out, the trait's default.
-        if let Value::Anon(tr, methods) = self.target(value.clone()) {
+        // A boxed one is reached through its box (`expr.anon-impl.2`).
+        let (anon, inside) = match self.target(value.clone()) {
+            Value::Adt { ty, fields, .. } if ty == "Box" => match fields.first() {
+                Some(Value::Buf(_, xs)) if matches!(xs.first(), Some(Value::Anon(..))) => {
+                    (xs[0].clone(), true)
+                }
+                _ => (Value::Unit, false),
+            },
+            v => (v, false),
+        };
+        if let Value::Anon(tr, methods) = anon {
             let values = self.eval_all(&args)?;
             if let Some((_, c)) = methods.iter().find(|(n, _)| *n == name) {
                 return self.call_closure(c, values, range);
@@ -1357,8 +1367,17 @@ impl Machine<'_> {
                 .cloned()
                 .expect("a checked method");
             let recv = match value {
+                Value::Ref(mut p, m) if inside => {
+                    p.path.extend([0, 0]);
+                    Value::Ref(p, m)
+                }
                 Value::Ref(..) => value,
-                _ => Value::Ref(place, false),
+                _ if inside => {
+                    let mut p = place;
+                    p.path.extend([0, 0]);
+                    Value::Ref(p, true)
+                }
+                _ => Value::Ref(place, true),
             };
             let mut all = vec![recv];
             all.extend(values);

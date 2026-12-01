@@ -497,6 +497,17 @@ impl Checker<'_> {
                 return true;
             }
             self.require(inner.clone(), tr.clone(), range);
+            // A boxed anonymous impl owns what it captures (`expr.anon-impl.2`).
+            if let Ty::Anon(a) = &inner
+                && a.owner == self.owner
+                && let Some((id, _)) = self
+                    .body
+                    .exprs
+                    .iter()
+                    .find(|(id, _)| index(*id) as u32 == a.expr)
+            {
+                self.stored_anons.insert(id);
+            }
             if closure {
                 let args = tr.args.first().cloned().unwrap_or(Ty::Unit);
                 for (k, t) in fixed.iter() {

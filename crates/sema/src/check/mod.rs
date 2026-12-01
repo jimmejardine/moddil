@@ -594,6 +594,7 @@ pub(crate) fn check_body<'db>(db: &'db dyn Db, owner: Owner<'db>, fx: &Effects) 
         refined_results: HashMap::new(),
         sig_hint: None,
         anon_fails: Vec::new(),
+        stored_anons: HashSet::new(),
         literals: Vec::new(),
         unit_pending: Vec::new(),
         sum_target: None,
@@ -951,6 +952,9 @@ struct Checker<'a> {
     sig_hint: Option<(Vec<Ty>, Option<Ty>)>,
     /// Anonymous impls' methods, and the errors their trait's methods allow.
     anon_fails: Vec<(ExprId, Ty)>,
+    /// The anonymous impls kept in a `Box<dyn Trait>`, which own what they capture
+    /// (`expr.anon-impl.2`).
+    stored_anons: HashSet<ExprId>,
     /// The integer literals, with their values, to check against the types they get
     /// (`num.lit.1`).
     literals: Vec<(ExprId, IntValue)>,

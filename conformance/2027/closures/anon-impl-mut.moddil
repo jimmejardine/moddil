@@ -1,0 +1,107 @@
+// covers: expr.anon-impl.1, expr.anon-impl.2
+
+trait Counter {
+    fn next(&mut self) -> int;
+    fn peek(&self) -> int;
+    fn twice(&mut self) -> int {
+        self.next();
+        self.next()
+    }
+}
+
+fn run(c: &mut dyn Counter) -> int {
+    c.next();
+    c.twice()
+}
+
+test "methods share what the impl captures" {
+    let mut n = 0;
+    let mut c = impl Counter {
+        fn next(&mut self) -> int {
+            n += 1;
+            n
+        }
+        fn peek(&self) -> int {
+            n
+        }
+    };
+    run(&mut c)  // => 3
+    ;
+    c.next()  // => 4
+    ;
+    c.peek()  // => 4
+}
+
+trait Ticker {
+    fn tick(&mut self) -> int;
+}
+
+fn ticker(start: int, step: int) -> Box<dyn Ticker> {
+    let mut at = start;
+    Box::new(impl Ticker {
+        fn tick(&mut self) -> int {
+            at += step;
+            at
+        }
+    })
+}
+
+test "a boxed impl owns what it captures, and keeps what its methods change" {
+    let mut t = ticker(10, 5);
+    t.tick()  // => 15
+    ;
+    t.tick()  // => 20
+    ;
+    let mut u = ticker(0, 1);
+    u.tick()  // => 1
+    ;
+    t.tick()  // => 25
+}
+
+trait Log {
+    fn add(&mut self, line: String);
+    fn count(&self) -> int;
+}
+
+fn logger() -> Box<dyn Log> {
+    let mut lines: Vec<String> = Vec::new();
+    Box::new(impl Log {
+        fn add(&mut self, line: String) {
+            lines.push(line);
+        }
+        fn count(&self) -> int {
+            lines.len()
+        }
+    })
+}
+
+test "an owned capture that is not `Copy`" {
+    let mut l = logger();
+    l.add("one".to_string());
+    l.add("two".to_string());
+    l.count()  // => 2
+}
+
+trait Named {
+    fn name(&self) -> String;
+}
+
+trait Greeter: Named {
+    fn greet(&mut self) -> String;
+}
+
+test "a supertrait's method sees what a `&mut self` method changed" {
+    let mut times = 0;
+    let mut g = impl Greeter {
+        fn name(&self) -> String {
+            fmt"greeted {times}"
+        }
+        fn greet(&mut self) -> String {
+            times += 1;
+            "hi".to_string()
+        }
+    };
+    g.greet();
+    g.greet();
+    g.name()  // => "greeted 2"
+}
