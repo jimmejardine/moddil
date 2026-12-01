@@ -1074,7 +1074,13 @@ impl<M: Module> Compiler<'_, M> {
     /// `ty` with the type arguments `targs` for its parameters, its associated types resolved,
     /// and each refined type as its base (a refinement is checked, not represented).
     fn concrete(&self, ty: &Ty, targs: &[Ty]) -> Ty {
-        Solver::new(self.items, &[]).deep(&ty.subst(targs))
+        let t = Solver::new(self.items, &[]).deep(&ty.subst(targs));
+        // A trait's method's `impl Trait` result, as the impl for its `Self` gives it
+        // (`type.impl.ret.3`).
+        if t.any(&|x| matches!(x, Ty::Opaque(_))) {
+            return moddil_sema::reveal(self.db, self.program, &t);
+        }
+        t
     }
 
     /// Function `f` with type arguments `targs`: declared (and queued to be compiled) the first

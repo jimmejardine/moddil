@@ -92,7 +92,7 @@ impl Collector<'_> {
         };
         let mut ds = Vec::new();
         let (params, self_kind, mut names) = value_params(f, &scope, self_ty.as_ref(), &mut ds);
-        let ret = self.ret_sig(f, container, &generics, &scope, &mut ds);
+        let ret = self.ret_sig(f, &generics, &scope, &mut ds);
         let ret_from = ret_sources(&self.tree, node, &params, &ret.ty, &mut ds);
         let effects = match node.child(K::EFFECT_CLAUSE) {
             Some(c) => {
@@ -211,7 +211,6 @@ impl Collector<'_> {
     fn ret_sig(
         &self,
         f: &ast::FnItem,
-        container: Container,
         generics: &Generics,
         scope: &Scope,
         ds: &mut Vec<Diagnostic>,
@@ -233,8 +232,8 @@ impl Collector<'_> {
         }
         let (ty, range) = match written {
             // `-> impl Trait` (`type.impl.ret.1`): an opaque type, numbered once the function
-            // has its index.
-            Some(t @ ast::Type::Impl(_)) if !matches!(container, Container::Trait(_)) => {
+            // has its index. A trait's method's is each impl's own (`type.impl.ret.3`).
+            Some(t @ ast::Type::Impl(_)) => {
                 let ty = Ty::Opaque(std::sync::Arc::new(crate::ty::OpaqueTy {
                     func: u32::MAX,
                     args: generics.identity().into(),

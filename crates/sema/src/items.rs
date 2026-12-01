@@ -878,6 +878,9 @@ impl ItemTree {
                     (f.generics.params.len() > f.generics.parent as usize)
                         .then_some("has type parameters")
                 });
+                // Each impl's result is a type of its own (`type.impl.ret.3`).
+                let why = why
+                    .or_else(|| matches!(f.ret, Ty::Opaque(_)).then_some("returns `impl Trait`"));
                 let names_self = |t: &Ty| t.any(&|x| matches!(x, Ty::Param(0, _)));
                 let why = why.or_else(|| {
                     (f.params.iter().skip(1).any(|p| names_self(&p.ty)) || names_self(&f.ret))

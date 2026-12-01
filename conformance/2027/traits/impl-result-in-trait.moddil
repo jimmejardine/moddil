@@ -1,0 +1,81 @@
+// covers: type.impl.ret.3, type.impl.ret.1
+
+trait Source {
+    fn items(&self) -> impl Iterator<Item = int, Fails = !>;
+}
+
+struct Range {
+    n: int,
+}
+
+struct Twice {
+    v: Vec<int>,
+}
+
+impl Source for Range {
+    fn items(&self) -> impl Iterator<Item = int, Fails = !> {
+        0..self.n
+    }
+}
+
+impl Source for Twice {
+    fn items(&self) -> impl Iterator<Item = int, Fails = !> {
+        let mut out: Vec<int> = [];
+        for x in &self.v {
+            out.push(*x * 2);
+        }
+        out.into_iter()
+    }
+}
+
+fn total<S: Source>(s: &S) -> int {
+    let mut n = 0;
+    for x in s.items() {
+        n += x;
+    }
+    n
+}
+
+// A default body gives its own hidden type, for impls that keep it.
+trait Named {
+    fn label(&self) -> impl Display {
+        "unnamed".to_string()
+    }
+}
+
+struct Anon;
+
+struct Tag {
+    n: int,
+}
+
+impl Named for Anon {}
+
+impl Named for Tag {
+    fn label(&self) -> impl Display {
+        self.n * 10
+    }
+}
+
+fn shown<N: Named>(x: &N) -> String {
+    x.label().to_string()
+}
+
+test "each impl its own" {
+    total(&Range { n: 4 })  // => 6
+    ;
+    total(&Twice { v: [1, 2] })  // => 6
+    ;
+    let mut m = 0;
+    let r = Range { n: 3 };
+    for x in r.items() {
+        m += x;
+    }
+    m  // => 3
+}
+
+test "a default body's, and an impl's" {
+    shown(&Anon)  // => "unnamed"
+    ;
+    shown(&Tag { n: 4 })  // => "40"
+}

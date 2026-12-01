@@ -159,6 +159,23 @@ pub(crate) fn is_doc(attr: &moddil_syntax::SyntaxNode) -> bool {
 /// body gives, for the MIR, which works with the types themselves.
 pub fn reveal(db: &dyn Db, program: Program, t: &Ty) -> Ty {
     match t {
+        // A trait's method's: the result of the method the impl for its `Self` runs
+        // (`type.impl.ret.3`), once `Self` is known.
+        Ty::Opaque(o)
+            if matches!(
+                item_tree(db, program).fns[o.func as usize].container,
+                Container::Trait(_)
+            ) =>
+        {
+            let args: Vec<Ty> = o.args.iter().map(|a| reveal(db, program, a)).collect();
+            match impl_result(db, program, o.func, &args) {
+                Some(r) => reveal(db, program, &r),
+                None => Ty::Opaque(std::sync::Arc::new(OpaqueTy {
+                    args: args.into(),
+                    ..(**o).clone()
+                })),
+            }
+        }
         Ty::Opaque(o) => {
             let owner = Owner::new(db, program, Item::Fn(o.func));
             let hidden = infer(db, owner).hidden().cloned().unwrap_or(Ty::Error);
@@ -167,6 +184,38 @@ pub fn reveal(db: &dyn Db, program: Program, t: &Ty) -> Ty {
         }
         t => t.map(&mut |x| reveal(db, program, x)),
     }
+}
+
+/// The result of trait method `func` called with type arguments `args` (`Self`, the trait's,
+/// then the method's own), as the impl for `Self` declares it; `None` while `Self` is not known,
+/// or for the trait's own body, which gives its hidden type.
+fn impl_result(db: &dyn Db, program: Program, func: u32, args: &[Ty]) -> Option<Ty> {
+    let items = item_tree(db, program);
+    let self_ty = args.first()?;
+    if self_ty.has_param() || self_ty.has_infer() {
+        return None;
+    }
+    let sig = &items.fns[func as usize];
+    let Container::Trait(t) = sig.container else {
+        return None;
+    };
+    let def = &items.traits[t as usize];
+    let n = def.generics.params.len();
+    let trait_ref = TraitRef {
+        trait_: t,
+        name: def.name.as_str().into(),
+        args: args.get(1..n).unwrap_or_default().to_vec().into(),
+    };
+    let (f, mut full) = Solver::new(items, &[]).impl_method(func, self_ty, &trait_ref)?;
+    // The method's own type arguments follow its parent's.
+    full.extend(args.iter().skip(n).cloned());
+    if f == func {
+        // The trait's default body: its own hidden type.
+        let owner = Owner::new(db, program, Item::Fn(func));
+        let hidden = infer(db, owner).hidden().cloned().unwrap_or(Ty::Error);
+        return Some(hidden.subst(&full));
+    }
+    Some(items.fns[f as usize].ret.subst(&full))
 }
 
 /// Whether `program` has any errors.

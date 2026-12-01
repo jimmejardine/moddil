@@ -377,7 +377,38 @@ fn signature_mismatch(
             ));
         }
     }
-    if !same(&tsig.ret, &isig.ret) {
+    // An `impl Trait` result of the trait's: the impl's result is its own, which meets the
+    // bounds (`type.impl.ret.3`).
+    if matches!(tsig.ret, Ty::Opaque(_)) {
+        let mut solver = Solver::new(tree, &isig.generics.preds);
+        for p in &tsig.opaque {
+            let tr = p.trait_ref.subst(&subst);
+            let tr = tr.map(&mut |t| solver.deep(t));
+            if solver.implements(&isig.ret, &tr) == Answer::No {
+                return mismatch(format!(
+                    "it returns `{}`, which does not implement `{tr}` as the trait's `{}` must",
+                    isig.ret, tsig.ret
+                ));
+            }
+            for (k, fixed) in &p.assoc {
+                let name = tree.traits[tr.trait_ as usize].assoc[*k as usize].0.clone();
+                let a = Ty::Assoc(std::sync::Arc::new(crate::ty::AssocTy {
+                    self_ty: isig.ret.clone(),
+                    trait_ref: tr.clone(),
+                    index: *k,
+                    name: name.as_str().into(),
+                }));
+                let got = solver.deep(&a);
+                let want = solver.deep(&fixed.subst(&subst));
+                if got != want && !got.has_error() && !want.has_error() {
+                    return mismatch(format!(
+                        "its result's `{name}` is `{got}`, and the trait's `{}` fixes it to `{want}`",
+                        tsig.ret
+                    ));
+                }
+            }
+        }
+    } else if !same(&tsig.ret, &isig.ret) {
         return mismatch(format!(
             "it returns `{}`, and the trait's returns `{}`",
             isig.ret,

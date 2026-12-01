@@ -1,0 +1,26 @@
+// covers: type.impl.ret.3
+
+trait Source {
+    fn items(&self) -> impl Iterator<Item = int, Fails = !>;
+}
+
+struct Strings;
+
+// Its result's items are not the trait's.
+impl Source for Strings {
+    fn items(&self) -> impl Iterator<Item = String, Fails = !> {  //~ E0409
+        let v: Vec<String> = [];
+        v.into_iter()
+    }
+}
+
+struct Plain;
+
+// Its result is no iterator at all.
+impl Source for Plain {
+    fn items(&self) -> int {  //~ E0409
+        0
+    }
+}
+
+fn boxed(s: &dyn Source) {}  //~ E0605

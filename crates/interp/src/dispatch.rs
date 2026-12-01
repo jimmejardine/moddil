@@ -16,6 +16,9 @@ pub(crate) type Target = (u32, Vec<Ty>);
 /// The program's items, and the witness tables built so far.
 pub(crate) struct Dispatch<'a> {
     items: &'a ItemTree,
+    /// The program, to reveal a trait's method's `impl Trait` result once its `Self` is known
+    /// (`type.impl.ret.3`).
+    program: Option<(&'a dyn moddil_sema::Db, moddil_sema::Program)>,
     /// For a trait's method and the type arguments of a call of it: the function that runs and
     /// its type arguments.
     witnesses: HashMap<(u32, Vec<Ty>), Option<Target>>,
@@ -24,9 +27,13 @@ pub(crate) struct Dispatch<'a> {
 }
 
 impl<'a> Dispatch<'a> {
-    pub(crate) fn new(items: &'a ItemTree) -> Self {
+    pub(crate) fn new(
+        items: &'a ItemTree,
+        program: Option<(&'a dyn moddil_sema::Db, moddil_sema::Program)>,
+    ) -> Self {
         Dispatch {
             items,
+            program,
             witnesses: HashMap::new(),
             destructors: RefCell::default(),
         }
@@ -43,7 +50,15 @@ impl<'a> Dispatch<'a> {
         if !ty.has_param() {
             return ty.clone();
         }
-        Solver::new(self.items, &[]).deep(&ty.subst(type_args))
+        let t = Solver::new(self.items, &[]).deep(&ty.subst(type_args));
+        // A trait's method's `impl Trait` result, as the impl for its `Self` gives it
+        // (`type.impl.ret.3`).
+        if let Some((db, program)) = self.program
+            && t.any(&|x| matches!(x, Ty::Opaque(_)))
+        {
+            return moddil_sema::reveal(db, program, &t);
+        }
+        t
     }
 
     /// The length a length type stands for in a frame with `type_args`.

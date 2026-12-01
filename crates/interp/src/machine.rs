@@ -141,7 +141,7 @@ pub(crate) fn run_typed(
         db,
         program,
         stack: Stack::new(first, items),
-        dispatch: Dispatch::new(items),
+        dispatch: Dispatch::new(items, Some((db, program))),
         natives: Natives::new(items),
         fuel,
         sched: {
@@ -180,7 +180,7 @@ pub(crate) fn run_frozen(
         db,
         program,
         stack: Stack::new(first, items),
-        dispatch: Dispatch::new(items),
+        dispatch: Dispatch::new(items, Some((db, program))),
         natives: Natives::new(items),
         fuel,
         sched: Scheduler::new(),

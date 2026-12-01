@@ -81,8 +81,8 @@ a value of one type of its choice, its **hidden** type, which must meet the boun
 caller sees only the bounds: it can call the bounds' methods and pass the value where they are
 required, but not use what else the hidden type has (E0403). Each call of a generic function, for
 its type arguments, gives one opaque type. For now the result type is `impl Trait` itself (or
-`(impl Fn() with E)`, parenthesised), not a type containing one; and a trait's methods cannot
-have one. A closure the function returns as `impl Fn…` owns what it captures
+`(impl Fn() with E)`, parenthesised), not a type containing one. A trait's method may have one
+(**type.impl.ret.3**). A closure the function returns as `impl Fn…` owns what it captures
 (**expr.closure.result.1**); otherwise the hidden type may hold borrows only as
 **type.impl.ret.2** says.
 
@@ -96,6 +96,14 @@ handlers: `fn app() -> impl Handler with Links { Router::new().get("/{code}", fo
 call's result then borrows the handlers its caller passed too, so it is used while they are
 installed, inside the `with` that installs them, and not after (E0308). It may hold no other
 borrow: not one of the function's locals (E0308).
+
+**type.impl.ret.3** A trait's method may return `impl Trait` (`trait Source { fn items(&self) ->
+impl Iterator<Item = int>; }`): each impl's method gives a type of its own, its own `impl Trait`
+or a type written out, which meets the trait's bounds and fixes its associated types as they do
+(E0409). A call sees only the bounds, through a bound on a type parameter (`fn total<S: Source>`)
+or on a known type alike; it runs, and gets the result of, the method of the impl for the type
+the call is for. A default body gives its own hidden type, for the impls that keep it. Such a
+trait cannot be used as `dyn` (E0605), since each impl's result is a type of its own.
 
 **type.dyn.coerce.1** A `&T` can be used where a `&dyn Trait` is expected if `T` implements `Trait`
 (E0402), and so can a `&dyn Sub` of a subtrait `Sub` of `Trait`; likewise for `&mut`, which can also

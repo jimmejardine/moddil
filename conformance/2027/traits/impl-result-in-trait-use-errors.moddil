@@ -1,0 +1,20 @@
+// covers: type.impl.ret.3
+
+trait Source {
+    fn items(&self) -> impl Iterator<Item = int, Fails = !>;
+}
+
+struct Range {
+    n: int,
+}
+
+impl Source for Range {
+    fn items(&self) -> impl Iterator<Item = int, Fails = !> {
+        0..self.n
+    }
+}
+
+// A caller sees only the bounds, not the impl's range.
+fn end<S: Source>(s: &S) -> int {
+    s.items().end  //~ E0107
+}
