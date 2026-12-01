@@ -449,6 +449,11 @@ impl Builder<'_> {
     }
 
     pub(super) fn use_place(&mut self, place: Place, ty: &Ty) -> Operand {
+        // A value of an `impl Trait` result whose bounds do not say `Copy` is moved, whatever
+        // its hidden type (`type.impl.ret.1`).
+        if self.opaque_move(&place) {
+            return Operand::Move(place);
+        }
         match &self.solver.norm(ty) {
             Ty::Ref(true, inner) => {
                 let t = self.temp(Ty::Ref(true, inner.clone()));
@@ -458,6 +463,19 @@ impl Builder<'_> {
             t if self.is_copy(t) => Operand::Copy(place),
             _ => Operand::Move(place),
         }
+    }
+
+    /// Whether `place` is all of a local of an `impl Trait` result type that is moved, not
+    /// copied: the local's own, or, in a closure's body, its capture.
+    fn opaque_move(&self, place: &Place) -> bool {
+        if self.opaque_moves.is_empty() {
+            return false;
+        }
+        self.opaque_moves.iter().any(|&l| {
+            let own = self.locals[l.into_raw().into_u32() as usize]
+                .is_some_and(|m| place.projection.is_empty() && place.local == m);
+            own || self.captured.get(&l) == Some(place)
+        })
     }
 
     /// Operand `e` of an operator, read through as many borrows as the checker found

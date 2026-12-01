@@ -1,0 +1,37 @@
+// covers: type.impl.ret.1
+
+trait Shape {
+    fn area(&self) -> int;
+}
+
+#[derive(Clone, Copy)]
+struct Sq {
+    s: int,
+}
+
+impl Shape for Sq {
+    fn area(&self) -> int {
+        self.s * self.s
+    }
+}
+
+fn copied() -> impl Shape + Copy {
+    Sq { s: 3 }
+}
+
+fn moved() -> impl Shape {
+    Sq { s: 2 }
+}
+
+fn area_of(x: impl Shape) -> int {
+    x.area()
+}
+
+test "a value of an `impl Trait` result is copied only if a bound says `Copy`" {
+    let c = copied();
+    area_of(c) + area_of(c)  // => 18
+    ;
+    let m = moved();
+    let n = m;
+    n.area()  // => 4
+}

@@ -335,6 +335,9 @@ struct Builder<'a> {
     /// For each `#[selectable]` function a `select` here waits on: the types of its two parts,
     /// the closures that give its receiver and do the rest (`task.select.4`).
     selectables: HashMap<u32, (Ty, Ty)>,
+    /// The locals of an `impl Trait` result type (`type.impl.ret.1`) whose hidden type is `Copy`
+    /// where no bound says so: they are moved, as the bounds allow, not copied.
+    opaque_moves: HashSet<hir::LocalId>,
 }
 
 impl<'a> Builder<'a> {
@@ -350,7 +353,9 @@ impl<'a> Builder<'a> {
     ) -> Builder<'a> {
         let program = owner.program(db);
         let items = moddil_sema::item_tree(db, program);
+        let opaque_moves = opaque_moves(db, owner, hir, types, preds);
         Builder {
+            opaque_moves,
             base: owner.item(db).owner(),
             hir,
             types,
@@ -377,6 +382,36 @@ impl<'a> Builder<'a> {
             in_closure: false,
         }
     }
+}
+
+/// The locals of `hir` whose type, as written, holds an `impl Trait` result (`type.impl.ret.1`)
+/// and is not `Copy`, though its hidden type, which `types` reveals, is: a caller may use a value
+/// of one only as its bounds say, so it is moved.
+fn opaque_moves(
+    db: &dyn Db,
+    owner: Owner<'_>,
+    hir: &hir::Body,
+    types: &Inference,
+    preds: &[moddil_sema::Pred],
+) -> HashSet<hir::LocalId> {
+    let program = owner.program(db);
+    let items = moddil_sema::item_tree(db, program);
+    if !items.fns.iter().any(|f| matches!(f.ret, Ty::Opaque(_))) {
+        return HashSet::new();
+    }
+    let base = Owner::new(db, program, owner.item(db).owner());
+    let written = moddil_sema::infer(db, base);
+    let mut solver = Solver::new(items, preds);
+    hir.locals
+        .iter()
+        .map(|(l, _)| l)
+        .filter(|&l| {
+            let w = written.local(l);
+            w.any(&|t| matches!(t, Ty::Opaque(_)))
+                && !solver.is_copy(&w)
+                && solver.is_copy(&types.local(l))
+        })
+        .collect()
 }
 
 /// The parts of each `#[selectable]` function the `select`s of `hir` wait on.

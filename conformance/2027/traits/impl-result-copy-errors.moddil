@@ -1,0 +1,42 @@
+// covers: type.impl.ret.1
+
+trait Shape {
+    fn area(&self) -> int;
+}
+
+#[derive(Clone, Copy)]
+struct Sq {
+    s: int,
+}
+
+impl Shape for Sq {
+    fn area(&self) -> int {
+        self.s * self.s
+    }
+}
+
+fn moved() -> impl Shape {
+    Sq { s: 2 }
+}
+
+fn area_of(x: impl Shape) -> int {
+    x.area()
+}
+
+// Its hidden type is `Copy`, but its bounds do not say so: it is moved.
+fn twice() -> int {
+    let m = moved();
+    area_of(m) + area_of(m)  //~ E0303
+}
+
+fn after_a_move() -> int {
+    let m = moved();
+    let n = m;
+    m.area() + n.area()  //~ E0303
+}
+
+fn in_a_closure() -> int {
+    let m = moved();
+    let f = || area_of(m) + area_of(m);  //~ E0303
+    f()
+}
