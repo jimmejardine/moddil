@@ -1106,6 +1106,16 @@ pub(crate) fn path_type(
                         }
                     }
                 }
+                // A trait's own wrapped method's arguments (`attr.around.method.3`).
+                Ok((Def::Trait(t), n))
+                    if n + 2 == segs.len()
+                        && last.name == "Args"
+                        && let Some(f) = tree.fns.iter().position(|g| {
+                            g.name == segs[n].name && g.container == crate::Container::Trait(t)
+                        }) =>
+                {
+                    args_alias(f as u32, last, range, scope, diags)
+                }
                 Ok((Def::Adt(a), n)) if n == segs.len() => {
                     let args = adt_args(a, last.args.as_ref(), range, scope, diags);
                     tree.adts[a as usize].ty_with(a, args)

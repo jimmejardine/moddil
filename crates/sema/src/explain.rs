@@ -56,11 +56,27 @@ pub fn explain(db: &dyn Db, program: Program) -> Vec<Explained> {
             let (Some(first), Some(params)) = (attrs.first(), crate::wrap::params(&node)) else {
                 continue;
             };
+            // A trait's own method (`attr.around.method.3`): its items are named by the trait's.
+            let in_trait = node
+                .parent()
+                .and_then(|b| b.parent())
+                .filter(|t| t.kind() == K::TRAIT_ITEM)
+                .and_then(|t| ast::name(&t).map(|n| n.text()));
             let owner = node
                 .parent()
                 .and_then(|b| b.parent())
-                .and_then(|i| crate::wrap::impl_self(&i));
+                .and_then(|i| crate::wrap::impl_self(&i))
+                .or_else(|| {
+                    in_trait.clone().map(|t| crate::wrap::Owner {
+                        name: t.clone(),
+                        text: t,
+                        trait_: None,
+                    })
+                });
             let text = wrapped_body(&node, &attrs, &params, owner.as_ref()).map(|t| {
+                if let Some(tr) = &in_trait {
+                    return format!("trait {tr} {{ {t} }}");
+                }
                 match &owner {
                     // A method, in an impl of its type.
                     Some(o) => match &o.trait_ {

@@ -1,0 +1,66 @@
+// covers: attr.around.method.3
+
+fn describe<A: Debug>(f: &FnInfo, args: A, inner: impl FnOnce(A) -> String) -> String {
+    let shown = fmt"{args:?}";
+    let r = inner(args);
+    let p = f.path.clone();
+    fmt"{p} {shown} = {r}"
+}
+
+fn twice<A: Clone, R: Add<Output = R>, F: Fn(A) -> R>(info: &FnInfo, args: A, body: F) -> R {
+    body(args.clone()) + body(args)
+}
+
+// A wrapper that shows the arguments needs `Self: Debug`: the arguments hold `&Self`.
+trait Shape: Debug {
+    fn side(&self) -> int;
+
+    // The default body is wrapped, for each impl that keeps it.
+    #[around(twice)]
+    fn area(&self, k: int) -> int {
+        self.side() * self.side() * k
+    }
+
+    #[around(describe)]
+    fn label(&self, tag: String) -> String {
+        fmt"{tag}{self.side()}"
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Square {
+    side: int,
+}
+
+impl Shape for Square {
+    fn side(&self) -> int {
+        self.side
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Unit {}
+
+impl Shape for Unit {
+    fn side(&self) -> int {
+        1
+    }
+
+    // An impl that writes its own body is not wrapped by the trait's.
+    fn area(&self, k: int) -> int {
+        k
+    }
+}
+
+// The arguments, as a type: for the type that implements the trait.
+fn k_of(a: &Shape::area::Args<Square>) -> int {
+    a.k
+}
+
+test "a trait's default method is wrapped, for each impl that keeps it" {
+    Square { side: 3 }.area(1)  // => 18
+    ;
+    Unit {}.area(5)  // => 5
+    ;
+    Square { side: 2 }.label("s".to_string())  // => "Shape::label Shape::label::Args { this: Square { side: 2 }, tag: \"s\" } = s2"
+}

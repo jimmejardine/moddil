@@ -44,7 +44,7 @@ pub(crate) fn args_type_name(f: &str) -> String {
 
 /// The name a wrapped function's hidden items are keyed by: a free function's name, for a
 /// method of an inherent impl `Type_method` (`attr.around.method.1`), and for one of a trait's
-/// impl `Type_Trait_method`. `None` for a trait's own method.
+/// impl `Type_Trait_method`, and for a trait's own method `Trait_method` (`attr.around.method.3`).
 pub(crate) fn key(items: &crate::ItemTree, sig: &crate::items::FnSig) -> Option<String> {
     match sig.container {
         crate::Container::Free => Some(sig.name.clone()),
@@ -59,7 +59,9 @@ pub(crate) fn key(items: &crate::ItemTree, sig: &crate::items::FnSig) -> Option<
                 _ => None,
             }
         }
-        _ => None,
+        crate::Container::Trait(t) => {
+            Some(format!("{}_{}", items.traits[t as usize].name, sig.name))
+        }
     }
 }
 

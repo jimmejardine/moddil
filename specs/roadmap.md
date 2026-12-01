@@ -358,11 +358,6 @@ Debug builds and `runtime-sim` report leaked `Rc` cycles with their allocation s
 the runtime keeps the live allocations, and at a run's end (or on asking) finds those only
 reachable from each other.
 
-**P69. Wrapping a trait's own methods** (`crates/sema` `wrap.rs`, `crates/refinterp`; M). A
-method of an impl may be wrapped, a trait's impl's too (`attr.around.method.2`); one a trait
-declares, with its default body, is I0001: its `Args` would be generic over `Self`, and each impl
-not overriding it would need its own expansion.
-
 **P70. Deeper Mandelbulb zoom by perturbation** (`examples/mandelbulb`; L). The flight stops 1e-4
 from the surface, where a pixel is about `f32`'s step near the bulb (2.4e-7): the formula needs
 each point's absolute position, so camera-relative `f32` cannot see finer. Perturbation would: the

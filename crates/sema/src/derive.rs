@@ -371,6 +371,53 @@ pub(crate) fn expand<'t>(
                 continue;
             }
         }
+        // A trait's own method, its default body (`attr.around.method.3`): its items are the
+        // trait's, generic over the type that implements it.
+        if node.kind() == K::TRAIT_ITEM {
+            let Src::File(f) = src else {
+                continue;
+            };
+            let trait_name = name_of(&node);
+            let fns: Vec<SyntaxNode> = node
+                .child(K::TRAIT_BODY)
+                .map(|b| b.children().filter(|c| c.kind() == K::FN_ITEM).collect())
+                .unwrap_or_default();
+            for func in fns {
+                let attrs = crate::wrap::around_attrs(&func);
+                let (Some(first), Some(params)) = (attrs.first(), crate::wrap::params(&func))
+                else {
+                    continue;
+                };
+                if func.child(K::BLOCK).is_none() {
+                    continue;
+                }
+                let name = name_of(&func);
+                let mut path = paths.get(f as usize).cloned().unwrap_or_default();
+                path.push(trait_name.clone());
+                path.push(name.clone());
+                let mut generics = vec!["__Self".to_string()];
+                generics.extend(crate::wrap::generic_decls(&node));
+                generics.extend(crate::wrap::generic_decls(&func));
+                let key = format!("{trait_name}_{name}");
+                let named = crate::wrap::Named {
+                    key: &key,
+                    shown: format!("{trait_name}::{name}::Args"),
+                    path: path.join("::"),
+                    generics,
+                    self_ty: Some("__Self".to_string()),
+                };
+                let range = first.text_range();
+                let described = crate::wrap::attrs_and_effects(&func);
+                for line in crate::wrap::items(&named, &params, &described) {
+                    let start = out.text.len() as u32;
+                    out.text.push_str(&line);
+                    let end = out.text.len() as u32;
+                    out.text.push('\n');
+                    out.origins.push((TextRange::new(start, end), src, range));
+                }
+            }
+            continue;
+        }
         if !matches!(node.kind(), K::STRUCT_ITEM | K::ENUM_ITEM | K::VIEW_ITEM) {
             continue;
         }

@@ -819,19 +819,32 @@ impl Program {
                 );
             }
             K::TRAIT_ITEM => {
-                let methods = item
-                    .child(K::TRAIT_BODY)
-                    .map(|b| {
-                        b.children()
-                            .filter_map(ast::FnItem::cast)
-                            .map(|f| {
-                                let name = f.name().expect("a name").text();
-                                (name, fn_def(&f, user, false, site))
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
                 let name = name_of(&item);
+                let fns: Vec<ast::FnItem> = item
+                    .child(K::TRAIT_BODY)
+                    .map(|b| b.children().filter_map(ast::FnItem::cast).collect())
+                    .unwrap_or_default();
+                let mut methods = HashMap::new();
+                for f in fns {
+                    let method = f.name().expect("a name").text();
+                    let mut def = fn_def(&f, user, false, site);
+                    // A default body wrapped (`attr.around.method.3`): `Trait::method`, kept
+                    // among the functions too for the closure its wrapper is given.
+                    if let Some(file) = file
+                        && f.body().is_some()
+                    {
+                        let full = format!("{name}::{method}");
+                        if let Some(mut w) = self.wrapping(&f, &full, None, file, module) {
+                            let key = Program::key(module, &format!("{full} wrapped"));
+                            w.key = key.clone();
+                            def.wrapping = Some(std::sync::Arc::new(w));
+                            let mut kept = fn_def(&f, user, false, site);
+                            kept.wrapping = def.wrapping.clone();
+                            self.fns.insert(key, kept);
+                        }
+                    }
+                    methods.insert(method, def);
+                }
                 let key = Program::key(module, &name);
                 self.declare(module, &name, Def::Item(key.clone()));
                 let derive_by = item

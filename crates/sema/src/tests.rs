@@ -771,13 +771,17 @@ fn wrappers_not_supported_yet() {
     ok(&format!(
         "{w}struct S;\nimpl S {{\n#[around(w)] fn m(&self) -> int {{ 1 }}\n}}"
     ));
-    // A trait's impl's method is (`attr.around.method.2`); a trait's own is not.
+    // A trait's impl's method is (`attr.around.method.2`), and a trait's default body
+    // (`attr.around.method.3`); a trait's method without one is not.
     ok(&format!(
         "{w}struct S;\ntrait T {{ fn m(&self) -> int; }}\n\
          impl T for S {{\n#[around(w)] fn m(&self) -> int {{ 1 }}\n}}"
     ));
+    ok(&format!(
+        "{w}trait T {{\n#[around(w)] fn m(&self) -> int {{ 1 }}\n}}"
+    ));
     err(
-        &format!("{w}trait T {{\n#[around(w)] fn m(&self) -> int {{ 1 }}\n}}"),
+        &format!("{w}trait T {{\n#[around(w)] fn m(&self) -> int;\n}}"),
         &[("I0001", 3)],
     );
     err(

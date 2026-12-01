@@ -112,8 +112,15 @@ body `self` is that field again. Its arguments are `Type::method::Args`, `INFO.p
 **attr.around.method.2** A method of a trait's impl may be wrapped too: its arguments are
 `<Type as Trait>::method::Args`, and `INFO.path` is `<Type as Trait>::method` in its mod. Where
 `Type` has one method of that name among all its impls, `Type::method::Args` names its arguments
-too; where more than one impl has one, it is ambiguous (E0410). A trait's own method, its default
-body included, is not wrapped (I0001): each impl's is.
+too; where more than one impl has one, it is ambiguous (E0410).
+
+**attr.around.method.3** A method a trait declares with a default body may be wrapped: the
+wrapper runs around the default body, for each impl that keeps it, and not around an impl's own
+body. Its arguments are `Trait::method::Args<T>` for the type `T` that implements it (the
+receiver's field `this` is of type `T`, `&T` or `&mut T`), and `INFO.path` is
+`Trait::method` in its mod. A wrapper's bounds on the arguments hold only if the trait's own do:
+one that shows them needs `trait Trait: Debug`. A method without a default body is not wrapped
+(I0001): each impl's is.
 
 **attr.around.order.1** With several wrappers, the first written is outermost: its closure calls
 the second, with the arguments as it gives them, and the last's closure runs the body.

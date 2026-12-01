@@ -685,10 +685,11 @@ fn wrapper_unsupported(
             .parent()
             .and_then(|b| b.parent())
             .is_some_and(|i| crate::wrap::impl_self(&i).is_some()),
-        _ => false,
+        // A trait's own method, wrapped in its default body (`attr.around.method.3`).
+        Container::Trait(_) => node.child(K::BLOCK).is_some(),
     };
     let what = if !in_impl {
-        Some("a wrapper on a trait's own method (wrap its impls' methods)")
+        Some("a wrapper on a trait's method without a default body (wrap its impls' methods)")
     } else if node
         .child_tokens()
         .take_while(|t| t.kind() != K::FN_KW)
