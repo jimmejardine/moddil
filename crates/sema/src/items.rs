@@ -1041,8 +1041,8 @@ impl ItemTree {
 
     /// Whether `const { }` block `e` of `body`, the body of `item`, of type `ty`, is computed
     /// once, when compiling: one of a body whose blocks are (`freezes_blocks`); in a generic
-    /// function that is not a const item, nor a trait's, one whose type names none of the type
-    /// parameters, as it names none (`comptime.block.2`); or a wrapper's argument
+    /// function that is not a const item, nor a trait's, once for each instance
+    /// (`comptime.block.2`); or a wrapper's argument
     /// (`attr.around.args.1`) of a function that is not a const item, whose type names none.
     pub fn freezes_block(
         &self,
@@ -1055,8 +1055,9 @@ impl ItemTree {
             let sig = &self.fns[f as usize];
             !sig.const_item && !matches!(sig.container, Container::Trait(_))
         };
+        // In a generic function, one value for each instance (`comptime.block.2`).
         self.freezes_blocks(item)
-            || (!ty.has_param() && matches!(item, crate::Item::Fn(f) if plain(f)))
+            || matches!(item, crate::Item::Fn(f) if plain(f))
             || (body.wrapper_args.contains(&e)
                 && !ty.has_param()
                 && matches!(item, crate::Item::Fn(f) if !self.fns[f as usize].const_item))

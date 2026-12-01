@@ -204,9 +204,9 @@ impl Builder<'_> {
         }
         // A const item, or a `const { }` block, computed when compiling: its static data
         // (`comptime.static.1`, `comptime.block.2`).
-        if let Some(f) = self.frozen_const(e) {
+        if let Some(c) = self.frozen_const(e) {
             let t = self.temp(Ty::reference(false, self.ty(e)));
-            self.cfg.assign(t, Rvalue::StaticRef(f));
+            self.cfg.assign(t, Rvalue::StaticRef(c));
             return Place::local(t).deref();
         }
         if let Some(item) = self.frozen_block(e) {

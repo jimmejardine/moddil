@@ -81,7 +81,13 @@ impl Machine<'_> {
                 // A type's associated const (`item.const.assoc.1`).
                 if let [ty @ .., name] = segments.as_slice()
                     && !ty.is_empty()
-                    && let Some(v) = self.assoc_const(ty, name)?
+                    && let Some(v) = self.assoc_const(
+                        ty,
+                        name,
+                        node.descendants()
+                            .into_iter()
+                            .find(|n| n.kind() == K::GENERIC_ARGS),
+                    )?
                 {
                     return Ok(v);
                 }
@@ -877,6 +883,18 @@ impl Machine<'_> {
         ) {
             return self.context_head(&parent);
         }
+        // A `const { }` block's value, its tail: the block's context (`comptime.block.2`).
+        if parent.kind() == K::BLOCK
+            && let Some(c) = parent.parent().filter(|c| c.kind() == K::CONST_BLOCK)
+            && parent
+                .children()
+                .filter_map(ast::Expr::cast)
+                .last()?
+                .syntax()
+                == node
+        {
+            return self.context_head(&c);
+        }
         let (ty, module) = match parent.kind() {
             K::LET_STMT => (
                 parent.children().find_map(ast::Type::cast)?,
@@ -946,6 +964,12 @@ impl Machine<'_> {
                 (f.ret_type()?.ty()?, self.memory.module())
             }
         };
+        // A type parameter: the type its frame binds it to.
+        if let [n] = segments(ty.syntax()).as_slice()
+            && let Some(h) = self.memory.type_of(n)
+        {
+            return Some(h);
+        }
         Some(self.program.head_in(module, &ty))
     }
 

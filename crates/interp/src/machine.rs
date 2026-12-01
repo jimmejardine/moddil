@@ -161,19 +161,21 @@ pub(crate) fn run_typed(
     m.run_to_end(observer)
 }
 
-/// Runs const item `item` as compiling does, and freezes its value (`comptime.static.1`): `Err`
-/// inside names what in it cannot be static data.
+/// Runs const item `item` (or a `const { }` block's item) as compiling does, for the instance
+/// of type arguments `type_args`, and freezes its value (`comptime.static.1`): `Err` inside
+/// names what in it cannot be static data.
 pub(crate) fn run_frozen(
     db: &dyn Db,
     program: Program,
     item: Item,
+    type_args: Vec<Ty>,
     fuel: Option<u64>,
 ) -> Result<Result<crate::FrozenValue, String>, Stop> {
     let items = moddil_sema::item_tree(db, program);
     let first = Frame::new(
         body(db, Owner::new(db, program, item)),
         Vec::new(),
-        Vec::new(),
+        type_args,
         Ret::Top,
     );
     let mut m = Machine {
@@ -536,12 +538,14 @@ impl<'a> Machine<'a> {
             Rvalue::FnPtr(f) => self.fn_ptr(*f),
             // A const's value, computed once (it was checked when compiling).
             // A `const { }` block's value, computed when compiling (`comptime.block.2`).
+            // One for each instance of a generic function: its type arguments, the frame's.
             Rvalue::StaticBlock(item) => {
-                let n = self.stack.block_static(*item);
+                let targs = self.stack.type_args().to_vec();
+                let n = self.stack.block_static(*item, targs.clone());
                 if let Some(r) = self.stack.static_ref(n) {
                     return r;
                 }
-                let fv = crate::frozen_item(self.db, self.program, *item)
+                let fv = crate::frozen_instance(self.db, self.program, *item, targs)
                     .ok()
                     .and_then(Result::ok)
                     .unwrap_or_else(|| unreachable!("a block evaluated when compiling"));
@@ -549,7 +553,30 @@ impl<'a> Machine<'a> {
                 self.stack.set_static(n, v);
                 self.stack.static_ref(n).expect("just set")
             }
-            Rvalue::StaticRef(f) => {
+            // A generic or trait's const: one for each instance, its type arguments made
+            // concrete and a trait's const found for its type (`comptime.static.1`).
+            Rvalue::StaticRef(callee) if !matches!(callee, Callee::Fn { args, .. } if args.is_empty()) =>
+            {
+                let (f, targs) = self
+                    .dispatch
+                    .target(callee, self.stack.type_args())
+                    .expect("a const of the type");
+                let n = self.stack.block_static(Item::Fn(f), targs.clone());
+                if let Some(r) = self.stack.static_ref(n) {
+                    return r;
+                }
+                let v =
+                    match crate::frozen_instance(self.db, self.program, Item::Fn(f), targs.clone())
+                    {
+                        Ok(Ok(fv)) => crate::frozen::thaw(&mut self.stack, &fv),
+                        // A value static data cannot hold: computed here, once.
+                        _ => machine_run_typed(self.db, self.program, f, targs),
+                    };
+                self.stack.set_static(n, v);
+                self.stack.static_ref(n).expect("just set")
+            }
+            Rvalue::StaticRef(callee) => {
+                let f = &callee.func();
                 if let Some(r) = self.stack.static_ref(*f) {
                     return r;
                 }
@@ -751,4 +778,21 @@ impl<'a> Machine<'a> {
             at: None,
         }
     }
+}
+
+/// The value of const item `f` for the instance of type arguments `targs`, computed at run
+/// time: one checked when compiling, so it does not fail.
+fn machine_run_typed(db: &dyn Db, program: Program, f: u32, targs: Vec<Ty>) -> Value {
+    run_typed(
+        db,
+        program,
+        (Item::Fn(f), targs),
+        &[],
+        &mut |_, _, _| {},
+        None,
+        None,
+        0,
+        None,
+    )
+    .unwrap_or_else(|_| unreachable!("a const evaluated when compiling"))
 }

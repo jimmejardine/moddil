@@ -417,9 +417,9 @@ pub(crate) struct Compiler<'db, M: Module> {
     glue_queue: Vec<Ty>,
     /// Each `const` item's slot: a flag (whether it is computed yet), then its value; or, for
     /// one computed when compiling, its value.
-    statics: HashMap<u32, DataId>,
+    statics: HashMap<(u32, Vec<Ty>), DataId>,
     /// Each `const { }` block's value computed when compiling, by its item.
-    blocks: HashMap<Item, DataId>,
+    blocks: HashMap<(Item, Vec<Ty>), DataId>,
     /// Each task closure's trampoline, by its type.
     tramps: HashMap<Ty, FuncId>,
     /// Each type's drop glue in the platform's C convention, for the runtime.
@@ -3382,8 +3382,9 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let a = self.b.ins().func_addr(ptr, fref);
                 self.write(&dest, Val::Scalar(a))
             }
-            Rvalue::StaticRef(f) => {
-                let a = self.static_ref(*f)?;
+            Rvalue::StaticRef(callee) => {
+                let (f, args) = self.const_of(callee)?;
+                let a = self.static_ref(f, &args)?;
                 self.write(&dest, Val::Scalar(a))
             }
             // A `const { }` block's value, computed when compiling (`comptime.block.2`).
@@ -3392,7 +3393,9 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     return Err("a block's static data, not by a borrow".to_string());
                 };
                 let ty = (**ty).clone();
-                let data = self.c.frozen_block(*item, &ty)?;
+                // One for each instance of a generic function.
+                let targs = self.targs.to_vec();
+                let data = self.c.frozen_block(*item, &targs, &ty)?;
                 let gv = self.c.module.declare_data_in_func(data, self.b.func);
                 let ptr = self.ptr();
                 let a = self.b.ins().symbol_value(ptr, gv);
@@ -4726,17 +4729,50 @@ impl<M: Module> Lower<'_, '_, '_, M> {
     }
 
     /// The address of `const` item `f`'s value, computed the first time it is asked for.
-    fn static_ref(&mut self, f: u32) -> Result<ir::Value, String> {
-        // Computed when compiling, and written as data (`comptime.static.1`).
-        let ty = self.c.items.fns[f as usize].ret.clone();
-        if let Some(data) = self.c.frozen_static(f, &ty)? {
+    /// The const item a call of `callee` reads, and its instance's type arguments: a trait's
+    /// const found for the type it is called for.
+    fn const_of(&self, callee: &Callee) -> Result<(u32, Vec<Ty>), String> {
+        let args: Vec<Ty> = callee
+            .args()
+            .iter()
+            .map(|t| self.c.concrete(t, self.targs))
+            .collect();
+        match callee {
+            Callee::Fn { func, .. } => Ok((*func, args)),
+            Callee::Trait { func, .. } => {
+                let items = self.c.items;
+                let sig = &items.fns[*func as usize];
+                let t = items.trait_of(*func).ok_or("a trait's const")?;
+                let n = items.traits[t as usize].generics.params.len();
+                let tr = TraitRef {
+                    trait_: t,
+                    name: items.traits[t as usize].name.as_str().into(),
+                    args: args[1..n].to_vec().into(),
+                };
+                let (f, mut parent) = Solver::new(items, &[])
+                    .impl_method(*func, &args[0], &tr)
+                    .ok_or("a trait's const for a type without it")?;
+                parent.extend(args[sig.generics.parent as usize..].iter().cloned());
+                Ok((f, parent))
+            }
+        }
+    }
+
+    fn static_ref(&mut self, f: u32, targs: &[Ty]) -> Result<ir::Value, String> {
+        // Computed when compiling, and written as data (`comptime.static.1`): a generic one
+        // for each instance.
+        let ty = self
+            .c
+            .concrete(&self.c.items.fns[f as usize].ret.clone(), targs);
+        if let Some(data) = self.c.frozen_static(f, targs, &ty)? {
             let gv = self.c.module.declare_data_in_func(data, self.b.func);
             let ptr = self.ptr();
             return Ok(self.b.ins().symbol_value(ptr, gv));
         }
-        let (id, _, ret) = self.c.declare_fn(f, &[])?;
+        let (id, _, ret) = self.c.declare_fn(f, targs)?;
         let l = self.layout(&ret)?;
-        let data = match self.c.statics.get(&f) {
+        let key = (f, targs.to_vec());
+        let data = match self.c.statics.get(&key) {
             Some(d) => *d,
             None => {
                 let d = self
@@ -4751,7 +4787,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     .module
                     .define_data(d, &desc)
                     .map_err(|e| e.to_string())?;
-                self.c.statics.insert(f, d);
+                self.c.statics.insert(key, d);
                 d
             }
         };

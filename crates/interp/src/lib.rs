@@ -170,7 +170,28 @@ pub fn frozen_item(
     program: Program,
     item: Item,
 ) -> Result<Result<FrozenValue, String>, Stop> {
-    machine::run_frozen(db, program, item, Some(fuel_of(db, program, item)))
+    machine::run_frozen(
+        db,
+        program,
+        item,
+        Vec::new(),
+        Some(fuel_of(db, program, item)),
+    )
+}
+
+/// As [`frozen_item`], for the instance of a generic const or of a `const { }` block in a
+/// generic function with type arguments `targs` (`comptime.static.1`, `comptime.block.2`).
+///
+/// # Errors
+///
+/// As [`frozen`]'s.
+pub fn frozen_instance(
+    db: &dyn Db,
+    program: Program,
+    item: Item,
+    targs: Vec<moddil_sema::Ty>,
+) -> Result<Result<FrozenValue, String>, Stop> {
+    machine::run_frozen(db, program, item, targs, Some(fuel_of(db, program, item)))
 }
 
 /// The steps evaluating `item` when compiling may take: [`FUEL`], or what a `#[fuel(n)]` on
@@ -204,14 +225,11 @@ pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
     out.extend(moddil_gpu::check(db, program));
     let items = moddil_sema::item_tree(db, program);
     for (i, f) in items.fns.iter().enumerate() {
-        if !f.const_item || !f.src.is_file() {
+        // A generic or trait's const is checked for each instance (`comptime.static.1`).
+        if !f.const_item || !f.src.is_file() || !items.is_frozen_const(i as u32) {
             continue;
         }
-        let result = if items.is_frozen_const(i as u32) {
-            frozen(db, program, i as u32).map(Some)
-        } else {
-            eval_const(db, program, i as u32).map(|_| None)
-        };
+        let result = frozen(db, program, i as u32).map(Some);
         let why = match result {
             // `compile_error` (`comptime.error.1`), at the const.
             Err(Stop::Trap(t)) if t.at.is_some() => {
@@ -260,7 +278,8 @@ pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
             let moddil_sema::hir::ExprKind::ConstBlock(_) = x.kind else {
                 continue;
             };
-            if !items.freezes_block(base, body, e, &types.expr(e)) {
+            // One whose type names a type parameter is checked for each instance.
+            if !items.freezes_block(base, body, e, &types.expr(e)) || types.expr(e).has_param() {
                 continue;
             }
             let index = e.into_raw().into_u32();
@@ -342,6 +361,7 @@ pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
     if !generic.is_empty() {
         out.extend(check_instances(db, program, &generic));
     }
+    out.extend(check_generic_values(db, program));
     out.sort_by_key(|d| (d.file, d.range.start, d.range.end, d.code));
     out
 }
@@ -460,6 +480,109 @@ fn check_instances(
                 out.extend(moddil_sema::in_file(items, *item, &[d]));
             }
         }
+    }
+    out
+}
+
+/// The consts of generic code and of traits, and the `const { }` blocks of generic functions
+/// whose types name a type parameter, each evaluated when compiling for every instance the
+/// program reaches (`comptime.static.1`, `comptime.block.2`): E1004 if it traps or runs out of
+/// fuel, E1010 for its `compile_error`, E1008 for a block whose value static data cannot hold.
+fn check_generic_values(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
+    let items = moddil_sema::item_tree(db, program);
+    let consts = items
+        .fns
+        .iter()
+        .enumerate()
+        .any(|(i, f)| f.const_item && f.has_body && !items.is_frozen_const(i as u32));
+    let blocks = moddil_sema::owners(db, program).into_iter().any(|o| {
+        let base = o.item(db);
+        !items.freezes_blocks(base)
+            && moddil_sema::body(db, o)
+                .body
+                .exprs
+                .iter()
+                .any(|(_, x)| matches!(x.kind, moddil_sema::hir::ExprKind::ConstBlock(_)))
+    });
+    if !consts && !blocks {
+        return Vec::new();
+    }
+    let Some(all) = instances::instances(db, program) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut done = std::collections::HashSet::new();
+    for (item, targs) in all {
+        let (range, name, owner) = match item {
+            Item::Fn(f)
+                if items.fns[f as usize].const_item
+                    && items.fns[f as usize].has_body
+                    && !items.is_frozen_const(f) =>
+            {
+                let sig = &items.fns[f as usize];
+                (sig.name_range, format!("`{}`", sig.name), item)
+            }
+            Item::Closure(i, test, e) => {
+                let base = if test { Item::Test(i) } else { Item::Fn(i) };
+                let owner = moddil_sema::Owner::new(db, program, base);
+                let body = &moddil_sema::body(db, owner).body;
+                let id = moddil_sema::hir::ExprId::from_raw(la_arena::RawIdx::from_u32(e));
+                let Some(x) = body.exprs.iter().find(|(i, _)| *i == id).map(|(_, x)| x) else {
+                    continue;
+                };
+                // One whose type names no type parameter has one value, checked as such.
+                if !matches!(x.kind, moddil_sema::hir::ExprKind::ConstBlock(_))
+                    || items.freezes_blocks(base)
+                    || !moddil_sema::infer(db, owner).expr(id).has_param()
+                {
+                    continue;
+                }
+                (x.range, "this block".to_string(), base)
+            }
+            _ => continue,
+        };
+        if !done.insert((item, targs.clone())) {
+            continue;
+        }
+        let instance = instance_name(items, item, &targs);
+        let block = matches!(item, Item::Closure(..));
+        let d = match frozen_instance(db, program, item, targs) {
+            Ok(Ok(_)) => continue,
+            Ok(Err(_)) if !block => continue,
+            Ok(Err(what)) => Diagnostic::error(
+                Code::E1008,
+                range,
+                format!(
+                    "{name}'s value (in `{instance}`) holds {what}, which cannot be static data"
+                ),
+            ),
+            Err(Stop::Trap(t)) if t.at.is_some() => {
+                Diagnostic::error(Code::E1010, range, t.reason.unwrap_or_default())
+            }
+            Err(Stop::Trap(t)) if t.class == TrapClass::OutOfFuel => Diagnostic::error(
+                Code::E1004,
+                range,
+                format!(
+                    "evaluating {name} when compiling (for `{instance}`) takes more than {} steps \
+                     (`#[fuel(n)]` allows more)",
+                    fuel_of(db, program, item)
+                ),
+            ),
+            Err(Stop::Trap(t)) => Diagnostic::error(
+                Code::E1004,
+                range,
+                format!(
+                    "evaluating {name} when compiling (for `{instance}`) traps: {}",
+                    t.class.name()
+                ),
+            ),
+            Err(Stop::Failed { .. }) => Diagnostic::error(
+                Code::E1004,
+                range,
+                format!("evaluating {name} when compiling (for `{instance}`) fails"),
+            ),
+        };
+        out.extend(moddil_sema::in_file(items, owner, &[d]));
     }
     out
 }

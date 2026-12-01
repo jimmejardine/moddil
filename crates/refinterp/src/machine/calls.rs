@@ -543,10 +543,18 @@ impl Machine<'_> {
     /// if it has one: its inherent impl's, else a trait impl's, else that trait's default. Its
     /// value is computed in a call of its own, in the impl's (or trait's) module, with `Self` the
     /// type.
-    pub(super) fn assoc_const(&mut self, ty: &[String], name: &str) -> Eval<Option<Value>> {
+    pub(super) fn assoc_const(
+        &mut self,
+        ty: &[String],
+        name: &str,
+        args: Option<SyntaxNode>,
+    ) -> Eval<Option<Value>> {
         let head = self.type_head(ty);
         let program = &self.program;
         let mut found = None;
+        // A generic impl's const, for the type arguments the path gives (`Wrap::<T>::N`): the
+        // impl's parameters its type names, bound to them (`comptime.static.1`).
+        let mut params = Vec::new();
         for inherent in [true, false] {
             for i in &program.impls {
                 if i.head == head
@@ -554,6 +562,14 @@ impl Machine<'_> {
                     && let Some(e) = i.consts.get(name)
                 {
                     found = Some((e.clone(), i.module as usize));
+                    params = i
+                        .self_ty
+                        .syntax()
+                        .descendants()
+                        .into_iter()
+                        .filter(|n| n.kind() == K::TYPE_ARG)
+                        .map(|n| n.text().to_string().trim().to_string())
+                        .collect();
                     break;
                 }
             }
@@ -576,7 +592,7 @@ impl Machine<'_> {
             return Ok(None);
         };
         let file = self.memory.file();
-        let mut types = HashMap::new();
+        let mut types = self.turbofish(args, &params);
         types.insert("Self".to_string(), head);
         self.memory.push_frame(types, file, module, false);
         let v = self.eval(&e);

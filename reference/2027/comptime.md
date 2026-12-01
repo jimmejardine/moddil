@@ -19,18 +19,16 @@ error (E1002).
 code: it names no local, type parameter or const parameter of the body it is in.
 
 **comptime.block.2** In a test, or in a function that is not a const item nor a trait's, a
-`const { }` block is evaluated once, when compiling: in a generic function (its own type
-parameters or its impl's) too, where the block's type names none of them, as the block names none
-(**comptime.block.1**), so it has one value for every instantiation. Its value is static data, as
+`const { }` block is evaluated once, when compiling. In a generic function (its own type
+parameters or its impl's), one whose type names none of them, as the block names none
+(**comptime.block.1**), has one value for every instance; one whose type does (`const {
+Vec::new() }` as a `Vec<T>`, `const { Default::default() }` as a `T`) is evaluated when compiling
+for each instance the program reaches, and has one value for each. Its value is static data, as
 a const's is (**comptime.static.1**): borrowed in place (`&const { … }`, a method called on it,
 indexing it), or copied if its type is `Copy`, or cloned if it is `Clone` (**comptime.block.3**).
 One whose type is neither, used by value, is still evaluated where it is, each time, so the value
 it gives is owned. A block that traps or runs out of steps when compiling is an error there
-(E1004), as is one whose value cannot be data (E1008).
-
-**comptime.block.3**). One whose type is neither, used by value, is still
-evaluated where it is, each time, so the value it gives is owned. A block that traps or runs out
-of steps when compiling is an error there (E1004), as is one whose value cannot be data (E1008).
+(E1004), as is one whose value cannot be data (E1008), naming the instance it does so for.
 
 **comptime.block.3** A `const { }` block whose type is `Clone` but not `Copy`, used by value, is a
 clone of its static data: computed once, when compiling, each use owns a value of its own, and
@@ -41,7 +39,11 @@ from a function with no borrowed parameter ([Borrows](borrows.md)). So a const's
 borrow other than shared ones of static data (E1003, **comptime.static.3**). A const without type parameters (its own or its impl's, and
 not a trait's) is evaluated once, when compiling, and its value, with what its `Vec`s, `String`s,
 `Box`es and `Rc`s hold, is written into the program as data that is never freed: the code does
-not run its initialiser again.
+not run its initialiser again. A generic one, or a trait's (`T::MAX`, a default computed with
+`Self` the implementing type), is evaluated when compiling for each instance the program reaches,
+an error there naming the instance (E1004, `Q::<Zero>`); it is static data for each instance when
+it is borrowed or its type is `Copy`, and otherwise computed where it is used, so each use owns its
+value.
 
 **comptime.static.2** Such a const is borrowed, or copied if its type is `Copy`: `&NAME`,
 `NAME.method()` (borrowing it), `NAME[i]` and `NAME.field` read it in place. Using one whose type

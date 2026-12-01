@@ -1,0 +1,27 @@
+// covers: comptime.static.1, comptime.eval.1
+
+trait Div {
+    const D: int;
+    // It traps for the instance whose `D` is 0, when compiling.
+    const Q: int = 10 / Self::D;  //~ E1004
+}
+
+struct Two {}
+
+impl Div for Two {
+    const D: int = 2;
+}
+
+struct Zero {}
+
+impl Div for Zero {
+    const D: int = 0;
+}
+
+fn q<T: Div>() -> int {
+    T::Q
+}
+
+fn main() -> int {
+    q::<Two>() + q::<Zero>()
+}

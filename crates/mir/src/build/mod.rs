@@ -216,7 +216,12 @@ fn closure_mir<'db>(db: &'db dyn Db, owner: Owner<'db>, expr: u32) -> Body {
         };
         let ret = types.expr(inner);
         let mir = Body::new(format!("{name}::{{const}}"), src, false, ret, 0);
-        let mut b = Builder::new(db, owner, hir, types, &[], mir);
+        // In a generic function, the block may rely on its bounds (`T: Default`).
+        let preds = match base.item(db) {
+            Item::Fn(i) => items.fns[i as usize].generics.preds.as_slice(),
+            _ => &[],
+        };
+        let mut b = Builder::new(db, owner, hir, types, preds, mir);
         b.eval_into(Local::RETURN, inner);
         b.leave_scopes(0);
         b.cfg.terminate(Terminator::Return);

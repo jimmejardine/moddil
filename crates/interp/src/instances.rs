@@ -53,6 +53,14 @@ pub(crate) fn instances(db: &dyn Db, program: Program) -> Option<Vec<(Item, Vec<
                     continue;
                 };
                 match r {
+                    // A const's value, for its instance (`comptime.static.1`).
+                    Rvalue::StaticRef(callee) => {
+                        if let Some(x) = reached(&mut dispatch, items, callee, &targs) {
+                            push(x, &mut queue);
+                        }
+                    }
+                    // A `const { }` block's, for this instance (`comptime.block.2`).
+                    Rvalue::StaticBlock(b) => push((*b, targs.clone()), &mut queue),
                     // A closure made here runs with this instance's type arguments.
                     Rvalue::Aggregate(AggregateKind::Closure(t), _) => {
                         if let Ty::Closure(c) = dispatch.concrete(t, &targs) {

@@ -717,6 +717,26 @@ impl Machine<'_> {
             let v = self.promoted(v, frame);
             return Ok(self.memory.add_static(key, v));
         }
+        // A type's associated const (`Wrap::<T>::N`, `T::MAX`) is static data too, one for each
+        // instance: kept for where it is named and the types its frame binds
+        // (`comptime.static.1`).
+        if let ast::Expr::Path(_) = e
+            && segments(e.syntax()).len() > 1
+        {
+            let key = format!(
+                "assoc const {:?}:{} {}",
+                self.memory.file(),
+                e.syntax().text_range().start,
+                self.memory.type_bindings()
+            );
+            if let Some(p) = self.memory.static_of(&key) {
+                return Ok(p);
+            }
+            let frame = self.memory.current_frame();
+            let v = self.eval(e)?;
+            let v = self.promoted(v, frame);
+            return Ok(self.memory.add_static(key, v));
+        }
         let v = self.eval(e)?;
         Ok(self.memory.temp(v))
     }

@@ -35,37 +35,65 @@ impl<M: Module> Compiler<'_, M> {
     /// The data holding const item `f`'s value, of type `ty`, frozen when compiling; `None` if
     /// it is not frozen (a generic const), and the error if its value is not one static data
     /// can hold.
-    pub(super) fn frozen_static(&mut self, f: u32, ty: &Ty) -> Result<Option<DataId>, String> {
+    pub(super) fn frozen_static(
+        &mut self,
+        f: u32,
+        targs: &[Ty],
+        ty: &Ty,
+    ) -> Result<Option<DataId>, String> {
+        let name = self.items.fns[f as usize].name.clone();
+        if !targs.is_empty() {
+            // A generic or trait's const, for this instance (`comptime.static.1`): one whose
+            // value static data cannot hold is computed when it is first used.
+            let key = (Item::Fn(f), targs.to_vec());
+            if let Some(d) = self.blocks.get(&key) {
+                return Ok(Some(*d));
+            }
+            return Ok(match self.freeze(Item::Fn(f), &name, targs, ty) {
+                Ok(id) => {
+                    self.blocks.insert(key, id);
+                    Some(id)
+                }
+                Err(_) => None,
+            });
+        }
         if !self.items.is_frozen_const(f) {
             return Ok(None);
         }
-        if let Some(d) = self.statics.get(&f) {
+        if let Some(d) = self.statics.get(&(f, Vec::new())) {
             return Ok(Some(*d));
         }
-        let name = self.items.fns[f as usize].name.clone();
-        let id = self.freeze(Item::Fn(f), &name, ty)?;
-        self.statics.insert(f, id);
+        let id = self.freeze(Item::Fn(f), &name, &[], ty)?;
+        self.statics.insert((f, Vec::new()), id);
         Ok(Some(id))
     }
 
     /// The data holding the value of the `const { }` block whose item is `item`, of type `ty`,
-    /// computed when compiling (`comptime.block.2`).
-    pub(super) fn frozen_block(&mut self, item: Item, ty: &Ty) -> Result<DataId, String> {
-        if let Some(d) = self.blocks.get(&item) {
+    /// computed when compiling for the instance of type arguments `targs` (`comptime.block.2`).
+    pub(super) fn frozen_block(
+        &mut self,
+        item: Item,
+        targs: &[Ty],
+        ty: &Ty,
+    ) -> Result<DataId, String> {
+        let key = (item, targs.to_vec());
+        if let Some(d) = self.blocks.get(&key) {
             return Ok(*d);
         }
-        let id = self.freeze(item, "a `const { }` block", ty)?;
-        self.blocks.insert(item, id);
+        let id = self.freeze(item, "a `const { }` block", targs, ty)?;
+        self.blocks.insert(key, id);
         Ok(id)
     }
 
-    /// `item`'s value (named `name` in errors), evaluated when compiling and written as data.
-    fn freeze(&mut self, item: Item, name: &str, ty: &Ty) -> Result<DataId, String> {
-        let value = match moddil_interp::frozen_item(self.db, self.program, item) {
-            Ok(Ok(v)) => v,
-            Ok(Err(what)) => return Err(format!("`{name}` holds {what}")),
-            Err(_) => return Err(format!("evaluating `{name}` when compiling fails")),
-        };
+    /// `item`'s value (named `name` in errors) for the instance of type arguments `targs`,
+    /// evaluated when compiling and written as data.
+    fn freeze(&mut self, item: Item, name: &str, targs: &[Ty], ty: &Ty) -> Result<DataId, String> {
+        let value =
+            match moddil_interp::frozen_instance(self.db, self.program, item, targs.to_vec()) {
+                Ok(Ok(v)) => v,
+                Ok(Err(what)) => return Err(format!("`{name}` holds {what}")),
+                Err(_) => return Err(format!("evaluating `{name}` when compiling fails")),
+            };
         let mut w = Writer {
             value: &value,
             made: HashMap::new(),

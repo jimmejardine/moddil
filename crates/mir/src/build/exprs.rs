@@ -236,8 +236,8 @@ impl Builder<'_> {
                 mutable: false,
                 expr,
             } if self.static_const(expr).is_some() => {
-                let f = self.static_const(expr).expect("a const");
-                self.cfg.assign(dest, Rvalue::StaticRef(f));
+                let c = self.static_const(expr).expect("a const");
+                self.cfg.assign(dest, Rvalue::StaticRef(c));
             }
             // `&s[a..b]` of text: the prelude's `between` (`text.pos.1`).
             ExprKind::Ref { expr, .. }
@@ -1170,24 +1170,32 @@ impl Builder<'_> {
             .then_some(item)
     }
 
-    /// The const item `e` names, if it is one frozen when compiling (`comptime.static.1`):
-    /// without type arguments.
-    pub(super) fn frozen_const(&self, e: ExprId) -> Option<u32> {
-        let f = self.static_const(e)?;
-        let plain =
-            matches!(self.types.callee(e), Some(Callee::Fn { args, .. }) if args.is_empty());
-        (plain && self.items.is_frozen_const(f)).then_some(f)
+    /// The const item `e` uses, if its value is read from static data computed when compiling
+    /// (`comptime.static.1`): one without type arguments; or a generic or trait's const whose
+    /// type is `Copy`, one static for each instance (one that is not is computed where it is
+    /// used, so each use owns its value).
+    pub(super) fn frozen_const(&mut self, e: ExprId) -> Option<Callee> {
+        let c = self.static_const(e)?;
+        let frozen = match &c {
+            Callee::Fn { func, args } if args.is_empty() => self.items.is_frozen_const(*func),
+            _ => {
+                let ty = self.ty(e);
+                self.is_copy(&ty)
+            }
+        };
+        frozen.then_some(c)
     }
 
-    fn static_const(&self, e: ExprId) -> Option<u32> {
+    /// The call of a const item `e` is, with its type arguments, if it is one.
+    fn static_const(&self, e: ExprId) -> Option<Callee> {
         let ExprKind::Call { args, .. } = &self.hir.exprs[e].kind else {
             return None;
         };
         match self.types.callee(e) {
-            Some(Callee::Fn { func, .. })
+            Some(c @ (Callee::Fn { func, .. } | Callee::Trait { func, .. }))
                 if args.is_empty() && self.items.fns[*func as usize].const_item =>
             {
-                Some(*func)
+                Some(c.clone())
             }
             _ => None,
         }

@@ -375,12 +375,14 @@ pub enum Rvalue {
     Len(Place),
     /// Whether `from..to` is a part of the array or slice at the place: `0 <= from <= to <= len`.
     SpanOk(Operand, Operand, Place),
-    /// A borrow of the value of const item `n` (by its function's index): static data, which
-    /// borrows nothing (`borrow.static.1`).
-    StaticRef(u32),
+    /// A borrow of the value of the const item a call of `callee` (of no arguments) gives:
+    /// static data, which borrows nothing (`borrow.static.1`). A generic or trait's const is
+    /// one static for each instance (its type arguments, which may name the body's own type
+    /// parameters, made concrete), computed when compiling (`comptime.static.1`).
+    StaticRef(Callee),
     /// A borrow of the value of a `const { }` block computed when compiling, by its item (a
     /// closure item of the function or test it is in, and the block's expression): static data
-    /// (`comptime.block.2`).
+    /// (`comptime.block.2`), one for each instance of a generic function (its type arguments).
     StaticBlock(moddil_sema::Item),
     /// The address of function `n` (by its index) as a C function pointer (`type.fnptr.1`):
     /// a C function's own, or that of the C-ABI wrapper of a Moddil one.

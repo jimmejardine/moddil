@@ -1,0 +1,47 @@
+// covers: comptime.static.1, item.const.assoc.1
+
+trait Sides {
+    const N: int;
+    // A default, computed for each type that implements the trait.
+    const TWICE: int = Self::N * 2;
+}
+
+struct Tri {}
+
+impl Sides for Tri {
+    const N: int = 3;
+}
+
+struct Sq {}
+
+impl Sides for Sq {
+    const N: int = 4;
+}
+
+struct Wrap<T> {
+    t: T,
+}
+
+// A generic impl's const: one value for each instance.
+impl<T: Sides> Wrap<T> {
+    const PLUS: int = T::N + 100;
+}
+
+fn sides<T: Sides>() -> (int, int, int) {
+    (T::N, T::TWICE, Wrap::<T>::PLUS)
+}
+
+fn plus<T: Sides>() -> &int {
+    &Wrap::<T>::PLUS
+}
+
+test "a generic or trait's const, computed for each instance" {
+    sides::<Tri>()  // => (3, 6, 103)
+    ;
+    sides::<Sq>()  // => (4, 8, 104)
+    ;
+    // Borrowed, each instance's own static.
+    (*plus::<Tri>(), *plus::<Sq>())  // => (103, 104)
+    ;
+    core::ptr::addr_eq(plus::<Tri>(), plus::<Tri>())  // => true
+}

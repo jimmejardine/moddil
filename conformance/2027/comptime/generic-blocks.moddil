@@ -1,0 +1,35 @@
+// covers: comptime.block.2, comptime.block.3
+
+fn empty<T>() -> &Vec<T> {
+    &const { Vec::new() }
+}
+
+fn zero<T: Default>() -> T {
+    const { Default::default () }
+}
+
+// A `Clone` value of a type naming `T`: each use a clone of the instance's static data.
+fn fresh<T>() -> Vec<T> {
+    const { Vec::new() }
+}
+
+test "a block whose type names a type parameter has one value for each instance" {
+    let a = empty::<int>();
+    let b = empty::<String>();
+    let c = empty::<int>();
+    a.len() + b.len()  // => 0
+    ;
+    // The same static, each time it is reached for one instance.
+    core::ptr::addr_eq(a, c)  // => true
+    ;
+    let z: int = zero::<int>();
+    z  // => 0
+    ;
+    let s: String = zero::<String>();
+    s  // => ""
+    ;
+    let mut v: Vec<int> = fresh::<int>();
+    v.push(1);
+    let w: Vec<int> = fresh::<int>();
+    (v.len(), w.len())  // => (1, 0)
+}
