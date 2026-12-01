@@ -46,7 +46,7 @@ and a code never changes meaning.
 | E0208 | Non-exhaustive `match` | [expr.match.exhaustive.1](expressions/match.md), [text.pat.2](text.md), [expr.for.2](expressions/loops.md) |
 | E0209 | A pattern that can fail where one that cannot is needed | [pat.irrefutable.1](patterns.md) |
 | E0210 | `let … else` whose block can finish normally | [stmt.let.else.1](statements.md) |
-| E0211 | A recursive type of infinite size | [item.struct.recursive.1](items/structs.md) |
+| E0211 | A recursive type of infinite size, or `impl Trait` results that only give each other | [item.struct.recursive.1](items/structs.md), [type.impl.ret.4](types.md) |
 | E0212 | `break` with a value out of `while` | [expr.break.value.1](expressions/loops.md) |
 | E0213 | Wrong number of fields in a pattern | [pat.tuple.1](patterns.md), [pat.struct.tuple.1](patterns.md) |
 | E0214 | An empty range pattern | [pat.range.1](patterns.md) |

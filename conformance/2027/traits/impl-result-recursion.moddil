@@ -1,0 +1,25 @@
+// covers: type.impl.ret.4
+
+fn count(n: int) -> impl Display {
+    if n == 0 { 0 } else { count(n - 1) }
+}
+
+fn evens(n: int) -> impl Display {
+    if n <= 0 { "even".to_string() } else { odds(n - 1).to_string() }
+}
+
+fn odds(n: int) -> impl Display {
+    evens(n)
+}
+
+fn digits<T: Display>(x: T, n: int) -> impl Display {
+    if n == 0 { x.to_string() } else { digits(x, n - 1) }
+}
+
+test "recursion" {
+    count(5).to_string()  // => "0"
+    ;
+    odds(3).to_string()  // => "even"
+    ;
+    digits(7, 2).to_string()  // => "7"
+}

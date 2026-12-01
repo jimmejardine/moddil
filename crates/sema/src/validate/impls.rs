@@ -22,7 +22,8 @@ pub(crate) fn check_impls(tree: &ItemTree) -> Vec<Found> {
             let def = &tree.types[*t as usize];
             let why = if def.src != imp.src {
                 Some(format!(
-                    "methods and impls of `{name}` are written where it is declared; define a                      trait for them instead"
+                    "methods and impls of `{name}` are written where it is declared; define a \
+                     trait for them instead"
                 ))
             } else if imp.trait_ref.is_none()
                 && imp
@@ -31,7 +32,8 @@ pub(crate) fn check_impls(tree: &ItemTree) -> Vec<Found> {
                     .any(|&f| tree.fns[f as usize].name == "new")
             {
                 Some(format!(
-                    "`{name}::new` is the refinement's own (`refine.new.1`): name this                      function otherwise"
+                    "`{name}::new` is the refinement's own (`refine.new.1`): name this \
+                     function otherwise"
                 ))
             } else {
                 None

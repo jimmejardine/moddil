@@ -587,6 +587,7 @@ pub(crate) fn check_body<'db>(db: &'db dyn Db, owner: Owner<'db>, fx: &Effects) 
         opaque_hint: None,
         spawns: Vec::new(),
         result_closures: HashSet::new(),
+        self_opaque: None,
         kind_reqs: Vec::new(),
         assoc_eqs: Vec::new(),
         hint: None,
@@ -629,6 +630,7 @@ pub(crate) fn check_body<'db>(db: &'db dyn Db, owner: Owner<'db>, fx: &Effects) 
                 cx.opaque_hint = Some((h.clone(), d));
             }
             cx.ret = h.clone();
+            cx.self_opaque = Some((i, h.clone()));
             ret = h.clone();
             Some(h)
         }
@@ -933,6 +935,9 @@ struct Checker<'a> {
     spawns: Vec<(ExprId, ExprId, ExprId)>,
     /// The closures the body gives as its value or returns, when that is an `impl Fn…`.
     result_closures: HashSet<ExprId>,
+    /// For a function returning `impl Trait`: the function, and the variable its hidden type is,
+    /// which a call of itself gives (`type.impl.ret.4`).
+    self_opaque: Option<(u32, Ty)>,
     /// The closure traits bounds need (`F: Fn(…)`), checked once closures' kinds are known.
     kind_reqs: Vec<(Ty, u32, TextRange)>,
     /// Bounds' fixed associated types (`Output = R`) still to settle: the associated type, the

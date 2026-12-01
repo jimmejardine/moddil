@@ -22,7 +22,22 @@ impl Checker<'_> {
     ) -> (Vec<Ty>, Ty) {
         let sig: &FnSig = &self.items.fns[func as usize];
         let params: Vec<Ty> = sig.params.iter().map(|p| p.ty.subst(args)).collect();
-        let ret = sig.ret.subst(args);
+        let mut ret = sig.ret.subst(args);
+        // A function returning `impl Trait` that calls itself, with its own type parameters,
+        // gets the type its body gives (`type.impl.ret.4`).
+        if let Some((f, h)) = self.self_opaque.clone()
+            && f == func
+            && matches!(&sig.ret, Ty::Opaque(o) if o.func == f)
+        {
+            let identity = sig.generics.identity();
+            if args
+                .iter()
+                .zip(&identity)
+                .all(|(a, p)| self.solver.unify(a, p))
+            {
+                ret = h;
+            }
+        }
         for p in sig.generics.preds.clone() {
             let (ty, tr) = (p.ty.subst(args), p.trait_ref.subst(args));
             // A closure bound that lists control effects takes them (`expr.closure.control.1`).

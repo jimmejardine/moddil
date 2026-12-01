@@ -1,0 +1,10 @@
+// covers: type.impl.ret.4
+
+// Each gives the other's result: neither has a type of its own.
+fn f() -> impl Display {  //~ E0211
+    g()
+}
+
+fn g() -> impl Display {  //~ E0211
+    f()
+}

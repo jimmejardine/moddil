@@ -91,6 +91,23 @@ pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
                 .iter()
                 .chain(&infer(db, owner).diagnostics);
             out.extend(in_file(items, owner.item(db), ds));
+            // A hidden type that is itself (`type.impl.ret.4`).
+            if let Item::Fn(f) = owner.item(db)
+                && matches!(&items.fns[f as usize].ret, Ty::Opaque(o) if o.func == f)
+                && opaque_cycle(db, program, f)
+            {
+                let sig = &items.fns[f as usize];
+                let d = Diagnostic::error(
+                    Code::E0211,
+                    sig.ret_range.unwrap_or(sig.name_range),
+                    format!(
+                        "`{}` gives the result of a function that gives its own: its `impl Trait` \
+                         result would be a type that contains itself",
+                        sig.name
+                    ),
+                );
+                out.extend(in_file(items, owner.item(db), [&d]));
+            }
         }
     }
     out.sort_by_key(|d| (d.file, d.range.start, d.range.end, d.code));
@@ -158,7 +175,14 @@ pub(crate) fn is_doc(attr: &moddil_syntax::SyntaxNode) -> bool {
 /// `t` with each opaque result type (`type.impl.ret.1`) replaced by the type its function's
 /// body gives, for the MIR, which works with the types themselves.
 pub fn reveal(db: &dyn Db, program: Program, t: &Ty) -> Ty {
+    reveal_in(db, program, t, &mut Vec::new())
+}
+
+/// As [`reveal`], inside the opaque types of `within` being revealed: one of them again is a
+/// hidden type that is itself (`type.impl.ret.4`), an error, which [`opaque_cycle`] reports.
+fn reveal_in(db: &dyn Db, program: Program, t: &Ty, within: &mut Vec<u32>) -> Ty {
     match t {
+        Ty::Opaque(o) if within.contains(&o.func) => Ty::Error,
         // A trait's method's: the result of the method the impl for its `Self` runs
         // (`type.impl.ret.3`), once `Self` is known.
         Ty::Opaque(o)
@@ -167,9 +191,18 @@ pub fn reveal(db: &dyn Db, program: Program, t: &Ty) -> Ty {
                 Container::Trait(_)
             ) =>
         {
-            let args: Vec<Ty> = o.args.iter().map(|a| reveal(db, program, a)).collect();
+            let args: Vec<Ty> = o
+                .args
+                .iter()
+                .map(|a| reveal_in(db, program, a, within))
+                .collect();
             match impl_result(db, program, o.func, &args) {
-                Some(r) => reveal(db, program, &r),
+                Some(r) => {
+                    within.push(o.func);
+                    let r = reveal_in(db, program, &r, within);
+                    within.pop();
+                    r
+                }
                 None => Ty::Opaque(std::sync::Arc::new(OpaqueTy {
                     args: args.into(),
                     ..(**o).clone()
@@ -179,11 +212,49 @@ pub fn reveal(db: &dyn Db, program: Program, t: &Ty) -> Ty {
         Ty::Opaque(o) => {
             let owner = Owner::new(db, program, Item::Fn(o.func));
             let hidden = infer(db, owner).hidden().cloned().unwrap_or(Ty::Error);
-            let args: Vec<Ty> = o.args.iter().map(|a| reveal(db, program, a)).collect();
-            reveal(db, program, &hidden.subst(&args))
+            let args: Vec<Ty> = o
+                .args
+                .iter()
+                .map(|a| reveal_in(db, program, a, within))
+                .collect();
+            within.push(o.func);
+            let r = reveal_in(db, program, &hidden.subst(&args), within);
+            within.pop();
+            r
         }
-        t => t.map(&mut |x| reveal(db, program, x)),
+        t => t.map(&mut |x| reveal_in(db, program, x, within)),
     }
+}
+
+/// Whether function `f`'s `impl Trait` result is, through the hidden types of the functions its
+/// body's gives, itself (`type.impl.ret.4`): `f` gives `g()`, and `g` gives `f()`.
+pub fn opaque_cycle(db: &dyn Db, program: Program, f: u32) -> bool {
+    let owner = Owner::new(db, program, Item::Fn(f));
+    let Some(hidden) = infer(db, owner).hidden() else {
+        return false;
+    };
+    fn reaches(db: &dyn Db, program: Program, t: &Ty, f: u32, seen: &mut Vec<u32>) -> bool {
+        let mut found = false;
+        let _ = t.map(&mut |x| {
+            found = found || reaches(db, program, x, f, seen);
+            x.clone()
+        });
+        if found {
+            return true;
+        }
+        match t {
+            Ty::Opaque(o) if o.func == f => true,
+            Ty::Opaque(o) if !seen.contains(&o.func) => {
+                seen.push(o.func);
+                let owner = Owner::new(db, program, Item::Fn(o.func));
+                infer(db, owner)
+                    .hidden()
+                    .is_some_and(|h| reaches(db, program, h, f, seen))
+            }
+            _ => false,
+        }
+    }
+    reaches(db, program, hidden, f, &mut Vec::new())
 }
 
 /// The result of trait method `func` called with type arguments `args` (`Self`, the trait's,

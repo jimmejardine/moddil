@@ -33,11 +33,9 @@ Python teams and backend teams come before the browser
   as a `&mut dyn`, its closures `FnMut`, called through the value's place in every runner (the
   interpreters copy the method's closure out of the value today).
 
-**P8. The trait system** (`crates/sema`, `crates/syntax` and the grammar, the prelude, both
-interpreters; L)
+**P8. The trait system** (`crates/sema`, the MIR interpreter; M)
 - A literal of a generic refinement whose arguments are the type parameters of the code it is in
-  (I0001: its predicate checked for each instance).
-- Recursion between functions that return `impl Trait`.
+  (I0001): its predicate checked when compiling for each instance.
 
 **P9. Closures** (`crates/sema` `check/closures.rs`, `crates/mir`; L)
 - `Copy` closures; `escape`.

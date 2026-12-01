@@ -105,6 +105,12 @@ or on a known type alike; it runs, and gets the result of, the method of the imp
 the call is for. A default body gives its own hidden type, for the impls that keep it. Such a
 trait cannot be used as `dyn` (E0605), since each impl's result is a type of its own.
 
+**type.impl.ret.4** A function returning `impl Trait` may call itself: a call with its own type
+parameters gives the type its body gives (`fn count(n: int) -> impl Display { if n == 0 { 0 }
+else { count(n - 1) } }`). Functions returning `impl Trait` may call each other, and give each
+other's results, so long as one of them gives a type of its own: a cycle in which each only gives
+another's result, so that none has a type, is an error (E0211).
+
 **type.dyn.coerce.1** A `&T` can be used where a `&dyn Trait` is expected if `T` implements `Trait`
 (E0402), and so can a `&dyn Sub` of a subtrait `Sub` of `Trait`; likewise for `&mut`, which can also
 be used where the shared form is expected.
