@@ -61,6 +61,7 @@ impl Machine<'_> {
             file: self.memory.file(),
             module: self.memory.module(),
             wrapped: Some((w.key.clone(), k + 1)),
+            home: self.home,
         })));
         let types = self.turbofish(None, &wrapper.params);
         self.invoke(&wrapper, values, types, range)

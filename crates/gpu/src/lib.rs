@@ -2144,7 +2144,10 @@ impl<'l, 'a> FnLowering<'l, 'a> {
                 self.trap_here(*class, range);
                 Exit::Abort(self.var_value(0))
             }
-            Terminator::Unreachable | Terminator::Resume | Terminator::Fail(_) => {
+            Terminator::Unreachable
+            | Terminator::Resume
+            | Terminator::Escape { .. }
+            | Terminator::Fail(_) => {
                 let range = self.l.at.map_or_else(TextRange::default, |(_, r)| r);
                 self.trap_here(TrapClass::Unreachable, range);
                 Exit::Abort(self.var_value(0))

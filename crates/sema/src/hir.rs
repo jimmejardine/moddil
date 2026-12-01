@@ -106,6 +106,9 @@ pub struct Body {
     /// Each wrapper's compile-time argument, a `const { }` block (`attr.around.args.1`): computed
     /// once, when compiling, in a generic function too, for it names none of its parameters.
     pub wrapper_args: std::collections::BTreeSet<ExprId>,
+    /// The escape slot, if a closure in it `escape`s (`expr.escape.1`): a local of the function,
+    /// `Option` of its result, where the value escaped with goes before the closure unwinds.
+    pub escape: Option<LocalId>,
     /// Every expression written inside an `unsafe` block: where a C function may be called
     /// (`ffi.extern.1`).
     pub in_unsafe: std::collections::HashSet<ExprId>,
@@ -350,6 +353,14 @@ pub enum ExprKind {
     },
     /// `return e`.
     Return(Option<ExprId>),
+    /// `escape e` in a closure (`expr.escape.1`): `e` goes into the enclosing function's escape
+    /// slot `slot`, and the closure unwinds, as far as that function, which returns it.
+    Escape {
+        /// The value.
+        value: ExprId,
+        /// The function's escape slot.
+        slot: LocalId,
+    },
     /// `assert(cond)`: traps unless `cond` holds.
     Assert(ExprId),
     /// `unreachable("reason")` or `todo("what")`: traps, with the reason.

@@ -395,6 +395,14 @@ impl<'a> Machine<'a> {
                 return Some(Err(Stop::Trap(t)));
             }
             Terminator::Resume => return self.resume().map(Err),
+            // `escape v` (`expr.escape.1`): the value into the function's slot, and this frame
+            // unwinds; the function's last cleanup finds it there and returns it.
+            Terminator::Escape { slot, value } => {
+                let v = self.stack.operand(value);
+                let ptr = self.stack.resolve(slot);
+                self.stack.store(&ptr, v);
+                self.stack.unwind_top(true);
+            }
             Terminator::Unreachable => unreachable!("MIR reached an unreachable block"),
         }
         None

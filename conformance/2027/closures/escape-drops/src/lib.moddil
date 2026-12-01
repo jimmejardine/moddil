@@ -1,0 +1,88 @@
+// covers: expr.escape.1
+
+use core::cell::UnsafeCell;
+
+/// Counts how many times it is dropped, in a cell outside it.
+struct Noisy {
+    drops: *mut int,
+}
+
+impl Drop for Noisy {
+    fn drop(self) {
+        unsafe("drops points to a count that outlives the value") {
+            *self.drops += 1;
+        }
+    }
+}
+
+/// Calls `f` on each value, holding a `Noisy` of its own while it does.
+fn each(v: &Vec<int>, drops: *mut int, f: impl Fn(int)) {
+    let _guard = Noisy { drops };
+    for x in v {
+        f(*x);
+    }
+}
+
+/// The first value of 3 or more, times 10: each frame on the way out drops its `Noisy` once.
+fn find(v: &Vec<int>, drops: *mut int) -> int {
+    let _outer = Noisy { drops };
+    each(v, drops, |x| {
+        let _inner = Noisy { drops };
+        if x >= 3 {
+            escape x * 10;
+        }
+    });
+    -1
+}
+
+test "each frame's values are dropped once on the way out" {
+    let count = UnsafeCell::new(0);
+    let v: Vec<int> = [1, 3, 5];
+    find(&v, count.get())  // => 30
+    ;
+    // The closure's two calls (`1` and `3`), `each`'s guard and `find`'s own.
+    unsafe("count outlives the values") {
+        *count.get()
+    }  // => 4
+    ;
+    let none: Vec<int> = [1, 2];
+    let count2 = UnsafeCell::new(0);
+    find(&none, count2.get())  // => -1
+    ;
+    unsafe("count outlives the values") {
+        *count2.get()
+    }  // => 4
+}
+
+/// Calls `f` on each value; its `errdefer` runs if it is left early.
+fn each_err(v: &Vec<int>, hits: *mut int, f: impl Fn(int)) {
+    errdefer {
+        unsafe("hits points to a count that outlives the call") {
+            *hits += 1;
+        }
+    }
+    for x in v {
+        f(*x);
+    }
+}
+
+/// Its own `errdefer` does not run when a closure escapes to it: it returns, not fails.
+fn find_err(v: &Vec<int>, hits: *mut int) -> int {
+    errdefer {
+        unsafe("hits points to a count that outlives the call") {
+            *hits += 100;
+        }
+    }
+    each_err(v, hits, |x| if x >= 3 { escape x });
+    -1
+}
+
+test "the frames left run their errdefers, and the function escaped to does not" {
+    let count = UnsafeCell::new(0);
+    let v: Vec<int> = [1, 3];
+    find_err(&v, count.get())  // => 3
+    ;
+    unsafe("count outlives the calls") {
+        *count.get()
+    }  // => 1
+}

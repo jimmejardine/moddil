@@ -226,6 +226,16 @@ impl Cfg {
         Const::Str(i as u32)
     }
 
+    /// Records the function's escape slot (`expr.escape.1`).
+    pub(super) fn set_escape(&mut self, slot: Local) {
+        self.body.escape = Some(slot);
+    }
+
+    /// The function's escape slot, if it has one.
+    pub(super) fn escape(&self) -> Option<Local> {
+        self.body.escape
+    }
+
     pub(super) fn finish(mut self) -> Body {
         let body = &mut self.body;
         let mut reachable = vec![false; body.blocks.len()];
@@ -269,6 +279,7 @@ impl Cfg {
                 }
                 Terminator::Return
                 | Terminator::Resume
+                | Terminator::Escape { .. }
                 | Terminator::Unreachable
                 | Terminator::Fail(_)
                 | Terminator::Trap(..) => {}

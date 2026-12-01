@@ -735,9 +735,16 @@ impl Machine<'_> {
             }
         }
         self.olds.push(olds);
+        let me = super::CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let saved_home = self.home.replace(me);
+        let saved_body = std::mem::replace(&mut self.closure_body, false);
         let result = self.wrapped_body(f, 0, range);
+        self.home = saved_home;
+        self.closure_body = saved_body;
         let result = match result {
             Ok(v) | Err(Flow::Return(v)) => Ok(v),
+            // A closure written in this call `escape`d (`expr.escape.1`).
+            Err(Flow::Escape(to, v)) if to == me => Ok(v),
             // `?` on `None` in a function returning an `Option` returns `None`.
             Err(Flow::Absent) => Ok(Value::Adt {
                 ty: "Option".to_string(),

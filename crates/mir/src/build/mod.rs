@@ -13,7 +13,7 @@ use moddil_sema::hir::{self, ExprId};
 use moddil_sema::{Callee, Container, Db, Inference, Item, ItemTree, Owner, Solver, Src, Ty};
 use moddil_syntax::TextRange;
 
-use crate::{Body, Const, Local, Operand, Place, Rvalue, Statement, Terminator, TrapClass};
+use crate::{BinOp, Body, Const, Local, Operand, Place, Rvalue, Statement, Terminator, TrapClass};
 
 mod arith;
 mod cfg;
@@ -140,6 +140,13 @@ fn build<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Body> {
     for &(local, e) in &hir.olds {
         let l = b.local(local);
         b.keep_old(l, e);
+    }
+    // The escape slot, `None` until a closure `escape`s (`expr.escape.1`). It is not dropped
+    // with the scopes: unwinding reads it last.
+    if let Some(slot) = hir.escape {
+        let l = b.local(slot);
+        b.wrap(l, "Option", 0, Vec::new());
+        b.cfg.set_escape(l);
     }
     if let Some(root) = hir.root {
         if let Item::Test(_) = owner.item(db) {
@@ -703,6 +710,23 @@ impl Builder<'_> {
 }
 
 impl Builder<'_> {
+    /// Whether a closure has `escape`d to this function: its escape slot `slot` is `Some`
+    /// (`expr.escape.1`).
+    fn escaped(&mut self, slot: Local) -> Local {
+        let d = self.temp(Ty::Int);
+        self.cfg.assign(d, Rvalue::Discriminant(Place::local(slot)));
+        let escaped = self.temp(Ty::Bool);
+        self.cfg.assign(
+            escaped,
+            Rvalue::Binary(
+                BinOp::Eq,
+                Operand::Copy(Place::local(d)),
+                Operand::Const(Const::Int(1)),
+            ),
+        );
+        escaped
+    }
+
     /// The cleanup blocks (`task.cancel.1`): for each scope node, a block that undoes its item
     /// (drops a local or temporary, runs a `defer` or `errdefer`) and goes on to its parent's;
     /// node 0's resumes unwinding in the caller.
@@ -711,7 +735,22 @@ impl Builder<'_> {
         self.cfg.cleanup = true;
         let resume = self.cfg.new_block();
         self.cfg.continue_in(resume);
-        self.cfg.terminate(Terminator::Resume);
+        match self.cfg.escape() {
+            // A closure `escape`d to this function if its slot is `Some`: it returns the value
+            // (`expr.escape.1`); else unwinding goes on in the caller.
+            Some(slot) => {
+                let escaped = self.escaped(slot);
+                let on = self.cfg.new_block();
+                self.cfg.branch(Operand::Copy(Place::local(escaped)), on);
+                let value = Place::local(slot).downcast(1).field(0);
+                self.cfg
+                    .assign(Local::RETURN, Rvalue::Use(Operand::Move(value)));
+                self.cfg.terminate(Terminator::Return);
+                self.cfg.continue_in(on);
+                self.cfg.terminate(Terminator::Resume);
+            }
+            None => self.cfg.terminate(Terminator::Resume),
+        }
         let mut blocks = vec![resume];
         // A cleanup's own code may add nodes (a `defer`'s `let`), which get cleanups too.
         let mut n = 1;
@@ -734,7 +773,22 @@ impl Builder<'_> {
                     let t = self.temp(Ty::Unit);
                     self.eval_into(t, body);
                 }
-                ScopeItem::ErrDefer(body) => self.run_errdefer(body),
+                // The function a closure `escape`s to returns, not fails: its own `errdefer`s
+                // do not run (`expr.escape.1`).
+                ScopeItem::ErrDefer(body) => match self.cfg.escape() {
+                    Some(slot) => {
+                        let escaped = self.escaped(slot);
+                        // Escaped: past it; else (`run`) it runs.
+                        let run = self.cfg.new_block();
+                        self.cfg.branch(Operand::Copy(Place::local(escaped)), run);
+                        let join = self.cfg.new_block();
+                        self.cfg.terminate_into(Terminator::Goto(join), run);
+                        self.run_errdefer(body);
+                        self.cfg.terminate(Terminator::Goto(join));
+                        self.cfg.continue_in(join);
+                    }
+                    None => self.run_errdefer(body),
+                },
                 ScopeItem::AllocPop => self.alloc_pop(),
             }
             self.scopes.end_base();

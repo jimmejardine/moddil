@@ -36,7 +36,11 @@ impl Machine<'_> {
                     break;
                 }
                 if *err {
-                    if !matches!(result, Err(Flow::Fail(..) | Flow::Unwind)) {
+                    // An `escape` leaves the closures and functions in between as an error
+                    // does, but the function it goes to returns (`expr.escape.1`).
+                    let escaping = matches!(&result, Err(Flow::Escape(to, _))
+                        if self.home != Some(*to) || self.closure_body);
+                    if !escaping && !matches!(result, Err(Flow::Fail(..) | Flow::Unwind)) {
                         continue;
                     }
                     match self.block(d) {

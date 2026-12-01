@@ -380,6 +380,12 @@ impl Checker<'_> {
                 self.check(cond, &Ty::Bool);
                 Ty::Unit
             }
+            // `escape v` in a closure: `v` is the function's result (`expr.escape.1`).
+            &ExprKind::Escape { value, .. } => {
+                let ret = self.fn_ret.clone();
+                self.check(value, &ret);
+                Ty::Never
+            }
             &ExprKind::Return(value) => {
                 let ret = self.ret.clone();
                 match value {

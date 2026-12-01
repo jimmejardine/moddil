@@ -196,6 +196,9 @@ impl fmt::Debug for Body {
             }
             match &block.terminator {
                 Terminator::Resume => writeln!(f, "        resume;")?,
+                Terminator::Escape { slot, value } => {
+                    writeln!(f, "        escape({slot:?} = {value:?});")?;
+                }
                 Terminator::Goto(t) => writeln!(f, "        goto -> {t:?};")?,
                 Terminator::SwitchBool { cond, then, else_ } => writeln!(
                     f,

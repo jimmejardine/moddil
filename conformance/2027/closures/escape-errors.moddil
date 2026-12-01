@@ -1,0 +1,26 @@
+// covers: expr.escape.1, expr.escape.2
+
+fn each(v: &Vec<int>, f: impl Fn(int)) {
+    for x in v {
+        f(*x);
+    }
+}
+
+// A stored closure may run after `boxed` has returned.
+fn boxed() -> int {
+    let f: Box<dyn Fn()> = Box::new(|| escape 1);  //~ E0803
+    f();
+    0
+}
+
+// The value is the function's result.
+fn wrong(v: &Vec<int>) -> int {
+    each(v, |x| escape "no");  //~ E0201
+    0
+}
+
+// A test has no function to leave.
+test "in a test" {
+    let v: Vec<int> = [1];
+    each(&v, |x| escape);  //~ E0803
+}

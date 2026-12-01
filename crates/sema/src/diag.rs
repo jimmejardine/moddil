@@ -284,6 +284,9 @@ codes! {
     E0801 = "closure of the wrong kind",
     /// A stored closure (`Box<dyn Fn…>`) that captures a borrow, or borrows a handler.
     E0802 = "stored closure capturing a borrow",
+    /// `escape` where there is no enclosing function to leave from a closure: in a stored
+    /// closure, a `defer` block, an anonymous impl's method, a test or a const.
+    E0803 = "escape that cannot reach its function",
     /// Compile-time code calling a function that is not `const fn`.
     E1001 = "non-const call in compile-time code",
     /// Compile-time code with an effect or an error.

@@ -88,6 +88,10 @@ pub struct Body {
     /// The locals declared without a value (`let x;`, `stmt.let.uninit.1`), and whether each is
     /// `mut`: one that is not is assigned at most once.
     pub late: Vec<(Local, bool)>,
+    /// A function's escape slot, if its closures `escape` (`expr.escape.1`): an `Option` of its
+    /// result, `None` on entry. Unwinding that ends in this frame (node 0's cleanup) with it
+    /// `Some` returns its value, instead of going on in the caller.
+    pub escape: Option<Local>,
 }
 
 impl Body {
@@ -114,6 +118,7 @@ impl Body {
             cleanups: Vec::new(),
             cleanup_locals: 0,
             late: Vec::new(),
+            escape: None,
         }
     }
 
@@ -529,6 +534,15 @@ pub enum Terminator {
     Return,
     /// The end of a cleanup chain: the frame's unwinding goes on in its caller.
     Resume,
+    /// `escape v` in a closure (`expr.escape.1`): `value`, the enclosing function's result as a
+    /// `Some`, goes into its escape slot `slot` (through the closure's shared borrow of it), and
+    /// this frame unwinds from here, as cancelling does, as far as that function.
+    Escape {
+        /// The function's escape slot, as the closure reaches it.
+        slot: Place,
+        /// `Some` of the value.
+        value: Operand,
+    },
     /// Control never reaches here.
     Unreachable,
 }
@@ -548,6 +562,7 @@ impl Terminator {
             Terminator::SwitchBool { then, else_, .. } => vec![*then, *else_],
             Terminator::Return
             | Terminator::Resume
+            | Terminator::Escape { .. }
             | Terminator::Unreachable
             | Terminator::Fail(_)
             | Terminator::Trap(..) => vec![],

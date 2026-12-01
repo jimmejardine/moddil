@@ -552,6 +552,7 @@ pub(crate) fn check_body<'db>(db: &'db dyn Db, owner: Owner<'db>, fx: &Effects) 
         items,
         solver: Solver::new(items, preds),
         ret: ret.clone(),
+        fn_ret: ret.clone(),
         ret_range,
         loops: Vec::new(),
         obligations: Obligations::default(),
@@ -632,12 +633,37 @@ pub(crate) fn check_body<'db>(db: &'db dyn Db, owner: Owner<'db>, fx: &Effects) 
                 cx.opaque_hint = Some((h.clone(), d));
             }
             cx.ret = h.clone();
+            cx.fn_ret = h.clone();
             cx.self_opaque = Some((i, h.clone()));
             ret = h.clone();
             Some(h)
         }
         _ => None,
     };
+    // The escape slot (`expr.escape.1`): `Option` of the function's result. Only a function's
+    // closures leave it with `escape`.
+    if let Some(slot) = body.escape {
+        let some = items.lang("Option").map_or(Ty::Error, |a| {
+            items.adts[a as usize].ty_with(a, vec![cx.fn_ret.clone()])
+        });
+        cx.out.local_types[index(slot)] = some;
+        let leaves = match owner.item(db) {
+            Item::Fn(i) => !items.fns[i as usize].const_item && !items.fns[i as usize].default_arg,
+            _ => false,
+        };
+        if !leaves {
+            let at = body.exprs.iter().find_map(|(_, x)| match x.kind {
+                ExprKind::Escape { .. } => Some(x.range),
+                _ => None,
+            });
+            cx.report(
+                Code::E0803,
+                at.unwrap_or_default(),
+                "`escape` leaves the enclosing function from a closure, and a test or a const \
+                 has none",
+            );
+        }
+    }
     if let Item::Fn(i) = owner.item(db) {
         for (&local, p) in body.params.iter().zip(&items.fns[i as usize].params) {
             cx.out.local_types[index(local)] = p.ty.clone();
@@ -874,6 +900,9 @@ struct Checker<'a> {
     items: &'a ItemTree,
     solver: Solver<'a>,
     ret: Ty,
+    /// The enclosing function's result type, which `escape` gives from a closure, where `ret`
+    /// is the closure's (`expr.escape.1`).
+    fn_ret: Ty,
     ret_range: Option<TextRange>,
     loops: Vec<LoopCx>,
     obligations: Obligations,

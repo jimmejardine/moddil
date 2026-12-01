@@ -55,6 +55,21 @@ handlers. So `let f = |x: int| x + k;` can be passed by value twice, stored in a
 `Copy` (a `String` moved in), is moved, and is not `Copy` where a bound asks for one (E0402). The
 size cap of **own.copy.derive.1** applies to what it holds.
 
+**expr.escape.1** `escape v` in a closure leaves the function the closure is written in, which
+returns `v` (of its result type, E0201), through the functions that called the closure, however
+many, and the closures in between: `items.visit(|x| if x.ok { escape Some(x.id) });`. `escape`
+alone is `escape ()`. Each frame on the way is left as an error leaves it: its values are
+dropped, and its `defer` and `errdefer` blocks run; then the function's own are, and it returns.
+It has no label: it always leaves the function, and a part of one that must stop early goes in a
+function of its own. A closure that escapes keeps a shared borrow of where the value goes, so it
+stays `Fn` and is a view, and cannot outlive the function. In the function's own body, outside a
+closure, `escape v` is `return v`.
+
+**expr.escape.2** A closure may `escape` only while the function it is written in runs: not from
+a stored closure (`Box<dyn Fn…>`, a returned `impl Fn`), which may run after it has returned, nor
+from a `defer` block, an anonymous impl's method, a test or a const, which have none to leave
+(E0803).
+
 **expr.closure.fails.1** A closure's errors are those its body raises. A function with a closure
 parameter can fail with that closure's errors (written `F::Fails` when shown); a call of the
 parameter that is not marked passes them on, as `?` would, so they are its callers' to handle: a

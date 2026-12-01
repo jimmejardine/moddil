@@ -61,6 +61,9 @@ pub(crate) struct Closure {
     /// For the closure a wrapper is given (`attr.around.1`): the wrapped function's key, and
     /// the wrapper after which the closure runs the rest.
     pub(crate) wrapped: Option<(String, usize)>,
+    /// The call of the function it is written in, by its number: the one its `escape` leaves
+    /// (`expr.escape.1`).
+    pub(crate) home: Option<u64>,
 }
 
 /// A node of the program's syntax, as values hold it: which tree (the prelude's, `core`'s or a

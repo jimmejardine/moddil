@@ -104,6 +104,7 @@ impl Builder<'_> {
             ExprKind::Break { value, .. } | ExprKind::Return(value) => {
                 value.is_some_and(|v| self.assigns(v))
             }
+            ExprKind::Escape { value, .. } => self.assigns(*value),
             ExprKind::Unary(_, x) => self.assigns(*x),
             ExprKind::Binary(_, l, r) | ExprKind::Logic(_, l, r) => {
                 self.assigns(*l) || self.assigns(*r)

@@ -121,6 +121,7 @@ and a code never changes meaning.
 | E0609 | A handler's effect in the bound of a closure parameter, or in a stored or returned closure's type: a closure's needs are met where it is written | [expr.closure.effects.2](expressions/closures.md), [expr.closure.stored.1](expressions/closures.md), [expr.closure.result.1](expressions/closures.md) |
 | E0801 | A closure whose kind is weaker than a bound needs, or an anonymous impl's method that changes what it owns without `&mut self`, or moves it out | [expr.closure.param.1](expressions/closures.md), [expr.anon-impl.2](expressions/closures.md) |
 | E0802 | A stored closure (`Box<dyn Fn…>`) that captures a local holding a borrow | [expr.closure.stored.1](expressions/closures.md) |
+| E0803 | `escape` with no function to leave: in a stored closure, a `defer` block, an anonymous impl's method, a test or a const | [expr.escape.2](expressions/closures.md) |
 | E0701 | A path or import naming an item its module cannot see | [mod.vis.1](modules.md), [mod.use.1](modules.md) |
 | E0702 | A `use` that names nothing, a glob import, or a declared module | [mod.use.1](modules.md), [mod.tree.1](modules.md) |
 | E0703 | An item whose signature names something less visible than itself | [mod.expose.1](modules.md) |

@@ -1,0 +1,64 @@
+// covers: expr.escape.1
+
+fn visit(v: &Vec<int>, f: impl Fn(int)) {
+    for x in v {
+        f(*x);
+    }
+}
+
+fn first_over(v: &Vec<int>, limit: int) -> Option<int> {
+    visit(v, |x| if x > limit { escape Some(x) });
+    None
+}
+
+fn nested(rows: &Vec<Vec<int>>) -> int {
+    let idx: Vec<int> = [0, 1, 2];
+    visit(&idx, |i| visit(&rows[i], |x| if x < 0 { escape i * 100 + x }));
+    -1
+}
+
+struct Bad;
+
+/// Calls `f` on each value, catching what it fails with: an `escape` is not an error, and goes
+/// through.
+fn each_caught(v: &Vec<int>, f: impl Fn(int) with fail(Bad)) -> int {
+    let mut caught = 0;
+    for x in v {
+        try { f(*x)? } catch {
+            Bad => caught += 1,
+        }
+    }
+    caught
+}
+
+fn through_catch(v: &Vec<int>) -> int {
+    each_caught(v, |x| {
+        if x < 0 { fail(Bad) }
+        if x > 9 { escape x }
+    })
+}
+
+fn direct(n: int) -> int {
+    if n > 3 {
+        escape 3;
+    }
+    n
+}
+
+test "escape" {
+    let v: Vec<int> = [1, 5, 7, 2];
+    first_over(&v, 4)  // => Some(5)
+    ;
+    first_over(&v, 10)  // => None
+    ;
+    let rows: Vec<Vec<int>> = [[1, 2], [3, -4], [-5]];
+    nested(&rows)  // => 96
+    ;
+    direct(9)  // => 3
+    ;
+    let w: Vec<int> = [-1, 4, 12, -2];
+    through_catch(&w)  // => 12
+    ;
+    let u: Vec<int> = [-1, 4, -2];
+    through_catch(&u)  // => 2
+}

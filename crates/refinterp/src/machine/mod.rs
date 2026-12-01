@@ -71,7 +71,16 @@ struct Machine<'p> {
     texts: crate::texts::Texts<Pointer>,
     /// For a conversion being run (`num.convert.1`): the type it converts to.
     convert_to: Option<Head>,
+    /// The call of the function running, by its number, which an `escape` in a closure written
+    /// in it leaves (`expr.escape.1`).
+    home: Option<u64>,
+    /// Whether the code running is a closure's body, not its function's.
+    closure_body: bool,
 }
+
+/// The number of the next function call, for `escape` (`expr.escape.1`): unique across tasks,
+/// which may run a closure another task's call made.
+static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 impl Program {
     pub(crate) fn run_test(&self, index: usize) -> TestRun {
@@ -126,6 +135,8 @@ impl<'p> Machine<'p> {
             sum_unit: None,
             texts: crate::texts::Texts::default(),
             convert_to: None,
+            home: None,
+            closure_body: false,
         }
     }
 }

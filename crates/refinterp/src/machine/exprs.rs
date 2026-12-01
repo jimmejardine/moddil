@@ -284,6 +284,18 @@ impl Machine<'_> {
                 let label = node.token(K::LABEL).map(|t| t.text().to_string());
                 Err(Flow::Continue(label))
             }
+            // `escape v` (`expr.escape.1`): in a closure, to the call of the function it is
+            // written in; in that function's own body, `return v`.
+            ast::Expr::Escape(_) => {
+                let v = match e.sub_exprs().first() {
+                    Some(x) => self.eval(x)?,
+                    None => Value::Unit,
+                };
+                match self.home {
+                    Some(to) if self.closure_body => Err(Flow::Escape(to, v)),
+                    _ => Err(Flow::Return(v)),
+                }
+            }
             ast::Expr::Return(_) => {
                 let v = match e.sub_exprs().first() {
                     Some(x) => self.eval(x)?,

@@ -519,6 +519,17 @@ impl Checker<'_> {
                     *m = CaptureMode::Move;
                     let t = self.solver.deep(&self.out.local_types[index(*l)]);
                     let param = self.body.params.contains(l);
+                    // The escape slot: a stored closure may run after the function has returned,
+                    // so it cannot leave it (`expr.escape.2`).
+                    if self.body.escape == Some(*l) {
+                        self.report(
+                            Code::E0803,
+                            range,
+                            "a stored closure may run after the function it is written in has \
+                             returned, so it cannot `escape` from it",
+                        );
+                        continue;
+                    }
                     if self.items.is_view(&t) && !(returned && param) {
                         let name = self.body.locals[*l].name.clone();
                         self.report(
@@ -1029,6 +1040,12 @@ impl Walk<'_, '_> {
         let kind = self.cx.body.exprs[e].kind.clone();
         match kind {
             ExprKind::Local(l) => self.capture(l, u),
+            // The escape slot, written through a shared borrow, so the closure stays `Fn`
+            // (`expr.escape.1`).
+            ExprKind::Escape { value, slot } => {
+                self.capture(slot, Use::Read);
+                self.expr(value, Use::Value);
+            }
             ExprKind::Ref { mutable, expr } => {
                 self.expr(expr, if mutable { Use::Write } else { Use::Read });
             }
@@ -1194,6 +1211,7 @@ fn children(k: &ExprKind) -> Vec<ExprId> {
         ExprKind::Loop { body } => vec![*body],
         ExprKind::While { cond, body } => vec![*cond, *body],
         ExprKind::Break { value, .. } | ExprKind::Return(value) => value.iter().copied().collect(),
+        ExprKind::Escape { value, .. } => vec![*value],
         ExprKind::Assert(x)
         | ExprKind::Question(x)
         | ExprKind::Pass(x)

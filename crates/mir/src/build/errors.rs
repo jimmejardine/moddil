@@ -42,7 +42,7 @@ pub(super) enum OnError {
 impl Builder<'_> {
     /// The prelude's `Result` or `Option` with arguments `args`, variant `variant` built from
     /// `value`.
-    fn wrap(&mut self, dest: Local, name: &str, variant: u32, value: Vec<Operand>) {
+    pub(super) fn wrap(&mut self, dest: Local, name: &str, variant: u32, value: Vec<Operand>) {
         let adt = self.items.lang(name).expect("a prelude type");
         let path = self.items.adts[adt as usize].path(variant);
         self.cfg.assign(

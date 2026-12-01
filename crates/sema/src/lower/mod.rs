@@ -84,6 +84,7 @@ pub fn body<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Lowered {
         known: Vec::new(),
         unsafe_depth: 0,
         received: None,
+        anon_depth: 0,
     };
     let block = match owner.item(db) {
         Item::Fn(i) => {
@@ -394,6 +395,9 @@ struct Lowerer<'a> {
     /// While a selectable function's rest is lowered: where its receive is, and the local that
     /// holds what was received in its place (`task.select.4`).
     received: Option<(TextRange, LocalId)>,
+    /// How many anonymous impls' methods the expression being lowered is in: `escape` leaves
+    /// none (`expr.escape.2`).
+    anon_depth: u32,
 }
 
 impl Lowerer<'_> {

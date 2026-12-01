@@ -1525,6 +1525,7 @@ impl<M: Module> Compiler<'_, M> {
             cleanups: Vec::new(),
             cleanup_locals: 0,
             late: Vec::new(),
+            escape: None,
         };
         let params = [Ty::reference(true, Ty::Unit)];
         let mut ctx = self.module.make_context();
@@ -4069,6 +4070,12 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             }
             // Unwinding goes on in the caller.
             Terminator::Resume => self.return_status(3)?,
+            // `escape v` (`expr.escape.1`): the value into the function's slot, then this frame
+            // unwinds, as cancelling does; the function's last cleanup finds it there.
+            Terminator::Escape { slot, value } => {
+                self.assign(slot, &Rvalue::Use(value.clone()))?;
+                self.unwind()?;
+            }
         }
         Ok(())
     }

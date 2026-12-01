@@ -191,6 +191,9 @@ pub(crate) enum Flow {
     Fail(Value, TextRange),
     /// `?` on `None`: the function returns `None`, or the `try` block is `None`.
     Absent,
+    /// `escape v` (`expr.escape.1`): the call of the function it leaves, by its number, returns
+    /// `v`; the closures and functions in between are left as by an error, their values dropped.
+    Escape(u64, Value),
     /// Unwinding a cancelled task, or one that trapped in an isolated scope: its `defer`s,
     /// `errdefer`s and drops run, as for an error (`task.cancel.1`).
     Unwind,

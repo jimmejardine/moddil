@@ -164,6 +164,38 @@ impl Lowerer<'_> {
                 }
                 self.alloc(ExprKind::Return(value), range)
             }
+            // `escape v` (`expr.escape.1`): in the function's own body, `return v`; in a closure,
+            // into the function's escape slot.
+            ast::Expr::Escape(_) => {
+                let value = e.sub_exprs().first().map(|v| self.expr(v));
+                let value = value.unwrap_or_else(|| self.alloc(ExprKind::Unit, range));
+                if self.names.in_defer() || self.anon_depth > 0 {
+                    self.report(
+                        Code::E0803,
+                        range,
+                        "`escape` leaves the enclosing function from a closure: not from a \
+                         `defer` block or an anonymous impl's method",
+                    );
+                    return self.missing(range);
+                }
+                if self.closure.is_none() {
+                    return self.alloc(ExprKind::Return(Some(value)), range);
+                }
+                let slot = match self.out.body.escape {
+                    Some(s) => s,
+                    None => {
+                        let s = self.out.body.locals.alloc(crate::hir::Local {
+                            name: "{escape}".to_string(),
+                            mutable: true,
+                            range,
+                            closure: None,
+                        });
+                        self.out.body.escape = Some(s);
+                        s
+                    }
+                };
+                self.alloc(ExprKind::Escape { value, slot }, range)
+            }
             ast::Expr::Ref(_) => {
                 let mutable = node.token(K::MUT_KW).is_some();
                 let inner = e.sub_exprs().into_iter().next();
@@ -1667,7 +1699,9 @@ impl Lowerer<'_> {
                 .filter(|c| c.kind() == K::PARAM)
                 .collect();
             let body = f.child(K::BLOCK).and_then(ast::Expr::cast);
+            self.anon_depth += 1;
             let closure = self.closure_of(&f, &params, body);
+            self.anon_depth -= 1;
             methods.push((func, closure));
         }
         for t in &traits {

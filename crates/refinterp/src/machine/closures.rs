@@ -25,6 +25,7 @@ impl Machine<'_> {
             file: self.memory.file(),
             module: self.memory.module(),
             wrapped: None,
+            home: self.home,
         }))
     }
 
@@ -144,7 +145,12 @@ impl Machine<'_> {
                 .last()
                 .expect("a closure's body")
         };
+        // Its `escape` leaves the function it is written in (`expr.escape.1`).
+        let saved_home = std::mem::replace(&mut self.home, c.home);
+        let saved_body = std::mem::replace(&mut self.closure_body, true);
         let result = self.eval(&body);
+        self.home = saved_home;
+        self.closure_body = saved_body;
         self.handlers = saved;
         self.try_modes = saved_modes;
         self.end_closure(c, result, caller_file, range)

@@ -1048,6 +1048,9 @@ impl<'a> Checker<'a> {
                 }
             }
             Terminator::Fail(e) => self.operand(at, span, e, h, m, check),
+            // The value goes into the function's slot, through the closure's shared borrow of
+            // it: a write the escape makes, not the closure (`expr.escape.1`).
+            Terminator::Escape { value, .. } => self.operand(at, span, value, h, m, check),
             Terminator::Return => {
                 if check {
                     // Point at where the returned value was last set, if it was in this block.
@@ -1355,6 +1358,10 @@ fn uses_defs(stmt: Option<&Statement>, term: Option<&Terminator>) -> (Vec<Local>
             Terminator::Return => uses.push(Local::RETURN),
             Terminator::Drop { place, .. } => uses.push(place.local),
             Terminator::Fail(e) => op(e, &mut uses),
+            Terminator::Escape { slot, value } => {
+                op(value, &mut uses);
+                uses.push(slot.local);
+            }
             Terminator::Goto(_)
             | Terminator::Resume
             | Terminator::Unreachable

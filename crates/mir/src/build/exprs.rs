@@ -559,6 +559,24 @@ impl Builder<'_> {
                 catch: Some(arms),
             } => self.try_catch(e, dest, body, &arms),
             ExprKind::With { handlers, body } => self.with_into(e, dest, &handlers, body),
+            // `escape v` in a closure (`expr.escape.1`): `Some(v)` into the function's slot, then
+            // unwinding as far as the function.
+            ExprKind::Escape { value, slot } => {
+                let slot_ty = self.types.local(slot);
+                let inner = match &slot_ty {
+                    Ty::Adt(_, _, args) => args.first().cloned().unwrap_or(Ty::Error),
+                    _ => Ty::Error,
+                };
+                let v = self.temp(inner);
+                self.eval_into(v, value);
+                let some = self.temp(slot_ty);
+                self.wrap(some, "Option", 1, vec![Operand::Move(Place::local(v))]);
+                let slot = self.local_place(slot);
+                self.cfg.terminate(Terminator::Escape {
+                    slot,
+                    value: Operand::Move(Place::local(some)),
+                });
+            }
             ExprKind::Return(v) => {
                 match v {
                     Some(v) => self.eval_into(Local::RETURN, v),
