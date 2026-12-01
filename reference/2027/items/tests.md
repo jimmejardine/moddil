@@ -24,6 +24,9 @@ parallel, also w; x)` says it may then also be `w` or `x`; `// => v (in parallel
 that its parts (a tuple's or an array's elements) may come in another order; and `(in parallel,
 in any order, also w)` both. Under the deterministic runtime only `v` is right.
 
+**item.test.value.3** A value that depends on the width of a pointer (**num.types.2**) states
+wasm32's last: `// => v (on wasm32, w)` says it is `w` on wasm32 and `v` on the other targets.
+
 **item.test.fail.1** `// => fail(E)` says the line fails with an error that `Debug` shows as `E`:
 the line is `try { e? }` (its `?` added unless it ends with one), its value an `Err` of that
 error, and a line that gives a value, or another error, is wrong. So an example shows a call

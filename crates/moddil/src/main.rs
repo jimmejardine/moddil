@@ -658,7 +658,11 @@ fn test_wasm(
         let name = &t.name;
         match result {
             Ok(()) => {
-                let wrong = wrong_values(files, t, observed, false);
+                let runner = moddil_syntax::Runner {
+                    parallel: false,
+                    wasm32: false,
+                };
+                let wrong = wrong_values(files, t, observed, runner);
                 if wrong.is_empty() {
                     println!("test \"{name}\" ... ok");
                 } else {
@@ -708,7 +712,11 @@ fn native_test(
     match result {
         Ok(()) => {
             let t = &moddil_sema::item_tree(db, program).tests[index as usize];
-            let wrong = wrong_values(files, t, &observed, options.parallel);
+            let runner = moddil_syntax::Runner {
+                parallel: options.parallel,
+                wasm32: false,
+            };
+            let wrong = wrong_values(files, t, &observed, runner);
             if wrong.is_empty() {
                 println!("ok");
             } else {
@@ -1242,7 +1250,7 @@ fn interp_test(
     let mut err = Vec::new();
     let (passed, how) = match result {
         Ok(()) => {
-            let wrong = wrong_values(files, t, &observed, false);
+            let wrong = wrong_values(files, t, &observed, moddil_syntax::Runner::default());
             if wrong.is_empty() {
                 (true, "ok")
             } else {
@@ -1272,7 +1280,7 @@ fn wrong_values(
     files: &[(String, String)],
     t: &moddil_sema::TestSig,
     observed: &[(u32, TextRange, String)],
-    parallel: bool,
+    runner: moddil_syntax::Runner,
 ) -> Vec<(TextRange, String)> {
     let file = &files[t.file as usize].1;
     // An example in a doc comment: its expectations are in its source (`test.doc.1`).
@@ -1311,12 +1319,15 @@ fn wrong_values(
             .filter(|(f, r, _)| *f == t.file && moddil_syntax::line_col(text, r.end).0 == line)
             .map(|(_, _, v)| v)
             .collect();
-        let value = expected.value;
+        let value = match expected.wasm32 {
+            Some(w) if runner.wasm32 => w,
+            _ => expected.value,
+        };
         if seen.is_empty() {
             wrong.push((range, format!("expected {value}, but the line never ran")));
         }
         for v in seen {
-            if !expected.accepts(v, parallel) {
+            if !expected.accepts(v, runner) {
                 wrong.push((range, format!("expected {value}, found {v}")));
             }
         }

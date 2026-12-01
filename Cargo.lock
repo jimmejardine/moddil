@@ -1263,6 +1263,7 @@ dependencies = [
  "moddil-rt",
  "moddil-sema",
  "moddil-syntax",
+ "target-lexicon",
  "wasm-encoder",
  "wasmparser",
 ]

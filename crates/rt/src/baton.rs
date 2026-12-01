@@ -340,7 +340,7 @@ mod jspi {
     use crate::run::{Ctx, STACK, Start, State, ctx, enter_task, me, run_task};
 
     /// A task's code: its slot in the program's table.
-    pub type TaskFn = u64;
+    pub type TaskFn = u32;
 
     /// A value's drop glue: its slot in the program's table.
     pub type DropFn = NonZeroU32;
@@ -359,7 +359,13 @@ mod jspi {
     #[link(wasm_import_module = "shim")]
     unsafe extern "C" {
         /// Calls the task code in slot `code`.
-        fn moddil_call_task(code: u64, captures: u64, arg: u64, out: *mut u8, err: *mut u8) -> i32;
+        fn moddil_call_task(
+            code: u32,
+            captures: *mut u8,
+            arg: u64,
+            out: *mut u8,
+            err: *mut u8,
+        ) -> i32;
         /// Calls the drop glue in slot `f`.
         fn moddil_call_drop(f: u32, p: *mut u8) -> i32;
     }
@@ -426,7 +432,7 @@ mod jspi {
     /// Runs a task's code.
     pub(crate) fn call_code(spec: &Start, out: *mut u8, err: *mut u8) -> i8 {
         // SAFETY: the shim calls the program's code in the slot the program gave.
-        unsafe { moddil_call_task(spec.code, spec.captures as u64, spec.arg, out, err) as i8 }
+        unsafe { moddil_call_task(spec.code, spec.captures as *mut u8, spec.arg, out, err) as i8 }
     }
 
     /// Drops the value at `p` with glue `d`.
@@ -436,8 +442,8 @@ mod jspi {
     }
 
     /// `drop`, the `TaskSpec` word naming a task's drop glue, as the glue.
-    pub(crate) fn drop_of(d: u64) -> Option<DropFn> {
-        NonZeroU32::new(d as u32)
+    pub(crate) fn drop_of(d: u32) -> Option<DropFn> {
+        NonZeroU32::new(d)
     }
 
     /// Task `t`'s call, which the host starts the first time `t` gets the turn: its code, run

@@ -2,14 +2,14 @@
 //!
 //! - **Values.** Each CLIF value is a wasm local: `i8`, `i16` and `i32` an `i32` (the narrow
 //!   ones kept zero-extended, so their bits above are always clear), `i64` an `i64`, `i128` two
-//!   `i64`s (low, then high), and the floats as themselves. A pointer is an `i64` (the lowering's
-//!   layouts are 64-bit ones), wrapped to an `i32` address where memory is accessed.
+//!   `i64`s (low, then high), and the floats as themselves. A pointer is an `i32`, as `usize`
+//!   and `isize` are: the lowering's layouts are wasm32's (`num.types.2`).
 //! - **Blocks** are structured by [`crate::cfg`]; a branch's arguments are stored in the target's
 //!   parameters on the edge, all read before any is written.
 //! - **Stack slots** are a frame on the shadow stack (global [`SP`], growing down), made on entry
 //!   and given back before each return.
-//! - **Calls** to the runtime's functions are adapted to their wasm32 signatures: an address
-//!   crosses as an `i32`, so the code's `i64` is wrapped going in and extended coming out.
+//! - **Calls** to the runtime's functions are adapted to their wasm32 signatures, where they
+//!   differ from the lowering's.
 
 use std::collections::HashMap;
 
@@ -836,10 +836,13 @@ impl Translator<'_> {
             ) => {
                 let at = self.slots[&stack_slot] as i64 + i64::from(i32::from(offset));
                 self.e(I::LocalGet(self.fp));
-                self.e(I::I64ExtendI32U);
                 if at != 0 {
-                    self.e(I::I64Const(at));
-                    self.e(I::I64Add);
+                    self.e(I::I32Const(at as i32));
+                    self.e(I::I32Add);
+                }
+                // The lowering's pointers are 32-bit; an `i64` one only where asked for.
+                if self.ty(results[0]) == types::I64 {
+                    self.e(I::I64ExtendI32U);
                 }
                 self.set(results[0])?;
             }
@@ -925,7 +928,9 @@ impl Translator<'_> {
                     self.get(a)?;
                 }
                 self.get(args[0])?;
-                self.e(I::I32WrapI64);
+                if self.ty(args[0]) == types::I64 {
+                    self.e(I::I32WrapI64);
+                }
                 self.e(I::CallIndirect {
                     type_index: ty,
                     table_index: 0,

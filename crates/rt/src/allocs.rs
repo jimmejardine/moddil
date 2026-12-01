@@ -26,20 +26,20 @@ pub(crate) extern "C" fn alloc_pop() {
 }
 
 /// `__alloc_top`: the innermost one, as an `Option<&dyn Alloc>` at `out` (two zero words for
-/// `None`).
+/// `None`), each word a pointer's width.
 ///
 /// # Safety
 ///
 /// `out` has room for two words.
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_alloc_top")]
-pub(crate) unsafe extern "C" fn alloc_top(out: *mut u64) {
+pub(crate) unsafe extern "C" fn alloc_top(out: *mut usize) {
     let t = me();
     let top = with(|s| s.allocs.get(&t).and_then(|v| v.last()).copied()).unwrap_or([0, 0]);
-    // SAFETY: as the caller says.
+    // SAFETY: as the caller says; the words were addresses, so they fit.
     unsafe {
-        *out = top[0];
-        *out.add(1) = top[1];
+        *out = top[0] as usize;
+        *out.add(1) = top[1] as usize;
     }
 }
 

@@ -1,4 +1,4 @@
-// covers: num.types.2, num.widen.1
+// covers: num.types.2, num.widen.1, num.lit.2
 
 // A widening must hold whatever a pointer's width: a `usize` may be 32 bits.
 fn from_u64(n: u64) -> usize {
@@ -19,4 +19,20 @@ fn between(n: usize) -> isize {
 
 fn below_zero() {
     let n: usize = -1;  //~ E0204
+}
+
+// A literal fits at any pointer width: a `u32`'s range for `usize`, an `i32`'s for `isize`.
+fn past_32_bits() {
+    let fits: usize = 4294967295;
+    let n: usize = 4294967296;  //~ E0204
+    let least: isize = -2147483648;
+    let d: isize = -2147483649;  //~ E0204
+    let e: isize = 2147483648;   //~ E0204
+}
+
+fn patterns(n: usize) -> int {
+    match n {
+        4294967296 => 1,  //~ E0204
+        _          => 0,
+    }
 }

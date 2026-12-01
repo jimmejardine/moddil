@@ -24,11 +24,6 @@ each area's document ([index](README.md)); what was built is in the git history,
 Python teams and backend teams come before the browser
 ([`adoption.md`: First audiences](adoption.md#first-audiences)).
 
-**P5. Numbers** (`crates/sema`, `crates/native`, `crates/wasm`, `crates/rt`; L)
-- `usize` and `isize` 32 bits wide on wasm32 (`num.types.2` says a pointer's width; they are 64
-  everywhere today): needs 32-bit layouts there, for pointers, borrows and `Buf`, through sema's
-  `size_of`, the lowering, the runtime and the shower, with a conformance test's value per target.
-
 **P7. Shared and anonymous values** (`crates/sema`, the prelude's `pointers`; L)
 - `Rc<dyn Trait>`: `Rc` is the prelude's, over `*mut RcBox<T>` with `value: Option<T>`, so a
   `dyn` in it needs a struct whose last field is unsized (its size and alignment from the

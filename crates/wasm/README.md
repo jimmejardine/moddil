@@ -15,8 +15,8 @@ which translates each function to core WebAssembly with our own emitter, on `was
   - each Cranelift value is a wasm local;
   - `i8` and `i16` are kept zero-extended in an `i32`;
   - `i128` is two `i64`s, with what WASM has no instructions for done by the runtime;
-  - pointers are `i64`s, as the shared layouts have them, wrapped to `i32` addresses at each
-    access.
+  - pointers, `usize` and `isize` are `i32`s (`num.types.2`): the lowering lays memory out for
+    wasm32's 32-bit words, so a borrow is 4 bytes, a `&str` or a slice 8 and a `Buf` 12.
 - **Stack slots** are a frame on a shadow stack, which grows down.
 - **Control flow** is structured from the dominator tree ([`cfg.rs`](src/cfg.rs), after Ramsey's
   "Beyond Relooper"): a `loop` for each loop header, a `block` for each merge node, and each
@@ -24,7 +24,7 @@ which translates each function to core WebAssembly with our own emitter, on `was
   arguments are stored on its edge.
 - **The runtime** is `moddil-rt` built for wasm32 ([`moddil-rt-wasm`](../rt-wasm/README.md), by
   [`build.rs`](build.rs)). It shares the module's memory, and its allocator is the heap.
-  - A call to it is adapted to its wasm32 signature: addresses cross as `i32`s.
+  - A call to it is adapted to its wasm32 signature where the two differ.
   - The host gives `observe` and `log`.
   - It calls the program's task code and drop glue through a shim module (`module::shim`),
     which shares the program's table (the host's), so a task never has a JS frame on its stack.

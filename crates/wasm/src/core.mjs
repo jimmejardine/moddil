@@ -699,7 +699,7 @@ export async function instantiate({ runtime, shim, program, layout, observe, log
       new Uint8Array(memory.buffer).set(data, L.dataFrom);
       rt.moddil_wasm_begin();
       if (L.siteCount) rt.moddil_wasm_sites(L.siteCount, L.sites, L.strings);
-      return call(prog['moddil_entry' + suffix(k)], [BigInt(L.out), BigInt(L.err)]);
+      return call(prog['moddil_entry' + suffix(k)], [L.out, L.err]);
     },
     /**
      * Runs entry `k`, `main`, with the OS (`os.1`): `args` are the program's arguments; its
@@ -714,7 +714,7 @@ export async function instantiate({ runtime, shim, program, layout, observe, log
       os.args = args;
       rt.moddil_wasm_os();
       // A promising call, so the runtime can wait for the OS (`moddil_host_os_poll`).
-      const s = await call(prog['moddil_entry' + suffix(k)], [BigInt(L.out), BigInt(L.err)], true);
+      const s = await call(prog['moddil_entry' + suffix(k)], [L.out, L.err], true);
       for (const h of os.handles) {
         if (h.kind === 'conn') h.socket.destroy();
         else if (h.kind === 'listener') h.server.close();
@@ -727,7 +727,7 @@ export async function instantiate({ runtime, shim, program, layout, observe, log
       return os.signals;
     },
     /** Drops entry `k`'s result: its status. */
-    drop: (k) => call(prog['moddil_drop_result' + suffix(k)], [BigInt(L.out)]),
+    drop: (k) => call(prog['moddil_drop_result' + suffix(k)], [L.out]),
     /** How many allocations are not freed. */
     live: () => Number(rt.moddil_wasm_live()),
     /** Sets the run's hash seed (`coll.hash.2`), given as decimal text. */
@@ -738,7 +738,7 @@ export async function instantiate({ runtime, shim, program, layout, observe, log
       return Array.from(new Uint32Array(memory.buffer, L.record, n));
     },
     /** The exit code for `main`'s result (`main.exit.1`), for a built program. */
-    exitCode: () => prog.moddil_exit_code(BigInt(L.out)),
+    exitCode: () => prog.moddil_exit_code(L.out),
     /** The run's trap, as its class and where it is reported (`file:line:column`). */
     trapText: () => {
       const n = rt.moddil_wasm_trap_text(L.record, L.words * 4);

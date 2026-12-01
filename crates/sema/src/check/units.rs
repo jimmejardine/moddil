@@ -397,7 +397,7 @@ impl Checker<'_> {
                     "int".to_string(),
                 )),
                 Ty::Num(n) if !n.is_float() => {
-                    let (lo, hi) = n.int_range();
+                    let (lo, hi) = n.literal_range();
                     Some((lo, hi, n.name().to_string()))
                 }
                 Ty::Num(_) => None,

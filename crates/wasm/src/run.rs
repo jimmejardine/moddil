@@ -345,7 +345,7 @@ fn run_entry(c: &Compiled<'_>, host: &mut Host, k: usize) -> Ran {
 
 /// Runs entry `k` with host command `cmd`: as [`run_entry`].
 fn run_command(c: &Compiled<'_>, host: &mut Host, k: usize, cmd: &str) -> Ran {
-    let mut show = Show::new(c.items, &c.dyn_types);
+    let mut show = Show::new(c.items, &c.dyn_types, moddil_native::layout::WASM32_WORD);
     let mut observed = Vec::new();
     let mut parts: Vec<(TextRange, Option<String>)> = Vec::new();
     let entry = &c.entries[k];

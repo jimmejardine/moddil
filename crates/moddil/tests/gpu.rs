@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use moddil_native::layout::{Layouts, Shape};
+use moddil_native::layout::{Layouts, NATIVE_WORD, Shape};
 use moddil_sema::{Database, ModInfo, Program, ProgramFile, SourceFile, Ty};
 
 fn program(db: &Database, path: &Path) -> Program {
@@ -41,7 +41,7 @@ fn wgsl(root: &Path, name: &str) -> String {
         .iter()
         .position(|f| f.kernel && f.name == name)
         .unwrap_or_else(|| panic!("the kernel `{name}`")) as u32;
-    let mut layouts = Layouts::new(items);
+    let mut layouts = Layouts::new(items, NATIVE_WORD);
     let mut offsets = |t: &Ty| match &layouts.of(t).ok()?.shape {
         Shape::Fields(fs) => Some(fs.iter().map(|(o, _)| u64::from(*o)).collect()),
         // An array's elements, one stride apart.

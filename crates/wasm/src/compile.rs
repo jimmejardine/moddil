@@ -62,7 +62,7 @@ fn finish(
     lowered: moddil_native::backend::Lowered<'_, WasmModule>,
 ) -> Result<Compiled<'_>, String> {
     // Room for any entry's result and any error, after its id.
-    let mut layouts = Layouts::new(lowered.items);
+    let mut layouts = Layouts::new(lowered.items, moddil_native::layout::WASM32_WORD);
     let mut out = 0;
     let mut err = 0;
     for e in &lowered.entries {

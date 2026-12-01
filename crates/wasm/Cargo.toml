@@ -18,6 +18,7 @@ moddil-sema.workspace = true
 moddil-syntax.workspace = true
 cranelift-codegen.workspace = true
 cranelift-module.workspace = true
+target-lexicon.workspace = true
 wasm-encoder.workspace = true
 wasmparser.workspace = true
 

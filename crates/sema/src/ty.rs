@@ -216,7 +216,8 @@ impl Num {
         matches!(self, Num::Isize | Num::Usize)
     }
 
-    /// Its width in bits: a pointer's is 64 on every target of this edition.
+    /// Its width in bits: a pointer's is 64 here, its width on the native targets and in the
+    /// interpreters; the WASM backend makes it 32 (`num.types.2`).
     pub fn bits(self) -> u32 {
         match self {
             Num::I8 | Num::U8 => 8,
@@ -240,6 +241,16 @@ impl Num {
             Num::U64 | Num::Usize => (0, u64::MAX.into()),
             Num::Isize => (i64::MIN.into(), i64::MAX.into()),
             Num::U128 | Num::F32 | Num::F64 => (0, i128::MAX),
+        }
+    }
+
+    /// The range a literal of the type is written in: its range, but a pointer-sized type's
+    /// at any pointer width, 32 bits (`num.lit.2`), so a program means the same on every target.
+    pub fn literal_range(self) -> (i128, i128) {
+        match self {
+            Num::Usize => Num::U32.int_range(),
+            Num::Isize => Num::I32.int_range(),
+            n => n.int_range(),
         }
     }
 }

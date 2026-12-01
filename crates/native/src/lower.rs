@@ -85,21 +85,23 @@ pub(crate) struct Compiled<'db> {
     pub(crate) files: Vec<(String, String)>,
 }
 
-/// The Cranelift type of a scalar `ty`: `None` for `()`, an error for a type that is not a
-/// scalar.
-pub(crate) fn clif_type(ty: &Ty) -> Result<Option<ir::Type>, String> {
+/// The Cranelift type of a scalar `ty` on a target whose pointers are `word`s: `None` for `()`,
+/// an error for a type that is not a scalar.
+pub(crate) fn clif_type(ty: &Ty, word: ir::Type) -> Result<Option<ir::Type>, String> {
     Ok(Some(match ty {
         Ty::Unit | Ty::Never => return Ok(None),
-        // A borrow is a pointer, as wide as an `int` on the 64-bit targets C1 runs on.
-        Ty::Int | Ty::Ref(..) | Ty::Ptr(..) | Ty::FnPtr(..) => types::I64,
+        Ty::Int => types::I64,
+        // A borrow is a pointer, a word.
+        Ty::Ref(..) | Ty::Ptr(..) | Ty::FnPtr(..) => word,
         Ty::Bool => types::I8,
         Ty::Char => types::I32,
         Ty::Num(n) => match n {
             Num::I8 | Num::U8 => types::I8,
             Num::I16 | Num::U16 => types::I16,
             Num::I32 | Num::U32 => types::I32,
-            // As wide as a pointer: 64 bits on every target of this edition (`num.types.2`).
-            Num::U64 | Num::Usize | Num::Isize => types::I64,
+            Num::U64 => types::I64,
+            // As wide as a pointer (`num.types.2`).
+            Num::Usize | Num::Isize => word,
             Num::I128 | Num::U128 => types::I128,
             Num::F32 => types::F32,
             Num::F64 => types::F64,
@@ -108,19 +110,20 @@ pub(crate) fn clif_type(ty: &Ty) -> Result<Option<ir::Type>, String> {
     }))
 }
 
-/// A stack slot of `size` bytes (at least one), aligned to `align` (at least 8): its address.
-fn stack_slot(b: &mut FunctionBuilder<'_>, size: u32, align: u32) -> ir::Value {
+/// A stack slot of `size` bytes (at least one), aligned to `align` (at least 8): its address, a
+/// `ptr`.
+fn stack_slot(b: &mut FunctionBuilder<'_>, size: u32, align: u32, ptr: ir::Type) -> ir::Value {
     let slot = b.create_sized_stack_slot(ir::StackSlotData::new(
         ir::StackSlotKind::ExplicitSlot,
         size.max(1),
         align.max(8).trailing_zeros() as u8,
     ));
-    b.ins().stack_addr(types::I64, slot, 0)
+    b.ins().stack_addr(ptr, slot, 0)
 }
 
-/// A slot of `size` bytes, 8-byte aligned: its address.
-fn scratch(b: &mut FunctionBuilder<'_>, size: u32) -> ir::Value {
-    stack_slot(b, size, 8)
+/// A slot of `size` bytes, 8-byte aligned: its address, a `ptr`.
+fn scratch(b: &mut FunctionBuilder<'_>, size: u32, ptr: ir::Type) -> ir::Value {
+    stack_slot(b, size, 8, ptr)
 }
 
 /// Copies `size` bytes from `src` to `dest`, reading none past them.
@@ -133,8 +136,10 @@ fn copy_bytes(b: &mut FunctionBuilder<'_>, dest: ir::Value, src: ir::Value, size
         let head = b.create_block();
         let body = b.create_block();
         let done = b.create_block();
-        b.append_block_param(head, types::I64);
-        let zero = b.ins().iconst(types::I64, 0);
+        // The offset is an address's type.
+        let pt = b.func.dfg.value_type(src);
+        b.append_block_param(head, pt);
+        let zero = b.ins().iconst(pt, 0);
         b.ins().jump(head, &[ir::BlockArg::Value(zero)]);
         b.switch_to_block(head);
         let i = b.block_params(head)[0];
@@ -206,6 +211,16 @@ fn store_pass(b: &mut FunctionBuilder<'_>, pass: &Pass, vals: &[ir::Value], at: 
     }
 }
 
+/// Number type `n` on a target whose pointers are `word`s: `usize` and `isize` as the
+/// integers of that width (`num.types.2`), for the runtime's conversions and text.
+pub(crate) fn word_num(n: Num, word: ir::Type) -> Num {
+    match (n, word.bits()) {
+        (Num::Usize, 32) => Num::U32,
+        (Num::Isize, 32) => Num::I32,
+        _ => n,
+    }
+}
+
 /// Whether `ty` is a signed integer type.
 fn signed(ty: &Ty) -> bool {
     match ty {
@@ -217,17 +232,6 @@ fn signed(ty: &Ty) -> bool {
 
 fn is_float(ty: &Ty) -> bool {
     matches!(ty, Ty::Num(Num::F32 | Num::F64))
-}
-
-/// How wide an integer type is, in bits.
-fn bits(ty: &Ty) -> u32 {
-    match ty {
-        Ty::Bool => 8,
-        Ty::Char => 32,
-        Ty::Num(n) => n.bits(),
-        // `int`.
-        _ => 64,
-    }
 }
 
 /// How a value crosses a call.
@@ -927,7 +931,7 @@ pub(crate) fn build<'db, M: Module>(
         db,
         program,
         items,
-        layouts: Layouts::new(items),
+        layouts: Layouts::new(items, module.target_config().pointer_type()),
         module,
         rt,
         fns: HashMap::new(),
@@ -1110,7 +1114,7 @@ impl<M: Module> Compiler<'_, M> {
         if matches!(ty, Ty::Adt(..)) {
             return Ok(CType::Struct(Arc::new(self.c_layout(ty)?)));
         }
-        Ok(match clif_type(ty)? {
+        Ok(match clif_type(ty, self.layouts.word())? {
             None => CType::Void,
             Some(t) if t == types::I8 => CType::I8,
             Some(t) if t == types::I16 => CType::I16,
@@ -1311,29 +1315,34 @@ impl<M: Module> Compiler<'_, M> {
         let n = self.dyn_types.len() as u64;
         self.dyn_types.push(ty.clone());
         let l = self.layouts.of(ty)?;
-        let mut bytes = n.to_le_bytes().to_vec();
-        bytes.extend(0u64.to_le_bytes());
-        bytes.extend(u64::from(l.size).to_le_bytes());
-        bytes.extend(u64::from(l.align).to_le_bytes());
-        bytes.resize(8 * (VTABLE_HEADER + methods.len() + supers.len()), 0);
+        // Each entry a word.
+        let w = self.layouts.word_bytes();
+        let mut bytes = Vec::new();
+        for v in [n, 0, u64::from(l.size), u64::from(l.align)] {
+            bytes.extend(&v.to_le_bytes()[..w as usize]);
+        }
+        bytes.resize(
+            w as usize * (VTABLE_HEADER + methods.len() + supers.len()),
+            0,
+        );
         desc.define(bytes.into_boxed_slice());
         // The supertraits' vtables, for a `dyn` borrow used as one of them. Each is declared
         // (and cached) before it is filled, so building them cannot loop.
         for (k, sup) in supers.iter().enumerate() {
             let vt = self.vtable(ty, sup)?;
             let vref = self.module.declare_data_in_data(vt, &mut desc);
-            let at = 8 * (VTABLE_HEADER + methods.len() + k) as u32;
+            let at = w * (VTABLE_HEADER + methods.len() + k) as u32;
             desc.write_data_addr(at, vref, 0);
         }
         let glue = self.glue(ty)?;
         let gref = self.module.declare_func_in_data(glue, &mut desc);
-        desc.write_function_addr(8, gref);
+        desc.write_function_addr(w, gref);
         let closure_body = match ty {
             Ty::Closure(c) => Some(self.declare_closure(c)?.0),
             _ => None,
         };
         for (k, (m, t)) in methods.iter().enumerate() {
-            let at = 8 * (VTABLE_HEADER + k) as u32;
+            let at = w * (VTABLE_HEADER + k) as u32;
             if let Some(fid) = closure_body {
                 let fref = self.module.declare_func_in_data(fid, &mut desc);
                 desc.write_function_addr(at, fref);
@@ -1611,6 +1620,11 @@ impl<M: Module> Compiler<'_, M> {
             let mut vals = vec![captures];
             match arg_pass {
                 Pass::Nothing => {}
+                // A word, or anything narrower, in the 64 bits of the spec's argument.
+                Pass::Scalar(t) if t != types::I64 => vals.push(b.ins().ireduce(t, arg)),
+                Pass::Words(ts) if ts.len() == 1 && ts[0] != types::I64 => {
+                    vals.push(b.ins().ireduce(ts[0], arg));
+                }
                 Pass::Scalar(_) => vals.push(arg),
                 Pass::Words(ts) if ts == [types::I64] => vals.push(arg),
                 _ => return Err("a task's argument".to_string()),
@@ -1742,7 +1756,8 @@ impl<M: Module> Compiler<'_, M> {
         let size = self.layouts.of(ret).map_or(0, |l| u64::from(l.size));
         let mut types = Vec::new();
         if shown {
-            let (table, root) = crate::show::Show::new(self.items, &self.dyn_types).table(ret);
+            let (table, root) =
+                crate::show::Show::new(self.items, &self.dyn_types, self.layouts.word()).table(ret);
             let bytes = table.encode();
             types.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
             types.extend_from_slice(&u64::from(root).to_le_bytes());
@@ -2004,7 +2019,7 @@ impl<M: Module> Compiler<'_, M> {
             for ((p, cp), pass) in params.iter().zip(&cparams).zip(&passes) {
                 if let CType::Struct(l) = cp {
                     // The struct, assembled in a slot of its own, then passed as Moddil passes it.
-                    let slot = scratch(b, l.padded() + 8);
+                    let slot = scratch(b, l.padded() + 8, ptr);
                     match moddil_ffi::abi::arg(on, l) {
                         moddil_ffi::abi::Arg::Parts(parts) => {
                             for (off, _) in parts {
@@ -2021,7 +2036,7 @@ impl<M: Module> Compiler<'_, M> {
                     continue;
                 }
                 let a = args.next().ok_or("a parameter")?;
-                let t = clif_type(p)?.expect("a C scalar");
+                let t = clif_type(p, ptr)?.expect("a C scalar");
                 vals.push(if wide(t) == t {
                     a
                 } else {
@@ -2030,7 +2045,7 @@ impl<M: Module> Compiler<'_, M> {
             }
             // Where Moddil gives a struct result.
             let rslot = match &cret {
-                CType::Struct(l) => Some(scratch(b, l.padded() + 8)),
+                CType::Struct(l) => Some(scratch(b, l.padded() + 8, ptr)),
                 _ => None,
             };
             if let (Some(r), Pass::Indirect) = (rslot, &ret_pass) {
@@ -2083,7 +2098,7 @@ impl<M: Module> Compiler<'_, M> {
                                 b.ins().return_(&[]);
                             }
                         },
-                        _ => match clif_type(ret)? {
+                        _ => match clif_type(ret, ptr)? {
                             Some(t) => {
                                 let t = wide(t);
                                 let r = match v {
@@ -2118,7 +2133,7 @@ impl<M: Module> Compiler<'_, M> {
                     }
                 }
             } else {
-                match clif_type(ret)? {
+                match clif_type(ret, ptr)? {
                     Some(t) if wide(t) != t => {
                         let v = if signed(ret) {
                             b.ins().sextend(wide(t), results[1])
@@ -2350,7 +2365,57 @@ struct Lower<'a, 'c, 'db, M: Module> {
 
 impl<M: Module> Lower<'_, '_, '_, M> {
     fn ptr(&self) -> ir::Type {
-        self.c.module.target_config().pointer_type()
+        self.c.layouts.word()
+    }
+
+    /// How many bytes a word (a pointer, a length in a wide borrow or a `Buf`) is.
+    fn wb(&self) -> u32 {
+        self.c.layouts.word_bytes()
+    }
+
+    /// The `int` `v` as a word: an index or length, known to fit, to add to an address.
+    fn word_of(&mut self, v: ir::Value) -> ir::Value {
+        let w = self.ptr();
+        if self.b.func.dfg.value_type(v) == w {
+            v
+        } else {
+            self.b.ins().ireduce(w, v)
+        }
+    }
+
+    /// The word `v`, a length or an address, as an `int`.
+    fn int_of(&mut self, v: ir::Value) -> ir::Value {
+        if self.b.func.dfg.value_type(v) == types::I64 {
+            v
+        } else {
+            self.b.ins().uextend(types::I64, v)
+        }
+    }
+
+    /// The length word at `off` from `at`, as an `int`.
+    fn load_len(&mut self, at: ir::Value, off: u32) -> ir::Value {
+        let w = self.ptr();
+        let v = self
+            .b
+            .ins()
+            .load(w, ir::MemFlagsData::trusted(), at, off as i32);
+        self.int_of(v)
+    }
+
+    /// Stores the `int` `n` as the length word at `off` from `at`.
+    fn store_len(&mut self, n: ir::Value, at: ir::Value, off: u32) {
+        let n = self.word_of(n);
+        self.b
+            .ins()
+            .store(ir::MemFlagsData::trusted(), n, at, off as i32);
+    }
+
+    /// The pointer word at `off` from `at`.
+    fn load_word(&mut self, at: ir::Value, off: u32) -> ir::Value {
+        let w = self.ptr();
+        self.b
+            .ins()
+            .load(w, ir::MemFlagsData::trusted(), at, off as i32)
     }
 
     fn layout(&mut self, ty: &Ty) -> Result<Arc<Layout>, String> {
@@ -2359,7 +2424,8 @@ impl<M: Module> Lower<'_, '_, '_, M> {
 
     /// A stack slot of layout `l`'s size, at least 8-byte aligned, and its address.
     fn slot(&mut self, l: &Layout) -> ir::Value {
-        stack_slot(&mut self.b, l.size, l.align)
+        let ptr = self.ptr();
+        stack_slot(&mut self.b, l.size, l.align, ptr)
     }
 
     /// The locals some `&` or `&mut` takes the address of (not through a borrow they hold).
@@ -2616,10 +2682,15 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                         // A wide borrow: the address, then the length or vtable (a borrow of
                         // a `[dyn Trait]` has both).
                         Val::Mem(a) => {
-                            let flags = ir::MemFlagsData::trusted();
-                            let p = self.b.ins().load(types::I64, flags, a, 0);
-                            let m = self.b.ins().load(types::I64, flags, a, 8);
-                            let v = dyn_slice.then(|| self.b.ins().load(types::I64, flags, a, 16));
+                            let w = self.wb();
+                            let p = self.load_word(a, 0);
+                            // A length is an `int`; a vtable, an address.
+                            let m = if matches!(&*inner, Ty::Dyn(..)) {
+                                self.load_word(a, w)
+                            } else {
+                                self.load_len(a, w)
+                            };
+                            let v = dyn_slice.then(|| self.load_word(a, 2 * w));
                             (p, Some(m), v)
                         }
                         Val::Unit => return Err("a borrow of a value without bytes".to_string()),
@@ -2676,10 +2747,8 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     let Val::Scalar(index) = self.read_local(*i)? else {
                         return Err("an index without a value".to_string());
                     };
-                    let size = self
-                        .b
-                        .ins()
-                        .load(types::I64, ir::MemFlagsData::trusted(), vt, 16);
+                    let size = self.load_word(vt, 2 * self.wb());
+                    let index = self.word_of(index);
                     let off = self.b.ins().imul(index, size);
                     let addr = self.b.ins().iadd(base, off);
                     r = PlaceRef {
@@ -2698,6 +2767,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     let Val::Scalar(index) = self.read_local(*i)? else {
                         return Err("an index without a value".to_string());
                     };
+                    let index = self.word_of(index);
                     let scaled = self.b.ins().imul_imm_s(index, i64::from(stride));
                     let addr = self.b.ins().iadd(base, scaled);
                     r = PlaceRef::at(addr, elem);
@@ -2710,9 +2780,10 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     else {
                         return Err("a part without bounds".to_string());
                     };
+                    let len = self.b.ins().isub(b, a);
+                    let a = self.word_of(a);
                     let scaled = self.b.ins().imul_imm_s(a, i64::from(stride));
                     let addr = self.b.ins().iadd(base, scaled);
-                    let len = self.b.ins().isub(b, a);
                     r = PlaceRef {
                         vecs: None,
                         var: None,
@@ -2766,18 +2837,20 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         v
     }
 
-    /// A wide borrow, in a new slot: an address and its length or vtable.
+    /// A wide borrow, in a new slot: an address and its length (an `int`) or vtable.
     fn wide(&mut self, ptr: ir::Value, meta: ir::Value) -> ir::Value {
+        let w = self.wb();
         let l = Layout {
-            size: 16,
-            align: 8,
+            size: 2 * w,
+            align: w,
             shape: Shape::Wide,
             niche: None,
         };
         let a = self.slot(&l);
         let flags = ir::MemFlagsData::trusted();
         self.b.ins().store(flags, ptr, a, 0);
-        self.b.ins().store(flags, meta, a, 8);
+        let meta = self.word_of(meta);
+        self.b.ins().store(flags, meta, a, w as i32);
         a
     }
 
@@ -2954,7 +3027,20 @@ impl<M: Module> Lower<'_, '_, '_, M> {
     }
 
     fn num_const(&mut self, n: Num, bits: u128) -> Result<ir::Value, String> {
-        let t = clif_type(&Ty::Num(n))?.expect("a number type");
+        let t = clif_type(&Ty::Num(n), self.ptr())?.expect("a number type");
+        // A `usize` or `isize` computed when compiling, which this target's word does not
+        // hold (a literal is written in 32 bits, `num.lit.2`).
+        if n.is_pointer_sized() && t.bits() < 64 {
+            let v = bits as u64;
+            let fits = if n.is_signed() {
+                i32::try_from(v as i64).is_ok()
+            } else {
+                u32::try_from(v).is_ok()
+            };
+            if !fits {
+                return Err(format!("a `{}` constant, {v}, past 32 bits", n.name()));
+            }
+        }
         Ok(self.bits_const(t, bits))
     }
 
@@ -3243,7 +3329,8 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     self.c.callback_fn(*f)?
                 };
                 let fref = self.c.module.declare_func_in_func(id, self.b.func);
-                let a = self.b.ins().func_addr(types::I64, fref);
+                let ptr = self.ptr();
+                let a = self.b.ins().func_addr(ptr, fref);
                 self.write(&dest, Val::Scalar(a))
             }
             Rvalue::StaticRef(f) => {
@@ -3288,8 +3375,9 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let head = self.b.create_block();
                 let body = self.b.create_block();
                 let done = self.b.create_block();
-                self.b.append_block_param(head, types::I64);
-                let zero = self.b.ins().iconst(types::I64, 0);
+                let ptr = self.ptr();
+                self.b.append_block_param(head, ptr);
+                let zero = self.b.ins().iconst(ptr, 0);
                 self.b.ins().jump(head, &[ir::BlockArg::Value(zero)]);
                 self.b.switch_to_block(head);
                 let i = self.b.block_params(head)[0];
@@ -3358,12 +3446,15 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     return Err("a box without its value".to_string());
                 };
                 let a = self.addr_of(&dest)?;
-                self.copy(a, src, 24);
+                let w = self.wb();
+                self.copy(a, src, 3 * w);
                 let vt = self.c.vtable(&inner, &tr)?;
                 let gv = self.c.module.declare_data_in_func(vt, self.b.func);
                 let ptr = self.ptr();
                 let v = self.b.ins().symbol_value(ptr, gv);
-                self.b.ins().store(ir::MemFlagsData::trusted(), v, a, 24);
+                self.b
+                    .ins()
+                    .store(ir::MemFlagsData::trusted(), v, a, 3 * w as i32);
                 Ok(())
             }
             Rvalue::Unsize(o, from) => {
@@ -3391,11 +3482,10 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                         let Val::Mem(w) = v else {
                             unreachable!("matched above")
                         };
-                        let flags = ir::MemFlagsData::trusted();
-                        let data = self.b.ins().load(types::I64, flags, w, 0);
-                        let old = self.b.ins().load(types::I64, flags, w, 8);
-                        let at = 8 * (VTABLE_HEADER + methods + k) as i32;
-                        let vt = self.b.ins().load(types::I64, flags, old, at);
+                        let wb = self.wb();
+                        let data = self.load_word(w, 0);
+                        let old = self.load_word(w, wb);
+                        let vt = self.load_word(old, wb * (VTABLE_HEADER + methods + k) as u32);
                         let wide = self.wide(data, vt);
                         return self.write(&dest, Val::Mem(wide));
                     }
@@ -3602,13 +3692,13 @@ impl<M: Module> Lower<'_, '_, '_, M> {
 
     /// The least value of signed integer type `ty`.
     fn min(&mut self, ty: &Ty) -> Result<ir::Value, String> {
-        let t = clif_type(ty)?.expect("an integer");
+        let t = clif_type(ty, self.ptr())?.expect("an integer");
         Ok(if t == types::I128 {
             let lo = self.b.ins().iconst(types::I64, 0);
             let hi = self.b.ins().iconst(types::I64, i64::MIN);
             self.b.ins().iconcat(lo, hi)
         } else {
-            let w = bits(ty);
+            let w = t.bits();
             self.b.ins().iconst(t, (1i64 << (w - 1)).wrapping_neg())
         })
     }
@@ -3647,7 +3737,8 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             });
         }
         let s = signed(ty);
-        if matches!(op, BinOp::Div | BinOp::Rem) && clif_type(ty)? == Some(types::I128) {
+        if matches!(op, BinOp::Div | BinOp::Rem) && clif_type(ty, self.ptr())? == Some(types::I128)
+        {
             let code = match (op, s) {
                 (BinOp::Div, true) => 0,
                 (BinOp::Div, false) => 1,
@@ -3739,7 +3830,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             return Ok(self.b.ins().iconst(types::I8, 0));
         }
         let s = signed(ty);
-        if op == BinOp::Mul && clif_type(ty)? == Some(types::I128) {
+        if op == BinOp::Mul && clif_type(ty, self.ptr())? == Some(types::I128) {
             let flag = self.i128_op(if s { 4 } else { 5 }, x, y, false);
             return Ok(self.b.ins().icmp_imm_u(IntCC::NotEqual, flag, 0));
         }
@@ -3764,7 +3855,8 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 }
             }
             BinOp::Shl | BinOp::Shr => {
-                let w = i64::from(bits(ty));
+                let t = clif_type(ty, self.ptr())?.ok_or("a shift of `()`")?;
+                let w = i64::from(t.bits());
                 // Out of range: negative, or the width or more (one unsigned comparison).
                 let out = self
                     .b
@@ -3792,8 +3884,8 @@ impl<M: Module> Lower<'_, '_, '_, M> {
     /// `v` of type `from` as the wider `to` (`num.widen.1`).
     fn widen(&mut self, from: &Ty, to: &Ty, v: ir::Value) -> Result<ir::Value, String> {
         let (f, t) = (
-            clif_type(from)?.expect("a number"),
-            clif_type(to)?.expect("a number"),
+            clif_type(from, self.ptr())?.expect("a number"),
+            clif_type(to, self.ptr())?.expect("a number"),
         );
         if f == t && is_float(from) == is_float(to) {
             return Ok(v);
@@ -4040,20 +4132,19 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     let Val::Mem(w) = self.operand(&args[0])? else {
                         return Err("a `dyn` call without a `dyn` borrow".to_string());
                     };
-                    let flags = ir::MemFlagsData::trusted();
+                    let wb = self.wb();
                     let (thin, vt) = if matches!(self_ty, Ty::Adt(..)) {
                         // A `Box<dyn FnOnce…>`, given up: the value its `Buf` holds, and its
                         // memory freed after.
-                        let p = self.b.ins().load(types::I64, flags, w, 0);
-                        let vt = self.b.ins().load(types::I64, flags, w, 24);
+                        let p = self.load_word(w, 0);
+                        let vt = self.load_word(w, 3 * wb);
                         free_after = Some((p, vt));
                         (p, vt)
                     } else {
-                        let thin = self.b.ins().load(types::I64, flags, w, 0);
-                        (thin, self.b.ins().load(types::I64, flags, w, 8))
+                        let thin = self.load_word(w, 0);
+                        (thin, self.load_word(w, wb))
                     };
-                    let at = 8 * (VTABLE_HEADER + k) as i32;
-                    let fp = self.b.ins().load(types::I64, flags, vt, at);
+                    let fp = self.load_word(vt, wb * (VTABLE_HEADER + k) as u32);
                     // A closure's body takes its needs in its arguments' tuple, so a call
                     // through a `dyn Fn…` gives it the tuple, not the needs the trait's method
                     // is given after it (`expr.closure.stored.1`).
@@ -4480,7 +4571,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         hi: ir::Value,
         ty: &Ty,
     ) -> Result<ir::Value, String> {
-        let t = clif_type(ty)?.ok_or("a number")?;
+        let t = clif_type(ty, self.ptr())?.ok_or("a number")?;
         let flags = ir::MemFlagsData::new();
         Ok(match t {
             types::I128 => self.b.ins().iconcat(lo, hi),
@@ -4495,10 +4586,10 @@ impl<M: Module> Lower<'_, '_, '_, M> {
     }
 
     /// The code `host` knows a number type by.
-    fn num_code(ty: &Ty) -> Option<u32> {
+    fn num_code(&self, ty: &Ty) -> Option<u32> {
         match ty {
             Ty::Int => Some(moddil_mir::num_code(None)),
-            Ty::Num(n) => Some(moddil_mir::num_code(Some(*n))),
+            Ty::Num(n) => Some(moddil_mir::num_code(Some(word_num(*n, self.ptr())))),
             _ => None,
         }
     }
@@ -4710,7 +4801,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             _ => return Err(format!("a handle of type `{ty}`")),
         };
         while let Ty::Ref(_, inner) = t {
-            p = self.b.ins().load(types::I64, flags, p, 0);
+            p = self.load_word(p, 0);
             t = (*inner).clone();
         }
         Ok(self.b.ins().load(types::I64, flags, p, 0))
@@ -4820,6 +4911,9 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         } else {
             self.b.ins().iconst(ptr, 0)
         };
+        // `moddil_rt::TaskSpec`: the code and the captures, words; the size, alignment, argument
+        // and room for the result and the error, 64 bits each; the drop glue, a word.
+        let w = self.wb();
         let spec = self.slot(&Layout {
             size: 64,
             align: 8,
@@ -4828,11 +4922,18 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         });
         let out = self.b.ins().iconst(types::I64, i64::from(out));
         let err = self.b.ins().iconst(types::I64, i64::from(err));
-        for (k, v) in [code, captures, size, align, arg, out, err, drop]
+        let arg = match self.b.func.dfg.value_type(arg) {
+            types::I64 => arg,
+            _ => self.b.ins().uextend(types::I64, arg),
+        };
+        let words = (2 * w).next_multiple_of(8);
+        let mut at = vec![0, w];
+        at.extend((0..6).map(|k| words + 8 * k));
+        for (v, at) in [code, captures, size, align, arg, out, err, drop]
             .into_iter()
-            .enumerate()
+            .zip(at)
         {
-            self.b.ins().store(flags, v, spec, 8 * k as i32);
+            self.b.ins().store(flags, v, spec, at as i32);
         }
         Ok(spec)
     }
@@ -4959,8 +5060,11 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let Val::Mem(w) = self.operand(&args[0])? else {
                     return Err("an allocator not as a `&dyn Alloc`".to_string());
                 };
-                let data = self.b.ins().load(types::I64, flags, w, 0);
-                let vt = self.b.ins().load(types::I64, flags, w, 8);
+                let wb = self.wb();
+                let data = self.load_word(w, 0);
+                let data = self.int_of(data);
+                let vt = self.load_word(w, wb);
+                let vt = self.int_of(vt);
                 self.task_call(op, &[data, vt]);
                 Ok(())
             }
@@ -5721,19 +5825,19 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             }
             Shape::Buf(elem) => {
                 let elem = elem.clone();
-                let flags = ir::MemFlagsData::trusted();
-                let p = self.b.ins().load(types::I64, flags, addr, 0);
-                let n = self.b.ins().load(types::I64, flags, addr, 8);
-                let cap = self.b.ins().load(types::I64, flags, addr, 16);
+                let w = self.wb();
+                let p = self.load_word(addr, 0);
+                let n = self.load_len(addr, w);
+                let cap = self.load_len(addr, 2 * w);
                 if matches!(elem, Ty::Dyn(..)) {
                     // A `Box<dyn Trait>`'s: its value is dropped by its vtable's glue.
-                    let vt = self.b.ins().load(types::I64, flags, addr, 24);
+                    let vt = self.load_word(addr, 3 * w);
                     let has = self.b.ins().icmp_imm_s(IntCC::NotEqual, n, 0);
                     let yes = self.b.create_block();
                     let join = self.b.create_block();
                     self.b.ins().brif(has, yes, &[], join, &[]);
                     self.b.switch_to_block(yes);
-                    let glue = self.b.ins().load(types::I64, flags, vt, 8);
+                    let glue = self.load_word(vt, w);
                     let params = vec![Ty::reference(true, Ty::Unit)];
                     let span = self.span;
                     self.emit_call(Run::Indirect(glue, params, Ty::Unit), vec![p], None, span)?;
@@ -5788,9 +5892,9 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         vt: ir::Value,
         cap: Option<ir::Value>,
     ) -> Result<(), String> {
-        let flags = ir::MemFlagsData::trusted();
-        let size = self.b.ins().load(types::I64, flags, vt, 16);
-        let align = self.b.ins().load(types::I64, flags, vt, 24);
+        let w = self.wb();
+        let size = self.load_len(vt, 2 * w);
+        let align = self.load_len(vt, 3 * w);
         let bytes = match cap {
             Some(c) => self.b.ins().imul(size, c),
             None => size,
@@ -5821,6 +5925,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         self.b.ins().brif(more, body, &[], done, &[]);
         self.b.switch_to_block(body);
         let off = self.b.ins().imul_imm_s(i, i64::from(stride));
+        let off = self.word_of(off);
         let a = self.b.ins().iadd(base, off);
         self.drop_value(a, elem)?;
         let next = self.b.ins().iadd_imm_s(i, 1);
@@ -5832,15 +5937,14 @@ impl<M: Module> Lower<'_, '_, '_, M> {
     /// A text's address and length, from a borrow of it (or a borrow of such a borrow).
     fn text(&mut self, o: &Operand) -> Result<(ir::Value, ir::Value), String> {
         let ty = self.operand_ty(o)?;
-        let flags = ir::MemFlagsData::trusted();
         let w = match (self.operand(o)?, &ty) {
             (Val::Mem(w), _) => w,
             // `&&str`: the borrow it points to.
             (Val::Scalar(p), Ty::Ref(_, inner)) if matches!(**inner, Ty::Ref(..)) => p,
             _ => return Err(format!("text from a `{ty}`")),
         };
-        let p = self.b.ins().load(types::I64, flags, w, 0);
-        let n = self.b.ins().load(types::I64, flags, w, 8);
+        let p = self.load_word(w, 0);
+        let n = self.load_len(w, self.wb());
         Ok((p, n))
     }
 
@@ -5860,7 +5964,8 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         // Room for a struct result; given as the hidden pointer if C writes it there.
         let rslot = match &cret {
             CType::Struct(l) => {
-                let r = scratch(&mut self.b, l.padded() + 8);
+                let ptr = self.ptr();
+                let r = scratch(&mut self.b, l.padded() + 8, ptr);
                 if moddil_ffi::abi::ret(on, l) == moddil_ffi::abi::Ret::Indirect {
                     vals.push(r);
                 }
@@ -5874,7 +5979,8 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let Val::Mem(at) = self.operand(a)? else {
                     return Err("a struct not in memory".to_string());
                 };
-                let copy = scratch(&mut self.b, l.padded() + 8);
+                let ptr = self.ptr();
+                let copy = scratch(&mut self.b, l.padded() + 8, ptr);
                 copy_bytes(&mut self.b, copy, at, l.size);
                 match moddil_ffi::abi::arg(on, &l) {
                     moddil_ffi::abi::Arg::Parts(parts) => {
@@ -5887,7 +5993,8 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 continue;
             }
             let v = self.value(a)?;
-            let small = matches!(clif_type(ty)?, Some(t) if t == types::I8 || t == types::I16);
+            let small =
+                matches!(clif_type(ty, self.ptr())?, Some(t) if t == types::I8 || t == types::I16);
             vals.push(match (small, signed(ty)) {
                 (true, true) => self.b.ins().sextend(types::I32, v),
                 (true, false) => self.b.ins().uextend(types::I32, v),
@@ -5908,7 +6015,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             return Ok(());
         }
         if let Some(&r) = results.first() {
-            let r = match clif_type(&ret)? {
+            let r = match clif_type(&ret, self.ptr())? {
                 Some(t) if t == types::I8 || t == types::I16 => self.b.ins().ireduce(t, r),
                 _ => r,
             };
@@ -5938,7 +6045,8 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 (Val::Scalar(v), _) => vals.push(v),
                 (Val::Mem(at), Shape::Fields(fs)) => {
                     for (off, t) in fs.clone() {
-                        let ct = clif_type(&t)?.ok_or("a `()` argument of a `fn` value")?;
+                        let ct =
+                            clif_type(&t, self.ptr())?.ok_or("a `()` argument of a `fn` value")?;
                         vals.push(self.b.ins().load(ct, flags, at, off as i32));
                     }
                 }
@@ -5946,7 +6054,8 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             }
         }
         for (v, ty) in vals.iter_mut().zip(params) {
-            let small = matches!(clif_type(ty)?, Some(t) if t == types::I8 || t == types::I16);
+            let small =
+                matches!(clif_type(ty, self.ptr())?, Some(t) if t == types::I8 || t == types::I16);
             if small {
                 *v = if signed(ty) {
                     self.b.ins().sextend(types::I32, *v)
@@ -5959,7 +6068,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         let sref = self.b.import_signature(sig);
         let call = self.b.ins().call_indirect(sref, f, &vals);
         if let Some(&r) = self.b.inst_results(call).first() {
-            let r = match clif_type(ret)? {
+            let r = match clif_type(ret, self.ptr())? {
                 Some(t) if t == types::I8 || t == types::I16 => self.b.ins().ireduce(t, r),
                 _ => r,
             };
@@ -5988,16 +6097,17 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let Val::Mem(b) = self.operand(&args[0])? else {
                     return Err("a box not in memory".to_string());
                 };
-                let p = self.b.ins().load(types::I64, flags, b, 0);
+                let p = self.load_word(b, 0);
                 self.write(d, Val::Scalar(p))
             }
             "from_raw" => {
                 let p = self.value(&args[0])?;
                 let a = self.addr_of(d)?;
+                let w = self.wb();
                 let one = self.b.ins().iconst(types::I64, 1);
                 self.b.ins().store(flags, p, a, 0);
-                self.b.ins().store(flags, one, a, 8);
-                self.b.ins().store(flags, one, a, 16);
+                self.store_len(one, a, w);
+                self.store_len(one, a, 2 * w);
                 Ok(())
             }
             "c_len" => {
@@ -6006,9 +6116,10 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let head = self.b.create_block();
                 let more = self.b.create_block();
                 let done = self.b.create_block();
-                self.b.append_block_param(head, types::I64);
-                self.b.append_block_param(done, types::I64);
-                let zero = self.b.ins().iconst(types::I64, 0);
+                let ptr = self.ptr();
+                self.b.append_block_param(head, ptr);
+                self.b.append_block_param(done, ptr);
+                let zero = self.b.ins().iconst(ptr, 0);
                 self.b.ins().jump(head, &[zero.into()]);
                 self.b.switch_to_block(head);
                 let i = self.b.block_params(head)[0];
@@ -6023,6 +6134,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 self.b.switch_to_block(done);
                 self.b.seal_block(done);
                 let n = self.b.block_params(done)[0];
+                let n = self.int_of(n);
                 self.write(d, Val::Scalar(n))
             }
             _ => Err(format!("the built-in function `ffi::{name}`")),
@@ -6048,7 +6160,8 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         if !matches!(name, "load" | "store" | "swap" | "cas") {
             return Ok(false);
         }
-        let t = match targs.first().map(clif_type) {
+        let word = self.ptr();
+        let t = match targs.first().map(|t| clif_type(t, word)) {
             Some(Ok(Some(t))) if t.is_int() && t.bits() <= 64 => t,
             _ => return Ok(false),
         };
@@ -6087,7 +6200,10 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         d: &PlaceRef,
     ) -> Result<(), String> {
         let v = match name {
-            "null" | "null_mut" => self.b.ins().iconst(types::I64, 0),
+            "null" | "null_mut" => {
+                let ptr = self.ptr();
+                self.b.ins().iconst(ptr, 0)
+            }
             "is_null" => {
                 let p = self.value(&args[0])?;
                 self.b.ins().icmp_imm_s(IntCC::Equal, p, 0)
@@ -6098,6 +6214,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let p = self.value(&args[0])?;
                 let n = self.value(&args[1])?;
                 let by = self.b.ins().imul_imm_s(n, size);
+                let by = self.word_of(by);
                 self.b.ins().iadd(p, by)
             }
             "addr_eq" => {
@@ -6366,7 +6483,12 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         let at = PlaceRef::at(w, ret.clone());
         self.emit_call(Run::Direct(id, ret), vals, Some(&at), TextRange::default())?;
         let flags = ir::MemFlagsData::trusted();
-        Ok(Some(self.b.ins().load(types::I64, flags, w, 0)))
+        // A pointer is a word; anything else, an `int`.
+        let t = match l.shape {
+            Shape::Scalar(t) => t,
+            _ => types::I64,
+        };
+        Ok(Some(self.b.ins().load(t, flags, w, 0)))
     }
 
     /// New storage of `size` bytes aligned to `align`, for a `Buf`: from the allocator in scope
@@ -6511,6 +6633,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let i = self.value(&args[1])?;
                 let ok = self.b.ins().icmp(IntCC::UnsignedLessThan, i, n);
                 self.check(ok, TrapClass::IndexOutOfBounds, range)?;
+                let i = self.word_of(i);
                 let at = self.b.ins().iadd(p, i);
                 Val::Scalar(self.b.ins().load(types::I8, flags, at, 0))
             }
@@ -6542,8 +6665,9 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let (a, b) = (self.value(&args[1])?, self.value(&args[2])?);
                 let ok = self.rt_call(self.c.rt.is_between, &[p, n, a, b]);
                 self.check(ok, TrapClass::IndexOutOfBounds, range)?;
-                let start = self.b.ins().iadd(p, a);
                 let len = self.b.ins().isub(b, a);
+                let a = self.word_of(a);
+                let start = self.b.ins().iadd(p, a);
                 Val::Mem(self.wide(start, len))
             }
             "eq" | "ne" | "cmp" | "lt" | "le" | "gt" | "ge" => {
@@ -6606,7 +6730,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let Val::Mem(w) = self.operand(&args[0])? else {
                     return unsupported(name);
                 };
-                let p = self.b.ins().load(types::I64, flags, w, 0);
+                let p = self.load_word(w, 0);
                 let n = self.value(&args[1])?;
                 Val::Mem(self.wide(p, n))
             }
@@ -6628,7 +6752,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let Val::Mem(w) = self.operand(&args[0])? else {
                     return Err("a slice without its length".to_string());
                 };
-                Val::Scalar(self.b.ins().load(types::I64, flags, w, 8))
+                Val::Scalar(self.load_len(w, self.wb()))
             }
             // The two parts of an `&mut` slice borrow, disjoint (`expr.slice.1`).
             "split_at_mut_unchecked" => {
@@ -6646,7 +6770,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let Val::Mem(w) = self.operand(&args[0])? else {
                     return unsupported(name);
                 };
-                let p = self.b.ins().load(types::I64, flags, w, 0);
+                let p = self.load_word(w, 0);
                 let at = self.value(&args[1])?;
                 let n = self.value(&args[2])?;
                 let zero = self.b.ins().iconst(types::I64, 0);
@@ -6661,14 +6785,16 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 };
                 let (oa, ob) = (fs[0].0, fs[1].0);
                 let off = self.b.ins().imul_imm_s(at, i64::from(stride));
+                let off = self.word_of(off);
                 let q = self.b.ins().iadd(p, off);
                 let rest = self.b.ins().isub(n, at);
                 let fa = self.offset(a, oa);
                 let fb = self.offset(a, ob);
+                let w = self.wb();
                 self.b.ins().store(flags, p, fa, 0);
-                self.b.ins().store(flags, at, fa, 8);
+                self.store_len(at, fa, w);
                 self.b.ins().store(flags, q, fb, 0);
-                self.b.ins().store(flags, rest, fb, 8);
+                self.store_len(rest, fb, w);
                 Val::Unit
             }
             _ => return unsupported(name),
@@ -6826,7 +6952,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         let flags = ir::MemFlagsData::trusted();
         let from = self.operand_ty(&args[0])?;
         let to = targs.last().cloned().ok_or("the type converted to")?;
-        let (Some(fc), Some(tc)) = (Self::num_code(&from), Self::num_code(&to)) else {
+        let (Some(fc), Some(tc)) = (self.num_code(&from), self.num_code(&to)) else {
             return unsupported(name);
         };
         let x = self.value(&args[0])?;
@@ -6898,7 +7024,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             (Ty::Num(Num::F64), "fixed_text") => 108,
             (Ty::Num(Num::F32), "exp_text") => 109,
             (Ty::Num(Num::F64), "exp_text") => 110,
-            (t, _) => Self::num_code(t).ok_or("text of something not a number")?,
+            (t, _) => self.num_code(t).ok_or("text of something not a number")?,
         };
         let (lo, mut hi) = self.number_words(x, &inner);
         // A float's fixed digits travel where a wide number's high word would; for its
@@ -6984,7 +7110,6 @@ impl<M: Module> Lower<'_, '_, '_, M> {
     /// dropped.
     fn log(&mut self, name: &str, args: &[Operand], range: TextRange) -> Result<Val, String> {
         let items = self.c.items;
-        let flags = ir::MemFlagsData::trusted();
         let msg_ty = self.operand_ty(&args[1])?;
         let Val::Mem(msg) = self.operand(&args[1])? else {
             return unsupported(name);
@@ -6998,8 +7123,8 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         let at = PlaceRef::at(w, ret.clone());
         let vals = self.pass_value(Val::Scalar(msg), &params[0])?;
         self.emit_call(Run::Direct(id, ret), vals, Some(&at), range)?;
-        let p = self.b.ins().load(types::I64, flags, w, 0);
-        let n = self.b.ins().load(types::I64, flags, w, 8);
+        let p = self.load_word(w, 0);
+        let n = self.load_len(w, self.wb());
         let level = moddil_rt::host::LEVELS
             .iter()
             .position(|l| *l == name)
@@ -7038,8 +7163,11 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         let stride_v = |lw: &mut Self| lw.b.ins().iconst(types::I64, i64::from(stride));
         let elem_at = |lw: &mut Self, p: ir::Value, i: ir::Value| {
             let off = lw.b.ins().imul_imm_s(i, i64::from(stride));
+            let off = lw.word_of(off);
             lw.b.ins().iadd(p, off)
         };
+        // Its words: the address, the length and the capacity (`int`s, kept as words).
+        let w = self.wb();
         // The new `Buf` itself, for the two that make one.
         if name == "with_capacity" || name == "from_array" {
             let a = self.addr_of(d)?;
@@ -7070,8 +7198,8 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 self.b.ins().call(f, &[p, src, bytes]);
             }
             self.b.ins().store(flags, p, a, 0);
-            self.b.ins().store(flags, len, a, 8);
-            self.b.ins().store(flags, n, a, 16);
+            self.store_len(len, a, w);
+            self.store_len(n, a, 2 * w);
             return Ok(());
         }
         // The buffer, given up, holds exactly its array's elements (`repeat_array`): they move
@@ -7086,8 +7214,8 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             let Val::Mem(src) = self.operand(&args[0])? else {
                 return Err("a `Buf` not in memory".to_string());
             };
-            let p = self.b.ins().load(types::I64, flags, src, 0);
-            let cap = self.b.ins().load(types::I64, flags, src, 16);
+            let p = self.load_word(src, 0);
+            let cap = self.load_len(src, 2 * w);
             let a = self.addr_of(d)?;
             let bytes = self.b.ins().iconst(types::I64, k * i64::from(stride));
             let f = self
@@ -7104,29 +7232,29 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         let Val::Scalar(b) = self.operand(&args[0])? else {
             return Err("a `Buf` not by borrow".to_string());
         };
-        let p = self.b.ins().load(types::I64, flags, b, 0);
-        let n = self.b.ins().load(types::I64, flags, b, 8);
-        let cap = self.b.ins().load(types::I64, flags, b, 16);
+        let p = self.load_word(b, 0);
+        let n = self.load_len(b, w);
+        let cap = self.load_len(b, 2 * w);
         let out = match name {
             "len" => Val::Scalar(n),
             "capacity" => Val::Scalar(cap),
             "as_slice" | "as_mut_slice" => {
-                let w = self.wide(p, n);
+                let wide = self.wide(p, n);
                 if let Ty::Dyn(..) = elem {
                     // A `[dyn Trait]`: its vtable too.
                     let l = Layout {
-                        size: 24,
-                        align: 8,
+                        size: 3 * w,
+                        align: w,
                         shape: Shape::Wide,
                         niche: None,
                     };
                     let w3 = self.slot(&l);
-                    self.copy(w3, w, 16);
-                    let vt = self.b.ins().load(types::I64, flags, b, 24);
-                    self.b.ins().store(flags, vt, w3, 16);
+                    self.copy(w3, wide, 2 * w);
+                    let vt = self.load_word(b, 3 * w);
+                    self.b.ins().store(flags, vt, w3, 2 * w as i32);
                     Val::Mem(w3)
                 } else {
-                    Val::Mem(w)
+                    Val::Mem(wide)
                 }
             }
             "set_capacity" => {
@@ -7139,7 +7267,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let al = self.b.ins().iconst(types::I64, i64::from(align));
                 let q = self.heap_realloc(p, old, new, al)?;
                 self.b.ins().store(flags, q, b, 0);
-                self.b.ins().store(flags, c, b, 16);
+                self.store_len(c, b, 2 * w);
                 Val::Unit
             }
             "push" | "insert" => {
@@ -7168,7 +7296,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let place = PlaceRef::at(at, elem.clone());
                 self.write(&place, v)?;
                 let n1 = self.b.ins().iadd_imm_s(n, 1);
-                self.b.ins().store(flags, n1, b, 8);
+                self.store_len(n1, b, w);
                 Val::Unit
             }
             "pop" => {
@@ -7193,7 +7321,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let to = self.offset(a, payload);
                 self.copy(to, at, stride);
                 self.set_variant(a, &tag, 1);
-                self.b.ins().store(flags, last, b, 8);
+                self.store_len(last, b, w);
                 self.b.ins().jump(join, &[]);
                 self.b.switch_to_block(join);
                 return Ok(());
@@ -7216,7 +7344,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     .declare_func_in_func(self.c.rt.memmove, self.b.func);
                 self.b.ins().call(f, &[at, from, bytes]);
                 let n1 = self.b.ins().iadd_imm_s(n, -1);
-                self.b.ins().store(flags, n1, b, 8);
+                self.store_len(n1, b, w);
                 return Ok(());
             }
             "swap" => {

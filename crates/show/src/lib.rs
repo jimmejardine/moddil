@@ -170,15 +170,26 @@ pub struct Types {
     pub nodes: Vec<Node>,
     /// The types `dyn` borrows point to, by the number their vtables start with.
     pub dyns: Vec<u32>,
+    /// How many bytes a word is, a pointer or a length in a borrow or a `Buf`: 8 natively, 4
+    /// on wasm32 (0 is taken as 8).
+    pub word: u32,
 }
 
 impl Types {
+    /// How many bytes a word is.
+    fn word_bytes(&self) -> u32 {
+        if self.word == 0 { 8 } else { self.word }
+    }
+
     /// The value of type `ty` (an index into the table) at `p`, as the interpreters write it.
     pub fn render(&self, mem: &dyn Memory, ty: u32, p: u64) -> String {
         let Some(node) = self.nodes.get(ty as usize) else {
             return "<?>".to_string();
         };
         let at = |off: u32| p + u64::from(off);
+        let w = self.word_bytes();
+        let word = |a: u64| mem.bits(a, w) as u64;
+        let w = u64::from(w);
         match node {
             Node::Unit => "()".to_string(),
             Node::Int => (mem.bits(p, 8) as u64 as i64).to_string(),
@@ -190,25 +201,25 @@ impl Types {
                 let shown = match to {
                     // Text is shown as itself, in quotes, as the interpreters show it.
                     Pointee::Str => {
-                        let q = mem.bits(p, 8) as u64;
-                        let n = mem.bits(p + 8, 8) as usize;
+                        let q = word(p);
+                        let n = word(p + w) as usize;
                         return format!("{:?}", String::from_utf8_lossy(&mem.bytes(q, n)));
                     }
                     Pointee::Slice { elem, stride } => {
-                        let q = mem.bits(p, 8) as u64;
-                        let n = mem.bits(p + 8, 8) as u32;
+                        let q = word(p);
+                        let n = word(p + w) as u32;
                         self.list(mem, *elem, q, *stride, n)
                     }
                     Pointee::Dyn => {
-                        let q = mem.bits(p, 8) as u64;
-                        let vt = mem.bits(p + 8, 8) as u64;
-                        let k = mem.bits(vt, 8) as usize;
+                        let q = word(p);
+                        let vt = word(p + w);
+                        let k = word(vt) as usize;
                         match self.dyns.get(k) {
                             Some(&t) => self.render(mem, t, q),
                             None => "…".to_string(),
                         }
                     }
-                    Pointee::Sized(t) => self.render(mem, *t, mem.bits(p, 8) as u64),
+                    Pointee::Sized(t) => self.render(mem, *t, word(p)),
                 };
                 if *mutable {
                     format!("&mut {shown}")
@@ -229,8 +240,8 @@ impl Types {
             }
             Node::Array { elem, stride, len } => self.list(mem, *elem, p, *stride, *len),
             Node::Buf { elem, stride } => {
-                let q = mem.bits(p, 8) as u64;
-                let n = mem.bits(p + 8, 8) as u32;
+                let q = word(p);
+                let n = word(p + w) as u32;
                 self.list(mem, *elem, q, *stride, n)
             }
             Node::Vec { offset, buf } => self.render(mem, *buf, at(*offset)),
@@ -249,7 +260,7 @@ impl Types {
                 } else {
                     // `Heap(Buf<u8>)`.
                     let b = p + u64::from(fs[0]);
-                    (mem.bits(b, 8) as u64, mem.bits(b + 8, 8) as usize)
+                    (word(b), word(b + w) as usize)
                 };
                 format!("{:?}", String::from_utf8_lossy(&mem.bytes(bytes, n)))
             }
@@ -304,6 +315,7 @@ impl Types {
             w.node(n);
         }
         w.list(&self.dyns);
+        w.u32(self.word);
         w.0
     }
 
@@ -316,7 +328,8 @@ impl Types {
             nodes.push(r.node()?);
         }
         let dyns = r.list()?;
-        Some(Types { nodes, dyns })
+        let word = r.u32()?;
+        Some(Types { nodes, dyns, word })
     }
 }
 
@@ -659,6 +672,7 @@ mod tests {
                 Node::Bool,
             ],
             dyns: vec![],
+            word: 8,
         };
         let back = Types::decode(&types.encode()).expect("its own encoding");
         assert_eq!(back, types);

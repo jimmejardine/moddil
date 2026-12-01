@@ -1,4 +1,4 @@
-// covers: num.types.2, num.widen.1
+// covers: num.types.2, num.widen.1, num.lit.2, item.test.value.3
 
 fn length(n: u32) -> usize {
     n
@@ -17,11 +17,14 @@ fn signed(n: isize) -> int {
 }
 
 test "usize and isize are as wide as a pointer" {
-    let most: usize = 18446744073709551615;
-    most  // => 18446744073709551615
+    let all_ones: isize = -1;
+    let most = all_ones.wrap::<usize>();
+    most  // => 18446744073709551615 (on wasm32, 4294967295)
     ;
-    let least: isize = -9223372036854775808;
-    least  // => -9223372036854775808
+    let greatest = (most >> 1).wrap::<isize>();
+    greatest  // => 9223372036854775807 (on wasm32, 2147483647)
+    ;
+    -greatest - 1  // => -9223372036854775808 (on wasm32, -2147483648)
     ;
     let n: usize = 40;
     n + 2  // => 42
@@ -55,19 +58,34 @@ test "conversions" {
     n.truncate::<u8>()  // => 44
     ;
     let d: isize = -1;
-    d.wrap::<usize>()  // => 18446744073709551615
+    d.wrap::<usize>()  // => 18446744073709551615 (on wasm32, 4294967295)
     ;
     n.checked_add(1)  // => Some(301)
     ;
     n.count_ones()  // => 4
 }
 
-test "usize overflow traps at 64 bits" {
-    let most: usize = 18446744073709551615;
+test "usize overflow traps at its width" {
+    let all_ones: isize = -1;
+    let most = all_ones.wrap::<usize>();
     most + 1;  //~ trap
 }
 
 test "a usize below zero traps" {
     let n: usize = 1;
     n - 2;  //~ trap
+}
+
+test "a usize holds an address's worth" {
+    let big: u32 = 4000000000;
+    let n: usize = big;
+    n.checked_add(n)  // => Some(8000000000) (on wasm32, None)
+    ;
+    n.checked_mul(2)  // => Some(8000000000) (on wasm32, None)
+    ;
+    let b: u64 = 8000000000;
+    b.checked_to::<usize>()  // => Some(8000000000) (on wasm32, None)
+    ;
+    let small: isize = -5;
+    small.wrap::<usize>().truncate::<u8>()  // => 251
 }

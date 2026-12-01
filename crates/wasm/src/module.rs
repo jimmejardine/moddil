@@ -17,11 +17,12 @@ use std::collections::{HashMap, HashSet};
 
 use cranelift_codegen::control::ControlPlane;
 use cranelift_codegen::ir;
-use cranelift_codegen::isa::{OwnedTargetIsa, TargetIsa};
+use cranelift_codegen::isa::{OwnedTargetIsa, TargetFrontendConfig, TargetIsa};
 use cranelift_module::{
     DataDescription, DataId, FuncId, Init, Linkage, ModuleDeclarations, ModuleReloc,
     ModuleRelocTarget, ModuleResult,
 };
+use target_lexicon::PointerWidth;
 use wasm_encoder::{
     CodeSection, ConstExpr, DataSection, ElementSection, Elements, EntityType, ExportKind,
     ExportSection, Function, FunctionSection, GlobalSection, GlobalType, ImportSection,
@@ -310,9 +311,10 @@ impl WasmModule {
                     Op::I(i) => i.clone(),
                     Op::Call(g) => I::Call(index[g]),
                     Op::CallRuntime(name) => I::Call(rt_index[*name]),
-                    Op::FuncAddr(g) => I::I64Const(i64::from(index[g]) + 1),
-                    Op::DataAddr(d, off) => I::I64Const(
-                        i64::from(*data_at.get(d).ok_or("data declared but not defined")?) + off,
+                    Op::FuncAddr(g) => I::I32Const(index[g] as i32 + 1),
+                    Op::DataAddr(d, off) => I::I32Const(
+                        (i64::from(*data_at.get(d).ok_or("data declared but not defined")?) + off)
+                            as i32,
                     ),
                 };
                 f.instruction(&i);
@@ -329,10 +331,11 @@ impl WasmModule {
                 Init::Zeros { size } => vec![0; *size],
                 Init::Uninitialized => return Err("a data object without contents".to_string()),
             };
+            // An address is a 32-bit word (`num.types.2`).
             let mut write = |off: u32, v: u64| {
                 let o = off as usize;
-                if let Some(slot) = bytes.get_mut(o..o + 8) {
-                    slot.copy_from_slice(&v.to_le_bytes());
+                if let Some(slot) = bytes.get_mut(o..o + 4) {
+                    slot.copy_from_slice(&(v as u32).to_le_bytes());
                 }
             };
             for (off, fr) in &d.function_relocs {
@@ -459,10 +462,11 @@ pub fn shim() -> Vec<u8> {
     let mut m = Module::new();
     let mut ts = TypeSection::new();
     let (a, b) = (ValType::I32, ValType::I64);
-    // 0: the task code's type; 1: the glue's; 2: `moddil_call_task`'s; 3: `moddil_call_drop`'s.
-    ts.ty().function([b, b, b, b], [a]);
-    ts.ty().function([b], [a]);
-    ts.ty().function([b, b, b, a, a], [a]);
+    // 0: the task code's type (its captures, its argument, its result's room and its error's);
+    // 1: the glue's; 2: `moddil_call_task`'s; 3: `moddil_call_drop`'s.
+    ts.ty().function([a, b, a, a], [a]);
+    ts.ty().function([a], [a]);
+    ts.ty().function([a, a, b, a, a], [a]);
     ts.ty().function([a, a], [a]);
     m.section(&ts);
     let mut imports = ImportSection::new();
@@ -482,11 +486,8 @@ pub fn shim() -> Vec<u8> {
         I::LocalGet(1),
         I::LocalGet(2),
         I::LocalGet(3),
-        I::I64ExtendI32U,
         I::LocalGet(4),
-        I::I64ExtendI32U,
         I::LocalGet(0),
-        I::I32WrapI64,
         I::CallIndirect {
             type_index: 0,
             table_index: 0,
@@ -499,7 +500,6 @@ pub fn shim() -> Vec<u8> {
     let mut drop = Function::new([]);
     for i in [
         I::LocalGet(1),
-        I::I64ExtendI32U,
         I::LocalGet(0),
         I::CallIndirect {
             type_index: 1,
@@ -517,6 +517,15 @@ pub fn shim() -> Vec<u8> {
 impl cranelift_module::Module for WasmModule {
     fn isa(&self) -> &dyn TargetIsa {
         &*self.isa
+    }
+
+    /// The host's, but with wasm32's 32-bit pointers (`num.types.2`): the ISA only stands in
+    /// for a target here, as the IR is translated, not compiled.
+    fn target_config(&self) -> TargetFrontendConfig {
+        TargetFrontendConfig {
+            pointer_width: PointerWidth::U32,
+            ..self.isa.frontend_config()
+        }
     }
 
     fn declarations(&self) -> &ModuleDeclarations {
@@ -572,6 +581,13 @@ impl cranelift_module::Module for WasmModule {
                 }
             },
         };
+        // The lowering's IR for 32-bit pointers is checked as it is made, in a debug build: a
+        // word where an `int` is wanted would otherwise be translated as it is.
+        #[cfg(debug_assertions)]
+        if let Err(e) = cranelift_codegen::verify_function(&ctx.func, self.isa.flags()) {
+            self.problem = Some(format!("the lowering's IR does not verify: {e}"));
+            return Ok(());
+        }
         match clif::translate(&ctx.func, &mut answers) {
             Ok(body) => {
                 self.bodies.insert(func, body);

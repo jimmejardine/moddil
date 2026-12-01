@@ -17,7 +17,7 @@ impl Checker<'_> {
         match self.items.base(&t) {
             Ty::Num(crate::Num::U128) => Some((0, u128::MAX, "u128".to_string())),
             Ty::Num(n) if !n.is_float() => {
-                let (lo, hi) = n.int_range();
+                let (lo, hi) = n.literal_range();
                 Some((lo, hi.cast_unsigned(), n.name().to_string()))
             }
             _ if self.coerce(&Ty::Int, expected) => {

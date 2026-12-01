@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use cranelift_codegen::ir;
 use moddil_sema::{ItemTree, Shape as VariantShape, Ty};
 pub use moddil_show::Memory;
 use moddil_show::{Fields, Node, Pointee, Types, Variant};
@@ -47,13 +48,17 @@ fn tag(t: &Tag) -> moddil_show::Tag {
 }
 
 impl<'a> Show<'a> {
-    /// Showing the values of `items`'s types, `dyn_types` those `dyn` borrows point to.
-    pub fn new(items: &'a ItemTree, dyn_types: &'a [Ty]) -> Show<'a> {
+    /// Showing the values of `items`'s types, `dyn_types` those `dyn` borrows point to, on a
+    /// target whose pointers are `word`s.
+    pub fn new(items: &'a ItemTree, dyn_types: &'a [Ty], word: ir::Type) -> Show<'a> {
         Show {
             items,
-            layouts: Layouts::new(items),
+            layouts: Layouts::new(items, word),
             dyn_types,
-            types: Types::default(),
+            types: Types {
+                word: word.bytes(),
+                ..Types::default()
+            },
             index: HashMap::new(),
         }
     }
@@ -112,10 +117,13 @@ impl<'a> Show<'a> {
             Ty::Int => Node::Int,
             Ty::Bool => Node::Bool,
             Ty::Char => Node::Char,
-            Ty::Num(n) => Node::Num {
-                code: moddil_mir::num_code(Some(*n)),
-                bytes: n.bits() / 8,
-            },
+            Ty::Num(n) => {
+                let n = crate::lower::word_num(*n, self.layouts.word());
+                Node::Num {
+                    code: moddil_mir::num_code(Some(n)),
+                    bytes: n.bits() / 8,
+                }
+            }
             Ty::Ref(m, inner) => {
                 let to = match &**inner {
                     // Text is shown as itself, in quotes, as the interpreters show it.

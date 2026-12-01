@@ -134,6 +134,7 @@ impl<M: Module> Compiler<'_, M> {
         ty: &Ty,
     ) -> Result<(), String> {
         let l = self.layouts.of(ty)?;
+        let wb = self.layouts.word_bytes();
         let unsupported = || format!("a `{ty}` in a const's value");
         match (&l.shape, v) {
             (Shape::Empty, _) => {}
@@ -148,6 +149,19 @@ impl<M: Module> Compiler<'_, M> {
             (Shape::Scalar(t), v) => {
                 let bits = match v {
                     Frozen::Int(i) => *i as u64 as u128,
+                    // A `usize` or `isize` computed past what this target's word holds.
+                    Frozen::Num(n, bits) if n.is_pointer_sized() && t.bits() < 64 => {
+                        let v = *bits as u64;
+                        let fits = if n.is_signed() {
+                            i32::try_from(v as i64).is_ok()
+                        } else {
+                            u32::try_from(v).is_ok()
+                        };
+                        if !fits {
+                            return Err(format!("a `{}` constant, {v}, past 32 bits", n.name()));
+                        }
+                        *bits
+                    }
                     Frozen::Num(_, bits) => *bits,
                     Frozen::Bool(b) => u128::from(*b),
                     Frozen::Char(c) => u128::from(u32::from(*c)),
@@ -170,12 +184,12 @@ impl<M: Module> Compiler<'_, M> {
                 let array = Ty::array((**elem).clone(), Ty::Len(n as i64));
                 let d = self.pointee(w, *i, &array)?;
                 out.relocs.push((at, d));
-                out.put(at + 8, n as u128, 8);
+                out.put(at + wb, n as u128, wb as usize);
             }
             (Shape::Wide, Frozen::Str(s)) => {
                 let d = self.text_data(s)?;
                 out.relocs.push((at, d));
-                out.put(at + 8, s.len() as u128, 8);
+                out.put(at + wb, s.len() as u128, wb as usize);
             }
             (Shape::Buf(elem), Frozen::Buf(xs)) => {
                 let el = self.layouts.of(elem)?;
@@ -192,8 +206,8 @@ impl<M: Module> Compiler<'_, M> {
                     self.define_bytes(id, data, el.align)?;
                     out.relocs.push((at, id));
                 }
-                out.put(at + 8, xs.len() as u128, 8);
-                out.put(at + 16, xs.len() as u128, 8);
+                out.put(at + wb, xs.len() as u128, wb as usize);
+                out.put(at + 2 * wb, xs.len() as u128, wb as usize);
             }
             (Shape::Fields(fields), Frozen::Tuple(xs) | Frozen::Adt { fields: xs, .. }) => {
                 for ((off, t), x) in fields.clone().iter().zip(xs) {

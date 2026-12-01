@@ -1,6 +1,7 @@
 //! Layouts: how values of each type sit in memory (`specs/numerics.md`: Data layout).
 //!
-//! - **Scalars** have their own size and alignment; a borrow of a sized type is a pointer.
+//! - **Scalars** have their own size and alignment; a borrow of a sized type is a pointer, a
+//!   word: 8 bytes natively, 4 on wasm32, as `usize` and `isize` are (`num.types.2`).
 //! - **Tuples and structs** put their fields in order of alignment, largest first (ties in the
 //!   order declared), so there is as little padding as can be; the layout keeps each field's
 //!   offset by its declared index, which is what code and printing use.
@@ -10,7 +11,7 @@
 //!   U+10FFFF, a borrow's 0, an enum tag's unused values), so the other variants are stored as
 //!   those values and no tag is needed (`Option<&T>` is a pointer). Otherwise a tag, the smallest
 //!   integer that numbers the variants, comes first, then the largest payload.
-//! - **`Buf<T>`** is its memory's address, length and capacity; a closure is its captures.
+//! - **`Buf<T>`** is its memory's address, length and capacity, words; a closure is its captures.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -19,6 +20,11 @@ use cranelift_codegen::ir::{self, types};
 use moddil_sema::{ItemTree, Ty};
 
 use crate::lower::clif_type;
+
+/// A word on the native targets: a pointer, `usize` and `isize` are 64 bits.
+pub const NATIVE_WORD: ir::Type = types::I64;
+/// A word on wasm32: 32 bits.
+pub const WASM32_WORD: ir::Type = types::I32;
 
 /// Where a value's invalid values are: a scalar at `offset` of type `ty`, whose values from
 /// `first` (for `count` values) are never a valid value.
@@ -62,7 +68,8 @@ pub enum Shape {
     /// A scalar (a pointer included) of this Cranelift type.
     Scalar(ir::Type),
     /// A borrow of an unsized value: its address, then its length (`str`, `[T]`) or its
-    /// vtable (`dyn Trait`), two words; a `&[dyn Trait]` has its length, then its vtable.
+    /// vtable (`dyn Trait`), two words; a `&[dyn Trait]` has its length, then its vtable. A
+    /// length is a word, read as an `int`.
     Wide,
     /// A `Buf<T>`: its memory's address, its length and its capacity, three words; a
     /// `Buf<dyn Trait>` (a `Box<dyn Trait>`'s) has its vtable last, a fourth.
@@ -109,20 +116,32 @@ fn align_up(n: u32, a: u32) -> u32 {
     n.div_ceil(a) * a
 }
 
-/// Every type's layout, computed once. Native code and WASM modules use the same layouts: WASM
-/// keeps pointers as 8-byte words too.
+/// Every type's layout for a target whose pointers are `word`s (`I64` natively, `I32` on
+/// wasm32), computed once.
 pub struct Layouts<'a> {
     items: &'a ItemTree,
+    word: ir::Type,
     cache: HashMap<Ty, Arc<Layout>>,
 }
 
 impl<'a> Layouts<'a> {
-    /// The layouts, none computed yet.
-    pub fn new(items: &'a ItemTree) -> Self {
+    /// The layouts for pointers of type `word`, none computed yet.
+    pub fn new(items: &'a ItemTree, word: ir::Type) -> Self {
         Layouts {
             items,
+            word,
             cache: HashMap::new(),
         }
+    }
+
+    /// The type of a pointer, and of `usize` and `isize`.
+    pub fn word(&self) -> ir::Type {
+        self.word
+    }
+
+    /// How many bytes a word is.
+    pub fn word_bytes(&self) -> u32 {
+        self.word.bytes()
     }
 
     /// `ty`'s layout, or what about it is not compiled yet.
@@ -136,31 +155,32 @@ impl<'a> Layouts<'a> {
     }
 
     fn compute(&mut self, ty: &Ty) -> Result<Layout, String> {
+        let (word, w) = (self.word, self.word.bytes());
         match ty {
             Ty::Unit | Ty::Never => Ok(empty()),
             Ty::Ref(_, inner) => {
                 if matches!(**inner, Ty::Str | Ty::Slice(_) | Ty::Dyn(..)) {
                     let dyn_slice = matches!(&**inner, Ty::Slice(e) if matches!(**e, Ty::Dyn(..)));
                     return Ok(Layout {
-                        size: if dyn_slice { 24 } else { 16 },
-                        align: 8,
+                        size: if dyn_slice { 3 * w } else { 2 * w },
+                        align: w,
                         shape: Shape::Wide,
                         // The address is never null.
                         niche: Some(Niche {
                             offset: 0,
-                            ty: types::I64,
+                            ty: word,
                             first: 0,
                             count: 1,
                         }),
                     });
                 }
-                Ok(scalar(types::I64, Some((0, 1))))
+                Ok(scalar(word, Some((0, 1))))
             }
             // A C function pointer (`type.fnptr.1`): an address.
-            Ty::FnPtr(..) => Ok(scalar(types::I64, None)),
+            Ty::FnPtr(..) => Ok(scalar(word, None)),
             // A raw pointer to a sized value: an address, which may be anything.
             Ty::Ptr(_, inner) if !matches!(**inner, Ty::Str | Ty::Slice(_) | Ty::Dyn(..)) => {
-                Ok(scalar(types::I64, None))
+                Ok(scalar(word, None))
             }
             Ty::Bool => Ok(scalar(types::I8, Some((2, 254)))),
             Ty::Char => Ok(scalar(
@@ -198,16 +218,16 @@ impl<'a> Layouts<'a> {
             }
             Ty::Buf(elem) => Ok(Layout {
                 size: if matches!(**elem, Ty::Dyn(..)) {
-                    32
+                    4 * w
                 } else {
-                    24
+                    3 * w
                 },
-                align: 8,
+                align: w,
                 shape: Shape::Buf((**elem).clone()),
                 // The address is never null.
                 niche: Some(Niche {
                     offset: 0,
-                    ty: types::I64,
+                    ty: word,
                     first: 0,
                     count: 1,
                 }),
@@ -240,7 +260,7 @@ impl<'a> Layouts<'a> {
                     self.fields_in(&ts, c)
                 }
             }
-            t => match clif_type(t)? {
+            t => match clif_type(t, word)? {
                 Some(c) => Ok(scalar(c, None)),
                 None => Ok(empty()),
             },

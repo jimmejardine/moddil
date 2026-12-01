@@ -20,7 +20,7 @@ mod text;
 mod tree;
 
 pub use doc::{DocExample, doc_examples, doc_links};
-pub use expected::{Expected, expected};
+pub use expected::{Expected, Runner, expected};
 pub use kinds::SyntaxKind;
 pub use lexer::{Token, lex};
 pub use text::{SyntaxError, Tagged, TextRange, line_col};

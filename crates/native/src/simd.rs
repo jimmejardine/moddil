@@ -44,7 +44,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             return None;
         }
         let (t, n) = lane_type(args).ok()?;
-        let vt = vector::vector_of(clif_type(&t).ok()??)?;
+        let vt = vector::vector_of(clif_type(&t, self.ptr()).ok()??)?;
         let per = vt.lane_count() as usize;
         (n > 0 && n % per == 0).then_some((vt, n / per))
     }
@@ -338,7 +338,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         range: TextRange,
     ) -> Result<(), String> {
         let (t, n) = lane_type(targs)?;
-        let lt = clif_type(&t)?.ok_or("a lane without a value")?;
+        let lt = clif_type(&t, self.ptr())?.ok_or("a lane without a value")?;
         let size = lt.bytes() as i32;
         let at = |i: usize| i as i32 * size;
         let lanes = |this: &mut Self, base: ir::Value| -> Vec<ir::Value> {
@@ -543,6 +543,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     let j = self.b.ins().iadd_imm_s(r, i as i64);
                     let j = self.b.ins().urem(j, len);
                     let off = self.b.ins().imul_imm_s(j, i64::from(size));
+                    let off = self.word_of(off);
                     let p = self.b.ins().iadd(a, off);
                     let x = self.load_lane(lt, p, 0);
                     self.store_lane(x, dst, at(i));

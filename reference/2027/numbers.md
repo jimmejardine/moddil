@@ -20,7 +20,7 @@ binary64. Each is `Copy`, and has `Clone`, `PartialEq`, `PartialOrd`, `Display`,
 `Default` (zero); the integers are also `Eq` and `Ord`, the floats not, as NaN is unordered.
 
 **num.types.2** `usize` (unsigned) and `isize` (signed) are integers as wide as a pointer on the
-target: 64 bits on every target of this edition. They are for memory-level code and C's `size_t`
+target: 32 bits on wasm32, 64 on the native targets. They are for memory-level code and C's `size_t`
 and `ptrdiff_t` (**ffi.types.1**); `int` is the type of counts, lengths and indices. They have
 everything **num.types.1** gives the other integers, and their own conversions
 (**num.convert.1**).
@@ -33,6 +33,10 @@ annotation, a parameter, a field, an operand of another number), or else `int` f
 literal and `f64` for a fractional one (`1.5`, `2e-3`). An integer literal may be of any number
 type, a fractional one of a float type; there are no suffixes. An integer literal must fit its type
 (E0204); a fractional one is rounded to the nearest value of its type, once.
+
+**num.lit.2** A literal of type `usize` or `isize` must fit it at any pointer width, as a `u32`
+or an `i32` does (E0204), so a program means the same on every target: `usize`'s greatest value
+is `d.wrap::<usize>()` for an `isize` `d` of `-1`.
 
 **num.ops.1** The arithmetic operators (`+ - * / %`), the comparisons and, on the integers, the
 bitwise operators and shifts apply to two operands of one number type (E0201), giving that type.

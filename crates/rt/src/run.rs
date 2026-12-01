@@ -474,15 +474,16 @@ pub struct TaskSpec {
     pub drop: Option<DropFn>,
 }
 
-/// A task to start, as a WASM module writes it: eight words, as native code's, the code and the
-/// drop glue slots in the program's table (0 for none) and the captures an address.
+/// A task to start, as a WASM module writes it: as native code's, but the code and the drop
+/// glue slots in the program's table (0 for none), each a 32-bit word as the captures' address
+/// is.
 #[cfg(target_arch = "wasm32")]
 #[repr(C)]
 pub struct TaskSpec {
     /// Its code's slot.
     pub code: TaskFn,
     /// Its closure's captures, which it owns.
-    pub captures: u64,
+    pub captures: *mut u8,
     /// The captures' size.
     pub size: u64,
     /// The captures' alignment.
@@ -494,7 +495,7 @@ pub struct TaskSpec {
     /// How many bytes its error may have.
     pub err: u64,
     /// Its result's drop glue's slot, or 0.
-    pub drop: u64,
+    pub drop: u32,
 }
 
 /// A task as the baton starts it.

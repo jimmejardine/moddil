@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 
 use moddil_project::Project;
 use moddil_sema::{Database, Program};
-use moddil_syntax::{SyntaxKind, line_col};
+use moddil_syntax::{Runner, SyntaxKind, line_col};
 
 /// The edition the suite currently tests.
 pub const EDITION: &str = "2027";
@@ -46,6 +46,8 @@ pub struct Expectations {
     pub parallel: BTreeMap<Line, Vec<String>>,
     /// The `// =>` lines whose value's parts may come in any order under the parallel runtime.
     pub any_order: BTreeSet<Line>,
+    /// The values of `// =>` lines on wasm32, where they are others: `// => v (on wasm32, w)`.
+    pub wasm32: BTreeMap<Line, String>,
     /// `//~ E…` codes.
     pub diagnostics: BTreeSet<(Line, String)>,
     /// `//~ trap` lines.
@@ -127,6 +129,11 @@ pub trait Implementation: Sync {
     /// Whether it runs tasks in parallel, so that a `// =>` line may also have the values it
     /// lists `in parallel`.
     fn parallel(&self) -> bool {
+        false
+    }
+    /// Whether it runs wasm32 code, whose `usize` and `isize` are 32 bits wide, so that a `// =>`
+    /// line has the value it gives `on wasm32`.
+    fn wasm32(&self) -> bool {
         false
     }
 }
@@ -307,6 +314,10 @@ impl Implementation for Wasm {
         "wasm"
     }
 
+    fn wasm32(&self) -> bool {
+        true
+    }
+
     fn run(&self, loaded: &Loaded, checked: Option<Checked>) -> Outcome {
         self.run_if(loaded, checked).unwrap_or_default()
     }
@@ -473,6 +484,9 @@ fn read_comments(file: &str, text: &str, e: &mut Expectations) -> Result<(), Str
                 let also = x.also.iter().map(|a| a.to_string()).collect();
                 e.parallel.insert(at.clone(), also);
             }
+            if let Some(w) = x.wasm32 {
+                e.wasm32.insert(at.clone(), w.to_string());
+            }
             e.values.insert(at, x.value.to_string());
         } else if let Some(rest) = comment.strip_prefix("// covers:") {
             e.covers.extend(
@@ -542,12 +556,12 @@ fn is_code(w: &str) -> bool {
 
 /// Why an outcome does not meet its expectations; empty if it does.
 pub fn compare(expected: &Expectations, outcome: &Outcome) -> Vec<String> {
-    compare_in(expected, outcome, false)
+    compare_in(expected, outcome, Runner::default())
 }
 
-/// As [`compare`], for an implementation that runs tasks in parallel if `parallel`: a value may
-/// then also be one its line lists `in parallel`.
-pub fn compare_in(expected: &Expectations, outcome: &Outcome, parallel: bool) -> Vec<String> {
+/// As [`compare`], for an implementation that is `runner`: under the parallel runtime a value
+/// may also be one its line lists `in parallel`, and on wasm32 it is the one it gives for wasm32.
+pub fn compare_in(expected: &Expectations, outcome: &Outcome, runner: Runner) -> Vec<String> {
     let mut problems = Vec::new();
     // A file that expects diagnostics is only checked, so what it says of running would never
     // be checked.
@@ -591,9 +605,14 @@ pub fn compare_in(expected: &Expectations, outcome: &Outcome, parallel: bool) ->
                 .map(|a| a.iter().map(String::as_str).collect())
                 .unwrap_or_default(),
             any_order: expected.any_order.contains(line),
+            wasm32: expected.wasm32.get(line).map(String::as_str),
+        };
+        let value = match &x.wasm32 {
+            Some(w) if runner.wasm32 => w,
+            _ => value.as_str(),
         };
         for v in seen {
-            if !x.accepts(v, parallel) {
+            if !x.accepts(v, runner) {
                 problems.push(format!("{shown}: expected {value}, found {v}"));
             }
         }
@@ -884,7 +903,11 @@ fn run_test(repo: &Path, t: &Path, implementations: &[&dyn Implementation]) -> T
             continue;
         };
         r.ran.push(imp.name().to_string());
-        for p in compare_in(&expected, &outcome, imp.parallel()) {
+        let runner = Runner {
+            parallel: imp.parallel(),
+            wasm32: imp.wasm32(),
+        };
+        for p in compare_in(&expected, &outcome, runner) {
             r.failures.push(format!("{rel} ({}): {p}", imp.name()));
         }
     }
