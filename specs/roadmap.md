@@ -216,8 +216,7 @@ before and after (rc-heavy code, locks, tight loops): recorded, not gated.
   while one task runs at a time.
 - The runtime's state: `crates/rt`'s one mutex split, the scheduler state per worker; a
   thread-safe allocator with per-thread caches. (The allocation count already takes no lock, and
-  a lazy `const`'s value is computed by one task while the others wait.) A `const` whose
-  computing traps in an isolated scope leaves the others waiting for it.
+  a lazy `const`'s value is computed by one task while the others wait.)
 
 **P41. Testing the parallel runtime** (`crates/rt` tests and benches, `tools/ci.py`,
 `conformance`; L, its logic half before P38's first stage).

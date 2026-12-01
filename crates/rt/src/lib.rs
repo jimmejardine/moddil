@@ -108,6 +108,7 @@ pub fn set_observer(o: Option<Observer>) {
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_trap")]
 pub extern "C" fn trap(site: u32) -> u8 {
+    run::abandon_statics();
     run::record_trap(site, false)
 }
 
@@ -115,6 +116,7 @@ pub extern "C" fn trap(site: u32) -> u8 {
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_trap_tracked")]
 pub extern "C" fn trap_tracked(site: u32) -> u8 {
+    run::abandon_statics();
     run::record_trap(site, true)
 }
 
@@ -329,7 +331,7 @@ pub unsafe extern "C" fn static_begin(state: *mut u8) -> u8 {
     loop {
         match state.compare_exchange(0, 1, Ordering::Acquire, Ordering::Acquire) {
             Ok(_) => {
-                run::in_static(true);
+                run::static_begun(state.as_ptr());
                 return 1;
             }
             Err(2) => return 0,
@@ -348,7 +350,7 @@ pub unsafe extern "C" fn static_begin(state: *mut u8) -> u8 {
 #[unsafe(export_name = "moddil_rt_static_end")]
 pub unsafe extern "C" fn static_end(state: *mut u8) {
     use std::sync::atomic::{AtomicU8, Ordering};
-    run::in_static(false);
+    run::static_ended();
     // SAFETY: as the caller says.
     unsafe { AtomicU8::from_ptr(state) }.store(2, Ordering::Release);
 }
@@ -670,5 +672,22 @@ mod tests {
         assert_eq!(char_at_byte(s.as_ptr(), s.len() as u64, 3), 0x11_0000);
         assert_eq!(is_between(s.as_ptr(), s.len() as u64, 0, 3), 0);
         assert_eq!(str_cmp("a".as_ptr(), 1, "b".as_ptr(), 1), -1);
+    }
+
+    #[test]
+    #[allow(unsafe_code)]
+    fn a_const_whose_computing_traps_is_left_for_the_next_reader() {
+        let mut state = 0u8;
+        // SAFETY: `state` lives through the test and is used only through these calls.
+        unsafe {
+            assert_eq!(static_begin(&mut state), 1, "this task computes it");
+            // It traps: the value is not computed, and nothing waits for it.
+            run::abandon_statics();
+            assert_eq!(state, 0);
+            assert_eq!(static_begin(&mut state), 1, "the next reader computes it");
+            static_end(&mut state);
+            assert_eq!(state, 2);
+            assert_eq!(static_begin(&mut state), 0, "computed: read as it is");
+        }
     }
 }

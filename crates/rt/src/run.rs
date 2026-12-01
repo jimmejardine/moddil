@@ -76,17 +76,18 @@ thread_local! {
     pub(crate) static STACK: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
     /// The task this thread runs.
     static TASK: Cell<usize> = const { Cell::new(0) };
-    /// How many `const` items' values this thread is computing, one inside another: what they
-    /// allocate lives as long as the program, so it is not counted.
-    static IN_STATIC: Cell<u32> = const { Cell::new(0) };
+    /// The `const` items' values this thread's task is computing, one inside another, by the
+    /// address of each one's state byte: what they allocate lives as long as the program, so it
+    /// is not counted; and a trap leaves them not computed (see [`abandon_statics`]).
+    static COMPUTING: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
 }
 
 /// What a task keeps of its thread's state while another runs on the thread: its call sites,
-/// and how many `const` values it is computing.
+/// and the `const` values it is computing.
 #[derive(Default)]
 pub(crate) struct TaskLocals {
     stack: Vec<u32>,
-    in_static: u32,
+    computing: Vec<usize>,
 }
 
 /// The running task's [`TaskLocals`], taken from its thread.
@@ -94,7 +95,7 @@ pub(crate) struct TaskLocals {
 pub(crate) fn save_locals() -> TaskLocals {
     TaskLocals {
         stack: STACK.with(|s| std::mem::take(&mut *s.borrow_mut())),
-        in_static: IN_STATIC.with(|d| d.replace(0)),
+        computing: COMPUTING.with(|c| std::mem::take(&mut *c.borrow_mut())),
     }
 }
 
@@ -102,13 +103,13 @@ pub(crate) fn save_locals() -> TaskLocals {
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn restore_locals(l: TaskLocals) {
     STACK.with(|s| *s.borrow_mut() = l.stack);
-    IN_STATIC.with(|d| d.set(l.in_static));
+    COMPUTING.with(|c| *c.borrow_mut() = l.computing);
 }
 
 /// Counts `n` more allocations not yet freed (fewer, if negative), unless they are a `const`
 /// item's.
 pub(crate) fn count_live(n: i64) {
-    if IN_STATIC.with(Cell::get) == 0 {
+    if COMPUTING.with(|c| c.borrow().is_empty()) {
         CTX.with(|c| {
             c.borrow_mut()
                 .get_or_insert_with(new_ctx)
@@ -118,9 +119,28 @@ pub(crate) fn count_live(n: i64) {
     }
 }
 
-/// Before (`true`) and after a `const` item's value is computed.
-pub(crate) fn in_static(begin: bool) {
-    IN_STATIC.with(|d| d.set(if begin { d.get() + 1 } else { d.get() - 1 }));
+/// Before a `const` item's value is computed, by this task: its state byte's address.
+pub(crate) fn static_begun(state: *mut u8) {
+    COMPUTING.with(|c| c.borrow_mut().push(state as usize));
+}
+
+/// After the innermost value this task computes is computed.
+pub(crate) fn static_ended() {
+    COMPUTING.with(|c| c.borrow_mut().pop());
+}
+
+/// A trap in this task: the `const` values it was computing are left not computed, their state
+/// bytes 0 again, so a task that reads one later computes it itself, rather than wait for a
+/// computation that will never end (one trapping in an isolated scope, `task.isolate.1`).
+pub(crate) fn abandon_statics() {
+    use std::sync::atomic::AtomicU8;
+    let computing = COMPUTING.with(|c| std::mem::take(&mut *c.borrow_mut()));
+    for p in computing.into_iter().rev() {
+        #[allow(unsafe_code)]
+        // SAFETY: `static_begin` was given this state byte, in the static data of a `const`,
+        // which lives as long as the program; it is read and written only atomically.
+        unsafe { AtomicU8::from_ptr(p as *mut u8) }.store(0, Ordering::Release);
+    }
 }
 
 fn new_ctx() -> Arc<Ctx> {
