@@ -248,7 +248,8 @@ pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
             }
             Ok(_) => continue,
             Err(Stop::Trap(t)) if t.class == TrapClass::OutOfFuel => format!(
-                "evaluating `{}` when compiling takes more than {} steps (`#[fuel(n)]` allows                  more)",
+                "evaluating `{}` when compiling takes more than {} steps (`#[fuel(n)]` allows \
+                 more)",
                 f.name,
                 fuel_of(db, program, Item::Fn(i as u32))
             ),
@@ -311,7 +312,8 @@ pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
                     Code::E1004,
                     x.range,
                     format!(
-                        "evaluating this block when compiling takes more than {} steps                          (`#[fuel(n)]` allows more)",
+                        "evaluating this block when compiling takes more than {} steps \
+                         (`#[fuel(n)]` allows more)",
                         fuel_of(db, program, item)
                     ),
                 ),

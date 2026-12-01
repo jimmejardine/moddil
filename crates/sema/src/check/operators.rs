@@ -202,7 +202,8 @@ impl Checker<'_> {
                     Code::E0205,
                     range,
                     format!(
-                        "`{sym}` is not defined for `{t}`: what it borrows is not `Copy`, so                          reading it would move it out of the borrow"
+                        "`{sym}` is not defined for `{t}`: what it borrows is not `Copy`, so \
+                         reading it would move it out of the borrow"
                     ),
                 );
                 Ty::Error
@@ -298,7 +299,8 @@ impl Checker<'_> {
                     Code::E0205,
                     range,
                     format!(
-                        "`{}` is not defined for `{lt}`: what it borrows is not `Copy`, so                          reading it would move it out of the borrow",
+                        "`{}` is not defined for `{lt}`: what it borrows is not `Copy`, so \
+                         reading it would move it out of the borrow",
                         op.symbol()
                     ),
                 );

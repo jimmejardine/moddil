@@ -225,7 +225,8 @@ impl Checker<'_> {
                             self.report(
                                 Code::E0218,
                                 range,
-                                "a raw pointer is dereferenced only in an `unsafe(\"why\") { … }`                                  block",
+                                "a raw pointer is dereferenced only in an `unsafe(\"why\") { … }` \
+                                 block",
                             );
                         }
                         (*t).clone()
@@ -655,7 +656,8 @@ impl Checker<'_> {
                             Code::E0205,
                             range,
                             format!(
-                                "a field of `{s}`'s value cannot be {what}: `{s}` does not                                  implement `DerefMut`"
+                                "a field of `{s}`'s value cannot be {what}: `{s}` does not \
+                                 implement `DerefMut`"
                             ),
                         );
                         return;

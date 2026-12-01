@@ -200,7 +200,8 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
                 Code::E1002,
                 sig.name_range,
                 format!(
-                    "`{}` runs when compiling, so it can have no effect (an error it fails with                      there is a compile error)",
+                    "`{}` runs when compiling, so it can have no effect (an error it fails with \
+                     there is a compile error)",
                     sig.name
                 ),
             ));

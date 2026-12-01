@@ -373,7 +373,8 @@ pub(crate) fn resolve_type(t: &ast::Type, scope: &Scope, diags: &mut Vec<Diagnos
             diags.push(Diagnostic::error(
                 Code::E1006,
                 range,
-                "`type` is the type of a derive function's parameter only                  (`const fn f(t: type) -> Impl<Tr>`)",
+                "`type` is the type of a derive function's parameter only \
+                 (`const fn f(t: type) -> Impl<Tr>`)",
             ));
             Ty::Error
         }

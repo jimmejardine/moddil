@@ -557,7 +557,8 @@ impl<'a> Checker<'a> {
                 Code::E0301,
                 span,
                 format!(
-                    "{what} may already have a value, and it is not declared `mut`, so it cannot                      be assigned again"
+                    "{what} may already have a value, and it is not declared `mut`, so it cannot \
+                     be assigned again"
                 ),
             ));
         }
@@ -572,7 +573,8 @@ impl<'a> Checker<'a> {
                 Code::E0315,
                 span,
                 format!(
-                    "{what} is an element of an array or slice, which cannot be moved out of                      (it is not `Copy`): swap or clone it instead"
+                    "{what} is an element of an array or slice, which cannot be moved out of \
+                     (it is not `Copy`): swap or clone it instead"
                 ),
             ));
         } else if kind == Access::Move && place.is_indirect() && self.statics.contains(&place.local)
