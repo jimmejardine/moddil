@@ -350,6 +350,10 @@ impl Memory {
             &s.frames[ptr.task][ptr.frame].vars[ptr.slot].1
         };
         for &i in &ptr.path {
+            // A refined value's parts are its base's (`refine.base.1`).
+            while let Value::Refined(_, inner) = v {
+                v = inner;
+            }
             v = match v {
                 Value::Tuple(xs)
                 | Value::Array(xs)
@@ -357,6 +361,11 @@ impl Memory {
                 | Value::Adt { fields: xs, .. } => &xs[i],
                 _ => unreachable!("a checked field"),
             };
+        }
+        if ptr.span.is_some() {
+            while let Value::Refined(_, inner) = v {
+                v = inner;
+            }
         }
         // Part of an array (`expr.slice.1`).
         if let Some((start, n)) = ptr.span {
@@ -380,6 +389,9 @@ impl Memory {
             &mut s.frames[ptr.task][ptr.frame].vars[ptr.slot].1
         };
         for &i in &ptr.path {
+            while let Value::Refined(_, inner) = v {
+                v = inner;
+            }
             v = match v {
                 Value::Tuple(xs)
                 | Value::Array(xs)
@@ -387,6 +399,11 @@ impl Memory {
                 | Value::Adt { fields: xs, .. } => &mut xs[i],
                 _ => unreachable!("a checked field"),
             };
+        }
+        if ptr.span.is_some() {
+            while let Value::Refined(_, inner) = v {
+                v = inner;
+            }
         }
         // Part of an array: its elements are replaced.
         if let Some((start, n)) = ptr.span {

@@ -16,25 +16,25 @@ pub(crate) fn check_impls(tree: &ItemTree) -> Vec<Found> {
     let drop = tree.lang("Drop");
     for imp in &tree.impls {
         let push = |found: &mut Vec<_>, d: Diagnostic| found.push((imp.src, imp.origin, d));
-        // A refined type has its base's methods and traits, and impls of its own of traits its
-        // base does not implement (`refine.trait.2`); no methods of its own, for now.
-        if let Ty::Refined(_, name) = &imp.self_ty {
-            let base = tree.base(&imp.self_ty);
-            let why = match &imp.trait_ref {
-                None => Some(format!(
-                    "`{name}` has the methods of its base, and none of its own, for now: define a \
-                     trait for them instead"
-                )),
-                Some(tr)
-                    if Solver::new(tree, &imp.generics.preds).implements(&base, tr)
-                        != Answer::No =>
-                {
-                    Some(format!(
-                        "`{name}` has its base's `{}`, so it cannot have one of its own",
-                        tr.name
-                    ))
-                }
-                Some(_) => None,
+        // A refinement's own methods and impls are written beside it (`refine.own.1`): in the
+        // source that declares it. Its own `new` would hide the built-in one.
+        if let Ty::Refined(t, name) = &imp.self_ty {
+            let def = &tree.types[*t as usize];
+            let why = if def.src != imp.src {
+                Some(format!(
+                    "methods and impls of `{name}` are written where it is declared; define a                      trait for them instead"
+                ))
+            } else if imp.trait_ref.is_none()
+                && imp
+                    .methods
+                    .iter()
+                    .any(|&f| tree.fns[f as usize].name == "new")
+            {
+                Some(format!(
+                    "`{name}::new` is the refinement's own (`refine.new.1`): name this                      function otherwise"
+                ))
+            } else {
+                None
             };
             if let Some(why) = why {
                 push(&mut found, Diagnostic::error(Code::E0414, imp.range, why));
@@ -80,6 +80,8 @@ pub(crate) fn check_impls(tree: &ItemTree) -> Vec<Found> {
             // Inherent impls: only for the file's own structs and enums.
             match imp.self_ty.adt() {
                 Some(a) if tree.adts[a as usize].src == imp.src => {}
+                // A refinement's, checked above.
+                None if matches!(imp.self_ty, Ty::Refined(..)) => {}
                 Some(_) | None if imp.self_ty == Ty::Error => {}
                 // The prelude gives the built-in types their methods.
                 None if imp.src == Src::Prelude

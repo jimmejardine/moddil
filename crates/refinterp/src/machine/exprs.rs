@@ -1105,7 +1105,8 @@ impl Machine<'_> {
             k => {
                 let a = self.eval(&l)?;
                 let b = self.eval(&r)?;
-                let (a, b) = (self.read_through(a), self.read_through(b));
+                // A refined value's operators are its base's (`refine.base.1`).
+                let (a, b) = (self.read_through(a).plain(), self.read_through(b).plain());
                 // Quantities (`unit.op.*`), in the unit a type gives a sum, if it does.
                 if matches!(a, Value::Quantity(..)) || matches!(b, Value::Quantity(..)) {
                     let target = match self.sum_unit.take() {
@@ -1192,7 +1193,10 @@ impl Machine<'_> {
         let mut prev = self.compared(first)?;
         for (op, x) in rest {
             let cur = self.compared(x)?;
-            let (a, b) = (self.memory.load(&prev), self.memory.load(&cur));
+            let (a, b) = (
+                self.memory.load(&prev).plain(),
+                self.memory.load(&cur).plain(),
+            );
             // Quantities compare in one unit (`unit.op.add.1`).
             let (a, b) = self.compared_numbers(a, b, range)?;
             let texts = (text::text_of(self, &a), text::text_of(self, &b));

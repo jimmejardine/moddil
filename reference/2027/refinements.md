@@ -17,8 +17,8 @@ a refinement is not generic, for now.
 **refine.base.1** An `X` is used as its base: it converts to `T` where a `T` is expected (and a
 `&X` to a `&T`), the base's
 methods and operators apply to it and give values of the base (`p + 1` is an `int`), and it has
-every trait its base has. A refined type has no impls of its own, for now (E0414). An `X` is not
-made from a `T` by conversion (E0201): only as the rules below say.
+every trait its base has, unless it has an impl of its own of it (**refine.own.1**). An `X` is
+not made from a `T` by conversion (E0201): only as the rules below say.
 
 **refine.new.1** `X::new(v)` is `v` as an `X` if `p` holds for it, and otherwise fails with the
 prelude's `RefinementError { ty, clause, value }`: `X`'s name, `p` as written, and `v` as its
@@ -31,9 +31,16 @@ prelude's `RefinementError { ty, clause, value }`: `X`'s name, `p` as written, a
 a refined type: `fn make<T: Refined>(v: T::Base) -> T with fail(RefinementError) { T::refine(v)? }`.
 Nothing else implements it, and an impl of it is an error (E0406).
 
-**refine.trait.2** A refinement may implement a trait its base does not (`impl Display for
-Port`): its values then have that impl's methods, as well as the base's. Implementing a trait its
-base implements, or writing methods of its own (`impl Port { … }`), is an error (E0414), for now.
+**refine.trait.2** A refinement may implement a trait its base does not (`impl Named for
+Weekday`): its values then have that impl's methods, as well as the base's.
+
+**refine.own.1** A refinement may have methods and functions of its own (`impl Port { fn
+is_dynamic(self) -> bool { … } }`, called `p.is_dynamic()` and `Port::f()`), and its own impl of
+a trait its base implements (`impl Display for Port`). They are written in the file that declares
+it (E0414). Its own come first: a method or trait its own impls have is theirs for a value of the
+refinement, `fmt"{p}"` and generic code with `T` the refinement included, and its base's for the
+same value as the base (`let n: int = p`). An own function may not be called `new`, which is the
+refinement's (`refine.new.1`; E0414).
 
 **refine.lit.1** A literal where an `X` is expected (a `let`'s type, a parameter, a function's
 result) is an `X`, and compiling checks that `p` holds for it (E1101).

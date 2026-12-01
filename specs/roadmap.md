@@ -35,8 +35,8 @@ Python teams and backend teams come before the browser
 
 **P8. The trait system** (`crates/sema`, `crates/syntax` and the grammar, the prelude, both
 interpreters; L)
-- A generic refinement, bounds on an alias's type parameters, a refinement's methods of its own
-  and its own impl of a trait its base has (E0414), and a refinement whose base holds a borrow.
+- A generic refinement, bounds on an alias's type parameters, and a refinement whose base holds
+  a borrow.
 - An `impl Trait` result in a trait's method, one whose hidden type holds a borrow or a closure,
   and recursion between functions that return one.
 

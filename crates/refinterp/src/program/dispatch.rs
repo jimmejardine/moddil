@@ -10,6 +10,10 @@ impl Program {
     /// Whether values of kind `head` implement trait `name`: by an impl, a derive, or (for
     /// `Clone` and `Copy`) built in.
     pub(crate) fn implements(&self, head: &Head, name: &str) -> bool {
+        // A refinement's impls of its own, then its base's (`refine.own.1`).
+        if let Head::Refined(_, base) = head {
+            return self.owns(head, name) || self.implements(base, name);
+        }
         // A borrow of a `Buf` is a slice too.
         if *head == Head::Buf && self.implements(&Head::Array, name) {
             return true;
@@ -45,6 +49,11 @@ impl Program {
     /// chosen (`expr.method.1`): an inherent impl's, then a trait's (from an impl, a derive, or
     /// the trait's default).
     pub(crate) fn methods(&self, head: &Head, name: &str) -> Vec<Method> {
+        if let Head::Refined(_, base) = head {
+            let mut out = self.own_methods(head, name);
+            out.extend(self.methods(base, name));
+            return out;
+        }
         if *head == Head::Buf {
             let mut out = self.methods_of(head, name);
             out.extend(self.methods_of(&Head::Array, name));
@@ -56,8 +65,44 @@ impl Program {
     /// The functions called `name` that a type `head` has, as `Type::name` names them: one
     /// without `self` first, if a method shares its name (`item.impl.same-name.1`).
     pub(crate) fn type_fns(&self, head: &Head, name: &str) -> Vec<Method> {
-        let mut out = self.methods_of(head, &format!("{name} fn"));
+        let mut out = match head {
+            Head::Refined(..) => self.own_methods(head, &format!("{name} fn")),
+            _ => self.methods_of(head, &format!("{name} fn")),
+        };
         out.extend(self.methods(head, name));
+        out
+    }
+
+    /// Whether refinement `head` has an impl of its own of trait `name`.
+    fn owns(&self, head: &Head, name: &str) -> bool {
+        self.impls
+            .iter()
+            .any(|i| i.head == *head && i.trait_.as_deref() == Some(name))
+    }
+
+    /// The methods called `name` of refinement `head`'s own impls: its inherent ones, then its
+    /// traits' (an impl's, or the trait's default).
+    fn own_methods(&self, head: &Head, name: &str) -> Vec<Method> {
+        let mut out = Vec::new();
+        for traits in [false, true] {
+            for (k, i) in self.impls.iter().enumerate() {
+                if i.trait_.is_some() == traits
+                    && i.head == *head
+                    && let Some(f) = i.methods.get(name)
+                {
+                    out.push(Method::Code(f.clone(), Some(k)));
+                }
+            }
+        }
+        for (tname, t) in &self.traits {
+            if let Some(f) = t.methods.get(name)
+                && f.node.body().is_some()
+                && self.owns(head, tname)
+                && !out.iter().any(|m| matches!(m, Method::Code(_, Some(k)) if self.impls[*k].trait_.as_deref() == Some(tname)))
+            {
+                out.push(Method::Code(f.clone(), None));
+            }
+        }
         out
     }
 
@@ -115,6 +160,12 @@ impl Program {
 
     /// The method called `name` of trait `tr` for values of kind `head`.
     pub(crate) fn trait_method(&self, tr: &str, head: &Head, name: &str) -> Option<Method> {
+        if let Head::Refined(_, base) = head {
+            if self.owns(head, tr) {
+                return self.trait_method_of(tr, head, name);
+            }
+            return self.trait_method(tr, base, name);
+        }
         if *head == Head::Buf {
             return self
                 .trait_method_of(tr, head, name)
@@ -134,6 +185,11 @@ impl Program {
         name: &str,
         arg: &Head,
     ) -> Option<Method> {
+        if let Head::Refined(_, base) = head
+            && !self.owns(head, tr)
+        {
+            return self.trait_method_by_arg(tr, base, name, arg);
+        }
         for (k, i) in self.impls.iter().enumerate() {
             if i.trait_.as_deref() != Some(tr) || i.head != *head {
                 continue;

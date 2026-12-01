@@ -139,6 +139,8 @@ impl Machine<'_> {
     /// (`num.lit.1`), and a `&String` where a `&str` is written is its text
     /// (`text.coerce.1`), as the prelude's `as_str` gives it.
     pub(super) fn typed(&mut self, v: Value, ty: Option<&ast::Type>) -> Value {
+        let module = self.memory.module();
+        let v = self.as_written(v, ty, module);
         // A `Simd` whose lane count the type gives (`simd.make.1`).
         if let Some(t) = ty
             && let Value::Adt { ty: k, .. } = &v
@@ -187,6 +189,36 @@ impl Machine<'_> {
             };
         }
         crate::num::typed(v, ty)
+    }
+
+    /// `v` as its base's value, if it is a refined one or a borrow of one: a borrow then of a
+    /// copy, as a built-in function only reads it.
+    fn unrefined(&mut self, v: Value) -> Value {
+        match v {
+            Value::Refined(_, v) => *v,
+            Value::Ref(p, m) => match self.memory.load(&p) {
+                Value::Refined(_, x) if !m => Value::Ref(self.memory.temp(*x), false),
+                _ => Value::Ref(p, m),
+            },
+            v => v,
+        }
+    }
+
+    /// `v` where type `ty` (of module `module`) is written: a value of a refinement with impls of
+    /// its own, if `ty` names one, which its methods are told by (`refine.own.1`); its base's,
+    /// if `ty` names another type (`refine.base.1`); as it is where `ty` is a type parameter.
+    pub(super) fn as_written(&self, v: Value, ty: Option<&ast::Type>, module: usize) -> Value {
+        let Some(ty) = ty else { return v };
+        if matches!(v, Value::Ref(..)) {
+            return v;
+        }
+        match self.program.head_in(module, ty) {
+            Head::Refined(k, _) => Value::Refined(k, Box::new(v.plain())),
+            // A type parameter, or a type this does not know: as it is.
+            Head::Adt(k) if !self.program.adts.contains_key(&k) => v,
+            Head::Unit | Head::Closure | Head::Ref | Head::Len(_) | Head::Units(_) => v,
+            _ => v.plain(),
+        }
     }
 
     /// The text of the `String` `v` points to (through any borrows), as its `as_str` gives it,
@@ -631,6 +663,15 @@ impl Machine<'_> {
         args: &[Value],
         range: moddil_syntax::TextRange,
     ) -> Eval {
+        // A built-in function sees a refined value as its base's (`refine.base.1`).
+        if let Head::Refined(_, base) = head {
+            let args: Vec<Value> = args.iter().map(|a| self.unrefined(a.clone())).collect();
+            return self.intrinsic(f, base, &args, range);
+        }
+        if args.iter().any(|a| matches!(a, Value::Refined(..))) {
+            let args: Vec<Value> = args.iter().map(|a| self.unrefined(a.clone())).collect();
+            return self.intrinsic(f, head, &args, range);
+        }
         let name = f.node.name().map(|n| n.text()).unwrap_or_default();
         // The `core` mod's `os` module (`os.1`): a test has no OS.
         if f.module as usize == self.program.core_os {

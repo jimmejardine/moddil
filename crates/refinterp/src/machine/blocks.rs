@@ -207,6 +207,18 @@ impl Machine<'_> {
                 };
                 Src::Place(self.memory.temp(v), false)
             }
+            // A refinement with impls of its own: its value is told from its base's
+            // (`refine.own.1`).
+            Some(t)
+                if matches!(
+                    self.program.head_in(self.memory.module(), &t),
+                    crate::value::Head::Refined(..)
+                ) =>
+            {
+                let v = self.eval(&init)?;
+                let v = self.typed(v, Some(&t));
+                Src::Place(self.memory.temp(v), false)
+            }
             // A number where a `Wrapping<T>` is written, wrapped (`num.wrap.3`).
             Some(t) if t.syntax().text().to_string().starts_with("Wrapping<") => {
                 let v = self.eval(&init)?;

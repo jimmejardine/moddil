@@ -42,6 +42,10 @@ pub(crate) enum Value {
     Alias(Pointer),
     /// A quantity (`unit.type.1`): a number, and its unit.
     Quantity(Box<Value>, std::sync::Arc<crate::units::DynUnit>),
+    /// A value of a refinement with methods or impls of its own (`refine.own.1`): the
+    /// refinement's key, and the value of its base. Only its methods are told from the base's
+    /// by it: everything else sees the base's value ([`Value::plain`]).
+    Refined(String, Box<Value>),
 }
 
 /// A closure value (`expr.closure.1`): its expression, the variables in scope where it was
@@ -102,6 +106,9 @@ pub(crate) enum Head {
     Buf,
     Ref,
     Adt(String),
+    /// A refinement with methods or impls of its own, and its base's kind: its own impls come
+    /// first, then its base's (`refine.own.1`).
+    Refined(String, Box<Head>),
     Closure,
     /// The argument of a unit parameter (`unit.param.1`): a unit.
     Units(crate::units::DynUnit),
@@ -128,6 +135,15 @@ impl Value {
             Value::Adt { ty, .. } => Head::Adt(ty.clone()),
             // A quantity's methods are its number's (`unit.method.1`).
             Value::Quantity(v, _) => v.head(),
+            Value::Refined(k, v) => Head::Refined(k.clone(), Box::new(v.head())),
+        }
+    }
+
+    /// The value as its base's, if it is a refinement's (`refine.base.1`).
+    pub(crate) fn plain(self) -> Value {
+        match self {
+            Value::Refined(_, v) => *v,
+            v => v,
         }
     }
 }

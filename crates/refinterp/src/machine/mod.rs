@@ -305,6 +305,8 @@ impl Machine<'_> {
 
     fn field_index(&self, v: &Value, name: &str) -> usize {
         match v {
+            // A refined value's fields are its base's (`refine.base.1`).
+            Value::Refined(_, v) => self.field_index(v, name),
             Value::Tuple(_) => name.parse().expect("a tuple index"),
             // What a tagged literal's `read` gives: its fields by name (`comptime.tag.fields.1`).
             Value::Adt { ty, variant, .. } if ty == FIELDS => variant

@@ -214,6 +214,9 @@ pub(crate) struct Program {
     pub(crate) consts: HashMap<String, (ast::Expr, usize)>,
     /// The `type` items, by key (`refine.1`).
     pub(crate) types: HashMap<String, TypeInfo>,
+    /// The refinements with methods or impls of their own (`refine.own.1`): their values are
+    /// told from their base's.
+    pub(crate) own: std::collections::HashSet<String>,
     /// The `unit` and `dimension` items, by key (`unit.decl.1`), with their modules; the units
     /// in the order they are declared.
     pub(crate) unit_items: HashMap<String, (SyntaxNode, usize)>,
@@ -248,6 +251,7 @@ impl Program {
             fns: HashMap::new(),
             consts: HashMap::new(),
             types: HashMap::new(),
+            own: std::collections::HashSet::new(),
             unit_items: HashMap::new(),
             dim_items: HashMap::new(),
             unit_order: Vec::new(),
@@ -379,7 +383,17 @@ impl Program {
             }
             p.roots.push(root);
         }
-        // Now every name is known: what each impl is for, and of which trait.
+        // Now every name is known: the refinements impls are written for, then what each impl
+        // is for, and of which trait.
+        for i in 0..p.impls.len() {
+            let module = p.impls[i].module as usize;
+            let path = type_path(p.impls[i].self_ty.syntax());
+            if let Some((Def::Item(k), _)) = p.resolve(module, &path)
+                && p.types.get(&k).is_some_and(|t| t.pred.is_some())
+            {
+                p.own.insert(k);
+            }
+        }
         for i in 0..p.impls.len() {
             let module = p.impls[i].module as usize;
             let head = p.head_in(module, &p.impls[i].self_ty);
@@ -668,10 +682,16 @@ impl Program {
                     ["str"] => Head::Str,
                     ["Buf"] => Head::Buf,
                     _ => match self.resolve(module, &path) {
-                        // A refined value is its base's, and an alias names its type.
+                        // A refined value is its base's, but for a refinement with impls of
+                        // its own; and an alias names its type.
                         Some((Def::Item(k), _)) if self.types.contains_key(&k) => {
                             let t = &self.types[&k];
-                            self.head_in(t.module, &t.ty)
+                            let base = self.head_in(t.module, &t.ty);
+                            if self.own.contains(&k) {
+                                Head::Refined(k, Box::new(base))
+                            } else {
+                                base
+                            }
                         }
                         Some((Def::Item(k), _)) => Head::Adt(k),
                         _ => Head::Adt(path.join("::")),
@@ -1174,6 +1194,8 @@ impl Program {
     /// borrows among them as what they point to).
     pub(crate) fn render_with(&self, v: &Value, part: &dyn Fn(&Value) -> String) -> String {
         match v {
+            // As its base's value (`refine.base.1`).
+            Value::Refined(_, v) => self.render_with(v, part),
             Value::Int(i) => i.to_string(),
             Value::Num(k, bits) => crate::num::text(*k, *bits),
             v @ (Value::FloatLit(_) | Value::BigLit(_) | Value::HugeLit(_)) => {

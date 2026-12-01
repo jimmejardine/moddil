@@ -164,6 +164,11 @@ impl Lowerer<'_> {
                 let def = &self.items.types[t as usize];
                 match &def.refinement {
                     Some(r) if item.name == "new" => Some(Resolved::Fn(r.new, Vec::new())),
+                    // A function of its own (`refine.own.1`).
+                    Some(_) => {
+                        let ty = Ty::Refined(t, def.name.as_str().into());
+                        self.of_type(ty, item)
+                    }
                     _ => {
                         let name = def.name.clone();
                         self.report(

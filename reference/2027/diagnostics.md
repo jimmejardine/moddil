@@ -96,7 +96,7 @@ and a code never changes meaning.
 | E0411 | A destructor that is not for the impl's own type and all its type arguments, has bounds, or is for a `Copy` type | [own.drop.destructor.1](ownership.md), [own.copy.derive.1](ownership.md) |
 | E0412 | A call of a destructor | [own.drop.destructor.1](ownership.md) |
 | E0413 | An associated type or function that does not exist | [generic.assoc.1](generics.md) |
-| E0414 | Methods added to a type not declared in the module | [item.impl.1](items/impls.md) |
+| E0414 | Methods added to a type not declared in the module, or a refinement's impl not written beside it, or its own `new` | [item.impl.1](items/impls.md), [refine.own.1](refinements.md) |
 | E0415 | An impl's type parameter that neither its type nor its trait uses | [item.impl.coherence.1](items/impls.md) |
 | E0501 | An error with nowhere to go: an unmarked call that can fail, or an error where nothing can fail | [err.question.1](errors.md), [err.set.1](errors.md), [err.entry.1](errors.md), [stmt.defer.1](statements.md), [attr.around.body.1](attributes.md), [expr.for.3](expressions/loops.md) |
 | E0502 | An error that the function's `with fail(…)` does not list, or a closure parameter's errors that a bound takes leaving the function | [err.set.1](errors.md), [expr.closure.fails.2](expressions/closures.md) |

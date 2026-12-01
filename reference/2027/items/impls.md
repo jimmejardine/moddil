@@ -11,8 +11,8 @@ impl Shape for Square {
 }
 ```
 
-**item.impl.1** `impl Type { … }` adds functions to a struct or enum declared in the same module
-(E0414 for other types): **methods**, whose first parameter is `self`, `&self` or `&mut self`
+**item.impl.1** `impl Type { … }` adds functions to a struct or enum declared in the same module,
+or to a refinement declared in the same file (**refine.own.1**; E0414 for other types): **methods**, whose first parameter is `self`, `&self` or `&mut self`
 (taking the value, a shared borrow or an exclusive borrow of it), and functions without `self`. In
 the impl, `Self` is `Type`. A type's inherent functions have distinct names (E0103), but for
 **item.impl.same-name.1**.

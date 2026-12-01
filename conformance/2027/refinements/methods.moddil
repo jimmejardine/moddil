@@ -1,0 +1,94 @@
+// covers: refine.own.1, refine.trait.2, refine.base.1
+
+type Port = int where self >= 1024;
+
+// Methods of its own (`refine.own.1`).
+impl Port {
+    fn is_dynamic(self) -> bool {
+        self >= 49152
+    }
+
+    fn next(self) -> Option<Port> {
+        try { Some(Port::new(self + 1)?) } catch {
+            _ => None,
+        }
+    }
+
+    fn default_http() -> Port {
+        8080
+    }
+}
+
+// Its own `Display`, though its base has one: a port is shown with its colon.
+impl Display for Port {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        let n: int = *self;
+        out.write_str(&fmt":{n}");
+    }
+}
+
+fn shown<T: Display>(x: &T) -> String {
+    x.to_string()
+}
+
+fn plain(n: int) -> String {
+    fmt"{n}"
+}
+
+test "a refinement's own methods" {
+    let p = Port::new(50000) ?! "a port";
+    p.is_dynamic()  // => true
+    ;
+    Port::default_http().is_dynamic()  // => false
+    ;
+    p.next().map(|q| q + 0)  // => Some(50001)
+    ;
+    p + 1  // => 50001
+}
+
+test "its own impl of a trait its base has comes first" {
+    let p: Port = 8080;
+    fmt"{p}"  // => ":8080"
+    ;
+    shown(&p)  // => ":8080"
+    ;
+    // As its base, it is shown as its base is.
+    plain(p)  // => "8080"
+    ;
+    let n: int = p;
+    shown(&n)  // => "8080"
+}
+
+type Word = String where self.len() > 0 && self.len() <= 8;
+
+impl Word {
+    fn initial(&self) -> char {
+        self.chars().next() ?! "a word is not empty"
+    }
+
+    fn shouted(&self) -> String {
+        fmt"{self.to_uppercase()}!"
+    }
+}
+
+fn first_word(s: String) -> Option<Word> {
+    match s {
+        w: Word => Some(w),
+        _       => None,
+    }
+}
+
+test "a refinement of a struct has its base's methods and its own" {
+    let w = Word::new("moddil".to_string()) ?! "a word";
+    w.initial()  // => 'm'
+    ;
+    w.shouted()  // => "MODDIL!"
+    ;
+    w.len()  // => 6
+    ;
+    w == "moddil".to_string()  // => true
+    ;
+    first_word("hi".to_string()).map(|x| x.initial())  // => Some('h')
+    ;
+    first_word("a sentence".to_string()).is_none()  // => true
+}

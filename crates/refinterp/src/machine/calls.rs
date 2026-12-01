@@ -289,6 +289,10 @@ impl Machine<'_> {
     /// `RefinementError { ty, clause, value }`.
     pub(super) fn refine(&mut self, key: &str, v: Value, range: TextRange) -> Eval {
         if self.holds(key, &v, range)? {
+            // Told from its base's, if it has impls of its own (`refine.own.1`).
+            if self.program.own.contains(key) {
+                return Ok(Value::Refined(key.to_string(), Box::new(v.plain())));
+            }
             return Ok(v);
         }
         let t = self.program.types[key].clone();
@@ -747,6 +751,7 @@ impl Machine<'_> {
         let result = match result {
             Ok(v) => {
                 let ret = f.node.ret_type().and_then(|r| r.ty());
+                let v = self.as_written(v, ret.as_ref(), f.module as usize);
                 self.deref_coerced(v, ret.as_ref(), range)
             }
             r => r,
@@ -1122,6 +1127,12 @@ impl Machine<'_> {
                 self.memory.type_of(t).expect("known").clone()
             }
             path => match self.resolve(path) {
+                // A refinement with impls of its own (`refine.own.1`).
+                Some((Def::Item(k), _)) if self.program.own.contains(&k) => {
+                    let t = &self.program.types[&k];
+                    let base = self.program.head_in(t.module, &t.ty);
+                    Head::Refined(k, Box::new(base))
+                }
                 Some((Def::Item(k), _)) => Head::Adt(k),
                 _ => Head::Adt(path.join("::")),
             },

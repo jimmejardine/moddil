@@ -575,6 +575,33 @@ impl<'a> Solver<'a> {
         a
     }
 
+    /// An impl of `trait_ref` written for the refinement `ty` itself (`refine.own.1`), which
+    /// comes before its base's.
+    fn own_impl(&mut self, ty: &Ty, trait_ref: &TraitRef) -> Option<Answer> {
+        for i in 0..self.tree.impls.len() {
+            let imp = &self.tree.impls[i];
+            let Some(itr) = &imp.trait_ref else { continue };
+            if itr.trait_ != trait_ref.trait_
+                || imp.self_ty != *ty
+                || !imp.generics.params.is_empty()
+            {
+                continue;
+            }
+            let itr = itr.clone();
+            let saved = self.table.clone();
+            if itr
+                .args
+                .iter()
+                .zip(trait_ref.args.iter())
+                .all(|(x, y)| self.unify(x, y))
+            {
+                return Some(Answer::Yes(Source::Impl(i as u32, Vec::new())));
+            }
+            self.table = saved;
+        }
+        None
+    }
+
     fn implements_inner(&mut self, ty: &Ty, trait_ref: &TraitRef) -> Answer {
         let ty = self.norm(ty);
         let tr = trait_ref.trait_;
@@ -626,9 +653,12 @@ impl<'a> Solver<'a> {
                 let b = (**b).clone();
                 return self.implements(&b, &stripped);
             }
-            // A refined type has its base's traits (`refine.base.1`), and the impls of its own
-            // of traits its base does not implement (`refine.trait.2`).
+            // A refined type has the impls of its own (`refine.own.1`), and else its base's
+            // traits (`refine.base.1`).
             Ty::Refined(..) => {
+                if let Some(own) = self.own_impl(&ty, trait_ref) {
+                    return own;
+                }
                 let base = self.tree.base(&ty);
                 match self.implements(&base, trait_ref) {
                     Answer::No => {}

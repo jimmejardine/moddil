@@ -16,6 +16,8 @@ impl Machine<'_> {
             Src::Place(p, _) => self.target(self.memory.load(p)),
             Src::At(ptr, _) => self.memory.load(ptr),
         }
+        // A pattern tests a refined value as its base's (`refine.base.1`).
+        .plain()
     }
 
     /// What a name bound to `src` holds: the value (moved out of its place), or a borrow of the
@@ -54,6 +56,7 @@ impl Machine<'_> {
             Src::Val(Value::Tuple(xs) | Value::Adt { fields: xs, .. } | Value::Array(xs)) => {
                 Src::Val(xs[i].clone())
             }
+            Src::Val(Value::Refined(_, v)) => self.part(&Src::Val((**v).clone()), i),
             Src::Val(_) => unreachable!("a checked pattern"),
             Src::Place(p, indirect) => Src::Place(sub(p), *indirect),
             Src::At(ptr, m) => Src::At(sub(ptr), *m),
@@ -83,6 +86,22 @@ impl Machine<'_> {
                     return false;
                 }
                 let sub = node.children().find_map(ast::Pat::cast).expect("a pattern");
+                // A value of a refinement with impls of its own is told from its base's
+                // (`refine.own.1`).
+                if self.program.own.contains(&key) {
+                    match src {
+                        Src::Val(v) => {
+                            let tagged = Value::Refined(key, Box::new(v.clone().plain()));
+                            return self.matches(&sub, &Src::Val(tagged), binds);
+                        }
+                        // A value matched where it is (not through a borrow) is tagged there.
+                        Src::Place(p, false) => {
+                            let v = self.memory.load(p).plain();
+                            self.memory.store(p, Value::Refined(key, Box::new(v)));
+                        }
+                        _ => {}
+                    }
+                }
                 self.matches(&sub, src, binds)
             }
             ast::Pat::Literal(_) => match literal_pat(node) {
