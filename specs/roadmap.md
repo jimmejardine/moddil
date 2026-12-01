@@ -218,8 +218,6 @@ before and after (rc-heavy code, locks, tight loops): recorded, not gated.
   thread-safe allocator with per-thread caches. (The allocation count already takes no lock, and
   a lazy `const`'s value is computed by one task while the others wait.) A `const` whose
   computing traps in an isolated scope leaves the others waiting for it.
-- The conformance suite also run in the one-thread build (`--threads one`, built: atomics as
-  plain reads and writes, no safe points, the task's number by a call).
 
 **P41. Testing the parallel runtime** (`crates/rt` tests and benches, `tools/ci.py`,
 `conformance`; L, its logic half before P38's first stage).

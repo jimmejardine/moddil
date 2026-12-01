@@ -212,6 +212,11 @@ pub struct Native;
 /// Native code under the parallel runtime (`task.runtime.1`): its tasks run at once.
 pub struct NativeParallel;
 
+/// Native code built for one thread (`--threads one`, `main.threads.1`): atomics as plain reads
+/// and writes, no safe points, the running task's number by a call. Under the deterministic
+/// runtime, it gives what the build for many threads gives.
+pub struct NativeOneThread;
+
 impl Implementation for Native {
     fn name(&self) -> &str {
         "native"
@@ -253,6 +258,28 @@ impl Implementation for NativeParallel {
 
     fn parallel(&self) -> bool {
         true
+    }
+}
+
+impl Implementation for NativeOneThread {
+    fn name(&self) -> &str {
+        "native, one thread"
+    }
+
+    fn run(&self, loaded: &Loaded, checked: Option<Checked>) -> Outcome {
+        self.run_if(loaded, checked).unwrap_or_default()
+    }
+
+    fn run_if(&self, loaded: &Loaded, checked: Option<Checked>) -> Option<Outcome> {
+        let options = moddil_native::Options {
+            threads: moddil_native::Threads::One,
+            ..moddil_native::Options::default()
+        };
+        run_native(loaded, checked, options)
+    }
+
+    fn checks(&self) -> bool {
+        false
     }
 }
 
