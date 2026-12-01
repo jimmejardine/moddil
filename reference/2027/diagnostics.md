@@ -131,6 +131,7 @@ and a code never changes meaning.
 | E0707 | A component's function needing an effect its placement may not use | [dist.placement.1](distribution.md) |
 | E0708 | A component's code calling another component's function directly, not through its client | [dist.client.1](distribution.md) |
 | E0709 | A component's code breaking its recorded contract | [dist.contract.1](distribution.md) |
+| E0710 | A `client` component calling an operation whose result or errors carry a `Secret` | [dist.trust.2](distribution.md) |
 | E0416 | `#[derive(Default)]` on an enum without one `#[default]` unit variant | [attr.derive.default.1](attributes.md) |
 | E0417 | `.clone()` written on an `Rc` or a `Weak`, which is `.share()` | [rc.clone.1](rc.md) |
 | E0901 | `str` or a slice named where it would need a size | [text.str.2](text.md), [type.slice.1](types.md) |

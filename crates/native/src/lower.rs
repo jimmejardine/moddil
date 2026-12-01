@@ -5883,6 +5883,29 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                         self.drop_value(addr, &ty)?;
                     }
                 }
+                // An error set holds one member: if it is the one moved out of whole (a caught
+                // error, `err as Missing`), nothing is left (`err.catch.1`).
+                Shape::Errors(ms) => {
+                    let id = self
+                        .b
+                        .ins()
+                        .load(types::I64, ir::MemFlagsData::trusted(), addr, 0);
+                    for (k, m) in ms.iter().enumerate() {
+                        let (Some(&flag), Some(n)) =
+                            (self.flags.get(&place.downcast(k as u32)), m.adt())
+                        else {
+                            continue;
+                        };
+                        let set = self.b.use_var(flag);
+                        let is = self.b.ins().icmp_imm_s(IntCC::Equal, id, i64::from(n));
+                        let unset = self.b.ins().icmp_imm_u(IntCC::Equal, set, 0);
+                        let gone = self.b.ins().band(is, unset);
+                        let next = self.b.create_block();
+                        self.b.ins().brif(gone, join, &[], next, &[]);
+                        self.b.switch_to_block(next);
+                    }
+                    self.drop_value(addr, &ty)?;
+                }
                 _ => self.drop_value(addr, &ty)?,
             }
         }

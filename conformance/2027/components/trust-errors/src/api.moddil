@@ -1,0 +1,25 @@
+#![component(server)]
+
+// covers: dist.trust.2
+
+use remote::Secret;
+use serde::{Deserialize, Serialize};
+
+/// A profile, with a secret in it.
+#[derive(Serialize, Deserialize)]
+pub struct Profile {
+    pub name: String,
+    pub token: Secret<String>,
+}
+
+pub fn key(n: int) -> Secret<String> {
+    Secret::new(fmt"key-{n}")
+}
+
+pub fn profile(n: int) -> Profile {
+    Profile { name: "ann".to_string(), token: Secret::new("t".to_string()) }
+}
+
+pub fn name(n: int) -> String {
+    "ann".to_string()
+}

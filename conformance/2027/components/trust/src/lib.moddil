@@ -1,0 +1,30 @@
+// covers: dist.trust.1, dist.trust.2
+
+use remote::{Local, Rejected, Remote, RemoteError, Untrusted};
+
+/// What `sign_in(name)` comes to: its greeting, or why it was rejected.
+fn signed_in(name: &str) -> String with Remote, suspend, fail(RemoteError) {
+    try { mod::api::client().sign_in(Untrusted::new(name.to_string()))? } catch {
+        Rejected(r) => fmt"rejected: {r}",
+    }
+}
+
+test "an untrusted value is used only once it is validated" {
+    with Remote = Local::new(|c: &str, o: &str, a: &str| serve(c, o, a)?) {
+        signed_in("ann")?  // => "hello, ann"
+        ;
+        signed_in("")?  // => "rejected: \"\" is not a Name: 1 <= self.len() && self.len() <= 8"
+        ;
+        let opened = try { mod::api::client().open(Untrusted::new("etc".to_string()))? } catch {
+            Rejected(r) => r.reason.len(),
+        };
+        opened  // => 20
+    }
+}
+
+test "a secret crosses between components that are not clients, and is reached by `expose`" {
+    with Remote = Local::new(|c: &str, o: &str, a: &str| serve(c, o, a)?) {
+        let key = mod::api::client().key(7)?;
+        key.expose().clone()  // => "key-7"
+    }
+}

@@ -8,7 +8,7 @@
 //! and `value` the error.
 
 use serde::{DecodeError, Deserialize, Serialize};
-use serde::json::Encoder;
+use serde::json::{Decoder, Encoder};
 use net::{Conn, Listener, Net, Port};
 use rand::{Rand, Seeded, seeded};
 use sync::Mutex;
@@ -529,4 +529,93 @@ pub fn backoff(n: int) -> Duration {
         i += 1;
     }
     Duration::millis(if ms < 5000 { ms } else { 5000 })
+}
+
+/// Why an `Untrusted` value was not accepted (`dist.trust.1`).
+#[derive(Serialize, Deserialize)]
+pub struct Rejected {
+    pub reason: String,
+}
+
+impl Display for Rejected {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        out.write_str(&self.reason);
+    }
+}
+
+/// A value from a component its receiver does not trust, a `client` or a `peer`
+/// (`dist.trust.1`): it crosses as its value does, but its value is reached only by validating
+/// it.
+pub struct Untrusted<T> {
+    value: T,
+}
+
+impl<T> Untrusted<T> {
+    /// `value`, to send.
+    pub fn new(value: T) -> Untrusted<T> {
+        Untrusted { value }
+    }
+
+    /// The value, made an `R` through its refinement, or `Rejected` if it breaks it.
+    pub fn refine<R: Refined<Base = T>>(self) -> R with fail(Rejected) {
+        let Untrusted { value } = self;
+        try { R::refine(value)? } catch {
+            e => fail(Rejected { reason: fmt"{e.value} is not a {e.ty}: {e.clause}" }),
+        }
+    }
+
+    /// The value, if `valid` says it is, or `Rejected` with `reason`.
+    pub fn check<F: Fn(&T) -> bool>(self, valid: F, reason: &str) -> T with fail(Rejected) {
+        if !valid(&self.value) {
+            fail(Rejected { reason: reason.to_string() });
+        }
+        self.value
+    }
+}
+
+impl<T: Serialize> Serialize for Untrusted<T> {
+    fn serialize(&self, out: &mut Encoder) {
+        self.value.serialize(out);
+    }
+}
+
+// An `Untrusted<String>` decodes; one of any `Deserialize` type waits for the reference
+// interpreter to bind an impl's parameters in a function with no `self` (P91).
+impl Deserialize for Untrusted<String> {
+    fn deserialize(d: Decoder) -> Untrusted<String> with fail(DecodeError) {
+        Untrusted { value: String::deserialize(d)? }
+    }
+}
+
+/// A value that is never shown and never sent to a `client` (`dist.trust.2`): it has no
+/// `Display` or `Debug`, and a `client` component's call to an operation whose result or errors
+/// carry one is an error (E0710). Between other components it crosses as its value does.
+pub struct Secret<T> {
+    value: T,
+}
+
+impl<T> Secret<T> {
+    /// `value`, kept secret.
+    pub fn new(value: T) -> Secret<T> {
+        Secret { value }
+    }
+
+    /// The value, for the code that uses it: a name to search for.
+    pub fn expose(&self) -> &T {
+        &self.value
+    }
+}
+
+impl<T: Serialize> Serialize for Secret<T> {
+    fn serialize(&self, out: &mut Encoder) {
+        self.value.serialize(out);
+    }
+}
+
+// A `Secret<String>` decodes; one of any `Deserialize` type waits for the reference
+// interpreter to bind an impl's parameters in a function with no `self` (P91).
+impl Deserialize for Secret<String> {
+    fn deserialize(d: Decoder) -> Secret<String> with fail(DecodeError) {
+        Secret { value: String::deserialize(d)? }
+    }
 }

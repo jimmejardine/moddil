@@ -1,0 +1,25 @@
+#![component(server)]
+
+// covers: dist.trust.1, dist.trust.2
+
+use remote::{Rejected, Secret, Untrusted};
+
+/// A name: from one to eight letters.
+pub type Name = String where 1 <= self.len() && self.len() <= 8;
+
+/// Signs `name` in: what a client sends is checked before it is used.
+pub fn sign_in(name: Untrusted<String>) -> String with fail(Rejected) {
+    let name: Name = name.refine::<Name>()?;
+    fmt"hello, {name}"
+}
+
+/// Opens a path, checked by a rule of the operation's own.
+pub fn open(path: Untrusted<String>) -> int with fail(Rejected) {
+    let path = path.check(|p: &String| p.starts_with("/"), "a path from the root")?;
+    path.len()
+}
+
+/// A key, for other servers only.
+pub fn key(n: int) -> Secret<String> {
+    Secret::new(fmt"key-{n}")
+}

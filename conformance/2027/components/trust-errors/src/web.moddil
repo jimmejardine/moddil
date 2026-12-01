@@ -1,0 +1,18 @@
+#![component(client)]
+
+// covers: dist.trust.2
+
+use remote::{Remote, RemoteError};
+
+// A secret never crosses to a client: not as an operation's result, nor in a struct's field.
+pub fn shown() -> int with Remote, suspend, fail(RemoteError) {
+    let key = mod::api::client().key(1)?;          //~ E0710
+    let profile = mod::api::client().profile(1)?;  //~ E0710
+    let name = mod::api::client().name(1)?;
+    name.len()
+}
+
+// A secret has no `Display`.
+pub fn printed(key: remote::Secret<String>) -> String {
+    fmt"{key}"  //~ E0402
+}

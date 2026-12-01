@@ -80,3 +80,17 @@ client whose calls to such an operation are tried up to `n` more times while the
 `Timeout` or `Unavailable`, waiting `remote::backoff(i)` before try `i + 1` (50 milliseconds,
 doubled for each try after the first, up to five seconds). A call to any other operation is tried
 once. There is no fire-and-forget: every call waits for its answer.
+
+**dist.trust.1** `remote::Untrusted<T>` is a value from a component its receiver does not trust,
+a `client` or a `peer`: an operation takes one where what arrives must be checked before it is
+used. It crosses as its value does (`Untrusted::new(v)` to send one), and its value is reached
+only by validating it: `refine::<R>()` makes it an `R` through `R`'s refinement, and
+`check(valid, reason)` gives it if `valid` holds; either fails with `remote::Rejected`, which
+crosses back to the caller as the operation's error. An `Untrusted<String>` decodes; others are
+sent but not yet decoded.
+
+**dist.trust.2** `remote::Secret<T>` is a value that is never shown and never sent to a
+`client`: it has no `Display` or `Debug`, its value is reached by `expose()`, and between
+components other than `client`s it crosses as its value does (a `Secret<String>` decodes). A `client` component's call
+through another component's client to an operation whose result or errors carry a `Secret`,
+itself or in a field, at any depth, is an error (E0710).

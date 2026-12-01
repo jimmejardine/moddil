@@ -3,7 +3,7 @@
 use moddil_syntax::TextRange;
 
 use crate::hir::{ExprId, ExprKind};
-use crate::items::FnSig;
+use crate::items::{FnSig, Placement};
 use crate::traits::Answer;
 use crate::ty::TraitRef;
 use crate::{Code, Diagnostic, Item, Ty};
@@ -22,6 +22,10 @@ impl Checker<'_> {
             _ => return,
         };
         let callee = &self.items.fns[func as usize];
+        if callee.component_code {
+            self.secret_to_client(here, func, range);
+            return;
+        }
         if !callee.src.is_file() {
             return;
         }
@@ -42,6 +46,39 @@ impl Checker<'_> {
             format!(
                 "`{name}` is another component's: call it through its client, \
                  `{path}::client().{name}(…)`"
+            ),
+        );
+    }
+
+    /// A `client` component's call through another component's client to an operation whose
+    /// result or errors carry a `Secret` (`dist.trust.2`): E0710.
+    fn secret_to_client(&mut self, here: u32, func: u32, range: TextRange) {
+        use super::placement::component_of;
+        let callee = &self.items.fns[func as usize];
+        let (Some((mine, Placement::Client)), Some((theirs, _))) = (
+            component_of(self.items, here),
+            component_of(self.items, callee.module),
+        ) else {
+            return;
+        };
+        if mine == theirs {
+            return;
+        }
+        let mut seen = Vec::new();
+        let carries = std::iter::once(&callee.ret)
+            .chain(callee.fails.members().iter())
+            .any(|t| secret_in(self.items, t, &mut seen));
+        if !carries {
+            return;
+        }
+        let name = callee.name.clone();
+        let client = self.items.modules[mine as usize].path.join("::");
+        self.report(
+            Code::E0710,
+            range,
+            format!(
+                "`{name}` gives a `Secret`, which never crosses to a `client` component, and \
+                 `{client}` is one"
             ),
         );
     }
@@ -741,4 +778,40 @@ impl Checker<'_> {
         }
         self.out.arg_order.insert(e, order);
     }
+}
+
+/// Whether `t` carries a `Secret` (`moddil/remote`'s): it is one, or names one through its type
+/// arguments or its fields. `seen` holds the ADTs already looked into.
+fn secret_in(items: &crate::items::ItemTree, t: &Ty, seen: &mut Vec<u32>) -> bool {
+    match t {
+        Ty::Adt(a, _, args) => {
+            let adt = &items.adts[*a as usize];
+            let module = &items.modules[adt.module as usize];
+            if adt.name == "Secret" && module.path.is_empty() && is_remote(items, module.mod_) {
+                return true;
+            }
+            if args.iter().any(|x| secret_in(items, x, seen)) {
+                return true;
+            }
+            if seen.contains(a) {
+                return false;
+            }
+            seen.push(*a);
+            adt.variants
+                .iter()
+                .flat_map(|v| v.fields.iter())
+                .any(|f| secret_in(items, &f.ty, seen))
+        }
+        Ty::Tuple(ts) => ts.iter().any(|x| secret_in(items, x, seen)),
+        Ty::Array(x, _) | Ty::Slice(x) | Ty::Ref(_, x) => secret_in(items, x, seen),
+        _ => false,
+    }
+}
+
+/// Whether mod `m` is `moddil/remote`.
+fn is_remote(items: &crate::items::ItemTree, m: u32) -> bool {
+    items
+        .mods
+        .get(m as usize)
+        .is_some_and(|d| d.name == "moddil.com/remote")
 }

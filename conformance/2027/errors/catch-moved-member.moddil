@@ -1,0 +1,31 @@
+// covers: err.catch.1
+
+// A caught member of an error set, moved out by its arm, is dropped once: the set holds
+// nothing else. Its string is long enough to live on the heap.
+
+enum Wire {
+    Timeout,
+    Down(String),
+}
+
+struct Refused {
+    reason: String,
+}
+
+fn plain(reason: String) -> int with fail(Wire | Refused) {
+    fail(Refused { reason })
+}
+
+test "a long error in a set of two, caught" {
+    try { plain("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string())? } catch {
+        Refused(r) => r.reason.len(),
+        _          => -1,
+    }  // => 52
+}
+
+test "a short one" {
+    try { plain("aaa".to_string())? } catch {
+        Refused(r) => r.reason.len(),
+        _          => -1,
+    }  // => 3
+}

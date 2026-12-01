@@ -346,6 +346,9 @@ codes! {
     E0708 = "call to another component",
     /// A component's code breaking its recorded contract (`dist.contract.1`).
     E0709 = "contract broken",
+    /// A `client` component calling an operation whose result or errors carry a `Secret`
+    /// (`dist.trust.2`).
+    E0710 = "secret sent to a client",
     /// A `match` arm no value can reach.
     W0201 = "unreachable pattern",
     /// Valid Moddil that this implementation does not support yet.
