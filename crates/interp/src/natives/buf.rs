@@ -31,47 +31,73 @@ impl Natives<'_> {
                 Value::Buf(_, xs) => Value::Array(xs),
                 other => unreachable!("a `Buf`: {other:?}"),
             },
-            "len" => Value::Int(load(stack, &args[0]).1.len() as i64),
-            "capacity" => Value::Int(load(stack, &args[0]).0.n as i64),
+            // Read in place: copying the buffer out would make each `push` cost its length.
+            "len" | "capacity" => {
+                let p = pointer(&args[0]);
+                let (n, cap) = match stack.at_ref(&p) {
+                    Some(Value::Buf(cap, xs)) => (xs.len(), cap.n),
+                    _ => {
+                        let (cap, xs) = load(stack, &args[0]);
+                        (xs.len(), cap.n)
+                    }
+                };
+                Value::Int(if name == "len" { n } else { cap } as i64)
+            }
             "as_slice" => Value::Ref(pointer(&args[0]), false),
             "as_mut_slice" => Value::Ref(pointer(&args[0]), true),
             _ => {
+                // Changed in place where the buffer lives on the stack or the heap; copied out
+                // and back where it is in C's memory.
+                let p = pointer(&args[0]);
+                if let Some(Value::Buf(cap, xs)) = stack.at_mut(&p) {
+                    return self.change(name, args, cap, xs);
+                }
                 let (mut cap, mut xs) = load(stack, &args[0]);
-                let at =
-                    |i: &Value, len: usize| usize::try_from(i.as_int()).ok().filter(|&i| i < len);
-                let out = match name {
-                    "set_capacity" => {
-                        cap.n = usize::try_from(args[1].as_int()).unwrap_or(0).max(xs.len());
-                        Value::Unit
-                    }
-                    "push" | "insert" if xs.len() >= cap.n => {
-                        return Err(TrapClass::CapacityExceeded);
-                    }
-                    "push" => {
-                        xs.push(args[1].clone());
-                        Value::Unit
-                    }
-                    "pop" => self.option(xs.pop()),
-                    "insert" => {
-                        let i = at(&args[1], xs.len() + 1).ok_or(TrapClass::IndexOutOfBounds)?;
-                        xs.insert(i, args[2].clone());
-                        Value::Unit
-                    }
-                    "remove" => {
-                        let i = at(&args[1], xs.len()).ok_or(TrapClass::IndexOutOfBounds)?;
-                        xs.remove(i)
-                    }
-                    "swap" => {
-                        let i = at(&args[1], xs.len()).ok_or(TrapClass::IndexOutOfBounds)?;
-                        let j = at(&args[2], xs.len()).ok_or(TrapClass::IndexOutOfBounds)?;
-                        xs.swap(i, j);
-                        Value::Unit
-                    }
-                    other => unreachable!("no built-in `{other}` for `Buf`"),
-                };
-                stack.store(&pointer(&args[0]), Value::Buf(cap, xs));
+                let out = self.change(name, args, &mut cap, &mut xs)?;
+                stack.store(&p, Value::Buf(cap, xs));
                 out
             }
+        })
+    }
+
+    /// Buffer operation `name` on `cap` and `xs`, with the call's `args`.
+    fn change(
+        &self,
+        name: &str,
+        args: &[Value],
+        cap: &mut Cap,
+        xs: &mut Vec<Value>,
+    ) -> Result<Value, TrapClass> {
+        let at = |i: &Value, len: usize| usize::try_from(i.as_int()).ok().filter(|&i| i < len);
+        Ok(match name {
+            "set_capacity" => {
+                cap.n = usize::try_from(args[1].as_int()).unwrap_or(0).max(xs.len());
+                Value::Unit
+            }
+            "push" | "insert" if xs.len() >= cap.n => {
+                return Err(TrapClass::CapacityExceeded);
+            }
+            "push" => {
+                xs.push(args[1].clone());
+                Value::Unit
+            }
+            "pop" => self.option(xs.pop()),
+            "insert" => {
+                let i = at(&args[1], xs.len() + 1).ok_or(TrapClass::IndexOutOfBounds)?;
+                xs.insert(i, args[2].clone());
+                Value::Unit
+            }
+            "remove" => {
+                let i = at(&args[1], xs.len()).ok_or(TrapClass::IndexOutOfBounds)?;
+                xs.remove(i)
+            }
+            "swap" => {
+                let i = at(&args[1], xs.len()).ok_or(TrapClass::IndexOutOfBounds)?;
+                let j = at(&args[2], xs.len()).ok_or(TrapClass::IndexOutOfBounds)?;
+                xs.swap(i, j);
+                Value::Unit
+            }
+            other => unreachable!("no built-in `{other}` for `Buf`"),
         })
     }
 }

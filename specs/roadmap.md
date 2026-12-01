@@ -435,10 +435,6 @@ padding).
 - A `Writer` that is linear once P63 builds linear types, so one not closed is an error; and
   `test "…" with FsRoot` (`security.md`), a test that declares the real file system.
 
-**P80. The MIR interpreter's `Vec` growth** (`crates/interp`; M): pushing onto a `Vec` slows
-more than linearly with its length (20000 pushes take seconds), which keeps larger data out of
-the tests that run on it.
-
 **P88. The distributed example** (`examples/`; M): a client, an API and a worker as components,
 its tests run in CI under every topology mode.
 
@@ -458,6 +454,11 @@ operation over HTTP, as the deadline does (`dist.deadline.1`), through the conne
 refined type, which decoding checks) is an error (`dist.trust.1`); and `Untrusted<T>` and
 `Secret<T>` decoding for any `Deserialize` `T`, not only `String`, once the
 reference interpreter binds an impl's type parameters in a function with no `self`.
+
+**P92. The reference interpreter's copies** (`crates/refinterp`; M): a method call loads its
+receiver, a copy of it, to find the impl (`Machine::target`), so each call on a large value costs
+its size: 4000 pushes onto a `Vec` take seconds, which keeps larger data out of the conformance
+tests. Finding the impl from the value's head in place, as `Buf`'s operations now change it.
 
 ## Known limits, with no package yet
 - ThreadSanitizer cannot follow tasks yet: on coroutines' stacks it crashes in

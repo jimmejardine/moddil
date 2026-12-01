@@ -462,3 +462,21 @@ impl Q {
     assert_eq!(reported("p\"ab{{c{1}de\""), "c{1}d");
     assert_eq!(reported("pr#\"ab{{c{1}de\"#"), "c{1}d");
 }
+
+/// A `Buf`'s operations change it in place: 20000 pushes onto a `Vec`, then reads, take time in
+/// proportion to their number, not to its square (copying the buffer out and back at each call
+/// took most of a minute).
+#[test]
+fn many_pushes_take_linear_time() {
+    let start = std::time::Instant::now();
+    let v = value(
+        "fn main() -> int { let mut v: Vec<int> = Vec::new(); for i in 0..20000 { v.push(i); } \
+         let mut s = 0; for i in 0..v.len() { s += v[i]; } s }",
+    );
+    assert_eq!(v, Value::Int(199_990_000));
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(20),
+        "{:?}",
+        start.elapsed()
+    );
+}

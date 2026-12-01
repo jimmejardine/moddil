@@ -8,7 +8,7 @@ use moddil_syntax::{SyntaxKind as K, SyntaxToken};
 
 use crate::Eval;
 use crate::program::FnDef;
-use crate::value::{Head, Value};
+use crate::value::{Cap, Head, Value};
 
 use super::Machine;
 
@@ -921,10 +921,7 @@ impl Machine<'_> {
                 Value::Adt {
                     ty: "Box".to_string(),
                     variant: "Box".to_string(),
-                    fields: vec![Value::Buf(
-                        crate::value::Cap::new(1),
-                        vec![self.memory.free(&p)],
-                    )],
+                    fields: vec![Value::Buf(Cap::new(1), vec![self.memory.free(&p)])],
                 }
             }
             // Its memory freed, the value there dropped or moved out already (`core.ptr.1`).
@@ -1080,44 +1077,62 @@ impl Machine<'_> {
             "as_mut_slice" => return Ok(Value::Ref(place(self, &args[0]), true)),
             _ => {}
         }
+        // Changed in place: copying the buffer out and back would make each `push` cost its
+        // length.
         let p = place(self, &args[0]);
-        let Value::Buf(mut cap, mut xs) = self.memory.load(&p) else {
-            unreachable!("a `Buf`")
-        };
+        if name == "set_capacity" {
+            // Its allocator may be called, so the capacity is taken out and put back.
+            let (cap, len) = self.memory.update(&p, |v| {
+                let (cap, xs) = buf_parts(v);
+                (cap.clone(), xs.len())
+            });
+            let n = usize::try_from(int(&args[1])).unwrap_or(0).max(len);
+            let cap = self.buf_recap(cap, n, range)?;
+            self.memory.update(&p, |v| *buf_parts(v).0 = cap);
+            return Ok(Value::Unit);
+        }
         let at = |i: &Value, len: usize| usize::try_from(int(i)).ok().filter(|&i| i < len);
-        let out = match name {
-            "len" => Value::Int(xs.len() as i64),
-            "capacity" => Value::Int(cap.n as i64),
-            "set_capacity" => {
-                let n = usize::try_from(int(&args[1])).unwrap_or(0).max(xs.len());
-                cap = self.buf_recap(cap, n, range)?;
-                Value::Unit
-            }
-            "push" | "insert" if xs.len() >= cap.n => return Err(full()),
-            "push" => {
-                xs.push(args[1].clone());
-                Value::Unit
-            }
-            "pop" => option(xs.pop()),
-            "insert" => {
-                let i = at(&args[1], xs.len() + 1).ok_or_else(oob)?;
-                xs.insert(i, args[2].clone());
-                Value::Unit
-            }
-            "remove" => {
-                let i = at(&args[1], xs.len()).ok_or_else(oob)?;
-                xs.remove(i)
-            }
-            "swap" => {
-                let i = at(&args[1], xs.len()).ok_or_else(oob)?;
-                let j = at(&args[2], xs.len()).ok_or_else(oob)?;
-                xs.swap(i, j);
-                Value::Unit
-            }
-            other => unreachable!("no built-in `{other}` for `Buf`"),
-        };
-        self.memory.store(&p, Value::Buf(cap, xs));
-        Ok(out)
+        self.memory.update(&p, |v| {
+            let (cap, xs) = buf_parts(v);
+            Ok(match name {
+                "len" => Value::Int(xs.len() as i64),
+                "capacity" => Value::Int(cap.n as i64),
+                "push" | "insert" if xs.len() >= cap.n => return Err(full()),
+                "push" => {
+                    xs.push(args[1].clone());
+                    Value::Unit
+                }
+                "pop" => option(xs.pop()),
+                "insert" => {
+                    let i = at(&args[1], xs.len() + 1).ok_or_else(oob)?;
+                    xs.insert(i, args[2].clone());
+                    Value::Unit
+                }
+                "remove" => {
+                    let i = at(&args[1], xs.len()).ok_or_else(oob)?;
+                    xs.remove(i)
+                }
+                "swap" => {
+                    let i = at(&args[1], xs.len()).ok_or_else(oob)?;
+                    let j = at(&args[2], xs.len()).ok_or_else(oob)?;
+                    xs.swap(i, j);
+                    Value::Unit
+                }
+                other => unreachable!("no built-in `{other}` for `Buf`"),
+            })
+        })
+    }
+}
+
+/// The capacity and the elements of the `Buf` `v` is (or a refinement of one is).
+fn buf_parts(v: &mut Value) -> (&mut Cap, &mut Vec<Value>) {
+    let mut v = v;
+    while let Value::Refined(_, inner) = v {
+        v = inner;
+    }
+    match v {
+        Value::Buf(cap, xs) => (cap, xs),
+        _ => unreachable!("a `Buf`"),
     }
 }
 

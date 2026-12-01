@@ -377,6 +377,32 @@ impl Memory {
         v.clone()
     }
 
+    /// Runs `f` on the value at `ptr` (not part of an array), in place: what changes a large
+    /// value, a `Buf`'s elements, without copying it out and back.
+    pub(crate) fn update<R>(&mut self, ptr: &Pointer, f: impl FnOnce(&mut Value) -> R) -> R {
+        let mut s = self.lock();
+        let mut v = if ptr.frame == STATIC {
+            &mut s.statics[ptr.slot].1
+        } else if ptr.frame == HEAP {
+            s.heap.get_mut(&ptr.slot).expect("a live heap value")
+        } else {
+            &mut s.frames[ptr.task][ptr.frame].vars[ptr.slot].1
+        };
+        for &i in &ptr.path {
+            while let Value::Refined(_, inner) = v {
+                v = inner;
+            }
+            v = match v {
+                Value::Tuple(xs)
+                | Value::Array(xs)
+                | Value::Buf(_, xs)
+                | Value::Adt { fields: xs, .. } => &mut xs[i],
+                _ => unreachable!("a checked field"),
+            };
+        }
+        f(v)
+    }
+
     /// Stores `value` at `ptr`.
     pub(crate) fn store(&mut self, ptr: &Pointer, value: Value) {
         let mut s = self.lock();

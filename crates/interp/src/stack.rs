@@ -576,6 +576,49 @@ impl<'a> Stack<'a> {
         }
     }
 
+    /// The value `ptr` points to, in place and without its [`Value::Typed`] wrapping: `None` for
+    /// C's memory, a static or part of an array, which are copied out instead.
+    pub(crate) fn at_ref(&self, ptr: &Pointer) -> Option<&Value> {
+        if ptr.frame == CMEM || ptr.frame == STATIC || ptr.span.is_some() {
+            return None;
+        }
+        let mut v = self.at(ptr);
+        while let Value::Typed(o) = v {
+            v = &o.0;
+        }
+        Some(v)
+    }
+
+    /// The value `ptr` points to, in place to be changed, as [`Stack::at_ref`] finds it: a
+    /// `Buf`'s operations change it there rather than copying it out and back.
+    pub(crate) fn at_mut(&mut self, ptr: &Pointer) -> Option<&mut Value> {
+        if ptr.frame == CMEM || ptr.frame == STATIC || ptr.span.is_some() {
+            return None;
+        }
+        let mut v = if ptr.frame == HEAP {
+            self.heap.get_mut(&ptr.local)?
+        } else {
+            &mut self.tasks[ptr.task][ptr.frame].locals[ptr.local as usize]
+        };
+        for &i in &ptr.path {
+            while let Value::Typed(o) = v {
+                v = &mut o.0;
+            }
+            v = match v {
+                Value::Tuple(xs)
+                | Value::Array(xs)
+                | Value::Buf(_, xs)
+                | Value::Adt { fields: xs, .. } => &mut xs[i as usize],
+                Value::Owned(o) => &mut o.0,
+                other => unreachable!("a field of {other:?}"),
+            };
+        }
+        while let Value::Typed(o) = v {
+            v = &mut o.0;
+        }
+        Some(v)
+    }
+
     pub(crate) fn store(&mut self, ptr: &Pointer, value: Value) {
         if ptr.frame == CMEM {
             self.cmem.store_at(self.items, ptr, &value);
