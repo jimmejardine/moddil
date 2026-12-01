@@ -43,6 +43,13 @@ test "with no peers, the link runs the components in this process" {
     }
 }
 
+test "given a seed, the link runs the components as if across a network" {
+    let args = strings(&["--moddil-sim", "5"]);
+    with Remote = remote::link(args.as_slice(), Nowhere {}, |c: &str, o: &str, a: &str| serve(c, o, a)?) {
+        mod::api::client().double(21)?  // => 42
+    }
+}
+
 test "with peers, the link calls them over the network" {
     let args = strings(&["--moddil-peers", "api=127.0.0.1:8081"]);
     with Remote = remote::link(args.as_slice(), Nowhere {}, |c: &str, o: &str, a: &str| serve(c, o, a)?) {

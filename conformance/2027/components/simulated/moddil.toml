@@ -1,0 +1,7 @@
+[mod]
+name = "simulated_calls"
+edition = "2027"
+
+[dependencies]
+remote = { path = "../../../../mods/remote" }
+serde = { path = "../../../../mods/serde" }

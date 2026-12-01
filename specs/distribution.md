@@ -252,8 +252,8 @@ Arguments, results and errors are `Serialize + Deserialize` (checked).
 - **In-process:** `remote::Local`, around the generated `serve`. It still encodes and decodes each
   value, so a contract bug shows up without a network.
 - **HTTP:** a route per operation, the arguments and the result as JSON bodies.
-- **Simulation:** over `moddil/sim`'s network, with latency, loss, partitions and crashes,
-  replayable from a seed.
+- **Simulation:** `remote::Simulated`, every component in one process with seeded latency, loss,
+  partitions and crashes, in virtual time, so a seed replays a run.
 
 **Failures, deadlines and retries.**
 - `RemoteError` is `Timeout`, `Unavailable`, `Incompatible` or `Cancelled`.

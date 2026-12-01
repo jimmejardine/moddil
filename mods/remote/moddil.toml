@@ -4,4 +4,6 @@ edition = "2027"
 
 [dependencies]
 net = { path = "../net" }
+rand = { path = "../rand" }
 serde = { path = "../serde" }
+sync = { path = "../sync" }

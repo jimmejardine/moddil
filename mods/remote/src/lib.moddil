@@ -1,7 +1,7 @@
 //! Calls between components (`dist.remote.1`): the `Remote` effect a component's client
 //! calls through, its errors, the reply that carries a result or an operation's own error, and
 //! `Local`, the handler that runs the components in this process, and `Http`, which calls them
-//! in other processes.
+//! in other processes, and `Simulated`, which runs them in this one as if across a network.
 //!
 //! What crosses is JSON (`moddil/serde`): an operation's arguments as an object, and its reply
 //! as `{"error": "", "value": result}`, or with `error` the name of the operation's error type
@@ -10,6 +10,8 @@
 use serde::{DecodeError, Deserialize, Serialize};
 use serde::json::Encoder;
 use net::{Listener, Net, Port};
+use rand::{Rand, Seeded, seeded};
+use sync::Mutex;
 use net::http::{self, Handler, Request, Response, Status};
 
 /// Why a call to another component failed, other than by the operation's own errors.
@@ -305,16 +307,22 @@ pub fn serving(args: &[String]) -> Option<Port> with fail(RemoteError) {
 }
 
 /// The `Remote` handler for this process (`dist.topology.1`): over HTTP to the peers
-/// `moddil run --topology` gives it, or, with none, `serve` in this process.
+/// `moddil run --topology` gives it, simulated if it gives a seed, or, with neither, `serve` in
+/// this process.
 pub enum Link<F, N> {
     /// Every component in this process.
     Here(Local<F>),
     /// The components over HTTP.
     Over(Http<N>),
+    /// Every component in this process, as if across a network (`--moddil-sim <seed>`).
+    Simulated(Simulated<F>),
 }
 
 /// The `Remote` handler `args` choose: [`Link`].
 pub fn link<F: Fn(&str, &str, &str) -> String with fail(RemoteError), N: Net>(args: &[String], net: N, serve: F) -> Link<F, N> {
+    if let Some(seed) = flag(args, "--moddil-sim") {
+        return Link::Simulated(Simulated::new(number(&seed).unwrap_or(0), serve));
+    }
     let peers = peers(args);
     if peers.is_empty() { Link::Here(Local::new(serve)) } else { Link::Over(Http::new(net, peers)) }
 }
@@ -322,8 +330,127 @@ pub fn link<F: Fn(&str, &str, &str) -> String with fail(RemoteError), N: Net>(ar
 impl<F: Fn(&str, &str, &str) -> String with fail(RemoteError), N: Net> Remote for Link<F, N> {
     fn call(&self, component: &str, operation: &str, arguments: String) -> String with suspend, fail(RemoteError) {
         match self {
-            Link::Here(l) => l.call(component, operation, arguments)?,
-            Link::Over(h) => h.call(component, operation, arguments)?,
+            Link::Here(l)      => l.call(component, operation, arguments)?,
+            Link::Over(h)      => h.call(component, operation, arguments)?,
+            Link::Simulated(s) => s.call(component, operation, arguments)?,
         }
+    }
+}
+
+/// `names` without `name`.
+fn without(names: &Vec<String>, name: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for n in names {
+        if n.as_str() != name {
+            out.push(n.clone());
+        }
+    }
+    out
+}
+
+/// How long a caller waits for a lost message before it gives up, in milliseconds.
+const PATIENCE: int = 1000;
+
+/// Runs every component in this process as if across a network (`dist.sim.1`): each message
+/// takes a seeded time, from `least` to `most` milliseconds, and a share of them is lost; a
+/// crashed component refuses calls, and one cut off by a partition does not answer them. Time is
+/// the runtime's, which is virtual, so a run waits out its timeouts in no real time, and the same
+/// seed replays it exactly.
+pub struct Simulated<F> {
+    serve: F,
+    rng: Seeded,
+    faults: Mutex<Faults>,
+}
+
+/// What a `Simulated` does to the calls it carries.
+pub struct Faults {
+    /// The fewest milliseconds a message takes.
+    least: int,
+    /// The most milliseconds a message takes.
+    most: int,
+    /// How many messages in 1000 are lost.
+    loss: int,
+    /// The components that have crashed.
+    crashed: Vec<String>,
+    /// The components a partition cuts off.
+    cut: Vec<String>,
+}
+
+impl<F: Fn(&str, &str, &str) -> String with fail(RemoteError)> Simulated<F> {
+    /// The components `serve` runs, across a network of seed `seed` whose messages take from 1
+    /// to 10 milliseconds and are never lost.
+    pub fn new(seed: int, serve: F) -> Simulated<F> {
+        Simulated { serve, rng: seeded(seed), faults: Mutex::new(Faults { least: 1, most: 10, loss: 0, crashed: Vec::new(), cut: Vec::new() }) }
+    }
+
+    /// From now on, each message takes from `least` to `most` milliseconds.
+    pub fn latency(&self, least: int, most: int) with suspend {
+        self.faults.with(|f| {
+            f.least = least;
+            f.most = most;
+        });
+    }
+
+    /// From now on, `per_mille` messages in 1000 are lost: a request, so the operation does not
+    /// run, or a reply, so it has run; either way the caller's call times out.
+    pub fn lose(&self, per_mille: int) with suspend {
+        self.faults.with(|f| f.loss = per_mille);
+    }
+
+    /// `component` crashes: calls to it are refused, as `Unavailable`, until it restarts.
+    pub fn crash(&self, component: &str) with suspend {
+        self.faults.with(|f| f.crashed.push(component.to_string()));
+    }
+
+    /// `component` restarts after a crash.
+    pub fn restart(&self, component: &str) with suspend {
+        self.faults.with(|f| f.crashed = without(&f.crashed, component));
+    }
+
+    /// A partition cuts `component` off: calls to it get no answer, and time out.
+    pub fn partition(&self, component: &str) with suspend {
+        self.faults.with(|f| f.cut.push(component.to_string()));
+    }
+
+    /// The partition that cut `component` off heals.
+    pub fn heal(&self, component: &str) with suspend {
+        self.faults.with(|f| f.cut = without(&f.cut, component));
+    }
+
+    /// The time one message takes.
+    fn delay(&self) -> Duration with suspend {
+        let (least, most) = self.faults.with(|f| (f.least, f.most));
+        Duration::millis(least + self.rng.below(most - least + 1))
+    }
+
+    /// Whether the next message is lost.
+    fn lost(&self) -> bool with suspend {
+        let loss = self.faults.with(|f| f.loss);
+        self.rng.below(1000) < loss
+    }
+}
+
+impl<F: Fn(&str, &str, &str) -> String with fail(RemoteError)> Remote for Simulated<F> {
+    fn call(&self, component: &str, operation: &str, arguments: String) -> String with suspend, fail(RemoteError) {
+        let (crashed, cut) = self.faults.with(|f| { (f.crashed.iter().any(|c| c.as_str() == component), f.cut.iter().any(|c| c.as_str() == component)) });
+        if cut {
+            sleep(Duration::millis(PATIENCE));
+            fail(RemoteError::Timeout);
+        }
+        sleep(self.delay());
+        if crashed {
+            fail(RemoteError::Unavailable(fmt"`{component}` has crashed"));
+        }
+        if self.lost() {
+            sleep(Duration::millis(PATIENCE));
+            fail(RemoteError::Timeout);
+        }
+        let reply = (self.serve)(component, operation, &arguments)?;
+        if self.lost() {
+            sleep(Duration::millis(PATIENCE));
+            fail(RemoteError::Timeout);
+        }
+        sleep(self.delay());
+        reply
     }
 }

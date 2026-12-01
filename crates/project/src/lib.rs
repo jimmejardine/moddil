@@ -752,11 +752,13 @@ pub struct Topology {
     /// Each component's name, as its module's path (`shop::api`), and its address
     /// (`127.0.0.1:8080`), for `processes`.
     pub components: Vec<(String, String)>,
+    /// The simulation's seed, for `sim` (`seed = "42"`): `0` if it gives none.
+    pub seed: String,
 }
 
-/// The topology `name` of `topology.toml` in `dir`: its `[topology.<name>]` table, with `mode`
-/// and, for each component, `<component> = { address = "host:port" }` (`shop.api` for
-/// `shop::api`).
+/// The topology `name` of `topology.toml` in `dir`: its `[topology.<name>]` table, with `mode`,
+/// for `sim` a `seed`, and, for each component, `<component> = { address = "host:port" }`
+/// (`shop.api` for `shop::api`).
 ///
 /// # Errors
 ///
@@ -773,10 +775,14 @@ pub fn topology(dir: &Path, name: &str) -> Result<Topology, String> {
         .find(|t| t.name == header)
         .ok_or_else(|| format!("topology.toml has no topology `{name}`"))?;
     let mut mode = None;
+    let mut seed = "0".to_string();
     let mut components = Vec::new();
     for pair in &table.pairs {
         match (pair.key.as_str(), &pair.value) {
             ("mode", Value::Str(m)) => mode = Some(m.clone()),
+            ("seed", Value::Str(s)) if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) => {
+                seed = s.clone();
+            }
             (component, Value::Table(fields)) => {
                 let address = fields
                     .iter()
@@ -794,5 +800,9 @@ pub fn topology(dir: &Path, name: &str) -> Result<Topology, String> {
             "`{header}`'s mode is `single-process`, `processes` or `sim`, not `{mode}`"
         ));
     }
-    Ok(Topology { mode, components })
+    Ok(Topology {
+        mode,
+        components,
+        seed,
+    })
 }

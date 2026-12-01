@@ -47,14 +47,23 @@ removing a parameter or an error, and a component with no recorded contract, are
 **dist.topology.1** A mod's `topology.toml` names its **topologies**: each a table
 `[topology.<name>]` with a `mode`, `single-process`, `processes` or `sim`, and, for
 `processes`, each component's address, `<component> = { address = "host:port" }` (`shop.api`
-for `shop::api`). `moddil run --topology <name>` runs the program as the topology says:
-`single-process` as it is; `processes` starts it once for each component, with the arguments
+for `shop::api`), or, for `sim`, a `seed = "n"` (0 if none). `moddil run --topology <name>` runs
+the program as the topology says: `single-process` as it is; `sim` with the arguments
+`--moddil-sim <seed>`; `processes` starts it once for each component, with the arguments
 `--moddil-serve <component>` and `--moddil-peers <component>=<address>,…`, waits until each
 listens on its address, then starts it once more with `--moddil-peers`, and stops the
 components when that run ends. A program reads its role from its arguments:
 `remote::serving(args)` is the port of the component it is to serve, if it is to serve one, which
 `remote::serve_http(listener, serve)` serves, each operation at `POST /<component>/<operation>`
 with the arguments and the reply as the bodies; and `remote::link(args, net, serve)` is the
-`Remote` handler for the rest: `remote::Http` over `net` to the peers, or, with none,
-`remote::Local`. Over HTTP, an answer `400` is `Incompatible`, and no answer or another is
+`Remote` handler for the rest: `remote::Simulated` with the seed (`dist.sim.1`), `remote::Http`
+over `net` to the peers, or, with neither, `remote::Local`. Over HTTP, an answer `400` is `Incompatible`, and no answer or another is
 `Unavailable`.
+
+**dist.sim.1** `remote::Simulated::new(seed, serve)` is a `Remote` that runs every component in
+this process as if across a network. Each message, the request and the reply, takes from `least`
+to `most` milliseconds (1 and 10 until `latency(least, most)`), and `lose(n)` loses `n` messages
+in 1000: a lost request or reply is a `Timeout` after a second, the operation having run if it was
+the reply. `crash(c)` makes calls to component `c` `Unavailable` until `restart(c)`, and
+`partition(c)` makes them `Timeout` until `heal(c)`. The times and losses are drawn from `seed`
+and time is the runtime's, so the same seed gives the same run.

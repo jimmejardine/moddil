@@ -1,0 +1,65 @@
+// covers: dist.sim.1
+
+use remote::{Remote, RemoteError, Simulated};
+
+/// What a call to `double(n)` came to: its value, or -1 for a timeout and -2 for a refusal.
+fn outcome(n: int) -> int with Remote, suspend {
+    try { mod::api::client().double(n)? } catch {
+        RemoteError::Timeout        => -1,
+        RemoteError::Unavailable(_) => -2,
+        _                           => -3,
+    }
+}
+
+/// How many of 40 calls answer, on a network of seed `seed` that loses half its messages.
+fn answered(seed: int) -> int with suspend {
+    let sim = Simulated::new(seed, |c: &str, o: &str, a: &str| serve(c, o, a)?);
+    sim.lose(500);
+    let mut n = 0;
+    with Remote = &sim {
+        for i in 0..40 {
+            if outcome(i) >= 0 {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+test "a simulated network carries calls" {
+    let sim = Simulated::new(7, |c: &str, o: &str, a: &str| serve(c, o, a)?);
+    with Remote = &sim {
+        outcome(21)  // => 42
+    }
+}
+
+test "a crashed component refuses calls until it restarts" {
+    let sim = Simulated::new(7, |c: &str, o: &str, a: &str| serve(c, o, a)?);
+    sim.crash("api");
+    let refused = with Remote = &sim { outcome(1) };
+    sim.restart("api");
+    let answered = with Remote = &sim { outcome(1) };
+    (refused, answered)  // => (-2, 2)
+}
+
+test "a component a partition cuts off does not answer until it heals" {
+    let sim = Simulated::new(7, |c: &str, o: &str, a: &str| serve(c, o, a)?);
+    sim.partition("api");
+    let lost = with Remote = &sim { outcome(1) };
+    sim.heal("api");
+    let answered = with Remote = &sim { outcome(1) };
+    (lost, answered)  // => (-1, 2)
+}
+
+test "a network that loses every message answers nothing" {
+    let sim = Simulated::new(7, |c: &str, o: &str, a: &str| serve(c, o, a)?);
+    sim.lose(1000);
+    with Remote = &sim {
+        outcome(1)  // => -1
+    }
+}
+
+test "the same seed loses the same messages" {
+    let n = answered(42);
+    (n > 0 && n < 40, n == answered(42))  // => (true, true)
+}

@@ -1447,9 +1447,10 @@ fn record_contracts(db: &dyn Db, program: Program, project: &moddil_project::Pro
 }
 
 /// `moddil run --topology name` (`dist.topology.1`): `single-process` runs the program as it is;
-/// `processes` starts this command again for each component, with `--moddil-serve <component>`
-/// and every component's address as `--moddil-peers`, waits until each listens, then runs the
-/// program with the addresses, and stops the components once it ends.
+/// `sim` runs it with `--moddil-sim <seed>`; `processes` starts this command again for each
+/// component, with `--moddil-serve <component>` and every component's address as
+/// `--moddil-peers`, waits until each listens, then runs the program with the addresses, and
+/// stops the components once it ends.
 fn run_topology(file: &Path, name: &str, flags: &[String], args: &[String]) -> ExitCode {
     use std::process::Command as Process;
     let dir = if file.is_dir() {
@@ -1546,12 +1547,13 @@ fn run_topology(file: &Path, name: &str, flags: &[String], args: &[String]) -> E
                 }
             }
         }
-        _ => {
-            eprintln!(
-                "moddil: the `sim` mode is not built yet: run `single-process` or `processes`"
-            );
-            ExitCode::FAILURE
-        }
+        _ => match run(&["--moddil-sim".to_string(), topology.seed]).status() {
+            Ok(s) => code(s),
+            Err(e) => {
+                eprintln!("moddil: {e}");
+                ExitCode::FAILURE
+            }
+        },
     }
 }
 
