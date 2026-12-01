@@ -8,17 +8,33 @@ use crate::{Callee, Code, Db, Diagnostic, Item, Program, Ty};
 /// The contracts of `owner`'s body are pure: no assignment, and no call of a function with an
 /// effect or an error (E1102); and `old(e)` is of a `Clone` value (E1103), kept as a copy or a
 /// clone.
-fn contracts(db: &dyn Db, program: Program, owner: crate::Owner<'_>) -> Vec<Diagnostic> {
+///
+/// With `invariant`, the body is a struct's invariants (its `__holds`), pure as a contract is
+/// (`contract.invariant.1`): all of it is checked.
+fn contracts(
+    db: &dyn Db,
+    program: Program,
+    owner: crate::Owner<'_>,
+    invariant: bool,
+) -> Vec<Diagnostic> {
     let items = crate::item_tree(db, program);
     let fx = crate::effects(db, program);
     let body = &crate::body(db, owner).body;
-    let roots: Vec<_> = body
-        .requires
-        .iter()
-        .chain(&body.ensures)
-        .chain(body.olds.iter().map(|(_, e)| e))
-        .map(|&e| body.exprs[e].range)
-        .collect();
+    let what = if invariant {
+        "an invariant"
+    } else {
+        "a contract"
+    };
+    let roots: Vec<_> = if invariant {
+        body.root.iter().map(|&e| body.exprs[e].range).collect()
+    } else {
+        body.requires
+            .iter()
+            .chain(&body.ensures)
+            .chain(body.olds.iter().map(|(_, e)| e))
+            .map(|&e| body.exprs[e].range)
+            .collect()
+    };
     if roots.is_empty() {
         return Vec::new();
     }
@@ -30,14 +46,14 @@ fn contracts(db: &dyn Db, program: Program, owner: crate::Owner<'_>) -> Vec<Diag
             continue;
         }
         let impure = match &x.kind {
-            ExprKind::Assign { .. } => Some("a contract changes nothing".to_string()),
+            ExprKind::Assign { .. } => Some(format!("{what} changes nothing")),
             _ => match types.callee(e) {
                 Some(Callee::Fn { func, .. }) => {
                     let f = fx.fns.get(*func as usize);
                     f.filter(|f| !f.needs.is_empty() || f.fails != Ty::Never)
                         .map(|_| {
                             format!(
-                                "a contract has no effect and no error, so it cannot call `{}`",
+                                "{what} has no effect and no error, so it cannot call `{}`",
                                 items.fns[*func as usize].name
                             )
                         })
@@ -80,6 +96,20 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
         let whole = match item {
             Item::Fn(i) => {
                 let sig = &items.fns[i as usize];
+                // A struct's invariants, derived into its `__Invariant` impl's `__holds`.
+                if let crate::items::Container::Impl(k) = sig.container
+                    && items.impls[k as usize]
+                        .trait_ref
+                        .as_ref()
+                        .is_some_and(|t| items.lang("__Invariant") == Some(t.trait_))
+                {
+                    out.extend(crate::in_file(
+                        items,
+                        item,
+                        &contracts(db, program, owner, true),
+                    ));
+                    continue;
+                }
                 if !sig.src.is_file() {
                     continue;
                 }
@@ -89,7 +119,11 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
         };
         let lowered = crate::body(db, owner);
         let body = &lowered.body;
-        out.extend(crate::in_file(items, item, &contracts(db, program, owner)));
+        out.extend(crate::in_file(
+            items,
+            item,
+            &contracts(db, program, owner, false),
+        ));
         // The ranges of the `const { }` blocks in the body.
         let blocks: Vec<_> = body
             .exprs

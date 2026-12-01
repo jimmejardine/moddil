@@ -1,0 +1,13 @@
+// covers: contract.invariant.1, contract.2
+
+struct Oops {}
+
+fn risky(x: int) -> bool with fail(Oops) {
+    x > 0
+}
+
+// An invariant is pure, as a contract is: it calls no function with an error.
+struct Positive {
+    invariant risky(*n) ?! "never",  //~ E1102
+    n: int,
+}

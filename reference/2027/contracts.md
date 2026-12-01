@@ -20,7 +20,8 @@ on `None`), each `ensures` is evaluated with `result` naming the value returned;
 `false` traps at the clause (a broken postcondition). Leaving with an error checks none.
 
 **contract.invariant.1** A struct's body may hold `invariant e`, any number of them, among its
-fields: each a `bool` in which the fields are named as they are, borrowed (`invariant lo <= hi`).
+fields: each a `bool` in which the fields are named as they are, borrowed (`invariant lo <= hi`),
+and pure as a contract is (**contract.2**; E1102).
 They are checked, in order, after a struct literal makes one (wherever it is written), and when a
 method of its impls taking `&mut self` returns, of what `self` points to; one that is `false`
 traps, `invariant broken`, at the literal or at the method's name. A field changed in place from

@@ -144,7 +144,7 @@ and a code never changes meaning.
 | E1011 | A tagged literal whose tag is not a `#[tag]` `const fn` in scope taking a `&str` or a `&[&str]` | [comptime.tag.1](comptime.md), [comptime.tag.2](comptime.md) |
 | E1012 | A tagged literal whose fields cannot be: the names are not distinct field names, or a type is not one a field can have | [comptime.tag.fields.2](comptime.md) |
 | E1101 | A literal its refined type's predicate does not hold for | [refine.lit.1](refinements.md) |
-| E1102 | A contract that is not pure | [contract.2](contracts.md) |
+| E1102 | A contract or an invariant that is not pure | [contract.2](contracts.md), [contract.invariant.1](contracts.md) |
 | E1103 | `old(e)` of a value that is not `Copy`, or with other than one value | [contract.old.1](contracts.md) |
 
 **Warnings** have codes of the same form starting with `W`, in the same blocks. They do not stop a
