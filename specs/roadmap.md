@@ -213,9 +213,12 @@ single-threaded behaviour unchanged. Each commit's message gives single-threaded
 before and after (rc-heavy code, locks, tight loops): recorded, not gated.
 - `Rc`'s counts when two tasks run at once: the last owner is found by reading the owner's
   count, which holds while one task runs at a time (a unique transfer rebiases, `rc.task.2`).
-- The runtime's state: `crates/rt`'s one mutex split, the scheduler state per worker; a
-  thread-safe allocator with per-thread caches. (The allocation count already takes no lock, and
-  a lazy `const`'s value is computed by one task while the others wait.)
+- The scheduler's state per worker: the run's lock now holds only the scheduler, the turns and
+  the baton (the report, the OS and the allocators in scope have their own), but every block
+  and wake still takes it about five times (`waiting`, `suspend`, the worker's filing and
+  resuming, the `aborted` check), and turns are handed out centrally. (A per-thread cache of
+  small blocks in front of the system's allocator was measured and bought nothing: the system
+  allocator is thread-safe and did not contend, `ci.py bench allocation`.)
 
 **P41. Testing the parallel runtime** (`crates/rt` tests and benches, `tools/ci.py`,
 `conformance`; L, its logic half before P38's first stage).
