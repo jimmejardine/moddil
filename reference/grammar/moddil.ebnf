@@ -226,7 +226,7 @@ dimension_item ::= 'dimension' IDENT ( '=' unit_expr )? ';'
 unit_suffix    ::= '[' unit_expr ']'                                  # 100[cm], f64[m/s^2]
 unit_expr      ::= unit_power ( ( '*' | '/' ) unit_power )*
 unit_power     ::= unit_atom ( '^' exponent )?
-unit_atom      ::= simple_path | '(' unit_expr ')'
+unit_atom      ::= simple_path | '(' unit_expr ')' | INTEGER                 # 1/s: the integer is 1
 unit_tail      ::= '^' exponent ( ( '*' | '/' ) unit_power )*          # after a unit's first name: m/s, m^2
                  | ( '*' | '/' ) unit_power ( ( '*' | '/' ) unit_power )*
 exponent       ::= '-'? INTEGER | '(' '-'? INTEGER ( '/' INTEGER )? ')'   # rational: m^(1/2)
@@ -242,7 +242,7 @@ type_nb        ::= 'impl' bound | 'dyn' bound | type_core            # no bounds
 type_core      ::= path_type
                  | '&' 'mut'? type_nb
                  | '*' ( 'const' | 'mut' ) type_nb
-                 | '[' IDENT unit_tail ']'                            # a compound unit argument: ::<[m/s]>
+                 | '[' ( IDENT | INTEGER ) unit_tail ']'              # a compound unit argument: ::<[m/s]>, ::<[1/s]>
                  | '[' type ( ';' expr )? ']'                         # array [T; N] or slice [T]
                  | '(' paren_type_rest
                  | !ns '{' member_name ':' type ( ',' member_name ':' type )* ','? '}'   # anonymous record

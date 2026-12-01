@@ -153,7 +153,7 @@ bench "s" for x { }
 // ---
 unit x = 1 ;
 // ---
-dimension x = x ;
+dimension x = 1 ;
 // ---
 #![ x :: x ]
 // ---
@@ -409,9 +409,9 @@ unit x = 1 - 1 ;
 // ---
 #![ x = 1.5 ]
 // ---
-dimension x = x * x ;
+dimension x = 1 * 1 ;
 // ---
-dimension x = x / x ;
+dimension x = 1 / 1 ;
 // ---
 #![ x ( ( x ) ) ]
 // ---
@@ -427,7 +427,7 @@ dimension x = x / x ;
 // ---
 #![ x ( + ) ]
 // ---
-#![ x = 1 [ x ] ]
+#![ x = 1 [ 1 ] ]
 // ---
 fn x < /// doc
 x > ( ) ;
@@ -632,15 +632,17 @@ unit x : super ;
 // ---
 unit x : Self :: Self ;
 // ---
-unit x : Self [ x ] ;
+unit x : Self [ 1 ] ;
 // ---
 unit x = 1 * 1 ;
 // ---
 unit x = 1 / 1 ;
 // ---
-dimension x = ( x ) ;
+dimension x = x ;
 // ---
-dimension x = x ^ 1 ;
+dimension x = ( 1 ) ;
+// ---
+dimension x = 1 ^ 1 ;
 // ---
 impl [ x ^ ( 1 ) ] { }
 // ---
@@ -800,7 +802,9 @@ impl & dyn Self { }
 // ---
 impl * mut ! { }
 // ---
-impl [ x * x ] { }
+impl [ 1 ^ 1 ] { }
+// ---
+impl [ x * 1 ] { }
 // ---
 impl [ ! ; escape ] { }
 // ---
@@ -941,15 +945,15 @@ fn x ( [ _ , _ ] ) ;
 // ---
 fn x ( [ _ , ] ) ;
 // ---
-impl [ x ^ 1 * x ] { }
+impl [ x ^ 1 * 1 ] { }
 // ---
-impl [ x ^ 1 / x ] { }
+impl [ x ^ 1 / 1 ] { }
 // ---
-impl [ x / x ] { }
+impl [ x / 1 ] { }
 // ---
-impl [ x * x * x ] { }
+impl [ x * 1 * 1 ] { }
 // ---
-impl [ x * x / x ] { }
+impl [ x * 1 / 1 ] { }
 // ---
 impl ( ! , ) { }
 // ---
@@ -1045,7 +1049,7 @@ view x where ! : Self ( ) with ( suspend , ) { }
 // ---
 fn x ( - 1 ) ;
 // ---
-fn x ( 1 [ x ] ) ;
+fn x ( 1 [ 1 ] ) ;
 // ---
 fn x ( < ! as Self > ) ;
 // ---
@@ -1110,6 +1114,8 @@ test "s" { .. "s" }
 view x where & mut ! : Self { }
 // ---
 view x where * mut ! : Self { }
+// ---
+view x where [ 1 ^ 1 ] : Self { }
 // ---
 view x where [ ! ; escape ] : Self { }
 // ---

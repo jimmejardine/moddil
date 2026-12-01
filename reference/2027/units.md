@@ -47,8 +47,9 @@ affine unit is not part of another unit's definition (E0223).
 struct or enum (`Fixed<4>`), or a type parameter (E0229 otherwise). Its values are `T`'s.
 
 **unit.type.2** A unit is a product of units and unit parameters to rational powers, written with
-`*`, `/` and `^` (`m/s^2`, `kg*m^2/s^2`, `Hz^(1/2)`). Products are normalised: `m^(1/2) * m^(1/2)`
-is `m`, and `m/m` is no unit, so `f64[m/m]` is `f64`.
+`*`, `/` and `^` (`m/s^2`, `kg*m^2/s^2`, `Hz^(1/2)`), and `1`, no unit, so `1/s` is `s^-1`; no
+other number is a unit (E0223). Products are normalised: `m^(1/2) * m^(1/2)` is `m`, and `m/m` is
+no unit, so `f64[m/m]` is `f64`.
 
 **unit.type.3** Two quantity types are the same type when their units are the same product of
 the same units. Two units of one dimension (`m`, `cm`) are different units, which convert

@@ -1,0 +1,17 @@
+// covers: unit.type.2
+
+dimension Time;
+
+unit s: Time;
+unit ms = s / 1000;
+
+// `1/s` is `s^-1`: the same type.
+fn rate(n: f64) -> f64[1/s] {
+    n * 1.0[s^-1]
+}
+
+test "a unit written 1/s" {
+    let r: f64[s^-1] = rate(4.0);
+    let per_ms: f64[1/ms] = 2.0[1/ms];
+    (r.value_in::<[1/s]>(), per_ms.value_in::<[1/s]>())  // => (4.0, 2000.0)
+}

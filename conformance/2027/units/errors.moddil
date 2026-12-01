@@ -69,3 +69,14 @@ fn inexact_pattern(x: int[m]) -> int {
 fn bare_unit() -> f64 {
     2.0[m].value_in::<cm>()  //~ E0102
 }
+
+// `1` is the only number a unit is written with.
+fn two_per_second() -> f64[2/s] {  //~ E0223
+    1.0[s^-1]
+}
+
+// A unit names no value.
+fn unit_as_value() -> int {
+    let x = s;  //~ E0101
+    1
+}

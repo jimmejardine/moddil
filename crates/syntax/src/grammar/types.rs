@@ -129,7 +129,11 @@ fn type_core(p: &mut Parser) -> Option<crate::parser::CompletedMarker> {
         // `[m/s]`: a compound unit, as a unit parameter's argument (`to_unit::<[m/s]>`). A single
         // name in brackets, `[cm]`, is parsed as a slice type, which sema reads as a unit if it
         // names one.
-        T!["["] if p.nth(1) == K::IDENT && matches!(p.nth(2), T!["/"] | T!["*"] | T!["^"]) => {
+        // `[1/s]` too: no type starts with a number.
+        T!["["]
+            if matches!(p.nth(1), K::IDENT | K::INTEGER)
+                && matches!(p.nth(2), T!["/"] | T!["*"] | T!["^"]) =>
+        {
             p.bump(T!["["]);
             super::items::unit_expr(p);
             p.expect(T!["]"]);

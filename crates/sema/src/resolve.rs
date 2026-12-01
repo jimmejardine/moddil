@@ -148,6 +148,14 @@ pub(crate) fn resolve_unit(
     diags: &mut Vec<Diagnostic>,
 ) -> Option<UnitTy> {
     crate::collect::units::eval::<UnitTy>(node, &mut |a| {
+        if a.kind() == K::LITERAL {
+            diags.push(Diagnostic::error(
+                Code::E0223,
+                a.text_range(),
+                "a unit's only number is `1`, as in `1/s`",
+            ));
+            return None;
+        }
         let names = crate::collect::units::atom_path(a)?;
         if let [one] = names.as_slice()
             && let Some(i) = scope.params.iter().rposition(|p| p.name == *one)

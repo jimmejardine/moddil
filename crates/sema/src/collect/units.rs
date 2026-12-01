@@ -109,6 +109,8 @@ pub(crate) fn eval<V: Product>(
             V::one().mul_pow(base, e)
         }
         K::UNIT_PAREN | K::UNIT_SUFFIX | K::UNIT_TYPE => eval(parts.first()?, atom),
+        // `1`, as in `1/s` (`unit.type.2`).
+        K::LITERAL if node.text().to_string().trim() == "1" => Some(V::one()),
         _ => atom(node),
     }
 }

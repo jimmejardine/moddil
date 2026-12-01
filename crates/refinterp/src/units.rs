@@ -322,6 +322,8 @@ pub(crate) fn walk<V: Prod>(node: &SyntaxNode, atom: &mut dyn FnMut(&SyntaxNode)
             V::one().mul_pow(b, e)
         }
         K::UNIT_PAREN | K::UNIT_SUFFIX | K::UNIT_TYPE => walk(&parts[0], atom),
+        // `1`, as in `1/s` (`unit.type.2`).
+        K::LITERAL if node.text().to_string().trim() == "1" => V::one(),
         _ => atom(node),
     }
 }

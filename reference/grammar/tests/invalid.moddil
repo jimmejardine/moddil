@@ -150,7 +150,7 @@ bench "s" for { x }
 // ---
 unit x = 1 1 ;
 // ---
-dimension x x ;
+dimension x 1 ;
 // ---
 #![ x :: x type ]
 // ---
@@ -385,9 +385,9 @@ unit <<= x = 1 - 1 ;
 // ---
 #![ x x = 1.5 ]
 // ---
-dimension x Self = x * x ;
+dimension x Self = 1 * 1 ;
 // ---
-dimension x x / x ;
+dimension x 1 / 1 ;
 // ---
 #![ x ( [ [ x ] ) ]
 // ---
@@ -399,7 +399,7 @@ dimension x x / x ;
 // ---
 . #![ x ( + ) ]
 // ---
-#![ = 1 [ x ] ]
+#![ = 1 [ 1 ] ]
 // ---
 fn x < /// doc
 x x > ( ) ;
@@ -597,20 +597,20 @@ unit x : ;
 // ---
 unit x : Self :: Self linear ;
 // ---
-unit invariant x : Self [ x ] ;
+unit invariant x : Self [ 1 ] ;
 // ---
 unit = x 1 * 1 ;
 // ---
 x = 1 / 1 ;
 // ---
-dimension x = ( where x ) ;
+dimension where x = x ;
 // ---
-dimension x = x ^ 1 1 ;
+dimension x = ( 1 ) ) ;
 // ---
-impl [ x ^ ( 1 ) ) ] { }
+dimension x = 1 1 ^ 1 ;
 // ---
-#![ x ( 1.5 ) ] ]
+impl [ [ x ^ ( 1 ) ] { }
 // ---
-== #![ x ( r#"raw "text""# ) ]
+== #![ x ( "s" ) ]
 // ---
-#![ x ( b"s" )
+#![ x ( r#"raw "text""# )

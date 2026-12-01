@@ -1055,7 +1055,9 @@ pub(super) fn unit_expr(p: &mut Parser) {
     }
 }
 
-/// `unit_power ::= unit_atom ( '^' exponent )?` and `unit_atom ::= simple_path | '(' unit_expr ')'`
+/// `unit_power ::= unit_atom ( '^' exponent )?` and
+/// `unit_atom ::= simple_path | '(' unit_expr ')' | INTEGER`: the integer is `1`, as in `1/s`,
+/// which the checker says.
 fn unit_power(p: &mut Parser) -> CompletedMarker {
     let m = p.start();
     let atom = match p.current() {
@@ -1068,6 +1070,10 @@ fn unit_power(p: &mut Parser) -> CompletedMarker {
             unit_expr(p);
             p.expect(T![")"]);
             m.complete(p, K::UNIT_PAREN)
+        }
+        K::INTEGER => {
+            p.bump(K::INTEGER);
+            m.complete(p, K::LITERAL)
         }
         found => {
             p.err_recover(

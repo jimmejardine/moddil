@@ -622,6 +622,8 @@ fn at_unit_suffix(p: &mut Parser) -> bool {
     p.at(T!["["])
         && match p.nth(1) {
             K::IDENT => matches!(p.nth(2), T!["]"] | T!["*"] | T!["/"] | T!["^"] | T!["::"]),
+            // `2.0[1/s]`: a number is never indexed.
+            K::INTEGER => matches!(p.nth(2), T!["]"] | T!["*"] | T!["/"] | T!["^"]),
             T!["("] => matches!(p.nth(2), K::IDENT | T!["("]),
             _ => false,
         }

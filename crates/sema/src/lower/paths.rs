@@ -254,6 +254,15 @@ impl Lowerer<'_> {
                 );
                 None
             }
+            // The whole path names something that is no value: a unit, a dimension.
+            (_, []) => {
+                self.report(
+                    Code::E0101,
+                    range,
+                    format!("`{}` is not a value", names.join("::")),
+                );
+                None
+            }
             (def, _) => {
                 self.report(
                     Code::E0101,

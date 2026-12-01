@@ -223,7 +223,7 @@ param_entry_1_rep: (outer_attr param_entry_1_rep)?
 param_entry_2_grp: self_param | "*" | param
 self_param: "&" self_param_1_opt "self" | self_param_2_opt "self" self_param_4_opt
 param: pattern_no_alt param_2_opt param_4_opt
-type_core: path_type | "&" type_core_1_opt type_nb | "*" type_core_2_grp type_nb | "[" IDENT unit_tail "]" | "[" type type_core_4_opt "]" | "(" paren_type_rest | "{" member_name ":" type type_core_6_rep type_core_7_opt "}" | "fn" "(" type_core_8_opt ")" type_core_10_opt | "!" | "_" | "type"
+type_core: path_type | "&" type_core_1_opt type_nb | "*" type_core_2_grp type_nb | "[" type_core_3_grp unit_tail "]" | "[" type type_core_5_opt "]" | "(" paren_type_rest | "{" member_name ":" type type_core_7_rep type_core_8_opt "}" | "fn" "(" type_core_9_opt ")" type_core_11_opt | "!" | "_" | "type"
 from_clause_1_grp: "," IDENT
 from_clause_2_rep: (from_clause_1_grp from_clause_2_rep)?
 sig_effect: sig_effect_2_opt effect_atom
@@ -305,7 +305,7 @@ scale_power: scale_atom scale_power_2_opt
 scale_expr_1_grp: scale_expr_2_grp scale_power
 scale_expr_2_grp: "*" | "/"
 scale_expr_3_rep: (scale_expr_1_grp scale_expr_3_rep)?
-unit_atom: simple_path | "(" unit_expr ")"
+unit_atom: simple_path | "(" unit_expr ")" | INTEGER
 unit_power_1_grp: "^" exponent
 exponent: exponent_1_opt INTEGER | "(" exponent_2_opt INTEGER exponent_4_opt ")"
 unit_power_2_opt: (unit_power_1_grp)?
@@ -327,17 +327,18 @@ param_4_opt: (param_3_grp)?
 type_core_1_opt: ("mut")?
 type_nb: "impl" bound | "dyn" bound | type_core
 type_core_2_grp: "const" | "mut"
+type_core_3_grp: IDENT | INTEGER
 unit_tail: "^" exponent unit_tail_3_rep | unit_tail_4_grp unit_power unit_tail_7_rep
-type_core_3_grp: ";" expr
-type_core_4_opt: (type_core_3_grp)?
+type_core_4_grp: ";" expr
+type_core_5_opt: (type_core_4_grp)?
 paren_type_rest: ")" | type paren_type_rest_1_grp
-type_core_5_grp: "," member_name ":" type
-type_core_6_rep: (type_core_5_grp type_core_6_rep)?
-type_core_7_opt: (",")?
+type_core_6_grp: "," member_name ":" type
+type_core_7_rep: (type_core_6_grp type_core_7_rep)?
+type_core_8_opt: (",")?
 type_list: type type_list_2_rep type_list_3_opt
-type_core_8_opt: (type_list)?
-type_core_9_grp: "->" type_nb
-type_core_10_opt: (type_core_9_grp)?
+type_core_9_opt: (type_list)?
+type_core_10_grp: "->" type_nb
+type_core_11_opt: (type_core_10_grp)?
 sig_effect_1_grp: IDENT ":"
 sig_effect_2_opt: (sig_effect_1_grp)?
 contract_body_1_grp: IDENT ":"
@@ -436,7 +437,7 @@ block_like_keyword: if_expr | match_expr | loop_expr | while_expr | for_expr | l
 range_stmt: or_stmt range_stmt_3_opt | range_op range_stmt_4_opt
 assign_stmt_1_grp: assign_op expr
 assign_stmt_2_opt: (assign_stmt_1_grp)?
-type_core_ns: path_type | "&" type_core_ns_1_opt type_nb | "*" type_core_ns_2_grp type_nb | "[" IDENT unit_tail "]" | "[" type type_core_ns_4_opt "]" | "(" paren_type_rest | "fn" "(" type_core_ns_5_opt ")" type_core_ns_7_opt | "!" | "_" | "type"
+type_core_ns: path_type | "&" type_core_ns_1_opt type_nb | "*" type_core_ns_2_grp type_nb | "[" type_core_ns_3_grp unit_tail "]" | "[" type type_core_ns_5_opt "]" | "(" paren_type_rest | "fn" "(" type_core_ns_6_opt ")" type_core_ns_8_opt | "!" | "_" | "type"
 error_types_1_grp: "|" type
 error_types_2_rep: (error_types_1_grp error_types_2_rep)?
 and: and_operand and_2_rep
@@ -502,11 +503,12 @@ range_stmt_3_opt: (range_stmt_1_grp)?
 range_stmt_4_opt: (or)?
 type_core_ns_1_opt: ("mut")?
 type_core_ns_2_grp: "const" | "mut"
-type_core_ns_3_grp: ";" expr
-type_core_ns_4_opt: (type_core_ns_3_grp)?
-type_core_ns_5_opt: (type_list)?
-type_core_ns_6_grp: "->" type_nb
-type_core_ns_7_opt: (type_core_ns_6_grp)?
+type_core_ns_3_grp: IDENT | INTEGER
+type_core_ns_4_grp: ";" expr
+type_core_ns_5_opt: (type_core_ns_4_grp)?
+type_core_ns_6_opt: (type_list)?
+type_core_ns_7_grp: "->" type_nb
+type_core_ns_8_opt: (type_core_ns_7_grp)?
 and_operand: compare
 and_1_grp: "&&" and_operand
 and_2_rep: (and_1_grp and_2_rep)?
