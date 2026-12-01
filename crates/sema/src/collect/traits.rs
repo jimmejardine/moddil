@@ -251,17 +251,6 @@ impl Collector<'_> {
             return;
         }
         let sig = self.tree.fns[f as usize].clone();
-        // Its hidden functions name the parameters as the method does.
-        if sig.params.iter().any(|p| p.destructures) {
-            let what = "a contract on a trait's method with a parameter that destructures";
-            let origin = self.reporter.origin(sig.src, node.text_range());
-            self.reporter.report(
-                sig.src,
-                origin,
-                vec![Diagnostic::unsupported(contracts[0].text_range(), what)],
-            );
-            return;
-        }
         let requires = contracts.iter().any(|c| c.token(K::REQUIRES_KW).is_some());
         let ensures: Vec<&SyntaxNode> = contracts
             .iter()
@@ -321,11 +310,41 @@ impl Collector<'_> {
                 })
             })
         };
+        // A parameter that destructures is named by the names its pattern binds.
+        let pattern_names = |p: &crate::items::ParamSig| -> Vec<String> {
+            node.descendants()
+                .into_iter()
+                .filter(|d| d.kind() == K::PARAM)
+                .find(|d| {
+                    let r = d.text_range();
+                    (r.start <= p.range.start && p.range.end <= r.end)
+                        || (p.range.start <= r.start && r.end <= p.range.end)
+                })
+                .map(|d| {
+                    // A name in a pattern is a one-segment path pattern, or `mut x`.
+                    d.descendants()
+                        .into_iter()
+                        .filter(|x| matches!(x.kind(), K::IDENT_PAT | K::PATH_PAT))
+                        .map(|x| {
+                            x.text()
+                                .to_string()
+                                .trim()
+                                .trim_start_matches("mut ")
+                                .to_string()
+                        })
+                        .filter(|n| !n.contains("::"))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
         let ensures_params: Vec<usize> = sig
             .params
             .iter()
             .enumerate()
-            .filter(|(_, p)| p.name.as_deref().is_some_and(named))
+            .filter(|(_, p)| match &p.name {
+                Some(n) => named(n),
+                None => pattern_names(p).iter().any(|n| named(n)),
+            })
             .map(|(i, _)| i)
             .collect();
         let mut fns = crate::items::ContractFns {

@@ -626,15 +626,38 @@ impl Machine<'_> {
                 _ => None,
             })
             .collect();
+        let depth = self.memory.depth();
         let saved = self.running.replace(f.node.syntax().clone());
         let result = self.invoke_inner(f, args, types, range);
         self.running = saved;
+        // The borrows the call's frames made and gave no call are gone with them.
+        self.lent.retain(|(_, d), _| *d <= depth);
         let result = match result {
             Ok(v) => {
                 let mut broken = Ok(());
                 for p in &lent {
-                    let fields = self.struct_levels(p);
-                    broken = self.changed_in_place(p, fields, range);
+                    // The borrows as written: this one, and those it is inside (a `Vec`'s
+                    // storage, lent to the method a `Vec`'s method calls), innermost first.
+                    let mut written: Vec<(Pointer, usize)> = self
+                        .lent
+                        .iter()
+                        .filter(|((k, d), _)| {
+                            *d == depth
+                                && k.task == p.task
+                                && k.frame == p.frame
+                                && k.slot == p.slot
+                                && p.path.starts_with(&k.path)
+                        })
+                        .map(|((k, _), n)| (k.clone(), *n))
+                        .collect();
+                    written.sort_by_key(|(k, _)| std::cmp::Reverse(k.path.len()));
+                    for (at, fields) in written {
+                        self.lent.remove(&(at.clone(), depth));
+                        broken = self.changed_in_place(&at, fields, range);
+                        if broken.is_err() {
+                            break;
+                        }
+                    }
                     if broken.is_err() {
                         break;
                     }
@@ -687,11 +710,12 @@ impl Machine<'_> {
             .collect()
     }
 
-    /// The names of method `f`'s parameters, `self` first if it has one.
-    fn param_names(f: &FnDef) -> Vec<String> {
+    /// Method `f`'s parameters, `self` first if it has one: each one's name, or its pattern if
+    /// it destructures.
+    fn param_pats(f: &FnDef) -> Vec<Result<String, ast::Pat>> {
         let mut out = Vec::new();
         if f.self_kind.is_some() {
-            out.push("self".to_string());
+            out.push(Ok("self".to_string()));
         }
         for p in f
             .node
@@ -699,42 +723,74 @@ impl Machine<'_> {
             .map(|l| l.params().collect::<Vec<_>>())
             .unwrap_or_default()
         {
-            let name = p
-                .pat()
-                .map(|pat| pat.syntax().text().to_string().trim().to_string())
-                .unwrap_or_default();
-            out.push(name.trim_start_matches("mut ").to_string());
+            match p.pat() {
+                // A name: a one-segment path pattern, or `mut x`.
+                Some(pat)
+                    if matches!(pat.syntax().kind(), K::IDENT_PAT | K::PATH_PAT)
+                        && !pat.syntax().text().to_string().contains("::") =>
+                {
+                    let name = pat.syntax().text().to_string();
+                    out.push(Ok(name.trim().trim_start_matches("mut ").to_string()));
+                }
+                Some(pat) => out.push(Err(pat)),
+                None => out.push(Ok(String::new())),
+            }
         }
         out
     }
 
     /// A frame of trait method `d`'s file and module in which its parameters name impl method
-    /// `f`'s arguments, each as a borrow (`contract.trait.1`).
-    fn contract_frame(&mut self, f: &FnDef, d: &FnDef) {
-        let values: Vec<(String, Value)> = Self::param_names(f)
-            .iter()
-            .zip(Self::param_names(d))
-            .filter_map(|(mine, theirs)| {
-                let slot = self.memory.slot(mine)?;
-                let at = self.memory.here(slot);
-                // A borrow, or a number, `bool` or `char`, as it is; anything else as a borrow.
-                let v = match self.memory.load(&at) {
-                    v @ (Value::Ref(..)
+    /// `f`'s arguments (`contract.trait.1`): a number, `bool` or `char` as it is, anything else
+    /// as a borrow; a pattern that destructures matches the argument the call was given.
+    fn contract_frame(&mut self, f: &FnDef, d: &FnDef, given: &[Value]) {
+        let scalar = |v: &Value| {
+            matches!(
+                v,
+                Value::Ref(..)
                     | Value::Int(_)
                     | Value::Num(..)
                     | Value::Bool(_)
                     | Value::Char(_)
-                    | Value::Unit) => v,
+                    | Value::Unit
+            )
+        };
+        let mut values: Vec<(Result<String, ast::Pat>, Value)> = Vec::new();
+        for (i, (mine, theirs)) in Self::param_pats(f)
+            .into_iter()
+            .zip(Self::param_pats(d))
+            .enumerate()
+        {
+            // The impl's own variable, if it names one; else the argument as given.
+            let current = match &mine {
+                Ok(name) => self.memory.slot(name).map(|slot| self.memory.here(slot)),
+                Err(_) => None,
+            };
+            let v = match current {
+                Some(at) => match self.memory.load(&at) {
+                    v if scalar(&v) => v,
                     _ => Value::Ref(at, false),
-                };
-                Some((theirs, v))
-            })
-            .collect();
+                },
+                None => match given.get(i) {
+                    Some(v) => v.clone(),
+                    None => continue,
+                },
+            };
+            values.push((theirs, v));
+        }
         let file = d.user.then_some(d.file);
         self.memory
             .push_frame(HashMap::new(), file, d.module as usize, false);
-        for (n, v) in values {
-            self.memory.push(n, v);
+        for (theirs, v) in values {
+            match theirs {
+                Ok(n) => self.memory.push(n, v),
+                Err(pat) => {
+                    let slot = self.memory.temp(v);
+                    let mut binds = Vec::new();
+                    let matched = self.matches(&pat, &Src::Place(slot, false), &mut binds);
+                    debug_assert!(matched, "parameter patterns are irrefutable");
+                    self.bind(binds);
+                }
+            }
         }
     }
 
@@ -744,6 +800,7 @@ impl Machine<'_> {
         &mut self,
         f: &FnDef,
         d: &FnDef,
+        given: &[Value],
         caller_file: u32,
         placed: bool,
         range: TextRange,
@@ -752,7 +809,7 @@ impl Machine<'_> {
         if !clauses.iter().any(|(r, _)| *r) {
             return Ok(());
         }
-        self.contract_frame(f, d);
+        self.contract_frame(f, d, given);
         let mut result = Ok(());
         for (_, e) in clauses.iter().filter(|(r, _)| *r) {
             match self.eval(e) {
@@ -779,7 +836,12 @@ impl Machine<'_> {
 
     /// The values trait method `d`'s `ensures` name with `old`, on entry to impl method `f`'s
     /// call, by where each `old` is.
-    fn trait_olds(&mut self, f: &FnDef, d: &FnDef) -> Eval<HashMap<TextRange, Value>> {
+    fn trait_olds(
+        &mut self,
+        f: &FnDef,
+        d: &FnDef,
+        given: &[Value],
+    ) -> Eval<HashMap<TextRange, Value>> {
         let clauses = Self::clauses(d);
         let mut olds = HashMap::new();
         let calls: Vec<SyntaxNode> = clauses
@@ -796,7 +858,7 @@ impl Machine<'_> {
         if calls.is_empty() {
             return Ok(olds);
         }
-        self.contract_frame(f, d);
+        self.contract_frame(f, d, given);
         let mut result = Ok(());
         for call in calls {
             let Some(arg) = call
@@ -824,12 +886,12 @@ impl Machine<'_> {
 
     /// Trait method `d`'s `ensures`, as impl method `f` returns `v`: a broken one is reported at
     /// its clause, in the trait's file (`contract.trait.1`).
-    fn trait_ensures(&mut self, f: &FnDef, d: &FnDef, v: Value) -> Eval {
+    fn trait_ensures(&mut self, f: &FnDef, d: &FnDef, given: &[Value], v: Value) -> Eval {
         let clauses = Self::clauses(d);
         if !clauses.iter().any(|(r, _)| !*r) {
             return Ok(v);
         }
-        self.contract_frame(f, d);
+        self.contract_frame(f, d, given);
         self.memory.push("result".to_string(), v);
         let mut broken = None;
         for (_, e) in clauses.iter().filter(|(r, _)| !*r) {
@@ -903,6 +965,13 @@ impl Machine<'_> {
         let file = f.user.then_some(f.file);
         self.memory
             .push_frame(types, file, f.module as usize, f.tracked);
+        // The arguments as given, for a trait's method's contracts whose parameters destructure
+        // (`contract.trait.1`).
+        let given: Vec<Value> = if self.trait_decl(f).is_some() {
+            args.clone()
+        } else {
+            Vec::new()
+        };
         let mut args = args.into_iter();
         // A method taking `&mut self` leaves its struct's invariants holding
         // (`contract.invariant.1`): what `self` points to, checked when it returns.
@@ -962,15 +1031,21 @@ impl Machine<'_> {
         // Its trait's method's contracts (`contract.trait.1`): the `requires`, the caller's fault.
         let decl = self.trait_decl(f);
         if let Some(d) = &decl
-            && let Err(flow) =
-                self.trait_requires(f, d, caller_file, caller_user && !caller_tracked, range)
+            && let Err(flow) = self.trait_requires(
+                f,
+                d,
+                &given,
+                caller_file,
+                caller_user && !caller_tracked,
+                range,
+            )
         {
             self.memory.pop_frame();
             return Err(flow);
         }
         let mut olds = HashMap::new();
         if let Some(d) = &decl {
-            match self.trait_olds(f, d) {
+            match self.trait_olds(f, d, &given) {
                 Ok(kept) => olds.extend(kept),
                 Err(flow) => {
                     self.memory.pop_frame();
@@ -1075,7 +1150,7 @@ impl Machine<'_> {
         };
         // Its trait's method's `ensures` (`contract.trait.1`).
         let result = match (result, &decl) {
-            (Ok(v), Some(d)) => self.trait_ensures(f, d, v),
+            (Ok(v), Some(d)) => self.trait_ensures(f, d, &given, v),
             (r, _) => r,
         };
         self.olds.pop();
@@ -1730,6 +1805,12 @@ impl Machine<'_> {
                             Value::Str(_) if !mutable => v.clone(),
                             _ => Value::Ref(p.clone(), mutable),
                         };
+                        // A `&mut` of the receiver as written (`p.items.push(x)`).
+                        if mutable && *p == place {
+                            let depth = self.memory.depth();
+                            self.lent
+                                .insert((p.clone(), depth), super::exprs::fields_of(receiver));
+                        }
                         found = Some((m, head.clone(), recv));
                         break 'search;
                     }

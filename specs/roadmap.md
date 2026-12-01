@@ -36,10 +36,6 @@ Python teams and backend teams come before the browser
 - The impl's const parameter in a method of the reference interpreter, which is untyped and
   cannot tell a value's `S` (`Fixed<S>`'s `fn scale(&self) -> int { S }`).
 
-**P12. Contracts and refinements** (`crates/sema` `collect/traits.rs`; S)
-- Contracts on a trait's method with a parameter that destructures (I0001): its hidden contract
-  functions would bind the pattern's names.
-
 **P15. Selectable trait methods** (`crates/mir` `build/select.rs`, `crates/interp`,
 `crates/native`; L)
 - A `select` arm on a `#[selectable]` trait method reached through a bound

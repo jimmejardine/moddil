@@ -243,6 +243,10 @@ impl Machine<'_> {
                     return Ok(t);
                 }
                 let p = self.place(inner)?;
+                if mutable {
+                    let depth = self.memory.depth();
+                    self.lent.insert((p.clone(), depth), fields_of(inner));
+                }
                 Ok(Value::Ref(p, mutable))
             }
             // `const { e }` (`comptime.block.1`): evaluated where it is; and `unsafe("why") { … }`
@@ -1399,22 +1403,6 @@ impl Machine<'_> {
             self.invariant(&parent, range)?;
         }
         Ok(())
-    }
-
-    /// How many of the last steps of `p`'s path are fields of structs: as many as the field
-    /// accesses a borrow of it was written with (`&mut r.span.lo`: 2, `&mut v[0]`: 0).
-    pub(super) fn struct_levels(&self, p: &crate::value::Pointer) -> usize {
-        let mut n = 0;
-        while n < p.path.len() {
-            let mut parent = p.clone();
-            parent.path.truncate(p.path.len() - n - 1);
-            parent.span = None;
-            if !matches!(self.memory.load(&parent).plain(), Value::Adt { .. }) {
-                break;
-            }
-            n += 1;
-        }
-        n
     }
 
     /// Whether the function running is a method of an impl of struct `ty`.

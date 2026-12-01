@@ -126,10 +126,15 @@ pub fn body<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Lowered {
                 if let Some(name) = &p.name {
                     cx.names.bind(name.clone(), local);
                 } else if p.destructures
-                    && let Some(pat) = k
-                        .checked_sub(skip)
-                        .and_then(|k| param_nodes.get(k))
-                        .and_then(ast::Param::pat)
+                    && let Some(pat) = param_nodes
+                        .iter()
+                        .filter_map(ast::Param::pat)
+                        .find(|pat| pat.syntax().text_range() == p.range)
+                        .or_else(|| {
+                            k.checked_sub(skip)
+                                .and_then(|k| param_nodes.get(k))
+                                .and_then(ast::Param::pat)
+                        })
                 {
                     let id = cx.pat(&pat, &mut binds);
                     cx.out.body.param_pats.push((local, id));

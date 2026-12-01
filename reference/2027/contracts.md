@@ -28,8 +28,10 @@ method of its impls taking `&mut self` returns, of what `self` points to; one th
 traps, `invariant broken`, at the literal or at the method's name. Outside the methods of the
 struct's impls, a field changed in place checks them too, at the change: assigned (`p.lo = 5`,
 `p.lo += 1`), or lent by `&mut` to a call (`grow(&mut p.items)`, `p.items.push(x)`), checked when
-the call returns. Each struct the field is reached through is checked, innermost first
-(`r.span.lo = 10` checks `r.span`, then `r`). A method of the struct's own impls may break them
+the call returns. Each struct the field is reached through by the fields written is checked,
+innermost first (`r.span.lo = 10` checks `r.span`, then `r`); one reached through a borrow
+(`r.lo`, `r` a `&mut Span`) checks what the borrow points to, and the struct that was lent it is
+checked when the call it was lent to returns. A method of the struct's own impls may break them
 while it runs: they are checked when it returns.
 
 **contract.trait.1** A trait's method's contracts bind every impl of it: they are checked on
@@ -40,8 +42,8 @@ value returned and `old(e)` as **contract.old.1** says: a number, `bool` or `cha
 anything else as a borrow, so an `ensures` cannot name an argument the impl's method has moved
 (E0303 at the method): `old(name.len())` keeps what it needs on entry. A broken `requires` is the caller's
 fault, reported where it called; a broken `ensures` is reported at its clause, in the trait. A
-method of the trait with a body has them as a function has. A parameter that destructures is not
-supported in a method with contracts, for now.
+method of the trait with a body has them as a function has. A parameter that destructures
+(`(x, y): (int, int)`) gives its contracts the names its pattern binds, as the trait writes it.
 
 **contract.old.1** In an `ensures`, `old(e)` is the value `e` had on entry: `e` is evaluated then,
 and kept as a copy if its type is `Copy`, or else as a clone (`e` itself is not moved), so its

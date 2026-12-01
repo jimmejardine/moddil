@@ -103,3 +103,21 @@ test "a method of the field's type, through &mut, that breaks it" {
     b.bids.insert(0, 9);  //~ trap
     b.bids.len()
 }
+
+struct Outer {
+    span: Span,
+    invariant span.lo < 5,
+}
+
+/// Breaks `Outer`'s invariant for a while, through a borrow of its `span`, and mends it: the
+/// field is reached through `r`, so only `*r` (a `Span`) is checked after each call.
+fn bump(r: &mut Span) {
+    raise(&mut r.lo, 6);
+    raise(&mut r.lo, -6);
+}
+
+test "a field lent through a borrow checks the structs reached through it only" {
+    let mut o = Outer { span: Span { lo: 1, hi: 10 } };
+    bump(&mut o.span);
+    o.span.lo  // => 1
+}

@@ -132,3 +132,61 @@ test "a requires calling a function on a number" {
     p.rename("Fido".to_string(), 300);  //~ trap
     p.name()
 }
+
+trait Plane {
+    // A parameter that destructures: its names, in the contracts too.
+    fn place(&mut self, (x, y): (int, int))
+        requires x >= 0 && y >= 0
+        ensures self.at().0 == x && self.at().1 == y;  //~ trap
+
+    fn at(&self) -> (int, int);
+}
+
+struct Dot {
+    x: int,
+    y: int,
+}
+
+impl Plane for Dot {
+    fn place(&mut self, (a, b): (int, int)) {
+        self.x = a;
+        self.y = b;
+    }
+
+    fn at(&self) -> (int, int) {
+        (self.x, self.y)
+    }
+}
+
+/// Places it one off in `y`: it breaks `place`'s `ensures`.
+struct Skewed {
+    at: (int, int),
+}
+
+impl Plane for Skewed {
+    fn place(&mut self, (a, b): (int, int)) {
+        self.at = (a, b + 1);
+    }
+
+    fn at(&self) -> (int, int) {
+        self.at
+    }
+}
+
+test "contracts that name a destructured parameter" {
+    let mut d = Dot { x: 0, y: 0 };
+    d.place((3, 4));
+    d.at()  // => (3, 4)
+}
+
+test "a requires on a destructured parameter" {
+    let mut d = Dot { x: 0, y: 0 };
+    d.place((-1, 4));  //~ trap
+    d.at()
+}
+
+test "an ensures on a destructured parameter" {
+    let mut s = Skewed { at: (0, 0) };
+    s.place((1, 1));
+    s.at()
+}

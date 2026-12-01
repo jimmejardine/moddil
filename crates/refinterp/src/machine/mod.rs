@@ -79,6 +79,11 @@ struct Machine<'p> {
     /// The function running, which may break the invariants of the struct its impl is for
     /// while it runs (`contract.invariant.1`).
     running: Option<SyntaxNode>,
+    /// The `&mut` borrows made of places, and how many field accesses each was written with
+    /// (`&mut r.span.lo`: 2, `&mut r.lo` with `r` a borrow: 1): the structs a call given one
+    /// checks, those reached through the fields written (`contract.invariant.1`).
+    /// Each is kept with the depth of the frame it was made in, whose call it is given to.
+    lent: HashMap<(Pointer, usize), usize>,
 }
 
 /// The number of the next function call, for `escape` (`expr.escape.1`): unique across tasks,
@@ -141,6 +146,7 @@ impl<'p> Machine<'p> {
             home: None,
             closure_body: false,
             running: None,
+            lent: HashMap::new(),
         }
     }
 }
