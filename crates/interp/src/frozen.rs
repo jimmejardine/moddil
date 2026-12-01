@@ -42,6 +42,9 @@ pub enum Frozen {
     },
     /// A borrow or a raw pointer: to the frozen value's pointee of this index.
     Ptr(usize),
+    /// A function pointer to a Moddil function, by its index (`type.fnptr.1`): its C-ABI
+    /// wrapper's address, written in as the program is linked (`comptime.static.2`).
+    Fn(u32),
 }
 
 /// A const item's value as compiling froze it: the value, and what its pointers point to, each
@@ -55,8 +58,8 @@ pub struct FrozenValue {
 }
 
 /// Freezes `v`, a value a run of `stack` gave: its pointers followed into the stack's static
-/// data and heap. What cannot be data (a closure, a `dyn` value or borrow, a C pointer or
-/// function pointer, a borrow of part of an array) is the error, named.
+/// data and heap. What cannot be data (a closure, a `dyn` value or borrow, a pointer C gave, a
+/// borrow of part of an array) is the error, named.
 pub(crate) fn freeze(stack: &Stack<'_>, v: &Value) -> Result<FrozenValue, String> {
     let mut f = Freezer {
         stack,
@@ -139,7 +142,7 @@ impl Freezer<'_, '_> {
             }
             Value::Closure(_) => return Err("a closure".to_string()),
             Value::Foreign(_) => return Err("a pointer C gave".to_string()),
-            Value::FnPtr(_) => return Err("a function pointer".to_string()),
+            Value::FnPtr(f) => Frozen::Fn(*f),
             Value::Borrowed(..) | Value::Empty => {
                 return Err("a value moved out of".to_string());
             }
@@ -187,5 +190,6 @@ fn thawed(slots: &[Pointer], v: &Frozen) -> Value {
             fields: all(fields),
         },
         Frozen::Ptr(i) => Value::Ref(slots[*i].clone(), true),
+        Frozen::Fn(f) => Value::FnPtr(*f),
     }
 }

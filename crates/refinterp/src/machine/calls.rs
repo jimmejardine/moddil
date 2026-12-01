@@ -1294,6 +1294,14 @@ impl Machine<'_> {
             let values = self.arranged(&f, None, node, Vec::new(), values)?;
             return self.invoke(&f, values, types, range);
         }
+        // A const holding a function, called (`comptime.static.2`): the function it holds.
+        if !local
+            && let Some(p) = self.const_place(callee.syntax())?
+            && let Some(c) = self.closure_at(p, range)?
+        {
+            let values = self.eval_all(&args)?;
+            return self.call_closure(&c, values, range);
+        }
         let (ty, name) = segments.split_at(segments.len() - 1);
         let name = &name[0];
         match ty {

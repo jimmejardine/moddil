@@ -1,0 +1,4 @@
+[mod]
+name = "frozen_fn"
+edition = "2027"
+capabilities = ["unsafe"]

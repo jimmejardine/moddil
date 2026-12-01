@@ -144,6 +144,23 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
             continue;
         }
         let types = crate::infer(db, owner);
+        // The functions named where a function pointer is wanted: each is a closure passing
+        // its call on, whose address, not its call, is the value (`type.fnptr.1`).
+        let pointers: std::collections::HashSet<_> = body
+            .exprs
+            .iter()
+            .filter(|(c, _)| types.fn_ptr(*c).is_some())
+            .flat_map(|(c, x)| {
+                let mut out = vec![c];
+                if let ExprKind::Closure { body: b, .. } = &x.kind {
+                    out.push(*b);
+                    if let ExprKind::Pass(call) = body.exprs[*b].kind {
+                        out.push(call);
+                    }
+                }
+                out
+            })
+            .collect();
         let mut ds = Vec::new();
         for (e, x) in body.exprs.iter() {
             let at = x.range;
@@ -157,6 +174,10 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
             let Some(Callee::Fn { func, .. }) = types.callee(e) else {
                 continue;
             };
+            // Named as a function pointer, not called: its address is data (`comptime.static.2`).
+            if pointers.contains(&e) {
+                continue;
+            }
             let f = &items.fns[*func as usize];
             if f.src.is_file() && !f.is_const {
                 ds.push(Diagnostic::error(

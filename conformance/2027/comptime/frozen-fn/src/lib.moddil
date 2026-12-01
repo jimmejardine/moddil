@@ -1,0 +1,30 @@
+// covers: comptime.static.2, type.fnptr.1
+
+fn double(x: int) -> int {
+    x * 2
+}
+
+fn negate(x: int) -> int {
+    -x
+}
+
+/// A table of functions, frozen when compiling as data: each its address.
+#[repr(C)]
+struct Ops {
+    first: fn(int) -> int,
+    second: fn(int) -> int,
+}
+
+const OPS: Ops = Ops { first: double, second: negate };
+
+const ONE: fn(int) -> int = negate;
+
+test "a const holding function pointers is static data" {
+    unsafe("the table holds `double` and `negate`, which take any `int`") {
+        (OPS.first)(5)  // => 10
+        ;
+        (OPS.second)(5)  // => -5
+        ;
+        ONE(7)  // => -7
+    }
+}

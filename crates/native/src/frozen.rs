@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use cranelift_module::{DataDescription, DataId, Module};
+use cranelift_module::{DataDescription, DataId, FuncId, Module};
 use moddil_interp::{Frozen, FrozenValue};
 use moddil_sema::{Item, Ty};
 
@@ -17,11 +17,13 @@ struct Writer<'v> {
     made: HashMap<usize, DataId>,
 }
 
-/// One data object's bytes and the addresses written into them (where, and of what data).
+/// One data object's bytes and the addresses written into them (where, and of what data or
+/// function).
 #[derive(Default)]
 struct Bytes {
     bytes: Vec<u8>,
     relocs: Vec<(u32, DataId)>,
+    fn_relocs: Vec<(u32, FuncId)>,
 }
 
 impl Bytes {
@@ -122,6 +124,7 @@ impl<M: Module> Compiler<'_, M> {
         let mut out = Bytes {
             bytes: vec![0; (l.size as usize).max(1)],
             relocs: Vec::new(),
+            fn_relocs: Vec::new(),
         };
         self.write_frozen(w, &mut out, 0, v, ty)?;
         self.define_bytes(id, out, l.align)
@@ -134,6 +137,10 @@ impl<M: Module> Compiler<'_, M> {
         for (at, target) in out.relocs {
             let gv = self.module.declare_data_in_data(target, &mut desc);
             desc.write_data_addr(at, gv, 0);
+        }
+        for (at, f) in out.fn_relocs {
+            let fref = self.module.declare_func_in_data(f, &mut desc);
+            desc.write_function_addr(at, fref);
         }
         self.module
             .define_data(id, &desc)
@@ -173,6 +180,16 @@ impl<M: Module> Compiler<'_, M> {
                 };
                 let d = self.pointee(w, *i, &inner)?;
                 out.relocs.push((at, d));
+            }
+            // A function pointer: the address of the function's C-ABI wrapper, or of the C
+            // function itself (`type.fnptr.1`), as `Rvalue::FnPtr` gives it.
+            (Shape::Scalar(_), Frozen::Fn(f)) => {
+                let id = if self.items.fns[*f as usize].foreign {
+                    self.foreign_fn(*f)?
+                } else {
+                    self.callback_fn(*f)?
+                };
+                out.fn_relocs.push((at, id));
             }
             (Shape::Scalar(t), v) => {
                 let bits = match v {
@@ -226,7 +243,7 @@ impl<M: Module> Compiler<'_, M> {
                     let id = self.declare_frozen()?;
                     let mut data = Bytes {
                         bytes: vec![0; (stride as usize) * xs.len()],
-                        relocs: Vec::new(),
+                        ..Bytes::default()
                     };
                     for (k, x) in xs.iter().enumerate() {
                         self.write_frozen(w, &mut data, stride * k as u32, x, elem)?;

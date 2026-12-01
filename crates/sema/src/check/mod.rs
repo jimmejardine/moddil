@@ -723,8 +723,11 @@ pub(crate) fn check_body<'db>(db: &'db dyn Db, owner: Owner<'db>, fx: &Effects) 
             cx.result_closures.extend(found);
         }
         let t = cx.infer(root);
-        // A test's final value is observed, not returned, so it may have any type.
+        // A test's final value is observed, not returned, so it may have any type. A function
+        // named where the result is a function pointer is its address (`type.fnptr.1`): a
+        // const's (`const OP: fn(int) -> int = double;`).
         if !is_test
+            && !cx.fn_pointer(root, &ret)
             && !cx.unsize(root, &t, &ret)
             && !cx.unit_coercion(root, &t, &ret)
             && !cx.coerce(&t, &ret)
