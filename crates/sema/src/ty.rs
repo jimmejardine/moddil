@@ -37,6 +37,10 @@ pub enum Ty {
     /// A length known at compile time, as the length of an array type or the argument of a const
     /// parameter.
     Len(i64),
+    /// A length that is arithmetic on const parameters (`generic.const.3`): `N + 1`, `S + T`,
+    /// `2 * N`, in a normal form compared by structure. Make one with [`Ty::len_sum`], which
+    /// gives a [`Ty::Len`] once no parameter is left.
+    LenSum(LenSum),
     /// A struct or enum, by its index in the item tree, with its name and type arguments.
     Adt(u32, Arc<str>, Arc<[Ty]>),
     /// A refined type (`refine.1`), by its index among the `type` items, with its name and type
@@ -113,6 +117,50 @@ pub struct ClosureTy {
     /// The types of what it captures, in order: a borrow of each place it borrows, and each value
     /// it moves in, then the handlers it uses.
     pub captures: Arc<[Ty]>,
+}
+
+/// A length that is a sum: a constant and terms, each a const parameter or a length being
+/// inferred (a [`Ty::Param`] or [`Ty::Infer`]) times a coefficient that is not zero, in the
+/// order of [`len_atom_key`], each once.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct LenSum {
+    /// The constant.
+    pub k: i64,
+    /// The terms.
+    pub terms: Arc<[(Ty, i64)]>,
+}
+
+/// A sum as written: `N + 1`, `2 * S - T`.
+fn len_sum_text(s: &LenSum) -> String {
+    let mut out = String::new();
+    for (i, (t, c)) in s.terms.iter().enumerate() {
+        if i == 0 {
+            if *c < 0 {
+                out.push('-');
+            }
+        } else {
+            out.push_str(if *c < 0 { " - " } else { " + " });
+        }
+        match c.unsigned_abs() {
+            1 => out.push_str(&format!("{t:?}")),
+            n => out.push_str(&format!("{n} * {t:?}")),
+        }
+    }
+    match s.k {
+        0 => {}
+        k if k < 0 => out.push_str(&format!(" - {}", k.unsigned_abs())),
+        k => out.push_str(&format!(" + {k}")),
+    }
+    out
+}
+
+/// Where a term's atom sorts in a [`LenSum`]: parameters by index, then variables by number.
+fn len_atom_key(t: &Ty) -> (u8, u32) {
+    match t {
+        Ty::Param(i, _) => (0, *i),
+        Ty::Infer(v) => (1, *v),
+        _ => (2, 0),
+    }
 }
 
 /// An anonymous impl's type: where it is written, its trait, and its methods' closures.
@@ -414,6 +462,7 @@ impl Ty {
             Ty::Opaque(o) => o.args.iter().any(|t| t.any(f)),
             Ty::Quantity(b, u) => b.any(f) || unit_any(u, f),
             Ty::Units(u) => unit_any(u, f),
+            Ty::LenSum(s) => s.terms.iter().any(|(t, _)| t.any(f)),
             _ => false,
         }
     }
@@ -458,7 +507,75 @@ impl Ty {
                 Ty::quantity(b, unit_map(u, f))
             }
             Ty::Units(u) => Ty::Units(unit_map(u, f)),
+            // Normalised again: a parameter given a length folds into the constant.
+            Ty::LenSum(s) => {
+                let terms: Vec<(Ty, i64)> = s.terms.iter().map(|(t, c)| (f(t), *c)).collect();
+                Ty::len_sum(s.k, terms)
+            }
             t => t.clone(),
+        }
+    }
+
+    /// The length `k` plus each of `terms`, a length (a [`Ty::Len`], a const parameter, a
+    /// length being inferred, or a sum) times its coefficient, in normal form
+    /// (`generic.const.3`): a [`Ty::Len`] if no parameter or variable is left, the parameter or
+    /// variable itself if it is all there is, else a [`Ty::LenSum`]. [`Ty::Error`] if a term is
+    /// not a length, or the constant overflows.
+    pub fn len_sum(k: i64, terms: impl IntoIterator<Item = (Ty, i64)>) -> Ty {
+        let mut k = Some(k);
+        let mut out: Vec<(Ty, i64)> = Vec::new();
+        let add = |out: &mut Vec<(Ty, i64)>, t: Ty, c: i64| -> bool {
+            match out
+                .iter_mut()
+                .find(|(a, _)| len_atom_key(a) == len_atom_key(&t))
+            {
+                Some((_, d)) => match d.checked_add(c) {
+                    Some(n) => {
+                        *d = n;
+                        true
+                    }
+                    None => false,
+                },
+                None => {
+                    out.push((t, c));
+                    true
+                }
+            }
+        };
+        for (t, c) in terms {
+            match t {
+                Ty::Len(v) => k = k.and_then(|k| v.checked_mul(c).and_then(|x| k.checked_add(x))),
+                Ty::LenSum(s) => {
+                    k = k.and_then(|k| s.k.checked_mul(c).and_then(|x| k.checked_add(x)));
+                    for (a, d) in s.terms.iter() {
+                        let Some(e) = d.checked_mul(c) else {
+                            return Ty::Error;
+                        };
+                        if !add(&mut out, a.clone(), e) {
+                            return Ty::Error;
+                        }
+                    }
+                }
+                t @ (Ty::Param(..) | Ty::Infer(_)) => {
+                    if !add(&mut out, t, c) {
+                        return Ty::Error;
+                    }
+                }
+                _ => return Ty::Error,
+            }
+        }
+        let Some(k) = k else {
+            return Ty::Error;
+        };
+        out.retain(|(_, c)| *c != 0);
+        out.sort_by_key(|(t, _)| len_atom_key(t));
+        match out.as_slice() {
+            [] => Ty::Len(k),
+            [(t, 1)] if k == 0 => t.clone(),
+            _ => Ty::LenSum(LenSum {
+                k,
+                terms: out.into(),
+            }),
         }
     }
 
@@ -704,10 +821,15 @@ impl fmt::Debug for Ty {
                 list(f, &c.params)?;
                 write!(f, ") -> {:?}}}", c.ret)
             }
-            Ty::Array(t, n) => write!(f, "[{t:?}; {n:?}]"),
+            // An array's length is written without braces: `[int; N + 1]`.
+            Ty::Array(t, n) => match &**n {
+                Ty::LenSum(s) => write!(f, "[{t:?}; {}]", len_sum_text(s)),
+                n => write!(f, "[{t:?}; {n:?}]"),
+            },
             Ty::Slice(t) => write!(f, "[{t:?}]"),
             Ty::Buf(t) => write!(f, "Buf<{t:?}>"),
             Ty::Len(n) => write!(f, "{n}"),
+            Ty::LenSum(s) => write!(f, "{{{}}}", len_sum_text(s)),
             Ty::Ref(true, t) => write!(f, "&mut {t:?}"),
             Ty::Ref(false, t) => write!(f, "&{t:?}"),
             Ty::Ptr(true, t) => write!(f, "*mut {t:?}"),

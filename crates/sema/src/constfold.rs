@@ -5,6 +5,8 @@
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode};
 
+use crate::Ty;
+
 /// What a name in a const expression stands for: a const item's value, if it is one whose
 /// value folds, `None` if it is not.
 pub(crate) type Names<'a> = dyn FnMut(&[String]) -> Option<Result<i64, String>> + 'a;
@@ -88,4 +90,81 @@ fn only(node: &SyntaxNode) -> Result<ast::Expr, String> {
     node.children()
         .find_map(ast::Expr::cast)
         .ok_or_else(|| "an expression".to_string())
+}
+
+/// What a name in a length stands for, if it is a const parameter: its [`Ty::Param`].
+pub(crate) type Params<'a> = dyn Fn(&str) -> Option<Ty> + 'a;
+
+/// The length const expression `e` gives, where it may name const parameters
+/// (`generic.const.3`): a [`Ty::Len`] if it names none, else a normal form of `+`, `-` and an
+/// integer times them ([`Ty::len_sum`]). Other operations on a parameter are the error.
+pub(crate) fn fold_len(
+    e: &ast::Expr,
+    names: &mut Names<'_>,
+    params: &Params<'_>,
+) -> Result<Ty, String> {
+    let node = e.syntax();
+    let sum = |terms: Vec<(Ty, i64)>| match Ty::len_sum(0, terms) {
+        Ty::Error => Err(overflow()),
+        t => Ok(t),
+    };
+    match e {
+        ast::Expr::Paren(_) => fold_len(&only(node)?, names, params),
+        ast::Expr::Block(_) => fold_len_block(node, names, params),
+        ast::Expr::Path(_) => {
+            let segs: Vec<String> = node
+                .descendants()
+                .into_iter()
+                .filter(|n| n.kind() == K::PATH_SEGMENT)
+                .filter_map(|s| s.token(K::IDENT).map(|t| t.text().to_string()))
+                .collect();
+            if let [one] = segs.as_slice()
+                && let Some(p) = params(one)
+            {
+                return Ok(p);
+            }
+            fold(e, names).map(Ty::Len)
+        }
+        ast::Expr::Prefix(_) if ast::operator(node).is_some_and(|t| t.kind() == K::MINUS) => {
+            sum(vec![(fold_len(&only(node)?, names, params)?, -1)])
+        }
+        ast::Expr::Bin(_) => {
+            let parts = e.sub_exprs();
+            let [l, r] = parts.as_slice() else {
+                return Err("an operation of two values".to_string());
+            };
+            let op = ast::operator(node).map(|t| t.kind()).ok_or("an operator")?;
+            let (a, b) = (fold_len(l, names, params)?, fold_len(r, names, params)?);
+            match (op, &a, &b) {
+                (_, Ty::Len(_), Ty::Len(_)) => fold(e, names).map(Ty::Len),
+                (K::PLUS, ..) => sum(vec![(a, 1), (b, 1)]),
+                (K::MINUS, ..) => sum(vec![(a, 1), (b, -1)]),
+                (K::STAR, Ty::Len(k), _) => sum(vec![(b.clone(), *k)]),
+                (K::STAR, _, Ty::Len(k)) => sum(vec![(a.clone(), *k)]),
+                _ => Err(
+                    "only `+`, `-` and an integer times one apply to a const parameter in a type"
+                        .to_string(),
+                ),
+            }
+        }
+        _ => fold(e, names).map(Ty::Len),
+    }
+}
+
+/// As [`fold_block`], for [`fold_len`].
+pub(crate) fn fold_len_block(
+    block: &SyntaxNode,
+    names: &mut Names<'_>,
+    params: &Params<'_>,
+) -> Result<Ty, String> {
+    let b = if block.kind() == K::BLOCK {
+        block.clone()
+    } else {
+        block.child(K::BLOCK).unwrap_or_else(|| block.clone())
+    };
+    let stmts = ast::Block::cast(b.clone()).map_or(0, |b| b.stmts().len());
+    match b.children().filter_map(ast::Expr::cast).last() {
+        Some(e) if stmts == 0 => fold_len(&e, names, params),
+        _ => Err("a block whose only part is its value".to_string()),
+    }
 }

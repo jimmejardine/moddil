@@ -67,5 +67,9 @@ literal, a const parameter, or a const expression: the name of a free `int` cons
 `+ - * / % << >> & | ^` on literals and such names, in parentheses or a block for a const
 argument (`[int; SIZE * 2]`, `Grid<SIZE>`, `f::<{SIZE + 1}>()`). The const items' initialisers
 are themselves such expressions, worked out when compiling, before the program is checked. A
-length that is not (one calling a `const fn`, overflowing, dividing by zero, or naming a const
-parameter in arithmetic) is an error (E0201).
+const expression may name const parameters too, with `+`, `-` and an integer times one
+(`[T; N + 1]`, `Fixed<{S + T}>`, `[int; 2 * N]`): such lengths are the same when they are as
+sums (`N + 1` is `1 + N`), are worked out for each instance, and inference finds a parameter
+from them (`[int; N + 1]` given a `[int; 3]` has `N` 2). A length that is not (one calling a
+`const fn`, overflowing, dividing by zero, or applying another operation to a const parameter,
+`N * M` or `N / 2`) is an error (E0201).

@@ -24,18 +24,17 @@ each area's document ([index](README.md)); what was built is in the git history,
 Python teams and backend teams come before the browser
 ([`adoption.md`: First audiences](adoption.md#first-audiences)).
 
-**P11. Compile-time evaluation** (`crates/sema`, `crates/mir`, the MIR interpreter as evaluator;
-L)
-- A `const { }` block in a generic function, evaluated when compiling for each instance (one
-  that is `Clone` is a clone of its static data now, `comptime.block.3`; the interpreter would
-  evaluate it with the instance's type arguments, and native and WASM emit data for each), and
-  one neither `Copy` nor `Clone` used by value (evaluated where it is today).
-- Const arithmetic on const parameters in types (`Fixed<{S + T}>`, a normalised type form
-  compared by structure), and a length a `const fn` gives (sema folds lengths from the syntax,
-  and cannot run the interpreter); const parameters of types other than `int`.
-- A generic const (a trait's associated const, a generic impl's) computed when compiling for
-  each instance, as other consts are, not when it runs; and a const holding a function pointer
-  frozen as data (E1008 now).
+**P11. Compile-time evaluation** (`crates/sema`, the MIR interpreter as evaluator; XL)
+- A length a `const fn` gives (`[int; table_size()]`): sema folds lengths from the syntax when
+  it collects the program, before bodies are checked, so it would run the interpreter on
+  demand, with cycle detection.
+- Const parameters of types other than `int` (`specs/types.md`: `bool`, `char`, strings, and
+  enums and structs of them): a type form for const values, compared by structure, through
+  resolution, unification and every runner.
+- Const arithmetic on parameters beyond `+`, `-` and an integer times one (`N * M`, `N / 2`,
+  shifts), if a use needs it: kept as an expression, equal only when the same.
+- The impl's const parameter in a method of the reference interpreter, which is untyped and
+  cannot tell a value's `S` (`Fixed<S>`'s `fn scale(&self) -> int { S }`).
 
 **P12. Contracts and refinements** (`crates/sema` `collect/traits.rs`; S)
 - Contracts on a trait's method with a parameter that destructures (I0001): its hidden contract
@@ -327,8 +326,9 @@ each)
   serde writes a quantity as its number today.
 - Exact decimal unit literals for `Fixed` (`101.2550[USD]`, P30): a `Fixed` takes its unit by
   `with_unit` today.
-- Exchange rates (`Fixed<6>[EUR/USD] * Fixed<4>[USD]`): a `Fixed` `*` across scales, which needs
-  const generic arithmetic; and generic `Mul`/`Div` on quantities whose base is not a number.
+- Exchange rates (`Fixed<6>[EUR/USD] * Fixed<4>[USD]`): a `Fixed` `*` across scales as an
+  operator (`Fixed::mul_exact` gives `Fixed<{S + T}>` now), and generic `Mul`/`Div` on
+  quantities whose base is not a number.
 - Unit packs' preludes (`use moddil::units::si::prelude::*`).
 - A unit written `1/s` (today `s^-1`).
 - Impls on quantity types.

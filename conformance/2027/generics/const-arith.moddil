@@ -1,0 +1,66 @@
+// covers: generic.const.3, generic.const.1
+
+struct Fixed<const S: int> {
+    raw: int,
+}
+
+impl<const S: int> Fixed<S> {
+    // The scale of a product is the sum of its operands'.
+    fn mul<const T: int>(self, other: Fixed<T>) -> Fixed<{ S + T }> {
+        Fixed { raw: self.raw * other.raw }
+    }
+}
+
+// `N` found from the length given: `N + 1` is 3, so `N` is 2.
+fn sum_and_n<const N: int>(a: [int; N + 1]) -> int {
+    let mut t = 0;
+    for x in a.iter() {
+        t += *x;
+    }
+    t + 100 * N
+}
+
+fn twice<const N: int>(a: [int; N]) -> [int; 2 * N] {
+    let mut out = [0; 2 * N];
+    let mut i = 0;
+    while i < N {
+        out[i] = a[i];
+        out[N + i] = a[i];
+        i += 1;
+    }
+    out
+}
+
+fn concat<const A: int, const B: int>(a: [int; A], b: [int; B]) -> [int; A + B] {
+    let mut out = [0; A + B];
+    let mut i = 0;
+    while i < A {
+        out[i] = a[i];
+        i += 1;
+    }
+    while i < A + B {
+        out[i] = b[i - A];
+        i += 1;
+    }
+    out
+}
+
+// The same length, however its sum is written.
+fn same<const N: int>(a: [int; N + 1]) -> [int; 1 + N] {
+    a
+}
+
+test "lengths that are sums on const parameters" {
+    let a: Fixed<2> = Fixed { raw: 3 };
+    let b: Fixed<3> = Fixed { raw: 4 };
+    let c: Fixed<5> = a.mul(b);
+    c.raw  // => 12
+    ;
+    sum_and_n([1, 2, 3])  // => 206
+    ;
+    twice([7, 8])  // => [7, 8, 7, 8]
+    ;
+    concat([1, 2], [3, 4, 5])  // => [1, 2, 3, 4, 5]
+    ;
+    same([9, 9])  // => [9, 9]
+}

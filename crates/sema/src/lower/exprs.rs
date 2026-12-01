@@ -332,10 +332,13 @@ impl Lowerer<'_> {
             let constant = match len {
                 ast::Expr::Literal(_) => true,
                 ast::Expr::Path(_) if self.const_param(len.syntax()).is_some() => true,
-                // An `int` const item, or arithmetic on them (`generic.const.3`).
-                _ => crate::constfold::fold(len, &mut |segs| {
-                    crate::resolve::const_named(&self.types, segs)
-                })
+                // An `int` const item, or arithmetic on them and const parameters
+                // (`generic.const.3`).
+                _ => crate::constfold::fold_len(
+                    len,
+                    &mut |segs| crate::resolve::const_named(&self.types, segs),
+                    &|n| crate::resolve::const_param(&self.types, n),
+                )
                 .is_ok(),
             };
             if !constant {

@@ -143,6 +143,14 @@ impl Machine<'_> {
                     let name = len.syntax().text().to_string();
                     if names.contains(&name) {
                         out.entry(name).or_insert(Head::Len(xs.len() as i64));
+                    } else if let Some((name, a, k)) = linear_len(&len, names)
+                        && a != 0
+                        && (xs.len() as i64 - k) % a == 0
+                    {
+                        // `N + 1`, `2 * N`: the parameter that gives the array's length
+                        // (`generic.const.3`).
+                        out.entry(name)
+                            .or_insert(Head::Len((xs.len() as i64 - k) / a));
                     }
                 }
             }
@@ -1823,4 +1831,45 @@ impl Machine<'_> {
 /// Where a frame's types keep the refinement type parameter `name` is bound to.
 fn refined_key(name: &str) -> String {
     format!("{name}#refined")
+}
+
+/// A length written as `a * N + k` for one of the parameters `names` (`generic.const.3`): the
+/// parameter, `a` and `k`. `None` if it names none of them, more than one, or applies another
+/// operation to one.
+fn linear_len(e: &ast::Expr, names: &[String]) -> Option<(String, i64, i64)> {
+    let node = e.syntax();
+    match e {
+        ast::Expr::Literal(_) => {
+            let tok = node.child_tokens().find(|t| t.kind() == K::INTEGER)?;
+            let v = i64::try_from(ast::int_value(tok.text())?).ok()?;
+            Some((String::new(), 0, v))
+        }
+        ast::Expr::Paren(_) => linear_len(&node.children().find_map(ast::Expr::cast)?, names),
+        ast::Expr::Path(_) => {
+            let name = node.text().to_string();
+            names.contains(&name).then_some((name, 1, 0))
+        }
+        ast::Expr::Bin(_) => {
+            let parts = e.sub_exprs();
+            let [l, r] = parts.as_slice() else {
+                return None;
+            };
+            let (x, a, k) = linear_len(l, names)?;
+            let (y, b, j) = linear_len(r, names)?;
+            let one = |x: String, y: String| match (x.is_empty(), y.is_empty()) {
+                (true, _) => Some(y),
+                (_, true) => Some(x),
+                _ if x == y => Some(x),
+                _ => None,
+            };
+            match ast::operator(node)?.kind() {
+                K::PLUS => Some((one(x, y)?, a + b, k + j)),
+                K::MINUS => Some((one(x, y)?, a - b, k - j)),
+                K::STAR if a == 0 => Some((y, b * k, j * k)),
+                K::STAR if b == 0 => Some((x, a * j, k * j)),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
 }

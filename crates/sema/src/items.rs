@@ -1339,6 +1339,7 @@ impl ItemTree {
             Ty::Str
             | Ty::Slice(_)
             | Ty::Len(_)
+            | Ty::LenSum(_)
             | Ty::Units(_)
             | Ty::Unit
             | Ty::Never

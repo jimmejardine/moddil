@@ -1,0 +1,19 @@
+// covers: generic.const.3
+
+// Only `+`, `-` and an integer times one apply to a const parameter in a type.
+fn product<const N: int, const M: int>(a: [int; N * M]) -> int {  //~ E0201
+    0
+}
+
+fn half<const N: int>(a: [int; N / 2]) -> int {  //~ E0201
+    0
+}
+
+struct Grid<const W: int> {}
+
+fn shifted<const N: int>(g: Grid<{ N << 1 }>) {}  //~ E0201
+
+// `N` and `N + 1` are different lengths.
+fn grow<const N: int>(a: [int; N]) -> [int; N + 1] {
+    a  //~ E0201
+}

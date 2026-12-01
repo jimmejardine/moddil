@@ -66,6 +66,11 @@ test "fixed products and quotients name their scale" {
     check(&notional, "30376.50");
     let exact: Fixed<4> = px.mul(qty, Round::NearestEven);
     check(&exact, "30376.5000");
+    // At the scale of the two together, with no rounding: `Fixed<4>` times `Fixed<2>`.
+    let fee: Fixed<2> = Fixed::parse("0.25") ?! "fee";
+    let both = px.mul_exact(fee);
+    let six: Fixed<6> = both;
+    check(&six, "25.313750");
     let third: Fixed<4> = price("1.00").div(price("3.00"), Round::NearestEven);
     check(&third, "0.3333");
     let up: Fixed<4> = price("2.00").div(price("3.00"), Round::Up);

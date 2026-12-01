@@ -433,6 +433,11 @@ impl<'a> Solver<'a> {
                 self.unify(&Ty::Infer(*x), &b) && self.unify_units(&u, &UnitTy::one())
             }
             (Ty::Infer(x), t) | (t, Ty::Infer(x)) => self.table.bind(*x, t.clone()),
+            // Lengths that are sums on const parameters (`generic.const.3`).
+            (Ty::LenSum(_), _) | (_, Ty::LenSum(_)) => {
+                let (a, b) = (a.clone(), b.clone());
+                self.unify_lens(&a, &b)
+            }
             // Quantities: the same base, and the same unit (`unit.type.3`).
             (Ty::Quantity(x, u), Ty::Quantity(y, v)) => {
                 let (x, y, u, v) = (x.clone(), y.clone(), u.clone(), v.clone());
@@ -523,6 +528,43 @@ impl<'a> Solver<'a> {
 
     fn unit_has_infer(&self, u: &UnitTy) -> bool {
         self.resolve_units(u).has_infer()
+    }
+
+    /// Unifies two lengths, one of them a sum on const parameters (`generic.const.3`): they
+    /// are equal if their difference is zero; a difference with one length being inferred,
+    /// times one or minus one, gives it its value (`{N + 1}` against `5` gives `N = 4`).
+    fn unify_lens(&mut self, a: &Ty, b: &Ty) -> bool {
+        let (a, b) = (self.deep(a), self.deep(b));
+        match Ty::len_sum(0, [(a, 1), (b, -1)]) {
+            Ty::Len(0) => true,
+            Ty::Infer(v) => self.table.bind(v, Ty::Len(0)),
+            Ty::LenSum(s) => {
+                let vars: Vec<(u32, i64)> = s
+                    .terms
+                    .iter()
+                    .filter_map(|(t, c)| match t {
+                        Ty::Infer(v) => Some((*v, *c)),
+                        _ => None,
+                    })
+                    .collect();
+                let [(v, c)] = vars.as_slice() else {
+                    return false;
+                };
+                if c.abs() != 1 {
+                    return false;
+                }
+                let rest = Ty::len_sum(
+                    s.k,
+                    s.terms
+                        .iter()
+                        .filter(|(t, _)| !matches!(t, Ty::Infer(_)))
+                        .cloned(),
+                );
+                // `c * v + rest = 0`, so `v = -c * rest`.
+                self.table.bind(*v, Ty::len_sum(0, [(rest, -c)]))
+            }
+            _ => false,
+        }
     }
 
     /// Makes units `a` and `b` the same (`unit.param.2`): their quotient one. Units form a vector
@@ -988,7 +1030,8 @@ impl<'a> Solver<'a> {
             | Ty::Char
             | Ty::Str
             | Ty::Units(_)
-            | Ty::Len(_) => false,
+            | Ty::Len(_)
+            | Ty::LenSum(_) => false,
             Ty::Array(t, _) | Ty::Slice(t) | Ty::Quantity(t, _) => {
                 self.needs_drop_inner(t, depth + 1)
             }

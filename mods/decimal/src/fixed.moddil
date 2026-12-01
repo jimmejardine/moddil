@@ -103,6 +103,12 @@ impl<const S: int> Fixed<S> {
         Fixed { units: narrow(units) }
     }
 
+    /// The exact product, at the scale of the two together: a `Fixed<2>` times a `Fixed<4>` is a
+    /// `Fixed<6>`.
+    pub fn mul_exact<const T: int>(self, other: Fixed<T>) -> Fixed<{ S + T }> {
+        Fixed { units: self.units * other.units() }
+    }
+
     /// The quotient at scale `R`, rounded by `mode`; traps if `other` is zero.
     pub fn div<const T: int, const R: int>(self, other: Fixed<T>, mode: Round) -> Fixed<R> {
         assert(other.units() != 0);

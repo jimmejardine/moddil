@@ -662,9 +662,12 @@ pub(crate) fn array_len(e: &ast::Expr, scope: &Scope, diags: &mut Vec<Diagnostic
         ));
         return Ty::Error;
     }
-    // A const item, or arithmetic on literals and const items (`generic.const.3`).
-    match crate::constfold::fold(e, &mut |segs| const_named(scope, segs)) {
-        Ok(v) => Ty::Len(v),
+    // A const item, or arithmetic on literals, const items and const parameters
+    // (`generic.const.3`).
+    match crate::constfold::fold_len(e, &mut |segs| const_named(scope, segs), &|n| {
+        const_param(scope, n)
+    }) {
+        Ok(t) => t,
         Err(why) => {
             diags.push(Diagnostic::error(
                 Code::E0201,
@@ -674,6 +677,14 @@ pub(crate) fn array_len(e: &ast::Expr, scope: &Scope, diags: &mut Vec<Diagnostic
             Ty::Error
         }
     }
+}
+
+/// The const parameter of `scope` named `name`, if there is one (`generic.const.1`).
+pub(crate) fn const_param(scope: &Scope, name: &str) -> Option<Ty> {
+    let i = scope.params.iter().rposition(|p| p.name == name)?;
+    scope.params[i]
+        .konst
+        .then(|| Ty::Param(i as u32, name.into()))
 }
 
 /// The value of the `int` const item path `segs` names in `scope`, if it names one
@@ -797,15 +808,19 @@ pub(crate) fn generic_args(
                             types.push(Ty::Error);
                         }
                     },
-                    // `{N * 2}` (`generic.const.3`).
+                    // `{N * 2}`, `{S + T}` (`generic.const.3`).
                     None if let Some(b) = c.child(K::BLOCK) => {
-                        match crate::constfold::fold_block(&b, &mut |segs| const_named(scope, segs))
-                        {
-                            Ok(v) => types.push(Ty::Len(v)),
+                        match crate::constfold::fold_len_block(
+                            &b,
+                            &mut |segs| const_named(scope, segs),
+                            &|n| const_param(scope, n),
+                        ) {
+                            Ok(t) => types.push(t),
                             Err(why) => {
-                                diags.push(Diagnostic::unsupported(
+                                diags.push(Diagnostic::error(
+                                    Code::E0201,
                                     c.text_range(),
-                                    &format!("this const argument ({why})"),
+                                    format!("a const argument is known when compiling: {why}"),
                                 ));
                                 types.push(Ty::Error);
                             }
