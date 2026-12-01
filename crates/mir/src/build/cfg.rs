@@ -226,6 +226,27 @@ impl Cfg {
         Const::Str(i as u32)
     }
 
+    /// The type of `place` in the body so far.
+    pub(super) fn place_ty(&self, items: &moddil_sema::ItemTree, place: &Place) -> Ty {
+        self.body.place_ty(items, place)
+    }
+
+    /// The place local `l` was last made a `&mut` borrow of in the current block, if it was.
+    pub(super) fn mut_borrow_of(&self, l: Local) -> Option<Place> {
+        self.body.blocks[self.current.index()]
+            .statements
+            .iter()
+            .rev()
+            .find_map(|s| match s {
+                Statement::Assign(p, Rvalue::Ref(true, from))
+                    if p.local == l && p.projection.is_empty() =>
+                {
+                    Some(from.clone())
+                }
+                _ => None,
+            })
+    }
+
     /// Records the function's escape slot (`expr.escape.1`).
     pub(super) fn set_escape(&mut self, slot: Local) {
         self.body.escape = Some(slot);

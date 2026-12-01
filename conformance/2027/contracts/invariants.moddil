@@ -52,3 +52,54 @@ test "the second of two" {
     let b = Book { bids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], asks: [] };  //~ trap
     b.bids.len()
 }
+
+struct Range {
+    span: Span,
+    label: int,
+}
+
+/// Raises a value given by `&mut`.
+fn raise(x: &mut int, by: int) {
+    *x += by;
+}
+
+test "fields changed in place that keep it" {
+    let mut s = Span { lo: 1, hi: 3 };
+    s.lo = 2;
+    s.hi += 5;
+    raise(&mut s.hi, 1);
+    let mut r = Range { span: Span { lo: 0, hi: 1 }, label: 7 };
+    r.span.hi = 9;
+    r.label = 8;
+    s.len() + r.span.len()  // => 16
+}
+
+test "an assignment to a field that breaks it" {
+    let mut s = Span { lo: 1, hi: 3 };
+    s.lo = 4;  //~ trap
+    s.len()
+}
+
+test "a compound assignment that breaks it" {
+    let mut s = Span { lo: 1, hi: 3 };
+    s.hi -= 5;  //~ trap
+    s.len()
+}
+
+test "a field of a field that breaks it" {
+    let mut r = Range { span: Span { lo: 1, hi: 3 }, label: 0 };
+    r.span.lo = 10;  //~ trap
+    r.label
+}
+
+test "a field given by &mut that breaks it" {
+    let mut s = Span { lo: 1, hi: 3 };
+    raise(&mut s.lo, 5);  //~ trap
+    s.len()
+}
+
+test "a method of the field's type, through &mut, that breaks it" {
+    let mut b = Book { bids: [1], asks: [5] };
+    b.bids.insert(0, 9);  //~ trap
+    b.bids.len()
+}

@@ -1297,6 +1297,7 @@ impl Machine<'_> {
             self.memory.store(&p, Value::Moved);
             self.drop_value(old, true, range)?;
             self.memory.store(&p, v);
+            self.changed_in_place(&p, fields_of(&target), range)?;
         } else {
             let p = self.place(&target)?;
             let old = self.memory.load(&p);
@@ -1342,8 +1343,84 @@ impl Machine<'_> {
                 arith(compound(op.kind()), old, v, range)?
             };
             self.memory.store(&p, new);
+            self.changed_in_place(&p, fields_of(&target), range)?;
         }
         Ok(Value::Unit)
+    }
+
+    /// The place at `p`, reached through `fields` field accesses (`r.span.lo`: 2), has been
+    /// changed in place: each struct it is a field of through them (innermost first) that has
+    /// invariants checks them, unless the function running is a method of that struct's own
+    /// impls, which may break them for a while (`contract.invariant.1`).
+    pub(super) fn changed_in_place(
+        &mut self,
+        p: &crate::value::Pointer,
+        fields: usize,
+        range: moddil_syntax::TextRange,
+    ) -> Eval<()> {
+        let n = p.path.len();
+        for k in (n.saturating_sub(fields)..n).rev() {
+            let mut parent = p.clone();
+            parent.path.truncate(k);
+            parent.span = None;
+            let Value::Adt { ty, .. } = self.memory.load(&parent).plain() else {
+                continue;
+            };
+            let Some(info) = self.program.adts.get(&ty) else {
+                continue;
+            };
+            if info.invariants.is_empty() || self.own_method_of(&ty) {
+                continue;
+            }
+            self.invariant(&parent, range)?;
+        }
+        Ok(())
+    }
+
+    /// How many of the last steps of `p`'s path are fields of structs: as many as the field
+    /// accesses a borrow of it was written with (`&mut r.span.lo`: 2, `&mut v[0]`: 0).
+    pub(super) fn struct_levels(&self, p: &crate::value::Pointer) -> usize {
+        let mut n = 0;
+        while n < p.path.len() {
+            let mut parent = p.clone();
+            parent.path.truncate(p.path.len() - n - 1);
+            parent.span = None;
+            if !matches!(self.memory.load(&parent).plain(), Value::Adt { .. }) {
+                break;
+            }
+            n += 1;
+        }
+        n
+    }
+
+    /// Whether the function running is a method of an impl of struct `ty`.
+    fn own_method_of(&self, ty: &str) -> bool {
+        let Some(running) = &self.running else {
+            return false;
+        };
+        self.program.impls.iter().any(|i| {
+            i.head == Head::Adt(ty.to_string())
+                && i.methods.values().any(|f| f.node.syntax() == running)
+        })
+    }
+}
+
+/// How many field accesses place expression `e` ends in: `r.span.lo` 2, `*x` 0.
+pub(super) fn fields_of(e: &ast::Expr) -> usize {
+    match e {
+        ast::Expr::Field(_) => {
+            1 + e
+                .syntax()
+                .children()
+                .find_map(ast::Expr::cast)
+                .map_or(0, |b| fields_of(&b))
+        }
+        ast::Expr::Paren(_) => e
+            .syntax()
+            .children()
+            .find_map(ast::Expr::cast)
+            .map_or(0, |b| fields_of(&b)),
+        _ => 0,
     }
 }
 

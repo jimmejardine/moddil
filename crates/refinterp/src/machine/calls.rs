@@ -593,7 +593,32 @@ impl Machine<'_> {
         types: HashMap<String, Head>,
         range: TextRange,
     ) -> Eval {
+        // The fields lent by `&mut` (`grow(&mut p.items)`, `p.items.push(x)`): changed in place
+        // by the call (`contract.invariant.1`).
+        let lent: Vec<Pointer> = args
+            .iter()
+            .filter_map(|a| match a {
+                Value::Ref(p, true) if !p.path.is_empty() => Some(p.clone()),
+                _ => None,
+            })
+            .collect();
+        let saved = self.running.replace(f.node.syntax().clone());
         let result = self.invoke_inner(f, args, types, range);
+        self.running = saved;
+        let result = match result {
+            Ok(v) => {
+                let mut broken = Ok(());
+                for p in &lent {
+                    let fields = self.struct_levels(p);
+                    broken = self.changed_in_place(p, fields, range);
+                    if broken.is_err() {
+                        break;
+                    }
+                }
+                broken.map(|()| v)
+            }
+            r => r,
+        };
         // Whether a `?` on this call takes its errors, rather than an `Option` it gives: its
         // signature says it can fail (`err.question.1`).
         self.failing_call = f.node.syntax().child(K::EFFECT_CLAUSE).is_some_and(|c| {

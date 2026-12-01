@@ -38,8 +38,6 @@ L)
   frozen as data (E1008 now).
 
 **P12. Contracts and refinements** (`crates/sema`, `crates/mir`, `crates/refinterp`; L)
-- A struct `invariant`'s check after a field is changed in place from outside the struct's
-  methods.
 - Contracts on trait methods, binding every impl: the trait's `requires` and `ensures`, written
   in the trait's file and scope, checked on entry to and return from each impl's method.
 

@@ -24,8 +24,12 @@ fields: each a `bool` in which the fields are named as they are, borrowed (`inva
 and pure as a contract is (**contract.2**; E1102).
 They are checked, in order, after a struct literal makes one (wherever it is written), and when a
 method of its impls taking `&mut self` returns, of what `self` points to; one that is `false`
-traps, `invariant broken`, at the literal or at the method's name. A field changed in place from
-outside the struct's methods is not checked, for now.
+traps, `invariant broken`, at the literal or at the method's name. Outside the methods of the
+struct's impls, a field changed in place checks them too, at the change: assigned (`p.lo = 5`,
+`p.lo += 1`), or lent by `&mut` to a call (`grow(&mut p.items)`, `p.items.push(x)`), checked when
+the call returns. Each struct the field is reached through is checked, innermost first
+(`r.span.lo = 10` checks `r.span`, then `r`). A method of the struct's own impls may break them
+while it runs: they are checked when it returns.
 
 **contract.old.1** In an `ensures`, `old(e)` is the value `e` had on entry: `e` is evaluated then,
 and kept as a copy if its type is `Copy`, or else as a clone (`e` itself is not moved), so its

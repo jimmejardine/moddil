@@ -698,7 +698,7 @@ impl Builder<'_> {
             }
             ExprKind::Assign { target, op, value } => {
                 let ty = self.ty(target);
-                match op {
+                let changed = match op {
                     None => {
                         let t = self.temp(self.ty(value));
                         self.eval_into(t, value);
@@ -706,7 +706,8 @@ impl Builder<'_> {
                         // The old value is dropped before the new one is stored.
                         self.drop_place(place.clone(), &ty, false);
                         let op = self.use_place(Place::local(t), &ty);
-                        self.cfg.assign(place, Rvalue::Use(op));
+                        self.cfg.assign(place.clone(), Rvalue::Use(op));
+                        place
                     }
                     // Through its operator trait (`expr.assign.compound.2`): `x = x + y`.
                     Some(_) if self.types.callee(e).is_some() => {
@@ -716,7 +717,8 @@ impl Builder<'_> {
                         let t = self.temp(ty.clone());
                         self.call(e, t, vec![a, b]);
                         let op = self.use_place(Place::local(t), &ty);
-                        self.cfg.assign(place, Rvalue::Use(op));
+                        self.cfg.assign(place.clone(), Rvalue::Use(op));
+                        place
                     }
                     Some(op) => {
                         let place = self.place(target);
@@ -729,9 +731,13 @@ impl Builder<'_> {
                             Operand::Copy(place.clone())
                         };
                         let b = self.read_operand(value, &[]);
-                        self.arith(place, op, &ty, a, b, range);
+                        self.arith(place.clone(), op, &ty, a, b, range);
+                        place
                     }
-                }
+                };
+                // A field changed in place: the invariants of the structs it is in
+                // (`contract.invariant.1`).
+                self.changed_in_place(&changed, range);
                 self.cfg
                     .assign(dest, Rvalue::Use(Operand::Const(Const::Unit)));
             }
@@ -932,7 +938,55 @@ impl Builder<'_> {
             let local = self.evidence_place(ev);
             args.push(Operand::Copy(local));
         }
-        self.call_into(Some(e), callee, Place::local(dest), args, self.range(e));
+        // The fields given by `&mut` (`p.items.push(x)`, `grow(&mut p.items)`): changed in
+        // place by the call (`contract.invariant.1`).
+        let lent: Vec<Place> = args
+            .iter()
+            .filter_map(|a| match a {
+                Operand::Move(p) | Operand::Copy(p) if p.projection.is_empty() => {
+                    self.cfg.mut_borrow_of(p.local)
+                }
+                _ => None,
+            })
+            .collect();
+        let range = self.range(e);
+        self.call_into(Some(e), callee, Place::local(dest), args, range);
+        for p in lent {
+            self.changed_in_place(&p, range);
+        }
+    }
+
+    /// `place` has been changed in place: if it is a field, each struct it is a field of, through
+    /// the fields it ends in (`r.span.lo`: `r.span`, then `r`), that has invariants checks them,
+    /// unless this is a method of that struct's own impls, which may break them for a while
+    /// (`contract.invariant.1`).
+    pub(super) fn changed_in_place(&mut self, place: &Place, range: TextRange) {
+        for k in (0..place.projection.len()).rev() {
+            if !matches!(place.projection[k], crate::Projection::Field(_)) {
+                break;
+            }
+            let parent = Place {
+                local: place.local,
+                projection: place.projection[..k].to_vec(),
+            };
+            let ty = self.cfg.place_ty(self.items, &parent);
+            let Ty::Adt(adt, ..) = &ty else { continue };
+            if self.own_method_of(*adt) {
+                continue;
+            }
+            self.invariant(parent, &ty, range);
+        }
+    }
+
+    /// Whether the body being built is a method of an impl of struct `adt`.
+    fn own_method_of(&self, adt: u32) -> bool {
+        let Item::Fn(f) = self.base else {
+            return false;
+        };
+        match self.items.fns[f as usize].container {
+            Container::Impl(k) => self.items.impls[k as usize].self_ty.adt() == Some(adt),
+            _ => false,
+        }
     }
 
     /// `&s[a..b]` of text, `s` a `str` or a `String` (through borrows): `s.between(a, b)`, with

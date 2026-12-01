@@ -76,6 +76,9 @@ struct Machine<'p> {
     home: Option<u64>,
     /// Whether the code running is a closure's body, not its function's.
     closure_body: bool,
+    /// The function running, which may break the invariants of the struct its impl is for
+    /// while it runs (`contract.invariant.1`).
+    running: Option<SyntaxNode>,
 }
 
 /// The number of the next function call, for `escape` (`expr.escape.1`): unique across tasks,
@@ -137,6 +140,7 @@ impl<'p> Machine<'p> {
             convert_to: None,
             home: None,
             closure_body: false,
+            running: None,
         }
     }
 }
