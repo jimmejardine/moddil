@@ -11,7 +11,8 @@ fn unlisted() -> impl Fn(int) -> int {  //~ E0502
 }
 
 fn borrowed(v: &Vec<int>) -> impl Fn() -> int {
-    || v.len()  //~ E0802
+    let w = v;
+    || w.len()  //~ E0802
 }
 
 trait Clock {

@@ -1,0 +1,46 @@
+// covers: type.impl.ret.2, expr.closure.result.2
+
+fn evens(v: &Vec<int>) -> impl Iterator<Item = &int, Fails = !> {
+    v.iter().filter(|x| **x % 2 == 0)
+}
+
+fn counter(v: &Vec<int>) -> impl Fn(int) -> int {
+    |k| {
+        let mut n = 0;
+        for x in v {
+            if *x == k {
+                n += 1;
+            }
+        }
+        n
+    }
+}
+
+// Only `a` is kept: `b` may go first.
+fn first_of(a: &Vec<int>, b: &Vec<int>) -> impl Fn() -> int from a {
+    let extra = b.len();
+    || a[0] + extra
+}
+
+test "a hidden type that borrows an argument" {
+    let v: Vec<int> = [1, 2, 3, 4, 6];
+    let mut sum = 0;
+    for x in evens(&v) {
+        sum += *x;
+    }
+    sum  // => 12
+    ;
+    let c = counter(&v);
+    c(2)  // => 1
+    ;
+    c(5)  // => 0
+}
+
+test "one that borrows only what `from` names" {
+    let a: Vec<int> = [10];
+    let f = {
+        let b: Vec<int> = [1, 2];
+        first_of(&a, &b)
+    };
+    f()  // => 12
+}

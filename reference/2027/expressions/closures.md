@@ -108,12 +108,18 @@ errors; one of a `Box<dyn FnOnce…>` gives up the box, which is moved.
 result's types from that type, and is a stored closure (**expr.closure.stored.1**), since it may
 be called after the function has returned. So it owns what it captures (E0802), but for the
 function's handlers, which it borrows as its caller lent them (**type.impl.ret.2**): its type
-lists none (E0609). Its result type names its other effects, parenthesised
+lists none (E0609); and for its borrowed parameters (**expr.closure.result.2**). Its result type names its other effects, parenthesised
 after the return arrow: `-> (impl Fn(int) -> int with fail(Missing))`; with none, it cannot fail
 (E0502). An effect variable of the function may name them (`with E`), so a closure it is
 given and moves into the one it returns passes its errors on. A call of the result is a call of
 the closure (**expr.closure.call.1**): it can fail with the errors its type lists, and borrows,
 borrows with `&mut` or moves the value as the type is `Fn`, `FnMut` or `FnOnce`.
+
+**expr.closure.result.2** The closure a function returns may capture a borrowed parameter
+(`fn counter(v: &Vec<int>) -> impl Fn(int) -> int { |k| … v … }`): it keeps the borrow, so the
+result borrows that argument, as a borrowed result does (**type.impl.ret.2**), and the caller
+uses it while the argument lives and is not changed (E0308, E0305). A local of the function
+holding a borrow is still owned by it, so capturing one is E0802.
 
 **expr.fn-value.1** A function named as a value, not called (`apply(inc, 41)`, `let f = mul;`,
 `Shout::shout`), is a closure that takes the function's arguments and calls it: it implements the

@@ -506,15 +506,19 @@ impl Checker<'_> {
 
     /// A stored closure's captures (`expr.closure.stored.1`): each local moved in (copied, if it
     /// is `Copy`), none a borrow and no handler it uses (E0802), since it may run after the
-    /// function it is written in has returned.
+    /// function it is written in has returned. A closure the function returns may keep a
+    /// borrowed parameter, as its result may (`expr.closure.result.2`): the borrow checker ties
+    /// the result to the arguments it borrows.
     fn own_captures(&mut self, c: ExprId, captures: &mut [Capture]) {
         let range = self.range(c);
+        let returned = self.result_closures.contains(&c);
         for cap in captures.iter_mut() {
             match cap {
                 Capture::Local(l, m) => {
                     *m = CaptureMode::Move;
                     let t = self.solver.deep(&self.out.local_types[index(*l)]);
-                    if self.items.is_view(&t) {
+                    let param = self.body.params.contains(l);
+                    if self.items.is_view(&t) && !(returned && param) {
                         let name = self.body.locals[*l].name.clone();
                         self.report(
                             Code::E0802,

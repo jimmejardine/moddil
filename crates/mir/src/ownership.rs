@@ -922,11 +922,20 @@ impl<'a> Checker<'a> {
                 let sig = &self.items.fns[callee.func() as usize];
                 let mut flowing = BTreeSet::new();
                 let flows: Vec<BTreeSet<usize>> = args.iter().map(|a| self.flows(a, h)).collect();
-                if matches!(sig.ret, Ty::Opaque(_))
-                    && self.items.is_view(&self.body.locals[dest.local.index()].ty)
-                {
-                    // An `impl Trait` result that holds a borrow holds the handlers passed,
-                    // after the arguments (`type.impl.ret.2`).
+                // A result whose type, as the body has it, holds no borrow keeps none: a
+                // closure's `int` result, whose signature's type is the closure's `Output`.
+                let dest_view = self.items.is_view(&self.body.place_ty(self.items, dest));
+                if !dest_view {
+                    // Nothing flows into it.
+                } else if matches!(sig.ret, Ty::Opaque(_)) {
+                    // An `impl Trait` result that holds a borrow holds what the arguments it may
+                    // come from borrow, and the handlers passed, after the arguments
+                    // (`type.impl.ret.2`).
+                    for &i in &sig.ret_from {
+                        if let Some(f) = flows.get(i as usize) {
+                            flowing.extend(f.iter().copied());
+                        }
+                    }
                     for f in flows.iter().skip(sig.params.len()) {
                         flowing.extend(f.iter().copied());
                     }

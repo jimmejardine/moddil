@@ -37,8 +37,7 @@ Python teams and backend teams come before the browser
 interpreters; L)
 - A literal of a generic refinement whose arguments are the type parameters of the code it is in
   (I0001: its predicate checked for each instance).
-- An `impl Trait` result in a trait's method, one whose hidden type holds a borrow or a closure,
-  and recursion between functions that return one.
+- An `impl Trait` result in a trait's method, and recursion between functions that return one.
 
 **P9. Closures** (`crates/sema` `check/closures.rs`, `crates/mir`; L)
 - `Copy` closures; `escape`.

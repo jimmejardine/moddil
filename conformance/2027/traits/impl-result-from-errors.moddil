@@ -1,0 +1,6 @@
+// covers: type.impl.ret.2
+
+// `from` names borrowed parameters: `n` is not one.
+fn no_borrow(n: int) -> impl Display from n {  //~ E0310
+    n
+}

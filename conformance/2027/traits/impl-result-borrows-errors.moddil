@@ -1,0 +1,32 @@
+// covers: type.impl.ret.2, expr.closure.result.2
+
+fn evens(v: &Vec<int>) -> impl Iterator<Item = &int, Fails = !> {
+    v.iter().filter(|x| **x % 2 == 0)
+}
+
+fn counter(v: &Vec<int>) -> impl Fn(int) -> int {
+    |k| v.len() + k
+}
+
+fn kept_too(a: &Vec<int>, b: &Vec<int>) -> impl Fn() -> int from a {
+    || b.len()  //~ E0310
+}
+
+fn outlives() -> int {
+    let it = {
+        let v: Vec<int> = [1, 2];
+        evens(&v)  //~ E0308
+    };
+    let mut n = 0;
+    for x in it {
+        n += *x;
+    }
+    n
+}
+
+fn changed() -> int {
+    let mut v: Vec<int> = [1, 2];
+    let c = counter(&v);
+    v.push(3);  //~ E0305
+    c(0)
+}

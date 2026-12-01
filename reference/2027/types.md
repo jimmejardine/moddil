@@ -86,11 +86,16 @@ have one. A closure the function returns as `impl Fn…` owns what it captures
 (**expr.closure.result.1**); otherwise the hidden type may hold borrows only as
 **type.impl.ret.2** says.
 
-**type.impl.ret.2** The hidden type may hold closures and functions named as values that met their
-needs where they were written (**expr.closure.effects.1**), so they hold the function's handlers:
-`fn app() -> impl Handler with Links { Router::new().get("/{code}", follow) }`. A call's result
-then borrows the handlers its caller passed, so it is used while they are installed, inside the
-`with` that installs them, and not after (E0308). It may hold no other borrow (E0308, E0310).
+**type.impl.ret.2** The hidden type may hold borrows of the function's borrowed parameters, as a
+borrowed result does (**item.fn.ret-borrow.1**, [Functions](items/functions.md)): those a `from` clause names
+(E0310 for another), or else any of them (`fn evens(v: &Vec<int>) -> impl Iterator<Item = &int>
+{ v.iter().filter(…) }`). A call's result then borrows those arguments, and is used while they
+live and are not changed (E0308, E0305). It may hold closures and functions named as values that
+met their needs where they were written (**expr.closure.effects.1**), so they hold the function's
+handlers: `fn app() -> impl Handler with Links { Router::new().get("/{code}", follow) }`. A
+call's result then borrows the handlers its caller passed too, so it is used while they are
+installed, inside the `with` that installs them, and not after (E0308). It may hold no other
+borrow: not one of the function's locals (E0308).
 
 **type.dyn.coerce.1** A `&T` can be used where a `&dyn Trait` is expected if `T` implements `Trait`
 (E0402), and so can a `&dyn Sub` of a subtrait `Sub` of `Trait`; likewise for `&mut`, which can also
