@@ -9,23 +9,20 @@ use crate::{Callee, Code, Db, Diagnostic, Item, Program, Ty};
 /// effect or an error (E1102); and `old(e)` is of a `Clone` value (E1103), kept as a copy or a
 /// clone.
 ///
-/// With `invariant`, the body is a struct's invariants (its `__holds`), pure as a contract is
-/// (`contract.invariant.1`): all of it is checked.
+/// With `whole` (what it is), all of the body is checked: a struct's invariants (its
+/// `__holds`, `contract.invariant.1`), or part of a trait's method's contracts (one of its
+/// hidden functions, `contract.trait.1`).
 fn contracts(
     db: &dyn Db,
     program: Program,
     owner: crate::Owner<'_>,
-    invariant: bool,
+    whole: Option<&str>,
 ) -> Vec<Diagnostic> {
     let items = crate::item_tree(db, program);
     let fx = crate::effects(db, program);
     let body = &crate::body(db, owner).body;
-    let what = if invariant {
-        "an invariant"
-    } else {
-        "a contract"
-    };
-    let roots: Vec<_> = if invariant {
+    let what = whole.unwrap_or("a contract");
+    let roots: Vec<_> = if whole.is_some() {
         body.root.iter().map(|&e| body.exprs[e].range).collect()
     } else {
         body.requires
@@ -106,7 +103,7 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
                     out.extend(crate::in_file(
                         items,
                         item,
-                        &contracts(db, program, owner, true),
+                        &contracts(db, program, owner, Some("an invariant")),
                     ));
                     continue;
                 }
@@ -119,10 +116,22 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
         };
         let lowered = crate::body(db, owner);
         let body = &lowered.body;
+        // A trait's method's `requires` and olds, the whole of their hidden functions' bodies
+        // (`contract.trait.1`).
+        let whole_contract = match item {
+            Item::Fn(i) => matches!(
+                items.fns[i as usize].contract,
+                Some((
+                    _,
+                    crate::items::ContractPart::Requires | crate::items::ContractPart::Olds
+                ))
+            ),
+            _ => false,
+        };
         out.extend(crate::in_file(
             items,
             item,
-            &contracts(db, program, owner, false),
+            &contracts(db, program, owner, whole_contract.then_some("a contract")),
         ));
         // The ranges of the `const { }` blocks in the body.
         let blocks: Vec<_> = body

@@ -1,0 +1,13 @@
+// covers: contract.trait.1, contract.2
+
+struct Oops {}
+
+fn risky(x: int) -> bool with fail(Oops) {
+    x > 0
+}
+
+// A trait's method's contracts are pure, as a function's are.
+trait Counter {
+    fn add(&mut self, n: int)
+        requires risky(n) ?! "never";  //~ E1102
+}

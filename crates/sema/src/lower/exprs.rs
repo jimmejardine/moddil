@@ -1304,6 +1304,23 @@ impl Lowerer<'_> {
                 .child(K::PATH)
                 .and_then(|p| path_segments(&p))
                 .unwrap_or_default();
+            // `old(e)` in a trait's method's `ensures` function: the next of the olds kept on
+            // entry, which it is given (`contract.trait.1`).
+            if let [one] = segments.as_slice()
+                && one.name == "old"
+                && let Some((olds, k)) = self.olds_from
+            {
+                self.olds_from = Some((olds, k + 1));
+                let base = self.alloc(ExprKind::Local(olds), range);
+                return self.alloc(
+                    ExprKind::Field {
+                        base,
+                        name: k.to_string(),
+                        name_range: range,
+                    },
+                    range,
+                );
+            }
             // `old(e)` in a postcondition: `e` as it was on entry (`contract.old.1`).
             if let [one] = segments.as_slice()
                 && one.name == "old"

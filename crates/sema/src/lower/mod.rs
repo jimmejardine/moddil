@@ -85,6 +85,7 @@ pub fn body<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Lowered {
         unsafe_depth: 0,
         received: None,
         anon_depth: 0,
+        olds_from: None,
     };
     let block = match owner.item(db) {
         Item::Fn(i) => {
@@ -149,6 +150,11 @@ pub fn body<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Lowered {
             }
             // A refinement's functions (`refine.new.1`): `holds` is `(p, self)`, and `new` is
             // `{ let (ok, v) = holds(self); if ok { v as X } else { fail RefinementError { … } } }`.
+            // A trait's method's contracts (`contract.trait.1`), in its hidden functions.
+            if let (Some((_, part)), Some(f)) = (sig.contract, &node) {
+                cx.trait_contracts(f.syntax(), part);
+                return cx.out;
+            }
             if let Some((t, is_new)) = sig.refine {
                 let range = sig.name_range;
                 let this = cx.out.body.params[0];
@@ -296,10 +302,8 @@ pub fn body<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Lowered {
                 }
                 return cx.out;
             }
-            // Contracts (`contract.1`), on a function that is not a trait's.
-            if let Some(f) = &node
-                && !matches!(sig.container, Container::Trait(_))
-            {
+            // Contracts (`contract.1`), a trait's method's default body's too.
+            if let Some(f) = &node {
                 cx.contracts(f.syntax(), &sig.ret);
             }
             // Wrappers (`attr.around.1`), on a free function or an inherent impl's method
@@ -398,6 +402,9 @@ struct Lowerer<'a> {
     /// How many anonymous impls' methods the expression being lowered is in: `escape` leaves
     /// none (`expr.escape.2`).
     anon_depth: u32,
+    /// In a trait's method's `ensures` function (`contract.trait.1`): its olds parameter, and
+    /// how many `old(e)` have been read from it so far, in order.
+    olds_from: Option<(LocalId, usize)>,
 }
 
 impl Lowerer<'_> {
@@ -663,6 +670,86 @@ impl Lowerer<'_> {
 }
 
 impl Lowerer<'_> {
+    /// Part `part` of the contracts of trait method `node`, as the body of its hidden function
+    /// (`contract.trait.1`): its parameters, each a borrow, are bound already.
+    fn trait_contracts(&mut self, node: &SyntaxNode, part: crate::items::ContractPart) {
+        use crate::items::ContractPart;
+        let range = node.text_range();
+        let clauses: Vec<(bool, ast::Expr)> = node
+            .children()
+            .filter(|c| c.kind() == K::CONTRACT)
+            .filter_map(|c| {
+                let requires = c.token(K::REQUIRES_KW).is_some();
+                c.children()
+                    .find_map(ast::Expr::cast)
+                    .map(|e| (requires, e))
+            })
+            .collect();
+        let root = match part {
+            // Every `requires`, joined by `&&`.
+            ContractPart::Requires => {
+                let mut all: Option<ExprId> = None;
+                for (_, e) in clauses.iter().filter(|(r, _)| *r) {
+                    let id = self.expr(e);
+                    all = Some(match all {
+                        None => id,
+                        Some(a) => {
+                            self.alloc(ExprKind::Logic(crate::hir::LogicOp::And, a, id), range)
+                        }
+                    });
+                }
+                all.unwrap_or_else(|| self.alloc(ExprKind::Bool(true), range))
+            }
+            // Each `old(e)` of the `ensures`, in order, kept on entry as a function's are.
+            ContractPart::Olds => {
+                let mut kept = Vec::new();
+                for (_, e) in clauses.iter().filter(|(r, _)| !*r) {
+                    for call in e.syntax().descendants() {
+                        if call.kind() != K::CALL_EXPR
+                            || !call
+                                .children()
+                                .find(|x| x.kind() == K::PATH_EXPR)
+                                .is_some_and(|p| p.text().to_string().trim() == "old")
+                        {
+                            continue;
+                        }
+                        let Some(arg) = call
+                            .child(K::ARG_LIST)
+                            .and_then(ast::ArgList::cast)
+                            .and_then(|l| l.args().next())
+                            .and_then(|a| a.expr())
+                        else {
+                            continue;
+                        };
+                        let value = self.expr(&arg);
+                        let local = self.out.body.locals.alloc(Local {
+                            name: "{old}".to_string(),
+                            mutable: false,
+                            range: call.text_range(),
+                            closure: None,
+                        });
+                        self.out.body.olds.push((local, value));
+                        kept.push(self.alloc(ExprKind::Local(local), call.text_range()));
+                    }
+                }
+                self.alloc(ExprKind::Tuple(kept), range)
+            }
+            // Each `ensures`, checked as a function's are when it returns: `result` and the
+            // olds are its parameters.
+            ContractPart::Ensures => {
+                let olds = self.lookup("{olds}");
+                self.olds_from = olds.map(|l| (l, 0));
+                for (_, e) in clauses.iter().filter(|(r, _)| !*r) {
+                    let id = self.expr(e);
+                    self.out.body.ensures.push(id);
+                }
+                self.olds_from = None;
+                self.alloc(ExprKind::Unit, range)
+            }
+        };
+        self.out.body.root = Some(root);
+    }
+
     /// The contracts of the function `node`: its `requires` conditions, and its `ensures`
     /// conditions, in which `result` is the value returned and `old(e)` is `e` on entry.
     fn contracts(&mut self, node: &SyntaxNode, ret: &Ty) {

@@ -668,6 +668,17 @@ pub(crate) fn check_body<'db>(db: &'db dyn Db, owner: Owner<'db>, fx: &Effects) 
         for (&local, p) in body.params.iter().zip(&items.fns[i as usize].params) {
             cx.out.local_types[index(local)] = p.ty.clone();
         }
+        // A trait's method's `ensures` function sees the olds it is given as they are: the
+        // tuple its olds function gives (`contract.trait.1`).
+        if let Some((_, crate::items::ContractPart::Ensures)) = items.fns[i as usize].contract {
+            for (&local, p) in body.params.iter().zip(&items.fns[i as usize].params) {
+                if let Ty::Opaque(o) = &p.ty {
+                    let olds = Owner::new(db, owner.program(db), Item::Fn(o.func));
+                    let hidden = infer(db, olds).hidden().cloned().unwrap_or(Ty::Error);
+                    cx.out.local_types[index(local)] = hidden;
+                }
+            }
+        }
         for &(local, pat) in &body.param_pats {
             let t = cx.out.local_types[index(local)].clone();
             cx.check_pat(pat, &t, None);

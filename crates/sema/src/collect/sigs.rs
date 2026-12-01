@@ -28,7 +28,6 @@ impl Collector<'_> {
         let node = f.syntax();
         let origin = self.reporter.origin(src, node.text_range());
         self.unsupported_parts(src, node, true);
-        self.contracts_unsupported(src, node, container);
         let mut ds = Vec::new();
         let attrs = fn_attrs(node, src, &mut ds);
         wrapper_unsupported(node, container, &attrs.around, &mut ds);
@@ -182,6 +181,8 @@ impl Collector<'_> {
             is_const,
             const_item: false,
             refine: None,
+            contract: None,
+            contract_fns: None,
             vis: match (src, container) {
                 (Src::File(_), Container::Free | Container::Impl(_)) => super::vis_of(node),
                 _ => crate::items::Vis::Pub,
@@ -189,21 +190,6 @@ impl Collector<'_> {
             module: self.module,
             deriver: None,
             template: self.template.clone(),
-        }
-    }
-
-    /// Contracts (`contract.1`): not yet on a trait's method.
-    fn contracts_unsupported(&mut self, src: Src, node: &SyntaxNode, container: Container) {
-        for c in node.children().filter(|c| c.kind() == K::CONTRACT) {
-            if matches!(container, Container::Trait(_)) {
-                let what = "a contract on a trait's method";
-                let origin = self.reporter.origin(src, node.text_range());
-                self.reporter.report(
-                    src,
-                    origin,
-                    vec![Diagnostic::unsupported(c.text_range(), what)],
-                );
-            }
         }
     }
 

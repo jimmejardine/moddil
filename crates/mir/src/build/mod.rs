@@ -141,6 +141,8 @@ fn build<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Body> {
         let l = b.local(local);
         b.keep_old(l, e);
     }
+    // Its trait's method's contracts (`contract.trait.1`), likewise.
+    b.trait_requires();
     // The escape slot, `None` until a closure `escape`s (`expr.escape.1`). It is not dropped
     // with the scopes: unwinding reads it last.
     if let Some(slot) = hir.escape {
@@ -327,6 +329,13 @@ struct Builder<'a> {
     /// Whether the body built is a closure's, whose returns check none of its function's
     /// postconditions.
     in_closure: bool,
+    /// The database and program, to reveal the type of a trait's method's olds
+    /// (`contract.trait.1`).
+    db: &'a dyn Db,
+    program: moddil_sema::Program,
+    /// The values its trait's method's `ensures` name with `old`, kept on entry
+    /// (`contract.trait.1`).
+    trait_olds: Option<Local>,
     /// The expression being evaluated before its conversion to a `dyn` borrow, which is not
     /// converted again.
     uncoerced: Option<ExprId>,
@@ -380,6 +389,9 @@ impl<'a> Builder<'a> {
             unconverted: None,
             captured: HashMap::new(),
             in_closure: false,
+            db,
+            program,
+            trait_olds: None,
         }
     }
 }
@@ -726,7 +738,11 @@ impl Builder<'_> {
             let range = self.items.fns[f as usize].name_range;
             self.invariant(place, &ty, range);
         }
-        if self.hir.ensures.is_empty() || self.in_closure {
+        if self.in_closure {
+            return;
+        }
+        self.trait_ensures();
+        if self.hir.ensures.is_empty() {
             return;
         }
         let result = self.hir.result.map(|r| self.local(r));
@@ -745,6 +761,133 @@ impl Builder<'_> {
 }
 
 impl Builder<'_> {
+    /// For a method of an impl of a trait whose method has contracts (`contract.trait.1`):
+    /// their hidden functions, and the type arguments to call them with (the impl's type, the
+    /// trait's arguments, the method's own).
+    fn trait_contracts(&self) -> Option<(moddil_sema::ContractFns, Vec<Ty>)> {
+        let Item::Fn(f) = self.base else { return None };
+        let sig = &self.items.fns[f as usize];
+        let Container::Impl(k) = sig.container else {
+            return None;
+        };
+        let imp = &self.items.impls[k as usize];
+        let tr = imp.trait_ref.as_ref()?;
+        let decl = self.items.traits[tr.trait_ as usize]
+            .methods
+            .iter()
+            .copied()
+            .find(|&m| self.items.fns[m as usize].name == sig.name)?;
+        let fns = self.items.fns[decl as usize].contract_fns.clone()?;
+        let mut args = vec![imp.self_ty.clone()];
+        args.extend(tr.args.iter().cloned());
+        let parent = sig.generics.parent as usize;
+        for (i, p) in sig.generics.params.iter().enumerate().skip(parent) {
+            args.push(Ty::Param(i as u32, p.name.as_str().into()));
+        }
+        Some((fns, args))
+    }
+
+    /// The method's parameters as hidden contract function `func` takes them: a borrow of each
+    /// it takes as a borrow, and the others (borrows and scalars) as they are
+    /// (`contract.trait.1`).
+    fn contract_args(&mut self, func: u32, only: Option<&[usize]>) -> Vec<Operand> {
+        let mut out = Vec::new();
+        let wanted: Vec<Ty> = self.items.fns[func as usize]
+            .params
+            .iter()
+            .map(|p| p.ty.clone())
+            .collect();
+        let params: Vec<_> = match only {
+            Some(only) => only.iter().map(|&i| self.hir.params[i]).collect(),
+            None => self.hir.params.clone(),
+        };
+        for (p, want) in params.into_iter().zip(wanted) {
+            let l = self.local(p);
+            match (self.cfg.local_ty(l), want) {
+                (t, Ty::Ref(..)) if !matches!(t, Ty::Ref(..)) => {
+                    let r = self.temp(Ty::reference(false, t));
+                    self.cfg.assign(r, Rvalue::Ref(false, Place::local(l)));
+                    out.push(Operand::Move(Place::local(r)));
+                }
+                _ => out.push(Operand::Copy(Place::local(l))),
+            }
+        }
+        out
+    }
+
+    /// On entry: its trait's method's `requires`, broken by the caller, and the values its
+    /// `ensures` name with `old` (`contract.trait.1`).
+    fn trait_requires(&mut self) {
+        let Some((fns, targs)) = self.trait_contracts() else {
+            return;
+        };
+        let Item::Fn(f) = self.base else { return };
+        let range = self.items.fns[f as usize].name_range;
+        let span = self.cfg.set_span(range);
+        if let Some(func) = fns.requires {
+            let args = self.contract_args(func, None);
+            let ok = self.temp(Ty::Bool);
+            let callee = Callee::Fn {
+                func,
+                args: targs.clone(),
+            };
+            self.call_into(None, callee, Place::local(ok), args, range);
+            self.cfg.push(Statement::Assert {
+                cond: Operand::Copy(Place::local(ok)),
+                expected: true,
+                trap: TrapClass::Precondition,
+                range,
+                parts: Vec::new(),
+            });
+        }
+        if let Some(func) = fns.olds {
+            let args = self.contract_args(func, None);
+            let ty = moddil_sema::reveal(
+                self.db,
+                self.program,
+                &self.items.fns[func as usize].ret.subst(&targs),
+            );
+            let olds = self.cfg.new_local(ty, None);
+            let callee = Callee::Fn { func, args: targs };
+            self.call_into(None, callee, Place::local(olds), args, range);
+            self.trait_olds = Some(olds);
+        }
+        self.cfg.set_span(span);
+    }
+
+    /// On return: its trait's method's `ensures`, given the result and the olds
+    /// (`contract.trait.1`).
+    fn trait_ensures(&mut self) {
+        let Some((fns, targs)) = self.trait_contracts() else {
+            return;
+        };
+        let Some(func) = fns.ensures else { return };
+        let Item::Fn(f) = self.base else { return };
+        let range = self.items.fns[f as usize].name_range;
+        let span = self.cfg.set_span(range);
+        let mut args = self.contract_args(func, Some(&fns.ensures_params));
+        let n = fns.ensures_params.len();
+        match (
+            self.cfg.local_ty(Local::RETURN),
+            self.items.fns[func as usize].params[n].ty.clone(),
+        ) {
+            (t, Ty::Ref(..)) if !matches!(t, Ty::Ref(..)) => {
+                let r = self.temp(Ty::reference(false, t));
+                self.cfg
+                    .assign(r, Rvalue::Ref(false, Place::local(Local::RETURN)));
+                args.push(Operand::Move(Place::local(r)));
+            }
+            _ => args.push(Operand::Copy(Place::local(Local::RETURN))),
+        }
+        if let Some(olds) = self.trait_olds {
+            args.push(Operand::Copy(Place::local(olds)));
+        }
+        let done = self.temp(Ty::Unit);
+        let callee = Callee::Fn { func, args: targs };
+        self.call_into(None, callee, Place::local(done), args, range);
+        self.cfg.set_span(span);
+    }
+
     /// Whether a closure has `escape`d to this function: its escape slot `slot` is `Some`
     /// (`expr.escape.1`).
     fn escaped(&mut self, slot: Local) -> Local {

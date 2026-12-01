@@ -5,7 +5,9 @@ use std::collections::HashMap;
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
-use crate::items::{Container, Def, GenericParam, Generics, ImplDef, Pred, Src, TraitDef, Vis};
+use crate::items::{
+    Container, ContractPart, Def, FnSig, GenericParam, Generics, ImplDef, Pred, Src, TraitDef, Vis,
+};
 use crate::resolve::{Scope, bounds, preds_of, resolve_type, trait_path};
 use crate::ty::TraitRef;
 use crate::{Code, Diagnostic, Ty};
@@ -195,6 +197,7 @@ impl Collector<'_> {
             .into_iter()
             .flat_map(|b| b.children().collect::<Vec<_>>())
         {
+            let m_node = m.clone();
             let self_ty = Ty::Param(0, "Self".into());
             let sig = if m.kind() == K::CONST_ITEM {
                 self.const_sig_in(
@@ -228,9 +231,152 @@ impl Collector<'_> {
             } else {
                 names.insert(sig.name.clone(), sig.name_range);
             }
-            self.tree.traits[i].methods.push(self.tree.fns.len() as u32);
+            let f = self.tree.fns.len() as u32;
+            self.tree.traits[i].methods.push(f);
             self.tree.fns.push(sig);
+            self.contract_fns(f, &m_node);
         }
+    }
+
+    /// The hidden functions of trait method `f`'s contracts, if it has any
+    /// (`contract.trait.1`): its `requires`, the values its `ensures` name with `old`, and its
+    /// `ensures`, each taking its parameters as borrows, in the trait's file and scope, for each
+    /// impl's method to call.
+    fn contract_fns(&mut self, f: u32, node: &SyntaxNode) {
+        let contracts: Vec<SyntaxNode> = node
+            .children()
+            .filter(|c| c.kind() == K::CONTRACT)
+            .collect();
+        if contracts.is_empty() {
+            return;
+        }
+        let sig = self.tree.fns[f as usize].clone();
+        // Its hidden functions name the parameters as the method does.
+        if sig.params.iter().any(|p| p.destructures) {
+            let what = "a contract on a trait's method with a parameter that destructures";
+            let origin = self.reporter.origin(sig.src, node.text_range());
+            self.reporter.report(
+                sig.src,
+                origin,
+                vec![Diagnostic::unsupported(contracts[0].text_range(), what)],
+            );
+            return;
+        }
+        let requires = contracts.iter().any(|c| c.token(K::REQUIRES_KW).is_some());
+        let ensures: Vec<&SyntaxNode> = contracts
+            .iter()
+            .filter(|c| c.token(K::REQUIRES_KW).is_none())
+            .collect();
+        let olds = ensures.iter().any(|c| {
+            c.descendants().iter().any(|d| {
+                d.kind() == K::CALL_EXPR
+                    && d.children()
+                        .find(|x| x.kind() == K::PATH_EXPR)
+                        .is_some_and(|p| p.text().to_string().trim() == "old")
+            })
+        });
+        // A borrow, or a number, `bool` or `char`, as it is; anything else as a borrow.
+        let borrowed = |t: &Ty| match t {
+            Ty::Ref(..) | Ty::Int | Ty::Num(_) | Ty::Bool | Ty::Char | Ty::Unit => t.clone(),
+            t => Ty::reference(false, t.clone()),
+        };
+        let params: Vec<crate::items::ParamSig> = sig
+            .params
+            .iter()
+            .map(|p| crate::items::ParamSig {
+                ty: borrowed(&p.ty),
+                mutable: false,
+                ..p.clone()
+            })
+            .collect();
+        let hidden = |name: &str, part, params: Vec<crate::items::ParamSig>, ret: Ty| FnSig {
+            name_range: sig.name_range,
+            node: sig.node,
+            container: sig.container,
+            generics: sig.generics.clone(),
+            params,
+            ret,
+            has_body: true,
+            origin: sig.origin,
+            contract: Some((f, part)),
+            ..FnSig::free(
+                format!("{}::{name}", sig.name),
+                sig.src,
+                sig.module,
+                sig.vis,
+            )
+        };
+        // The parameters the `ensures` name outside `old(e)`.
+        let named = |name: &str| {
+            ensures.iter().any(|c| {
+                c.descendants().iter().any(|d| {
+                    let ident = d.kind() == K::PATH_EXPR && d.text().to_string().trim() == name;
+                    ident
+                        && !d.ancestors().any(|a| {
+                            a.kind() == K::CALL_EXPR
+                                && a.children()
+                                    .find(|x| x.kind() == K::PATH_EXPR)
+                                    .is_some_and(|p| p.text().to_string().trim() == "old")
+                        })
+                })
+            })
+        };
+        let ensures_params: Vec<usize> = sig
+            .params
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.name.as_deref().is_some_and(named))
+            .map(|(i, _)| i)
+            .collect();
+        let mut fns = crate::items::ContractFns {
+            requires: None,
+            olds: None,
+            ensures: None,
+            ensures_params: ensures_params.clone(),
+        };
+        if requires {
+            fns.requires = Some(self.tree.fns.len() as u32);
+            let h = hidden("requires", ContractPart::Requires, params.clone(), Ty::Bool);
+            self.tree.fns.push(h);
+        }
+        // The olds' type is the tuple their function's body gives: an opaque result, which the
+        // `ensures` function sees as it is (`contract.old.1`).
+        let olds_ty = olds.then(|| {
+            let index = self.tree.fns.len() as u32;
+            let ty = Ty::Opaque(std::sync::Arc::new(crate::ty::OpaqueTy {
+                func: index,
+                args: sig.generics.identity().into(),
+                name: "old values".into(),
+            }));
+            fns.olds = Some(index);
+            let h = hidden("olds", ContractPart::Olds, params.clone(), ty.clone());
+            self.tree.fns.push(h);
+            ty
+        });
+        if !ensures.is_empty() {
+            let mut ps: Vec<crate::items::ParamSig> =
+                ensures_params.iter().map(|&i| params[i].clone()).collect();
+            ps.push(crate::items::ParamSig {
+                name: Some("result".to_string()),
+                mutable: false,
+                range: sig.name_range,
+                ty: borrowed(&sig.ret),
+                destructures: false,
+            });
+            if let Some(t) = olds_ty {
+                ps.push(crate::items::ParamSig {
+                    name: Some("{olds}".to_string()),
+                    mutable: false,
+                    range: sig.name_range,
+                    ty: t,
+                    destructures: false,
+                });
+            }
+            fns.ensures = Some(self.tree.fns.len() as u32);
+            let h = hidden("ensures", ContractPart::Ensures, ps, Ty::Unit);
+            self.tree.fns.push(h);
+        }
+        self.tree.fns[f as usize].contract_fns = Some(fns);
     }
 
     pub(super) fn impl_item(&mut self, src: Src, node: &SyntaxNode) {

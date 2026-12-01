@@ -4,7 +4,8 @@ Contracts are clauses after a function's signature: what must hold when it is ca
 holds when it returns ([`specs/correctness.md`: Contracts as syntax](../../specs/correctness.md#contracts-as-syntax)).
 
 **contract.1** `requires e` and `ensures e` follow the signature, any number of each, in the
-order they are checked. Each `e` is a `bool` (E0201). A trait's method has none, for now.
+order they are checked. Each `e` is a `bool` (E0201). A trait's method may have them too
+(**contract.trait.1**).
 `requires always e` is a precondition no checking policy may switch off; as no policy switches
 any off yet, it is checked as `requires` is.
 
@@ -30,6 +31,17 @@ struct's impls, a field changed in place checks them too, at the change: assigne
 the call returns. Each struct the field is reached through is checked, innermost first
 (`r.span.lo = 10` checks `r.span`, then `r`). A method of the struct's own impls may break them
 while it runs: they are checked when it returns.
+
+**contract.trait.1** A trait's method's contracts bind every impl of it: they are checked on
+entry to and return from each impl's method, as its own are, and its own after them on entry. They
+are written in the trait's file and scope, and name the method's parameters as the trait does,
+each the impl's argument as a borrow (operators and methods read through it), with `result` the
+value returned and `old(e)` as **contract.old.1** says: a number, `bool` or `char` as it is, and
+anything else as a borrow, so an `ensures` cannot name an argument the impl's method has moved
+(E0303 at the method): `old(name.len())` keeps what it needs on entry. A broken `requires` is the caller's
+fault, reported where it called; a broken `ensures` is reported at its clause, in the trait. A
+method of the trait with a body has them as a function has. A parameter that destructures is not
+supported in a method with contracts, for now.
 
 **contract.old.1** In an `ensures`, `old(e)` is the value `e` had on entry: `e` is evaluated then,
 and kept as a copy if its type is `Copy`, or else as a clone (`e` itself is not moved), so its

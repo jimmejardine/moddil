@@ -37,9 +37,9 @@ L)
   each instance, as other consts are, not when it runs; and a const holding a function pointer
   frozen as data (E1008 now).
 
-**P12. Contracts and refinements** (`crates/sema`, `crates/mir`, `crates/refinterp`; L)
-- Contracts on trait methods, binding every impl: the trait's `requires` and `ensures`, written
-  in the trait's file and scope, checked on entry to and return from each impl's method.
+**P12. Contracts and refinements** (`crates/sema` `collect/traits.rs`; S)
+- Contracts on a trait's method with a parameter that destructures (I0001): its hidden contract
+  functions would bind the pattern's names.
 
 **P15. Selectable trait methods** (`crates/mir` `build/select.rs`, `crates/interp`,
 `crates/native`; L)

@@ -629,6 +629,213 @@ impl Machine<'_> {
         result
     }
 
+    /// The trait's method impl method `f` is of, if it is an impl's of a trait
+    /// (`contract.trait.1`).
+    fn trait_decl(&self, f: &FnDef) -> Option<FnDef> {
+        let name = f.node.name()?.text().to_string();
+        let imp = self.program.impls.iter().find(|i| {
+            i.trait_.is_some()
+                && i.methods
+                    .values()
+                    .any(|m| m.node.syntax() == f.node.syntax())
+        })?;
+        let tr = self.program.traits.get(imp.trait_.as_ref()?)?;
+        let d = tr.methods.get(&name)?;
+        d.node
+            .syntax()
+            .children()
+            .any(|c| c.kind() == K::CONTRACT)
+            .then(|| d.clone())
+    }
+
+    /// The contracts of trait method `d`, each `requires` or not, and its expression.
+    fn clauses(d: &FnDef) -> Vec<(bool, ast::Expr)> {
+        d.node
+            .syntax()
+            .children()
+            .filter(|c| c.kind() == K::CONTRACT)
+            .filter_map(|c| {
+                let requires = c.token(K::REQUIRES_KW).is_some();
+                c.children()
+                    .find_map(ast::Expr::cast)
+                    .map(|e| (requires, e))
+            })
+            .collect()
+    }
+
+    /// The names of method `f`'s parameters, `self` first if it has one.
+    fn param_names(f: &FnDef) -> Vec<String> {
+        let mut out = Vec::new();
+        if f.self_kind.is_some() {
+            out.push("self".to_string());
+        }
+        for p in f
+            .node
+            .params()
+            .map(|l| l.params().collect::<Vec<_>>())
+            .unwrap_or_default()
+        {
+            let name = p
+                .pat()
+                .map(|pat| pat.syntax().text().to_string().trim().to_string())
+                .unwrap_or_default();
+            out.push(name.trim_start_matches("mut ").to_string());
+        }
+        out
+    }
+
+    /// A frame of trait method `d`'s file and module in which its parameters name impl method
+    /// `f`'s arguments, each as a borrow (`contract.trait.1`).
+    fn contract_frame(&mut self, f: &FnDef, d: &FnDef) {
+        let values: Vec<(String, Value)> = Self::param_names(f)
+            .iter()
+            .zip(Self::param_names(d))
+            .filter_map(|(mine, theirs)| {
+                let slot = self.memory.slot(mine)?;
+                let at = self.memory.here(slot);
+                // A borrow, or a number, `bool` or `char`, as it is; anything else as a borrow.
+                let v = match self.memory.load(&at) {
+                    v @ (Value::Ref(..)
+                    | Value::Int(_)
+                    | Value::Num(..)
+                    | Value::Bool(_)
+                    | Value::Char(_)
+                    | Value::Unit) => v,
+                    _ => Value::Ref(at, false),
+                };
+                Some((theirs, v))
+            })
+            .collect();
+        let file = d.user.then_some(d.file);
+        self.memory
+            .push_frame(HashMap::new(), file, d.module as usize, false);
+        for (n, v) in values {
+            self.memory.push(n, v);
+        }
+    }
+
+    /// Trait method `d`'s `requires`, for impl method `f`'s call: a broken one is the caller's
+    /// fault, reported where it called (`contract.trait.1`).
+    fn trait_requires(
+        &mut self,
+        f: &FnDef,
+        d: &FnDef,
+        caller_file: u32,
+        placed: bool,
+        range: TextRange,
+    ) -> Eval<()> {
+        let clauses = Self::clauses(d);
+        if !clauses.iter().any(|(r, _)| *r) {
+            return Ok(());
+        }
+        self.contract_frame(f, d);
+        let mut result = Ok(());
+        for (_, e) in clauses.iter().filter(|(r, _)| *r) {
+            match self.eval(e) {
+                Ok(Value::Bool(true)) => {}
+                Ok(_) => {
+                    let t = crate::Trap {
+                        class: TrapClass::Precondition,
+                        file: caller_file,
+                        range,
+                    };
+                    result = Err(Flow::Trap(t, placed));
+                    break;
+                }
+                Err(flow) => {
+                    result = Err(flow);
+                    break;
+                }
+            }
+        }
+        self.memory.truncate(0);
+        self.memory.pop_frame();
+        result
+    }
+
+    /// The values trait method `d`'s `ensures` name with `old`, on entry to impl method `f`'s
+    /// call, by where each `old` is.
+    fn trait_olds(&mut self, f: &FnDef, d: &FnDef) -> Eval<HashMap<TextRange, Value>> {
+        let clauses = Self::clauses(d);
+        let mut olds = HashMap::new();
+        let calls: Vec<SyntaxNode> = clauses
+            .iter()
+            .filter(|(r, _)| !*r)
+            .flat_map(|(_, e)| e.syntax().descendants())
+            .filter(|c| {
+                c.kind() == K::CALL_EXPR
+                    && c.children()
+                        .find_map(ast::Expr::cast)
+                        .is_some_and(|x| segments(x.syntax()) == ["old"])
+            })
+            .collect();
+        if calls.is_empty() {
+            return Ok(olds);
+        }
+        self.contract_frame(f, d);
+        let mut result = Ok(());
+        for call in calls {
+            let Some(arg) = call
+                .child(K::ARG_LIST)
+                .and_then(ast::ArgList::cast)
+                .and_then(|l| l.args().next())
+                .and_then(|a| a.expr())
+            else {
+                continue;
+            };
+            match self.eval(&arg) {
+                Ok(v) => {
+                    olds.insert(call.text_range(), v);
+                }
+                Err(flow) => {
+                    result = Err(flow);
+                    break;
+                }
+            }
+        }
+        self.memory.truncate(0);
+        self.memory.pop_frame();
+        result.map(|()| olds)
+    }
+
+    /// Trait method `d`'s `ensures`, as impl method `f` returns `v`: a broken one is reported at
+    /// its clause, in the trait's file (`contract.trait.1`).
+    fn trait_ensures(&mut self, f: &FnDef, d: &FnDef, v: Value) -> Eval {
+        let clauses = Self::clauses(d);
+        if !clauses.iter().any(|(r, _)| !*r) {
+            return Ok(v);
+        }
+        self.contract_frame(f, d);
+        self.memory.push("result".to_string(), v);
+        let mut broken = None;
+        for (_, e) in clauses.iter().filter(|(r, _)| !*r) {
+            match self.eval(e) {
+                Ok(Value::Bool(true)) => {}
+                Ok(_) => {
+                    let t = crate::Trap {
+                        class: TrapClass::Postcondition,
+                        file: d.file,
+                        range: e.syntax().text_range(),
+                    };
+                    broken = Some(Flow::Trap(t, d.user));
+                    break;
+                }
+                Err(flow) => {
+                    broken = Some(flow);
+                    break;
+                }
+            }
+        }
+        let slot = self.memory.slot("result").expect("`result`");
+        let v = self.memory.load(&self.memory.here(slot));
+        self.memory.truncate(0);
+        self.memory.pop_frame();
+        match broken {
+            Some(flow) => Err(flow),
+            None => Ok(v),
+        }
+    }
+
     fn invoke_inner(
         &mut self,
         f: &FnDef,
@@ -728,7 +935,25 @@ impl Machine<'_> {
                 }
             }
         }
+        // Its trait's method's contracts (`contract.trait.1`): the `requires`, the caller's fault.
+        let decl = self.trait_decl(f);
+        if let Some(d) = &decl
+            && let Err(flow) =
+                self.trait_requires(f, d, caller_file, caller_user && !caller_tracked, range)
+        {
+            self.memory.pop_frame();
+            return Err(flow);
+        }
         let mut olds = HashMap::new();
+        if let Some(d) = &decl {
+            match self.trait_olds(f, d) {
+                Ok(kept) => olds.extend(kept),
+                Err(flow) => {
+                    self.memory.pop_frame();
+                    return Err(flow);
+                }
+            }
+        }
         for (_, e) in contracts.iter().filter(|(r, _)| !*r) {
             for call in e.syntax().descendants() {
                 if call.kind() != K::CALL_EXPR {
@@ -823,6 +1048,11 @@ impl Machine<'_> {
                 }
             }
             r => r,
+        };
+        // Its trait's method's `ensures` (`contract.trait.1`).
+        let result = match (result, &decl) {
+            (Ok(v), Some(d)) => self.trait_ensures(f, d, v),
+            (r, _) => r,
         };
         self.olds.pop();
         // The parameters are dropped at the end of the call; a destructor's `self` only by its

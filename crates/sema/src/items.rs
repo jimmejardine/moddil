@@ -329,6 +329,12 @@ pub struct FnSig {
     /// For the hidden functions of a refinement (`type X = T where p;`): its index among the
     /// `type` items, and whether this is `X::new` (or else `X::holds`, the predicate).
     pub refine: Option<(u32, bool)>,
+    /// For the hidden functions of a trait's method's contracts (`contract.trait.1`): the
+    /// method, and which part this is.
+    pub contract: Option<(u32, ContractPart)>,
+    /// For a trait's method with contracts: its hidden functions, which each impl's method calls
+    /// (`contract.trait.1`).
+    pub contract_fns: Option<ContractFns>,
     /// Whether it is a const item (`const N: T = e;`), kept as a function with no parameters
     /// whose body is the initialiser: a use of `N` calls it, and its value is computed when
     /// compiling.
@@ -436,12 +442,40 @@ impl FnSig {
             is_const: false,
             const_item: false,
             refine: None,
+            contract: None,
+            contract_fns: None,
             vis,
             module,
             deriver: None,
             template: None,
         }
     }
+}
+
+/// A part of a trait's method's contracts, a hidden function of the trait (`contract.trait.1`):
+/// each takes the method's parameters, each as a borrow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ContractPart {
+    /// Whether every `requires` holds.
+    Requires,
+    /// The values the `ensures` name with `old(e)`, as a tuple, kept on entry.
+    Olds,
+    /// Each `ensures`, checked: given the result, and the olds if any.
+    Ensures,
+}
+
+/// The hidden functions of a trait's method's contracts (`contract.trait.1`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ContractFns {
+    /// Its `requires`, if any.
+    pub requires: Option<u32>,
+    /// Its `old(e)` values, if any `ensures` names one.
+    pub olds: Option<u32>,
+    /// Its `ensures`, if any.
+    pub ensures: Option<u32>,
+    /// The method's parameters the `ensures` name, other than in `old(e)`, by position: only
+    /// these are passed to it, the method having perhaps moved the others.
+    pub ensures_params: Vec<usize>,
 }
 
 /// A parameter.

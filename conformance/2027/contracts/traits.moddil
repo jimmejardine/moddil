@@ -1,0 +1,134 @@
+// covers: contract.trait.1, contract.old.1, contract.requires.1, contract.ensures.1
+
+trait Stack {
+    fn len(&self) -> int;
+
+    fn push(&mut self, x: int)
+        requires x >= 0
+        ensures self.len() == old(self.len()) + 1;  //~ trap
+
+    fn top(&self) -> int
+        requires self.len() > 0
+        ensures result >= 0;
+}
+
+/// Keeps the trait's contracts.
+struct Good {
+    items: Vec<int>,
+}
+
+impl Stack for Good {
+    fn len(&self) -> int {
+        self.items.len()
+    }
+
+    fn push(&mut self, x: int) {
+        self.items.push(x);
+    }
+
+    fn top(&self) -> int {
+        self.items[self.items.len() - 1]
+    }
+}
+
+/// Breaks `push`'s `ensures`: it keeps nothing.
+struct Lossy {
+    n: int,
+}
+
+impl Stack for Lossy {
+    fn len(&self) -> int {
+        self.n
+    }
+
+    fn push(&mut self, x: int) {}
+
+    fn top(&self) -> int {
+        0
+    }
+}
+
+fn fill<S: Stack>(s: &mut S, n: int) -> int {
+    let mut i = 0;
+    while i < n {
+        s.push(i);
+        i += 1;
+    }
+    s.top()
+}
+
+test "contracts that hold" {
+    let mut g = Good { items: [] };
+    fill(&mut g, 3)  // => 2
+    ;
+    g.len()  // => 3
+}
+
+test "an impl that breaks an ensures: at the trait's clause" {
+    let mut l = Lossy { n: 0 };
+    l.push(1);
+    l.len()
+}
+
+test "a call that breaks a requires: at the call" {
+    let mut g = Good { items: [] };
+    g.push(-1);  //~ trap
+    g.len()
+}
+
+test "through a bound" {
+    let g = Good { items: [] };
+    top_of(&g)
+}
+
+fn top_of<S: Stack>(s: &S) -> int {
+    s.top()  //~ trap
+}
+
+fn small(n: int) -> bool {
+    n < 100
+}
+
+trait Named {
+    // A number is passed as it is, a `String` as a borrow: both read as the trait names them.
+    fn rename(&mut self, name: String, n: int)
+        requires small(n) && name.len() > 0
+        ensures self.name().len() == old(name.len());
+
+    fn name(&self) -> String;
+
+    // A default body has its contracts as a function has.
+    fn shout(&self) -> String
+        ensures result.len() == self.name().len() + 1
+    {
+        fmt"{self.name()}!"
+    }
+}
+
+struct Pet {
+    called: String,
+}
+
+impl Named for Pet {
+    fn rename(&mut self, name: String, n: int) {
+        self.called = name;
+    }
+
+    fn name(&self) -> String {
+        self.called.clone()
+    }
+}
+
+test "arguments as the trait names them, and a default body" {
+    let mut p = Pet { called: "Rex".to_string() };
+    p.rename("Fido".to_string(), 3);
+    p.name()  // => "Fido"
+    ;
+    p.shout()  // => "Fido!"
+}
+
+test "a requires calling a function on a number" {
+    let mut p = Pet { called: "Rex".to_string() };
+    p.rename("Fido".to_string(), 300);  //~ trap
+    p.name()
+}
