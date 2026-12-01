@@ -212,6 +212,76 @@ Orchestration, scheduling, autoscaling, service mesh, load balancing, provisioni
 rollout strategy (canaries, blue-green). Moddil supplies what these tools lack (compatibility
 guarantees, generated policies and typed requirements) and leaves the rest to them.
 
+## v0: the decisions
+
+v0 is Layer A, run in one process, in simulation and as separate processes over HTTP. These are
+its concrete choices.
+
+| Question | v0's answer | Why |
+|---|---|---|
+| What a component is | A **module**: `#[component(server)] mod api` | One program, many topologies; deploying a component on its own is v1's concern |
+| How a call becomes remote | A **generated trait** per component, called through the `Remote` effect | In one process, over the network and in simulation, the same code runs under a different handler |
+| Wire format | **JSON with a recorded schema**, through `moddil/serde` | Readable, and already derived; a binary format can come once there is a need for one |
+| Transport | **HTTP** over `moddil/net`, beside in-process and simulated | Components run as separate processes from the start; one binary per component is v1 |
+| Placement checks | **Effects per placement**, errors | The effect checker already knows each function's effects |
+| Topology | A **minimal file**: components to processes and addresses | `--topology dev`, `sim` or a named one; platforms are v1 |
+| Driver | A **small example** of its own: a client, an API and a worker | v0 is not held up by the web store's `sql` and HTTP work (P46) |
+
+**Components.** `#[component(placement)]` on a module makes it a component; its `pub` functions
+are its operations. Each placement forbids some effects, and a component whose code uses one is
+a compile error:
+- `client`: no database, no `Secret`, no OS file system;
+- `server` and `worker`: no browser-only effects;
+- `peer`: both sets of rules, as it is both.
+
+**The generated trait.** For a component `api`, the compiler generates `trait Api`: a method for
+each operation, taking its arguments and failing with `RemoteError` as well as the operation's own
+errors. Arguments, results and errors are `Serialize + Deserialize` (checked).
+- From another component, `api::checkout(cart)` is a call through the `Remote` effect's handler
+  for `Api`, so the caller lists `Remote` and the errors.
+- Inside the component it is an ordinary call.
+
+**`Remote` handlers**, chosen by the topology:
+- **In-process:** a direct call. Debug builds still encode and decode each value, so a contract
+  bug shows up without a network.
+- **HTTP:** a route per operation, the arguments and the result as JSON bodies.
+- **Simulation:** over `moddil/sim`'s network, with latency, loss, partitions and crashes,
+  replayable from a seed.
+
+**Failures, deadlines and retries.**
+- `RemoteError` is `Timeout`, `Unavailable`, `Incompatible` or `Cancelled`.
+- A call's deadline goes with the request, and cancelling the caller's scope cancels the callee's.
+- An operation marked `#[idempotent]` may be retried, by a policy written at the call or in the
+  topology. There is no fire-and-forget.
+
+**Contracts.**
+- Each component's schema (its operations, and their types' fields and defaults) is generated into
+  `contracts/<component>.json`, which is kept in the repository.
+- The build compares the code with the recorded schema. An incompatible change is an error until
+  the file is updated deliberately.
+- An added field needs a default or an `Option`; a removed one goes through deprecation.
+- Checking against what is deployed, and `contracts.lock`, are v1.
+
+**Trust.**
+- What arrives from a `client` or `peer` is `Untrusted<T>`, until a refinement or `Deserialize`
+  validates it.
+- A `Secret<T>` never crosses to a `client`, and has no `Display` or `Debug` output.
+
+**Topology.** `topology.toml` names topologies, each with a mode and, for `processes`, each
+component's process and address:
+
+```toml
+[topology.dev]
+mode = "single-process"
+
+[topology.local]
+mode = "processes"
+api    = { address = "127.0.0.1:8080" }
+worker = { address = "127.0.0.1:8081" }
+```
+
+`moddil run --topology <name>` runs it; `sim` runs every component under the simulation handler.
+
 ## Staging
 
 What ships in v0, v1 and later is in [`roadmap.md`: Staging: distributed programs](roadmap.md#staging-distributed-programs).
@@ -277,8 +347,9 @@ Today that means:
 
 ## Open questions
 
-- **The topology file's exact syntax.** The example in [The topology file](#the-topology-file) is
-  illustrative; the mapping it expresses is specified, its concrete keys are not.
+- **The topology file's platform keys.** v0's keys are in [v0: the decisions](#v0-the-decisions);
+  those for platforms, replicas and bound requirements (the example in
+  [The topology file](#the-topology-file)) come with v1's adapters.
 
 ## Alternatives considered
 
