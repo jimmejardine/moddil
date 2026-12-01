@@ -103,7 +103,8 @@ impl Collector<'_> {
                 .child(K::ATTR)
                 .and_then(|a| a.child(K::PATH))
                 .and_then(ast::Path::cast)
-                .is_some_and(|p| p.segments() == ["derive_by"]);
+                .is_some_and(|p| p.segments() == ["derive_by"] || p.segments() == ["placement"]);
+            // `#[placement(…)]` is read with the trait (`dist.placement.1`).
             if !is_derive_by {
                 ds.push(Diagnostic::unsupported(attr.text_range(), "this attribute"));
             }

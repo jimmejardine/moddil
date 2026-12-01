@@ -1,0 +1,14 @@
+#![component(client)]
+
+// covers: dist.component.1, dist.placement.1
+
+use mod::Db;
+
+// A client's code may not need `Db`, itself or through what it calls.
+pub fn direct() -> int with db: Db {  //~ E0707
+    db.get(1)
+}
+
+pub fn through() -> int with Db {  //~ E0707
+    mod::web::direct()
+}

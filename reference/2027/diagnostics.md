@@ -127,6 +127,8 @@ and a code never changes meaning.
 | E0703 | An item whose signature names something less visible than itself | [mod.expose.1](modules.md) |
 | E0704 | A manifest that is not as a manifest is, or names files that are not there | [mod.1](modules.md), [mod.tree.1](modules.md) |
 | E0705 | Mods that depend on each other in a cycle | [mod.dep.1](modules.md) |
+| E0706 | A `#![component(…)]` or `#[placement(…)]` naming no placement, or a module made a component twice | [dist.component.1](distribution.md), [dist.placement.1](distribution.md) |
+| E0707 | A component's function needing an effect its placement may not use | [dist.placement.1](distribution.md) |
 | E0416 | `#[derive(Default)]` on an enum without one `#[default]` unit variant | [attr.derive.default.1](attributes.md) |
 | E0417 | `.clone()` written on an `Rc` or a `Weak`, which is `.share()` | [rc.clone.1](rc.md) |
 | E0901 | `str` or a slice named where it would need a size | [text.str.2](text.md), [type.slice.1](types.md) |

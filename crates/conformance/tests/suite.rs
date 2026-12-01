@@ -68,6 +68,7 @@ areas!(
     closures,
     collections,
     comparison,
+    components,
     comptime,
     concurrency,
     contracts,

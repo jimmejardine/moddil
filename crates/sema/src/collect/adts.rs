@@ -50,6 +50,7 @@ impl Collector<'_> {
                 self.declare(src, &n, Def::Variant(index, k as u32), Vis::Pub, r);
             }
         }
+        let placements = self.placement_attr(src, node);
         self.tree.adts.push(AdtDef {
             name,
             name_range,
@@ -70,6 +71,7 @@ impl Collector<'_> {
             repr_c: false,
             py_export: false,
             shown: None,
+            placements,
         });
     }
 
@@ -183,7 +185,8 @@ impl Collector<'_> {
             {
                 // How the expansion's hidden struct is shown (`attr.around.args.1`).
                 self.tree.adts[i].shown = Some(s.to_string());
-            } else if path != ["derive"] {
+            } else if path != ["derive"] && path != ["placement"] {
+                // `#[placement(…)]` is read with the struct (`dist.placement.1`).
                 ds.push(Diagnostic::unsupported(attr.text_range(), "this attribute"));
             }
         }

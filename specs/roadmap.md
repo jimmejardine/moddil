@@ -260,7 +260,7 @@ XL): on the CPU pool first, then on WebGPU.
 
 **P47. Distributed programs, v0** ([Staging: distributed programs](#staging-distributed-programs);
 XL): the decisions are in [`distribution.md`: v0](distribution.md#v0-the-decisions), and the work
-is P81 to P88.
+is P82 to P88.
 
 **P48. The browser**: the Hashiverse web client and the game client (XL, after P42).
 
@@ -443,9 +443,6 @@ padding).
 more than linearly with its length (20000 pushes take seconds), which keeps larger data out of
 the tests that run on it.
 
-**P81. Components and placement** (`crates/sema`; M): `#[component(placement)]` on a module,
-each placement's forbidden effects as compile errors ([`distribution.md`: v0](distribution.md#v0-the-decisions)).
-
 **P82. Component traits and the `Remote` effect** (`crates/sema`, the prelude or a
 `moddil/remote` mod; L): the trait generated for each component, `RemoteError`, calls between
 components through `Remote`, and its in-process handler, which still encodes in debug builds.
@@ -493,7 +490,7 @@ its tests run in CI under every topology mode.
 
 | Stage | Delivers |
 |---|---|
-| **v0** | Layer A: components and placement, the `Remote` effect over in-process, HTTP and simulated handlers, generated contracts checked against the recorded ones, deadlines and retries, `Untrusted` and `Secret`, a minimal topology file (P81 to P88) |
+| **v0** | Layer A: components and placement, the `Remote` effect over in-process, HTTP and simulated handlers, generated contracts checked against the recorded ones, deadlines and retries, `Untrusted` and `Secret`, a minimal topology file (P82 to P88) |
 | **v1** | One binary per component, OCI images, Compose and Kubernetes adapters, skew checking against deployed contracts, the topology's platform keys |
 | **Later** | Nomad and WASI-platform adapters, generated policies, Temporal/Restate workflow handlers, choreographies |
 

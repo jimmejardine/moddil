@@ -67,6 +67,7 @@ impl Collector<'_> {
         if let Some(d) = super::templates::derive_by_attr(node) {
             self.derive_by_names.insert(index, d);
         }
+        let placements = self.placement_attr(src, node);
         self.tree.traits.push(TraitDef {
             name,
             name_range,
@@ -83,6 +84,7 @@ impl Collector<'_> {
             vis,
             module: self.module,
             derive_by: None,
+            placements,
         });
     }
 

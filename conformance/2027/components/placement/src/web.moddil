@@ -1,0 +1,8 @@
+#![component(client)]
+
+// covers: dist.component.1
+
+/// A client's code uses no `Db`.
+pub fn shown(n: int) -> String {
+    fmt"{n}!"
+}

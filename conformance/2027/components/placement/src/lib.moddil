@@ -1,0 +1,27 @@
+// covers: dist.component.1, dist.placement.1
+
+/// A store only servers and workers reach.
+#[placement(server, worker)]
+pub trait Db {
+    fn get(&self, key: int) -> int;
+}
+
+struct Fixed {
+    value: int,
+}
+
+impl Db for Fixed {
+    fn get(&self, key: int) -> int {
+        self.value + key
+    }
+}
+
+test "a server component uses an effect its placement may" {
+    let store = Fixed { value: 10 };
+    with Db = store {
+        api::lookup(5)  // => 15
+        ;
+        api::report::total(1)  // => 11
+    };
+    web::shown(3)  // => "3!"
+}

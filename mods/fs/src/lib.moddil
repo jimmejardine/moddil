@@ -118,7 +118,9 @@ impl Display for FsError {
 
 /// The file system, as an effect (`effects-and-capabilities.md`): `FsRoot` handles it with the
 /// OS's, `MemFs` with one in memory, and `Narrowed` with another's, limited. Files open are
-/// numbers, which only the handler that opened them knows; `File` and `Writer` hold them.
+/// numbers, which only the handler that opened them knows; `File` and `Writer` hold them. A
+/// `client` component reads no files (`dist.placement.1`).
+#[placement(server, worker, edge, peer)]
 pub trait Fs {
     /// Opens the file at `path`: its number.
     fn open(&self, path: &str, mode: Mode) -> int with suspend, fail(FsError);

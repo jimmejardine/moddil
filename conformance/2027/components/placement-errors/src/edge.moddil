@@ -1,0 +1,3 @@
+#![component(cloud)]  //~ E0706
+
+// covers: dist.component.1

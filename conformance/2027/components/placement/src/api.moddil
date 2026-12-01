@@ -1,0 +1,10 @@
+#![component(server)]
+
+// covers: dist.component.1, dist.placement.1
+
+use mod::Db;
+
+/// A server's code may need `Db`.
+pub fn lookup(key: int) -> int with db: Db {
+    db.get(key)
+}

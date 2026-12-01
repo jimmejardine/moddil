@@ -45,17 +45,21 @@ it falls on. Adoption must be incremental: a Moddil service is an ordinary servi
 ## Layer A: components and placement
 
 ```rust
-#[component(server)]
-mod api    { pub fn checkout(cart: Untrusted<Cart>) -> Order with Db, Payments, suspend, fail(CheckoutError) { … } }
+// src/api.moddil
+#![component(server)]
+pub fn checkout(cart: Untrusted<Cart>) -> Order with Db, Payments, suspend, fail(CheckoutError) { … }
 
-#[component(worker)]
-mod worker { pub fn send_receipt(order: OrderId) with Email { … } }
+// src/worker.moddil
+#![component(worker)]
+pub fn send_receipt(order: OrderId) with Email { … }
 
-#[component(client)]
-mod web    { … api::checkout(cart) … }   // here: with Remote, suspend, fail(RemoteError | CheckoutError)
+// src/web.moddil
+#![component(client)]
+… api::checkout(cart) …   // here: with Remote, suspend, fail(RemoteError | CheckoutError)
 ```
 
 - The three modules above are separate files, shown together ([`modules.md`: Mods and modules](modules.md#mods-and-modules)).
+  A file is a module, so the attribute is an inner one, at the top of the file.
 - A **component** is a unit of code with a **placement**: `client`, `server`, `worker`, `edge`,
   or `peer`.
 - `peer` covers **symmetric** topologies, where every node is both client and server (Hashiverse).
@@ -219,7 +223,7 @@ its concrete choices.
 
 | Question | v0's answer | Why |
 |---|---|---|
-| What a component is | A **module**: `#[component(server)] mod api` | One program, many topologies; deploying a component on its own is v1's concern |
+| What a component is | A **module**: `#![component(server)]` at the top of its file | One program, many topologies; deploying a component on its own is v1's concern |
 | How a call becomes remote | A **generated trait** per component, called through the `Remote` effect | In one process, over the network and in simulation, the same code runs under a different handler |
 | Wire format | **JSON with a recorded schema**, through `moddil/serde` | Readable, and already derived; a binary format can come once there is a need for one |
 | Transport | **HTTP** over `moddil/net`, beside in-process and simulated | Components run as separate processes from the start; one binary per component is v1 |
@@ -227,8 +231,8 @@ its concrete choices.
 | Topology | A **minimal file**: components to processes and addresses | `--topology dev`, `sim` or a named one; platforms are v1 |
 | Driver | A **small example** of its own: a client, an API and a worker | v0 is not held up by the web store's `sql` and HTTP work (P46) |
 
-**Components.** `#[component(placement)]` on a module makes it a component; its `pub` functions
-are its operations. Each placement forbids some effects, and a component whose code uses one is
+**Components.** `#![component(placement)]` at the top of a module's file makes it a component;
+its `pub` functions are its operations. Each placement forbids some effects, and a component whose code uses one is
 a compile error:
 - `client`: no database, no `Secret`, no OS file system;
 - `server` and `worker`: no browser-only effects;

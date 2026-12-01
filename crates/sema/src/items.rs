@@ -147,6 +147,51 @@ pub struct ModuleDef {
     pub imports: Vec<Import>,
     /// The modules inside it, by name.
     pub children: std::collections::BTreeMap<String, u32>,
+    /// Its placement, if it is a component (`#![component(server)]`, `dist.component.1`): the
+    /// modules inside it are part of it.
+    pub component: Option<Placement>,
+}
+
+/// Where a component runs (`dist.component.1`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Placement {
+    /// A browser or app: a user's machine, which the other placements do not trust.
+    Client,
+    /// A service that answers requests.
+    Server,
+    /// A service that does work given it, answering no outside request.
+    Worker,
+    /// A service at the network's edge, near its users.
+    Edge,
+    /// A node of a network of equals, each both client and server.
+    Peer,
+}
+
+impl Placement {
+    /// Every placement, in order.
+    pub const ALL: [Placement; 5] = [
+        Placement::Client,
+        Placement::Server,
+        Placement::Worker,
+        Placement::Edge,
+        Placement::Peer,
+    ];
+
+    /// The placement written `name`.
+    pub fn named(name: &str) -> Option<Placement> {
+        Placement::ALL.into_iter().find(|p| p.name() == name)
+    }
+
+    /// Its name as written.
+    pub fn name(self) -> &'static str {
+        match self {
+            Placement::Client => "client",
+            Placement::Server => "server",
+            Placement::Worker => "worker",
+            Placement::Edge => "edge",
+            Placement::Peer => "peer",
+        }
+    }
 }
 
 /// A mod: its name, root module and dependencies.
@@ -528,6 +573,9 @@ pub struct AdtDef {
     /// How a hidden struct is shown, where its name is not what code names it by: a wrapped
     /// function's arguments, `f::Args` (`attr.around.args.1`).
     pub shown: Option<String>,
+    /// The placements whose code may use it as an effect (`dist.placement.1`); empty for every
+    /// placement.
+    pub placements: Vec<Placement>,
 }
 
 /// A `dimension` item (`unit.dim.1`): a base dimension (`dimension Length;`), or a name for a
@@ -699,6 +747,9 @@ pub struct TraitDef {
     /// The derive function `#[derive_by(f)]` names (`attr.derive-by.1`), by index among the
     /// functions: `#[derive(Tr)]` instantiates its template.
     pub derive_by: Option<u32>,
+    /// The placements whose code may use it as an effect (`#[placement(server, worker)]`,
+    /// `dist.placement.1`); empty for every placement.
+    pub placements: Vec<Placement>,
 }
 
 /// An impl: inherent (`impl Point { … }`) or of a trait (`impl Clone for Point { … }`).

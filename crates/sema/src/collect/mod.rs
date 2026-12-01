@@ -339,6 +339,7 @@ impl Collector<'_> {
             items: std::collections::BTreeMap::new(),
             imports: Vec::new(),
             children: std::collections::BTreeMap::new(),
+            component: None,
         };
         self.tree.modules.push(module(PRELUDE_MOD, Vec::new()));
         for (i, m) in mods.iter().enumerate() {
@@ -601,6 +602,10 @@ impl Collector<'_> {
                         )],
                     ),
                     K::INNER_ATTR if crate::is_doc(&node) => {}
+                    // `#![component(server)]`: the module is a component (`dist.component.1`).
+                    K::INNER_ATTR if attr_path(&node) == ["component"] => {
+                        self.component_attr(*src, module, &node);
+                    }
                     K::INNER_ATTR => self.reporter.report(
                         *src,
                         None,
@@ -1025,6 +1030,95 @@ impl Collector<'_> {
             ds.push(Diagnostic::unsupported(c.text_range(), what));
         }
         self.reporter.report(src, None, ds);
+    }
+}
+
+/// The path of attribute node `attr` (an `OUTER_ATTR` or `INNER_ATTR`): `component` for
+/// `#![component(server)]`.
+fn attr_path(attr: &SyntaxNode) -> Vec<String> {
+    attr.child(K::ATTR)
+        .and_then(|a| a.child(K::PATH))
+        .and_then(ast::Path::cast)
+        .map(|p| p.segments())
+        .unwrap_or_default()
+}
+
+/// The names an attribute's input lists: `server, worker` for `#[placement(server, worker)]`,
+/// each with where it is.
+fn attr_names(attr: &SyntaxNode) -> Vec<(String, TextRange)> {
+    attr.child(K::ATTR)
+        .and_then(|a| a.child(K::ATTR_INPUT))
+        .map(|i| {
+            i.descendants()
+                .into_iter()
+                .flat_map(|n| n.child_tokens().collect::<Vec<_>>())
+                .filter(|t| t.kind() == K::IDENT)
+                .map(|t| (t.text().to_string(), t.text_range()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+impl Collector<'_> {
+    /// `#![component(placement)]` on module `module`'s file (`dist.component.1`).
+    fn component_attr(&mut self, src: Src, module: u32, node: &SyntaxNode) {
+        let names = attr_names(node);
+        let mut ds = Vec::new();
+        match names.as_slice() {
+            [(name, range)] => match crate::items::Placement::named(name) {
+                Some(p) if self.tree.modules[module as usize].component.is_none() => {
+                    self.tree.modules[module as usize].component = Some(p);
+                }
+                Some(_) => ds.push(Diagnostic::error(
+                    Code::E0706,
+                    node.text_range(),
+                    "a module is one component: `#![component(…)]` is written once",
+                )),
+                None => ds.push(Diagnostic::error(
+                    Code::E0706,
+                    *range,
+                    format!(
+                        "`{name}` is not a placement: `client`, `server`, `worker`, `edge` or \
+                         `peer`"
+                    ),
+                )),
+            },
+            _ => ds.push(Diagnostic::error(
+                Code::E0706,
+                node.text_range(),
+                "a component has one placement: `#![component(server)]`",
+            )),
+        }
+        self.reporter.report(src, None, ds);
+    }
+
+    /// The placements `#[placement(…)]` on item `node` allows (`dist.placement.1`), reporting
+    /// a name that is not one.
+    fn placement_attr(&mut self, src: Src, node: &SyntaxNode) -> Vec<crate::items::Placement> {
+        let mut out = Vec::new();
+        let mut ds = Vec::new();
+        for attr in node
+            .children()
+            .filter(|c| c.kind() == K::OUTER_ATTR && attr_path(c) == ["placement"])
+        {
+            for (name, range) in attr_names(&attr) {
+                match crate::items::Placement::named(&name) {
+                    Some(p) if !out.contains(&p) => out.push(p),
+                    Some(_) => {}
+                    None => ds.push(Diagnostic::error(
+                        Code::E0706,
+                        range,
+                        format!(
+                            "`{name}` is not a placement: `client`, `server`, `worker`, `edge` \
+                             or `peer`"
+                        ),
+                    )),
+                }
+            }
+        }
+        self.reporter.report(src, None, ds);
+        out.sort();
+        out
     }
 }
 

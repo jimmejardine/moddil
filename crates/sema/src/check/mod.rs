@@ -30,6 +30,7 @@ mod finish;
 mod needs;
 mod operators;
 mod patterns;
+pub(crate) mod placement;
 mod units;
 
 pub use closures::{Capture, CaptureMode};

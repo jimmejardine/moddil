@@ -1,0 +1,11 @@
+// covers: dist.placement.1
+
+#[placement(server, worker)]
+pub trait Db {
+    fn get(&self, key: int) -> int;
+}
+
+#[placement(server, cloud)]  //~ E0706
+pub trait Queue {
+    fn push(&self, n: int);
+}

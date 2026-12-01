@@ -1,0 +1,8 @@
+// covers: dist.component.1
+
+use mod::Db;
+
+/// A module inside a component is part of it: a server's too.
+pub fn total(key: int) -> int with db: Db {
+    db.get(key)
+}

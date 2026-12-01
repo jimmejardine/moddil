@@ -336,6 +336,11 @@ codes! {
     E0704 = "invalid manifest",
     /// Mods that depend on each other in a cycle.
     E0705 = "dependency cycle",
+    /// A `#![component(…)]` or `#[placement(…)]` that names no placement, or a module made a
+    /// component twice.
+    E0706 = "invalid placement",
+    /// A component's code needing an effect its placement may not use (`dist.placement.1`).
+    E0707 = "effect not allowed in this placement",
     /// A `match` arm no value can reach.
     W0201 = "unreachable pattern",
     /// Valid Moddil that this implementation does not support yet.
