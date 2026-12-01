@@ -21,7 +21,7 @@ fn now() -> int with clock: Clock {
 fn main() {
     scope(|s| {
         with Clock = fixed(7) {
-            s.spawn (|| now());  //~ E0610
+            s.spawn(|| now());  //~ E0610
         }
     });
 }

@@ -16,13 +16,13 @@ test "with none ready, it waits for one" {
     let (tx, rx) = channel::<int>(1);
     let mut got = 0;
     scope(|s| {
-        s.spawn (|| {
+        s.spawn(|| {
             let v = select {
                 v = rx.recv() => v,
             };
             got = v.unwrap_or(0);
         });
-        s.spawn (|| {
+        s.spawn(|| {
             let tx = tx;
             yield_now();
             tx.send(7) ?! "alive";
@@ -35,7 +35,7 @@ test "a loop serves until it is asked to stop" {
     let (tx, rx) = channel::<int>(4);
     let mut served = 0;
     scope(|s| {
-        s.spawn (|| {
+        s.spawn(|| {
             loop {
                 select {
                     v = rx.recv() => {
@@ -79,7 +79,7 @@ test "a send and a join can be arms, and an error passes on" {
     r  // => Err(Closed)
     ;
     let v = scope(|s| {
-        let t = s.spawn (|| 5);
+        let t = s.spawn(|| 5);
         select {
             x = t.join() => x * 2,
         }
@@ -92,7 +92,7 @@ test "a send arm waits for its rendezvous" {
     let (tx, rx) = channel::<int>(0);
     let (log, out) = channel::<int>(4);
     scope(|s| {
-        s.spawn (|| {
+        s.spawn(|| {
             log.send(1)?;
             rx.recv();
         })?;

@@ -217,7 +217,7 @@ impl Parser {
             '^'  => self.add(Node::Start),
             '$'  => self.add(Node::End),
             '['  => self.class()?,
-            '('  => self.group ()?,
+            '('  => self.group()?,
             '\\' => {
                 let node = self.escape(false)?;
                 self.add(node)

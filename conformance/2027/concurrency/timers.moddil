@@ -5,11 +5,11 @@ test "sleeps wake in time order" {
     let a = tx.clone();
     let b = tx.clone();
     scope(|s| {
-        s.spawn (|| {
+        s.spawn(|| {
             sleep(Duration::seconds(3));
             a.send(3) ?! "open";
         });
-        s.spawn (|| {
+        s.spawn(|| {
             sleep(Duration::seconds(1));
             b.send(1) ?! "open";
         });

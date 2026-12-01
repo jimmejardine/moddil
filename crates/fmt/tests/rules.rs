@@ -95,3 +95,21 @@ fn an_attributes_input_keeps_its_prefix_operators_as_written() {
     let src = "#[around(w(&table(), -1, !b, a & c))]\nfn f() {}\n";
     assert_eq!(fmt(src), src);
 }
+
+#[test]
+fn a_keyword_used_as_a_name_is_called_without_a_space() {
+    let out = fmt(
+        "fn f<T: Default>(s: Scope, x: X) -> T { s.spawn(|| 1); x.with(|v| v); \
+         str::view(b, 1); Default::default() }",
+    );
+    for call in [
+        "s.spawn(||",
+        "x.with(|v|",
+        "str::view(b",
+        "Default::default()",
+    ] {
+        assert!(out.contains(call), "`{call}` in:\n{out}");
+    }
+    // A keyword that is not a name keeps its space: `if (a)`.
+    assert!(fmt("fn g(a: bool) -> int { if (a) { 1 } else { 2 } }").contains("if (a)"));
+}

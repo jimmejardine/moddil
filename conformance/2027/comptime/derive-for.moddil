@@ -35,7 +35,7 @@ fn same<T: PartialEq + Eq>(a: T, b: T) -> bool {
 }
 
 fn zero<T: Default + Debug + Display>() -> String {
-    let z: T = T::default ();
+    let z: T = T::default();
     fmt"{z} {z:?}"
 }
 

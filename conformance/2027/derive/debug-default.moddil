@@ -25,7 +25,7 @@ struct Config {
 }
 
 fn fresh() -> Config {
-    Default::default ()
+    Default::default()
 }
 
 test "Debug writes a value as source does" {
@@ -45,7 +45,7 @@ test "Debug writes a value as source does" {
 }
 
 test "Default gives each field its default" {
-    let p: Point = Default::default ();
+    let p: Point = Default::default();
     p.x + p.y  // => 0
     ;
     let c = fresh();

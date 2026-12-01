@@ -35,7 +35,7 @@ pub fn serve_until_stopped<F: FnOnce() with (suspend, spawn)>(run: F, signals: V
     let arrived = os::signals();
     let ended = try {
         scope(|s| {
-            let t = s.spawn (run);
+            let t = s.spawn(run);
             loop {
                 select {
                     _ = t.join() => return,

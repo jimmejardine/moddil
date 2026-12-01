@@ -11,8 +11,8 @@ fn each(v: &Vec<int>, lo: int, hi: int, f: impl Fn(int)) {
 fn search(v: &Vec<int>, want: int) -> Option<int> {
     let half = v.len() / 2;
     scope(|s| {
-        s.spawn (|| each(v, 0, half, |x| if x == want { escape Some(x * 10) }));
-        s.spawn (|| each(v, half, v.len(), |x| if x == want { escape Some(x * 10) }));
+        s.spawn(|| each(v, 0, half, |x| if x == want { escape Some(x * 10) }));
+        s.spawn(|| each(v, half, v.len(), |x| if x == want { escape Some(x * 10) }));
     });
     None
 }
@@ -30,10 +30,10 @@ test "parallel search" {
 /// cancelled.
 fn spin_or_escape() -> int {
     scope(|s| {
-        s.spawn (|| loop {
+        s.spawn(|| loop {
             yield_now();
         });
-        s.spawn (|| {
+        s.spawn(|| {
             yield_now();
             escape 7
         });
@@ -44,9 +44,9 @@ fn spin_or_escape() -> int {
 /// Every task escapes: one of their values, the first to.
 fn all_escape() -> int {
     scope(|s| {
-        s.spawn (|| escape 1);
-        s.spawn (|| escape 2);
-        s.spawn (|| escape 3);
+        s.spawn(|| escape 1);
+        s.spawn(|| escape 2);
+        s.spawn(|| escape 3);
     });
     -1
 }

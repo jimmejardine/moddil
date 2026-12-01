@@ -5,7 +5,7 @@ fn empty<T>() -> &Vec<T> {
 }
 
 fn zero<T: Default>() -> T {
-    const { Default::default () }
+    const { Default::default() }
 }
 
 // A `Clone` value of a type naming `T`: each use a clone of the instance's static data.

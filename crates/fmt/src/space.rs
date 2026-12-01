@@ -161,6 +161,11 @@ fn prefixes(k: K) -> bool {
 /// Whether a `(` after `p` opens arguments or parameters right after what they belong to:
 /// `f(x)`, `fn f(x)`, `Some(x)`, `fail(E)`, `pub(mod)`, `fn(int) -> int`.
 fn calls(p: K, pp: &SyntaxNode, cp: &SyntaxNode) -> bool {
+    // A keyword used as a name, in a path or as a method's (`Default::default()`,
+    // `x.default()`): called as any name is.
+    if matches!(pp.kind(), K::PATH_SEGMENT | K::METHOD_CALL_EXPR) && cp.kind() == K::ARG_LIST {
+        return true;
+    }
     match p {
         K::IDENT
         | K::SELF_KW

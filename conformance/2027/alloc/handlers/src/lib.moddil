@@ -50,7 +50,7 @@ fn inner_handler() {
 fn spawned_out() {
     scope(|s| {
         with Alloc = Pool {
-            s.spawn (|| {  //~ E0610
+            s.spawn(|| {  //~ E0610
                 let v: Vec<int> = [1, 2];
                 v.len()
             });
@@ -61,7 +61,7 @@ fn spawned_out() {
 fn spawned_in() {
     with Alloc = Pool {
         scope(|s| {
-            s.spawn (|| {
+            s.spawn(|| {
                 let v: Vec<int> = [1, 2];
                 v.len()
             });

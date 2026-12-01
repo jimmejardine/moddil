@@ -132,7 +132,7 @@ test "a task started in the block allocates from its allocator" {
     let c = Counting::new();
     with Alloc = &c {
         scope(|s| {
-            let t = s.spawn (|| {
+            let t = s.spawn(|| {
                 let v: Vec<int> = [1, 2, 3];
                 v.len()
             });

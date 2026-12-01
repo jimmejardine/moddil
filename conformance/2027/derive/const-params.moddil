@@ -18,7 +18,7 @@ test "a struct with a const parameter derives every trait" {
     ;
     a < Fixed { units: 151 }  // => true
     ;
-    let d: Fixed<4> = Default::default ();
+    let d: Fixed<4> = Default::default();
     d.units  // => 0
     ;
     a  // => Fixed { units: 150 }

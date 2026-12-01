@@ -4,19 +4,19 @@ test "a mutex changes behind a shared borrow" {
     let m = Mutex::new(Vec::new());
     let r = &m;
     r.lock().push(1);
-    r.with (|v| v.push(2));
+    r.with(|v| v.push(2));
     m.lock().len()  // => 2
 }
 
 test "tasks take turns at the lock" {
     let m = Mutex::new(0);
     scope(|s| {
-        s.spawn (|| {
+        s.spawn(|| {
             let mut g = m.lock();
             yield_now();
             *g += 1;
         });
-        s.spawn (|| {
+        s.spawn(|| {
             let mut g = m.lock();
             *g += 10;
         });
@@ -27,14 +27,14 @@ test "tasks take turns at the lock" {
 test "a task parked at a lock runs once it is let go, in the order they waited" {
     let m = Mutex::new(Vec::new());
     scope(|s| {
-        s.spawn (|| {
+        s.spawn(|| {
             let mut g = m.lock();
             yield_now();
             yield_now();
             g.push(1);
         });
-        s.spawn (|| m.lock().push(2));
-        s.spawn (|| m.lock().push(3));
+        s.spawn(|| m.lock().push(2));
+        s.spawn(|| m.lock().push(3));
     });
     m.into_inner()  // => [1, 2, 3] (in parallel, in any order)
 }
@@ -43,16 +43,16 @@ test "readers share an rwlock, and a writer waits for them" {
     let l = RwLock::new(1);
     let (tx, rx) = channel::<int>(4);
     scope(|s| {
-        s.spawn (|| {
+        s.spawn(|| {
             let r = l.read();
             yield_now();
             tx.send(*r * 10) ?! "the receiver outlives the scope";
         });
-        s.spawn (|| {
+        s.spawn(|| {
             let r = l.read();
             tx.send(*r * 100) ?! "the receiver outlives the scope";
         });
-        s.spawn (|| {
+        s.spawn(|| {
             *l.write() += 1;
             tx.send(*l.read()) ?! "the receiver outlives the scope";
         });
@@ -64,14 +64,14 @@ test "a condvar wakes a task waiting under a mutex" {
     let m = Mutex::new(false);
     let c = Condvar::new();
     let seen = scope(|s| {
-        let t = s.spawn (|| {
+        let t = s.spawn(|| {
             let mut g = m.lock();
             while !*g {
                 g = c.wait(g);
             }
             1
         });
-        s.spawn (|| {
+        s.spawn(|| {
             *m.lock() = true;
             c.notify_all();
         });
@@ -85,7 +85,7 @@ test "once runs its code once, and the other tasks wait for it" {
     let m = Mutex::new(0);
     scope(|s| {
         for _ in 0..3 {
-            s.spawn (|| {
+            s.spawn(|| {
                 o.call_once(|| {
                     yield_now();
                     *m.lock() += 1;
@@ -109,7 +109,7 @@ test "an atomic rc is loaded and replaced through a shared borrow" {
     *a.compare_exchange(&now, 4.to_rc()) ?! "it holds now"  // => 2
     ;
     scope(|s| {
-        s.spawn (|| a.store(5.to_rc()));
+        s.spawn(|| a.store(5.to_rc()));
     });
     *a.into_inner()  // => 5
 }

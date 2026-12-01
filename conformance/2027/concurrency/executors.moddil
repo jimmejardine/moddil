@@ -4,10 +4,10 @@ test "a task runs on its spawner's executor, or the one it is spawned on" {
     let pool = Executor::__new(0, 0..4, -1, 1, false, 0);
     let (tx, rx) = channel::<Executor>(3);
     scope(|s| {
-        s.spawn (|| tx.send(Executor::current()) ?! "the receiver is here");
-        s.spawn (|| {
+        s.spawn(|| tx.send(Executor::current()) ?! "the receiver is here");
+        s.spawn(|| {
             scope(|inner| {
-                inner.spawn (|| tx.send(Executor::current()) ?! "the receiver is here");
+                inner.spawn(|| tx.send(Executor::current()) ?! "the receiver is here");
             });
         }, on: pool);
     });
@@ -26,9 +26,9 @@ test "the ready tasks of a more urgent executor run first" {
     let high = Executor::__new(0, 4..8, -1, 2, false, 0);
     let (tx, rx) = channel::<int>(3);
     scope(|s| {
-        s.spawn (|| tx.send(1) ?! "the receiver is here", on: low);
-        s.spawn (|| tx.send(2) ?! "the receiver is here");
-        s.spawn (|| tx.send(3) ?! "the receiver is here", on: high);
+        s.spawn(|| tx.send(1) ?! "the receiver is here", on: low);
+        s.spawn(|| tx.send(2) ?! "the receiver is here");
+        s.spawn(|| tx.send(3) ?! "the receiver is here", on: high);
     });
     (rx.recv(), rx.recv(), rx.recv())  // => (Some(3), Some(2), Some(1)) (in parallel, in any order)
 }

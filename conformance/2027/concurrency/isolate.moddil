@@ -8,13 +8,13 @@ test "a trap in an isolated scope fails it with `Trapped`" {
     let mut cleaned = false;
     let r = try {
         scope(|s| {
-            s.spawn (|| {
+            s.spawn(|| {
                 defer {
                     cleaned = true;
                 }
                 yield_now();
             });
-            s.spawn (|| overflow(2));
+            s.spawn(|| overflow(2));
             0
         }, isolate: true)?
     };
@@ -28,7 +28,7 @@ test "a trap in an isolated scope fails it with `Trapped`" {
 }
 
 test "a scope that is not isolated passes no `Trapped`" {
-    let r = scope(|s| s.spawn (|| 1).join(), isolate: false);
+    let r = scope(|s| s.spawn(|| 1).join(), isolate: false);
     r  // => 1
 }
 
@@ -36,8 +36,8 @@ const SHARED: bool = false;
 const ALONE: bool = !SHARED && SHARED;
 
 test "an isolate known to be false when compiling passes no `Trapped` either" {
-    let a = scope(|s| s.spawn (|| 2).join(), isolate: SHARED);
-    let b = scope(|s| s.spawn (|| 3).join(), isolate: ALONE || !true);
+    let a = scope(|s| s.spawn(|| 2).join(), isolate: SHARED);
+    let b = scope(|s| s.spawn(|| 3).join(), isolate: ALONE || !true);
     a + b  // => 5
 }
 
@@ -52,8 +52,8 @@ test "the body's trap is the scope's too" {
 test "a trap in a scope inside that is not isolated fails the isolated one" {
     let r = try {
         scope(|s| {
-            s.spawn (|| scope(|t| {
-                t.spawn (|| overflow(2));
+            s.spawn(|| scope(|t| {
+                t.spawn(|| overflow(2));
             }));
             0
         }, isolate: true)?

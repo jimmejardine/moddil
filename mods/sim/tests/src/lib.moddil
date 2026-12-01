@@ -20,7 +20,7 @@ fn serve(listener: &net::Listener) with suspend, spawn {
         loop {
             select {
                 c = listener.accept() => {
-                    s.spawn (|| serve_one(c));
+                    s.spawn(|| serve_one(c));
                 }
                 _ = stop_requested() => break,
             }
@@ -35,7 +35,7 @@ test "a post crosses the simulated network" {
         .endpoint(&server)
         .listen(80)?;
     let r = scope(|s| {
-        s.spawn (|| serve_one(listener.accept()));
+        s.spawn(|| serve_one(listener.accept()));
         with Net = sim.net.endpoint(&client) { http::post(fmt"http://{server.addr()}/echo", body: "hi", retries: 0)? }
     })?;
     r.body().to_string()  // => "hi"
@@ -48,7 +48,7 @@ test "a lost request is sent again" {
         .endpoint(&server)
         .listen(80)?;
     let r = scope(|s| {
-        s.spawn (|| serve(&listener));
+        s.spawn(|| serve(&listener));
         let r = with Net = drop_messages(rate: 0.5, outer: sim.net.endpoint(&client)) { http::post(fmt"http://{server.addr()}/echo", body: "again", retries: 20)? };
         s.stop();
         r

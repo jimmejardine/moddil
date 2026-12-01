@@ -11,14 +11,14 @@ test "tasks run on the executor they are spawned on, and their children on their
     let batch = pool(&cpus, cores: 2..8, priority: Priority::Low);
     let (tx, rx) = channel::<Executor>(4);
     scope(|s| {
-        s.spawn (|| tx.send(Executor::current()) ?! "the receiver is here", on: hot);
-        s.spawn (|| {
+        s.spawn(|| tx.send(Executor::current()) ?! "the receiver is here", on: hot);
+        s.spawn(|| {
             scope(|inner| {
-                inner.spawn (|| tx.send(Executor::current()) ?! "the receiver is here");
+                inner.spawn(|| tx.send(Executor::current()) ?! "the receiver is here");
             });
             tx.send(Executor::current()) ?! "the receiver is here";
         }, on: batch);
-        s.spawn (|| tx.send(Executor::current()) ?! "the receiver is here");
+        s.spawn(|| tx.send(Executor::current()) ?! "the receiver is here");
     });
     // Counted, as under the parallel runtime they arrive in any order.
     let (mut on_hot, mut on_batch, mut here) = (0, 0, 0);
@@ -47,7 +47,7 @@ test "the task tree says what each task waits for" {
     let look = Introspect::simulated();
     let (tx, rx) = channel::<int>(0);
     scope(|s| {
-        s.spawn (|| rx.recv());
+        s.spawn(|| rx.recv());
         yield_now();
         let tree = look.task_tree();
         tree.contains("task 0 (the run's own, executor 0): waits for scope 0's tasks")  // => true

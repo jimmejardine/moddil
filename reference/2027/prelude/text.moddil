@@ -293,9 +293,9 @@ impl String {
         match &self.repr {
             StringRepr::Inline(bytes, n) => {
                 let k: int = *n;
-                str::view (bytes, k)
+                str::view(bytes, k)
             }
-            StringRepr::Heap(b) => str::view (b.as_slice(), b.len()),
+            StringRepr::Heap(b) => str::view(b.as_slice(), b.len()),
         }
     }
 
@@ -717,7 +717,7 @@ impl str {
         if n < bytes.len() {
             fail(Utf8Error { valid_up_to: n });
         }
-        str::view (bytes, n)
+        str::view(bytes, n)
     }
 
     fn chars(&self) -> Chars {
@@ -777,7 +777,7 @@ impl String {
         if n < bytes.len() {
             fail(FromUtf8Error { bytes, valid_up_to: n });
         }
-        String::from_str(str::view (bytes.as_slice(), n))
+        String::from_str(str::view(bytes.as_slice(), n))
     }
 }
 

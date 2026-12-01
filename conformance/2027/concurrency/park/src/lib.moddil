@@ -7,15 +7,15 @@ test "a task parks while the word holds what it expects, until it is unparked" {
     let word = UnsafeCell::new(0);
     let (tx, rx) = channel::<int>(4);
     scope(|s| {
-        s.spawn (|| {
+        s.spawn(|| {
             __park(word.get(), 0);
             tx.send(1) ?! "the receiver outlives the scope";
         });
-        s.spawn (|| {
+        s.spawn(|| {
             __park(word.get(), 0);
             tx.send(2) ?! "the receiver outlives the scope";
         });
-        s.spawn (|| {
+        s.spawn(|| {
             atomic::store(word.get(), 1, Ordering::Release);
             __unpark(word.get(), 1)  // => 1 (in parallel, also 0)
             ;

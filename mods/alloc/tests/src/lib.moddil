@@ -85,7 +85,7 @@ test "a task started in the block allocates from the arena" {
     let a = Arena::new(1024);
     let n = with Alloc = &a {
         scope(|s| {
-            let t = s.spawn (|| {
+            let t = s.spawn(|| {
                 let v: Vec<int> = [1, 2, 3];
                 v.len()
             });

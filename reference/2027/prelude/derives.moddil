@@ -235,7 +235,7 @@ const fn derive_default(t: type) -> Impl<Default> {
                 }
                 loop {}
             } else {
-                t { inline for f in fields(t) { [f]: Default::default (), } }
+                t { inline for f in fields(t) { [f]: Default::default(), } }
             }
         }
     }

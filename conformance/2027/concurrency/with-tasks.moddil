@@ -22,7 +22,7 @@ test "a task uses the handlers of a with around its scope" {
     let mut seen = 0;
     with Clock = fixed(7) {
         scope(|s| {
-            s.spawn (|| {
+            s.spawn(|| {
                 seen = now();
             });
         });

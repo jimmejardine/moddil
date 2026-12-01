@@ -21,7 +21,7 @@ fn shown(r: Result<int, Oops>) -> int {
 test "a task's error goes to its join" {
     let r = try {
         scope(|s| {
-            let t = s.spawn (|| risky(5)?)?;
+            let t = s.spawn(|| risky(5)?)?;
             shown(try { t.join()? })
         })?
     };
@@ -31,8 +31,8 @@ test "a task's error goes to its join" {
 test "a task never joined fails the scope" {
     let r = try {
         scope(|s| {
-            s.spawn (|| risky(7)?)?;
-            s.spawn (|| risky(0)?)?;
+            s.spawn(|| risky(7)?)?;
+            s.spawn(|| risky(0)?)?;
             1
         })?
     };
@@ -42,11 +42,11 @@ test "a task never joined fails the scope" {
 test "the first to fail, by when it ends, wins" {
     let r = try {
         scope(|s| {
-            s.spawn (|| {
+            s.spawn(|| {
                 yield_now();
                 risky(1)?
             })?;
-            s.spawn (|| risky(2)?)?;
+            s.spawn(|| risky(2)?)?;
             0
         })?
     };
@@ -57,7 +57,7 @@ test "a scope whose body fails waits for its tasks, then fails with the body's e
     let mut done = false;
     let r = try {
         scope(|s| {
-            s.spawn (|| {
+            s.spawn(|| {
                 done = true;
             });
             risky(3)?

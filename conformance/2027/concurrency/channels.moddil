@@ -5,7 +5,7 @@ test "values arrive in order, and `None` once every sender is gone" {
     let (tx, rx) = channel::<int>(2);
     scope(|s| {
         // The sender is moved into its task, so the channel closes when the task ends.
-        s.spawn (|| {
+        s.spawn(|| {
             let tx = tx;
             let mut i = 0;
             while i < 5 {
@@ -13,7 +13,7 @@ test "values arrive in order, and `None` once every sender is gone" {
                 i += 1;
             }
         });
-        s.spawn (|| {
+        s.spawn(|| {
             loop {
                 match rx.recv() {
                     Some(v) => got.push(v),
@@ -30,15 +30,15 @@ test "a sender is cloned, and the channel closes when the last goes" {
     let (tx, rx) = channel::<int>(0);
     let tx2 = tx.clone();
     scope(|s| {
-        s.spawn (|| {
+        s.spawn(|| {
             let tx = tx;
             tx.send(1) ?! "alive";
         });
-        s.spawn (|| {
+        s.spawn(|| {
             let tx2 = tx2;
             tx2.send(2) ?! "alive";
         });
-        s.spawn (|| {
+        s.spawn(|| {
             while let Some(v) = rx.recv() {
                 total += v;
             }
@@ -53,13 +53,13 @@ test "a send of a rendezvous waits for the value to be received" {
     let (tx, rx) = channel::<int>(0);
     let (log, seen) = channel::<int>(3);
     scope(|s| {
-        s.spawn (|| {
+        s.spawn(|| {
             let tx = tx;
             log.send(1) ?! "alive";
             tx.send(7) ?! "alive";
             log.send(3) ?! "alive";
         });
-        s.spawn (|| {
+        s.spawn(|| {
             rx.recv();
             log.send(2) ?! "alive";
         });
