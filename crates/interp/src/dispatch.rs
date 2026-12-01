@@ -2,6 +2,7 @@
 //! type, and a call of a trait's method is resolved through a **witness table** built the first
 //! time a type is asked for that trait.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 
 use moddil_sema::{Callee, ItemTree, Solver, Ty};
@@ -18,6 +19,8 @@ pub(crate) struct Dispatch<'a> {
     /// For a trait's method and the type arguments of a call of it: the function that runs and
     /// its type arguments.
     witnesses: HashMap<(u32, Vec<Ty>), Option<Target>>,
+    /// For a type with a destructor: the destructor and its type arguments.
+    destructors: RefCell<HashMap<Ty, Target>>,
 }
 
 impl<'a> Dispatch<'a> {
@@ -25,6 +28,7 @@ impl<'a> Dispatch<'a> {
         Dispatch {
             items,
             witnesses: HashMap::new(),
+            destructors: RefCell::default(),
         }
     }
 
@@ -35,6 +39,10 @@ impl<'a> Dispatch<'a> {
     /// `ty` as a frame with `type_args` runs it: its type parameters replaced, associated types
     /// resolved.
     pub(crate) fn concrete(&self, ty: &Ty, type_args: &[Ty]) -> Ty {
+        // Most types a body names have no parameter and no associated type: they are as written.
+        if !ty.has_param() {
+            return ty.clone();
+        }
         Solver::new(self.items, &[]).deep(&ty.subst(type_args))
     }
 
@@ -97,6 +105,22 @@ impl<'a> Dispatch<'a> {
         out
     }
 
+    /// The destructor of `ty`, a type with one, found the first time it is asked for.
+    fn destructor(&self, ty: &Ty) -> Target {
+        if let Some(found) = self.destructors.borrow().get(ty) {
+            return found.clone();
+        }
+        let drop = self.items.lang_ref("Drop").expect("the prelude's `Drop`");
+        let decl = self.items.traits[drop.trait_ as usize].methods[0];
+        let found = Solver::new(self.items, &[])
+            .impl_method(decl, ty, &drop)
+            .expect("a destructor");
+        self.destructors
+            .borrow_mut()
+            .insert(ty.clone(), found.clone());
+        found
+    }
+
     fn glue(&self, v: Value, ty: &Ty, own: bool, out: &mut Vec<DropCall>) {
         match (v, ty) {
             // A `dyn` value is dropped as the type it is (`type.box.dyn.1`).
@@ -105,11 +129,7 @@ impl<'a> Dispatch<'a> {
                 self.glue(v, &t, own, out);
             }
             (v @ Value::Adt { .. }, Ty::Adt(a, ..)) if own && self.items.has_drop_impl(*a) => {
-                let drop = self.items.lang_ref("Drop").expect("the prelude's `Drop`");
-                let decl = self.items.traits[drop.trait_ as usize].methods[0];
-                let (f, args) = Solver::new(self.items, &[])
-                    .impl_method(decl, ty, &drop)
-                    .expect("a destructor");
+                let (f, args) = self.destructor(ty);
                 out.push((f, args, v));
             }
             (

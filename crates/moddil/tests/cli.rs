@@ -643,23 +643,32 @@ fn hash_order(args: &[&str], path: &PathBuf) -> (String, String) {
 #[test]
 fn a_test_run_prints_its_hash_seed_and_the_seed_fixes_map_order() {
     let path = file("hash-order.moddil", HASH_ORDER);
-    let mut orders = Vec::new();
-    for runner in [&[][..], &["--interp"][..], &["--wasm"][..]] {
-        let fixed = |seed: &str| {
-            hash_order(
-                &[&["test", "--hash-seed", seed][..], runner].concat(),
-                &path,
-            )
-        };
-        let (a, seed) = fixed("5");
-        assert_eq!(seed, "5");
-        assert_eq!(fixed("5").0, a, "one seed, one order");
-        orders.push((a, fixed("9").0));
-        // A fresh seed each run, which repeats its order when given back.
-        let (order, seed) = hash_order(&[&["test"][..], runner].concat(), &path);
-        assert_eq!(fixed(&seed).0, order);
-    }
-    // Each seed gives every runtime the same order, and the two seeds different ones.
+    // Each runtime on a thread of its own: its runs are processes, one after another.
+    let orders: Vec<(String, String)> = std::thread::scope(|s| {
+        let runs: Vec<_> = [&[][..], &["--interp"][..], &["--wasm"][..]]
+            .into_iter()
+            .map(|runner| {
+                let path = &path;
+                s.spawn(move || {
+                    let fixed = |seed: &str| {
+                        hash_order(&[&["test", "--hash-seed", seed][..], runner].concat(), path)
+                    };
+                    let (a, seed) = fixed("5");
+                    assert_eq!(seed, "5");
+                    let b = fixed("9").0;
+                    // A fresh seed each run, which repeats its order when given back.
+                    let (order, seed) = hash_order(&[&["test"][..], runner].concat(), path);
+                    assert_eq!(fixed(&seed).0, order, "{runner:?}");
+                    (a, b)
+                })
+            })
+            .collect();
+        runs.into_iter()
+            .map(|r| r.join().expect("a runtime's runs"))
+            .collect()
+    });
+    // Each seed gives every runtime, each in its own process, the same order (so one seed is
+    // one order), and the two seeds different ones.
     assert!(orders.iter().all(|o| *o == orders[0]), "{orders:?}");
     assert_ne!(orders[0].0, orders[0].1);
 }

@@ -300,8 +300,14 @@ impl<'a> Machine<'a> {
                 let ptr = self.stack.resolve(place);
                 let v = self.stack.load(&ptr);
                 self.stack.store(&ptr, Value::Empty);
-                let ty = self.concrete(&self.stack.body().place_ty(self.dispatch.items(), place));
-                let calls = self.dispatch.drop_glue(v, &ty, !glue_only);
+                // A value holding nothing to drop (moved out, a number, a borrow) needs no type.
+                let calls = if v.holds_nothing_to_drop() {
+                    Vec::new()
+                } else {
+                    let items = self.dispatch.items();
+                    let ty = self.concrete(&self.stack.body().place_ty(items, place));
+                    self.dispatch.drop_glue(v, &ty, !glue_only)
+                };
                 self.stack.start_drops(calls, target.index());
             }
             Terminator::Return => {

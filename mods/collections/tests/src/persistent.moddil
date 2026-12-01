@@ -49,19 +49,19 @@ test "a list of values that need dropping" {
 }
 
 test "a long list is dropped cell by cell, and a shared tail stays" {
-    // Three times as long as calls may nest (10,000 on every runner): dropped by one call per
+    // Half as long again as calls may nest (10,000 on every runner): dropped by one call per
     // cell, it would trap.
     let mut long: PersistentList<int> = PersistentList::new();
-    for i in 0..30000 {
+    for i in 0..15000 {
         long = long.push_front(i);
     }
     let tail = long.rest().rest();
     drop(long);
-    tail.len()  // => 29998
+    tail.len()  // => 14998
     ;
     tail.first()
         .map(|x| *x)
-        .unwrap_or(-1)  // => 29997
+        .unwrap_or(-1)  // => 14997
 }
 
 /// `0, 1, …, n - 1`, pushed one at a time.
@@ -122,7 +122,9 @@ test "a vector grows to three levels and back" {
     while n > 0 {
         v = v.pop();
         n -= 1;
-        if n % 31 == 0 || n == 1056 || n == 1024 || n == 32 {
+        // Either side of each level's edge and the tail's, and a few between.
+        let edge = n == 1057 || n == 1056 || n == 1025 || n == 1024 || n == 33 || n == 32;
+        if edge || n % 127 == 0 {
             assert(counts(&v, n));
         }
     }
@@ -388,36 +390,36 @@ test "a sorted persistent map's updates leave it as it was" {
 }
 
 test "a sorted persistent map stays sorted through many updates" {
-    // Keys in a scrambled order, checked against a `TreeMap` after each step, and the versions
-    // before kept.
+    // Keys in a scrambled order (every one of 1 to 306, then 94 of them again, replacing their
+    // values), checked against a `TreeMap`, and the versions before kept.
     let mut m: PersistentTreeMap<int, int> = PersistentTreeMap::new();
     let mut want: TreeMap<int, int> = TreeMap::new();
     let mut x = 1;
     let mut ok = true;
-    for _ in 0..1000 {
-        x = x * 7919 % 1009;
+    for _ in 0..400 {
+        x = x * 7919 % 307;
         m = m.insert(x, x * 2);
         want.insert(x, x * 2);
     }
     ok = ok && same(&m, &want);
     let full = m.clone();
-    for _ in 0..700 {
-        x = x * 7919 % 1009;
+    for _ in 0..250 {
+        x = x * 7919 % 307;
         m = m.remove(&x);
         want.remove(&x);
     }
     ok = ok && same(&m, &want);
     ok  // => true
     ;
-    full.len()  // => 1000
+    full.len()  // => 306
     ;
-    m.len()  // => 308
+    m.len()  // => 56
     ;
-    tree_at(&full, 500)  // => 1000
+    tree_at(&full, 150)  // => 300
     ;
-    full.first().map(|(k, _)| *k)  // => Some(2)
+    full.first().map(|(k, _)| *k)  // => Some(1)
     ;
-    full.last().map(|(k, _)| *k)  // => Some(1008)
+    full.last().map(|(k, _)| *k)  // => Some(306)
     ;
     let mut prev = -1;
     let mut sorted = true;

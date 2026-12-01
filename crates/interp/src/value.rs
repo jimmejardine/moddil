@@ -102,6 +102,20 @@ pub struct Pointer {
 }
 
 impl Value {
+    /// Whether dropping this runs nothing, whatever its type: it has no fields, elements or
+    /// captures, and owns no `dyn` value (`Dispatch::drop_glue` gives no calls for it).
+    pub(crate) fn holds_nothing_to_drop(&self) -> bool {
+        !matches!(
+            self,
+            Value::Owned(_)
+                | Value::Adt { .. }
+                | Value::Tuple(_)
+                | Value::Array(_)
+                | Value::Buf(..)
+                | Value::Closure(_)
+        )
+    }
+
     /// The `int` this is.
     pub(crate) fn as_int(&self) -> i64 {
         match self {
