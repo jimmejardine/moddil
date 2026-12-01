@@ -1,0 +1,8 @@
+// covers: refine.view.1, borrow.scope.1
+
+type Short = &str where self.len() <= 4;
+
+fn local() -> Short {
+    let s = "abc".to_string();
+    Short::new(s.as_str()) ?! "short"  //~ E0308
+}

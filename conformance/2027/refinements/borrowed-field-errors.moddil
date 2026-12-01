@@ -1,0 +1,8 @@
+// covers: refine.view.1
+
+type Short = &str where self.len() <= 4;
+
+// A refined borrow is a borrow: a struct's field holds none.
+struct Keep {
+    s: Short,  //~ E0309
+}

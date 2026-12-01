@@ -33,7 +33,11 @@ not made from a `T` by conversion (E0201): only as the rules below say.
 prelude's `RefinementError { ty, clause, value }`: `X`'s name, `p` as written, and `v` as its
 `Debug` shows it, all `String`s. So the base must implement `Debug` (E0402).
 
-**refine.new.2** The base of a refinement holds no borrow (E0309).
+**refine.view.1** The base of a refinement may hold a borrow (`type Short = &str where self.len()
+<= 4;`): the refinement is then a view as its base is ([Views](views.md)), kept where its base may
+be and not in a struct's field (E0309), and `X::new(r)` gives back a borrow from `r`, so it lives
+no longer than what `r` borrows (E0308). A refinement of a borrow is dereferenced as its base
+(`*s`).
 
 **refine.trait.1** Every refinement implements the prelude's trait `Refined`, built in: its
 `Base` is the refinement's base, and `refine(v)` is its `new(v)`. So generic code makes a value of

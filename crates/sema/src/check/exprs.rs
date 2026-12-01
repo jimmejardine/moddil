@@ -210,7 +210,14 @@ impl Checker<'_> {
             &ExprKind::Deref(x) => {
                 let t = self.infer(x);
                 self.solver.table.default_literal(&t);
-                match self.norm(&t) {
+                // A refinement of a borrow is dereferenced as its base (`refine.view.1`).
+                let t = match self.norm(&t) {
+                    r @ Ty::Refined(..) if matches!(self.items.base(&r), Ty::Ref(..)) => {
+                        self.items.base(&r)
+                    }
+                    t => t,
+                };
+                match t {
                     Ty::Ref(_, t) => (*t).clone(),
                     // A raw pointer, only in an `unsafe` block (`expr.unsafe.1`).
                     Ty::Ptr(_, t) => {

@@ -240,6 +240,10 @@ impl Body {
         let mut ty = self.locals[place.local.index()].ty.clone();
         let mut variant = 0;
         for proj in &place.projection {
+            // A refined value's parts are its base's (`refine.base.1`).
+            if matches!(ty, Ty::Refined(..)) && !matches!(proj, Projection::Downcast(_)) {
+                ty = items.base(&ty);
+            }
             ty = match (proj, &ty) {
                 (Projection::Deref, Ty::Ref(_, t) | Ty::Ptr(_, t)) => (**t).clone(),
                 (Projection::Downcast(v), t) => {

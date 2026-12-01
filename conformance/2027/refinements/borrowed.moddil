@@ -1,0 +1,41 @@
+// covers: refine.view.1, refine.new.1, refine.pat.1
+
+type Short = &str where self.len() <= 4;
+
+type Small = &int where *self < 10;
+
+fn short(s: &str) -> Option<Short> {
+    try { Some(Short::new(s)?) } catch {
+        _ => None,
+    }
+}
+
+fn shout(s: Short) -> String {
+    s.to_uppercase()
+}
+
+fn count(words: &Vec<String>) -> int {
+    let mut n = 0;
+    for w in words {
+        match w.as_str() {
+            _: Short => n += 1,
+            _        => {}
+        }
+    }
+    n
+}
+
+test "a refinement of a borrow" {
+    let text = "moddil".to_string();
+    short(&text).is_none()  // => true
+    ;
+    let s = short("mod") ?! "three letters";
+    shout(s)  // => "MOD"
+    ;
+    let words: Vec<String> = ["a".to_string(), "longer".to_string(), "abcd".to_string()];
+    count(&words)  // => 2
+    ;
+    let x = 7;
+    let y = Small::new(&x) ?! "small";
+    *y + 1  // => 8
+}

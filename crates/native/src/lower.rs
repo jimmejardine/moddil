@@ -2673,7 +2673,12 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         for proj in &p.projection {
             match proj {
                 Projection::Deref => {
-                    let (Ty::Ref(_, inner) | Ty::Ptr(_, inner)) = r.ty.clone() else {
+                    // A refinement of a borrow is dereferenced as its base (`refine.view.1`).
+                    let ty = match &r.ty {
+                        t @ Ty::Refined(..) => self.c.items.base(t),
+                        t => t.clone(),
+                    };
+                    let (Ty::Ref(_, inner) | Ty::Ptr(_, inner)) = ty else {
                         return Err(format!("dereferencing a `{}`", r.ty));
                     };
                     let dyn_slice = matches!(&*inner, Ty::Slice(e) if matches!(**e, Ty::Dyn(..)));

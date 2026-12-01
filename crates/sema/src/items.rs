@@ -1056,6 +1056,11 @@ impl ItemTree {
         ty.any(&|t| match t {
             Ty::Ref(..) | Ty::Closure(_) | Ty::Anon(_) => true,
             Ty::Adt(a, ..) => self.adts.get(*a as usize).is_some_and(|d| d.is_view),
+            // A refinement holds what its base holds (`refine.view.1`).
+            Ty::Refined(r, ..) => self
+                .types
+                .get(*r as usize)
+                .is_some_and(|d| self.is_view(&self.base(t)) && d.ty != Ty::Error),
             _ => false,
         })
     }

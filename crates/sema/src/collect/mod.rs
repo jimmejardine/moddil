@@ -1200,13 +1200,13 @@ impl Collector<'_> {
         };
         self.tree.types[k].preds = preds.clone();
         let name_range = self.tree.types[k].name_range;
-        if pred.is_some() && self.tree.is_view(&ty) {
-            ds.push(Diagnostic::error(
-                Code::E0309,
-                name_range,
-                "a refinement's base holds no borrow: its values are kept as the base's are",
-            ));
-        }
+        // A base that holds a borrow: `holds` and `new` give back a borrow from their argument
+        // (`refine.view.1`).
+        let ret_from = if self.tree.is_view(&ty) {
+            vec![0]
+        } else {
+            Vec::new()
+        };
         let origin = self.reporter.origin(src, node.text_range());
         self.reporter.report(src, origin, ds);
         self.tree.types[k].ty = ty.clone();
@@ -1256,6 +1256,7 @@ impl Collector<'_> {
             is_const: !is_new,
             refine: Some((k as u32, is_new)),
             generics: generics.clone(),
+            ret_from: ret_from.clone(),
             ..FnSig::free(name.to_string(), src, def.module, def.vis)
         };
         let holds = self.tree.fns.len() as u32;
