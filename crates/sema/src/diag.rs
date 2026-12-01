@@ -344,6 +344,8 @@ codes! {
     /// A component's code calling another component's function directly, not through its
     /// client (`dist.client.1`).
     E0708 = "call to another component",
+    /// A component's code breaking its recorded contract (`dist.contract.1`).
+    E0709 = "contract broken",
     /// A `match` arm no value can reach.
     W0201 = "unreachable pattern",
     /// Valid Moddil that this implementation does not support yet.

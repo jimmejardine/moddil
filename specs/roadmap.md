@@ -260,7 +260,7 @@ XL): on the CPU pool first, then on WebGPU.
 
 **P47. Distributed programs, v0** ([Staging: distributed programs](#staging-distributed-programs);
 XL): the decisions are in [`distribution.md`: v0](distribution.md#v0-the-decisions), and the work
-is P83 to P88.
+is P84 to P88, and P89.
 
 **P48. The browser**: the Hashiverse web client and the game client (XL, after P42).
 
@@ -443,9 +443,6 @@ padding).
 more than linearly with its length (20000 pushes take seconds), which keeps larger data out of
 the tests that run on it.
 
-**P83. Component contracts** (`crates/moddil`, `mods/serde`; M): each component's schema
-generated into `contracts/<component>.json`, and the build's error for an incompatible change.
-
 **P84. The HTTP `Remote` handler and the topology file** (`mods/net`, `crates/moddil`; L): a
 route per operation with JSON bodies, `topology.toml`, and `moddil run --topology <name>`
 running components as separate processes.
@@ -463,6 +460,11 @@ handlers; M): a call's deadline sent with it, cancellation crossing to the calle
 
 **P88. The distributed example** (`examples/`; M): a client, an API and a worker as components,
 its tests run in CI under every topology mode.
+
+**P89. Evolving a contract compatibly** (`mods/serde`, `crates/sema`; M): `moddil/serde` decoding
+an absent member as `None` for an `Option` field, or as a field's default, so a field can be
+added without breaking a component's contract (`dist.contract.1`); and a field marked deprecated,
+still sent, before it is removed.
 
 ## Known limits, with no package yet
 - ThreadSanitizer cannot follow tasks yet: on coroutines' stacks it crashes in
@@ -486,7 +488,7 @@ its tests run in CI under every topology mode.
 
 | Stage | Delivers |
 |---|---|
-| **v0** | Layer A: components and placement, the `Remote` effect over in-process, HTTP and simulated handlers, generated contracts checked against the recorded ones, deadlines and retries, `Untrusted` and `Secret`, a minimal topology file (P83 to P88) |
+| **v0** | Layer A: components and placement, the `Remote` effect over in-process, HTTP and simulated handlers, generated contracts checked against the recorded ones, deadlines and retries, `Untrusted` and `Secret`, a minimal topology file (P84 to P89) |
 | **v1** | One binary per component, OCI images, Compose and Kubernetes adapters, skew checking against deployed contracts, the topology's platform keys |
 | **Later** | Nomad and WASI-platform adapters, generated policies, Temporal/Restate workflow handlers, choreographies |
 

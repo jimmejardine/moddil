@@ -59,6 +59,9 @@ pub struct ModInfo {
     pub unsafe_ok: bool,
     /// Whether it may name `core::os`: its manifest declares the `os` capability (`os.cap.1`).
     pub os_ok: bool,
+    /// Its components' recorded contracts (`dist.contract.1`): each component's name (`shop.api`)
+    /// and its file's text.
+    pub contracts: Vec<(String, String)>,
 }
 
 impl Program {
@@ -79,6 +82,7 @@ impl Program {
                 stub: false,
                 unsafe_ok: false,
                 os_ok: false,
+                contracts: Vec::new(),
             }],
         )
     }
@@ -104,6 +108,7 @@ impl Program {
                 stub: m.stub,
                 unsafe_ok: m.unsafe_ok,
                 os_ok: m.os_ok,
+                contracts: m.contracts.clone(),
             })
             .collect();
         Program::new(db, files, mods)

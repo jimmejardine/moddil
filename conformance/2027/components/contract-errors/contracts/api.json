@@ -1,0 +1,60 @@
+{
+  "component": "api",
+  "operations": {
+    "double": {
+      "errors": [],
+      "params": [
+        {
+          "name": "n",
+          "type": "int"
+        }
+      ],
+      "result": "int"
+    },
+    "halve": {
+      "errors": [],
+      "params": [
+        {
+          "name": "n",
+          "type": "int"
+        }
+      ],
+      "result": "int"
+    },
+    "moved": {
+      "errors": [],
+      "params": [
+        {
+          "name": "p",
+          "type": "Point"
+        },
+        {
+          "name": "s",
+          "type": "Shape"
+        }
+      ],
+      "result": "Point"
+    }
+  },
+  "placement": "server",
+  "types": {
+    "Point": {
+      "fields": [
+        {
+          "name": "x",
+          "type": "int"
+        },
+        {
+          "name": "y",
+          "type": "int"
+        }
+      ]
+    },
+    "Shape": {
+      "variants": [
+        "Dot",
+        "Line"
+      ]
+    }
+  }
+}

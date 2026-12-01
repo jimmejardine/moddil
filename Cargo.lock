@@ -1229,6 +1229,7 @@ dependencies = [
  "moddil-sources",
  "moddil-syntax",
  "salsa",
+ "serde_json",
 ]
 
 [[package]]

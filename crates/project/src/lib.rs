@@ -77,6 +77,9 @@ pub struct Mod {
     pub runtime: Option<String>,
     /// What their `[[exe]] threads` says: `one` for a one-thread build, or `many`, if it says.
     pub threads: Option<String>,
+    /// Its components' recorded contracts (`dist.contract.1`): each `contracts/<component>.json`
+    /// beside its manifest, by the component's name (`shop.api` for `shop::api`), with its text.
+    pub contracts: Vec<(String, String)>,
 }
 
 /// What a manifest's `[mod]` table says.
@@ -118,6 +121,26 @@ pub struct Problem {
     pub range: Range<usize>,
     /// What is wrong.
     pub message: String,
+}
+
+/// The recorded contracts in `dir`'s `contracts/` directory, sorted by name: each `.json` file's
+/// stem and text.
+fn contracts(dir: &Path) -> Vec<(String, String)> {
+    let Ok(entries) = fs::read_dir(dir.join("contracts")) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, String)> = entries
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .filter_map(|p| {
+            let name = p.file_stem()?.to_str()?.to_string();
+            let text = fs::read_to_string(&p).ok()?.replace("\r\n", "\n");
+            Some((name, text))
+        })
+        .collect();
+    out.sort();
+    out
 }
 
 /// Reads the program at `path`: a `.moddil` file, which is a program of one module, or a
@@ -164,6 +187,7 @@ pub fn load(path: &Path) -> Result<Project, Vec<Problem>> {
                 version: None,
                 runtime: None,
                 threads: None,
+                contracts: Vec::new(),
             }],
         }),
         Err(e) => Err(vec![Problem {
@@ -280,6 +304,7 @@ impl Loader {
             version: None,
             runtime: None,
             threads: None,
+            contracts: Vec::new(),
         });
         let m = Manifest {
             path: &manifest,
@@ -293,6 +318,7 @@ impl Loader {
         this.unsafe_ok = section.unsafe_ok;
         this.os_ok = section.os_ok;
         this.version = section.version;
+        this.contracts = contracts(dir);
         self.project.mods[index as usize].c = self.c_table(&m, dir);
         let (src_dir, root) = self.lib_root(&m, dir);
         let exes = self.exes(&m, dir, index);

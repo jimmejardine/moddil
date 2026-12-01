@@ -1,0 +1,11 @@
+// covers: dist.contract.1
+
+use remote::{Local, Remote, RemoteError};
+
+test "a change its recorded contract allows: a new operation, an error no longer failed with" {
+    with Remote = Local::new(|c: &str, o: &str, a: &str| serve(c, o, a)?) {
+        mod::api::client().double(4)?  // => 8
+        ;
+        mod::api::client().triple(4)?  // => 12
+    }
+}

@@ -1,0 +1,12 @@
+#![component(server)]
+
+// covers: dist.contract.1
+
+pub fn double(n: int) -> int {
+    n * 2
+}
+
+// Added since the contract was recorded: a new operation breaks no caller.
+pub fn triple(n: int) -> int {
+    n * 3
+}

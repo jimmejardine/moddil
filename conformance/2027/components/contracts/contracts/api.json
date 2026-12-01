@@ -1,0 +1,23 @@
+{
+  "component": "api",
+  "operations": {
+    "double": {
+      "errors": [
+        "Overflow"
+      ],
+      "params": [
+        {
+          "name": "n",
+          "type": "int"
+        }
+      ],
+      "result": "int"
+    }
+  },
+  "placement": "server",
+  "types": {
+    "Overflow": {
+      "fields": []
+    }
+  }
+}

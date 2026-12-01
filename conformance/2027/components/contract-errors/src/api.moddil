@@ -1,0 +1,28 @@
+#![component(server)]  //~ E0709
+
+// covers: dist.contract.1
+
+use serde::{Deserialize, Serialize};
+
+// Since the contract was recorded: `halve` is gone, `double` takes a new argument and gives a
+// `bool`, `Point` lost `y` and gained `z`, and `Shape` gained a variant.
+#[derive(Serialize, Deserialize)]
+pub struct Point {
+    pub x: int,
+    pub z: int,
+}
+
+#[derive(Serialize, Deserialize)]
+pub enum Shape {
+    Dot,
+    Line,
+    Square,
+}
+
+pub fn double(n: int, by: int) -> bool {
+    n * by > 0
+}
+
+pub fn moved(p: Point, s: Shape) -> Point {
+    p
+}

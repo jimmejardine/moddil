@@ -33,3 +33,13 @@ and decoded.
 **dist.client.1** A component's code calls another component's operations through its client,
 `mod::api::client().op(…)`, never directly (E0708); a module inside a component is part of it,
 and calls its functions directly.
+
+**dist.contract.1** A component's **contract** is its schema: each operation's parameters (name
+and type), result and errors, and the fields or variants of each of the mod's types they name, in
+turn. `moddil contracts dir` records each component's in `contracts/<component>.json` beside the
+mod's manifest (`shop.api.json` for `shop::api`), and a mod's recorded contracts are kept with its
+source. A component whose code breaks its recorded contract is an error (E0709), until it is
+recorded again: an operation removed; a parameter added, or of another type; a result of another
+type; an error added; a field removed or of another type, or added unless it is an `Option`; a
+variant removed or added; or a struct become an enum, or an enum a struct. Adding an operation,
+removing a parameter or an error, and a component with no recorded contract, are not errors.

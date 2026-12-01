@@ -830,3 +830,65 @@ fn explain_prints_an_items_expansion() {
     assert!(only.contains("impl Clone for P"), "{only}");
     assert!(!only.contains("__Args_add"), "{only}");
 }
+
+/// `moddil contracts` records each component's contract; a change that breaks it is E0709 on
+/// `check`, until `moddil contracts` records it again (`dist.contract.1`).
+#[test]
+fn contracts_are_recorded_and_checked() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-contracts");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("src")).expect("a directory");
+    let mods = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../mods");
+    let mods = mods.display().to_string().replace('\\', "/");
+    std::fs::write(
+        dir.join("moddil.toml"),
+        format!(
+            "[mod]\nname = \"shop\"\nedition = \"2027\"\n\n[dependencies]\n\
+             remote = {{ path = \"{mods}/remote\" }}\nserde = {{ path = \"{mods}/serde\" }}\n"
+        ),
+    )
+    .expect("written");
+    std::fs::write(dir.join("src/lib.moddil"), "").expect("written");
+    let api = |body: &str| {
+        std::fs::write(
+            dir.join("src/api.moddil"),
+            format!("#![component(server)]\n\n{body}\n"),
+        )
+        .expect("written");
+    };
+    api("pub fn price(id: int) -> int { id * 100 }");
+    let out = moddil(&["contracts"], &dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let recorded = std::fs::read_to_string(dir.join("contracts/api.json")).expect("recorded");
+    assert!(recorded.contains("\"price\""), "{recorded}");
+    // Recorded again unchanged: nothing written.
+    let out = moddil(&["contracts"], &dir);
+    assert!(
+        out.stdout.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    // An added operation keeps the contract; a changed result breaks it.
+    api("pub fn price(id: int) -> int { id * 100 }\npub fn stock(id: int) -> int { id }");
+    assert!(moddil(&["check"], &dir).status.success());
+    api("pub fn price(id: int) -> bool { id > 0 }");
+    let out = moddil(&["check"], &dir);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("E0709"), "{stderr}");
+    assert!(
+        stderr.contains("`price` gives `bool`, not `int`"),
+        "{stderr}"
+    );
+    let out = moddil(&["contracts"], &dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(moddil(&["check"], &dir).status.success());
+}

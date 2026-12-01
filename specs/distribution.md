@@ -265,7 +265,7 @@ Arguments, results and errors are `Serialize + Deserialize` (checked).
 - Each component's schema (its operations, and their types' fields and defaults) is generated into
   `contracts/<component>.json`, which is kept in the repository.
 - The build compares the code with the recorded schema. An incompatible change is an error until
-  the file is updated deliberately.
+  the file is updated deliberately, with `moddil contracts`.
 - An added field needs a default or an `Option`; a removed one goes through deprecation.
 - Checking against what is deployed, and `contracts.lock`, are v1.
 

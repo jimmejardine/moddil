@@ -24,6 +24,7 @@ mod blocks;
 mod calls;
 mod closures;
 pub(crate) mod comptime;
+pub(crate) mod contracts;
 mod errors;
 mod exprs;
 mod finish;

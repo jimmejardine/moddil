@@ -1055,6 +1055,7 @@ mod tests {
                 version: None,
                 runtime: None,
                 threads: None,
+                contracts: Vec::new(),
             }],
         };
         compare(

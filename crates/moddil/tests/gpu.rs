@@ -26,6 +26,7 @@ fn program(db: &Database, path: &Path) -> Program {
             stub: m.stub,
             unsafe_ok: m.unsafe_ok,
             os_ok: m.os_ok,
+            contracts: m.contracts.clone(),
         })
         .collect();
     Program::new(db, files, mods)

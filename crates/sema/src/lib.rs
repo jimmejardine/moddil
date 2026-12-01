@@ -42,6 +42,7 @@ pub mod units;
 mod validate;
 mod wrap;
 
+pub use check::contracts::{Contract, contracts};
 pub use check::{
     ArgSlot, Callee, Capture, CaptureMode, Effects, Evidence, FnEffects, Inference, Propagated,
     effects, infer, tuple_positions,
@@ -88,6 +89,7 @@ pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
         out.extend(effects(db, program).diagnostics.iter().cloned());
         out.extend(check::comptime::diagnostics(db, program));
         out.extend(check::placement::diagnostics(db, program));
+        out.extend(check::contracts::diagnostics(db, program));
         for owner in owners(db, program) {
             let ds = body(db, owner)
                 .diagnostics

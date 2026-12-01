@@ -34,6 +34,13 @@ enum Command {
         /// A file, or a mod's directory (with a `moddil.toml`).
         file: PathBuf,
     },
+    /// Records each component's contract in `contracts/<component>.json` beside the mod's
+    /// manifest (`dist.contract.1`), once the mod checks but for broken contracts: what makes a
+    /// change to a component's operations or their types deliberate.
+    Contracts {
+        /// A mod's directory (with a `moddil.toml`).
+        dir: PathBuf,
+    },
     /// Writes a mod's API pages, one Markdown file per module, once it checks: each public
     /// item's declaration (its signature, effects, errors and contracts) and doc comment.
     /// Prints what the compiler writes for a program's items (`toolchain.explain.1`): the impls
@@ -185,6 +192,7 @@ fn main() -> ExitCode {
     let path = match &cli.command {
         Command::Lsp | Command::Fmt { .. } => unreachable!("handled above"),
         Command::Check { file }
+        | Command::Contracts { dir: file }
         | Command::Doc { file, .. }
         | Command::Explain { file, .. }
         | Command::Run { file, .. }
@@ -210,12 +218,18 @@ fn main() -> ExitCode {
         .collect();
     let db = moddil_interp::database();
     let program = Program::of_project(&db, &project);
-    let diagnostics = moddil_interp::diagnostics(&db, program);
+    // Recording the contracts is what mends a broken one.
+    let recording = matches!(cli.command, Command::Contracts { .. });
+    let all = moddil_interp::diagnostics(&db, program);
+    let diagnostics: Vec<&Diagnostic> = all
+        .iter()
+        .filter(|d| !(recording && d.code == moddil_sema::Code::E0709))
+        .collect();
     for d in &diagnostics {
         let (name, text) = &files[d.file as usize];
         report(name, text, d);
     }
-    if moddil_interp::has_errors(&db, program) {
+    if diagnostics.iter().any(|d| d.severity == Severity::Error) {
         let n = diagnostics.len();
         eprintln!("moddil: {n} error{}", if n == 1 { "" } else { "s" });
         return ExitCode::FAILURE;
@@ -223,6 +237,9 @@ fn main() -> ExitCode {
     let name = path.display().to_string();
     if matches!(cli.command, Command::Check { .. }) {
         return ExitCode::SUCCESS;
+    }
+    if recording {
+        return record_contracts(&db, program, &project);
     }
     if let Command::Explain { item, .. } = &cli.command {
         return explain(&db, program, &files, item.as_deref());
@@ -328,7 +345,9 @@ fn main() -> ExitCode {
         }
     }
     match &cli.command {
-        Command::Check { .. } | Command::Doc { .. } => ExitCode::SUCCESS,
+        Command::Check { .. } | Command::Contracts { .. } | Command::Doc { .. } => {
+            ExitCode::SUCCESS
+        }
         Command::Run {
             interp: true, args, ..
         } => run(&db, program, &files, &name, args.clone()),
@@ -1004,6 +1023,7 @@ fn build_wheel(
         stub: false,
         unsafe_ok: true,
         os_ok: false,
+        contracts: Vec::new(),
     });
     let with_shims = Program::new(db, files, mods);
     let diagnostics = moddil_interp::diagnostics(db, with_shims);
@@ -1356,6 +1376,46 @@ fn report_wrong_values(
 }
 
 /// A problem reading the program (a manifest, a missing file).
+/// `moddil contracts`: each component's contract written to `contracts/<component>.json` beside
+/// the root mod's manifest, and the path of each file whose text changed printed.
+fn record_contracts(db: &dyn Db, program: Program, project: &moddil_project::Project) -> ExitCode {
+    let Some(manifest) = &project.mods[0].manifest else {
+        eprintln!("moddil: contracts are a mod's: give its directory, with a `moddil.toml`");
+        return ExitCode::FAILURE;
+    };
+    let dir = manifest
+        .parent()
+        .map_or_else(PathBuf::new, Path::to_path_buf)
+        .join("contracts");
+    let contracts: Vec<_> = moddil_sema::contracts(db, program)
+        .into_iter()
+        .filter(|c| c.mod_ == 0)
+        .collect();
+    if contracts.is_empty() {
+        println!("no components with operations: nothing to record");
+        return ExitCode::SUCCESS;
+    }
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        eprintln!("moddil: creating {}: {e}", dir.display());
+        return ExitCode::FAILURE;
+    }
+    for c in contracts {
+        let path = dir.join(format!("{}.json", c.name));
+        let old = std::fs::read_to_string(&path)
+            .ok()
+            .map(|t| t.replace("\r\n", "\n"));
+        if old.as_deref() == Some(c.text.as_str()) {
+            continue;
+        }
+        if let Err(e) = std::fs::write(&path, &c.text) {
+            eprintln!("moddil: writing {}: {e}", path.display());
+            return ExitCode::FAILURE;
+        }
+        println!("{}", path.display());
+    }
+    ExitCode::SUCCESS
+}
+
 fn report_problem(p: &moddil_project::Problem) {
     let name = p.display.as_str();
     if p.text.is_empty() {

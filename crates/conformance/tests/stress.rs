@@ -176,6 +176,7 @@ fn project(text: &str) -> Project {
             version: None,
             runtime: None,
             threads: None,
+            contracts: Vec::new(),
         }],
     }
 }
