@@ -125,7 +125,10 @@ impl<'a> Dispatch<'a> {
         if let Some(found) = self.destructors.borrow().get(ty) {
             return found.clone();
         }
-        let drop = self.items.lang_ref("Drop").expect("the prelude's `Drop`");
+        let drop = ty
+            .adt()
+            .and_then(|a| self.items.destructor_trait(a))
+            .expect("a destructor's trait");
         let decl = self.items.traits[drop.trait_ as usize].methods[0];
         let found = Solver::new(self.items, &[])
             .impl_method(decl, ty, &drop)
@@ -143,7 +146,14 @@ impl<'a> Dispatch<'a> {
                 let (v, t) = *o;
                 self.glue(v, &t, own, out);
             }
-            (v @ Value::Adt { .. }, Ty::Adt(a, ..)) if own && self.items.has_drop_impl(*a) => {
+            // Not one taken apart, whose parts were moved out (a `linear struct`'s, by its own
+            // methods: `lin.abandon.1`): its fields are what is left.
+            (v @ Value::Adt { .. }, Ty::Adt(a, ..))
+                if own
+                    && self.items.destructor_trait(*a).is_some()
+                    && !matches!(&v, Value::Adt { fields, .. }
+                        if fields.iter().any(|f| matches!(f, Value::Empty))) =>
+            {
                 let (f, args) = self.destructor(ty);
                 out.push((f, args, v));
             }

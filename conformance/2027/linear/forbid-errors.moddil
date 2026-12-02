@@ -1,12 +1,24 @@
-// covers: lin.forbid.1
+// covers: lin.forbid.1, lin.abandon.1
 
 #[derive(Clone)]  //~ E0319
 linear struct Copied {
     id: int,
 }
 
+impl Abandon for Copied {
+    fn abandon(self) {
+        let Copied { id } = self;
+    }
+}
+
 linear struct Dropped {
     id: int,
+}
+
+impl Abandon for Dropped {
+    fn abandon(self) {
+        let Dropped { id } = self;
+    }
 }
 
 impl Drop for Dropped {  //~ E0319
@@ -21,6 +33,12 @@ linear struct Hidden {
     id: int,
 }
 
+impl Abandon for Hidden {
+    fn abandon(self) {
+        let Hidden { id } = self;
+    }
+}
+
 impl Named for Hidden {
     fn name(&self) -> int {
         self.id
@@ -29,4 +47,18 @@ impl Named for Hidden {
 
 fn boxed(h: Hidden) -> Box<dyn Named> {  //~ E0319
     Box::new(h)
+}
+
+// Linear, with nothing to run when a trap leaves it unconsumed.
+linear struct Bare {  //~ E0321
+    id: int,
+}
+
+struct Plain {
+    id: int,
+}
+
+// Only a linear struct is abandoned.
+impl Abandon for Plain {  //~ E0321
+    fn abandon(self) {}
 }

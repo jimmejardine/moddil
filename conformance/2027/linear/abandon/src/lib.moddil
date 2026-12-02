@@ -1,0 +1,48 @@
+// covers: lin.abandon.1
+
+// A transaction that counts, through `seen`, how often it was abandoned.
+linear struct Txn {
+    id: int,
+    seen: *mut int,
+}
+
+impl Txn {
+    fn commit(self) -> int {
+        let Txn { id, seen } = self;
+        id
+    }
+}
+
+impl Abandon for Txn {
+    fn abandon(self) {
+        let Txn { id, seen } = self;
+        unsafe("seen is the test's counter, alive while the scope runs") {
+            *seen += 1;
+        }
+    }
+}
+
+// Traps while it holds the transaction: dividing by `d`, zero.
+fn work(seen: *mut int, d: int) -> int {
+    let txn = Txn { id: 1, seen };
+    let x = 10 / d;
+    txn.commit() + x
+}
+
+test "a trap abandons the linear values left unconsumed" {
+    let mut abandoned = 0;
+    let p: *mut int = &mut abandoned;
+    let r = try {
+        scope(|s| {
+            s.spawn(|| work(p, 0));
+            0
+        }, isolate: true)?
+    };
+    (r.is_err(), abandoned)  // => (true, 1)
+}
+
+test "a value consumed is not abandoned" {
+    let mut abandoned = 0;
+    let p: *mut int = &mut abandoned;
+    (work(p, 2), abandoned)  // => (6, 0)
+}

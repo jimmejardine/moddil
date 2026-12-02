@@ -516,6 +516,11 @@ pub(crate) fn check_body<'db>(db: &'db dyn Db, owner: Owner<'db>, fx: &Effects) 
         Item::Fn(i) if items.trait_of(i) == items.lang("Drop") && items.lang("Drop").is_some() => {
             FailCx::Never("a destructor")
         }
+        Item::Fn(i)
+            if items.trait_of(i) == items.lang("Abandon") && items.lang("Abandon").is_some() =>
+        {
+            FailCx::Never("an `abandon`")
+        }
         Item::Fn(i) => FailCx::Fn {
             // With its closure parameters' errors (`expr.closure.fails.1`).
             allowed: fx.fns[i as usize].fails.members(),

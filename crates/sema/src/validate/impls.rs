@@ -14,6 +14,7 @@ use crate::{Code, Diagnostic, Ty};
 pub(crate) fn check_impls(tree: &ItemTree) -> Vec<Found> {
     let mut found: Vec<(Src, Option<TextRange>, Diagnostic)> = Vec::new();
     let drop = tree.lang("Drop");
+    let abandon = tree.lang("Abandon");
     for imp in &tree.impls {
         let push = |found: &mut Vec<_>, d: Diagnostic| found.push((imp.src, imp.origin, d));
         // A refinement's own methods and impls are written beside it (`refine.own.1`): in the
@@ -190,8 +191,8 @@ pub(crate) fn check_impls(tree: &ItemTree) -> Vec<Found> {
                 );
             }
         }
-        // Destructors.
-        if Some(tr.trait_) == drop {
+        // Destructors, and a linear struct's `abandon` (`lin.abandon.1`), which is one.
+        if Some(tr.trait_) == drop || Some(tr.trait_) == abandon {
             let own = imp.self_ty.adt().is_some_and(|a| {
                 let def = &tree.adts[a as usize];
                 def.src == imp.src && imp.self_ty.args() == imp.generics.identity().as_slice()

@@ -38,3 +38,12 @@ cancellation's included) or gives one to a function or type that may (E0320). So
 `fn keep<T>(x: T) -> T` take a linear type, and `drop`, `Vec<T>`, `Box<T>` and `Rc<T>` (so
 `to_rc`) do not: a `Vec`'s or `Box`'s buffer drops its elements, and an `Rc` its value. A trait's
 method called on a type parameter is the impl's, checked where the impl is written.
+
+**lin.abandon.1** Each `linear struct` implements the prelude's `Abandon`, `fn abandon(self)`
+(E0321 without one, and for any other type). It is checked as a destructor is: written beside
+the struct, for all its type arguments (E0411), and it cannot fail. When a trap in an isolated
+scope (task.isolate.1) unwinds a task, each linear value it still holds is abandoned where an
+ordinary value would be dropped: a `linear struct` by its `abandon`, and a value that holds
+linear ones by abandoning those. That is the only place a linear value is ever dropped: every
+other path consumes it. A `linear struct` taken apart by a pattern in its own module has its
+fields moved out, so nothing is left to abandon.

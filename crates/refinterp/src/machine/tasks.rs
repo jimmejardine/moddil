@@ -921,6 +921,12 @@ impl Machine<'_> {
         self.with_tasks(|ts| ts.states[me].unwinding = true);
     }
 
+    /// Whether the running task is unwinding.
+    pub(super) fn is_unwinding(&mut self) -> bool {
+        let me = self.memory.task();
+        self.with_tasks(|ts| ts.states[me].unwinding)
+    }
+
     /// At the end of the test: what its other tasks observed, once their threads have ended.
     pub(super) fn end_tasks(&mut self) {
         let (threads, observed) = self.with_tasks(|ts| {

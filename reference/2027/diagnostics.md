@@ -86,6 +86,7 @@ and a code never changes meaning.
 | E0318 | A place that may still hold a linear value where it would be dropped, or across a call that may suspend | [lin.consume.1](linear.md), [lin.cancel.1](linear.md) |
 | E0319 | A linear type made `Copy`, `Clone` or `Drop`, or a linear value made a `dyn` | [lin.forbid.1](linear.md) |
 | E0320 | A linear type given to a generic function or type that may drop values of it | [lin.generic.1](linear.md) |
+| E0321 | A `linear struct` without an `abandon`, or an `abandon` for a type that is not one | [lin.abandon.1](linear.md) |
 | E0401 | A name used as a trait that is not one | [item.trait.1](items/traits.md) |
 | E0402 | A type that does not implement a trait it must | [generic.bound.1](generics.md), [item.trait.super.1](items/traits.md), [attr.derive.1](attributes.md), [type.dyn.coerce.1](types.md), [eff.with.1](effects.md), [expr.fmt.2](text.md) |
 | E0403 | A method or function that the type does not have | [expr.method.1](expressions/methods.md), [expr.path.assoc.1](expressions/methods.md), [generic.bound.1](generics.md) |

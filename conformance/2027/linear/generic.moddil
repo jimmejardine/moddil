@@ -4,6 +4,12 @@ linear struct Txn {
     id: int,
 }
 
+impl Abandon for Txn {
+    fn abandon(self) {
+        let Txn { id } = self;
+    }
+}
+
 impl Txn {
     fn rollback(self) -> int {
         let Txn { id } = self;

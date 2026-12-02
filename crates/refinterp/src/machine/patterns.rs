@@ -187,6 +187,14 @@ impl Machine<'_> {
                     return false;
                 }
                 let info = info.clone();
+                // A `linear struct` the pattern owns is taken apart for good, once its parts are
+                // bound (`lin.abandon.1`).
+                let taken = match src {
+                    Src::Place(p, false) if self.destructor_trait(&ty) == Some("Abandon") => {
+                        Some(p.clone())
+                    }
+                    _ => None,
+                };
                 let src = self.enter(src);
                 for f in node.children().filter(|c| c.kind() == K::FIELD_PAT) {
                     if f.token(K::DOT_DOT).is_some() {
@@ -207,6 +215,9 @@ impl Machine<'_> {
                         }
                         None => self.bind_to(name, &part, binds),
                     }
+                }
+                if taken.is_some() {
+                    binds.push((String::new(), Value::Unit, taken));
                 }
                 true
             }

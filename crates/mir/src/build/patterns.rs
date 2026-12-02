@@ -278,6 +278,27 @@ impl Builder<'_> {
                 if self.solver.is_linear(&ty) {
                     self.cfg.push(Statement::Destructure(place.clone()));
                 }
+                // A `linear struct` it owns is taken apart for good: each field is moved out, so
+                // that nothing is left for its `abandon` to run on (`lin.abandon.1`). The pattern
+                // matches the fields as moved.
+                let def = &self.items.adts[adt as usize];
+                if def.linear && !def.is_enum && !place.is_indirect() {
+                    let tys = self.items.field_types(&ty, 0);
+                    let moved: Vec<Place> = tys
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, t)| {
+                            let l = self.temp(t);
+                            self.cfg
+                                .assign(l, Rvalue::Use(Operand::Move(inner.field(i as u32))));
+                            Place::local(l)
+                        })
+                        .collect();
+                    for (i, s) in fields {
+                        self.test_pat(s, &moved[i as usize], fail);
+                    }
+                    return;
+                }
                 for (i, s) in fields {
                     self.test_pat(s, &inner.field(i), fail);
                 }

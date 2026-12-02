@@ -198,6 +198,9 @@ codes! {
     /// A linear type given to generic code that may drop values of it: a function, or a type
     /// such as `Vec` or `Rc` (`lin.generic.1`).
     E0320 = "linear value given to code that drops it",
+    /// A `linear struct` without an `abandon`, or an `abandon` for a type that is not one
+    /// (`lin.abandon.1`).
+    E0321 = "abandon missing or misplaced",
     /// A name used as a trait that is not one.
     E0401 = "not a trait",
     /// A type that does not implement a trait it must.

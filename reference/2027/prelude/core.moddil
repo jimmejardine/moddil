@@ -181,6 +181,13 @@ trait Drop {
     fn drop(self);
 }
 
+// What a linear value runs when a trap's cleanup ends it unconsumed (`lin.abandon.1`): written
+// for each `linear struct`, beside it, and checked as a destructor is, so it cannot fail or
+// suspend.
+trait Abandon {
+    fn abandon(self);
+}
+
 // A struct's invariants (`contract.invariant.1`): the impl a struct with them has, derived, whose
 // `__holds` is them all; a struct literal and each return of its methods taking `&mut self`
 // check it.

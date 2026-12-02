@@ -164,6 +164,14 @@ impl Machine<'_> {
 
     fn bind(&mut self, binds: Vec<Bind>) {
         for (name, v, from) in binds {
+            // A `linear struct` taken apart: nothing is left of it to abandon
+            // (`lin.abandon.1`).
+            if name.is_empty() {
+                if let Some(p) = from {
+                    self.memory.store(&p, Value::Moved);
+                }
+                continue;
+            }
             if let Some(p) = from
                 && self.needs_drop(&v)
             {
@@ -861,20 +869,38 @@ impl Machine<'_> {
     }
 
     fn has_destructor(&self, ty: &str) -> bool {
-        self.program
-            .impls
-            .iter()
-            .any(|i| i.trait_.as_deref() == Some("Drop") && i.head == Head::Adt(ty.to_string()))
+        self.destructor_trait(ty).is_some()
+    }
+
+    /// The trait whose method dropping a value of `ty` runs: its `Drop`, or a linear struct's
+    /// `Abandon` (`lin.abandon.1`), which only a trap's cleanup drops it with.
+    pub(super) fn destructor_trait(&self, ty: &str) -> Option<&'static str> {
+        ["Drop", "Abandon"].into_iter().find(|t| {
+            self.program
+                .impls
+                .iter()
+                .any(|i| i.trait_.as_deref() == Some(*t) && i.head == Head::Adt(ty.to_string()))
+        })
     }
 
     /// Drops `v` (`own.drop.1`): runs its destructor if `own` and its type has one (the
     /// destructor then drops the fields), or else drops its fields, last first.
     fn drop_value(&mut self, v: Value, own: bool, range: TextRange) -> Eval<()> {
         match v {
-            Value::Adt { ref ty, .. } if own && self.has_destructor(ty) => {
+            // A linear value is dropped only by a trap's unwinding, which abandons it; anywhere
+            // else it was taken apart by its own methods, and its fields are what is left
+            // (`lin.abandon.1`).
+            Value::Adt { ref ty, .. }
+                if own
+                    && self.has_destructor(ty)
+                    && !(self.destructor_trait(ty) == Some("Abandon") && !self.is_unwinding()) =>
+            {
                 let head = Head::Adt(ty.clone());
-                let Some(Method::Code(f, _)) = self.program.trait_method("Drop", &head, "drop")
-                else {
+                let (tr, method) = match self.destructor_trait(ty) {
+                    Some("Abandon") => ("Abandon", "abandon"),
+                    _ => ("Drop", "drop"),
+                };
+                let Some(Method::Code(f, _)) = self.program.trait_method(tr, &head, method) else {
                     unreachable!("a destructor")
                 };
                 self.invoke(&f, vec![v], HashMap::new(), range)?;

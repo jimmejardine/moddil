@@ -10,6 +10,12 @@ linear struct Txn {
     id: int,
 }
 
+impl Abandon for Txn {
+    fn abandon(self) {
+        let Txn { id } = self;
+    }
+}
+
 impl Txn {
     fn commit(self) -> int with fail(DbError) {
         let Txn { id } = self;

@@ -1331,6 +1331,22 @@ impl ItemTree {
         })
     }
 
+    /// The trait whose method dropping a value of struct or enum `adt` runs, if it has one: its
+    /// `Drop`, or a linear struct's `Abandon`, which only a trap's cleanup drops it with
+    /// (`lin.abandon.1`).
+    pub fn destructor_trait(&self, adt: u32) -> Option<TraitRef> {
+        if self.has_drop_impl(adt) {
+            return self.lang_ref("Drop");
+        }
+        let abandon = self.lang("Abandon")?;
+        let linear = self.adts.get(adt as usize).is_some_and(|a| a.linear);
+        let has = self.impls.iter().any(|i| {
+            i.trait_ref.as_ref().is_some_and(|t| t.trait_ == abandon)
+                && i.self_ty.adt() == Some(adt)
+        });
+        (linear && has).then(|| self.lang_ref("Abandon")).flatten()
+    }
+
     /// Whether `func` is a method of a trait, or of an impl of one: the trait.
     pub fn trait_of(&self, func: u32) -> Option<u32> {
         match self.fns[func as usize].container {

@@ -5945,10 +5945,9 @@ impl<M: Module> Lower<'_, '_, '_, M> {
     /// fields), or else its fields'.
     fn drop_own(&mut self, addr: ir::Value, ty: &Ty) -> Result<(), String> {
         if let Ty::Adt(a, ..) = ty
-            && self.c.items.has_drop_impl(*a)
+            && let Some(drop) = self.c.items.destructor_trait(*a)
         {
             let items = self.c.items;
-            let drop = items.lang_ref("Drop").ok_or("the prelude's `Drop`")?;
             let decl = items.traits[drop.trait_ as usize].methods[0];
             let (f, targs) = Solver::new(items, &[])
                 .impl_method(decl, ty, &drop)
