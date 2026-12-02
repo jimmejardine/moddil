@@ -391,9 +391,18 @@ fn cmake(cm: &CMake, name: &str, out: &Path) -> Result<Vec<PathBuf>, String> {
         cm.link.iter().map(|l| find_file(build, &file(l))).collect()
     };
     let done = build.join("moddil-built");
+    // One run builds it, and the others wait for it: a project's own CMake may write into its
+    // source, which every run shares, and a large one takes minutes.
+    let _lock = if done.is_file() {
+        None
+    } else {
+        Some(Lock::take(
+            &out.join(format!("{name}-cmake-{h:016x}.lock")),
+        )?)
+    };
     if !done.is_file() {
         // Built in a directory of this process's own, then moved into place, as the mod's own
-        // code is: two runs building it at once do not configure over each other.
+        // code is: a run that stopped half way leaves nothing behind that looks built.
         let final_dir = build.clone();
         let build = out.join(format!("{name}-cmake-{h:016x}.{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&build);
@@ -476,4 +485,49 @@ fn find_file(dir: &Path, file: &str) -> Option<PathBuf> {
         .iter()
         .filter(|p| p.is_dir())
         .find_map(|p| find_file(p, file))
+}
+
+/// A lock on a build, held by one process at a time: a file made only if it is not there,
+/// removed when the lock is dropped. One left by a process that stopped is taken over once it is
+/// an hour old.
+struct Lock(PathBuf);
+
+impl Lock {
+    /// Takes the lock at `path`, waiting while another process holds it.
+    ///
+    /// # Errors
+    ///
+    /// Why the lock's file could not be made.
+    fn take(path: &Path) -> Result<Lock, String> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
+        }
+        loop {
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(path)
+            {
+                Ok(_) => return Ok(Lock(path.to_path_buf())),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let age = std::fs::metadata(path)
+                        .and_then(|m| m.modified())
+                        .ok()
+                        .and_then(|t| t.elapsed().ok());
+                    if age.is_some_and(|a| a.as_secs() > 3600) {
+                        let _ = std::fs::remove_file(path);
+                    } else {
+                        std::thread::sleep(std::time::Duration::from_millis(250));
+                    }
+                }
+                Err(e) => return Err(format!("locking {}: {e}", path.display())),
+            }
+        }
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
 }
