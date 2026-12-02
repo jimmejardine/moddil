@@ -548,7 +548,16 @@ fn c_code(
                 pinned: t.pinned.clone(),
             }),
         };
-        let name = if m.name.is_empty() { "c" } else { &m.name };
+        // A file name: `moddil.com/aws-lc` is `moddil_com_aws_lc`.
+        let name: String = if m.name.is_empty() {
+            "c".to_string()
+        } else {
+            m.name
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                .collect()
+        };
+        let name = name.as_str();
         let dir = moddil_project::cache_dir().join("c");
         out.push(moddil_ffi::build(&spec, name, &dir, &exports)?);
     }

@@ -372,18 +372,14 @@ Cryptography comes from a validated C library through the C ABI, not rewritten i
 Moddil inherits its FIPS validation, audits and security fixes; P71 and P72 are the core, the
 prelude's `Secret` and P74 make using it safe, P75 is its first large consumer (Hashiverse needs it).
 
-**P72. `moddil/crypto` over aws-lc** (`mods/aws-lc`, `mods/crypto`; L). Two mods: `moddil/aws-lc`
-builds it (`[c.fetch]` of a pinned release and `[c.cmake]`, `ffi.c.1`) and holds its raw `extern "C"`
-bindings and a small C shim, with the `unsafe` capability, and TLS (P75) reuses it;
-`moddil/crypto` is the typed API over it. aws-lc: FIPS 140-3 validated, BoringSSL's
-API, and the post-quantum ML-KEM and ML-DSA already in it. A typed Moddil API over it: hashes
-(SHA-2, SHA-3), HMAC, HKDF, AEADs (AES-GCM, ChaCha20-Poly1305), X25519, Ed25519, ECDSA (P-256,
-P-384), RSA (verifying, and for interop), ML-KEM-768 and ML-DSA-65; keys are owned handles freed by
-`Drop`, private key material held as `Secret` handles (`secret.1`) and cleaned with
-`OPENSSL_cleanse` (a `Zeroize` impl over it), errors are `fail(CryptoError)`, never C status codes, buffers are slices. Tested against
-Wycheproof's and NIST's vectors. The pure-Moddil SHA-2 and BLAKE3 stay as `crypto::portable`, for
-WASM and the reference interpreter. First without assembly (portable C: no NASM or Go here), then
-with it, then its FIPS build (which needs Go) with its own self-tests, each a step of this item.
+**P72. `moddil/crypto` over aws-lc** (`mods/aws-lc`, `mods/crypto`; L). `moddil/crypto` as a
+typed API over `moddil/aws-lc`: `Sha256`, `Hmac`, `Hkdf`, `AesGcm` and the rest as types, keys held
+as `Secret` handles (`secret.1`) wiped by a `Zeroize` impl over `aws_lc::wipe`, errors
+`fail(CryptoError)`; the pure-Moddil SHA-2 and BLAKE3 become `crypto::portable`, for WASM and the
+reference interpreter. Then, in `moddil/aws-lc` and through `crypto`: X25519, Ed25519, ECDSA
+(P-256, P-384), RSA (verifying, and for interop), ML-KEM-768 and ML-DSA-65, as owned handles freed
+by `Drop`. Tested against Wycheproof's and NIST's vectors. Then aws-lc's assembly (NASM on
+Windows), then its FIPS build (which needs Go) with its own self-tests, each a step of this item.
 
 **P74. A real CSPRNG** (`crates/os`, `mods/rand`, `mods/runtime`; M). `moddil_os::random()` is
 SipHash over a counter, `Rand` has no byte fill, and `below` has modulo bias. The `Entropy` root

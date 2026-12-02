@@ -1,0 +1,298 @@
+//! aws-lc from Moddil: the C library its manifest fetches and builds (`ffi.c.1`), reached through
+//! `extern "C"` bindings, and safe functions over them that take and give slices and `Vec`s. Each
+//! names its algorithm by an enum, not by aws-lc's pointers; a key aws-lc holds is a handle that
+//! frees it when dropped. `moddil.com/crypto` builds its typed API on these.
+
+/// aws-lc's `EVP_MD`: a digest's description, only ever behind a pointer aws-lc gives.
+pub struct EvpMd {}
+
+/// aws-lc's `EVP_AEAD`: an AEAD's description, behind a pointer aws-lc gives.
+pub struct EvpAead {}
+
+/// aws-lc's `EVP_AEAD_CTX`: a key set up for an AEAD, behind a pointer aws-lc gives.
+pub struct EvpAeadCtx {}
+
+extern "C" {
+    fn EVP_sha224() -> *const EvpMd;
+    fn EVP_sha256() -> *const EvpMd;
+    fn EVP_sha384() -> *const EvpMd;
+    fn EVP_sha512() -> *const EvpMd;
+    fn EVP_sha3_256() -> *const EvpMd;
+    fn EVP_sha3_384() -> *const EvpMd;
+    fn EVP_sha3_512() -> *const EvpMd;
+    fn EVP_MD_size(md: *const EvpMd) -> usize;
+    fn EVP_Digest(data: *const u8, len: usize, out: *mut u8, out_len: *mut u32, md: *const EvpMd, engine: *const ()) -> i32;
+    fn HMAC(md: *const EvpMd, key: *const u8, key_len: usize, data: *const u8, data_len: usize, out: *mut u8, out_len: *mut u32) -> *mut u8;
+    fn HKDF(out: *mut u8, out_len: usize, md: *const EvpMd, secret: *const u8, secret_len: usize, salt: *const u8, salt_len: usize, info: *const u8, info_len: usize) -> i32;
+    fn EVP_aead_aes_128_gcm() -> *const EvpAead;
+    fn EVP_aead_aes_256_gcm() -> *const EvpAead;
+    fn EVP_aead_chacha20_poly1305() -> *const EvpAead;
+    fn EVP_AEAD_key_length(aead: *const EvpAead) -> usize;
+    fn EVP_AEAD_nonce_length(aead: *const EvpAead) -> usize;
+    fn EVP_AEAD_max_overhead(aead: *const EvpAead) -> usize;
+    fn EVP_AEAD_CTX_new(aead: *const EvpAead, key: *const u8, key_len: usize, tag_len: usize) -> *mut EvpAeadCtx;
+    fn EVP_AEAD_CTX_free(ctx: *mut EvpAeadCtx);
+    fn EVP_AEAD_CTX_seal(ctx: *const EvpAeadCtx, out: *mut u8, out_len: *mut usize, max_out: usize, nonce: *const u8, nonce_len: usize, input: *const u8, in_len: usize, ad: *const u8, ad_len: usize) -> i32;
+    fn EVP_AEAD_CTX_open(ctx: *const EvpAeadCtx, out: *mut u8, out_len: *mut usize, max_out: usize, nonce: *const u8, nonce_len: usize, input: *const u8, in_len: usize, ad: *const u8, ad_len: usize) -> i32;
+    fn RAND_bytes(out: *mut u8, len: usize) -> i32;
+    fn CRYPTO_memcmp(a: *const u8, b: *const u8, len: usize) -> i32;
+    fn OPENSSL_cleanse(p: *mut u8, len: usize);
+}
+
+/// What aws-lc refused: an argument out of its range (a key or nonce of the wrong length), or,
+/// opening a sealed message, one that does not authenticate.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum AwsLcError {
+    /// A key of a length the algorithm does not take.
+    KeyLength,
+    /// A nonce of a length the algorithm does not take.
+    NonceLength,
+    /// A sealed message that was changed, or sealed with another key, nonce or associated data.
+    Unauthentic,
+    /// An output longer than the algorithm can give (HKDF's 255 hashes).
+    OutputLength,
+}
+
+/// A hash function aws-lc computes.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Digest {
+    Sha224,
+    Sha256,
+    Sha384,
+    Sha512,
+    Sha3_256,
+    Sha3_384,
+    Sha3_512,
+}
+
+impl Digest {
+    /// The bytes of a hash.
+    pub fn size(self) -> int {
+        count(unsafe("EVP_MD_size reads aws-lc's own description") {
+            EVP_MD_size(md(self))
+        })
+    }
+}
+
+/// aws-lc's description of `d`.
+fn md(d: Digest) -> *const EvpMd {
+    unsafe("aws-lc's EVP_* give pointers to its static descriptions") {
+        match d {
+            Digest::Sha224   => EVP_sha224(),
+            Digest::Sha256   => EVP_sha256(),
+            Digest::Sha384   => EVP_sha384(),
+            Digest::Sha512   => EVP_sha512(),
+            Digest::Sha3_256 => EVP_sha3_256(),
+            Digest::Sha3_384 => EVP_sha3_384(),
+            Digest::Sha3_512 => EVP_sha3_512(),
+        }
+    }
+}
+
+/// The hash of `data` by `d`.
+pub fn digest(d: Digest, data: &[u8]) -> Vec<u8> {
+    let mut out = zeros(d.size());
+    let mut n: u32 = 0;
+    let ok = unsafe("out has the digest's size; data is as long as given") {
+        EVP_Digest(core::ffi::ptr_of(data), size(data.len()), &mut out[0], &mut n, md(d), core::ptr::null())
+    };
+    assert(ok == 1);
+    out
+}
+
+/// The HMAC of `data` under `key`, by `d` (RFC 2104).
+pub fn hmac(d: Digest, key: &[u8], data: &[u8]) -> Vec<u8> {
+    let mut out = zeros(d.size());
+    let mut n: u32 = 0;
+    let r = unsafe("out has the digest's size; key and data are as long as given") {
+        HMAC(md(d), core::ffi::ptr_of(key), size(key.len()), core::ffi::ptr_of(data), size(data.len()), &mut out[0], &mut n)
+    };
+    assert(!core::ptr::is_null(r));
+    out
+}
+
+/// `len` bytes of key derived from `secret` by HKDF over `d` (RFC 5869), with `salt` and `info`.
+pub fn hkdf(d: Digest, secret: &[u8], salt: &[u8], info: &[u8], len: int) -> Vec<u8> with fail(AwsLcError) {
+    if len < 1 || len > 255 * d.size() {
+        fail(AwsLcError::OutputLength);
+    }
+    let mut out = zeros(len);
+    let ok = unsafe("out is len long; the inputs are as long as given") {
+        HKDF(&mut out[0], size(len), md(d), core::ffi::ptr_of(secret), size(secret.len()), core::ffi::ptr_of(salt), size(salt.len()), core::ffi::ptr_of(info), size(info.len()))
+    };
+    assert(ok == 1);
+    out
+}
+
+/// An authenticated cipher with associated data aws-lc runs.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Aead {
+    Aes128Gcm,
+    Aes256Gcm,
+    ChaCha20Poly1305,
+}
+
+/// aws-lc's description of `a`.
+fn aead(a: Aead) -> *const EvpAead {
+    unsafe("aws-lc's EVP_aead_* give pointers to its static descriptions") {
+        match a {
+            Aead::Aes128Gcm        => EVP_aead_aes_128_gcm(),
+            Aead::Aes256Gcm        => EVP_aead_aes_256_gcm(),
+            Aead::ChaCha20Poly1305 => EVP_aead_chacha20_poly1305(),
+        }
+    }
+}
+
+impl Aead {
+    /// The bytes of its key.
+    pub fn key_len(self) -> int {
+        count(unsafe("reads aws-lc's own description") {
+            EVP_AEAD_key_length(aead(self))
+        })
+    }
+
+    /// The bytes of its nonce.
+    pub fn nonce_len(self) -> int {
+        count(unsafe("reads aws-lc's own description") {
+            EVP_AEAD_nonce_length(aead(self))
+        })
+    }
+
+    /// The bytes sealing adds: its tag's.
+    pub fn tag_len(self) -> int {
+        count(unsafe("reads aws-lc's own description") {
+            EVP_AEAD_max_overhead(aead(self))
+        })
+    }
+}
+
+/// A key set up in aws-lc for one AEAD; freed, and its copy of the key wiped, when dropped.
+pub struct AeadKey {
+    alg: Aead,
+    ctx: *mut EvpAeadCtx,
+}
+
+impl AeadKey {
+    /// `key` set up for `alg`: it must be `alg.key_len()` bytes.
+    pub fn new(alg: Aead, key: &[u8]) -> AeadKey with fail(AwsLcError) {
+        if key.len() != alg.key_len() {
+            fail(AwsLcError::KeyLength);
+        }
+        let ctx = unsafe("the key is as long as given; aws-lc copies it into the state it gives") {
+            EVP_AEAD_CTX_new(aead(alg), core::ffi::ptr_of(key), size(key.len()), 0)
+        };
+        assert(!core::ptr::is_null(ctx));
+        AeadKey { alg: alg, ctx: ctx }
+    }
+
+    /// Its algorithm.
+    pub fn alg(&self) -> Aead {
+        self.alg
+    }
+
+    /// `plain` encrypted and its tag appended, authenticating `ad` too: `nonce` must be
+    /// `nonce_len()` bytes, and never used with this key again.
+    pub fn seal(&self, nonce: &[u8], plain: &[u8], ad: &[u8]) -> Vec<u8> with fail(AwsLcError) {
+        if nonce.len() != self.alg.nonce_len() {
+            fail(AwsLcError::NonceLength);
+        }
+        let max = plain.len() + self.alg.tag_len();
+        let mut out = zeros(max);
+        let mut n: usize = 0;
+        let ok = unsafe("out has room for the text and its tag; the inputs are as long as given") {
+            EVP_AEAD_CTX_seal(self.ctx, &mut out[0], &mut n, size(max), core::ffi::ptr_of(nonce), size(nonce.len()), core::ffi::ptr_of(plain), size(plain.len()), core::ffi::ptr_of(ad), size(ad.len()))
+        };
+        assert(ok == 1);
+        out.truncate(count(n));
+        out
+    }
+
+    /// The text `sealed` holds, if its tag authenticates it with `nonce` and `ad`.
+    pub fn open(&self, nonce: &[u8], sealed: &[u8], ad: &[u8]) -> Vec<u8> with fail(AwsLcError) {
+        if nonce.len() != self.alg.nonce_len() {
+            fail(AwsLcError::NonceLength);
+        }
+        if sealed.len() < self.alg.tag_len() {
+            fail(AwsLcError::Unauthentic);
+        }
+        // Room for one byte at least, so the buffer has an address.
+        let mut out = zeros(sealed.len() + 1);
+        let mut n: usize = 0;
+        let ok = unsafe("out is longer than the text; the inputs are as long as given") {
+            EVP_AEAD_CTX_open(self.ctx, &mut out[0], &mut n, size(sealed.len()), core::ffi::ptr_of(nonce), size(nonce.len()), core::ffi::ptr_of(sealed), size(sealed.len()), core::ffi::ptr_of(ad), size(ad.len()))
+        };
+        if ok != 1 {
+            wipe(&mut out);
+            fail(AwsLcError::Unauthentic);
+        }
+        out.truncate(count(n));
+        out
+    }
+}
+
+impl Drop for AeadKey {
+    fn drop(self) {
+        unsafe("EVP_AEAD_CTX_free wipes and frees the state; nothing uses the pointer after") {
+            EVP_AEAD_CTX_free(self.ctx);
+        }
+    }
+}
+
+/// `n` bytes from aws-lc's random generator, seeded by the OS.
+pub fn random(n: int) -> Vec<u8> {
+    if n == 0 {
+        return Vec::new();
+    }
+    let mut out = zeros(n);
+    let ok = unsafe("out is n long") {
+        RAND_bytes(&mut out[0], size(n))
+    };
+    assert(ok == 1);
+    out
+}
+
+/// Whether `a` and `b` are the same, in a time that depends only on their lengths.
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    if a.is_empty() {
+        return true;
+    }
+    let differ = unsafe("both are as long as given") {
+        CRYPTO_memcmp(core::ffi::ptr_of(a), core::ffi::ptr_of(b), size(a.len()))
+    };
+    differ == 0
+}
+
+/// Sets `bytes` to zeros in a way the compiler does not remove.
+pub fn wipe(bytes: &mut Vec<u8>) {
+    if bytes.is_empty() {
+        return;
+    }
+    let n = size(bytes.len());
+    unsafe("bytes is as long as given") {
+        OPENSSL_cleanse(&mut bytes[0], n);
+    }
+}
+
+/// `n` zero bytes: at least one, so the buffer has an address to give C.
+fn zeros(n: int) -> Vec<u8> {
+    assert(n > 0);
+    let zero: u8 = 0;
+    let mut v: Vec<u8> = Vec::with_capacity(n);
+    let mut i = 0;
+    while i < n {
+        v.push(zero);
+        i += 1;
+    }
+    v
+}
+
+fn size(n: int) -> usize {
+    n.to::<usize>() ?! "a length is not negative"
+}
+
+fn count(n: usize) -> int {
+    n.to::<int>() ?! "a buffer's length is an `int`"
+}

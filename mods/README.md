@@ -18,6 +18,7 @@ umbrella mod [`moddil`](moddil/README.md), which re-exports them.
 | [`net`](net/src/lib.moddil) | the `Net` effect, `Port`, `Url`, `Conn` (bytes, over a simulated link or an OS connection), `Listener` (a selectable `accept`); [`http`](net/src/http.moddil): HTTP/1.1, `Router`, `Request`, `Response`, `serve_connection`, `post` with retries | `os` |
 | [`sim`](sim/src/lib.moddil) | `Sim`, nodes, seeded randomness, a simulated network, `drop_messages` | `unsafe` |
 | [`crypto`](crypto/src/lib.moddil) | SHA-256, SHA-512 and BLAKE3, and `hex`; not constant-time | |
+| [`aws-lc`](aws-lc/README.md) | aws-lc, AWS's C cryptography library, fetched pinned and built by its own CMake, with safe functions over it: SHA-2 and SHA-3, HMAC, HKDF, the AEADs AES-GCM and ChaCha20-Poly1305 (`AeadKey`), random bytes, constant-time comparison and `wipe`; native code and the MIR interpreter only | `unsafe` |
 | [`num`](num/src/lib.moddil) | `BigInt` and `Rational` | |
 | [`time`](time/src/lib.moddil) | `Date` (proleptic Gregorian), `TimeOfDay`, `DateTime` and `Timestamp`, with ISO 8601 and RFC 3339 text, and time zones: the IANA database compiled into the mod (`tools/zonedata.py`), POSIX TZ rules, and wall times both ways; `Instant - Instant` is a `Duration`, which converts to and from `int[ns]`; no clock yet | |
 | [`text`](text/src/lib.moddil) | `Graphemes` for `str`: `graphemes()`, `grapheme_count()` and `grapheme_bounds()`, Unicode's extended grapheme clusters (UAX #29) from Unicode 16.0's data, compiled into the mod (`tools/grapheme_data.py`) | |

@@ -1,0 +1,129 @@
+// aws-lc's functions against published vectors: FIPS 180-4 and FIPS 202 for the hashes, RFC 4231
+// for HMAC, RFC 5869 for HKDF, and the GCM specification's for AES-GCM; ChaCha20-Poly1305 seals
+// and opens, and refuses a changed message.
+
+use aws_lc::{Aead, AeadKey, AwsLcError, Digest, constant_time_eq, digest, hkdf, hmac, random};
+
+/// `bytes` in lowercase hex.
+fn hex(bytes: &[u8]) -> String {
+    let mut out = String::new();
+    for b in bytes {
+        out.push(digit(*b >> 4));
+        out.push(digit(*b & 15));
+    }
+    out
+}
+
+fn digit(n: u8) -> char {
+    let n: int = n;
+    let code = if n < 10 { 48 + n } else { 87 + n };
+    char::from_code(code) ?! "a hex digit is a character"
+}
+
+/// The bytes hex `s` spells.
+fn unhex(s: &str) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut i = 0;
+    while i + 1 < s.len() {
+        out.push((nibble(s.byte_at(i)) * 16 + nibble(s.byte_at(i + 1))).truncate::<u8>());
+        i += 2;
+    }
+    out
+}
+
+fn nibble(c: u8) -> int {
+    let c: int = c;
+    if c <= 57 { c - 48 } else { c - 87 }
+}
+
+/// The bytes of `s`.
+fn bytes(s: &str) -> Vec<u8> {
+    let mut v = Vec::new();
+    for b in s.as_bytes().iter() {
+        v.push(*b);
+    }
+    v
+}
+
+fn check(got: Vec<u8>, want: &str) {
+    let h = hex(got.as_slice());
+    let h: &str = &h;
+    assert(h == want);
+}
+
+test "SHA-2 and SHA-3 of abc" {
+    let abc = bytes("abc");
+    check(digest(Digest::Sha256, abc.as_slice()), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    check(digest(Digest::Sha512, abc.as_slice()), "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f");
+    check(digest(Digest::Sha3_256, abc.as_slice()), "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532");
+    check(digest(Digest::Sha256, Vec::new().as_slice()), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    Digest::Sha384.size()  // => 48
+}
+
+test "HMAC-SHA-256, RFC 4231's second case" {
+    let mac = hmac(Digest::Sha256, bytes("Jefe").as_slice(), bytes("what do ya want for nothing?").as_slice());
+    check(mac, "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+}
+
+test "HKDF-SHA-256, RFC 5869's first case" {
+    let ikm = unhex("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b");
+    let salt = unhex("000102030405060708090a0b0c");
+    let info = unhex("f0f1f2f3f4f5f6f7f8f9");
+    let okm = try { hkdf(Digest::Sha256, ikm.as_slice(), salt.as_slice(), info.as_slice(), 42)? } catch {
+        _ => Vec::new(),
+    };
+    check(okm, "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865");
+    try { hkdf(Digest::Sha256, ikm.as_slice(), salt.as_slice(), info.as_slice(), 255 * 32 + 1)?.len() } catch {
+        e => if e == AwsLcError::OutputLength { -1 } else { -2 },
+    }  // => -1
+}
+
+test "AES-128-GCM, the GCM specification's second case" {
+    let key = unhex("00000000000000000000000000000000");
+    let nonce = unhex("000000000000000000000000");
+    let plain = unhex("00000000000000000000000000000000");
+    let sealed = try {
+        let k = AeadKey::new(Aead::Aes128Gcm, key.as_slice())?;
+        k.seal(nonce.as_slice(), plain.as_slice(), Vec::new().as_slice())?
+    } catch {
+        _ => Vec::new(),
+    };
+    check(sealed, "0388dace60b6a392f328c2b971b2fe78ab6e47d42cec13bdf53a67b21257bddf");
+}
+
+test "ChaCha20-Poly1305 seals and opens, and refuses a changed message" {
+    let key = random(32);
+    let nonce = random(12);
+    let text = bytes("attack at dawn");
+    let ad = bytes("header");
+    let out = try {
+        let k = AeadKey::new(Aead::ChaCha20Poly1305, key.as_slice())?;
+        let mut sealed = k.seal(nonce.as_slice(), text.as_slice(), ad.as_slice())?;
+        let back = k.open(nonce.as_slice(), sealed.as_slice(), ad.as_slice())?;
+        assert(back == text);
+        assert(sealed.len() == text.len() + 16);
+        sealed[0] = sealed[0] ^ 1;
+        k.open(nonce.as_slice(), sealed.as_slice(), ad.as_slice())?;
+        0
+    } catch {
+        e => if e == AwsLcError::Unauthentic { 1 } else { 2 },
+    };
+    out  // => 1
+}
+
+test "a key of the wrong length is refused" {
+    try {
+        AeadKey::new(Aead::Aes256Gcm, random(16).as_slice())?;
+        0
+    } catch {
+        e => if e == AwsLcError::KeyLength { 1 } else { 2 },
+    }  // => 1
+}
+
+test "comparing in constant time" {
+    let a = bytes("secret");
+    assert(constant_time_eq(a.as_slice(), bytes("secret").as_slice()));
+    assert(!constant_time_eq(a.as_slice(), bytes("secreT").as_slice()));
+    assert(!constant_time_eq(a.as_slice(), bytes("secrets").as_slice()));
+    random(0).len()  // => 0
+}

@@ -122,6 +122,7 @@ c_projects! {
     cabi => "examples/cabi",
     zlib => "examples/zlib",
     cmake_lib => "crates/moddil/tests/cmake-lib",
+    aws_lc => "mods/aws-lc/tests",
 }
 
 projects! {

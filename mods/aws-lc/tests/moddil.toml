@@ -1,0 +1,6 @@
+[mod]
+name = "aws_lc_tests"
+edition = "2027"
+
+[dependencies]
+aws_lc = { path = ".." }
