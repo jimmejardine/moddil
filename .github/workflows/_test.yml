@@ -14,6 +14,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # One directory on every OS, so one cache step keeps it.
+  MODDIL_CACHE: ${{ runner.temp }}/moddil-cache
 
 jobs:
   test:
@@ -33,4 +35,11 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
+      # moddil's own cache: fetched C sources and the C libraries built from them, CMake's
+      # included (`ffi.c.1`), kept between runs while the manifests that name them are the same.
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/moddil-cache
+          key: moddil-cache-${{ inputs.os }}-${{ hashFiles('**/moddil.toml', '**/CMakeLists.txt') }}
+          restore-keys: moddil-cache-${{ inputs.os }}-
       - run: python tools/ci.py test tour examples

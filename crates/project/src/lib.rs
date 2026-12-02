@@ -107,6 +107,25 @@ pub struct CTable {
     pub defines: Vec<String>,
     /// The system libraries, by name.
     pub libs: Vec<String>,
+    /// Static libraries built already, linked in: each found by name (`crypto`: `crypto.lib`,
+    /// `libcrypto.a`) in `lib_dirs`.
+    pub static_libs: Vec<PathBuf>,
+    /// A CMake project built with the mod, by its own `CMakeLists.txt` (`[c.cmake]`).
+    pub cmake: Option<CMakeTable>,
+}
+
+/// A mod's `[c.cmake]` table (`ffi.c.1`): a CMake project, built by moddil with its own
+/// `CMakeLists.txt` into the cache, and the static libraries of it that are linked in.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CMakeTable {
+    /// The project's directory: where its `CMakeLists.txt` is.
+    pub dir: PathBuf,
+    /// Its options, each `NAME=value`, passed as `-DNAME=value`.
+    pub options: Vec<String>,
+    /// The targets to build; all of them if none.
+    pub targets: Vec<String>,
+    /// The static libraries it makes that are linked in, by name (`crypto`).
+    pub link: Vec<String>,
 }
 
 /// A problem reading a project: a manifest that is wrong, or a file that cannot be read.
@@ -374,7 +393,7 @@ impl Loader {
         for t in m.tables {
             if !matches!(
                 t.name.as_str(),
-                "" | "mod" | "lib" | "exe" | "dependencies" | "c" | "c.fetch"
+                "" | "mod" | "lib" | "exe" | "dependencies" | "c" | "c.fetch" | "c.cmake"
             ) {
                 self.problem(
                     "E0704",
@@ -451,8 +470,19 @@ impl Loader {
 
     /// `[c]`: the mod's C code (`ffi.c.1`), its paths relative to the manifest's directory.
     fn c_table(&mut self, m: &Manifest, dir: &Path) -> Option<CTable> {
-        let t = m.table("c")?;
+        if m.table("c").is_none() && m.table("c.cmake").is_none() {
+            return None;
+        }
+        let empty = Table {
+            name: "c".to_string(),
+            array: false,
+            range: 0..0,
+            pairs: Vec::new(),
+        };
+        let t = m.table("c").unwrap_or(&empty);
         let mut c = CTable::default();
+        let mut lib_dirs: Vec<PathBuf> = Vec::new();
+        let mut static_names: Vec<String> = Vec::new();
         // The fetched source's root, which `{src}` names in its paths (`ffi.c.1`).
         let src = self.c_fetch(m, dir);
         let path = |s: &str| -> Option<PathBuf> {
@@ -535,6 +565,8 @@ impl Loader {
                     }
                 }
                 "include" => c.include.extend(items.iter().filter_map(|s| path(s))),
+                "lib_dirs" => lib_dirs.extend(items.iter().filter_map(|s| path(s))),
+                "static_libs" => static_names.extend(items.iter().cloned()),
                 "defines" => c.defines.extend(items.iter().cloned()),
                 "libs" => c.libs.extend(items.iter().cloned()),
                 k => self.problem(
@@ -543,10 +575,60 @@ impl Loader {
                     m.text,
                     p.range.clone(),
                     format!(
-                        "`[c]` has no `{k}`: it has `sources`, `include`, `defines` and `libs`"
+                        "`[c]` has no `{k}`: it has `sources`, `include`, `defines`, `libs`, \
+                         `lib_dirs` and `static_libs`"
                     ),
                 ),
             }
+        }
+        // Each prebuilt static library, found in `lib_dirs` by its platform's name.
+        for n in static_names {
+            let file = if cfg!(windows) {
+                format!("{n}.lib")
+            } else {
+                format!("lib{n}.a")
+            };
+            match lib_dirs.iter().map(|d| d.join(&file)).find(|p| p.is_file()) {
+                Some(p) => c.static_libs.push(p),
+                None => self.problem(
+                    "E0704",
+                    m.path,
+                    m.text,
+                    t.range.clone(),
+                    format!("there is no `{file}` in `lib_dirs`"),
+                ),
+            }
+        }
+        if let Some(cm) = m.table("c.cmake") {
+            let mut table = CMakeTable::default();
+            for p in &cm.pairs {
+                match (p.key.as_str(), &p.value) {
+                    ("dir", Value::Str(s)) => table.dir = path(s).unwrap_or_default(),
+                    ("options", Value::Array(xs)) => table.options = xs.clone(),
+                    ("targets", Value::Array(xs)) => table.targets = xs.clone(),
+                    ("link", Value::Array(xs)) => table.link = xs.clone(),
+                    (k, _) => self.problem(
+                        "E0704",
+                        m.path,
+                        m.text,
+                        p.range.clone(),
+                        format!(
+                            "`[c.cmake]` has `dir` (a string), and `options`, `targets` and \
+                             `link` (lists of strings): not `{k}` as written"
+                        ),
+                    ),
+                }
+            }
+            if !table.dir.join("CMakeLists.txt").is_file() {
+                self.problem(
+                    "E0704",
+                    m.path,
+                    m.text,
+                    cm.range.clone(),
+                    format!("there is no `CMakeLists.txt` in `{}`", table.dir.display()),
+                );
+            }
+            c.cmake = Some(table);
         }
         Some(c)
     }

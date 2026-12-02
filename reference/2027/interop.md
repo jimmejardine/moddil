@@ -110,7 +110,12 @@ not in the repository: a `.tar.gz` archive's `url` (`https://`, `http://`, `file
 beside the manifest), its `sha256`, which must match, and `strip`, the archive's top directory.
 The first build fetches and unpacks it into the per-user cache (`MODDIL_CACHE`, else the system's
 cache directory), and `{src}` at the start of a `[c]` path names its root; `moddil fetch` fetches
-ahead.
+ahead. A `[c.cmake]` table builds a CMake project with its own `CMakeLists.txt`: `dir` (where it
+is), `options` (each `NAME=value`), `targets` (those to build; all if none) and `link` (the static
+libraries it makes that are linked in, by name). It is built once into the cache, as a release,
+position-independent, and on Windows with the DLL C runtime, as the rest of the program is.
+`[c] static_libs` names static libraries built already, found in `lib_dirs`; both kinds are
+linked in as the mod's own C code is.
 
 **ffi.native.1** C functions run in native code and on the MIR interpreter. On the interpreter a
 pointer argument's value (and the rest of the array it points into) is copied into C's layout for

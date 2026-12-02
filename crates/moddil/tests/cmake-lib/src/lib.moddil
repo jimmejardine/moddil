@@ -1,0 +1,16 @@
+//! A C library built by CMake, called from Moddil.
+
+extern "C" {
+    fn geometry_area(w: int, h: int) -> int;
+}
+
+/// A rectangle's area, as the C library gives it.
+pub fn area(w: int, h: int) -> int {
+    unsafe("geometry_area takes two numbers and reads nothing else") {
+        geometry_area(w, h)
+    }
+}
+
+test "C built by CMake, with the option the manifest gives" {
+    area(6, 7)  // => 126
+}

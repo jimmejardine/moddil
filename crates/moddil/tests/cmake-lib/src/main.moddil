@@ -1,0 +1,7 @@
+// A program over the CMake-built library: `moddil build` links it in.
+
+use mod::area;
+
+fn main() -> int {
+    area(2, 3)
+}

@@ -372,21 +372,8 @@ Cryptography comes from a validated C library through the C ABI, not rewritten i
 Moddil inherits its FIPS validation, audits and security fixes; P71 and P72 are the core, the
 prelude's `Secret` and P74 make using it safe, P75 is its first large consumer (Hashiverse needs it).
 
-**P71. Building a real C library** (`crates/project`, `crates/ffi`, `crates/moddil`; L).
-`moddil.toml` has only `[c] sources/include/defines/libs`, C sources compiled by the system's
-compiler: a CMake project with assembly, as aws-lc is, can be neither built nor linked by a mod,
-and a large source cannot be vendored as zlib's is. Decided: a library's source is **fetched by
-URL and pinned by SHA-256** into a per-user cache (`[c.fetch] url, sha256, strip`, with `{src}` for
-its root in `[c]` paths), and a CMake project is built with **its own `CMakeLists.txt`**, run by
-moddil (`[c.cmake] dir, options, targets, link, include`): CMake picks each platform's sources and
-assembly; moddil passes only what must agree with how it links (Release, PIC, the `/MD` CRT, the
-target), and makes the JIT's shared library from the static ones. Left:
-- **CMake and prebuilt libraries** (`crates/ffi`, `crates/moddil` link; L): `[c.cmake]`, keyed by
-  the archive's hash, the options, the target and the compiler; `[c] lib_dirs` and `static_libs`;
-  a small CMake library fixture called from a mod on every OS; CI keeps the cache.
-
 **P72. `moddil/crypto` over aws-lc** (`mods/aws-lc`, `mods/crypto`; L). Two mods: `moddil/aws-lc`
-builds it (P71's `[c.fetch]` of a pinned release and `[c.cmake]`) and holds its raw `extern "C"`
+builds it (`[c.fetch]` of a pinned release and `[c.cmake]`, `ffi.c.1`) and holds its raw `extern "C"`
 bindings and a small C shim, with the `unsafe` capability, and TLS (P75) reuses it;
 `moddil/crypto` is the typed API over it. aws-lc: FIPS 140-3 validated, BoringSSL's
 API, and the post-quantum ML-KEM and ML-DSA already in it. A typed Moddil API over it: hashes
@@ -397,7 +384,6 @@ P-384), RSA (verifying, and for interop), ML-KEM-768 and ML-DSA-65; keys are own
 Wycheproof's and NIST's vectors. The pure-Moddil SHA-2 and BLAKE3 stay as `crypto::portable`, for
 WASM and the reference interpreter. First without assembly (portable C: no NASM or Go here), then
 with it, then its FIPS build (which needs Go) with its own self-tests, each a step of this item.
-Needs P71.
 
 **P74. A real CSPRNG** (`crates/os`, `mods/rand`, `mods/runtime`; M). `moddil_os::random()` is
 SipHash over a counter, `Rand` has no byte fill, and `below` has modulo bias. The `Entropy` root

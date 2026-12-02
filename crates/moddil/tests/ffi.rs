@@ -130,3 +130,132 @@ fn c_calls_the_library(static_lib: bool) {
         assert!(!dir.join("cabi.dll").exists() && !dir.join("libcabi.so").exists());
     }
 }
+
+/// A C library CMake builds (`ffi.c.1`, `[c.cmake]`) is linked into what `moddil build` makes: the
+/// program's result is the library's.
+#[test]
+fn a_cmake_library_is_linked_in() {
+    runtime::ensure();
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cmake-lib");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a directory");
+    let exe = dir.join(if cfg!(windows) { "area.exe" } else { "area" });
+    let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+        .arg("build")
+        .arg(repo.join("crates/moddil/tests/cmake-lib"))
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .expect("moddil runs");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if stderr.contains("the runtime library") {
+        eprintln!("skipped: {stderr}");
+        return;
+    }
+    assert!(out.status.success(), "{stderr}");
+    let run = Command::new(&exe).output().expect("the program runs");
+    // `main`'s result: 2 * 3, times the scale of 3 the manifest configures.
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "18");
+}
+
+/// A static library built already (`[c] lib_dirs` and `static_libs`, `ffi.c.1`) is linked in:
+/// the fixture's library, built here by CMake directly, called from a mod that names it.
+#[test]
+fn a_prebuilt_static_library_is_linked_in() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("prebuilt");
+    let _ = std::fs::remove_dir_all(&dir);
+    let build = dir.join("build");
+    let cmake = |args: &[&std::ffi::OsStr]| {
+        let out = Command::new("cmake").args(args).output();
+        match out {
+            Ok(o) => {
+                let stderr = String::from_utf8_lossy(&o.stderr);
+                assert!(o.status.success(), "{stderr}");
+                true
+            }
+            Err(e) => {
+                eprintln!("skipped: no cmake ({e})");
+                false
+            }
+        }
+    };
+    let src = repo.join("crates/moddil/tests/cmake-lib/geometry");
+    let mut configure: Vec<&std::ffi::OsStr> = vec!["-S".as_ref(), src.as_os_str()];
+    configure.extend([
+        "-B".as_ref(),
+        build.as_os_str(),
+        "-DGEOMETRY_SCALE=5".as_ref(),
+    ]);
+    if cfg!(windows) {
+        configure.push("-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL".as_ref());
+        configure.push("-DCMAKE_POLICY_DEFAULT_CMP0091=NEW".as_ref());
+    }
+    configure.push("-DCMAKE_POSITION_INDEPENDENT_CODE=ON".as_ref());
+    if !cmake(&configure) {
+        return;
+    }
+    let target: Vec<&std::ffi::OsStr> = vec![
+        "--build".as_ref(),
+        build.as_os_str(),
+        "--config".as_ref(),
+        "Release".as_ref(),
+        "--target".as_ref(),
+        "geometry".as_ref(),
+    ];
+    assert!(cmake(&target));
+    // Where the generator put it: `Release/` under a multi-configuration one.
+    let file = if cfg!(windows) {
+        "geometry.lib"
+    } else {
+        "libgeometry.a"
+    };
+    let lib_dir = [build.join("Release"), build.clone()]
+        .into_iter()
+        .find(|d| d.join(file).is_file())
+        .expect("the built library");
+    let m = dir.join("app");
+    std::fs::create_dir_all(m.join("src")).expect("a directory");
+    let lib_dir = lib_dir.display().to_string().replace('\\', "/");
+    std::fs::write(
+        m.join("moddil.toml"),
+        format!(
+            "[mod]
+name = \"app\"
+edition = \"2027\"
+capabilities = [\"unsafe\"]
+
+[c]
+             lib_dirs = [\"{lib_dir}\"]
+static_libs = [\"geometry\"]
+"
+        ),
+    )
+    .expect("written");
+    std::fs::write(
+        m.join("src/lib.moddil"),
+        "extern \"C\" {
+    fn geometry_area(w: int, h: int) -> int;
+}
+
+         test \"a prebuilt library\" {
+    unsafe(\"two numbers\") {
+                 geometry_area(2, 3)
+    }  // => 30
+}
+",
+    )
+    .expect("written");
+    let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+        .arg("test")
+        .arg(&m)
+        .output()
+        .expect("moddil runs");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && stdout.contains("1 passed"),
+        "{stdout}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

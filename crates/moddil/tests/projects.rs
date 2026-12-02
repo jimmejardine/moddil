@@ -121,6 +121,7 @@ macro_rules! c_projects {
 c_projects! {
     cabi => "examples/cabi",
     zlib => "examples/zlib",
+    cmake_lib => "crates/moddil/tests/cmake-lib",
 }
 
 projects! {
@@ -203,7 +204,11 @@ fn every_project_has_a_test() {
         .map(|p| p.to_string())
         .collect();
     let missing: Vec<&String> = found.iter().filter(|p| !listed.contains(p)).collect();
-    let gone: Vec<&String> = listed.iter().filter(|p| !found.contains(p)).collect();
+    // A fixture of the tests' own (`crates/…`) is listed without being found.
+    let gone: Vec<&String> = listed
+        .iter()
+        .filter(|p| !found.contains(p) && !p.starts_with("crates/"))
+        .collect();
     assert!(
         missing.is_empty() && gone.is_empty(),
         "add {missing:?} to, and remove {gone:?} from, the `projects!` list in projects.rs"

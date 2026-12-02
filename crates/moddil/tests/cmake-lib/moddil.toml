@@ -1,0 +1,15 @@
+# A mod calling a small C library that CMake builds (`ffi.c.1`): its own `CMakeLists.txt`, run by
+# moddil into the cache; `geometry` is linked in, `unused` is never built.
+[mod]
+name = "cmake_lib"
+edition = "2027"
+capabilities = ["unsafe"]
+
+[c.cmake]
+dir = "geometry"
+options = ["GEOMETRY_SCALE=3"]
+targets = ["geometry"]
+link = ["geometry"]
+
+[[exe]]
+main = "src/main.moddil"

@@ -516,6 +516,13 @@ fn c_code(
                 .collect(),
             libs: c.libs.clone(),
             shared: true,
+            static_libs: c.static_libs.clone(),
+            cmake: c.cmake.as_ref().map(|t| moddil_ffi::CMake {
+                dir: t.dir.clone(),
+                options: t.options.clone(),
+                targets: t.targets.clone(),
+                link: t.link.clone(),
+            }),
         };
         let name = if m.name.is_empty() { "c" } else { &m.name };
         let dir = moddil_project::cache_dir().join("c");
@@ -1103,6 +1110,8 @@ fn build_wheel(
         defines: Vec::new(),
         libs: Vec::new(),
         shared: false,
+        static_libs: Vec::new(),
+        cmake: None,
     };
     let glue = moddil_ffi::build(&spec, &format!("{name}_glue"), &build, &[])
         .map_err(|why| format!("compiling the Python glue: {why}"))?;

@@ -151,7 +151,9 @@ pub(crate) fn archive_library(
     std::fs::write(&obj, object).map_err(|e| format!("writing {}: {e}", obj.display()))?;
     let _ = std::fs::remove_file(&out);
     let inputs: Vec<&Path> = std::iter::once(lib.as_path())
-        .chain(c.iter().map(|b| b.static_lib.as_path()))
+        .chain(c.iter().flat_map(|b| {
+            std::iter::once(b.static_lib.as_path()).chain(b.more_libs.iter().map(PathBuf::as_path))
+        }))
         .collect();
     let o = if cfg!(windows) {
         let target = format!("{}-pc-windows-msvc", std::env::consts::ARCH);
@@ -335,6 +337,7 @@ fn lib_arg(l: &str) -> String {
 fn c_libs(cmd: &mut Command, c: &[moddil_ffi::Built]) {
     for b in c {
         cmd.arg(&b.static_lib);
+        cmd.args(&b.more_libs);
         for l in &b.libs {
             cmd.arg(lib_arg(l));
         }
