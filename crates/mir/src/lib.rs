@@ -20,10 +20,12 @@ mod convert;
 mod linear;
 mod ownership;
 mod pretty;
+mod reach;
 mod sized;
 
 pub use build::{mir, mir_of_sound_body};
 pub use ownership::{borrowck, diagnostics, has_errors};
+pub use reach::reaches_c;
 
 /// A local: `_0` is the return value, `_1` to `_n` the arguments, then named locals and
 /// temporaries.

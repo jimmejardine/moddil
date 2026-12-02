@@ -35,6 +35,9 @@ pub struct CMake {
     pub targets: Vec<String>,
     /// The static libraries it makes that are linked in, by name.
     pub link: Vec<String>,
+    /// For a project in a fetched source, the archive's SHA-256: its build's key, in place of
+    /// its files, which its own build may write to.
+    pub pinned: Option<String>,
 }
 
 /// What [`build`] makes.
@@ -283,7 +286,13 @@ fn cmake(cm: &CMake, name: &str, out: &Path) -> Result<Vec<PathBuf>, String> {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     fnv(&mut h, b"moddil-cmake 1");
     fnv(&mut h, TARGET.as_bytes());
-    tree(&cm.dir, &mut h);
+    match &cm.pinned {
+        Some(sha) => {
+            fnv(&mut h, sha.as_bytes());
+            fnv(&mut h, cm.dir.to_string_lossy().as_bytes());
+        }
+        None => tree(&cm.dir, &mut h),
+    }
     for o in cm.options.iter().chain(&cm.targets).chain(&cm.link) {
         fnv(&mut h, o.as_bytes());
     }

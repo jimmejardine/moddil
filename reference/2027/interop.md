@@ -120,8 +120,9 @@ linked in as the mod's own C code is.
 **ffi.native.1** C functions run in native code and on the MIR interpreter. On the interpreter a
 pointer argument's value (and the rest of the array it points into) is copied into C's layout for
 the call and back after it; a pointer C gives is kept as its address (**ffi.native.2**). WASM does
-not run C yet: building or testing a program that calls C as WASM is an error, and the reference
-interpreter does not run it.
+not run C yet: building or testing a program as WASM is an error when its `main`, its tests or
+its exports may reach a call of a C function (one its mods only declare does not stop it), and the
+reference interpreter does not run it.
 
 **ffi.native.2** On the MIR interpreter, a pointer C gives is read and written through as in
 native code, in C's layout: what it points to, its fields, and the values after it. A Moddil

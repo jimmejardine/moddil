@@ -259,3 +259,46 @@ static_libs = [\"geometry\"]
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+/// As WASM (`ffi.native.1`), a program is refused only when it may reach a C function: one its
+/// mod declares but its tests never call does not stop it.
+#[test]
+fn wasm_refuses_only_c_it_reaches() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("declared-c");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("src")).expect("a directory");
+    std::fs::write(
+        dir.join("moddil.toml"),
+        "[mod]\nname = \"declared\"\nedition = \"2027\"\ncapabilities = [\"unsafe\"]\n",
+    )
+    .expect("written");
+    let lib = |test: &str| {
+        format!(
+            "extern \"C\" {{\n    fn abs(x: i32) -> i32;\n}}\n\n\
+             pub fn native_abs(x: i32) -> i32 {{\n    unsafe(\"abs reads nothing\") {{\n        \
+             abs(x)\n    }}\n}}\n\n\
+             pub fn portable_abs(x: i32) -> i32 {{\n    if x < 0 {{ -x }} else {{ x }}\n}}\n\n\
+             test \"abs\" {{\n    {test}(-3)  // => 3\n}}\n"
+        )
+    };
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_moddil"))
+            .args(["test", "--wasm"])
+            .arg(&dir)
+            .output()
+            .expect("moddil runs")
+    };
+    std::fs::write(dir.join("src/lib.moddil"), lib("portable_abs")).expect("written");
+    let out = run();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success() && stdout.contains("1 passed"),
+        "{stdout}{stderr}"
+    );
+    std::fs::write(dir.join("src/lib.moddil"), lib("native_abs")).expect("written");
+    let out = run();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+    assert!(stderr.contains("calls C (`abs`)"), "{stderr}");
+}

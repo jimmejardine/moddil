@@ -126,6 +126,9 @@ pub struct CMakeTable {
     pub targets: Vec<String>,
     /// The static libraries it makes that are linked in, by name (`crypto`).
     pub link: Vec<String>,
+    /// For a project in a fetched source (`dir` under `{src}`): the archive's SHA-256, which
+    /// keys its build in place of its files.
+    pub pinned: Option<String>,
 }
 
 /// A problem reading a project: a manifest that is wrong, or a file that cannot be read.
@@ -484,7 +487,8 @@ impl Loader {
         let mut lib_dirs: Vec<PathBuf> = Vec::new();
         let mut static_names: Vec<String> = Vec::new();
         // The fetched source's root, which `{src}` names in its paths (`ffi.c.1`).
-        let src = self.c_fetch(m, dir);
+        let fetched = self.c_fetch(m, dir);
+        let src = fetched.as_ref().map(|(r, _)| r.clone());
         let path = |s: &str| -> Option<PathBuf> {
             match s.strip_prefix("{src}") {
                 Some(rest) => src
@@ -603,7 +607,12 @@ impl Loader {
             let mut table = CMakeTable::default();
             for p in &cm.pairs {
                 match (p.key.as_str(), &p.value) {
-                    ("dir", Value::Str(s)) => table.dir = path(s).unwrap_or_default(),
+                    ("dir", Value::Str(s)) => {
+                        table.dir = path(s).unwrap_or_default();
+                        if s.starts_with("{src}") {
+                            table.pinned = fetched.as_ref().map(|(_, sha)| sha.clone());
+                        }
+                    }
                     ("options", Value::Array(xs)) => table.options = xs.clone(),
                     ("targets", Value::Array(xs)) => table.targets = xs.clone(),
                     ("link", Value::Array(xs)) => table.link = xs.clone(),
@@ -637,7 +646,7 @@ impl Loader {
     /// beside the manifest, `sha256` and the archive's top directory, `strip`), fetched into the
     /// cache the first time; `None` if
     /// there is none, or it could not be fetched (a problem says why).
-    fn c_fetch(&mut self, m: &Manifest, dir: &Path) -> Option<PathBuf> {
+    fn c_fetch(&mut self, m: &Manifest, dir: &Path) -> Option<(PathBuf, String)> {
         let t = m.table("c.fetch")?;
         let (mut url, mut sha, mut strip) = (None, None, String::new());
         for p in &t.pairs {
@@ -675,7 +684,7 @@ impl Loader {
             format!("file:///{}", at.trim_start_matches('/'))
         };
         match fetch::source(&url, &sha, &strip) {
-            Ok(root) => Some(root),
+            Ok(root) => Some((root, sha.to_ascii_lowercase())),
             Err(why) => {
                 self.problem("E0704", m.path, m.text, t.range.clone(), why);
                 None

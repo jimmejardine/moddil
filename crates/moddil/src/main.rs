@@ -366,11 +366,12 @@ fn main() -> ExitCode {
             | Command::Test { wasm: true, .. }
             | Command::Build { wasm: true, .. }
     );
-    if wasm && let Some(f) = items.fns.iter().find(|f| f.foreign) {
+    // Only one it reaches stops it: a C function its dependencies declare but it never calls
+    // does not.
+    if wasm && let Some(f) = moddil_mir::reaches_c(&db, program) {
         eprintln!(
-            "moddil: {name} calls C (`{}`), which runs only in native code and on the MIR \
-             interpreter, not as WebAssembly yet",
-            f.name
+            "moddil: {name} calls C (`{f}`), which runs only in native code and on the MIR \
+             interpreter, not as WebAssembly yet"
         );
         return ExitCode::FAILURE;
     }
@@ -522,6 +523,7 @@ fn c_code(
                 options: t.options.clone(),
                 targets: t.targets.clone(),
                 link: t.link.clone(),
+                pinned: t.pinned.clone(),
             }),
         };
         let name = if m.name.is_empty() { "c" } else { &m.name };
