@@ -111,6 +111,8 @@ thread_local! {
     pub(crate) static TRACES_ASIDE: RefCell<Vec<Trace>> = const { RefCell::new(Vec::new()) };
     /// The suppressed errors of this thread's task's running `catch` arms, innermost last.
     pub(crate) static CAUGHT: RefCell<Vec<Vec<Kept>>> = const { RefCell::new(Vec::new()) };
+    /// The notes of this thread's task's running `catch` arms' errors, innermost last.
+    pub(crate) static CAUGHT_NOTES: RefCell<Vec<Vec<Box<str>>>> = const { RefCell::new(Vec::new()) };
 }
 
 /// The trace of an error being raised (`err.trace.1`): the sites where it was raised and passed
@@ -250,6 +252,7 @@ pub(crate) struct TaskLocals {
     trace: Trace,
     aside: Vec<Trace>,
     caught: Vec<Vec<Kept>>,
+    caught_notes: Vec<Vec<Box<str>>>,
 }
 
 /// The running task's [`TaskLocals`], taken from its thread.
@@ -262,6 +265,7 @@ pub(crate) fn save_locals() -> TaskLocals {
         trace: TRACE.with(|t| std::mem::take(&mut *t.borrow_mut())),
         aside: TRACES_ASIDE.with(|t| std::mem::take(&mut *t.borrow_mut())),
         caught: CAUGHT.with(|t| std::mem::take(&mut *t.borrow_mut())),
+        caught_notes: CAUGHT_NOTES.with(|t| std::mem::take(&mut *t.borrow_mut())),
     }
 }
 
@@ -274,6 +278,7 @@ pub(crate) fn restore_locals(l: TaskLocals) {
     TRACE.with(|t| *t.borrow_mut() = l.trace);
     TRACES_ASIDE.with(|t| *t.borrow_mut() = l.aside);
     CAUGHT.with(|t| *t.borrow_mut() = l.caught);
+    CAUGHT_NOTES.with(|t| *t.borrow_mut() = l.caught_notes);
 }
 
 /// Counts `n` more allocations not yet freed (fewer, if negative), unless they are a `const`

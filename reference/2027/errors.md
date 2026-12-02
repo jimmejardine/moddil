@@ -84,7 +84,12 @@ trace is the task's, not part of the error's value: a new error starts it again,
 handled (by a `catch` arm, or as a `try` block's `Err`) leaves it empty, so an error the runtime
 gives begins at the `?` that passes it on. An error another task fails with goes on with that
 task's trace, and the errors suppressed with it: in the task that joins it, and in the one whose
-scope it fails. An `errdefer` block's own
+scope it fails.
+
+**err.trace.2** `Error`'s `e.notes()` (**err.suppressed.2**) gives the notes of the trace of the
+error the innermost `catch` arm running caught, as a `Vec<&str>` in the order of the trace
+(nearest where it was raised first), as `e.suppressed()` gives its suppressed errors: none outside
+a `catch` arm, and none for a suppressed error. An `errdefer` block's own
 errors do not touch the trace of the error going on. An error that leaves a test is reported with
 its trace, innermost first, in every build.
 

@@ -62,6 +62,8 @@ struct Machine<'p> {
     suppressed: Vec<Value>,
     /// The suppressed errors of the running `catch` arms, innermost last: where each is kept.
     caught: Vec<Vec<Pointer>>,
+    /// The notes of the running `catch` arms' errors (`err.trace.1`), innermost last.
+    caught_notes: Vec<Vec<String>>,
     /// For each call being run, innermost last: the values its postconditions' `old(e)` calls
     /// stand for, by the call's range.
     olds: Vec<HashMap<TextRange, Value>>,
@@ -162,6 +164,7 @@ impl<'p> Machine<'p> {
             trace: Vec::new(),
             suppressed: Vec::new(),
             caught: Vec::new(),
+            caught_notes: Vec::new(),
             olds: Vec::new(),
             nodes: HashMap::new(),
             reflected: Vec::new(),

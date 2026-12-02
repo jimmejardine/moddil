@@ -91,6 +91,24 @@ impl Machine<'_> {
                 };
                 Value::Int(n as i64)
             }
+            "__note_count" => {
+                let kept = matches!(&args[0], Value::Ref(p, _)
+                    if self.caught.iter().flatten().any(|k| k == p));
+                let n = if kept {
+                    0
+                } else {
+                    self.caught_notes.last().map_or(0, Vec::len)
+                };
+                Value::Int(n as i64)
+            }
+            "__note_at" => {
+                let i = match &args[0] {
+                    Value::Int(i) => *i as usize,
+                    _ => 0,
+                };
+                let n = &self.caught_notes.last().expect("a `catch` arm")[i];
+                Value::Str(n.as_str().into())
+            }
             "__suppressed_at" => {
                 let i = match &args[0] {
                     Value::Int(i) => *i as usize,

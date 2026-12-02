@@ -359,6 +359,8 @@ const TASK_FNS: &[(&str, &[char], Option<char>)] = &[
     ("catch_end", &[], None),
     ("suppressed_count", &['p'], Some('w')),
     ("suppressed_at", &['w', 'p'], None),
+    ("note_count", &['p'], Some('w')),
+    ("note_at", &['w', 'p'], None),
     ("park", &['p', 'w', 's', 'b'], Some('b')),
     ("unpark", &['p', 'w'], Some('w')),
     ("stop_requested", &['s', 'b'], Some('b')),
@@ -5386,12 +5388,12 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 self.task_call(op, &[a]);
                 Ok(())
             }
-            "suppressed_count" => {
+            "suppressed_count" | "note_count" => {
                 let of = self.value(&args[0])?;
                 let n = self.task_call(op, &[of]).expect("a count");
                 self.write(d, Val::Scalar(n))
             }
-            "suppressed_at" => {
+            "suppressed_at" | "note_at" => {
                 let i = self.value(&args[0])?;
                 let a = self.addr_of(d)?;
                 self.task_call(op, &[i, a]);

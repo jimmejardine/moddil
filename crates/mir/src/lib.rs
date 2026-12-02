@@ -757,6 +757,8 @@ pub fn runtime_op(items: &moddil_sema::ItemTree, f: u32) -> Option<&'static str>
         ("", "__catch_end") => "catch_end",
         ("", "__suppressed_count") => "suppressed_count",
         ("", "__suppressed_at") => "suppressed_at",
+        ("", "__note_count") => "note_count",
+        ("", "__note_at") => "note_at",
         ("", "__logger_pop") => "logger_pop",
         ("", "__logger_top") => "logger_top",
         ("", "__raw_alloc") => "raw_alloc",

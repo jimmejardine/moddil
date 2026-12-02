@@ -48,6 +48,8 @@ struct Machine<'a> {
     sup_values: std::collections::HashMap<usize, Vec<Vec<Suppressed>>>,
     /// Each task's running `catch` arms' suppressed errors, innermost last.
     caught: std::collections::HashMap<usize, Vec<Vec<Suppressed>>>,
+    /// Each task's running `catch` arms' errors' notes (`err.trace.1`), innermost last.
+    caught_notes: std::collections::HashMap<usize, Vec<Vec<String>>>,
     /// Each task's stack of loggers (`obs.log.2`), innermost last.
     loggers: std::collections::HashMap<usize, Vec<Value>>,
 }
@@ -170,6 +172,7 @@ pub(crate) fn run_typed(
         traces: std::collections::HashMap::new(),
         sup_values: std::collections::HashMap::new(),
         caught: std::collections::HashMap::new(),
+        caught_notes: std::collections::HashMap::new(),
         loggers: std::collections::HashMap::new(),
     };
     m.run_to_end(observer)
@@ -208,6 +211,7 @@ pub(crate) fn run_frozen(
         traces: std::collections::HashMap::new(),
         sup_values: std::collections::HashMap::new(),
         caught: std::collections::HashMap::new(),
+        caught_notes: std::collections::HashMap::new(),
         loggers: std::collections::HashMap::new(),
     };
     let v = m.run_to_end(&mut |_, _, _| {})?;
@@ -325,9 +329,17 @@ impl<'a> Machine<'a> {
         Some(match name {
             // The arm takes the error's suppressed errors.
             "catch_begin" => {
-                let (_, frames) = self.frames();
+                let (traces, frames) = self.frames();
+                let notes: Vec<String> = traces
+                    .last()
+                    .expect("a trace")
+                    .steps
+                    .iter()
+                    .filter_map(|s| s.note.clone())
+                    .collect();
                 let taken = std::mem::take(frames.last_mut().expect("a frame"));
                 self.caught.entry(me).or_default().push(taken);
+                self.caught_notes.entry(me).or_default().push(notes);
                 Value::Unit
             }
             "catch_end" => {
@@ -336,8 +348,34 @@ impl<'a> Machine<'a> {
                     .get_mut(&me)
                     .and_then(Vec::pop)
                     .unwrap_or_default();
+                self.caught_notes.get_mut(&me).and_then(Vec::pop);
                 self.drop_suppressed(gone);
                 Value::Unit
+            }
+            "note_count" => {
+                let of = match &values[0] {
+                    Value::Ref(p, _) | Value::Dyn(p, ..) => Some(p),
+                    _ => None,
+                };
+                let kept = of.is_some_and(|p| {
+                    self.caught
+                        .get(&me)
+                        .is_some_and(|f| f.iter().flatten().any(|s| s.ptr == *p))
+                });
+                let n = if kept {
+                    0
+                } else {
+                    self.caught_notes
+                        .get(&me)
+                        .and_then(|c| c.last())
+                        .map_or(0, Vec::len)
+                };
+                Value::Int(n as i64)
+            }
+            "note_at" => {
+                let i = values[0].as_int() as usize;
+                let n = &self.caught_notes[&me].last().expect("a `catch` arm")[i];
+                Value::Str(n.as_str().into())
             }
             "suppressed_count" => {
                 let frames = self.caught.get(&me);

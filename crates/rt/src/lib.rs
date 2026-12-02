@@ -219,8 +219,13 @@ pub unsafe extern "C" fn suppressed(data: *mut u8, size: u64, align: u64, glue: 
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_catch_begin")]
 pub extern "C" fn catch_begin() {
-    let taken = run::TRACE.with(|t| std::mem::take(&mut t.borrow_mut().suppressed));
+    let (taken, notes) = run::TRACE.with(|t| {
+        let mut t = t.borrow_mut();
+        let notes: Vec<Box<str>> = t.steps.iter().filter_map(|(_, n)| n.clone()).collect();
+        (std::mem::take(&mut t.suppressed), notes)
+    });
     run::CAUGHT.with(|c| c.borrow_mut().push(taken));
+    run::CAUGHT_NOTES.with(|c| c.borrow_mut().push(notes));
 }
 
 /// `__catch_end`: the innermost `catch` arm is left, and its suppressed errors dropped.
@@ -228,7 +233,46 @@ pub extern "C" fn catch_begin() {
 #[unsafe(export_name = "moddil_rt_catch_end")]
 pub extern "C" fn catch_end() {
     let gone = run::CAUGHT.with(|c| c.borrow_mut().pop());
+    run::CAUGHT_NOTES.with(|c| c.borrow_mut().pop());
     drop(gone);
+}
+
+/// `__note_count`: how many notes the innermost `catch` arm's error's trace has, asked of the
+/// error at `of`: none if it is one of the suppressed errors (`err.trace.1`).
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_note_count")]
+pub extern "C" fn note_count(of: *const u8) -> u64 {
+    let kept = run::CAUGHT.with(|c| {
+        c.borrow()
+            .iter()
+            .flatten()
+            .any(|k| k.value().cast_const() == of)
+    });
+    if kept {
+        return 0;
+    }
+    run::CAUGHT_NOTES.with(|c| c.borrow().last().map_or(0, Vec::len) as u64)
+}
+
+/// `__note_at`: the innermost `catch` arm's error's note `i`, as a `&str` at `out` (its address
+/// and length, each a pointer's width).
+///
+/// # Safety
+///
+/// `out` has room for two words; `i` is less than [`note_count`].
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_note_at")]
+pub unsafe extern "C" fn note_at(i: u64, out: *mut usize) {
+    let (p, n) = run::CAUGHT_NOTES.with(|c| {
+        let c = c.borrow();
+        let s = &c.last().expect("a `catch` arm")[i as usize];
+        (s.as_ptr() as usize, s.len())
+    });
+    // SAFETY: as the caller says.
+    unsafe {
+        *out = p;
+        *out.add(1) = n;
+    }
 }
 
 /// `__suppressed_count`: how many errors are suppressed with the innermost `catch` arm's, asked
@@ -587,6 +631,8 @@ pub fn symbols() -> Vec<(&'static str, *const u8)> {
         ("moddil_rt_catch_end", catch_end as *const u8),
         ("moddil_rt_suppressed_count", suppressed_count as *const u8),
         ("moddil_rt_suppressed_at", suppressed_at as *const u8),
+        ("moddil_rt_note_count", note_count as *const u8),
+        ("moddil_rt_note_at", note_at as *const u8),
         ("moddil_rt_escape_lock", escape_lock as *const u8),
         ("moddil_rt_escape_unlock", escape_unlock as *const u8),
         ("moddil_rt_observe", observe as *const u8),

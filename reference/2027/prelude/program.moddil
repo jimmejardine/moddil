@@ -75,6 +75,8 @@ impl ExitCode {
 // errors suppressed with it, which the `catch` arm that caught it has (`err.suppressed.1`).
 trait Error {
     fn suppressed(&self) -> Vec<&dyn Error>;
+    // The notes of its trace (`err.trace.2`).
+    fn notes(&self) -> Vec<&str>;
 }
 
 impl<T> Error for T {
@@ -86,6 +88,20 @@ impl<T> Error for T {
         let mut i = 0;
         while i < n {
             out.push(__suppressed_at(i));
+            i += 1;
+        }
+        out
+    }
+
+    // The notes of the error the innermost `catch` arm running caught (`err.trace.1`), in the
+    // order of its trace: where it was raised first. None outside one, and none for a suppressed
+    // error.
+    fn notes(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = Vec::new();
+        let n = __note_count(self);
+        let mut i = 0;
+        while i < n {
+            out.push(__note_at(i));
             i += 1;
         }
         out
@@ -107,6 +123,14 @@ fn __suppressed_count<T>(of: &T) -> int;
 
 #[intrinsic]
 fn __suppressed_at(i: int) -> &dyn Error;
+
+// How many notes the innermost `catch` arm's error's trace has, asked of the error at `of`, as
+// `__suppressed_count`; and each.
+#[intrinsic]
+fn __note_count<T>(of: &T) -> int;
+
+#[intrinsic]
+fn __note_at(i: int) -> &str;
 
 // The ambient log (`obs.log.1`): write-only, so it needs no effect. Its events go to the
 // innermost `Logger` installed (`obs.log.2`), or else to standard error, with their level.

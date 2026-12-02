@@ -46,8 +46,7 @@ Python teams and backend teams come before the browser
 **P16. Errors and effects** (`crates/mir`, both runtimes, the CLI's reports; L)
 - Suppressed errors reported in full under an error that leaves a test, not by their types
   alone: native code and WASM keep them as values now (`err.suppressed.2`), but the report shows
-  only what their ids name. And `e.notes()` (D16), and `Error` reading its suppressed errors from
-  the error itself rather than from the `catch` arm running.
+  only what their ids name.
 
 **P19. Standard collections** (`mods/collections`, prelude `rc`, `core::collections`; L)
 - `EnumSet`'s bits in the smallest unsigned integer that fits its enum, as `stdlib.md` decides

@@ -1,4 +1,4 @@
-// covers: err.trace.1, err.question.1
+// covers: err.trace.1, err.trace.2, err.question.1
 
 struct NotFound;
 
@@ -90,4 +90,32 @@ fn load_named(name: &str) -> int with fail(NotFound) {
 
 test "a formatted note is evaluated when an error passes" {
     load_named("config")?  //~ error trace
+}
+
+test "a caught error's notes are its trace's, where it was raised first" {
+    let mut got = Vec::new();
+    try {
+        load()? "starting";
+    } catch {
+        e => {
+            for n in e.notes() {
+                got.push(n.to_string());
+            }
+        }
+    }
+    got  // => ["loading the config", "starting"]
+}
+
+test "a formatted note is a note too" {
+    let mut got = Vec::new();
+    try {
+        load_named("data")?;
+    } catch {
+        e => {
+            for n in e.notes() {
+                got.push(n.to_string());
+            }
+        }
+    }
+    got  // => ["loading data"]
 }

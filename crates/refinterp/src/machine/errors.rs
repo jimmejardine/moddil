@@ -190,10 +190,17 @@ impl Machine<'_> {
             let taken: Vec<Value> = std::mem::take(&mut self.suppressed);
             let frame = taken.into_iter().map(|v| self.memory.alloc(v)).collect();
             self.caught.push(frame);
+            let notes = self
+                .trace
+                .iter()
+                .filter_map(|(_, _, n)| n.clone())
+                .collect();
+            self.caught_notes.push(notes);
             self.trace.clear();
             let body = arm.children().filter_map(ast::Expr::cast).last();
             let result = self.eval(&body.expect("an arm's value"));
             self.caught.pop();
+            self.caught_notes.pop();
             return self.exit(mark, result, range);
         }
         // No arm matches: the error goes on.
