@@ -413,6 +413,11 @@ refined type, which decoding checks) is an error (`dist.trust.1`); and `Untruste
 `Secret<T>` decoding for any `Deserialize` `T`, not only `String`, once the
 reference interpreter binds an impl's type parameters in a function with no `self`.
 
+**P98. Per-target code, further** (`crates/syntax`, `crates/mir`, `crates/interp`; M). A const's
+value per target (it is the host's: a const block or item under `if const` evaluated once per
+target the program is built for); `target.family`, `profile` and `Os::Wasi` beside `os` and
+`arch`; `if const` on the target inside a template.
+
 ## Known limits, with no package yet
 - ThreadSanitizer cannot follow tasks yet: on coroutines' stacks it crashes in
   `__tsan_func_entry`, with or without its fiber calls (`__tsan_switch_to_fiber`, tried and left

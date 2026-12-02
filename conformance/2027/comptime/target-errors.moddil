@@ -1,0 +1,14 @@
+// covers: comptime.target.1
+
+fn checked() -> int {
+    if const target.arch == Arch::Wasm32 { "not an int" } else { 1 }  //~ E0201
+}
+
+fn unknown() -> int {
+    if const target.os == Os::Plan9 { 1 } else { 2 }  //~ E1007
+}
+
+fn not_a_target() -> int {
+    let x = true;
+    if const x { 1 } else { 2 }  //~ E1007
+}

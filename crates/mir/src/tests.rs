@@ -4,6 +4,12 @@ use super::*;
 
 /// The MIR of every function and test in `text`, one after another.
 fn dump(text: &str) -> String {
+    dump_for(text, None)
+}
+
+/// [`dump`], as compiled for `target` ([`mir_for`]), or with both branches of each `if const`
+/// on the target ([`mir`]) if none.
+fn dump_for(text: &str, target: Option<moddil_syntax::target::Target>) -> String {
     let db = Database::default();
     let file = Program::single(&db, "t.moddil".to_string(), text.to_string());
     let diagnostics = moddil_sema::diagnostics(&db, file);
@@ -27,7 +33,13 @@ fn dump(text: &str) -> String {
             }
             owners
         })
-        .map(|o| format!("{:?}", mir(&db, o).as_ref().expect("no errors")))
+        .map(|o| {
+            let body = match target {
+                Some(t) => mir_for(&db, o, t),
+                None => mir(&db, o),
+            };
+            format!("{:?}", body.as_ref().expect("no errors"))
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -373,4 +385,41 @@ fn a_padded_hole_written_into_a_sink_makes_no_string() {
     assert!(mir.contains("padded_start"), "{mir}");
     assert!(!mir.contains("String::new"), "{mir}");
     assert!(!mir.contains("push_padded"), "{mir}");
+}
+
+/// `mir_for` decides every `if const` on the target, wherever it is (a tail, a `let`, an `else
+/// if`, nested, in a loop, a closure, a call's argument, without `else`): no `Const::Target` is
+/// left for a backend, whose arms for one are never reached (`comptime.target.1`).
+#[test]
+fn every_if_const_on_the_target_is_decided() {
+    let text = "fn id(x: int) -> int { x }
+                fn f(a: bool) -> int {
+                    let w = if const target.arch == Arch::Wasm32 { 4 } else { 8 };
+                    let mut n = 0;
+                    if const target.os != Os::Browser { n = 1; }
+                    let k = if a { 1 } else if const target.os == Os::Linux || target.os == Os::Macos { 2 } else { 3 };
+                    let c = |y: int| if const !(target.arch == Arch::Wasm32) { y } else { -y };
+                    let mut i = 0;
+                    while i < 2 { if const true && target.arch == Arch::Aarch64 { n += 1; } i += 1; }
+                    id(if const target.os == Os::Windows { if const target.arch == Arch::X86_64 { 5 } else { 6 } } else { 7 }) + w + n + k + c(1)
+                }
+                test \"t\" { if const false { f(true); } else { f(false); } }
+";
+    // Undecided, every condition is there, so both branches are checked.
+    assert!(dump_for(text, None).contains("const target"));
+    for t in [
+        moddil_syntax::target::Target::WASM,
+        moddil_syntax::target::Target::host(),
+        moddil_syntax::target::Target {
+            os: moddil_syntax::target::Os::Windows,
+            arch: moddil_syntax::target::Arch::X86_64,
+        },
+    ] {
+        let decided = dump_for(text, Some(t));
+        assert!(
+            !decided.contains("const target"),
+            "{t:?}:
+{decided}"
+        );
+    }
 }

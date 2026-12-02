@@ -377,7 +377,9 @@ fn main() -> ExitCode {
     );
     // Only one it reaches stops it: a C function its dependencies declare but it never calls
     // does not.
-    if wasm && let Some(f) = moddil_mir::reaches_c(&db, program) {
+    if wasm
+        && let Some(f) = moddil_mir::reaches_c(&db, program, moddil_syntax::target::Target::WASM)
+    {
         eprintln!(
             "moddil: {name} calls C (`{f}`), which runs only in native code and on the MIR \
              interpreter, not as WebAssembly yet"
@@ -507,7 +509,8 @@ fn c_code(
     items: &ItemTree,
 ) -> Result<Vec<moddil_ffi::Built>, String> {
     // Only the mods whose C the program may call: one it never calls is not fetched or built.
-    let reached: std::collections::HashSet<u32> = moddil_mir::reached_c(db, program)
+    let host = moddil_syntax::target::Target::host();
+    let reached: std::collections::HashSet<u32> = moddil_mir::reached_c(db, program, host)
         .into_iter()
         .map(|f| items.mod_of(items.fns[f as usize].module))
         .collect();
@@ -524,7 +527,10 @@ fn c_code(
             .collect();
         // Each part fetched, in order: a later one may name an earlier one's files.
         let mut parts = Vec::new();
-        for part in &m.c {
+        for part in
+            m.c.iter()
+                .filter(|p| p.when.as_ref().is_none_or(|w| w.eval(&host)))
+        {
             let part = part.fetched()?;
             parts.push(ffi_part(&part)?);
         }
@@ -787,9 +793,10 @@ fn test_wasm(
         let name = &t.name;
         match result {
             Ok(()) => {
+                // Its values as on wasm32 (`// => v (on wasm32, w)`).
                 let runner = moddil_syntax::Runner {
                     parallel: false,
-                    wasm32: false,
+                    wasm32: true,
                 };
                 let wrong = wrong_values(files, t, observed, runner);
                 if wrong.is_empty() {

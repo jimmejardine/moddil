@@ -316,7 +316,11 @@ impl Loader {
         let exes = self.exes(&m, dir, index);
         self.module_tree(dir, &src_dir, root.as_deref(), &exes, index);
         let mut deps = Vec::new();
-        for t in tables.iter().filter(|t| t.name == "dependencies") {
+        // Under `when."<pred>".` too: loaded for every target, as every branch of an
+        // `if const` is checked (`comptime.target.1`).
+        for t in tables.iter().filter(|t| {
+            t.name == "dependencies" || when(&t.name).is_some_and(|(_, r)| r == "dependencies")
+        }) {
             for p in &t.pairs {
                 let path = match &p.value {
                     Value::Table(kv) => {
@@ -361,6 +365,21 @@ impl Loader {
     /// capabilities, and its version.
     fn mod_section(&mut self, m: &Manifest) -> ModSection {
         for t in m.tables {
+            // `[when."<pred>".dependencies]` and `[[when."<pred>".c]]`: for the targets the
+            // predicate holds for (`comptime.target.1`).
+            if let Some((pred, rest)) = when(&t.name) {
+                let why = match moddil_syntax::target::Pred::parse(pred) {
+                    Err(why) => Some(why),
+                    Ok(_) if !matches!(rest, "dependencies" | "c") => Some(format!(
+                        "`when.\"…\".` qualifies `dependencies` and `[[c]]` parts, not `{rest}`"
+                    )),
+                    Ok(_) => None,
+                };
+                if let Some(why) = why {
+                    self.problem("E0704", m.path, m.text, t.range.clone(), why);
+                }
+                continue;
+            }
             if !matches!(
                 t.name.as_str(),
                 "" | "mod" | "lib" | "exe" | "dependencies" | "c" | "c.fetch" | "c.cmake"
@@ -455,10 +474,17 @@ impl Loader {
                 );
             }
         }
-        let tables: Vec<&Table> = m
+        let tables: Vec<(&Table, Option<moddil_syntax::target::Pred>)> = m
             .tables
             .iter()
-            .filter(|t| t.name == "c" && t.array)
+            .filter(|t| t.array)
+            .filter_map(|t| match when(&t.name) {
+                Some((pred, "c")) => moddil_syntax::target::Pred::parse(pred)
+                    .ok()
+                    .map(|p| (t, Some(p))),
+                _ if t.name == "c" => Some((t, None)),
+                _ => None,
+            })
             .collect();
         let (parts, problems) = c::parts(&tables, dir);
         for (range, why) in problems {
@@ -651,6 +677,14 @@ impl Manifest<'_> {
     fn table(&self, name: &str) -> Option<&Table> {
         self.tables.iter().find(|t| t.name == name)
     }
+}
+
+/// A table's name qualified by a predicate on the target, `when."<pred>".<rest>`: the
+/// predicate's text and the rest.
+fn when(name: &str) -> Option<(&str, &str)> {
+    let inner = name.strip_prefix("when.\"")?;
+    let (pred, rest) = inner.split_once("\".")?;
+    Some((pred, rest))
 }
 
 /// Whether `a` and `b` are the same file.

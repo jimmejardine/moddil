@@ -183,6 +183,9 @@ pub enum ExprKind {
     Float(String),
     /// `true` or `false`.
     Bool(bool),
+    /// An `if const` condition on the target (`comptime.target.1`): a `bool` known when the
+    /// program is compiled for one, so only one branch is compiled; both are checked.
+    TargetIs(moddil_syntax::target::Pred),
     /// `()`.
     Unit,
     /// A `char` literal.

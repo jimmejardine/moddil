@@ -39,6 +39,62 @@ pub fn mir<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Body> {
     build(db, owner)
 }
 
+/// The MIR of `owner` as compiled for `target` (`comptime.target.1`): each `if const` on the
+/// target decided, its branch not taken left out (its blocks emptied, never reached). [`mir`]
+/// keeps both, so both are checked; every backend runs this.
+#[salsa::tracked(returns(ref))]
+pub fn mir_for<'db>(
+    db: &'db dyn Db,
+    owner: Owner<'db>,
+    target: moddil_syntax::target::Target,
+) -> Option<Body> {
+    let mut body = mir(db, owner).clone()?;
+    decide_targets(&mut body, &target);
+    Some(body)
+}
+
+/// Decides `body`'s `if const` conditions for `target`, and empties the blocks no longer reached.
+pub(crate) fn decide_targets(body: &mut Body, target: &moddil_syntax::target::Target) {
+    if body.targets.is_empty() {
+        return;
+    }
+    let holds: Vec<bool> = body.targets.iter().map(|p| p.eval(target)).collect();
+    for block in &mut body.blocks {
+        if let Terminator::SwitchBool {
+            cond: Operand::Const(Const::Target(i)),
+            then,
+            else_,
+        } = block.terminator
+        {
+            block.terminator = Terminator::Goto(if holds[i as usize] { then } else { else_ });
+        }
+    }
+    // What control reaches: from the entry, and from each cleanup block, which unwinding enters.
+    let mut seen = vec![false; body.blocks.len()];
+    let mut todo: Vec<usize> = (0..body.blocks.len())
+        .filter(|&b| body.blocks[b].cleanup)
+        .collect();
+    todo.push(0);
+    while let Some(b) = todo.pop() {
+        if std::mem::replace(&mut seen[b], true) {
+            continue;
+        }
+        todo.extend(
+            body.blocks[b]
+                .terminator
+                .successors()
+                .iter()
+                .map(|s| s.index()),
+        );
+    }
+    for (b, block) in body.blocks.iter_mut().enumerate() {
+        if !seen[b] {
+            block.statements.clear();
+            block.terminator = Terminator::Unreachable;
+        }
+    }
+}
+
 /// The MIR of `owner` if its own body has no errors, whatever the rest of its program has:
 /// for evaluating a tag of the mod its literal is in, whose other code may use the literal's
 /// fields before they are found (`comptime.tag.fields.2`).

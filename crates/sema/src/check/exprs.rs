@@ -107,7 +107,7 @@ impl Checker<'_> {
                 let t = self.solver.table.fresh_lit(crate::Lit::Float);
                 self.with_literal_unit(e, t)
             }
-            ExprKind::Bool(_) => Ty::Bool,
+            ExprKind::Bool(_) | ExprKind::TargetIs(_) => Ty::Bool,
             ExprKind::Unit => Ty::Unit,
             ExprKind::Char(_) => Ty::Char,
             ExprKind::Str(_) => Ty::reference(false, Ty::Str),
@@ -827,6 +827,7 @@ impl Checker<'_> {
             ExprKind::Int(_)
             | ExprKind::Float(_)
             | ExprKind::Bool(_)
+            | ExprKind::TargetIs(_)
             | ExprKind::Char(_)
             | ExprKind::Str(_) => true,
             ExprKind::Unary(crate::hir::UnaryOp::Neg, x) => {

@@ -23,7 +23,7 @@ mod pretty;
 mod reach;
 mod sized;
 
-pub use build::{mir, mir_of_sound_body};
+pub use build::{mir, mir_for, mir_of_sound_body};
 pub use ownership::{borrowck, diagnostics, has_errors};
 pub use reach::{reached_c, reaches_c};
 
@@ -83,6 +83,8 @@ pub struct Body {
     pub blocks: Vec<BasicBlock>,
     /// The text of its string literals ([`Const::Str`]).
     pub strs: Vec<String>,
+    /// Its `if const` conditions on the target ([`Const::Target`]), which [`mir_for`] decides.
+    pub targets: Vec<moddil_syntax::target::Pred>,
     /// For each scope node (what the scopes hold at a point: see [`BasicBlock::nodes`]): the
     /// cleanup block that unwinding from there runs (`task.cancel.1`). Node 0 holds nothing.
     pub cleanups: Vec<BlockId>,
@@ -118,6 +120,7 @@ impl Body {
             arg_count,
             blocks: Vec::new(),
             strs: Vec::new(),
+            targets: Vec::new(),
             cleanups: Vec::new(),
             cleanup_locals: 0,
             late: Vec::new(),
@@ -488,6 +491,9 @@ pub enum Const {
     Char(char),
     /// A `&str` literal: its text, by its index in [`Body::strs`].
     Str(u32),
+    /// An `if const` condition on the target (`comptime.target.1`), by its index in
+    /// [`Body::targets`]: a `bool` [`mir_for`] decides, so no backend sees one.
+    Target(u32),
 }
 
 /// Prefix operators.

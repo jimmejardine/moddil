@@ -411,6 +411,8 @@ type Instance = (Item, Vec<Ty>);
 pub(crate) struct Compiler<'db, M: Module> {
     db: &'db dyn Db,
     program: Program,
+    /// What it compiles for (`comptime.target.1`): which `if const` branches it compiles.
+    target: moddil_syntax::target::Target,
     pub(crate) items: &'db ItemTree,
     layouts: Layouts<'db>,
     pub(crate) module: M,
@@ -958,6 +960,11 @@ pub(crate) fn build<'db, M: Module>(
     let mut c = Compiler {
         db,
         program,
+        target: if ptr == types::I32 {
+            moddil_syntax::target::Target::WASM
+        } else {
+            moddil_syntax::target::Target::host()
+        },
         items,
         layouts: Layouts::new(items, module.target_config().pointer_type()),
         module,
@@ -1464,7 +1471,7 @@ impl<M: Module> Compiler<'_, M> {
 
     fn mir(&self, item: Item) -> Result<&Body, String> {
         let owner = Owner::new(self.db, self.program, item);
-        moddil_mir::mir(self.db, owner)
+        moddil_mir::mir_for(self.db, owner, self.target)
             .as_ref()
             .ok_or_else(|| "a program with errors".to_string())
     }
@@ -1585,6 +1592,7 @@ impl<M: Module> Compiler<'_, M> {
             arg_count: 1,
             blocks: Vec::new(),
             strs: Vec::new(),
+            targets: Vec::new(),
             cleanups: Vec::new(),
             cleanup_locals: 0,
             late: Vec::new(),
@@ -3100,7 +3108,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             Operand::Copy(p) | Operand::Move(p) => self.place(p)?.ty,
             Operand::Const(Const::Int(_)) => Ty::Int,
             Operand::Const(Const::Num(n, _)) => Ty::Num(*n),
-            Operand::Const(Const::Bool(_)) => Ty::Bool,
+            Operand::Const(Const::Bool(_) | Const::Target(_)) => Ty::Bool,
             Operand::Const(Const::Unit) => Ty::Unit,
             Operand::Const(Const::Char(_)) => Ty::Char,
             Operand::Const(Const::Str(_)) => Ty::reference(false, Ty::Str),
@@ -3133,6 +3141,11 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     let p = self.b.ins().symbol_value(ptr, gv);
                     let n = self.b.ins().iconst(types::I64, text.len() as i64);
                     Val::Mem(self.wide(p, n))
+                }
+                // An `if const` on the target `mir_for` left (none does): decided here too.
+                Const::Target(i) => {
+                    let holds = self.body.targets[i as usize].eval(&self.c.target);
+                    Val::Scalar(self.b.ins().iconst(types::I8, i64::from(holds)))
                 }
             },
         })

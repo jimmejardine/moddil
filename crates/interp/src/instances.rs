@@ -5,7 +5,7 @@
 
 use std::collections::{HashSet, VecDeque};
 
-use moddil_mir::{AggregateKind, Rvalue, Statement, Terminator, mir};
+use moddil_mir::{AggregateKind, Rvalue, Statement, Terminator, mir_for};
 use moddil_sema::{Callee, Db, Item, Owner, Program, Ty};
 
 use crate::dispatch::Dispatch;
@@ -44,7 +44,8 @@ pub(crate) fn instances(db: &dyn Db, program: Program) -> Option<Vec<(Item, Vec<
             return None;
         }
         out.push((item, targs.clone()));
-        let Some(body) = mir(db, Owner::new(db, program, item)).as_ref() else {
+        let host = moddil_syntax::target::Target::host();
+        let Some(body) = mir_for(db, Owner::new(db, program, item), host).as_ref() else {
             continue;
         };
         for block in &body.blocks {

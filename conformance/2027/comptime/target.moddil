@@ -1,0 +1,30 @@
+// covers: comptime.target.1
+
+/// A word's bytes, as this target has them.
+fn word() -> int {
+    if const target.arch == Arch::Wasm32 { 4 } else { 8 }
+}
+
+test "only the branch for the target is compiled" {
+    word()  // => 8 (on wasm32, 4)
+}
+
+test "`!`, `&&`, `||`, parentheses, and either side of `==`" {
+    if const !(target.arch == Arch::Wasm32) && (Os::Browser != target.os || false) { 1 } else { 2 }  // => 1 (on wasm32, 2)
+}
+
+test "without `else`" {
+    let mut n = 0;
+    if const target.arch != Arch::Wasm32 {
+        n = 1;
+    }
+    n  // => 1 (on wasm32, 0)
+}
+
+test "a branch not taken is still checked, and may name what the other target has" {
+    if const target.os == Os::Browser { native_only_on_the_web() } else { 3 }  // => 3 (on wasm32, 30)
+}
+
+fn native_only_on_the_web() -> int {
+    30
+}

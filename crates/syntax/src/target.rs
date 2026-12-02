@@ -1,0 +1,260 @@
+//! What a program is compiled for (`comptime.target.1`): the `target` that `if const` decides by,
+//! in code (`if const target.arch == Arch::Wasm32 { … } else { … }`) and in a manifest
+//! (`[[when."target.os == Os::Windows".c]]`). A predicate is read from the syntax tree, not run:
+//! `true`, `false`, `!`, `&&`, `||`, parentheses, and `target.os` or `target.arch` compared with
+//! `==` or `!=` to one of their values.
+
+use crate::SyntaxKind as K;
+use crate::ast::{self, AstNode};
+use crate::text::TextRange;
+
+/// The operating system a program is compiled for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Os {
+    /// Linux.
+    Linux,
+    /// Windows.
+    Windows,
+    /// macOS.
+    Macos,
+    /// A JavaScript host, a browser or Node, running the program as WASM.
+    Browser,
+}
+
+/// The processor architecture a program is compiled for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Arch {
+    /// x86-64.
+    X86_64,
+    /// AArch64.
+    Aarch64,
+    /// 32-bit WebAssembly.
+    Wasm32,
+}
+
+/// A target: its operating system and architecture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Target {
+    /// Its operating system.
+    pub os: Os,
+    /// Its architecture.
+    pub arch: Arch,
+}
+
+impl Target {
+    /// WebAssembly in a JavaScript host: what `--wasm` builds.
+    pub const WASM: Target = Target {
+        os: Os::Browser,
+        arch: Arch::Wasm32,
+    };
+
+    /// The machine this runs on: what native code and the interpreters run as.
+    pub fn host() -> Target {
+        let os = if cfg!(windows) {
+            Os::Windows
+        } else if cfg!(target_os = "macos") {
+            Os::Macos
+        } else {
+            Os::Linux
+        };
+        let arch = if cfg!(target_arch = "aarch64") {
+            Arch::Aarch64
+        } else if cfg!(target_arch = "wasm32") {
+            Arch::Wasm32
+        } else {
+            Arch::X86_64
+        };
+        Target { os, arch }
+    }
+}
+
+/// What a predicate compares: `target.os` or `target.arch`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Field {
+    /// `target.os`, against `Os::…`.
+    Os(Os),
+    /// `target.arch`, against `Arch::…`.
+    Arch(Arch),
+}
+
+/// A predicate over the target.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Pred {
+    /// `true` or `false`.
+    Bool(bool),
+    /// `!p`.
+    Not(Box<Pred>),
+    /// `a && b`.
+    And(Box<Pred>, Box<Pred>),
+    /// `a || b`.
+    Or(Box<Pred>, Box<Pred>),
+    /// `target.os == Os::Linux` (`true`), or with `!=` (`false`).
+    Is(Field, bool),
+}
+
+/// What a predicate may be, for a message about one that is not.
+pub const FORMS: &str = "`if const` decides by the target: `target.os` (`Os::Linux`, \
+                         `Os::Windows`, `Os::Macos`, `Os::Browser`) or `target.arch` \
+                         (`Arch::X86_64`, `Arch::Aarch64`, `Arch::Wasm32`) compared with `==` or \
+                         `!=`, `true` and `false`, with `!`, `&&`, `||` and parentheses";
+
+impl Pred {
+    /// Whether it holds for `t`.
+    pub fn eval(&self, t: &Target) -> bool {
+        match self {
+            Pred::Bool(b) => *b,
+            Pred::Not(p) => !p.eval(t),
+            Pred::And(a, b) => a.eval(t) && b.eval(t),
+            Pred::Or(a, b) => a.eval(t) || b.eval(t),
+            Pred::Is(Field::Os(os), eq) => (t.os == *os) == *eq,
+            Pred::Is(Field::Arch(arch), eq) => (t.arch == *arch) == *eq,
+        }
+    }
+
+    /// The predicate `e` is.
+    ///
+    /// # Errors
+    ///
+    /// The range of the part that is not one, and why.
+    pub fn from_expr(e: &ast::Expr) -> Result<Pred, (TextRange, String)> {
+        let node = e.syntax();
+        let subs = e.sub_exprs();
+        let op = node
+            .child_tokens()
+            .find(|t| !t.kind().is_trivia())
+            .map(|t| t.kind());
+        let bad = || Err((node.text_range(), FORMS.to_string()));
+        match e {
+            ast::Expr::Paren(_) => match subs.first() {
+                Some(s) => Pred::from_expr(s),
+                None => bad(),
+            },
+            ast::Expr::Literal(_) => match node.tokens().first().map(|t| t.kind()) {
+                Some(K::TRUE_KW) => Ok(Pred::Bool(true)),
+                Some(K::FALSE_KW) => Ok(Pred::Bool(false)),
+                _ => bad(),
+            },
+            ast::Expr::Prefix(_) if op == Some(K::BANG) => match subs.first() {
+                Some(s) => Ok(Pred::Not(Box::new(Pred::from_expr(s)?))),
+                None => bad(),
+            },
+            ast::Expr::Bin(_) if matches!(op, Some(K::AMP_AMP | K::PIPE_PIPE)) => {
+                let (Some(a), Some(b)) = (subs.first(), subs.get(1)) else {
+                    return bad();
+                };
+                let (a, b) = (Box::new(Pred::from_expr(a)?), Box::new(Pred::from_expr(b)?));
+                Ok(if op == Some(K::AMP_AMP) {
+                    Pred::And(a, b)
+                } else {
+                    Pred::Or(a, b)
+                })
+            }
+            ast::Expr::Bin(_) | ast::Expr::CompareChain(_)
+                if matches!(op, Some(K::EQ_EQ | K::BANG_EQ)) && subs.len() == 2 =>
+            {
+                let eq = op == Some(K::EQ_EQ);
+                // Either side may be the field.
+                match (field(&subs[0]), field(&subs[1])) {
+                    (Some(f), None) => Ok(Pred::Is(value(f, &subs[1])?, eq)),
+                    (None, Some(f)) => Ok(Pred::Is(value(f, &subs[0])?, eq)),
+                    _ => bad(),
+                }
+            }
+            _ => bad(),
+        }
+    }
+
+    /// The predicate written `text` (a manifest's `when."…"`).
+    ///
+    /// # Errors
+    ///
+    /// Why it is not one.
+    pub fn parse(text: &str) -> Result<Pred, String> {
+        let source = format!("fn when() {{ {text} }}");
+        let parsed = crate::parse(&source);
+        if let Some(e) = parsed.errors().first() {
+            return Err(format!("`{text}` does not parse: {}", e.message));
+        }
+        // The block's expression: the first expression that is not the block itself.
+        let e = parsed
+            .syntax()
+            .descendants()
+            .into_iter()
+            .filter(|n| n.kind() != K::BLOCK)
+            .find_map(ast::Expr::cast)
+            .ok_or_else(|| format!("`{text}` is not a predicate"))?;
+        Pred::from_expr(&e).map_err(|(_, why)| why)
+    }
+}
+
+/// Which field of `target` `e` names: `"os"` or `"arch"`.
+fn field(e: &ast::Expr) -> Option<&'static str> {
+    let ast::Expr::Field(n) = e else {
+        return None;
+    };
+    let receiver = e.sub_exprs().into_iter().next()?;
+    if !matches!(receiver, ast::Expr::Path(_)) || receiver.syntax().text().trim() != "target" {
+        return None;
+    }
+    match ast::member_name(n)?.text() {
+        "os" => Some("os"),
+        "arch" => Some("arch"),
+        _ => None,
+    }
+}
+
+/// The value `e` names for field `f`: `Os::Linux` and so on.
+fn value(f: &str, e: &ast::Expr) -> Result<Field, (TextRange, String)> {
+    let text: String = e
+        .syntax()
+        .text()
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    let found = match (f, text.as_str()) {
+        ("os", "Os::Linux") => Some(Field::Os(Os::Linux)),
+        ("os", "Os::Windows") => Some(Field::Os(Os::Windows)),
+        ("os", "Os::Macos") => Some(Field::Os(Os::Macos)),
+        ("os", "Os::Browser") => Some(Field::Os(Os::Browser)),
+        ("arch", "Arch::X86_64") => Some(Field::Arch(Arch::X86_64)),
+        ("arch", "Arch::Aarch64") => Some(Field::Arch(Arch::Aarch64)),
+        ("arch", "Arch::Wasm32") => Some(Field::Arch(Arch::Wasm32)),
+        _ => None,
+    };
+    found.ok_or_else(|| {
+        (
+            e.syntax().text_range(),
+            format!("`target.{f}` is not compared with `{text}`: {FORMS}"),
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn predicates_read_and_decide() {
+        let linux = Target {
+            os: Os::Linux,
+            arch: Arch::X86_64,
+        };
+        let p = Pred::parse("target.arch == Arch::Wasm32 || !(target.os != Os::Linux)")
+            .expect("a predicate");
+        assert!(p.eval(&linux));
+        assert!(p.eval(&Target::WASM));
+        let p = Pred::parse("target.os == Os::Windows && true").expect("a predicate");
+        assert!(!p.eval(&linux));
+        assert!(
+            Pred::parse("Os::Macos == target.os")
+                .expect("either side")
+                .eval(&Target {
+                    os: Os::Macos,
+                    arch: Arch::Aarch64,
+                })
+        );
+        assert!(Pred::parse("target.os == Os::Plan9").is_err());
+        assert!(Pred::parse("target.cpu == Arch::X86_64").is_err());
+        assert!(Pred::parse("1 + 2").is_err());
+    }
+}

@@ -2,7 +2,7 @@
 //! stack for memory, the dispatcher for types and calls, and the natives for built-in functions.
 
 use moddil_mir::{
-    AggregateKind, Body, Local, Place, Projection, Rvalue, Statement, Terminator, TrapClass, mir,
+    AggregateKind, Body, Local, Place, Projection, Rvalue, Statement, Terminator, TrapClass,
 };
 use moddil_sema::{Callee, Db, Item, Owner, Program, Ty};
 use moddil_syntax::TextRange;
@@ -81,7 +81,7 @@ fn body<'db>(db: &'db dyn Db, owner: Owner<'db>) -> &'db Body {
             .as_ref()
             .expect("a tag's code without errors");
     }
-    mir(db, owner)
+    moddil_mir::mir_for(db, owner, moddil_syntax::target::Target::host())
         .as_ref()
         .expect("the interpreter only runs files without errors")
 }

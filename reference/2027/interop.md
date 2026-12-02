@@ -121,7 +121,9 @@ It is made into static libraries one way:
   directories) and `defines` (`NAME` or `NAME=value`): compiled by the system's C compiler;
 - `static_libs`, found by name in `lib_dirs`: built already.
 
-Any part may give `libs`, the system libraries it needs. A part's paths are its root's; `{name}`
+A part written `[[when."<pred>".c]]` is built only for the targets `<pred>` holds for, a
+`comptime.target.1` condition (`[[when."target.os == Os::Windows".c]]`). Any part may give `libs`, the
+system libraries it needs. A part's paths are its root's; `{name}`
 at the start of one names an earlier part's root, so a shim includes the headers of the library
 it wraps (`include = ["{zlib}"]`). A manifest with the old `[c]`, `[c.fetch]` or `[c.cmake]`
 tables is an error (E0704). A mod's C code is fetched and built only when the program may call one
@@ -132,7 +134,8 @@ Moddil code needs none of its C.
 pointer argument's value (and the rest of the array it points into) is copied into C's layout for
 the call and back after it; a pointer C gives is kept as its address (**ffi.native.2**). WASM does
 not run C yet: building or testing a program as WASM is an error when its `main`, its tests or
-its exports may reach a call of a C function (one its mods only declare does not stop it), and the
+its exports may reach a call of a C function, as compiled for WASM (one its mods only declare, or
+one in an `if const` branch for another target, **comptime.target.1**, does not stop it), and the
 reference interpreter does not run it.
 
 **ffi.native.2** On the MIR interpreter, a pointer C gives is read and written through as in

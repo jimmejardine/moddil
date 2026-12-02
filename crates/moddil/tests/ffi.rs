@@ -353,3 +353,93 @@ fn c_is_fetched_only_when_called() {
     assert!(!out.status.success(), "{stderr}");
     assert!(stderr.contains("missing.tar.gz"), "{stderr}");
 }
+
+/// Per-target code (`comptime.target.1`): a function whose WASM branch is Moddil and whose other
+/// branch calls C runs as WASM (only its target's branch counts for the C it reaches) and
+/// natively through C; and of two C parts for different targets (`[[when."<pred>".c]]`), only
+/// the host's is built.
+#[test]
+fn per_target_code_and_c_parts() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("per-target");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("src")).expect("a directory");
+    std::fs::create_dir_all(dir.join("c")).expect("a directory");
+    let write = |p: &str, text: &str| std::fs::write(dir.join(p), text).expect("written");
+    write(
+        "moddil.toml",
+        r#"[mod]
+name = "per_target"
+edition = "2027"
+capabilities = ["unsafe"]
+
+[[c]]
+name = "twice"
+sources = ["c/twice.c"]
+
+[[when."target.os == Os::Windows".c]]
+name = "windows"
+sources = ["c/windows.c"]
+
+[[when."target.os != Os::Windows".c]]
+name = "other"
+sources = ["c/other.c"]
+"#,
+    );
+    write(
+        "c/twice.c",
+        "long long pt_twice(long long x) { return 2 * x; }\n",
+    );
+    write("c/windows.c", "long long pt_os(void) { return 1; }\n");
+    write("c/other.c", "long long pt_os(void) { return 2; }\n");
+    write(
+        "src/lib.moddil",
+        r#"extern "C" {
+    fn pt_twice(x: int) -> int;
+    fn pt_os() -> int;
+}
+
+pub fn twice(x: int) -> int {
+    if const target.arch == Arch::Wasm32 {
+        x + x
+    } else {
+        unsafe("reads nothing") {
+            pt_twice(x)
+        }
+    }
+}
+
+test "twice, by C or by Moddil" {
+    twice(4)  // => 8
+}
+
+test "the C part for the host" {
+    if const target.arch == Arch::Wasm32 {
+        true
+    } else {
+        let got = unsafe("reads nothing") {
+            pt_os()
+        };
+        if const target.os == Os::Windows { got == 1 } else { got == 2 }
+    }  // => true
+}
+"#,
+    );
+    for how in [None, Some("--interp"), Some("--wasm")] {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_moddil"));
+        c.arg("test");
+        if let Some(h) = how {
+            c.arg(h);
+        }
+        let out = c.arg(&dir).output().expect("moddil runs");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if how == Some("--wasm") && stderr.contains("no Node") {
+            eprintln!("skipped as WASM: {stderr}");
+            continue;
+        }
+        assert!(
+            out.status.success() && stdout.contains("2 passed"),
+            "{how:?}: {stdout}{stderr}"
+        );
+    }
+}

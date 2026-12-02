@@ -169,7 +169,11 @@ impl Builder<'_> {
         let kind = &self.hir.exprs[e].kind;
         if !matches!(
             kind,
-            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Unit
+            ExprKind::Int(_)
+                | ExprKind::Float(_)
+                | ExprKind::Bool(_)
+                | ExprKind::TargetIs(_)
+                | ExprKind::Unit
         ) {
             out.push(e);
         }
@@ -212,6 +216,7 @@ impl Builder<'_> {
             ExprKind::Int(_)
             | ExprKind::Float(_)
             | ExprKind::Bool(_)
+            | ExprKind::TargetIs(_)
             | ExprKind::Unit
             | ExprKind::Char(_)
             | ExprKind::Str(_)

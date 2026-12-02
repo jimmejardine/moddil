@@ -17,6 +17,7 @@ impl Builder<'_> {
             | ExprKind::Int(_)
             | ExprKind::Float(_)
             | ExprKind::Bool(_)
+            | ExprKind::TargetIs(_)
             | ExprKind::Unit
             | ExprKind::Char(_)
             | ExprKind::Str(_)
@@ -570,6 +571,10 @@ impl Builder<'_> {
                 return Operand::Const(crate::float_const(&t, text));
             }
             ExprKind::Bool(v) => return Operand::Const(Const::Bool(v)),
+            ExprKind::TargetIs(ref p) => {
+                let p = p.clone();
+                return Operand::Const(self.cfg.target_const(&p));
+            }
             ExprKind::Unit => return Operand::Const(Const::Unit),
             ExprKind::Char(c) => return Operand::Const(Const::Char(c)),
             ExprKind::Str(ref s) => {

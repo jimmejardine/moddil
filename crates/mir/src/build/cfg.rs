@@ -224,6 +224,12 @@ impl Cfg {
     /// The finished body, without the blocks control never reaches (those after a `return`,
     /// say), the rest renumbered in order.
     /// The constant for the string literal `s`.
+    pub(super) fn target_const(&mut self, p: &moddil_syntax::target::Pred) -> Const {
+        let targets = &mut self.body.targets;
+        targets.push(p.clone());
+        Const::Target((targets.len() - 1) as u32)
+    }
+
     pub(super) fn str_const(&mut self, s: &str) -> Const {
         let strs = &mut self.body.strs;
         let i = strs.iter().position(|x| x == s).unwrap_or_else(|| {

@@ -671,6 +671,10 @@ impl<'a> Stack<'a> {
             Operand::Const(Const::Str(i)) => {
                 Value::Str(self.body().strs[*i as usize].as_str().into())
             }
+            // An `if const` on the target left undecided (a tag's sound-body MIR): the host's.
+            Operand::Const(Const::Target(i)) => Value::Bool(
+                self.body().targets[*i as usize].eval(&moddil_syntax::target::Target::host()),
+            ),
         }
     }
 

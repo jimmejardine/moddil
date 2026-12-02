@@ -1058,11 +1058,24 @@ impl Lowerer<'_> {
         Some((l == r) == eq)
     }
 
-    /// `if const c { … } else { … }`: the branch `c` chooses, in a template.
+    /// `if const c { … } else { … }`: in a template, the branch `c` chooses by reflection;
+    /// elsewhere, an `if` on the target (`comptime.target.1`), both branches lowered and
+    /// checked, and the one for the target compiled.
     pub(super) fn if_const(&mut self, node: &SyntaxNode, e: &ast::Expr) -> ExprId {
         let range = node.text_range();
         if self.template.is_none() {
-            return self.unsupported(range, "`if const` outside a derive's template");
+            let subs = e.sub_exprs();
+            let cond = match subs.first().map(moddil_syntax::target::Pred::from_expr) {
+                Some(Ok(p)) => self.alloc(ExprKind::TargetIs(p), subs[0].syntax().text_range()),
+                Some(Err((at, why))) => {
+                    self.report(Code::E1007, at, why);
+                    self.missing(at)
+                }
+                None => self.missing(range),
+            };
+            let then = self.expr_or_missing(subs.get(1).cloned(), range);
+            let else_ = subs.get(2).map(|x| self.expr(x));
+            return self.alloc(ExprKind::If { cond, then, else_ }, range);
         }
         let subs = e.sub_exprs();
         let Some(chosen) = subs.first().and_then(|c| self.comptime_bool(c)) else {

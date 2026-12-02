@@ -197,6 +197,16 @@ fn c_parts_that_are_wrong_are_problems() {
         ),
         ("old", "[c]\nsources = [\"a.c\"]\n", "each a `[[c]]` table"),
         (
+            "bad-when",
+            "[[when.\"target.os == Os::Plan9\".c]]\nname = \"a\"\nsources = [\"a.c\"]\n",
+            "is not compared with",
+        ),
+        (
+            "when-what",
+            "[when.\"target.os == Os::Linux\".lib]\nroot = \"src/lib.moddil\"\n",
+            "qualifies `dependencies` and `[[c]]` parts",
+        ),
+        (
             "no-sha",
             "[[c]]\nname = \"a\"\nurl = \"https://example.com/a.tar.gz\"\nsources = [\"a.c\"]\n",
             "without its `sha256`",
@@ -217,4 +227,26 @@ fn c_parts_that_are_wrong_are_problems() {
         );
         let _ = fs::remove_dir_all(&dir);
     }
+}
+
+#[test]
+fn a_c_part_may_be_for_some_targets() {
+    let (dir, loaded) = c_manifest(
+        "c-when",
+        "[[when.\"target.os == Os::Windows\".c]]\nname = \"win\"\nsources = [\"a.c\"]\n\n\
+         [[c]]\nname = \"all\"\nsources = [\"a.c\"]\n",
+        &[("a.c", "int a;\n"), ("src/lib.moddil", "")],
+    );
+    let project = loaded.expect("loads");
+    let c = &project.mods[0].c;
+    assert_eq!(c.len(), 2);
+    let win = c[0].when.as_ref().expect("a predicate");
+    let windows = moddil_syntax::target::Target {
+        os: moddil_syntax::target::Os::Windows,
+        arch: moddil_syntax::target::Arch::X86_64,
+    };
+    assert!(win.eval(&windows));
+    assert!(!win.eval(&moddil_syntax::target::Target::WASM));
+    assert!(c[1].when.is_none());
+    let _ = fs::remove_dir_all(&dir);
 }

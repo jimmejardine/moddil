@@ -691,10 +691,19 @@ impl Machine<'_> {
         let range = e.syntax().text_range();
         let subs = e.sub_exprs();
         let mark = self.memory.mark();
-        let taken = match self.eval(&subs[0]) {
-            Ok(Value::Bool(b)) => b,
-            Ok(_) => unreachable!("a checked condition"),
-            Err(f) => return self.exit(mark, Err(f), range),
+        // `if const` on the target (`comptime.target.1`): decided for the machine this runs on;
+        // in a template, its condition is reflection, evaluated as any other.
+        let on_target = e
+            .syntax()
+            .token(moddil_syntax::SyntaxKind::CONST_KW)
+            .and_then(|_| moddil_syntax::target::Pred::from_expr(&subs[0]).ok());
+        let taken = match on_target {
+            Some(p) => p.eval(&moddil_syntax::target::Target::host()),
+            None => match self.eval(&subs[0]) {
+                Ok(Value::Bool(b)) => b,
+                Ok(_) => unreachable!("a checked condition"),
+                Err(f) => return self.exit(mark, Err(f), range),
+            },
         };
         if taken {
             let result = self.eval(&subs[1]);

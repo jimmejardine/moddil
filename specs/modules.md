@@ -134,9 +134,10 @@ fn open_socket() -> Socket with Net {
 - Platform- and profile-specific code is a comptime `if`, **written `if const`** (Rust's `const`
   spelling), on the `target` and `profile` values ([`comptime.md`](comptime.md)), not an
   attribute that hides code. Only the taken branch is compiled.
-- **`moddil check` type-checks every branch against every tier-1 target**
-  ([`targets.md`: Target names and tiers](targets.md#target-names-and-tiers)), so platform code
-  cannot rot unnoticed.
+- **Every branch is type-checked, whatever the target**, so platform code cannot rot unnoticed;
+  only the branch for the target being built is compiled
+  ([`reference/2027/comptime.md`: comptime.target.1](../reference/2027/comptime.md)). Native code
+  and the interpreters are built for the host, `--wasm` for `Os::Browser` and `Arch::Wasm32`.
 - Test-only code is written as attached tests ([`docs.md`](docs.md)), not
   `#[cfg(test)]` modules.
 - **Platform-specific dependencies use the same predicate.** The manifest declares them
@@ -152,8 +153,10 @@ fn open_socket() -> Socket with Net {
   if const target.os == Os::Windows { win32::set_console_mode(…) }
   ```
 
-  The lockfile records versions for every target, so it stays portable, but a build fetches only
-  its own target's dependencies: a dead Windows-only dependency never blocks a Linux user.
+  As every branch is checked, a dependency under `when` is loaded for every target. The same
+  qualifier picks a mod's C parts, which are built only for the targets they are for:
+  `[[when."target.os == Os::Windows".c]]` (`ffi.c.1`). Once dependencies come from a registry, the
+  lockfile records versions for every target, so it stays portable.
   `moddil check --all-targets`, which authors and CI run, fetches everything.
 
 ### No feature flags

@@ -67,7 +67,12 @@ pub fn kernel_of(db: &dyn Db, program: Program, k: &Ty) -> Option<u32> {
     let Ty::Closure(c) = k else {
         return None;
     };
-    let body = moddil_mir::mir(db, Owner::new(db, program, closure_item(c)?)).as_ref()?;
+    let body = moddil_mir::mir_for(
+        db,
+        Owner::new(db, program, closure_item(c)?),
+        moddil_syntax::target::Target::host(),
+    )
+    .as_ref()?;
     body.blocks.iter().find_map(|b| match &b.terminator {
         Terminator::Call {
             callee: Callee::Fn { func, .. },
@@ -569,9 +574,10 @@ impl Lowering<'_> {
             Ty::Closure(c) => {
                 let item = closure_item(c).ok_or("a closure in a closure, in a kernel")?;
                 let owner = Owner::new(self.db, self.program, item);
-                let body = moddil_mir::mir(self.db, owner)
-                    .as_ref()
-                    .ok_or("a program with errors")?;
+                let body =
+                    moddil_mir::mir_for(self.db, owner, moddil_syntax::target::Target::host())
+                        .as_ref()
+                        .ok_or("a program with errors")?;
                 let env = body.locals.get(1).ok_or("a closure's captures")?.ty.clone();
                 self.ty(&env)?
             }
@@ -584,7 +590,7 @@ impl Lowering<'_> {
     /// Whether kernel `kernel` draws with `Tile::each`, so each thread of a tile draws a pixel.
     fn draws_each(&self, kernel: u32) -> Result<bool, String> {
         let owner = Owner::new(self.db, self.program, Item::Fn(kernel));
-        let body = moddil_mir::mir(self.db, owner)
+        let body = moddil_mir::mir_for(self.db, owner, moddil_syntax::target::Target::host())
             .as_ref()
             .ok_or("a program with errors")?;
         Ok(body.blocks.iter().any(|b| match &b.terminator {
@@ -691,7 +697,7 @@ impl Lowering<'_> {
             return Ok(*h);
         }
         let owner = Owner::new(self.db, self.program, item);
-        let body = moddil_mir::mir(self.db, owner)
+        let body = moddil_mir::mir_for(self.db, owner, moddil_syntax::target::Target::host())
             .as_ref()
             .ok_or("a program with errors")?;
         let f = FnLowering::new(self, body, targs, caps).lower()?;
@@ -1739,6 +1745,7 @@ impl<'l, 'a> FnLowering<'l, 'a> {
                     n => return Err(format!("a `{n:?}` constant in a kernel")),
                 }))),
                 Const::Str(_) => return Err("text in a kernel".to_string()),
+                Const::Target(_) => return Err("an undecided `if const` in a kernel".to_string()),
             }),
         }
     }

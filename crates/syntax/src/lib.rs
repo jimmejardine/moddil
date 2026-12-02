@@ -17,6 +17,7 @@ mod expected;
 mod grammar;
 mod lexer;
 mod parser;
+pub mod target;
 mod text;
 mod tree;
 

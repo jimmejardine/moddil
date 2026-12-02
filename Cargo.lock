@@ -1207,6 +1207,7 @@ name = "moddil-project"
 version = "0.0.0"
 dependencies = [
  "flate2",
+ "moddil-syntax",
  "sha2",
  "tar",
 ]

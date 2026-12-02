@@ -8,18 +8,22 @@ use std::collections::HashSet;
 
 use moddil_sema::{Callee, Db, Item, ItemTree, Owner, Program, Ty};
 
-use crate::{AggregateKind, Rvalue, Statement, Terminator, mir};
+use moddil_syntax::target::Target;
 
-/// The name of a C function `program` may call from its entry points, if there is one.
-pub fn reaches_c(db: &dyn Db, program: Program) -> Option<String> {
+use crate::{AggregateKind, Rvalue, Statement, Terminator, mir_for};
+
+/// The name of a C function `program`, compiled for `target`, may call from its entry points, if
+/// there is one.
+pub fn reaches_c(db: &dyn Db, program: Program, target: Target) -> Option<String> {
     let items = moddil_sema::item_tree(db, program);
-    reached_c(db, program)
+    reached_c(db, program, target)
         .first()
         .map(|&f| items.fns[f as usize].name.clone())
 }
 
-/// Every C function `program` may call from its entry points, in the order found.
-pub fn reached_c(db: &dyn Db, program: Program) -> Vec<u32> {
+/// Every C function `program`, compiled for `target`, may call from its entry points, in the
+/// order found: only the `if const` branches for `target` count (`comptime.target.1`).
+pub fn reached_c(db: &dyn Db, program: Program, target: Target) -> Vec<u32> {
     let items = moddil_sema::item_tree(db, program);
     let mut found = Vec::new();
     if !items.fns.iter().any(|f| f.foreign) {
@@ -57,7 +61,7 @@ pub fn reached_c(db: &dyn Db, program: Program) -> Vec<u32> {
             }
         }
         let owner = Owner::new(db, program, item);
-        let Some(body) = mir(db, owner).as_ref() else {
+        let Some(body) = mir_for(db, owner, target).as_ref() else {
             continue;
         };
         for block in &body.blocks {

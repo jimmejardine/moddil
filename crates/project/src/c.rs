@@ -10,6 +10,8 @@ use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+use moddil_syntax::target::Pred;
+
 use crate::fetch;
 use crate::manifest::{Table, Value};
 
@@ -24,6 +26,8 @@ pub struct CPart {
     pub build: Build,
     /// The system libraries it needs, by name.
     pub libs: Vec<String>,
+    /// The targets it is for, if not all: `[[when."<pred>".c]]` (`comptime.target.1`).
+    pub when: Option<Pred>,
 }
 
 /// Where a part's files are.
@@ -193,14 +197,18 @@ const KEYS: &str = "`name`; `url`, `sha256` and `strip`, or `path`; `build = \"c
 /// A problem with a part: where in the manifest, and what.
 pub(crate) type PartProblem = (Range<usize>, String);
 
-/// The parts `tables` (each a `[[c]]`) describe, for a mod whose manifest is in `dir`, and the
-/// problems with them. Local files are checked here; a fetched part's, when it is fetched.
-pub(crate) fn parts(tables: &[&Table], dir: &Path) -> (Vec<CPart>, Vec<PartProblem>) {
+/// The parts `tables` (each a `[[c]]`, with the targets it is for if not all) describe, for a
+/// mod whose manifest is in `dir`, and the problems with them. Local files are checked here; a
+/// fetched part's, when it is fetched.
+pub(crate) fn parts(
+    tables: &[(&Table, Option<Pred>)],
+    dir: &Path,
+) -> (Vec<CPart>, Vec<PartProblem>) {
     let mut out: Vec<CPart> = Vec::new();
     let mut problems: Vec<PartProblem> = Vec::new();
     // Each part's root, and whether it is fetched (its files checked later), by name.
     let mut roots: Vec<(String, PathBuf, bool)> = Vec::new();
-    for t in tables {
+    for (t, when) in tables {
         let mut problem = |range: &Range<usize>, why: String| problems.push((range.clone(), why));
         let str_of = |k: &str| {
             t.pairs.iter().find_map(|p| match (&p.value, p.key == k) {
@@ -408,6 +416,7 @@ pub(crate) fn parts(tables: &[&Table], dir: &Path) -> (Vec<CPart>, Vec<PartProbl
                     origin: origin.clone(),
                     build: b.clone(),
                     libs: Vec::new(),
+                    when: None,
                 };
                 if let Err(why) = part.static_libs() {
                     problems.push((t.range.clone(), why));
@@ -421,6 +430,7 @@ pub(crate) fn parts(tables: &[&Table], dir: &Path) -> (Vec<CPart>, Vec<PartProbl
             origin,
             build,
             libs: list_of("libs"),
+            when: when.clone(),
         });
     }
     (out, problems)

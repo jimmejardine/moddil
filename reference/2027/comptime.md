@@ -199,7 +199,17 @@ does), `f.name == "…"` or `f.type_name == "…"` (or `!=`), `t.is_enum()` (whe
 instantiated for an enum), `t.is_unit()` and `t.is_positional()` (whether a struct `t` has no
 fields, or positional ones), the same of a variant `v`, `v.is_default()` (whether `v` is marked
 `#[default]`), `v == w` or `!=` of two reflected variants, `true` and `false`, joined by `!`, `&&`
-and `||` (E1007). Outside a template, `if const` is not supported yet (I0001).
+and `||` (E1007). Outside a template, `if const` decides by the target (**comptime.target.1**).
+
+**comptime.target.1** Outside a template, `if const c { a } else { b }` decides by what the
+program is compiled for: `c` compares `target.os` (`Os::Linux`, `Os::Windows`, `Os::Macos`,
+`Os::Browser`, a JavaScript host running WASM) or `target.arch` (`Arch::X86_64`, `Arch::Aarch64`,
+`Arch::Wasm32`) with `==` or `!=`, on either side, and joins such comparisons, `true` and `false`
+with `!`, `&&`, `||` and parentheses; anything else is E1007. It is a `bool` known for each target:
+both branches are checked, as any `if`'s are (their types agree, E0201; each names what it uses),
+and only the branch for the target is compiled, so the other may call what that target lacks (C,
+`ffi.native.1`). Native code and both interpreters are compiled for the machine they run on, `--wasm`
+for `Os::Browser` and `Arch::Wasm32`. A const's value, evaluated when compiling, is the host's.
 
 **comptime.template.variant.1** In a template instantiated for an enum, `inline for v in
 variants(t) { … }` is its block once for each of the enum's variants, in the order they are
