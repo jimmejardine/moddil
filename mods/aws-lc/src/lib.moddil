@@ -282,8 +282,10 @@ pub fn wipe(bytes: &mut Vec<u8>) {
 }
 
 /// `n` zero bytes: at least one, so the buffer has an address to give C.
-pub(mod) fn zeros(n: int) -> Vec<u8> {
-    assert(n > 0);
+pub(mod) fn zeros(n: int) -> Vec<u8>
+    requires always n > 0
+    ensures result.len() == n
+{
     let zero: u8 = 0;
     let mut v: Vec<u8> = Vec::with_capacity(n);
     let mut i = 0;
