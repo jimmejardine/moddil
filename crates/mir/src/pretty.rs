@@ -186,6 +186,7 @@ impl fmt::Debug for Body {
                     Statement::Read(p) => writeln!(f, "        read({p:?});")?,
                     Statement::Destructure(p) => writeln!(f, "        destructure({p:?});")?,
                     Statement::StorageDead(l) => writeln!(f, "        StorageDead({l:?});")?,
+                    Statement::Suppressed(o) => writeln!(f, "        Suppressed({o:?});")?,
                     Statement::Trace { step, note, .. } => writeln!(
                         f,
                         "        Trace({step:?}{});",

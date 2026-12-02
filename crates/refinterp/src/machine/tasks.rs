@@ -78,6 +78,8 @@ struct ScopeState {
     tasks: Vec<usize>,
     isolated: bool,
     failure: Option<Failure>,
+    /// The failures after the first (`err.suppressed.1`).
+    suppressed: Vec<Failure>,
     stopped: bool,
     /// The executor its body runs on, or -1 for its owner's.
     on: i64,
@@ -207,11 +209,14 @@ impl Tasks {
         self.wake();
     }
 
-    /// Fails scope `s` with `f`, unless it has failed already, and cancels it.
+    /// Fails scope `s` with `f`, and cancels it; if it has failed already, `f` is suppressed
+    /// (`err.suppressed.1`).
     fn fail(&mut self, s: usize, f: Failure) {
         if self.scopes[s].failure.is_none() {
             self.scopes[s].failure = Some(f);
             self.cancel(s);
+        } else {
+            self.scopes[s].suppressed.push(f);
         }
     }
 
@@ -275,16 +280,18 @@ impl Tasks {
             .all(|&t| self.states[t].ended.is_some())
     }
 
-    fn scope_result(&mut self, s: usize) -> Result<Value, Failure> {
+    fn scope_result(&mut self, s: usize) -> (Result<Value, Failure>, Vec<Failure>) {
+        let suppressed = std::mem::take(&mut self.scopes[s].suppressed);
         if let Some(f) = self.scopes[s].failure.take() {
-            return Err(f);
+            return (Err(f), suppressed);
         }
         let body = self.scopes[s].tasks[0];
-        match self.states[body].outcome.take() {
+        let r = match self.states[body].outcome.take() {
             Some(Outcome::Value(v)) => Ok(v),
             Some(Outcome::Error(e)) => Err(Failure::Error(e)),
             _ => Ok(Value::Unit),
-        }
+        };
+        (r, suppressed)
     }
 
     /// Whether a stop has reached task `t` (`task.stop.1`).
@@ -502,6 +509,7 @@ impl Machine<'_> {
                         tasks: Vec::new(),
                         isolated,
                         failure: None,
+                        suppressed: Vec::new(),
                         stopped: false,
                         on,
                     });
@@ -797,11 +805,22 @@ impl Machine<'_> {
                 return Err(Flow::Trap(t, placed));
             }
         }
-        let result = self.with_tasks(|ts| ts.scope_result(s));
+        let (result, suppressed) = self.with_tasks(|ts| ts.scope_result(s));
         self.check_cancelled()?;
         match result {
             Ok(v) => Ok(v),
-            Err(Failure::Error(e)) => Err(Flow::Fail(e, range)),
+            Err(Failure::Error(e)) => {
+                // A trace of its own, with the errors suppressed with it (`err.suppressed.1`).
+                self.trace.clear();
+                self.suppressed = suppressed
+                    .iter()
+                    .filter_map(|f| match f {
+                        Failure::Error(e) => Some(super::errors::error_type_name(e)),
+                        _ => None,
+                    })
+                    .collect();
+                Err(Flow::Fail(e, range))
+            }
             Err(Failure::Trapped(t)) => Err(Flow::Fail(self.trapped(&t), range)),
             // On to the function a task `escape`d to (`expr.escape.3`).
             Err(Failure::Escape(to, v)) => Err(Flow::Escape(to, v)),

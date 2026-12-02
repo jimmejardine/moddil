@@ -663,8 +663,8 @@ fn run_native(
             eprintln!("moddil: native code leaked {n} allocations (a bug in the backend)");
             ExitCode::FAILURE
         }
-        Err(moddil_native::Native::Failed(file, range, error, trace)) => {
-            report_native_error(files, file, range, &error, &trace);
+        Err(moddil_native::Native::Failed(file, range, error, trace, suppressed)) => {
+            report_native_error(files, file, range, &error, &trace, &suppressed);
             ExitCode::FAILURE
         }
     }
@@ -696,8 +696,8 @@ fn run_wasm(
             report_native_trap(name, text, class, range, &parts);
             ExitCode::from(TRAPPED)
         }
-        Err(moddil_wasm::Wasm::Failed(file, range, error, trace)) => {
-            report_native_error(files, file, range, &error, &trace);
+        Err(moddil_wasm::Wasm::Failed(file, range, error, trace, suppressed)) => {
+            report_native_error(files, file, range, &error, &trace, &suppressed);
             ExitCode::FAILURE
         }
         Err(e) => {
@@ -781,10 +781,10 @@ fn test_wasm(
                 let (fname, text) = &files[*file as usize];
                 report_native_trap(fname, text, *class, *range, parts);
             }
-            Err(moddil_wasm::Wasm::Failed(file, range, error, trace)) => {
+            Err(moddil_wasm::Wasm::Failed(file, range, error, trace, suppressed)) => {
                 failed += 1;
                 println!("test \"{name}\" ... failed");
-                report_native_error(files, *file, *range, error, trace);
+                report_native_error(files, *file, *range, error, trace, suppressed);
             }
             Err(e) => {
                 failed += 1;
@@ -837,9 +837,9 @@ fn native_test(
             println!("leaked");
             eprintln!("moddil: native code leaked {n} allocations (a bug in the backend)");
         }
-        Err(moddil_native::Native::Failed(file, range, error, trace)) => {
+        Err(moddil_native::Native::Failed(file, range, error, trace, suppressed)) => {
             println!("failed");
-            report_native_error(files, file, range, &error, &trace);
+            report_native_error(files, file, range, &error, &trace, &suppressed);
         }
     }
     ExitCode::SUCCESS
@@ -1726,6 +1726,7 @@ fn report_native_error(
     range: TextRange,
     error: &str,
     trace: &[moddil_native::TraceStep],
+    suppressed: &[String],
 ) {
     let (name, text) = &files[file as usize];
     let span = (name.as_str(), range.to_range());
@@ -1735,6 +1736,9 @@ fn report_native_error(
         .with_label(Label::new(span).with_message("the error leaves the test here"));
     for line in trace_lines(files, trace) {
         report = report.with_note(line);
+    }
+    for s in suppressed {
+        report = report.with_note(format!("suppressed: {s}"));
     }
     let _ = report.finish().eprint((name.as_str(), Source::from(text)));
 }
@@ -1747,7 +1751,7 @@ fn report_error(
     file: u32,
     range: TextRange,
     error: &Value,
-    trace: &[moddil_interp::TraceStep],
+    trace: &moddil_interp::ErrorTrace,
 ) {
     let (name, text) = &files[file as usize];
     let span = (name.as_str(), range.to_range());
@@ -1756,11 +1760,15 @@ fn report_error(
         .with_message(format!("error: {}", error.render(items)))
         .with_label(Label::new(span).with_message("the error leaves the test here"));
     let steps: Vec<moddil_native::TraceStep> = trace
+        .steps
         .iter()
         .map(|s| (s.file, s.range, s.note.clone()))
         .collect();
     for line in trace_lines(files, &steps) {
         report = report.with_note(line);
+    }
+    for s in &trace.suppressed {
+        report = report.with_note(format!("suppressed: {s}"));
     }
     let _ = report
         .finish()

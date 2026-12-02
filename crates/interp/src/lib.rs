@@ -70,9 +70,19 @@ pub enum Stop {
         range: TextRange,
         /// The error.
         error: Value,
-        /// Its trace (`err.trace.1`): where it was raised, then each `?` that passed it on.
-        trace: Box<[TraceStep]>,
+        /// Its trace (`err.trace.1`) and the errors suppressed with it (`err.suppressed.1`).
+        trace: Box<ErrorTrace>,
     },
+}
+
+/// The trace of an error (`err.trace.1`): where it was raised, then each `?` that passed it on;
+/// and the types of the errors suppressed with it (`err.suppressed.1`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ErrorTrace {
+    /// Its steps, in order.
+    pub steps: Vec<TraceStep>,
+    /// The suppressed errors' types, by name.
+    pub suppressed: Vec<String>,
 }
 
 /// A step of an error's trace (`err.trace.1`): where it was raised, or a `?` that passed it on,

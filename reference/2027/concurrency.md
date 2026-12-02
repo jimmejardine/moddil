@@ -43,7 +43,7 @@ parallel runtime.
 **task.error.1** A task's error goes to its `join`. When a task whose `Task` has been dropped (so
 it can no longer be joined) fails, or has failed, or the body fails, the scope **fails** with that
 error and is cancelled (**task.cancel.1**). Only the first failure counts: the others' errors are
-dropped, for now.
+suppressed with it (**err.suppressed.1**).
 
 **task.cancel.1** A cancelled scope cancels its tasks, its body's included, and the scopes they
 have opened, and so on in. A cancelled task runs on until it next suspends (**task.sched.1**); there

@@ -207,6 +207,11 @@ impl Compiled<'_> {
                     *range,
                     t,
                     trace_steps(&self.sites, &record.trace),
+                    record
+                        .suppressed
+                        .iter()
+                        .map(|&a| adt_name(self.items, a))
+                        .collect(),
                 )),
                 _ => Err(Native::Unsupported("an error without a site".to_string())),
             },
@@ -231,6 +236,14 @@ impl Compiled<'_> {
         // SAFETY: nothing runs the module's code after this: `self` is gone.
         unsafe { self.module.free_memory() };
     }
+}
+
+/// The name of the type with id `adt`: a suppressed error's (`err.suppressed.1`).
+pub(crate) fn adt_name(items: &moddil_sema::ItemTree, adt: u32) -> String {
+    items
+        .adts
+        .get(adt as usize)
+        .map_or_else(|| "an error".to_string(), |a| a.name.to_string())
 }
 
 /// The steps of an error's trace (`err.trace.1`), from the sites the runtime recorded.

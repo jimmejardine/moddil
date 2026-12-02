@@ -299,6 +299,9 @@ pub enum Statement {
     /// Reads a place without using its value: a discarded place expression, or keeping a borrow
     /// in use (the borrow that stops `match` guards changing what is matched).
     Read(Place),
+    /// An `errdefer` block's own error is suppressed with the error going on
+    /// (`err.suppressed.1`): the operand is read, for its type, not moved.
+    Suppressed(Operand),
     /// A step of the trace of the error the task raises (`err.trace.1`). It runs nothing else.
     Trace {
         /// What the step is.

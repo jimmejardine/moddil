@@ -153,15 +153,22 @@ struct TaskState<V, D> {
     since: i64,
     /// What drops its value, if nobody takes it.
     drop: Option<D>,
+    /// What drops its error, if it is suppressed (`err.suppressed.1`).
+    err_drop: Option<D>,
 }
 
-struct ScopeState<V, T> {
+/// A failure that came after a scope had failed already (`err.suppressed.1`), and what drops it.
+pub type Suppressed<V, T, D> = (Failure<V, T>, Option<D>);
+
+struct ScopeState<V, T, D> {
     /// The task whose `scope` call it is.
     owner: usize,
     /// Its tasks: its body's first.
     tasks: Vec<usize>,
     isolated: bool,
     failure: Option<Failure<V, T>>,
+    /// The failures after the first: kept, not dropped (`err.suppressed.1`).
+    suppressed: Vec<Suppressed<V, T, D>>,
     stopped: bool,
     /// The executor its body runs on, or -1 for its owner's (`task.executor.1`).
     on: i64,
@@ -199,7 +206,7 @@ struct Channel<V> {
 /// The scheduler of one run.
 pub struct Scheduler<V, T, D, H> {
     tasks: Vec<TaskState<V, D>>,
-    scopes: Vec<ScopeState<V, T>>,
+    scopes: Vec<ScopeState<V, T, D>>,
     channels: Vec<Channel<V>>,
     ready: VecDeque<usize>,
     /// The suspended tasks, in the order they began to wait.
@@ -366,6 +373,7 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
             tasks: Vec::new(),
             isolated,
             failure: None,
+            suppressed: Vec::new(),
             stopped: false,
             on,
         });
@@ -453,7 +461,8 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
             task.outcome = Some(Outcome::Cancelled);
         }
         if let (Some(e), Some(s)) = (fails, scope) {
-            self.fail(s, Failure::Error(e));
+            let d = self.tasks[t].err_drop;
+            self.fail_with(s, Failure::Error(e), d);
         }
         if let (true, Some(s)) = (escaped, scope) {
             self.fail(s, Failure::Escape);
@@ -462,12 +471,31 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
         dropped
     }
 
-    /// Fails scope `s` with `f`, unless it has failed already, and cancels it.
+    /// Fails scope `s` with `f`, and cancels it; if it has failed already, `f` is suppressed
+    /// (`err.suppressed.1`).
     pub fn fail(&mut self, s: usize, f: Failure<V, T>) {
+        self.fail_with(s, f, None);
+    }
+
+    /// As [`Scheduler::fail`], for an error dropped by `d` if it is suppressed.
+    fn fail_with(&mut self, s: usize, f: Failure<V, T>, d: Option<D>) {
         if self.scopes[s].failure.is_none() {
             self.scopes[s].failure = Some(f);
             self.cancel(s);
+        } else {
+            self.scopes[s].suppressed.push((f, d));
         }
+    }
+
+    /// Task `t`'s error is dropped by `d`, if it is suppressed.
+    pub fn set_error_drop(&mut self, t: usize, d: Option<D>) {
+        self.tasks[t].err_drop = d;
+    }
+
+    /// The failures of scope `s` after its first, taken (`err.suppressed.1`): the runtime shows
+    /// them with the error the scope fails with, and drops them.
+    pub fn take_suppressed(&mut self, s: usize) -> Vec<Suppressed<V, T, D>> {
+        std::mem::take(&mut self.scopes[s].suppressed)
     }
 
     /// Cancels scope `s`: its tasks, and the scopes they have opened.
@@ -522,7 +550,8 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
             Some(Outcome::Error(e)) => {
                 self.tasks[t].outcome = Some(Outcome::Cancelled);
                 if let Some(s) = self.tasks[t].scope {
-                    self.fail(s, Failure::Error(e));
+                    let d = self.tasks[t].err_drop;
+                    self.fail_with(s, Failure::Error(e), d);
                 }
                 None
             }
@@ -909,6 +938,7 @@ impl<V, D> TaskState<V, D> {
             executor: 0,
             since: 0,
             drop,
+            err_drop: None,
         }
     }
 }

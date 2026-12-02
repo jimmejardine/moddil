@@ -312,6 +312,7 @@ struct Rt {
     memmove: FuncId,
     fail_at: FuncId,
     trace: FuncId,
+    suppressed: FuncId,
     escape_lock: FuncId,
     escape_unlock: FuncId,
     static_begin: FuncId,
@@ -855,6 +856,7 @@ pub(crate) fn build<'db, M: Module>(
         memmove: import("moddil_rt_memmove", &[ptr, ptr, types::I64], None)?,
         fail_at: import("moddil_rt_fail_at", &[types::I32], None)?,
         trace: import("moddil_rt_trace", &[types::I32, types::I8], None)?,
+        suppressed: import("moddil_rt_suppressed", &[types::I32], None)?,
         escape_lock: import("moddil_rt_escape_lock", &[], None)?,
         escape_unlock: import("moddil_rt_escape_unlock", &[], None)?,
         static_begin: import("moddil_rt_static_begin", &[ptr], Some(types::I8))?,
@@ -3220,6 +3222,28 @@ impl<M: Module> Lower<'_, '_, '_, M> {
     fn statement(&mut self, s: &Statement) -> Result<(), String> {
         match s {
             Statement::Assign(place, r) => self.assign(place, r)?,
+            Statement::Suppressed(e) => {
+                // The error's type: an error set's member, by the id it starts with.
+                let ty = self.operand_ty(e)?;
+                let adt = match (&ty, self.operand(e)?) {
+                    (Ty::Errors(_), Val::Mem(a)) => {
+                        let id = self
+                            .b
+                            .ins()
+                            .load(types::I64, ir::MemFlagsData::trusted(), a, 0);
+                        self.b.ins().ireduce(types::I32, id)
+                    }
+                    (t, _) => self
+                        .b
+                        .ins()
+                        .iconst(types::I32, i64::from(t.adt().unwrap_or(u32::MAX))),
+                };
+                let f = self
+                    .c
+                    .module
+                    .declare_func_in_func(self.c.rt.suppressed, self.b.func);
+                self.b.ins().call(f, &[adt]);
+            }
             Statement::Trace { step, range, note } => {
                 let site = self.site(Site::Trace(self.file, *range, note.clone()));
                 let start = self.b.ins().iconst(types::I8, i64::from(step.code()));
@@ -5088,11 +5112,24 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         } else {
             self.b.ins().iconst(ptr, 0)
         };
+        // What drops its error, if it is suppressed (`err.suppressed.1`): tagged, as an error
+        // set is, whatever its type.
+        let fails = match self.c.concrete(&c.fails, &[]) {
+            t @ Ty::Errors(_) => t,
+            t => Ty::Errors(Arc::from([t])),
+        };
+        let err_drop = if c.fails != Ty::Never && self.needs_drop(&fails) {
+            let d = self.c.c_drop(&fails)?;
+            let fref = self.c.module.declare_func_in_func(d, self.b.func);
+            self.b.ins().func_addr(ptr, fref)
+        } else {
+            self.b.ins().iconst(ptr, 0)
+        };
         // `moddil_rt::TaskSpec`: the code and the captures, words; the size, alignment, argument
-        // and room for the result and the error, 64 bits each; the drop glue, a word.
+        // and room for the result and the error, 64 bits each; the drop glues, a word each.
         let w = self.wb();
         let spec = self.slot(&Layout {
-            size: 64,
+            size: 80,
             align: 8,
             shape: Shape::Wide,
             niche: None,
@@ -5106,7 +5143,8 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         let words = (2 * w).next_multiple_of(8);
         let mut at = vec![0, w];
         at.extend((0..6).map(|k| words + 8 * k));
-        for (v, at) in [code, captures, size, align, arg, out, err, drop]
+        at.push(words + 40 + w);
+        for (v, at) in [code, captures, size, align, arg, out, err, drop, err_drop]
             .into_iter()
             .zip(at)
         {

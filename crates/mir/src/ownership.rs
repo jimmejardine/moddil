@@ -833,7 +833,9 @@ impl<'a> Checker<'a> {
                 }
                 self.define(dest, flowing, h, m);
             }
-            Statement::Assert { cond, .. } => self.operand(at, span, cond, h, m, check),
+            Statement::Assert { cond, .. } | Statement::Suppressed(cond) => {
+                self.operand(at, span, cond, h, m, check);
+            }
             Statement::Observe { value, .. } => self.operand(at, span, value, h, m, check),
             Statement::AllocTaint {
                 place,
@@ -1396,7 +1398,7 @@ fn uses_defs(stmt: Option<&Statement>, term: Option<&Terminator>) -> (Vec<Local>
                     uses.push(dest.local);
                 }
             }
-            Statement::Assert { cond, .. } => op(cond, &mut uses),
+            Statement::Assert { cond, .. } | Statement::Suppressed(cond) => op(cond, &mut uses),
             Statement::Observe { value, .. } => op(value, &mut uses),
             Statement::AllocTaint { from, .. } => uses.push(*from),
             Statement::Read(p) => uses.push(p.local),

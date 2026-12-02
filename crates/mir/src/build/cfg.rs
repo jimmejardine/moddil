@@ -149,6 +149,12 @@ impl Cfg {
     }
 
     /// The declared type of `local`.
+    /// Whether the code being built is a file's, whose errors' traces show it (`err.trace.1`):
+    /// the prelude's and derived code's steps are left out.
+    pub(super) fn traced(&self) -> bool {
+        matches!(self.body.src, moddil_sema::Src::File(_))
+    }
+
     pub(super) fn local_ty(&self, local: Local) -> Ty {
         self.body.locals[local.index()].ty.clone()
     }

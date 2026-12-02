@@ -28,8 +28,9 @@ pub enum Native {
     /// A run that returned left this many allocations unfreed: a bug in the backend's drops.
     Leak(i64),
     /// An error left the run: where it was raised (the file and its source), the error as
-    /// Moddil source, and its trace (`err.trace.1`).
-    Failed(u32, TextRange, String, Vec<TraceStep>),
+    /// Moddil source, its trace (`err.trace.1`), and the types of the errors suppressed with it
+    /// (`err.suppressed.1`).
+    Failed(u32, TextRange, String, Vec<TraceStep>, Vec<String>),
 }
 
 /// An observed `// =>` value: the file, the expression and its value as Moddil source.

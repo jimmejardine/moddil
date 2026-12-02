@@ -40,8 +40,8 @@ type `()` (E0201), cannot fail (E0501), and cannot leave itself with `return`, o
 `continue` out of it (E0313).
 
 **stmt.errdefer.1** `errdefer block` is as `defer`, but runs only when the enclosing block is left
-with an error. Its own errors are suppressed: an error raised in it ends it, and the error that
-left the block goes on.
+with an error. Its own errors are suppressed (**err.suppressed.1**): an error raised in it ends it,
+and the error that left the block goes on.
 
 **stmt.expr.1** An expression followed by `;` is evaluated and its value discarded. A block-like
 expression (such as `if`) may stand as a statement without `;`; then its type must be `()` (E0201).

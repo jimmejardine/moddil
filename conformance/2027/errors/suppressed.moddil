@@ -1,0 +1,51 @@
+// covers: err.suppressed.1, task.error.1, stmt.errdefer.1
+
+#[derive(Debug)]
+struct Boom {
+    why: String,
+}
+
+#[derive(Debug)]
+struct Other;
+
+fn boom(n: int) -> int with fail(Boom) {
+    if n > 0 { fail(Boom { why: fmt"reason number {n}, long enough to be on the heap" }) }
+    n
+}
+
+fn other() -> int with fail(Other) {
+    fail(Other)
+}
+
+test "a scope's later failures are suppressed with the error it fails with" {
+    scope(|s| {  //~ error suppressed Boom
+        s.spawn(|| boom(1)?)?;
+        s.spawn(|| boom(2)?)?;
+        0
+    })?
+}
+
+test "a suppressed error is dropped when the error is handled" {
+    let r = try {
+        scope(|s| {
+            s.spawn(|| boom(1)?)?;
+            s.spawn(|| boom(2)?)?;
+            0
+        })?
+    };
+    match r {
+        Ok(v)  => v,
+        Err(_) => -1,
+    }  // => -1
+}
+
+fn cleaned_up() -> int with fail(Boom) {
+    errdefer {
+        other()?;
+    }
+    boom(3)?
+}
+
+test "an errdefer block's own error is suppressed with the error going on" {
+    cleaned_up()?  //~ error suppressed Other
+}

@@ -35,5 +35,5 @@ fn cleaned_up() -> int with fail(NotFound) {
 }
 
 test "an errdefer's own error leaves the error's trace as it was" {
-    cleaned_up()? "running"  //~ error trace "running"
+    cleaned_up()? "running"  //~ error suppressed NotFound trace "running"
 }

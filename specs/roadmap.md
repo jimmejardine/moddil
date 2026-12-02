@@ -47,8 +47,10 @@ Python teams and backend teams come before the browser
 - A formatted note after `?` (`x? fmt"loading {name}"`), and a note after a `for`'s `?`: both are
   unsupported (`err.question.1`). And a joined task's trace: the error a `join` gives starts no
   trace of its own, and the child's steps stay with the child.
-- Suppressed errors: a scope's losing tasks' errors kept, not dropped. The design: printed under the
-  one that escapes; no `e.suppressed()` yet (there is no `Error` trait).
+- Suppressed errors shown in full, not by their types alone: native code and WASM drop them
+  where they are suppressed, so their values would have to be shown there (the runtime asking
+  the host to show one, as it does for a trap's text); and `e.suppressed()`, once there is an
+  `Error` trait.
 - An error set written as a type. The design: `A | B` wherever a type is (a `let`, an alias, a type
   argument), matched by type patterns.
 - A handler that holds another handler it captured; `log` with handlers; a test run for listed

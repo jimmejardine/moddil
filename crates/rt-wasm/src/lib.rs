@@ -105,7 +105,8 @@ pub extern "C" fn live() -> i64 {
 /// Takes what the run recorded, into the `cap` words at `out`: whether it trapped, the trap's
 /// site, whether its code is tracked, whether an error left it, the last `fail`'s site, and
 /// then how many call sites were on the stack and each one, innermost last; then how many steps
-/// the error's trace has and each one's site (as many as fit). How many words that is.
+/// the error's trace has and each one's site; then how many errors were suppressed with it and
+/// each one's type (as many as fit). How many words that is.
 ///
 /// # Safety
 ///
@@ -127,6 +128,8 @@ pub unsafe extern "C" fn record(out: *mut u32, cap: u32) -> u32 {
     }
     words.push(r.trace.len() as u32);
     words.extend(&r.trace);
+    words.push(r.suppressed.len() as u32);
+    words.extend(&r.suppressed);
     let n = words.len().min(cap as usize);
     // SAFETY: as the caller says.
     unsafe { std::ptr::copy_nonoverlapping(words.as_ptr(), out, n) };

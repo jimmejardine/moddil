@@ -66,8 +66,14 @@ impl Machine<'_> {
                     }
                     // The error going on keeps its trace; the block's own errors trace apart.
                     let aside = std::mem::take(&mut self.trace);
+                    let aside_suppressed = std::mem::take(&mut self.suppressed);
                     let ran = self.block(d);
                     self.trace = aside;
+                    self.suppressed = aside_suppressed;
+                    // Its own error is suppressed with the one going on (`err.suppressed.1`).
+                    if let Err(Flow::Fail(e, _)) = &ran {
+                        self.suppressed.push(super::errors::error_type_name(e));
+                    }
                     match ran {
                         Ok(_) | Err(Flow::Fail(..)) => {}
                         // Unwinding from inside it (a join of a cancelled task) leaves it, and

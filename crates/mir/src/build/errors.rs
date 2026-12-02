@@ -86,9 +86,25 @@ impl Builder<'_> {
             }
             Target::Suppress { join, depth } => {
                 self.leave_scopes_as(depth, true);
+                self.cfg
+                    .push(Statement::Suppressed(Operand::Copy(Place::local(e))));
                 self.clear_trace();
                 self.cfg.terminate(Terminator::Goto(join));
             }
+        }
+    }
+
+    /// The error is raised at `range`: its trace begins there (`err.trace.1`). In the prelude's
+    /// or derived code it begins empty, at the file's code it comes back to.
+    pub(super) fn raise_step(&mut self, range: TextRange, note: Option<String>) {
+        if self.cfg.traced() {
+            self.cfg.push(Statement::Trace {
+                step: TraceStep::Raise,
+                range,
+                note,
+            });
+        } else {
+            self.clear_trace();
         }
     }
 
@@ -172,11 +188,7 @@ impl Builder<'_> {
                     (Propagated::Option, OnError::Propagate(_)) => self.raise_none(),
                     (_, OnError::Propagate(_)) => {
                         // The error is raised here, from the `Result`.
-                        self.cfg.push(Statement::Trace {
-                            step: TraceStep::Raise,
-                            range: step.0,
-                            note: step.1,
-                        });
+                        self.raise_step(step.0, step.1);
                         let err_ty = match self.ty(x) {
                             Ty::Adt(_, _, args) => args[1].clone(),
                             _ => Ty::Error,
@@ -211,7 +223,9 @@ impl Builder<'_> {
         let ty = self.cfg.local_ty(err);
         match action {
             OnError::Propagate(step) => {
-                if let Some((range, note)) = step {
+                if let Some((range, note)) = step
+                    && self.cfg.traced()
+                {
                     self.cfg.push(Statement::Trace {
                         step: TraceStep::Pass,
                         range,

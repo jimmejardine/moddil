@@ -97,11 +97,40 @@ thread_local! {
     /// The stack of allocators this thread's task installed (`alloc.with.1`), each a
     /// `&dyn Alloc` (its data and vtable words), innermost last ([`crate::allocs`]).
     pub(crate) static ALLOCS: RefCell<Vec<[u64; 2]>> = const { RefCell::new(Vec::new()) };
-    /// The trace of the error this thread's task is raising (`err.trace.1`): the sites where it
-    /// was raised and passed on, in order.
-    pub(crate) static TRACE: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+    /// The trace of the error this thread's task is raising (`err.trace.1`).
+    pub(crate) static TRACE: RefCell<Trace> = const { RefCell::new(Trace::new()) };
     /// The traces `errdefer` blocks set aside while they run, innermost last.
-    pub(crate) static TRACES_ASIDE: RefCell<Vec<Vec<u32>>> = const { RefCell::new(Vec::new()) };
+    pub(crate) static TRACES_ASIDE: RefCell<Vec<Trace>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The trace of an error being raised (`err.trace.1`): the sites where it was raised and passed
+/// on, in order; and the types (their ids) of the errors suppressed with it
+/// (`err.suppressed.1`).
+#[derive(Default)]
+pub(crate) struct Trace {
+    pub(crate) steps: Vec<u32>,
+    pub(crate) suppressed: Vec<u32>,
+}
+
+impl Trace {
+    const fn new() -> Trace {
+        Trace {
+            steps: Vec::new(),
+            suppressed: Vec::new(),
+        }
+    }
+}
+
+/// Error `e` (tagged: its type's id first) is suppressed with the error the running task raises,
+/// the one an `errdefer` block runs for if one is running (`err.suppressed.1`).
+pub(crate) fn suppress(adt: u32) {
+    let aside = TRACES_ASIDE.with(|a| {
+        let mut a = a.borrow_mut();
+        a.last_mut().map(|t| t.suppressed.push(adt)).is_some()
+    });
+    if !aside {
+        TRACE.with(|t| t.borrow_mut().suppressed.push(adt));
+    }
 }
 
 /// What a task keeps of its thread's state while another runs on the thread: its call sites,
@@ -111,8 +140,8 @@ pub(crate) struct TaskLocals {
     stack: Vec<u32>,
     computing: Vec<usize>,
     allocs: Vec<[u64; 2]>,
-    trace: Vec<u32>,
-    aside: Vec<Vec<u32>>,
+    trace: Trace,
+    aside: Vec<Trace>,
 }
 
 /// The running task's [`TaskLocals`], taken from its thread.
@@ -544,6 +573,8 @@ pub struct TaskSpec {
     pub err: u64,
     /// What drops its result, if nobody takes it (null if it needs no dropping).
     pub drop: Option<DropFn>,
+    /// What drops its error, if it is suppressed (`err.suppressed.1`; null if it needs none).
+    pub err_drop: Option<DropFn>,
 }
 
 /// A task to start, as a WASM module writes it: as native code's, but the code and the drop
@@ -568,6 +599,8 @@ pub struct TaskSpec {
     pub err: u64,
     /// Its result's drop glue's slot, or 0.
     pub drop: u32,
+    /// Its error's drop glue's slot, or 0.
+    pub err_drop: u32,
 }
 
 /// A task as the baton starts it.
@@ -704,6 +737,7 @@ pub unsafe extern "C" fn spawn(scope: u64, spec: *const TaskSpec, on: i64) -> u6
     let t = s
         .sched
         .spawn(scope as usize, false, baton::drop_of(spec.drop));
+    s.sched.set_error_drop(t, baton::drop_of(spec.err_drop));
     s.sched.place(t, on, me);
     baton::start(&mut s, &c, t, spec_of(spec));
     t as u64
@@ -734,6 +768,7 @@ pub unsafe extern "C" fn scope_run(
     {
         let mut s = c.lock();
         let t = s.sched.spawn(s_id, true, baton::drop_of(spec.drop));
+        s.sched.set_error_drop(t, baton::drop_of(spec.err_drop));
         s.sched.place(t, -1, me);
         baton::start(&mut s, &c, t, spec_of(spec));
         s.sched.block(me, Wait::Scope(s_id));
@@ -746,6 +781,7 @@ pub unsafe extern "C" fn scope_run(
     }
     let mut dropped = Vec::new();
     let mut trapped = None;
+    let mut suppressed = Vec::new();
     let status = waiting(site, tracked != 0, |s, me| {
         if !s.sched.scope_done(s_id) {
             s.sched.block(me, Wait::Scope(s_id));
@@ -753,6 +789,15 @@ pub unsafe extern "C" fn scope_run(
         }
         let (r, d) = s.sched.scope_result(s_id);
         dropped = d;
+        // The failures after the first: their types shown with the error, and they dropped.
+        for (f, glue) in s.sched.take_suppressed(s_id) {
+            if let Failure::Error(e) = f {
+                suppressed.push(error_type(&e));
+                if let Some(glue) = glue {
+                    dropped.push((glue, e));
+                }
+            }
+        }
         if s.sched.cancelled(me) {
             s.sched.start_unwinding(me);
             return Some(3);
@@ -780,8 +825,23 @@ pub unsafe extern "C" fn scope_run(
     if let Some(t) = trapped {
         report(|r| r.last_trapped = Some(t));
     }
+    // The scope's error goes on with them; a new one starts its own trace.
+    if status == 2 {
+        TRACE.with(|t| {
+            let mut t = t.borrow_mut();
+            t.steps.clear();
+            t.suppressed = suppressed;
+        });
+    }
     let dropped = drop_all(dropped);
     if dropped != 0 { dropped } else { status }
+}
+
+/// The type of a tagged error: its id, in its first word.
+fn error_type(e: &[u8]) -> u32 {
+    let mut w = [0u8; 4];
+    w.copy_from_slice(&e[..4.min(e.len())]);
+    u32::from_le_bytes(w)
 }
 
 /// `Scope::stop`.

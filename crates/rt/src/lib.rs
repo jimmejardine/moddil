@@ -95,6 +95,8 @@ pub struct Record {
     /// The trace of the run's own task's error (`err.trace.1`): the sites where it was raised
     /// and passed on, in order.
     pub trace: Vec<u32>,
+    /// The types (their ids) of the errors suppressed with it (`err.suppressed.1`).
+    pub suppressed: Vec<u32>,
 }
 
 /// What the host gives to see observed values: a function and the context it is called with,
@@ -145,14 +147,22 @@ pub extern "C" fn trace(site: u32, step: u8) {
                     *t = back;
                 }
             }
-            2 => t.clear(),
+            2 => *t = run::Trace::default(),
             1 => {
-                t.clear();
-                t.push(site);
+                *t = run::Trace::default();
+                t.steps.push(site);
             }
-            _ => t.push(site),
+            _ => t.steps.push(site),
         }
     });
+}
+
+/// The error of type `adt` (its id) is suppressed with the one the running task raises
+/// (`err.suppressed.1`): an `errdefer` block's own.
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_suppressed")]
+pub extern "C" fn suppressed(adt: u32) {
+    run::suppress(adt);
 }
 
 /// Held while an `escape` tests and writes its function's slot, so that of tasks escaping at
@@ -471,6 +481,7 @@ pub fn symbols() -> Vec<(&'static str, *const u8)> {
         ("moddil_rt_trap_tracked", trap_tracked as *const u8),
         ("moddil_rt_fail_at", fail_at as *const u8),
         ("moddil_rt_trace", trace as *const u8),
+        ("moddil_rt_suppressed", suppressed as *const u8),
         ("moddil_rt_escape_lock", escape_lock as *const u8),
         ("moddil_rt_escape_unlock", escape_unlock as *const u8),
         ("moddil_rt_observe", observe as *const u8),
@@ -577,10 +588,12 @@ pub fn symbols() -> Vec<(&'static str, *const u8)> {
 
 /// Takes what this thread's runs have recorded since the last time, leaving it as a new run's.
 pub fn take() -> Record {
+    let t = run::TRACE.with(|t| std::mem::take(&mut *t.borrow_mut()));
     Record {
         trap: run::with(|s| s.trap.take()),
         failed: run::report(|r| r.failed.take()),
-        trace: run::TRACE.with(|t| std::mem::take(&mut *t.borrow_mut())),
+        trace: t.steps,
+        suppressed: t.suppressed,
     }
 }
 
@@ -665,6 +678,7 @@ mod tests {
             out: 0,
             err: 0,
             drop: None,
+            err_drop: None,
         };
         // SAFETY: `spec` is a task to start.
         let t = unsafe { spawn(s, &raw const spec, -1) };

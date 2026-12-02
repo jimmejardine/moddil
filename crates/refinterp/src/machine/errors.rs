@@ -106,12 +106,16 @@ impl Machine<'_> {
 
     /// A step of the error being raised (`err.trace.1`): raised at `range` (`start`, the trace
     /// begins again), or passed on there by a `?` with `note`.
+    /// The prelude's code adds no step: an error it raises begins empty, at the file's code it
+    /// comes back to.
     fn trace_step(&mut self, start: bool, range: TextRange, note: Option<String>) {
         if start {
             self.trace.clear();
+            self.suppressed.clear();
         }
-        let file = self.memory.file().unwrap_or(0);
-        self.trace.push((file, range, note));
+        if let Some(file) = self.memory.file() {
+            self.trace.push((file, range, note));
+        }
     }
 
     /// `try { … }`, an `Ok`, `Err`, `Some` or `None`; and `try { … } catch { arms }`, whose arms
@@ -136,6 +140,7 @@ impl Machine<'_> {
                 Err(Flow::Fail(err, _)) => {
                     // Handled: its trace goes (`err.trace.1`).
                     self.trace.clear();
+                    self.suppressed.clear();
                     Ok(variant("Result", "Err", vec![err]))
                 }
                 Err(f) => Err(f),
@@ -172,6 +177,7 @@ impl Machine<'_> {
             self.bind(binds);
             // Handled: its trace goes (`err.trace.1`).
             self.trace.clear();
+            self.suppressed.clear();
             let body = arm.children().filter_map(ast::Expr::cast).last();
             let result = self.eval(&body.expect("an arm's value"));
             return self.exit(mark, result, range);
@@ -215,5 +221,14 @@ impl Machine<'_> {
         let v = self.eval(&args[0])?;
         self.drop_value(v, true, range)?;
         Ok(Value::Unit)
+    }
+}
+
+/// The name of an error value's type, as a suppressed error is shown (`err.suppressed.1`).
+pub(super) fn error_type_name(v: &Value) -> String {
+    match v {
+        // Its key, `module:Name`, or a path.
+        Value::Adt { ty, .. } => ty.rsplit(':').next().unwrap_or(ty).to_string(),
+        _ => "an error".to_string(),
     }
 }

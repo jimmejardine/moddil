@@ -616,12 +616,26 @@ impl Machine<'_> {
                     return Attempt::Wait(Pending::Scope(s), Wait::Scope(s));
                 }
                 let (result, _) = self.sched.scope_result(s);
+                // The failures after the first, shown by their types with the scope's error.
+                let mut names = Vec::new();
+                for (f, _) in self.sched.take_suppressed(s) {
+                    if let Failure::Error(e) = f {
+                        let shown = self
+                            .stack
+                            .shown(e)
+                            .render(moddil_sema::item_tree(self.db, self.program));
+                        names.push(super::error_type_name(&shown));
+                    }
+                }
                 if self.sched.cancelled(me) {
                     return Attempt::Unwind;
                 }
                 match result {
                     Ok(v) => Attempt::Done(Ok(v.unwrap_or(Value::Unit))),
-                    Err(Failure::Error(e)) => Attempt::Done(Err(e)),
+                    Err(Failure::Error(e)) => {
+                        self.scope_error(names);
+                        Attempt::Done(Err(e))
+                    }
                     Err(Failure::Trapped(t)) => Attempt::Done(Err(self.trapped(&t))),
                     Err(Failure::Escape) => Attempt::Escaped,
                 }

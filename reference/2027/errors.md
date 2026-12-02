@@ -77,3 +77,9 @@ handled (by a `catch` arm, or as a `try` block's `Err`) leaves it empty, so an e
 or the runtime gives (a `join`'s) begins at the `?` that passes it on. An `errdefer` block's own
 errors do not touch the trace of the error going on. An error that leaves a test is reported with
 its trace, innermost first, in every build.
+
+**err.suppressed.1** An error is **suppressed** with another that goes on in its place: a scope's
+failures after its first (**task.error.1**), with the error the scope fails with, and an error
+raised in an `errdefer` block (**stmt.errdefer.1**), with the error the block runs for. A
+suppressed error is dropped, and its type is reported with the error that leaves a test, under
+its trace. There is no way to read them from the error yet.

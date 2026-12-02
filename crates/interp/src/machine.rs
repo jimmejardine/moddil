@@ -42,7 +42,7 @@ struct Machine<'a> {
     allocs: std::collections::HashMap<usize, Vec<Option<Value>>>,
     /// Each task's trace of the error it is raising (`err.trace.1`), last, after those an
     /// `errdefer` block set aside.
-    traces: std::collections::HashMap<usize, Vec<Vec<crate::TraceStep>>>,
+    traces: std::collections::HashMap<usize, Vec<crate::ErrorTrace>>,
 }
 
 mod allocs;
@@ -202,6 +202,42 @@ pub(crate) fn run_frozen(
 }
 
 impl<'a> Machine<'a> {
+    /// The name of the type of the error `e` is.
+    fn error_name(&mut self, e: &moddil_mir::Operand) -> String {
+        let v = self.stack.operand(e);
+        error_type_name(
+            &self
+                .stack
+                .shown(v)
+                .render(moddil_sema::item_tree(self.db, self.program)),
+        )
+    }
+
+    /// Errors of these types are suppressed with the error the running task raises: the one an
+    /// `errdefer` block runs for, if one is running (`err.suppressed.1`).
+    pub(crate) fn suppress(&mut self, names: Vec<String>) {
+        let traces = self.traces.entry(self.stack.current()).or_default();
+        if traces.is_empty() {
+            traces.push(crate::ErrorTrace::default());
+        }
+        let n = traces.len();
+        let at = if n > 1 { n - 2 } else { 0 };
+        traces[at].suppressed.extend(names);
+    }
+
+    /// A scope's error comes back to the running task: a trace of its own begins, with the
+    /// errors suppressed with it (`err.suppressed.1`).
+    pub(crate) fn scope_error(&mut self, names: Vec<String>) {
+        let traces = self.traces.entry(self.stack.current()).or_default();
+        if traces.is_empty() {
+            traces.push(crate::ErrorTrace::default());
+        }
+        *traces.last_mut().expect("a trace") = crate::ErrorTrace {
+            steps: Vec::new(),
+            suppressed: names,
+        };
+    }
+
     /// Steps until the run (or the callback C made, `ffi.native.2`) ends, or the fuel runs out.
     fn run_to_end(&mut self, observer: Observer<'_>) -> Result<Value, Stop> {
         loop {
@@ -258,28 +294,32 @@ impl<'a> Machine<'a> {
 
     fn statement(&mut self, s: &Statement, observer: Observer<'_>) -> Option<Stop> {
         match s {
+            Statement::Suppressed(e) => {
+                let name = self.error_name(e);
+                self.suppress(vec![name]);
+            }
             Statement::Trace { step, range, note } => {
                 use moddil_mir::TraceStep as S;
                 let file = self.stack.body().src.file().unwrap_or(0);
                 // The task's traces: the one of its error last, those set aside before it.
                 let traces = self.traces.entry(self.stack.current()).or_default();
                 if traces.is_empty() {
-                    traces.push(Vec::new());
+                    traces.push(crate::ErrorTrace::default());
                 }
                 match step {
-                    S::Enter => traces.push(Vec::new()),
+                    S::Enter => traces.push(crate::ErrorTrace::default()),
                     S::Leave => {
                         if traces.len() > 1 {
                             traces.pop();
                         }
                     }
-                    S::Clear => traces.last_mut().expect("a trace").clear(),
+                    S::Clear => *traces.last_mut().expect("a trace") = Default::default(),
                     S::Raise | S::Pass => {
                         let trace = traces.last_mut().expect("a trace");
                         if *step == S::Raise {
-                            trace.clear();
+                            *trace = Default::default();
                         }
-                        trace.push(crate::TraceStep {
+                        trace.steps.push(crate::TraceStep {
                             file,
                             range: *range,
                             note: note.clone(),
@@ -843,4 +883,12 @@ fn machine_run_typed(db: &dyn Db, program: Program, f: u32, targs: Vec<Ty>) -> V
         None,
     )
     .unwrap_or_else(|_| unreachable!("a const evaluated when compiling"))
+}
+
+/// The name of an error's type, from the error shown as Moddil source: what comes before its
+/// fields.
+pub(crate) fn error_type_name(shown: &str) -> String {
+    let end = shown.find([' ', '{', '(']).unwrap_or(shown.len());
+    let name = &shown[..end];
+    name.rsplit("::").next().unwrap_or(name).to_string()
 }

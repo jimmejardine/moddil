@@ -536,7 +536,7 @@ fn errors_propagate_and_are_caught() {
 #[test]
 fn an_error_leaving_a_test_is_reported_where_it_is_raised() {
     let (_, result) = run_one_test(&format!("{ERRORS}test \"t\" {{ g(1)?; }}"));
-    let Err(Native::Failed(_, range, error, _)) = result else {
+    let Err(Native::Failed(_, range, error, ..)) = result else {
         panic!("expected an error, got {result:?}");
     };
     assert_eq!(error, "Other");

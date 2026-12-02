@@ -107,7 +107,9 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                             part(&p.value, &mut bad);
                         }
                     }
-                    Statement::Observe { value, .. } => operand(value, &mut bad),
+                    Statement::Observe { value, .. } | Statement::Suppressed(value) => {
+                        operand(value, &mut bad);
+                    }
                     Statement::Read(p) | Statement::AllocTaint { place: p, .. } => {
                         bad.insert(p.local.index());
                     }

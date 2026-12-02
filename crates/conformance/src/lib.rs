@@ -12,6 +12,7 @@
 //! | `//~ trap` | A trap on this line |
 //! | `//~ error` | An error leaves a test on this line, failing it |
 //! | `//~ trace "note"` | A step of that error's trace is on this line, with this note (or none: `//~ trace`) |
+//! | `//~ error suppressed E` | The error leaving here has an error of type `E` suppressed with it |
 //! | `// disputed` | The test does not count until the reference is clarified |
 //! | `// native` | It calls C: only native code and the MIR interpreter run it |
 //!
@@ -58,6 +59,9 @@ pub struct Expectations {
     /// `//~ trace` lines: the steps of the traces of the errors that leave tests
     /// (`err.trace.1`), each with the note after its `?`. Checked only in a test that has one.
     pub traces: BTreeSet<(Line, Option<String>)>,
+    /// `//~ suppressed E` marks: the types of the errors suppressed with the error that leaves a
+    /// test on the line (`err.suppressed.1`).
+    pub suppressed: BTreeSet<(Line, String)>,
     /// Marked `// disputed`.
     pub disputed: bool,
     /// Marked `// native`: it calls C (`ffi.extern.1`), which runs only in native code and on
@@ -78,6 +82,8 @@ pub struct Outcome {
     pub errors: BTreeSet<Line>,
     /// The steps of those errors' traces: their lines and notes.
     pub traces: BTreeSet<(Line, Option<String>)>,
+    /// The types of the errors suppressed with them, by the line each left its test on.
+    pub suppressed: BTreeSet<(Line, String)>,
 }
 
 /// A test read from disk: the program, or the problems reading it.
@@ -205,10 +211,14 @@ impl Implementation for MirInterpreter {
                 Err(moddil_interp::Stop::Failed {
                     file, range, trace, ..
                 }) => {
-                    outcome.errors.insert(line_of(project, file, range.start));
-                    for s in trace {
+                    let at = line_of(project, file, range.start);
+                    outcome.errors.insert(at.clone());
+                    for s in trace.steps {
                         let line = line_of(project, s.file, s.range.start);
                         outcome.traces.insert((line, s.note));
+                    }
+                    for n in trace.suppressed {
+                        outcome.suppressed.insert((at.clone(), n));
                     }
                 }
             }
@@ -320,10 +330,14 @@ fn run_native(
             Err(moddil_native::Native::Trap(_, file, range, _)) => {
                 outcome.traps.insert(line_of(project, file, range.start));
             }
-            Err(moddil_native::Native::Failed(file, range, _, trace)) => {
-                outcome.errors.insert(line_of(project, file, range.start));
+            Err(moddil_native::Native::Failed(file, range, _, trace, suppressed)) => {
+                let at = line_of(project, file, range.start);
+                outcome.errors.insert(at.clone());
                 for (f, r, note) in trace {
                     outcome.traces.insert((line_of(project, f, r.start), note));
+                }
+                for n in suppressed {
+                    outcome.suppressed.insert((at.clone(), n));
                 }
             }
             // A leak is a disagreement: no interpreter observes one.
@@ -395,10 +409,14 @@ impl Implementation for Wasm {
                 Err(moddil_wasm::Wasm::Trap(_, file, range, _)) => {
                     outcome.traps.insert(line_of(project, file, range.start));
                 }
-                Err(moddil_wasm::Wasm::Failed(file, range, _, trace)) => {
-                    outcome.errors.insert(line_of(project, file, range.start));
+                Err(moddil_wasm::Wasm::Failed(file, range, _, trace, suppressed)) => {
+                    let at = line_of(project, file, range.start);
+                    outcome.errors.insert(at.clone());
                     for (f, r, note) in trace {
                         outcome.traces.insert((line_of(project, f, r.start), note));
+                    }
+                    for n in suppressed {
+                        outcome.suppressed.insert((at.clone(), n));
                     }
                 }
                 // A crash is a disagreement: no interpreter has one.
@@ -469,7 +487,11 @@ impl Implementation for ReferenceInterpreter {
                     .insert(line_of(project, trap.file, trap.range.start));
             }
             if let Some((file, range)) = run.error {
-                outcome.errors.insert(line_of(project, file, range.start));
+                let at = line_of(project, file, range.start);
+                outcome.errors.insert(at.clone());
+                for n in run.suppressed {
+                    outcome.suppressed.insert((at.clone(), n));
+                }
             }
             for (f, r, note) in run.trace {
                 outcome.traces.insert((line_of(project, f, r.start), note));
@@ -588,8 +610,14 @@ fn marks(rest: &str, line: &Line, e: &mut Expectations) -> Result<(), String> {
     if words.is_empty() && trace.is_none() {
         return Err(format!("line {}: `//~` without an expectation", line.1));
     }
-    for w in words {
-        if w == "trap" {
+    let mut words = words.into_iter();
+    while let Some(w) = words.next() {
+        if w == "suppressed" {
+            let Some(name) = words.next() else {
+                return Err(format!("line {}: `suppressed` without a type", line.1));
+            };
+            e.suppressed.insert((line.clone(), name.to_string()));
+        } else if w == "trap" {
             e.traps.insert(line.clone());
         } else if w == "error" {
             e.errors.insert(line.clone());
@@ -688,6 +716,12 @@ pub fn compare_in(expected: &Expectations, outcome: &Outcome, runner: Runner) ->
             "{}: expected an error to leave a test, none did",
             show(line)
         ));
+    }
+    for (line, n) in outcome.suppressed.difference(&expected.suppressed) {
+        problems.push(format!("{}: an unexpected suppressed `{n}`", show(line)));
+    }
+    for (line, n) in expected.suppressed.difference(&outcome.suppressed) {
+        problems.push(format!("{}: expected a suppressed `{n}`, none", show(line)));
     }
     // Traces are checked where a test states them.
     if !expected.traces.is_empty() {

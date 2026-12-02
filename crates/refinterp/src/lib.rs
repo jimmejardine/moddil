@@ -117,6 +117,8 @@ pub struct TestRun {
     /// That error's trace (`err.trace.1`): where it was raised, then each `?` that passed it on
     /// (the file, the range, and the note after the `?`).
     pub trace: Vec<(u32, TextRange, Option<String>)>,
+    /// The types of the errors suppressed with it (`err.suppressed.1`).
+    pub suppressed: Vec<String>,
 }
 
 /// A source file of a program: its text, and the module it is (`modules.md`).

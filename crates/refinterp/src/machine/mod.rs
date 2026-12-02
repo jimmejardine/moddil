@@ -55,6 +55,8 @@ struct Machine<'p> {
     /// The trace of the error this task is raising (`err.trace.1`): where it was raised, then
     /// each `?` that passed it on, with its note.
     trace: Vec<(u32, TextRange, Option<String>)>,
+    /// The types of the errors suppressed with that error (`err.suppressed.1`).
+    suppressed: Vec<String>,
     /// For each call being run, innermost last: the values its postconditions' `old(e)` calls
     /// stand for, by the call's range.
     olds: Vec<HashMap<TextRange, Value>>,
@@ -106,6 +108,7 @@ impl Program {
         };
         m.end_tasks();
         let trace = std::mem::take(&mut m.trace);
+        let suppressed = std::mem::take(&mut m.suppressed);
         let (trap, error) = match result {
             Err(Flow::Trap(t, true)) => (Some(t), None),
             Err(Flow::Trap(t, false)) => (
@@ -125,6 +128,11 @@ impl Program {
             trap,
             error,
             trace: if error.is_some() { trace } else { Vec::new() },
+            suppressed: if error.is_some() {
+                suppressed
+            } else {
+                Vec::new()
+            },
         }
     }
 }
@@ -142,6 +150,7 @@ impl<'p> Machine<'p> {
             failing_call: false,
             pending_trap: None,
             trace: Vec::new(),
+            suppressed: Vec::new(),
             olds: Vec::new(),
             nodes: HashMap::new(),
             reflected: Vec::new(),
