@@ -372,17 +372,26 @@ Cryptography comes from a validated C library through the C ABI, not rewritten i
 Moddil inherits its FIPS validation, audits and security fixes; P71 and P72 are the core, the
 prelude's `Secret` and P74 make using it safe, P75 is its first large consumer (Hashiverse needs it).
 
-**P71. Linking a real C library** (`crates/project`, `crates/ffi`, `crates/moddil` link; M).
+**P71. Building a real C library** (`crates/project`, `crates/ffi`, `crates/moddil`; L).
 `moddil.toml` has only `[c] sources/include/defines/libs`, C sources compiled by the system's
-compiler: a CMake project with assembly, as aws-lc and BoringSSL are, can be neither built nor
-linked by a mod. Needed: `[c] lib_dirs` and `static_libs` (a prebuilt `.a`/`.lib`) and
-`pkg_config`; a `[c.cmake]` step (a source directory and its options, built once into the cache,
-as `[c] sources` are), with the shared library the JIT and the MIR interpreter load made from the
-static one; a test with a small CMake library called from a mod. Open, to decide when it is
-built: how a library's source reaches builds (fetched by URL and pinned by hash into the cache,
-vendored in the repository, or installed on the system).
+compiler: a CMake project with assembly, as aws-lc is, can be neither built nor linked by a mod,
+and a large source cannot be vendored as zlib's is. Decided: a library's source is **fetched by
+URL and pinned by SHA-256** into a per-user cache (`[c.fetch] url, sha256, strip`, with `{src}` for
+its root in `[c]` paths), and a CMake project is built with **its own `CMakeLists.txt`**, run by
+moddil (`[c.cmake] dir, options, targets, link, include`): CMake picks each platform's sources and
+assembly; moddil passes only what must agree with how it links (Release, PIC, the `/MD` CRT, the
+target), and makes the JIT's shared library from the static ones. In steps:
+- **Fetching** (`crates/project`, `crates/ffi`; M): `[c.fetch]`, the download and its check in
+  Rust (no `curl` or `tar` needed), the cache, `moddil fetch`; zlib's example fetched, not
+  vendored; tests offline, from a `file://` archive.
+- **CMake and prebuilt libraries** (`crates/ffi`, `crates/moddil` link; L): `[c.cmake]`, keyed by
+  the archive's hash, the options, the target and the compiler; `[c] lib_dirs` and `static_libs`;
+  a small CMake library fixture called from a mod on every OS; CI keeps the cache.
 
-**P72. `moddil/crypto` over aws-lc** (`mods/crypto`; L). aws-lc: FIPS 140-3 validated, BoringSSL's
+**P72. `moddil/crypto` over aws-lc** (`mods/aws-lc`, `mods/crypto`; L). Two mods: `moddil/aws-lc`
+builds it (P71's `[c.fetch]` of a pinned release and `[c.cmake]`) and holds its raw `extern "C"`
+bindings and a small C shim, with the `unsafe` capability, and TLS (P75) reuses it;
+`moddil/crypto` is the typed API over it. aws-lc: FIPS 140-3 validated, BoringSSL's
 API, and the post-quantum ML-KEM and ML-DSA already in it. A typed Moddil API over it: hashes
 (SHA-2, SHA-3), HMAC, HKDF, AEADs (AES-GCM, ChaCha20-Poly1305), X25519, Ed25519, ECDSA (P-256,
 P-384), RSA (verifying, and for interop), ML-KEM-768 and ML-DSA-65; keys are owned handles freed by
