@@ -31,3 +31,10 @@ after it consume the transaction on every path.
 consume, nor implement `Drop`, whose destructor would end a value without consuming it; and a
 linear value cannot become a `Box<dyn Trait>`, which is dropped without its type being known
 (E0319).
+
+**lin.generic.1** A type parameter may be given a linear type unless the generic code may drop a
+value of it: found from its body, as the body drops a value holding one (on any path, a
+cancellation's included) or gives one to a function or type that may (E0320). So `Option<T>` and
+`fn keep<T>(x: T) -> T` take a linear type, and `drop`, `Vec<T>`, `Box<T>` and `Rc<T>` (so
+`to_rc`) do not: a `Vec`'s or `Box`'s buffer drops its elements, and an `Rc` its value. A trait's
+method called on a type parameter is the impl's, checked where the impl is written.

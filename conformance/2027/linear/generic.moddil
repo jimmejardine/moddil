@@ -1,0 +1,32 @@
+// covers: lin.generic.1
+
+linear struct Txn {
+    id: int,
+}
+
+impl Txn {
+    fn rollback(self) -> int {
+        let Txn { id } = self;
+        -id
+    }
+}
+
+// Generic code that only moves its `T` may be given a linear type.
+fn keep<T>(x: T) -> T {
+    x
+}
+
+fn first<T>(pair: (T, int)) -> (T, int) {
+    pair
+}
+
+test "generic code that moves its values may hold linear ones" {
+    let t = keep(Txn { id: 2 });
+    let maybe: Option<Txn> = Some(Txn { id: 3 });
+    let a = match maybe {
+        Some(m) => m.rollback(),
+        None    => 0,
+    };
+    let (u, n) = first((Txn { id: 4 }, 1));
+    (t.rollback(), a, u.rollback() + n)  // => (-2, -3, -3)
+}

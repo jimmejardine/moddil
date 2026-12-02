@@ -9,7 +9,9 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use moddil_sema::{Code, Db, Diagnostic, ItemTree, Owner, SUSPEND, Solver, Ty};
+use moddil_sema::{
+    Callee, Code, Db, Diagnostic, Item, ItemTree, Owner, Program, SUSPEND, Solver, TraitRef, Ty,
+};
 use moddil_syntax::TextRange;
 
 use crate::{Body, Operand, Place, Projection, Rvalue, Statement, Terminator, mir};
@@ -50,6 +52,9 @@ pub fn unconsumed<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Vec<Diagnostic> {
         },
         out: Vec::new(),
         reported: BTreeSet::new(),
+        track: None,
+        found: false,
+        calls: Vec::new(),
     };
     if !(0..body.locals.len()).any(|l| {
         let ty = body.locals[l].ty.clone();
@@ -78,10 +83,18 @@ struct Linear<'a> {
     suspends: &'a dyn Fn(u32) -> bool,
     out: Vec<Diagnostic>,
     reported: BTreeSet<(u32, u32)>,
+    /// For a generic body (`lin.generic.1`): the type parameter whose values are tracked in
+    /// place of linear ones, whether one may be dropped, and the calls given one.
+    track: Option<u32>,
+    found: bool,
+    calls: Vec<Callee>,
 }
 
 impl Linear<'_> {
     fn is_linear(&mut self, ty: &Ty) -> bool {
+        if let Some(k) = self.track {
+            return holds(ty, k);
+        }
         if let Some(&b) = self.linear.get(ty) {
             return b;
         }
@@ -285,6 +298,12 @@ impl Linear<'_> {
         let Some(k) = Self::key(p) else {
             return;
         };
+        if self.track.is_some() {
+            self.found |= held
+                .iter()
+                .any(|h| h.0 == k.0 && (h.1.starts_with(&k.1) || k.1.starts_with(&h.1)));
+            return;
+        }
         let under: Vec<Key> = held
             .iter()
             .filter(|h| h.0 == k.0 && (h.1.starts_with(&k.1) || k.1.starts_with(&h.1)))
@@ -392,6 +411,12 @@ impl Linear<'_> {
                 for a in args {
                     self.operand(a, held);
                 }
+                // A generic body's call given a value of the tracked type parameter.
+                if let Some(k) = self.track
+                    && callee.args().iter().any(|t| holds(t, k))
+                {
+                    self.calls.push(callee.clone());
+                }
                 // Cancelled while it waits: what is held runs down the cleanup chain.
                 if check && cancel.is_none() && (self.suspends)(callee.func()) && !held.is_empty() {
                     let chain = self.body.cleanup_at(b, block.statements.len()).index();
@@ -446,6 +471,316 @@ impl Linear<'_> {
                 .into_iter()
                 .map(|s| (s, held.clone()))
                 .collect(),
+        }
+    }
+}
+
+/// Whether a value of type `t` holds a value of type parameter `k` that dropping it drops: `k`
+/// itself, or a type built of it other than behind a borrow or a raw pointer.
+fn holds(t: &Ty, k: u32) -> bool {
+    match t {
+        Ty::Param(i, _) => *i == k,
+        Ty::Ref(..) | Ty::Ptr(..) => false,
+        t => {
+            let mut found = false;
+            let _ = t.map(&mut |x| {
+                found |= holds(x, k);
+                x.clone()
+            });
+            found
+        }
+    }
+}
+
+/// E0320 for each call in `owner`'s body that gives a linear type to a function that may drop
+/// values of it, and each type it names that would drop a linear value it holds
+/// (`lin.generic.1`).
+#[salsa::tracked(returns(ref))]
+pub fn generic_drops<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Vec<Diagnostic> {
+    let Some(body) = mir(db, owner).as_ref() else {
+        return Vec::new();
+    };
+    let program = owner.program(db);
+    let items = moddil_sema::item_tree(db, program);
+    if !items.adts.iter().any(|a| a.linear) {
+        return Vec::new();
+    }
+    let mut cx = Drops {
+        db,
+        program,
+        items,
+        solver: Solver::new(items, &[]),
+        fns: HashMap::new(),
+        adts: HashMap::new(),
+    };
+    let mut out = Vec::new();
+    // The types its places have: each reported once, where its place is first given a value.
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut typed: Vec<TextRange> = Vec::new();
+    for (l, local) in body.locals.iter().enumerate() {
+        let mut bad = Vec::new();
+        cx.bad_types(&local.ty, &mut bad);
+        for (adt, arg) in bad {
+            let name = items.adts[adt as usize].name.clone();
+            if !seen.insert(format!("{name}<{arg}>")) {
+                continue;
+            }
+            let range = first_given(body, l as u32).unwrap_or_default();
+            typed.push(range);
+            out.push(Diagnostic::error(
+                Code::E0320,
+                range,
+                format!(
+                    "`{name}` drops the values it holds, so it cannot hold a `{arg}`, which is \
+                     linear"
+                ),
+            ));
+        }
+    }
+    // The calls, but for one whose result is such a type, reported as the type.
+    for block in &body.blocks {
+        let Terminator::Call {
+            callee,
+            name,
+            range,
+            ..
+        } = &block.terminator
+        else {
+            continue;
+        };
+        if typed.contains(range) {
+            continue;
+        }
+        let Some((g, args)) = cx.target(callee) else {
+            continue;
+        };
+        for (j, a) in args.iter().enumerate() {
+            if cx.solver.is_linear(a) && cx.fn_drops(g, j as u32) {
+                out.push(Diagnostic::error(
+                    Code::E0320,
+                    *range,
+                    format!(
+                        "`{name}` may drop the `{a}` it is given, which is linear: a linear value \
+                         is consumed by its own operations, never dropped"
+                    ),
+                ));
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Where local `l` is first given a value: the statement or call that assigns it.
+fn first_given(body: &Body, l: u32) -> Option<TextRange> {
+    for block in &body.blocks {
+        for (s, st) in block.statements.iter().enumerate() {
+            if let Statement::Assign(d, _) = st
+                && d.local.0 == l
+            {
+                return Some(block.spans[s]);
+            }
+        }
+        if let Terminator::Call { dest, range, .. } = &block.terminator
+            && dest.local.0 == l
+        {
+            return Some(*range);
+        }
+    }
+    None
+}
+
+/// Which type parameters of functions and types may drop the values given for them
+/// (`lin.generic.1`), decided from their bodies.
+struct Drops<'a> {
+    db: &'a dyn Db,
+    program: Program,
+    items: &'a ItemTree,
+    solver: Solver<'a>,
+    /// Each function's type parameter decided, or being decided (taken as not dropping while
+    /// it is, for recursion).
+    fns: HashMap<(u32, u32), bool>,
+    adts: HashMap<(u32, u32), bool>,
+}
+
+impl Drops<'_> {
+    /// The function a call runs and its type arguments: a trait's method resolved to its
+    /// impl's, where the receiver's type is known. `None` through a type parameter or a `dyn`,
+    /// whose impl is checked where it is written.
+    fn target(&self, callee: &Callee) -> Option<(u32, Vec<Ty>)> {
+        match callee {
+            Callee::Fn { func, args } => Some((*func, args.clone())),
+            Callee::Trait { func, args } => {
+                if matches!(args.first(), Some(Ty::Dyn(..) | Ty::Param(..)) | None) {
+                    return None;
+                }
+                let t = self.items.trait_of(*func)?;
+                let def = &self.items.traits[t as usize];
+                let n = def.generics.params.len();
+                let trait_ref = TraitRef {
+                    trait_: t,
+                    name: def.name.as_str().into(),
+                    args: args.get(1..n).unwrap_or_default().to_vec().into(),
+                };
+                Solver::new(self.items, &[]).impl_method(*func, &args[0], &trait_ref)
+            }
+        }
+    }
+
+    /// Whether function `f` may drop a value of its type parameter `k`.
+    fn fn_drops(&mut self, f: u32, k: u32) -> bool {
+        if let Some(&b) = self.fns.get(&(f, k)) {
+            return b;
+        }
+        self.fns.insert((f, k), false);
+        let b = self.fn_decide(f, k);
+        self.fns.insert((f, k), b);
+        b
+    }
+
+    fn fn_decide(&mut self, f: u32, k: u32) -> bool {
+        let sig = &self.items.fns[f as usize];
+        // The one intrinsic that drops: in place, through a pointer (`core.ptr.1`).
+        if sig.intrinsic || !sig.has_body {
+            return sig.name == "drop_in_place";
+        }
+        let owner = Owner::new(self.db, self.program, Item::Fn(f));
+        let Some(body) = mir(self.db, owner).as_ref() else {
+            return false;
+        };
+        let effects = moddil_sema::effects(self.db, self.program);
+        let suspends = |g: u32| {
+            effects
+                .fns
+                .get(g as usize)
+                .is_some_and(|e| e.control & SUSPEND != 0)
+        };
+        let mut cx = Linear {
+            body,
+            items: self.items,
+            solver: Solver::new(self.items, &[]),
+            linear: HashMap::new(),
+            suspends: &suspends,
+            out: Vec::new(),
+            reported: BTreeSet::new(),
+            track: Some(k),
+            found: false,
+            calls: Vec::new(),
+        };
+        let entry: Held = (1..=body.arg_count)
+            .filter(|&l| holds(&body.locals[l].ty, k))
+            .map(|l| (l as u32, Vec::new()))
+            .collect();
+        cx.flow(0, entry, None);
+        if cx.found {
+            return true;
+        }
+        let calls = std::mem::take(&mut cx.calls);
+        // The types of its places that would drop one of its values themselves.
+        for local in &body.locals {
+            if self.drops_within(&local.ty, k) {
+                return true;
+            }
+        }
+        calls.iter().any(|c| match self.target(c) {
+            Some((g, args)) => args
+                .iter()
+                .enumerate()
+                .any(|(j, a)| holds(a, k) && self.fn_drops(g, j as u32)),
+            None => false,
+        })
+    }
+
+    /// Whether struct or enum `a` drops the values of its type parameter `k` it holds itself,
+    /// not as plain fields (which make it linear in turn): in its destructor, or in a `Buf`,
+    /// which drops its elements.
+    fn adt_drops(&mut self, a: u32, k: u32) -> bool {
+        if let Some(&b) = self.adts.get(&(a, k)) {
+            return b;
+        }
+        self.adts.insert((a, k), false);
+        let b = self.adt_decide(a, k);
+        self.adts.insert((a, k), b);
+        b
+    }
+
+    fn adt_decide(&mut self, a: u32, k: u32) -> bool {
+        // Its destructor, generic over the impl's parameters.
+        let drop_trait = self.items.lang("Drop");
+        let found = self.items.impls.iter().find_map(|imp| {
+            let is_drop = imp.trait_ref.as_ref().map(|t| t.trait_) == drop_trait;
+            match &imp.self_ty {
+                Ty::Adt(b, _, args) if is_drop && *b == a => {
+                    let p = match args.get(k as usize) {
+                        Some(Ty::Param(p, _)) => Some(*p),
+                        _ => None,
+                    };
+                    Some((imp.methods.first().copied(), p))
+                }
+                _ => None,
+            }
+        });
+        if let Some((Some(d), Some(p))) = found
+            && self.fn_drops(d, p)
+        {
+            return true;
+        }
+        let fields: Vec<Ty> = self.items.adts[a as usize]
+            .variants
+            .iter()
+            .flat_map(|v| v.fields.iter().map(|f| f.ty.clone()))
+            .collect();
+        fields
+            .iter()
+            .any(|t| buf_of(t, k) || self.drops_within(t, k))
+    }
+
+    /// Whether `t` names a struct or enum given type parameter `k` (or a type built of it) for a
+    /// parameter it drops.
+    fn drops_within(&mut self, t: &Ty, k: u32) -> bool {
+        if let Ty::Adt(a, _, args) = t {
+            for (j, x) in args.iter().enumerate() {
+                if holds(x, k) && self.adt_drops(*a, j as u32) {
+                    return true;
+                }
+            }
+        }
+        let mut found = false;
+        let _ = t.map(&mut |x| {
+            found |= self.drops_within(x, k);
+            x.clone()
+        });
+        found
+    }
+
+    /// The structs and enums within `t` given a linear type for a parameter they drop, each
+    /// with that type.
+    fn bad_types(&mut self, t: &Ty, out: &mut Vec<(u32, Ty)>) {
+        if let Ty::Adt(a, _, args) = t {
+            for (j, x) in args.iter().enumerate() {
+                if self.solver.is_linear(x) && self.adt_drops(*a, j as u32) {
+                    out.push((*a, x.clone()));
+                }
+            }
+        }
+        let _ = t.map(&mut |x| {
+            self.bad_types(x, out);
+            x.clone()
+        });
+    }
+}
+
+/// Whether `t` holds type parameter `k` in a `Buf`, which drops its elements.
+fn buf_of(t: &Ty, k: u32) -> bool {
+    match t {
+        Ty::Buf(inner) => holds(inner, k),
+        t => {
+            let mut found = false;
+            let _ = t.map(&mut |x| {
+                found |= buf_of(x, k);
+                x.clone()
+            });
+            found
         }
     }
 }

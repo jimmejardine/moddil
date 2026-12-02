@@ -66,3 +66,10 @@ fn careless(id: int) -> int with suspend, fail(DbError) {
     yield_now();  //~ E0318
     txn.commit()?
 }
+
+// A closure that captures one is linear too: called, it is consumed; not called, it is dropped.
+fn uncalled(id: int) -> int {  //~ E0318
+    let txn = begin(id);
+    let undo = || txn.rollback();
+    0
+}

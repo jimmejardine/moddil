@@ -195,6 +195,9 @@ codes! {
     E0318 = "linear value not consumed",
     /// A linear type made `Copy`, `Clone` or `Drop`, or coerced to `dyn` (`lin.forbid.1`).
     E0319 = "linear type copied or dropped",
+    /// A linear type given to generic code that may drop values of it: a function, or a type
+    /// such as `Vec` or `Rc` (`lin.generic.1`).
+    E0320 = "linear value given to code that drops it",
     /// A name used as a trait that is not one.
     E0401 = "not a trait",
     /// A type that does not implement a trait it must.

@@ -53,11 +53,17 @@ pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
                 owner.item(db),
                 crate::sized::dyn_args(db, owner),
             ));
-            // The linear values it may drop without consuming them (`lin.consume.1`).
+            // The linear values it may drop without consuming them (`lin.consume.1`), and those
+            // it gives code that may drop them (`lin.generic.1`).
             out.extend(moddil_sema::in_file(
                 items,
                 owner.item(db),
                 crate::linear::unconsumed(db, owner),
+            ));
+            out.extend(moddil_sema::in_file(
+                items,
+                owner.item(db),
+                crate::linear::generic_drops(db, owner),
             ));
             // Its closures' bodies too.
             let hir = &moddil_sema::body(db, owner).body;
@@ -66,6 +72,16 @@ pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
                     let item = Item::closure(owner.item(db), e.into_raw().into_u32());
                     let closure = Owner::new(db, program, item);
                     out.extend(moddil_sema::in_file(items, item, borrowck(db, closure)));
+                    out.extend(moddil_sema::in_file(
+                        items,
+                        item,
+                        crate::linear::unconsumed(db, closure),
+                    ));
+                    out.extend(moddil_sema::in_file(
+                        items,
+                        item,
+                        crate::linear::generic_drops(db, closure),
+                    ));
                 }
             }
         }

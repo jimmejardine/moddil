@@ -1,0 +1,42 @@
+// covers: lin.generic.1
+
+linear struct Txn {
+    id: int,
+}
+
+impl Txn {
+    fn rollback(self) -> int {
+        let Txn { id } = self;
+        -id
+    }
+}
+
+// Drops what it is given.
+fn discard<T>(x: T) {}
+
+// Calls code that drops it.
+fn pass_on<T>(x: T) {
+    discard(x);
+}
+
+fn given() {
+    discard(Txn { id: 1 });  //~ E0320
+}
+
+fn passed() {
+    pass_on(Txn { id: 1 });  //~ E0320
+}
+
+fn prelude_drop() {
+    drop(Txn { id: 1 });  //~ E0320
+}
+
+fn vec() -> int {
+    let v: Vec<Txn> = Vec::new();  //~ E0320
+    0
+}
+
+fn shared() -> int {
+    let r = Txn { id: 1 }.to_rc();  //~ E0320
+    0
+}

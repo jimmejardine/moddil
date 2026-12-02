@@ -345,7 +345,7 @@ each)
   GPU kernels; `#[vectorise]`.
 
 **P63. Linear types** ([`resources.md`](resources.md); XL): the decisions are in
-[`resources.md`: v1](resources.md#v1-the-decisions), and the work is P95 to P97.
+[`resources.md`: v1](resources.md#v1-the-decisions), and the work is P96 and P97.
 
 **P64. Generators and coroutines** (XL).
 
@@ -447,10 +447,6 @@ operation over HTTP, as the deadline does (`dist.deadline.1`), through the conne
 refined type, which decoding checks) is an error (`dist.trust.1`); and `Untrusted<T>` and
 `Secret<T>` decoding for any `Deserialize` `T`, not only `String`, once the
 reference interpreter binds an impl's type parameters in a function with no `self`.
-
-**P95. Linear values in generic code** (`crates/mir`, `crates/sema`; L): "may drop `T`" inferred
-per generic function and type, as `dyn` arguments are, so `Vec<Txn>` and `txn.to_rc()` are errors
-and `Option<Txn>` is not; closures capturing linear values.
 
 **P96. `abandon`** (the prelude, `crates/sema`, `crates/mir`, `crates/refinterp`; M): the `Abandon`
 trait, required of a `linear struct` and checked like `Drop`, and the trap cleanup of an isolated

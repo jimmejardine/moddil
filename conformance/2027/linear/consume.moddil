@@ -78,3 +78,14 @@ test "an errdefer consumes what is still there" {
     };
     (ok, failed, commit_failed)  // => (13, -1, -3)
 }
+
+// A closure that captures one is linear; calling it consumes it.
+fn called(id: int) -> int {
+    let txn = begin(id);
+    let undo = || txn.rollback();
+    undo()
+}
+
+test "a closure that captures a linear value is consumed by its call" {
+    called(6)  // => -6
+}
