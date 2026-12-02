@@ -1,3 +1,6 @@
 [mod]
 name = "moddil.com/crypto"
 edition = "2027"
+
+[dependencies]
+aws_lc = { path = "../aws-lc" }

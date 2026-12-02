@@ -372,14 +372,12 @@ Cryptography comes from a validated C library through the C ABI, not rewritten i
 Moddil inherits its FIPS validation, audits and security fixes; P71 and P72 are the core, the
 prelude's `Secret` and P74 make using it safe, P75 is its first large consumer (Hashiverse needs it).
 
-**P72. `moddil/crypto` over aws-lc** (`mods/aws-lc`, `mods/crypto`; L). `moddil/crypto` as a
-typed API over `moddil/aws-lc`: `Sha256`, `Hmac`, `Hkdf`, `AesGcm` and the rest as types, keys held
-as `Secret` handles (`secret.1`) wiped by a `Zeroize` impl over `aws_lc::wipe`, errors
-`fail(CryptoError)`; the pure-Moddil SHA-2 and BLAKE3 become `crypto::portable`, for WASM and the
-reference interpreter. Then, in `moddil/aws-lc` and through `crypto`: X25519, Ed25519, ECDSA
-(P-256, P-384), RSA (verifying, and for interop), ML-KEM-768 and ML-DSA-65, as owned handles freed
-by `Drop`. Tested against Wycheproof's and NIST's vectors. Then aws-lc's assembly (NASM on
-Windows), then its FIPS build (which needs Go) with its own self-tests, each a step of this item.
+**P72. `moddil/crypto` over aws-lc** (`mods/aws-lc`, `mods/crypto`; L). In `moddil/aws-lc` and
+through `crypto`'s typed API: hashing in parts (`EVP_MD_CTX`) as `crypto`'s `Sha256` and the rest;
+X25519, Ed25519, ECDSA (P-256, P-384), RSA (verifying, and for interop), ML-KEM-768 and ML-DSA-65,
+as owned handles freed by `Drop`, private keys as `Secret`s. Tested against Wycheproof's and NIST's
+vectors. Then aws-lc's assembly (NASM on Windows), then its FIPS build (which needs Go) with its own
+self-tests, each a step of this item.
 
 **P74. A real CSPRNG** (`crates/os`, `mods/rand`, `mods/runtime`; M). `moddil_os::random()` is
 SipHash over a counter, `Rand` has no byte fill, and `below` has modulo bias. The `Entropy` root
@@ -451,7 +449,7 @@ through its trace (D10), on every runtime, where today it is discarded.
 - The float functions other than `sqrt` are `libm`'s, not yet correctly rounded.
 - `String`'s inline size is 23 on every target (11 on 32-bit targets comes with them), and
   strings are byte by byte in Moddil, so slower in the interpreters.
-- `crypto` is not constant-time: P72 replaces it with aws-lc, keeping it as `crypto::portable`.
+- `crypto::portable`'s hashes are not constant-time; `crypto`'s own are aws-lc's.
 - A trap in a Moddil function called through a `fn` value ends the process natively (it runs
   through its C-ABI wrapper), while the MIR interpreter traps as for any call.
 - AArch64's rule that a struct is not split between registers and the stack holds only as far as

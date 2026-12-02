@@ -123,6 +123,7 @@ c_projects! {
     zlib => "examples/zlib",
     cmake_lib => "crates/moddil/tests/cmake-lib",
     aws_lc => "mods/aws-lc/tests",
+    crypto_native => "mods/crypto/native-tests",
 }
 
 projects! {

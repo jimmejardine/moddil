@@ -1,0 +1,5 @@
+//! The hashes written in Moddil, which run everywhere: as WASM and on the reference interpreter
+//! too, where aws-lc's C does not. They are not constant-time and have not been audited.
+
+pub use mod::blake::{Blake3, blake3};
+pub use mod::sha2::{Sha256, Sha512, sha256, sha512};

@@ -1,0 +1,140 @@
+// The API over aws-lc, which runs in native code and on the MIR interpreter, against published
+// vectors: FIPS 180-4 and FIPS 202 for the hashes, RFC 4231 for HMAC, RFC 5869 for HKDF, the GCM
+// specification's for AES-GCM and RFC 8439's for ChaCha20-Poly1305; and aws-lc's SHA-2 against
+// the portable one's.
+
+use crypto::{AesGcm, ChaCha20Poly1305, CryptoError, hex, hkdf_sha256, hmac_sha256, hmac_sha512, random_bytes, random_key, sha256, sha384, sha3_256, sha3_512, sha512, verify_hmac_sha256};
+
+/// The bytes hex `s` spells.
+fn unhex(s: &str) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut i = 0;
+    while i + 1 < s.len() {
+        out.push((nibble(s.byte_at(i)) * 16 + nibble(s.byte_at(i + 1))).truncate::<u8>());
+        i += 2;
+    }
+    out
+}
+
+fn nibble(c: u8) -> int {
+    let c: int = c;
+    if c <= 57 { c - 48 } else { c - 87 }
+}
+
+/// The bytes of `s`.
+fn bytes(s: &str) -> Vec<u8> {
+    let mut v = Vec::new();
+    for b in s.as_bytes().iter() {
+        v.push(*b);
+    }
+    v
+}
+
+fn check(got: Vec<u8>, want: &str) {
+    let h = hex(got.as_slice());
+    let h: &str = &h;
+    assert(h == want);
+}
+
+/// `n` bytes, the `i`th `i % 251`.
+fn pattern(n: int) -> Vec<u8> {
+    let mut v: Vec<u8> = Vec::with_capacity(n);
+    let mut i = 0;
+    while i < n {
+        v.push((i % 251).truncate::<u8>());
+        i += 1;
+    }
+    v
+}
+
+test "SHA-2 and SHA-3 of abc" {
+    let abc = bytes("abc");
+    check(sha256(abc.as_slice()), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    check(sha384(abc.as_slice()), "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7");
+    check(sha512(abc.as_slice()), "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f");
+    check(sha3_256(abc.as_slice()), "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532");
+    check(sha3_512(abc.as_slice()), "b751850b1a57168a5693cd924b6b096e08f621827444f70d884f5d0240d2712e10e116e9192af3c91a7ec57647e3934057340b4cf408d5a56592f8274eec53f0");
+}
+
+test "aws-lc's SHA-2 is the portable one's" {
+    for n in [0, 1, 55, 56, 64, 111, 112, 128, 1000] {
+        let data = pattern(n);
+        assert(sha256(data.as_slice()) == crypto::portable::sha256(data.as_slice()));
+        assert(sha512(data.as_slice()) == crypto::portable::sha512(data.as_slice()));
+    }
+}
+
+test "HMAC, RFC 4231's second case" {
+    let key = Secret::new(bytes("Jefe"));
+    let data = bytes("what do ya want for nothing?");
+    check(hmac_sha256(&key, data.as_slice()), "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843");
+    check(hmac_sha512(&key, data.as_slice()), "164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea2505549758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737");
+    let tag = hmac_sha256(&key, data.as_slice());
+    assert(verify_hmac_sha256(&key, data.as_slice(), tag.as_slice()));
+    let mut wrong = tag.clone();
+    wrong[31] = wrong[31] ^ 1;
+    assert(!verify_hmac_sha256(&key, data.as_slice(), wrong.as_slice()));
+}
+
+test "HKDF-SHA-256, RFC 5869's first case" {
+    let ikm = Secret::new(unhex("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"));
+    let salt = unhex("000102030405060708090a0b0c");
+    let info = unhex("f0f1f2f3f4f5f6f7f8f9");
+    let okm = try { hkdf_sha256(&ikm, salt.as_slice(), info.as_slice(), 42)? } catch {
+        _ => Secret::new(Vec::new()),
+    };
+    check(okm.expose().clone(), "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865");
+    try { hkdf_sha256(&ikm, salt.as_slice(), info.as_slice(), 0)?.expose().len() } catch {
+        e => if e == CryptoError::OutputLength { -1 } else { -2 },
+    }  // => -1
+}
+
+test "AES-128-GCM, the GCM specification's second case" {
+    let key = Secret::new(unhex("00000000000000000000000000000000"));
+    let nonce = unhex("000000000000000000000000");
+    let plain = unhex("00000000000000000000000000000000");
+    let sealed = try {
+        let c = AesGcm::new(&key)?;
+        c.seal(nonce.as_slice(), plain.as_slice(), Vec::new().as_slice())?
+    } catch {
+        _ => Vec::new(),
+    };
+    check(sealed, "0388dace60b6a392f328c2b971b2fe78ab6e47d42cec13bdf53a67b21257bddf");
+}
+
+test "ChaCha20-Poly1305, RFC 8439's example" {
+    let key = Secret::new(unhex("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f"));
+    let nonce = unhex("070000004041424344454647");
+    let ad = unhex("50515253c0c1c2c3c4c5c6c7");
+    let plain = bytes("Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.");
+    let out = try {
+        let c = ChaCha20Poly1305::new(&key)?;
+        let sealed = c.seal(nonce.as_slice(), plain.as_slice(), ad.as_slice())?;
+        check(sealed.clone(), "d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b61161ae10b594f09e26a7e902ecbd0600691");
+        c.open(nonce.as_slice(), sealed.as_slice(), ad.as_slice())?
+    } catch {
+        _ => Vec::new(),
+    };
+    assert(out == plain);
+}
+
+test "a changed message or a short key is refused" {
+    let key = random_key(32);
+    let nonce = random_bytes(12);
+    let refused = try {
+        let c = AesGcm::new(&key)?;
+        let mut sealed = c.seal(nonce.as_slice(), bytes("attack at dawn").as_slice(), Vec::new().as_slice())?;
+        sealed[0] = sealed[0] ^ 1;
+        c.open(nonce.as_slice(), sealed.as_slice(), Vec::new().as_slice())?;
+        0
+    } catch {
+        e => if e == CryptoError::Unauthentic { 1 } else { 2 },
+    };
+    assert(refused == 1);
+    try {
+        ChaCha20Poly1305::new(&random_key(16))?;
+        0
+    } catch {
+        e => if e == CryptoError::KeyLength { 1 } else { 2 },
+    }  // => 1
+}

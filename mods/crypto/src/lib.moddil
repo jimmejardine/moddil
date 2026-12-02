@@ -1,9 +1,154 @@
-//! Cryptography (`stdlib.md`: Initial standard-mod catalogue), written in Moddil: for now the
-//! hashes SHA-256, SHA-512 and BLAKE3, and hex encoding. They are not constant-time and have not
-//! been audited.
+//! Cryptography (`stdlib.md`: Initial standard-mod catalogue): a typed API over aws-lc
+//! (`moddil.com/aws-lc`), AWS's validated C library, for hashes (SHA-2, SHA-3), HMAC, HKDF and
+//! the AEADs AES-GCM and ChaCha20-Poly1305. Keys are `Secret`s (`secret.1`), wiped when dropped;
+//! a tag is checked in constant time; what is refused is `fail(CryptoError)`. It runs in native
+//! code and on the MIR interpreter; `portable` has hashes written in Moddil, which run everywhere.
 
-pub use mod::blake::{Blake3, blake3};
-pub use mod::sha2::{Sha256, Sha512, sha256, sha512};
+use aws_lc::{Aead, AeadKey, AwsLcError, Digest};
+
+/// What a cryptographic operation refused.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum CryptoError {
+    /// A key of a length the algorithm does not take.
+    KeyLength,
+    /// A nonce of a length the algorithm does not take.
+    NonceLength,
+    /// A sealed message that was changed, or sealed with another key, nonce or associated data.
+    Unauthentic,
+    /// An output longer than the algorithm can give.
+    OutputLength,
+}
+
+fn error(e: AwsLcError) -> CryptoError {
+    match e {
+        AwsLcError::KeyLength    => CryptoError::KeyLength,
+        AwsLcError::NonceLength  => CryptoError::NonceLength,
+        AwsLcError::Unauthentic  => CryptoError::Unauthentic,
+        AwsLcError::OutputLength => CryptoError::OutputLength,
+    }
+}
+
+/// SHA-256 of `data` (FIPS 180-4).
+pub fn sha256(data: &[u8]) -> Vec<u8> {
+    aws_lc::digest(Digest::Sha256, data)
+}
+
+/// SHA-384 of `data` (FIPS 180-4).
+pub fn sha384(data: &[u8]) -> Vec<u8> {
+    aws_lc::digest(Digest::Sha384, data)
+}
+
+/// SHA-512 of `data` (FIPS 180-4).
+pub fn sha512(data: &[u8]) -> Vec<u8> {
+    aws_lc::digest(Digest::Sha512, data)
+}
+
+/// SHA3-256 of `data` (FIPS 202).
+pub fn sha3_256(data: &[u8]) -> Vec<u8> {
+    aws_lc::digest(Digest::Sha3_256, data)
+}
+
+/// SHA3-512 of `data` (FIPS 202).
+pub fn sha3_512(data: &[u8]) -> Vec<u8> {
+    aws_lc::digest(Digest::Sha3_512, data)
+}
+
+/// HMAC-SHA-256 of `data` under `key` (RFC 2104).
+pub fn hmac_sha256(key: &Secret<Vec<u8>>, data: &[u8]) -> Vec<u8> {
+    aws_lc::hmac(Digest::Sha256, key.expose().as_slice(), data)
+}
+
+/// HMAC-SHA-512 of `data` under `key`.
+pub fn hmac_sha512(key: &Secret<Vec<u8>>, data: &[u8]) -> Vec<u8> {
+    aws_lc::hmac(Digest::Sha512, key.expose().as_slice(), data)
+}
+
+/// Whether `tag` is HMAC-SHA-256 of `data` under `key`, compared in constant time.
+pub fn verify_hmac_sha256(key: &Secret<Vec<u8>>, data: &[u8], tag: &[u8]) -> bool {
+    let want = hmac_sha256(key, data);
+    aws_lc::constant_time_eq(want.as_slice(), tag)
+}
+
+/// `len` bytes of key derived from `secret` by HKDF-SHA-256 (RFC 5869), with `salt` and `info`:
+/// at most 255 × 32.
+pub fn hkdf_sha256(secret: &Secret<Vec<u8>>, salt: &[u8], info: &[u8], len: int) -> Secret<Vec<u8>> with fail(CryptoError) {
+    let key = try { aws_lc::hkdf(Digest::Sha256, secret.expose().as_slice(), salt, info, len)? } catch {
+        e => fail(error(e)),
+    };
+    Secret::new(key)
+}
+
+/// `n` random bytes from aws-lc's generator, seeded by the OS.
+pub fn random_bytes(n: int) -> Vec<u8> {
+    aws_lc::random(n)
+}
+
+/// A new random key of `n` bytes.
+pub fn random_key(n: int) -> Secret<Vec<u8>> {
+    Secret::new(aws_lc::random(n))
+}
+
+/// AES-GCM (NIST SP 800-38D) with a 16- or 32-byte key, a 12-byte nonce and a 16-byte tag.
+pub struct AesGcm {
+    key: AeadKey,
+}
+
+impl AesGcm {
+    /// The cipher under `key`: AES-128 for 16 bytes, AES-256 for 32.
+    pub fn new(key: &Secret<Vec<u8>>) -> AesGcm with fail(CryptoError) {
+        let k = key.expose();
+        let alg = if k.len() == 16 { Aead::Aes128Gcm } else { Aead::Aes256Gcm };
+        let key = try { AeadKey::new(alg, k.as_slice())? } catch {
+            e => fail(error(e)),
+        };
+        AesGcm { key: key }
+    }
+
+    /// `plain` encrypted, with its tag, authenticating `ad` too: `nonce` is 12 bytes, never used
+    /// with this key again.
+    pub fn seal(&self, nonce: &[u8], plain: &[u8], ad: &[u8]) -> Vec<u8> with fail(CryptoError) {
+        try { self.key.seal(nonce, plain, ad)? } catch {
+            e => fail(error(e)),
+        }
+    }
+
+    /// The text `sealed` holds, if its tag authenticates it with `nonce` and `ad`.
+    pub fn open(&self, nonce: &[u8], sealed: &[u8], ad: &[u8]) -> Vec<u8> with fail(CryptoError) {
+        try { self.key.open(nonce, sealed, ad)? } catch {
+            e => fail(error(e)),
+        }
+    }
+}
+
+/// ChaCha20-Poly1305 (RFC 8439): a 32-byte key, a 12-byte nonce and a 16-byte tag.
+pub struct ChaCha20Poly1305 {
+    key: AeadKey,
+}
+
+impl ChaCha20Poly1305 {
+    /// The cipher under `key`, which is 32 bytes.
+    pub fn new(key: &Secret<Vec<u8>>) -> ChaCha20Poly1305 with fail(CryptoError) {
+        let key = try { AeadKey::new(Aead::ChaCha20Poly1305, key.expose().as_slice())? } catch {
+            e => fail(error(e)),
+        };
+        ChaCha20Poly1305 { key: key }
+    }
+
+    /// `plain` encrypted, with its tag, authenticating `ad` too: `nonce` is 12 bytes, never used
+    /// with this key again.
+    pub fn seal(&self, nonce: &[u8], plain: &[u8], ad: &[u8]) -> Vec<u8> with fail(CryptoError) {
+        try { self.key.seal(nonce, plain, ad)? } catch {
+            e => fail(error(e)),
+        }
+    }
+
+    /// The text `sealed` holds, if its tag authenticates it with `nonce` and `ad`.
+    pub fn open(&self, nonce: &[u8], sealed: &[u8], ad: &[u8]) -> Vec<u8> with fail(CryptoError) {
+        try { self.key.open(nonce, sealed, ad)? } catch {
+            e => fail(error(e)),
+        }
+    }
+}
 
 /// `bytes` in lowercase hex, two digits a byte.
 pub fn hex(bytes: &[u8]) -> String {

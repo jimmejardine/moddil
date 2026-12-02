@@ -1,7 +1,9 @@
-// The hashes against published test vectors: FIPS 180-4's examples for SHA-2, and the BLAKE3
-// reference's inputs of `i % 251` at lengths around its block, chunk and tree boundaries.
+// The portable hashes (`crypto::portable`), which run everywhere, WASM included, against
+// published test vectors: FIPS 180-4's examples for SHA-2, and the BLAKE3 reference's inputs of
+// `i % 251` at lengths around its block, chunk and tree boundaries.
 
-use crypto::{Blake3, Sha256, blake3, hex, sha256, sha512};
+use crypto::hex;
+use crypto::portable::{Blake3, Sha256, blake3, sha256, sha512};
 
 /// The bytes of `s`.
 /// `n` bytes, the `i`th `i % 251`.
