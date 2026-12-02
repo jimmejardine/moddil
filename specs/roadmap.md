@@ -47,10 +47,10 @@ Python teams and backend teams come before the browser
 - A formatted note after `?` (`x? fmt"loading {name}"`), and a note after a `for`'s `?`: both are
   unsupported (`err.question.1`). And a joined task's trace: the error a `join` gives starts no
   trace of its own, and the child's steps stay with the child.
-- Suppressed errors shown in full, not by their types alone: native code and WASM drop them
-  where they are suppressed, so their values would have to be shown there (the runtime asking
-  the host to show one, as it does for a trap's text); and `e.suppressed()`, once there is an
-  `Error` trait.
+- Suppressed errors reported in full under an error that leaves a test, not by their types
+  alone: native code and WASM keep them as values now (`err.suppressed.2`), but the report shows
+  only what their ids name. And `e.notes()` (D16), and `Error` reading its suppressed errors from
+  the error itself rather than from the `catch` arm running.
 
 **P19. Standard collections** (`mods/collections`, prelude `rc`, `core::collections`; L)
 - `EnumSet`'s bits in the smallest unsigned integer that fits its enum, as `stdlib.md` decides
@@ -342,9 +342,6 @@ each)
 - `#[multiversion]` for binaries built ahead of time; relaxed SIMD under `nondet`; `Simd` in
   GPU kernels; `#[vectorise]`.
 
-**P63. Linear types** ([`resources.md`](resources.md); XL): the decisions are in
-[`resources.md`: v1](resources.md#v1-the-decisions), and the work is P97.
-
 **P64. Generators and coroutines** (XL).
 
 **P65. Data contracts** ([`data.md`](data.md); XL).
@@ -409,7 +406,7 @@ padding).
   `RESOLVE_BENEATH`, `O_BENEATH`), so a symbolic link inside the directory cannot lead out.
 - File I/O as suspension points on io_uring and IOCP, as the network's are; a browser's file
   system (OPFS) for WASM there, which has `NO_FS` today.
-- A `Writer` that is linear once P63 builds linear types, so one not closed is an error.
+- A `Writer` that is linear (`resources.md`), so one not closed is an error.
 
 **P88. The distributed example** (`examples/`; M): a client, an API and a worker as components,
 its tests run in CI under every topology mode.
@@ -430,10 +427,6 @@ operation over HTTP, as the deadline does (`dist.deadline.1`), through the conne
 refined type, which decoding checks) is an error (`dist.trust.1`); and `Untrusted<T>` and
 `Secret<T>` decoding for any `Deserialize` `T`, not only `String`, once the
 reference interpreter binds an impl's type parameters in a function with no `self`.
-
-**P97. Suppressed errors** (the prelude, `crates/mir`, the runtimes, `crates/refinterp`; L): an
-`Error` trait with `suppressed()`, and an `errdefer`'s own error attached to the primary error
-through its trace (D10), on every runtime, where today it is discarded.
 
 ## Known limits, with no package yet
 - ThreadSanitizer cannot follow tasks yet: on coroutines' stacks it crashes in

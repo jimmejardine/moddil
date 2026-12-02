@@ -813,9 +813,9 @@ impl Machine<'_> {
                 // A trace of its own, with the errors suppressed with it (`err.suppressed.1`).
                 self.trace.clear();
                 self.suppressed = suppressed
-                    .iter()
+                    .into_iter()
                     .filter_map(|f| match f {
-                        Failure::Error(e) => Some(super::errors::error_type_name(e)),
+                        Failure::Error(e) => Some(e),
                         _ => None,
                     })
                     .collect();

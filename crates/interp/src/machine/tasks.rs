@@ -140,6 +140,9 @@ impl Machine<'_> {
         if let Some(v) = self.alloc_op(name, values) {
             return self.deliver(ret, Ok(v));
         }
+        if let Some(v) = self.catch_op(name, values) {
+            return self.deliver(ret, Ok(v));
+        }
         let pending = match name {
             "task_id" => return self.deliver(ret, Ok(Value::Int(me as i64))),
             // The interpreter runs one task at a time: a parallel runtime's tasks run in one of
@@ -616,15 +619,11 @@ impl Machine<'_> {
                     return Attempt::Wait(Pending::Scope(s), Wait::Scope(s));
                 }
                 let (result, _) = self.sched.scope_result(s);
-                // The failures after the first, shown by their types with the scope's error.
-                let mut names = Vec::new();
-                for (f, _) in self.sched.take_suppressed(s) {
+                // The failures after the first, suppressed with the scope's error.
+                let mut kept = Vec::new();
+                for (f, ..) in self.sched.take_suppressed(s) {
                     if let Failure::Error(e) = f {
-                        let shown = self
-                            .stack
-                            .shown(e)
-                            .render(moddil_sema::item_tree(self.db, self.program));
-                        names.push(super::error_type_name(&shown));
+                        kept.push(self.keep_suppressed(e));
                     }
                 }
                 if self.sched.cancelled(me) {
@@ -633,7 +632,7 @@ impl Machine<'_> {
                 match result {
                     Ok(v) => Attempt::Done(Ok(v.unwrap_or(Value::Unit))),
                     Err(Failure::Error(e)) => {
-                        self.scope_error(names);
+                        self.scope_error(kept);
                         Attempt::Done(Err(e))
                     }
                     Err(Failure::Trapped(t)) => Attempt::Done(Err(self.trapped(&t))),

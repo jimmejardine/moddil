@@ -55,8 +55,10 @@ struct Machine<'p> {
     /// The trace of the error this task is raising (`err.trace.1`): where it was raised, then
     /// each `?` that passed it on, with its note.
     trace: Vec<(u32, TextRange, Option<String>)>,
-    /// The types of the errors suppressed with that error (`err.suppressed.1`).
-    suppressed: Vec<String>,
+    /// The errors suppressed with that error (`err.suppressed.1`).
+    suppressed: Vec<Value>,
+    /// The suppressed errors of the running `catch` arms, innermost last: where each is kept.
+    caught: Vec<Vec<Pointer>>,
     /// For each call being run, innermost last: the values its postconditions' `old(e)` calls
     /// stand for, by the call's range.
     olds: Vec<HashMap<TextRange, Value>>,
@@ -134,7 +136,7 @@ impl Program {
             error,
             trace: if error.is_some() { trace } else { Vec::new() },
             suppressed: if error.is_some() {
-                suppressed
+                suppressed.iter().map(errors::error_type_name).collect()
             } else {
                 Vec::new()
             },
@@ -156,6 +158,7 @@ impl<'p> Machine<'p> {
             pending_trap: None,
             trace: Vec::new(),
             suppressed: Vec::new(),
+            caught: Vec::new(),
             olds: Vec::new(),
             nodes: HashMap::new(),
             reflected: Vec::new(),

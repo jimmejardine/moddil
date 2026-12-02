@@ -71,6 +71,43 @@ impl ExitCode {
     }
 }
 
+// What every error is (`err.suppressed.2`), and every value, as no error type is set apart: the
+// errors suppressed with it, which the `catch` arm that caught it has (`err.suppressed.1`).
+trait Error {
+    fn suppressed(&self) -> Vec<&dyn Error>;
+}
+
+impl<T> Error for T {
+    // The errors suppressed with the error the innermost `catch` arm running caught, in the
+    // order they were; none outside one, and none for an error that is itself one of them.
+    fn suppressed(&self) -> Vec<&dyn Error> {
+        let mut out: Vec<&dyn Error> = Vec::new();
+        let n = __suppressed_count(self);
+        let mut i = 0;
+        while i < n {
+            out.push(__suppressed_at(i));
+            i += 1;
+        }
+        out
+    }
+}
+
+// The running task's `catch` arms, innermost last: an arm takes the suppressed errors of the
+// error it catches when it begins, and drops them however it is left.
+#[intrinsic]
+fn __catch_begin();
+
+#[intrinsic]
+fn __catch_end();
+
+// How many errors are suppressed with the innermost `catch` arm's error, asked of the error at
+// `of`: none if it is one of the suppressed errors itself; and each.
+#[intrinsic]
+fn __suppressed_count<T>(of: &T) -> int;
+
+#[intrinsic]
+fn __suppressed_at(i: int) -> &dyn Error;
+
 // The ambient log (`obs.log.1`): write-only, so it needs no effect. Its events go to the
 // innermost `Logger` installed (`obs.log.2`), or else to standard error, with their level.
 struct Log;

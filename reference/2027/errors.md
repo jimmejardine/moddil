@@ -89,5 +89,12 @@ its trace, innermost first, in every build.
 **err.suppressed.1** An error is **suppressed** with another that goes on in its place: a scope's
 failures after its first (**task.error.1**), with the error the scope fails with, and an error
 raised in an `errdefer` block (**stmt.errdefer.1**), with the error the block runs for. A
-suppressed error is dropped, and its type is reported with the error that leaves a test, under
-its trace. There is no way to read them from the error yet.
+suppressed error is kept until the error it goes with is handled, then dropped; its type is
+reported with an error that leaves a test, under its trace.
+
+**err.suppressed.2** Every error is an `Error`, the prelude's trait (every type is: no error type
+is set apart). In a `catch` arm, `e.suppressed()` gives the errors suppressed with the error the
+arm caught, as a `Vec<&dyn Error>` in the order they were suppressed (**err.suppressed.1**): the
+arm keeps them while it runs, and they are dropped when it is left. Outside a `catch` arm an
+error has none, as has a suppressed error itself; an error handled another way (as a `try`
+block's `Err`) has its suppressed errors dropped there.

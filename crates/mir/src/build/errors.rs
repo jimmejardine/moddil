@@ -303,9 +303,18 @@ impl Builder<'_> {
                 let c = self.operand(g, &[]);
                 self.guard_branch(c, &moved, next);
             }
-            // The error is handled: its trace goes.
+            // The arm takes the error's suppressed errors, which go when it is left however it
+            // is (`err.suppressed.1`); then the error is handled, and its trace goes.
+            self.scopes.open();
+            self.pop_prelude("__catch_begin");
+            self.scopes.push(ScopeItem::CatchEnd);
+            self.cfg.node = self.scopes.node();
             self.clear_trace();
             self.eval_into(dest, arm.body);
+            let depth = self.scopes.depth() - 1;
+            self.leave_scopes(depth);
+            self.scopes.close();
+            self.cfg.node = self.scopes.node();
             self.cfg.terminate_into(Terminator::Goto(join), next);
         }
         // No arm matched: the error keeps propagating.

@@ -228,7 +228,7 @@ constructors, so code falls back on `CreateAsync()` factories, two-phase `InitAs
 
 ## v1: the decisions
 
-The concrete rules for linear types, decided for their first version (P94 to P97 in the roadmap).
+The concrete rules for linear types, decided for their first version, and built.
 
 | Question | Decision | Why |
 |---|---|---|

@@ -175,11 +175,15 @@ impl Machine<'_> {
                 }
             }
             self.bind(binds);
-            // Handled: its trace goes (`err.trace.1`).
+            // The arm takes the error's suppressed errors, for as long as it runs
+            // (`err.suppressed.1`); then the error is handled, and its trace goes.
+            let taken: Vec<Value> = std::mem::take(&mut self.suppressed);
+            let frame = taken.into_iter().map(|v| self.memory.alloc(v)).collect();
+            self.caught.push(frame);
             self.trace.clear();
-            self.suppressed.clear();
             let body = arm.children().filter_map(ast::Expr::cast).last();
             let result = self.eval(&body.expect("an arm's value"));
+            self.caught.pop();
             return self.exit(mark, result, range);
         }
         // No arm matches: the error goes on.

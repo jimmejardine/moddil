@@ -138,31 +138,122 @@ pub extern "C" fn fail_at(site: u32) {
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_trace")]
 pub extern "C" fn trace(site: u32, step: u8) {
-    run::TRACE.with(|t| {
+    // What goes is dropped once the trace is no longer borrowed: dropping an error runs code.
+    let gone = run::TRACE.with(|t| {
         let mut t = t.borrow_mut();
         match step {
-            3 => run::TRACES_ASIDE.with(|a| a.borrow_mut().push(std::mem::take(&mut *t))),
+            3 => {
+                run::TRACES_ASIDE.with(|a| a.borrow_mut().push(std::mem::take(&mut *t)));
+                None
+            }
             4 => {
-                if let Some(back) = run::TRACES_ASIDE.with(|a| a.borrow_mut().pop()) {
-                    *t = back;
-                }
+                let back = run::TRACES_ASIDE.with(|a| a.borrow_mut().pop())?;
+                Some(std::mem::replace(&mut *t, back))
             }
-            2 => *t = run::Trace::default(),
+            2 => Some(std::mem::take(&mut *t)),
             1 => {
-                *t = run::Trace::default();
+                let old = std::mem::take(&mut *t);
                 t.steps.push(site);
+                Some(old)
             }
-            _ => t.steps.push(site),
+            _ => {
+                t.steps.push(site);
+                None
+            }
         }
     });
+    drop(gone);
 }
 
-/// The error of type `adt` (its id) is suppressed with the one the running task raises
-/// (`err.suppressed.1`): an `errdefer` block's own.
+/// The tagged error at `data` (`size` bytes aligned to `align`, which the runtime now owns) is
+/// suppressed with the one the running task raises (`err.suppressed.1`): an `errdefer` block's
+/// own. `glue` drops it; `table` holds its set's members' `Error` vtables.
+///
+/// # Safety
+///
+/// `data` is memory [`alloc`] gave, holding the error; `table` is such a table, or null.
+#[cfg(not(target_arch = "wasm32"))]
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_suppressed")]
-pub extern "C" fn suppressed(adt: u32) {
-    run::suppress(adt);
+pub unsafe extern "C" fn suppressed(
+    data: *mut u8,
+    size: u64,
+    align: u64,
+    glue: Option<DropFn>,
+    table: *const usize,
+) {
+    run::suppress(run::Kept::new(data, size, align, glue, table));
+}
+
+/// As native code's, its drop glue a slot of the program's table (0 for none).
+///
+/// # Safety
+///
+/// As native code's.
+#[cfg(target_arch = "wasm32")]
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_suppressed")]
+pub unsafe extern "C" fn suppressed(data: *mut u8, size: u64, align: u64, glue: u32, table: u32) {
+    let glue = baton::drop_of(glue);
+    run::suppress(run::Kept::new(
+        data,
+        size,
+        align,
+        glue,
+        table as usize as *const usize,
+    ));
+}
+
+/// `__catch_begin`: a `catch` arm begins, taking the suppressed errors of the error it catches
+/// (`err.suppressed.1`).
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_catch_begin")]
+pub extern "C" fn catch_begin() {
+    let taken = run::TRACE.with(|t| std::mem::take(&mut t.borrow_mut().suppressed));
+    run::CAUGHT.with(|c| c.borrow_mut().push(taken));
+}
+
+/// `__catch_end`: the innermost `catch` arm is left, and its suppressed errors dropped.
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_catch_end")]
+pub extern "C" fn catch_end() {
+    let gone = run::CAUGHT.with(|c| c.borrow_mut().pop());
+    drop(gone);
+}
+
+/// `__suppressed_count`: how many errors are suppressed with the innermost `catch` arm's, asked
+/// of the error at `of`: none if it is one of the suppressed errors itself.
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_suppressed_count")]
+pub extern "C" fn suppressed_count(of: *const u8) -> u64 {
+    run::CAUGHT.with(|c| {
+        let c = c.borrow();
+        if c.iter().flatten().any(|k| k.value().cast_const() == of) {
+            return 0;
+        }
+        c.last().map_or(0, Vec::len) as u64
+    })
+}
+
+/// `__suppressed_at`: the innermost `catch` arm's suppressed error `i`, as a `&dyn Error` at
+/// `out` (its value's address, and its vtable's), each word a pointer's width.
+///
+/// # Safety
+///
+/// `out` has room for two words; `i` is less than [`suppressed_count`].
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_suppressed_at")]
+pub unsafe extern "C" fn suppressed_at(i: u64, out: *mut usize) {
+    let (p, vt) = run::CAUGHT.with(|c| {
+        let c = c.borrow();
+        let k = &c.last().expect("a `catch` arm")[i as usize];
+        (k.value() as usize, k.vtable())
+    });
+    // SAFETY: as the caller says.
+    unsafe {
+        *out = p;
+        *out.add(1) = vt;
+    }
 }
 
 /// Held while an `escape` tests and writes its function's slot, so that of tasks escaping at
@@ -482,6 +573,10 @@ pub fn symbols() -> Vec<(&'static str, *const u8)> {
         ("moddil_rt_fail_at", fail_at as *const u8),
         ("moddil_rt_trace", trace as *const u8),
         ("moddil_rt_suppressed", suppressed as *const u8),
+        ("moddil_rt_catch_begin", catch_begin as *const u8),
+        ("moddil_rt_catch_end", catch_end as *const u8),
+        ("moddil_rt_suppressed_count", suppressed_count as *const u8),
+        ("moddil_rt_suppressed_at", suppressed_at as *const u8),
         ("moddil_rt_escape_lock", escape_lock as *const u8),
         ("moddil_rt_escape_unlock", escape_unlock as *const u8),
         ("moddil_rt_observe", observe as *const u8),
@@ -591,12 +686,13 @@ pub fn symbols() -> Vec<(&'static str, *const u8)> {
 
 /// Takes what this thread's runs have recorded since the last time, leaving it as a new run's.
 pub fn take() -> Record {
-    let t = run::TRACE.with(|t| std::mem::take(&mut *t.borrow_mut()));
+    let t = run::take_trace();
+    let suppressed = t.suppressed.iter().map(run::Kept::adt).collect();
     Record {
         trap: run::with(|s| s.trap.take()),
         failed: run::report(|r| r.failed.take()),
-        trace: t.steps,
-        suppressed: t.suppressed,
+        trace: t.steps.clone(),
+        suppressed,
     }
 }
 
@@ -682,6 +778,7 @@ mod tests {
             err: 0,
             drop: None,
             err_drop: None,
+            err_vtables: std::ptr::null(),
         };
         // SAFETY: `spec` is a task to start.
         let t = unsafe { spawn(s, &raw const spec, -1) };

@@ -355,6 +355,10 @@ const TASK_FNS: &[(&str, &[char], Option<char>)] = &[
     ("logger_push", &['w', 'w'], None),
     ("logger_pop", &[], None),
     ("logger_top", &['p'], None),
+    ("catch_begin", &[], None),
+    ("catch_end", &[], None),
+    ("suppressed_count", &['p'], Some('w')),
+    ("suppressed_at", &['w', 'p'], None),
     ("park", &['p', 'w', 's', 'b'], Some('b')),
     ("unpark", &['p', 'w'], Some('w')),
     ("stop_requested", &['s', 'b'], Some('b')),
@@ -859,7 +863,11 @@ pub(crate) fn build<'db, M: Module>(
         memmove: import("moddil_rt_memmove", &[ptr, ptr, types::I64], None)?,
         fail_at: import("moddil_rt_fail_at", &[types::I32], None)?,
         trace: import("moddil_rt_trace", &[types::I32, types::I8], None)?,
-        suppressed: import("moddil_rt_suppressed", &[types::I32], None)?,
+        suppressed: import(
+            "moddil_rt_suppressed",
+            &[ptr, types::I64, types::I64, ptr, ptr],
+            None,
+        )?,
         escape_lock: import("moddil_rt_escape_lock", &[], None)?,
         escape_unlock: import("moddil_rt_escape_unlock", &[], None)?,
         static_begin: import("moddil_rt_static_begin", &[ptr], Some(types::I8))?,
@@ -1319,6 +1327,41 @@ impl<M: Module> Compiler<'_, M> {
     /// address (null for one a `dyn` borrow cannot call), then the address of `ty`'s vtable for
     /// each supertrait ([`Compiler::dyn_supertraits`]). A closure's methods (`call`,
     /// `call_mut`, `call_once`) are all its body.
+    /// The `Error` vtables of the members of error set (or error type) `errors`, as the runtime
+    /// finds a suppressed error's by its id (`err.suppressed.1`): the count, then each member's
+    /// id and its vtable's address, a word each.
+    fn error_vtables(&mut self, errors: &Ty) -> Result<DataId, String> {
+        let members = errors.members();
+        let error = self.items.lang("Error").ok_or("the prelude's `Error`")?;
+        let tr = TraitRef {
+            trait_: error,
+            name: "Error".into(),
+            args: Arc::from([]),
+        };
+        let id = self
+            .module
+            .declare_anonymous_data(false, false)
+            .map_err(|e| e.to_string())?;
+        let w = self.layouts.word_bytes();
+        let mut bytes = Vec::new();
+        bytes.extend(&(members.len() as u64).to_le_bytes()[..w as usize]);
+        for m in &members {
+            bytes.extend(&u64::from(m.adt().unwrap_or(u32::MAX)).to_le_bytes()[..w as usize]);
+            bytes.extend(&0u64.to_le_bytes()[..w as usize]);
+        }
+        let mut desc = DataDescription::new();
+        desc.define(bytes.into_boxed_slice());
+        for (k, m) in members.iter().enumerate() {
+            let vt = self.vtable(m, &tr)?;
+            let vref = self.module.declare_data_in_data(vt, &mut desc);
+            desc.write_data_addr(w * (2 + 2 * k as u32), vref, 0);
+        }
+        self.module
+            .define_data(id, &desc)
+            .map_err(|e| e.to_string())?;
+        Ok(id)
+    }
+
     fn vtable(&mut self, ty: &Ty, tr: &TraitRef) -> Result<DataId, String> {
         let key = (ty.clone(), tr.clone());
         if let Some(d) = self.vtables.get(&key) {
@@ -3226,26 +3269,29 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         match s {
             Statement::Assign(place, r) => self.assign(place, r)?,
             Statement::Suppressed(e) => {
-                // The error's type: an error set's member, by the id it starts with.
+                // A copy of the error, tagged, in memory the runtime keeps, with what drops it and
+                // its members' `Error` vtables (`err.suppressed.1`).
                 let ty = self.operand_ty(e)?;
-                let adt = match (&ty, self.operand(e)?) {
-                    (Ty::Errors(_), Val::Mem(a)) => {
-                        let id = self
-                            .b
-                            .ins()
-                            .load(types::I64, ir::MemFlagsData::trusted(), a, 0);
-                        self.b.ins().ireduce(types::I32, id)
-                    }
-                    (t, _) => self
-                        .b
-                        .ins()
-                        .iconst(types::I32, i64::from(t.adt().unwrap_or(u32::MAX))),
+                let set = match &ty {
+                    t @ Ty::Errors(_) => t.clone(),
+                    t => Ty::Errors(Arc::from([t.clone()])),
                 };
+                let v = self.operand(e)?;
+                let room = self.error_room(&set)?;
+                let size = self.b.ins().iconst(types::I64, i64::from(room));
+                let align = self.b.ins().iconst(types::I64, 16);
+                let data = self.rt_call(self.c.rt.alloc, &[size, align]);
+                self.write_error(data, v, &ty)?;
+                let glue = self.drop_fn(&set)?;
+                let t = self.c.error_vtables(&set)?;
+                let gv = self.c.module.declare_data_in_func(t, self.b.func);
+                let ptr = self.ptr();
+                let table = self.b.ins().symbol_value(ptr, gv);
                 let f = self
                     .c
                     .module
                     .declare_func_in_func(self.c.rt.suppressed, self.b.func);
-                self.b.ins().call(f, &[adt]);
+                self.b.ins().call(f, &[data, size, align, glue, table]);
             }
             Statement::Trace { step, range, note } => {
                 let site = self.site(Site::Trace(self.file, *range, note.clone()));
@@ -5128,6 +5174,14 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         } else {
             self.b.ins().iconst(ptr, 0)
         };
+        // Its error set's members' `Error` vtables, for a suppressed error of it.
+        let err_vtables = if c.fails == Ty::Never {
+            self.b.ins().iconst(ptr, 0)
+        } else {
+            let t = self.c.error_vtables(&fails)?;
+            let gv = self.c.module.declare_data_in_func(t, self.b.func);
+            self.b.ins().symbol_value(ptr, gv)
+        };
         // `moddil_rt::TaskSpec`: the code and the captures, words; the size, alignment, argument
         // and room for the result and the error, 64 bits each; the drop glues, a word each.
         let w = self.wb();
@@ -5147,9 +5201,21 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         let mut at = vec![0, w];
         at.extend((0..6).map(|k| words + 8 * k));
         at.push(words + 40 + w);
-        for (v, at) in [code, captures, size, align, arg, out, err, drop, err_drop]
-            .into_iter()
-            .zip(at)
+        at.push(words + 40 + 2 * w);
+        for (v, at) in [
+            code,
+            captures,
+            size,
+            align,
+            arg,
+            out,
+            err,
+            drop,
+            err_drop,
+            err_vtables,
+        ]
+        .into_iter()
+        .zip(at)
         {
             self.b.ins().store(flags, v, spec, at as i32);
         }
@@ -5287,7 +5353,8 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 self.task_call(op, &[data, vt]);
                 Ok(())
             }
-            "alloc_pop" | "logger_pop" => {
+            // The `catch` arms' suppressed errors (`err.suppressed.1`) too.
+            "alloc_pop" | "logger_pop" | "catch_begin" | "catch_end" => {
                 self.task_call(op, &[]);
                 Ok(())
             }
@@ -5299,6 +5366,17 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             "alloc_top" | "logger_top" => {
                 let a = self.addr_of(d)?;
                 self.task_call(op, &[a]);
+                Ok(())
+            }
+            "suppressed_count" => {
+                let of = self.value(&args[0])?;
+                let n = self.task_call(op, &[of]).expect("a count");
+                self.write(d, Val::Scalar(n))
+            }
+            "suppressed_at" => {
+                let i = self.value(&args[0])?;
+                let a = self.addr_of(d)?;
+                self.task_call(op, &[i, a]);
                 Ok(())
             }
             "raw_alloc" => {

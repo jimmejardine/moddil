@@ -72,7 +72,7 @@ impl Machine<'_> {
                     self.suppressed = aside_suppressed;
                     // Its own error is suppressed with the one going on (`err.suppressed.1`).
                     if let Err(Flow::Fail(e, _)) = &ran {
-                        self.suppressed.push(super::errors::error_type_name(e));
+                        self.suppressed.push(e.clone());
                     }
                     match ran {
                         Ok(_) | Err(Flow::Fail(..)) => {}

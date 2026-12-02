@@ -573,6 +573,7 @@ impl Builder<'_> {
                 ScopeItem::ErrDefer(_) => {}
                 ScopeItem::AllocPop => self.alloc_pop(),
                 ScopeItem::LoggerPop => self.pop_prelude("__logger_pop"),
+                ScopeItem::CatchEnd => self.pop_prelude("__catch_end"),
             }
         }
     }
@@ -586,8 +587,8 @@ impl Builder<'_> {
         self.pop_prelude("__alloc_pop");
     }
 
-    /// Calls the prelude's intrinsic `name`, which takes nothing: a stack's pop.
-    fn pop_prelude(&mut self, name: &str) {
+    /// Calls the prelude's intrinsic `name`, which takes nothing: a stack's push or pop.
+    pub(super) fn pop_prelude(&mut self, name: &str) {
         let unit = self.temp(Ty::Unit);
         let callee = Callee::Fn {
             func: self.prelude_fn(name),
@@ -980,6 +981,7 @@ impl Builder<'_> {
                 },
                 ScopeItem::AllocPop => self.alloc_pop(),
                 ScopeItem::LoggerPop => self.pop_prelude("__logger_pop"),
+                ScopeItem::CatchEnd => self.pop_prelude("__catch_end"),
             }
             self.scopes.end_base();
             // Parents come before their children, so the parent's block is known.

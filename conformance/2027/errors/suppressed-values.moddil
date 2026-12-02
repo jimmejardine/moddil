@@ -1,0 +1,65 @@
+// covers: err.suppressed.2, err.suppressed.1
+
+struct Boom {
+    why: String,
+}
+
+struct Other {
+    why: String,
+}
+
+fn boom(n: int) -> int with fail(Boom) {
+    if n > 0 { fail(Boom { why: fmt"reason {n}, long enough to be kept on the heap" }) }
+    n
+}
+
+fn other() -> int with fail(Other) {
+    fail(Other { why: "a cleanup that failed, long enough for the heap".to_string() })
+}
+
+fn cleaned_up() -> int with fail(Boom) {
+    errdefer {
+        other()?;
+    }
+    boom(3)?
+}
+
+test "an errdefer's own error is suppressed with the error a catch arm takes" {
+    try { cleaned_up()? } catch {
+        e => e.suppressed().len(),
+    }  // => 1
+}
+
+test "a scope's later failures are suppressed with its error" {
+    try {
+        scope(|s| {
+            s.spawn(|| boom(1)?)?;
+            s.spawn(|| boom(2)?)?;
+            0
+        })?
+    } catch {
+        e => e.suppressed().len(),
+    }  // => 1
+}
+
+test "a suppressed error has none of its own" {
+    try { cleaned_up()? } catch {
+        e => {
+            let s = e.suppressed();
+            s[0].suppressed().len()
+        }
+    }  // => 0
+}
+
+test "outside a catch arm, an error has none" {
+    let b = Boom { why: String::new() };
+    b.suppressed().len()  // => 0
+}
+
+test "a suppressed error goes when its error is handled as a value" {
+    let r = try { cleaned_up()? };
+    match r {
+        Ok(v)  => v,
+        Err(_) => -1,
+    }  // => -1
+}

@@ -33,6 +33,8 @@ pub(crate) struct State {
     pub(crate) turns: Turns,
     pub(crate) aborted: bool,
     pub(crate) baton: Baton,
+    /// Each task's error set's members' `Error` vtables (`err.suppressed.1`), by its number.
+    pub(crate) err_tables: std::collections::HashMap<usize, usize>,
     /// The parallel runtime's reactor, for a run of `main`.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) reactor: Option<crate::reactor::Reactor>,
@@ -104,15 +106,93 @@ thread_local! {
     pub(crate) static TRACE: RefCell<Trace> = const { RefCell::new(Trace::new()) };
     /// The traces `errdefer` blocks set aside while they run, innermost last.
     pub(crate) static TRACES_ASIDE: RefCell<Vec<Trace>> = const { RefCell::new(Vec::new()) };
+    /// The suppressed errors of this thread's task's running `catch` arms, innermost last.
+    pub(crate) static CAUGHT: RefCell<Vec<Vec<Kept>>> = const { RefCell::new(Vec::new()) };
 }
 
 /// The trace of an error being raised (`err.trace.1`): the sites where it was raised and passed
-/// on, in order; and the types (their ids) of the errors suppressed with it
-/// (`err.suppressed.1`).
+/// on, in order; and the errors suppressed with it (`err.suppressed.1`).
 #[derive(Default)]
 pub(crate) struct Trace {
     pub(crate) steps: Vec<u32>,
-    pub(crate) suppressed: Vec<u32>,
+    pub(crate) suppressed: Vec<Kept>,
+}
+
+/// A suppressed error (`err.suppressed.1`), kept until what it is suppressed with is handled: a
+/// copy of it, tagged (its type's id, then the value), in memory of its own; what drops it; and
+/// the table of its error set's members' `Error` vtables, by id. Dropping it drops the error.
+pub(crate) struct Kept {
+    data: *mut u8,
+    size: u64,
+    align: u64,
+    glue: Option<DropFn>,
+    /// The count, then each member's id and its vtable's address, a word each.
+    table: *const usize,
+}
+
+impl Kept {
+    /// Keeps the tagged error at `data` (`size` bytes aligned to `align`, which it now owns).
+    pub(crate) fn new(
+        data: *mut u8,
+        size: u64,
+        align: u64,
+        glue: Option<DropFn>,
+        table: *const usize,
+    ) -> Kept {
+        Kept {
+            data,
+            size,
+            align,
+            glue,
+            table,
+        }
+    }
+
+    /// Keeps a copy of the tagged error `bytes`.
+    pub(crate) fn copy(bytes: &[u8], glue: Option<DropFn>, table: *const usize) -> Kept {
+        let size = bytes.len().max(8) as u64;
+        let data = crate::alloc(size, 16);
+        // SAFETY: `data` has room for `size` bytes, at least as many as `bytes`.
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), data, bytes.len()) };
+        Kept::new(data, size, 16, glue, table)
+    }
+
+    /// Its type's id.
+    pub(crate) fn adt(&self) -> u32 {
+        // SAFETY: a tagged error starts with its type's id, a 64-bit word.
+        unsafe { std::ptr::read_unaligned(self.data.cast::<u64>()) as u32 }
+    }
+
+    /// Where its value is: after its id.
+    pub(crate) fn value(&self) -> *mut u8 {
+        // SAFETY: within its memory.
+        unsafe { self.data.add(8) }
+    }
+
+    /// Its type's `Error` vtable, from the table; null if the table has none for it.
+    pub(crate) fn vtable(&self) -> usize {
+        if self.table.is_null() {
+            return 0;
+        }
+        let adt = self.adt() as usize;
+        // SAFETY: the table is static data, as described on `table`.
+        unsafe {
+            let n = *self.table;
+            (0..n)
+                .find(|k| *self.table.add(1 + 2 * k) == adt)
+                .map_or(0, |k| *self.table.add(2 + 2 * k))
+        }
+    }
+}
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        if let Some(g) = self.glue {
+            baton::call_drop(g, self.data);
+        }
+        // SAFETY: `data` is the memory `alloc` gave it, of this size and alignment.
+        unsafe { crate::free(self.data, self.size, self.align) };
+    }
 }
 
 impl Trace {
@@ -124,16 +204,28 @@ impl Trace {
     }
 }
 
-/// Error `e` (tagged: its type's id first) is suppressed with the error the running task raises,
-/// the one an `errdefer` block runs for if one is running (`err.suppressed.1`).
-pub(crate) fn suppress(adt: u32) {
-    let aside = TRACES_ASIDE.with(|a| {
+/// Error `k` is suppressed with the error the running task raises, the one an `errdefer` block
+/// runs for if one is running (`err.suppressed.1`).
+pub(crate) fn suppress(k: Kept) {
+    let k = TRACES_ASIDE.with(|a| {
         let mut a = a.borrow_mut();
-        a.last_mut().map(|t| t.suppressed.push(adt)).is_some()
+        match a.last_mut() {
+            Some(t) => {
+                t.suppressed.push(k);
+                None
+            }
+            None => Some(k),
+        }
     });
-    if !aside {
-        TRACE.with(|t| t.borrow_mut().suppressed.push(adt));
+    if let Some(k) = k {
+        TRACE.with(|t| t.borrow_mut().suppressed.push(k));
     }
+}
+
+/// The trace of the running task's error, left empty: what it held, to drop once the trace is
+/// no longer borrowed (dropping an error runs its code).
+pub(crate) fn take_trace() -> Trace {
+    TRACE.with(|t| std::mem::take(&mut *t.borrow_mut()))
 }
 
 /// What a task keeps of its thread's state while another runs on the thread: its call sites,
@@ -146,6 +238,7 @@ pub(crate) struct TaskLocals {
     loggers: Vec<[u64; 2]>,
     trace: Trace,
     aside: Vec<Trace>,
+    caught: Vec<Vec<Kept>>,
 }
 
 /// The running task's [`TaskLocals`], taken from its thread.
@@ -157,6 +250,7 @@ pub(crate) fn save_locals() -> TaskLocals {
         loggers: LOGGERS.with(|a| std::mem::take(&mut *a.borrow_mut())),
         trace: TRACE.with(|t| std::mem::take(&mut *t.borrow_mut())),
         aside: TRACES_ASIDE.with(|t| std::mem::take(&mut *t.borrow_mut())),
+        caught: CAUGHT.with(|t| std::mem::take(&mut *t.borrow_mut())),
     }
 }
 
@@ -168,6 +262,7 @@ pub(crate) fn restore_locals(l: TaskLocals) {
     LOGGERS.with(|a| *a.borrow_mut() = l.loggers);
     TRACE.with(|t| *t.borrow_mut() = l.trace);
     TRACES_ASIDE.with(|t| *t.borrow_mut() = l.aside);
+    CAUGHT.with(|t| *t.borrow_mut() = l.caught);
 }
 
 /// Counts `n` more allocations not yet freed (fewer, if negative), unless they are a `const`
@@ -214,6 +309,7 @@ fn new_ctx() -> Arc<Ctx> {
             sched: Scheduler::new(),
             turns: Turns::new(),
             aborted: false,
+            err_tables: std::collections::HashMap::new(),
             baton: Baton::default(),
             #[cfg(not(target_arch = "wasm32"))]
             reactor: None,
@@ -581,6 +677,9 @@ pub struct TaskSpec {
     pub drop: Option<DropFn>,
     /// What drops its error, if it is suppressed (`err.suppressed.1`; null if it needs none).
     pub err_drop: Option<DropFn>,
+    /// Its error set's members' `Error` vtables, by id (`err.suppressed.1`; null if it cannot
+    /// fail): the count, then each member's id and its vtable's address, a word each.
+    pub err_vtables: *const usize,
 }
 
 /// A task to start, as a WASM module writes it: as native code's, but the code and the drop
@@ -607,6 +706,8 @@ pub struct TaskSpec {
     pub drop: u32,
     /// Its error's drop glue's slot, or 0.
     pub err_drop: u32,
+    /// Its error set's members' `Error` vtables, as native code's, or 0.
+    pub err_vtables: u32,
 }
 
 /// A task as the baton starts it.
@@ -747,6 +848,7 @@ pub unsafe extern "C" fn spawn(scope: u64, spec: *const TaskSpec, on: i64) -> u6
     let t = s
         .sched
         .spawn(scope as usize, false, baton::drop_of(spec.drop));
+    s.err_tables.insert(t, spec.err_vtables as usize);
     s.sched.set_error_drop(t, baton::drop_of(spec.err_drop));
     s.sched.place(t, on, me);
     baton::start(&mut s, &c, t, spec_of(spec));
@@ -779,6 +881,7 @@ pub unsafe extern "C" fn scope_run(
         let mut s = c.lock();
         let t = s.sched.spawn(s_id, true, baton::drop_of(spec.drop));
         s.sched.set_error_drop(t, baton::drop_of(spec.err_drop));
+        s.err_tables.insert(t, spec.err_vtables as usize);
         s.sched.place(t, -1, me);
         baton::start(&mut s, &c, t, spec_of(spec));
         s.sched.block(me, Wait::Scope(s_id));
@@ -799,13 +902,11 @@ pub unsafe extern "C" fn scope_run(
         }
         let (r, d) = s.sched.scope_result(s_id);
         dropped = d;
-        // The failures after the first: their types shown with the error, and they dropped.
-        for (f, glue) in s.sched.take_suppressed(s_id) {
+        // The failures after the first, kept with the error the scope fails with.
+        for (f, glue, t) in s.sched.take_suppressed(s_id) {
             if let Failure::Error(e) = f {
-                suppressed.push(error_type(&e));
-                if let Some(glue) = glue {
-                    dropped.push((glue, e));
-                }
+                let table = s.err_tables.get(&t).copied().unwrap_or(0) as *const usize;
+                suppressed.push(Kept::copy(&e, glue, table));
             }
         }
         if s.sched.cancelled(me) {
@@ -835,23 +936,16 @@ pub unsafe extern "C" fn scope_run(
     if let Some(t) = trapped {
         report(|r| r.last_trapped = Some(t));
     }
-    // The scope's error goes on with them; a new one starts its own trace.
+    // The scope's error goes on with them; a new one starts its own trace. (Otherwise they go.)
     if status == 2 {
-        TRACE.with(|t| {
-            let mut t = t.borrow_mut();
-            t.steps.clear();
-            t.suppressed = suppressed;
-        });
+        let old = take_trace();
+        TRACE.with(|t| t.borrow_mut().suppressed = suppressed);
+        drop(old);
+    } else {
+        drop(suppressed);
     }
     let dropped = drop_all(dropped);
     if dropped != 0 { dropped } else { status }
-}
-
-/// The type of a tagged error: its id, in its first word.
-fn error_type(e: &[u8]) -> u32 {
-    let mut w = [0u8; 4];
-    w.copy_from_slice(&e[..4.min(e.len())]);
-    u32::from_le_bytes(w)
 }
 
 /// `Scope::stop`.

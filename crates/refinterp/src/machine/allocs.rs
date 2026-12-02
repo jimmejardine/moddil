@@ -76,10 +76,34 @@ impl Machine<'_> {
                         .map(|(_, v)| v.clone()),
                 )
             }
+            // The running `catch` arms' suppressed errors (`err.suppressed.1`): none asked of one
+            // of them.
+            "__suppressed_count" => {
+                let of = match &args[0] {
+                    Value::Ref(p, _) => Some(p),
+                    _ => None,
+                };
+                let kept = of.is_some_and(|p| self.caught.iter().flatten().any(|k| k == p));
+                let n = if kept {
+                    0
+                } else {
+                    self.caught.last().map_or(0, Vec::len)
+                };
+                Value::Int(n as i64)
+            }
+            "__suppressed_at" => {
+                let i = match &args[0] {
+                    Value::Int(i) => *i as usize,
+                    _ => 0,
+                };
+                Value::Ref(self.caught.last().expect("a `catch` arm")[i].clone(), false)
+            }
             // Memory of its own, which nothing reads here.
             "__raw_alloc" => Value::Ref(self.memory.alloc(Value::Unit), true),
             // `with Logger = h` keeps the logger among the handlers itself.
-            "__raw_free" | "__raw_move" | "__logger_push" | "__logger_pop" => Value::Unit,
+            // The `catch` arms are begun and ended where they run.
+            "__raw_free" | "__raw_move" | "__logger_push" | "__logger_pop" | "__catch_begin"
+            | "__catch_end" => Value::Unit,
             _ => return None,
         })
     }

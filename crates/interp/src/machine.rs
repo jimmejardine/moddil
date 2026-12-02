@@ -43,6 +43,11 @@ struct Machine<'a> {
     /// Each task's trace of the error it is raising (`err.trace.1`), last, after those an
     /// `errdefer` block set aside.
     traces: std::collections::HashMap<usize, Vec<crate::ErrorTrace>>,
+    /// Each task's suppressed errors (`err.suppressed.1`), by trace as `traces` has them: each a
+    /// value kept on the heap, and its type.
+    sup_values: std::collections::HashMap<usize, Vec<Vec<Suppressed>>>,
+    /// Each task's running `catch` arms' suppressed errors, innermost last.
+    caught: std::collections::HashMap<usize, Vec<Vec<Suppressed>>>,
     /// Each task's stack of loggers (`obs.log.2`), innermost last.
     loggers: std::collections::HashMap<usize, Vec<Value>>,
 }
@@ -163,6 +168,8 @@ pub(crate) fn run_typed(
         tree: None,
         allocs: std::collections::HashMap::new(),
         traces: std::collections::HashMap::new(),
+        sup_values: std::collections::HashMap::new(),
+        caught: std::collections::HashMap::new(),
         loggers: std::collections::HashMap::new(),
     };
     m.run_to_end(observer)
@@ -199,6 +206,8 @@ pub(crate) fn run_frozen(
         tree: None,
         allocs: std::collections::HashMap::new(),
         traces: std::collections::HashMap::new(),
+        sup_values: std::collections::HashMap::new(),
+        caught: std::collections::HashMap::new(),
         loggers: std::collections::HashMap::new(),
     };
     let v = m.run_to_end(&mut |_, _, _| {})?;
@@ -206,40 +215,113 @@ pub(crate) fn run_frozen(
 }
 
 impl<'a> Machine<'a> {
-    /// The name of the type of the error `e` is.
-    fn error_name(&mut self, e: &moddil_mir::Operand) -> String {
-        let v = self.stack.operand(e);
-        error_type_name(
-            &self
-                .stack
-                .shown(v)
-                .render(moddil_sema::item_tree(self.db, self.program)),
-        )
+    /// Error value `v`, kept on the heap to be suppressed: its name, and what keeps it.
+    pub(crate) fn keep_suppressed(&mut self, v: Value) -> (String, Suppressed) {
+        let items = moddil_sema::item_tree(self.db, self.program);
+        let name = error_type_name(&self.stack.shown(v.clone()).render(items));
+        let ty = match &v {
+            Value::Adt { adt, .. } => {
+                let n = items.adts[*adt as usize].generics.params.len();
+                items.adts[*adt as usize].ty_with(*adt, vec![Ty::Error; n])
+            }
+            _ => Ty::Error,
+        };
+        let Value::Ref(ptr, _) = self.stack.alloc(v) else {
+            unreachable!("the heap gives a pointer")
+        };
+        (name, Suppressed { ptr, ty })
     }
 
-    /// Errors of these types are suppressed with the error the running task raises: the one an
-    /// `errdefer` block runs for, if one is running (`err.suppressed.1`).
-    pub(crate) fn suppress(&mut self, names: Vec<String>) {
-        let traces = self.traces.entry(self.stack.current()).or_default();
+    /// The running task's traces and their suppressed values, a frame for each, made if none.
+    fn frames(&mut self) -> (&mut Vec<crate::ErrorTrace>, &mut Vec<Vec<Suppressed>>) {
+        let me = self.stack.current();
+        let traces = self.traces.entry(me).or_default();
         if traces.is_empty() {
             traces.push(crate::ErrorTrace::default());
         }
+        let values = self.sup_values.entry(me).or_default();
+        while values.len() < traces.len() {
+            values.push(Vec::new());
+        }
+        (traces, values)
+    }
+
+    /// Frees the suppressed errors `gone`.
+    fn drop_suppressed(&mut self, gone: Vec<Suppressed>) {
+        for s in gone {
+            drop(self.stack.free(&s.ptr));
+        }
+    }
+
+    /// Errors `kept` are suppressed with the error the running task raises: the one an
+    /// `errdefer` block runs for, if one is running (`err.suppressed.1`).
+    pub(crate) fn suppress(&mut self, kept: Vec<(String, Suppressed)>) {
+        let (traces, values) = self.frames();
         let n = traces.len();
         let at = if n > 1 { n - 2 } else { 0 };
-        traces[at].suppressed.extend(names);
+        for (name, s) in kept {
+            traces[at].suppressed.push(name);
+            values[at].push(s);
+        }
     }
 
     /// A scope's error comes back to the running task: a trace of its own begins, with the
     /// errors suppressed with it (`err.suppressed.1`).
-    pub(crate) fn scope_error(&mut self, names: Vec<String>) {
-        let traces = self.traces.entry(self.stack.current()).or_default();
-        if traces.is_empty() {
-            traces.push(crate::ErrorTrace::default());
-        }
+    pub(crate) fn scope_error(&mut self, kept: Vec<(String, Suppressed)>) {
+        let (traces, values) = self.frames();
+        let (names, kept): (Vec<String>, Vec<Suppressed>) = kept.into_iter().unzip();
         *traces.last_mut().expect("a trace") = crate::ErrorTrace {
             steps: Vec::new(),
             suppressed: names,
         };
+        let gone = std::mem::replace(values.last_mut().expect("a frame"), kept);
+        self.drop_suppressed(gone);
+    }
+
+    /// The `catch` arms' intrinsic `name` (`err.suppressed.1`), if it is one.
+    pub(crate) fn catch_op(&mut self, name: &str, values: &[Value]) -> Option<Value> {
+        let me = self.stack.current();
+        Some(match name {
+            // The arm takes the error's suppressed errors.
+            "catch_begin" => {
+                let (_, frames) = self.frames();
+                let taken = std::mem::take(frames.last_mut().expect("a frame"));
+                self.caught.entry(me).or_default().push(taken);
+                Value::Unit
+            }
+            "catch_end" => {
+                let gone = self
+                    .caught
+                    .get_mut(&me)
+                    .and_then(Vec::pop)
+                    .unwrap_or_default();
+                self.drop_suppressed(gone);
+                Value::Unit
+            }
+            "suppressed_count" => {
+                let frames = self.caught.get(&me);
+                // A suppressed error itself has none.
+                let of = match &values[0] {
+                    Value::Ref(p, _) | Value::Dyn(p, ..) => Some(p),
+                    _ => None,
+                };
+                let kept = of.is_some_and(|p| {
+                    frames.is_some_and(|f| f.iter().flatten().any(|s| s.ptr == *p))
+                });
+                let n = if kept {
+                    0
+                } else {
+                    frames.and_then(|c| c.last()).map_or(0, Vec::len)
+                };
+                Value::Int(n as i64)
+            }
+            "suppressed_at" => {
+                let i = values[0].as_int() as usize;
+                let s = &self.caught[&me].last().expect("a `catch` arm")[i];
+                Value::Dyn(s.ptr.clone(), false, Box::new(s.ty.clone()))
+            }
+            _ => return None,
+        })
     }
 
     /// Steps until the run (or the callback C made, `ffi.native.2`) ends, or the fuel runs out.
@@ -299,29 +381,37 @@ impl<'a> Machine<'a> {
     fn statement(&mut self, s: &Statement, observer: Observer<'_>) -> Option<Stop> {
         match s {
             Statement::Suppressed(e) => {
-                let name = self.error_name(e);
-                self.suppress(vec![name]);
+                let v = self.stack.operand(e);
+                let kept = self.keep_suppressed(v);
+                self.suppress(vec![kept]);
             }
             Statement::Trace { step, range, note } => {
                 use moddil_mir::TraceStep as S;
                 let file = self.stack.body().src.file().unwrap_or(0);
-                // The task's traces: the one of its error last, those set aside before it.
-                let traces = self.traces.entry(self.stack.current()).or_default();
-                if traces.is_empty() {
-                    traces.push(crate::ErrorTrace::default());
-                }
+                // The task's traces: the one of its error last, those set aside before it; and
+                // their suppressed errors, which go with them.
+                let (traces, values) = self.frames();
+                let mut gone = Vec::new();
                 match step {
-                    S::Enter => traces.push(crate::ErrorTrace::default()),
+                    S::Enter => {
+                        traces.push(crate::ErrorTrace::default());
+                        values.push(Vec::new());
+                    }
                     S::Leave => {
                         if traces.len() > 1 {
                             traces.pop();
+                            gone = values.pop().unwrap_or_default();
                         }
                     }
-                    S::Clear => *traces.last_mut().expect("a trace") = Default::default(),
+                    S::Clear => {
+                        *traces.last_mut().expect("a trace") = Default::default();
+                        gone = std::mem::take(values.last_mut().expect("a frame"));
+                    }
                     S::Raise | S::Pass => {
                         let trace = traces.last_mut().expect("a trace");
                         if *step == S::Raise {
                             *trace = Default::default();
+                            gone = std::mem::take(values.last_mut().expect("a frame"));
                         }
                         trace.steps.push(crate::TraceStep {
                             file,
@@ -330,6 +420,7 @@ impl<'a> Machine<'a> {
                         });
                     }
                 }
+                self.drop_suppressed(gone);
             }
             Statement::Assign(place, r) => {
                 let v = self.rvalue(r);
@@ -895,4 +986,11 @@ pub(crate) fn error_type_name(shown: &str) -> String {
     let end = shown.find([' ', '{', '(']).unwrap_or(shown.len());
     let name = &shown[..end];
     name.rsplit("::").next().unwrap_or(name).to_string()
+}
+
+/// A suppressed error (`err.suppressed.1`): its value, kept on the heap, and its type.
+#[derive(Clone)]
+pub(crate) struct Suppressed {
+    ptr: Pointer,
+    ty: Ty,
 }

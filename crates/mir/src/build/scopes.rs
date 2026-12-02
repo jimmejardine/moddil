@@ -25,6 +25,8 @@ pub(super) enum ScopeItem {
     /// A `with Logger` block's logger, popped off the task's stack of loggers however the block
     /// is left (`obs.log.2`).
     LoggerPop,
+    /// A `catch` arm's suppressed errors, dropped however the arm is left (`err.suppressed.1`).
+    CatchEnd,
 }
 
 /// An enclosing loop while its body is built.

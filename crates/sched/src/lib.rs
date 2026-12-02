@@ -157,8 +157,9 @@ struct TaskState<V, D> {
     err_drop: Option<D>,
 }
 
-/// A failure that came after a scope had failed already (`err.suppressed.1`), and what drops it.
-pub type Suppressed<V, T, D> = (Failure<V, T>, Option<D>);
+/// A failure that came after a scope had failed already (`err.suppressed.1`), what drops it, and
+/// the task it came from (`usize::MAX` for none).
+pub type Suppressed<V, T, D> = (Failure<V, T>, Option<D>, usize);
 
 struct ScopeState<V, T, D> {
     /// The task whose `scope` call it is.
@@ -462,7 +463,7 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
         }
         if let (Some(e), Some(s)) = (fails, scope) {
             let d = self.tasks[t].err_drop;
-            self.fail_with(s, Failure::Error(e), d);
+            self.fail_with(s, Failure::Error(e), d, t);
         }
         if let (true, Some(s)) = (escaped, scope) {
             self.fail(s, Failure::Escape);
@@ -474,16 +475,16 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     /// Fails scope `s` with `f`, and cancels it; if it has failed already, `f` is suppressed
     /// (`err.suppressed.1`).
     pub fn fail(&mut self, s: usize, f: Failure<V, T>) {
-        self.fail_with(s, f, None);
+        self.fail_with(s, f, None, usize::MAX);
     }
 
-    /// As [`Scheduler::fail`], for an error dropped by `d` if it is suppressed.
-    fn fail_with(&mut self, s: usize, f: Failure<V, T>, d: Option<D>) {
+    /// As [`Scheduler::fail`], for an error of task `t`, dropped by `d` if it is suppressed.
+    fn fail_with(&mut self, s: usize, f: Failure<V, T>, d: Option<D>, t: usize) {
         if self.scopes[s].failure.is_none() {
             self.scopes[s].failure = Some(f);
             self.cancel(s);
         } else {
-            self.scopes[s].suppressed.push((f, d));
+            self.scopes[s].suppressed.push((f, d, t));
         }
     }
 
@@ -551,7 +552,7 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
                 self.tasks[t].outcome = Some(Outcome::Cancelled);
                 if let Some(s) = self.tasks[t].scope {
                     let d = self.tasks[t].err_drop;
-                    self.fail_with(s, Failure::Error(e), d);
+                    self.fail_with(s, Failure::Error(e), d, t);
                 }
                 None
             }
