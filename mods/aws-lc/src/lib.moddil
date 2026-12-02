@@ -3,6 +3,9 @@
 //! names its algorithm by an enum, not by aws-lc's pointers; a key aws-lc holds is a handle that
 //! frees it when dropped. `moddil.com/crypto` builds its typed API on these.
 
+pub use mod::curve25519::{ed25519_from_seed, ed25519_keypair, ed25519_sign, ed25519_verify, x25519, x25519_keypair, x25519_public};
+pub use mod::hash::Hasher;
+
 /// aws-lc's `EVP_MD`: a digest's description, only ever behind a pointer aws-lc gives.
 pub struct EvpMd {}
 
@@ -51,6 +54,8 @@ pub enum AwsLcError {
     Unauthentic,
     /// An output longer than the algorithm can give (HKDF's 255 hashes).
     OutputLength,
+    /// A key aws-lc refuses: one that does not parse, or an X25519 peer value of small order.
+    InvalidKey,
 }
 
 /// A hash function aws-lc computes.
@@ -75,7 +80,7 @@ impl Digest {
 }
 
 /// aws-lc's description of `d`.
-fn md(d: Digest) -> *const EvpMd {
+pub(mod) fn md(d: Digest) -> *const EvpMd {
     unsafe("aws-lc's EVP_* give pointers to its static descriptions") {
         match d {
             Digest::Sha224   => EVP_sha224(),
@@ -277,7 +282,7 @@ pub fn wipe(bytes: &mut Vec<u8>) {
 }
 
 /// `n` zero bytes: at least one, so the buffer has an address to give C.
-fn zeros(n: int) -> Vec<u8> {
+pub(mod) fn zeros(n: int) -> Vec<u8> {
     assert(n > 0);
     let zero: u8 = 0;
     let mut v: Vec<u8> = Vec::with_capacity(n);
@@ -289,10 +294,10 @@ fn zeros(n: int) -> Vec<u8> {
     v
 }
 
-fn size(n: int) -> usize {
+pub(mod) fn size(n: int) -> usize {
     n.to::<usize>() ?! "a length is not negative"
 }
 
-fn count(n: usize) -> int {
+pub(mod) fn count(n: usize) -> int {
     n.to::<int>() ?! "a buffer's length is an `int`"
 }

@@ -371,9 +371,9 @@ Moddil inherits its FIPS validation, audits and security fixes; P71 and P72 are 
 prelude's `Secret` and P74 make using it safe, P75 is its first large consumer (Hashiverse needs it).
 
 **P72. `moddil/crypto` over aws-lc** (`mods/aws-lc`, `mods/crypto`; L). In `moddil/aws-lc` and
-through `crypto`'s typed API: hashing in parts (`EVP_MD_CTX`) as `crypto`'s `Sha256` and the rest;
-X25519, Ed25519, ECDSA (P-256, P-384), RSA (verifying, and for interop), ML-KEM-768 and ML-DSA-65,
-as owned handles freed by `Drop`, private keys as `Secret`s. Tested against Wycheproof's and NIST's
+through `crypto`'s typed API, over aws-lc's `EVP_PKEY`: ECDSA (P-256, P-384), RSA (verifying, and
+for interop), ML-KEM-768 and ML-DSA-65, as owned handles freed by `Drop`, with their keys' encodings
+(raw, DER, PEM). Tested against Wycheproof's and NIST's
 vectors. Then aws-lc's assembly (NASM on Windows), then its FIPS build (which needs Go) with its own
 self-tests, each a step of this item.
 

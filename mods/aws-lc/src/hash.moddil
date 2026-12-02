@@ -1,0 +1,71 @@
+//! Hashing in parts: a `Hasher` over aws-lc's `EVP_MD_CTX`, fed any number of times and then
+//! finished, for data that does not arrive at once.
+
+use mod::{Digest, EvpMd, md, size, zeros};
+
+/// aws-lc's `EVP_MD_CTX`: a hash in progress, behind a pointer aws-lc gives.
+pub struct EvpMdCtx {}
+
+extern "C" {
+    fn EVP_MD_CTX_new() -> *mut EvpMdCtx;
+    fn EVP_MD_CTX_free(ctx: *mut EvpMdCtx);
+    fn EVP_DigestInit_ex(ctx: *mut EvpMdCtx, md: *const EvpMd, engine: *const ()) -> i32;
+    fn EVP_DigestUpdate(ctx: *mut EvpMdCtx, data: *const u8, len: usize) -> i32;
+    fn EVP_DigestFinal_ex(ctx: *mut EvpMdCtx, out: *mut u8, out_len: *mut u32) -> i32;
+}
+
+/// A hash by one `Digest` in progress; freed when dropped.
+pub struct Hasher {
+    alg: Digest,
+    ctx: *mut EvpMdCtx,
+}
+
+impl Hasher {
+    /// A hash by `alg` of nothing yet.
+    pub fn new(alg: Digest) -> Hasher {
+        let ctx = unsafe("EVP_MD_CTX_new gives a fresh state, set up for alg next") {
+            EVP_MD_CTX_new()
+        };
+        assert(!core::ptr::is_null(ctx));
+        let ok = unsafe("ctx is the state just made") {
+            EVP_DigestInit_ex(ctx, md(alg), core::ptr::null())
+        };
+        assert(ok == 1);
+        Hasher { alg: alg, ctx: ctx }
+    }
+
+    /// Its algorithm.
+    pub fn alg(&self) -> Digest {
+        self.alg
+    }
+
+    /// Feeds it `data`.
+    pub fn update(&mut self, data: &[u8]) {
+        if data.is_empty() {
+            return;
+        }
+        let ok = unsafe("data is as long as given; ctx is this hasher's") {
+            EVP_DigestUpdate(self.ctx, core::ffi::ptr_of(data), size(data.len()))
+        };
+        assert(ok == 1);
+    }
+
+    /// The hash of all it was fed.
+    pub fn finalize(self) -> Vec<u8> {
+        let mut out = zeros(self.alg.size());
+        let mut n: u32 = 0;
+        let ok = unsafe("out has the digest's size; ctx is this hasher's") {
+            EVP_DigestFinal_ex(self.ctx, &mut out[0], &mut n)
+        };
+        assert(ok == 1);
+        out
+    }
+}
+
+impl Drop for Hasher {
+    fn drop(self) {
+        unsafe("EVP_MD_CTX_free frees the state; nothing uses the pointer after") {
+            EVP_MD_CTX_free(self.ctx);
+        }
+    }
+}

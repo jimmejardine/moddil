@@ -10,8 +10,10 @@ FIPS 140-3 validated), as a Moddil mod: the C library and safe functions over it
   It is fetched and built into moddil's cache the first time a program calls it, once per
   machine; a program that never calls it does not fetch it.
 - **The functions** take and give slices and `Vec`s, never aws-lc's pointers: `digest` (SHA-224
-  to SHA-512, SHA3-256 to SHA3-512), `hmac`, `hkdf`, `AeadKey` (AES-128-GCM, AES-256-GCM and
-  ChaCha20-Poly1305, freed and wiped when dropped), `random`, `constant_time_eq` and `wipe`.
+  to SHA-512, SHA3-256 to SHA3-512) and `Hasher` (the same, fed in parts), `hmac`, `hkdf`,
+  `AeadKey` (AES-128-GCM, AES-256-GCM and ChaCha20-Poly1305, freed and wiped when dropped), X25519
+  (`x25519_keypair`, `x25519_public`, `x25519`) and Ed25519 (`ed25519_keypair`,
+  `ed25519_from_seed`, `ed25519_sign`, `ed25519_verify`), `random`, `constant_time_eq` and `wipe`.
   What aws-lc refuses is `fail(AwsLcError)`.
 - **Where it runs:** natively and on the MIR interpreter. C does not run as WASM or on the
   reference interpreter.

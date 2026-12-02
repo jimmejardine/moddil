@@ -127,3 +127,52 @@ test "comparing in constant time" {
     assert(!constant_time_eq(a.as_slice(), bytes("secrets").as_slice()));
     random(0).len()  // => 0
 }
+
+test "hashing in parts is hashing at once" {
+    let whole = bytes("The quick brown fox jumps over the lazy dog");
+    let mut h = aws_lc::Hasher::new(Digest::Sha3_256);
+    h.update(bytes("The quick brown ").as_slice());
+    h.update(Vec::new().as_slice());
+    h.update(bytes("fox jumps over the lazy dog").as_slice());
+    assert(h.finalize() == digest(Digest::Sha3_256, whole.as_slice()));
+}
+
+test "X25519, RFC 7748's exchange" {
+    let alice = unhex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
+    let bob = unhex("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb");
+    let out = try {
+        let alice_pub = aws_lc::x25519_public(alice.as_slice())?;
+        let bob_pub = aws_lc::x25519_public(bob.as_slice())?;
+        check(alice_pub.clone(), "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a");
+        check(bob_pub.clone(), "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f");
+        let k1 = aws_lc::x25519(alice.as_slice(), bob_pub.as_slice())?;
+        let k2 = aws_lc::x25519(bob.as_slice(), alice_pub.as_slice())?;
+        assert(k1 == k2);
+        k1
+    } catch {
+        _ => Vec::new(),
+    };
+    check(out, "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742");
+    // A peer value of small order (zero) is refused.
+    try {
+        aws_lc::x25519(alice.as_slice(), unhex("0000000000000000000000000000000000000000000000000000000000000000").as_slice())?;
+        0
+    } catch {
+        e => if e == AwsLcError::InvalidKey { 1 } else { 2 },
+    }  // => 1
+}
+
+test "Ed25519, RFC 8032's first case" {
+    let seed = unhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60");
+    let sig = try {
+        let (public, private) = aws_lc::ed25519_from_seed(seed.as_slice())?;
+        check(public.clone(), "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a");
+        let sig = aws_lc::ed25519_sign(private.as_slice(), Vec::new().as_slice())?;
+        assert(aws_lc::ed25519_verify(public.as_slice(), Vec::new().as_slice(), sig.as_slice()));
+        assert(!aws_lc::ed25519_verify(public.as_slice(), bytes("x").as_slice(), sig.as_slice()));
+        sig
+    } catch {
+        _ => Vec::new(),
+    };
+    check(sig, "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b");
+}

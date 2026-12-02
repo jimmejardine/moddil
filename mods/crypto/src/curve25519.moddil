@@ -1,0 +1,139 @@
+//! X25519 key agreement (RFC 7748) and Ed25519 signatures (RFC 8032): private keys as `Secret`s,
+//! public keys as types of their own, so one is not taken for the other.
+
+use mod::{CryptoError, error};
+
+/// An X25519 private key.
+pub struct X25519PrivateKey {
+    key: Secret<Vec<u8>>,
+}
+
+/// An X25519 public value: 32 bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct X25519PublicKey {
+    bytes: Vec<u8>,
+}
+
+impl X25519PrivateKey {
+    /// A new random key.
+    pub fn generate() -> X25519PrivateKey {
+        let (_, private) = aws_lc::x25519_keypair();
+        X25519PrivateKey { key: Secret::new(private) }
+    }
+
+    /// The key whose 32 bytes are `key`.
+    pub fn from_bytes(key: Secret<Vec<u8>>) -> X25519PrivateKey with fail(CryptoError) {
+        if key.expose().len() != 32 {
+            fail(CryptoError::KeyLength);
+        }
+        X25519PrivateKey { key: key }
+    }
+
+    /// Its public value, to give the peer.
+    pub fn public_key(&self) -> X25519PublicKey {
+        let bytes = try { aws_lc::x25519_public(self.key.expose().as_slice())? } catch {
+            _ => Vec::new(),
+        };
+        X25519PublicKey { bytes: bytes }
+    }
+
+    /// The secret this key shares with the holder of `peer`'s private key: 32 bytes, to derive
+    /// keys from (HKDF), not to use as one. Refused for a peer value of small order.
+    pub fn agree(&self, peer: &X25519PublicKey) -> Secret<Vec<u8>> with fail(CryptoError) {
+        let shared = try { aws_lc::x25519(self.key.expose().as_slice(), peer.bytes.as_slice())? } catch {
+            e => fail(error(e)),
+        };
+        Secret::new(shared)
+    }
+}
+
+impl X25519PublicKey {
+    /// The public value whose 32 bytes are `bytes`.
+    pub fn from_bytes(bytes: &[u8]) -> X25519PublicKey with fail(CryptoError) {
+        if bytes.len() != 32 {
+            fail(CryptoError::KeyLength);
+        }
+        X25519PublicKey { bytes: copy(bytes) }
+    }
+
+    /// Its 32 bytes.
+    pub fn as_bytes(&self) -> &[u8] {
+        self.bytes.as_slice()
+    }
+}
+
+/// An Ed25519 key that signs.
+pub struct Ed25519SigningKey {
+    /// aws-lc's 64 bytes: the seed, then the public key.
+    key: Secret<Vec<u8>>,
+}
+
+/// An Ed25519 public key, which checks signatures: 32 bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ed25519VerifyingKey {
+    bytes: Vec<u8>,
+}
+
+impl Ed25519SigningKey {
+    /// A new random key.
+    pub fn generate() -> Ed25519SigningKey {
+        let (_, private) = aws_lc::ed25519_keypair();
+        Ed25519SigningKey { key: Secret::new(private) }
+    }
+
+    /// The key of 32-byte `seed` (RFC 8032's private key).
+    pub fn from_seed(seed: &Secret<Vec<u8>>) -> Ed25519SigningKey with fail(CryptoError) {
+        let (_, private) = try { aws_lc::ed25519_from_seed(seed.expose().as_slice())? } catch {
+            e => fail(error(e)),
+        };
+        Ed25519SigningKey { key: Secret::new(private) }
+    }
+
+    /// Its public key.
+    pub fn verifying_key(&self) -> Ed25519VerifyingKey {
+        let k = self.key.expose();
+        let mut bytes: Vec<u8> = Vec::with_capacity(32);
+        let mut i = 32;
+        while i < 64 {
+            bytes.push(k[i]);
+            i += 1;
+        }
+        Ed25519VerifyingKey { bytes: bytes }
+    }
+
+    /// The signature of `message`: 64 bytes.
+    pub fn sign(&self, message: &[u8]) -> Vec<u8> {
+        try { aws_lc::ed25519_sign(self.key.expose().as_slice(), message)? } catch {
+            _ => Vec::new(),
+        }
+    }
+}
+
+impl Ed25519VerifyingKey {
+    /// The public key whose 32 bytes are `bytes`.
+    pub fn from_bytes(bytes: &[u8]) -> Ed25519VerifyingKey with fail(CryptoError) {
+        if bytes.len() != 32 {
+            fail(CryptoError::KeyLength);
+        }
+        Ed25519VerifyingKey { bytes: copy(bytes) }
+    }
+
+    /// Its 32 bytes.
+    pub fn as_bytes(&self) -> &[u8] {
+        self.bytes.as_slice()
+    }
+
+    /// Whether `sig` is this key's signature of `message`.
+    pub fn verify(&self, message: &[u8], sig: &[u8]) -> bool {
+        aws_lc::ed25519_verify(self.bytes.as_slice(), message, sig)
+    }
+}
+
+/// A copy of `bytes`.
+fn copy(bytes: &[u8]) -> Vec<u8> {
+    let mut v: Vec<u8> = Vec::with_capacity(bytes.len());
+    for b in bytes {
+        v.push(*b);
+    }
+    v
+}

@@ -1,0 +1,100 @@
+//! X25519 key agreement (RFC 7748) and Ed25519 signatures (RFC 8032), over aws-lc's
+//! `curve25519.h`. Keys and signatures are bytes: an X25519 key 32, an Ed25519 public key 32 and
+//! its private key 64 (the 32-byte seed, then the public key), a signature 64.
+
+use mod::{AwsLcError, size, zeros};
+
+extern "C" {
+    fn X25519_keypair(out_public: *mut u8, out_private: *mut u8);
+    fn X25519(out_shared: *mut u8, private_key: *const u8, peer_public: *const u8) -> i32;
+    fn X25519_public_from_private(out_public: *mut u8, private_key: *const u8);
+    fn ED25519_keypair(out_public: *mut u8, out_private: *mut u8);
+    fn ED25519_keypair_from_seed(out_public: *mut u8, out_private: *mut u8, seed: *const u8);
+    fn ED25519_sign(out_sig: *mut u8, message: *const u8, message_len: usize, private_key: *const u8) -> i32;
+    fn ED25519_verify(message: *const u8, message_len: usize, signature: *const u8, public_key: *const u8) -> i32;
+}
+
+/// A new X25519 key pair: its public value, then its private key.
+pub fn x25519_keypair() -> (Vec<u8>, Vec<u8>) {
+    let mut public = zeros(32);
+    let mut private = zeros(32);
+    unsafe("both are 32 bytes") {
+        X25519_keypair(&mut public[0], &mut private[0]);
+    }
+    (public, private)
+}
+
+/// The public value of X25519 private key `private`.
+pub fn x25519_public(private: &[u8]) -> Vec<u8> with fail(AwsLcError) {
+    if private.len() != 32 {
+        fail(AwsLcError::KeyLength);
+    }
+    let mut public = zeros(32);
+    unsafe("both are 32 bytes") {
+        X25519_public_from_private(&mut public[0], core::ffi::ptr_of(private));
+    }
+    public
+}
+
+/// The secret `private` shares with the holder of `peer`'s private key; refused for a peer value
+/// that gives the all-zero secret (a small-order point).
+pub fn x25519(private: &[u8], peer: &[u8]) -> Vec<u8> with fail(AwsLcError) {
+    if private.len() != 32 || peer.len() != 32 {
+        fail(AwsLcError::KeyLength);
+    }
+    let mut shared = zeros(32);
+    let ok = unsafe("all three are 32 bytes") {
+        X25519(&mut shared[0], core::ffi::ptr_of(private), core::ffi::ptr_of(peer))
+    };
+    if ok != 1 {
+        fail(AwsLcError::InvalidKey);
+    }
+    shared
+}
+
+/// A new Ed25519 key pair: its public key, then its private key.
+pub fn ed25519_keypair() -> (Vec<u8>, Vec<u8>) {
+    let mut public = zeros(32);
+    let mut private = zeros(64);
+    unsafe("32 and 64 bytes") {
+        ED25519_keypair(&mut public[0], &mut private[0]);
+    }
+    (public, private)
+}
+
+/// The Ed25519 key pair of 32-byte `seed`: its public key, then its private key.
+pub fn ed25519_from_seed(seed: &[u8]) -> (Vec<u8>, Vec<u8>) with fail(AwsLcError) {
+    if seed.len() != 32 {
+        fail(AwsLcError::KeyLength);
+    }
+    let mut public = zeros(32);
+    let mut private = zeros(64);
+    unsafe("32, 64 and 32 bytes") {
+        ED25519_keypair_from_seed(&mut public[0], &mut private[0], core::ffi::ptr_of(seed));
+    }
+    (public, private)
+}
+
+/// The Ed25519 signature of `message` by 64-byte private key `private`.
+pub fn ed25519_sign(private: &[u8], message: &[u8]) -> Vec<u8> with fail(AwsLcError) {
+    if private.len() != 64 {
+        fail(AwsLcError::KeyLength);
+    }
+    let mut sig = zeros(64);
+    let ok = unsafe("sig is 64 bytes, the key 64; message is as long as given") {
+        ED25519_sign(&mut sig[0], core::ffi::ptr_of(message), size(message.len()), core::ffi::ptr_of(private))
+    };
+    assert(ok == 1);
+    sig
+}
+
+/// Whether `sig` is an Ed25519 signature of `message` by the key whose public key is `public`.
+pub fn ed25519_verify(public: &[u8], message: &[u8], sig: &[u8]) -> bool {
+    if public.len() != 32 || sig.len() != 64 {
+        return false;
+    }
+    let ok = unsafe("sig is 64 bytes, the key 32; message is as long as given") {
+        ED25519_verify(core::ffi::ptr_of(message), size(message.len()), core::ffi::ptr_of(sig), core::ffi::ptr_of(public))
+    };
+    ok == 1
+}

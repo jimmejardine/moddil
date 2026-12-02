@@ -1,10 +1,13 @@
 //! Cryptography (`stdlib.md`: Initial standard-mod catalogue): a typed API over aws-lc
-//! (`moddil.com/aws-lc`), AWS's validated C library, for hashes (SHA-2, SHA-3), HMAC, HKDF and
-//! the AEADs AES-GCM and ChaCha20-Poly1305. Keys are `Secret`s (`secret.1`), wiped when dropped;
-//! a tag is checked in constant time; what is refused is `fail(CryptoError)`. It runs in native
-//! code and on the MIR interpreter; `portable` has hashes written in Moddil, which run everywhere.
+//! (`moddil.com/aws-lc`), AWS's validated C library: hashes (SHA-2, SHA-3, at once or in parts),
+//! HMAC, HKDF, the AEADs AES-GCM and ChaCha20-Poly1305, X25519 key agreement and Ed25519
+//! signatures. Keys are `Secret`s (`secret.1`), wiped when dropped; a tag is checked in constant
+//! time; what is refused is `fail(CryptoError)`. It runs in native code and on the MIR
+//! interpreter; `portable` has hashes written in Moddil, which run everywhere.
 
-use aws_lc::{Aead, AeadKey, AwsLcError, Digest};
+pub use mod::curve25519::{Ed25519SigningKey, Ed25519VerifyingKey, X25519PrivateKey, X25519PublicKey};
+
+use aws_lc::{Aead, AeadKey, AwsLcError, Digest, Hasher};
 
 /// What a cryptographic operation refused.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -17,14 +20,17 @@ pub enum CryptoError {
     Unauthentic,
     /// An output longer than the algorithm can give.
     OutputLength,
+    /// A key that is refused: an X25519 peer value of small order.
+    InvalidKey,
 }
 
-fn error(e: AwsLcError) -> CryptoError {
+pub(mod) fn error(e: AwsLcError) -> CryptoError {
     match e {
         AwsLcError::KeyLength    => CryptoError::KeyLength,
         AwsLcError::NonceLength  => CryptoError::NonceLength,
         AwsLcError::Unauthentic  => CryptoError::Unauthentic,
         AwsLcError::OutputLength => CryptoError::OutputLength,
+        AwsLcError::InvalidKey   => CryptoError::InvalidKey,
     }
 }
 
@@ -51,6 +57,94 @@ pub fn sha3_256(data: &[u8]) -> Vec<u8> {
 /// SHA3-512 of `data` (FIPS 202).
 pub fn sha3_512(data: &[u8]) -> Vec<u8> {
     aws_lc::digest(Digest::Sha3_512, data)
+}
+
+/// SHA-256 fed in parts: `update` any number of times, then `finalize`.
+pub struct Sha256 {
+    h: Hasher,
+}
+
+impl Sha256 {
+    /// SHA-256 of nothing yet.
+    pub fn new() -> Sha256 {
+        Sha256 { h: Hasher::new(Digest::Sha256) }
+    }
+
+    /// Feeds it `data`.
+    pub fn update(&mut self, data: &[u8]) {
+        self.h.update(data);
+    }
+
+    /// The hash of all it was fed.
+    pub fn finalize(self) -> Vec<u8> {
+        self.h.finalize()
+    }
+}
+
+/// SHA-384 fed in parts.
+pub struct Sha384 {
+    h: Hasher,
+}
+
+impl Sha384 {
+    /// SHA-384 of nothing yet.
+    pub fn new() -> Sha384 {
+        Sha384 { h: Hasher::new(Digest::Sha384) }
+    }
+
+    /// Feeds it `data`.
+    pub fn update(&mut self, data: &[u8]) {
+        self.h.update(data);
+    }
+
+    /// The hash of all it was fed.
+    pub fn finalize(self) -> Vec<u8> {
+        self.h.finalize()
+    }
+}
+
+/// SHA-512 fed in parts.
+pub struct Sha512 {
+    h: Hasher,
+}
+
+impl Sha512 {
+    /// SHA-512 of nothing yet.
+    pub fn new() -> Sha512 {
+        Sha512 { h: Hasher::new(Digest::Sha512) }
+    }
+
+    /// Feeds it `data`.
+    pub fn update(&mut self, data: &[u8]) {
+        self.h.update(data);
+    }
+
+    /// The hash of all it was fed.
+    pub fn finalize(self) -> Vec<u8> {
+        self.h.finalize()
+    }
+}
+
+/// SHA3-256 fed in parts.
+pub struct Sha3_256 {
+    h: Hasher,
+}
+
+impl Sha3_256 {
+    /// SHA3-256 of nothing yet.
+    pub fn new() -> Sha3_256 {
+        Sha3_256 { h: Hasher::new(Digest::Sha3_256) }
+    }
+
+    /// Feeds it `data`.
+    pub fn update(&mut self, data: &[u8]) {
+        self.h.update(data);
+    }
+
+    /// The hash of all it was fed.
+    pub fn finalize(self) -> Vec<u8> {
+        self.h.finalize()
+    }
 }
 
 /// HMAC-SHA-256 of `data` under `key` (RFC 2104).

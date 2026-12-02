@@ -3,7 +3,7 @@
 // specification's for AES-GCM and RFC 8439's for ChaCha20-Poly1305; and aws-lc's SHA-2 against
 // the portable one's.
 
-use crypto::{AesGcm, ChaCha20Poly1305, CryptoError, hex, hkdf_sha256, hmac_sha256, hmac_sha512, random_bytes, random_key, sha256, sha384, sha3_256, sha3_512, sha512, verify_hmac_sha256};
+use crypto::{AesGcm, ChaCha20Poly1305, CryptoError, Ed25519SigningKey, Ed25519VerifyingKey, Sha256, Sha384, Sha3_256, Sha512, X25519PrivateKey, X25519PublicKey, hex, hkdf_sha256, hmac_sha256, hmac_sha512, random_bytes, random_key, sha256, sha384, sha3_256, sha3_512, sha512, verify_hmac_sha256};
 
 /// The bytes hex `s` spells.
 fn unhex(s: &str) -> Vec<u8> {
@@ -34,6 +34,15 @@ fn check(got: Vec<u8>, want: &str) {
     let h = hex(got.as_slice());
     let h: &str = &h;
     assert(h == want);
+}
+
+/// A copy of `b`.
+fn owned(b: &[u8]) -> Vec<u8> {
+    let mut v: Vec<u8> = Vec::new();
+    for x in b {
+        v.push(*x);
+    }
+    v
 }
 
 /// `n` bytes, the `i`th `i % 251`.
@@ -137,4 +146,81 @@ test "a changed message or a short key is refused" {
     } catch {
         e => if e == CryptoError::KeyLength { 1 } else { 2 },
     }  // => 1
+}
+
+test "hashing in parts is hashing at once, and the portable hash" {
+    let data = pattern(1000);
+    let mut h = Sha256::new();
+    let mut p = crypto::portable::Sha256::new();
+    let mut i = 0;
+    while i < 1000 {
+        let mut part: Vec<u8> = Vec::new();
+        let mut j = i;
+        while j < i + 37 && j < 1000 {
+            part.push(data[j]);
+            j += 1;
+        }
+        h.update(part.as_slice());
+        p.update(part.as_slice());
+        i = j;
+    }
+    let got = h.finalize();
+    assert(got == sha256(data.as_slice()));
+    assert(got == p.finalize());
+    let mut h = Sha3_256::new();
+    h.update(data.as_slice());
+    assert(h.finalize() == sha3_256(data.as_slice()));
+    let mut h = Sha512::new();
+    h.update(data.as_slice());
+    assert(h.finalize() == sha512(data.as_slice()));
+    let mut h = Sha384::new();
+    h.update(data.as_slice());
+    assert(h.finalize() == sha384(data.as_slice()));
+}
+
+test "X25519 agreement: both sides share a secret" {
+    let alice = X25519PrivateKey::generate();
+    let bob = X25519PrivateKey::generate();
+    let out = try {
+        let a = alice.agree(&bob.public_key())?;
+        let b = bob.agree(&alice.public_key())?;
+        assert(a.expose().len() == 32);
+        a == b
+    } catch {
+        _ => false,
+    };
+    assert(out);
+    try {
+        X25519PublicKey::from_bytes(random_bytes(31).as_slice())?;
+        0
+    } catch {
+        e => if e == CryptoError::KeyLength { 1 } else { 2 },
+    }  // => 1
+}
+
+test "Ed25519, RFC 8032's second case" {
+    let seed = Secret::new(unhex("4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"));
+    let key = try { Ed25519SigningKey::from_seed(&seed)? } catch {
+        _ => Ed25519SigningKey::generate(),
+    };
+    let public = key.verifying_key();
+    check(owned(public.as_bytes()), "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c");
+    let message = unhex("72");
+    let sig = key.sign(message.as_slice());
+    assert(public.verify(message.as_slice(), sig.as_slice()));
+    assert(!public.verify(unhex("73").as_slice(), sig.as_slice()));
+    check(sig, "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00");
+}
+
+test "an Ed25519 signature by another key is refused" {
+    let a = Ed25519SigningKey::generate();
+    let b = Ed25519SigningKey::generate();
+    let message = bytes("hello");
+    let sig = a.sign(message.as_slice());
+    assert(a.verifying_key().verify(message.as_slice(), sig.as_slice()));
+    let back = try { Ed25519VerifyingKey::from_bytes(a.verifying_key().as_bytes())? } catch {
+        _ => b.verifying_key(),
+    };
+    assert(back == a.verifying_key());
+    !b.verifying_key().verify(message.as_slice(), sig.as_slice())  // => true
 }
