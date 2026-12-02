@@ -806,14 +806,7 @@ impl Machine<'_> {
         };
         // An error a `next` gives passes on there, with the note after the `?` (`err.trace.1`).
         let marked = match &exprs[0] {
-            ast::Expr::Propagate(_) => {
-                let note = node
-                    .child(K::ERROR_CONTEXT)
-                    .or_else(|| exprs[0].syntax().child(K::ERROR_CONTEXT))
-                    .and_then(|c| c.token(K::STRING))
-                    .map(|t| t.text().trim_matches('"').to_string());
-                Some((range, note))
-            }
+            ast::Expr::Propagate(_) => Some((range, exprs[0].syntax().child(K::ERROR_CONTEXT))),
             _ => None,
         };
         let v = self.eval(&iterable)?;
@@ -854,7 +847,8 @@ impl Machine<'_> {
                     Ok(v) => v,
                     Err(f) => {
                         if let (Flow::Fail(..), Some((at, note))) = (&f, &marked) {
-                            self.trace_step(false, *at, note.clone());
+                            let note = self.note_text(note.as_ref());
+                            self.trace_step(false, *at, note);
                         }
                         return self.exit(outer, Err(f), range);
                     }

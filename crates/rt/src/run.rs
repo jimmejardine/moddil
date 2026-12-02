@@ -117,7 +117,8 @@ thread_local! {
 /// on, in order; and the errors suppressed with it (`err.suppressed.1`).
 #[derive(Default)]
 pub(crate) struct Trace {
-    pub(crate) steps: Vec<u32>,
+    /// Each step's site, and the text of the note after its `?`.
+    pub(crate) steps: Vec<(u32, Option<Box<str>>)>,
     pub(crate) suppressed: Vec<Kept>,
 }
 

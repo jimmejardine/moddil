@@ -545,7 +545,7 @@ impl Builder<'_> {
                 let ty = self.ty(x);
                 let op = self.operand(x, &[]);
                 // The error is raised here: its trace starts (`err.trace.1`).
-                self.raise_step(self.range(e), None);
+                self.raise_step(self.range(e));
                 self.raise(op, &ty);
             }
             ExprKind::Discard(x) => {

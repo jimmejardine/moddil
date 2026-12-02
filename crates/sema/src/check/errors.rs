@@ -320,9 +320,30 @@ impl Checker<'_> {
         }
     }
 
+    /// The note after `?` `e`, if it has one: a `&str` or a `String` (`err.trace.1`).
+    fn check_note(&mut self, e: ExprId) {
+        let Some(&n) = self.body.notes.get(&e) else {
+            return;
+        };
+        let t = self.infer(n);
+        let t = self.norm(&t);
+        let text = t == self.items.string_ty()
+            || matches!(&t, Ty::Ref(_, s) if **s == Ty::Str)
+            || t.has_error();
+        if !text {
+            let shown = self.show(&t);
+            self.report(
+                Code::E0201,
+                self.range(n),
+                format!("a note after `?` is text, a `&str` or a `String`, not `{shown}`"),
+            );
+        }
+    }
+
     /// `x?`.
     pub(super) fn question(&mut self, e: ExprId, x: ExprId) -> Ty {
         let range = self.range(e);
+        self.check_note(e);
         let (t, errors) = self.propagate(e, x);
         match errors {
             Some(errors) => self.deliver(&errors, range),
@@ -335,6 +356,7 @@ impl Checker<'_> {
     /// fail, pass on as a marked call's do.
     pub(super) fn pass(&mut self, e: ExprId, x: ExprId) -> Ty {
         let range = self.range(e);
+        self.check_note(e);
         let outer = self.marked.replace(x);
         let saved = self.call_fails.take();
         let t = self.infer(x);

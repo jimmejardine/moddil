@@ -429,6 +429,19 @@ impl<'a> Machine<'a> {
             Statement::Trace { step, range, note } => {
                 use moddil_mir::TraceStep as S;
                 let file = self.stack.body().src.file().unwrap_or(0);
+                // The note's text: a `&str`, shown as Moddil source, without its quotes.
+                let text = note.as_ref().map(|n| {
+                    let v = self.stack.operand(n);
+                    let shown = self
+                        .stack
+                        .shown(v)
+                        .render(moddil_sema::item_tree(self.db, self.program));
+                    shown
+                        .strip_prefix('"')
+                        .and_then(|s| s.strip_suffix('"'))
+                        .unwrap_or(&shown)
+                        .to_string()
+                });
                 // The task's traces: the one of its error last, those set aside before it; and
                 // their suppressed errors, which go with them.
                 let (traces, values) = self.frames();
@@ -457,7 +470,7 @@ impl<'a> Machine<'a> {
                         trace.steps.push(crate::TraceStep {
                             file,
                             range: *range,
-                            note: note.clone(),
+                            note: text,
                         });
                     }
                 }

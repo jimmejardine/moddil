@@ -45,9 +45,9 @@ the set is an error (E0201), and a `match` covers a set when it covers each memb
 innermost enclosing `try` block or out of the function. On a `Result`, `x?` is the `Ok` value, or
 fails with the `Err` value; on an `Option`, it is the `Some` value, or else the function returns
 `None` (it must return an `Option`) or the enclosing `try` block is `None` (E0506). `?` on
-anything else is an error (E0504). A string after `?`, `x? "loading the config"`, is a note for the
-error's trace (**err.trace.1**), and does not change it; a formatted one (`fmt"…"`) is not supported
-yet.
+anything else is an error (E0504). A string after `?`, `x? "loading the config"`, or a formatted
+one, `x? fmt"loading {name}"`, is a note for the error's trace (**err.trace.1**), and does not change
+it: a formatted note is evaluated only when an error passes there.
 
 **err.bang.1** `x ?! "reason"` is as `x?`, except that an error (or `None`) does not go on: it
 traps, with the reason ([Traps](traps.md)). It says the error cannot happen there; the reason is

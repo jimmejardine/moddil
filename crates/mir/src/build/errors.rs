@@ -40,7 +40,7 @@ pub(super) enum Target {
 pub(super) enum OnError {
     /// It is passed on, by the `?` at this range with this note, if one is written: a step of
     /// its trace (`err.trace.1`).
-    Propagate(Option<(TextRange, Option<String>)>),
+    Propagate(Option<(TextRange, Option<ExprId>)>),
     Trap(String),
 }
 
@@ -94,18 +94,53 @@ impl Builder<'_> {
         }
     }
 
+    /// A step of the trace at `range`, with the note after the `?` evaluated now, if it has one:
+    /// a `&str`, or a `String` borrowed as one for the step and dropped after (`err.trace.1`).
+    /// The prelude's and derived code's steps are left out (a raise there begins the trace empty).
+    fn trace_with_note(&mut self, step: TraceStep, range: TextRange, note: Option<ExprId>) {
+        if !self.cfg.traced() {
+            if step == TraceStep::Raise {
+                self.clear_trace();
+            }
+            return;
+        }
+        let mark = self.scopes.mark();
+        let note = note.map(|n| {
+            let ty = self.ty(n);
+            let t = self.temp(ty.clone());
+            self.eval_into(t, n);
+            if ty == self.items.string_ty() {
+                let as_str = self
+                    .items
+                    .builtin_method(&ty, "as_str")
+                    .expect("the prelude's `String::as_str`");
+                let b = self.temp(Ty::reference(false, ty.clone()));
+                self.cfg.assign(b, Rvalue::Ref(false, Place::local(t)));
+                let s = self.temp(Ty::reference(false, Ty::Str));
+                let callee = moddil_sema::Callee::Fn {
+                    func: as_str,
+                    args: Vec::new(),
+                };
+                self.call_into(
+                    None,
+                    callee,
+                    Place::local(s),
+                    vec![Operand::Move(Place::local(b))],
+                    range,
+                );
+                Operand::Copy(Place::local(s))
+            } else {
+                Operand::Copy(Place::local(t))
+            }
+        });
+        self.cfg.push(Statement::Trace { step, range, note });
+        self.drop_temps(mark);
+    }
+
     /// The error is raised at `range`: its trace begins there (`err.trace.1`). In the prelude's
     /// or derived code it begins empty, at the file's code it comes back to.
-    pub(super) fn raise_step(&mut self, range: TextRange, note: Option<String>) {
-        if self.cfg.traced() {
-            self.cfg.push(Statement::Trace {
-                step: TraceStep::Raise,
-                range,
-                note,
-            });
-        } else {
-            self.clear_trace();
-        }
+    pub(super) fn raise_step(&mut self, range: TextRange) {
+        self.trace_with_note(TraceStep::Raise, range, None);
     }
 
     /// The error being raised was handled: its trace goes (`err.trace.1`).
@@ -142,10 +177,10 @@ impl Builder<'_> {
 
     /// `x?` (`trap` is `None`) or `x ?! "reason"`, into `dest`.
     pub(super) fn question(&mut self, e: ExprId, x: ExprId, dest: Local, trap: Option<&str>) {
-        let step = (self.range(e), self.hir.notes.get(&e).cloned());
+        let step = (self.range(e), self.hir.notes.get(&e).copied());
         let action = match trap {
             Some(r) => OnError::Trap(r.to_string()),
-            None => OnError::Propagate(Some(step.clone())),
+            None => OnError::Propagate(Some(step)),
         };
         match self.types.propagated(e) {
             Some(Propagated::Call) => {
@@ -188,7 +223,7 @@ impl Builder<'_> {
                     (Propagated::Option, OnError::Propagate(_)) => self.raise_none(),
                     (_, OnError::Propagate(_)) => {
                         // The error is raised here, from the `Result`.
-                        self.raise_step(step.0, step.1);
+                        self.trace_with_note(TraceStep::Raise, step.0, step.1);
                         let err_ty = match self.ty(x) {
                             Ty::Adt(_, _, args) => args[1].clone(),
                             _ => Ty::Error,
@@ -223,14 +258,8 @@ impl Builder<'_> {
         let ty = self.cfg.local_ty(err);
         match action {
             OnError::Propagate(step) => {
-                if let Some((range, note)) = step
-                    && self.cfg.traced()
-                {
-                    self.cfg.push(Statement::Trace {
-                        step: TraceStep::Pass,
-                        range,
-                        note,
-                    });
+                if let Some((range, note)) = step {
+                    self.trace_with_note(TraceStep::Pass, range, note);
                 }
                 self.raise(Operand::Move(Place::local(err)), &ty);
             }

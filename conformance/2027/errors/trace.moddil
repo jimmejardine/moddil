@@ -83,3 +83,11 @@ test "a joined task's error goes on with its trace" {
         t.join()? "joining"                            //~ trace "joining"
     })?
 }
+
+fn load_named(name: &str) -> int with fail(NotFound) {
+    open(name)? fmt"loading {name}"  //~ trace "loading config"
+}
+
+test "a formatted note is evaluated when an error passes" {
+    load_named("config")?  //~ error trace
+}

@@ -190,7 +190,7 @@ impl fmt::Debug for Body {
                     Statement::Trace { step, note, .. } => writeln!(
                         f,
                         "        Trace({step:?}{});",
-                        note.as_deref()
+                        note.as_ref()
                             .map(|n| format!(", {n:?}"))
                             .unwrap_or_default()
                     )?,

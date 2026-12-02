@@ -105,8 +105,9 @@ pub extern "C" fn live() -> i64 {
 /// Takes what the run recorded, into the `cap` words at `out`: whether it trapped, the trap's
 /// site, whether its code is tracked, whether an error left it, the last `fail`'s site, and
 /// then how many call sites were on the stack and each one, innermost last; then how many steps
-/// the error's trace has and each one's site; then how many errors were suppressed with it and
-/// each one's type (as many as fit). How many words that is.
+/// the error's trace has and each one (its site, its note's length plus one, and the note's
+/// bytes, four to a word); then how many errors were suppressed with it and each one's type (as
+/// many as fit). How many words that is.
 ///
 /// # Safety
 ///
@@ -126,8 +127,23 @@ pub unsafe extern "C" fn record(out: *mut u32, cap: u32) -> u32 {
         words[3] = 1;
         words[4] = f;
     }
+    // Each step: its site, its note's length plus one (0 for none), and the note's bytes, four to
+    // a word.
     words.push(r.trace.len() as u32);
-    words.extend(&r.trace);
+    for (site, note) in &r.trace {
+        words.push(*site);
+        match note {
+            None => words.push(0),
+            Some(n) => {
+                words.push(n.len() as u32 + 1);
+                for chunk in n.as_bytes().chunks(4) {
+                    let mut w = [0u8; 4];
+                    w[..chunk.len()].copy_from_slice(chunk);
+                    words.push(u32::from_le_bytes(w));
+                }
+            }
+        }
+    }
     words.push(r.suppressed.len() as u32);
     words.extend(&r.suppressed);
     let n = words.len().min(cap as usize);

@@ -247,11 +247,16 @@ pub(crate) fn adt_name(items: &moddil_sema::ItemTree, adt: u32) -> String {
 }
 
 /// The steps of an error's trace (`err.trace.1`), from the sites the runtime recorded.
-pub(crate) fn trace_steps(sites: &[Site], trace: &[u32]) -> Vec<crate::TraceStep> {
+pub(crate) fn trace_steps(
+    sites: &[Site],
+    trace: &[(u32, Option<String>)],
+) -> Vec<crate::TraceStep> {
     trace
         .iter()
-        .filter_map(|&s| match sites.get(s as usize) {
-            Some(Site::Trace(file, range, note)) => Some((*file, *range, note.clone())),
+        .filter_map(|(s, text)| match sites.get(*s as usize) {
+            Some(Site::Trace(file, range, note)) => {
+                Some((*file, *range, text.clone().or_else(|| note.clone())))
+            }
             _ => None,
         })
         .collect()

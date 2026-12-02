@@ -87,9 +87,10 @@ pub struct Body {
     /// The `*e` written inside an `unsafe` block, where a raw pointer may be dereferenced
     /// (`expr.unsafe.1`).
     pub unsafe_derefs: std::collections::HashSet<ExprId>,
-    /// The note written after each `?` that has one, `x? "loading the config"`, by the `?`
-    /// expression: kept in the error's trace (`err.trace.1`).
-    pub notes: std::collections::BTreeMap<ExprId, String>,
+    /// The note written after each `?` that has one, by the `?` expression: a string literal
+    /// (`x? "loading the config"`, a `&str`) or a formatted one (`x? fmt"loading {name}"`, a
+    /// `String`), evaluated only when an error passes there, for its trace (`err.trace.1`).
+    pub notes: std::collections::BTreeMap<ExprId, ExprId>,
     /// The root capabilities made for a test that takes them (`test.cap.1`): made as `main`'s
     /// are, so their fields' privacy does not apply.
     pub made_roots: std::collections::BTreeSet<ExprId>,

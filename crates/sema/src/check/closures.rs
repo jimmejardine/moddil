@@ -1192,6 +1192,10 @@ impl Walk<'_, '_> {
                 for x in children(&other) {
                     self.expr(x, Use::Value);
                 }
+                // The note after a `?` (`err.trace.1`).
+                if let Some(&n) = self.cx.body.notes.get(&e) {
+                    self.expr(n, Use::Value);
+                }
             }
         }
     }

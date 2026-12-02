@@ -454,7 +454,12 @@ fn run_command(c: &Compiled<'_>, host: &mut Host, k: usize, cmd: &str) -> Ran {
 
 /// What a run recorded: its trap, the last `fail`'s site, its error's trace, and the types of
 /// the errors suppressed with it.
-type Record = (Option<moddil_rt::Trapped>, Option<u32>, Vec<u32>, Vec<u32>);
+type Record = (
+    Option<moddil_rt::Trapped>,
+    Option<u32>,
+    Vec<(u32, Option<String>)>,
+    Vec<u32>,
+);
 
 /// What the run recorded.
 fn record(host: &mut Host) -> Result<Record, Wasm> {
@@ -474,9 +479,26 @@ fn record(host: &mut Host) -> Result<Record, Wasm> {
     let failed = (at(3) == 1).then(|| at(4));
     // After the stack: the trace's length and its sites.
     let t = 6 + at(5) as usize;
-    let trace = w.iter().skip(t + 1).take(at(t) as usize).copied().collect();
+    let mut trace = Vec::new();
+    let mut k = t + 1;
+    for _ in 0..at(t) {
+        let site = at(k);
+        let n = at(k + 1) as usize;
+        k += 2;
+        let note = (n > 0).then(|| {
+            let len = n - 1;
+            let words = len.div_ceil(4);
+            let bytes: Vec<u8> = (0..words)
+                .flat_map(|j| at(k + j).to_le_bytes())
+                .take(len)
+                .collect();
+            k += words;
+            String::from_utf8_lossy(&bytes).into_owned()
+        });
+        trace.push((site, note));
+    }
     // After the trace: the suppressed errors' types.
-    let u = t + 1 + at(t) as usize;
+    let u = k;
     let suppressed = w.iter().skip(u + 1).take(at(u) as usize).copied().collect();
     Ok((trap, failed, trace, suppressed))
 }

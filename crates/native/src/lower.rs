@@ -62,7 +62,7 @@ pub enum Site {
     /// A `fail`: the file and where (the error of a run is reported at the last one).
     Fail(u32, TextRange),
     /// A step of an error's trace (`err.trace.1`): the file, the `fail` or `?`, and the note
-    /// written after the `?`.
+    /// written after the `?` if it is known when compiling (the runtime records the text).
     Trace(u32, TextRange, Option<String>),
     /// A part of a failed `assert`'s condition: where it is, its type if it was evaluated, and
     /// whether it is the first part.
@@ -862,7 +862,11 @@ pub(crate) fn build<'db, M: Module>(
         )?,
         memmove: import("moddil_rt_memmove", &[ptr, ptr, types::I64], None)?,
         fail_at: import("moddil_rt_fail_at", &[types::I32], None)?,
-        trace: import("moddil_rt_trace", &[types::I32, types::I8], None)?,
+        trace: import(
+            "moddil_rt_trace",
+            &[types::I32, types::I8, ptr, types::I64],
+            None,
+        )?,
         suppressed: import(
             "moddil_rt_suppressed",
             &[ptr, types::I64, types::I64, ptr, ptr],
@@ -3294,13 +3298,27 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 self.b.ins().call(f, &[data, size, align, glue, table]);
             }
             Statement::Trace { step, range, note } => {
-                let site = self.site(Site::Trace(self.file, *range, note.clone()));
+                let site = self.site(Site::Trace(self.file, *range, None));
                 let start = self.b.ins().iconst(types::I8, i64::from(step.code()));
+                // The note's text, a `&str`: its address and length (none: null).
+                let (np, nn) = match note {
+                    Some(n) => match self.operand(n)? {
+                        Val::Mem(a) => (self.load_word(a, 0), self.load_len(a, self.wb())),
+                        _ => return Err("a note not as a `&str`".to_string()),
+                    },
+                    None => {
+                        let ptr = self.ptr();
+                        (
+                            self.b.ins().iconst(ptr, 0),
+                            self.b.ins().iconst(types::I64, 0),
+                        )
+                    }
+                };
                 let f = self
                     .c
                     .module
                     .declare_func_in_func(self.c.rt.trace, self.b.func);
-                self.b.ins().call(f, &[site, start]);
+                self.b.ins().call(f, &[site, start, np, nn]);
             }
             Statement::Assert {
                 cond,

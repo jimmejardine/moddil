@@ -29,17 +29,14 @@ impl Machine<'_> {
         let unexpected = || trap(TrapClass::Unexpected, range);
         self.failing_call = false;
         let call = matches!(inner, ast::Expr::Call(_) | ast::Expr::MethodCall(_));
-        let note = node
-            .child(K::ERROR_CONTEXT)
-            .filter(|_| !bang)
-            .and_then(|c| c.token(K::STRING))
-            .map(|t| t.text().trim_matches('"').to_string());
+        let note = node.child(K::ERROR_CONTEXT).filter(|_| !bang);
         let v = match self.eval(inner) {
             Ok(v) => v,
             Err(Flow::Fail(_, _)) if bang => return Err(unexpected()),
             Err(Flow::Fail(err, _)) => {
                 self.set_mode(false);
                 // A step of the error's trace: passed on here.
+                let note = self.note_text(note.as_ref());
                 self.trace_step(false, range, note);
                 return Err(Flow::Fail(err, range));
             }
@@ -62,6 +59,7 @@ impl Machine<'_> {
                     _ if bang => Err(unexpected()),
                     _ => {
                         // The error is raised here, from the `Result`.
+                        let note = self.note_text(note.as_ref());
                         self.trace_step(true, range, note);
                         Err(Flow::Fail(fields[0].clone(), range))
                     }
@@ -108,6 +106,18 @@ impl Machine<'_> {
     /// begins again), or passed on there by a `?` with `note`.
     /// The prelude's code adds no step: an error it raises begins empty, at the file's code it
     /// comes back to.
+    /// The text of note `ctx` after a `?` (`err.trace.1`), evaluated now: a string literal's, or
+    /// a formatted one's.
+    pub(super) fn note_text(&mut self, ctx: Option<&SyntaxNode>) -> Option<String> {
+        let ctx = ctx?;
+        if let Some(t) = ctx.token(K::STRING) {
+            return Some(t.text().trim_matches('"').to_string());
+        }
+        let t = ctx.token(K::TAGGED_STRING)?;
+        let v = self.fmt(&t).ok()?;
+        super::text::text_of(self, &v)
+    }
+
     pub(super) fn trace_step(&mut self, start: bool, range: TextRange, note: Option<String>) {
         if start {
             self.trace.clear();

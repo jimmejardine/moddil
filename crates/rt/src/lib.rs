@@ -93,8 +93,8 @@ pub struct Record {
     /// The site of the last error raised (`fail`), which is where one that leaves the run was.
     pub failed: Option<u32>,
     /// The trace of the run's own task's error (`err.trace.1`): the sites where it was raised
-    /// and passed on, in order.
-    pub trace: Vec<u32>,
+    /// and passed on, in order, each with the text of the note after its `?`.
+    pub trace: Vec<(u32, Option<String>)>,
     /// The types (their ids) of the errors suppressed with it (`err.suppressed.1`).
     pub suppressed: Vec<u32>,
 }
@@ -135,9 +135,19 @@ pub extern "C" fn fail_at(site: u32) {
 /// A step of the error the running task raises, at `site` (`err.trace.1`): `step` 0 passed on
 /// by a `?`, 1 raised there (the trace begins again), 2 handled (the trace goes), 3 an
 /// `errdefer` block begins (the trace is set aside), 4 it ends (the trace set aside is back).
+/// The note after the `?` is the `n` bytes of text at `note`, copied (none if `note` is null).
+///
+/// # Safety
+///
+/// `note` is null, or points to `n` bytes of UTF-8.
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_trace")]
-pub extern "C" fn trace(site: u32, step: u8) {
+pub unsafe extern "C" fn trace(site: u32, step: u8, note: *const u8, n: u64) {
+    let note: Option<Box<str>> = (!note.is_null()).then(|| {
+        // SAFETY: as the caller says.
+        unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(note, n as usize)) }
+            .into()
+    });
     // What goes is dropped once the trace is no longer borrowed: dropping an error runs code.
     let gone = run::TRACE.with(|t| {
         let mut t = t.borrow_mut();
@@ -153,11 +163,11 @@ pub extern "C" fn trace(site: u32, step: u8) {
             2 => Some(std::mem::take(&mut *t)),
             1 => {
                 let old = std::mem::take(&mut *t);
-                t.steps.push(site);
+                t.steps.push((site, note));
                 Some(old)
             }
             _ => {
-                t.steps.push(site);
+                t.steps.push((site, note));
                 None
             }
         }
@@ -691,7 +701,11 @@ pub fn take() -> Record {
     Record {
         trap: run::with(|s| s.trap.take()),
         failed: run::report(|r| r.failed.take()),
-        trace: t.steps.clone(),
+        trace: t
+            .steps
+            .iter()
+            .map(|(s, n)| (*s, n.as_deref().map(str::to_string)))
+            .collect(),
         suppressed,
     }
 }

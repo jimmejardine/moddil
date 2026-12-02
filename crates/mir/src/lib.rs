@@ -308,8 +308,8 @@ pub enum Statement {
         step: TraceStep,
         /// The `fail` or `?`.
         range: TextRange,
-        /// The note after the `?`.
-        note: Option<String>,
+        /// The note after the `?`: a `&str`.
+        note: Option<Operand>,
     },
     /// The local's storage ends: it leaves scope, so nothing may borrow it any more.
     StorageDead(Local),

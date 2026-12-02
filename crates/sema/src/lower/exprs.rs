@@ -211,21 +211,12 @@ impl Lowerer<'_> {
             ast::Expr::Range(_) => self.range_expr(&node, e),
             ast::Expr::MethodCall(_) => self.method_call(&node, e),
             ast::Expr::Propagate(_) => {
-                let mut text = None;
-                if let Some(note) = node.child(K::ERROR_CONTEXT) {
-                    match note.token(K::STRING) {
-                        Some(t) => text = Some(unquote(t.text())),
-                        None => self.error(Diagnostic::unsupported(
-                            note.text_range(),
-                            "a formatted note",
-                        )),
-                    }
-                }
                 let inner = e.sub_exprs().into_iter().next();
                 let x = self.expr_or_missing(inner, range);
+                let note = node.child(K::ERROR_CONTEXT).and_then(|n| self.note(&n));
                 let q = self.alloc(ExprKind::Question(x), range);
-                if let Some(text) = text {
-                    self.out.body.notes.insert(q, text);
+                if let Some(note) = note {
+                    self.out.body.notes.insert(q, note);
                 }
                 q
             }
@@ -840,13 +831,7 @@ impl Lowerer<'_> {
         if marked {
             let q = iterable.syntax().clone();
             if let Some(note) = q.child(K::ERROR_CONTEXT) {
-                match note.token(K::STRING) {
-                    Some(t) => for_note = Some(unquote(t.text())),
-                    None => self.error(Diagnostic::unsupported(
-                        note.text_range(),
-                        "a formatted note",
-                    )),
-                }
+                for_note = self.note(&note);
             }
             match iterable.sub_exprs().into_iter().next() {
                 Some(inner) => iterable = inner,
@@ -1939,6 +1924,19 @@ pub(super) fn binary_op(tok: &SyntaxToken) -> Option<BinaryOp> {
         K::STAR_PERCENT => BinaryOp::WrapMul,
         _ => return None,
     })
+}
+
+impl Lowerer<'_> {
+    /// A note after `?` (`err.trace.1`): a string literal, or a tagged one (`fmt"…"`), lowered
+    /// as the expression it is.
+    fn note(&mut self, note: &SyntaxNode) -> Option<ExprId> {
+        let range = note.text_range();
+        if let Some(t) = note.token(K::STRING) {
+            return Some(self.string_lit(&t, range));
+        }
+        let t = note.token(K::TAGGED_STRING)?;
+        Some(self.tagged(&t, range))
+    }
 }
 
 /// A string literal's text, without its quotes (escapes are kept as written).

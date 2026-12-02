@@ -111,6 +111,6 @@ pub fn adt_name(items: &ItemTree, adt: u32) -> String {
 }
 
 /// The steps of an error's trace (`err.trace.1`), from the sites the runtime recorded.
-pub fn trace_steps(sites: &[Site], trace: &[u32]) -> Vec<crate::TraceStep> {
+pub fn trace_steps(sites: &[Site], trace: &[(u32, Option<String>)]) -> Vec<crate::TraceStep> {
     crate::jit::trace_steps(sites, trace)
 }
