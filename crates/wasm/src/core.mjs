@@ -43,6 +43,75 @@ export async function instantiate({ runtime, shim, program, layout, observe, log
   const text = (at, n) => new TextDecoder().decode(bytes(at, n));
   const LEVELS = ['debug', 'info', 'warn', 'error'];
 
+  // Web Crypto (`os.web.1`): operation `op` on the bytes `a`, `b` and `c`, its result written to
+  // `out`; the bytes written, or -1 if it refused. Keys arrive as raw bytes: an Ed25519 or X25519
+  // private key is imported as PKCS #8 (its fixed prefix, then the 32 bytes), and a public key
+  // read back from the JWK its private key exports.
+  const PKCS8 = {
+    Ed25519: [0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20],
+    X25519: [0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x04, 0x22, 0x04, 0x20],
+  };
+  const SHA = { 1: 'SHA-256', 2: 'SHA-384', 3: 'SHA-512' };
+  const unb64 = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+  const privateKey = (name, raw, usages) =>
+    crypto.subtle.importKey('pkcs8', new Uint8Array([...PKCS8[name], ...raw]), { name }, true, usages);
+  const publicOf = async (name, raw, usages) =>
+    unb64((await crypto.subtle.exportKey('jwk', await privateKey(name, raw, usages))).x);
+  // `c` is `[ad length, 4 bytes little-endian][ad][text]`: AES-GCM's two inputs after the key
+  // and the nonce.
+  const split = (c) => {
+    const n = new DataView(c.buffer, c.byteOffset, 4).getUint32(0, true);
+    return [c.subarray(4, 4 + n), c.subarray(4 + n)];
+  };
+  const webCrypto = async (op, ap, an, bp, bn, cp, cn, outp, outn) => {
+    const a = bytes(ap >>> 0, an >>> 0);
+    const b = bytes(bp >>> 0, bn >>> 0);
+    const c = bytes(cp >>> 0, cn >>> 0);
+    let got;
+    try {
+      if (op >= 1 && op <= 3) {
+        got = await crypto.subtle.digest(SHA[op], a);
+      } else if (op >= 11 && op <= 13) {
+        const key = await crypto.subtle.importKey('raw', a, { name: 'HMAC', hash: SHA[op - 10] }, false, ['sign']);
+        got = await crypto.subtle.sign('HMAC', key, b);
+      } else if (op === 21) {
+        const key = await crypto.subtle.importKey('raw', a, 'HKDF', false, ['deriveBits']);
+        got = await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: b, info: c }, key, (outn >>> 0) * 8);
+      } else if (op === 31 || op === 32) {
+        const key = await crypto.subtle.importKey('raw', a, 'AES-GCM', false, ['encrypt', 'decrypt']);
+        const [ad, data] = split(c);
+        const params = { name: 'AES-GCM', iv: b, additionalData: ad, tagLength: 128 };
+        got = op === 31
+          ? await crypto.subtle.encrypt(params, key, data)
+          : await crypto.subtle.decrypt(params, key, data);
+      } else if (op === 41) {
+        got = await publicOf('Ed25519', a, ['sign']);
+      } else if (op === 42) {
+        got = await crypto.subtle.sign('Ed25519', await privateKey('Ed25519', a, ['sign']), b);
+      } else if (op === 43) {
+        const key = await crypto.subtle.importKey('raw', a, 'Ed25519', false, ['verify']);
+        got = new Uint8Array([(await crypto.subtle.verify('Ed25519', key, c, b)) ? 1 : 0]);
+      } else if (op === 51) {
+        got = await publicOf('X25519', a, ['deriveBits']);
+      } else if (op === 52) {
+        const peer = await crypto.subtle.importKey('raw', b, 'X25519', false, []);
+        const mine = await privateKey('X25519', a, ['deriveBits']);
+        got = await crypto.subtle.deriveBits({ name: 'X25519', public: peer }, mine, 256);
+      } else if (op === 61) {
+        got = crypto.getRandomValues(new Uint8Array(outn >>> 0));
+      } else {
+        return -1;
+      }
+    } catch {
+      return -1;
+    }
+    const res = new Uint8Array(got);
+    const n = Math.min(res.length, outn >>> 0);
+    // A view made after the awaits: memory may have grown meanwhile.
+    new Uint8Array(memory.buffer, outp >>> 0, n).set(res.subarray(0, n));
+    return n;
+  };
+
   // The OS a run of `main` has (`core::os`, `os.1`): Node's `net` module, where there is one.
   // Handles are numbers; what arrives is queued as events, which the runtime's scheduler polls
   // for when no task is ready, suspending (JSPI) until one comes or its next timer is due.
@@ -658,6 +727,7 @@ export async function instantiate({ runtime, shim, program, layout, observe, log
         },
     moddil_host_gpu_dispatch: jspi ? new WebAssembly.Suspending(dispatch) : () => 0,
     moddil_host_gpu_show: show,
+    moddil_host_web_crypto: jspi ? new WebAssembly.Suspending(webCrypto) : () => -1,
     moddil_host_gpu_frame: jspi
       ? new WebAssembly.Suspending(frame)
       : (out) => new BigInt64Array(memory.buffer, out >>> 0, 8).set([0n, 0n, 0n, 0n, 0n, 0n, 0n, 1n]),

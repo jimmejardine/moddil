@@ -1,7 +1,8 @@
-// The API over aws-lc, which runs in native code and on the MIR interpreter, against published
-// vectors: FIPS 180-4 and FIPS 202 for the hashes, RFC 4231 for HMAC, RFC 5869 for HKDF, the GCM
-// specification's for AES-GCM and RFC 8439's for ChaCha20-Poly1305; and aws-lc's SHA-2 against
-// the portable one's.
+// The API, over aws-lc natively and on the MIR interpreter and over Web Crypto as WASM, against
+// published vectors: FIPS 180-4 and FIPS 202 for the hashes, RFC 4231 for HMAC, RFC 5869 for
+// HKDF, the GCM specification's for AES-GCM, RFC 8439's for ChaCha20-Poly1305 and RFC 8032's for
+// Ed25519; and SHA-2 against the portable one's. What Web Crypto lacks (SHA-3,
+// ChaCha20-Poly1305) is checked where it is had, and refused as WASM.
 
 use crypto::{AesGcm, ChaCha20Poly1305, CryptoError, Ed25519SigningKey, Ed25519VerifyingKey, Sha256, Sha384, Sha3_256, Sha512, X25519PrivateKey, X25519PublicKey, hex, hkdf_sha256, hmac_sha256, hmac_sha512, random_bytes, random_key, sha256, sha384, sha3_256, sha3_512, sha512, verify_hmac_sha256};
 
@@ -61,8 +62,10 @@ test "SHA-2 and SHA-3 of abc" {
     check(sha256(abc.as_slice()), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     check(sha384(abc.as_slice()), "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7");
     check(sha512(abc.as_slice()), "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f");
-    check(sha3_256(abc.as_slice()), "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532");
-    check(sha3_512(abc.as_slice()), "b751850b1a57168a5693cd924b6b096e08f621827444f70d884f5d0240d2712e10e116e9192af3c91a7ec57647e3934057340b4cf408d5a56592f8274eec53f0");
+    if const target.arch != Arch::Wasm32 {
+        check(sha3_256(abc.as_slice()), "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532");
+        check(sha3_512(abc.as_slice()), "b751850b1a57168a5693cd924b6b096e08f621827444f70d884f5d0240d2712e10e116e9192af3c91a7ec57647e3934057340b4cf408d5a56592f8274eec53f0");
+    }
 }
 
 test "aws-lc's SHA-2 is the portable one's" {
@@ -116,6 +119,17 @@ test "ChaCha20-Poly1305, RFC 8439's example" {
     let nonce = unhex("070000004041424344454647");
     let ad = unhex("50515253c0c1c2c3c4c5c6c7");
     let plain = bytes("Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.");
+    if const target.arch == Arch::Wasm32 {
+        // Not in Web Crypto.
+        let refused = try {
+            ChaCha20Poly1305::new(&key)?;
+            false
+        } catch {
+            e => e == CryptoError::Unsupported,
+        };
+        assert(refused);
+        return;
+    }
     let out = try {
         let c = ChaCha20Poly1305::new(&key)?;
         let sealed = c.seal(nonce.as_slice(), plain.as_slice(), ad.as_slice())?;
@@ -141,7 +155,7 @@ test "a changed message or a short key is refused" {
     };
     assert(refused == 1);
     try {
-        ChaCha20Poly1305::new(&random_key(16))?;
+        AesGcm::new(&random_key(24))?;
         0
     } catch {
         e => if e == CryptoError::KeyLength { 1 } else { 2 },
@@ -167,9 +181,11 @@ test "hashing in parts is hashing at once, and the portable hash" {
     let got = h.finalize();
     assert(got == sha256(data.as_slice()));
     assert(got == p.finalize());
-    let mut h = Sha3_256::new();
-    h.update(data.as_slice());
-    assert(h.finalize() == sha3_256(data.as_slice()));
+    if const target.arch != Arch::Wasm32 {
+        let mut h = Sha3_256::new();
+        h.update(data.as_slice());
+        assert(h.finalize() == sha3_256(data.as_slice()));
+    }
     let mut h = Sha512::new();
     h.update(data.as_slice());
     assert(h.finalize() == sha512(data.as_slice()));

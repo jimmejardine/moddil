@@ -406,6 +406,8 @@ impl Machine<'_> {
                 self.store_bytes(p, buf.into_iter().map(byte).collect());
                 Value::Int(n as i64)
             }
+            // No Web Crypto here (`os.web.1`): the code that runs here uses aws-lc.
+            "os_web_crypto" => Value::Int(-2),
             "os_send" => {
                 let conn = id(&values[0]);
                 let data = match &values[1] {

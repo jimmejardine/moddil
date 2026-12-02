@@ -4,7 +4,7 @@
 //! frees it when dropped. `moddil.com/crypto` builds its typed API on these.
 
 pub use mod::curve25519::{ed25519_from_seed, ed25519_keypair, ed25519_sign, ed25519_verify, x25519, x25519_keypair, x25519_public};
-pub use mod::hash::Hasher;
+pub use mod::hash::{Hasher, RawHasher};
 
 /// aws-lc's `EVP_MD`: a digest's description, only ever behind a pointer aws-lc gives.
 pub struct EvpMd {}

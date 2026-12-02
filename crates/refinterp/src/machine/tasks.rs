@@ -1135,6 +1135,8 @@ impl Machine<'_> {
             "file_open" | "file_read" | "file_write" | "file_close" | "file_size"
             | "file_remove" | "file_rename" | "dir_create" | "dir_list" => Value::Int(-6),
             "send" => Value::Bool(false),
+            // No Web Crypto (`os.web.1`).
+            "web_crypto" => Value::Int(-2),
             "write_stderr" => {
                 if let Some(t) = super::text::text_of(self, &args[0]) {
                     eprint!("{t}");

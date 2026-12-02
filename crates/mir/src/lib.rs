@@ -726,6 +726,7 @@ pub fn runtime_op(items: &moddil_sema::ItemTree, f: u32) -> Option<&'static str>
             "arrivals" => "os_arrivals",
             "take" => "os_take",
             "send" => "os_send",
+            "web_crypto" => "os_web_crypto",
             "close" => "os_close",
             "signals" => "os_signals",
             "file_open" => "os_file_open",

@@ -1,5 +1,5 @@
 [mod]
-name = "crypto_native_tests"
+name = "crypto_api_tests"
 edition = "2027"
 
 [dependencies]

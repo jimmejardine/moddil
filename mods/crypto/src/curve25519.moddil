@@ -1,9 +1,10 @@
 //! X25519 key agreement (RFC 7748) and Ed25519 signatures (RFC 8032): private keys as `Secret`s,
-//! public keys as types of their own, so one is not taken for the other.
+//! public keys as types of their own, so one is not taken for the other. aws-lc's natively; Web
+//! Crypto's as WASM (`os.web.1`).
 
-use mod::{CryptoError, error};
+use mod::{CryptoError, error, random_bytes, web};
 
-/// An X25519 private key.
+/// An X25519 private key: its 32 bytes.
 pub struct X25519PrivateKey {
     key: Secret<Vec<u8>>,
 }
@@ -16,9 +17,8 @@ pub struct X25519PublicKey {
 
 impl X25519PrivateKey {
     /// A new random key.
-    pub fn generate() -> X25519PrivateKey {
-        let (_, private) = aws_lc::x25519_keypair();
-        X25519PrivateKey { key: Secret::new(private) }
+    pub fn generate() -> X25519PrivateKey with suspend {
+        X25519PrivateKey { key: Secret::new(random_bytes(32)) }
     }
 
     /// The key whose 32 bytes are `key`.
@@ -30,18 +30,31 @@ impl X25519PrivateKey {
     }
 
     /// Its public value, to give the peer.
-    pub fn public_key(&self) -> X25519PublicKey {
-        let bytes = try { aws_lc::x25519_public(self.key.expose().as_slice())? } catch {
-            _ => Vec::new(),
+    pub fn public_key(&self) -> X25519PublicKey with suspend {
+        let k = self.key.expose().as_slice();
+        let bytes = if const target.arch == Arch::Wasm32 {
+            web::call(web::X25519_PUBLIC, k, Vec::new().as_slice(), Vec::new().as_slice(), 32) ?! "a key of 32 bytes has a public value"
+        } else {
+            try { aws_lc::x25519_public(k)? } catch {
+                _ => Vec::new(),
+            }
         };
         X25519PublicKey { bytes: bytes }
     }
 
     /// The secret this key shares with the holder of `peer`'s private key: 32 bytes, to derive
     /// keys from (HKDF), not to use as one. Refused for a peer value of small order.
-    pub fn agree(&self, peer: &X25519PublicKey) -> Secret<Vec<u8>> with fail(CryptoError) {
-        let shared = try { aws_lc::x25519(self.key.expose().as_slice(), peer.bytes.as_slice())? } catch {
-            e => fail(error(e)),
+    pub fn agree(&self, peer: &X25519PublicKey) -> Secret<Vec<u8>> with suspend, fail(CryptoError) {
+        let k = self.key.expose().as_slice();
+        let shared = if const target.arch == Arch::Wasm32 {
+            match web::call(web::X25519_AGREE, k, peer.bytes.as_slice(), Vec::new().as_slice(), 32) {
+                Some(s) => s,
+                None    => fail(CryptoError::InvalidKey),
+            }
+        } else {
+            try { aws_lc::x25519(k, peer.bytes.as_slice())? } catch {
+                e => fail(error(e)),
+            }
         };
         Secret::new(shared)
     }
@@ -64,7 +77,7 @@ impl X25519PublicKey {
 
 /// An Ed25519 key that signs.
 pub struct Ed25519SigningKey {
-    /// aws-lc's 64 bytes: the seed, then the public key.
+    /// 64 bytes: the seed, then the public key.
     key: Secret<Vec<u8>>,
 }
 
@@ -76,15 +89,29 @@ pub struct Ed25519VerifyingKey {
 
 impl Ed25519SigningKey {
     /// A new random key.
-    pub fn generate() -> Ed25519SigningKey {
-        let (_, private) = aws_lc::ed25519_keypair();
-        Ed25519SigningKey { key: Secret::new(private) }
+    pub fn generate() -> Ed25519SigningKey with suspend {
+        let seed = Secret::new(random_bytes(32));
+        Ed25519SigningKey::from_seed(&seed) ?! "a seed of 32 bytes is a key"
     }
 
     /// The key of 32-byte `seed` (RFC 8032's private key).
-    pub fn from_seed(seed: &Secret<Vec<u8>>) -> Ed25519SigningKey with fail(CryptoError) {
-        let (_, private) = try { aws_lc::ed25519_from_seed(seed.expose().as_slice())? } catch {
-            e => fail(error(e)),
+    pub fn from_seed(seed: &Secret<Vec<u8>>) -> Ed25519SigningKey with suspend, fail(CryptoError) {
+        let s = seed.expose().as_slice();
+        if s.len() != 32 {
+            fail(CryptoError::KeyLength);
+        }
+        let private = if const target.arch == Arch::Wasm32 {
+            let public = web::call(web::ED25519_PUBLIC, s, Vec::new().as_slice(), Vec::new().as_slice(), 32) ?! "a seed of 32 bytes has a public key";
+            let mut both = copy(s);
+            for b in public {
+                both.push(b);
+            }
+            both
+        } else {
+            let (_, private) = try { aws_lc::ed25519_from_seed(s)? } catch {
+                e => fail(error(e)),
+            };
+            private
         };
         Ed25519SigningKey { key: Secret::new(private) }
     }
@@ -102,9 +129,20 @@ impl Ed25519SigningKey {
     }
 
     /// The signature of `message`: 64 bytes.
-    pub fn sign(&self, message: &[u8]) -> Vec<u8> {
-        try { aws_lc::ed25519_sign(self.key.expose().as_slice(), message)? } catch {
-            _ => Vec::new(),
+    pub fn sign(&self, message: &[u8]) -> Vec<u8> with suspend {
+        let k = self.key.expose();
+        if const target.arch == Arch::Wasm32 {
+            let mut seed: Vec<u8> = Vec::with_capacity(32);
+            let mut i = 0;
+            while i < 32 {
+                seed.push(k[i]);
+                i += 1;
+            }
+            web::call(web::ED25519_SIGN, seed.as_slice(), message, Vec::new().as_slice(), 64) ?! "a key signs any message"
+        } else {
+            try { aws_lc::ed25519_sign(k.as_slice(), message)? } catch {
+                _ => Vec::new(),
+            }
         }
     }
 }
@@ -124,8 +162,15 @@ impl Ed25519VerifyingKey {
     }
 
     /// Whether `sig` is this key's signature of `message`.
-    pub fn verify(&self, message: &[u8], sig: &[u8]) -> bool {
-        aws_lc::ed25519_verify(self.bytes.as_slice(), message, sig)
+    pub fn verify(&self, message: &[u8], sig: &[u8]) -> bool with suspend {
+        if const target.arch == Arch::Wasm32 {
+            match web::call(web::ED25519_VERIFY, self.bytes.as_slice(), message, sig, 1) {
+                Some(r) => r.len() == 1 && r[0] == 1,
+                None    => false,
+            }
+        } else {
+            aws_lc::ed25519_verify(self.bytes.as_slice(), message, sig)
+        }
     }
 }
 

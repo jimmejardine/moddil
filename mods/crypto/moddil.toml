@@ -1,6 +1,8 @@
 [mod]
 name = "moddil.com/crypto"
 edition = "2027"
+# `os`: Web Crypto, through the host, as WASM (`os.web.1`).
+capabilities = ["os"]
 
 [dependencies]
 aws_lc = { path = "../aws-lc" }

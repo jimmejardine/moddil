@@ -1,0 +1,59 @@
+//! Web Crypto, through the host (`os.web.1`): what `crypto`'s functions use as WASM, where
+//! aws-lc's C does not run (`comptime.target.1`). Each call waits for the host's promise.
+
+use core::os;
+
+/// Web Crypto's operation `op` on `a`, `b` and `c`, giving at most `len` bytes (for one that
+/// makes a length of bytes, as many as that); `None` if it refused.
+pub(mod) fn call(op: int, a: &[u8], b: &[u8], c: &[u8], len: int) -> Option<Vec<u8>> {
+    if len == 0 {
+        return Some(Vec::new());
+    }
+    let zero: u8 = 0;
+    let mut out: Vec<u8> = Vec::with_capacity(len);
+    let mut i = 0;
+    while i < len {
+        out.push(zero);
+        i += 1;
+    }
+    let n = os::web_crypto(op, a, b, c, out.as_mut_slice());
+    if n < 0 {
+        return None;
+    }
+    out.truncate(n);
+    Some(out)
+}
+
+/// `[ad's length, 4 bytes little-endian][ad][text]`: AES-GCM's inputs after its key and nonce.
+pub(mod) fn pack(ad: &[u8], text: &[u8]) -> Vec<u8> {
+    let n = ad.len();
+    let mut v: Vec<u8> = Vec::with_capacity(4 + n + text.len());
+    let mut k = 0;
+    while k < 4 {
+        v.push(((n >> (8 * k)) & 255).truncate::<u8>());
+        k += 1;
+    }
+    for b in ad {
+        v.push(*b);
+    }
+    for b in text {
+        v.push(*b);
+    }
+    v
+}
+
+/// Web Crypto's operations, as the host numbers them.
+pub(mod) const SHA256: int = 1;
+pub(mod) const SHA384: int = 2;
+pub(mod) const SHA512: int = 3;
+pub(mod) const HMAC_SHA256: int = 11;
+pub(mod) const HMAC_SHA512: int = 13;
+pub(mod) const HKDF_SHA256: int = 21;
+pub(mod) const AES_GCM_SEAL: int = 31;
+pub(mod) const AES_GCM_OPEN: int = 32;
+pub(mod) const ED25519_PUBLIC: int = 41;
+pub(mod) const ED25519_SIGN: int = 42;
+pub(mod) const ED25519_VERIFY: int = 43;
+pub(mod) const X25519_PUBLIC: int = 51;
+pub(mod) const X25519_AGREE: int = 52;
+pub(mod) const RANDOM: int = 61;

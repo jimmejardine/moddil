@@ -67,6 +67,12 @@ pub fn take(conn: int, out: &mut [u8]) -> int;
 #[intrinsic]
 pub fn send(conn: int, bytes: &[u8]) -> bool;
 
+// Web Crypto's operation `op` (`os.web.1`) on `a`, `b` and `c`, its result written to `out`,
+// waiting for the host's promise: how many bytes it wrote, -1 if it refused (a tag that does not
+// authenticate, a key it does not take), or -2 where there is no Web Crypto (natively).
+#[intrinsic]
+pub fn web_crypto(op: int, a: &[u8], b: &[u8], c: &[u8], out: &mut [u8]) -> int with suspend;
+
 // Closes listener or connection `id`.
 #[intrinsic]
 pub fn close(id: int);

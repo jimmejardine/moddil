@@ -44,7 +44,7 @@ const HOST: [&str; 2] = ["moddil_rt_observe", "moddil_rt_log"];
 
 /// The runtime's functions for tasks and their isolated scopes: a module that calls them runs
 /// only where the host has JSPI.
-const TASKS: [&str; 22] = [
+const TASKS: [&str; 23] = [
     "moddil_rt_scope_open",
     "moddil_rt_spawn",
     "moddil_rt_scope_run",
@@ -67,6 +67,8 @@ const TASKS: [&str; 22] = [
     "moddil_rt_send_now",
     "moddil_rt_join_now",
     "moddil_rt_trapped",
+    // Web Crypto's promises (`os.web.1`) suspend the call that awaits them.
+    "moddil_rt_os_web_crypto",
 ];
 
 /// Where the program's scratch memory is: what the host passes entries and reads back.

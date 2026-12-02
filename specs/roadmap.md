@@ -363,7 +363,9 @@ through `crypto`'s typed API, over aws-lc's `EVP_PKEY`: ECDSA (P-256, P-384), RS
 for interop), ML-KEM-768 and ML-DSA-65, as owned handles freed by `Drop`, with their keys' encodings
 (raw, DER, PEM). Tested against Wycheproof's and NIST's
 vectors. Then aws-lc's assembly (NASM on Windows), then its FIPS build (which needs Go) with its own
-self-tests, each a step of this item.
+self-tests, each a step of this item. As WASM, where `crypto` uses Web Crypto: SHA-3 and
+ChaCha20-Poly1305, which Web Crypto lacks, from `crypto::portable` (written in Moddil); ECDSA
+there too once it is in; aws-lc itself in WASM waits for C on WASM (P57).
 
 **P75. TLS** (`mods/net`, `mods/crypto`; L). TLS 1.3 from aws-lc's libssl over memory BIOs, so
 Moddil keeps doing the IO: a `TlsConn` wraps a `net::Conn`, its handshake and records suspending
@@ -374,10 +376,6 @@ exchange (X25519MLKEM768) by default; `https` in the `http` client and server. N
 checked today; [`interop.md`](interop.md) requires `ffi`, apart from it, shown in signatures, in
 `moddil audit` and in diffs, with each mod's C libraries, their versions and hashes, in the
 lockfile.
-
-**P77. Crypto in the browser** (`crates/wasm`, `mods/crypto`; M). WebCrypto through the host, its
-promises suspending as tasks, for what it has (SHA-2, HMAC, HKDF, AES-GCM, ECDSA, Ed25519, X25519),
-and `crypto::portable` for the rest; aws-lc itself in WASM waits for C on WASM (P57).
 
 **P78. `#[constant_time]`** (`crates/mir`; L): the compiler check [`security.md`](security.md)
 specifies, for the Moddil code around the C calls that handles secrets (comparisons, encodings,

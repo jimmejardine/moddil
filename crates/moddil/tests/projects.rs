@@ -123,13 +123,13 @@ c_projects! {
     zlib => "examples/zlib",
     cmake_lib => "crates/moddil/tests/cmake-lib",
     aws_lc => "mods/aws-lc/tests",
-    crypto_native => "mods/crypto/native-tests",
 }
 
 projects! {
     alloc => "mods/alloc/tests",
     collections => "mods/collections/tests",
     crypto => "mods/crypto/tests",
+    crypto_api => "mods/crypto/api-tests",
     decimal => "mods/decimal/tests",
     gpu => "mods/gpu/tests",
     net => "mods/net/tests",

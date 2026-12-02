@@ -379,6 +379,11 @@ const TASK_FNS: &[(&str, &[char], Option<char>)] = &[
     ("os_channel", &['w', 'w'], Some('w')),
     ("os_take", &['w', 'p', 'w'], Some('w')),
     ("os_send", &['w', 'p', 'w'], Some('b')),
+    (
+        "os_web_crypto",
+        &['w', 'p', 'w', 'p', 'w', 'p', 'w', 'p', 'w'],
+        Some('w'),
+    ),
     ("os_close", &['w'], None),
     ("os_file_open", &['p', 'w', 'w'], Some('w')),
     ("os_file_read", &['w', 'p', 'w'], Some('w')),
@@ -6840,6 +6845,17 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let conn = self.value(&args[0])?;
                 let (p, n) = self.text(&args[1])?;
                 let r = self.task_call(op, &[conn, p, n]).expect("a flag");
+                self.write(d, Val::Scalar(r))
+            }
+            "os_web_crypto" => {
+                let code = self.value(&args[0])?;
+                let (ap, an) = self.text(&args[1])?;
+                let (bp, bn) = self.text(&args[2])?;
+                let (cp, cn) = self.text(&args[3])?;
+                let (op_, on) = self.text(&args[4])?;
+                let r = self
+                    .task_call(op, &[code, ap, an, bp, bn, cp, cn, op_, on])
+                    .expect("a count");
                 self.write(d, Val::Scalar(r))
             }
             "os_close" => {

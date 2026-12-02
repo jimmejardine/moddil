@@ -69,23 +69,22 @@ pub(crate) fn decide_targets(body: &mut Body, target: &moddil_syntax::target::Ta
             block.terminator = Terminator::Goto(if holds[i as usize] { then } else { else_ });
         }
     }
-    // What control reaches: from the entry, and from each cleanup block, which unwinding enters.
+    // What control reaches: from the entry, and the cleanup blocks unwinding from a reached
+    // block runs (those of the scope nodes at its statements and its terminator), so a branch not
+    // taken leaves no cleanup code behind (its drops, which may reach C, `ffi.native.1`).
     let mut seen = vec![false; body.blocks.len()];
-    let mut todo: Vec<usize> = (0..body.blocks.len())
-        .filter(|&b| body.blocks[b].cleanup)
-        .collect();
-    todo.push(0);
+    let mut todo: Vec<usize> = vec![0];
     while let Some(b) = todo.pop() {
         if std::mem::replace(&mut seen[b], true) {
             continue;
         }
-        todo.extend(
-            body.blocks[b]
-                .terminator
-                .successors()
-                .iter()
-                .map(|s| s.index()),
-        );
+        let block = &body.blocks[b];
+        todo.extend(block.terminator.successors().iter().map(|s| s.index()));
+        for &node in block.nodes.iter().chain([&block.terminator_node]) {
+            if let Some(c) = body.cleanups.get(node as usize) {
+                todo.push(c.index());
+            }
+        }
     }
     for (b, block) in body.blocks.iter_mut().enumerate() {
         if !seen[b] {

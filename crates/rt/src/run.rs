@@ -1459,6 +1459,39 @@ pub unsafe extern "C" fn os_send(conn: u64, p: *const u8, n: u64) -> u8 {
     }))
 }
 
+/// `core::os::web_crypto` (`os.web.1`): Web Crypto's operation `op` on the `an`, `bn` and `cn`
+/// bytes at `ap`, `bp` and `cp`, its result written to the `on` bytes at `out`; how many it
+/// wrote, -1 if it refused, -2 where there is none. Not only for a run of `main`: a test's runs
+/// too, as it computes and keeps no state.
+///
+/// # Safety
+///
+/// Each pointer points to as many bytes as its length says.
+#[allow(unsafe_code, clippy::too_many_arguments)]
+#[unsafe(export_name = "moddil_rt_os_web_crypto")]
+pub unsafe extern "C" fn os_web_crypto(
+    op: u64,
+    ap: *const u8,
+    an: u64,
+    bp: *const u8,
+    bn: u64,
+    cp: *const u8,
+    cn: u64,
+    out: *mut u8,
+    on: u64,
+) -> u64 {
+    // SAFETY: the caller gives the bytes at each pointer.
+    let (a, b, c, out) = unsafe {
+        (
+            std::slice::from_raw_parts(ap, an as usize),
+            std::slice::from_raw_parts(bp, bn as usize),
+            std::slice::from_raw_parts(cp, cn as usize),
+            std::slice::from_raw_parts_mut(out, on as usize),
+        )
+    };
+    crate::os::web_crypto(op as i64, a, b, c, out) as u64
+}
+
 /// The file system's error code for none (`os.file.2`): under a test.
 const NO_FS: i64 = -6;
 

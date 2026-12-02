@@ -156,6 +156,11 @@ mod native {
     /// No page natively: nothing is shown (`gpu.1`).
     pub(crate) fn gpu_show(_: &[u32], _: i64, _: i64) {}
 
+    /// No Web Crypto natively (`os.web.1`): native code uses aws-lc.
+    pub(crate) fn web_crypto(_: i64, _: &[u8], _: &[u8], _: &[u8], _: &mut [u8]) -> i64 {
+        -2
+    }
+
     /// No window natively: a frame asks to stop (`gpu.1`).
     pub(crate) fn gpu_frame(out: &mut [i64; 8]) {
         *out = [0, 0, 0, 0, 0, 0, 0, 1];
@@ -227,6 +232,19 @@ mod host {
         /// Waits for the next animation frame (JSPI), then writes its 8 words to `out`
         /// (`gpu.1`).
         fn moddil_host_gpu_frame(out: *mut i64);
+        /// Web Crypto's operation `op` (`os.web.1`), suspending (JSPI) until its promise
+        /// settles: the bytes written to `out`, -1 if it refused.
+        fn moddil_host_web_crypto(
+            op: u32,
+            a: *const u8,
+            a_len: u32,
+            b: *const u8,
+            b_len: u32,
+            c: *const u8,
+            c_len: u32,
+            out: *mut u8,
+            out_len: u32,
+        ) -> i32;
     }
 
     /// The OS: the host's.
@@ -457,13 +475,33 @@ mod host {
         // SAFETY: the host writes 8 words.
         unsafe { moddil_host_gpu_frame(out.as_mut_ptr()) }
     }
+
+    #[allow(unsafe_code)]
+    pub(crate) fn web_crypto(op: i64, a: &[u8], b: &[u8], c: &[u8], out: &mut [u8]) -> i64 {
+        // SAFETY: each buffer lives across the call, and the host writes at most `out.len()`
+        // bytes.
+        let n = unsafe {
+            moddil_host_web_crypto(
+                op as u32,
+                a.as_ptr(),
+                a.len() as u32,
+                b.as_ptr(),
+                b.len() as u32,
+                c.as_ptr(),
+                c.len() as u32,
+                out.as_mut_ptr(),
+                out.len() as u32,
+            )
+        };
+        i64::from(n)
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) use host::{
-    Os, Start, gpu_dispatch, gpu_frame, gpu_show, random, wall_clock, write_stderr,
+    Os, Start, gpu_dispatch, gpu_frame, gpu_show, random, wall_clock, web_crypto, write_stderr,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use native::{
-    Os, Start, gpu_dispatch, gpu_frame, gpu_show, random, wall_clock, write_stderr,
+    Os, Start, gpu_dispatch, gpu_frame, gpu_show, random, wall_clock, web_crypto, write_stderr,
 };

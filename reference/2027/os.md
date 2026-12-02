@@ -47,6 +47,14 @@ capabilities (**main.root.1**).
 `arrivals` have no sender, no signal comes, and the file functions give `NO_FS`
 (**os.file.2**). A test's time is virtual (**task.timer.1**).
 
+**os.web.1** `web_crypto(op, a, b, c, out)`, which needs `suspend`, is the host's Web Crypto as
+WASM: operation `op` (the hashes SHA-256, -384 and -512; HMAC; HKDF-SHA-256; AES-GCM sealing and
+opening; Ed25519 public keys, signing and verifying; X25519 public keys and agreement; random
+bytes) on the bytes `a`, `b` and `c`, its result written to `out`, the call waiting for the host's
+promise. It gives the bytes written, -1 if Web Crypto refused (a tag that does not authenticate, a
+key it does not take), or -2 where there is none: natively and in both interpreters, whose code
+uses aws-lc (**comptime.target.1**). It is not the OS's, so it works under `moddil test` too.
+
 ## Diagnostics
 
 | Code | Meaning |

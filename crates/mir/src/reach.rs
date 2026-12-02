@@ -82,15 +82,17 @@ pub fn reached_c(db: &dyn Db, program: Program, target: Target) -> Vec<u32> {
                 calls(items, callee, &mut todo);
             }
         }
-        // The destructors of what it holds.
-        for local in &body.locals {
-            adts(&local.ty, &mut |a| {
-                if held.insert(a) {
-                    for f in destructors(items, a) {
-                        todo.push(Item::Fn(f));
+        // The destructors of what its live code drops.
+        for block in &body.blocks {
+            if let Terminator::Drop { place, .. } = &block.terminator {
+                adts(&body.place_ty(items, place), &mut |a| {
+                    if held.insert(a) {
+                        for f in destructors(items, a) {
+                            todo.push(Item::Fn(f));
+                        }
                     }
-                }
-            });
+                });
+            }
         }
     }
     found

@@ -69,3 +69,64 @@ impl Drop for Hasher {
         }
     }
 }
+
+/// A hash in progress, as a handle with no destructor: what code that runs elsewhere too keeps
+/// (`moddil.com/crypto` as WASM never makes one, and its type reaches no C). Its owner frees it:
+/// `finish` does, and `free` for one never finished.
+pub struct RawHasher {
+    alg: Digest,
+    ctx: *mut EvpMdCtx,
+}
+
+impl RawHasher {
+    /// A hash by `alg` of nothing yet.
+    pub fn new(alg: Digest) -> RawHasher {
+        let ctx = unsafe("EVP_MD_CTX_new gives a fresh state, set up for alg next") {
+            EVP_MD_CTX_new()
+        };
+        assert(!core::ptr::is_null(ctx));
+        let ok = unsafe("ctx is the state just made") {
+            EVP_DigestInit_ex(ctx, md(alg), core::ptr::null())
+        };
+        assert(ok == 1);
+        RawHasher { alg: alg, ctx: ctx }
+    }
+
+    /// None: a handle to nothing, which `free` leaves alone.
+    pub fn none(alg: Digest) -> RawHasher {
+        RawHasher { alg: alg, ctx: core::ptr::null_mut() }
+    }
+
+    /// Feeds it `data`.
+    pub fn update(&mut self, data: &[u8]) {
+        if data.is_empty() || core::ptr::is_null(self.ctx) {
+            return;
+        }
+        let ok = unsafe("data is as long as given; ctx is this hasher's") {
+            EVP_DigestUpdate(self.ctx, core::ffi::ptr_of(data), size(data.len()))
+        };
+        assert(ok == 1);
+    }
+
+    /// The hash of all it was fed; the state is freed, and the handle is to nothing after.
+    pub fn finish(&mut self) -> Vec<u8> {
+        let mut out = zeros(self.alg.size());
+        let mut n: u32 = 0;
+        let ok = unsafe("out has the digest's size; ctx is this hasher's") {
+            EVP_DigestFinal_ex(self.ctx, &mut out[0], &mut n)
+        };
+        assert(ok == 1);
+        self.free();
+        out
+    }
+
+    /// Frees its state, if it has one.
+    pub fn free(&mut self) {
+        if !core::ptr::is_null(self.ctx) {
+            unsafe("EVP_MD_CTX_free frees the state; the handle is to nothing after") {
+                EVP_MD_CTX_free(self.ctx);
+            }
+            self.ctx = core::ptr::null_mut();
+        }
+    }
+}

@@ -1,4 +1,4 @@
-// covers: os.1, os.cap.1, os.test.1, os.clock.1, os.file.2
+// covers: os.1, os.cap.1, os.test.1, os.clock.1, os.file.2, os.web.1
 
 use core::os;
 
@@ -45,4 +45,21 @@ test "a test has no file system" {
     os::dir_create("d") == os::NO_FS  // => true
     ;
     os::dir_list(".", &mut buf) == os::NO_FS  // => true
+}
+
+test "Web Crypto as WASM, and none elsewhere" {
+    let mut data: Vec<u8> = Vec::new();
+    data.push(97);
+    data.push(98);
+    data.push(99);
+    let none: Vec<u8> = Vec::new();
+    let mut out: Vec<u8> = Vec::new();
+    let mut i = 0;
+    while i < 32 {
+        out.push(0);
+        i += 1;
+    }
+    os::web_crypto(1, data.as_slice(), none.as_slice(), none.as_slice(), out.as_mut_slice())  // => -2 (on wasm32, 32)
+    ;
+    out[0]  // => 0 (on wasm32, 186)
 }
