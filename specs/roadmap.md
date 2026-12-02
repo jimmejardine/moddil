@@ -344,7 +344,8 @@ each)
 - `#[multiversion]` for binaries built ahead of time; relaxed SIMD under `nondet`; `Simd` in
   GPU kernels; `#[vectorise]`.
 
-**P63. Linear types** ([`resources.md`](resources.md); XL).
+**P63. Linear types** ([`resources.md`](resources.md); XL): the decisions are in
+[`resources.md`: v1](resources.md#v1-the-decisions), and the work is P94 to P97.
 
 **P64. Generators and coroutines** (XL).
 
@@ -446,6 +447,23 @@ operation over HTTP, as the deadline does (`dist.deadline.1`), through the conne
 refined type, which decoding checks) is an error (`dist.trust.1`); and `Untrusted<T>` and
 `Secret<T>` decoding for any `Deserialize` `T`, not only `String`, once the
 reference interpreter binds an impl's type parameters in a function with no `self`.
+
+**P94. Linear structs and consumption** ([`resources.md`: v1](resources.md#v1-the-decisions);
+`crates/sema`, `crates/mir`, `crates/refinterp`; L): `linear struct`, linearity held
+structurally, and the ownership check that each linear value is consumed on every path, the
+cancellation path of each suspension point included; no `Copy`, `Clone`, `Drop` or `dyn`.
+
+**P95. Linear values in generic code** (`crates/mir`, `crates/sema`; L): "may drop `T`" inferred
+per generic function and type, as `dyn` arguments are, so `Vec<Txn>` and `txn.to_rc()` are errors
+and `Option<Txn>` is not; closures capturing linear values.
+
+**P96. `abandon`** (the prelude, `crates/sema`, `crates/mir`, `crates/refinterp`; M): the `Abandon`
+trait, required of a `linear struct` and checked like `Drop`, and the trap cleanup of an isolated
+scope calling it on every runtime.
+
+**P97. Suppressed errors** (the prelude, `crates/mir`, the runtimes, `crates/refinterp`; L): an
+`Error` trait with `suppressed()`, and an `errdefer`'s own error attached to the primary error
+through its trace (D10), on every runtime, where today it is discarded.
 
 ## Known limits, with no package yet
 - ThreadSanitizer cannot follow tasks yet: on coroutines' stacks it crashes in

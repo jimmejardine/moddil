@@ -226,6 +226,20 @@ There are three cases, each with a precise answer:
 constructors, so code falls back on `CreateAsync()` factories, two-phase `InitAsync()` and
 `Lazy<Task<T>>`, each leaving invalid states reachable.
 
+## v1: the decisions
+
+The concrete rules for linear types, decided for their first version (P94 to P97 in the roadmap).
+
+| Question | Decision | Why |
+|---|---|---|
+| Which types are linear | A `linear struct`, and structurally any type holding a linear value (`Option<Txn>`, a tuple, a closure capturing one) | Holding a linear value carries the duty to consume it |
+| What consumes a value | Moving it: passing it by value, returning it, storing it in a field; the chain ends where its own module destructures it (`commit(self)`, `rollback(self)`) | Outside its module the private fields cannot be destructured, so callers must call those methods |
+| What is an error | A linear value that may still hold a value where it would be dropped: scope end, `?` and `return` paths, reassignment, a discarded temporary, `break`, and the cancellation path of each suspension point | Every path, cancellation included, consumes it explicitly |
+| What a linear type cannot be | `Copy`, `Clone`, a `Drop` implementer, or coerced to `dyn` | Each would copy, or drop, the value without consuming it |
+| Generic code | Inferred per function: a generic function or type that may drop its `T` (`Vec<T>`, `Rc<T>`, `impl<T> ToRc for T`) cannot be given a linear type; one that only moves it (`Option<T>`, `fn keep<T>(x: T) -> T`) can | No annotation on every generic helper; the inference is the one `dyn` arguments already use |
+| `abandon` | A required trait, `trait Abandon { fn abandon(self); }`, checked like `Drop` (empty effect set, in the type's module); the trap cleanup of an isolated scope calls it where it would drop an ordinary value | Infallible and non-suspending, as a trap's cleanup must be |
+| Suppressed errors (D10) | An `Error` trait with `suppressed()`; an `errdefer`'s own error is attached to the primary error, through its trace | Fallible cleanup in `errdefer` is where the second error comes from |
+
 ## Alternatives considered
 
 - **Destructors that may fail** (C++ before C++11): a throw during unwinding cannot carry two
