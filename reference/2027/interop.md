@@ -105,7 +105,12 @@ instance's value, as a move does: the instance has none after the call, and usin
 C compiler: `sources` (files, or `dir/*.c` for every `.c` file in `dir`), `include` (header
 directories), `defines` (`NAME` or `NAME=value`) and `libs` (system libraries, by name). Its paths
 are the manifest's directory's. A run of the mod's code (native, or on the MIR interpreter) has
-the code loaded; `moddil build` links it in.
+the code loaded; `moddil build` links it in. A `[c.fetch]` table names a C library's source that is
+not in the repository: a `.tar.gz` archive's `url` (`https://`, `http://`, `file://`, or a path
+beside the manifest), its `sha256`, which must match, and `strip`, the archive's top directory.
+The first build fetches and unpacks it into the per-user cache (`MODDIL_CACHE`, else the system's
+cache directory), and `{src}` at the start of a `[c]` path names its root; `moddil fetch` fetches
+ahead.
 
 **ffi.native.1** C functions run in native code and on the MIR interpreter. On the interpreter a
 pointer argument's value (and the rest of the array it points into) is copied into C's layout for

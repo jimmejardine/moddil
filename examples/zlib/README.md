@@ -1,7 +1,7 @@
 # zlib
 
-Moddil calling a real C library: [zlib](https://zlib.net) 1.3.1, vendored in [`c/`](c) and
-compiled with the mod, wrapped in a typed, safe Moddil API. It is the example for **calling C**
+Moddil calling a real C library: [zlib](https://zlib.net) 1.3.1, fetched from its release (pinned
+by its SHA-256) and compiled with the mod, wrapped in a typed, safe Moddil API. It is the example for **calling C**
 ([`reference/2027/interop.md`](../../reference/2027/interop.md)). For the other direction, C calling
 Moddil, see [`../cabi`](../cabi/README.md).
 
@@ -18,18 +18,18 @@ moddil run examples/zlib             # src/main.moddil
 [info] crc32 4172008142
 ```
 
-The first build compiles zlib with the system's C compiler (on Windows, MSVC's `cl` lists each
-file as it goes).
+The first build fetches zlib into the per-user cache and compiles it with the system's C compiler
+(on Windows, MSVC's `cl` lists each file as it goes); `moddil fetch examples/zlib` fetches it
+ahead.
 
 ## How it fits together
 
 | File | Part |
 |---|---|
-| [`moddil.toml`](moddil.toml) | The `[c]` table: compile `c/*.c` with the mod, with `c/` on the include path (`ffi.c.1`), and the `unsafe` capability that declaring C functions needs (`ffi.extern.1`) |
+| [`moddil.toml`](moddil.toml) | `[c.fetch]`, zlib's release and its SHA-256; the `[c]` table, compiling zlib's files (`{src}/…`) and the shim with the mod, with zlib's directory on the include path (`ffi.c.1`); and the `unsafe` capability that declaring C functions needs (`ffi.extern.1`) |
 | [`c/moddil_shim.c`](c/moddil_shim.c) | A thin C layer over zlib's API with fixed-width types |
 | [`src/lib.moddil`](src/lib.moddil) | The `extern "C"` declarations of the shim, and over them the Moddil API, with its tests |
 | [`src/main.moddil`](src/main.moddil) | A small program: compress a text, get it back, print the sizes and the CRC-32 |
-| `c/*.c`, `c/*.h` | zlib itself, unchanged, under its own licence ([`c/LICENSE`](c/LICENSE)) |
 
 The steps below go from C up to the safe API.
 

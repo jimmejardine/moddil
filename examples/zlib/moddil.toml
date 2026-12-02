@@ -1,5 +1,6 @@
-# zlib from Moddil (`reference/2027/interop.md`): the C library, vendored in `c/` (zlib 1.3.1,
-# under its own licence, `c/LICENSE`), compiled with the mod by the system's C compiler.
+# zlib from Moddil (`reference/2027/interop.md`): the C library, fetched from its release (zlib
+# 1.3.1, under its own licence) and pinned by its SHA-256 (`ffi.c.fetch.1`), compiled with the
+# mod by the system's C compiler, with a shim of our own.
 [mod]
 name = "zlib"
 edition = "2027"
@@ -8,6 +9,11 @@ capabilities = ["unsafe"]
 [[exe]]
 main = "src/main.moddil"
 
+[c.fetch]
+url = "https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz"
+sha256 = "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23"
+strip = "zlib-1.3.1"
+
 [c]
-sources = ["c/*.c"]
-include = ["c"]
+sources = ["{src}/adler32.c", "{src}/compress.c", "{src}/crc32.c", "{src}/deflate.c", "{src}/infback.c", "{src}/inffast.c", "{src}/inflate.c", "{src}/inftrees.c", "{src}/trees.c", "{src}/uncompr.c", "{src}/zutil.c", "c/moddil_shim.c"]
+include = ["{src}"]

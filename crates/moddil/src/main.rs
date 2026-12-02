@@ -34,6 +34,12 @@ enum Command {
         /// A file, or a mod's directory (with a `moddil.toml`).
         file: PathBuf,
     },
+    /// Fetches the C sources a mod and its dependencies name (`[c.fetch]`, `ffi.c.1`) into
+    /// the cache, for a machine without network later, or to warm a CI cache.
+    Fetch {
+        /// A mod's directory (with a `moddil.toml`).
+        dir: PathBuf,
+    },
     /// Records each component's contract in `contracts/<component>.json` beside the mod's
     /// manifest (`dist.contract.1`), once the mod checks but for broken contracts: what makes a
     /// change to a component's operations or their types deliberate.
@@ -222,6 +228,7 @@ fn main() -> ExitCode {
     let path = match &cli.command {
         Command::Lsp | Command::Fmt { .. } => unreachable!("handled above"),
         Command::Check { file }
+        | Command::Fetch { dir: file }
         | Command::Contracts { dir: file }
         | Command::Doc { file, .. }
         | Command::Explain { file, .. }
@@ -241,6 +248,15 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // Loading fetched what the mods name: nothing more to do.
+    if matches!(cli.command, Command::Fetch { .. }) {
+        let n = project.mods.iter().filter(|m| m.c.is_some()).count();
+        println!(
+            "fetched the C sources of {n} mod{}",
+            if n == 1 { "" } else { "s" }
+        );
+        return ExitCode::SUCCESS;
+    }
     let files: Vec<(String, String)> = project
         .files
         .iter()
@@ -375,9 +391,10 @@ fn main() -> ExitCode {
         }
     }
     match &cli.command {
-        Command::Check { .. } | Command::Contracts { .. } | Command::Doc { .. } => {
-            ExitCode::SUCCESS
-        }
+        Command::Check { .. }
+        | Command::Fetch { .. }
+        | Command::Contracts { .. }
+        | Command::Doc { .. } => ExitCode::SUCCESS,
         Command::Run {
             interp: true, args, ..
         } => run(&db, program, &files, &name, args.clone()),
@@ -501,7 +518,7 @@ fn c_code(
             shared: true,
         };
         let name = if m.name.is_empty() { "c" } else { &m.name };
-        let dir = std::env::temp_dir().join("moddil-c");
+        let dir = moddil_project::cache_dir().join("c");
         out.push(moddil_ffi::build(&spec, name, &dir, &exports)?);
     }
     Ok(out)

@@ -14,7 +14,10 @@ use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+mod fetch;
 mod manifest;
+
+pub use fetch::cache_dir;
 
 use manifest::{Table, Value};
 
@@ -371,7 +374,7 @@ impl Loader {
         for t in m.tables {
             if !matches!(
                 t.name.as_str(),
-                "" | "mod" | "lib" | "exe" | "dependencies" | "c"
+                "" | "mod" | "lib" | "exe" | "dependencies" | "c" | "c.fetch"
             ) {
                 self.problem(
                     "E0704",
@@ -450,6 +453,33 @@ impl Loader {
     fn c_table(&mut self, m: &Manifest, dir: &Path) -> Option<CTable> {
         let t = m.table("c")?;
         let mut c = CTable::default();
+        // The fetched source's root, which `{src}` names in its paths (`ffi.c.1`).
+        let src = self.c_fetch(m, dir);
+        let path = |s: &str| -> Option<PathBuf> {
+            match s.strip_prefix("{src}") {
+                Some(rest) => src
+                    .as_ref()
+                    .map(|r| r.join(rest.trim_start_matches(['/', '\\']))),
+                None => Some(dir.join(s)),
+            }
+        };
+        if src.is_none()
+            && t.pairs.iter().any(|p| match &p.value {
+                Value::Array(xs) => xs.iter().any(|x| x.starts_with("{src}")),
+                _ => false,
+            })
+            && m.table("c.fetch").is_none()
+        {
+            self.problem(
+                "E0704",
+                m.path,
+                m.text,
+                t.range.clone(),
+                "`{src}` names a fetched source's root: give `[c.fetch]` its `url` and `sha256`"
+                    .to_string(),
+            );
+            return Some(c);
+        }
         for p in &t.pairs {
             let Value::Array(items) = &p.value else {
                 self.problem(
@@ -464,14 +494,18 @@ impl Loader {
             match p.key.as_str() {
                 "sources" => {
                     for s in items {
+                        let Some(_) = path(s) else {
+                            continue;
+                        };
                         match s.strip_suffix("/*.c") {
                             Some(d) => {
-                                let mut found: Vec<PathBuf> = fs::read_dir(dir.join(d))
-                                    .into_iter()
-                                    .flatten()
-                                    .filter_map(|e| e.ok().map(|e| e.path()))
-                                    .filter(|f| f.extension().is_some_and(|x| x == "c"))
-                                    .collect();
+                                let mut found: Vec<PathBuf> =
+                                    fs::read_dir(path(d).unwrap_or_default())
+                                        .into_iter()
+                                        .flatten()
+                                        .filter_map(|e| e.ok().map(|e| e.path()))
+                                        .filter(|f| f.extension().is_some_and(|x| x == "c"))
+                                        .collect();
                                 found.sort();
                                 if found.is_empty() {
                                     self.problem(
@@ -485,7 +519,7 @@ impl Loader {
                                 c.sources.extend(found);
                             }
                             None => {
-                                let f = dir.join(s);
+                                let f = path(s).unwrap_or_default();
                                 if !f.is_file() {
                                     self.problem(
                                         "E0704",
@@ -500,7 +534,7 @@ impl Loader {
                         }
                     }
                 }
-                "include" => c.include.extend(items.iter().map(|s| dir.join(s))),
+                "include" => c.include.extend(items.iter().filter_map(|s| path(s))),
                 "defines" => c.defines.extend(items.iter().cloned()),
                 "libs" => c.libs.extend(items.iter().cloned()),
                 k => self.problem(
@@ -515,6 +549,56 @@ impl Loader {
             }
         }
         Some(c)
+    }
+
+    /// `[c.fetch]` (`ffi.c.1`): the root of the C source it fetches (`url`, or a path
+    /// beside the manifest, `sha256` and the archive's top directory, `strip`), fetched into the
+    /// cache the first time; `None` if
+    /// there is none, or it could not be fetched (a problem says why).
+    fn c_fetch(&mut self, m: &Manifest, dir: &Path) -> Option<PathBuf> {
+        let t = m.table("c.fetch")?;
+        let (mut url, mut sha, mut strip) = (None, None, String::new());
+        for p in &t.pairs {
+            match (p.key.as_str(), &p.value) {
+                ("url", Value::Str(s)) => url = Some(s.clone()),
+                ("sha256", Value::Str(s)) => sha = Some(s.clone()),
+                ("strip", Value::Str(s)) => strip = s.clone(),
+                (k, _) => self.problem(
+                    "E0704",
+                    m.path,
+                    m.text,
+                    p.range.clone(),
+                    format!(
+                        "`[c.fetch]` has `url`, `sha256` and `strip`, each a string: not `{k}` as \
+                         written"
+                    ),
+                ),
+            }
+        }
+        let (Some(url), Some(sha)) = (url, sha) else {
+            self.problem(
+                "E0704",
+                m.path,
+                m.text,
+                t.range.clone(),
+                "`[c.fetch]` needs a `url` and its `sha256`".to_string(),
+            );
+            return None;
+        };
+        // A path without a scheme is an archive beside the manifest.
+        let url = if url.contains("://") {
+            url
+        } else {
+            let at = dir.join(&url).display().to_string().replace('\\', "/");
+            format!("file:///{}", at.trim_start_matches('/'))
+        };
+        match fetch::source(&url, &sha, &strip) {
+            Ok(root) => Some(root),
+            Err(why) => {
+                self.problem("E0704", m.path, m.text, t.range.clone(), why);
+                None
+            }
+        }
     }
 
     /// `[lib] root`: the source directory and the root module's file, if there is a library.

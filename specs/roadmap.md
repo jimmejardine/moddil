@@ -380,10 +380,7 @@ URL and pinned by SHA-256** into a per-user cache (`[c.fetch] url, sha256, strip
 its root in `[c]` paths), and a CMake project is built with **its own `CMakeLists.txt`**, run by
 moddil (`[c.cmake] dir, options, targets, link, include`): CMake picks each platform's sources and
 assembly; moddil passes only what must agree with how it links (Release, PIC, the `/MD` CRT, the
-target), and makes the JIT's shared library from the static ones. In steps:
-- **Fetching** (`crates/project`, `crates/ffi`; M): `[c.fetch]`, the download and its check in
-  Rust (no `curl` or `tar` needed), the cache, `moddil fetch`; zlib's example fetched, not
-  vendored; tests offline, from a `file://` archive.
+target), and makes the JIT's shared library from the static ones. Left:
 - **CMake and prebuilt libraries** (`crates/ffi`, `crates/moddil` link; L): `[c.cmake]`, keyed by
   the archive's hash, the options, the target and the compiler; `[c] lib_dirs` and `static_libs`;
   a small CMake library fixture called from a mod on every OS; CI keeps the cache.
