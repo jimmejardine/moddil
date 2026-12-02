@@ -81,8 +81,10 @@ the test body.
 **err.trace.1** An error has a trace: where it was raised (a `fail`, or a `?` on a `Result`'s
 `Err`), then each `?` that passed it on from a call, with the note written after that `?`. The
 trace is the task's, not part of the error's value: a new error starts it again, and an error
-handled (by a `catch` arm, or as a `try` block's `Err`) leaves it empty, so an error another task
-or the runtime gives (a `join`'s) begins at the `?` that passes it on. An `errdefer` block's own
+handled (by a `catch` arm, or as a `try` block's `Err`) leaves it empty, so an error the runtime
+gives begins at the `?` that passes it on. An error another task fails with goes on with that
+task's trace, and the errors suppressed with it: in the task that joins it, and in the one whose
+scope it fails. An `errdefer` block's own
 errors do not touch the trace of the error going on. An error that leaves a test is reported with
 its trace, innermost first, in every build.
 

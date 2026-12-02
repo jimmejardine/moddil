@@ -590,8 +590,12 @@ impl Machine<'_> {
         }
         match p {
             Pending::Join(t) => match self.sched.take(t) {
+                // The joined task's error goes on with its trace (`err.trace.1`).
+                Some(Outcome::Error(e)) => {
+                    self.adopt_trace(t);
+                    Attempt::Done(Err(e))
+                }
                 Some(Outcome::Value(v)) => Attempt::Done(Ok(v)),
-                Some(Outcome::Error(e)) => Attempt::Done(Err(e)),
                 // A cancelled task's scope is cancelled, and so is the task joining it.
                 Some(Outcome::Cancelled) => Attempt::Unwind,
                 None => Attempt::Wait(Pending::Join(t), Wait::Join(t)),
@@ -618,6 +622,8 @@ impl Machine<'_> {
                 if !self.sched.scope_done(s) {
                     return Attempt::Wait(Pending::Scope(s), Wait::Scope(s));
                 }
+                let winner = self.sched.failure_task(s);
+                let tasks = self.sched.scope_tasks(s).to_vec();
                 let (result, _) = self.sched.scope_result(s);
                 // The failures after the first, suppressed with the scope's error.
                 let mut kept = Vec::new();
@@ -632,7 +638,18 @@ impl Machine<'_> {
                 match result {
                     Ok(v) => Attempt::Done(Ok(v.unwrap_or(Value::Unit))),
                     Err(Failure::Error(e)) => {
-                        self.scope_error(kept);
+                        // Its task's trace, if a task's error it is; then its later failures.
+                        let winner = winner.or(self.sched.failure_task(s));
+                        match winner {
+                            Some(w) => {
+                                self.adopt_trace(w);
+                                self.suppress_here(kept);
+                            }
+                            None => self.scope_error(kept),
+                        }
+                        for t in tasks {
+                            self.forget_trace(t);
+                        }
                         Attempt::Done(Err(e))
                     }
                     Err(Failure::Trapped(t)) => Attempt::Done(Err(self.trapped(&t))),

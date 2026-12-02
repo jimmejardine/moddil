@@ -80,6 +80,8 @@ struct ScopeState {
     failure: Option<Failure>,
     /// The failures after the first (`err.suppressed.1`).
     suppressed: Vec<Failure>,
+    /// The task its failure came from, if a task's error is it (`err.trace.1`).
+    failure_task: Option<usize>,
     stopped: bool,
     /// The executor its body runs on, or -1 for its owner's.
     on: i64,
@@ -96,6 +98,9 @@ struct Channel {
 
 /// The tasks, scopes and channels of a test, which every task's thread shares.
 pub(crate) struct Tasks {
+    /// The traces of the tasks that ended with an error, and their suppressed errors, until the
+    /// error is joined or its scope ends (`err.trace.1`).
+    pub(crate) ended_traces: std::collections::HashMap<usize, (super::Trace, Vec<Value>)>,
     states: Vec<TaskState>,
     scopes: Vec<ScopeState>,
     channels: Vec<Channel>,
@@ -143,6 +148,7 @@ impl TaskState {
 impl Tasks {
     pub(crate) fn new() -> Self {
         Tasks {
+            ended_traces: std::collections::HashMap::new(),
             states: vec![TaskState::new(None)],
             scopes: Vec::new(),
             channels: Vec::new(),
@@ -204,7 +210,7 @@ impl Tasks {
             outcome
         });
         if let (Some(e), Some(s)) = (fails, scope) {
-            self.fail(s, Failure::Error(e));
+            self.fail_from(s, Failure::Error(e), t);
         }
         self.wake();
     }
@@ -218,6 +224,14 @@ impl Tasks {
         } else {
             self.scopes[s].suppressed.push(f);
         }
+    }
+
+    /// As [`Tasks::fail`], for task `t`'s error.
+    fn fail_from(&mut self, s: usize, f: Failure, t: usize) {
+        if self.scopes[s].failure.is_none() {
+            self.scopes[s].failure_task = Some(t);
+        }
+        self.fail(s, f);
     }
 
     /// Cancels scope `s`: its tasks, and the scopes they have opened.
@@ -259,7 +273,7 @@ impl Tasks {
             let e = e.clone();
             self.states[t].outcome = Some(Outcome::Cancelled);
             if let Some(s) = self.states[t].scope {
-                self.fail(s, Failure::Error(e));
+                self.fail_from(s, Failure::Error(e), t);
             }
         }
     }
@@ -288,7 +302,10 @@ impl Tasks {
         let body = self.scopes[s].tasks[0];
         let r = match self.states[body].outcome.take() {
             Some(Outcome::Value(v)) => Ok(v),
-            Some(Outcome::Error(e)) => Err(Failure::Error(e)),
+            Some(Outcome::Error(e)) => {
+                self.scopes[s].failure_task = Some(body);
+                Err(Failure::Error(e))
+            }
             _ => Ok(Value::Unit),
         };
         (r, suppressed)
@@ -510,6 +527,7 @@ impl Machine<'_> {
                         isolated,
                         failure: None,
                         suppressed: Vec::new(),
+                        failure_task: None,
                         stopped: false,
                         on,
                     });
@@ -642,13 +660,22 @@ impl Machine<'_> {
             }
             ("Task", "join") => {
                 let t = id(self, &args[0]);
-                self.run_op(range, |ts, _| match ts.take(t) {
+                let joined = self.run_op(range, |ts, _| match ts.take(t) {
                     Some(Outcome::Value(v)) => Attempt::Done(Ok(v)),
                     Some(Outcome::Error(e)) => Attempt::Done(Err(e)),
                     // A cancelled task's scope is cancelled, and so is the task joining it.
                     Some(Outcome::Cancelled) => Attempt::Unwind,
                     None => Attempt::Wait(Wait::Join(t)),
-                })
+                });
+                // The joined task's error goes on with its trace (`err.trace.1`).
+                if matches!(joined, Err(Flow::Fail(..))) {
+                    let trace = self.with_tasks(|ts| ts.ended_traces.remove(&t));
+                    if let Some((steps, suppressed)) = trace {
+                        self.trace = steps;
+                        self.suppressed = suppressed;
+                    }
+                }
+                joined
             }
             ("Sender", "send") => {
                 let c = id(self, &args[0]);
@@ -805,20 +832,34 @@ impl Machine<'_> {
                 return Err(Flow::Trap(t, placed));
             }
         }
-        let (result, suppressed) = self.with_tasks(|ts| ts.scope_result(s));
+        let (result, suppressed, winner) = self.with_tasks(|ts| {
+            let (r, sup) = ts.scope_result(s);
+            // The trace the scope's error goes on with: its task's; the others' go.
+            let winner = ts.scopes[s]
+                .failure_task
+                .and_then(|t| ts.ended_traces.remove(&t));
+            for t in ts.scopes[s].tasks.clone() {
+                ts.ended_traces.remove(&t);
+            }
+            (r, sup, winner)
+        });
         self.check_cancelled()?;
         match result {
             Ok(v) => Ok(v),
             Err(Failure::Error(e)) => {
-                // A trace of its own, with the errors suppressed with it (`err.suppressed.1`).
-                self.trace.clear();
-                self.suppressed = suppressed
-                    .into_iter()
-                    .filter_map(|f| match f {
-                        Failure::Error(e) => Some(e),
-                        _ => None,
-                    })
-                    .collect();
+                // Its task's trace, with the errors suppressed with it (`err.suppressed.1`).
+                let (steps, mut own) = winner.unwrap_or_default();
+                self.trace = steps;
+                own.extend(
+                    suppressed
+                        .into_iter()
+                        .filter_map(|f| match f {
+                            Failure::Error(e) => Some(e),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>(),
+                );
+                self.suppressed = own;
                 Err(Flow::Fail(e, range))
             }
             Err(Failure::Trapped(t)) => Err(Flow::Fail(self.trapped(&t), range)),
@@ -1027,10 +1068,14 @@ fn run_task(
         m.memory
             .push_frame(std::collections::HashMap::new(), c.file, c.module, false);
         let result = m.call_closure(&c, args, range);
-        (result, std::mem::take(&mut m.observed))
+        let trace = (
+            std::mem::take(&mut m.trace),
+            std::mem::take(&mut m.suppressed),
+        );
+        (result, std::mem::take(&mut m.observed), trace)
     }));
     // A bug in the interpreter: the other tasks are woken, and find the lock poisoned.
-    let Ok((result, mut observed)) = run else {
+    let Ok((result, mut observed, trace)) = run else {
         let mut s = lock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1042,7 +1087,11 @@ fn run_task(
     s.tasks.observed.append(&mut observed);
     match result {
         Ok(v) => s.tasks.end(t, Outcome::Value(v)),
-        Err(Flow::Fail(e, _)) => s.tasks.end(t, Outcome::Error(e)),
+        Err(Flow::Fail(e, _)) => {
+            // Its error goes on with its trace (`err.trace.1`).
+            s.tasks.ended_traces.insert(t, trace);
+            s.tasks.end(t, Outcome::Error(e));
+        }
         Err(Flow::Unwind) => s.tasks.end(t, Outcome::Cancelled),
         // It `escape`d: the first such ends its scope, cancelling the rest (`expr.escape.3`).
         Err(Flow::Escape(to, v)) => {

@@ -170,6 +170,8 @@ struct ScopeState<V, T, D> {
     failure: Option<Failure<V, T>>,
     /// The failures after the first: kept, not dropped (`err.suppressed.1`).
     suppressed: Vec<Suppressed<V, T, D>>,
+    /// The task its failure came from, if a task's error is it (`err.trace.1`).
+    failure_task: Option<usize>,
     stopped: bool,
     /// The executor its body runs on, or -1 for its owner's (`task.executor.1`).
     on: i64,
@@ -375,6 +377,7 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
             isolated,
             failure: None,
             suppressed: Vec::new(),
+            failure_task: None,
             stopped: false,
             on,
         });
@@ -482,10 +485,22 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     fn fail_with(&mut self, s: usize, f: Failure<V, T>, d: Option<D>, t: usize) {
         if self.scopes[s].failure.is_none() {
             self.scopes[s].failure = Some(f);
+            self.scopes[s].failure_task = (t != usize::MAX).then_some(t);
             self.cancel(s);
         } else {
             self.scopes[s].suppressed.push((f, d, t));
         }
+    }
+
+    /// The task scope `s`'s failure came from, if a task's error is it: whose trace the error
+    /// goes on with (`err.trace.1`).
+    pub fn failure_task(&self, s: usize) -> Option<usize> {
+        self.scopes[s].failure_task
+    }
+
+    /// Scope `s`'s tasks: its body's first.
+    pub fn scope_tasks(&self, s: usize) -> &[usize] {
+        &self.scopes[s].tasks
     }
 
     /// Task `t`'s error is dropped by `d`, if it is suppressed.
@@ -603,7 +618,10 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
         let body = self.scopes[s].tasks[0];
         let r = match self.tasks[body].outcome.take() {
             Some(Outcome::Value(v)) => Ok(Some(v)),
-            Some(Outcome::Error(e)) => Err(Failure::Error(e)),
+            Some(Outcome::Error(e)) => {
+                self.scopes[s].failure_task = Some(body);
+                Err(Failure::Error(e))
+            }
             _ => Ok(None),
         };
         (r, dropped)

@@ -278,6 +278,47 @@ impl<'a> Machine<'a> {
         self.drop_suppressed(gone);
     }
 
+    /// The error task `t` ended with goes on in the running task: with its trace and suppressed
+    /// errors (`err.trace.1`).
+    pub(crate) fn adopt_trace(&mut self, t: usize) {
+        let traces = self
+            .traces
+            .remove(&t)
+            .and_then(|mut f| f.pop())
+            .unwrap_or_default();
+        let values = self
+            .sup_values
+            .remove(&t)
+            .and_then(|mut f| f.pop())
+            .unwrap_or_default();
+        let (mine, kept) = self.frames();
+        *mine.last_mut().expect("a trace") = traces;
+        let gone = std::mem::replace(kept.last_mut().expect("a frame"), values);
+        self.drop_suppressed(gone);
+    }
+
+    /// Errors `kept` are suppressed with the running task's error itself (not an `errdefer`'s).
+    pub(crate) fn suppress_here(&mut self, kept: Vec<(String, Suppressed)>) {
+        let (traces, values) = self.frames();
+        for (name, s) in kept {
+            traces.last_mut().expect("a trace").suppressed.push(name);
+            values.last_mut().expect("a frame").push(s);
+        }
+    }
+
+    /// Task `t`'s trace, if it is left, goes.
+    pub(crate) fn forget_trace(&mut self, t: usize) {
+        self.traces.remove(&t);
+        let gone: Vec<Suppressed> = self
+            .sup_values
+            .remove(&t)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .collect();
+        self.drop_suppressed(gone);
+    }
+
     /// The `catch` arms' intrinsic `name` (`err.suppressed.1`), if it is one.
     pub(crate) fn catch_op(&mut self, name: &str, values: &[Value]) -> Option<Value> {
         let me = self.stack.current();

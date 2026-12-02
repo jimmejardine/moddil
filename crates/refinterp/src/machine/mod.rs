@@ -34,6 +34,9 @@ mod wrappers;
 use patterns::Bind;
 
 /// The state of a running test.
+/// The steps of an error's trace (`err.trace.1`): each one's file, range and note.
+pub(crate) type Trace = Vec<(u32, TextRange, Option<String>)>;
+
 struct Machine<'p> {
     program: &'p Program,
     memory: Memory,
@@ -54,7 +57,7 @@ struct Machine<'p> {
     pending_trap: Option<Flow>,
     /// The trace of the error this task is raising (`err.trace.1`): where it was raised, then
     /// each `?` that passed it on, with its note.
-    trace: Vec<(u32, TextRange, Option<String>)>,
+    trace: Trace,
     /// The errors suppressed with that error (`err.suppressed.1`).
     suppressed: Vec<Value>,
     /// The suppressed errors of the running `catch` arms, innermost last: where each is kept.

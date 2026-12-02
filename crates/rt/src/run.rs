@@ -35,6 +35,9 @@ pub(crate) struct State {
     pub(crate) baton: Baton,
     /// Each task's error set's members' `Error` vtables (`err.suppressed.1`), by its number.
     pub(crate) err_tables: std::collections::HashMap<usize, usize>,
+    /// The traces of the tasks that ended with an error, by their numbers, until the error is
+    /// joined or its scope ends (`err.trace.1`).
+    pub(crate) ended_traces: std::collections::HashMap<usize, Trace>,
     /// The parallel runtime's reactor, for a run of `main`.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) reactor: Option<crate::reactor::Reactor>,
@@ -222,6 +225,13 @@ pub(crate) fn suppress(k: Kept) {
     }
 }
 
+/// The running task's error is now one another task's trace goes on with (`err.trace.1`).
+pub(crate) fn adopt_trace(trace: Trace) {
+    let old = take_trace();
+    TRACE.with(|t| *t.borrow_mut() = trace);
+    drop(old);
+}
+
 /// The trace of the running task's error, left empty: what it held, to drop once the trace is
 /// no longer borrowed (dropping an error runs its code).
 pub(crate) fn take_trace() -> Trace {
@@ -309,6 +319,7 @@ fn new_ctx() -> Arc<Ctx> {
             sched: Scheduler::new(),
             turns: Turns::new(),
             aborted: false,
+            ended_traces: std::collections::HashMap::new(),
             err_tables: std::collections::HashMap::new(),
             baton: Baton::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -735,9 +746,14 @@ pub(crate) fn run_task(c: &Arc<Ctx>, t: usize, spec: Start) {
     let status = baton::call_code(&spec, out.as_mut_ptr().cast(), err.as_mut_ptr().cast());
     // SAFETY: the captures are the task's, given by `alloc`; it has ended.
     unsafe { crate::free(spec.captures as *mut u8, spec.size, spec.align) };
+    // Its error's trace goes on with the error (`err.trace.1`).
+    let trace = (status == 2).then(take_trace);
     let mut s = c.lock();
     if s.aborted {
         return;
+    }
+    if let Some(trace) = trace {
+        s.ended_traces.insert(t, trace);
     }
     let outcome = match status {
         0 => Outcome::Value(bytes(out.as_ptr().cast(), spec.out)),
@@ -895,6 +911,8 @@ pub unsafe extern "C" fn scope_run(
     let mut dropped = Vec::new();
     let mut trapped = None;
     let mut suppressed = Vec::new();
+    let mut winner = None;
+    let mut others = Vec::new();
     let status = waiting(site, tracked != 0, |s, me| {
         if !s.sched.scope_done(s_id) {
             s.sched.block(me, Wait::Scope(s_id));
@@ -902,6 +920,16 @@ pub unsafe extern "C" fn scope_run(
         }
         let (r, d) = s.sched.scope_result(s_id);
         dropped = d;
+        // The trace the scope's error goes on with: its task's; the others' go.
+        winner = s
+            .sched
+            .failure_task(s_id)
+            .and_then(|t| s.ended_traces.remove(&t));
+        for t in s.sched.scope_tasks(s_id).to_vec() {
+            if let Some(tr) = s.ended_traces.remove(&t) {
+                others.push(tr);
+            }
+        }
         // The failures after the first, kept with the error the scope fails with.
         for (f, glue, t) in s.sched.take_suppressed(s_id) {
             if let Failure::Error(e) = f {
@@ -938,12 +966,14 @@ pub unsafe extern "C" fn scope_run(
     }
     // The scope's error goes on with them; a new one starts its own trace. (Otherwise they go.)
     if status == 2 {
-        let old = take_trace();
-        TRACE.with(|t| t.borrow_mut().suppressed = suppressed);
-        drop(old);
+        let mut trace = winner.unwrap_or_default();
+        trace.suppressed.extend(suppressed);
+        adopt_trace(trace);
     } else {
         drop(suppressed);
+        drop(winner);
     }
+    drop(others);
     let dropped = drop_all(dropped);
     if dropped != 0 { dropped } else { status }
 }
@@ -959,7 +989,8 @@ pub extern "C" fn stop(scope: u64) {
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_join")]
 pub extern "C" fn join(t: u64, out: *mut u8, err: *mut u8, site: u32, tracked: u8) -> u8 {
-    waiting(site, tracked != 0, |s, me| {
+    let mut trace = None;
+    let status = waiting(site, tracked != 0, |s, me| {
         if s.sched.cancelled(me) {
             s.sched.start_unwinding(me);
             return Some(3);
@@ -971,6 +1002,7 @@ pub extern "C" fn join(t: u64, out: *mut u8, err: *mut u8, site: u32, tracked: u
             }
             Some(Outcome::Error(e)) => {
                 put(&e, err);
+                trace = s.ended_traces.remove(&(t as usize));
                 Some(2)
             }
             Some(Outcome::Cancelled) => {
@@ -982,7 +1014,12 @@ pub extern "C" fn join(t: u64, out: *mut u8, err: *mut u8, site: u32, tracked: u
                 None
             }
         }
-    })
+    });
+    // The joined task's error goes on with its trace (`err.trace.1`).
+    if let Some(trace) = trace {
+        adopt_trace(trace);
+    }
+    status
 }
 
 /// A `Task` dropped without a `join`: 0, or the status of a trap dropping its value.
@@ -1743,18 +1780,26 @@ pub extern "C" fn send_now(
 #[unsafe(export_name = "moddil_rt_join_now")]
 pub extern "C" fn join_now(t: u64, out: *mut u8, err: *mut u8) -> u8 {
     let me = me();
-    with(|s| match s.sched.take(t as usize) {
+    let mut joined = None;
+    let status = with(|s| match s.sched.take(t as usize) {
         Some(Outcome::Value(v)) => {
             put(&v, out);
             0
         }
         Some(Outcome::Error(e)) => {
             put(&e, err);
+            if let Some(trace) = s.ended_traces.remove(&(t as usize)) {
+                joined = Some(trace);
+            }
             2
         }
         _ => {
             s.sched.start_unwinding(me);
             3
         }
-    })
+    });
+    if let Some(trace) = joined {
+        adopt_trace(trace);
+    }
+    status
 }

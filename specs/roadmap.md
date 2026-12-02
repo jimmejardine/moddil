@@ -44,8 +44,7 @@ Python teams and backend teams come before the browser
   too, already work.
 
 **P16. Errors and effects** (`crates/mir`, both runtimes, the CLI's reports; L)
-- A formatted note after `?` (`x? fmt"loading {name}"`), unsupported (`err.question.1`). And a joined task's trace: the error a `join` gives starts no
-  trace of its own, and the child's steps stay with the child.
+- A formatted note after `?` (`x? fmt"loading {name}"`), unsupported (`err.question.1`).
 - Suppressed errors reported in full under an error that leaves a test, not by their types
   alone: native code and WASM keep them as values now (`err.suppressed.2`), but the report shows
   only what their ids name. And `e.notes()` (D16), and `Error` reading its suppressed errors from

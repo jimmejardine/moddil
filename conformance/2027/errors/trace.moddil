@@ -72,3 +72,14 @@ fn total() -> int with fail(Odd) {
 test "a note after a for's `?` is in the trace" {
     total()? "totalling"  //~ error trace "totalling"
 }
+
+fn child() -> int with fail(NotFound) {
+    fail(NotFound)  //~ trace
+}
+
+test "a joined task's error goes on with its trace" {
+    scope(|s| {  //~ error trace
+        let t = s.spawn(|| child()? "in the child")?;  //~ trace "in the child"
+        t.join()? "joining"                            //~ trace "joining"
+    })?
+}
