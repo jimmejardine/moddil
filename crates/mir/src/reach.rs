@@ -13,8 +13,17 @@ use crate::{AggregateKind, Rvalue, Statement, Terminator, mir};
 /// The name of a C function `program` may call from its entry points, if there is one.
 pub fn reaches_c(db: &dyn Db, program: Program) -> Option<String> {
     let items = moddil_sema::item_tree(db, program);
+    reached_c(db, program)
+        .first()
+        .map(|&f| items.fns[f as usize].name.clone())
+}
+
+/// Every C function `program` may call from its entry points, in the order found.
+pub fn reached_c(db: &dyn Db, program: Program) -> Vec<u32> {
+    let items = moddil_sema::item_tree(db, program);
+    let mut found = Vec::new();
     if !items.fns.iter().any(|f| f.foreign) {
-        return None;
+        return found;
     }
     let root = |module: u32| items.mod_of(module) == 0;
     let mut todo: Vec<Item> = Vec::new();
@@ -40,7 +49,8 @@ pub fn reaches_c(db: &dyn Db, program: Program) -> Option<String> {
         if let Item::Fn(f) = item {
             let sig = &items.fns[f as usize];
             if sig.foreign {
-                return Some(sig.name.clone());
+                found.push(f);
+                continue;
             }
             if !sig.has_body {
                 continue;
@@ -79,7 +89,7 @@ pub fn reaches_c(db: &dyn Db, program: Program) -> Option<String> {
             });
         }
     }
-    None
+    found
 }
 
 /// What call `callee` may run: the function, or for a trait's method, its default body and each

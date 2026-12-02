@@ -112,6 +112,69 @@ pub struct CTable {
     pub static_libs: Vec<PathBuf>,
     /// A CMake project built with the mod, by its own `CMakeLists.txt` (`[c.cmake]`).
     pub cmake: Option<CMakeTable>,
+    /// The source `{src}` names (`[c.fetch]`): fetched by [`CTable::fetched`], when the C code
+    /// is built, not when the manifest is read, so a program that never calls the mod's C does
+    /// not fetch it.
+    pub fetch: Option<Fetch>,
+}
+
+/// A mod's `[c.fetch]` table (`ffi.c.1`): an archive of C source, pinned by its SHA-256.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Fetch {
+    /// Where it is: an `https://`, `http://` or `file://` URL.
+    pub url: String,
+    /// Its SHA-256, in lowercase hex.
+    pub sha256: String,
+    /// Its top directory, the source's root; empty for none.
+    pub strip: String,
+}
+
+impl CTable {
+    /// The table with its fetched source in place: fetched into the cache if it is not there
+    /// yet, and each `{src}/dir/*.c` source made the `.c` files in that directory.
+    ///
+    /// # Errors
+    ///
+    /// Why the source could not be fetched, or a source it names is not in it.
+    pub fn fetched(&self) -> Result<CTable, String> {
+        let mut c = self.clone();
+        let Some(f) = &self.fetch else {
+            return Ok(c);
+        };
+        let root = fetch::source(&f.url, &f.sha256, &f.strip)?;
+        c.sources.clear();
+        for s in &self.sources {
+            if !s.starts_with(&root) {
+                c.sources.push(s.clone());
+            } else if s.file_name().is_some_and(|n| n == "*.c") {
+                let d = s.parent().unwrap_or(&root);
+                let mut found: Vec<PathBuf> = fs::read_dir(d)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|e| e.ok().map(|e| e.path()))
+                    .filter(|p| p.extension().is_some_and(|x| x == "c"))
+                    .collect();
+                if found.is_empty() {
+                    return Err(format!("there is no `.c` file in {}", d.display()));
+                }
+                found.sort();
+                c.sources.extend(found);
+            } else if s.is_file() {
+                c.sources.push(s.clone());
+            } else {
+                return Err(format!("the fetched source has no file {}", s.display()));
+            }
+        }
+        if let Some(cm) = &c.cmake
+            && !cm.dir.join("CMakeLists.txt").is_file()
+        {
+            return Err(format!(
+                "there is no `CMakeLists.txt` in {}",
+                cm.dir.display()
+            ));
+        }
+        Ok(c)
+    }
 }
 
 /// A mod's `[c.cmake]` table (`ffi.c.1`): a CMake project, built by moddil with its own
@@ -488,7 +551,8 @@ impl Loader {
         let mut static_names: Vec<String> = Vec::new();
         // The fetched source's root, which `{src}` names in its paths (`ffi.c.1`).
         let fetched = self.c_fetch(m, dir);
-        let src = fetched.as_ref().map(|(r, _)| r.clone());
+        let src = fetched.as_ref().map(|f| fetch::root(&f.sha256, &f.strip));
+        c.fetch = fetched.clone();
         let path = |s: &str| -> Option<PathBuf> {
             match s.strip_prefix("{src}") {
                 Some(rest) => src
@@ -528,9 +592,14 @@ impl Loader {
             match p.key.as_str() {
                 "sources" => {
                     for s in items {
-                        let Some(_) = path(s) else {
+                        let Some(f) = path(s) else {
                             continue;
                         };
+                        // In the fetched source: checked when it is fetched.
+                        if s.starts_with("{src}") {
+                            c.sources.push(f);
+                            continue;
+                        }
                         match s.strip_suffix("/*.c") {
                             Some(d) => {
                                 let mut found: Vec<PathBuf> =
@@ -610,7 +679,7 @@ impl Loader {
                     ("dir", Value::Str(s)) => {
                         table.dir = path(s).unwrap_or_default();
                         if s.starts_with("{src}") {
-                            table.pinned = fetched.as_ref().map(|(_, sha)| sha.clone());
+                            table.pinned = fetched.as_ref().map(|f| f.sha256.clone());
                         }
                     }
                     ("options", Value::Array(xs)) => table.options = xs.clone(),
@@ -628,7 +697,7 @@ impl Loader {
                     ),
                 }
             }
-            if !table.dir.join("CMakeLists.txt").is_file() {
+            if table.pinned.is_none() && !table.dir.join("CMakeLists.txt").is_file() {
                 self.problem(
                     "E0704",
                     m.path,
@@ -646,7 +715,7 @@ impl Loader {
     /// beside the manifest, `sha256` and the archive's top directory, `strip`), fetched into the
     /// cache the first time; `None` if
     /// there is none, or it could not be fetched (a problem says why).
-    fn c_fetch(&mut self, m: &Manifest, dir: &Path) -> Option<(PathBuf, String)> {
+    fn c_fetch(&mut self, m: &Manifest, dir: &Path) -> Option<Fetch> {
         let t = m.table("c.fetch")?;
         let (mut url, mut sha, mut strip) = (None, None, String::new());
         for p in &t.pairs {
@@ -683,13 +752,18 @@ impl Loader {
             let at = dir.join(&url).display().to_string().replace('\\', "/");
             format!("file:///{}", at.trim_start_matches('/'))
         };
-        match fetch::source(&url, &sha, &strip) {
-            Ok(root) => Some((root, sha.to_ascii_lowercase())),
-            Err(why) => {
-                self.problem("E0704", m.path, m.text, t.range.clone(), why);
-                None
-            }
+        let sha256 = sha.to_ascii_lowercase();
+        if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+            self.problem(
+                "E0704",
+                m.path,
+                m.text,
+                t.range.clone(),
+                format!("`sha256` is 64 hex digits, not `{sha}`"),
+            );
+            return None;
         }
+        Some(Fetch { url, sha256, strip })
     }
 
     /// `[lib] root`: the source directory and the root module's file, if there is a library.

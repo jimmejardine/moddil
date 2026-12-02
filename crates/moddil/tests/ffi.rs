@@ -302,3 +302,56 @@ fn wasm_refuses_only_c_it_reaches() {
     assert!(!out.status.success(), "{stderr}");
     assert!(stderr.contains("calls C (`abs`)"), "{stderr}");
 }
+
+/// A mod's C code is fetched and built only when the program may call it (`ffi.c.1`): a mod whose
+/// `[c.fetch]` names an archive that is not there runs while its tests call only Moddil, and
+/// fails on the fetch once one calls its C.
+#[test]
+fn c_is_fetched_only_when_called() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("lazy-c");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("src")).expect("a directory");
+    std::fs::write(
+        dir.join("moddil.toml"),
+        "[mod]\nname = \"lazy\"\nedition = \"2027\"\ncapabilities = [\"unsafe\"]\n\n\
+         [c.fetch]\nurl = \"missing.tar.gz\"\n\
+         sha256 = \"0000000000000000000000000000000000000000000000000000000000000000\"\n\n\
+         [c]\nsources = [\"{src}/*.c\"]\n",
+    )
+    .expect("written");
+    let lib = |test: &str| {
+        format!(
+            "extern \"C\" {{\n    fn lazy_twice(x: int) -> int;\n}}\n\n\
+             pub fn native_twice(x: int) -> int {{\n    unsafe(\"reads nothing\") {{\n        \
+             lazy_twice(x)\n    }}\n}}\n\n\
+             pub fn portable_twice(x: int) -> int {{\n    x + x\n}}\n\n\
+             test \"twice\" {{\n    {test}(4)  // => 8\n}}\n"
+        )
+    };
+    let run = |interp: bool| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_moddil"));
+        c.arg("test");
+        if interp {
+            c.arg("--interp");
+        }
+        c.arg(&dir)
+            .env("MODDIL_CACHE", dir.join("cache"))
+            .output()
+            .expect("moddil runs")
+    };
+    std::fs::write(dir.join("src/lib.moddil"), lib("portable_twice")).expect("written");
+    for interp in [false, true] {
+        let out = run(interp);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success() && stdout.contains("1 passed"),
+            "{stdout}{stderr}"
+        );
+    }
+    std::fs::write(dir.join("src/lib.moddil"), lib("native_twice")).expect("written");
+    let out = run(false);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+    assert!(stderr.contains("missing.tar.gz"), "{stderr}");
+}

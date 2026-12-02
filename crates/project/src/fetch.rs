@@ -46,6 +46,13 @@ pub(crate) fn source(url: &str, sha256: &str, strip: &str) -> Result<PathBuf, St
     source_in(&cache_dir(), url, sha256, strip)
 }
 
+/// Where the source pinned by `sha256` is once fetched: its archive's directory `strip` in
+/// the cache. Nothing is fetched.
+pub(crate) fn root(sha256: &str, strip: &str) -> PathBuf {
+    let r = cache_dir().join("src").join(sha256.to_ascii_lowercase());
+    if strip.is_empty() { r } else { r.join(strip) }
+}
+
 /// [`source`], with the cache in `cache`.
 fn source_in(cache: &Path, url: &str, sha256: &str, strip: &str) -> Result<PathBuf, String> {
     let sha256 = sha256.to_ascii_lowercase();

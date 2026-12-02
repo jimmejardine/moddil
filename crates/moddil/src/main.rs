@@ -248,9 +248,20 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    // Loading fetched what the mods name: nothing more to do.
+    // Every mod's source, whether or not a program calls its C.
     if matches!(cli.command, Command::Fetch { .. }) {
-        let n = project.mods.iter().filter(|m| m.c.is_some()).count();
+        let mut n = 0;
+        for m in &project.mods {
+            let Some(c) = &m.c else { continue };
+            if c.fetch.is_none() {
+                continue;
+            }
+            if let Err(why) = c.fetched() {
+                eprintln!("moddil: fetching the C source of {}: {why}", m.name);
+                return ExitCode::FAILURE;
+            }
+            n += 1;
+        }
         println!(
             "fetched the C sources of {n} mod{}",
             if n == 1 { "" } else { "s" }
@@ -376,7 +387,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     // The mods' C code (`ffi.c.1`), built and loaded for the JIT and the interpreter.
-    let c = match c_code(&project, items) {
+    let c = match c_code(&db, program, &project, items) {
         Ok(c) => c,
         Err(why) => {
             eprintln!("moddil: building the C code: {why}");
@@ -492,12 +503,23 @@ fn main() -> ExitCode {
 /// system's temporary directory. A mod's shared library exports the C functions its own
 /// `extern "C"` blocks declare.
 fn c_code(
+    db: &Database,
+    program: Program,
     project: &moddil_project::Project,
     items: &ItemTree,
 ) -> Result<Vec<moddil_ffi::Built>, String> {
+    // Only the mods whose C the program may call: one it never calls is not fetched or built.
+    let reached: std::collections::HashSet<u32> = moddil_mir::reached_c(db, program)
+        .into_iter()
+        .map(|f| items.mod_of(items.fns[f as usize].module))
+        .collect();
     let mut out = Vec::new();
     for (i, m) in project.mods.iter().enumerate() {
         let Some(c) = &m.c else { continue };
+        if !reached.contains(&(i as u32)) {
+            continue;
+        }
+        let c = &c.fetched()?;
         let exports: Vec<String> = items
             .fns
             .iter()
