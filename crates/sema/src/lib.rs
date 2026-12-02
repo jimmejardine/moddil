@@ -90,6 +90,7 @@ pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
         out.extend(check::comptime::diagnostics(db, program));
         out.extend(check::placement::diagnostics(db, program));
         out.extend(check::contracts::diagnostics(db, program));
+        out.extend(check::linear::diagnostics(db, program));
         for owner in owners(db, program) {
             let ds = body(db, owner)
                 .diagnostics

@@ -1,0 +1,68 @@
+// covers: lin.consume.1, lin.cancel.1
+
+struct DbError {}
+
+linear struct Txn {
+    id: int,
+}
+
+impl Txn {
+    fn commit(self) -> int with fail(DbError) {
+        let Txn { id } = self;
+        id
+    }
+
+    fn rollback(self) -> int {
+        let Txn { id } = self;
+        -id
+    }
+}
+
+fn begin(id: int) -> Txn {
+    Txn { id }
+}
+
+// Never consumed.
+fn forgotten(id: int) -> int {  //~ E0318
+    let txn = begin(id);
+    1
+}
+
+// Consumed on one path only.
+fn one_path(id: int, keep: bool) -> int with fail(DbError) {  //~ E0318
+    let txn = begin(id);
+    if keep {
+        return txn.commit()?;
+    }
+    0
+}
+
+// An error leaves before it is consumed.
+fn early(id: int, other: int) -> int with fail(DbError) {
+    let txn = begin(id);
+    let a = begin(other).commit()?;  //~ E0318
+    txn.commit()? + a
+}
+
+// Made and discarded.
+fn discarded(id: int) {  //~ E0318
+    begin(id);
+}
+
+struct Pair {
+    a: Txn,
+    b: Txn,
+}
+
+// One field consumed, the other left.
+fn half(id: int) -> int {  //~ E0318
+    let p = Pair { a: begin(id), b: begin(id) };
+    p.a.rollback()
+}
+
+// Waiting while it is held: cancelled there, the task would drop it.
+fn careless(id: int) -> int with suspend, fail(DbError) {
+    let txn = begin(id);
+    yield_now();  //~ E0318
+    txn.commit()?
+}

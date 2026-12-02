@@ -10,6 +10,22 @@ use super::Machine;
 use super::patterns::Src;
 
 impl Machine<'_> {
+    /// Whether block `d` (an `errdefer`'s) names a variable whose value was moved out: a
+    /// linear value consumed already, which it would otherwise consume again (`lin.errdefer.1`).
+    fn names_a_moved(&self, d: &ast::Block) -> bool {
+        d.syntax()
+            .descendants()
+            .into_iter()
+            .filter(|n| n.kind() == K::PATH_EXPR)
+            .any(|n| {
+                let name = n.text().to_string();
+                self.memory.slot(name.trim()).is_some_and(|slot| {
+                    let p = self.memory.here(slot);
+                    self.memory.with(&p, |v| matches!(v, Value::Moved))
+                })
+            })
+    }
+
     /// A block. Leaving it in any way but a trap runs its `defer` blocks and drops its
     /// variables, in the reverse of the order they were reached (`stmt.defer.1`,
     /// `own.drop.1`). Leaving it with an error also runs its `errdefer` blocks, whose own
@@ -41,6 +57,11 @@ impl Machine<'_> {
                     let escaping = matches!(&result, Err(Flow::Escape(to, _))
                         if self.home != Some(*to) || self.closure_body);
                     if !escaping && !matches!(result, Err(Flow::Fail(..) | Flow::Unwind)) {
+                        continue;
+                    }
+                    // One that names a value consumed already has nothing to clean up
+                    // (`lin.errdefer.1`).
+                    if self.names_a_moved(d) {
                         continue;
                     }
                     match self.block(d) {

@@ -504,6 +504,19 @@ impl Checker<'_> {
                 return true;
             }
             self.require(inner.clone(), tr.clone(), range);
+            // A boxed `dyn` is dropped without its type being known, so a linear value cannot be
+            // one (`lin.forbid.1`).
+            if self.solver.is_linear(&inner) {
+                self.report(
+                    Code::E0319,
+                    range,
+                    format!(
+                        "`{inner}` is linear, so it cannot be a `dyn {}`: a `dyn` value is \
+                         dropped, not consumed",
+                        tr.name
+                    ),
+                );
+            }
             // A boxed anonymous impl owns what it captures (`expr.anon-impl.2`).
             if let Ty::Anon(a) = &inner
                 && a.owner == self.owner

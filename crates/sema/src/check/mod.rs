@@ -28,6 +28,7 @@ pub(crate) mod contracts;
 mod errors;
 mod exprs;
 mod finish;
+pub(crate) mod linear;
 mod needs;
 mod operators;
 mod patterns;

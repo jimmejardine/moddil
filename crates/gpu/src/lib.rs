@@ -1866,6 +1866,7 @@ impl<'l, 'a> FnLowering<'l, 'a> {
                 let n = self.len_of(place)?;
                 Some(self.wide_of_i32(n)?)
             }
+            Rvalue::Holds(_) => return Err("a linear value in a kernel".to_string()),
             // An `int` index is in bounds if its high word is 0 and its low below the length.
             Rvalue::InBounds(i, place) => {
                 let i = self.operand(i)?.ok_or("an index")?;

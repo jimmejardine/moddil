@@ -84,6 +84,7 @@ areas!(
     r#if,
     items,
     iteration,
+    linear,
     literals,
     logic,
     loops,

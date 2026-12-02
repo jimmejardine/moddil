@@ -264,6 +264,13 @@ impl Builder<'_> {
     /// are suppressed (`stmt.errdefer.1`).
     pub(super) fn run_errdefer(&mut self, body: ExprId) {
         let join = self.cfg.new_block();
+        // One that consumes a linear value runs only while each it names still holds its value:
+        // consumed already, there is nothing left to clean up (`lin.errdefer.1`).
+        for l in self.linear_locals_in(body) {
+            let t = self.temp(Ty::Bool);
+            self.cfg.assign(t, Rvalue::Holds(Place::local(l)));
+            self.cfg.branch(Operand::Copy(Place::local(t)), join);
+        }
         self.targets.push(Target::Suppress {
             join,
             depth: self.scopes.depth(),
@@ -272,6 +279,30 @@ impl Builder<'_> {
         self.eval_into(t, body);
         self.targets.pop();
         self.cfg.terminate_into(Terminator::Goto(join), join);
+    }
+
+    /// The locals of linear types that expression `body` names, each once.
+    fn linear_locals_in(&mut self, body: ExprId) -> Vec<Local> {
+        let within = self.hir.exprs[body].range;
+        let named: Vec<moddil_sema::hir::LocalId> = self
+            .hir
+            .exprs
+            .iter()
+            .filter(|(_, x)| x.range.start >= within.start && x.range.end <= within.end)
+            .filter_map(|(_, x)| match x.kind {
+                moddil_sema::hir::ExprKind::Local(l) => Some(l),
+                _ => None,
+            })
+            .collect();
+        let mut out = Vec::new();
+        for l in named {
+            let local = self.local(l);
+            let ty = self.cfg.local_ty(local);
+            if !out.contains(&local) && self.solver.is_linear(&ty) {
+                out.push(local);
+            }
+        }
+        out
     }
 
     /// Registers an `errdefer` block in the innermost scope.

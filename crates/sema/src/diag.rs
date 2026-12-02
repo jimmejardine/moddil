@@ -191,6 +191,10 @@ codes! {
     /// In a `with Alloc` block, a place the caller lent changed so that it could hold memory the
     /// block's allocator gives (`alloc.view.1`).
     E0317 = "lent place given an allocator's memory",
+    /// A linear value that may still hold a value where it would be dropped (`lin.consume.1`).
+    E0318 = "linear value not consumed",
+    /// A linear type made `Copy`, `Clone` or `Drop`, or coerced to `dyn` (`lin.forbid.1`).
+    E0319 = "linear type copied or dropped",
     /// A name used as a trait that is not one.
     E0401 = "not a trait",
     /// A type that does not implement a trait it must.

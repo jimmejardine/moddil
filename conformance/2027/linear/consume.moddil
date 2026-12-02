@@ -1,0 +1,80 @@
+// covers: lin.1, lin.consume.1, lin.errdefer.1
+
+#[derive(Debug, PartialEq)]
+struct DbError {
+    id: int,
+}
+
+// A transaction: committed or rolled back, never dropped.
+linear struct Txn {
+    id: int,
+}
+
+impl Txn {
+    fn commit(self) -> int with fail(DbError) {
+        let Txn { id } = self;
+        if id < 0 {
+            fail(DbError { id });
+        }
+        id
+    }
+
+    fn rollback(self) -> int {
+        let Txn { id } = self;
+        -id
+    }
+}
+
+fn begin(id: int) -> Txn {
+    Txn { id }
+}
+
+// Consumed on each path.
+fn either(id: int, keep: bool) -> int with fail(DbError) {
+    let txn = begin(id);
+    if keep { txn.commit()? } else { txn.rollback() }
+}
+
+// Moving it hands the duty on.
+fn handed(txn: Txn) -> Txn {
+    txn
+}
+
+// A struct holding linear values is linear; its fields are consumed one by one.
+struct Pair {
+    a: Txn,
+    b: Txn,
+}
+
+fn pair(id: int) -> int with fail(DbError) {
+    let p = Pair { a: begin(id), b: begin(id + 1) };
+    let x = p.a.rollback();
+    x + p.b.commit()?
+}
+
+// The `errdefer` consumes it on the paths that fail before the commit; past the commit it has
+// nothing left to consume, and does not run.
+fn guarded(id: int, first: int) -> int with fail(DbError) {
+    let txn = begin(id);
+    errdefer {
+        txn.rollback();
+    }
+    let checked = begin(first).commit()?;
+    txn.commit()? + checked
+}
+
+test "linear values consumed on every path" {
+    (either(4, true)?, either(4, false)?, handed(begin(2)).rollback(), pair(5)?)  // => (4, -4, -2, 1)
+}
+
+test "an errdefer consumes what is still there" {
+    let ok = guarded(3, 10)?;
+    let failed = try { guarded(3, -1)? } catch {
+        DbError(e) => e.id,
+    };
+    // The commit itself fails: it consumed the transaction, so the `errdefer` does not run.
+    let commit_failed = try { guarded(-3, 10)? } catch {
+        DbError(e) => e.id,
+    };
+    (ok, failed, commit_failed)  // => (13, -1, -3)
+}

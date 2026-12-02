@@ -580,6 +580,8 @@ pub struct AdtDef {
     /// The placements whose code may use it as an effect (`dist.placement.1`); empty for every
     /// placement.
     pub placements: Vec<Placement>,
+    /// Whether it is declared `linear` (`lin.1`): its values must be consumed, never dropped.
+    pub linear: bool,
 }
 
 /// A `dimension` item (`unit.dim.1`): a base dimension (`dimension Length;`), or a name for a

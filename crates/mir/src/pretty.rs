@@ -51,6 +51,7 @@ impl fmt::Display for Rvalue {
         match self {
             Rvalue::Use(a) => write!(f, "{a:?}"),
             Rvalue::Len(p) => write!(f, "Len({p:?})"),
+            Rvalue::Holds(p) => write!(f, "Holds({p:?})"),
             Rvalue::SpanOk(a, b, p) => write!(f, "SpanOk({a:?}, {b:?}, {p:?})"),
             Rvalue::Unsize(a, t) => write!(f, "Unsize({a:?}, {t:?})"),
             Rvalue::Widen(a, t) => write!(f, "Widen({a:?}, {t:?})"),
@@ -183,6 +184,7 @@ impl fmt::Debug for Body {
                         )?;
                     }
                     Statement::Read(p) => writeln!(f, "        read({p:?});")?,
+                    Statement::Destructure(p) => writeln!(f, "        destructure({p:?});")?,
                     Statement::StorageDead(l) => writeln!(f, "        StorageDead({l:?});")?,
                     Statement::Observe { range, value } => {
                         writeln!(f, "        observe({value:?}) @ {range:?};")?;

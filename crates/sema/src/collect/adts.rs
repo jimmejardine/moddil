@@ -72,15 +72,13 @@ impl Collector<'_> {
             py_export: false,
             shown: None,
             placements,
+            linear: node.token(K::LINEAR_KW).is_some(),
         });
     }
 
     pub(super) fn adt_fields(&mut self, i: usize, src: Src, node: &SyntaxNode) {
         self.unsupported_parts(src, node, true);
         let mut ds = Vec::new();
-        if let Some(t) = node.token(K::LINEAR_KW) {
-            ds.push(Diagnostic::unsupported(t.text_range(), "a `linear` struct"));
-        }
         let params = self.tree.adts[i].generics.params.clone();
         // Its type parameters' defaults (`generic.default.1`).
         let mut with_defaults = params.clone();

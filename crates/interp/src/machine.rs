@@ -282,7 +282,10 @@ impl<'a> Machine<'a> {
                 let v = self.stack.shown(self.stack.operand(value));
                 observer(self.stack.body().src.file().unwrap_or(0), *range, v);
             }
-            Statement::Read(_) | Statement::StorageDead(_) | Statement::AllocTaint { .. } => {}
+            Statement::Read(_)
+            | Statement::StorageDead(_)
+            | Statement::AllocTaint { .. }
+            | Statement::Destructure(_) => {}
         }
         None
     }
@@ -661,6 +664,11 @@ impl<'a> Machine<'a> {
             }
             Rvalue::Length(n) => Value::Int(self.dispatch.length(n, self.stack.type_args()) as i64),
             Rvalue::Len(p) => Value::Int(self.stack.len_of(p) as i64),
+            // A moved-out place holds nothing (`lin.errdefer.1`).
+            Rvalue::Holds(p) => {
+                let ptr = self.stack.resolve(p);
+                Value::Bool(!matches!(self.stack.peek(&ptr), Value::Empty))
+            }
             Rvalue::SpanOk(a, b, p) => {
                 let (a, b) = (
                     self.stack.operand(a).as_int(),

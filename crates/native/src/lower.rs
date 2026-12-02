@@ -3257,7 +3257,10 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 self.trap(*trap, *range)?;
                 self.b.switch_to_block(ok);
             }
-            Statement::Read(_) | Statement::StorageDead(_) | Statement::AllocTaint { .. } => {}
+            Statement::Read(_)
+            | Statement::StorageDead(_)
+            | Statement::AllocTaint { .. }
+            | Statement::Destructure(_) => {}
             Statement::Observe { range, value } => {
                 let ty = self.operand_ty(value)?;
                 let v = self.operand(value)?;
@@ -3450,6 +3453,20 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             Rvalue::Len(p) => {
                 let target = self.place(p)?;
                 let v = self.length(&target)?;
+                self.write(&dest, Val::Scalar(v))
+            }
+            // The place's drop flag, or its local's (`lin.errdefer.1`): set while it holds its
+            // value.
+            Rvalue::Holds(p) => {
+                let flag = self
+                    .flags
+                    .get(p)
+                    .or_else(|| self.flags.get(&Place::local(p.local)))
+                    .copied();
+                let v = match flag {
+                    Some(f) => self.b.use_var(f),
+                    None => self.b.ins().iconst(types::I8, 1),
+                };
                 self.write(&dest, Val::Scalar(v))
             }
             Rvalue::InBounds(i, p) => {

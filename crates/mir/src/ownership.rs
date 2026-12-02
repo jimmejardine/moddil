@@ -53,6 +53,12 @@ pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
                 owner.item(db),
                 crate::sized::dyn_args(db, owner),
             ));
+            // The linear values it may drop without consuming them (`lin.consume.1`).
+            out.extend(moddil_sema::in_file(
+                items,
+                owner.item(db),
+                crate::linear::unconsumed(db, owner),
+            ));
             // Its closures' bodies too.
             let hir = &moddil_sema::body(db, owner).body;
             for (e, x) in hir.exprs.iter() {
@@ -275,6 +281,34 @@ impl PlaceKey {
     }
 }
 
+/// What may have been moved, on the edge from `block` to `succ`: past a test that a place still
+/// holds its value (`Rvalue::Holds`, which guards an `errdefer` that consumes a linear value),
+/// on the edge it holds it, so the place and its parts have their values (`lin.errdefer.1`).
+fn held_on(block: &crate::BasicBlock, succ: crate::BlockId, m: &Moved) -> Moved {
+    let Terminator::SwitchBool {
+        cond: Operand::Copy(t),
+        then,
+        ..
+    } = &block.terminator
+    else {
+        return m.clone();
+    };
+    if *then != succ || !t.projection.is_empty() {
+        return m.clone();
+    }
+    let tested = block.statements.iter().rev().find_map(|st| match st {
+        Statement::Assign(d, Rvalue::Holds(p)) if d == t => Some(p),
+        _ => None,
+    });
+    let Some(p) = tested else {
+        return m.clone();
+    };
+    let k = PlaceKey::of(p);
+    let mut out = m.clone();
+    out.places.retain(|x| !k.contains(x));
+    out
+}
+
 /// The part of `p` before its first `Deref`: the local storage a use of `p` touches directly.
 fn direct(p: &Place) -> Place {
     let end = p
@@ -468,6 +502,7 @@ impl<'a> Checker<'a> {
             self.step_terminator(b, &mut h, &mut m, false);
             for succ in block.terminator.successors() {
                 let i = succ.index();
+                let m = held_on(block, succ, &m);
                 let changed = match (&mut holders_in[i], &mut moved_in[i]) {
                     (Some(hi), Some(mi)) => {
                         let mut changed = false;
@@ -480,7 +515,7 @@ impl<'a> Checker<'a> {
                     }
                     (hi, mi) => {
                         *hi = Some(h.clone());
-                        *mi = Some(m.clone());
+                        *mi = Some(m);
                         true
                     }
                 };
@@ -718,10 +753,12 @@ impl<'a> Checker<'a> {
                         flowing = self.flows(o, h);
                         self.operand(at, span, o, h, m, check);
                     }
+                    // `Holds` asks whether the place was moved out of: no use of its value.
                     Rvalue::Length(_)
                     | Rvalue::StaticRef(_)
                     | Rvalue::StaticBlock(_)
-                    | Rvalue::FnPtr(_) => {}
+                    | Rvalue::FnPtr(_)
+                    | Rvalue::Holds(_) => {}
                     Rvalue::SpanOk(a, b, p) => {
                         self.operand(at, span, a, h, m, check);
                         self.operand(at, span, b, h, m, check);
@@ -792,6 +829,8 @@ impl<'a> Checker<'a> {
                     self.access((at, span), p, Access::Read, h, m, None);
                 }
             }
+            // The linear check's marker: what moves the parts is checked where they move.
+            Statement::Destructure(_) => {}
             Statement::StorageDead(l) => {
                 if check {
                     self.storage_dead(at, *l, h);
@@ -1282,9 +1321,11 @@ fn rvalue_uses(r: &Rvalue, local: Local) -> bool {
         Rvalue::SpanOk(a, b, p) => uses(a) || uses(b) || p.local == local,
         Rvalue::Binary(_, a, b) | Rvalue::Overflows(_, a, b) => uses(a) || uses(b),
         Rvalue::Aggregate(_, ops) => ops.iter().any(uses),
-        Rvalue::Discriminant(p) | Rvalue::ErrorIs(p, _) | Rvalue::Ref(_, p) | Rvalue::Len(p) => {
-            p.local == local
-        }
+        Rvalue::Discriminant(p)
+        | Rvalue::ErrorIs(p, _)
+        | Rvalue::Ref(_, p)
+        | Rvalue::Len(p)
+        | Rvalue::Holds(p) => p.local == local,
     }
 }
 
@@ -1317,7 +1358,7 @@ fn uses_defs(stmt: Option<&Statement>, term: Option<&Terminator>) -> (Vec<Local>
                         op(a, &mut uses);
                         uses.push(p.local);
                     }
-                    Rvalue::Len(p) => uses.push(p.local),
+                    Rvalue::Len(p) | Rvalue::Holds(p) => uses.push(p.local),
                     Rvalue::SpanOk(a, b, p) => {
                         op(a, &mut uses);
                         op(b, &mut uses);
@@ -1344,6 +1385,7 @@ fn uses_defs(stmt: Option<&Statement>, term: Option<&Terminator>) -> (Vec<Local>
             Statement::AllocTaint { from, .. } => uses.push(*from),
             Statement::Read(p) => uses.push(p.local),
             Statement::StorageDead(l) => def = Some(*l),
+            Statement::Destructure(_) => {}
         }
     }
     if let Some(t) = term {

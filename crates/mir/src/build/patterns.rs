@@ -4,7 +4,7 @@ use moddil_sema::hir::{PatId, PatKind};
 use moddil_sema::{Ty, tuple_positions};
 
 use super::Builder;
-use crate::{BinOp, BlockId, Const, Local, Operand, Place, Rvalue, Terminator};
+use crate::{BinOp, BlockId, Const, Local, Operand, Place, Rvalue, Statement, Terminator};
 
 /// A binding a pattern makes once it has matched: the local, its value, and the place it moves
 /// out of, if it does.
@@ -273,6 +273,11 @@ impl Builder<'_> {
                 } else {
                     place.clone()
                 };
+                // A linear value taken apart is consumed, past its tests (`lin.consume.1`).
+                let ty = self.cfg.place_ty(self.items, place);
+                if self.solver.is_linear(&ty) {
+                    self.cfg.push(Statement::Destructure(place.clone()));
+                }
                 for (i, s) in fields {
                     self.test_pat(s, &inner.field(i), fail);
                 }

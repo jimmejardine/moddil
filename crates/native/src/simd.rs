@@ -94,6 +94,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                             | Rvalue::Ref(_, q)
                             | Rvalue::InBounds(_, q)
                             | Rvalue::Len(q)
+                            | Rvalue::Holds(q)
                             | Rvalue::SpanOk(_, _, q) => {
                                 bad.insert(q.local.index());
                             }
@@ -110,7 +111,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     Statement::Read(p) | Statement::AllocTaint { place: p, .. } => {
                         bad.insert(p.local.index());
                     }
-                    Statement::StorageDead(_) => {}
+                    Statement::StorageDead(_) | Statement::Destructure(_) => {}
                 }
             }
             match &bb.terminator {

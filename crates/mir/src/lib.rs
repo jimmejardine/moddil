@@ -17,6 +17,7 @@ use moddil_syntax::TextRange;
 
 mod build;
 mod convert;
+mod linear;
 mod ownership;
 mod pretty;
 mod sized;
@@ -298,6 +299,9 @@ pub enum Statement {
     Read(Place),
     /// The local's storage ends: it leaves scope, so nothing may borrow it any more.
     StorageDead(Local),
+    /// A pattern takes apart the linear value at `place` (`let Txn { id } = self`): the value is
+    /// consumed, and its fields are what is left to move (`lin.consume.1`). It runs nothing.
+    Destructure(Place),
     /// Reports a value to the test harness: an expression followed by a `// =>` expectation.
     Observe {
         /// The expression observed.
@@ -373,6 +377,9 @@ pub enum Rvalue {
     InBounds(Operand, Place),
     /// The length of the array or slice at the place, as an `int`.
     Len(Place),
+    /// Whether `place` still holds its value, not moved out of: what guards an `errdefer` that
+    /// consumes a linear value, which runs only while the value is there (`lin.errdefer.1`).
+    Holds(Place),
     /// Whether `from..to` is a part of the array or slice at the place: `0 <= from <= to <= len`.
     SpanOk(Operand, Operand, Place),
     /// A borrow of the value of the const item a call of `callee` (of no arguments) gives:

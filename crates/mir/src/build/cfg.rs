@@ -97,6 +97,7 @@ impl Cfg {
             | Rvalue::ErrorIs(..)
             | Rvalue::Ref(..)
             | Rvalue::Len(_)
+            | Rvalue::Holds(_)
             | Rvalue::Length(_)
             | Rvalue::StaticRef(_)
             | Rvalue::StaticBlock(_)

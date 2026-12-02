@@ -1006,6 +1006,46 @@ impl<'a> Solver<'a> {
         matches!(self.implements(ty, &copy), Answer::Yes(_))
     }
 
+    /// Whether `ty` is linear (`lin.1`): a `linear struct`, or a type holding a value of one (a
+    /// field, an element, a type argument it holds, a closure's capture). A type parameter is not:
+    /// what generic code may do with one is found from its body.
+    pub fn is_linear(&mut self, ty: &Ty) -> bool {
+        let ty = self.deep(ty);
+        self.is_linear_inner(&ty, 0)
+    }
+
+    fn is_linear_inner(&mut self, ty: &Ty, depth: u32) -> bool {
+        if depth > 16 {
+            return false;
+        }
+        match ty {
+            Ty::Array(t, _) | Ty::Quantity(t, _) => self.is_linear_inner(t, depth + 1),
+            Ty::Refined(..) => {
+                let base = self.tree.base(ty);
+                self.is_linear_inner(&base, depth + 1)
+            }
+            Ty::Errors(ts) | Ty::Tuple(ts) => ts.iter().any(|t| self.is_linear_inner(t, depth + 1)),
+            Ty::Closure(c) => c
+                .captures
+                .iter()
+                .any(|t| self.is_linear_inner(t, depth + 1)),
+            Ty::Adt(a, _, args) => {
+                let def = &self.tree.adts[*a as usize];
+                if def.linear {
+                    return true;
+                }
+                let fields: Vec<Ty> = def
+                    .variants
+                    .iter()
+                    .flat_map(|v| &v.fields)
+                    .map(|f| f.ty.subst(args))
+                    .collect();
+                fields.iter().any(|t| self.is_linear_inner(t, depth + 1))
+            }
+            _ => false,
+        }
+    }
+
     /// Whether dropping a value of `ty` may run code: it has a destructor, or contains a value
     /// that has one, or its type is not known here (a type parameter).
     pub fn needs_drop(&mut self, ty: &Ty) -> bool {
@@ -1058,7 +1098,9 @@ impl<'a> Solver<'a> {
                 .any(|(_, t)| self.needs_drop_inner(t, depth + 1)),
             Ty::Tuple(ts) => ts.iter().any(|t| self.needs_drop_inner(t, depth + 1)),
             Ty::Adt(a, _, args) => {
-                if self.tree.has_drop_impl(*a) {
+                // A linear value is never dropped, but where one would be is where the checker
+                // looks (`lin.consume.1`).
+                if self.tree.has_drop_impl(*a) || self.tree.adts[*a as usize].linear {
                     return true;
                 }
                 let def = &self.tree.adts[*a as usize];
