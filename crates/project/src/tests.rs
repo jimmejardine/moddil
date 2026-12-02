@@ -105,3 +105,116 @@ fn a_mod_may_give_its_version() {
     assert!(problems.iter().any(|p| p.message.contains("three numbers")));
     let _ = fs::remove_dir_all(&bad);
 }
+
+/// A manifest with `[[c]]` parts (`ffi.c.1`), its other files, and what `load` makes of it.
+fn c_manifest(
+    name: &str,
+    parts: &str,
+    files: &[(&str, &str)],
+) -> (PathBuf, Result<Project, Vec<Problem>>) {
+    let mut all = vec![(
+        "moddil.toml",
+        format!("[mod]\nname = \"m\"\nedition = \"2027\"\ncapabilities = [\"unsafe\"]\n\n{parts}"),
+    )];
+    all.extend(files.iter().map(|(p, t)| (*p, (*t).to_string())));
+    let all: Vec<(&str, &str)> = all.iter().map(|(p, t)| (*p, t.as_str())).collect();
+    let dir = tree(name, &all);
+    let loaded = load(&dir);
+    (dir, loaded)
+}
+
+#[test]
+fn c_parts_each_have_an_origin_and_a_way_to_build() {
+    let (dir, loaded) = c_manifest(
+        "c-parts",
+        "[[c]]\nname = \"lib\"\nurl = \"https://example.com/lib.tar.gz\"\n\
+         sha256 = \"9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23\"\n\
+         strip = \"lib-1.0\"\nbuild = \"cmake\"\noptions = [\"X=1\"]\nlink = [\"lib\"]\n\n\
+         [[c]]\nname = \"vendored\"\npath = \"third_party/v\"\nsources = [\"*.c\"]\n\n\
+         [[c]]\nname = \"shim\"\nsources = [\"c/shim.c\"]\ninclude = [\"{lib}/include\", \"{vendored}\"]\n\
+         defines = [\"N=2\"]\nlibs = [\"m\"]\n",
+        &[
+            ("third_party/v/a.c", "int a;\n"),
+            ("third_party/v/b.c", "int b;\n"),
+            ("c/shim.c", "int s;\n"),
+            ("src/lib.moddil", ""),
+        ],
+    );
+    let project = loaded.expect("loads");
+    let c = &project.mods[0].c;
+    assert_eq!(c.len(), 3);
+    // Fetched: nothing is downloaded until it is built; its root is where the cache keeps it.
+    assert_eq!(
+        c[0].pin(),
+        Some("9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23")
+    );
+    let lib_root = c[0].origin.root();
+    assert!(lib_root.ends_with("lib-1.0"));
+    assert!(
+        matches!(&c[0].build, Build::CMake { dir, options, .. } if *dir == lib_root && options == &["X=1"])
+    );
+    // Vendored: its sources found in its directory.
+    assert!(matches!(&c[1].origin, Origin::Dir(d) if d.ends_with("third_party/v")));
+    let fetched = c[1].fetched().expect("its files are there");
+    assert!(matches!(&fetched.build, Build::Sources { sources, .. } if sources.len() == 2));
+    // The mod's own, naming the others' roots.
+    let Build::Sources {
+        include, defines, ..
+    } = &c[2].build
+    else {
+        panic!("a sources part");
+    };
+    assert_eq!(include[0], lib_root.join("include"));
+    assert!(include[1].ends_with("third_party/v"));
+    assert_eq!(defines, &["N=2"]);
+    assert_eq!(c[2].libs, ["m"]);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn c_parts_that_are_wrong_are_problems() {
+    let cases = [
+        (
+            "dup",
+            "[[c]]\nname = \"a\"\nsources = [\"a.c\"]\n\n[[c]]\nname = \"a\"\nsources = [\"a.c\"]\n",
+            "two `[[c]]` parts are named `a`",
+        ),
+        (
+            "unknown",
+            "[[c]]\nname = \"a\"\nsources = [\"a.c\"]\ninclude = [\"{b}/include\"]\n",
+            "there is no earlier part `b`",
+        ),
+        (
+            "two-ways",
+            "[[c]]\nname = \"a\"\nsources = [\"a.c\"]\nbuild = \"cmake\"\n",
+            "is made one way",
+        ),
+        ("no-name", "[[c]]\nsources = [\"a.c\"]\n", "has a `name`"),
+        (
+            "missing",
+            "[[c]]\nname = \"a\"\nsources = [\"nope.c\"]\n",
+            "there is no file",
+        ),
+        ("old", "[c]\nsources = [\"a.c\"]\n", "each a `[[c]]` table"),
+        (
+            "no-sha",
+            "[[c]]\nname = \"a\"\nurl = \"https://example.com/a.tar.gz\"\nsources = [\"a.c\"]\n",
+            "without its `sha256`",
+        ),
+    ];
+    for (name, parts, want) in cases {
+        let (dir, loaded) = c_manifest(
+            &format!("c-bad-{name}"),
+            parts,
+            &[("a.c", "int a;\n"), ("src/lib.moddil", "")],
+        );
+        let problems = loaded.expect_err(name);
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.code == "E0704" && p.message.contains(want)),
+            "{name}: {problems:?}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

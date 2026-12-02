@@ -1,30 +1,51 @@
-//! A mod's C sources, compiled by the system's C compiler (the `cc` crate) into a static library
-//! and a shared one, cached under a directory keyed by everything that went into them.
+//! A mod's C code (`ffi.c.1`), as a list of parts, each made into static libraries: compiled from
+//! its sources by the system's C compiler (the `cc` crate), built by its own CMake, or built
+//! already. The shared library the JIT and the MIR interpreter load is linked from all of them.
+//! Everything is cached under a directory keyed by what went into it.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// A mod's C code, as its manifest's `[c]` table gives it.
+/// A mod's C code: its parts, built in order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CSpec {
-    /// The source files.
-    pub sources: Vec<PathBuf>,
-    /// The directories headers are found in.
-    pub include: Vec<PathBuf>,
-    /// The preprocessor definitions: a name, and its value if it has one.
-    pub defines: Vec<(String, Option<String>)>,
-    /// The system libraries the code needs, linked by name (`m`, `pthread`).
-    pub libs: Vec<String>,
+    /// Its parts.
+    pub parts: Vec<Part>,
     /// Whether to make the shared library too (the JIT's and the interpreter's), not only the
-    /// static one.
+    /// static ones.
     pub shared: bool,
-    /// Static libraries built already, linked in too.
-    pub static_libs: Vec<PathBuf>,
-    /// A CMake project built with its own `CMakeLists.txt`, whose static libraries are linked in.
-    pub cmake: Option<CMake>,
 }
 
-/// A CMake project to build (`[c.cmake]`).
+/// One part of a mod's C code (`[[c]]`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Part {
+    /// Its name, unique in the mod: part of its libraries' names.
+    pub name: String,
+    /// How it is made into static libraries.
+    pub kind: PartKind,
+    /// The system libraries it needs, linked by name (`m`, `pthread`).
+    pub libs: Vec<String>,
+}
+
+/// How a part is made into static libraries.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PartKind {
+    /// Compiled by moddil from its sources.
+    Sources {
+        /// The source files.
+        sources: Vec<PathBuf>,
+        /// The directories headers are found in.
+        include: Vec<PathBuf>,
+        /// The preprocessor definitions: a name, and its value if it has one.
+        defines: Vec<(String, Option<String>)>,
+    },
+    /// Built by its own CMake.
+    CMake(CMake),
+    /// Built already: the static libraries.
+    Prebuilt(Vec<PathBuf>),
+}
+
+/// A CMake project to build.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CMake {
     /// Where its `CMakeLists.txt` is.
@@ -43,13 +64,11 @@ pub struct CMake {
 /// What [`build`] makes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Built {
-    /// The static library of the mod's own sources, for `moddil build` to link.
-    pub static_lib: PathBuf,
-    /// The other static libraries linked with it: prebuilt ones, and those a CMake project made.
-    pub more_libs: Vec<PathBuf>,
-    /// The shared library, for the JIT and the MIR interpreter to load.
+    /// The static libraries of every part, in order, for `moddil build` to link.
+    pub static_libs: Vec<PathBuf>,
+    /// The shared library, for the JIT and the MIR interpreter to load (if asked for).
     pub shared_lib: PathBuf,
-    /// The system libraries to link with it.
+    /// The system libraries to link with them.
     pub libs: Vec<String>,
 }
 
@@ -63,33 +82,188 @@ fn fnv(h: &mut u64, bytes: &[u8]) {
     }
 }
 
-/// Builds `spec` as the library `name` under `out` (a cache: built again only when the sources,
-/// the flags or the exported symbols change). `exports` are the symbols the shared library must
-/// export (Windows exports only those named).
+/// Builds `spec`, mod `name`'s C code, under `out` (a cache: each part built again only when what
+/// went into it changes). `exports` are the symbols the shared library must export (Windows
+/// exports only those named).
 ///
 /// # Errors
 ///
-/// A source that cannot be read, or what the C compiler or the linker reported.
+/// A source that cannot be read, or what the C compiler, CMake or the linker reported.
 pub fn build(spec: &CSpec, name: &str, out: &Path, exports: &[String]) -> Result<Built, String> {
-    // The libraries built already, and a CMake project's: linked in, and part of the key.
-    let mut more_libs = spec.static_libs.clone();
-    if let Some(cm) = &spec.cmake {
-        more_libs.extend(cmake(cm, name, out)?);
+    let mut static_libs: Vec<PathBuf> = Vec::new();
+    // The libraries to put whole into the shared library on Windows: the compiled parts', whose
+    // every object was in it before, not a CMake project's, of which the exports are enough.
+    let mut whole: Vec<PathBuf> = Vec::new();
+    let mut libs: Vec<String> = Vec::new();
+    for part in &spec.parts {
+        let pname = format!("{name}_{}", file_safe(&part.name));
+        match &part.kind {
+            PartKind::Sources {
+                sources,
+                include,
+                defines,
+            } => {
+                let lib = compile(sources, include, defines, &pname, out)?;
+                whole.push(lib.clone());
+                static_libs.push(lib);
+            }
+            PartKind::CMake(cm) => static_libs.extend(cmake(cm, &pname, out)?),
+            PartKind::Prebuilt(files) => static_libs.extend(files.iter().cloned()),
+        }
+        for l in &part.libs {
+            if !libs.contains(l) {
+                libs.push(l.clone());
+            }
+        }
     }
+    let windows = TARGET.contains("windows");
+    let shared_name = if windows {
+        format!("{name}.dll")
+    } else if TARGET.contains("apple") {
+        format!("lib{name}.dylib")
+    } else {
+        format!("lib{name}.so")
+    };
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     // The cache's own version: a change to how libraries are made rebuilds them.
-    fnv(&mut h, b"moddil-ffi 3");
+    fnv(&mut h, b"moddil-ffi 4");
     fnv(&mut h, TARGET.as_bytes());
-    for l in &more_libs {
+    for l in &static_libs {
         fnv(&mut h, l.to_string_lossy().as_bytes());
         fnv(&mut h, &stamp(l).to_le_bytes());
     }
-    for s in &spec.sources {
+    for l in &libs {
+        fnv(&mut h, l.as_bytes());
+    }
+    for e in exports {
+        fnv(&mut h, e.as_bytes());
+    }
+    let done = out.join(format!("{name}-{h:016x}"));
+    let built = Built {
+        static_libs: static_libs.clone(),
+        shared_lib: done.join(&shared_name),
+        libs: libs.clone(),
+    };
+    if !spec.shared || built.shared_lib.exists() {
+        return Ok(built);
+    }
+    // Built in a directory of this process's own, then moved into place: two runs building the
+    // same code at once (tests do) do not write over each other.
+    let dir = out.join(format!("{name}-{h:016x}.{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
+    if windows {
+        let link = cc::windows_registry::find_tool(TARGET, "link.exe")
+            .ok_or("MSVC's link.exe (install Visual Studio's C++ build tools)")?;
+        let mut c = link.to_command();
+        c.arg("/NOLOGO")
+            .arg("/DLL")
+            .arg(format!("/OUT:{}", dir.join(&shared_name).display()))
+            .arg(format!(
+                "/IMPLIB:{}",
+                dir.join(format!("{name}-dll.lib")).display()
+            ));
+        for l in &static_libs {
+            if whole.contains(l) {
+                c.arg(format!("/WHOLEARCHIVE:{}", l.display()));
+            } else {
+                c.arg(l);
+            }
+        }
+        for e in exports {
+            c.arg(format!("/EXPORT:{e}"));
+        }
+        for l in &libs {
+            c.arg(format!("{l}.lib"));
+        }
+        run(c, "link.exe")?;
+    } else {
+        let tool = cc_build(&dir)
+            .try_get_compiler()
+            .map_err(|e| e.to_string())?;
+        let mut c = tool.to_command();
+        if TARGET.contains("apple") {
+            c.args(["-dynamiclib", "-undefined", "dynamic_lookup"]);
+            // Every member of the libraries, so each C function is in it whether or not the
+            // mod's own code calls it.
+            for l in &static_libs {
+                c.arg(format!("-Wl,-force_load,{}", l.display()));
+            }
+        } else {
+            c.arg("-shared")
+                .arg("-Wl,--whole-archive")
+                .args(&static_libs)
+                .arg("-Wl,--no-whole-archive");
+        }
+        c.arg("-o").arg(dir.join(&shared_name));
+        for l in &libs {
+            c.arg(format!("-l{l}"));
+        }
+        run(c, "linking the shared library")?;
+    }
+    // Into place; if another run got there first, its copy is the same, and is kept.
+    if std::fs::rename(&dir, &done).is_err() {
+        let _ = std::fs::remove_dir_all(&dir);
+        if !built.shared_lib.exists() {
+            return Err(format!("moving the built C code to {}", done.display()));
+        }
+    }
+    Ok(built)
+}
+
+/// `name` with each character other than a letter or a digit made `_`, for a file's name.
+fn file_safe(name: &str) -> String {
+    name.chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect()
+}
+
+/// A `cc` build for the target, writing under `dir`.
+fn cc_build(dir: &Path) -> cc::Build {
+    let mut cc = cc::Build::new();
+    cc.target(TARGET)
+        .host(TARGET)
+        .opt_level(2)
+        .debug(false)
+        .out_dir(dir)
+        .cargo_metadata(false)
+        .warnings(false)
+        .pic(true);
+    cc
+}
+
+/// Runs `c`; what it reported if it failed.
+fn run(mut c: Command, what: &str) -> Result<(), String> {
+    let o = c.output().map_err(|e| format!("{what}: {e}"))?;
+    if o.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{what} failed:\n{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        ))
+    }
+}
+
+/// Compiles `sources` into the static library `name` under `out`, cached by the sources, the
+/// headers in `include` and the definitions: its path.
+fn compile(
+    sources: &[PathBuf],
+    include: &[PathBuf],
+    defines: &[(String, Option<String>)],
+    name: &str,
+    out: &Path,
+) -> Result<PathBuf, String> {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    fnv(&mut h, b"moddil-cc 1");
+    fnv(&mut h, TARGET.as_bytes());
+    for s in sources {
         let text = std::fs::read(s).map_err(|e| format!("reading {}: {e}", s.display()))?;
         fnv(&mut h, s.to_string_lossy().as_bytes());
         fnv(&mut h, &text);
     }
-    for i in &spec.include {
+    for i in include {
         fnv(&mut h, i.to_string_lossy().as_bytes());
         // A header's change rebuilds too.
         if let Ok(rd) = std::fs::read_dir(i) {
@@ -103,142 +277,50 @@ pub fn build(spec: &CSpec, name: &str, out: &Path, exports: &[String]) -> Result
             }
         }
     }
-    for (k, v) in &spec.defines {
+    for (k, v) in defines {
         fnv(&mut h, k.as_bytes());
         fnv(&mut h, v.as_deref().unwrap_or("").as_bytes());
     }
-    for e in exports {
-        fnv(&mut h, e.as_bytes());
-    }
-    fnv(&mut h, &[u8::from(spec.shared)]);
-    let done = out.join(format!("{name}-{h:016x}"));
-    // Built in a directory of this process's own, then moved into place: two runs building the
-    // same code at once (tests do) do not write over each other.
-    let dir = out.join(format!("{name}-{h:016x}.{}", std::process::id()));
-    let windows = TARGET.contains("windows");
-    let (static_name, shared_name) = if windows {
-        (format!("{name}.lib"), format!("{name}.dll"))
-    } else if TARGET.contains("apple") {
-        (format!("lib{name}.a"), format!("lib{name}.dylib"))
+    let file = if TARGET.contains("windows") {
+        format!("{name}.lib")
     } else {
-        (format!("lib{name}.a"), format!("lib{name}.so"))
+        format!("lib{name}.a")
     };
-    let built = Built {
-        static_lib: done.join(&static_name),
-        more_libs: more_libs.clone(),
-        shared_lib: done.join(&shared_name),
-        libs: spec.libs.clone(),
-    };
-    if built.static_lib.exists() && (built.shared_lib.exists() || !spec.shared) {
-        return Ok(built);
+    let done = out.join(format!("{name}-{h:016x}"));
+    if done.join(&file).is_file() {
+        return Ok(done.join(&file));
     }
+    let dir = out.join(format!("{name}-{h:016x}.{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
-    // A mod whose C code is all in libraries still has a library of its own: of one stub.
-    let mut sources = spec.sources.clone();
-    if sources.is_empty() {
-        let stub = dir.join("moddil_stub.c");
-        std::fs::write(&stub, format!("int moddil_stub_{h:016x};\n"))
-            .map_err(|e| format!("writing {}: {e}", stub.display()))?;
-        sources.push(stub);
-    }
-    let mut cc = cc::Build::new();
-    cc.target(TARGET)
-        .host(TARGET)
-        .opt_level(2)
-        .debug(false)
-        .out_dir(&dir)
-        .cargo_metadata(false)
-        .warnings(false)
-        .pic(true)
-        .files(&sources)
-        .includes(&spec.include);
-    for (k, v) in &spec.defines {
+    let mut cc = cc_build(&dir);
+    cc.files(sources).includes(include);
+    for (k, v) in defines {
         cc.define(k, v.as_deref());
     }
     let objects = cc
         .try_compile_intermediates()
         .map_err(|e| format!("compiling the C sources: {e}"))?;
-    let tool = cc.try_get_compiler().map_err(|e| e.to_string())?;
-    let run = |mut c: Command, what: &str| -> Result<(), String> {
-        let o = c.output().map_err(|e| format!("{what}: {e}"))?;
-        if o.status.success() {
-            Ok(())
-        } else {
-            Err(format!(
-                "{what} failed:\n{}{}",
-                String::from_utf8_lossy(&o.stdout),
-                String::from_utf8_lossy(&o.stderr)
-            ))
-        }
-    };
-    if windows {
+    if TARGET.contains("windows") {
         let lib = cc::windows_registry::find_tool(TARGET, "lib.exe")
             .ok_or("MSVC's lib.exe (install Visual Studio's C++ build tools)")?;
         let mut c = lib.to_command();
         c.arg("/NOLOGO")
-            .arg(format!("/OUT:{}", dir.join(&static_name).display()))
+            .arg(format!("/OUT:{}", dir.join(&file).display()))
             .args(&objects);
         run(c, "lib.exe")?;
     } else {
         let mut c = Command::new("ar");
-        c.arg("crs").arg(dir.join(&static_name)).args(&objects);
+        c.arg("crs").arg(dir.join(&file)).args(&objects);
         run(c, "ar")?;
     }
-    if spec.shared && windows {
-        let link = cc::windows_registry::find_tool(TARGET, "link.exe")
-            .ok_or("MSVC's link.exe (install Visual Studio's C++ build tools)")?;
-        let mut c = link.to_command();
-        c.arg("/NOLOGO")
-            .arg("/DLL")
-            .arg(format!("/OUT:{}", dir.join(&shared_name).display()))
-            // Its import library apart from the static one, which has the same name otherwise.
-            .arg(format!(
-                "/IMPLIB:{}",
-                dir.join(format!("{name}-dll.lib")).display()
-            ))
-            .args(&objects)
-            .args(&more_libs);
-        for e in exports {
-            c.arg(format!("/EXPORT:{e}"));
-        }
-        for l in &spec.libs {
-            c.arg(format!("{l}.lib"));
-        }
-        run(c, "link.exe")?;
-    } else if spec.shared {
-        let mut c = tool.to_command();
-        if TARGET.contains("apple") {
-            c.args(["-dynamiclib", "-undefined", "dynamic_lookup"]);
-        } else {
-            c.arg("-shared");
-        }
-        c.args(&objects);
-        // Every member of the libraries, so each C function is in it whether or not the mod's
-        // own code calls it.
-        if TARGET.contains("apple") {
-            for l in &more_libs {
-                c.arg(format!("-Wl,-force_load,{}", l.display()));
-            }
-        } else if !more_libs.is_empty() {
-            c.arg("-Wl,--whole-archive")
-                .args(&more_libs)
-                .arg("-Wl,--no-whole-archive");
-        }
-        c.arg("-o").arg(dir.join(&shared_name));
-        for l in &spec.libs {
-            c.arg(format!("-l{l}"));
-        }
-        run(c, "linking the shared library")?;
-    }
-    // Into place; if another run got there first, its copy is the same, and is kept.
     if std::fs::rename(&dir, &done).is_err() {
         let _ = std::fs::remove_dir_all(&dir);
-        if !(built.static_lib.exists() && (built.shared_lib.exists() || !spec.shared)) {
-            return Err(format!("moving the built C code to {}", done.display()));
+        if !done.join(&file).is_file() {
+            return Err(format!("moving the compiled C code to {}", done.display()));
         }
     }
-    Ok(built)
+    Ok(done.join(&file))
 }
 
 /// When the file at `p` last changed, in seconds, or 0: what says a library built elsewhere

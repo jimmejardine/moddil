@@ -1,6 +1,7 @@
-# zlib from Moddil (`reference/2027/interop.md`): the C library, fetched from its release (zlib
-# 1.3.1, under its own licence) and pinned by its SHA-256 (`ffi.c.fetch.1`), compiled with the
-# mod by the system's C compiler, with a shim of our own.
+# zlib from Moddil (`reference/2027/interop.md`): its C code in two parts (`ffi.c.1`). zlib
+# itself, fetched from its release (zlib 1.3.1, under its own licence) and pinned by its SHA-256,
+# and a shim of our own, which finds zlib's headers through `{zlib}`; both compiled by the
+# system's C compiler.
 [mod]
 name = "zlib"
 edition = "2027"
@@ -9,11 +10,14 @@ capabilities = ["unsafe"]
 [[exe]]
 main = "src/main.moddil"
 
-[c.fetch]
+[[c]]
+name = "zlib"
 url = "https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz"
 sha256 = "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23"
 strip = "zlib-1.3.1"
+sources = ["adler32.c", "compress.c", "crc32.c", "deflate.c", "infback.c", "inffast.c", "inflate.c", "inftrees.c", "trees.c", "uncompr.c", "zutil.c"]
 
-[c]
-sources = ["{src}/adler32.c", "{src}/compress.c", "{src}/crc32.c", "{src}/deflate.c", "{src}/infback.c", "{src}/inffast.c", "{src}/inflate.c", "{src}/inftrees.c", "{src}/trees.c", "{src}/uncompr.c", "{src}/zutil.c", "c/moddil_shim.c"]
-include = ["{src}"]
+[[c]]
+name = "shim"
+sources = ["c/moddil_shim.c"]
+include = ["{zlib}"]

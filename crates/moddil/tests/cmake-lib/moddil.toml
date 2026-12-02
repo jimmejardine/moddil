@@ -1,15 +1,23 @@
-# A mod calling a small C library that CMake builds (`ffi.c.1`): its own `CMakeLists.txt`, run by
-# moddil into the cache; `geometry` is linked in, `unused` is never built.
+# A mod calling a small C library that CMake builds (`ffi.c.1`), and a shim of its own over it:
+# two parts. CMake runs the library's own `CMakeLists.txt` into the cache; `geometry` is linked
+# in, `unused` is never built. The shim finds the library's header through `{geometry}`.
 [mod]
 name = "cmake_lib"
 edition = "2027"
 capabilities = ["unsafe"]
 
-[c.cmake]
-dir = "geometry"
+[[c]]
+name = "geometry"
+path = "geometry"
+build = "cmake"
 options = ["GEOMETRY_SCALE=3"]
 targets = ["geometry"]
 link = ["geometry"]
+
+[[c]]
+name = "shim"
+sources = ["c/shim.c"]
+include = ["{geometry}"]
 
 [[exe]]
 main = "src/main.moddil"

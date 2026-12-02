@@ -6,5 +6,6 @@ name = "cabi"
 edition = "2027"
 capabilities = ["unsafe"]
 
-[c]
+[[c]]
+name = "shapes"
 sources = ["c/shapes.c"]

@@ -4,8 +4,8 @@
 FIPS 140-3 validated), as a Moddil mod: the C library and safe functions over it.
 `moddil.com/crypto` builds its typed API on these.
 
-- **The C library** is not in the repository. The manifest's `[c.fetch]` pins a release archive
-  by its SHA-256, and `[c.cmake]` builds it with aws-lc's own `CMakeLists.txt`, without assembly
+- **The C library** is not in the repository. The manifest's `aws-lc` part (`[[c]]`) pins a release
+  archive by its SHA-256 and builds it with aws-lc's own `CMakeLists.txt`, without assembly
   (`OPENSSL_NO_ASM`), so CMake and a C compiler are all it needs ([`ffi.c.1`](../../reference/2027/interop.md)).
   It is fetched and built into moddil's cache the first time a program calls it, once per
   machine; a program that never calls it does not fetch it.

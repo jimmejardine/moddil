@@ -101,23 +101,32 @@ which can be set if they are numbers or `bool`. A method taking `self` by value 
 instance's value, as a move does: the instance has none after the call, and using it is
 `ValueError`. Structs cross to and from functions by `&`, `&mut`, or by value (cloned).
 
-**ffi.c.1** A mod's manifest may have a `[c]` table, the C code compiled with it by the system's
-C compiler: `sources` (files, or `dir/*.c` for every `.c` file in `dir`), `include` (header
-directories), `defines` (`NAME` or `NAME=value`) and `libs` (system libraries, by name). Its paths
-are the manifest's directory's. A run of the mod's code (native, or on the MIR interpreter) has
-the code loaded; `moddil build` links it in. A `[c.fetch]` table names a C library's source that is
-not in the repository: a `.tar.gz` archive's `url` (`https://`, `http://`, `file://`, or a path
-beside the manifest), its `sha256`, which must match, and `strip`, the archive's top directory.
-The first build fetches and unpacks it into the per-user cache (`MODDIL_CACHE`, else the system's
-cache directory), and `{src}` at the start of a `[c]` path names its root; `moddil fetch` fetches
-every mod's ahead. A `[c.cmake]` table builds a CMake project with its own `CMakeLists.txt`: `dir` (where it
-is), `options` (each `NAME=value`), `targets` (those to build; all if none) and `link` (the static
-libraries it makes that are linked in, by name). It is built once into the cache, as a release,
-position-independent, and on Windows with the DLL C runtime, as the rest of the program is.
-`[c] static_libs` names static libraries built already, found in `lib_dirs`; both kinds are
-linked in as the mod's own C code is. A mod's C code is fetched and built only when the program
-may call one of its C functions from its `main`, its tests or its exports: a program that uses
-only a mod's Moddil code needs none of its C.
+**ffi.c.1** A mod's C code is a list of **parts**, each a `[[c]]` table in its manifest, built in
+order and linked in together: a run of the mod's code (native, or on the MIR interpreter) has it
+loaded, and `moddil build` links it in. A part has a `name`, unique in the mod, and a root, where
+its files are:
+- a pinned archive: `url` (`https://`, `http://`, `file://`, or a path beside the manifest), its
+  `sha256`, which must match, and `strip`, the archive's top directory. It is fetched and unpacked
+  into the per-user cache (`MODDIL_CACHE`, else the system's cache directory); `moddil fetch`
+  fetches every mod's ahead;
+- `path`, a directory beside the manifest (a library kept in the repository);
+- or neither: the mod's own directory (C its authors wrote, such as a shim).
+
+It is made into static libraries one way:
+- `build = "cmake"`: by its own `CMakeLists.txt` (in its root, or `dir` under it), with
+  `options` (each `NAME=value`), `targets` (those to build; all if none) and `link` (the static
+  libraries it makes that are linked in, by name). It is built once into the cache as a release,
+  position-independent, and on Windows with the DLL C runtime, as the rest of the program is;
+- `sources` (files, or `dir/*.c` for every `.c` file in `dir`), with `include` (header
+  directories) and `defines` (`NAME` or `NAME=value`): compiled by the system's C compiler;
+- `static_libs`, found by name in `lib_dirs`: built already.
+
+Any part may give `libs`, the system libraries it needs. A part's paths are its root's; `{name}`
+at the start of one names an earlier part's root, so a shim includes the headers of the library
+it wraps (`include = ["{zlib}"]`). A manifest with the old `[c]`, `[c.fetch]` or `[c.cmake]`
+tables is an error (E0704). A mod's C code is fetched and built only when the program may call one
+of its C functions from its `main`, its tests or its exports: a program that uses only a mod's
+Moddil code needs none of its C.
 
 **ffi.native.1** C functions run in native code and on the MIR interpreter. On the interpreter a
 pointer argument's value (and the rest of the array it points into) is copied into C's layout for

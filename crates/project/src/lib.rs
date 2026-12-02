@@ -14,9 +14,11 @@ use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+mod c;
 mod fetch;
 mod manifest;
 
+pub use c::{Build, CPart, Fetch, Origin};
 pub use fetch::cache_dir;
 
 use manifest::{Table, Value};
@@ -71,8 +73,9 @@ pub struct Mod {
     /// Whether its manifest declares the `os` capability, so its code may name `core::os`
     /// (`os.cap.1`).
     pub os_ok: bool,
-    /// Its C code, from its manifest's `[c]` table (`ffi.c.1`), with paths resolved.
-    pub c: Option<CTable>,
+    /// Its C code, its manifest's `[[c]]` parts (`ffi.c.1`), with paths resolved; none if it has
+    /// no C.
+    pub c: Vec<CPart>,
     /// Its version, from its manifest's `[mod] version` (`mod.1`), if it gives one.
     pub version: Option<String>,
     /// What its executables' `[[exe]] runtime` says they run on (`task.runtime.1`): `sim` or
@@ -93,105 +96,6 @@ struct ModSection {
     unsafe_ok: bool,
     os_ok: bool,
     version: Option<String>,
-}
-
-/// A mod's `[c]` table: the C sources compiled with it, the directories their headers are in,
-/// the preprocessor definitions (`NAME` or `NAME=value`) and the system libraries it links.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct CTable {
-    /// The sources, each a file (`dir/*.c` names every `.c` file in `dir`).
-    pub sources: Vec<PathBuf>,
-    /// The include directories.
-    pub include: Vec<PathBuf>,
-    /// The definitions, as written.
-    pub defines: Vec<String>,
-    /// The system libraries, by name.
-    pub libs: Vec<String>,
-    /// Static libraries built already, linked in: each found by name (`crypto`: `crypto.lib`,
-    /// `libcrypto.a`) in `lib_dirs`.
-    pub static_libs: Vec<PathBuf>,
-    /// A CMake project built with the mod, by its own `CMakeLists.txt` (`[c.cmake]`).
-    pub cmake: Option<CMakeTable>,
-    /// The source `{src}` names (`[c.fetch]`): fetched by [`CTable::fetched`], when the C code
-    /// is built, not when the manifest is read, so a program that never calls the mod's C does
-    /// not fetch it.
-    pub fetch: Option<Fetch>,
-}
-
-/// A mod's `[c.fetch]` table (`ffi.c.1`): an archive of C source, pinned by its SHA-256.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Fetch {
-    /// Where it is: an `https://`, `http://` or `file://` URL.
-    pub url: String,
-    /// Its SHA-256, in lowercase hex.
-    pub sha256: String,
-    /// Its top directory, the source's root; empty for none.
-    pub strip: String,
-}
-
-impl CTable {
-    /// The table with its fetched source in place: fetched into the cache if it is not there
-    /// yet, and each `{src}/dir/*.c` source made the `.c` files in that directory.
-    ///
-    /// # Errors
-    ///
-    /// Why the source could not be fetched, or a source it names is not in it.
-    pub fn fetched(&self) -> Result<CTable, String> {
-        let mut c = self.clone();
-        let Some(f) = &self.fetch else {
-            return Ok(c);
-        };
-        let root = fetch::source(&f.url, &f.sha256, &f.strip)?;
-        c.sources.clear();
-        for s in &self.sources {
-            if !s.starts_with(&root) {
-                c.sources.push(s.clone());
-            } else if s.file_name().is_some_and(|n| n == "*.c") {
-                let d = s.parent().unwrap_or(&root);
-                let mut found: Vec<PathBuf> = fs::read_dir(d)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|e| e.ok().map(|e| e.path()))
-                    .filter(|p| p.extension().is_some_and(|x| x == "c"))
-                    .collect();
-                if found.is_empty() {
-                    return Err(format!("there is no `.c` file in {}", d.display()));
-                }
-                found.sort();
-                c.sources.extend(found);
-            } else if s.is_file() {
-                c.sources.push(s.clone());
-            } else {
-                return Err(format!("the fetched source has no file {}", s.display()));
-            }
-        }
-        if let Some(cm) = &c.cmake
-            && !cm.dir.join("CMakeLists.txt").is_file()
-        {
-            return Err(format!(
-                "there is no `CMakeLists.txt` in {}",
-                cm.dir.display()
-            ));
-        }
-        Ok(c)
-    }
-}
-
-/// A mod's `[c.cmake]` table (`ffi.c.1`): a CMake project, built by moddil with its own
-/// `CMakeLists.txt` into the cache, and the static libraries of it that are linked in.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct CMakeTable {
-    /// The project's directory: where its `CMakeLists.txt` is.
-    pub dir: PathBuf,
-    /// Its options, each `NAME=value`, passed as `-DNAME=value`.
-    pub options: Vec<String>,
-    /// The targets to build; all of them if none.
-    pub targets: Vec<String>,
-    /// The static libraries it makes that are linked in, by name (`crypto`).
-    pub link: Vec<String>,
-    /// For a project in a fetched source (`dir` under `{src}`): the archive's SHA-256, which
-    /// keys its build in place of its files.
-    pub pinned: Option<String>,
 }
 
 /// A problem reading a project: a manifest that is wrong, or a file that cannot be read.
@@ -271,7 +175,7 @@ pub fn load(path: &Path) -> Result<Project, Vec<Problem>> {
                 stub: false,
                 unsafe_ok: false,
                 os_ok: false,
-                c: None,
+                c: Vec::new(),
                 version: None,
                 runtime: None,
                 threads: None,
@@ -388,7 +292,7 @@ impl Loader {
             stub: false,
             unsafe_ok: false,
             os_ok: false,
-            c: None,
+            c: Vec::new(),
             version: None,
             runtime: None,
             threads: None,
@@ -407,7 +311,7 @@ impl Loader {
         this.os_ok = section.os_ok;
         this.version = section.version;
         this.contracts = contracts(dir);
-        self.project.mods[index as usize].c = self.c_table(&m, dir);
+        self.project.mods[index as usize].c = self.c_parts(&m, dir);
         let (src_dir, root) = self.lib_root(&m, dir);
         let exes = self.exes(&m, dir, index);
         self.module_tree(dir, &src_dir, root.as_deref(), &exes, index);
@@ -534,236 +438,33 @@ impl Loader {
         out
     }
 
-    /// `[c]`: the mod's C code (`ffi.c.1`), its paths relative to the manifest's directory.
-    fn c_table(&mut self, m: &Manifest, dir: &Path) -> Option<CTable> {
-        if m.table("c").is_none() && m.table("c.cmake").is_none() {
-            return None;
-        }
-        let empty = Table {
-            name: "c".to_string(),
-            array: false,
-            range: 0..0,
-            pairs: Vec::new(),
-        };
-        let t = m.table("c").unwrap_or(&empty);
-        let mut c = CTable::default();
-        let mut lib_dirs: Vec<PathBuf> = Vec::new();
-        let mut static_names: Vec<String> = Vec::new();
-        // The fetched source's root, which `{src}` names in its paths (`ffi.c.1`).
-        let fetched = self.c_fetch(m, dir);
-        let src = fetched.as_ref().map(|f| fetch::root(&f.sha256, &f.strip));
-        c.fetch = fetched.clone();
-        let path = |s: &str| -> Option<PathBuf> {
-            match s.strip_prefix("{src}") {
-                Some(rest) => src
-                    .as_ref()
-                    .map(|r| r.join(rest.trim_start_matches(['/', '\\']))),
-                None => Some(dir.join(s)),
-            }
-        };
-        if src.is_none()
-            && t.pairs.iter().any(|p| match &p.value {
-                Value::Array(xs) => xs.iter().any(|x| x.starts_with("{src}")),
-                _ => false,
-            })
-            && m.table("c.fetch").is_none()
-        {
-            self.problem(
-                "E0704",
-                m.path,
-                m.text,
-                t.range.clone(),
-                "`{src}` names a fetched source's root: give `[c.fetch]` its `url` and `sha256`"
-                    .to_string(),
-            );
-            return Some(c);
-        }
-        for p in &t.pairs {
-            let Value::Array(items) = &p.value else {
+    /// `[[c]]`: the mod's C code (`ffi.c.1`), its parts in order.
+    fn c_parts(&mut self, m: &Manifest, dir: &Path) -> Vec<CPart> {
+        for t in m.tables {
+            let old = (t.name == "c" && !t.array) || t.name == "c.fetch" || t.name == "c.cmake";
+            if old {
                 self.problem(
-                    "E0704",
-                    m.path,
-                    m.text,
-                    p.range.clone(),
-                    format!("`[c]` `{}` is a list of strings", p.key),
-                );
-                continue;
-            };
-            match p.key.as_str() {
-                "sources" => {
-                    for s in items {
-                        let Some(f) = path(s) else {
-                            continue;
-                        };
-                        // In the fetched source: checked when it is fetched.
-                        if s.starts_with("{src}") {
-                            c.sources.push(f);
-                            continue;
-                        }
-                        match s.strip_suffix("/*.c") {
-                            Some(d) => {
-                                let mut found: Vec<PathBuf> =
-                                    fs::read_dir(path(d).unwrap_or_default())
-                                        .into_iter()
-                                        .flatten()
-                                        .filter_map(|e| e.ok().map(|e| e.path()))
-                                        .filter(|f| f.extension().is_some_and(|x| x == "c"))
-                                        .collect();
-                                found.sort();
-                                if found.is_empty() {
-                                    self.problem(
-                                        "E0704",
-                                        m.path,
-                                        m.text,
-                                        p.range.clone(),
-                                        format!("there is no `.c` file in `{d}`"),
-                                    );
-                                }
-                                c.sources.extend(found);
-                            }
-                            None => {
-                                let f = path(s).unwrap_or_default();
-                                if !f.is_file() {
-                                    self.problem(
-                                        "E0704",
-                                        m.path,
-                                        m.text,
-                                        p.range.clone(),
-                                        format!("there is no file `{s}`"),
-                                    );
-                                }
-                                c.sources.push(f);
-                            }
-                        }
-                    }
-                }
-                "include" => c.include.extend(items.iter().filter_map(|s| path(s))),
-                "lib_dirs" => lib_dirs.extend(items.iter().filter_map(|s| path(s))),
-                "static_libs" => static_names.extend(items.iter().cloned()),
-                "defines" => c.defines.extend(items.iter().cloned()),
-                "libs" => c.libs.extend(items.iter().cloned()),
-                k => self.problem(
-                    "E0704",
-                    m.path,
-                    m.text,
-                    p.range.clone(),
-                    format!(
-                        "`[c]` has no `{k}`: it has `sources`, `include`, `defines`, `libs`, \
-                         `lib_dirs` and `static_libs`"
-                    ),
-                ),
-            }
-        }
-        // Each prebuilt static library, found in `lib_dirs` by its platform's name.
-        for n in static_names {
-            let file = if cfg!(windows) {
-                format!("{n}.lib")
-            } else {
-                format!("lib{n}.a")
-            };
-            match lib_dirs.iter().map(|d| d.join(&file)).find(|p| p.is_file()) {
-                Some(p) => c.static_libs.push(p),
-                None => self.problem(
                     "E0704",
                     m.path,
                     m.text,
                     t.range.clone(),
-                    format!("there is no `{file}` in `lib_dirs`"),
-                ),
-            }
-        }
-        if let Some(cm) = m.table("c.cmake") {
-            let mut table = CMakeTable::default();
-            for p in &cm.pairs {
-                match (p.key.as_str(), &p.value) {
-                    ("dir", Value::Str(s)) => {
-                        table.dir = path(s).unwrap_or_default();
-                        if s.starts_with("{src}") {
-                            table.pinned = fetched.as_ref().map(|f| f.sha256.clone());
-                        }
-                    }
-                    ("options", Value::Array(xs)) => table.options = xs.clone(),
-                    ("targets", Value::Array(xs)) => table.targets = xs.clone(),
-                    ("link", Value::Array(xs)) => table.link = xs.clone(),
-                    (k, _) => self.problem(
-                        "E0704",
-                        m.path,
-                        m.text,
-                        p.range.clone(),
-                        format!(
-                            "`[c.cmake]` has `dir` (a string), and `options`, `targets` and \
-                             `link` (lists of strings): not `{k}` as written"
-                        ),
-                    ),
-                }
-            }
-            if table.pinned.is_none() && !table.dir.join("CMakeLists.txt").is_file() {
-                self.problem(
-                    "E0704",
-                    m.path,
-                    m.text,
-                    cm.range.clone(),
-                    format!("there is no `CMakeLists.txt` in `{}`", table.dir.display()),
+                    "a mod's C code is a list of parts, each a `[[c]]` table: a pinned archive \
+                     (`url`, `sha256`), a directory (`path`) or the mod's own, built by CMake \
+                     (`build = \"cmake\"`), from `sources`, or already (`static_libs`)"
+                        .to_string(),
                 );
             }
-            c.cmake = Some(table);
         }
-        Some(c)
-    }
-
-    /// `[c.fetch]` (`ffi.c.1`): the root of the C source it fetches (`url`, or a path
-    /// beside the manifest, `sha256` and the archive's top directory, `strip`), fetched into the
-    /// cache the first time; `None` if
-    /// there is none, or it could not be fetched (a problem says why).
-    fn c_fetch(&mut self, m: &Manifest, dir: &Path) -> Option<Fetch> {
-        let t = m.table("c.fetch")?;
-        let (mut url, mut sha, mut strip) = (None, None, String::new());
-        for p in &t.pairs {
-            match (p.key.as_str(), &p.value) {
-                ("url", Value::Str(s)) => url = Some(s.clone()),
-                ("sha256", Value::Str(s)) => sha = Some(s.clone()),
-                ("strip", Value::Str(s)) => strip = s.clone(),
-                (k, _) => self.problem(
-                    "E0704",
-                    m.path,
-                    m.text,
-                    p.range.clone(),
-                    format!(
-                        "`[c.fetch]` has `url`, `sha256` and `strip`, each a string: not `{k}` as \
-                         written"
-                    ),
-                ),
-            }
+        let tables: Vec<&Table> = m
+            .tables
+            .iter()
+            .filter(|t| t.name == "c" && t.array)
+            .collect();
+        let (parts, problems) = c::parts(&tables, dir);
+        for (range, why) in problems {
+            self.problem("E0704", m.path, m.text, range, why);
         }
-        let (Some(url), Some(sha)) = (url, sha) else {
-            self.problem(
-                "E0704",
-                m.path,
-                m.text,
-                t.range.clone(),
-                "`[c.fetch]` needs a `url` and its `sha256`".to_string(),
-            );
-            return None;
-        };
-        // A path without a scheme is an archive beside the manifest.
-        let url = if url.contains("://") {
-            url
-        } else {
-            let at = dir.join(&url).display().to_string().replace('\\', "/");
-            format!("file:///{}", at.trim_start_matches('/'))
-        };
-        let sha256 = sha.to_ascii_lowercase();
-        if sha256.len() != 64 || !sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
-            self.problem(
-                "E0704",
-                m.path,
-                m.text,
-                t.range.clone(),
-                format!("`sha256` is 64 hex digits, not `{sha}`"),
-            );
-            return None;
-        }
-        Some(Fetch { url, sha256, strip })
+        parts
     }
 
     /// `[lib] root`: the source directory and the root module's file, if there is a library.

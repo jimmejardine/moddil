@@ -26,7 +26,7 @@ ahead.
 
 | File | Part |
 |---|---|
-| [`moddil.toml`](moddil.toml) | `[c.fetch]`, zlib's release and its SHA-256; the `[c]` table, compiling zlib's files (`{src}/…`) and the shim with the mod, with zlib's directory on the include path (`ffi.c.1`); and the `unsafe` capability that declaring C functions needs (`ffi.extern.1`) |
+| [`moddil.toml`](moddil.toml) | Two `[[c]]` parts (`ffi.c.1`): `zlib`, its release pinned by its SHA-256 and its files compiled, and `shim`, ours, with zlib's directory (`{zlib}`) on its include path; and the `unsafe` capability that declaring C functions needs (`ffi.extern.1`) |
 | [`c/moddil_shim.c`](c/moddil_shim.c) | A thin C layer over zlib's API with fixed-width types |
 | [`src/lib.moddil`](src/lib.moddil) | The `extern "C"` declarations of the shim, and over them the Moddil API, with its tests |
 | [`src/main.moddil`](src/main.moddil) | A small program: compress a text, get it back, print the sizes and the CRC-32 |

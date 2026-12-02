@@ -34,7 +34,7 @@ enum Command {
         /// A file, or a mod's directory (with a `moddil.toml`).
         file: PathBuf,
     },
-    /// Fetches the C sources a mod and its dependencies name (`[c.fetch]`, `ffi.c.1`) into
+    /// Fetches the C sources a mod and its dependencies pin (`[[c]]` parts, `ffi.c.1`) into
     /// the cache, for a machine without network later, or to warm a CI cache.
     Fetch {
         /// A mod's directory (with a `moddil.toml`).
@@ -252,20 +252,18 @@ fn main() -> ExitCode {
     if matches!(cli.command, Command::Fetch { .. }) {
         let mut n = 0;
         for m in &project.mods {
-            let Some(c) = &m.c else { continue };
-            if c.fetch.is_none() {
-                continue;
+            for part in m.c.iter().filter(|p| p.pin().is_some()) {
+                if let Err(why) = part.fetched() {
+                    eprintln!(
+                        "moddil: fetching the C source `{}` of {}: {why}",
+                        part.name, m.name
+                    );
+                    return ExitCode::FAILURE;
+                }
+                n += 1;
             }
-            if let Err(why) = c.fetched() {
-                eprintln!("moddil: fetching the C source of {}: {why}", m.name);
-                return ExitCode::FAILURE;
-            }
-            n += 1;
         }
-        println!(
-            "fetched the C sources of {n} mod{}",
-            if n == 1 { "" } else { "s" }
-        );
+        println!("fetched {n} C source{}", if n == 1 { "" } else { "s" });
         return ExitCode::SUCCESS;
     }
     let files: Vec<(String, String)> = project
@@ -515,38 +513,24 @@ fn c_code(
         .collect();
     let mut out = Vec::new();
     for (i, m) in project.mods.iter().enumerate() {
-        let Some(c) = &m.c else { continue };
-        if !reached.contains(&(i as u32)) {
+        if m.c.is_empty() || !reached.contains(&(i as u32)) {
             continue;
         }
-        let c = &c.fetched()?;
         let exports: Vec<String> = items
             .fns
             .iter()
             .filter(|f| f.foreign && items.mod_of(f.module) == i as u32)
             .map(|f| f.name.clone())
             .collect();
+        // Each part fetched, in order: a later one may name an earlier one's files.
+        let mut parts = Vec::new();
+        for part in &m.c {
+            let part = part.fetched()?;
+            parts.push(ffi_part(&part)?);
+        }
         let spec = moddil_ffi::CSpec {
-            sources: c.sources.clone(),
-            include: c.include.clone(),
-            defines: c
-                .defines
-                .iter()
-                .map(|d| match d.split_once('=') {
-                    Some((k, v)) => (k.to_string(), Some(v.to_string())),
-                    None => (d.clone(), None),
-                })
-                .collect(),
-            libs: c.libs.clone(),
+            parts,
             shared: true,
-            static_libs: c.static_libs.clone(),
-            cmake: c.cmake.as_ref().map(|t| moddil_ffi::CMake {
-                dir: t.dir.clone(),
-                options: t.options.clone(),
-                targets: t.targets.clone(),
-                link: t.link.clone(),
-                pinned: t.pinned.clone(),
-            }),
         };
         // A file name: `moddil.com/aws-lc` is `moddil_com_aws_lc`.
         let name: String = if m.name.is_empty() {
@@ -562,6 +546,47 @@ fn c_code(
         out.push(moddil_ffi::build(&spec, name, &dir, &exports)?);
     }
     Ok(out)
+}
+
+/// A part of a mod's C code, fetched, as `moddil_ffi` builds it.
+fn ffi_part(part: &moddil_project::CPart) -> Result<moddil_ffi::Part, String> {
+    let kind = match &part.build {
+        moddil_project::Build::Sources {
+            sources,
+            include,
+            defines,
+        } => moddil_ffi::PartKind::Sources {
+            sources: sources.clone(),
+            include: include.clone(),
+            defines: defines
+                .iter()
+                .map(|d| match d.split_once('=') {
+                    Some((k, v)) => (k.to_string(), Some(v.to_string())),
+                    None => (d.clone(), None),
+                })
+                .collect(),
+        },
+        moddil_project::Build::CMake {
+            dir,
+            options,
+            targets,
+            link,
+        } => moddil_ffi::PartKind::CMake(moddil_ffi::CMake {
+            dir: dir.clone(),
+            options: options.clone(),
+            targets: targets.clone(),
+            link: link.clone(),
+            pinned: part.pin().map(str::to_string),
+        }),
+        moddil_project::Build::Prebuilt { .. } => {
+            moddil_ffi::PartKind::Prebuilt(part.static_libs()?)
+        }
+    };
+    Ok(moddil_ffi::Part {
+        name: part.name.clone(),
+        kind,
+        libs: part.libs.clone(),
+    })
 }
 
 fn run(
@@ -1146,13 +1171,16 @@ fn build_wheel(
     std::fs::write(&glue_c, &bindings.glue)
         .map_err(|e| format!("writing {}: {e}", glue_c.display()))?;
     let spec = moddil_ffi::CSpec {
-        sources: vec![glue_c],
-        include: vec![python.include.clone()],
-        defines: Vec::new(),
-        libs: Vec::new(),
+        parts: vec![moddil_ffi::Part {
+            name: "glue".to_string(),
+            kind: moddil_ffi::PartKind::Sources {
+                sources: vec![glue_c],
+                include: vec![python.include.clone()],
+                defines: Vec::new(),
+            },
+            libs: Vec::new(),
+        }],
         shared: false,
-        static_libs: Vec::new(),
-        cmake: None,
     };
     let glue = moddil_ffi::build(&spec, &format!("{name}_glue"), &build, &[])
         .map_err(|why| format!("compiling the Python glue: {why}"))?;
@@ -1166,7 +1194,7 @@ fn build_wheel(
         &object,
         &module,
         &name,
-        &glue.static_lib,
+        &glue.static_libs[0],
         python.lib.as_deref(),
         c,
     )

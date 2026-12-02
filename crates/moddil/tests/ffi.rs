@@ -131,7 +131,7 @@ fn c_calls_the_library(static_lib: bool) {
     }
 }
 
-/// A C library CMake builds (`ffi.c.1`, `[c.cmake]`) is linked into what `moddil build` makes: the
+/// A C library CMake builds (`ffi.c.1`, a `[[c]]` part with `build = "cmake"`) is linked into what `moddil build` makes: the
 /// program's result is the library's.
 #[test]
 fn a_cmake_library_is_linked_in() {
@@ -159,7 +159,7 @@ fn a_cmake_library_is_linked_in() {
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "18");
 }
 
-/// A static library built already (`[c] lib_dirs` and `static_libs`, `ffi.c.1`) is linked in:
+/// A static library built already (a part's `lib_dirs` and `static_libs`, `ffi.c.1`) is linked in:
 /// the fixture's library, built here by CMake directly, called from a mod that names it.
 #[test]
 fn a_prebuilt_static_library_is_linked_in() {
@@ -221,15 +221,9 @@ fn a_prebuilt_static_library_is_linked_in() {
     std::fs::write(
         m.join("moddil.toml"),
         format!(
-            "[mod]
-name = \"app\"
-edition = \"2027\"
-capabilities = [\"unsafe\"]
-
-[c]
-             lib_dirs = [\"{lib_dir}\"]
-static_libs = [\"geometry\"]
-"
+            "[mod]\nname = \"app\"\nedition = \"2027\"\ncapabilities = [\"unsafe\"]\n\n\
+             [[c]]\nname = \"geometry\"\nlib_dirs = [\"{lib_dir}\"]\n\
+             static_libs = [\"geometry\"]\n"
         ),
     )
     .expect("written");
@@ -308,7 +302,7 @@ fn wasm_refuses_only_c_it_reaches() {
 }
 
 /// A mod's C code is fetched and built only when the program may call it (`ffi.c.1`): a mod whose
-/// `[c.fetch]` names an archive that is not there runs while its tests call only Moddil, and
+/// fetched part names an archive that is not there runs while its tests call only Moddil, and
 /// fails on the fetch once one calls its C.
 #[test]
 fn c_is_fetched_only_when_called() {
@@ -318,9 +312,9 @@ fn c_is_fetched_only_when_called() {
     std::fs::write(
         dir.join("moddil.toml"),
         "[mod]\nname = \"lazy\"\nedition = \"2027\"\ncapabilities = [\"unsafe\"]\n\n\
-         [c.fetch]\nurl = \"missing.tar.gz\"\n\
-         sha256 = \"0000000000000000000000000000000000000000000000000000000000000000\"\n\n\
-         [c]\nsources = [\"{src}/*.c\"]\n",
+         [[c]]\nname = \"lazy\"\nurl = \"missing.tar.gz\"\n\
+         sha256 = \"0000000000000000000000000000000000000000000000000000000000000000\"\n\
+         sources = [\"*.c\"]\n",
     )
     .expect("written");
     let lib = |test: &str| {

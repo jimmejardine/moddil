@@ -6,14 +6,14 @@ name = "moddil.com/aws-lc"
 edition = "2027"
 capabilities = ["unsafe"]
 
-[c.fetch]
+# The library, from its pinned release, built by its own CMake: the portable C build, without
+# assembly, so no NASM, Go or Perl is needed to build it.
+[[c]]
+name = "aws-lc"
 url = "https://github.com/aws/aws-lc/archive/refs/tags/v5.15.0.tar.gz"
 sha256 = "66e7132566cf2356b16ae79a9b57ea7a75ad6d65a41408753b08569c7db02921"
 strip = "aws-lc-5.15.0"
-
-# The portable C build: no assembly, so no NASM, Go or Perl is needed to build it.
-[c.cmake]
-dir = "{src}"
+build = "cmake"
 options = ["BUILD_TESTING=OFF", "BUILD_TOOL=OFF", "BUILD_LIBSSL=OFF", "DISABLE_GO=ON", "DISABLE_PERL=ON", "OPENSSL_NO_ASM=ON"]
 targets = ["crypto"]
 link = ["crypto"]

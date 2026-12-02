@@ -1160,7 +1160,7 @@ mod tests {
                 stub: false,
                 unsafe_ok: false,
                 os_ok: false,
-                c: None,
+                c: Vec::new(),
                 version: None,
                 runtime: None,
                 threads: None,

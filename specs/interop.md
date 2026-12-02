@@ -170,8 +170,10 @@ The first slice of the C ABI (slice M3a; reference `interop.md`):
 - **Imports:** hand-written `extern "C" { … }` blocks, with C's scalar types and raw pointers,
   in mods with the `unsafe` capability, called in `unsafe` blocks. Header import through
   libclang (`#[c_import]`) and annotation overlays come later.
-- **C sources** are a mod's `[c]` table, compiled by the system's C compiler (MSVC, or `cc`),
-  not yet by a fetched clang component; zlib is vendored in `examples/zlib`.
+- **C code** is a mod's `[[c]]` parts (`ffi.c.1`): pinned archives fetched into the cache,
+  directories kept in the repository, or the mod's own sources, each built by its own CMake,
+  compiled by the system's C compiler (MSVC, or `cc`), or built already; not yet by a fetched clang
+  component. zlib and aws-lc are fetched (`examples/zlib`, `mods/aws-lc`).
 - **`#[repr(C)]` structs** cross behind pointers only. No variadic calls or callbacks yet (structs
   by value and callbacks came in M3c, below).
 - **Exports:** `#[export]` functions, a generated header, and `moddil build --lib` for a shared

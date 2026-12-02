@@ -7,7 +7,8 @@ path, and mods with their dependencies) that the compiler and the reference inte
 
 **Status:** slices S6 and S9d: the manifest's subset of TOML (`[mod]`, with `stub = true` for a
 stub mod, `[lib]`, `[[exe]]`,
-`[dependencies]` by path); the module tree from the file tree, leaving out directories with a
+`[dependencies]` by path, and a mod's C code as `[[c]]` parts, `ffi.c.1`); the module tree from
+the file tree, leaving out directories with a
 manifest of their own; dependency cycles (E0705) and manifest problems (E0704), with the
 manifest's text so they can be shown in it.
 
