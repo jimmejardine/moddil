@@ -292,6 +292,10 @@ fn wasm_refuses_only_c_it_reaches() {
     let out = run();
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
+    if stderr.contains("no Node") {
+        eprintln!("skipped: {stderr}");
+        return;
+    }
     assert!(
         out.status.success() && stdout.contains("1 passed"),
         "{stdout}{stderr}"
