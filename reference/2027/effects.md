@@ -63,6 +63,13 @@ without end (a generic function calling itself with ever larger type arguments) 
 and the control effects (E0604), so it uses none it does not meet itself (E0603): a handler gets
 what else it needs when it is built. A destructor, as a trait's method, uses no effects.
 
+**eff.capture.1** A handler is built with the handlers it needs: a function that returns a view
+(or an `impl Trait`) may keep a handler it was given, `fn new() -> SqlLinks with db: Db {
+SqlLinks { db } }`, and its caller treats the result as borrowing the handler its `with`
+installed, so the result is used only inside that `with` (E0308). Installed as a handler itself,
+it uses the one it keeps: a handler of an effect built inside another of the same effect wraps
+the one it replaces (a recorder, a fault injector).
+
 **obs.log.1** `log` is the prelude's write-only log: `log.debug(msg)`, `log.info(msg)`,
 `log.warn(msg)` and `log.error(msg)`, each with a `String` (as `fmt"…"` gives), need no effect and
 change nothing the program computes. With no logger installed (**obs.log.2**), each event goes to

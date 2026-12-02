@@ -106,9 +106,12 @@ pub fn borrowck<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Vec<Diagnostic> {
     };
     let items = moddil_sema::item_tree(db, owner.program(db));
     let ret_from = match owner.item(db) {
-        // An `impl Trait` result may keep the handlers the function was given, after its
-        // parameters (`type.impl.ret.2`).
-        Item::Fn(i) if matches!(items.fns[i as usize].ret, Ty::Opaque(_)) => {
+        // An `impl Trait` result, or a view, may keep the handlers the function was given, after
+        // its parameters (`type.impl.ret.2`, `eff.capture.1`): a handler built with others.
+        Item::Fn(i)
+            if matches!(items.fns[i as usize].ret, Ty::Opaque(_))
+                || items.is_view(&items.fns[i as usize].ret) =>
+        {
             let sig = &items.fns[i as usize];
             let mut from = sig.ret_from.clone();
             from.extend(sig.params.len() as u32..body.arg_count as u32);
@@ -993,10 +996,10 @@ impl<'a> Checker<'a> {
                 let dest_view = self.items.is_view(&self.body.place_ty(self.items, dest));
                 if !dest_view {
                     // Nothing flows into it.
-                } else if matches!(sig.ret, Ty::Opaque(_)) {
-                    // An `impl Trait` result that holds a borrow holds what the arguments it may
-                    // come from borrow, and the handlers passed, after the arguments
-                    // (`type.impl.ret.2`).
+                } else if matches!(sig.ret, Ty::Opaque(_)) || self.items.is_view(&sig.ret) {
+                    // An `impl Trait` result, or a view, that holds a borrow holds what the
+                    // arguments it may come from borrow, and the handlers passed, after the
+                    // arguments (`type.impl.ret.2`, `eff.capture.1`).
                     for &i in &sig.ret_from {
                         if let Some(f) = flows.get(i as usize) {
                             flowing.extend(f.iter().copied());

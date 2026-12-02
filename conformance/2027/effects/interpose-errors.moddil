@@ -1,0 +1,48 @@
+// covers: eff.capture.1
+
+trait Db {
+    fn get(&self, k: int) -> int;
+}
+
+struct Mem;
+
+impl Db for Mem {
+    fn get(&self, k: int) -> int {
+        k * 10
+    }
+}
+
+trait Links {
+    fn find(&self, k: int) -> int;
+}
+
+// A handler for `Links` that holds the `Db` it was built with.
+view SqlLinks {
+    db: &dyn Db,
+}
+
+impl SqlLinks {
+    fn new() -> SqlLinks with db: Db {
+        SqlLinks { db }
+    }
+}
+
+impl Links for SqlLinks {
+    fn find(&self, k: int) -> int {
+        self.db.get(k) + 1
+    }
+}
+
+fn lookup(k: int) -> int with links: Links {
+    links.find(k)
+}
+
+fn escapes() -> int {
+    let m = Mem;
+    let s = {
+        with Db = m {  //~ E0308
+            SqlLinks::new()
+        }
+    };
+    with Links = s { lookup(1) }
+}
