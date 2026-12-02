@@ -59,9 +59,27 @@ impl Machine<'_> {
                 Value::Unit
             }
             "__alloc_top" => super::tasks::option(self.alloc_top()),
+            // The innermost logger (`obs.log.2`): `with Logger = h` put it among the handlers.
+            "__logger_top" => {
+                let key = match self
+                    .program
+                    .resolve(PRELUDE_MODULE, &["Logger".to_string()])
+                {
+                    Some((Def::Item(k), _)) => k,
+                    _ => "Logger".to_string(),
+                };
+                super::tasks::option(
+                    self.handlers
+                        .iter()
+                        .rev()
+                        .find(|(k, _)| *k == key)
+                        .map(|(_, v)| v.clone()),
+                )
+            }
             // Memory of its own, which nothing reads here.
             "__raw_alloc" => Value::Ref(self.memory.alloc(Value::Unit), true),
-            "__raw_free" | "__raw_move" => Value::Unit,
+            // `with Logger = h` keeps the logger among the handlers itself.
+            "__raw_free" | "__raw_move" | "__logger_push" | "__logger_pop" => Value::Unit,
             _ => return None,
         })
     }

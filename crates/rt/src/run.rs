@@ -97,6 +97,9 @@ thread_local! {
     /// The stack of allocators this thread's task installed (`alloc.with.1`), each a
     /// `&dyn Alloc` (its data and vtable words), innermost last ([`crate::allocs`]).
     pub(crate) static ALLOCS: RefCell<Vec<[u64; 2]>> = const { RefCell::new(Vec::new()) };
+    /// The stack of loggers this thread's task installed (`obs.log.2`), each a `&dyn Logger`,
+    /// innermost last.
+    pub(crate) static LOGGERS: RefCell<Vec<[u64; 2]>> = const { RefCell::new(Vec::new()) };
     /// The trace of the error this thread's task is raising (`err.trace.1`).
     pub(crate) static TRACE: RefCell<Trace> = const { RefCell::new(Trace::new()) };
     /// The traces `errdefer` blocks set aside while they run, innermost last.
@@ -140,6 +143,7 @@ pub(crate) struct TaskLocals {
     stack: Vec<u32>,
     computing: Vec<usize>,
     allocs: Vec<[u64; 2]>,
+    loggers: Vec<[u64; 2]>,
     trace: Trace,
     aside: Vec<Trace>,
 }
@@ -150,6 +154,7 @@ pub(crate) fn save_locals() -> TaskLocals {
         stack: STACK.with(|s| std::mem::take(&mut *s.borrow_mut())),
         computing: COMPUTING.with(|c| std::mem::take(&mut *c.borrow_mut())),
         allocs: ALLOCS.with(|a| std::mem::take(&mut *a.borrow_mut())),
+        loggers: LOGGERS.with(|a| std::mem::take(&mut *a.borrow_mut())),
         trace: TRACE.with(|t| std::mem::take(&mut *t.borrow_mut())),
         aside: TRACES_ASIDE.with(|t| std::mem::take(&mut *t.borrow_mut())),
     }
@@ -160,6 +165,7 @@ pub(crate) fn restore_locals(l: TaskLocals) {
     STACK.with(|s| *s.borrow_mut() = l.stack);
     COMPUTING.with(|c| *c.borrow_mut() = l.computing);
     ALLOCS.with(|a| *a.borrow_mut() = l.allocs);
+    LOGGERS.with(|a| *a.borrow_mut() = l.loggers);
     TRACE.with(|t| *t.borrow_mut() = l.trace);
     TRACES_ASIDE.with(|t| *t.borrow_mut() = l.aside);
 }
@@ -615,6 +621,8 @@ pub(crate) struct Start {
     err: u64,
     /// The allocator in scope where it was started, or zeros (`alloc.task.1`).
     alloc: [u64; 2],
+    /// The logger in scope where it was started, or zeros (`obs.log.2`).
+    logger: [u64; 2],
 }
 
 /// Task `t`'s code, run in its turn, to its end; then the turn is given on (or the run aborted).
@@ -622,6 +630,7 @@ pub(crate) fn run_task(c: &Arc<Ctx>, t: usize, spec: Start) {
     let mut out = vec![0u128; (spec.out as usize).div_ceil(16).max(1)];
     let mut err = vec![0u128; (spec.err as usize).div_ceil(16).max(1)];
     crate::allocs::begin(spec.alloc);
+    crate::allocs::begin_logger(spec.logger);
     let status = baton::call_code(&spec, out.as_mut_ptr().cast(), err.as_mut_ptr().cast());
     // SAFETY: the captures are the task's, given by `alloc`; it has ended.
     unsafe { crate::free(spec.captures as *mut u8, spec.size, spec.align) };
@@ -677,6 +686,7 @@ fn spec_of(spec: &TaskSpec) -> Start {
         out: spec.out,
         err: spec.err,
         alloc: crate::allocs::top(),
+        logger: crate::allocs::logger_top_words(),
     }
 }
 

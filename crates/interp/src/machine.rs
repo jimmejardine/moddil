@@ -43,6 +43,8 @@ struct Machine<'a> {
     /// Each task's trace of the error it is raising (`err.trace.1`), last, after those an
     /// `errdefer` block set aside.
     traces: std::collections::HashMap<usize, Vec<crate::ErrorTrace>>,
+    /// Each task's stack of loggers (`obs.log.2`), innermost last.
+    loggers: std::collections::HashMap<usize, Vec<Value>>,
 }
 
 mod allocs;
@@ -161,6 +163,7 @@ pub(crate) fn run_typed(
         tree: None,
         allocs: std::collections::HashMap::new(),
         traces: std::collections::HashMap::new(),
+        loggers: std::collections::HashMap::new(),
     };
     m.run_to_end(observer)
 }
@@ -196,6 +199,7 @@ pub(crate) fn run_frozen(
         tree: None,
         allocs: std::collections::HashMap::new(),
         traces: std::collections::HashMap::new(),
+        loggers: std::collections::HashMap::new(),
     };
     let v = m.run_to_end(&mut |_, _, _| {})?;
     Ok(crate::frozen::freeze(&m.stack, &v))

@@ -71,19 +71,76 @@ impl ExitCode {
     }
 }
 
-// The ambient log (`obs.log.1`): write-only, so it needs no effect. For now the interpreters
-// print its events to standard error, with their level.
+// The ambient log (`obs.log.1`): write-only, so it needs no effect. Its events go to the
+// innermost `Logger` installed (`obs.log.2`), or else to standard error, with their level.
 struct Log;
 
+// How important a log event is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum LogLevel {
+    Debug,
+    Info,
+    Warn,
+    Error,
+}
+
+// What takes the log's events (`obs.log.2`): `with Logger = h { … }` sends the events of the
+// code its block runs to `h`, in this task and the tasks it starts. A handler returns nothing, so
+// it changes nothing the program computes.
+trait Logger {
+    fn event(&self, level: LogLevel, text: &str);
+}
+
+// The running task's stack of loggers: `with Logger = h` pushes `h` before its block and pops it
+// after, however the block is left.
+#[intrinsic]
+fn __logger_push(l: &dyn Logger);
+
+#[intrinsic]
+fn __logger_pop();
+
+// The innermost logger installed, if any.
+#[intrinsic]
+fn __logger_top() -> Option<&dyn Logger>;
+
 impl Log {
+    fn debug(&self, msg: String) {
+        match __logger_top() {
+            Some(l) => l.event(LogLevel::Debug, msg.as_str()),
+            None    => self.stderr_debug(msg),
+        }
+    }
+
+    fn info(&self, msg: String) {
+        match __logger_top() {
+            Some(l) => l.event(LogLevel::Info, msg.as_str()),
+            None    => self.stderr_info(msg),
+        }
+    }
+
+    fn warn(&self, msg: String) {
+        match __logger_top() {
+            Some(l) => l.event(LogLevel::Warn, msg.as_str()),
+            None    => self.stderr_warn(msg),
+        }
+    }
+
+    fn error(&self, msg: String) {
+        match __logger_top() {
+            Some(l) => l.event(LogLevel::Error, msg.as_str()),
+            None    => self.stderr_error(msg),
+        }
+    }
+
+    // With no logger installed: to standard error, with the level.
     #[intrinsic]
-    fn debug(&self, msg: String);
+    fn stderr_debug(&self, msg: String);
     #[intrinsic]
-    fn info(&self, msg: String);
+    fn stderr_info(&self, msg: String);
     #[intrinsic]
-    fn warn(&self, msg: String);
+    fn stderr_warn(&self, msg: String);
     #[intrinsic]
-    fn error(&self, msg: String);
+    fn stderr_error(&self, msg: String);
 }
 
 const log: Log = Log;

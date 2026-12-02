@@ -530,6 +530,9 @@ pub fn symbols() -> Vec<(&'static str, *const u8)> {
         ("moddil_rt_alloc_push", allocs::alloc_push as *const u8),
         ("moddil_rt_alloc_pop", allocs::alloc_pop as *const u8),
         ("moddil_rt_alloc_top", allocs::alloc_top as *const u8),
+        ("moddil_rt_logger_push", allocs::logger_push as *const u8),
+        ("moddil_rt_logger_pop", allocs::logger_pop as *const u8),
+        ("moddil_rt_logger_top", allocs::logger_top as *const u8),
         ("moddil_rt_park", park as *const u8),
         ("moddil_rt_safe_point", run::safe_point as *const u8),
         (

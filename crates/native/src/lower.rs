@@ -352,6 +352,9 @@ const TASK_FNS: &[(&str, &[char], Option<char>)] = &[
     ("alloc_push", &['w', 'w'], None),
     ("alloc_pop", &[], None),
     ("alloc_top", &['p'], None),
+    ("logger_push", &['w', 'w'], None),
+    ("logger_pop", &[], None),
+    ("logger_top", &['p'], None),
     ("park", &['p', 'w', 's', 'b'], Some('b')),
     ("unpark", &['p', 'w'], Some('w')),
     ("stop_requested", &['s', 'b'], Some('b')),
@@ -5271,7 +5274,8 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 self.write(d, Val::Scalar(s))
             }
             // The allocator in scope (`alloc.with.1`): a `&dyn Alloc` is two words.
-            "alloc_push" => {
+            // The loggers in scope (`obs.log.2`) as the allocators: a `&dyn Logger` is two words.
+            "alloc_push" | "logger_push" => {
                 let Val::Mem(w) = self.operand(&args[0])? else {
                     return Err("an allocator not as a `&dyn Alloc`".to_string());
                 };
@@ -5283,7 +5287,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 self.task_call(op, &[data, vt]);
                 Ok(())
             }
-            "alloc_pop" => {
+            "alloc_pop" | "logger_pop" => {
                 self.task_call(op, &[]);
                 Ok(())
             }
@@ -5292,7 +5296,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 self.task_call("alloc_push", &[zero, zero]);
                 Ok(())
             }
-            "alloc_top" => {
+            "alloc_top" | "logger_top" => {
                 let a = self.addr_of(d)?;
                 self.task_call(op, &[a]);
                 Ok(())
@@ -6927,10 +6931,10 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             (Ty::Char, _) => self.char_intrinsic(name, args, d)?,
             (Ty::Int, _) => self.int_intrinsic(name, args)?,
             (Ty::Unit, _) => self.mem_intrinsic(name, targs, args, d)?,
-            (Ty::Adt(a, ..), "debug" | "info" | "warn" | "error")
+            (Ty::Adt(a, ..), "stderr_debug" | "stderr_info" | "stderr_warn" | "stderr_error")
                 if items.adts[*a as usize].name == "Log" =>
             {
-                self.log(name, args, range)?
+                self.log(&name["stderr_".len()..], args, range)?
             }
             _ => return unsupported(name),
         };

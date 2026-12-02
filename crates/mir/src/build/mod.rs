@@ -572,6 +572,7 @@ impl Builder<'_> {
                 ScopeItem::ErrDefer(body) if error => self.run_errdefer(body),
                 ScopeItem::ErrDefer(_) => {}
                 ScopeItem::AllocPop => self.alloc_pop(),
+                ScopeItem::LoggerPop => self.pop_prelude("__logger_pop"),
             }
         }
     }
@@ -582,9 +583,14 @@ impl Builder<'_> {
 
     /// Pops the innermost allocator off the task's allocator stack (`alloc.with.1`).
     fn alloc_pop(&mut self) {
+        self.pop_prelude("__alloc_pop");
+    }
+
+    /// Calls the prelude's intrinsic `name`, which takes nothing: a stack's pop.
+    fn pop_prelude(&mut self, name: &str) {
         let unit = self.temp(Ty::Unit);
         let callee = Callee::Fn {
-            func: self.prelude_fn("__alloc_pop"),
+            func: self.prelude_fn(name),
             args: Vec::new(),
         };
         self.call_into(
@@ -973,6 +979,7 @@ impl Builder<'_> {
                     None => self.run_errdefer(body),
                 },
                 ScopeItem::AllocPop => self.alloc_pop(),
+                ScopeItem::LoggerPop => self.pop_prelude("__logger_pop"),
             }
             self.scopes.end_base();
             // Parents come before their children, so the parent's block is known.

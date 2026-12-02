@@ -42,6 +42,21 @@ impl Machine<'_> {
                 let top = self.alloc_top(me);
                 self.natives.option_of(top)
             }
+            // The loggers in scope (`obs.log.2`).
+            "logger_push" => {
+                self.loggers.entry(me).or_default().push(values[0].clone());
+                Value::Unit
+            }
+            "logger_pop" => {
+                if let Some(v) = self.loggers.get_mut(&me) {
+                    v.pop();
+                }
+                Value::Unit
+            }
+            "logger_top" => {
+                let top = self.loggers.get(&me).and_then(|v| v.last()).cloned();
+                self.natives.option_of(top)
+            }
             "raw_alloc" => Value::Foreign(crate::cmem::raw_alloc(
                 values[0].as_int(),
                 values[1].as_int(),
@@ -75,6 +90,15 @@ impl Machine<'_> {
     /// (`alloc.task.1`).
     pub(super) fn inherit_alloc(&mut self, t: usize) {
         let me = self.stack.current();
+        // And its logger (`obs.log.2`).
+        match self.loggers.get(&me).and_then(|v| v.last()).cloned() {
+            Some(top) => {
+                self.loggers.insert(t, vec![top]);
+            }
+            None => {
+                self.loggers.remove(&t);
+            }
+        }
         match self.allocs.get(&me).and_then(|v| v.last()).cloned() {
             Some(top) => {
                 self.allocs.insert(t, vec![top]);

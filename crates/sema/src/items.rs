@@ -855,6 +855,7 @@ const LANG: &[&str] = &[
     "__Invariant",
     "Abandon",
     "Alloc",
+    "Logger",
     "Angle",
     "rad",
     "RadixText",

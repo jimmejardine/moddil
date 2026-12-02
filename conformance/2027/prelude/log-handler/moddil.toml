@@ -1,0 +1,4 @@
+[mod]
+name = "log-handler"
+edition = "2027"
+capabilities = ["unsafe"]

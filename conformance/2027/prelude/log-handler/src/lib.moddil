@@ -1,0 +1,60 @@
+// covers: obs.log.2
+
+use core::cell::UnsafeCell;
+
+/// Counts the events it takes, and the warnings among them.
+struct Counter {
+    events: *mut int,
+    warnings: *mut int,
+}
+
+impl Logger for Counter {
+    fn event(&self, level: LogLevel, text: &str) {
+        unsafe("the counts outlive the logger") {
+            *self.events += 1;
+            if level == LogLevel::Warn {
+                *self.warnings += 1;
+            }
+        }
+    }
+}
+
+fn work(n: int) -> int {
+    log.info(fmt"working on {n}");
+    if n > 1 {
+        log.warn(fmt"{n} is large");
+    }
+    n * 2
+}
+
+test "a logger takes the events of the code its block runs" {
+    let events = UnsafeCell::new(0);
+    let warnings = UnsafeCell::new(0);
+    let c = Counter { events: events.get(), warnings: warnings.get() };
+    let mut total = 0;
+    with Logger = c {
+        total += work(1);
+        total += work(2);
+    }
+    // Outside the block, the log's events go to standard error again.
+    total += work(0);
+    total  // => 6
+    ;
+    unsafe("the counts outlive the logger") {
+        (*events.get(), *warnings.get())
+    }  // => (3, 1)
+}
+
+test "a task started in the block logs to its logger too" {
+    let events = UnsafeCell::new(0);
+    let warnings = UnsafeCell::new(0);
+    let c = Counter { events: events.get(), warnings: warnings.get() };
+    with Logger = c {
+        scope(|s| {
+            s.spawn(|| work(3));
+        });
+    }
+    unsafe("the counts outlive the logger") {
+        (*events.get(), *warnings.get())
+    }  // => (2, 1)
+}

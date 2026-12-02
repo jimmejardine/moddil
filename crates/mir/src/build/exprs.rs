@@ -1146,6 +1146,19 @@ impl Builder<'_> {
                 self.cfg.node = self.scopes.node();
                 allocs.push(installed);
             }
+            // A logger, taking the log's events in the block (`obs.log.2`): pushed now, and
+            // popped however the block is left.
+            if matches!(&h.effect, Ty::Dyn(tr, _) if Some(tr.trait_) == self.items.lang("Logger")) {
+                let unit = self.temp(Ty::Unit);
+                let callee = Callee::Fn {
+                    func: self.prelude_fn("__logger_push"),
+                    args: Vec::new(),
+                };
+                let l = Operand::Copy(Place::local(installed));
+                self.call_into(None, callee, Place::local(unit), vec![l], h.range);
+                self.scopes.push(ScopeItem::LoggerPop);
+                self.cfg.node = self.scopes.node();
+            }
             self.installed.insert((e, k), Place::local(installed));
         }
         // What the block allocates is a view of its allocator (`alloc.view.1`).

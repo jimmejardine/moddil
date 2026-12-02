@@ -768,8 +768,10 @@ impl Machine<'_> {
                 .into(),
             ),
             // The ambient log (`obs.log.1`).
-            (Head::Adt(k), "debug" | "info" | "warn" | "error") if k == "Log" => {
-                eprintln!("[{name}] {}", text(self, 1));
+            (Head::Adt(k), "stderr_debug" | "stderr_info" | "stderr_warn" | "stderr_error")
+                if k == "Log" =>
+            {
+                eprintln!("[{}] {}", &name["stderr_".len()..], text(self, 1));
                 Value::Unit
             }
             (Head::Char, "code") => Value::Int(i64::from(u32::from(ch(self, 0)))),

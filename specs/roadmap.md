@@ -51,7 +51,7 @@ Python teams and backend teams come before the browser
   where they are suppressed, so their values would have to be shown there (the runtime asking
   the host to show one, as it does for a trap's text); and `e.suppressed()`, once there is an
   `Error` trait.
-- A handler that holds another handler it captured; `log` with handlers.
+- A handler that holds another handler it captured.
 
 **P19. Standard collections** (`mods/collections`, prelude `rc`, `core::collections`; L)
 - `EnumSet`'s bits in the smallest unsigned integer that fits its enum, as `stdlib.md` decides

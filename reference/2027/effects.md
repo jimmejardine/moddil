@@ -65,9 +65,14 @@ what else it needs when it is built. A destructor, as a trait's method, uses no 
 
 **obs.log.1** `log` is the prelude's write-only log: `log.debug(msg)`, `log.info(msg)`,
 `log.warn(msg)` and `log.error(msg)`, each with a `String` (as `fmt"…"` gives), need no effect and
-change nothing the program computes. For now the interpreters print each event to standard
-error with its level; handlers that send events elsewhere come with the runtimes. A local or
-item called `log` shadows it.
+change nothing the program computes. With no logger installed (**obs.log.2**), each event goes to
+standard error with its level. A local or item called `log` shadows it.
+
+**obs.log.2** `with Logger = h { … }` sends the log's events of the code its block runs to `h`,
+the prelude's `Logger` (`fn event(&self, level: LogLevel, text: &str)`, `LogLevel` being `Debug`,
+`Info`, `Warn` or `Error`): the innermost installed takes them, in the task and in the tasks it
+starts in the block. The log stays ambient: no signature names `Logger`, and a logger returns
+nothing.
 
 **eff.entry.1** An entry point (`main`, a test) has no effects: each need of its calls is met by a
 `with` inside it (E0602). It has the control effects, from the runtime.

@@ -22,6 +22,9 @@ pub(super) enum ScopeItem {
     /// A `with Alloc` block's allocator, which is popped off the task's allocator stack
     /// however the block is left (`alloc.with.1`).
     AllocPop,
+    /// A `with Logger` block's logger, popped off the task's stack of loggers however the block
+    /// is left (`obs.log.2`).
+    LoggerPop,
 }
 
 /// An enclosing loop while its body is built.

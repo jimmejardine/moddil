@@ -219,12 +219,12 @@ impl<'a> Natives<'a> {
                     .rotate_left(args[1].as_int().rem_euclid(64) as u32),
             ),
             // The ambient log (`obs.log.1`).
-            (Ty::Adt(a, ..), "debug" | "info" | "warn" | "error")
+            (Ty::Adt(a, ..), "stderr_debug" | "stderr_info" | "stderr_warn" | "stderr_error")
                 if self.items.adts[*a as usize].name == "Log" =>
             {
                 let msg = crate::value::string_text(self.items, &args[1])
                     .unwrap_or_else(|| format!("{:?}", args[1]));
-                eprintln!("[{name}] {msg}");
+                eprintln!("[{}] {msg}", &name["stderr_".len()..]);
                 Value::Unit
             }
             _ => self.text(&self_ty, name, args, stack),
