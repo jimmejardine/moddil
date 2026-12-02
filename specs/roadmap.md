@@ -447,15 +447,6 @@ refined type, which decoding checks) is an error (`dist.trust.1`); and `Untruste
 `Secret<T>` decoding for any `Deserialize` `T`, not only `String`, once the
 reference interpreter binds an impl's type parameters in a function with no `self`.
 
-**P93. A struct literal's conversion in a generic function** (`crates/sema`; M). In
-`fn make<T>() -> Holder<T> { Holder { w: Box::new(Z) } }`, with `w: Box<dyn Wipe<T>>`, the
-recorded conversion of the field is to `Box<dyn Wipe<_>>`: the literal's inferred argument is
-never resolved to `T`, so native code and WASM build the vtable for `Wipe<_>`, which a bounded
-impl (`impl<T: Zap> Wipe<T> for Z`) does not match, and crash calling it (the MIR interpreter
-runs it). Naming the type, `Holder::<T> { … }`, works around it, as `Secret::new` does. Passing
-the expected type's arguments to the literal before its fields are checked was tried and did not
-change it. A `[T; N]` as `&[T]` in the prelude shows the same `&[_]`.
-
 ## Known limits, with no package yet
 - ThreadSanitizer cannot follow tasks yet: on coroutines' stacks it crashes in
   `__tsan_func_entry`, with or without its fiber calls (`__tsan_switch_to_fiber`, tried and left

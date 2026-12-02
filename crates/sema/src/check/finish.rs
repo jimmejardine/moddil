@@ -214,6 +214,15 @@ impl Inference {
         for t in &mut self.local_types {
             *t = resolve(solver, t);
         }
+        // A conversion's target, recorded while what it converts to may still be inferred (a
+        // struct literal's field, before the literal meets its expected type).
+        for t in self
+            .dyn_coercions
+            .values_mut()
+            .chain(self.try_errors.values_mut())
+        {
+            *t = resolve(solver, t);
+        }
         for c in self.calls.values_mut() {
             *c = c.map(&mut |t| erase(&solver.deep(t)));
         }

@@ -1,0 +1,39 @@
+// covers: type.box.dyn.1
+
+// A conversion to a `Box<dyn Trait<T>>` in a struct literal of a generic function, whose type
+// arguments are inferred: the vtable is the instance's.
+trait Wipe<T> {
+    fn wipe(&self, x: &T) -> int;
+}
+
+trait Zap {
+    fn zap(&self) -> int;
+}
+
+impl Zap for int {
+    fn zap(&self) -> int {
+        5
+    }
+}
+
+struct Z;
+
+// Bounded: only a `T` that is `Zap` has it.
+impl<T: Zap> Wipe<T> for Z {
+    fn wipe(&self, x: &T) -> int {
+        7
+    }
+}
+
+struct Holder<T> {
+    w: Box<dyn Wipe<T>>,
+}
+
+fn make<T: Zap>() -> Holder<T> {
+    Holder { w: Box::new(Z) }
+}
+
+test "the literal's conversion is the instance's" {
+    let h = make::<int>();
+    h.w.wipe(&3)  // => 7
+}
