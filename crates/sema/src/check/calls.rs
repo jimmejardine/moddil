@@ -780,14 +780,13 @@ impl Checker<'_> {
     }
 }
 
-/// Whether `t` carries a `Secret` (`moddil/remote`'s): it is one, or names one through its type
+/// Whether `t` carries a `Secret` (the prelude's, `secret.1`): it is one, or names one through its type
 /// arguments or its fields. `seen` holds the ADTs already looked into.
 fn secret_in(items: &crate::items::ItemTree, t: &Ty, seen: &mut Vec<u32>) -> bool {
     match t {
         Ty::Adt(a, _, args) => {
             let adt = &items.adts[*a as usize];
-            let module = &items.modules[adt.module as usize];
-            if adt.name == "Secret" && module.path.is_empty() && is_remote(items, module.mod_) {
+            if adt.name == "Secret" && adt.src == crate::items::Src::Prelude {
                 return true;
             }
             if args.iter().any(|x| secret_in(items, x, seen)) {
@@ -806,12 +805,4 @@ fn secret_in(items: &crate::items::ItemTree, t: &Ty, seen: &mut Vec<u32>) -> boo
         Ty::Array(x, _) | Ty::Slice(x) | Ty::Ref(_, x) => secret_in(items, x, seen),
         _ => false,
     }
-}
-
-/// Whether mod `m` is `moddil/remote`.
-fn is_remote(items: &crate::items::ItemTree, m: u32) -> bool {
-    items
-        .mods
-        .get(m as usize)
-        .is_some_and(|d| d.name == "moddil.com/remote")
 }

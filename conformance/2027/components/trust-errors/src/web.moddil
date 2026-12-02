@@ -13,6 +13,6 @@ pub fn shown() -> int with Remote, suspend, fail(RemoteError) {
 }
 
 // A secret has no `Display`.
-pub fn printed(key: remote::Secret<String>) -> String {
+pub fn printed(key: Secret<String>) -> String {
     fmt"{key}"  //~ E0402
 }

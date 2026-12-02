@@ -24,6 +24,7 @@ behaviour are as written there. The files are one source, joined in this order:
 | [`alloc.moddil`](prelude/alloc.moddil) | `Alloc`, `OutOfMemory` and `System`, and how storage is made from the allocator in scope ([The allocator in scope](alloc.md)) |
 | [`units.moddil`](prelude/units.moddil) | the dimension `Angle` and its unit `rad` (**unit.angle.1**), and the rounding of an integer quantity's conversion ([Units of measure](units.md)) |
 | [`simd.moddil`](prelude/simd.moddil) | `Simd<T, N>` and `Mask<N>`, their operations and trait impls ([SIMD](simd.md)) |
+| [`secrets.moddil`](prelude/secrets.moddil) | `Secret<T>`, `Zeroize` and `ConstantTimeEq` ([Secrets](secrets.md)) |
 
 **prelude.1** The prelude holds `assert` ([`assert`](expressions/assert.md)), `unreachable` and
 `todo` ([`unreachable` and `todo`](expressions/unreachable.md)) and `discard` ([Errors](errors.md)), the types `Option`, `Result` and `Ordering`, the traits `Clone`, `Copy`,

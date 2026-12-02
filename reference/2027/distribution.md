@@ -89,8 +89,7 @@ only by validating it: `refine::<R>()` makes it an `R` through `R`'s refinement,
 crosses back to the caller as the operation's error. An `Untrusted<String>` decodes; others are
 sent but not yet decoded.
 
-**dist.trust.2** `remote::Secret<T>` is a value that is never shown and never sent to a
-`client`: it has no `Display` or `Debug`, its value is reached by `expose()`, and between
+**dist.trust.2** A `Secret<T>` ([Secrets](secrets.md)) is never sent to a `client`: between
 components other than `client`s it crosses as its value does (a `Secret<String>` decodes). A `client` component's call
 through another component's client to an operation whose result or errors carry a `Secret`,
 itself or in a field, at any depth, is an error (E0710).

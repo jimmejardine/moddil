@@ -2,7 +2,7 @@
 
 // covers: dist.trust.1, dist.trust.2
 
-use remote::{Rejected, Secret, Untrusted};
+use remote::{Rejected, Untrusted};
 
 /// A name: from one to eight letters.
 pub type Name = String where 1 <= self.len() && self.len() <= 8;

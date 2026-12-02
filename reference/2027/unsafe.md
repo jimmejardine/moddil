@@ -31,6 +31,10 @@ again; and `read(p)`, which moves the value at `p` out, for a type with a size o
 (the same address, as a pointer to another type, as C's casts). Native code and the MIR
 interpreter run them (added in M3 slice M3c).
 
+**core.ptr.3** `write_volatile(p, v)` puts `v` where `p` points, for a `Copy` value, as a write
+compiled code keeps even if nothing reads the value after it: how a secret is wiped
+(**secret.zero.1**).
+
 **core.cell.1** The `core` mod's `cell` module ([source](core/cell.moddil)) holds `UnsafeCell<T>`,
 the one way to change a value behind a shared borrow: `UnsafeCell::new(v)`, `c.get()`, a `*mut T`
 to its value even through `&c`, and `c.into_inner()`.

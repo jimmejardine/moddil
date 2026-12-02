@@ -587,28 +587,12 @@ impl Deserialize for Untrusted<String> {
     }
 }
 
-/// A value that is never shown and never sent to a `client` (`dist.trust.2`): it has no
-/// `Display` or `Debug`, and a `client` component's call to an operation whose result or errors
-/// carry one is an error (E0710). Between other components it crosses as its value does.
-pub struct Secret<T> {
-    value: T,
-}
-
-impl<T> Secret<T> {
-    /// `value`, kept secret.
-    pub fn new(value: T) -> Secret<T> {
-        Secret { value }
-    }
-
-    /// The value, for the code that uses it: a name to search for.
-    pub fn expose(&self) -> &T {
-        &self.value
-    }
-}
-
-impl<T: Serialize> Serialize for Secret<T> {
+// The prelude's `Secret` (`secret.1`) is never sent to a `client` (`dist.trust.2`): a `client`
+// component's call to an operation whose result or errors carry one is an error (E0710). Between
+// other components it crosses as its value does.
+impl<T: Serialize + Zeroize> Serialize for Secret<T> {
     fn serialize(&self, out: &mut Encoder) {
-        self.value.serialize(out);
+        self.expose().serialize(out);
     }
 }
 
@@ -616,6 +600,6 @@ impl<T: Serialize> Serialize for Secret<T> {
 // interpreter to bind an impl's parameters in a function with no `self` (P91).
 impl Deserialize for Secret<String> {
     fn deserialize(d: Decoder) -> Secret<String> with fail(DecodeError) {
-        Secret { value: String::deserialize(d)? }
+        Secret::new(String::deserialize(d)?)
     }
 }

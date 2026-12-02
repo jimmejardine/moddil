@@ -2,7 +2,6 @@
 
 // covers: dist.trust.2
 
-use remote::Secret;
 use serde::{Deserialize, Serialize};
 
 /// A profile, with a secret in it.

@@ -48,3 +48,11 @@ pub fn drop_in_place<T>(p: *mut T);
 // dropped as the value again. `T` is a sized type (`generic.dyn.1`).
 #[intrinsic]
 pub fn read<T>(p: *const T) -> T;
+
+// Puts `v` where `p` points, as a write that compiled code keeps even if nothing reads the value
+// after it (`core.ptr.3`): how a secret is wiped (`secret.zero.1`). `p` must point to a value.
+pub fn write_volatile<T: Copy>(p: *mut T, v: T) {
+    unsafe("the caller's pointer points to a value") {
+        *p = v;
+    }
+}

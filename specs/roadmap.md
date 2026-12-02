@@ -84,7 +84,7 @@ Python teams and backend teams come before the browser
 - Struct values in callbacks.
 - On the MIR interpreter: `slice_mut` over C memory, borrows of it without copies, hooks C keeps
   past the call (zlib's `zalloc`), and a trap in a callback raised where it happens. Borrows
-  passed to C without copies matter for secrets too (P73): today a key given to a C crypto call
+  passed to C without copies matter for secrets too (`secret.zero.1`): today a key given to a C crypto call
   leaves a copy in a scratch buffer no one wipes.
 
 **P23. Documentation tooling** (`crates/syntax`, `crates/sema`, `crates/moddil`; L)
@@ -368,8 +368,8 @@ small difference from it in `f32`, as deep-zoom Mandelbrot viewers do; the power
 difference formula is the new part. Then `MIN_DISTANCE` can fall by orders of magnitude.
 
 Cryptography comes from a validated C library through the C ABI, not rewritten in Moddil, so
-Moddil inherits its FIPS validation, audits and security fixes; P71 and P72 are the core, P73 and
-P74 make using it safe, P75 is its first large consumer (Hashiverse needs it).
+Moddil inherits its FIPS validation, audits and security fixes; P71 and P72 are the core, the
+prelude's `Secret` and P74 make using it safe, P75 is its first large consumer (Hashiverse needs it).
 
 **P71. Linking a real C library** (`crates/project`, `crates/ffi`, `crates/moddil` link; M).
 `moddil.toml` has only `[c] sources/include/defines/libs`, C sources compiled by the system's
@@ -385,17 +385,12 @@ vendored in the repository, or installed on the system).
 API, and the post-quantum ML-KEM and ML-DSA already in it. A typed Moddil API over it: hashes
 (SHA-2, SHA-3), HMAC, HKDF, AEADs (AES-GCM, ChaCha20-Poly1305), X25519, Ed25519, ECDSA (P-256,
 P-384), RSA (verifying, and for interop), ML-KEM-768 and ML-DSA-65; keys are owned handles freed by
-`Drop`, errors are `fail(CryptoError)`, never C status codes, buffers are slices. Tested against
+`Drop`, private key material held as `Secret` handles (`secret.1`) and cleaned with
+`OPENSSL_cleanse` (a `Zeroize` impl over it), errors are `fail(CryptoError)`, never C status codes, buffers are slices. Tested against
 Wycheproof's and NIST's vectors. The pure-Moddil SHA-2 and BLAKE3 stay as `crypto::portable`, for
 WASM and the reference interpreter. First without assembly (portable C: no NASM or Go here), then
 with it, then its FIPS build (which needs Go) with its own self-tests, each a step of this item.
 Needs P71.
-
-**P73. Secrets** (`crates/sema`, prelude, `crates/native`; L). `Secret<T>` as
-[`security.md`](security.md) specifies it: redacted in `Debug` and logs, never `Copy`, zeroed on
-drop by volatile writes; `ct_eq` on byte slices; key material from aws-lc held as `Secret`
-handles and cleaned with `OPENSSL_cleanse`. And a policy for traps, where today nothing is
-dropped: a secret's wiping should run on the way out of a trap too.
 
 **P74. A real CSPRNG** (`crates/os`, `mods/rand`, `mods/runtime`; M). `moddil_os::random()` is
 SipHash over a counter, `Rand` has no byte fill, and `below` has modulo bias. The `Entropy` root
@@ -451,6 +446,15 @@ operation over HTTP, as the deadline does (`dist.deadline.1`), through the conne
 refined type, which decoding checks) is an error (`dist.trust.1`); and `Untrusted<T>` and
 `Secret<T>` decoding for any `Deserialize` `T`, not only `String`, once the
 reference interpreter binds an impl's type parameters in a function with no `self`.
+
+**P93. A struct literal's conversion in a generic function** (`crates/sema`; M). In
+`fn make<T>() -> Holder<T> { Holder { w: Box::new(Z) } }`, with `w: Box<dyn Wipe<T>>`, the
+recorded conversion of the field is to `Box<dyn Wipe<_>>`: the literal's inferred argument is
+never resolved to `T`, so native code and WASM build the vtable for `Wipe<_>`, which a bounded
+impl (`impl<T: Zap> Wipe<T> for Z`) does not match, and crash calling it (the MIR interpreter
+runs it). Naming the type, `Holder::<T> { … }`, works around it, as `Secret::new` does. Passing
+the expected type's arguments to the literal before its fields are checked was tried and did not
+change it. A `[T; N]` as `&[T]` in the prelude shows the same `&[_]`.
 
 ## Known limits, with no package yet
 - ThreadSanitizer cannot follow tasks yet: on coroutines' stacks it crashes in
