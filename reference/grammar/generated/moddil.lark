@@ -82,7 +82,7 @@ trait_member: trait_member_1_rep trait_member_2_rep trait_member_3_grp
 trait_item_6_rep: (trait_member trait_item_6_rep)?
 impl_item_1_opt: ("unsafe")?
 impl_item_2_opt: (generic_params)?
-type: type_ne type_1_opt
+type: type_ne type_2_rep type_3_opt
 impl_item_3_grp: "for" type
 impl_item_4_opt: (impl_item_3_grp)?
 impl_item_5_opt: (where_clause)?
@@ -172,8 +172,10 @@ trait_member_2_rep: (note trait_member_2_rep)?
 trait_member_3_grp: fn_item | assoc_type | trait_const
 assoc_type: "type" IDENT assoc_type_2_opt assoc_type_6_opt ";"
 trait_const: "const" IDENT ":" type trait_const_2_opt ";"
+type_1_grp: "|" type_ne
+type_2_rep: (type_1_grp type_2_rep)?
 type_effects: "with" type_effects_1_grp
-type_1_opt: (type_effects)?
+type_3_opt: (type_effects)?
 impl_member: impl_member_1_rep impl_member_2_rep impl_member_3_opt impl_member_4_opt impl_member_5_grp
 impl_body_1_rep: (impl_member impl_body_1_rep)?
 jump: "escape" jump_1_opt | "yield" jump_2_opt | "return" jump_3_opt | "break" jump_4_opt jump_5_opt | "continue" jump_6_opt
@@ -237,7 +239,7 @@ expr_stmt: jump | closure | assign_stmt
 statements_2_grp: ";" statements
 statements_3_opt: (statements_2_grp)?
 statements_4_opt: (statements_1_grp)?
-type_ns: type_ne_ns type_ns_1_opt
+type_ns: type_ne_ns type_ns_2_rep type_ns_3_opt
 struct_member_1_rep: (outer_attr struct_member_1_rep)?
 struct_member_2_grp: field | "invariant" expr
 field: field_1_opt member_name ":" type field_3_opt
@@ -247,14 +249,15 @@ fn_sugar: "(" fn_sugar_1_opt ")" fn_sugar_3_opt
 bound_1_opt: (fn_sugar)?
 assoc_type_1_grp: ":" bounds
 assoc_type_2_opt: (assoc_type_1_grp)?
-assoc_type_3_grp: "=" type assoc_type_5_rep
-assoc_type_4_grp: "|" type
+assoc_type_3_grp: "=" type_no_set assoc_type_5_rep
+type_no_set: type_ne type_no_set_1_opt
+assoc_type_4_grp: "|" type_no_set
 assoc_type_5_rep: (assoc_type_4_grp assoc_type_5_rep)?
 assoc_type_6_opt: (assoc_type_3_grp)?
 trait_const_1_grp: "=" expr
 trait_const_2_opt: (trait_const_1_grp)?
 type_effects_1_grp: effect_atom | "(" effect_atom type_effects_3_rep type_effects_4_opt ")"
-effect_atom: "suspend" | "spawn" | "nondet" | "fail" "(" error_types ")" | "&" type | path_type
+effect_atom: "suspend" | "spawn" | "nondet" | "fail" "(" error_types ")" | "&" type_no_set | path_type
 type_effects_2_grp: "," effect_atom
 type_effects_3_rep: (type_effects_2_grp type_effects_3_rep)?
 type_effects_4_opt: (",")?
@@ -353,15 +356,18 @@ block_like: block | "const" block | block_like_keyword
 statement_3_opt: (";")?
 assign_stmt: range_stmt assign_stmt_2_opt
 type_ne_ns: "impl" bounds | "dyn" bounds | type_core_ns
-type_ns_1_opt: (type_effects)?
+type_ns_1_grp: "|" type_ne_ns
+type_ns_2_rep: (type_ns_1_grp type_ns_2_rep)?
+type_ns_3_opt: (type_effects)?
 field_1_opt: (vis)?
 field_2_grp: "=" expr
 field_3_opt: (field_2_grp)?
 fn_sugar_1_opt: (type_list)?
 fn_sugar_2_grp: "->" type_nb
 fn_sugar_3_opt: (fn_sugar_2_grp)?
-error_types: type error_types_2_rep
-closure_param_1_grp: ":" type
+type_no_set_1_opt: (type_effects)?
+error_types: type_no_set error_types_2_rep
+closure_param_1_grp: ":" type_no_set
 closure_param_2_opt: (closure_param_1_grp)?
 or: and or_2_rep
 range_1_grp: range_op range_2_opt
@@ -438,7 +444,7 @@ range_stmt: or_stmt range_stmt_3_opt | range_op range_stmt_4_opt
 assign_stmt_1_grp: assign_op expr
 assign_stmt_2_opt: (assign_stmt_1_grp)?
 type_core_ns: path_type | "&" type_core_ns_1_opt type_nb | "*" type_core_ns_2_grp type_nb | "[" type_core_ns_3_grp unit_tail "]" | "[" type type_core_ns_5_opt "]" | "(" paren_type_rest | "fn" "(" type_core_ns_6_opt ")" type_core_ns_8_opt | "!" | "_" | "type"
-error_types_1_grp: "|" type
+error_types_1_grp: "|" type_no_set
 error_types_2_rep: (error_types_1_grp error_types_2_rep)?
 and: and_operand and_2_rep
 or_1_grp: "||" and

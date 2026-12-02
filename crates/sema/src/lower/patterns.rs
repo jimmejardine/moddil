@@ -554,8 +554,24 @@ impl Lowerer<'_> {
     /// `Pair(a, b)` or `Shape::Circle(r)`, maybe with `..`.
     pub(super) fn tuple_struct_pat(&mut self, node: &SyntaxNode, b: &mut Binds) -> PatKind {
         let range = node.text_range();
-        let target = self.ctor_pat_target(node);
         let subs: Vec<ast::Pat> = node.children().filter_map(ast::Pat::cast).collect();
+        // `T(p)`, for a type `T` with no positional fields (an enum, or a struct with named
+        // fields or none): a type pattern, matching a member of an error set that is a `T` as
+        // `p` (`err.set.2`).
+        if let Some(segs) = node
+            .child(K::PATH)
+            .and_then(|x| crate::resolve::path_segments(&x))
+            && let [one] = segs.as_slice()
+            && let Some(Def::Adt(adt)) = self.item(&one.name)
+            && (self.items.adts[adt as usize].is_enum
+                || self.items.variant(adt, 0).shape != Shape::Tuple)
+            && let [sub] = subs.as_slice()
+            && !matches!(sub, ast::Pat::Rest(_))
+        {
+            let pat = self.pat(sub, b);
+            return PatKind::OfType { adt, pat };
+        }
+        let target = self.ctor_pat_target(node);
         let (pats, rest) = self.with_rest(&subs, b);
         let Some((adt, variant)) = target else {
             return PatKind::Missing;

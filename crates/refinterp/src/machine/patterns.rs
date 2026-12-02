@@ -174,6 +174,28 @@ impl Machine<'_> {
                 }
             }
             ast::Pat::TupleStruct(_) => {
+                // `T(p)`, for a type with no positional fields: a type pattern, matching a
+                // value of type `T` as `p` (`err.set.2`).
+                let segs = segments(node);
+                if let [one] = segs.as_slice()
+                    && let Some(crate::program::Def::Item(key)) =
+                        self.program.lookup(self.memory.module(), one)
+                    && let Some(adt) = self.program.adts.get(&key)
+                    && (adt.is_enum
+                        || adt
+                            .variants
+                            .first()
+                            .is_some_and(|v| v.shape != crate::program::Shape::Tuple))
+                {
+                    let subs: Vec<ast::Pat> = node.children().filter_map(ast::Pat::cast).collect();
+                    if let [sub] = subs.as_slice()
+                        && !matches!(sub, ast::Pat::Rest(_))
+                    {
+                        let of_type =
+                            matches!(&self.value_of(src), Value::Adt { ty, .. } if *ty == key);
+                        return of_type && self.matches(sub, src, binds);
+                    }
+                }
                 let (ty, info) = self.ctor(&segments(node)).expect("a checked pattern");
                 if !is_ctor(&self.value_of(src), &ty, &info.name) {
                     return false;

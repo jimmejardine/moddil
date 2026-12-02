@@ -285,7 +285,7 @@ fn closure(p: &mut Parser, r: R) -> CompletedMarker {
                 let c = p.start();
                 pattern_no_alt(p);
                 if p.eat(T![":"]) {
-                    type_(p);
+                    super::types::type_no_set(p);
                 }
                 c.complete(p, K::CLOSURE_PARAM);
             },

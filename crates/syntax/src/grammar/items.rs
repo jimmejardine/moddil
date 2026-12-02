@@ -429,16 +429,16 @@ pub(super) fn effect_atom(p: &mut Parser) {
             p.bump(T![fail]);
             p.expect(T!["("]);
             let e = p.start();
-            type_(p);
+            super::types::type_no_set(p);
             while p.eat(T!["|"]) {
-                type_(p);
+                super::types::type_no_set(p);
             }
             e.complete(p, K::ERROR_TYPES);
             p.expect(T![")"]);
         }
         T!["&"] | T!["&&"] => {
             p.bump_split(T!["&"]);
-            type_(p);
+            super::types::type_no_set(p);
         }
         _ if at_path_type(p) => {
             path_type(p);
@@ -690,10 +690,10 @@ fn assoc_type(p: &mut Parser, m: Marker) -> CompletedMarker {
         bounds(p);
     }
     if p.eat(T!["="]) {
-        type_(p);
         // An error set: `type Fails = I::Fails | F::Fails;`.
+        super::types::type_no_set(p);
         while p.eat(T!["|"]) {
-            type_(p);
+            super::types::type_no_set(p);
         }
     }
     p.expect(T![";"]);

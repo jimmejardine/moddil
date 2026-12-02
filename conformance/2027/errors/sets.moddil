@@ -1,0 +1,47 @@
+// covers: err.set.1, err.set.2
+
+#[derive(Debug)]
+struct NotFound;
+#[derive(Debug)]
+struct Denied {
+    who: int,
+}
+
+type Problem = NotFound | Denied;
+
+fn check(n: int) -> int with fail(Problem) {
+    if n == 0 { fail(NotFound) }
+    if n < 0 { fail(Denied { who: n }) }
+    n
+}
+
+fn describe(p: Problem) -> int {
+    match p {
+        NotFound(_)    => 0,
+        Denied { who } => who,
+    }
+}
+
+test "an alias of a set is a function's errors, and a `Result`'s" {
+    let r: Result<int, NotFound | Denied> = try { check(-3)? };
+    match r {
+        Ok(v)  => v,
+        Err(e) => describe(e),
+    }  // => -3
+}
+
+test "a member is a value of the set" {
+    let e: Problem = NotFound;
+    describe(e)  // => 0
+    ;
+    let v: Vec<NotFound | Denied> = [Denied { who: 1 }, NotFound];
+    v.len()  // => 2
+}
+
+test "a member's pattern binds it as itself" {
+    let e: Problem = Denied { who: 7 };
+    match e {
+        Denied(d) => d.who,
+        _         => 0,
+    }  // => 7
+}

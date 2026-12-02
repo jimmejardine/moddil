@@ -30,7 +30,15 @@ its body ([Effects](effects.md)). A function whose errors are written out (a `pu
 trait's method or an impl's) fails only with those it lists: an error that reaches the end of it
 must be one it lists (E0502), and without `with fail(…)` it cannot fail (E0501). An impl's method
 fails with no error its trait's does not list ([Impls](items/impls.md)). Errors of several types together form an **error set**, written
-`A | B` when shown; it is a type only as the error of a `Result` and of `fail(…)`.
+and shown `A | B` (**err.set.2**).
+
+**err.set.2** An error set is a type wherever a type is written: a `let`'s, an alias's
+(`type Problem = NotFound | Denied;`, which `fail(Problem)` names), a type argument's
+(`Result<T, A | B>`, `Vec<A | B>`). Its members are as `fail(…)`'s (E0508). A member, or a set of
+some of its members, is a value of the set. A set is matched by its members' patterns: `T(p)`,
+for a member `T` (a struct with named fields or none, or an enum), matches a value that is a `T`
+as `p`, and `T { … }` or `T::V(…)` matches one that is a `T` as written. A member that is not in
+the set is an error (E0201), and a `match` covers a set when it covers each member (E0208).
 
 **err.question.1** A call of a function that can fail is marked: with `?`, `?!` or inside `try`
 (E0501). `x?` is the value of the call if it returns; if it fails, the error goes on, to the

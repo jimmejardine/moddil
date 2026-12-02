@@ -68,6 +68,32 @@ impl Builder<'_> {
         } else {
             place.clone()
         };
+        // A pattern of a member of an error set: the error is that member, and matches as it
+        // (`err.set.2`).
+        if let Some(Ty::Errors(members)) = self.types.set_pattern(pat).cloned() {
+            let (PatKind::OfType { adt, .. } | PatKind::Adt { adt, .. }) = self.hir.pats[pat].kind
+            else {
+                unreachable!("a checked member's pattern")
+            };
+            let is = self.temp(Ty::Bool);
+            self.cfg.assign(is, Rvalue::ErrorIs(place.clone(), adt));
+            self.cfg.branch(Operand::Copy(Place::local(is)), fail);
+            let k = members
+                .iter()
+                .position(|m| m.adt() == Some(adt))
+                .unwrap_or(0);
+            let member = place.downcast(k as u32);
+            match self.hir.pats[pat].kind {
+                PatKind::OfType { pat: inner, .. } => self.test_pat(inner, &member, fail),
+                _ => self.test_pat_as_is(pat, &member, fail),
+            }
+            return;
+        }
+        self.test_pat_as_is(pat, place, fail);
+    }
+
+    /// Tests `pat` on the value at `place` as it is: not as a member of an error set.
+    fn test_pat_as_is(&mut self, pat: PatId, place: &Place, fail: BlockId) {
         match self.hir.pats[pat].kind.clone() {
             PatKind::Missing | PatKind::Wild | PatKind::Unit => {}
             // The error's type is tested before (`try_catch`); here the pattern matches it.

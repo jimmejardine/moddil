@@ -376,6 +376,8 @@ trait x { fn x ( ) ; }
 // ---
 trait x { const x : ! ; }
 // ---
+impl ! | ! { }
+// ---
 impl ! with suspend { }
 // ---
 impl ! { type x ; }
@@ -859,6 +861,8 @@ view x where impl Self : Self { }
 // ---
 view x where dyn Self : Self { }
 // ---
+view x where ! | ! : Self { }
+// ---
 view x where ! with suspend : Self { }
 // ---
 view x { pub x : ! }
@@ -868,6 +872,8 @@ view x { x : ! = escape }
 trait x : Self ( ! ) { }
 // ---
 trait x : Self ( ) -> ! { }
+// ---
+fn x ( ) with & ! with suspend ;
 // ---
 const x : ! = | _ : ! | escape ;
 // ---

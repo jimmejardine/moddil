@@ -154,8 +154,8 @@ resume_clause  ::= 'resume' IDENT ':' type_ne                    # coroutines: g
 from_clause    ::= 'from' IDENT ( ',' IDENT )*                   # which borrowed parameter a result derives from
 effect_clause  ::= 'with' sig_effect ( ',' sig_effect )*
 sig_effect     ::= ( IDENT ':' )? effect_atom                     # `time: Time` names the handle
-effect_atom    ::= 'suspend' | 'spawn' | 'nondet' | 'fail' '(' error_types ')' | '&' type | path_type
-error_types    ::= type ( '|' type )*
+effect_atom    ::= 'suspend' | 'spawn' | 'nondet' | 'fail' '(' error_types ')' | '&' type_no_set | path_type
+error_types    ::= type_no_set ( '|' type_no_set )*
 where_clause   ::= 'where' where_pred ( ',' where_pred )* ','?        # bounds; never a refinement here
 where_pred     ::= type+ns ':' pred_bounds                             # not a record: a body follows
 contract       ::= 'requires' 'always'? contract_body | 'ensures' contract_body
@@ -186,7 +186,7 @@ variant        ::= outer_attr* IDENT ( struct_body | tuple_fields )? ( '=' expr 
 trait_item     ::= 'unsafe'? 'trait' IDENT generic_params? ( ':' bounds )? where_clause?
                    '{' trait_member* '}'
 trait_member   ::= outer_attr* note* ( fn_item | assoc_type | trait_const )
-assoc_type     ::= 'type' IDENT ( ':' bounds )? ( '=' type ( '|' type )* )? ';'   # type Fails = I::Fails | F::Fails;
+assoc_type     ::= 'type' IDENT ( ':' bounds )? ( '=' type_no_set ( '|' type_no_set )* )? ';'   # type Fails = I::Fails | F::Fails;
 
 impl_item      ::= 'unsafe'? 'impl' generic_params? type ( 'for' type )? where_clause? impl_body
 impl_body      ::= '{' impl_member* '}'
@@ -236,7 +236,8 @@ number         ::= INTEGER | FLOAT
 # Types
 # ═══════════════════════════════════════════════════════════════════════════
 
-type           ::= type_ne@ type_effects?                            # Box<dyn Fn(Event) with (suspend, fail(E))>
+type           ::= type_ne@ ( '|' type_ne@ )* type_effects?          # Box<dyn Fn(Event) with (suspend, fail(E))>; an error set, A | B
+type_no_set    ::= type_ne@ type_effects?                            # where `|` goes on with something else
 type_ne        ::= 'impl' bounds | 'dyn' bounds | type_core@         # no trailing effects: a signature's return
 type_nb        ::= 'impl' bound | 'dyn' bound | type_core            # no bounds list, no effects: -> inside fn types
 type_core      ::= path_type
@@ -397,7 +398,7 @@ member_name    ::= IDENT | KEYWORD
 
 closure        ::= ( '||' | '|' ( closure_param ( ',' closure_param )* ','? )? '|' )
                    ( '->' type block | expr@ns )
-closure_param  ::= pattern_no_alt ( ':' type )?                       # no top-level '|' inside '| … |'
+closure_param  ::= pattern_no_alt ( ':' type_no_set )?                # no top-level '|' inside '| … |'
 
 # ─── Block-like expressions ──────────────────────────────────────────────────
 # At the start of a statement these form a statement of their own (block_like); elsewhere they

@@ -31,11 +31,31 @@ pub(super) fn at_type(p: &mut Parser) -> bool {
     p.at_set(TYPE_START)
 }
 
-/// `type ::= type_ne type_effects?`
+/// `type ::= type_ne ( '|' type_ne )* type_effects?`: an error set (`err.set.2`) where it has
+/// several members.
 pub(crate) fn type_(p: &mut Parser) {
-    let Some(t) = type_ne_inner(p, true) else {
+    type_with(p, true);
+}
+
+/// `type_no_set ::= type_ne type_effects?`: where `|` goes on with something else (a closure's
+/// parameters, an or-pattern, the members of `fail(…)`).
+pub(crate) fn type_no_set(p: &mut Parser) {
+    type_with(p, false);
+}
+
+fn type_with(p: &mut Parser, set: bool) {
+    let Some(mut t) = type_ne_inner(p, true) else {
         return;
     };
+    if set && p.at(T!["|"]) {
+        let m = t.precede(p);
+        while p.eat(T!["|"]) {
+            if type_ne_inner(p, true).is_none() {
+                break;
+            }
+        }
+        t = m.complete(p, K::ERROR_SET_TYPE);
+    }
     if p.at(T![with]) {
         let m = t.precede(p);
         type_effects(p);

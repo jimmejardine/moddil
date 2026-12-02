@@ -96,9 +96,43 @@ impl Checker<'_> {
             self.quantity_pat(p, expected);
             return;
         }
+        // A pattern of a member of an error set: it matches the set's values that are that
+        // member, as the member (`err.set.2`).
+        if let PatKind::OfType { adt, .. } | PatKind::Adt { adt, .. } = &self.body.pats[p].kind
+            && let Ty::Errors(members) = expected
+        {
+            let adt = *adt;
+            match members.iter().find(|m| m.adt() == Some(adt)) {
+                Some(m) => {
+                    let m = m.clone();
+                    self.out.set_patterns.insert(p, expected.clone());
+                    match self.body.pats[p].kind {
+                        PatKind::OfType { pat, .. } => self.check_pat(pat, &m, mode),
+                        _ => self.check_pat_kind(p, &m, mode),
+                    }
+                }
+                None => {
+                    let name = &self.items.adts[adt as usize].name;
+                    self.report(
+                        Code::E0201,
+                        range,
+                        format!("`{name}` is not a member of `{shown}`"),
+                    );
+                }
+            }
+            return;
+        }
         match &self.body.pats[p].kind {
             PatKind::Missing | PatKind::Wild => {}
-            &PatKind::OfType { pat, .. } => self.check_pat(pat, expected, mode),
+            &PatKind::OfType { adt, pat } => match expected {
+                Ty::Adt(a, ..) if *a == adt => self.check_pat(pat, expected, mode),
+                Ty::Error => self.check_pat(pat, expected, mode),
+                _ => {
+                    let name = self.items.adts[adt as usize].name.clone();
+                    self.report(Code::E0201, range, wrong(&format!("`{name}`")));
+                    self.check_pat(pat, &Ty::Error, mode);
+                }
+            },
             // `p: X` (`refine.pat.1`): a value of `X`'s base (or an `X`) tested by its predicate.
             PatKind::Refined {
                 refinement,

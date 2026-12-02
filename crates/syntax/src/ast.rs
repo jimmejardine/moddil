@@ -541,6 +541,7 @@ family!(/// A type.
         Impl = IMPL_TYPE,
         Dyn = DYN_TYPE,
         Effect = EFFECT_TYPE,
+        ErrorSet = ERROR_SET_TYPE,
         TypeType = TYPE_TYPE,
         Unit = UNIT_TYPE,
     }

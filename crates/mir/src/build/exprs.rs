@@ -98,6 +98,11 @@ impl Builder<'_> {
                 self.cfg.assign(dest, Rvalue::Widen(op, target));
                 return;
             }
+            // A member of an error set, or a smaller set, as the set (`err.set.2`).
+            if matches!(target, Ty::Errors(_)) {
+                self.cfg.assign(dest, Rvalue::Use(op));
+                return;
+            }
             // A `&String` as a `&str`: its `as_str` (`text.coerce.1`). As a `dyn` borrow it is
             // converted as any other borrow is.
             if from == self.items.string_ty() && matches!(&target, Ty::Ref(_, t) if **t == Ty::Str)

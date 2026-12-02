@@ -1,0 +1,22 @@
+// covers: err.set.2
+
+struct NotFound;
+struct Denied;
+struct Other;
+
+fn missing(p: NotFound | Denied) -> int {
+    match p {  //~ E0208
+        NotFound(_) => 0,
+    }
+}
+
+fn foreign(p: NotFound | Denied) -> int {
+    match p {
+        Other(_) => 0,  //~ E0201
+        _        => 1,
+    }
+}
+
+fn not_an_error(x: int | Denied) -> int {  //~ E0508
+    0
+}

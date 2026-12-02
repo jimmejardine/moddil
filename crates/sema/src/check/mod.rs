@@ -131,6 +131,8 @@ pub struct Inference {
     /// For an operand of an operator that is read through borrows (`borrow.deref.2`): how many.
     operand_derefs: HashMap<ExprId, u32>,
     pat_derefs: HashSet<PatId>,
+    /// The patterns that match a member of an error set (`err.set.2`), and the set.
+    set_patterns: HashMap<PatId, Ty>,
     by_ref: HashMap<PatId, bool>,
     calls: HashMap<ExprId, Callee>,
     compare_calls: HashMap<(ExprId, usize), Callee>,
@@ -206,6 +208,11 @@ impl Inference {
     /// `r * 2.0` for `r: &float` is read as `*r`. Zero for an operand that is not.
     pub fn operand_derefs(&self, e: ExprId) -> u32 {
         self.operand_derefs.get(&e).copied().unwrap_or(0)
+    }
+
+    /// The error set pattern `p` matches a member of, if it does (`err.set.2`).
+    pub fn set_pattern(&self, p: PatId) -> Option<&Ty> {
+        self.set_patterns.get(&p)
     }
 
     /// Whether pattern `p` matches through a borrow: the value is a borrow, and `p` tests what

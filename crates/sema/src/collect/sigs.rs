@@ -1002,9 +1002,11 @@ fn effect_clause(
             }
             fails_range.get_or_insert(e.text_range());
             for t in types.children().filter_map(ast::Type::cast) {
-                let ty = resolve_type(&t, scope, ds);
-                if error_type(&ty, t.syntax().text_range(), &members, ds) {
-                    members.push(ty);
+                // A set named here (`fail(Problem)`, an alias of one) is its members.
+                for ty in resolve_type(&t, scope, ds).members() {
+                    if error_type(&ty, t.syntax().text_range(), &members, ds) {
+                        members.push(ty);
+                    }
                 }
             }
             continue;

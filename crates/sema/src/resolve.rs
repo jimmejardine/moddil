@@ -377,6 +377,20 @@ pub(crate) fn resolve_type(t: &ast::Type, scope: &Scope, diags: &mut Vec<Diagnos
             None => Ty::Error,
         },
         ast::Type::Never(_) => Ty::Never,
+        // `A | B` (`err.set.2`): an error set, written where any type is.
+        ast::Type::ErrorSet(_) => {
+            let mut members: Vec<Ty> = Vec::new();
+            for m in node.children().filter_map(ast::Type::cast) {
+                let ty = resolve_type(&m, scope, diags);
+                // A set named here (an alias of one) is its members.
+                for t in ty.members() {
+                    if crate::collect::error_type(&t, m.syntax().text_range(), &members, diags) {
+                        members.push(t);
+                    }
+                }
+            }
+            Ty::errors(members)
+        }
         ast::Type::TypeType(_) => {
             diags.push(Diagnostic::error(
                 Code::E1006,
@@ -1605,9 +1619,11 @@ pub(crate) fn bound_effects(
                     .filter_map(ast::Type::cast)
                     .collect::<Vec<_>>()
             }) {
-                let ty = resolve_type(&t, scope, diags);
-                if crate::collect::error_type(&ty, t.syntax().text_range(), &members, diags) {
-                    members.push(ty);
+                // A set named here is its members.
+                for ty in resolve_type(&t, scope, diags).members() {
+                    if crate::collect::error_type(&ty, t.syntax().text_range(), &members, diags) {
+                        members.push(ty);
+                    }
                 }
             }
             continue;

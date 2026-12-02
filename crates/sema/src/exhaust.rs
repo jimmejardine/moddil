@@ -122,12 +122,39 @@ impl Cx<'_> {
             (Ctor::Single, Ty::Tuple(ts)) => ts.to_vec(),
             (Ctor::Single, t @ Ty::Adt(..)) => self.items.field_types(t, 0),
             (Ctor::Variant(v), t @ Ty::Adt(..)) => self.items.field_types(t, *v),
+            // An error set's member, as itself (`err.set.2`).
+            (Ctor::Variant(v), Ty::Errors(ms)) => {
+                ms.get(*v as usize).cloned().into_iter().collect()
+            }
             (Ctor::Len(n, _), Ty::Array(t, _) | Ty::Slice(t)) => vec![(**t).clone(); *n],
             _ => Vec::new(),
         }
     }
 
     fn lower(&self, p: PatId) -> DPat {
+        // A pattern of a member of an error set: the member's constructor, with the pattern as
+        // its one field (`err.set.2`).
+        if let Some(set @ Ty::Errors(ms)) = self.types.set_pattern(p) {
+            let adt = match &self.body.pats[p].kind {
+                PatKind::OfType { adt, .. } | PatKind::Adt { adt, .. } => Some(*adt),
+                _ => None,
+            };
+            let k = ms.iter().position(|m| m.adt() == adt).unwrap_or(0);
+            let inner = match &self.body.pats[p].kind {
+                &PatKind::OfType { pat, .. } => self.lower(pat),
+                _ => self.lower_as_is(p),
+            };
+            return DPat {
+                ctor: Ctor::Variant(k as u32),
+                ty: set.clone(),
+                fields: vec![inner],
+            };
+        }
+        self.lower_as_is(p)
+    }
+
+    /// `p` as it is: not as a member of an error set.
+    fn lower_as_is(&self, p: PatId) -> DPat {
         let ty = self.types.pat(p);
         match &self.body.pats[p].kind {
             PatKind::Missing | PatKind::Wild | PatKind::Bind { sub: None, .. } => DPat::wild(ty),
@@ -316,6 +343,8 @@ impl Cx<'_> {
             | Ty::Anon(_) => {
                 vec![Ctor::Single]
             }
+            // An error set: each member (`err.set.2`).
+            Ty::Errors(ms) => (0..ms.len() as u32).map(Ctor::Variant).collect(),
             Ty::Adt(a, ..) => {
                 let def = &self.items.adts[*a as usize];
                 if def.is_enum {
@@ -325,13 +354,7 @@ impl Cx<'_> {
                 }
             }
             Ty::Never => Vec::new(),
-            Ty::Error
-            | Ty::Ref(..)
-            | Ty::Infer(_)
-            | Ty::Errors(_)
-            | Ty::Len(_)
-            | Ty::LenSum(_)
-            | Ty::Units(_) => {
+            Ty::Error | Ty::Ref(..) | Ty::Infer(_) | Ty::Len(_) | Ty::LenSum(_) | Ty::Units(_) => {
                 return None;
             }
         })
@@ -537,6 +560,11 @@ impl Witness {
             (Ctor::Single, Ty::Tuple(_)) => format!("({})", fields.join(", ")),
             (Ctor::Single, Ty::Adt(a, ..)) => adt_witness(items, *a, 0, &fields),
             (Ctor::Variant(v), Ty::Adt(a, ..)) => adt_witness(items, *a, *v, &fields),
+            // A member of an error set: as a type pattern, `T(_)`.
+            (Ctor::Variant(v), Ty::Errors(ms)) => match ms.get(*v as usize).and_then(Ty::adt) {
+                Some(a) => format!("{}({})", items.adts[a as usize].name, fields.join(", ")),
+                None => "_".to_string(),
+            },
             (Ctor::Len(_, false), _) => format!("[{}]", fields.join(", ")),
             (Ctor::Len(_, true), _) => format!("[{}, ..]", fields.join(", ")),
             _ => "_".to_string(),

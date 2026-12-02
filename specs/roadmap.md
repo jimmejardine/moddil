@@ -51,8 +51,6 @@ Python teams and backend teams come before the browser
   where they are suppressed, so their values would have to be shown there (the runtime asking
   the host to show one, as it does for a trap's text); and `e.suppressed()`, once there is an
   `Error` trait.
-- An error set written as a type. The design: `A | B` wherever a type is (a `let`, an alias, a type
-  argument), matched by type patterns.
 - A handler that holds another handler it captured; `log` with handlers; a test run for listed
   types, or declaring capabilities.
 
