@@ -725,6 +725,11 @@ pub fn run_test_hashed(
     observer: Observer<'_>,
 ) -> Result<(), Stop> {
     let item = Item::Test(index);
+    // A test that takes root capabilities runs with the OS, as `main` does (`test.cap.1`).
+    let os = (!moddil_sema::item_tree(db, program).tests[index as usize]
+        .caps
+        .is_empty())
+    .then(Vec::new);
     machine::run_seeded(
         db,
         program,
@@ -732,7 +737,7 @@ pub fn run_test_hashed(
         &[],
         observer,
         None,
-        None,
+        os,
         seed,
         Some(hash_seed),
     )

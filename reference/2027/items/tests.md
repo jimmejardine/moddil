@@ -11,8 +11,16 @@ runs its block and passes unless it traps.
 
 **test.for.1** `test "name" for subject block` says what the test is for: `subject` names a
 function, a function of a type (`Account::withdraw`) or a trait's method (`Shout::shout`), which
-must exist (E0101). It runs as any test does. For now a test cannot be run for listed types
-(`with T in […]`) or declare capabilities.
+must exist (E0101). It runs as any test does.
+
+**test.for.2** `test "name" for subject with T in [A, B] block` runs the test once for each listed
+type, each a test of its own named `name [T = A]`: in each, `T` names that type, and the block is
+checked and run for it.
+
+**test.cap.1** A test gets no root capabilities (**main.root.1**) unless it takes them, named as
+`main`'s parameters are: `test "name" with files: FsRoot block`. Each must be a root capability,
+taken once (E0608). Such a test runs with the operating system, as `main` does (not as
+**os.test.1** says), and `moddil test` reports the capabilities it used under its result.
 
 **item.test.value.1** A test's block, and the statements in it, may have values of any type; they
 are not returned anywhere. (Conformance tests and documentation examples state such values with

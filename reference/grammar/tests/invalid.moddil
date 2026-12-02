@@ -138,11 +138,11 @@ test "s" for with x x in [ ! , ! ] { }
 // ---
 test "s" for x with x x in [ ! , ] { }
 // ---
-test "s" "s" with Self { }
+test "s" "s" with x : Self { }
 // ---
 unit x : < from ! as Self > ;
 // ---
-test "s" with Self , Self { -%= }
+test "s" with -%= x : Self , x : Self { }
 // ---
 property "s" for x ( * ) } {
 // ---

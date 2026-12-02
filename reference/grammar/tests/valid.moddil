@@ -141,11 +141,11 @@ test "s" for x with x in [ ! , ! ] { }
 // ---
 test "s" for x with x in [ ! , ] { }
 // ---
-test "s" with Self { }
+test "s" with x : Self { }
 // ---
 unit x : < ! as Self > ;
 // ---
-test "s" with Self , Self { }
+test "s" with x : Self , x : Self { }
 // ---
 property "s" for x ( * ) { }
 // ---

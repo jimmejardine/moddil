@@ -188,6 +188,9 @@ pub(crate) struct TestDef {
     pub(crate) body: ast::Block,
     pub(crate) file: u32,
     pub(crate) module: u32,
+    /// For a test run for listed types (`test.for.2`): its type parameter's name, and the type
+    /// this instance is for.
+    pub(crate) instance: Option<(String, ast::Type)>,
 }
 
 /// The prelude's module.
@@ -378,6 +381,7 @@ impl Program {
                         body,
                         file: f as u32,
                         module: file_modules[f] as u32,
+                        instance: None,
                     });
                 }
             }
@@ -961,12 +965,35 @@ impl Program {
                     .name_token()
                     .map(|n| n.text().trim_matches('"').to_string())
                     .unwrap_or_default();
-                self.tests.push(TestDef {
-                    name,
-                    body: t.body().expect("a checked test has a body"),
-                    file: site.0,
-                    module: site.1,
+                let body = t.body().expect("a checked test has a body");
+                // One for each type it is run for (`test.for.2`).
+                let instances = t.syntax().child(K::TEST_INSTANCES).and_then(|l| {
+                    let param = l.child(K::NAME)?.token(K::IDENT)?.text().to_string();
+                    Some((
+                        param,
+                        l.children().filter_map(ast::Type::cast).collect::<Vec<_>>(),
+                    ))
                 });
+                match instances {
+                    Some((param, types)) => {
+                        for ty in types {
+                            self.tests.push(TestDef {
+                                name: format!("{name} [{param} = {}]", ty.syntax().text()),
+                                body: body.clone(),
+                                file: site.0,
+                                module: site.1,
+                                instance: Some((param.clone(), ty)),
+                            });
+                        }
+                    }
+                    None => self.tests.push(TestDef {
+                        name,
+                        body,
+                        file: site.0,
+                        module: site.1,
+                        instance: None,
+                    }),
+                }
             }
             _ => {}
         }

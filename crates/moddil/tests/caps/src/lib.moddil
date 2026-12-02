@@ -1,0 +1,18 @@
+//! A test that takes a root capability (`test.cap.1`): it runs with the real file system, in
+//! `data`, which the runner makes.
+
+use moddil::fs;
+use moddil::fs::Fs;
+use moddil::root::FsRoot;
+
+test "a file is written and read through the root it takes" with files: FsRoot {
+    let mut got = String::new();
+    let r = try {
+        with Fs = files.only("data") {
+            fs::write("data/note.txt", "hello".as_bytes())?;
+            got = fs::read_to_string("data/note.txt")?;
+        }
+    };
+    assert(r.is_ok());
+    assert(got.as_str() == "hello");
+}

@@ -336,6 +336,10 @@ impl Lowerer<'_> {
                     return Some(None);
                 }
             },
+            // A name bound to a type: a test's instance's (`test.for.2`).
+            n if self.types.template.is_some_and(|(v, _)| v == n) => {
+                self.types.template.map(|(_, t)| t.clone())?
+            }
             _ => {
                 let i = self.types.params.iter().rposition(|p| p.name == name)?;
                 Ty::Param(i as u32, name.into())

@@ -90,6 +90,9 @@ pub struct Body {
     /// The note written after each `?` that has one, `x? "loading the config"`, by the `?`
     /// expression: kept in the error's trace (`err.trace.1`).
     pub notes: std::collections::BTreeMap<ExprId, String>,
+    /// The root capabilities made for a test that takes them (`test.cap.1`): made as `main`'s
+    /// are, so their fields' privacy does not apply.
+    pub made_roots: std::collections::BTreeSet<ExprId>,
     /// The steps compile-time evaluation may take that a `#[fuel(n)]` raised
     /// (`comptime.eval.2`): for a const item's initialiser, by its root; for a `const { }`
     /// block, by the block.

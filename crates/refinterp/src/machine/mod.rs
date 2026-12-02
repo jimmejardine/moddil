@@ -100,6 +100,11 @@ impl Program {
         let test = &self.tests[index];
         let (name, body) = (&test.name, &test.body);
         let mut m = Machine::new(self, Memory::new(test.file, test.module as usize));
+        // Its type parameter names this instance's type (`test.for.2`).
+        if let Some((param, ty)) = &test.instance {
+            let head = m.head_of(ty);
+            m.memory.bind_type(param, head);
+        }
         let result = m.block(body);
         // A test's value is dropped at its end, like its variables.
         let result = match result {

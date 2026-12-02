@@ -276,7 +276,8 @@ impl Checker<'_> {
                 for (i, value) in fields {
                     let t = types[i as usize].clone();
                     self.check(value, &t);
-                    if !self.items.adts[adt as usize].is_enum {
+                    if !self.items.adts[adt as usize].is_enum && !self.body.made_roots.contains(&e)
+                    {
                         self.field_visible(adt, i, self.range(value));
                     }
                 }

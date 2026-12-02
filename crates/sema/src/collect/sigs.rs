@@ -460,13 +460,48 @@ impl Collector<'_> {
         }
     }
 
-    /// The signature of test `t` in `file`; `doc`, for an example in a doc comment, its name.
-    pub(super) fn test_sig(
+    /// The signatures of test `t` in `file`: one, or one for each type it is run for
+    /// (`test.for.2`), named `"name [T = int]"`; `doc`, for an example in a doc comment, its
+    /// name.
+    pub(super) fn test_sigs(
         &mut self,
         t: &ast::TestItem,
         file: u32,
         doc: Option<String>,
-    ) -> TestSig {
+    ) -> Vec<TestSig> {
+        let sig = self.test_sig(t, file, doc);
+        let Some(list) = t.syntax().child(K::TEST_INSTANCES) else {
+            return vec![sig];
+        };
+        let param = list
+            .child(K::NAME)
+            .and_then(|n| n.token(K::IDENT))
+            .map(|t| t.text().to_string());
+        let Some(param) = param else {
+            return vec![sig];
+        };
+        let mut ds = Vec::new();
+        let types: Vec<Ty> = {
+            let scope = self.scope();
+            list.children()
+                .filter_map(ast::Type::cast)
+                .map(|ty| resolve_type(&ty, &scope, &mut ds))
+                .collect()
+        };
+        self.reporter.report(Src::File(file), None, ds);
+        types
+            .into_iter()
+            .map(|t| {
+                let mut s = sig.clone();
+                s.name = format!("{} [{param} = {t}]", sig.name);
+                s.instance = Some((param.clone(), t));
+                s
+            })
+            .collect()
+    }
+
+    /// The signature of test `t` in `file`; `doc`, for an example in a doc comment, its name.
+    fn test_sig(&mut self, t: &ast::TestItem, file: u32, doc: Option<String>) -> TestSig {
         let node = t.syntax();
         let src = Src::File(file);
         self.unsupported_parts(src, node, false);
@@ -477,17 +512,23 @@ impl Collector<'_> {
                 vec![Diagnostic::unsupported(node.text_range(), "a generic test")],
             );
         }
-        for (kind, what) in [
-            (K::TEST_INSTANCES, "a test run for listed types"),
-            (K::TEST_CAPABILITIES, "a test's capabilities"),
-        ] {
-            if let Some(c) = node.child(kind) {
-                self.reporter.report(
-                    src,
-                    None,
-                    vec![Diagnostic::unsupported(c.text_range(), what)],
-                );
+        // The root capabilities it takes (`test.cap.1`): names and types, in pairs.
+        let mut caps = Vec::new();
+        if let Some(c) = node.child(K::TEST_CAPABILITIES) {
+            let names = c.children().filter(|n| n.kind() == K::NAME);
+            let types = c.children().filter_map(ast::Type::cast);
+            let mut ds = Vec::new();
+            {
+                let scope = self.scope();
+                for (n, t) in names.zip(types) {
+                    let name = n.token(K::IDENT).map(|t| t.text().to_string());
+                    let ty = resolve_type(&t, &scope, &mut ds);
+                    if let Some(name) = name {
+                        caps.push((name, ty, t.syntax().text_range()));
+                    }
+                }
             }
+            self.reporter.report(src, None, ds);
         }
         // `for subject` (`test.for.1`): a function, a type's function, or a trait's method.
         let subject = match node.child(K::PATH) {
@@ -525,6 +566,8 @@ impl Collector<'_> {
                     module: self.module,
                     subject,
                     doc: false,
+                    instance: None,
+                    caps: caps.clone(),
                 }
             }
             None => TestSig {
@@ -535,6 +578,8 @@ impl Collector<'_> {
                 module: self.module,
                 subject,
                 doc: false,
+                instance: None,
+                caps,
             },
         };
         let mut sig = sig;

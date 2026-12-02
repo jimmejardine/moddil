@@ -244,6 +244,13 @@ impl Memory {
         self.frame(|f| f.module)
     }
 
+    /// The innermost call's type parameter `name` is of kind `head`.
+    pub(crate) fn bind_type(&mut self, name: &str, head: Head) {
+        self.frame_mut(|f| {
+            f.types.insert(name.to_string(), head);
+        });
+    }
+
     /// The kind of type parameter `name` in the innermost call, if it knows it.
     pub(crate) fn type_of(&self, name: &str) -> Option<Head> {
         self.frame(|f| f.types.get(name).cloned())

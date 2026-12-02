@@ -51,8 +51,7 @@ Python teams and backend teams come before the browser
   where they are suppressed, so their values would have to be shown there (the runtime asking
   the host to show one, as it does for a trap's text); and `e.suppressed()`, once there is an
   `Error` trait.
-- A handler that holds another handler it captured; `log` with handlers; a test run for listed
-  types, or declaring capabilities.
+- A handler that holds another handler it captured; `log` with handlers.
 
 **P19. Standard collections** (`mods/collections`, prelude `rc`, `core::collections`; L)
 - `EnumSet`'s bits in the smallest unsigned integer that fits its enum, as `stdlib.md` decides
@@ -411,8 +410,7 @@ padding).
   `RESOLVE_BENEATH`, `O_BENEATH`), so a symbolic link inside the directory cannot lead out.
 - File I/O as suspension points on io_uring and IOCP, as the network's are; a browser's file
   system (OPFS) for WASM there, which has `NO_FS` today.
-- A `Writer` that is linear once P63 builds linear types, so one not closed is an error; and
-  `test "…" with FsRoot` (`security.md`), a test that declares the real file system.
+- A `Writer` that is linear once P63 builds linear types, so one not closed is an error.
 
 **P88. The distributed example** (`examples/`; M): a client, an API and a worker as components,
 its tests run in CI under every topology mode.

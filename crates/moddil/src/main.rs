@@ -791,6 +791,9 @@ fn test_wasm(
                 println!("test \"{name}\" ... {}", wasm_problem(e));
             }
         }
+        if let Some(l) = real_caps(t) {
+            println!("{l}");
+        }
     }
     show_hash_seed(hash_seed);
     println!("{} passed, {failed} failed", tests.len() - failed);
@@ -850,6 +853,15 @@ struct TestRun {
     passed: bool,
     line: String,
     err: Vec<u8>,
+}
+
+/// The line under a test's result that says which root capabilities it used for real, if it
+/// takes any (`test.cap.1`).
+fn real_caps(t: &moddil_sema::TestSig) -> Option<String> {
+    (!t.caps.is_empty()).then(|| {
+        let names: Vec<String> = t.caps.iter().map(|(_, ty, _)| ty.to_string()).collect();
+        format!("  real capabilities: {}", names.join(", "))
+    })
 }
 
 impl TestRun {
@@ -1311,7 +1323,12 @@ fn test(
                     break;
                 }
             }
-            run.expect("a seed")
+            let mut run = run.expect("a seed");
+            if let Some(l) = real_caps(&items.tests[i as usize]) {
+                run.line.push('\n');
+                run.line.push_str(&l);
+            }
+            run
         },
     );
     let mut failed = 0;

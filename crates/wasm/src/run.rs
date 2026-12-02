@@ -516,8 +516,14 @@ pub fn run_tests(
     let mut host = Host::start(&c)?;
     host.ask(&format!("hashseed {hash_seed}"))?;
     let mut out = Vec::new();
+    let all = &moddil_sema::item_tree(db, program).tests;
     for k in 0..items.len() {
-        let (observed, result) = run_entry(&c, &mut host, k);
+        // A test that takes root capabilities runs with the OS, as `main` does (`test.cap.1`).
+        let (observed, result) = if all[tests[k] as usize].caps.is_empty() {
+            run_entry(&c, &mut host, k)
+        } else {
+            run_command(&c, &mut host, k, &format!("main {k} []"))
+        };
         // A crash leaves the host in no state to go on.
         let crashed = matches!(result, Err(Wasm::Crash(_)));
         out.push((observed, result.map(|_| ())));

@@ -69,6 +69,12 @@ pub fn run_test(db: &dyn Db, program: Program, index: u32) -> (Vec<Observed>, Re
     run_test_with(db, program, index, Options::default())
 }
 
+/// The OS a test runs with: none, unless it takes root capabilities (`test.cap.1`).
+fn test_os(db: &dyn Db, program: Program, index: u32) -> Option<Vec<String>> {
+    let tests = &moddil_sema::item_tree(db, program).tests;
+    (!tests[index as usize].caps.is_empty()).then(Vec::new)
+}
+
 /// As [`run_test`], with `options`.
 pub fn run_test_with(
     db: &dyn Db,
@@ -79,7 +85,7 @@ pub fn run_test_with(
     match lower::compile(db, program, Item::Test(index), options.threads) {
         Err(why) => (Vec::new(), Err(Native::Unsupported(why))),
         Ok(compiled) => {
-            let (observed, result, _) = compiled.run(None, options);
+            let (observed, result, _) = compiled.run(test_os(db, program, index), options);
             (observed, result.map(|_| ()))
         }
     }
@@ -103,7 +109,8 @@ pub fn run_test_runs(
             let out = runs
                 .iter()
                 .map(|options| {
-                    let (observed, result, _) = compiled.run_again(None, *options);
+                    let (observed, result, _) =
+                        compiled.run_again(test_os(db, program, index), *options);
                     (observed, result.map(|_| ()))
                 })
                 .collect();

@@ -209,7 +209,7 @@ extern_member  ::= outer_attr* note* vis? fn_item               # a C function: 
 
 # ─── Tests, documentation groups ─────────────────────────────────────────────
 test_item      ::= 'test' STRING ( 'for' test_subject ( 'with' IDENT 'in' '[' type ( ',' type )* ','? ']' )? )?
-                   ( 'with' path_type ( ',' path_type )* )? block      # `with FsRoot`: real capabilities
+                   ( 'with' IDENT ':' path_type ( ',' IDENT ':' path_type )* )? block   # `with files: FsRoot`: real capabilities
 property_item  ::= 'property' STRING 'for' test_subject '(' params? ')' block
 bench_item     ::= 'bench' STRING ( 'for' test_subject )? block
 test_subject   ::= expr_path                                          # sort::<int>, <Money as Display>

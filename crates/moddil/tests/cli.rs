@@ -370,6 +370,44 @@ fn a_main_reads_and_writes_files_through_fs_root() {
     }
 }
 
+/// A test that takes a root capability runs with the real file system, on every runner, and
+/// says so (`test.cap.1`).
+#[test]
+fn a_test_takes_a_root_capability() {
+    let project = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/caps");
+    for (k, how) in [&["test"][..], &["test", "--interp"], &["test", "--wasm"]]
+        .into_iter()
+        .enumerate()
+    {
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join("cli")
+            .join(format!("caps-{k}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("data")).expect("a temporary directory");
+        let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+            .args(how)
+            .arg(&project)
+            .current_dir(&dir)
+            .output()
+            .expect("moddil runs");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if stderr.contains("no Node") {
+            continue;
+        }
+        assert!(out.status.success(), "{how:?}: {stdout}{stderr}");
+        assert!(
+            stdout.contains("real capabilities: FsRoot"),
+            "{how:?}: {stdout}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("data/note.txt")).expect("it was written"),
+            "hello",
+            "{how:?}"
+        );
+    }
+}
+
 #[test]
 fn a_release_build_runs_and_splits_its_line_tables() {
     runtime::ensure();

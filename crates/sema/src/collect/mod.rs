@@ -742,8 +742,8 @@ impl Collector<'_> {
         for (file, module, node, doc) in &nodes.tests {
             self.enter(Src::File(*file), *module);
             if let Some(t) = ast::TestItem::cast(node.clone()) {
-                let sig = self.test_sig(&t, *file, doc.clone());
-                self.tree.tests.push(sig);
+                let sigs = self.test_sigs(&t, *file, doc.clone());
+                self.tree.tests.extend(sigs);
             }
         }
         // The checks on the finished tree. Recursive types come first: they make the fields of

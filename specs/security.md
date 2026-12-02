@@ -175,7 +175,7 @@ fn verify_mac(expected: &Secret<[u8; 32]>, actual: &[u8; 32]) -> bool {
 
 Test code counts against its mod's capability ceiling, like any other code:
 
-- A test gets **no root capabilities** unless it declares them (`test "reads real config" with FsRoot`),
+- A test gets **no root capabilities** unless it declares them (`test "reads real config" with files: FsRoot`),
   so the default test runs against simulation handlers only.
 - **Test-only dependencies** have their own ceilings, which never leak to users of the mod.
 - `moddil test` reports which tests used real capabilities

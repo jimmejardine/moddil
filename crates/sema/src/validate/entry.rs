@@ -3,13 +3,13 @@
 
 use moddil_syntax::TextRange;
 
-use crate::items::ItemTree;
+use crate::items::{ItemTree, Src};
 use crate::{Code, Diagnostic, Ty};
 
 use super::Found;
 
 /// `main` declaring `with fail(…)` (E0507), or taking what is not a root capability, or one
-/// twice (E0608, `main.root.1`).
+/// twice (E0608, `main.root.1`); and a test taking such (`test.cap.1`).
 pub(crate) fn entry_points(tree: &ItemTree) -> Vec<Found> {
     let mut out = Vec::new();
     for (i, f) in tree.fns.iter().enumerate() {
@@ -27,45 +27,50 @@ pub(crate) fn entry_points(tree: &ItemTree) -> Vec<Found> {
                 ),
             ));
         }
-        let mut seen: Vec<(u32, TextRange)> = Vec::new();
-        for p in &f.params {
-            let root = match &p.ty {
-                Ty::Adt(a, ..) => tree.adts[*a as usize].root.then_some(*a),
-                Ty::Error => continue,
-                _ => None,
-            };
-            match root {
-                None => out.push((
-                    f.src,
-                    None,
-                    Diagnostic::error(
-                        Code::E0608,
-                        p.range,
-                        format!(
-                            "`main` takes only root capabilities (such as `Args` and `Stdio`), \
-                             not `{}`",
-                            p.ty
-                        ),
+        let params: Vec<(&Ty, TextRange)> = f.params.iter().map(|p| (&p.ty, p.range)).collect();
+        roots(tree, f.src, "`main`", &params, &mut out);
+    }
+    for t in &tree.tests {
+        let caps: Vec<(&Ty, TextRange)> = t.caps.iter().map(|(_, ty, r)| (ty, *r)).collect();
+        roots(tree, Src::File(t.file), "a test", &caps, &mut out);
+    }
+    out
+}
+
+/// The root capabilities `who` takes, `taken`: each must be one, and taken once (E0608).
+fn roots(tree: &ItemTree, src: Src, who: &str, taken: &[(&Ty, TextRange)], out: &mut Vec<Found>) {
+    let mut seen: Vec<(u32, TextRange)> = Vec::new();
+    for &(ty, range) in taken {
+        let root = match ty {
+            Ty::Adt(a, ..) => tree.adts[*a as usize].root.then_some(*a),
+            Ty::Error => continue,
+            _ => None,
+        };
+        match root {
+            None => out.push((
+                src,
+                None,
+                Diagnostic::error(
+                    Code::E0608,
+                    range,
+                    format!(
+                        "{who} takes only root capabilities (such as `Args` and `Stdio`), not \
+                         `{ty}`"
                     ),
-                )),
-                Some(a) => {
-                    if let Some(&(_, first)) = seen.iter().find(|(b, _)| *b == a) {
-                        out.push((
-                            f.src,
-                            None,
-                            Diagnostic::error(
-                                Code::E0608,
-                                p.range,
-                                format!("`main` takes `{}` once", p.ty),
-                            )
+                ),
+            )),
+            Some(a) => {
+                if let Some(&(_, first)) = seen.iter().find(|(b, _)| *b == a) {
+                    out.push((
+                        src,
+                        None,
+                        Diagnostic::error(Code::E0608, range, format!("{who} takes `{ty}` once"))
                             .with_label(first, "first taken here"),
-                        ));
-                    } else {
-                        seen.push((a, p.range));
-                    }
+                    ));
+                } else {
+                    seen.push((a, range));
                 }
             }
         }
     }
-    out
 }

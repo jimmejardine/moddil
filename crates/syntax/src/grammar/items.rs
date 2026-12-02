@@ -885,7 +885,7 @@ fn mod_item(p: &mut Parser, m: Marker) -> CompletedMarker {
 // ─── Tests and documentation groups ─────────────────────────────────────────
 
 /// `test_item ::= 'test' STRING ( 'for' test_subject ( 'with' IDENT 'in' '[' type ( ',' type )* ','? ']' )? )?
-///                ( 'with' path_type ( ',' path_type )* )? block`
+///                ( 'with' IDENT ':' path_type ( ',' IDENT ':' path_type )* )? block`
 fn test_item(p: &mut Parser, m: Marker) -> CompletedMarker {
     p.bump(T![test]);
     p.expect(K::STRING);
@@ -902,12 +902,17 @@ fn test_item(p: &mut Parser, m: Marker) -> CompletedMarker {
             w.complete(p, K::TEST_INSTANCES);
         }
     }
+    // The root capabilities it takes (`test.cap.1`), named as `main`'s parameters are.
     if p.at(T![with]) {
         let w = p.start();
         p.bump(T![with]);
-        path_type(p);
-        while p.eat(T![","]) {
+        loop {
+            name(p, false);
+            p.expect(T![":"]);
             path_type(p);
+            if !p.eat(T![","]) {
+                break;
+            }
         }
         w.complete(p, K::TEST_CAPABILITIES);
     }

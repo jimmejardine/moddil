@@ -1,0 +1,9 @@
+// covers: test.cap.1
+
+use moddil::root::FsRoot;
+
+test "a test takes only root capabilities" with n: int {  //~ E0608
+}
+
+test "a test takes each once" with a: FsRoot, b: FsRoot {  //~ E0608
+}

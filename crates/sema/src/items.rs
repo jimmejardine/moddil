@@ -799,6 +799,11 @@ pub struct TestSig {
     /// Whether it is an example in a doc comment (`test.doc.1`), whose code is in the example's
     /// source (`moddil_syntax::doc_examples`), not in the file's parse.
     pub doc: bool,
+    /// For a test run for listed types (`test.for.2`): the type parameter's name, and the type
+    /// this instance of the test is for.
+    pub instance: Option<(String, Ty)>,
+    /// The root capabilities it takes (`test.cap.1`): each one's name, type and where it is.
+    pub caps: Vec<(String, Ty, TextRange)>,
 }
 
 impl VariantDef {

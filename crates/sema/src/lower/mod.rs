@@ -87,6 +87,12 @@ pub fn body<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Lowered {
         anon_depth: 0,
         olds_from: None,
     };
+    // A test run for listed types (`test.for.2`): its type parameter names this instance's type.
+    if let Item::Test(i) = owner.item(db)
+        && let Some((name, ty)) = &items.tests[i as usize].instance
+    {
+        cx.types.template = Some((name.as_str(), ty));
+    }
     let block = match owner.item(db) {
         Item::Fn(i) => {
             let sig = &items.fns[i as usize];
@@ -333,8 +339,61 @@ pub fn body<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Lowered {
             .and_then(ast::TestItem::cast)
             .and_then(|t| t.body()),
     };
+    // The root capabilities a test takes (`test.cap.1`): each bound to one made as `main`'s are,
+    // its handle zero, before its block.
+    let mut caps = Vec::new();
+    if let Item::Test(i) = owner.item(db) {
+        for (name, ty, range) in &items.tests[i as usize].caps {
+            let Ty::Adt(adt, ..) = ty else {
+                continue;
+            };
+            let local = cx.out.body.locals.alloc(Local {
+                name: name.clone(),
+                mutable: false,
+                range: *range,
+                closure: None,
+            });
+            cx.names.bind(name.clone(), local);
+            caps.push((local, *adt, *range));
+        }
+    }
     if let Some(block) = block {
-        let id = cx.block(&block);
+        let mut id = cx.block(&block);
+        if !caps.is_empty() {
+            let mut stmts = Vec::new();
+            for (local, adt, range) in caps {
+                let n = items.adts[adt as usize].variants[0].fields.len() as u32;
+                let fields = (0..n)
+                    .map(|k| (k, cx.alloc(ExprKind::Int(ast::IntValue::from(0)), range)))
+                    .collect();
+                let init = cx.alloc(
+                    ExprKind::Adt {
+                        adt,
+                        variant: 0,
+                        fields,
+                        args: Vec::new(),
+                    },
+                    range,
+                );
+                cx.out.body.made_roots.insert(init);
+                let pat = cx.alloc_pat(PatKind::Bind { local, sub: None }, range);
+                stmts.push(Stmt::Let {
+                    pat,
+                    ty: None,
+                    init: Some(init),
+                    else_: None,
+                });
+            }
+            let range = cx.out.body.exprs[id].range;
+            id = cx.alloc(
+                ExprKind::Block {
+                    stmts,
+                    tail: Some(id),
+                    observe_tail: false,
+                },
+                range,
+            );
+        }
         cx.out.body.root = Some(id);
         // A selectable function's parts (`task.select.4`).
         if let Item::Fn(i) = owner.item(db)
