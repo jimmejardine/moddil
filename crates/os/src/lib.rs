@@ -365,14 +365,25 @@ pub fn wall_clock() -> i64 {
     }
 }
 
-/// A random number from the OS's sources: the system's randomly keyed hasher, which is seeded
-/// from the OS, over a counter.
+/// A random number from the OS's CSPRNG (`getrandom` on Linux, `BCryptGenRandom` on Windows,
+/// `getentropy` on macOS): 63 random bits, so never negative.
+///
+/// # Panics
+///
+/// If the OS gives no randomness, which a program cannot go on safely without.
 pub fn random() -> i64 {
-    use std::hash::{BuildHasher, Hasher};
-    static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-    h.write_u64(COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
-    (h.finish() >> 1) as i64
+    let mut b = [0u8; 8];
+    random_bytes(&mut b);
+    (u64::from_le_bytes(b) >> 1) as i64
+}
+
+/// Fills `out` from the OS's CSPRNG.
+///
+/// # Panics
+///
+/// If the OS gives no randomness.
+pub fn random_bytes(out: &mut [u8]) {
+    getrandom::fill(out).expect("the OS gives randomness");
 }
 
 /// Writes `text` to standard error.

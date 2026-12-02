@@ -390,7 +390,11 @@ mod host {
     #[allow(unsafe_code)]
     pub(crate) fn random() -> i64 {
         // SAFETY: as above.
-        unsafe { moddil_host_os_random() as i64 }
+        let (a, b) = unsafe { (moddil_host_os_random(), moddil_host_os_random()) };
+        // The host's are 52 random bits each, as a double holds them: 32 of one and 31 of the
+        // other make 63.
+        let (a, b) = (a as u64, b as u64);
+        (((a & 0xffff_ffff) << 31) | (b & 0x7fff_ffff)) as i64
     }
 
     /// The host's real time, as nanoseconds since the epoch (to its milliseconds).

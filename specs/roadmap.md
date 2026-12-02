@@ -365,7 +365,7 @@ difference formula is the new part. Then `MIN_DISTANCE` can fall by orders of ma
 
 Cryptography comes from a validated C library through the C ABI, not rewritten in Moddil, so
 Moddil inherits its FIPS validation, audits and security fixes; P71 and P72 are the core, the
-prelude's `Secret` and P74 make using it safe, P75 is its first large consumer (Hashiverse needs it).
+prelude's `Secret` and the OS's CSPRNG (`Entropy`) make using it safe, P75 is its first large consumer (Hashiverse needs it).
 
 **P72. `moddil/crypto` over aws-lc** (`mods/aws-lc`, `mods/crypto`; L). In `moddil/aws-lc` and
 through `crypto`'s typed API, over aws-lc's `EVP_PKEY`: ECDSA (P-256, P-384), RSA (verifying, and
@@ -373,12 +373,6 @@ for interop), ML-KEM-768 and ML-DSA-65, as owned handles freed by `Drop`, with t
 (raw, DER, PEM). Tested against Wycheproof's and NIST's
 vectors. Then aws-lc's assembly (NASM on Windows), then its FIPS build (which needs Go) with its own
 self-tests, each a step of this item.
-
-**P74. A real CSPRNG** (`crates/os`, `mods/rand`, `mods/runtime`; M). `moddil_os::random()` is
-SipHash over a counter, `Rand` has no byte fill, and `below` has modulo bias. The `Entropy` root
-reads the OS's CSPRNG (`getrandom`, `BCryptGenRandom`, `crypto.getRandomValues` on WASM, or
-aws-lc's `RAND_bytes` once P72 is in); `Rand` gains `fill(&mut [u8])`; `below` samples by
-rejection; simulations get a seeded ChaCha20 stream ([`determinism.md`](determinism.md)).
 
 **P75. TLS** (`mods/net`, `mods/crypto`; L). TLS 1.3 from aws-lc's libssl over memory BIOs, so
 Moddil keeps doing the IO: a `TlsConn` wraps a `net::Conn`, its handshake and records suspending

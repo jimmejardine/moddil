@@ -6,7 +6,7 @@ The standard runtime mod builds the root capabilities over it
 what `main` is given. Added in M2 slice M2d.
 
 **os.1** `core::os` gives a run its arguments (`arg_count`, `arg_len`, `arg_copy`), standard error
-(`write_stderr`), random numbers (`random`, greater than 0), the real time (`wall_clock`,
+(`write_stderr`), random numbers (`random`, 63 bits from the OS's CSPRNG, or Web Crypto's as WASM; greater than 0), the real time (`wall_clock`,
 nanoseconds since 1970-01-01T00:00:00 UTC, **os.clock.1**), TCP connections on the local machine
 (`listen`, `incoming`, `connect`, `arrivals`, `take`, `send`, `close`), signals (`signals`: 1 for
 an interrupt, Ctrl-C or a `stop` line on standard input; 2 for a request to end) and the run's

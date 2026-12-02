@@ -1,40 +1,16 @@
-//! Randomness, as an effect (`effects-and-capabilities.md`: The effect catalogue).
+//! Randomness, as an effect (`effects-and-capabilities.md`: The effect catalogue). Every source is
+//! a CSPRNG (`determinism.md`: Randomness): the OS's in production (`moddil::root::Entropy`), and a
+//! seeded ChaCha20 stream in simulation and tests (`seeded`), the same choices every run.
 
 use core::atomic::{self, Ordering};
 use core::cell::UnsafeCell;
 
-/// A source of random choices.
+/// A source of random choices. A source gives `below`; `pick` and `fill` are made from it.
 pub trait Rand {
-    /// One of the characters of `choices`.
-    fn pick(&self, choices: &str) -> char;
-    /// A number from 0 up to, not including, `n`, which is positive.
+    /// A number from 0 up to, not including, `n`, which is positive: each as likely as the others.
     fn below(&self, n: int) -> int;
-}
 
-/// Randomness from a seed: the same choices every run. A Park-Miller generator, whose state
-/// stays below 2^31, so nothing overflows.
-pub struct Seeded {
-    state: UnsafeCell<int>,
-}
-
-const MODULUS: int = 2147483647;
-
-impl Seeded {
-    fn next(&self) -> int {
-        // Tasks that share the source each take the next state: one atomic step, tried again
-        // if another task took it first.
-        let p = self.state.get();
-        loop {
-            let old = atomic::load(p, Ordering::Relaxed);
-            let new = old * 48271 % MODULUS;
-            if atomic::compare_exchange(p, old, new, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
-                return new;
-            }
-        }
-    }
-}
-
-impl Rand for Seeded {
+    /// One of the characters of `choices`, each as likely as the others.
     fn pick(&self, choices: &str) -> char {
         let n = choices.chars().count();
         let mut i = self.below(n);
@@ -47,14 +23,108 @@ impl Rand for Seeded {
         ' '
     }
 
-    fn below(&self, n: int) -> int {
-        self.next() % n
+    /// `out` filled with random bytes.
+    fn fill(&self, out: &mut [u8]) {
+        let mut i = 0;
+        while i < out.len() {
+            out[i] = self.below(256).truncate::<u8>();
+            i += 1;
+        }
     }
 }
 
-/// The seeded source for `seed`.
+/// The largest draw: a source's draws are 63 random bits, from 0 up to this.
+pub const MAX_DRAW: int = 9223372036854775807;
+
+/// For a draw `r` from 0 to `MAX_DRAW`, each as likely, a number below `n` with each as likely:
+/// `None` for the few largest draws, which would make the smaller numbers likelier (there are not
+/// enough of them to give every number below `n` one more), so the source draws again.
+pub fn uniform_below(r: int, n: int) -> Option<int>
+    requires n > 0
+    requires r >= 0
+{
+    // MAX_DRAW + 1 draws; `m + 1` of them are left over after as many whole runs of `n` as fit.
+    let m = MAX_DRAW % n;
+    if m + 1 == n || r < MAX_DRAW - m { Some(r % n) } else { None }
+}
+
+/// Randomness from a seed: the same choices every run. A ChaCha20 stream (RFC 8439) keyed by the
+/// seed, read by a counter: each draw is the next 64 bits of the stream, so tasks that share the
+/// source each take a draw of their own with one atomic step.
+pub struct Seeded {
+    key: [u32; 8],
+    drawn: UnsafeCell<int>,
+}
+
+impl Seeded {
+    /// The next draw: 63 bits of the stream.
+    fn next(&self) -> int {
+        let i = atomic::fetch_add(self.drawn.get(), 1, Ordering::Relaxed);
+        let nonce: [u32; 3] = [0, 0, 0];
+        let block = chacha20_block(&self.key, (i / 8).truncate::<u32>(), &nonce);
+        let w = (i % 8) * 2;
+        let hi: int = block[w];
+        let lo: int = block[w + 1];
+        (hi << 31) | (lo >> 1)
+    }
+}
+
+impl Rand for Seeded {
+    fn below(&self, n: int) -> int {
+        loop {
+            if let Some(x) = uniform_below(self.next(), n) {
+                return x;
+            }
+        }
+    }
+}
+
+/// The seeded source for `seed`: ChaCha20 keyed by its 64 bits.
 pub fn seeded(seed: int) -> Seeded {
-    let s = seed % MODULUS;
-    let s = if s <= 0 { s + MODULUS - 1 } else { s };
-    Seeded { state: UnsafeCell::new(s) }
+    let key: [u32; 8] = [seed.truncate::<u32>(), (seed >> 32).truncate::<u32>(), 0, 0, 0, 0, 0, 0];
+    Seeded { key: key, drawn: UnsafeCell::new(0) }
+}
+
+/// ChaCha20's block function (RFC 8439, section 2.3): the 16 words of key stream for `key`, block
+/// `counter` and `nonce`.
+pub fn chacha20_block(key: &[u32; 8], counter: u32, nonce: &[u32; 3]) -> [u32; 16] {
+    let init: [u32; 16] = [0x61707865, 0x3320646e, 0x79622d32, 0x6b206574, key[0], key[1], key[2], key[3], key[4], key[5], key[6], key[7], counter, nonce[0], nonce[1], nonce[2]];
+    let mut s = init;
+    let mut round = 0;
+    while round < 10 {
+        // A column round, then a diagonal one.
+        quarter(&mut s, 0, 4, 8, 12);
+        quarter(&mut s, 1, 5, 9, 13);
+        quarter(&mut s, 2, 6, 10, 14);
+        quarter(&mut s, 3, 7, 11, 15);
+        quarter(&mut s, 0, 5, 10, 15);
+        quarter(&mut s, 1, 6, 11, 12);
+        quarter(&mut s, 2, 7, 8, 13);
+        quarter(&mut s, 3, 4, 9, 14);
+        round += 1;
+    }
+    let mut j = 0;
+    while j < 16 {
+        s[j] = s[j] +% init[j];
+        j += 1;
+    }
+    s
+}
+
+/// ChaCha's quarter round on words `a`, `b`, `c` and `d` of `s`.
+fn quarter(s: &mut [u32; 16], a: int, b: int, c: int, d: int) {
+    s[a] = s[a] +% s[b];
+    s[d] = rotl(s[d] ^ s[a], 16);
+    s[c] = s[c] +% s[d];
+    s[b] = rotl(s[b] ^ s[c], 12);
+    s[a] = s[a] +% s[b];
+    s[d] = rotl(s[d] ^ s[a], 8);
+    s[c] = s[c] +% s[d];
+    s[b] = rotl(s[b] ^ s[c], 7);
+}
+
+/// `x` rotated left by `n` bits, `0 < n < 32`. `<<` traps on lost bits, so they are masked off
+/// first.
+fn rotl(x: u32, n: u32) -> u32 {
+    ((x & ((1 << (32 - n)) - 1)) << n) | (x >> (32 - n))
 }

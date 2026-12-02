@@ -106,7 +106,11 @@ export async function instantiate({ runtime, shim, program, layout, observe, log
       if (node) process.stderr.write(text(p, n));
       else console.error(text(p, n));
     },
-    moddil_host_os_random: () => Math.floor(Math.random() * 2 ** 52) + 1,
+    // 52 random bits from the host's CSPRNG (Web Crypto, in browsers and Node alike).
+    moddil_host_os_random: () => {
+      const w = crypto.getRandomValues(new Uint32Array(2));
+      return (w[0] & 0xfffff) * 2 ** 32 + w[1];
+    },
     moddil_host_os_now: () => performance.now(),
     // The real time in nanoseconds, to a fraction of a microsecond: `Date.now()` has only
     // milliseconds, too coarse to time a few microseconds' work.

@@ -271,27 +271,35 @@ impl Clock {
     }
 }
 
-/// The operating system's randomness.
+/// The operating system's randomness: its CSPRNG (`getrandom`, `BCryptGenRandom`, `getentropy`,
+/// or Web Crypto's `getRandomValues` as WASM).
 #[root_capability]
 pub struct Entropy {
     handle: int,
 }
 
 impl Rand for Entropy {
-    fn pick(&self, choices: &str) -> char {
-        let n = choices.chars().count();
-        let mut i = self.below(n);
-        for c in choices.chars() {
-            if i == 0 {
-                return c;
+    fn below(&self, n: int) -> int {
+        loop {
+            if let Some(x) = rand::uniform_below(os::random(), n) {
+                return x;
             }
-            i -= 1;
         }
-        ' '
     }
 
-    fn below(&self, n: int) -> int {
-        os::random() % n
+    fn fill(&self, out: &mut [u8]) {
+        // Seven bytes of each draw's 63 bits.
+        let mut i = 0;
+        while i < out.len() {
+            let mut r = os::random();
+            let mut k = 0;
+            while k < 7 && i < out.len() {
+                out[i] = (r & 255).truncate::<u8>();
+                r = r >> 8;
+                i += 1;
+                k += 1;
+            }
+        }
     }
 }
 
