@@ -299,6 +299,15 @@ pub enum Statement {
     /// Reads a place without using its value: a discarded place expression, or keeping a borrow
     /// in use (the borrow that stops `match` guards changing what is matched).
     Read(Place),
+    /// A step of the trace of the error the task raises (`err.trace.1`). It runs nothing else.
+    Trace {
+        /// What the step is.
+        step: TraceStep,
+        /// The `fail` or `?`.
+        range: TextRange,
+        /// The note after the `?`.
+        note: Option<String>,
+    },
     /// The local's storage ends: it leaves scope, so nothing may borrow it any more.
     StorageDead(Local),
     /// A pattern takes apart the linear value at `place` (`let Txn { id } = self`): the value is
@@ -324,6 +333,37 @@ pub enum Statement {
         /// For a borrow of `place`: whether it is `&mut`.
         borrow: Option<bool>,
     },
+}
+
+/// A step of an error's trace (`err.trace.1`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TraceStep {
+    /// The error is raised here (a `fail`, or a `?` on a `Result`): the trace begins again.
+    Raise,
+    /// A `?` passes a call's error on.
+    Pass,
+    /// The error was handled (a `catch` arm, a `try` block's `Err`, an `errdefer`'s own error):
+    /// the trace is left empty, so an error the runtime or another task gives starts its own.
+    Clear,
+    /// An `errdefer` block begins, while an error goes on: the trace is set aside, and the
+    /// block's own errors trace from nothing.
+    Enter,
+    /// The `errdefer` block ends: the trace set aside is the trace again.
+    Leave,
+}
+
+impl TraceStep {
+    /// The number the runtime takes it as: 0 to pass on, 1 to raise, 2 to clear, 3 to enter
+    /// an `errdefer`, 4 to leave one.
+    pub fn code(self) -> u8 {
+        match self {
+            TraceStep::Pass => 0,
+            TraceStep::Raise => 1,
+            TraceStep::Clear => 2,
+            TraceStep::Enter => 3,
+            TraceStep::Leave => 4,
+        }
+    }
 }
 
 /// A part of an `assert`'s condition (a local, a call, an operator): where it is, the place its

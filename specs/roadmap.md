@@ -44,9 +44,9 @@ Python teams and backend teams come before the browser
   too, already work.
 
 **P16. Errors and effects** (`crates/mir`, both runtimes, the CLI's reports; L)
-- Notes after `?` kept as an error return trace, shown with an error that escapes. The design:
-  kept in a buffer of the task's, not in the error value, and printed under an
-  error that escapes `main` or a test, in every build for now.
+- A formatted note after `?` (`x? fmt"loading {name}"`), and a note after a `for`'s `?`: both are
+  unsupported (`err.question.1`). And a joined task's trace: the error a `join` gives starts no
+  trace of its own, and the child's steps stay with the child.
 - Suppressed errors: a scope's losing tasks' errors kept, not dropped. The design: printed under the
   one that escapes; no `e.suppressed()` yet (there is no `Error` trait).
 - An error set written as a type. The design: `A | B` wherever a type is (a `let`, an alias, a type

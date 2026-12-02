@@ -70,7 +70,21 @@ pub enum Stop {
         range: TextRange,
         /// The error.
         error: Value,
+        /// Its trace (`err.trace.1`): where it was raised, then each `?` that passed it on.
+        trace: Box<[TraceStep]>,
     },
+}
+
+/// A step of an error's trace (`err.trace.1`): where it was raised, or a `?` that passed it on,
+/// with the note written after the `?`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TraceStep {
+    /// The file.
+    pub file: u32,
+    /// The `fail` or `?`.
+    pub range: TextRange,
+    /// The note after the `?`.
+    pub note: Option<String>,
 }
 
 /// How deeply calls may nest before a [`TrapClass::StackOverflow`] trap.

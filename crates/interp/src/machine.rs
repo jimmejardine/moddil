@@ -40,6 +40,9 @@ struct Machine<'a> {
     /// Each task's stack of the allocators installed (`alloc.with.1`), innermost last: `None`
     /// for the default.
     allocs: std::collections::HashMap<usize, Vec<Option<Value>>>,
+    /// Each task's trace of the error it is raising (`err.trace.1`), last, after those an
+    /// `errdefer` block set aside.
+    traces: std::collections::HashMap<usize, Vec<Vec<crate::TraceStep>>>,
 }
 
 mod allocs;
@@ -157,6 +160,7 @@ pub(crate) fn run_typed(
         hash_seed,
         tree: None,
         allocs: std::collections::HashMap::new(),
+        traces: std::collections::HashMap::new(),
     };
     m.run_to_end(observer)
 }
@@ -191,6 +195,7 @@ pub(crate) fn run_frozen(
         hash_seed: Some(0),
         tree: None,
         allocs: std::collections::HashMap::new(),
+        traces: std::collections::HashMap::new(),
     };
     let v = m.run_to_end(&mut |_, _, _| {})?;
     Ok(crate::frozen::freeze(&m.stack, &v))
@@ -253,6 +258,35 @@ impl<'a> Machine<'a> {
 
     fn statement(&mut self, s: &Statement, observer: Observer<'_>) -> Option<Stop> {
         match s {
+            Statement::Trace { step, range, note } => {
+                use moddil_mir::TraceStep as S;
+                let file = self.stack.body().src.file().unwrap_or(0);
+                // The task's traces: the one of its error last, those set aside before it.
+                let traces = self.traces.entry(self.stack.current()).or_default();
+                if traces.is_empty() {
+                    traces.push(Vec::new());
+                }
+                match step {
+                    S::Enter => traces.push(Vec::new()),
+                    S::Leave => {
+                        if traces.len() > 1 {
+                            traces.pop();
+                        }
+                    }
+                    S::Clear => traces.last_mut().expect("a trace").clear(),
+                    S::Raise | S::Pass => {
+                        let trace = traces.last_mut().expect("a trace");
+                        if *step == S::Raise {
+                            trace.clear();
+                        }
+                        trace.push(crate::TraceStep {
+                            file,
+                            range: *range,
+                            note: note.clone(),
+                        });
+                    }
+                }
+            }
             Statement::Assign(place, r) => {
                 let v = self.rvalue(r);
                 let ptr = self.stack.resolve(place);
@@ -380,6 +414,12 @@ impl<'a> Machine<'a> {
                         file: self.stack.body().src.file().unwrap_or(0),
                         range: self.stack.terminator_span(),
                         error: self.stack.shown(error),
+                        trace: self
+                            .traces
+                            .remove(&self.stack.current())
+                            .and_then(|mut t| t.pop())
+                            .unwrap_or_default()
+                            .into(),
                     }));
                 }
                 match self.stack.pop() {

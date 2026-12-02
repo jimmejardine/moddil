@@ -104,3 +104,8 @@ pub fn isa() -> Result<OwnedTargetIsa, String> {
 pub fn reported(sites: &[Site], trapped: &moddil_rt::Trapped) -> Native {
     crate::jit::reported(sites, trapped)
 }
+
+/// The steps of an error's trace (`err.trace.1`), from the sites the runtime recorded.
+pub fn trace_steps(sites: &[Site], trace: &[u32]) -> Vec<crate::TraceStep> {
+    crate::jit::trace_steps(sites, trace)
+}

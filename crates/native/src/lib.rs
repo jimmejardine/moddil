@@ -27,13 +27,17 @@ pub enum Native {
     Trap(TrapClass, u32, TextRange, Vec<(TextRange, Option<String>)>),
     /// A run that returned left this many allocations unfreed: a bug in the backend's drops.
     Leak(i64),
-    /// An error left the run: where it was raised (the file and its source), and the error as
-    /// Moddil source.
-    Failed(u32, TextRange, String),
+    /// An error left the run: where it was raised (the file and its source), the error as
+    /// Moddil source, and its trace (`err.trace.1`).
+    Failed(u32, TextRange, String, Vec<TraceStep>),
 }
 
 /// An observed `// =>` value: the file, the expression and its value as Moddil source.
 pub type Observed = (u32, TextRange, String);
+
+/// A step of an error's trace (`err.trace.1`): the file, the `fail` or `?`, and the note written
+/// after the `?`.
+pub type TraceStep = (u32, TextRange, Option<String>);
 
 pub use lower::Threads;
 

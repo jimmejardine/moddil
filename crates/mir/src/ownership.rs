@@ -846,7 +846,7 @@ impl<'a> Checker<'a> {
                 }
             }
             // The linear check's marker: what moves the parts is checked where they move.
-            Statement::Destructure(_) => {}
+            Statement::Destructure(_) | Statement::Trace { .. } => {}
             Statement::StorageDead(l) => {
                 if check {
                     self.storage_dead(at, *l, h);
@@ -1401,7 +1401,7 @@ fn uses_defs(stmt: Option<&Statement>, term: Option<&Terminator>) -> (Vec<Local>
             Statement::AllocTaint { from, .. } => uses.push(*from),
             Statement::Read(p) => uses.push(p.local),
             Statement::StorageDead(l) => def = Some(*l),
-            Statement::Destructure(_) => {}
+            Statement::Destructure(_) | Statement::Trace { .. } => {}
         }
     }
     if let Some(t) = term {

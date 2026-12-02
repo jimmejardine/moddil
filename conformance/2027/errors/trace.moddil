@@ -1,0 +1,39 @@
+// covers: err.trace.1, err.question.1
+
+struct NotFound;
+
+fn open(name: &str) -> int with fail(NotFound) {
+    fail(NotFound)  //~ trace
+}
+
+fn load() -> int with fail(NotFound) {
+    open("config")? "loading the config"  //~ trace "loading the config"
+}
+
+test "an error's trace is where it was raised and each `?` that passed it on" {
+    load()? "starting"  //~ error trace "starting"
+}
+
+fn handled() -> int {
+    try { open("x")? } catch {
+        NotFound => 0,
+    }
+}
+
+test "a new error starts a trace of its own" {
+    handled();
+    let r: Result<int, NotFound> = Err(NotFound);
+    r? "reading the result"  //~ error trace "reading the result"
+}
+
+fn cleaned_up() -> int with fail(NotFound) {
+    errdefer {
+        // Its own error is set aside, with its own trace.
+        open("cleanup")? "cleaning up";
+    }
+    open("main")? "opening the main file"  //~ trace "opening the main file"
+}
+
+test "an errdefer's own error leaves the error's trace as it was" {
+    cleaned_up()? "running"  //~ error trace "running"
+}

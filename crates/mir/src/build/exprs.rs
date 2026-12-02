@@ -539,6 +539,12 @@ impl Builder<'_> {
             ExprKind::Fail(x) => {
                 let ty = self.ty(x);
                 let op = self.operand(x, &[]);
+                // The error is raised here: its trace starts (`err.trace.1`).
+                self.cfg.push(Statement::Trace {
+                    step: crate::TraceStep::Raise,
+                    range: self.range(e),
+                    note: None,
+                });
                 self.raise(op, &ty);
             }
             ExprKind::Discard(x) => {

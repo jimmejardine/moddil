@@ -1,5 +1,6 @@
 ---
 source: crates/mir/src/tests.rs
+assertion_line: 317
 expression: "dump(\"struct E { n: int }\\n\\\n         fn check(n: int) -> int with fail(E) { if n > 9 { fail(E { n }); } n }\\n\\\n         fn twice(n: int) -> int with fail(E) { errdefer { assert(true); } check(n)? * 2 }\\n\\\n         fn safe(n: int) -> int { try { check(n)? } catch { E(e) => e.n } }\")"
 ---
 fn check(_1: int) -> int {
@@ -18,6 +19,7 @@ fn check(_1: int) -> int {
 
     bb1: {
         _5 = E(_1);
+        Trace(Raise);
         _6 = move _5;
         StorageDead(_1);
         fail(move _6);
@@ -52,7 +54,9 @@ fn twice(_1: int) -> int {
     }
 
     bb2: {
+        Trace(Pass);
         _4 = move _3;
+        Trace(Enter);
         assert(const true, assertion failed) @ 141..153;
         _6 = const ();
         _5 = const ();
@@ -60,6 +64,7 @@ fn twice(_1: int) -> int {
     }
 
     bb3: {
+        Trace(Leave);
         StorageDead(_1);
         fail(move _4);
     }
@@ -79,6 +84,7 @@ fn safe(_1: int) -> int {
 
     bb1: {
         _5 = move _2;
+        Trace(Clear);
         _0 = _5.0;
         goto -> bb2;
     }
@@ -94,6 +100,7 @@ fn safe(_1: int) -> int {
     }
 
     bb4: {
+        Trace(Pass);
         _4 = move _3;
         _2 = move _4;
         goto -> bb1;

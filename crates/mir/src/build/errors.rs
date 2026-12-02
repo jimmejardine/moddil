@@ -7,8 +7,11 @@ use moddil_sema::{Propagated, Ty};
 
 use super::Builder;
 use super::scopes::ScopeItem;
+use moddil_syntax::TextRange;
+
 use crate::{
-    AggregateKind, BinOp, BlockId, Const, Local, Operand, Place, Rvalue, Terminator, TrapClass,
+    AggregateKind, BinOp, BlockId, Const, Local, Operand, Place, Rvalue, Statement, Terminator,
+    TraceStep, TrapClass,
 };
 
 /// Where an error raised in the code being built goes.
@@ -35,7 +38,9 @@ pub(super) enum Target {
 /// What happens to the error of a call a `?` or `?!` is around.
 #[derive(Clone)]
 pub(super) enum OnError {
-    Propagate,
+    /// It is passed on, by the `?` at this range with this note, if one is written: a step of
+    /// its trace (`err.trace.1`).
+    Propagate(Option<(TextRange, Option<String>)>),
     Trap(String),
 }
 
@@ -65,6 +70,7 @@ impl Builder<'_> {
             }
             Target::Try { dest, join, depth } => {
                 self.leave_scopes_as(depth, true);
+                self.clear_trace();
                 self.wrap(dest, "Result", 1, vec![Operand::Move(Place::local(e))]);
                 self.cfg.terminate(Terminator::Goto(join));
             }
@@ -80,9 +86,24 @@ impl Builder<'_> {
             }
             Target::Suppress { join, depth } => {
                 self.leave_scopes_as(depth, true);
+                self.clear_trace();
                 self.cfg.terminate(Terminator::Goto(join));
             }
         }
+    }
+
+    /// The error being raised was handled: its trace goes (`err.trace.1`).
+    fn clear_trace(&mut self) {
+        self.trace_step(TraceStep::Clear);
+    }
+
+    /// A step of the trace with no place of its own.
+    fn trace_step(&mut self, step: TraceStep) {
+        self.cfg.push(Statement::Trace {
+            step,
+            range: TextRange::default(),
+            note: None,
+        });
     }
 
     /// `?` on `None`: the function returns `None`, or the `try` block is `None`. Absence is not
@@ -105,9 +126,10 @@ impl Builder<'_> {
 
     /// `x?` (`trap` is `None`) or `x ?! "reason"`, into `dest`.
     pub(super) fn question(&mut self, e: ExprId, x: ExprId, dest: Local, trap: Option<&str>) {
+        let step = (self.range(e), self.hir.notes.get(&e).cloned());
         let action = match trap {
             Some(r) => OnError::Trap(r.to_string()),
-            None => OnError::Propagate,
+            None => OnError::Propagate(Some(step.clone())),
         };
         match self.types.propagated(e) {
             Some(Propagated::Call) => {
@@ -147,8 +169,14 @@ impl Builder<'_> {
                         self.cfg
                             .terminate(Terminator::Trap(TrapClass::Unexpected, r));
                     }
-                    (Propagated::Option, OnError::Propagate) => self.raise_none(),
-                    (_, OnError::Propagate) => {
+                    (Propagated::Option, OnError::Propagate(_)) => self.raise_none(),
+                    (_, OnError::Propagate(_)) => {
+                        // The error is raised here, from the `Result`.
+                        self.cfg.push(Statement::Trace {
+                            step: TraceStep::Raise,
+                            range: step.0,
+                            note: step.1,
+                        });
                         let err_ty = match self.ty(x) {
                             Ty::Adt(_, _, args) => args[1].clone(),
                             _ => Ty::Error,
@@ -171,7 +199,7 @@ impl Builder<'_> {
             return None;
         }
         let action = match e {
-            Some(e) if self.types.passes_on(e) => OnError::Propagate,
+            Some(e) if self.types.passes_on(e) => OnError::Propagate(None),
             e => e.and_then(|e| self.on_error.remove(&e))?,
         };
         let err = self.cfg.new_local(fails.clone(), None);
@@ -182,7 +210,16 @@ impl Builder<'_> {
     pub(super) fn on_error_block(&mut self, err: Local, action: OnError) {
         let ty = self.cfg.local_ty(err);
         match action {
-            OnError::Propagate => self.raise(Operand::Move(Place::local(err)), &ty),
+            OnError::Propagate(step) => {
+                if let Some((range, note)) = step {
+                    self.cfg.push(Statement::Trace {
+                        step: TraceStep::Pass,
+                        range,
+                        note,
+                    });
+                }
+                self.raise(Operand::Move(Place::local(err)), &ty);
+            }
             OnError::Trap(r) => self
                 .cfg
                 .terminate(Terminator::Trap(TrapClass::Unexpected, r)),
@@ -252,6 +289,8 @@ impl Builder<'_> {
                 let c = self.operand(g, &[]);
                 self.guard_branch(c, &moved, next);
             }
+            // The error is handled: its trace goes.
+            self.clear_trace();
             self.eval_into(dest, arm.body);
             self.cfg.terminate_into(Terminator::Goto(join), next);
         }
@@ -264,6 +303,8 @@ impl Builder<'_> {
     /// are suppressed (`stmt.errdefer.1`).
     pub(super) fn run_errdefer(&mut self, body: ExprId) {
         let join = self.cfg.new_block();
+        // The error going on keeps its trace; the block's own errors trace apart.
+        self.trace_step(TraceStep::Enter);
         // One that consumes a linear value runs only while each it names still holds its value:
         // consumed already, there is nothing left to clean up (`lin.errdefer.1`).
         for l in self.linear_locals_in(body) {
@@ -279,6 +320,7 @@ impl Builder<'_> {
         self.eval_into(t, body);
         self.targets.pop();
         self.cfg.terminate_into(Terminator::Goto(join), join);
+        self.trace_step(TraceStep::Leave);
     }
 
     /// The locals of linear types that expression `body` names, each once.

@@ -11,6 +11,7 @@
 //! | `//~ E0201` | A diagnostic with this code starting on this line (several codes may follow); warnings have `W` codes |
 //! | `//~ trap` | A trap on this line |
 //! | `//~ error` | An error leaves a test on this line, failing it |
+//! | `//~ trace "note"` | A step of that error's trace is on this line, with this note (or none: `//~ trace`) |
 //! | `// disputed` | The test does not count until the reference is clarified |
 //! | `// native` | It calls C: only native code and the MIR interpreter run it |
 //!
@@ -54,6 +55,9 @@ pub struct Expectations {
     pub traps: BTreeSet<Line>,
     /// `//~ error` lines: where an error leaves a test, failing it.
     pub errors: BTreeSet<Line>,
+    /// `//~ trace` lines: the steps of the traces of the errors that leave tests
+    /// (`err.trace.1`), each with the note after its `?`. Checked only in a test that has one.
+    pub traces: BTreeSet<(Line, Option<String>)>,
     /// Marked `// disputed`.
     pub disputed: bool,
     /// Marked `// native`: it calls C (`ffi.extern.1`), which runs only in native code and on
@@ -72,6 +76,8 @@ pub struct Outcome {
     pub traps: BTreeSet<Line>,
     /// The lines errors left tests on, one per test that failed with one.
     pub errors: BTreeSet<Line>,
+    /// The steps of those errors' traces: their lines and notes.
+    pub traces: BTreeSet<(Line, Option<String>)>,
 }
 
 /// A test read from disk: the program, or the problems reading it.
@@ -196,8 +202,14 @@ impl Implementation for MirInterpreter {
                         .traps
                         .insert(line_of(project, trap.file, trap.range.start));
                 }
-                Err(moddil_interp::Stop::Failed { file, range, .. }) => {
+                Err(moddil_interp::Stop::Failed {
+                    file, range, trace, ..
+                }) => {
                     outcome.errors.insert(line_of(project, file, range.start));
+                    for s in trace {
+                        let line = line_of(project, s.file, s.range.start);
+                        outcome.traces.insert((line, s.note));
+                    }
                 }
             }
         }
@@ -308,8 +320,11 @@ fn run_native(
             Err(moddil_native::Native::Trap(_, file, range, _)) => {
                 outcome.traps.insert(line_of(project, file, range.start));
             }
-            Err(moddil_native::Native::Failed(file, range, _)) => {
+            Err(moddil_native::Native::Failed(file, range, _, trace)) => {
                 outcome.errors.insert(line_of(project, file, range.start));
+                for (f, r, note) in trace {
+                    outcome.traces.insert((line_of(project, f, r.start), note));
+                }
             }
             // A leak is a disagreement: no interpreter observes one.
             Err(moddil_native::Native::Leak(n)) => {
@@ -380,8 +395,11 @@ impl Implementation for Wasm {
                 Err(moddil_wasm::Wasm::Trap(_, file, range, _)) => {
                     outcome.traps.insert(line_of(project, file, range.start));
                 }
-                Err(moddil_wasm::Wasm::Failed(file, range, _)) => {
+                Err(moddil_wasm::Wasm::Failed(file, range, _, trace)) => {
                     outcome.errors.insert(line_of(project, file, range.start));
+                    for (f, r, note) in trace {
+                        outcome.traces.insert((line_of(project, f, r.start), note));
+                    }
                 }
                 // A crash is a disagreement: no interpreter has one.
                 Err(e) => outcome.observed.push((
@@ -452,6 +470,9 @@ impl Implementation for ReferenceInterpreter {
             }
             if let Some((file, range)) = run.error {
                 outcome.errors.insert(line_of(project, file, range.start));
+            }
+            for (f, r, note) in run.trace {
+                outcome.traces.insert((line_of(project, f, r.start), note));
             }
         }
         outcome
@@ -554,8 +575,17 @@ fn manifest_expectations(file: &str, text: &str, e: &mut Expectations) -> Result
 
 /// The marks after `//~` (or `#~`) on `line`.
 fn marks(rest: &str, line: &Line, e: &mut Expectations) -> Result<(), String> {
+    // `trace` takes the rest of the line: the note, quoted, if there is one.
+    let (rest, trace) = match rest.find("trace") {
+        Some(at) => (&rest[..at], Some(rest[at + "trace".len()..].trim())),
+        None => (rest, None),
+    };
+    if let Some(note) = trace {
+        let note = (!note.is_empty()).then(|| note.trim_matches('"').to_string());
+        e.traces.insert((line.clone(), note));
+    }
     let words: Vec<&str> = rest.split_whitespace().collect();
-    if words.is_empty() {
+    if words.is_empty() && trace.is_none() {
         return Err(format!("line {}: `//~` without an expectation", line.1));
     }
     for w in words {
@@ -658,6 +688,24 @@ pub fn compare_in(expected: &Expectations, outcome: &Outcome, runner: Runner) ->
             "{}: expected an error to leave a test, none did",
             show(line)
         ));
+    }
+    // Traces are checked where a test states them.
+    if !expected.traces.is_empty() {
+        let note = |n: &Option<String>| n.as_ref().map(|n| format!(" \"{n}\"")).unwrap_or_default();
+        for (line, n) in outcome.traces.difference(&expected.traces) {
+            problems.push(format!(
+                "{}: an unexpected trace step{}",
+                show(line),
+                note(n)
+            ));
+        }
+        for (line, n) in expected.traces.difference(&outcome.traces) {
+            problems.push(format!(
+                "{}: expected a trace step{}, none",
+                show(line),
+                note(n)
+            ));
+        }
     }
     problems
 }

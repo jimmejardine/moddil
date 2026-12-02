@@ -663,9 +663,8 @@ fn run_native(
             eprintln!("moddil: native code leaked {n} allocations (a bug in the backend)");
             ExitCode::FAILURE
         }
-        Err(moddil_native::Native::Failed(file, range, error)) => {
-            let (name, text) = &files[file as usize];
-            report_native_error(name, text, range, &error);
+        Err(moddil_native::Native::Failed(file, range, error, trace)) => {
+            report_native_error(files, file, range, &error, &trace);
             ExitCode::FAILURE
         }
     }
@@ -697,9 +696,8 @@ fn run_wasm(
             report_native_trap(name, text, class, range, &parts);
             ExitCode::from(TRAPPED)
         }
-        Err(moddil_wasm::Wasm::Failed(file, range, error)) => {
-            let (name, text) = &files[file as usize];
-            report_native_error(name, text, range, &error);
+        Err(moddil_wasm::Wasm::Failed(file, range, error, trace)) => {
+            report_native_error(files, file, range, &error, &trace);
             ExitCode::FAILURE
         }
         Err(e) => {
@@ -783,11 +781,10 @@ fn test_wasm(
                 let (fname, text) = &files[*file as usize];
                 report_native_trap(fname, text, *class, *range, parts);
             }
-            Err(moddil_wasm::Wasm::Failed(file, range, error)) => {
+            Err(moddil_wasm::Wasm::Failed(file, range, error, trace)) => {
                 failed += 1;
                 println!("test \"{name}\" ... failed");
-                let (fname, text) = &files[*file as usize];
-                report_native_error(fname, text, *range, error);
+                report_native_error(files, *file, *range, error, trace);
             }
             Err(e) => {
                 failed += 1;
@@ -840,10 +837,9 @@ fn native_test(
             println!("leaked");
             eprintln!("moddil: native code leaked {n} allocations (a bug in the backend)");
         }
-        Err(moddil_native::Native::Failed(file, range, error)) => {
+        Err(moddil_native::Native::Failed(file, range, error, trace)) => {
             println!("failed");
-            let (name, text) = &files[file as usize];
-            report_native_error(name, text, range, &error);
+            report_native_error(files, file, range, &error, &trace);
         }
     }
     ExitCode::SUCCESS
@@ -1372,9 +1368,13 @@ fn interp_test(
             report_trap(&mut err, name, text, items, &trap);
             (false, "trapped")
         }
-        Err(Stop::Failed { file, range, error }) => {
-            let (name, text) = &files[file as usize];
-            report_error(&mut err, name, text, items, range, &error);
+        Err(Stop::Failed {
+            file,
+            range,
+            error,
+            trace,
+        }) => {
+            report_error(&mut err, files, items, file, range, &error, &trace);
             (false, "failed")
         }
     };
@@ -1699,31 +1699,72 @@ fn report(name: &str, text: &str, d: &Diagnostic) {
     let _ = r.finish().eprint((name, Source::from(text)));
 }
 
-/// An error that escaped a test: where it left the test, and the error.
+/// An error's trace (`err.trace.1`), a line a step: where it was raised, then each `?` that
+/// passed it on, with the note written after it.
+fn trace_lines(files: &[(String, String)], trace: &[moddil_native::TraceStep]) -> Vec<String> {
+    trace
+        .iter()
+        .enumerate()
+        .map(|(i, (file, range, note))| {
+            let (name, text) = files
+                .get(*file as usize)
+                .map_or(("", ""), |(n, t)| (n.as_str(), t.as_str()));
+            let (line, col) = moddil_syntax::line_col(text, range.start);
+            let what = if i == 0 { "raised at" } else { "passed on at" };
+            match note {
+                Some(n) => format!("{what} {name}:{line}:{col}, while {n}"),
+                None => format!("{what} {name}:{line}:{col}"),
+            }
+        })
+        .collect()
+}
+
 /// An error that left a natively run test or `main`, as [`report_error`] reports one.
-fn report_native_error(name: &str, text: &str, range: TextRange, error: &str) {
-    let span = (name, range.to_range());
-    let report = Report::build(ReportKind::Error, span.clone())
+fn report_native_error(
+    files: &[(String, String)],
+    file: u32,
+    range: TextRange,
+    error: &str,
+    trace: &[moddil_native::TraceStep],
+) {
+    let (name, text) = &files[file as usize];
+    let span = (name.as_str(), range.to_range());
+    let mut report = Report::build(ReportKind::Error, span.clone())
         .with_config(config())
         .with_message(format!("error: {error}"))
         .with_label(Label::new(span).with_message("the error leaves the test here"));
-    let _ = report.finish().eprint((name, Source::from(text)));
+    for line in trace_lines(files, trace) {
+        report = report.with_note(line);
+    }
+    let _ = report.finish().eprint((name.as_str(), Source::from(text)));
 }
 
+/// An error that escaped a test: where it left the test, the error, and its trace.
 fn report_error(
     w: &mut dyn Write,
-    name: &str,
-    text: &str,
+    files: &[(String, String)],
     items: &ItemTree,
+    file: u32,
     range: TextRange,
     error: &Value,
+    trace: &[moddil_interp::TraceStep],
 ) {
-    let span = (name, range.to_range());
-    let report = Report::build(ReportKind::Error, span.clone())
+    let (name, text) = &files[file as usize];
+    let span = (name.as_str(), range.to_range());
+    let mut report = Report::build(ReportKind::Error, span.clone())
         .with_config(config())
         .with_message(format!("error: {}", error.render(items)))
         .with_label(Label::new(span).with_message("the error leaves the test here"));
-    let _ = report.finish().write((name, Source::from(text)), w);
+    let steps: Vec<moddil_native::TraceStep> = trace
+        .iter()
+        .map(|s| (s.file, s.range, s.note.clone()))
+        .collect();
+    for line in trace_lines(files, &steps) {
+        report = report.with_note(line);
+    }
+    let _ = report
+        .finish()
+        .write((name.as_str(), Source::from(text)), w);
 }
 
 fn report_trap(w: &mut dyn Write, name: &str, text: &str, items: &ItemTree, trap: &Trap) {

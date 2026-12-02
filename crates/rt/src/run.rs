@@ -97,15 +97,22 @@ thread_local! {
     /// The stack of allocators this thread's task installed (`alloc.with.1`), each a
     /// `&dyn Alloc` (its data and vtable words), innermost last ([`crate::allocs`]).
     pub(crate) static ALLOCS: RefCell<Vec<[u64; 2]>> = const { RefCell::new(Vec::new()) };
+    /// The trace of the error this thread's task is raising (`err.trace.1`): the sites where it
+    /// was raised and passed on, in order.
+    pub(crate) static TRACE: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+    /// The traces `errdefer` blocks set aside while they run, innermost last.
+    pub(crate) static TRACES_ASIDE: RefCell<Vec<Vec<u32>>> = const { RefCell::new(Vec::new()) };
 }
 
 /// What a task keeps of its thread's state while another runs on the thread: its call sites,
-/// the `const` values it is computing, and its allocators in scope.
+/// the `const` values it is computing, its allocators in scope, and its error's trace.
 #[derive(Default)]
 pub(crate) struct TaskLocals {
     stack: Vec<u32>,
     computing: Vec<usize>,
     allocs: Vec<[u64; 2]>,
+    trace: Vec<u32>,
+    aside: Vec<Vec<u32>>,
 }
 
 /// The running task's [`TaskLocals`], taken from its thread.
@@ -114,6 +121,8 @@ pub(crate) fn save_locals() -> TaskLocals {
         stack: STACK.with(|s| std::mem::take(&mut *s.borrow_mut())),
         computing: COMPUTING.with(|c| std::mem::take(&mut *c.borrow_mut())),
         allocs: ALLOCS.with(|a| std::mem::take(&mut *a.borrow_mut())),
+        trace: TRACE.with(|t| std::mem::take(&mut *t.borrow_mut())),
+        aside: TRACES_ASIDE.with(|t| std::mem::take(&mut *t.borrow_mut())),
     }
 }
 
@@ -122,6 +131,8 @@ pub(crate) fn restore_locals(l: TaskLocals) {
     STACK.with(|s| *s.borrow_mut() = l.stack);
     COMPUTING.with(|c| *c.borrow_mut() = l.computing);
     ALLOCS.with(|a| *a.borrow_mut() = l.allocs);
+    TRACE.with(|t| *t.borrow_mut() = l.trace);
+    TRACES_ASIDE.with(|t| *t.borrow_mut() = l.aside);
 }
 
 /// Counts `n` more allocations not yet freed (fewer, if negative), unless they are a `const`

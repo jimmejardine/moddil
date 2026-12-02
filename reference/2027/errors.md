@@ -38,7 +38,8 @@ innermost enclosing `try` block or out of the function. On a `Result`, `x?` is t
 fails with the `Err` value; on an `Option`, it is the `Some` value, or else the function returns
 `None` (it must return an `Option`) or the enclosing `try` block is `None` (E0506). `?` on
 anything else is an error (E0504). A string after `?`, `x? "loading the config"`, is a note for the
-error's trace, and does not change it.
+error's trace (**err.trace.1**), and does not change it; a formatted one (`fmt"…"`) is not supported
+yet.
 
 **err.bang.1** `x ?! "reason"` is as `x?`, except that an error (or `None`) does not go on: it
 traps, with the reason ([Traps](traps.md)). It says the error cannot happen there; the reason is
@@ -68,3 +69,11 @@ nor can a `defer` block or a destructor fail (E0501). A test can fail.
 
 **err.test.1** An error that leaves a test fails it, as a trap does, and is reported where it left
 the test body.
+
+**err.trace.1** An error has a trace: where it was raised (a `fail`, or a `?` on a `Result`'s
+`Err`), then each `?` that passed it on from a call, with the note written after that `?`. The
+trace is the task's, not part of the error's value: a new error starts it again, and an error
+handled (by a `catch` arm, or as a `try` block's `Err`) leaves it empty, so an error another task
+or the runtime gives (a `join`'s) begins at the `?` that passes it on. An `errdefer` block's own
+errors do not touch the trace of the error going on. An error that leaves a test is reported with
+its trace, innermost first, in every build.

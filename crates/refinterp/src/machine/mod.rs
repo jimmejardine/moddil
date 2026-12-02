@@ -52,6 +52,9 @@ struct Machine<'p> {
     /// A trap a refinement test raised while a pattern was matched, until what is matching
     /// raises it.
     pending_trap: Option<Flow>,
+    /// The trace of the error this task is raising (`err.trace.1`): where it was raised, then
+    /// each `?` that passed it on, with its note.
+    trace: Vec<(u32, TextRange, Option<String>)>,
     /// For each call being run, innermost last: the values its postconditions' `old(e)` calls
     /// stand for, by the call's range.
     olds: Vec<HashMap<TextRange, Value>>,
@@ -102,6 +105,7 @@ impl Program {
             Err(f) => Err(f),
         };
         m.end_tasks();
+        let trace = std::mem::take(&mut m.trace);
         let (trap, error) = match result {
             Err(Flow::Trap(t, true)) => (Some(t), None),
             Err(Flow::Trap(t, false)) => (
@@ -120,6 +124,7 @@ impl Program {
             observed: m.observed,
             trap,
             error,
+            trace: if error.is_some() { trace } else { Vec::new() },
         }
     }
 }
@@ -136,6 +141,7 @@ impl<'p> Machine<'p> {
             handlers: Vec::new(),
             failing_call: false,
             pending_trap: None,
+            trace: Vec::new(),
             olds: Vec::new(),
             nodes: HashMap::new(),
             reflected: Vec::new(),

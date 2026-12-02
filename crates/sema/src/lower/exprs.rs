@@ -211,17 +211,23 @@ impl Lowerer<'_> {
             ast::Expr::Range(_) => self.range_expr(&node, e),
             ast::Expr::MethodCall(_) => self.method_call(&node, e),
             ast::Expr::Propagate(_) => {
-                if let Some(note) = node.child(K::ERROR_CONTEXT)
-                    && note.token(K::STRING).is_none()
-                {
-                    self.error(Diagnostic::unsupported(
-                        note.text_range(),
-                        "a formatted note",
-                    ));
+                let mut text = None;
+                if let Some(note) = node.child(K::ERROR_CONTEXT) {
+                    match note.token(K::STRING) {
+                        Some(t) => text = Some(unquote(t.text())),
+                        None => self.error(Diagnostic::unsupported(
+                            note.text_range(),
+                            "a formatted note",
+                        )),
+                    }
                 }
                 let inner = e.sub_exprs().into_iter().next();
                 let x = self.expr_or_missing(inner, range);
-                self.alloc(ExprKind::Question(x), range)
+                let q = self.alloc(ExprKind::Question(x), range);
+                if let Some(text) = text {
+                    self.out.body.notes.insert(q, text);
+                }
+                q
             }
             ast::Expr::Unwrap(_) => {
                 let reason = node

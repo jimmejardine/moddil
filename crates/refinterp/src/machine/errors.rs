@@ -29,11 +29,18 @@ impl Machine<'_> {
         let unexpected = || trap(TrapClass::Unexpected, range);
         self.failing_call = false;
         let call = matches!(inner, ast::Expr::Call(_) | ast::Expr::MethodCall(_));
+        let note = node
+            .child(K::ERROR_CONTEXT)
+            .filter(|_| !bang)
+            .and_then(|c| c.token(K::STRING))
+            .map(|t| t.text().trim_matches('"').to_string());
         let v = match self.eval(inner) {
             Ok(v) => v,
             Err(Flow::Fail(_, _)) if bang => return Err(unexpected()),
             Err(Flow::Fail(err, _)) => {
                 self.set_mode(false);
+                // A step of the error's trace: passed on here.
+                self.trace_step(false, range, note);
                 return Err(Flow::Fail(err, range));
             }
             Err(f) => return Err(f),
@@ -53,7 +60,11 @@ impl Machine<'_> {
                 match variant.as_str() {
                     "Ok" => Ok(fields[0].clone()),
                     _ if bang => Err(unexpected()),
-                    _ => Err(Flow::Fail(fields[0].clone(), range)),
+                    _ => {
+                        // The error is raised here, from the `Result`.
+                        self.trace_step(true, range, note);
+                        Err(Flow::Fail(fields[0].clone(), range))
+                    }
                 }
             }
             Value::Adt {
@@ -89,7 +100,18 @@ impl Machine<'_> {
     /// `fail(e)` (`err.fail.1`).
     pub(super) fn fail(&mut self, node: &SyntaxNode, e: &ast::Expr) -> Eval {
         let v = self.eval(&e.sub_exprs()[0])?;
+        self.trace_step(true, node.text_range(), None);
         Err(Flow::Fail(v, node.text_range()))
+    }
+
+    /// A step of the error being raised (`err.trace.1`): raised at `range` (`start`, the trace
+    /// begins again), or passed on there by a `?` with `note`.
+    fn trace_step(&mut self, start: bool, range: TextRange, note: Option<String>) {
+        if start {
+            self.trace.clear();
+        }
+        let file = self.memory.file().unwrap_or(0);
+        self.trace.push((file, range, note));
     }
 
     /// `try { … }`, an `Ok`, `Err`, `Some` or `None`; and `try { … } catch { arms }`, whose arms
@@ -111,7 +133,11 @@ impl Machine<'_> {
                 Ok(v) if option => Ok(variant("Option", "Some", vec![v])),
                 Ok(v) => Ok(variant("Result", "Ok", vec![v])),
                 Err(Flow::Absent) => Ok(variant("Option", "None", Vec::new())),
-                Err(Flow::Fail(err, _)) => Ok(variant("Result", "Err", vec![err])),
+                Err(Flow::Fail(err, _)) => {
+                    // Handled: its trace goes (`err.trace.1`).
+                    self.trace.clear();
+                    Ok(variant("Result", "Err", vec![err]))
+                }
                 Err(f) => Err(f),
             };
         };
@@ -144,6 +170,8 @@ impl Machine<'_> {
                 }
             }
             self.bind(binds);
+            // Handled: its trace goes (`err.trace.1`).
+            self.trace.clear();
             let body = arm.children().filter_map(ast::Expr::cast).last();
             let result = self.eval(&body.expect("an arm's value"));
             return self.exit(mark, result, range);

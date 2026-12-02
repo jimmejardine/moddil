@@ -61,6 +61,9 @@ pub enum Site {
     Observe(u32, TextRange, Ty),
     /// A `fail`: the file and where (the error of a run is reported at the last one).
     Fail(u32, TextRange),
+    /// A step of an error's trace (`err.trace.1`): the file, the `fail` or `?`, and the note
+    /// written after the `?`.
+    Trace(u32, TextRange, Option<String>),
     /// A part of a failed `assert`'s condition: where it is, its type if it was evaluated, and
     /// whether it is the first part.
     Part(TextRange, Option<Ty>, bool),
@@ -308,6 +311,7 @@ struct Rt {
     realloc: FuncId,
     memmove: FuncId,
     fail_at: FuncId,
+    trace: FuncId,
     escape_lock: FuncId,
     escape_unlock: FuncId,
     static_begin: FuncId,
@@ -850,6 +854,7 @@ pub(crate) fn build<'db, M: Module>(
         )?,
         memmove: import("moddil_rt_memmove", &[ptr, ptr, types::I64], None)?,
         fail_at: import("moddil_rt_fail_at", &[types::I32], None)?,
+        trace: import("moddil_rt_trace", &[types::I32, types::I8], None)?,
         escape_lock: import("moddil_rt_escape_lock", &[], None)?,
         escape_unlock: import("moddil_rt_escape_unlock", &[], None)?,
         static_begin: import("moddil_rt_static_begin", &[ptr], Some(types::I8))?,
@@ -1863,6 +1868,10 @@ impl<M: Module> Compiler<'_, M> {
                 Site::Observe(file, range, _) => (2, false, String::new(), *file, *range),
                 Site::Part(range, ..) => (2, false, String::new(), 0, *range),
                 Site::Fail(file, range) => (3, false, String::new(), *file, *range),
+                // A trace's step: its note where a trap's class is.
+                Site::Trace(file, range, note) => {
+                    (4, false, note.clone().unwrap_or_default(), *file, *range)
+                }
             };
             let (path, text) = files
                 .get(file as usize)
@@ -3211,6 +3220,15 @@ impl<M: Module> Lower<'_, '_, '_, M> {
     fn statement(&mut self, s: &Statement) -> Result<(), String> {
         match s {
             Statement::Assign(place, r) => self.assign(place, r)?,
+            Statement::Trace { step, range, note } => {
+                let site = self.site(Site::Trace(self.file, *range, note.clone()));
+                let start = self.b.ins().iconst(types::I8, i64::from(step.code()));
+                let f = self
+                    .c
+                    .module
+                    .declare_func_in_func(self.c.rt.trace, self.b.func);
+                self.b.ins().call(f, &[site, start]);
+            }
             Statement::Assert {
                 cond,
                 expected,

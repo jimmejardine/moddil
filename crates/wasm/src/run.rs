@@ -29,8 +29,9 @@ pub enum Wasm {
     Trap(TrapClass, u32, TextRange, Vec<(TextRange, Option<String>)>),
     /// A run that returned left this many allocations unfreed: a bug in the backend.
     Leak(i64),
-    /// An error left the run: where it was raised, and the error as Moddil source.
-    Failed(u32, TextRange, String),
+    /// An error left the run: where it was raised, the error as Moddil source, and its trace
+    /// (`err.trace.1`).
+    Failed(u32, TextRange, String, Vec<moddil_native::TraceStep>),
     /// There is no host to run it in (Node): why.
     NoHost(String),
     /// The engine stopped it (a bug in the backend): how.
@@ -421,9 +422,14 @@ fn run_command(c: &Compiled<'_>, host: &mut Host, k: usize, cmd: &str) -> Ran {
         Some(t) if status == 0 => Ok((t, exit)),
         _ => match record(host) {
             Err(e) => Err(e),
-            Ok((trap, failed)) => match (status, failed, trap) {
+            Ok((trap, failed, trace)) => match (status, failed, trap) {
                 (2, Some(f), _) => match (c.sites.get(f as usize), text) {
-                    (Some(Site::Fail(file, range)), Some(t)) => Err(Wasm::Failed(*file, *range, t)),
+                    (Some(Site::Fail(file, range)), Some(t)) => Err(Wasm::Failed(
+                        *file,
+                        *range,
+                        t,
+                        moddil_native::backend::trace_steps(&c.sites, &trace),
+                    )),
                     _ => Err(Wasm::Unsupported("an error without a site".to_string())),
                 },
                 (_, _, Some(t)) => Err(trap_of(&c.sites, &t, parts)),
@@ -436,8 +442,9 @@ fn run_command(c: &Compiled<'_>, host: &mut Host, k: usize, cmd: &str) -> Ran {
     (observed, result)
 }
 
-/// What the run recorded: its trap, and the last `fail`'s site.
-fn record(host: &mut Host) -> Result<(Option<moddil_rt::Trapped>, Option<u32>), Wasm> {
+/// What the run recorded: its trap, the last `fail`'s site, and its error's trace.
+#[allow(clippy::type_complexity)]
+fn record(host: &mut Host) -> Result<(Option<moddil_rt::Trapped>, Option<u32>, Vec<u32>), Wasm> {
     let l = host.ask("record")?;
     let w: Vec<u32> = l
         .get("w")
@@ -452,7 +459,10 @@ fn record(host: &mut Host) -> Result<(Option<moddil_rt::Trapped>, Option<u32>), 
         stack: w.iter().skip(6).take(at(5) as usize).copied().collect(),
     });
     let failed = (at(3) == 1).then(|| at(4));
-    Ok((trap, failed))
+    // After the stack: the trace's length and its sites.
+    let t = 6 + at(5) as usize;
+    let trace = w.iter().skip(t + 1).take(at(t) as usize).copied().collect();
+    Ok((trap, failed, trace))
 }
 
 /// The trap as the interpreters report it, with a failed `assert`'s parts if it is reported

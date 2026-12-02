@@ -114,6 +114,9 @@ pub struct TestRun {
     pub trap: Option<Trap>,
     /// Where an error left the test (its file and range), failing it, if one did.
     pub error: Option<(u32, TextRange)>,
+    /// That error's trace (`err.trace.1`): where it was raised, then each `?` that passed it on
+    /// (the file, the range, and the note after the `?`).
+    pub trace: Vec<(u32, TextRange, Option<String>)>,
 }
 
 /// A source file of a program: its text, and the module it is (`modules.md`).

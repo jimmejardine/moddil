@@ -111,7 +111,9 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     Statement::Read(p) | Statement::AllocTaint { place: p, .. } => {
                         bad.insert(p.local.index());
                     }
-                    Statement::StorageDead(_) | Statement::Destructure(_) => {}
+                    Statement::StorageDead(_)
+                    | Statement::Destructure(_)
+                    | Statement::Trace { .. } => {}
                 }
             }
             match &bb.terminator {

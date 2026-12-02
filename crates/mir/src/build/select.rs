@@ -277,7 +277,8 @@ impl Builder<'_> {
         // An error of the rest passes on, as the arm's `?` says (a call that can fail is
         // marked, or is an error).
         if let Some(c) = call {
-            self.on_error.insert(c, super::errors::OnError::Propagate);
+            self.on_error
+                .insert(c, super::errors::OnError::Propagate(None));
         }
         let fn_call = self.trait_method("Fn", "call");
         self.call_into(

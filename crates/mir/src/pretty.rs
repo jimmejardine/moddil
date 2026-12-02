@@ -186,6 +186,13 @@ impl fmt::Debug for Body {
                     Statement::Read(p) => writeln!(f, "        read({p:?});")?,
                     Statement::Destructure(p) => writeln!(f, "        destructure({p:?});")?,
                     Statement::StorageDead(l) => writeln!(f, "        StorageDead({l:?});")?,
+                    Statement::Trace { step, note, .. } => writeln!(
+                        f,
+                        "        Trace({step:?}{});",
+                        note.as_deref()
+                            .map(|n| format!(", {n:?}"))
+                            .unwrap_or_default()
+                    )?,
                     Statement::Observe { range, value } => {
                         writeln!(f, "        observe({value:?}) @ {range:?};")?;
                     }

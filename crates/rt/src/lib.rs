@@ -92,6 +92,9 @@ pub struct Record {
     pub trap: Option<Trapped>,
     /// The site of the last error raised (`fail`), which is where one that leaves the run was.
     pub failed: Option<u32>,
+    /// The trace of the run's own task's error (`err.trace.1`): the sites where it was raised
+    /// and passed on, in order.
+    pub trace: Vec<u32>,
 }
 
 /// What the host gives to see observed values: a function and the context it is called with,
@@ -125,6 +128,31 @@ pub extern "C" fn trap_tracked(site: u32) -> u8 {
 #[unsafe(export_name = "moddil_rt_fail_at")]
 pub extern "C" fn fail_at(site: u32) {
     run::report(|r| r.failed = Some(site));
+}
+
+/// A step of the error the running task raises, at `site` (`err.trace.1`): `step` 0 passed on
+/// by a `?`, 1 raised there (the trace begins again), 2 handled (the trace goes), 3 an
+/// `errdefer` block begins (the trace is set aside), 4 it ends (the trace set aside is back).
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_trace")]
+pub extern "C" fn trace(site: u32, step: u8) {
+    run::TRACE.with(|t| {
+        let mut t = t.borrow_mut();
+        match step {
+            3 => run::TRACES_ASIDE.with(|a| a.borrow_mut().push(std::mem::take(&mut *t))),
+            4 => {
+                if let Some(back) = run::TRACES_ASIDE.with(|a| a.borrow_mut().pop()) {
+                    *t = back;
+                }
+            }
+            2 => t.clear(),
+            1 => {
+                t.clear();
+                t.push(site);
+            }
+            _ => t.push(site),
+        }
+    });
 }
 
 /// Held while an `escape` tests and writes its function's slot, so that of tasks escaping at
@@ -442,6 +470,7 @@ pub fn symbols() -> Vec<(&'static str, *const u8)> {
         ("moddil_trapped", trapped as *const u8),
         ("moddil_rt_trap_tracked", trap_tracked as *const u8),
         ("moddil_rt_fail_at", fail_at as *const u8),
+        ("moddil_rt_trace", trace as *const u8),
         ("moddil_rt_escape_lock", escape_lock as *const u8),
         ("moddil_rt_escape_unlock", escape_unlock as *const u8),
         ("moddil_rt_observe", observe as *const u8),
@@ -551,6 +580,7 @@ pub fn take() -> Record {
     Record {
         trap: run::with(|s| s.trap.take()),
         failed: run::report(|r| r.failed.take()),
+        trace: run::TRACE.with(|t| std::mem::take(&mut *t.borrow_mut())),
     }
 }
 

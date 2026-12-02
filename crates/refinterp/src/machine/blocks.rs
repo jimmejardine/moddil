@@ -64,7 +64,11 @@ impl Machine<'_> {
                     if self.names_a_moved(d) {
                         continue;
                     }
-                    match self.block(d) {
+                    // The error going on keeps its trace; the block's own errors trace apart.
+                    let aside = std::mem::take(&mut self.trace);
+                    let ran = self.block(d);
+                    self.trace = aside;
+                    match ran {
                         Ok(_) | Err(Flow::Fail(..)) => {}
                         // Unwinding from inside it (a join of a cancelled task) leaves it, and
                         // goes on with the rest (`task.cancel.2`).

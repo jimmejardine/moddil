@@ -202,7 +202,12 @@ impl Compiled<'_> {
             Some(t) if status == 0 => Ok(t),
             // The error left the run: where the last `fail` was.
             Some(t) if status == 2 => match record.failed.map(|s| &self.sites[s as usize]) {
-                Some(Site::Fail(file, range)) => Err(Native::Failed(*file, *range, t)),
+                Some(Site::Fail(file, range)) => Err(Native::Failed(
+                    *file,
+                    *range,
+                    t,
+                    trace_steps(&self.sites, &record.trace),
+                )),
                 _ => Err(Native::Unsupported("an error without a site".to_string())),
             },
             _ => match record.trap {
@@ -228,6 +233,17 @@ impl Compiled<'_> {
     }
 }
 
+/// The steps of an error's trace (`err.trace.1`), from the sites the runtime recorded.
+pub(crate) fn trace_steps(sites: &[Site], trace: &[u32]) -> Vec<crate::TraceStep> {
+    trace
+        .iter()
+        .filter_map(|&s| match sites.get(s as usize) {
+            Some(Site::Trace(file, range, note)) => Some((*file, *range, note.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
 /// A trap as the interpreters report it: where it happened, or, in tracked code, at the
 /// innermost call untracked code made. A deadlock no site says the place of is reported at the
 /// start of the first file.
@@ -239,7 +255,7 @@ pub(crate) fn reported(sites: &[Site], t: &moddil_rt::Trapped) -> Native {
         let (class, file, range) = match site {
             Site::Trap(class, file, range) => (*class, *file, *range),
             Site::Call(file, range, _) => (TrapClass::StackOverflow, *file, *range),
-            Site::Observe(..) | Site::Fail(..) | Site::Part(..) => {
+            Site::Observe(..) | Site::Fail(..) | Site::Trace(..) | Site::Part(..) => {
                 return Native::Unsupported("a trap at an observation".to_string());
             }
         };
