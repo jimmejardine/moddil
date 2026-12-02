@@ -804,6 +804,18 @@ impl Machine<'_> {
             q @ ast::Expr::Propagate(_) => q.sub_exprs().into_iter().next().expect("checked"),
             e => e.clone(),
         };
+        // An error a `next` gives passes on there, with the note after the `?` (`err.trace.1`).
+        let marked = match &exprs[0] {
+            ast::Expr::Propagate(_) => {
+                let note = node
+                    .child(K::ERROR_CONTEXT)
+                    .or_else(|| exprs[0].syntax().child(K::ERROR_CONTEXT))
+                    .and_then(|c| c.token(K::STRING))
+                    .map(|t| t.text().trim_matches('"').to_string());
+                Some((range, note))
+            }
+            _ => None,
+        };
         let v = self.eval(&iterable)?;
         let head = v.head();
         let it = if self.program.implements(&head, "Iterator") {
@@ -840,7 +852,12 @@ impl Machine<'_> {
             let next =
                 match self.run_method(m, &it_head, vec![Value::Ref(place.clone(), true)], range) {
                     Ok(v) => v,
-                    Err(f) => return self.exit(outer, Err(f), range),
+                    Err(f) => {
+                        if let (Flow::Fail(..), Some((at, note))) = (&f, &marked) {
+                            self.trace_step(false, *at, note.clone());
+                        }
+                        return self.exit(outer, Err(f), range);
+                    }
                 };
             let Value::Adt {
                 variant, fields, ..

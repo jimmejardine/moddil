@@ -108,7 +108,7 @@ impl Machine<'_> {
     /// begins again), or passed on there by a `?` with `note`.
     /// The prelude's code adds no step: an error it raises begins empty, at the file's code it
     /// comes back to.
-    fn trace_step(&mut self, start: bool, range: TextRange, note: Option<String>) {
+    pub(super) fn trace_step(&mut self, start: bool, range: TextRange, note: Option<String>) {
         if start {
             self.trace.clear();
             self.suppressed.clear();

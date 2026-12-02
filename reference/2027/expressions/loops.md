@@ -35,7 +35,9 @@ marked as `next()?` is ([Errors](../errors.md), `err.question.1`), so an error i
 the innermost enclosing `try` block or out of the function, and leaves the loop. `e` itself is
 evaluated unmarked, once. Without the `?`, the loop's call of `next` is an unmarked call that can
 fail (E0501); with it on an iterator whose `next` cannot fail, the `?` is an error (E0504). An
-iterator whose errors are a type parameter's (`I::Fails`) needs no mark (`iter.fails.1`).
+iterator whose errors are a type parameter's (`I::Fails`) needs no mark (`iter.fails.1`). A note
+after the `?`, `for p in e? "reading the log" block`, is the note of each call's step in an
+error's trace (`err.trace.1`).
 
 **expr.range.1** `a..b`, `a..=b` and `a..`, for `int`s `a` and `b`, are the prelude's `Range`,
 `RangeInclusive` and `RangeFrom`, iterators of the integers from `a` up to but not including `b`,

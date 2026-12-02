@@ -835,13 +835,18 @@ impl Lowerer<'_> {
         };
         // `for x in it? { … }` (`expr.for.3`): the `?` marks each call of `next`.
         let marked = matches!(iterable, ast::Expr::Propagate(_));
+        // The note after it, for the trace of an error a `next` gives (`err.trace.1`).
+        let mut for_note = None;
         if marked {
             let q = iterable.syntax().clone();
             if let Some(note) = q.child(K::ERROR_CONTEXT) {
-                self.error(Diagnostic::unsupported(
-                    note.text_range(),
-                    "a note after a `for`'s `?`",
-                ));
+                match note.token(K::STRING) {
+                    Some(t) => for_note = Some(unquote(t.text())),
+                    None => self.error(Diagnostic::unsupported(
+                        note.text_range(),
+                        "a formatted note",
+                    )),
+                }
             }
             match iterable.sub_exprs().into_iter().next() {
                 Some(inner) => iterable = inner,
@@ -929,7 +934,11 @@ impl Lowerer<'_> {
         self.out.body.for_nexts.insert(call);
         // Marked, the call's errors pass on, and its `Option` is still the loop's to take apart.
         let scrutinee = if marked {
-            self.alloc(ExprKind::Pass(call), range)
+            let pass = self.alloc(ExprKind::Pass(call), range);
+            if let Some(note) = for_note {
+                self.out.body.notes.insert(pass, note);
+            }
+            pass
         } else {
             call
         };

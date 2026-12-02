@@ -37,3 +37,38 @@ fn cleaned_up() -> int with fail(NotFound) {
 test "an errdefer's own error leaves the error's trace as it was" {
     cleaned_up()? "running"  //~ error suppressed NotFound trace "running"
 }
+
+struct Odd;
+
+/// Counts down, failing at an odd number.
+struct Countdown {
+    n: int,
+}
+
+impl Iterator for Countdown {
+    type Item = int;
+    type Fails = Odd;
+    fn next(&mut self) -> Option<int> with fail(Odd) {
+        if self.n == 0 {
+            return None;
+        }
+        self.n -= 1;
+        if self.n % 2 == 1 {
+            fail(Odd)  //~ trace
+        }
+        Some(self.n)
+    }
+}
+
+fn total() -> int with fail(Odd) {
+    let c = Countdown { n: 4 };
+    let mut sum = 0;
+    for x in c? "counting down" {  //~ trace "counting down"
+        sum += x;
+    }
+    sum
+}
+
+test "a note after a for's `?` is in the trace" {
+    total()? "totalling"  //~ error trace "totalling"
+}
