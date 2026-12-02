@@ -108,95 +108,108 @@ impl Compiled<'_> {
             files: &self.files,
         };
         let host = &host;
-        let (status, text, observed, record, leaked, parts, exit) = std::thread::scope(|s| {
-            std::thread::Builder::new()
-                .stack_size(STACK)
-                .spawn_scoped(s, move || {
-                    // A new run, its tasks' threads joining this one's.
-                    moddil_rt::begin_run();
-                    // A run of `main` draws its hash seed from the OS unless given one; a
-                    // test's is 0 unless given one (`coll.hash.2`).
-                    let hash_seed = match options.hash_seed {
-                        None if os.is_none() => Some(0),
-                        given => given,
-                    };
-                    if let Some(args) = os {
-                        moddil_rt::set_os(args);
-                    }
-                    moddil_rt::set_seed(options.seed);
-                    moddil_rt::set_hash_seed(hash_seed);
-                    if options.parallel {
-                        moddil_rt::set_workers(None);
-                    }
-                    moddil_rt::set_host(std::ptr::from_ref(host) as usize);
-                    moddil_rt::set_trap_text(crate::host::trap_text);
-                    let live = moddil_rt::live();
-                    let mut seen = Seen {
-                        sites,
-                        show: Show::new(items, dyn_types, crate::layout::NATIVE_WORD),
-                        observed: Vec::new(),
-                        parts: Vec::new(),
-                    };
-                    moddil_rt::set_observer(Some((observe, (&raw mut seen).cast())));
-                    // Room for any result, aligned for any field.
-                    let size = seen.show.layouts.of(ret).map_or(16, |l| l.size.max(16)) as usize;
-                    let mut out = vec![0u128; size.div_ceil(16)];
-                    // And for any error, after its id.
-                    let room = errors
-                        .iter()
-                        .map(|t| seen.show.layouts.of(t).map_or(0, |l| l.size))
-                        .max()
-                        .unwrap_or(0) as usize;
-                    let mut err = vec![0u128; (8 + room).div_ceil(16).max(1)];
-                    // SAFETY: `ptr` is the finished entry trampoline, whose signature is
-                    // `fn(*mut u8, *mut u8) -> i8` in the platform's C calling convention; the
-                    // module that owns its memory lives until this scope ends; `out` has room
-                    // for the result and `err` for an error.
-                    let entry: extern "C" fn(*mut u8, *mut u8) -> i8 =
-                        unsafe { std::mem::transmute::<usize, _>(ptr) };
-                    let status = entry(out.as_mut_ptr().cast(), err.as_mut_ptr().cast());
-                    // Every task has ended, or (after a trap) is ending, running no more code.
-                    moddil_rt::end_run();
-                    moddil_rt::set_observer(None);
-                    let text = match status {
-                        // SAFETY: the run returned, so `out` holds a value of type `ret`.
-                        0 => Some(seen.show.render(&RawMemory, ret, out.as_ptr() as u64)),
-                        // SAFETY: the run failed, so `err` holds an error of those types.
-                        2 => Some(seen.show.error(&RawMemory, errors, err.as_ptr() as u64)),
-                        _ => None,
-                    };
-                    // SAFETY: as for the text, when the run returned.
-                    let exit = (status == 0)
-                        .then(|| seen.show.exit_code(&RawMemory, ret, out.as_ptr() as u64))
-                        .flatten();
-                    // Once shown, the result is dropped; then a run that returned has freed
-                    // everything it allocated.
-                    let mut leaked = 0;
-                    let mut status = status;
-                    if status == 0 {
-                        // SAFETY: `drop_ptr` is the finished `drop_result`, of the same
-                        // signature as the entry, and `out` holds the result it drops.
-                        let drop: extern "C" fn(*mut u8) -> i8 =
-                            unsafe { std::mem::transmute::<usize, _>(drop_ptr) };
-                        status = drop(out.as_mut_ptr().cast());
-                        if status == 0 {
-                            leaked = moddil_rt::live() - live;
+        let (status, text, observed, (record, shown_suppressed), leaked, parts, exit) =
+            std::thread::scope(|s| {
+                std::thread::Builder::new()
+                    .stack_size(STACK)
+                    .spawn_scoped(s, move || {
+                        // A new run, its tasks' threads joining this one's.
+                        moddil_rt::begin_run();
+                        // A run of `main` draws its hash seed from the OS unless given one; a
+                        // test's is 0 unless given one (`coll.hash.2`).
+                        let hash_seed = match options.hash_seed {
+                            None if os.is_none() => Some(0),
+                            given => given,
+                        };
+                        if let Some(args) = os {
+                            moddil_rt::set_os(args);
                         }
-                    }
-                    (
-                        status,
-                        text,
-                        seen.observed,
-                        moddil_rt::take(),
-                        leaked,
-                        seen.parts,
-                        exit,
-                    )
-                })
-                .expect("a thread to run on")
-                .join()
-                .expect("native code does not panic")
-        });
+                        moddil_rt::set_seed(options.seed);
+                        moddil_rt::set_hash_seed(hash_seed);
+                        if options.parallel {
+                            moddil_rt::set_workers(None);
+                        }
+                        moddil_rt::set_host(std::ptr::from_ref(host) as usize);
+                        moddil_rt::set_trap_text(crate::host::trap_text);
+                        let live = moddil_rt::live();
+                        let mut seen = Seen {
+                            sites,
+                            show: Show::new(items, dyn_types, crate::layout::NATIVE_WORD),
+                            observed: Vec::new(),
+                            parts: Vec::new(),
+                        };
+                        moddil_rt::set_observer(Some((observe, (&raw mut seen).cast())));
+                        // Room for any result, aligned for any field.
+                        let size =
+                            seen.show.layouts.of(ret).map_or(16, |l| l.size.max(16)) as usize;
+                        let mut out = vec![0u128; size.div_ceil(16)];
+                        // And for any error, after its id.
+                        let room = errors
+                            .iter()
+                            .map(|t| seen.show.layouts.of(t).map_or(0, |l| l.size))
+                            .max()
+                            .unwrap_or(0) as usize;
+                        let mut err = vec![0u128; (8 + room).div_ceil(16).max(1)];
+                        // SAFETY: `ptr` is the finished entry trampoline, whose signature is
+                        // `fn(*mut u8, *mut u8) -> i8` in the platform's C calling convention; the
+                        // module that owns its memory lives until this scope ends; `out` has room
+                        // for the result and `err` for an error.
+                        let entry: extern "C" fn(*mut u8, *mut u8) -> i8 =
+                            unsafe { std::mem::transmute::<usize, _>(ptr) };
+                        let status = entry(out.as_mut_ptr().cast(), err.as_mut_ptr().cast());
+                        // Every task has ended, or (after a trap) is ending, running no more code.
+                        moddil_rt::end_run();
+                        moddil_rt::set_observer(None);
+                        let text = match status {
+                            // SAFETY: the run returned, so `out` holds a value of type `ret`.
+                            0 => Some(seen.show.render(&RawMemory, ret, out.as_ptr() as u64)),
+                            // SAFETY: the run failed, so `err` holds an error of those types.
+                            2 => Some(seen.show.error(&RawMemory, errors, err.as_ptr() as u64)),
+                            _ => None,
+                        };
+                        // SAFETY: as for the text, when the run returned.
+                        let exit = (status == 0)
+                            .then(|| seen.show.exit_code(&RawMemory, ret, out.as_ptr() as u64))
+                            .flatten();
+                        // Once shown, the result is dropped; then a run that returned has freed
+                        // everything it allocated.
+                        let mut leaked = 0;
+                        let mut status = status;
+                        if status == 0 {
+                            // SAFETY: `drop_ptr` is the finished `drop_result`, of the same
+                            // signature as the entry, and `out` holds the result it drops.
+                            let drop: extern "C" fn(*mut u8) -> i8 =
+                                unsafe { std::mem::transmute::<usize, _>(drop_ptr) };
+                            status = drop(out.as_mut_ptr().cast());
+                            if status == 0 {
+                                leaked = moddil_rt::live() - live;
+                            }
+                        }
+                        // The errors suppressed with an error that left the run, shown while they are
+                        // still there, then let go (`err.suppressed.1`).
+                        let record = moddil_rt::take();
+                        let suppressed: Vec<String> = record
+                            .suppressed
+                            .iter()
+                            .map(|&(adt, at)| {
+                                show_error(items, &mut seen.show, &RawMemory, adt, at)
+                            })
+                            .collect();
+                        moddil_rt::release();
+                        (
+                            status,
+                            text,
+                            seen.observed,
+                            (record, suppressed),
+                            leaked,
+                            seen.parts,
+                            exit,
+                        )
+                    })
+                    .expect("a thread to run on")
+                    .join()
+                    .expect("native code does not panic")
+            });
         let result = match text {
             Some(_) if status == 0 && leaked != 0 => Err(Native::Leak(leaked)),
             Some(t) if status == 0 => Ok(t),
@@ -207,11 +220,7 @@ impl Compiled<'_> {
                     *range,
                     t,
                     trace_steps(&self.sites, &record.trace),
-                    record
-                        .suppressed
-                        .iter()
-                        .map(|&a| adt_name(self.items, a))
-                        .collect(),
+                    shown_suppressed,
                 )),
                 _ => Err(Native::Unsupported("an error without a site".to_string())),
             },
@@ -238,12 +247,21 @@ impl Compiled<'_> {
     }
 }
 
-/// The name of the type with id `adt`: a suppressed error's (`err.suppressed.1`).
-pub(crate) fn adt_name(items: &moddil_sema::ItemTree, adt: u32) -> String {
-    items
-        .adts
-        .get(adt as usize)
-        .map_or_else(|| "an error".to_string(), |a| a.name.to_string())
+/// The error of type `adt` (its id) whose value is at `at` in `mem`, shown as Moddil source: a
+/// suppressed error's (`err.suppressed.1`).
+pub(crate) fn show_error(
+    items: &moddil_sema::ItemTree,
+    show: &mut Show<'_>,
+    mem: &dyn Memory,
+    adt: u32,
+    at: usize,
+) -> String {
+    let Some(def) = items.adts.get(adt as usize) else {
+        return "an error".to_string();
+    };
+    let n = def.generics.params.len();
+    let ty = def.ty_with(adt, vec![moddil_sema::Ty::Error; n]);
+    show.render(mem, &ty, at as u64)
 }
 
 /// The steps of an error's trace (`err.trace.1`), from the sites the runtime recorded.

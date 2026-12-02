@@ -426,7 +426,28 @@ fn run_command(c: &Compiled<'_>, host: &mut Host, k: usize, cmd: &str) -> Ran {
     let result = match text {
         Some(_) if status == 0 && leaked != 0 => Err(Wasm::Leak(leaked)),
         Some(t) if status == 0 => Ok((t, exit)),
-        _ => match record(host) {
+        _ => match record(host).and_then(|(trap, failed, trace, suppressed)| {
+            // The errors suppressed with an error that left the run, shown from the module's
+            // memory while they are still there, then let go (`err.suppressed.1`).
+            let shown: Vec<String> = {
+                let mem = Remote::new(host);
+                let mut show = Show::new(c.items, &c.dyn_types, moddil_native::layout::WASM32_WORD);
+                suppressed
+                    .iter()
+                    .map(|&(adt, at)| {
+                        moddil_native::backend::show_error(
+                            c.items,
+                            &mut show,
+                            &mem,
+                            adt,
+                            at as usize,
+                        )
+                    })
+                    .collect()
+            };
+            host.ask("release")?;
+            Ok((trap, failed, trace, shown))
+        }) {
             Err(e) => Err(e),
             Ok((trap, failed, trace, suppressed)) => match (status, failed, trap) {
                 (2, Some(f), _) => match (c.sites.get(f as usize), text) {
@@ -435,10 +456,7 @@ fn run_command(c: &Compiled<'_>, host: &mut Host, k: usize, cmd: &str) -> Ran {
                         *range,
                         t,
                         moddil_native::backend::trace_steps(&c.sites, &trace),
-                        suppressed
-                            .iter()
-                            .map(|&a| moddil_native::backend::adt_name(c.items, a))
-                            .collect(),
+                        suppressed,
                     )),
                     _ => Err(Wasm::Unsupported("an error without a site".to_string())),
                 },
@@ -458,7 +476,7 @@ type Record = (
     Option<moddil_rt::Trapped>,
     Option<u32>,
     Vec<(u32, Option<String>)>,
-    Vec<u32>,
+    Vec<(u32, u32)>,
 );
 
 /// What the run recorded.
@@ -499,7 +517,9 @@ fn record(host: &mut Host) -> Result<Record, Wasm> {
     }
     // After the trace: the suppressed errors' types.
     let u = k;
-    let suppressed = w.iter().skip(u + 1).take(at(u) as usize).copied().collect();
+    let suppressed = (0..at(u) as usize)
+        .map(|j| (at(u + 1 + 2 * j), at(u + 2 + 2 * j)))
+        .collect();
     Ok((trap, failed, trace, suppressed))
 }
 

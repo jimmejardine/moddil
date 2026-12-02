@@ -105,9 +105,16 @@ pub fn reported(sites: &[Site], trapped: &moddil_rt::Trapped) -> Native {
     crate::jit::reported(sites, trapped)
 }
 
-/// The name of the type with id `adt`: a suppressed error's (`err.suppressed.1`).
-pub fn adt_name(items: &ItemTree, adt: u32) -> String {
-    crate::jit::adt_name(items, adt)
+/// The error of type `adt` (its id) whose value is at `at` in `mem`, shown as Moddil source: a
+/// suppressed error's (`err.suppressed.1`).
+pub fn show_error(
+    items: &ItemTree,
+    show: &mut crate::show::Show<'_>,
+    mem: &dyn crate::show::Memory,
+    adt: u32,
+    at: usize,
+) -> String {
+    crate::jit::show_error(items, show, mem, adt, at)
 }
 
 /// The steps of an error's trace (`err.trace.1`), from the sites the runtime recorded.

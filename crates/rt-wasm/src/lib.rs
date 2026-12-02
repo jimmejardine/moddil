@@ -102,12 +102,18 @@ pub extern "C" fn live() -> i64 {
     moddil_rt::live()
 }
 
+/// Lets go of the suppressed errors the run recorded, once shown: they are dropped.
+#[unsafe(export_name = "moddil_wasm_release")]
+pub extern "C" fn release() {
+    moddil_rt::release();
+}
+
 /// Takes what the run recorded, into the `cap` words at `out`: whether it trapped, the trap's
 /// site, whether its code is tracked, whether an error left it, the last `fail`'s site, and
 /// then how many call sites were on the stack and each one, innermost last; then how many steps
 /// the error's trace has and each one (its site, its note's length plus one, and the note's
-/// bytes, four to a word); then how many errors were suppressed with it and each one's type (as
-/// many as fit). How many words that is.
+/// bytes, four to a word); then how many errors were suppressed with it and each one's type and
+/// where its value is, kept until [`release`] (as many as fit). How many words that is.
 ///
 /// # Safety
 ///
@@ -145,7 +151,10 @@ pub unsafe extern "C" fn record(out: *mut u32, cap: u32) -> u32 {
         }
     }
     words.push(r.suppressed.len() as u32);
-    words.extend(&r.suppressed);
+    for (adt, at) in &r.suppressed {
+        words.push(*adt);
+        words.push(*at as u32);
+    }
     let n = words.len().min(cap as usize);
     // SAFETY: as the caller says.
     unsafe { std::ptr::copy_nonoverlapping(words.as_ptr(), out, n) };

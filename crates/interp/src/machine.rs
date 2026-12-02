@@ -222,7 +222,8 @@ impl<'a> Machine<'a> {
     /// Error value `v`, kept on the heap to be suppressed: its name, and what keeps it.
     pub(crate) fn keep_suppressed(&mut self, v: Value) -> (String, Suppressed) {
         let items = moddil_sema::item_tree(self.db, self.program);
-        let name = error_type_name(&self.stack.shown(v.clone()).render(items));
+        // Shown in full, as Moddil source, under an error that leaves a test.
+        let name = self.stack.shown(v.clone()).render(items);
         let ty = match &v {
             Value::Adt { adt, .. } => {
                 let n = items.adts[*adt as usize].generics.params.len();
@@ -1070,14 +1071,6 @@ fn machine_run_typed(db: &dyn Db, program: Program, f: u32, targs: Vec<Ty>) -> V
         None,
     )
     .unwrap_or_else(|_| unreachable!("a const evaluated when compiling"))
-}
-
-/// The name of an error's type, from the error shown as Moddil source: what comes before its
-/// fields.
-pub(crate) fn error_type_name(shown: &str) -> String {
-    let end = shown.find([' ', '{', '(']).unwrap_or(shown.len());
-    let name = &shown[..end];
-    name.rsplit("::").next().unwrap_or(name).to_string()
 }
 
 /// A suppressed error (`err.suppressed.1`): its value, kept on the heap, and its type.

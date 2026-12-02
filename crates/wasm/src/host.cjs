@@ -8,6 +8,7 @@
 //   live           how many allocations are not freed: {"n": n}
 //   hashseed n     the run's hash seed is n: {"s": 0}
 //   record         what the run recorded: {"w": "word,word,..."}
+//   release        lets go of the suppressed errors the record gave: {"s": 0}
 //   read a n       n bytes of memory from a: {"hex": "..."}
 //   go             (while an observation waits) the run goes on
 //   quit           the host ends
@@ -196,6 +197,9 @@ if (isMainThread) {
         say({ s: 0 });
       } else if (cmd === 'record') {
         say({ w: p.record().join(',') });
+      } else if (cmd === 'release') {
+        p.release();
+        say({ s: 0 });
       } else if (cmd === 'main') {
         const args = JSON.parse(l.split(' ').slice(2).join(' ') || '[]');
         // Without JSPI an observation cannot wait for a promise: it reads its answers as it

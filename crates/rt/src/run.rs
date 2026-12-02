@@ -111,6 +111,9 @@ thread_local! {
     pub(crate) static TRACES_ASIDE: RefCell<Vec<Trace>> = const { RefCell::new(Vec::new()) };
     /// The suppressed errors of this thread's task's running `catch` arms, innermost last.
     pub(crate) static CAUGHT: RefCell<Vec<Vec<Kept>>> = const { RefCell::new(Vec::new()) };
+    /// The suppressed errors of the error that left the run, kept for the host to show until it
+    /// lets them go ([`crate::release`]).
+    pub(crate) static REPORTED: RefCell<Vec<Kept>> = const { RefCell::new(Vec::new()) };
     /// The notes of this thread's task's running `catch` arms' errors, innermost last.
     pub(crate) static CAUGHT_NOTES: RefCell<Vec<Vec<Box<str>>>> = const { RefCell::new(Vec::new()) };
 }

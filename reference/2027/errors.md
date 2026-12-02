@@ -96,8 +96,9 @@ its trace, innermost first, in every build.
 **err.suppressed.1** An error is **suppressed** with another that goes on in its place: a scope's
 failures after its first (**task.error.1**), with the error the scope fails with, and an error
 raised in an `errdefer` block (**stmt.errdefer.1**), with the error the block runs for. A
-suppressed error is kept until the error it goes with is handled, then dropped; its type is
-reported with an error that leaves a test, under its trace.
+suppressed error is kept until the error it goes with is handled, then dropped; an error that
+leaves a test is reported with its suppressed errors, each shown as Moddil source, under its
+trace.
 
 **err.suppressed.2** Every error is an `Error`, the prelude's trait (every type is: no error type
 is set apart). In a `catch` arm, `e.suppressed()` gives the errors suppressed with the error the

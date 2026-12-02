@@ -95,8 +95,9 @@ pub struct Record {
     /// The trace of the run's own task's error (`err.trace.1`): the sites where it was raised
     /// and passed on, in order, each with the text of the note after its `?`.
     pub trace: Vec<(u32, Option<String>)>,
-    /// The types (their ids) of the errors suppressed with it (`err.suppressed.1`).
-    pub suppressed: Vec<u32>,
+    /// The errors suppressed with it (`err.suppressed.1`): each one's type (its id) and where its
+    /// value is, kept until [`release`] so the host can show it.
+    pub suppressed: Vec<(u32, usize)>,
 }
 
 /// What the host gives to see observed values: a function and the context it is called with,
@@ -742,8 +743,15 @@ pub fn symbols() -> Vec<(&'static str, *const u8)> {
 
 /// Takes what this thread's runs have recorded since the last time, leaving it as a new run's.
 pub fn take() -> Record {
-    let t = run::take_trace();
-    let suppressed = t.suppressed.iter().map(run::Kept::adt).collect();
+    let mut t = run::take_trace();
+    let suppressed = t
+        .suppressed
+        .iter()
+        .map(|k| (k.adt(), k.value() as usize))
+        .collect();
+    let kept = std::mem::take(&mut t.suppressed);
+    let old = run::REPORTED.with(|r| std::mem::replace(&mut *r.borrow_mut(), kept));
+    drop(old);
     Record {
         trap: run::with(|s| s.trap.take()),
         failed: run::report(|r| r.failed.take()),
@@ -754,6 +762,13 @@ pub fn take() -> Record {
             .collect(),
         suppressed,
     }
+}
+
+/// Lets go of the suppressed errors [`take`] gave, once the host has shown them: they are
+/// dropped.
+pub fn release() {
+    let gone = run::REPORTED.with(|r| std::mem::take(&mut *r.borrow_mut()));
+    drop(gone);
 }
 
 /// This crate's version.

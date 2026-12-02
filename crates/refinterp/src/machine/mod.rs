@@ -134,17 +134,19 @@ impl Program {
             Err(Flow::Fail(_, at)) => (None, Some((test.file, at))),
             _ => (None, None),
         };
+        // Shown in full, under an error that leaves a test (`err.suppressed.1`).
+        let shown: Vec<String> = if error.is_some() {
+            suppressed.iter().map(|v| m.show(v)).collect()
+        } else {
+            Vec::new()
+        };
         TestRun {
             name: name.clone(),
             observed: m.observed,
             trap,
             error,
             trace: if error.is_some() { trace } else { Vec::new() },
-            suppressed: if error.is_some() {
-                suppressed.iter().map(errors::error_type_name).collect()
-            } else {
-                Vec::new()
-            },
+            suppressed: shown,
         }
     }
 }

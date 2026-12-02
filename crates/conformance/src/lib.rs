@@ -218,7 +218,7 @@ impl Implementation for MirInterpreter {
                         outcome.traces.insert((line, s.note));
                     }
                     for n in trace.suppressed {
-                        outcome.suppressed.insert((at.clone(), n));
+                        outcome.suppressed.insert((at.clone(), type_of_shown(&n)));
                     }
                 }
             }
@@ -337,7 +337,7 @@ fn run_native(
                     outcome.traces.insert((line_of(project, f, r.start), note));
                 }
                 for n in suppressed {
-                    outcome.suppressed.insert((at.clone(), n));
+                    outcome.suppressed.insert((at.clone(), type_of_shown(&n)));
                 }
             }
             // A leak is a disagreement: no interpreter observes one.
@@ -416,7 +416,7 @@ impl Implementation for Wasm {
                         outcome.traces.insert((line_of(project, f, r.start), note));
                     }
                     for n in suppressed {
-                        outcome.suppressed.insert((at.clone(), n));
+                        outcome.suppressed.insert((at.clone(), type_of_shown(&n)));
                     }
                 }
                 // A crash is a disagreement: no interpreter has one.
@@ -490,7 +490,7 @@ impl Implementation for ReferenceInterpreter {
                 let at = line_of(project, file, range.start);
                 outcome.errors.insert(at.clone());
                 for n in run.suppressed {
-                    outcome.suppressed.insert((at.clone(), n));
+                    outcome.suppressed.insert((at.clone(), type_of_shown(&n)));
                 }
             }
             for (f, r, note) in run.trace {
@@ -742,6 +742,14 @@ pub fn compare_in(expected: &Expectations, outcome: &Outcome, runner: Runner) ->
         }
     }
     problems
+}
+
+/// The name of the type of a value shown as Moddil source: a suppressed error's
+/// (`err.suppressed.1`), which a `//~ suppressed E` mark names.
+fn type_of_shown(shown: &str) -> String {
+    let end = shown.find([' ', '{', '(']).unwrap_or(shown.len());
+    let name = &shown[..end];
+    name.rsplit(':').next().unwrap_or(name).to_string()
 }
 
 /// A line, for messages: `line 3`, or `src/a.moddil line 3` in a test of several files.

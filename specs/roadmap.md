@@ -43,11 +43,6 @@ Python teams and backend teams come before the browser
   (`task.select.4`) are known only once `S` is. Free functions and inherent methods, generic ones
   too, already work.
 
-**P16. Errors and effects** (`crates/mir`, both runtimes, the CLI's reports; L)
-- Suppressed errors reported in full under an error that leaves a test, not by their types
-  alone: native code and WASM keep them as values now (`err.suppressed.2`), but the report shows
-  only what their ids name.
-
 **P19. Standard collections** (`mods/collections`, prelude `rc`, `core::collections`; L)
 - `EnumSet`'s bits in the smallest unsigned integer that fits its enum, as `stdlib.md` decides
   (for packed structs and wire formats): a `u128` for now. It waits on generics the compiler

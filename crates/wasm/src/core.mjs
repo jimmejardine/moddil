@@ -736,6 +736,8 @@ export async function instantiate({ runtime, shim, program, layout, observe, log
     live: () => Number(rt.moddil_wasm_live()),
     /** Sets the run's hash seed (`coll.hash.2`), given as decimal text. */
     hashSeed: (s) => rt.moddil_wasm_hash_seed(BigInt(s)),
+    /** Lets go of the suppressed errors the record gave, once shown (`moddil_wasm_release`). */
+    release: () => rt.moddil_wasm_release(),
     /** What the run recorded, as words (`moddil_wasm_record`). */
     record: () => {
       const n = rt.moddil_wasm_record(L.record, L.words);

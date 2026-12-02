@@ -244,12 +244,3 @@ impl Machine<'_> {
         Ok(Value::Unit)
     }
 }
-
-/// The name of an error value's type, as a suppressed error is shown (`err.suppressed.1`).
-pub(super) fn error_type_name(v: &Value) -> String {
-    match v {
-        // Its key, `module:Name`, or a path.
-        Value::Adt { ty, .. } => ty.rsplit(':').next().unwrap_or(ty).to_string(),
-        _ => "an error".to_string(),
-    }
-}
