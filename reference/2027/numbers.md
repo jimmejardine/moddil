@@ -31,8 +31,18 @@ is `0.3` exactly; a shift, a quotient of fractional literals, and anything that 
 `i128`, are left to the type. It gets its type from what it is used as (an
 annotation, a parameter, a field, an operand of another number), or else `int` for an integer
 literal and `f64` for a fractional one (`1.5`, `2e-3`). An integer literal may be of any number
-type, a fractional one of a float type; there are no suffixes. An integer literal must fit its type
+type, a fractional one of a float type, and either of a type that makes it (**num.lit.3**); there
+are no suffixes. An integer literal must fit its type
 (E0204); a fractional one is rounded to the nearest value of its type, once.
+
+**num.lit.3** A number literal, or arithmetic on literals (**num.lit.1**), where a type that
+implements the prelude's `FromDecimalLiteral` is expected (an annotation, a parameter, a field, or
+a function's result) is made by its `from_decimal(units, scale)`, given its exact value as
+`units` × 10^-`scale` with `scale` at least 0: `let p: Fixed<2> = 0.10;` is `from_decimal(10, 2)`,
+ten cents exactly. Compiling checks each literal is a value of its type: E0204 if `from_decimal`
+gives `None` for it (`0.105` as a `Fixed<2>`) or if its digits do not fit an `int`, E1004 if
+checking it fails; one whose type names a type parameter is checked for each instance of the code
+it is in.
 
 **num.lit.2** A literal of type `usize` or `isize` must fit it at any pointer width, as a `u32`
 or an `i32` does (E0204), so a program means the same on every target: `usize`'s greatest value

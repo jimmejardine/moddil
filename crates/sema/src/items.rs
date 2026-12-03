@@ -910,6 +910,7 @@ const LANG: &[&str] = &[
     "Weak",
     "StrPos",
     "FromArrayLiteral",
+    "FromDecimalLiteral",
     "Debug",
     "Default",
     "RefinementError",

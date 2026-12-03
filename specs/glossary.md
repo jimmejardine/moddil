@@ -47,6 +47,7 @@ authoritative; if the two disagree, fix this line.
 | **First error wins** | In a task scope, the first failure cancels the siblings; their later errors are suppressed onto it (D15) ([Tasks and concurrency](error-handling.md#tasks-and-concurrency)). |
 | **Flight recorder** | An in-memory ring of recent events dumped on an error or trap ([Flight recorder and replay](observability.md#flight-recorder-and-replay)). |
 | **Freestanding profile** | A build without an operating system (kernels, firmware), with `#[entry]` instead of `main` ([Profiles](freestanding.md#profiles)). |
+| **`FromDecimalLiteral`** | The prelude trait that lets a number literal build a type exactly when the context expects one: `let p: Fixed<2> = 0.10;` is ten cents, and a literal the type cannot hold exactly does not compile ([Numerics](numerics.md#exact-literals)). |
 | **`FromArrayLiteral`** | The prelude trait that lets `[a, b, c]` and `[x; n]` build a `Vec`, a set, a map or a user type when the context expects one ([Collections](stdlib.md#collections)). |
 | **Generator** | A `gen` block or function that yields values, giving an `Iterator` written as a loop ([Generators](stdlib.md#generators)). |
 | **Group** | `#[group(…)]`: a named set of related `pub` items with its own overview; every `pub` item belongs to one ([Overviews: mod, module and group docs](docs.md#overviews-mod-module-and-group-docs)). |

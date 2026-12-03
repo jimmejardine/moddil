@@ -1,0 +1,73 @@
+// covers: num.lit.3
+
+/// Money in cents: a decimal literal is made exactly, or does not compile.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Cents {
+    units: int,
+}
+
+impl FromDecimalLiteral for Cents {
+    fn from_decimal(units: int, scale: int) -> Option<Cents> {
+        let mut u = units;
+        let mut s = scale;
+        while s < 2 {
+            u = u * 10;
+            s += 1;
+        }
+        while s > 2 {
+            if u % 10 != 0 {
+                return None;
+            }
+            u = u / 10;
+            s -= 1;
+        }
+        Some(Cents { units: u })
+    }
+}
+
+struct Price {
+    amount: Cents,
+}
+
+fn twice(c: Cents) -> int {
+    c.units * 2
+}
+
+test "a decimal literal made by its type" {
+    let a: Cents = 0.10;
+    a.units  // => 10
+    ;
+    let b: Cents = -1.5;
+    b.units  // => -150
+    ;
+    let c: Cents = 0.100;
+    c.units  // => 10
+    ;
+    let d: Cents = 1.2e1;
+    d.units  // => 1200
+}
+
+test "an integer literal too" {
+    let a: Cents = 3;
+    a.units  // => 300
+}
+
+test "arithmetic on literals is exact first" {
+    let a: Cents = 0.1 + 0.2;
+    a.units  // => 30
+}
+
+test "as an argument and a field" {
+    twice(1.25)  // => 250
+    ;
+    let p = Price { amount: 0.99 };
+    p.amount.units  // => 99
+}
+
+fn fee() -> Cents {
+    0.25
+}
+
+test "as a function's result" {
+    fee().units  // => 25
+}

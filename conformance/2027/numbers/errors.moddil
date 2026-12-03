@@ -1,4 +1,4 @@
-// covers: num.lit.1, num.ops.1, num.widen.1
+// covers: num.lit.1, num.ops.1, num.widen.1, num.lit.3
 
 fn literals() {
     let a: u8 = 300;   //~ E0204
@@ -38,4 +38,19 @@ fn float_to_int(x: f64) -> int {
 
 fn folded() -> u8 {
     200 + 100  //~ E0204
+}
+
+/// A type decimal literals make (`num.lit.3`).
+struct Cents {
+    units: int,
+}
+
+impl FromDecimalLiteral for Cents {
+    fn from_decimal(units: int, scale: int) -> Option<Cents> {
+        Some(Cents { units: units + scale })
+    }
+}
+
+fn too_many_digits() -> Cents {
+    99999999999999999999.5  //~ E0204
 }

@@ -818,6 +818,69 @@ impl Checker<'_> {
         Some(target)
     }
 
+    /// A number literal where a type implementing `FromDecimalLiteral` is expected
+    /// (`num.lit.3`): made by the prelude's `__decimal_literal`, which calls the type's
+    /// `from_decimal` with the literal's exact value, `units` × 10^-`scale`; compiling checks
+    /// the type holds it exactly. E0204 if its digits do not fit an `int`.
+    pub(super) fn decimal_literal(&mut self, e: ExprId, expected: &Ty) -> Option<Ty> {
+        let target = self.norm(expected);
+        if !matches!(target, Ty::Adt(..) | Ty::Param(..)) {
+            return None;
+        }
+        let (m, exp) = match &self.body.exprs[e].kind {
+            ExprKind::Unary(crate::hir::UnaryOp::Neg, x) => {
+                let (m, exp) = exact(&self.body.exprs[*x].kind)?;
+                (m.checked_neg()?, exp)
+            }
+            kind => exact(kind)?,
+        };
+        let tr = self.items.lang_ref("FromDecimalLiteral")?;
+        if !matches!(
+            self.solver.implements(&target, &tr),
+            crate::traits::Answer::Yes(_)
+        ) {
+            return None;
+        }
+        let f = self.items.prelude_fn("__decimal_literal")?;
+        if let ExprKind::Unary(_, x) = self.body.exprs[e].kind {
+            self.infer(x);
+        }
+        let range = self.range(e);
+        let parts = if exp >= 0 {
+            10i128
+                .checked_pow(exp.unsigned_abs())
+                .and_then(|p| m.checked_mul(p))
+                .map(|u| (u, 0))
+        } else {
+            Some((m, i128::from(exp.unsigned_abs())))
+        };
+        match parts.and_then(|(u, s)| Some((i64::try_from(u).ok()?, i64::try_from(s).ok()?))) {
+            Some((units, scale)) => {
+                self.out
+                    .decimal_literals
+                    .push((e, target.clone(), units, scale));
+                self.out.literal_calls.insert(
+                    e,
+                    Callee::Fn {
+                        func: f,
+                        args: vec![target.clone()],
+                    },
+                );
+            }
+            None => {
+                let shown = self.show(&target);
+                self.report(
+                    Code::E0204,
+                    range,
+                    format!("this literal has more digits than a `{shown}` is made from: an `int`"),
+                );
+            }
+        }
+        self.require(target.clone(), tr, range);
+        self.out.expr_types[index(e)] = target.clone();
+        Some(target)
+    }
+
     pub(super) fn refined_literal(&mut self, e: ExprId, expected: &Ty) -> Option<Ty> {
         let target = self.norm(expected);
         let Ty::Refined(..) = &target else {
@@ -1287,5 +1350,23 @@ impl Checker<'_> {
             (owner, sig.name.as_str()),
             ("Receiver", "recv") | ("Sender", "send") | ("Task", "join") | ("", "stop_requested")
         )
+    }
+}
+
+/// A number literal's exact value, `m` × 10^`exp`: an integer, or a fractional literal as
+/// written (`1.25`, `2e-3`, or folded, `125e-2`).
+fn exact(kind: &ExprKind) -> Option<(i128, i32)> {
+    match kind {
+        ExprKind::Int(v) => Some((v.to_i128()?, 0)),
+        ExprKind::Float(text) => {
+            let (digits, exp) = match text.find(['e', 'E']) {
+                Some(i) => (&text[..i], text[i + 1..].parse::<i32>().ok()?),
+                None => (text.as_str(), 0),
+            };
+            let (int, frac) = digits.split_once('.').unwrap_or((digits, ""));
+            let m: i128 = format!("{int}{frac}").replace('_', "").parse().ok()?;
+            Some((m, exp.checked_sub(i32::try_from(frac.len()).ok()?)?))
+        }
+        _ => None,
     }
 }

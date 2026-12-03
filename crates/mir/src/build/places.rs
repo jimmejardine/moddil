@@ -523,6 +523,11 @@ impl Builder<'_> {
             self.eval_into(t, e);
             return self.use_place(Place::local(t), &ty);
         }
+        if self.types.decimal_literal(e).is_some() {
+            let t = self.temp(self.ty(e));
+            self.eval_into(t, e);
+            return Operand::Move(Place::local(t));
+        }
         if self.uncoerced != Some(e)
             && let Some(w) = self.types.wrapped(e).cloned()
         {

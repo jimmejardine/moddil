@@ -168,8 +168,9 @@ The prelude is small, and contains no effects:
 
 - types: `Option`, `Result`, `Vec`, `String`, `Box`, `Rc`;
 - traits: `Iterator`, `IntoIterator`, `Clone`, `Copy`, `Eq`, `Ord`, `Hash`, `Display`, `Debug`,
-  `Default`, `From`, `Into`, `TryFrom`, `Fn`, `FnMut`, `FnOnce`, `Drop`, and `FromArrayLiteral`
-  ([Collections](#collections)).
+  `Default`, `From`, `Into`, `TryFrom`, `Fn`, `FnMut`, `FnOnce`, `Drop`, `FromArrayLiteral`
+  ([Collections](#collections)) and `FromDecimalLiteral` (a decimal literal made exactly, as
+  `Fixed<S>` is).
 
 Everything else is imported with `use`. Effects such as `Fs` and `Net` are never ambient: they arrive
 from root capabilities ([`effects-and-capabilities.md`: Authority comes only from root capabilities](effects-and-capabilities.md#authority-comes-only-from-root-capabilities)).

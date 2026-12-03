@@ -1,0 +1,25 @@
+// covers: num.lit.3
+
+struct Cents {
+    units: int,
+}
+
+impl FromDecimalLiteral for Cents {
+    fn from_decimal(units: int, scale: int) -> Option<Cents> {
+        if scale > 2 {
+            return None;
+        }
+        let mut u = units;
+        let mut s = scale;
+        while s < 2 {
+            u = u * 10;
+            s += 1;
+        }
+        Some(Cents { units: u })
+    }
+}
+
+fn f() -> int {
+    let a: Cents = 0.105;  //~ E0204
+    a.units
+}

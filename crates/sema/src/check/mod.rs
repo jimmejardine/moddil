@@ -150,6 +150,9 @@ pub struct Inference {
     field_through: HashMap<ExprId, (Callee, Ty)>,
     literal_calls: HashMap<ExprId, Callee>,
     refined_literals: Vec<(ExprId, Ty)>,
+    /// The number literals made by their type's `FromDecimalLiteral` (`num.lit.3`): each with
+    /// that type and its exact value, `units` × 10^-`scale`.
+    decimal_literals: Vec<(ExprId, Ty, i64, i64)>,
     /// The integer literals taken as a `Wrapping<T>` (`num.wrap.3`), each with that type: the
     /// literal is a `T`, wrapped where it is used.
     wrapped: HashMap<ExprId, Ty>,
@@ -253,6 +256,22 @@ impl Inference {
     /// compiling checks the predicate holds for them (`refine.lit.1`).
     pub fn refined_literals(&self) -> &[(ExprId, Ty)] {
         &self.refined_literals
+    }
+
+    /// The number literals made by their type's `FromDecimalLiteral`, each with that type and
+    /// its exact value, `units` × 10^-`scale`: compiling checks the type holds each exactly
+    /// (`num.lit.3`).
+    pub fn decimal_literals(&self) -> &[(ExprId, Ty, i64, i64)] {
+        &self.decimal_literals
+    }
+
+    /// The exact value of literal `e`, `(units, scale)`, if its type's `FromDecimalLiteral` makes
+    /// it (`num.lit.3`).
+    pub fn decimal_literal(&self, e: ExprId) -> Option<(i64, i64)> {
+        self.decimal_literals
+            .iter()
+            .find(|(x, ..)| *x == e)
+            .map(|&(_, _, u, s)| (u, s))
     }
 
     /// The `Wrapping<T>` integer literal `e` is taken as, if it is one (`num.wrap.3`): `e`
@@ -393,6 +412,7 @@ impl Inference {
             .chain(out.deref_coercions.values_mut().map(|(_, t)| t))
             .chain(out.wrapped.values_mut())
             .chain(out.refined_literals.iter_mut().map(|(_, t)| t))
+            .chain(out.decimal_literals.iter_mut().map(|(_, t, ..)| t))
         {
             *t = f(t);
         }
@@ -717,8 +737,9 @@ pub(crate) fn check_body<'db>(db: &'db dyn Db, owner: Owner<'db>, fx: &Effects) 
         cx.check(e, &Ty::Bool);
     }
     if let Some(root) = body.root {
-        // A literal the function's refined result may be is taken as one (`refine.lit.1`).
-        if !is_test && matches!(ret, Ty::Refined(..)) {
+        // A literal the function's refined result may be is taken as one (`refine.lit.1`), and
+        // one its result's `FromDecimalLiteral` makes is made by it (`num.lit.3`).
+        if !is_test && matches!(ret, Ty::Refined(..) | Ty::Adt(..) | Ty::Param(..)) {
             cx.result_literals(root, &ret);
             for (_, x) in body.exprs.iter() {
                 if let ExprKind::Return(Some(v)) = x.kind {
@@ -1180,6 +1201,9 @@ impl Checker<'_> {
         if let Some(t) = self.array_literal(e, expected) {
             return t;
         }
+        if let Some(t) = self.decimal_literal(e, expected) {
+            return t;
+        }
         if let Some(t) = self.refined_literal(e, expected) {
             return t;
         }
@@ -1305,10 +1329,13 @@ impl Checker<'_> {
     }
 
     fn infer(&mut self, e: ExprId) -> Ty {
-        if let Some(ty) = self.refined_results.remove(&e)
-            && let Some(t) = self.refined_literal(e, &ty)
-        {
-            return t;
+        if let Some(ty) = self.refined_results.remove(&e) {
+            if let Some(t) = self.refined_literal(e, &ty) {
+                return t;
+            }
+            if let Some(t) = self.decimal_literal(e, &ty) {
+                return t;
+            }
         }
         let t = self.infer_inner(e);
         self.out.expr_types[index(e)] = t.clone();

@@ -22,6 +22,18 @@ impl Builder<'_> {
             self.eval_converted(dest, e, conv);
             return;
         }
+        // A number literal made by its type's `FromDecimalLiteral` (`num.lit.3`):
+        // `__decimal_literal::<T>(units, scale)`.
+        if let Some((units, scale)) = self.types.decimal_literal(e) {
+            let callee = self.types.literal_callee(e).expect("checked").clone();
+            let range = self.range(e);
+            let args = vec![
+                Operand::Const(Const::Int(units)),
+                Operand::Const(Const::Int(scale)),
+            ];
+            self.call_into(None, callee, Place::local(dest), args, range);
+            return;
+        }
         // An integer literal taken as a `Wrapping<T>` (`num.wrap.3`): the `T`, wrapped.
         if self.uncoerced != Some(e)
             && let Some(Ty::Adt(adt, ..)) = self.types.wrapped(e).cloned()

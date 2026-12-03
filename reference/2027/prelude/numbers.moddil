@@ -292,3 +292,23 @@ const fn int_radix(t: type) -> Impl<RadixText> {
         }
     }
 }
+
+// Decimal literals (`num.lit.3`): a number literal where a type implementing this is expected
+// is made by its `from_decimal`, given the literal's exact value, `units` × 10^-`scale`
+// (`scale` at least 0): `None` if the type does not hold that value exactly. Compiling checks
+// each literal is one, so `let p: Fixed<2> = 0.105;` does not compile.
+trait FromDecimalLiteral {
+    fn from_decimal(units: int, scale: int) -> Option<Self>;
+}
+
+// A decimal literal's value as the type it is taken as (`num.lit.3`), which compiling has
+// checked holds it.
+fn __decimal_literal<T: FromDecimalLiteral>(units: int, scale: int) -> T {
+    T::from_decimal(units, scale) ?! "compiling checked the literal is one"
+}
+
+// Whether type `T` holds the value `units` × 10^-`scale` exactly: what compiling checks of a
+// decimal literal (`num.lit.3`).
+fn __decimal_fits<T: FromDecimalLiteral>(units: int, scale: int) -> bool {
+    T::from_decimal(units, scale).is_some()
+}

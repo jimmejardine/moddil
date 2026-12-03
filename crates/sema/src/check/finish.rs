@@ -244,6 +244,7 @@ impl Inference {
             .wrapped
             .values_mut()
             .chain(self.refined_literals.iter_mut().map(|(_, t)| t))
+            .chain(self.decimal_literals.iter_mut().map(|(_, t, ..)| t))
         {
             *t = erase(&solver.deep(t));
         }

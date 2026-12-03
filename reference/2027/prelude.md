@@ -32,7 +32,8 @@ behaviour are as written there. The files are one source, joined in this order:
 `Drop`, the closure traits `FnOnce`, `FnMut` and `Fn`, `Display` and `TextWrite`, the
 functions `drop`, `replace` and `swap`, their impls for `int`, `bool` and `()`, and the methods and impls of `char`, `str` and
 `String` ([Text](text.md)), and of arrays and slices ([Arrays and indexing](expressions/arrays.md)).
-It also holds `Index`, `IndexMut` and `FromArrayLiteral`, the iteration traits `Iterator` and
+It also holds `Index`, `IndexMut`, `FromArrayLiteral` and `FromDecimalLiteral`
+([Numbers](numbers.md), **num.lit.3**), the iteration traits `Iterator` and
 `IntoIterator`, the ranges `Range`, `RangeInclusive` and `RangeFrom`, `Iter` and `Chars`, `Buf`,
 `Vec`, and `Hash` and `Hasher` ([Collections](collections.md)), and `Debug` and `Default`
 (**expr.fmt.debug.1**, **attr.derive.default.1**), with `Default` for `int` (0), `bool`

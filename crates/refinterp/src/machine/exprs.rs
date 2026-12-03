@@ -18,6 +18,23 @@ impl Machine<'_> {
     pub(super) fn eval(&mut self, e: &ast::Expr) -> Eval {
         let node = e.syntax();
         let range = node.text_range();
+        // A number literal of a type its context names, made by the type's `FromDecimalLiteral`
+        // (`num.lit.3`).
+        if let Some((units, scale)) = crate::num::decimal_parts(e)
+            && let Some(head) = self.decimal_target(node)
+        {
+            let m = self
+                .program
+                .trait_method("FromDecimalLiteral", &head, "from_decimal")
+                .expect("a checked literal");
+            let v = self.run_method(m, &head, vec![Value::Int(units), Value::Int(scale)], range)?;
+            return match v {
+                Value::Adt {
+                    variant, fields, ..
+                } if variant == "Some" => Ok(fields[0].clone()),
+                _ => unreachable!("compiling checked the literal is one"),
+            };
+        }
         match e {
             // `100[cm]` (`unit.lit.1`).
             ast::Expr::Literal(_) if node.child(K::UNIT_SUFFIX).is_some() => {
@@ -896,6 +913,14 @@ impl Machine<'_> {
     pub(super) fn literal_target(&self, node: &SyntaxNode) -> Option<Head> {
         let head = self.context_head(node)?;
         (matches!(head, Head::Adt(_)) && self.program.implements(&head, "FromArrayLiteral"))
+            .then_some(head)
+    }
+
+    /// The type a number literal's context makes of it, if it implements `FromDecimalLiteral`
+    /// (`num.lit.3`).
+    fn decimal_target(&self, node: &SyntaxNode) -> Option<Head> {
+        let head = self.context_head(node)?;
+        (matches!(head, Head::Adt(_)) && self.program.implements(&head, "FromDecimalLiteral"))
             .then_some(head)
     }
 

@@ -145,6 +145,31 @@ fn narrow(x: i128) -> int {
     x.to::<int>() ?! "a Fixed's units fit an int"
 }
 
+/// A decimal literal is a `Fixed` exactly (`num.lit.3`): `let p: Fixed<2> = 0.10;` is ten
+/// cents, and one with more digits than the scale holds (`0.105`), or past what an `int` holds,
+/// does not compile.
+impl<const S: int> FromDecimalLiteral for Fixed<S> {
+    fn from_decimal(units: int, scale: int) -> Option<Fixed<S>> {
+        let mut u = units;
+        let mut s = scale;
+        while s < S {
+            if u > 922337203685477580 || u < -922337203685477580 {
+                return None;
+            }
+            u = u * 10;
+            s += 1;
+        }
+        while s > S {
+            if u % 10 != 0 {
+                return None;
+            }
+            u = u / 10;
+            s -= 1;
+        }
+        Some(Fixed { units: u })
+    }
+}
+
 impl<const S: int> Add for Fixed<S> {
     type Output = Fixed<S>;
     fn add(self, rhs: Fixed<S>) -> Fixed<S> {

@@ -99,3 +99,19 @@ test "big decimals divide to a scale" {
     check(&dec("2.3").rescale(4, Round::Up), "2.3000");
     check(&dec("120.500").normalized(), "120.5");
 }
+
+test "a decimal literal is a `Fixed` exactly" {
+    let p: Fixed<2> = 0.10;
+    assert(p == price("0.10"));
+    let mut total: Fixed<2> = Fixed::zero();
+    let mut i = 0;
+    while i < 10 {
+        total = total + p;
+        i += 1;
+    }
+    assert(total == Fixed::from_int(1));
+    let q: Fixed<4> = -1.5;
+    check(&q, "-1.5000");
+    let r: Fixed<2> = 2.500;
+    check(&r, "2.50");
+}

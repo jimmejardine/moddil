@@ -387,6 +387,7 @@ pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
     if !generic.is_empty() {
         out.extend(check_instances(db, program, &generic));
     }
+    out.extend(check_decimals(db, program));
     out.extend(check_generic_values(db, program));
     out.sort_by_key(|d| (d.file, d.range.start, d.range.end, d.code));
     out
@@ -458,6 +459,98 @@ fn check_literal(
             Code::E1004,
             range,
             format!("checking this is a {shown} when compiling fails"),
+        )),
+    }
+}
+
+/// Each number literal made by its type's `FromDecimalLiteral` is a value the type holds exactly
+/// (`num.lit.3`): E0204 if its `from_decimal` gives `None`, E1004 if checking it fails. One whose
+/// type names a type parameter is checked for each instance of the code it is in.
+fn check_decimals(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
+    let items = moddil_sema::item_tree(db, program);
+    let mut out = Vec::new();
+    let mut generic = Vec::new();
+    for owner in moddil_sema::owners(db, program) {
+        let item = owner.item(db);
+        let types = moddil_sema::infer(db, owner);
+        for (e, ty, units, scale) in types.decimal_literals() {
+            if ty.has_param() {
+                generic.push((item, *e, ty.clone(), *units, *scale));
+                continue;
+            }
+            let range = moddil_sema::body(db, owner).body.exprs[*e].range;
+            if let Some(d) = check_decimal(db, program, range, ty, (*units, *scale), None) {
+                out.extend(moddil_sema::in_file(items, item, &[d]));
+            }
+        }
+    }
+    if generic.is_empty() {
+        return out;
+    }
+    let Some(all) = instances::instances(db, program) else {
+        return out;
+    };
+    let dispatch = dispatch::Dispatch::new(items, Some((db, program)));
+    let mut done = std::collections::HashSet::new();
+    for (item, targs) in &all {
+        for (owner, e, ty, units, scale) in &generic {
+            if owner != item {
+                continue;
+            }
+            let t = dispatch.concrete(ty, targs);
+            if t.has_param() || !done.insert((*item, *e, t.clone())) {
+                continue;
+            }
+            let body = &moddil_sema::body(db, moddil_sema::Owner::new(db, program, *item)).body;
+            let range = body.exprs[*e].range;
+            let instance = instance_name(items, *item, targs);
+            if let Some(d) =
+                check_decimal(db, program, range, &t, (*units, *scale), Some(&instance))
+            {
+                out.extend(moddil_sema::in_file(items, *item, &[d]));
+            }
+        }
+    }
+    out
+}
+
+/// Whether the literal at `range`, of value `units` × 10^-`scale`, is a value of `ty` exactly
+/// (`num.lit.3`), in generic code's instance `instance` if it is in one.
+fn check_decimal(
+    db: &dyn Db,
+    program: Program,
+    range: TextRange,
+    ty: &moddil_sema::Ty,
+    (units, scale): (i64, i64),
+    instance: Option<&str>,
+) -> Option<Diagnostic> {
+    let items = moddil_sema::item_tree(db, program);
+    let fits = items.prelude_fn("__decimal_fits")?;
+    let shown = match instance {
+        Some(i) => format!("`{ty}` (in `{i}`)"),
+        None => format!("`{ty}`"),
+    };
+    match machine::run_typed(
+        db,
+        program,
+        (Item::Fn(fits), vec![ty.clone()]),
+        &[Value::Int(units), Value::Int(scale)],
+        &mut |_, _, _| {},
+        Some(FUEL),
+        None,
+        0,
+        Some(0),
+    ) {
+        Ok(Value::Bool(true)) => None,
+        Ok(_) => Some(Diagnostic::error(
+            Code::E0204,
+            range,
+            format!("this literal is not exactly a {shown}: its `from_decimal` gives `None`"),
+        )),
+        Err(_) => Some(Diagnostic::error(
+            Code::E1004,
+            range,
+            format!("checking this literal is a {shown} when compiling fails"),
         )),
     }
 }

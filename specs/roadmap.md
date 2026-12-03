@@ -107,8 +107,7 @@ runners; M each)
     (`alloc.self.1`), not the one below it in the stack: popping and re-pushing breaks when the
     buffer's allocator is not the innermost one.
 
-**P30. Exact decimal literals, `f16` and `bf16`** (`crates/sema`, `crates/mir`, the runners; L)
-- A decimal literal coerces to `Fixed<S>` exactly, or is an error (`numerics.md`: Exact literals).
+**P30. `f16` and `bf16`** (`crates/sema`, `crates/mir`, the runners; L)
 - `f16` and `bf16` as built-in floats, with conversions, on every runner.
 
 **P31. Arbitrary integer widths** (`crates/sema`, `crates/mir`, the runners; L)

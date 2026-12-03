@@ -654,6 +654,22 @@ fn fold_of(e: &moddil_syntax::ast::Expr) -> Option<Folded> {
     }
 }
 
+/// The exact value of `e`, a number literal or arithmetic on them that folds, as
+/// `(units, scale)`, `units` × 10^-`scale`: what a type's `FromDecimalLiteral` is given
+/// (`num.lit.3`). `None` if it is not one, or its digits do not fit an `int`.
+pub(crate) fn decimal_parts(e: &moddil_syntax::ast::Expr) -> Option<(i64, i64)> {
+    let (m, exp) = match fold_of(e)? {
+        Folded::Int(v) => (v, 0),
+        Folded::Dec(m, k) => (m, k),
+    };
+    let (units, scale) = if exp >= 0 {
+        (m.checked_mul(10i128.checked_pow(exp.unsigned_abs())?)?, 0)
+    } else {
+        (m, i128::from(exp.unsigned_abs()))
+    };
+    Some((i64::try_from(units).ok()?, i64::try_from(scale).ok()?))
+}
+
 /// The value of binary expression `e` if it is arithmetic on literals that folds: an exact
 /// literal not yet of a type.
 pub(crate) fn folded(e: &moddil_syntax::ast::Expr) -> Option<Value> {
