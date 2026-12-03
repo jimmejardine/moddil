@@ -35,3 +35,83 @@ test "a set of an enum's variants" {
     let all: EnumSet<Color> = EnumSet::all();
     (both.union(&rest) == all, both.intersection(&rest).is_empty(), s.is_subset(&both))  // => (true, false, true)
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Variant)]
+enum Nine {
+    A,
+    B,
+    C,
+    D,
+    E,
+    F,
+    G,
+    H,
+    I,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Variant)]
+enum Forty {
+    V0,
+    V1,
+    V2,
+    V3,
+    V4,
+    V5,
+    V6,
+    V7,
+    V8,
+    V9,
+    V10,
+    V11,
+    V12,
+    V13,
+    V14,
+    V15,
+    V16,
+    V17,
+    V18,
+    V19,
+    V20,
+    V21,
+    V22,
+    V23,
+    V24,
+    V25,
+    V26,
+    V27,
+    V28,
+    V29,
+    V30,
+    V31,
+    V32,
+    V33,
+    V34,
+    V35,
+    V36,
+    V37,
+    V38,
+    V39,
+}
+
+test "a set's bits are in the smallest integer with a bit for each variant" {
+    let mut s: EnumSet<Color> = EnumSet::new();
+    s.insert(Color::Green);
+    let b: u8 = s.bits();
+    b  // => 2
+    ;
+    let mut n: EnumSet<Nine> = EnumSet::new();
+    n.insert(Nine::I);
+    let w: u16 = n.bits();
+    w  // => 256
+    ;
+    EnumSet::<Nine>::from_bits(w) == n  // => true
+    ;
+    let f: EnumSet<Forty> = EnumSet::all();
+    let x: u64 = f.bits();
+    x.count_ones()  // => 40
+    ;
+    f.contains(Forty::V39)  // => true
+    ;
+    // The bits of no variant are left out.
+    EnumSet::<Color>::from_bits(255).len()  // => 3
+}

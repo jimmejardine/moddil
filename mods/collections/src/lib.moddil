@@ -1,6 +1,6 @@
 //! Collections beyond the prelude's (`stdlib.md`: Collections): `Map` and `Set` over the `core`
 //! mod's hash maps, `Deque`, `RingBuffer`, `BinaryHeap`, `EnumSet` of an enum's variants (with
-//! `#[derive(Variant)]`), the sorted `TreeMap` and `TreeSet`, the
+//! `#[derive(Variant)]`, in the smallest `BitWord` that has a bit for each), the sorted `TreeMap` and `TreeSet`, the
 //! insertion-ordered `OrderedMap` and `OrderedSet`, `Interner` with its `Symbol`s, and the
 //! persistent `PersistentList`, `PersistentVec`, `PersistentMap` and `PersistentSet`, and the
 //! sorted `PersistentTreeMap` and `PersistentTreeSet`, whose
@@ -9,7 +9,7 @@
 use core::collections::{HashMap, HashSet, SetIter};
 
 pub use mod::deque::{Deque, DequeIter, RingBuffer};
-pub use mod::enumset::{EnumSet, EnumSetIter, Variant, derive_variant};
+pub use mod::enumset::{BitWord, EnumSet, EnumSetIter, Variant, derive_variant};
 pub use mod::heap::BinaryHeap;
 pub use mod::interner::{Interner, Symbol};
 pub use mod::ordered::{OrderedIter, OrderedMap, OrderedSet, OrderedSetIter};

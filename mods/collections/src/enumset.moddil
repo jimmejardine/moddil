@@ -1,12 +1,199 @@
-//! `EnumSet`: a set of an enum's unit variants, held as the bits of one `u128` (`stdlib.md`:
-//! Collections), so it is `Copy`, and its operations are a few bitwise steps. Its elements
-//! implement `Variant`, which `#[derive(Variant)]` writes for an enum of unit variants.
+//! `EnumSet`: a set of an enum's unit variants, held as the bits of one unsigned integer, the
+//! smallest that has a bit for each variant (`stdlib.md`: Collections), so its operations are
+//! a few bitwise steps and its bits fit a packed struct or a wire format. Its elements
+//! implement `Variant`, which `#[derive(Variant)]` writes for an enum of unit variants,
+//! choosing the integer.
+
+/// An unsigned integer an `EnumSet` keeps its bits in: `u8`, `u16`, `u32`, `u64` or `u128`.
+pub trait BitWord: Copy + PartialEq + Debug {
+    /// How many bits it has.
+    fn width() -> int;
+    /// No bit set.
+    fn zero() -> Self;
+    /// Only bit `i`, for `i` from 0 to below `width()`.
+    fn bit(i: int) -> Self;
+    /// The bits set in either.
+    fn or(self, other: Self) -> Self;
+    /// The bits set in both.
+    fn and(self, other: Self) -> Self;
+    /// The bits set in this one and not in `other`.
+    fn and_not(self, other: Self) -> Self;
+    /// How many bits are set.
+    fn ones(self) -> int;
+}
+
+impl BitWord for u8 {
+    fn width() -> int {
+        8
+    }
+
+    fn zero() -> u8 {
+        0
+    }
+
+    fn bit(i: int) -> u8
+        requires 0 <= i < 8
+    {
+        let one: u8 = 1;
+        one << (i.to::<u8>() ?! "less than 8")
+    }
+
+    fn or(self, other: u8) -> u8 {
+        self | other
+    }
+
+    fn and(self, other: u8) -> u8 {
+        self & other
+    }
+
+    fn and_not(self, other: u8) -> u8 {
+        self & !other
+    }
+
+    fn ones(self) -> int {
+        self.count_ones()
+    }
+}
+
+impl BitWord for u16 {
+    fn width() -> int {
+        16
+    }
+
+    fn zero() -> u16 {
+        0
+    }
+
+    fn bit(i: int) -> u16
+        requires 0 <= i < 16
+    {
+        let one: u16 = 1;
+        one << (i.to::<u16>() ?! "less than 16")
+    }
+
+    fn or(self, other: u16) -> u16 {
+        self | other
+    }
+
+    fn and(self, other: u16) -> u16 {
+        self & other
+    }
+
+    fn and_not(self, other: u16) -> u16 {
+        self & !other
+    }
+
+    fn ones(self) -> int {
+        self.count_ones()
+    }
+}
+
+impl BitWord for u32 {
+    fn width() -> int {
+        32
+    }
+
+    fn zero() -> u32 {
+        0
+    }
+
+    fn bit(i: int) -> u32
+        requires 0 <= i < 32
+    {
+        let one: u32 = 1;
+        one << (i.to::<u32>() ?! "less than 32")
+    }
+
+    fn or(self, other: u32) -> u32 {
+        self | other
+    }
+
+    fn and(self, other: u32) -> u32 {
+        self & other
+    }
+
+    fn and_not(self, other: u32) -> u32 {
+        self & !other
+    }
+
+    fn ones(self) -> int {
+        self.count_ones()
+    }
+}
+
+impl BitWord for u64 {
+    fn width() -> int {
+        64
+    }
+
+    fn zero() -> u64 {
+        0
+    }
+
+    fn bit(i: int) -> u64
+        requires 0 <= i < 64
+    {
+        let one: u64 = 1;
+        one << (i.to::<u64>() ?! "less than 64")
+    }
+
+    fn or(self, other: u64) -> u64 {
+        self | other
+    }
+
+    fn and(self, other: u64) -> u64 {
+        self & other
+    }
+
+    fn and_not(self, other: u64) -> u64 {
+        self & !other
+    }
+
+    fn ones(self) -> int {
+        self.count_ones()
+    }
+}
+
+impl BitWord for u128 {
+    fn width() -> int {
+        128
+    }
+
+    fn zero() -> u128 {
+        0
+    }
+
+    fn bit(i: int) -> u128
+        requires 0 <= i < 128
+    {
+        let one: u128 = 1;
+        one << (i.to::<u128>() ?! "less than 128")
+    }
+
+    fn or(self, other: u128) -> u128 {
+        self | other
+    }
+
+    fn and(self, other: u128) -> u128 {
+        self & other
+    }
+
+    fn and_not(self, other: u128) -> u128 {
+        self & !other
+    }
+
+    fn ones(self) -> int {
+        self.count_ones()
+    }
+}
 
 /// An enum's variants, numbered from 0 in the order they are declared: what an `EnumSet` holds.
 /// `#[derive(Variant)]` implements it for an enum whose variants are units (`Red`, not `Red(int)`),
-/// of at most 128 variants.
+/// of at most 128 variants, with `Bits` the smallest `BitWord` that has a bit for each.
 #[derive_by(derive_variant)]
 pub trait Variant: Copy {
+    /// The integer whose bits an `EnumSet` of it keeps.
+    type Bits: BitWord;
     /// How many variants there are.
     fn variant_count() -> int;
     /// This value's variant's number.
@@ -15,9 +202,12 @@ pub trait Variant: Copy {
     fn from_variant_index(i: int) -> Self;
 }
 
-/// The template `#[derive(Variant)]` instantiates (`attr.derive-by.1`).
+/// The template `#[derive(Variant)]` instantiates (`attr.derive-by.1`): `Bits` chosen by the
+/// enum's number of variants (`comptime.template.type.1`).
 pub const fn derive_variant(t: type) -> Impl<Variant> {
     impl Variant for t {
+        type Bits = if const t.variant_count() <= 8 { u8 } else if const t.variant_count() <= 16 { u16 } else if const t.variant_count() <= 32 { u32 } else if const t.variant_count() <= 64 { u64 } else { u128 };
+
         fn variant_count() -> int {
             let mut n = 0;
             inline for v in variants(t) {
@@ -48,78 +238,81 @@ pub const fn derive_variant(t: type) -> Impl<Variant> {
     }
 }
 
-/// A set of `T`'s variants.
-pub struct EnumSet<T> {
-    bits: u128,
-    of: Option<T>,
+/// A set of `T`'s variants, in `T::Bits`: bit *i* is the variant numbered *i*.
+pub struct EnumSet<T: Variant> {
+    bits: T::Bits,
 }
 
 impl<T: Variant> EnumSet<T> {
     /// The bit for `x`.
-    fn bit(x: &T) -> u128 {
-        let one: u128 = 1;
-        let i = x.variant_index();
-        assert(i < 128);
-        one << (i.to::<u128>() ?! "a variant's number is at least 0")
+    fn bit(x: &T) -> T::Bits {
+        T::Bits::bit(x.variant_index())
     }
 
     /// The empty set.
     pub fn new() -> EnumSet<T> {
-        EnumSet { bits: 0, of: None }
+        EnumSet { bits: T::Bits::zero() }
     }
 
     /// Every variant.
     pub fn all() -> EnumSet<T> {
-        let n = T::variant_count();
-        assert(n <= 128);
-        let mut s = EnumSet::new();
-        for i in 0..n {
-            s.insert(T::from_variant_index(i));
+        let mut bits = T::Bits::zero();
+        for i in 0..T::variant_count() {
+            bits = bits.or(T::Bits::bit(i));
         }
-        s
+        EnumSet { bits: bits }
+    }
+
+    /// The set whose bits are `bits`, bit *i* the variant numbered *i*: the bits of no variant
+    /// are left out.
+    pub fn from_bits(bits: T::Bits) -> EnumSet<T> {
+        EnumSet { bits: bits.and(EnumSet::<T>::all().bits) }
+    }
+
+    /// Its bits, bit *i* the variant numbered *i*: for a packed struct or a wire format.
+    pub fn bits(&self) -> T::Bits {
+        self.bits
     }
 
     pub fn len(&self) -> int {
-        self.bits.count_ones()
+        self.bits.ones()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.bits == 0
+        self.bits == T::Bits::zero()
     }
 
     pub fn contains(&self, x: T) -> bool {
-        self.bits & EnumSet::bit(&x) != 0
+        self.bits.and(EnumSet::bit(&x)) != T::Bits::zero()
     }
 
     /// Adds `x`: whether it was not there.
     pub fn insert(&mut self, x: T) -> bool {
-        let b = EnumSet::bit(&x);
-        let new = self.bits & b == 0;
-        self.bits = self.bits | b;
+        let new = !self.contains(x);
+        self.bits = self.bits.or(EnumSet::bit(&x));
         new
     }
 
     /// Takes `x` out: whether it was there.
     pub fn remove(&mut self, x: T) -> bool {
-        let b = EnumSet::bit(&x);
-        let was = self.bits & b != 0;
-        self.bits = self.bits & !b;
+        let was = self.contains(x);
+        self.bits = self.bits.and_not(EnumSet::bit(&x));
         was
     }
 
     /// The variants in either.
     pub fn union(&self, other: &EnumSet<T>) -> EnumSet<T> {
-        EnumSet { bits: self.bits | other.bits, of: None }
+        EnumSet { bits: self.bits.or(other.bits) }
     }
 
     /// The variants in both.
     pub fn intersection(&self, other: &EnumSet<T>) -> EnumSet<T> {
-        EnumSet { bits: self.bits & other.bits, of: None }
+        EnumSet { bits: self.bits.and(other.bits) }
     }
 
     /// The variants in this one and not in `other`.
     pub fn difference(&self, other: &EnumSet<T>) -> EnumSet<T> {
-        EnumSet { bits: self.bits & !other.bits, of: None }
+        EnumSet { bits: self.bits.and_not(other.bits) }
     }
 
     /// The variants not in it.
@@ -129,30 +322,28 @@ impl<T: Variant> EnumSet<T> {
 
     /// Whether every variant in it is in `other`.
     pub fn is_subset(&self, other: &EnumSet<T>) -> bool {
-        self.bits & !other.bits == 0
+        self.bits.and_not(other.bits) == T::Bits::zero()
     }
 
     /// Its variants, in the order they are declared.
     pub fn iter(&self) -> EnumSetIter<T> {
-        EnumSetIter { bits: self.bits, at: 0, of: None }
+        EnumSetIter { bits: self.bits, at: 0 }
     }
 }
 
 /// An `EnumSet`'s variants, in the order they are declared.
-pub struct EnumSetIter<T> {
-    bits: u128,
+pub struct EnumSetIter<T: Variant> {
+    bits: T::Bits,
     at: int,
-    of: Option<T>,
 }
 
 impl<T: Variant> Iterator for EnumSetIter<T> {
     type Item = T;
     fn next(&mut self) -> Option<T> {
-        while self.at < 128 {
+        while self.at < T::variant_count() {
             let i = self.at;
             self.at += 1;
-            let one: u128 = 1;
-            if self.bits & (one << (i.to::<u128>() ?! "less than 128")) != 0 {
+            if self.bits.and(T::Bits::bit(i)) != T::Bits::zero() {
                 return Some(T::from_variant_index(i));
             }
         }
@@ -162,7 +353,7 @@ impl<T: Variant> Iterator for EnumSetIter<T> {
 
 impl<T: Variant> Clone for EnumSet<T> {
     fn clone(&self) -> EnumSet<T> {
-        EnumSet { bits: self.bits, of: None }
+        EnumSet { bits: self.bits }
     }
 }
 

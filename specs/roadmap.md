@@ -37,10 +37,6 @@ Python teams and backend teams come before the browser
   cannot tell a value's `S` (`Fixed<S>`'s `fn scale(&self) -> int { S }`).
 
 **P19. Standard collections** (`mods/collections`, prelude `rc`, `core::collections`; L)
-- `EnumSet`'s bits in the smallest unsigned integer that fits its enum, as `stdlib.md` decides
-  (for packed structs and wire formats): a `u128` for now. `Variant` gains `type Bits: BitWord`
-  and `EnumSet<T: Variant>` holds a `T::Bits`; `#[derive(Variant)]` must pick `Bits` from the
-  enum's number of variants, which a template cannot do yet: it chooses no types.
 - Perceus-style reuse of a node no one else holds, as a pass on MIR (`mir.md`: Reference
   counting). It needs a MIR pass layer (a query over `mir`, which the runners then call),
   `Rc`'s operations visible to MIR (today `Rc` is prelude code that MIR sees as ordinary
@@ -413,6 +409,18 @@ A `select` arm on a `#[selectable]` trait method reached through `dyn` (`s: &dyn
 E0217 (`task.select.5`): what the impl's channel carries differs per impl, so the `select` cannot
 hold what it receives. It needs the received value boxed (or the rest run with it on the impl's
 side) behind the `dyn` call; through a bound it already works.
+
+**P100. Compile-time configuration** (`crates/syntax`, `crates/sema`, `crates/project`; L). A
+mod's own consts deciding code and types, as the target does: `if const TRACING { … }` around
+statements and around items (chunks of code on or off), and as a type outside a template
+(`type Real = if const PRECISION == 64 { f64 } else { f32 }`; in a template it is
+`comptime.template.type.1`). Decisions first:
+- how the branch not taken is checked: only the one taken (Zig's way, which lets it rot), or
+  each configuration the manifest declares, as the tier-1 targets are;
+- who may set a const: a mod's own, perhaps an executable's manifest for its build, but not a
+  dependent mod, which would be a feature flag (`modules.md`: No feature flags);
+- per-target types (`if const target.arch == … { u32 } else { u64 }` as a type), whose users
+  must then be checked once for each target.
 
 ## Known limits, with no package yet
 - ThreadSanitizer cannot follow tasks yet: on coroutines' stacks it crashes in
