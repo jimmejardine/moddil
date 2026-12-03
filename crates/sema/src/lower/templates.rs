@@ -907,6 +907,22 @@ impl Lowerer<'_> {
     /// `true`, `false`, `!`, `&&` and `||`. E1007 otherwise.
     pub(super) fn comptime_bool(&mut self, e: &ast::Expr) -> Option<bool> {
         let node = e.syntax();
+        // `t.variant_count() <= 8`: the enum's number of variants, compared with an integer.
+        if let Some(t) = self.template {
+            let reflected = crate::reflect::Reflected {
+                tree: self.items,
+                var: &t.var,
+                ty: &t.ty,
+            };
+            match reflected.count_compare(e) {
+                Some(Ok(b)) => return Some(b),
+                Some(Err((at, why))) => {
+                    self.report(Code::E1007, at, why);
+                    return None;
+                }
+                None => {}
+            }
+        }
         let subs = e.sub_exprs();
         let op = node
             .child_tokens()
@@ -988,7 +1004,8 @@ impl Lowerer<'_> {
                 Code::E1007,
                 node.text_range(),
                 "`if const` decides by reflection: `f.is_refined()`, `f.is_pub()`, \
-                 `f.implements(Trait)`, `f.name == \"…\"`, `f.type_name == \"…\"`, `t.is_enum()`, `is_unit()` and \
+                 `f.implements(Trait)`, `f.name == \"…\"`, `f.type_name == \"…\"`, `t.is_enum()`, \
+                 `t.variant_count()` compared with an integer, `is_unit()` and \
                  `is_positional()` of `t` or a variant `v`, `true` and `false`, with `!`, `&&` \
                  and `||`",
             );

@@ -1,0 +1,56 @@
+// covers: comptime.template.type.1, comptime.template.if.1, comptime.template.1
+
+trait Word {
+    fn name() -> int;
+}
+
+struct Narrow {
+    v: int,
+}
+
+impl Word for Narrow {
+    fn name() -> int {
+        1
+    }
+}
+
+// Only a template, made for one type at a time, chooses a type.
+type Outside = if const true { int } else { bool };  //~ E1007
+
+#[derive_by(derive_a)]
+trait A {
+    type Repr: Word;
+}
+
+const fn derive_a(t: type) -> Impl<A> {
+    impl A for t {
+        type Repr = if const t.variant_count() <= 2 { Narrow } else { bool };  //~ E1007
+        type Other = int;                                                      //~ E0413
+    }
+}
+
+#[derive_by(derive_b)]
+trait B {
+    type Repr;
+}
+
+// The condition asks about the template's type only.
+const fn derive_b(t: type) -> Impl<B> {
+    impl B for t {
+        type Repr = if const t.name == "x" { int } else { bool };  //~ E1007
+    }
+}
+
+// Its type for three variants is no `Word`.
+#[derive(A)]  //~ E0402
+enum Three {
+    A,
+    B,
+    C,
+}
+
+// A struct has no variants to count.
+#[derive(A, B)]
+struct S {
+    x: int,
+}

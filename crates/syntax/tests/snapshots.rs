@@ -82,6 +82,10 @@ snap!(
     r#"fn f() { let k = \Order.customer.email; if const target.os == Os::Linux { } }"#
 );
 snap!(
+    if_const_types,
+    "type B = if const t.variant_count() <= 8 { u8 } else if const t.is_enum() { u16 } else { u128 }; fn f() -> Vec<if const c > 2 { A } else { B }> {}"
+);
+snap!(
     signature_clauses,
     "gen fn g<T: Ord, const N: int = 4>(x: &T, *, y: int = 2) -> T resume r: R from x with t: Time, fail(E | F) where T: Copy requires always n: x > 0 ensures true;"
 );

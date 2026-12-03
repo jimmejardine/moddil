@@ -160,6 +160,9 @@ impl the template is, with these rules:
 - The template's names mean what they mean where the derive function is written, not where `S` is.
 - Both `t` (the parameter) and `Self` name `S`.
 - Its methods may read and make `S`'s fields, even private ones: `#[derive]` is `S`'s opt-in.
+- Its associated types, `type Name = T;`, are the impl's, resolved where the template is (an
+  associated type of the trait it names none of is E0413); one may be chosen by `if const`
+  (**comptime.template.type.1**).
 - The impl is then checked like one written by hand, and an error in it is reported in the
   template.
 
@@ -196,10 +199,27 @@ if not (`()` without `else`). Only the branch taken is part of the impl, so only
 is reflection: `f.is_refined()`, `f.is_pub()`, `f.implements(Trait)` (whether the field's type, as
 declared, implements `Trait`, by an impl or a derive; a type parameter does only where every type
 does), `f.name == "…"` or `f.type_name == "…"` (or `!=`), `t.is_enum()` (whether the template is
-instantiated for an enum), `t.is_unit()` and `t.is_positional()` (whether a struct `t` has no
-fields, or positional ones), the same of a variant `v`, `v.is_default()` (whether `v` is marked
+instantiated for an enum), `t.variant_count()` (an enum's number of variants) compared with an
+integer by `==`, `!=`, `<`, `<=`, `>` or `>=` (E1007 for a struct), `t.is_unit()` and
+`t.is_positional()` (whether a struct `t` has no fields, or positional ones), the same of a
+variant `v`, `v.is_default()` (whether `v` is marked
 `#[default]`), `v == w` or `!=` of two reflected variants, `true` and `false`, joined by `!`, `&&`
 and `||` (E1007). Outside a template, `if const` decides by the target (**comptime.target.1**).
+
+**comptime.template.type.1** In a template, `if const c { A } else { B }` is a type, wherever
+a type is written: `A` if `c` holds and `B` if not, `else if const` continuing the chain. `c`
+asks only about the template's type: `t.variant_count()` compared with an integer, `t.is_enum()`,
+`t.is_unit()`, `t.is_positional()`, `true` and `false`, joined by `!`, `&&` and `||` (E1007).
+The `else` is required, and only the type chosen is part of the impl. Outside a template it is
+E1007: a template is made for one type at a time, so the condition is known before the code
+using the type is checked.
+
+```rust
+impl Variant for t {
+    type Bits = if const t.variant_count() <= 8 { u8 } else { u128 };
+    …
+}
+```
 
 **comptime.target.1** Outside a template, `if const c { a } else { b }` decides by what the
 program is compiled for: `c` compares `target.os` (`Os::Linux`, `Os::Windows`, `Os::Macos`,

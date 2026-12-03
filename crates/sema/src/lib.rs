@@ -35,6 +35,7 @@ pub mod hir;
 mod items;
 mod lower;
 mod modules;
+mod reflect;
 mod resolve;
 mod traits;
 mod ty;

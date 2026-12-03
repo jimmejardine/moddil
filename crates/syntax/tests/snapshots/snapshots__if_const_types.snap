@@ -1,0 +1,110 @@
+---
+source: crates/syntax/tests/snapshots.rs
+expression: "type B = if const t.variant_count() <= 8 { u8 } else if const t.is_enum() { u16 } else { u128 }; fn f() -> Vec<if const c > 2 { A } else { B }> {}"
+---
+SOURCE_FILE
+  TYPE_ITEM
+    TYPE_KW "type"
+    NAME
+      IDENT "B"
+    EQ "="
+    IF_TYPE
+      IF_KW "if"
+      CONST_KW "const"
+      BIN_EXPR
+        METHOD_CALL_EXPR
+          PATH_EXPR
+            PATH
+              PATH_SEGMENT
+                IDENT "t"
+          DOT "."
+          IDENT "variant_count"
+          ARG_LIST
+            L_PAREN "("
+            R_PAREN ")"
+        LT_EQ "<="
+        LITERAL
+          INTEGER "8"
+      TYPE_BLOCK
+        L_CURLY "{"
+        PATH_TYPE
+          PATH
+            PATH_SEGMENT
+              IDENT "u8"
+        R_CURLY "}"
+      ELSE_KW "else"
+      IF_TYPE
+        IF_KW "if"
+        CONST_KW "const"
+        METHOD_CALL_EXPR
+          PATH_EXPR
+            PATH
+              PATH_SEGMENT
+                IDENT "t"
+          DOT "."
+          IDENT "is_enum"
+          ARG_LIST
+            L_PAREN "("
+            R_PAREN ")"
+        TYPE_BLOCK
+          L_CURLY "{"
+          PATH_TYPE
+            PATH
+              PATH_SEGMENT
+                IDENT "u16"
+          R_CURLY "}"
+        ELSE_KW "else"
+        TYPE_BLOCK
+          L_CURLY "{"
+          PATH_TYPE
+            PATH
+              PATH_SEGMENT
+                IDENT "u128"
+          R_CURLY "}"
+    SEMI ";"
+  FN_ITEM
+    FN_KW "fn"
+    NAME
+      IDENT "f"
+    PARAM_LIST
+      L_PAREN "("
+      R_PAREN ")"
+    RET_TYPE
+      MINUS_GT "->"
+      PATH_TYPE
+        PATH
+          PATH_SEGMENT
+            IDENT "Vec"
+            GENERIC_ARGS
+              LT "<"
+              TYPE_ARG
+                IF_TYPE
+                  IF_KW "if"
+                  CONST_KW "const"
+                  BIN_EXPR
+                    PATH_EXPR
+                      PATH
+                        PATH_SEGMENT
+                          IDENT "c"
+                    GT ">"
+                    LITERAL
+                      INTEGER "2"
+                  TYPE_BLOCK
+                    L_CURLY "{"
+                    PATH_TYPE
+                      PATH
+                        PATH_SEGMENT
+                          IDENT "A"
+                    R_CURLY "}"
+                  ELSE_KW "else"
+                  TYPE_BLOCK
+                    L_CURLY "{"
+                    PATH_TYPE
+                      PATH
+                        PATH_SEGMENT
+                          IDENT "B"
+                    R_CURLY "}"
+              GT ">"
+    BLOCK
+      L_CURLY "{"
+      R_CURLY "}"

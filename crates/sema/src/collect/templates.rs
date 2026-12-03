@@ -245,6 +245,37 @@ impl Collector<'_> {
             .into_iter()
             .flat_map(|b| b.children().collect::<Vec<_>>())
             .collect();
+        // Its associated types (`comptime.template.1`), where the template is, with its
+        // parameter naming the type: before the methods, whose signatures may name them. One
+        // may be chosen by `if const` (`comptime.template.type.1`).
+        let mut assoc = assoc.to_vec();
+        if let Some(tr) = trait_ref {
+            let names = self.tree.traits[tr.trait_ as usize].assoc.clone();
+            let mut ds = Vec::new();
+            for m in members.iter().filter(|m| m.kind() == K::ASSOC_TYPE) {
+                let (n, r) = name_of(m);
+                let Some(k) = names.iter().position(|(x, _)| *x == n) else {
+                    ds.push(Diagnostic::error(
+                        Code::E0413,
+                        r,
+                        format!("`{}` has no associated type `{n}`", tr.name),
+                    ));
+                    continue;
+                };
+                let Some(t) = m.children().find_map(ast::Type::cast) else {
+                    continue;
+                };
+                let scope = crate::resolve::Scope {
+                    params: &generics.params,
+                    preds: &generics.preds,
+                    self_ty: Some(self_ty.clone()),
+                    ..self.scope()
+                };
+                assoc[k] = Some(crate::resolve::resolve_type(&t, &scope, &mut ds));
+            }
+            self.reporter.report(src, origin, ds);
+            self.tree.impls[index as usize].assoc = assoc.clone();
+        }
         for m in members {
             let Some(fi) = ast::FnItem::cast(m) else {
                 continue;
@@ -256,7 +287,7 @@ impl Collector<'_> {
                 generics,
                 Some(self_ty),
                 None,
-                trait_ref.map(|t| (t.clone(), assoc.to_vec())),
+                trait_ref.map(|t| (t.clone(), assoc.clone())),
             );
             sig.origin = origin;
             self.tree.impls[index as usize]

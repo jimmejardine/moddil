@@ -25,6 +25,7 @@ const TYPE_START: TokenSet = TokenSet::new(&[
     T!["!"],
     T![_],
     T![type],
+    T![if],
 ]);
 
 pub(super) fn at_type(p: &mut Parser) -> bool {
@@ -232,6 +233,10 @@ fn type_core(p: &mut Parser) -> Option<crate::parser::CompletedMarker> {
             p.bump(T![type]);
             K::TYPE_TYPE
         }
+        T![if] => {
+            m.abandon(p);
+            return Some(if_type(p));
+        }
         found => {
             m.abandon(p);
             p.err_recover(
@@ -242,6 +247,34 @@ fn type_core(p: &mut Parser) -> Option<crate::parser::CompletedMarker> {
         }
     };
     Some(m.complete(p, kind))
+}
+
+/// `if_type ::= 'if' 'const' expr type_block 'else' ( if_type | type_block )`, with
+/// `type_block ::= '{' type '}'`: a type a template chooses (`comptime.template.type.1`).
+fn if_type(p: &mut Parser) -> crate::parser::CompletedMarker {
+    let m = p.start();
+    p.bump(T![if]);
+    p.expect(T![const]);
+    super::exprs::if_condition(p);
+    type_block(p);
+    if p.expect(T![else]) {
+        if p.at(T![if]) {
+            if_type(p);
+        } else {
+            type_block(p);
+        }
+    }
+    m.complete(p, K::IF_TYPE)
+}
+
+/// `'{' type '}'`: a branch of an `if const` type.
+fn type_block(p: &mut Parser) {
+    let m = p.start();
+    if p.expect(T!["{"]) {
+        type_(p);
+        p.expect(T!["}"]);
+    }
+    m.complete(p, K::TYPE_BLOCK);
 }
 
 /// `'(' type_list? ')'`

@@ -1643,6 +1643,14 @@ impl Machine<'_> {
                 }
             };
         }
+        // `t.variant_count()` in a template (`comptime.template.if.1`): an enum's number of
+        // variants.
+        if name == "variant_count"
+            && let Some(Head::Adt(k)) = self.template_type(receiver)
+            && let Some(adt) = self.program.adts.get(&k)
+        {
+            return Ok(Value::Int(adt.variants.len() as i64));
+        }
         // `t.is_enum()`, `t.is_unit()` and `t.is_positional()` in a template
         // (`comptime.template.if.1`): what kind of type `t` is.
         if matches!(name.as_str(), "is_enum" | "is_unit" | "is_positional")

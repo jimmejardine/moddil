@@ -956,6 +956,11 @@ fn block_like_keyword(p: &mut Parser) -> CompletedMarker {
 }
 
 /// `if_expr ::= 'if' ( 'const' expr+ns | expr+ns+cond ) block ( 'else' ( if_expr | block ) )??`
+/// An `if const`'s condition, which a `{` ends: an expression without struct literals.
+pub(super) fn if_condition(p: &mut Parser) {
+    expr_r(p, R::NS);
+}
+
 fn if_expr(p: &mut Parser) -> CompletedMarker {
     let m = p.start();
     p.bump(T![if]);

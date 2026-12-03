@@ -1,0 +1,87 @@
+// covers: comptime.template.type.1, comptime.template.if.1, comptime.template.1
+
+trait Word {
+    fn name() -> int;
+}
+
+struct Narrow {
+    v: int,
+}
+
+struct Wide {
+    v: int,
+}
+
+impl Word for Narrow {
+    fn name() -> int {
+        1
+    }
+}
+
+impl Word for Wide {
+    fn name() -> int {
+        2
+    }
+}
+
+// The template chooses its associated type by the enum's number of variants, and writes the
+// same choice in a signature, nested in another type.
+#[derive_by(derive_packed)]
+trait Packed {
+    type Repr: Word;
+    fn reprs() -> Vec<Self::Repr>;
+    fn small() -> bool;
+}
+
+const fn derive_packed(t: type) -> Impl<Packed> {
+    impl Packed for t {
+        type Repr = if const t.variant_count() <= 2 { Narrow } else if const t.variant_count() == 3 { Wide } else { Narrow };
+
+        fn reprs() -> Vec<if const t.variant_count() <= 2 { Narrow } else if const t.variant_count() == 3 { Wide } else { Narrow }> {
+            Vec::new()
+        }
+
+        fn small() -> bool {
+            if const t.variant_count() <= 2 { true } else { false }
+        }
+    }
+}
+
+#[derive(Packed)]
+enum Two {
+    A,
+    B,
+}
+
+#[derive(Packed)]
+enum Three {
+    A,
+    B,
+    C,
+}
+
+#[derive(Packed)]
+enum Four {
+    A,
+    B,
+    C,
+    D,
+}
+
+fn repr_name<T: Packed>(x: T) -> int {
+    T::Repr::name()
+}
+
+test "a template chooses a type by its enum's variants" {
+    repr_name(Two::A)  // => 1
+    ;
+    repr_name(Three::A)  // => 2
+    ;
+    repr_name(Four::A)  // => 1
+    ;
+    Two::small()  // => true
+    ;
+    Three::small()  // => false
+    ;
+    Three::reprs().len()  // => 0
+}

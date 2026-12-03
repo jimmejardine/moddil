@@ -271,6 +271,51 @@ pub(crate) fn resolve_type(t: &ast::Type, scope: &Scope, diags: &mut Vec<Diagnos
             };
             Ty::array(elem, len)
         }
+        // `if const c { A } else { B }`: the type a template chooses
+        // (`comptime.template.type.1`). Only the branch taken is resolved.
+        ast::Type::If(_) => {
+            let Some((var, ty)) = scope.template else {
+                diags.push(Diagnostic::error(
+                    Code::E1007,
+                    range,
+                    "`if const` chooses a type only in a template, which is made for one type \
+                     at a time",
+                ));
+                return Ty::Error;
+            };
+            let reflected = crate::reflect::Reflected {
+                tree: scope.tree,
+                var,
+                ty,
+            };
+            let Some(cond) = node.children().find_map(ast::Expr::cast) else {
+                return Ty::Error;
+            };
+            let taken = match reflected.condition(&cond) {
+                Ok(b) => b,
+                Err((at, why)) => {
+                    diags.push(Diagnostic::error(Code::E1007, at, why));
+                    return Ty::Error;
+                }
+            };
+            let branches: Vec<SyntaxNode> = node
+                .children()
+                .filter(|c| matches!(c.kind(), K::TYPE_BLOCK | K::IF_TYPE))
+                .collect();
+            let chosen = if taken {
+                branches.first()
+            } else {
+                branches.get(1)
+            };
+            let chosen = chosen.and_then(|b| match b.kind() {
+                K::IF_TYPE => ast::Type::cast(b.clone()),
+                _ => b.children().find_map(ast::Type::cast),
+            });
+            match chosen {
+                Some(t) => resolve_type(&t, scope, diags),
+                None => Ty::Error,
+            }
+        }
         // `::<[m/s]>`: a compound unit, as a unit parameter's argument (`unit.param.2`).
         ast::Type::Unit(_) => {
             if node.parent().is_none_or(|p| p.kind() != K::TYPE_ARG) {

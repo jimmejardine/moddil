@@ -1,0 +1,168 @@
+//! Reflection on the type a template is instantiated for (`comptime.template.if.1`): what an
+//! `if const` decides by when it asks only about that type, in a template's types
+//! (`comptime.template.type.1`) and its bodies.
+
+use moddil_syntax::ast::{self, AstNode};
+use moddil_syntax::{SyntaxKind as K, TextRange};
+
+use crate::Ty;
+use crate::items::{ItemTree, Shape};
+
+/// The type a template is instantiated for, as its parameter (`t`) names it.
+pub(crate) struct Reflected<'a> {
+    pub tree: &'a ItemTree,
+    /// The parameter's name.
+    pub var: &'a str,
+    /// The type.
+    pub ty: &'a Ty,
+}
+
+/// Why a condition decides nothing: where, and what it should be.
+pub(crate) type NotDecided = (TextRange, String);
+
+impl Reflected<'_> {
+    /// The value of condition `e`: `true`, `false`, `!`, `&&`, `||` and parentheses over
+    /// `t.is_enum()`, `t.is_unit()`, `t.is_positional()` and `t.variant_count()` compared with
+    /// an integer.
+    pub(crate) fn condition(&self, e: &ast::Expr) -> Result<bool, NotDecided> {
+        let node = e.syntax();
+        let subs = e.sub_exprs();
+        let op = ast::operator(node).map(|t| t.kind());
+        let not = || {
+            (
+                node.text_range(),
+                "an `if const` type decides by the template's type: `t.variant_count()` \
+                 compared with an integer, `t.is_enum()`, `t.is_unit()` and \
+                 `t.is_positional()`, `true` and `false`, with `!`, `&&` and `||`"
+                    .to_string(),
+            )
+        };
+        if let Some(r) = self.count_compare(e) {
+            return r;
+        }
+        match e {
+            ast::Expr::Paren(_) => self.condition(subs.first().ok_or_else(not)?),
+            ast::Expr::Literal(_) => match node.tokens().first().map(|t| t.kind()) {
+                Some(K::TRUE_KW) => Ok(true),
+                Some(K::FALSE_KW) => Ok(false),
+                _ => Err(not()),
+            },
+            ast::Expr::Prefix(_) if op == Some(K::BANG) => {
+                Ok(!self.condition(subs.first().ok_or_else(not)?)?)
+            }
+            ast::Expr::Bin(_) if matches!(op, Some(K::AMP_AMP | K::PIPE_PIPE)) => {
+                let [a, b] = subs.as_slice() else {
+                    return Err(not());
+                };
+                let (a, b) = (self.condition(a)?, self.condition(b)?);
+                Ok(if op == Some(K::AMP_AMP) {
+                    a && b
+                } else {
+                    a || b
+                })
+            }
+            ast::Expr::MethodCall(_) => self.shape(e).unwrap_or_else(|| Err(not())),
+            _ => Err(not()),
+        }
+    }
+
+    /// `t.is_enum()`, `t.is_unit()` or `t.is_positional()`: `None` if `e` is none of them.
+    pub(crate) fn shape(&self, e: &ast::Expr) -> Option<Result<bool, NotDecided>> {
+        let method = self.method_of_t(e)?;
+        let adt = match self.ty {
+            Ty::Adt(a, ..) => Some(&self.tree.adts[*a as usize]),
+            _ => None,
+        };
+        let is_enum = adt.is_some_and(|a| a.is_enum);
+        let fields = adt.filter(|a| !a.is_enum).map(|a| &a.variants[0]);
+        Some(Ok(match method.as_str() {
+            "is_enum" => is_enum,
+            "is_unit" => fields.is_some_and(|v| v.fields.is_empty()),
+            "is_positional" => {
+                fields.is_some_and(|v| !v.fields.is_empty() && v.shape != Shape::Named)
+            }
+            _ => return None,
+        }))
+    }
+
+    /// `t.variant_count()` compared with an integer by `==`, `!=`, `<`, `<=`, `>` or `>=`, on
+    /// either side: `None` if `e` is not such a comparison. An error for a type that is not an
+    /// enum.
+    pub(crate) fn count_compare(&self, e: &ast::Expr) -> Option<Result<bool, NotDecided>> {
+        if !matches!(e, ast::Expr::Bin(_) | ast::Expr::CompareChain(_)) {
+            return None;
+        }
+        let op = ast::operator(e.syntax())?.kind();
+        if !matches!(
+            op,
+            K::EQ_EQ | K::BANG_EQ | K::LT | K::LT_EQ | K::GT | K::GT_EQ
+        ) {
+            return None;
+        }
+        let [a, b] = e.sub_exprs().try_into().ok()?;
+        let (count_left, n) = match (self.is_count(&a), self.is_count(&b)) {
+            (true, false) => (true, integer(&b)?),
+            (false, true) => (false, integer(&a)?),
+            _ => return None,
+        };
+        let count = match self.ty {
+            Ty::Adt(a, ..) if self.tree.adts[*a as usize].is_enum => {
+                self.tree.adts[*a as usize].variants.len() as i128
+            }
+            _ => {
+                return Some(Err((
+                    e.syntax().text_range(),
+                    format!(
+                        "`{}.variant_count()` is an enum's number of variants, and `{}` is no \
+                         enum",
+                        self.var, self.ty
+                    ),
+                )));
+            }
+        };
+        let (x, y) = if count_left { (count, n) } else { (n, count) };
+        Some(Ok(match op {
+            K::EQ_EQ => x == y,
+            K::BANG_EQ => x != y,
+            K::LT => x < y,
+            K::LT_EQ => x <= y,
+            K::GT => x > y,
+            _ => x >= y,
+        }))
+    }
+
+    /// Whether `e` is `t.variant_count()`.
+    fn is_count(&self, e: &ast::Expr) -> bool {
+        self.method_of_t(e).is_some_and(|m| m == "variant_count")
+    }
+
+    /// The name of the method `e` calls on `t` with no arguments, if it is such a call.
+    fn method_of_t(&self, e: &ast::Expr) -> Option<String> {
+        let ast::Expr::MethodCall(_) = e else {
+            return None;
+        };
+        let receiver = e.sub_exprs().into_iter().next()?;
+        if receiver.syntax().kind() != K::PATH_EXPR || receiver.syntax().text().trim() != self.var {
+            return None;
+        }
+        let args = e.syntax().child(K::ARG_LIST)?;
+        if args.children().next().is_some() {
+            return None;
+        }
+        Some(ast::member_name(e.syntax())?.text().to_string())
+    }
+}
+
+/// The value of integer literal `e` (`8`, `1_000`, `-1`).
+fn integer(e: &ast::Expr) -> Option<i128> {
+    let text: String = e
+        .syntax()
+        .text()
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '_')
+        .collect();
+    match e {
+        ast::Expr::Literal(_) | ast::Expr::Prefix(_) => text.parse().ok(),
+        _ => None,
+    }
+}

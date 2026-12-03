@@ -544,6 +544,7 @@ family!(/// A type.
         ErrorSet = ERROR_SET_TYPE,
         TypeType = TYPE_TYPE,
         Unit = UNIT_TYPE,
+        If = IF_TYPE,
     }
 );
 

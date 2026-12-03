@@ -251,6 +251,9 @@ type_core      ::= path_type
                  | '!'
                  | '_'
                  | 'type'                                             # the type of types: a derive's parameter
+                 | if_type                                            # a type a template chooses
+if_type        ::= 'if' 'const' expr+ns type_block 'else' ( if_type | type_block )
+type_block     ::= '{' type '}'
 paren_type_rest ::= ')'                                               # unit type
                  | type ( ')'                                          # parenthesised
                         | ',' type_list? ')'                           # tuple

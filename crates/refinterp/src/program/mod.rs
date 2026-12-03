@@ -449,7 +449,7 @@ impl Program {
                 let Some(def) = self.fns.get(&fk) else {
                     continue;
                 };
-                made.extend(template_impl(def, tr, Head::Adt(key.clone())));
+                made.extend(template_impl(def, tr, Head::Adt(key.clone()), Some(adt)));
             }
         }
         for def in self.fns.values().filter(|d| !d.user) {
@@ -473,7 +473,7 @@ impl Program {
             };
             for ty in types {
                 for head in for_heads(&ty) {
-                    made.extend(template_impl(def, tr.clone(), head));
+                    made.extend(template_impl(def, tr.clone(), head, None));
                 }
             }
         }
@@ -1593,7 +1593,7 @@ fn derive_for(node: &SyntaxNode) -> Option<Vec<String>> {
 /// Derive function `def`'s template instantiated as an impl of trait `tr` for `head`: its
 /// methods, run where `def` is written, with its parameter naming that type
 /// (`comptime.template.1`).
-fn template_impl(def: &FnDef, tr: String, head: Head) -> Option<ImplInfo> {
+fn template_impl(def: &FnDef, tr: String, head: Head, adt: Option<&AdtInfo>) -> Option<ImplInfo> {
     let var = def
         .node
         .params()
@@ -1638,9 +1638,105 @@ fn template_impl(def: &FnDef, tr: String, head: Head) -> Option<ImplInfo> {
         params: Vec::new(),
         methods,
         consts: HashMap::new(),
-        types: member_types(template.child(K::IMPL_BODY)),
+        types: member_types(template.child(K::IMPL_BODY))
+            .into_iter()
+            .map(|(n, t)| (n, chosen_type(t, &var, adt)))
+            .collect(),
         blanket: false,
     })
+}
+
+/// Type `t` of a template made for `adt` (`None` for a built-in type), with an `if const`
+/// type its branch taken (`comptime.template.type.1`), the template's parameter named `var`.
+fn chosen_type(t: ast::Type, var: &str, adt: Option<&AdtInfo>) -> ast::Type {
+    let ast::Type::If(_) = &t else {
+        return t;
+    };
+    let node = t.syntax();
+    let taken = node
+        .children()
+        .find_map(ast::Expr::cast)
+        .is_some_and(|c| template_cond(&c, var, adt));
+    let branches: Vec<SyntaxNode> = node
+        .children()
+        .filter(|c| matches!(c.kind(), K::TYPE_BLOCK | K::IF_TYPE))
+        .collect();
+    let branch = branches[usize::from(!taken)].clone();
+    let next = match branch.kind() {
+        K::IF_TYPE => ast::Type::cast(branch),
+        _ => branch.children().find_map(ast::Type::cast),
+    };
+    chosen_type(next.expect("a checked branch"), var, adt)
+}
+
+/// The value of an `if const` type's condition (`comptime.template.if.1`), which asks only
+/// about the template's type: `t.variant_count()` compared with an integer, `t.is_enum()`,
+/// `t.is_unit()`, `t.is_positional()`, `true` and `false`, with `!`, `&&`, `||` and
+/// parentheses.
+fn template_cond(e: &ast::Expr, var: &str, adt: Option<&AdtInfo>) -> bool {
+    let node = e.syntax();
+    let subs = e.sub_exprs();
+    let op = ast::operator(node).map(|t| t.kind());
+    let method = |x: &ast::Expr| -> Option<String> {
+        let ast::Expr::MethodCall(_) = x else {
+            return None;
+        };
+        let receiver = x.sub_exprs().into_iter().next()?;
+        (receiver.syntax().text().trim() == var)
+            .then(|| ast::member_name(x.syntax()).map(|m| m.text().to_string()))
+            .flatten()
+    };
+    let count = adt
+        .filter(|a| a.is_enum)
+        .map_or(0, |a| a.variants.len() as i128);
+    let number = |x: &ast::Expr| -> Option<i128> {
+        if method(x).as_deref() == Some("variant_count") {
+            return Some(count);
+        }
+        let text: String = x
+            .syntax()
+            .text()
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '_')
+            .collect();
+        text.parse().ok()
+    };
+    match e {
+        ast::Expr::Paren(_) => template_cond(&subs[0], var, adt),
+        ast::Expr::Literal(_) => node.tokens().first().map(|t| t.kind()) == Some(K::TRUE_KW),
+        ast::Expr::Prefix(_) => !template_cond(&subs[0], var, adt),
+        ast::Expr::Bin(_) if op == Some(K::AMP_AMP) => {
+            template_cond(&subs[0], var, adt) && template_cond(&subs[1], var, adt)
+        }
+        ast::Expr::Bin(_) if op == Some(K::PIPE_PIPE) => {
+            template_cond(&subs[0], var, adt) || template_cond(&subs[1], var, adt)
+        }
+        ast::Expr::Bin(_) | ast::Expr::CompareChain(_) => {
+            let (Some(a), Some(b)) = (number(&subs[0]), number(&subs[1])) else {
+                return false;
+            };
+            match op {
+                Some(K::EQ_EQ) => a == b,
+                Some(K::BANG_EQ) => a != b,
+                Some(K::LT) => a < b,
+                Some(K::LT_EQ) => a <= b,
+                Some(K::GT) => a > b,
+                _ => a >= b,
+            }
+        }
+        ast::Expr::MethodCall(_) => {
+            let first = adt.filter(|a| !a.is_enum).map(|a| &a.variants[0]);
+            match method(e).as_deref() {
+                Some("is_enum") => adt.is_some_and(|a| a.is_enum),
+                Some("is_unit") => first.is_some_and(|v| v.fields.is_empty()),
+                Some("is_positional") => {
+                    first.is_some_and(|v| !v.fields.is_empty() && v.shape != Shape::Named)
+                }
+                _ => false,
+            }
+        }
+        _ => false,
+    }
 }
 
 /// The associated types an impl's body defines, by name (`type Bits = u8;`).
