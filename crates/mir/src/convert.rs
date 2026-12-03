@@ -22,6 +22,8 @@ pub fn num_code(n: Option<Num>) -> u32 {
         Some(Num::F64) => "f64",
         Some(Num::Isize) => "isize",
         Some(Num::Usize) => "usize",
+        Some(Num::F16) => "f16",
+        Some(Num::Bf16) => "bf16",
     };
     moddil_rt::num::code(name).expect("a number type the runtime knows")
 }
@@ -40,7 +42,7 @@ pub fn num_text(n: Num, bits: u128) -> String {
 
 /// Float `n`'s text, from its bits, with `digits` digits after the point (`expr.fmt.spec.3`).
 pub fn fixed_text(n: Num, bits: u128, digits: usize) -> String {
-    moddil_rt::num::fixed_text(n == Num::F32, bits as u64, digits)
+    moddil_rt::num::float_text_of(num_code(Some(n)), bits, Some(digits), None)
 }
 
 /// The bits of the float decimal number `text` is nearest to, an `f32`'s for `f32`, correctly
@@ -49,9 +51,20 @@ pub fn float_bits(f32: bool, text: &str) -> u64 {
     moddil_rt::num::float_bits(f32, text)
 }
 
+/// The bits of the 16-bit float the decimal number `text` is nearest to, rounded once: a
+/// `bf16`'s for `bf16`, else an `f16`'s (`text.fromstr.1`).
+pub fn half_bits(bf16: bool, text: &str) -> u16 {
+    let h = if bf16 {
+        moddil_rt::half::Half::Bf16
+    } else {
+        moddil_rt::half::Half::F16
+    };
+    moddil_rt::half::from_decimal(h, text)
+}
+
 /// A float's text in exponent form (`expr.fmt.spec.5`), as `moddil-rt`'s `exp_text` writes it:
 /// `digits` after the point, or as many as it needs if negative.
 pub fn exp_text(n: Num, bits: u128, digits: i64, upper: bool) -> String {
     let digits = usize::try_from(digits).ok();
-    moddil_rt::num::exp_text(n == Num::F32, bits as u64, digits, upper)
+    moddil_rt::num::float_text_of(num_code(Some(n)), bits, digits, Some(upper))
 }

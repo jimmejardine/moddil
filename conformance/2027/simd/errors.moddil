@@ -15,3 +15,7 @@ fn none(m: Mask<0>) -> bool {  //~ E0230
 fn many(a: Simd<u8, 65>) -> u8 {  //~ E0230
     a[0]
 }
+
+fn halves(a: Simd<f16, 4>) -> int {  //~ E0230
+    0
+}

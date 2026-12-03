@@ -403,7 +403,10 @@ pub(crate) fn resolve_type(t: &ast::Type, scope: &Scope, diags: &mut Vec<Diagnos
                 .map_or(Ty::Unit, |t| resolve_type(&t, scope, diags));
             let scalar = |t: &Ty| match t {
                 Ty::Int | Ty::Bool | Ty::Ptr(..) | Ty::FnPtr(..) | Ty::Error => true,
-                Ty::Num(n) => !matches!(n, crate::Num::I128 | crate::Num::U128),
+                Ty::Num(n) => !matches!(
+                    n,
+                    crate::Num::I128 | crate::Num::U128 | crate::Num::F16 | crate::Num::Bf16
+                ),
                 _ => false,
             };
             if !params.iter().all(scalar) || !(ret == Ty::Unit || scalar(&ret)) {
@@ -994,7 +997,7 @@ pub(crate) fn adt_args(
 }
 
 /// Whether `Simd<T, N>`'s or `Mask<N>`'s arguments are ones it may have (`simd.type.1`): `T`
-/// a number type of at most 64 bits, and from 1 to 64 lanes (E0230).
+/// a number type of at most 64 bits but a 16-bit float, and from 1 to 64 lanes (E0230).
 fn simd_args(types: &[Ty], range: TextRange, diags: &mut Vec<Diagnostic>) -> bool {
     let mut ok = true;
     for t in types {
@@ -1004,6 +1007,9 @@ fn simd_args(types: &[Ty], range: TextRange, diags: &mut Vec<Diagnostic>) -> boo
             )),
             Ty::Num(crate::ty::Num::I128 | crate::ty::Num::U128) => Some(format!(
                 "a `Simd`'s lanes are numbers of at most 64 bits, not `{t}`"
+            )),
+            Ty::Num(crate::ty::Num::F16 | crate::ty::Num::Bf16) => Some(format!(
+                "a `Simd`'s lanes are not 16-bit floats: widen `{t}` to `f32` lanes"
             )),
             Ty::Len(_) | Ty::Int | Ty::Num(_) | Ty::Param(..) | Ty::Infer(_) | Ty::Error => None,
             t => Some(format!("a `Simd`'s lanes are numbers, not `{t}`")),

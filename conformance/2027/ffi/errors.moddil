@@ -64,3 +64,6 @@ pub fn gives_a_byte() -> u8 {
 pub fn gives_an_int() -> i32 {
     0
 }
+
+// A 16-bit float is not one of C's types here.
+fn takes_half(f: fn(f16) -> int) {}  //~ E0222

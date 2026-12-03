@@ -32,6 +32,9 @@ pub(crate) enum Kind {
     /// As wide as a pointer: 64 bits on every target of this edition (`num.types.2`).
     Isize,
     Usize,
+    /// The 16-bit floats (`crate::half`).
+    F16,
+    Bf16,
 }
 
 impl Kind {
@@ -51,12 +54,23 @@ impl Kind {
             "f64" => Kind::F64,
             "isize" => Kind::Isize,
             "usize" => Kind::Usize,
+            "f16" => Kind::F16,
+            "bf16" => Kind::Bf16,
             _ => return None,
         })
     }
 
     pub(crate) fn is_float(self) -> bool {
-        matches!(self, Kind::F32 | Kind::F64)
+        matches!(self, Kind::F16 | Kind::Bf16 | Kind::F32 | Kind::F64)
+    }
+
+    /// For a 16-bit float: whether it is `bf16` (else `f16`).
+    pub(crate) fn half(self) -> Option<bool> {
+        match self {
+            Kind::F16 => Some(false),
+            Kind::Bf16 => Some(true),
+            _ => None,
+        }
     }
 
     fn signed(self) -> bool {
@@ -69,7 +83,7 @@ impl Kind {
     pub(crate) fn width(self) -> u32 {
         match self {
             Kind::I8 | Kind::U8 => 8,
-            Kind::I16 | Kind::U16 => 16,
+            Kind::I16 | Kind::U16 | Kind::F16 | Kind::Bf16 => 16,
             Kind::I32 | Kind::U32 | Kind::F32 => 32,
             Kind::U64 | Kind::F64 | Kind::Isize | Kind::Usize => 64,
             Kind::I128 | Kind::U128 => 128,
@@ -131,6 +145,7 @@ fn exact(k: Kind, bits: u128) -> Exact {
     match k {
         Kind::F32 => Exact::Float(f64::from(f32::from_bits(bits as u32))),
         Kind::F64 => Exact::Float(f64::from_bits(bits as u64)),
+        Kind::F16 | Kind::Bf16 => Exact::Float(crate::half::to_f64(k == Kind::Bf16, bits as u16)),
         Kind::U128 if bits > i128::MAX as u128 => Exact::Huge(bits),
         k if k.signed() => {
             let sign = 1u128 << (k.width() - 1);
@@ -153,6 +168,9 @@ pub(crate) fn int_value(k: Kind, v: i128) -> Option<Value> {
 
 /// The value of float kind `k` nearest `v`.
 pub(crate) fn float_value(k: Kind, v: f64) -> Value {
+    if let Some(bf) = k.half() {
+        return Value::Num(k, u128::from(crate::half::round(bf, v)));
+    }
     match k {
         Kind::F32 => Value::Num(k, u128::from((v as f32).to_bits())),
         _ => Value::Num(k, u128::from(v.to_bits())),
@@ -161,6 +179,9 @@ pub(crate) fn float_value(k: Kind, v: f64) -> Value {
 
 /// A fractional literal's text as a value of float kind `k`, rounded once (`num.lit.1`).
 pub(crate) fn parse_float(k: Kind, text: &str) -> Value {
+    if let Some(bf) = k.half() {
+        return Value::Num(k, u128::from(crate::half::parse(bf, text)));
+    }
     match k {
         Kind::F32 => Value::Num(
             k,
@@ -177,6 +198,9 @@ pub(crate) fn parse_float(k: Kind, text: &str) -> Value {
 /// literal's text) or already one; anything else is as it is.
 pub(crate) fn as_kind(v: Value, k: Kind) -> Value {
     match v {
+        // A 16-bit float: the integer rounded once, from its digits.
+        Value::BigLit(i) if k.half().is_some() => parse_float(k, &i.to_string()),
+        Value::Int(i) if k.half().is_some() => parse_float(k, &i.to_string()),
         Value::BigLit(i) if k.is_float() => float_value(k, i as f64),
         Value::BigLit(i) => int_value(k, i).unwrap_or(Value::BigLit(i)),
         Value::HugeLit(u) if k.is_float() => float_value(k, u as f64),
@@ -421,6 +445,7 @@ pub(crate) fn compare(a: &Value, b: &Value) -> Option<Ordering> {
 pub(crate) fn text(k: Kind, bits: u128) -> String {
     match (k, exact(k, bits)) {
         (Kind::F32, _) => format!("{:?}", f32::from_bits(bits as u32)),
+        (Kind::F16 | Kind::Bf16, _) => crate::half::text(k == Kind::Bf16, bits as u16),
         (_, Exact::Float(f)) => format!("{f:?}"),
         (_, Exact::Int(v)) => v.to_string(),
         (_, Exact::Huge(v)) => v.to_string(),
@@ -483,6 +508,17 @@ pub(crate) fn float_fn(k: Kind, name: &str, x: &Value, y: Option<&Value>) -> Opt
     Some(float_value(k, r))
 }
 
+/// `f` as float kind `k` holds it: rounded to it, then widened back.
+fn narrowed(k: Kind, f: f64) -> f64 {
+    match float_value(k, f) {
+        Value::Num(k, b) => match exact(k, b) {
+            Exact::Float(x) => x,
+            _ => f,
+        },
+        _ => f,
+    }
+}
+
 /// The number `v` is, exactly.
 fn exact_of(v: &Value) -> Exact {
     match settle(v.clone()) {
@@ -500,11 +536,7 @@ pub(crate) fn convert(how: &str, x: &Value, to: Option<Kind>) -> Option<Value> {
         None => i64::try_from(v).ok().map(Value::Int),
         Some(k) if k.is_float() => {
             let f = v as f64;
-            let back = if k == Kind::F32 {
-                f64::from(f as f32)
-            } else {
-                f
-            };
+            let back = narrowed(k, f);
             (back == v as f64 && back as i128 == v).then(|| float_value(k, f))
         }
         Some(k) => int_value(k, v),
@@ -522,11 +554,7 @@ pub(crate) fn convert(how: &str, x: &Value, to: Option<Kind>) -> Option<Value> {
             },
             Exact::Float(f) => match to {
                 Some(k) if k.is_float() => {
-                    let back = if k == Kind::F32 {
-                        f64::from(f as f32)
-                    } else {
-                        f
-                    };
+                    let back = narrowed(k, f);
                     (back == f || f.is_nan()).then(|| float_value(k, f))
                 }
                 _ if f.is_finite() && f.fract() == 0.0 && (f as i128) as f64 == f => {

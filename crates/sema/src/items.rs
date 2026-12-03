@@ -1333,12 +1333,16 @@ impl ItemTree {
         self.is_c_scalar(ty) || self.c_struct(ty, 0)
     }
 
-    /// Whether `ty` is a C scalar: a sized number but the 128-bit ones, `int` (C's `int64_t`),
+    /// Whether `ty` is a C scalar: a sized number but the 128-bit ones and the 16-bit floats (whose
+    /// C types not every compiler and target has), `int` (C's `int64_t`),
     /// `bool`, a raw pointer (to anything), or a C function pointer (`type.fnptr.1`).
     pub fn is_c_scalar(&self, ty: &Ty) -> bool {
         match ty {
             Ty::Int | Ty::Bool | Ty::Ptr(..) | Ty::FnPtr(..) => true,
-            Ty::Num(n) => !matches!(n, crate::Num::I128 | crate::Num::U128),
+            Ty::Num(n) => !matches!(
+                n,
+                crate::Num::I128 | crate::Num::U128 | crate::Num::F16 | crate::Num::Bf16
+            ),
             Ty::Refined(..) => self.is_c_scalar(&self.base(ty)),
             _ => false,
         }

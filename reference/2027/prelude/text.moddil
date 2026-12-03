@@ -146,6 +146,11 @@ impl str {
     #[intrinsic]
     fn __float_bits(&self, f32: bool) -> u64;
 
+    // The bits of the 16-bit float the text, a decimal number (`__is_decimal`), is nearest to,
+    // rounded once: a `bf16`'s for `bf16`, else an `f16`'s; infinite if too large.
+    #[intrinsic]
+    fn __half_bits(&self, bf16: bool) -> u16;
+
     // Its bytes, which are UTF-8 (`text.bytes.1`).
     #[intrinsic]
     fn as_bytes(&self) -> &[u8];
@@ -1143,6 +1148,30 @@ impl FromStr for f32 {
             return None;
         }
         let x = f32::from_bits(s.__float_bits(true).checked_to::<u32>()?);
+        if x.is_finite() { Some(x) } else { None }
+    }
+}
+
+// A decimal number, read to the nearest `f16`, rounded once; `None` for any other text, or one too
+// large for an `f16`.
+impl FromStr for f16 {
+    fn from_str(s: &str) -> Option<f16> {
+        if !__is_decimal(s) {
+            return None;
+        }
+        let x = f16::from_bits(s.__half_bits(false));
+        if x.is_finite() { Some(x) } else { None }
+    }
+}
+
+// A decimal number, read to the nearest `bf16`, rounded once; `None` for any other text, or one
+// too large for a `bf16`.
+impl FromStr for bf16 {
+    fn from_str(s: &str) -> Option<bf16> {
+        if !__is_decimal(s) {
+            return None;
+        }
+        let x = bf16::from_bits(s.__half_bits(true));
         if x.is_finite() { Some(x) } else { None }
     }
 }

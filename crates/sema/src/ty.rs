@@ -216,11 +216,15 @@ pub enum Num {
     Isize,
     /// `usize`: an unsigned integer as wide as a pointer (`num.types.2`).
     Usize,
+    /// `f16`: IEEE 754's binary16.
+    F16,
+    /// `bf16`: bfloat16, an `f32`'s top half.
+    Bf16,
 }
 
 impl Num {
     /// Every one, in order.
-    pub const ALL: [Num; 13] = [
+    pub const ALL: [Num; 15] = [
         Num::I8,
         Num::I16,
         Num::I32,
@@ -234,6 +238,8 @@ impl Num {
         Num::F64,
         Num::Isize,
         Num::Usize,
+        Num::F16,
+        Num::Bf16,
     ];
 
     /// How it is written.
@@ -252,6 +258,8 @@ impl Num {
             Num::F64 => "f64",
             Num::Isize => "isize",
             Num::Usize => "usize",
+            Num::F16 => "f16",
+            Num::Bf16 => "bf16",
         }
     }
 
@@ -260,9 +268,26 @@ impl Num {
         Num::ALL.into_iter().find(|n| n.name() == name)
     }
 
-    /// Whether it is `f32` or `f64`.
+    /// Whether it is a float: `f16`, `bf16`, `f32` or `f64`.
     pub fn is_float(self) -> bool {
-        matches!(self, Num::F32 | Num::F64)
+        matches!(self, Num::F16 | Num::Bf16 | Num::F32 | Num::F64)
+    }
+
+    /// Whether it is `f16` or `bf16`, a 16-bit float, whose arithmetic every runner does on
+    /// `f64`s, rounded back once.
+    pub fn is_half(self) -> bool {
+        matches!(self, Num::F16 | Num::Bf16)
+    }
+
+    /// For a float, how many bits its significand has, counting the one not stored: the widest
+    /// integer it holds every value of (`num.widen.1`).
+    pub fn significand(self) -> u32 {
+        match self {
+            Num::F16 => 11,
+            Num::Bf16 => 8,
+            Num::F32 => 24,
+            _ => 53,
+        }
     }
 
     /// Whether it is a signed integer.
@@ -280,7 +305,7 @@ impl Num {
     pub fn bits(self) -> u32 {
         match self {
             Num::I8 | Num::U8 => 8,
-            Num::I16 | Num::U16 => 16,
+            Num::I16 | Num::U16 | Num::F16 | Num::Bf16 => 16,
             Num::I32 | Num::U32 | Num::F32 => 32,
             Num::U64 | Num::F64 | Num::Isize | Num::Usize => 64,
             Num::I128 | Num::U128 => 128,
@@ -299,7 +324,7 @@ impl Num {
             Num::U32 => (0, u32::MAX.into()),
             Num::U64 | Num::Usize => (0, u64::MAX.into()),
             Num::Isize => (i64::MIN.into(), i64::MAX.into()),
-            Num::U128 | Num::F32 | Num::F64 => (0, i128::MAX),
+            Num::U128 | Num::F16 | Num::Bf16 | Num::F32 | Num::F64 => (0, i128::MAX),
         }
     }
 

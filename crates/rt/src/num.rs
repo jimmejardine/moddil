@@ -59,9 +59,9 @@ pub fn float_f32(name: &str, x: f32, y: f32) -> Option<f32> {
 }
 
 /// The sized number types, by their codes from 1: their bits, and whether each is signed or a
-/// float. `usize` and `isize` come last, so the others keep their codes; a pointer is 64 bits
-/// wide on every target of this edition (`num.types.2`).
-pub const NUMS: [(&str, u32, bool, bool); 13] = [
+/// float. `usize` and `isize`, then `f16` and `bf16`, come last, so the others keep their codes; a
+/// pointer is 64 bits wide on every target of this edition (`num.types.2`).
+pub const NUMS: [(&str, u32, bool, bool); 15] = [
     ("i8", 8, true, false),
     ("i16", 16, true, false),
     ("i32", 32, true, false),
@@ -75,6 +75,8 @@ pub const NUMS: [(&str, u32, bool, bool); 13] = [
     ("f64", 64, true, true),
     ("usize", 64, false, false),
     ("isize", 64, true, false),
+    ("f16", 16, true, true),
+    ("bf16", 16, true, true),
 ];
 
 /// The conversions, by number: `checked_to`, `truncate`, `wrap`, `saturate`.
@@ -99,6 +101,10 @@ impl N {
     }
     fn is_f32(self) -> bool {
         self.is_float() && self.bits() == 32
+    }
+    /// For `f16` or `bf16`: which.
+    fn half(self) -> Option<crate::half::Half> {
+        crate::half::Half::of_name(NUMS[self.0 as usize - 1].0)
     }
     fn is_u128(self) -> bool {
         !self.is_signed() && self.bits() == 128
@@ -144,18 +150,22 @@ fn int(n: N, v: i128) -> u128 {
     (v as u128) & mask(n)
 }
 
-/// The `f64` a float of type `n` holds (an `f32` widened exactly).
+/// The `f64` a float of type `n` holds (an `f32`, `f16` or `bf16` widened exactly).
 fn float(n: N, bits: u128) -> f64 {
-    if n.is_f32() {
+    if let Some(h) = n.half() {
+        crate::half::to_f64(h, bits as u16)
+    } else if n.is_f32() {
         f64::from(f32::from_bits(bits as u32))
     } else {
         f64::from_bits(bits as u64)
     }
 }
 
-/// The bits of float type `n` for `v`, rounded to `f32` if it is one.
+/// The bits of float type `n` for `v`, rounded to it if it is narrower than an `f64`.
 fn from_float(n: N, v: f64) -> u128 {
-    if n.is_f32() {
+    if let Some(h) = n.half() {
+        u128::from(crate::half::from_f64(h, v))
+    } else if n.is_f32() {
         u128::from((v as f32).to_bits())
     } else {
         u128::from(v.to_bits())
@@ -186,7 +196,7 @@ fn int_to(v: i128, to: Option<N>) -> Option<u128> {
         Some(n) if n.is_float() => {
             let f = v as f64;
             // Exact if it converts back to the same integer.
-            let back = if n.is_f32() { f64::from(f as f32) } else { f };
+            let back = float(n, from_float(n, f));
             (back.is_finite() && back as i128 == v && back == v as f64).then(|| from_float(n, f))
         }
         Some(n) => {
@@ -218,7 +228,7 @@ pub fn convert(how: &str, from: u32, bits: u128, to: u32) -> Option<u128> {
             },
             Exact::Float(f) => match to {
                 Some(n) if n.is_float() => {
-                    let back = if n.is_f32() { f64::from(f as f32) } else { f };
+                    let back = float(n, from_float(n, f));
                     (back == f || f.is_nan()).then(|| from_float(n, f))
                 }
                 _ => {
@@ -256,7 +266,9 @@ pub fn text(code: u32, bits: u128) -> String {
     match N::of(code) {
         None => (bits as u64 as i64).to_string(),
         Some(n) if n.is_float() => {
-            if n.is_f32() {
+            if let Some(h) = n.half() {
+                crate::half::text(h, bits as u16)
+            } else if n.is_f32() {
                 format!("{:?}", f32::from_bits(bits as u32))
             } else {
                 format!("{:?}", f64::from_bits(bits as u64))
@@ -275,6 +287,19 @@ pub fn float_bits(f32: bool, text: &str) -> u64 {
         text.parse::<f32>().map_or(0, |x| u64::from(x.to_bits()))
     } else {
         text.parse::<f64>().map_or(0, f64::to_bits)
+    }
+}
+
+/// The bits of the float of type code `code` that the decimal number `text` is nearest to,
+/// correctly rounded (`text.fromstr.1`), as [`float_bits`] gives an `f32`'s or `f64`'s.
+pub fn float_bits_of(code: u32, text: &str) -> u128 {
+    match N::of(code) {
+        Some(n) if n.half().is_some() => u128::from(crate::half::from_decimal(
+            n.half().expect("a 16-bit float"),
+            text,
+        )),
+        Some(n) => u128::from(float_bits(n.is_f32(), text)),
+        None => 0,
     }
 }
 
@@ -303,6 +328,35 @@ pub fn exp_text(f32: bool, bits: u64, digits: Option<usize>, upper: bool) -> Str
         (None, false) => format!("{x:e}"),
     };
     if upper { s.replace('e', "E") } else { s }
+}
+
+/// [`fixed_text`] and [`exp_text`] for a float of any type, by its code: an `f16`'s or `bf16`'s
+/// value is an `f64`'s exactly, written as one, and in exponent form with as many digits as it
+/// needs, its own shortest ones (`expr.fmt.spec.3`, `expr.fmt.spec.5`).
+pub fn float_text_of(code: u32, bits: u128, digits: Option<usize>, exp: Option<bool>) -> String {
+    let Some(n) = N::of(code) else {
+        return String::new();
+    };
+    let Some(h) = n.half() else {
+        return match exp {
+            None => fixed_text(n.is_f32(), bits as u64, digits.unwrap_or(0)),
+            Some(upper) => exp_text(n.is_f32(), bits as u64, digits, upper),
+        };
+    };
+    let x = crate::half::to_f64(h, bits as u16);
+    match exp {
+        None => format!("{:.*}", digits.unwrap_or(0), x),
+        Some(upper) => {
+            let s = match digits {
+                Some(d) => format!("{x:.d$e}"),
+                None => {
+                    let y: f64 = crate::half::text(h, bits as u16).parse().unwrap_or(x);
+                    format!("{y:e}")
+                }
+            };
+            if upper { s.replace('e', "E") } else { s }
+        }
+    }
 }
 
 /// The code of the number type named `name` (`int`, `i8`, …).

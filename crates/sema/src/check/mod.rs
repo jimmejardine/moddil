@@ -1544,7 +1544,8 @@ impl Checker<'_> {
 
 /// Whether a value of number type `from` converts to number type `to` implicitly: `to` holds
 /// every value of `from` exactly (`num.widen.1`). `i32` to `int`, `u8` to `u32`, `u32` to
-/// `int`, `f32` to `f64`, and the integers of up to 32 bits (24 for `f32`) to the floats. A
+/// `int`, `f32` to `f64`, `f16` and `bf16` to both, and the integers of up to 32 bits to `f64`, 16
+/// to `f32` and 8 to `f16` and `bf16`. A
 /// widening to or from `usize` or `isize` holds whatever a pointer's width, 32 or 64 bits: `u32`
 /// to `usize` and `usize` to `u64` widen, `u64` to `usize` does not.
 pub(crate) fn widens(from: &Ty, to: &Ty) -> bool {
@@ -1565,20 +1566,21 @@ pub(crate) fn widens(from: &Ty, to: &Ty) -> bool {
     let shape = |n: Option<Num>, ptr: u32| match n {
         None => (true, 64u32, false),
         Some(n) if n.is_pointer_sized() => (n.is_signed(), ptr, false),
-        Some(n) => (n.is_signed() || n.is_float(), n.bits(), n.is_float()),
+        // A float's width here is its significand's: `f16` and `bf16` both widen to `f32`, and
+        // neither to the other.
+        Some(n) if n.is_float() => (true, n.significand(), true),
+        Some(n) => (n.is_signed(), n.bits(), false),
     };
     let holds = |ptr: u32| {
         let ((sa, wa, fa), (sb, wb, fb)) = (shape(a, ptr), shape(b, ptr));
         match (fa, fb) {
-            // Float to float: `f32` to `f64`.
+            // Float to float: `f32` to `f64`, and `f16` and `bf16` to both; a wider
+            // significand has a wider exponent too.
             (true, true) => wa < wb,
             (true, false) => false,
-            // Integer to float: exact if the mantissa holds every value (24 bits for `f32`,
-            // 53 for `f64`, counting the sign).
-            (false, true) => {
-                let mantissa = if wb == 32 { 24 } else { 53 };
-                wa < mantissa
-            }
+            // Integer to float: exact if the significand holds every value (8 bits for `f16`
+            // and `bf16`, 16 for `f32`, 32 for `f64`).
+            (false, true) => wa <= wb,
             // Integer to integer: signed to signed and unsigned to unsigned at least as wide
             // (two types of one width are one of them pointer-sized), unsigned to strictly
             // wider signed.

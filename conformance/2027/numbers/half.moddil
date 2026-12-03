@@ -1,0 +1,123 @@
+// covers: num.types.1, num.lit.1, num.widen.1, num.convert.1, num.float.1, num.float.fn.1, num.float.bits.1, num.float.half.1
+
+fn third(x: f16) -> f16 {
+    x / 3.0
+}
+
+test "f16 arithmetic is rounded once" {
+    let a: f16 = 0.1;
+    let b: f16 = 0.2;
+    a + b  // => 0.2998
+    ;
+    a  // => 0.1
+    ;
+    third(1.0)  // => 0.3333
+    ;
+    let three: f16 = 3.0;
+    three / a  // => 30.0
+    ;
+    -a  // => -0.1
+}
+
+test "bf16 arithmetic is rounded once" {
+    let a: bf16 = 0.1;
+    let b: bf16 = 0.2;
+    a + b  // => 0.3
+    ;
+    let one: bf16 = 1.0;
+    one / 3.0  // => 0.334
+    ;
+    let big: bf16 = 1e30;
+    big  // => 1e30
+}
+
+test "past the greatest is infinite" {
+    let big: f16 = 65504.0;
+    // The shortest decimal that reads back to 65504, the greatest `f16`.
+    big  // => 65500.0
+    ;
+    big * 2.0  // => inf
+    ;
+    let tiny: f16 = 1e-7;
+    tiny  // => 1e-7
+}
+
+test "comparisons" {
+    let a: f16 = 0.1;
+    let b: f16 = 0.2;
+    a < b  // => true
+    ;
+    a == a  // => true
+    ;
+    let z: f16 = 0.0;
+    let n = z / z;
+    n == n  // => false
+}
+
+test "they widen to f32 and f64, and small integers to them" {
+    let a: f16 = 0.1;
+    let w: f32 = a;
+    w  // => 0.099975586
+    ;
+    let d: f64 = a;
+    d  // => 0.0999755859375
+    ;
+    let k: u8 = 200;
+    let h: f16 = k;
+    h  // => 200.0
+    ;
+    let g: bf16 = k;
+    g  // => 200.0
+}
+
+test "conversions are exact or fail" {
+    300.to::<f16>()?  // => 300.0
+    ;
+    2049.checked_to::<f16>()  // => None
+    ;
+    let x: f64 = 0.5;
+    x.to::<bf16>()?  // => 0.5
+    ;
+    let a: f16 = 2.5;
+    a.checked_to::<int>()  // => None
+    ;
+    a.round::<int>(Round::NearestEven)?  // => 2
+}
+
+test "bits" {
+    let a: f16 = 1.0;
+    a.to_bits()  // => 15360
+    ;
+    f16::from_bits(15360)  // => 1.0
+    ;
+    let b: bf16 = 1.0;
+    b.to_bits()  // => 16256
+    ;
+    let neg: f16 = -0.0;
+    neg.total_cmp(&0.0)  // => Ordering::Less
+}
+
+test "the float functions, on f64s, rounded once" {
+    let two: f16 = 2.0;
+    two.sqrt()  // => 1.414
+    ;
+    let x: f16 = 1.5;
+    x.floor()  // => 1.0
+    ;
+    x.max(4.0)  // => 4.0
+    ;
+    x.powi(2)  // => 2.25
+    ;
+    x.is_finite()  // => true
+}
+
+test "text" {
+    let a: f16 = 0.1;
+    let b: f16 = 0.2;
+    let c = a + b;
+    fmt"{c} {c:.3} {a:e}"  // => "0.2998 0.300 1e-1"
+    ;
+    f16::from_str("2.5")  // => Some(2.5)
+    ;
+    bf16::from_str("0.1")  // => Some(0.1)
+}

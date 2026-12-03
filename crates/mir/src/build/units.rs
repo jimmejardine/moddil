@@ -155,6 +155,14 @@ fn constant(ty: &Ty, f: Factor) -> Const {
     match ty {
         Ty::Num(Num::F32) => Const::Num(Num::F32, u128::from((f.to_f64() as f32).to_bits())),
         Ty::Num(Num::F64) => Const::Num(Num::F64, u128::from(f.to_f64().to_bits())),
+        Ty::Num(n @ (Num::F16 | Num::Bf16)) => {
+            let h = if *n == Num::F16 {
+                crate::half::Half::F16
+            } else {
+                crate::half::Half::Bf16
+            };
+            Const::Num(*n, u128::from(crate::half::from_f64(h, f.to_f64())))
+        }
         Ty::Num(n) => {
             let v = f.as_int().unwrap_or(0);
             let mask = if n.bits() == 128 {

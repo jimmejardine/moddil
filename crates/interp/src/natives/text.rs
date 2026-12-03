@@ -75,6 +75,12 @@ impl Natives<'_> {
                 let bits = moddil_mir::float_bits(f32, &text(stack, 0));
                 Value::Num(moddil_sema::Num::U64, u128::from(bits))
             }
+            // The bits of the 16-bit float a decimal number is nearest to (`text.fromstr.1`).
+            (Ty::Str, "__half_bits") => {
+                let bf16 = matches!(arg(stack, 1), Value::Bool(true));
+                let bits = moddil_mir::half_bits(bf16, &text(stack, 0));
+                Value::Num(moddil_sema::Num::U16, u128::from(bits))
+            }
             (Ty::Str, "char_at_byte") => {
                 let at = arg(stack, 1).as_int();
                 let s = text(stack, 0);

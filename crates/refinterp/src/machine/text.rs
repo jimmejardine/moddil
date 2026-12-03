@@ -548,6 +548,17 @@ impl Machine<'_> {
                 radix_text(&value, spec.radix.expect("a base"), spec.prefix)
             }
             // A float in exponent form (`expr.fmt.spec.5`).
+            // A 16-bit float's value is an `f64`'s exactly; with as many digits as it needs,
+            // its own shortest ones.
+            (Value::Num(k, bits), digits) if spec.exponent.is_some() && k.half().is_some() => {
+                let bf = k.half().expect("a 16-bit float");
+                let x = crate::half::to_f64(bf, *bits as u16);
+                let x = match digits {
+                    Some(_) => x,
+                    None => crate::half::text(bf, *bits as u16).parse().unwrap_or(x),
+                };
+                exp_text(false, x.to_bits(), digits, spec.exponent == Some(true))
+            }
             (Value::Num(k, bits), digits) if spec.exponent.is_some() => exp_text(
                 *k == crate::num::Kind::F32,
                 *bits as u64,
@@ -560,7 +571,9 @@ impl Machine<'_> {
             }
             (Value::Num(k, bits), Some(digits)) if k.is_float() => {
                 let digits = digits as usize;
-                if *k == crate::num::Kind::F32 {
+                if let Some(bf) = k.half() {
+                    format!("{:.*}", digits, crate::half::to_f64(bf, *bits as u16))
+                } else if *k == crate::num::Kind::F32 {
                     format!("{:.*}", digits, f32::from_bits(*bits as u32))
                 } else {
                     format!("{:.*}", digits, f64::from_bits(*bits as u64))
@@ -734,17 +747,26 @@ impl Machine<'_> {
                 use crate::num::Kind;
                 let to = match (k, name.as_str()) {
                     (Kind::F32, "to_bits") => Kind::U32,
+                    (Kind::F16 | Kind::Bf16, "to_bits") => Kind::U16,
                     (_, "to_bits") => Kind::U64,
                     (k, _) => *k,
                 };
                 let from = match (k, name.as_str()) {
                     (k, "to_bits") => *k,
                     (Kind::F32, _) => Kind::U32,
+                    (Kind::F16 | Kind::Bf16, _) => Kind::U16,
                     _ => Kind::U64,
                 };
                 match crate::num::as_kind(self.target(args[0].clone()), from) {
                     Value::Num(_, bits) => Value::Num(to, bits),
                     other => unreachable!("a number: {other:?}"),
+                }
+            }
+            // The 16-bit float nearest an `f64` (`num.float.fn.1`).
+            (Head::Num(k), "__nearest") => {
+                match crate::num::as_kind(self.target(args[0].clone()), crate::num::Kind::F64) {
+                    Value::Num(_, bits) => crate::num::float_value(*k, f64::from_bits(bits as u64)),
+                    other => unreachable!("an `f64`: {other:?}"),
                 }
             }
             // The float functions (`num.float.fn.1`).
@@ -881,6 +903,12 @@ impl Machine<'_> {
                     t.parse::<f64>().map_or(0, f64::to_bits)
                 };
                 Value::Num(crate::num::Kind::U64, u128::from(bits))
+            }
+            // The bits of the 16-bit float a decimal number is nearest to (`text.fromstr.1`).
+            (Head::Str, "__half_bits") => {
+                let bf = matches!(self.target(args[1].clone()), Value::Bool(true));
+                let bits = crate::half::parse(bf, &text(self, 0));
+                Value::Num(crate::num::Kind::U16, u128::from(bits))
             }
             (Head::Str, "char_at_byte") => {
                 let Value::Int(at) = self.target(args[1].clone()) else {

@@ -199,3 +199,311 @@ impl f64 {
         if self < lo { lo } else if self > hi { hi } else { self }
     }
 }
+
+// `f16`'s float functions (`num.float.fn.1`): done on `f64`s, which hold every `f16` exactly,
+// and rounded back once.
+impl f16 {
+    // The nearest value to `x`, a tie to the even one; past the greatest, an infinity.
+    #[intrinsic]
+    fn __nearest(x: f64) -> f16;
+
+    fn sqrt(self) -> f16 {
+        let x: f64 = self;
+        f16::__nearest(x.sqrt())
+    }
+
+    fn sin(self) -> f16 {
+        let x: f64 = self;
+        f16::__nearest(x.sin())
+    }
+
+    fn cos(self) -> f16 {
+        let x: f64 = self;
+        f16::__nearest(x.cos())
+    }
+
+    fn tan(self) -> f16 {
+        let x: f64 = self;
+        f16::__nearest(x.tan())
+    }
+
+    fn asin(self) -> f16 {
+        let x: f64 = self;
+        f16::__nearest(x.asin())
+    }
+
+    fn acos(self) -> f16 {
+        let x: f64 = self;
+        f16::__nearest(x.acos())
+    }
+
+    fn atan(self) -> f16 {
+        let x: f64 = self;
+        f16::__nearest(x.atan())
+    }
+
+    fn exp(self) -> f16 {
+        let x: f64 = self;
+        f16::__nearest(x.exp())
+    }
+
+    fn ln(self) -> f16 {
+        let x: f64 = self;
+        f16::__nearest(x.ln())
+    }
+
+    fn log2(self) -> f16 {
+        let x: f64 = self;
+        f16::__nearest(x.log2())
+    }
+
+    fn log10(self) -> f16 {
+        let x: f64 = self;
+        f16::__nearest(x.log10())
+    }
+
+    fn abs(self) -> f16 {
+        let x: f64 = self;
+        f16::__nearest(x.abs())
+    }
+
+    fn floor(self) -> f16 {
+        let x: f64 = self;
+        f16::__nearest(x.floor())
+    }
+
+    fn ceil(self) -> f16 {
+        let x: f64 = self;
+        f16::__nearest(x.ceil())
+    }
+
+    fn trunc(self) -> f16 {
+        let x: f64 = self;
+        f16::__nearest(x.trunc())
+    }
+
+    fn atan2(self, x: f16) -> f16 {
+        let x: f64 = self;
+        let y: f64 = x;
+        f16::__nearest(x.atan2(y))
+    }
+
+    fn powf(self, n: f16) -> f16 {
+        let x: f64 = self;
+        let y: f64 = n;
+        f16::__nearest(x.powf(y))
+    }
+
+    fn min(self, other: f16) -> f16 {
+        let x: f64 = self;
+        let y: f64 = other;
+        f16::__nearest(x.min(y))
+    }
+
+    fn max(self, other: f16) -> f16 {
+        let x: f64 = self;
+        let y: f64 = other;
+        f16::__nearest(x.max(y))
+    }
+
+    fn is_nan(self) -> bool {
+        let x: f64 = self;
+        x.is_nan()
+    }
+
+    fn is_finite(self) -> bool {
+        let x: f64 = self;
+        x.is_finite()
+    }
+
+    // Its bits (`num.float.bits.1`), and the float with bits `b`.
+    #[intrinsic]
+    fn to_bits(self) -> u16;
+    #[intrinsic]
+    fn from_bits(b: u16) -> f16;
+
+    // IEEE 754's total order (`num.float.bits.1`), as `f32`'s.
+    fn total_cmp(&self, other: &f16) -> Ordering {
+        let a = self.to_bits().wrap::<i16>();
+        let b = other.to_bits().wrap::<i16>();
+        let a = a ^ ((a >> 15).wrap::<u16>() >> 1).wrap::<i16>();
+        let b = b ^ ((b >> 15).wrap::<u16>() >> 1).wrap::<i16>();
+        a.cmp(&b)
+    }
+
+    // `self` raised to the whole number `n`, on `f64`s, rounded once.
+    fn powi(self, n: int) -> f16 {
+        let x: f64 = self;
+        f16::__nearest(x.powi(n))
+    }
+
+    // The part after the point: `self - self.trunc()`, which is exact.
+    fn fract(self) -> f16 {
+        self - self.trunc()
+    }
+
+    // The whole number `mode` rounds `self` to, as a `T` (`num.round.1`): as an `f64` rounds it.
+    fn round<T: Number>(self, mode: Round) -> T with fail(RangeError) {
+        let x: f64 = self;
+        x.round::<T>(mode)?
+    }
+
+    // `self`, or `lo` if it is below, or `hi` if it is above.
+    fn clamp(self, lo: f16, hi: f16) -> f16 {
+        if self < lo { lo } else if self > hi { hi } else { self }
+    }
+}
+
+// `bf16`'s float functions (`num.float.fn.1`): done on `f64`s, which hold every `bf16` exactly,
+// and rounded back once.
+impl bf16 {
+    // The nearest value to `x`, a tie to the even one; past the greatest, an infinity.
+    #[intrinsic]
+    fn __nearest(x: f64) -> bf16;
+
+    fn sqrt(self) -> bf16 {
+        let x: f64 = self;
+        bf16::__nearest(x.sqrt())
+    }
+
+    fn sin(self) -> bf16 {
+        let x: f64 = self;
+        bf16::__nearest(x.sin())
+    }
+
+    fn cos(self) -> bf16 {
+        let x: f64 = self;
+        bf16::__nearest(x.cos())
+    }
+
+    fn tan(self) -> bf16 {
+        let x: f64 = self;
+        bf16::__nearest(x.tan())
+    }
+
+    fn asin(self) -> bf16 {
+        let x: f64 = self;
+        bf16::__nearest(x.asin())
+    }
+
+    fn acos(self) -> bf16 {
+        let x: f64 = self;
+        bf16::__nearest(x.acos())
+    }
+
+    fn atan(self) -> bf16 {
+        let x: f64 = self;
+        bf16::__nearest(x.atan())
+    }
+
+    fn exp(self) -> bf16 {
+        let x: f64 = self;
+        bf16::__nearest(x.exp())
+    }
+
+    fn ln(self) -> bf16 {
+        let x: f64 = self;
+        bf16::__nearest(x.ln())
+    }
+
+    fn log2(self) -> bf16 {
+        let x: f64 = self;
+        bf16::__nearest(x.log2())
+    }
+
+    fn log10(self) -> bf16 {
+        let x: f64 = self;
+        bf16::__nearest(x.log10())
+    }
+
+    fn abs(self) -> bf16 {
+        let x: f64 = self;
+        bf16::__nearest(x.abs())
+    }
+
+    fn floor(self) -> bf16 {
+        let x: f64 = self;
+        bf16::__nearest(x.floor())
+    }
+
+    fn ceil(self) -> bf16 {
+        let x: f64 = self;
+        bf16::__nearest(x.ceil())
+    }
+
+    fn trunc(self) -> bf16 {
+        let x: f64 = self;
+        bf16::__nearest(x.trunc())
+    }
+
+    fn atan2(self, x: bf16) -> bf16 {
+        let x: f64 = self;
+        let y: f64 = x;
+        bf16::__nearest(x.atan2(y))
+    }
+
+    fn powf(self, n: bf16) -> bf16 {
+        let x: f64 = self;
+        let y: f64 = n;
+        bf16::__nearest(x.powf(y))
+    }
+
+    fn min(self, other: bf16) -> bf16 {
+        let x: f64 = self;
+        let y: f64 = other;
+        bf16::__nearest(x.min(y))
+    }
+
+    fn max(self, other: bf16) -> bf16 {
+        let x: f64 = self;
+        let y: f64 = other;
+        bf16::__nearest(x.max(y))
+    }
+
+    fn is_nan(self) -> bool {
+        let x: f64 = self;
+        x.is_nan()
+    }
+
+    fn is_finite(self) -> bool {
+        let x: f64 = self;
+        x.is_finite()
+    }
+
+    // Its bits (`num.float.bits.1`), and the float with bits `b`.
+    #[intrinsic]
+    fn to_bits(self) -> u16;
+    #[intrinsic]
+    fn from_bits(b: u16) -> bf16;
+
+    // IEEE 754's total order (`num.float.bits.1`), as `f32`'s.
+    fn total_cmp(&self, other: &bf16) -> Ordering {
+        let a = self.to_bits().wrap::<i16>();
+        let b = other.to_bits().wrap::<i16>();
+        let a = a ^ ((a >> 15).wrap::<u16>() >> 1).wrap::<i16>();
+        let b = b ^ ((b >> 15).wrap::<u16>() >> 1).wrap::<i16>();
+        a.cmp(&b)
+    }
+
+    // `self` raised to the whole number `n`, on `f64`s, rounded once.
+    fn powi(self, n: int) -> bf16 {
+        let x: f64 = self;
+        bf16::__nearest(x.powi(n))
+    }
+
+    // The part after the point: `self - self.trunc()`, which is exact.
+    fn fract(self) -> bf16 {
+        self - self.trunc()
+    }
+
+    // The whole number `mode` rounds `self` to, as a `T` (`num.round.1`): as an `f64` rounds it.
+    fn round<T: Number>(self, mode: Round) -> T with fail(RangeError) {
+        let x: f64 = self;
+        x.round::<T>(mode)?
+    }
+
+    // `self`, or `lo` if it is below, or `hi` if it is above.
+    fn clamp(self, lo: bf16, hi: bf16) -> bf16 {
+        if self < lo { lo } else if self > hi { hi } else { self }
+    }
+}

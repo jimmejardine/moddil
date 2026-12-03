@@ -699,7 +699,8 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 #[cfg(test)]
 mod tests;
 
-pub use convert::{convert, exp_text, fixed_text, float_bits, num_code, num_text};
+pub use convert::{convert, exp_text, fixed_text, float_bits, half_bits, num_code, num_text};
+pub use moddil_rt::half;
 pub use moddil_rt::num::{float_f32, float_f64};
 
 /// The runtime's operation a built-in function of the prelude stands for, as the runtimes
@@ -797,6 +798,8 @@ pub fn int_const(t: &Ty, v: moddil_syntax::ast::IntValue) -> Const {
     match t {
         Ty::Num(Num::F32) => Const::Num(Num::F32, u128::from((v.as_f64() as f32).to_bits())),
         Ty::Num(Num::F64) => Const::Num(Num::F64, u128::from(v.as_f64().to_bits())),
+        // A 16-bit float: the integer rounded once, from its digits.
+        Ty::Num(n) if n.is_float() => float_const(t, &v.to_string()),
         Ty::Num(n) => {
             let mask = if n.bits() == 128 {
                 u128::MAX
@@ -816,6 +819,14 @@ pub fn float_const(t: &Ty, text: &str) -> Const {
         Ty::Num(Num::F32) => {
             let v: f32 = text.parse().unwrap_or(f32::NAN);
             Const::Num(Num::F32, u128::from(v.to_bits()))
+        }
+        Ty::Num(n @ (Num::F16 | Num::Bf16)) => {
+            let h = if *n == Num::F16 {
+                half::Half::F16
+            } else {
+                half::Half::Bf16
+            };
+            Const::Num(*n, u128::from(half::from_decimal(h, text)))
         }
         _ => {
             let v: f64 = text.parse().unwrap_or(f64::NAN);

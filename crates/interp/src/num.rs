@@ -32,16 +32,31 @@ pub(crate) fn int(n: Num, v: i128) -> Value {
     Value::Num(n, (v as u128) & mask(n))
 }
 
-/// The `f64` a float value holds (an `f32` widened exactly).
+/// For `f16` or `bf16`: which 16-bit float, as the runtime knows them.
+pub(crate) fn half(n: Num) -> Option<moddil_mir::half::Half> {
+    match n {
+        Num::F16 => Some(moddil_mir::half::Half::F16),
+        Num::Bf16 => Some(moddil_mir::half::Half::Bf16),
+        _ => None,
+    }
+}
+
+/// The `f64` a float value holds (an `f32`, `f16` or `bf16` widened exactly).
 pub(crate) fn float(n: Num, bits: u128) -> f64 {
+    if let Some(h) = half(n) {
+        return moddil_mir::half::to_f64(h, bits as u16);
+    }
     match n {
         Num::F32 => f64::from(f32::from_bits(bits as u32)),
         _ => f64::from_bits(bits as u64),
     }
 }
 
-/// The value of float type `n` for `v`, rounded to `f32` if it is one.
+/// The value of float type `n` for `v`, rounded to it if it is narrower than an `f64`.
 pub(crate) fn from_float(n: Num, v: f64) -> Value {
+    if let Some(h) = half(n) {
+        return Value::Num(n, u128::from(moddil_mir::half::from_f64(h, v)));
+    }
     match n {
         Num::F32 => Value::Num(n, u128::from((v as f32).to_bits())),
         _ => Value::Num(n, u128::from(v.to_bits())),
@@ -91,6 +106,13 @@ pub(crate) fn binary(op: BinOp, n: Num, a: u128, b: u128) -> Value {
     match n {
         Num::F32 => return f32_op(op, f32::from_bits(a as u32), f32::from_bits(b as u32)),
         Num::F64 => return f64_op(op, f64::from_bits(a as u64), f64::from_bits(b as u64)),
+        // A 16-bit float's, on the `f64`s it is, rounded once.
+        n if n.is_half() => {
+            return match f64_op(op, float(n, a), float(n, b)) {
+                Value::Num(_, r) => from_float(n, f64::from_bits(r as u64)),
+                v => v,
+            };
+        }
         _ => {}
     }
     // Comparisons, by the type's order.
@@ -211,6 +233,7 @@ pub(crate) fn unary(op: UnOp, n: Num, a: u128) -> Value {
     match (op, n) {
         (UnOp::Neg, Num::F32) => Value::Num(n, u128::from((-f32::from_bits(a as u32)).to_bits())),
         (UnOp::Neg, Num::F64) => Value::Num(n, u128::from((-f64::from_bits(a as u64)).to_bits())),
+        (UnOp::Neg, Num::F16 | Num::Bf16) => Value::Num(n, a ^ 0x8000),
         (UnOp::Neg, _) => int(n, signed(n, a).wrapping_neg()),
         (UnOp::Not, _) => Value::Num(n, !a & mask(n)),
     }
@@ -226,6 +249,7 @@ pub(crate) fn text(n: Num, bits: u128) -> String {
     match n {
         Num::F32 => format!("{:?}", f32::from_bits(bits as u32)),
         Num::F64 => format!("{:?}", f64::from_bits(bits as u64)),
+        n if n.is_half() => moddil_mir::num_text(n, bits),
         n if n.is_signed() => signed(n, bits).to_string(),
         _ => bits.to_string(),
     }

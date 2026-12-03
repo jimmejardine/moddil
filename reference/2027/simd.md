@@ -14,7 +14,7 @@ them, with the same results (`specs/numerics.md`, `specs/determinism.md`). Both 
 prelude ([`simd.moddil`](prelude/simd.moddil)).
 
 **simd.type.1** `Simd<T, N>` is a struct of one field, `lanes: [T; N]`. `T` is a number type of
-at most 64 bits (`int`, `i8` to `i64`, `u8` to `u64`, `f32`, `f64`), and `N` is from 1 to 64
+at most 64 bits but `f16` and `bf16` (`int`, `i8` to `i64`, `u8` to `u64`, `f32`, `f64`), and `N` is from 1 to 64
 (E0230 otherwise). It is `Copy` while its lanes fit the copy limit, as an array is. A GPU kernel
 may not use a `Simd` (E0221).
 

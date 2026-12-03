@@ -107,9 +107,6 @@ runners; M each)
     (`alloc.self.1`), not the one below it in the stack: popping and re-pushing breaks when the
     buffer's allocator is not the innermost one.
 
-**P30. `f16` and `bf16`** (`crates/sema`, `crates/mir`, the runners; L)
-- `f16` and `bf16` as built-in floats, with conversions, on every runner.
-
 **P31. Arbitrary integer widths** (`crates/sema`, `crates/mir`, the runners; L)
 - `uN` and `iN` (`numerics.md`): stored in the next standard size, packed to their bits only in a
   `#[repr(packed)]` struct, with overflow traps at the width, and a lint for an odd width outside
@@ -296,8 +293,9 @@ way, not checked by the compiler ([`examples/hft-platform.md`](examples/hft-plat
 each)
 - Units in wire contracts across tiers (`units.md`: Across tiers), with P65's data contracts:
   serde writes a quantity as its number today.
-- Exact decimal unit literals for `Fixed` (`101.2550[USD]`, P30): a `Fixed` takes its unit by
-  `with_unit` today.
+- Exact decimal unit literals for `Fixed` (`101.2550[USD]`): a decimal literal makes a `Fixed`
+  exactly (`num.lit.3`), but a unit literal's number is not made by `FromDecimalLiteral`, so a
+  `Fixed` takes its unit by `with_unit` today.
 - Exchange rates (`Fixed<6>[EUR/USD] * Fixed<4>[USD]`): a `Fixed` `*` across scales as an
   operator (`Fixed::mul_exact` gives `Fixed<{S + T}>` now), and generic `Mul`/`Div` on
   quantities whose base is not a number.

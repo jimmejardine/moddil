@@ -20,6 +20,7 @@ mod allocs;
 mod baton;
 #[cfg(not(target_arch = "wasm32"))]
 mod executors;
+pub mod half;
 mod hash;
 pub mod host;
 pub mod num;
@@ -455,6 +456,34 @@ pub extern "C" fn float_bits(ptr: *const u8, len: u64, f32: u8) -> u64 {
     num::float_bits(f32 != 0, text(ptr, len))
 }
 
+/// The bits of the 16-bit float the text is nearest to, rounded once: a `bf16`'s if `bf16` is
+/// not 0, else an `f16`'s (`half::from_decimal`).
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_half_bits")]
+pub extern "C" fn half_bits(ptr: *const u8, len: u64, bf16: u8) -> u32 {
+    let h = if bf16 != 0 {
+        half::Half::Bf16
+    } else {
+        half::Half::F16
+    };
+    u32::from(half::from_decimal(h, text(ptr, len)))
+}
+
+/// A 16-bit float (`f16` for `kind` 0, `bf16` for 1) with bits `bits` as the `f64` it is,
+/// exactly: native code does their arithmetic on `f64`s (`half`).
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_half_to_f64")]
+pub extern "C" fn half_to_f64(kind: u32, bits: u32) -> f64 {
+    half::to_f64(half::Half::of_code(kind), bits as u16)
+}
+
+/// The bits of the 16-bit float (`f16` for `kind` 0, `bf16` for 1) nearest `x`, rounded once.
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_half_from_f64")]
+pub extern "C" fn half_from_f64(kind: u32, x: f64) -> u32 {
+    u32::from(half::from_f64(half::Half::of_code(kind), x))
+}
+
 /// Whether bytes `a` to `b` of the text are text: in range, in order, on character boundaries.
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_is_between")]
@@ -647,6 +676,9 @@ pub fn symbols() -> Vec<(&'static str, *const u8)> {
         ("moddil_rt_float_fn_f32", float_fn_f32 as *const u8),
         ("moddil_rt_char_at_byte", char_at_byte as *const u8),
         ("moddil_rt_float_bits", float_bits as *const u8),
+        ("moddil_rt_half_bits", half_bits as *const u8),
+        ("moddil_rt_half_to_f64", half_to_f64 as *const u8),
+        ("moddil_rt_half_from_f64", half_from_f64 as *const u8),
         ("moddil_rt_is_between", is_between as *const u8),
         ("moddil_rt_str_cmp", str_cmp as *const u8),
         ("moddil_rt_char_is", char_is as *const u8),

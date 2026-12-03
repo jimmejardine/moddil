@@ -16,7 +16,8 @@ The sized integers and the floats ([`specs/numerics.md`](../../specs/numerics.md
 **num.types.1** The integer types are `i8`, `i16`, `i32`, `i64` (which is `int`) and `i128`,
 signed two's-complement, and `u8`, `u16`, `u32`, `u64` and `u128`, unsigned; each has the width
 its name says on every target. The float types are `f32` and `f64`, IEEE 754's binary32 and
-binary64. Each is `Copy`, and has `Clone`, `PartialEq`, `PartialOrd`, `Display`, `Debug` and
+binary64, and the 16-bit `f16`, IEEE 754's binary16, and `bf16`, bfloat16 (an `f32`'s top half:
+its exponent, with 7 bits of fraction) (**num.float.half.1**). Each is `Copy`, and has `Clone`, `PartialEq`, `PartialOrd`, `Display`, `Debug` and
 `Default` (zero); the integers are also `Eq` and `Ord`, the floats not, as NaN is unordered.
 
 **num.types.2** `usize` (unsigned) and `isize` (signed) are integers as wide as a pointer on the
@@ -79,8 +80,9 @@ overflow.
 
 **num.widen.1** A number converts implicitly where a number of another type is expected only if
 that type holds every value of its own exactly: a signed integer to a wider signed one, an unsigned
-integer to a wider unsigned or a strictly wider signed one, `f32` to `f64`, and an integer to a
-float whose significand holds it (up to 16 bits for `f32`, 32 for `f64`). A conversion to or from
+integer to a wider unsigned or a strictly wider signed one, `f32` to `f64`, `f16` and `bf16` to
+`f32` and `f64` (but neither to the other), and an integer to a float whose significand holds it
+(up to 8 bits for `f16` and `bf16`, 16 for `f32`, 32 for `f64`). A conversion to or from
 `usize` or `isize` is implicit only if it holds whatever a pointer's width, 32 or 64 bits: `u8`,
 `u16` and `u32` to `usize`, `usize` to `u64`, `u128` and `i128`; `i8`, `i16`, `i32`, `u8` and
 `u16` to `isize`, and `isize` to `int` and `i128`. So `u64` to `usize`, `int` to `isize`,
@@ -109,7 +111,16 @@ infinities fail.
 machine; `sqrt` is correctly rounded, as IEEE 754 requires, and the others are within an ulp or so,
 until correctly rounded ones replace them.
 
+**num.float.half.1** `f16` and `bf16` have what the other floats do: the arithmetic and
+comparisons (**num.ops.1**), literals rounded once (**num.lit.1**), the conversions
+(**num.convert.1**), **num.round.1**, text (**num.float.1**, so `65504.0`, the greatest `f16`, is
+written `65500.0`, the shortest decimal that reads back to it) and reading from text
+(`text.fromstr.1`). Each value is an `f64` exactly, and each operation's result is the exact one
+rounded once to the type, so `+ - * /` and `sqrt` are correctly rounded, as IEEE 754 requires; the
+other float functions (**num.float.fn.1**) are the `f64`'s, rounded to the type. A 16-bit float is
+not one of C's types (**ffi.types.1**) nor a `Simd`'s lane (**simd.type.1**).
+
 **num.float.bits.1** `x.to_bits()` is an `f32`'s IEEE 754 bits as a `u32` (an `f64`'s as a
-`u64`), and `f32::from_bits(b)` the float with bits `b`: a NaN's payload and sign included.
+`u64`, an `f16`'s or `bf16`'s as a `u16`), and `f32::from_bits(b)` the float with bits `b`: a NaN's payload and sign included.
 `x.total_cmp(&y)` orders floats by IEEE 754's total order: a NaN with its sign bit set first, then
 `-inf`, the negatives, `-0.0`, `+0.0`, the positives, `+inf`, and a NaN without it.

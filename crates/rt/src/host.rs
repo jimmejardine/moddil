@@ -80,6 +80,18 @@ pub extern "C" fn text(
             let digits = (hi >> 1).checked_sub(1).map(|d| d as usize);
             crate::num::exp_text(code == 109, lo, digits, hi & 1 == 1)
         }
+        // A 16-bit float's fixed digits (111 `f16`, 112 `bf16`) and exponent form (113, 114),
+        // as 107 to 110 carry them.
+        111..=114 => {
+            let name = if code % 2 == 1 { "f16" } else { "bf16" };
+            let c = crate::num::code(name).unwrap_or(0);
+            if code <= 112 {
+                crate::num::float_text_of(c, u128::from(lo), Some(hi as usize), None)
+            } else {
+                let digits = (hi >> 1).checked_sub(1).map(|d| d as usize);
+                crate::num::float_text_of(c, u128::from(lo), digits, Some(hi & 1 == 1))
+            }
+        }
         k => crate::num::text(k, bits),
     };
     keep(s, len)

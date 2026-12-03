@@ -18,6 +18,7 @@ use std::fmt;
 
 use moddil_syntax::TextRange;
 
+mod half;
 mod machine;
 mod memory;
 mod num;

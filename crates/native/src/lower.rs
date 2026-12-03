@@ -100,7 +100,8 @@ pub(crate) fn clif_type(ty: &Ty, word: ir::Type) -> Result<Option<ir::Type>, Str
         Ty::Char => types::I32,
         Ty::Num(n) => match n {
             Num::I8 | Num::U8 => types::I8,
-            Num::I16 | Num::U16 => types::I16,
+            // A 16-bit float is its bits: its arithmetic is the runtime's, on `f64`s.
+            Num::I16 | Num::U16 | Num::F16 | Num::Bf16 => types::I16,
             Num::I32 | Num::U32 => types::I32,
             Num::U64 => types::I64,
             // As wide as a pointer (`num.types.2`).
@@ -237,6 +238,16 @@ fn is_float(ty: &Ty) -> bool {
     matches!(ty, Ty::Num(Num::F32 | Num::F64))
 }
 
+/// For `f16` or `bf16`: the runtime's code for it, 0 or 1. Such a float is its bits, an `I16`,
+/// and its arithmetic is done on the `f64` it is, rounded back once (`moddil_rt::half`).
+fn half_code(ty: &Ty) -> Option<i64> {
+    match ty {
+        Ty::Num(Num::F16) => Some(0),
+        Ty::Num(Num::Bf16) => Some(1),
+        _ => None,
+    }
+}
+
 /// How a value crosses a call.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Pass {
@@ -303,6 +314,10 @@ struct Rt {
     float_fn_f32: FuncId,
     char_at_byte: FuncId,
     float_bits: FuncId,
+    /// The 16-bit floats' parsing, and their values as `f64`s and back (`moddil_rt::half`).
+    half_bits: FuncId,
+    half_to_f64: FuncId,
+    half_from_f64: FuncId,
     is_between: FuncId,
     str_cmp: FuncId,
     char_is: FuncId,
@@ -650,6 +665,8 @@ fn c_type_name(items: &ItemTree, ty: &Ty) -> String {
             Num::F32 => "float",
             Num::F64 => "double",
             Num::I128 | Num::U128 => "__int128",
+            Num::F16 => "_Float16",
+            Num::Bf16 => "__bf16",
         }
         .to_string(),
         Ty::Ptr(m, inner) => {
@@ -846,6 +863,21 @@ pub(crate) fn build<'db, M: Module>(
             "moddil_rt_float_bits",
             &[ptr, types::I64, types::I8],
             Some(types::I64),
+        )?,
+        half_bits: import(
+            "moddil_rt_half_bits",
+            &[ptr, types::I64, types::I8],
+            Some(types::I32),
+        )?,
+        half_to_f64: import(
+            "moddil_rt_half_to_f64",
+            &[types::I32, types::I32],
+            Some(types::F64),
+        )?,
+        half_from_f64: import(
+            "moddil_rt_half_from_f64",
+            &[types::I32, types::F64],
+            Some(types::I32),
         )?,
         is_between: import(
             "moddil_rt_is_between",
@@ -3865,6 +3897,10 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let ty = self.operand_ty(a)?;
                 let v = self.value(a)?;
                 match (op, &ty) {
+                    // A 16-bit float's sign is its top bit.
+                    (UnOp::Neg, t) if half_code(t).is_some() => {
+                        self.b.ins().bxor_imm_s(v, i64::from(i16::MIN))
+                    }
                     (UnOp::Neg, t) if is_float(t) => self.b.ins().fneg(v),
                     (UnOp::Neg, _) => self.b.ins().ineg(v),
                     (UnOp::Not, Ty::Bool) => self.b.ins().bxor_imm_u(v, 1),
@@ -3942,6 +3978,21 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         x: ir::Value,
         y: ir::Value,
     ) -> Result<ir::Value, String> {
+        // A 16-bit float's, on the `f64`s it is, rounded back once.
+        if let Some(code) = half_code(ty) {
+            let (a, b) = (self.half_to_f64(code, x), self.half_to_f64(code, y));
+            let r = self.binary(op, &Ty::Num(Num::F64), a, b)?;
+            return Ok(
+                if matches!(
+                    op,
+                    BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem
+                ) {
+                    self.half_from_f64(code, r)
+                } else {
+                    r
+                },
+            );
+        }
         let ins = self.b.ins();
         if is_float(ty) {
             return Ok(match op {
@@ -4058,7 +4109,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         x: ir::Value,
         y: ir::Value,
     ) -> Result<ir::Value, String> {
-        if is_float(ty) {
+        if is_float(ty) || half_code(ty).is_some() {
             return Ok(self.b.ins().iconst(types::I8, 0));
         }
         let s = signed(ty);
@@ -4113,8 +4164,40 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         })
     }
 
+    /// The `f64` the 16-bit float `v` (of runtime code `code`) is, exactly.
+    fn half_to_f64(&mut self, code: i64, v: ir::Value) -> ir::Value {
+        let k = self.b.ins().iconst(types::I32, code);
+        let bits = self.b.ins().uextend(types::I32, v);
+        self.rt_call(self.c.rt.half_to_f64, &[k, bits])
+    }
+
+    /// The bits of the 16-bit float (of runtime code `code`) nearest the `f64` `v`.
+    fn half_from_f64(&mut self, code: i64, v: ir::Value) -> ir::Value {
+        let k = self.b.ins().iconst(types::I32, code);
+        let bits = self.rt_call(self.c.rt.half_from_f64, &[k, v]);
+        self.b.ins().ireduce(types::I16, bits)
+    }
+
     /// `v` of type `from` as the wider `to` (`num.widen.1`).
     fn widen(&mut self, from: &Ty, to: &Ty, v: ir::Value) -> Result<ir::Value, String> {
+        // A 16-bit float widens through the `f64` it is; a small integer to one, through the
+        // `f64` it is too (both exact).
+        if let Some(code) = half_code(from) {
+            let x = self.half_to_f64(code, v);
+            return Ok(if *to == Ty::Num(Num::F32) {
+                self.b.ins().fdemote(types::F32, x)
+            } else {
+                x
+            });
+        }
+        if let Some(code) = half_code(to) {
+            let x = if signed(from) {
+                self.b.ins().fcvt_from_sint(types::F64, v)
+            } else {
+                self.b.ins().fcvt_from_uint(types::F64, v)
+            };
+            return Ok(self.half_from_f64(code, x));
+        }
         let (f, t) = (
             clif_type(from, self.ptr())?.expect("a number"),
             clif_type(to, self.ptr())?.expect("a number"),
@@ -7049,12 +7132,13 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             }
             (Ty::Int | Ty::Num(_) | Ty::Bool | Ty::Char, "text")
             | (Ty::Char, "quoted_text")
-            | (Ty::Num(Num::F32 | Num::F64), "fixed_text" | "exp_text") => {
+            | (Ty::Num(Num::F16 | Num::Bf16 | Num::F32 | Num::F64), "fixed_text" | "exp_text") => {
                 self.display_text(&self_ty, name, args)?
             }
             (Ty::Str, _) => self.str_intrinsic(name, args, d, range)?,
             (Ty::Slice(_), _) => self.slice_intrinsic(name, args, d, range)?,
             (Ty::Num(n @ (Num::F32 | Num::F64)), _) => self.float_intrinsic(*n, name, args)?,
+            (Ty::Num(Num::F16 | Num::Bf16), _) => self.half_intrinsic(&self_ty, name, args)?,
             (Ty::Char, _) => self.char_intrinsic(name, args, d)?,
             (Ty::Int, _) => self.int_intrinsic(name, args)?,
             (Ty::Unit, _) => self.mem_intrinsic(name, targs, args, d)?,
@@ -7099,6 +7183,13 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let (p, n) = self.text(&args[0])?;
                 let i = self.value(&args[1])?;
                 Val::Scalar(self.rt_call(self.c.rt.char_at_byte, &[p, n, i]))
+            }
+            // The bits of the 16-bit float a decimal number is nearest to (`text.fromstr.1`).
+            "__half_bits" => {
+                let (p, n) = self.text(&args[0])?;
+                let bf16 = self.value(&args[1])?;
+                let bits = self.rt_call(self.c.rt.half_bits, &[p, n, bf16]);
+                Val::Scalar(self.b.ins().ireduce(types::I16, bits))
             }
             // The bits of the float a decimal number is nearest to (`text.fromstr.1`).
             "__float_bits" => {
@@ -7251,6 +7342,20 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 self.b.ins().store(flags, q, fb, 0);
                 self.store_len(rest, fb, w);
                 Val::Unit
+            }
+            _ => return unsupported(name),
+        })
+    }
+
+    /// A 16-bit float's intrinsics: its bits (`num.float.bits.1`), which it is, and the value
+    /// nearest an `f64` (`__nearest`); its other functions are the prelude's, on `f64`s.
+    fn half_intrinsic(&mut self, ty: &Ty, name: &str, args: &[Operand]) -> Result<Val, String> {
+        let x = self.value(&args[0])?;
+        Ok(match name {
+            "to_bits" | "from_bits" => Val::Scalar(x),
+            "__nearest" => {
+                let code = half_code(ty).expect("a 16-bit float");
+                Val::Scalar(self.half_from_f64(code, x))
             }
             _ => return unsupported(name),
         })
@@ -7479,6 +7584,10 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             (Ty::Num(Num::F64), "fixed_text") => 108,
             (Ty::Num(Num::F32), "exp_text") => 109,
             (Ty::Num(Num::F64), "exp_text") => 110,
+            (Ty::Num(Num::F16), "fixed_text") => 111,
+            (Ty::Num(Num::Bf16), "fixed_text") => 112,
+            (Ty::Num(Num::F16), "exp_text") => 113,
+            (Ty::Num(Num::Bf16), "exp_text") => 114,
             (t, _) => self.num_code(t).ok_or("text of something not a number")?,
         };
         let (lo, mut hi) = self.number_words(x, &inner);

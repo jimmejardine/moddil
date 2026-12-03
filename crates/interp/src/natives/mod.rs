@@ -121,11 +121,17 @@ impl<'a> Natives<'a> {
                 };
                 let to = match (n, name) {
                     (Num::F32, "to_bits") => Num::U32,
+                    (Num::F16 | Num::Bf16, "to_bits") => Num::U16,
                     (_, "to_bits") => Num::U64,
                     (n, _) => *n,
                 };
                 Value::Num(to, bits)
             }
+            // The 16-bit float nearest an `f64` (`num.float.fn.1`).
+            (Ty::Num(n), "__nearest") => match stack.deref(&args[0]) {
+                Value::Num(_, bits) => crate::num::from_float(*n, f64::from_bits(bits as u64)),
+                other => unreachable!("an `f64`: {other:?}"),
+            },
             // The float functions (`num.float.fn.1`).
             (Ty::Num(n), _)
                 if n.is_float() && !matches!(name, "text" | "fixed_text" | "exp_text") =>
