@@ -87,11 +87,16 @@ runners; M each)
 - A bound for "holds no borrow", so `Scratch::scope` can return a value made outside the arena.
 - A trait's handler from outside a `with Alloc` block (E0613) allowed when its trait promises not
   to keep what it is given (a marker trait).
-- An arena that grows its last allocation in place, rather than copying it (`__heap_realloc`
-  always moves).
 - The header: in a program that installs an allocator anywhere, every allocation carries one,
   the default's included; a table of the arenas' address ranges would spare the default ones.
-- The interpreters ask allocators for 8 bytes an element, not the elements' sizes.
+  Which table is a decision: one entry per allocation an installed allocator makes (a locked
+  insert for each, and a lookup on every free, the default's too), or ranges an allocator
+  declares for the blocks it hands out from (a new `Alloc` method, and per-allocation entries
+  still for allocators that declare none).
+- What an allocator is asked for, per element, is not native code's everywhere: the MIR
+  interpreter asks for each element's size as the checker counts it (`ItemTree::size_of`), which
+  is more than native code's layout for a struct it reorders or an enum with a niche, and the
+  reference interpreter, which does not type its values, asks for 8 bytes.
 - Decisions to revisit:
   - In a `with Alloc` block, every place borrowed `&mut` whose type may own heap memory holds
     the allocator's loan, not only types like `Vec<String>`: a call given `&mut v` of a

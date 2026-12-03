@@ -13,9 +13,6 @@ use super::Machine;
 use crate::stack::{Frame, Ret};
 use crate::value::{Pointer, Value};
 
-/// The bytes the interpreter asks an allocator for, for each element of a buffer.
-const ELEM: i64 = 8;
-
 impl Machine<'_> {
     /// The scheduler's allocator operation `name` on `values`, or `None` if `name` is not one.
     pub(super) fn alloc_op(&mut self, name: &str, values: &[Value]) -> Option<Value> {
@@ -116,9 +113,9 @@ impl Machine<'_> {
         &mut self,
         f: u32,
         values: &[Value],
+        type_args: &[Ty],
         result: &Value,
-        dest: &Pointer,
-        target: usize,
+        (dest, target): (&Pointer, usize),
     ) -> bool {
         let items = self.dispatch.items();
         let sig = &items.fns[f as usize];
@@ -128,6 +125,18 @@ impl Machine<'_> {
         if !matches!(items.impls[k as usize].self_ty, Ty::Buf(_)) {
             return false;
         }
+        // The bytes and alignment of each element, as the checker counts them
+        // (`ItemTree::size_of`): the allocator is asked for what the elements take. Native code
+        // may lay a struct or an enum out smaller, reordering its fields or using a niche.
+        let (stride, align) = match type_args.first() {
+            Some(t) => {
+                let (size, align) = items.size_of(&self.concrete(t));
+                let align = align.max(1);
+                (size.div_ceil(align) * align, align)
+            }
+            None => (8, 8),
+        };
+        let (stride, align) = (stride as i64, align as i64);
         match sig.name.as_str() {
             // New storage, from the allocator in scope.
             "with_capacity" | "from_array" => {
@@ -137,10 +146,10 @@ impl Machine<'_> {
                 let Value::Buf(cap, _) = result else {
                     return false;
                 };
-                let size = cap.n as i64 * ELEM;
+                let size = cap.n as i64 * stride;
                 self.stack.store(dest, result.clone());
-                let args = vec![owner.clone(), Value::Int(size), Value::Int(ELEM)];
-                let ret = Ret::Buf(dest.clone(), target, Box::new(owner), size);
+                let args = vec![owner.clone(), Value::Int(size), Value::Int(align)];
+                let ret = Ret::Buf(dest.clone(), target, Box::new(owner), size, align);
                 self.call_prelude("__alloc_by", args, ret);
                 true
             }
@@ -159,9 +168,9 @@ impl Machine<'_> {
                     return false;
                 };
                 let owner = r[0].clone();
-                let size = cap.n as i64 * ELEM;
+                let size = cap.n as i64 * stride;
                 self.stack.store(dest, result.clone());
-                let ret = Ret::Buf(at.clone(), target, Box::new(owner), size);
+                let ret = Ret::Buf(at.clone(), target, Box::new(owner), size, align);
                 self.call_prelude("__realloc_by", vec![*rec, Value::Int(size)], ret);
                 true
             }
@@ -198,14 +207,20 @@ impl Machine<'_> {
 
     /// `__alloc_by` or `__realloc_by` gave `p` for the buffer at `at`: what it came from, kept
     /// in the buffer for when it goes back.
-    pub(super) fn buf_allocated(&mut self, at: &Pointer, owner: Value, size: i64, p: Value) {
+    pub(super) fn buf_allocated(
+        &mut self,
+        at: &Pointer,
+        owner: Value,
+        (size, align): (i64, i64),
+        p: Value,
+    ) {
         let mut b = self.stack.load(at);
         if let Value::Buf(cap, _) = &mut b {
             cap.owner = Some(Box::new(Value::Tuple(vec![
                 owner,
                 p,
                 Value::Int(size),
-                Value::Int(ELEM),
+                Value::Int(align),
             ])));
         }
         self.stack.store(at, b);

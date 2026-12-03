@@ -1,4 +1,4 @@
-// covers: alloc.trait.1, alloc.with.1, alloc.make.1, alloc.keep.1, alloc.task.1, alloc.self.1, alloc.system.1, alloc.oom.1
+// covers: alloc.trait.1, alloc.with.1, alloc.make.1, alloc.keep.1, alloc.task.1, alloc.self.1, alloc.system.1, alloc.oom.1, alloc.resize.1
 
 use core::atomic::{self, Ordering};
 use core::cell::UnsafeCell;
@@ -172,4 +172,40 @@ test "an allocator with no room left traps" {
         let v: Vec<int> = Vec::with_capacity(4);  //~ trap
         v.len()
     };
+}
+
+/// An allocator that gives each allocation a room of at least 1024 bytes, from the default, and
+/// resizes an allocation where it is while it fits its room (`alloc.resize.1`).
+struct Roomy {
+    allocs: UnsafeCell<int>,
+}
+
+impl Alloc for Roomy {
+    fn alloc(&self, size: int, align: int) -> *mut u8 with fail(OutOfMemory) {
+        atomic::fetch_add(self.allocs.get(), 1, Ordering::SeqCst);
+        System.alloc(if size > 1024 { size } else { 1024 }, align)?
+    }
+
+    fn free(&self, p: *mut u8, size: int, align: int) {
+        System.free(p, if size > 1024 { size } else { 1024 }, align)
+    }
+
+    fn resize_in_place(&self, p: *mut u8, old: int, new: int, align: int) -> bool {
+        old <= 1024 && new <= 1024
+    }
+}
+
+test "a buffer grows where it is when its allocator can" {
+    let r = Roomy { allocs: UnsafeCell::new(0) };
+    let n = with Alloc = &r {
+        let mut v: Vec<int> = Vec::new();
+        for i in 0..50 {
+            v.push(i);
+        }
+        v.len()
+    };
+    n  // => 50
+    ;
+    // One allocation, resized in place each time the vector grew.
+    atomic::load(r.allocs.get(), Ordering::SeqCst)  // => 1
 }

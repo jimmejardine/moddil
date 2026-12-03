@@ -8,6 +8,13 @@
 trait Alloc {
     fn alloc(&self, size: int, align: int) -> *mut u8 with fail(OutOfMemory);
     fn free(&self, p: *mut u8, size: int, align: int);
+
+    // Makes the allocation `p` of `old` bytes `new` bytes where it is, if it can, its first bytes
+    // kept: whether it did (`alloc.resize.1`). Where it does not, the allocation moves: a new one
+    // is made and the old one freed. This one never can.
+    fn resize_in_place(&self, p: *mut u8, old: int, new: int, align: int) -> bool {
+        false
+    }
 }
 
 // An allocator with no room left (`alloc.oom.1`).
@@ -86,10 +93,23 @@ fn __free_by(r: (&dyn Alloc, *mut u8, int, int)) {
     __alloc_pop();
 }
 
-// `r`'s allocation replaced by one of `size` bytes from the same allocator (`alloc.keep.1`).
-// The interpreters keep values, not bytes: they call it to count, and copy nothing.
+// Whether allocator `a` makes its allocation `p` of `old` bytes `new` bytes where it is, with
+// the default in scope while it runs (`alloc.self.1`, `alloc.resize.1`).
+fn __resize_by(a: &dyn Alloc, p: *mut u8, old: int, new: int, align: int) -> bool {
+    __alloc_push_none();
+    let kept = a.resize_in_place(p, old, new, align);
+    __alloc_pop();
+    kept
+}
+
+// `r`'s allocation made `size` bytes by the same allocator (`alloc.keep.1`): where it is, if
+// the allocator can (`alloc.resize.1`), or else replaced by a new one. The interpreters keep
+// values, not bytes: they call it to count, and copy nothing.
 fn __realloc_by(r: (&dyn Alloc, *mut u8, int, int), size: int) -> *mut u8 {
-    let (a, _, _, align) = r;
+    let (a, p, old, align) = r;
+    if __resize_by(a, p, old, size, align) {
+        return p;
+    }
     let q = __alloc_by(a, size, align);
     __free_by(r);
     q
@@ -134,6 +154,13 @@ fn __heap_realloc(p: *mut u8, old: int, new: int, align: int) -> *mut u8 {
     let owner = unsafe("p came with a header") {
         *__owner_of(p)
     };
+    // Where it is, with its header, if its allocator can (`alloc.resize.1`).
+    if let Some(a) = owner {
+        let h = __header(align);
+        if __resize_by(a, core::ptr::add_mut(p, -h), old + h, new + h, h) {
+            return p;
+        }
+    }
     let q = __alloc_from(owner, new, align);
     __raw_move(q, p, if old < new { old } else { new });
     __heap_free(p, old, align);

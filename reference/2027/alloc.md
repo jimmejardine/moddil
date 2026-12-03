@@ -31,6 +31,12 @@ to `align`, or fails with `OutOfMemory`; `free(&self, p, size, align)` takes bac
 gave, with the same size and alignment. An allocator gives memory the program writes to, so it
 is implemented only in a mod with the `unsafe` capability (E0219, [Unsafe code](unsafe.md)).
 
+**alloc.resize.1** `resize_in_place(&self, p, old, new, align)` makes an allocation of `old`
+bytes `new` bytes where it is, keeping its first bytes, and says whether it did; `Alloc`'s own
+says no. A buffer grown or shrunk (**alloc.keep.1**) asks its allocator to do that first, and only
+if it cannot is a new allocation made, the contents moved, and the old one freed. `moddil/alloc`'s
+`Arena` resizes its last allocation while its block has room.
+
 **alloc.system.1** `System` is the default allocator as a value: an allocator of its own may take
 its memory from it.
 

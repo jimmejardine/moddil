@@ -95,3 +95,42 @@ test "a task started in the block allocates from the arena" {
     assert(n == 3);
     assert(a.allocs() > 0);
 }
+
+test "a vector grows where it is while the block has room" {
+    let a = Arena::new(4096);
+    let n = with Alloc = &a {
+        let mut v: Vec<int> = Vec::new();
+        for i in 0..100 {
+            v.push(i);
+        }
+        v.len()
+    };
+    assert(n == 100);
+    // One allocation, grown in place each time: never copied, so never asked for again.
+    assert(a.allocs() == 1);
+    assert(a.blocks() == 1);
+}
+
+test "a vector that is not the last allocation moves" {
+    let a = Arena::new(4096);
+    with Alloc = &a {
+        let mut v: Vec<int> = Vec::with_capacity(4);
+        let w: Vec<int> = Vec::with_capacity(4);
+        for i in 0..10 {
+            v.push(i);
+        }
+        assert(v.len() + w.capacity() == 14);
+    }
+    assert(a.allocs() >= 3);
+}
+
+test "an allocator is asked for each element's size" {
+    let a = Arena::new(1024);
+    with Alloc = &a {
+        let v: Vec<u8> = Vec::with_capacity(1000);
+        assert(v.capacity() == 1000);
+    }
+    // A thousand bytes (and, natively, the 16 that say which allocator they came from), not a
+    // word for each.
+    assert(a.used() <= 1016);
+}

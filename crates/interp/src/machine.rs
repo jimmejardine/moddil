@@ -624,8 +624,8 @@ impl<'a> Machine<'a> {
                         self.stack.store(&dest, value);
                         self.stack.goto(target);
                     }
-                    Ret::Buf(at, target, owner, size) => {
-                        self.buf_allocated(&at, *owner, size, value);
+                    Ret::Buf(at, target, owner, size, align) => {
+                        self.buf_allocated(&at, *owner, (size, align), value);
                         self.stack.goto(target);
                     }
                     Ret::Task => {
@@ -772,7 +772,9 @@ impl<'a> Machine<'a> {
                     return None;
                 }
                 match self.natives.call(f, &values, &type_args, &mut self.stack) {
-                    Ok(v) if self.buf_allocs(f, &values, &v, dest, target) => return None,
+                    Ok(v) if self.buf_allocs(f, &values, &type_args, &v, (dest, target)) => {
+                        return None;
+                    }
                     Ok(v) => v,
                     Err(class) => {
                         return Some(Stop::Trap(self.trap(class, Some(range), Vec::new())));

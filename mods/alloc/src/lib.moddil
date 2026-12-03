@@ -116,6 +116,23 @@ impl Alloc for Arena {
     /// One allocation is not given back on its own: `reset` and dropping the arena give back
     /// all of them.
     fn free(&self, p: *mut u8, size: int, align: int) {}
+
+    /// The last allocation grows or shrinks where it is while its block has room: a `Vec`
+    /// pushed onto in a loop in the arena is not copied each time it grows (`alloc.resize.1`).
+    fn resize_in_place(&self, p: *mut u8, old: int, new: int, align: int) -> bool {
+        self.locked(|| unsafe("the arena's lock is held, so no other task uses its state") {
+            let start = *self.at.get() - old;
+            let fits = match (*self.blocks.get()).last() {
+                Some(&(b, n, _)) => { start >= 0 && start + new <= n && core::ptr::addr_eq(core::ptr::add_mut(b, start), p) }
+                None             => false,
+            };
+            if fits {
+                *self.at.get() = start + new;
+                *self.used.get() += new - old;
+            }
+            fits
+        })
+    }
 }
 
 impl Drop for Arena {
