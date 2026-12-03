@@ -1,0 +1,33 @@
+// covers: item.trait.assoc.bound.1
+
+trait Word {
+    fn zero() -> Self;
+}
+
+impl Word for u8 {
+    fn zero() -> u8 {
+        0
+    }
+}
+
+trait Packed {
+    type W: Word;
+}
+
+// Each impl's associated type implements the bound.
+impl Packed for int {  //~ E0402
+    type W = bool;
+}
+
+impl Packed for u8 {
+    type W = u8;
+}
+
+// Without the bound, `T::W` has no `zero`.
+trait Plain {
+    type W;
+}
+
+fn zero<T: Plain>() -> T::W {
+    T::W::zero()  //~ E0403
+}

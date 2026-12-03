@@ -37,12 +37,6 @@ impl Collector<'_> {
         {
             if m.kind() == K::ASSOC_TYPE {
                 let (n, r) = name_of(&m);
-                if m.child(K::BOUND).is_some() || m.token(K::COLON).is_some() {
-                    ds.push(Diagnostic::unsupported(
-                        m.text_range(),
-                        "a bound on an associated type",
-                    ));
-                }
                 if let Some((_, first)) = assoc.iter().find(|(x, _): &&(String, TextRange)| *x == n)
                 {
                     ds.push(
@@ -79,6 +73,7 @@ impl Collector<'_> {
             },
             supertraits: Vec::new(),
             assoc_defaults: vec![None; assoc.len()],
+            assoc_bounds: vec![Vec::new(); assoc.len()],
             assoc,
             methods: Vec::new(),
             vis,
@@ -124,14 +119,44 @@ impl Collector<'_> {
             },
             &mut ds,
         );
-        // The associated types' defaults (`trait.assoc.default.1`).
+        // The associated types' defaults (`trait.assoc.default.1`) and bounds
+        // (`item.trait.assoc.bound.1`).
         let mut defaults = Vec::new();
-        for m in node
+        let mut assoc_bounds = Vec::new();
+        let identity: Vec<Ty> = params
+            .iter()
+            .enumerate()
+            .skip(1)
+            .map(|(k, p)| Ty::Param(k as u32, p.name.as_str().into()))
+            .collect();
+        for (k, m) in node
             .child(K::TRAIT_BODY)
             .into_iter()
             .flat_map(|b| b.children().collect::<Vec<_>>())
             .filter(|m| m.kind() == K::ASSOC_TYPE)
+            .enumerate()
         {
+            let this = Ty::Assoc(std::sync::Arc::new(crate::ty::AssocTy {
+                self_ty: Ty::Param(0, "Self".into()),
+                trait_ref: TraitRef {
+                    trait_: i as u32,
+                    name: self.tree.traits[i].name.as_str().into(),
+                    args: identity.clone().into(),
+                },
+                index: k as u32,
+                name: name_of(&m).0.as_str().into(),
+            }));
+            assoc_bounds.push(bounds(
+                &m,
+                &this,
+                &Scope {
+                    params: &params,
+                    self_ty: Some(Ty::Param(0, "Self".into())),
+                    trait_ctx: Some(i as u32),
+                    ..self.scope()
+                },
+                &mut ds,
+            ));
             let ty = match m.token(K::EQ) {
                 Some(_) => m.children().find_map(ast::Type::cast).map(|t| {
                     resolve_type(
@@ -169,6 +194,7 @@ impl Collector<'_> {
         def.generics.preds = preds;
         if defaults.len() == def.assoc.len() {
             def.assoc_defaults = defaults;
+            def.assoc_bounds = assoc_bounds;
         }
     }
 
@@ -486,6 +512,24 @@ impl Collector<'_> {
                     control: 0,
                     range: p.range,
                 });
+            }
+        }
+        // A derive of a struct or enum with bounds has them too (`generic.bound.2`): its
+        // parameters are the type's, in order.
+        if src == Src::Derived
+            && let Ty::Adt(a, _, args) = &self_ty
+            && args
+                .iter()
+                .enumerate()
+                .all(|(k, t)| matches!(t, Ty::Param(i, _) if *i == k as u32))
+        {
+            for p in &self.tree.adts[*a as usize].generics.preds {
+                if !preds
+                    .iter()
+                    .any(|q| q.ty == p.ty && q.trait_ref == p.trait_ref)
+                {
+                    preds.push(p.clone());
+                }
             }
         }
         // Every parameter must be fixed by the self type or the trait's arguments, or by what a

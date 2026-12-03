@@ -80,6 +80,27 @@ impl Lowerer<'_> {
             let base = base?;
             return self.of_type(base, item);
         }
+        // `T::Bits::zero`: a function of an associated type (`generic.assoc.1`).
+        if let [ty, assoc, item] = segs.as_slice()
+            && assoc.args.is_none()
+            && let Some(base) = self.non_item_type(ty)
+        {
+            let base = base?;
+            let mut ds = Vec::new();
+            let t = crate::resolve::assoc_type(
+                &base,
+                ty.name == "Self",
+                &assoc.name,
+                assoc.range,
+                &self.types,
+                &mut ds,
+            );
+            self.out.diagnostics.extend(ds);
+            if t == Ty::Error {
+                return None;
+            }
+            return self.of_type(t, item);
+        }
         let names: Vec<&str> = segs.iter().map(|s| s.name.as_str()).collect();
         let (def, n) = match self
             .items

@@ -1055,6 +1055,20 @@ impl Checker<'_> {
         self.solver.table.fresh()
     }
 
+    /// `t` with each associated type of a type still being inferred (a field's `T::Bits` of a
+    /// struct literal whose `T` is not known yet) replaced by a new variable, which is made that
+    /// associated type once it is known.
+    fn open_assoc(&mut self, t: &Ty, range: TextRange) -> Ty {
+        match t {
+            Ty::Assoc(a) if self.solver.deep(&a.self_ty).has_infer() => {
+                let v = self.fresh();
+                self.assoc_eqs.push((t.clone(), v.clone(), range));
+                v
+            }
+            t => t.map(&mut |x| self.open_assoc(x, range)),
+        }
+    }
+
     /// `t` with each hole replaced by a new variable.
     fn instantiate(&mut self, t: &Ty) -> Ty {
         match t {
@@ -1391,6 +1405,9 @@ impl Checker<'_> {
     /// Checks the bounds recorded, resolves every type (reporting those that could not be
     /// inferred), and runs the checks that need resolved types.
     fn finish(&mut self) {
+        // An associated type known by now gives a literal its type before literals default
+        // (`M::One(2)` for an `M<E>`, whose field is `E::Bits`).
+        self.settle_assoc_eqs();
         // A literal nothing gives a type to is an `int` or an `f64` (`num.lit.1`).
         self.solver.table.default_literals();
         self.settle_assoc_eqs();
@@ -1418,6 +1435,7 @@ impl Checker<'_> {
         self.out.resolve_all(&mut self.solver);
         self.finish_unit_convs();
         self.check_literals();
+        self.check_type_bounds();
         self.meet_needs();
         self.check_runtime_installs();
         self.finish_closures();
@@ -1439,6 +1457,39 @@ pub fn tuple_positions(n: usize, rest: Option<usize>, arity: usize) -> Vec<usize
 }
 
 impl Checker<'_> {
+    /// The types of the body's expressions and patterns meet the bounds of the structs and
+    /// enums they name (E0402, `generic.bound.2`): each such type reported once, where it is
+    /// first.
+    fn check_type_bounds(&mut self) {
+        if self.items.adts.iter().all(|a| a.generics.preds.is_empty()) {
+            return;
+        }
+        let mut seen: Vec<Ty> = Vec::new();
+        let at: Vec<(Ty, TextRange)> = self
+            .out
+            .expr_types
+            .iter()
+            .zip(self.body.exprs.iter())
+            .map(|(t, (_, e))| (t.clone(), e.range))
+            .chain(
+                self.out
+                    .pat_types
+                    .iter()
+                    .zip(self.body.pats.iter())
+                    .map(|(t, (_, p))| (t.clone(), p.range)),
+            )
+            .collect();
+        for (t, range) in at {
+            if seen.contains(&t) || !t.any(&|x| matches!(x, Ty::Adt(..))) {
+                continue;
+            }
+            seen.push(t.clone());
+            for (named, bound) in self.solver.unmet_type_bounds(&t) {
+                self.report(Code::E0402, range, format!("`{named}` needs `{bound}`"));
+            }
+        }
+    }
+
     /// Each integer literal's value fits the type it got (E0204, `num.lit.1`).
     fn check_literals(&mut self) {
         for (e, v) in std::mem::take(&mut self.literals) {

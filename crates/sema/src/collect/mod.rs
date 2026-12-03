@@ -676,13 +676,15 @@ impl Collector<'_> {
             self.enter(*src, *module);
             self.type_item(k, *src, node);
         }
-        for (i, (src, module, node)) in nodes.adts.iter().enumerate() {
-            self.enter(*src, *module);
-            self.adt_fields(i, *src, node);
-        }
+        // The traits' headers before the fields, which may name an associated type through a
+        // bound (`bits: T::Bits`).
         for (i, (src, module, node)) in nodes.traits.iter().enumerate() {
             self.enter(*src, *module);
             self.trait_header(i, *src, node);
+        }
+        for (i, (src, module, node)) in nodes.adts.iter().enumerate() {
+            self.enter(*src, *module);
+            self.adt_fields(i, *src, node);
         }
         for (i, (src, module, node)) in nodes.traits.iter().enumerate() {
             self.enter(*src, *module);
@@ -783,6 +785,8 @@ impl Collector<'_> {
             self.report_found(found);
         }
         let found = validate::check_impls(&self.tree);
+        self.report_found(found);
+        let found = validate::bounded_types(&self.tree);
         self.report_found(found);
         let found = validate::overlap(&self.tree);
         self.report_found(found);

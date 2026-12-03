@@ -752,6 +752,9 @@ pub struct TraitDef {
     /// Each associated type's default, which an impl that does not define it takes
     /// (`item.trait.assoc.default.1`).
     pub assoc_defaults: Vec<Option<Ty>>,
+    /// Each associated type's bounds (`type Bits: BitWord;`, `item.trait.assoc.bound.1`), on
+    /// `Self::Name`: what a bound on the trait gives its associated type too.
+    pub assoc_bounds: Vec<Vec<Pred>>,
     /// The methods, by index among the functions.
     pub methods: Vec<u32>,
     /// Who can name it.
@@ -1030,11 +1033,19 @@ impl ItemTree {
     /// The types of the fields of a variant of `ty` (a struct or enum with its arguments).
     pub fn field_types(&self, ty: &Ty, variant: u32) -> Vec<Ty> {
         match ty {
+            // An associated type (`bits: T::Bits`) is the impl's, once `T` is known.
             Ty::Adt(a, _, args) => self
                 .variant(*a, variant)
                 .fields
                 .iter()
-                .map(|f| f.ty.subst(args))
+                .map(|f| {
+                    let t = f.ty.subst(args);
+                    if t.any(&|x| matches!(x, Ty::Assoc(_))) {
+                        crate::traits::Solver::new(self, &[]).deep(&t)
+                    } else {
+                        t
+                    }
+                })
                 .collect(),
             _ => Vec::new(),
         }

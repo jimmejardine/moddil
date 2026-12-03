@@ -28,6 +28,11 @@ impl that does not define it takes `T` (`Iterator`'s `type Fails = !;`). An impl
 an associated type sees the impl's bounds (`type Fails = I::Fails | F::Fails;`), and may be an
 error set, its members separated by `|` (E0508 for a member that is not an error type).
 
+**item.trait.assoc.bound.1** `type Name: A + B;` **bounds** an associated type: each impl's type
+for it, its own or the default, implements `A` and `B` (E0402, at the impl). So where `T: Name`'s
+trait is a bound, `T::Name` has `A` and `B` too (a bound that fixes it, `T: Tr<Name = X>`, gives
+them to `X`), and code may use their methods: through `T: Variant`, `T::Bits: BitWord`.
+
 **item.const.assoc.1** `const NAME: T = e;` in an impl gives the type an **associated const**,
 named `Type::NAME` (or `Self::NAME` inside the impl): a const item ([Comptime](../comptime.md))
 of the type. In a trait, `const NAME: T;` declares one each impl defines (E0407 if one does not),

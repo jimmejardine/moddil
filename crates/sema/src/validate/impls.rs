@@ -131,6 +131,30 @@ pub(crate) fn check_impls(tree: &ItemTree) -> Vec<Found> {
         // Methods.
         let mut args = vec![imp.self_ty.clone()];
         args.extend(tr.args.iter().cloned());
+        // Their bounds (`item.trait.assoc.bound.1`).
+        let mut solver = Solver::new(tree, &imp.generics.preds);
+        for (k, bs) in tdef.assoc_bounds.iter().enumerate() {
+            let Some(Some(t)) = imp.assoc.get(k) else {
+                continue;
+            };
+            let t = solver.deep(t);
+            for b in bs {
+                let btr = b.trait_ref.subst(&args).map(&mut |x| solver.deep(x));
+                if !t.has_error() && solver.implements(&t, &btr) == Answer::No {
+                    push(
+                        &mut found,
+                        Diagnostic::error(
+                            Code::E0402,
+                            imp.range,
+                            format!(
+                                "`{tr}` bounds its `{}` by `{btr}`, and `{t}` does not implement it",
+                                tdef.assoc[k].0
+                            ),
+                        ),
+                    );
+                }
+            }
+        }
         for &tm in &tdef.methods {
             let tsig = &tree.fns[tm as usize];
             let Some(&im) = imp
@@ -207,19 +231,33 @@ pub(crate) fn check_impls(tree: &ItemTree) -> Vec<Found> {
                          its type arguments: `impl<T> Drop for Name<T>`",
                     ),
                 );
-            } else if !imp.generics.preds.is_empty() {
+            } else if !own_bounds(tree, imp) {
                 push(
                     &mut found,
                     Diagnostic::error(
                         Code::E0411,
                         imp.range,
-                        "a destructor cannot have bounds: it runs for every value of the type",
+                        "a destructor has no bounds but its type's own: it runs for every value                          of the type",
                     ),
                 );
             }
         }
     }
     found
+}
+
+/// Whether destructor `imp`'s bounds are only its type's own (`generic.bound.2`), so it runs
+/// for every value of the type.
+fn own_bounds(tree: &ItemTree, imp: &crate::items::ImplDef) -> bool {
+    let Some(a) = imp.self_ty.adt() else {
+        return imp.generics.preds.is_empty();
+    };
+    let args = imp.self_ty.args();
+    let own = &tree.adts[a as usize].generics.preds;
+    imp.generics.preds.iter().all(|p| {
+        own.iter()
+            .any(|q| q.ty.subst(args) == p.ty && q.trait_ref.subst(args) == p.trait_ref)
+    })
 }
 
 /// Two impls of the same trait that could apply to the same type (E0406), and inherent

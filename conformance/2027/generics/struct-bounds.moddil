@@ -1,0 +1,126 @@
+// covers: generic.bound.2, generic.assoc.1, item.trait.assoc.bound.1
+
+trait Word: Copy + PartialEq + Debug {
+    fn zero() -> Self;
+    fn or(self, other: Self) -> Self;
+    fn value(self) -> int;
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Narrow {
+    v: int,
+}
+
+impl Word for Narrow {
+    fn zero() -> Narrow {
+        Narrow { v: 0 }
+    }
+
+    fn or(self, other: Narrow) -> Narrow {
+        Narrow { v: self.v | other.v }
+    }
+
+    fn value(self) -> int {
+        self.v
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Wide {
+    v: int,
+}
+
+impl Word for Wide {
+    fn zero() -> Wide {
+        Wide { v: 1000 }
+    }
+
+    fn or(self, other: Wide) -> Wide {
+        Wide { v: self.v + other.v }
+    }
+
+    fn value(self) -> int {
+        self.v
+    }
+}
+
+// The trait bounds its associated type, so `T::W` is a `Word` wherever `T: Packed` is a bound.
+trait Packed {
+    type W: Word;
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Small {
+    A,
+    B,
+}
+
+impl Packed for Small {
+    type W = Narrow;
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Large {
+    A,
+}
+
+impl Packed for Large {
+    type W = Wide;
+}
+
+// A field of an associated type, through the struct's bound.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Bits<T: Packed> {
+    w: T::W,
+}
+
+// A function of the associated type, `T::W::zero`.
+fn empty<T: Packed>(of: T) -> Bits<T> {
+    Bits { w: T::W::zero() }
+}
+
+impl<T: Packed> Bits<T> {
+    fn add(&mut self, x: T::W) {
+        self.w = self.w.or(x);
+    }
+}
+
+// A `where` clause, and an enum.
+#[derive(Clone, PartialEq, Debug)]
+enum Either<T> where T: Packed {
+    Word(T::W),
+    Nothing,
+}
+
+// A destructor may have the type's bounds.
+struct Counted<T: Packed> {
+    w: T::W,
+}
+
+impl<T: Packed> Drop for Counted<T> {
+    fn drop(self) {}
+}
+
+fn width<T: Packed>(b: Bits<T>) -> int {
+    b.w.value()
+}
+
+test "a struct's bounds give its fields the associated types" {
+    let mut b = empty(Small::A);
+    b.add(Narrow { v: 1 });
+    b.add(Narrow { v: 4 });
+    width(b)  // => 5
+    ;
+    let mut l = empty(Large::A);
+    l.add(Wide { v: 7 });
+    width(l)  // => 1007
+    ;
+    let c = b;
+    c == b  // => true
+    ;
+    let e: Either<Small> = Either::Word(Narrow { v: 3 });
+    e.clone() == Either::Word(Narrow { v: 3 })  // => true
+    ;
+    let k: Counted<Small> = Counted { w: Narrow { v: 2 } };
+    k.w.value()  // => 2
+}

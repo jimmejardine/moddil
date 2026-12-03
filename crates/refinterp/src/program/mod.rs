@@ -122,6 +122,9 @@ pub(crate) struct ImplInfo {
     pub(crate) methods: HashMap<String, FnDef>,
     /// Its consts' initialisers, by name (`item.const.assoc.1`).
     pub(crate) consts: HashMap<String, ast::Expr>,
+    /// Its associated types, by name: what `T::Name` is for a `T` of its type
+    /// (`generic.assoc.1`).
+    pub(crate) types: HashMap<String, ast::Type>,
     /// Whether it is for every type: its self type is a type parameter of its own with no
     /// bounds (`impl<T> ToRc for T`).
     pub(crate) blanket: bool,
@@ -956,6 +959,7 @@ impl Program {
                     params: generic_names(&item),
                     methods,
                     consts: member_consts(item.child(K::IMPL_BODY)),
+                    types: member_types(item.child(K::IMPL_BODY)),
                     blanket,
                 });
             }
@@ -1634,8 +1638,18 @@ fn template_impl(def: &FnDef, tr: String, head: Head) -> Option<ImplInfo> {
         params: Vec::new(),
         methods,
         consts: HashMap::new(),
+        types: member_types(template.child(K::IMPL_BODY)),
         blanket: false,
     })
+}
+
+/// The associated types an impl's body defines, by name (`type Bits = u8;`).
+fn member_types(body: Option<SyntaxNode>) -> HashMap<String, ast::Type> {
+    body.into_iter()
+        .flat_map(|b| b.children().collect::<Vec<_>>())
+        .filter(|c| c.kind() == K::ASSOC_TYPE)
+        .filter_map(|c| Some((name_of(&c), c.children().find_map(ast::Type::cast)?)))
+        .collect()
 }
 
 /// The consts in a trait's or an impl's body, by name, with their values (a trait's without one

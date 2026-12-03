@@ -38,10 +38,9 @@ Python teams and backend teams come before the browser
 
 **P19. Standard collections** (`mods/collections`, prelude `rc`, `core::collections`; L)
 - `EnumSet`'s bits in the smallest unsigned integer that fits its enum, as `stdlib.md` decides
-  (for packed structs and wire formats): a `u128` for now. It waits on generics the compiler
-  does not have (I0001 today): bounds on a struct's type parameters, bounds on an associated
-  type (`type Bits: BitWord`), and a projection as a field's type (`bits: T::Bits`). Then
-  `#[derive(Variant)]` picks `Bits` from the enum's number of variants.
+  (for packed structs and wire formats): a `u128` for now. `Variant` gains `type Bits: BitWord`
+  and `EnumSet<T: Variant>` holds a `T::Bits`; `#[derive(Variant)]` must pick `Bits` from the
+  enum's number of variants, which a template cannot do yet: it chooses no types.
 - Perceus-style reuse of a node no one else holds, as a pass on MIR (`mir.md`: Reference
   counting). It needs a MIR pass layer (a query over `mir`, which the runners then call),
   `Rc`'s operations visible to MIR (today `Rc` is prelude code that MIR sees as ordinary

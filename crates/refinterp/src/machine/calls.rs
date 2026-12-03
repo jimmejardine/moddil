@@ -1495,6 +1495,14 @@ impl Machine<'_> {
             [t] if self.memory.type_of(t).is_some() => {
                 self.memory.type_of(t).expect("known").clone()
             }
+            // `T::Bits`: the associated type of the impl for what `T` is (`generic.assoc.1`).
+            [t, name] if let Some(head) = self.memory.type_of(t) => self
+                .program
+                .impls
+                .iter()
+                .find(|i| i.head == head && i.types.contains_key(name))
+                .map(|i| self.program.head_in(i.module as usize, &i.types[name]))
+                .expect("a checked associated type"),
             path => match self.resolve(path) {
                 // A refinement with impls of its own (`refine.own.1`).
                 Some((Def::Item(k), _)) if self.program.own.contains(&k) => {

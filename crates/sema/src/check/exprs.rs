@@ -274,7 +274,7 @@ impl Checker<'_> {
                 let ty = self.items.adts[adt as usize].ty_with(adt, args);
                 let types = self.items.field_types(&ty, variant);
                 for (i, value) in fields {
-                    let t = types[i as usize].clone();
+                    let t = self.open_assoc(&types[i as usize], self.range(value));
                     self.check(value, &t);
                     if !self.items.adts[adt as usize].is_enum && !self.body.made_roots.contains(&e)
                     {

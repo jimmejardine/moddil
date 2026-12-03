@@ -1,0 +1,41 @@
+// covers: generic.bound.2
+
+trait Named {
+    fn name() -> int;
+}
+
+impl Named for bool {
+    fn name() -> int {
+        1
+    }
+}
+
+struct Tagged<T: Named> {
+    v: T,
+}
+
+// A type naming it meets its bounds, with what is in scope there.
+struct Holder<T> {
+    t: Tagged<T>,  //~ E0402
+}
+
+impl<T> Tagged<T> {}  //~ E0402
+
+fn takes(t: Tagged<int>) {}  //~ E0402
+
+fn body() {
+    let x: Option<Tagged<int>> = None;  //~ E0402
+}
+
+fn fine<T: Named>(t: Tagged<T>) -> int {
+    T::name()
+}
+
+// A destructor's bounds are the type's, and no more.
+struct Dropped<T: Named> {
+    v: T,
+}
+
+impl<T: Named + Clone> Drop for Dropped<T> {  //~ E0411
+    fn drop(self) {}
+}

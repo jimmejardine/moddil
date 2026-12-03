@@ -233,10 +233,39 @@ pub fn elaborate(tree: &ItemTree, preds: &[Pred]) -> Vec<Pred> {
                 range: p.range,
             });
         }
+        // Its associated types' bounds (`item.trait.assoc.bound.1`): `T: Variant` gives
+        // `T::Bits: BitWord`, or the type a bound fixes it to. Not past a few levels, as
+        // `type Next: Tr` in `Tr` would go on for ever.
+        if assoc_depth(&p.ty) < 4 {
+            for (k, bs) in def.assoc_bounds.iter().enumerate() {
+                let fixed = p.assoc.iter().find(|(x, _)| *x == k as u32);
+                for b in bs {
+                    let ty = match fixed {
+                        Some((_, t)) => t.clone(),
+                        None => b.ty.subst(&args),
+                    };
+                    work.push(Pred {
+                        ty,
+                        trait_ref: b.trait_ref.subst(&args),
+                        assoc: b.assoc.iter().map(|(x, t)| (*x, t.subst(&args))).collect(),
+                        control: 0,
+                        range: p.range,
+                    });
+                }
+            }
+        }
         out.push(p);
     }
     out.reverse();
     out
+}
+
+/// How many associated types `ty` is inside of: 2 for `T::A::B`.
+fn assoc_depth(ty: &Ty) -> u32 {
+    match ty {
+        Ty::Assoc(a) => 1 + assoc_depth(&a.self_ty),
+        _ => 0,
+    }
 }
 
 /// Trait `tr` for `ty`, and its supertraits, theirs, and so on, each once: what an anonymous
@@ -264,6 +293,40 @@ impl<'a> Solver<'a> {
             table: Table::default(),
             depth: 0,
         }
+    }
+
+    /// The bounds of the structs and enums named in `ty` that their arguments do not meet
+    /// (`generic.bound.2`): each as `S<X>` and `X: Tr`, written out. A bound whose type is not
+    /// known yet, or is an error, is taken as met.
+    pub fn unmet_type_bounds(&mut self, ty: &Ty) -> Vec<(String, String)> {
+        let named = std::cell::RefCell::new(Vec::new());
+        ty.any(&|t| {
+            if let Ty::Adt(a, _, _) = t
+                && !self.tree.adts[*a as usize].generics.preds.is_empty()
+            {
+                named.borrow_mut().push(t.clone());
+            }
+            false
+        });
+        let named = named.into_inner();
+        let mut out: Vec<(String, String)> = Vec::new();
+        for t in named {
+            let Ty::Adt(a, _, args) = &t else { continue };
+            for p in self.tree.adts[*a as usize].generics.preds.clone() {
+                let bty = self.deep(&p.ty.subst(args));
+                let tr = p.trait_ref.subst(args).map(&mut |x| self.deep(x));
+                if bty.has_infer() || bty.has_error() || tr.args.iter().any(|x| x.has_infer()) {
+                    continue;
+                }
+                if self.implements(&bty, &tr) == Answer::No {
+                    let found = (format!("{t}"), format!("{bty}: {tr}"));
+                    if !out.contains(&found) {
+                        out.push(found);
+                    }
+                }
+            }
+        }
+        out
     }
 
     /// `t` resolved at its top, with an associated type at its top normalised if it can be.

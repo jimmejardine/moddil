@@ -5,7 +5,7 @@ use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
 use crate::derive::{self, DERIVABLE};
 use crate::items::{AdtDef, Def, FieldDef, Generics, Shape, Src, VariantDef, Vis};
-use crate::resolve::{Scope, resolve_type};
+use crate::resolve::{Scope, preds_of, resolve_type};
 use crate::{Code, Diagnostic, Ty};
 
 use super::{Collector, name_of, vis_of};
@@ -13,23 +13,7 @@ use super::{Collector, name_of, vis_of};
 impl Collector<'_> {
     pub(super) fn adt_skeleton(&mut self, src: Src, node: &SyntaxNode) {
         let (name, name_range) = name_of(node);
-        let (params, bounded) = self.params(src, None, node.child(K::GENERIC_PARAMS), &[]);
-        let mut ds = Vec::new();
-        for (_, p) in &bounded {
-            if p.child(K::BOUND).is_some() {
-                ds.push(Diagnostic::unsupported(
-                    p.text_range(),
-                    "a bound on a struct's or enum's type parameter",
-                ));
-            }
-        }
-        if let Some(w) = node.child(K::WHERE_CLAUSE) {
-            ds.push(Diagnostic::unsupported(
-                w.text_range(),
-                "a `where` clause on a struct or enum",
-            ));
-        }
-        self.reporter.report(src, None, ds);
+        let (params, _) = self.params(src, None, node.child(K::GENERIC_PARAMS), &[]);
         let bare = src == Src::Prelude && matches!(name.as_str(), "Option" | "Result");
         let vis = match src {
             Src::File(_) => vis_of(node),
@@ -90,8 +74,19 @@ impl Collector<'_> {
             Self::param_defaults(node, 0, &mut with_defaults, &scope, &mut ds);
         }
         self.tree.adts[i].generics.params = with_defaults;
+        // Its bounds (`generic.bound.2`), which its fields' types see: `T::Bits` through
+        // `T: Variant`.
+        let preds = {
+            let scope = Scope {
+                params: &params,
+                ..self.scope()
+            };
+            preds_of(node, &bounded_params(node), &scope, &mut ds)
+        };
+        self.tree.adts[i].generics.preds = preds.clone();
         let scope = Scope {
             params: &params,
+            preds: &preds,
             ..self.scope()
         };
         let variants = if matches!(node.kind(), K::STRUCT_ITEM | K::VIEW_ITEM) {
@@ -347,4 +342,16 @@ pub(super) fn field_type(t: &ast::Type, scope: &Scope, diagnostics: &mut Vec<Dia
         return Ty::Error;
     }
     ty
+}
+
+/// An item's type parameters that may have bounds, each with its index among the item's
+/// parameters (a const parameter has one too, and no bounds).
+fn bounded_params(node: &SyntaxNode) -> Vec<(usize, SyntaxNode)> {
+    node.child(K::GENERIC_PARAMS)
+        .into_iter()
+        .flat_map(|g| g.children().collect::<Vec<_>>())
+        .filter(|p| matches!(p.kind(), K::TYPE_PARAM | K::CONST_PARAM))
+        .enumerate()
+        .filter(|(_, p)| p.kind() == K::TYPE_PARAM)
+        .collect()
 }

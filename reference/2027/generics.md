@@ -31,6 +31,15 @@ its body may use only what its bounds give a type parameter (the traits' methods
 operators: E0205, E0403). A use with a type argument that does not implement a bound's trait is an
 error (E0402). A bound also gives the trait's supertraits.
 
+**generic.bound.2** A struct's or an enum's type parameters may have bounds too, after the
+parameter or in a `where` clause before its body: `struct EnumSet<T: Variant> { bits: T::Bits }`.
+Its fields' types see them. The bounds hold wherever the type is named, with what is in scope
+there: a type whose arguments do not meet them is an error (E0402), in a signature, a field, an
+impl's header, or a body's expressions and patterns. So an impl for the type, and an item naming
+it with its own type parameters, repeat the bounds (`impl<T: Variant> EnumSet<T>`). A derive's
+impl has them, and a destructor may have them and no others (`impl<T: Variant> Drop for
+EnumSet<T>`).
+
 **generic.default.1** A trait's, a struct's or an enum's type parameter may have a **default**,
 `<T, U = T>` or `trait Add<Rhs = Self>`: an argument left out is its default, which may name the
 parameters before it and, in a trait, `Self`, the type the bound or impl is for. So `Pair<int>`
@@ -40,7 +49,9 @@ function's or an impl's has none (E0404).
 **generic.assoc.1** `T::Name`, for a type parameter or `Self`, is the associated type `Name` of a
 trait in `T`'s bounds ([Traits](items/traits.md)) (E0413 if none has one). A bound may fix an
 associated type: `T: Add<Output = T>`; `T::Output` is then that type. For a type that implements
-the trait, the associated type is the one its impl defines.
+the trait, the associated type is the one its impl defines: a field of type `T::Bits` of an
+`EnumSet<Color>` is of `Color`'s `Bits`. `T::Name::f` names function `f` of the associated type,
+as `T::f` does of `T`.
 
 **generic.borrow.1** A type argument may be a borrow, or hold one: `Some(&x)` is an
 `Option<&int>`. A type with such an argument is a view ([Views](views.md)), second-class as a

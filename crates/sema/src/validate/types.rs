@@ -72,6 +72,55 @@ pub(crate) fn recursive_types(tree: &mut ItemTree) -> Vec<Found> {
 /// Checks the structs and enums that are `Copy` (derived, or by a hand-written impl): every
 /// field must be `Copy`, the type at most 64 bytes, and it may not have a destructor. A
 /// type parameter counts as `Copy`, since the impl requires it to be.
+/// The types the items' signatures, fields and impl headers name meet the bounds of the
+/// structs and enums they name (`generic.bound.2`): E0402 where one does not, as the item's
+/// own bounds give it.
+pub(crate) fn bounded_types(tree: &ItemTree) -> Vec<Found> {
+    let mut found = Vec::new();
+    if tree.adts.iter().all(|a| a.generics.preds.is_empty()) {
+        return found;
+    }
+    let mut check = |src: Src, origin, preds: &[crate::items::Pred], ty: &Ty, range| {
+        if !ty.any(&|t| matches!(t, Ty::Adt(..))) {
+            return;
+        }
+        for (named, bound) in Solver::new(tree, preds).unmet_type_bounds(ty) {
+            found.push((
+                src,
+                origin,
+                Diagnostic::error(Code::E0402, range, format!("`{named}` needs `{bound}`")),
+            ));
+        }
+    };
+    for a in &tree.adts {
+        for f in a.variants.iter().flat_map(|v| &v.fields) {
+            check(a.src, None, &a.generics.preds, &f.ty, f.range);
+        }
+    }
+    for f in &tree.fns {
+        for p in &f.params {
+            check(f.src, f.origin, &f.generics.preds, &p.ty, p.range);
+        }
+        let at = f.ret_range.unwrap_or(f.name_range);
+        check(f.src, f.origin, &f.generics.preds, &f.ret, at);
+    }
+    for imp in &tree.impls {
+        check(
+            imp.src,
+            imp.origin,
+            &imp.generics.preds,
+            &imp.self_ty,
+            imp.range,
+        );
+        if let Some(tr) = &imp.trait_ref {
+            for t in tr.args.iter() {
+                check(imp.src, imp.origin, &imp.generics.preds, t, imp.range);
+            }
+        }
+    }
+    found
+}
+
 pub(crate) fn copy_types(tree: &ItemTree) -> Vec<Found> {
     let Some(copy) = tree.lang("Copy") else {
         return Vec::new();
