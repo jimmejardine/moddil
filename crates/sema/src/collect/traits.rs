@@ -644,6 +644,14 @@ impl Collector<'_> {
                 assoc[k] = Some(ty);
             }
         }
+        // A packed struct's bits (`num.packed.1`): the integer as wide as its fields.
+        if let Some(t) = &trait_ref
+            && self.tree.lang("Packed") == Some(t.trait_)
+            && self.tree.is_packed(&self_ty)
+            && let Some(slot) = assoc.get_mut(0)
+        {
+            *slot = Some(self.tree.packed_bits(&self_ty));
+        }
         for (k, d) in defaults.into_iter().enumerate() {
             if let Some(slot @ None) = assoc.get_mut(k) {
                 *slot = d;

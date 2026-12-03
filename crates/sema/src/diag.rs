@@ -156,6 +156,9 @@ codes! {
     E0229 = "unit on a type that is not a number",
     /// A `Simd` of a lane type or count it may not have (`simd.type.1`).
     E0230 = "invalid `Simd` lanes",
+    /// A `#[repr(packed)]` struct with a field it cannot pack, of more than 128 bits, generic,
+    /// or a `&mut` borrow of its field (`num.packed.1`).
+    E0231 = "invalid packed struct",
     /// An assignment to, or a `&mut` borrow of, a local not declared `mut`.
     E0301 = "mutation of an immutable local",
     /// An assignment through, or a `&mut` borrow through, a shared borrow.

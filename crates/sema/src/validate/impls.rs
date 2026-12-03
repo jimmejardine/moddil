@@ -162,7 +162,7 @@ pub(crate) fn check_impls(tree: &ItemTree) -> Vec<Found> {
                 .iter()
                 .find(|&&m| tree.fns[m as usize].name == tsig.name)
             else {
-                if !tsig.has_body {
+                if !tsig.has_body && !tsig.intrinsic {
                     push(
                         &mut found,
                         Diagnostic::error(

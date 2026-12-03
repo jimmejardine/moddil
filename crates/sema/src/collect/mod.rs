@@ -698,6 +698,7 @@ impl Collector<'_> {
                 && !tags::is_wrapper_impl(node)
                 && let Some(tr) = derived_trait(node)
                 && tr != "__Invariant"
+                && tr != "Packed"
                 && !derive::DERIVABLE.contains(&tr.as_str())
                 && !self.stub_trait(&tr)
                 && self.derive_fn(&tr).is_none()
@@ -789,6 +790,8 @@ impl Collector<'_> {
         let found = validate::bounded_types(&self.tree);
         self.report_found(found);
         let found = validate::odd_width_fields(&self.tree);
+        self.report_found(found);
+        let found = validate::packed_structs(&self.tree);
         self.report_found(found);
         let found = validate::overlap(&self.tree);
         self.report_found(found);

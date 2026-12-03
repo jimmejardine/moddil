@@ -1,0 +1,26 @@
+// covers: num.packed.1
+
+#[repr(packed)]
+struct Text {
+    name: String,  //~ E0231
+}
+
+#[repr(packed)]
+struct Generic<T> {  //~ E0231
+    v: u8,
+}
+
+#[repr(packed)]
+struct Big {  //~ E0231
+    a: u128,
+    b: bool,
+}
+
+#[repr(packed)]
+struct Small {
+    a: u3,
+}
+
+fn write(s: &mut Small) {
+    let r = &mut s.a;  //~ E0231
+}

@@ -112,11 +112,6 @@ runners; M each)
     (`alloc.self.1`), not the one below it in the stack: popping and re-pushing breaks when the
     buffer's allocator is not the innermost one.
 
-**P31. Arbitrary integer widths** (`crates/sema`, `crates/mir`, the runners; L)
-- `uN` and `iN` (`numerics.md`): stored in the next standard size, packed to their bits only in a
-  `#[repr(packed)]` struct, with overflow traps at the width, and a lint for an odd width outside
-  a packed struct.
-
 **P34. Traps unwind only in isolated scopes** (`crates/native`, `crates/wasm`, `crates/rt`; L)
 - Today every internal call returns a status that its caller checks and passes on
   (`crates/native/src/lower.rs`), so every call pays a branch. `mir.md` decides instead:

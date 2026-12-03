@@ -190,6 +190,14 @@ impl Checker<'_> {
                 let t = self.infer(expr);
                 if mutable {
                     self.check_mutable(expr, "borrowed as `&mut`");
+                    if self.packed_field(expr) {
+                        self.report(
+                            Code::E0231,
+                            range,
+                            "a packed struct's field is some of its bits, which a `&mut` cannot \
+                             point to: assign the field instead",
+                        );
+                    }
                 }
                 match self.norm(&t) {
                     // A shared borrow may point to a borrow (`borrow.type.1`); a `&mut` may

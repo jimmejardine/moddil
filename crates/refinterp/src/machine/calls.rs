@@ -108,6 +108,92 @@ impl Machine<'_> {
         }
     }
 
+    /// The width in bits of a packed struct's field of type `ty`, written in `module`
+    /// (`num.packed.1`): an integer's, a `bool`'s 1, a packed struct's fields' together.
+    fn packed_field_width(&self, module: usize, ty: &ast::Type) -> u32 {
+        match self.program.head_in(module, ty) {
+            Head::Int => 64,
+            Head::Bool => 1,
+            Head::Num(k) => k.width(),
+            Head::Adt(k) => self.packed_width(&k),
+            _ => 0,
+        }
+    }
+
+    /// The width of packed struct `key`'s fields together.
+    fn packed_width(&self, key: &str) -> u32 {
+        let adt = &self.program.adts[key];
+        adt.variants[0]
+            .types
+            .iter()
+            .flatten()
+            .map(|t| self.packed_field_width(adt.module, t))
+            .sum()
+    }
+
+    /// The bits of packed struct `v` of struct `key`: its fields', from the lowest in order.
+    fn pack(&self, key: &str, v: &Value) -> u128 {
+        let Value::Adt { fields, .. } = v else {
+            unreachable!("a packed struct")
+        };
+        let adt = &self.program.adts[key];
+        let mut out = 0u128;
+        let mut at = 0;
+        for (f, t) in fields.iter().zip(&adt.variants[0].types) {
+            let t = t.as_ref().expect("a field's type");
+            let w = self.packed_field_width(adt.module, t);
+            let mut f = f.clone();
+            while let Value::Ref(q, _) = &f {
+                f = self.memory.load(q);
+            }
+            let bits = match &f {
+                Value::Num(_, b) => *b,
+                Value::Int(i) => u128::from(*i as u64),
+                Value::Bool(b) => u128::from(*b),
+                Value::Adt { ty, .. } => self.pack(ty, &f),
+                v => unreachable!("a packed struct's field: {v:?}"),
+            };
+            let mask = if w >= 128 {
+                u128::MAX
+            } else {
+                (1u128 << w) - 1
+            };
+            out |= (bits & mask) << at;
+            at += w;
+        }
+        out
+    }
+
+    /// The packed struct `key` whose bits are `bits`.
+    fn unpack(&self, key: &str, bits: u128) -> Value {
+        let adt = &self.program.adts[key];
+        let mut at = 0;
+        let mut fields = Vec::new();
+        for t in &adt.variants[0].types {
+            let t = t.as_ref().expect("a field's type");
+            let w = self.packed_field_width(adt.module, t);
+            let mask = if w >= 128 {
+                u128::MAX
+            } else {
+                (1u128 << w) - 1
+            };
+            let b = (bits >> at) & mask;
+            at += w;
+            fields.push(match self.program.head_in(adt.module, t) {
+                Head::Int => Value::Int(b as u64 as i64),
+                Head::Bool => Value::Bool(b != 0),
+                Head::Num(k) => Value::Num(k, b),
+                Head::Adt(k) => self.unpack(&k, b),
+                h => unreachable!("a packed struct's field of kind {h:?}"),
+            });
+        }
+        Value::Adt {
+            ty: key.to_string(),
+            variant: adt.variants[0].name.clone(),
+            fields,
+        }
+    }
+
     /// What `path` names in the running code's module.
     pub(super) fn resolve(&self, path: &[String]) -> Option<(Def, usize)> {
         self.program.resolve(self.memory.module(), path)
@@ -1511,6 +1597,22 @@ impl Machine<'_> {
                     return self.refine(&k, values.into_iter().next().expect("a value"), range);
                 }
                 let head = self.type_head(ty);
+                // A packed struct of its bits (`num.packed.1`).
+                if name == "from_bits"
+                    && let Head::Adt(k) = &head
+                    && self.program.adts.get(k).is_some_and(|a| a.packed)
+                    && let Some(v) = values.first()
+                {
+                    // Its bits, typed or a literal not typed yet (`num.lit.1`).
+                    let bits = match v {
+                        Value::Num(_, b) => *b,
+                        Value::Int(i) => *i as u128,
+                        Value::BigLit(i) => *i as u128,
+                        Value::HugeLit(u) => *u,
+                        v => unreachable!("a packed struct's bits: {v:?}"),
+                    };
+                    return Ok(self.unpack(k, bits));
+                }
                 let m = self
                     .program
                     .type_fns(&head, name)
@@ -1804,6 +1906,21 @@ impl Machine<'_> {
         } else {
             self.memory.load_shallow(&place)
         };
+        // A packed struct's bits (`num.packed.1`).
+        if name == "to_bits" && args.is_empty() {
+            let mut v = self.memory.load(&place);
+            while let Value::Ref(q, _) = &v {
+                v = self.memory.load(q);
+            }
+            if let Value::Adt { ty, .. } = &v
+                && self.program.adts.get(ty).is_some_and(|a| a.packed)
+            {
+                let key = ty.clone();
+                let bits = self.pack(&key, &v);
+                let w = self.packed_width(&key);
+                return Ok(Value::Num(bits_kind(w), bits));
+            }
+        }
         // A quantity's methods (`unit.method.1`), and text read as one (`unit.parse.1`).
         if name == "parse_quantity"
             && let Some(v) = self.parse_quantity(node, &value, range)?
@@ -2068,4 +2185,9 @@ fn linear_len(e: &ast::Expr, names: &[String]) -> Option<(String, i64, i64)> {
         }
         _ => None,
     }
+}
+
+/// The unsigned integer kind of width `w`, a packed struct's bits (`num.packed.1`): `u1` for none.
+fn bits_kind(w: u32) -> crate::num::Kind {
+    crate::num::Kind::named(&format!("u{}", w.clamp(1, 128))).expect("an unsigned integer kind")
 }

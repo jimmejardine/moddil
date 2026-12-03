@@ -53,6 +53,7 @@ impl Collector<'_> {
             module: self.module,
             root: false,
             repr_c: false,
+            packed: false,
             py_export: false,
             shown: None,
             placements,
@@ -163,6 +164,12 @@ impl Collector<'_> {
             {
                 // C's layout (`ffi.repr.1`).
                 self.tree.adts[i].repr_c = true;
+            } else if path == ["repr"]
+                && input.as_deref() == Some("(packed)")
+                && node.kind() == K::STRUCT_ITEM
+            {
+                // Its fields packed to their bits (`num.packed.1`).
+                self.tree.adts[i].packed = true;
             } else if path == ["export"]
                 && input.as_deref() == Some("(python)")
                 && node.kind() == K::STRUCT_ITEM

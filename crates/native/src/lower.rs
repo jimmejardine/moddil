@@ -2418,6 +2418,9 @@ enum Loc {
 
 /// A place, found: where it is and its type.
 struct PlaceRef {
+    /// A field of a packed struct (`num.packed.1`): the struct's place, and the field's lowest
+    /// bit in it. Read and written by shifting and masking the struct's integer.
+    bits: Option<(Box<PlaceRef>, u32)>,
     /// A variable, for a whole local that is one.
     var: Option<Variable>,
     /// Its address otherwise.
@@ -2437,6 +2440,7 @@ impl PlaceRef {
     /// The place of a `ty` at `addr`.
     fn at(addr: ir::Value, ty: Ty) -> PlaceRef {
         PlaceRef {
+            bits: None,
             vecs: None,
             var: None,
             addr: Some(addr),
@@ -2788,6 +2792,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
     /// Where place `p` is, and its type.
     fn place(&mut self, p: &Place) -> Result<PlaceRef, String> {
         let mut r = PlaceRef {
+            bits: None,
             vecs: None,
             var: None,
             addr: None,
@@ -2837,6 +2842,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                         Val::Unit => return Err("a borrow of a value without bytes".to_string()),
                     };
                     r = PlaceRef {
+                        bits: None,
                         vecs: None,
                         meta,
                         vtable,
@@ -2877,12 +2883,33 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     let off = self.b.ins().band(up, mask);
                     let addr = self.b.ins().iadd(base, off);
                     r = PlaceRef {
+                        bits: None,
                         vecs: None,
                         var: None,
                         addr: Some(addr),
                         ty,
                         variant: None,
                         meta: Some(vt),
+                        vtable: None,
+                    };
+                }
+                // Some of a packed struct's bits (`num.packed.1`); a field of a field adds its
+                // offset to that field's.
+                Projection::Field(i) if self.c.items.is_packed(&r.ty) => {
+                    let at = self.c.items.packed_fields(&r.ty)[*i as usize].0;
+                    let ty = self.c.items.field_types(&r.ty, 0)[*i as usize].clone();
+                    let bits = match r.bits.take() {
+                        Some((base, off)) => (base, off + at),
+                        None => (Box::new(r), at),
+                    };
+                    r = PlaceRef {
+                        bits: Some(bits),
+                        vecs: None,
+                        var: None,
+                        addr: None,
+                        ty,
+                        variant: None,
+                        meta: None,
                         vtable: None,
                     };
                 }
@@ -2900,6 +2927,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     };
                     let base = self.addr_of(&r)?;
                     r = PlaceRef {
+                        bits: None,
                         vecs: None,
                         var: None,
                         addr: Some(self.offset(base, off)),
@@ -2924,6 +2952,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     let off = self.b.ins().imul(index, size);
                     let addr = self.b.ins().iadd(base, off);
                     r = PlaceRef {
+                        bits: None,
                         vecs: None,
                         var: None,
                         addr: Some(addr),
@@ -2957,6 +2986,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     let scaled = self.b.ins().imul_imm_s(a, i64::from(stride));
                     let addr = self.b.ins().iadd(base, scaled);
                     r = PlaceRef {
+                        bits: None,
                         vecs: None,
                         var: None,
                         addr: Some(addr),
@@ -3048,6 +3078,9 @@ impl<M: Module> Lower<'_, '_, '_, M> {
 
     /// The address of a place that is in memory.
     fn addr_of(&self, r: &PlaceRef) -> Result<ir::Value, String> {
+        if r.bits.is_some() {
+            return Err("the address of a packed struct's field, which has none".to_string());
+        }
         // A `Simd` in vector variables is written through its slot, and read back from it
         // once the write is done (`set_init`).
         if let Some(i) = r.vecs
@@ -3067,6 +3100,12 @@ impl<M: Module> Lower<'_, '_, '_, M> {
 
     /// The value at a place.
     fn read(&mut self, r: &PlaceRef) -> Result<Val, String> {
+        if let Some((base, at)) = &r.bits {
+            let Val::Scalar(x) = self.read(base)? else {
+                return Err("a packed struct that is not an integer".to_string());
+            };
+            return Ok(Val::Scalar(self.packed_get(x, *at, &r.ty)?));
+        }
         // A `Simd` in vector variables, copied to memory of its own.
         if let Some(i) = r.vecs {
             let Loc::Vecs { vars, .. } = &self.locs[i] else {
@@ -3102,6 +3141,13 @@ impl<M: Module> Lower<'_, '_, '_, M> {
 
     /// Stores `v` at the place.
     fn write(&mut self, r: &PlaceRef, v: Val) -> Result<(), String> {
+        if let Some((base, at)) = &r.bits {
+            let (Val::Scalar(x), Val::Scalar(f)) = (self.read(base)?, v) else {
+                return Err("a packed struct's field that is not a scalar".to_string());
+            };
+            let x = self.packed_set(x, *at, &r.ty, f)?;
+            return self.write(base, Val::Scalar(x));
+        }
         if let Some(i) = r.vecs {
             let Val::Mem(src) = v else {
                 return Err("a `Simd` that is not in memory".to_string());
@@ -3220,6 +3266,80 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         }
         let v = self.bits_const(t, bits);
         Ok(self.canonical(&Ty::Num(n), v))
+    }
+
+    /// Field `ty`'s value at bit `at` of packed struct `x` (`num.packed.1`): its bits, as its
+    /// storage holds them (sign-extended for a signed integer).
+    fn packed_get(&mut self, x: ir::Value, at: u32, ty: &Ty) -> Result<ir::Value, String> {
+        let w = self
+            .c
+            .items
+            .packed_width(ty)
+            .ok_or("a packed field's width")?;
+        let ft = self.packed_field_type(ty)?;
+        let t = self.b.func.dfg.value_type(x);
+        let v = self.b.ins().ushr_imm_u(x, i64::from(at));
+        let v = if t.bits() > ft.bits() {
+            self.b.ins().ireduce(ft, v)
+        } else {
+            v
+        };
+        let k = i64::from(ft.bits() - w);
+        if k == 0 {
+            return Ok(v);
+        }
+        let up = self.b.ins().ishl_imm_u(v, k);
+        Ok(
+            if matches!(ty, Ty::Int) || (matches!(ty, Ty::Num(_)) && signed(ty)) {
+                self.b.ins().sshr_imm_u(up, k)
+            } else {
+                self.b.ins().ushr_imm_u(up, k)
+            },
+        )
+    }
+
+    /// Packed struct `x` with field `ty` at bit `at` made `f` (`num.packed.1`).
+    fn packed_set(
+        &mut self,
+        x: ir::Value,
+        at: u32,
+        ty: &Ty,
+        f: ir::Value,
+    ) -> Result<ir::Value, String> {
+        let w = self
+            .c
+            .items
+            .packed_width(ty)
+            .ok_or("a packed field's width")?;
+        let t = self.b.func.dfg.value_type(x);
+        let ft = self.b.func.dfg.value_type(f);
+        // Its bits alone, zero above them.
+        let k = i64::from(ft.bits() - w);
+        let up = self.b.ins().ishl_imm_u(f, k);
+        let f = self.b.ins().ushr_imm_u(up, k);
+        let f = if t.bits() > ft.bits() {
+            self.b.ins().uextend(t, f)
+        } else {
+            f
+        };
+        let f = self.b.ins().ishl_imm_u(f, i64::from(at));
+        let ones = if w >= 128 {
+            u128::MAX
+        } else {
+            (1u128 << w) - 1
+        };
+        let mask = self.bits_const(t, !(ones << at));
+        let kept = self.b.ins().band(x, mask);
+        Ok(self.b.ins().bor(kept, f))
+    }
+
+    /// The Cranelift type a packed struct's field of type `ty` is read as.
+    fn packed_field_type(&self, ty: &Ty) -> Result<ir::Type, String> {
+        if self.c.items.is_packed(ty) {
+            return clif_type(&self.c.items.packed_bits(ty), self.ptr())
+                .map(|t| t.expect("an integer"));
+        }
+        clif_type(ty, self.ptr()).map(|t| t.expect("a scalar"))
     }
 
     /// `v`, of type `ty`, as its storage holds it: for an integer of an odd width
@@ -3824,6 +3944,22 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         kind: &AggregateKind,
         ops: &[Operand],
     ) -> Result<(), String> {
+        // A packed struct: its fields' bits, one integer (`num.packed.1`).
+        if self.c.items.is_packed(&dest.ty) {
+            let Shape::Scalar(t) = self.layout(&dest.ty)?.shape else {
+                return Err("a packed struct that is not an integer".to_string());
+            };
+            let types = self.c.items.field_types(&dest.ty, 0);
+            let at = self.c.items.packed_fields(&dest.ty);
+            let mut x = self.bits_const(t, 0);
+            for ((o, ty), (off, _)) in ops.iter().zip(&types).zip(at) {
+                let Val::Scalar(f) = self.operand(o)? else {
+                    return Err("a packed struct's field that is not a scalar".to_string());
+                };
+                x = self.packed_set(x, off, ty, f)?;
+            }
+            return self.write(dest, Val::Scalar(x));
+        }
         let l = self.layout(&dest.ty)?;
         if l.size == 0 {
             for o in ops {
@@ -7203,9 +7339,26 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         }
         let self_ty = match sig.container {
             moddil_sema::Container::Impl(k) => items.impls[k as usize].self_ty.clone(),
-            _ => Ty::Unit,
+            // A trait's own built-in method: for its `Self`, the first type argument.
+            moddil_sema::Container::Trait(_) => targs.first().cloned().unwrap_or(Ty::Unit),
+            moddil_sema::Container::Free => Ty::Unit,
         };
         let name = sig.name.as_str();
+        // A packed struct's bits are the integer it is (`num.packed.1`).
+        if items.is_packed(&self_ty) && matches!(name, "to_bits" | "from_bits") {
+            let Shape::Scalar(t) = self.layout(&self_ty)?.shape else {
+                return Err("a packed struct that is not an integer".to_string());
+            };
+            let Val::Scalar(v) = self.operand(&args[0])? else {
+                return Err("a packed struct's bits".to_string());
+            };
+            let v = if name == "to_bits" {
+                self.b.ins().load(t, ir::MemFlagsData::trusted(), v, 0)
+            } else {
+                v
+            };
+            return self.write(d, Val::Scalar(v));
+        }
         // `Simd` and `Mask` (`simd.*`).
         if let Ty::Adt(a, ..) = &self_ty
             && items.adts[*a as usize].src == Src::Prelude

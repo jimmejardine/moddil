@@ -56,7 +56,8 @@ Units of measure are in [`units.md`](units.md).
     packed to its bits only in a `#[repr(packed)]` struct, so a typo never changes a layout
     silently;
   - each width is its own type, so a `u9` written for a `u8` is a type error where it meets one;
-  - a lint flags an odd width used outside a packed struct, where it is more likely a typo.
+  - a lint flags an odd width as a field of a struct that is not packed, where it is more likely
+    a typo; a local, a parameter or a result of one is a range type, meant.
 
 ### Overflow traps
 

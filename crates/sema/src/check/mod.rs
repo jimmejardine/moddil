@@ -1400,6 +1400,22 @@ impl Checker<'_> {
         false
     }
 
+    /// Whether `e` is a field of a `#[repr(packed)]` struct, or a part of one (`num.packed.1`):
+    /// some of its bits, at no address of their own.
+    fn packed_field(&mut self, e: ExprId) -> bool {
+        let ExprKind::Field { base, .. } = &self.body.exprs[e].kind else {
+            return false;
+        };
+        let base = *base;
+        let t = self.out.expr_types[index(base)].clone();
+        let t = self.solver.deep(&t);
+        let t = match t {
+            Ty::Ref(_, inner) => (*inner).clone(),
+            t => t,
+        };
+        self.items.is_packed(&t) || self.packed_field(base)
+    }
+
     /// Reports E0405 for an expression whose type must be known here but is not.
     fn unknown(&mut self, range: TextRange, what: &str) -> Ty {
         self.report(

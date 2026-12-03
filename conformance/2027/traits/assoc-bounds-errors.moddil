@@ -10,16 +10,16 @@ impl Word for u8 {
     }
 }
 
-trait Packed {
+trait Holds {
     type W: Word;
 }
 
 // Each impl's associated type implements the bound.
-impl Packed for int {  //~ E0402
+impl Holds for int {  //~ E0402
     type W = bool;
 }
 
-impl Packed for u8 {
+impl Holds for u8 {
     type W = u8;
 }
 

@@ -71,9 +71,29 @@ impl<'a> Natives<'a> {
         let sig = &self.items.fns[f as usize];
         let self_ty = match sig.container {
             Container::Impl(k) => self.items.impls[k as usize].self_ty.clone(),
-            _ => Ty::Unit,
+            // A trait's own built-in method: for its `Self`, the first type argument.
+            Container::Trait(_) => type_args.first().cloned().unwrap_or(Ty::Unit),
+            Container::Free => Ty::Unit,
         };
         let name = sig.name.as_str();
+        // A packed struct as its bits, and back (`num.packed.1`).
+        if self.items.is_packed(&self_ty) {
+            return Ok(match name {
+                "to_bits" => {
+                    let bits = pack(self.items, &self_ty, &stack.deref(&args[0]));
+                    match self.items.packed_bits(&self_ty) {
+                        Ty::Num(n) => Value::Num(n, bits),
+                        _ => unreachable!("a packed struct's bits are an unsigned integer"),
+                    }
+                }
+                _ => {
+                    let Value::Num(_, bits) = args[0] else {
+                        unreachable!("a packed struct's bits")
+                    };
+                    unpack(self.items, &self_ty, bits)
+                }
+            });
+        }
         // Raw pointers and C's memory (`core.ptr.2`, `ffi.core.2`).
         if sig.src == Src::Prelude
             && let Some(r) = self.c_native(sig.module, name, args, type_args, stack)
@@ -310,5 +330,67 @@ fn pointer(v: &Value) -> Pointer {
     match v {
         Value::Ref(p, _) => p.clone(),
         other => unreachable!("a borrow: {other:?}"),
+    }
+}
+
+/// The bits of packed struct `v`, of type `ty` (`num.packed.1`): each field's, at its width,
+/// from the lowest bits in order.
+fn pack(items: &ItemTree, ty: &Ty, v: &Value) -> u128 {
+    let Value::Adt { fields, .. } = v else {
+        unreachable!("a packed struct")
+    };
+    let types = items.field_types(ty, 0);
+    let mut out = 0u128;
+    for ((at, w), (f, t)) in items
+        .packed_fields(ty)
+        .into_iter()
+        .zip(fields.iter().zip(&types))
+    {
+        let bits = match f {
+            Value::Num(_, b) => *b,
+            Value::Int(i) => u128::from(*i as u64),
+            Value::Bool(b) => u128::from(*b),
+            v @ Value::Adt { .. } => pack(items, t, v),
+            v => unreachable!("a packed struct's field: {v:?}"),
+        };
+        let mask = if w >= 128 {
+            u128::MAX
+        } else {
+            (1u128 << w) - 1
+        };
+        out |= (bits & mask) << at;
+    }
+    out
+}
+
+/// The packed struct of type `ty` whose bits are `bits` (`num.packed.1`).
+fn unpack(items: &ItemTree, ty: &Ty, bits: u128) -> Value {
+    let Ty::Adt(adt, ..) = ty else {
+        unreachable!("a packed struct")
+    };
+    let types = items.field_types(ty, 0);
+    let fields = items
+        .packed_fields(ty)
+        .into_iter()
+        .zip(&types)
+        .map(|((at, w), t)| {
+            let mask = if w >= 128 {
+                u128::MAX
+            } else {
+                (1u128 << w) - 1
+            };
+            let b = (bits >> at) & mask;
+            match t {
+                Ty::Num(n) => Value::Num(*n, b),
+                Ty::Int => Value::Int(b as u64 as i64),
+                Ty::Bool => Value::Bool(b != 0),
+                t => unpack(items, t, b),
+            }
+        })
+        .collect();
+    Value::Adt {
+        adt: *adt,
+        variant: 0,
+        fields,
     }
 }

@@ -313,3 +313,17 @@ fn __decimal_literal<T: FromDecimalLiteral>(units: int, scale: int) -> T {
 fn __decimal_fits<T: FromDecimalLiteral>(units: int, scale: int) -> bool {
     T::from_decimal(units, scale).is_some()
 }
+
+// What a `#[repr(packed)]` struct is as bits (`num.packed.1`), which each one implements: its
+// fields, in order from the lowest bits, in the unsigned integer as wide as they are together.
+trait Packed {
+    type Bits;
+
+    // Its bits.
+    #[intrinsic]
+    fn to_bits(&self) -> Self::Bits;
+
+    // The struct whose bits are `bits`.
+    #[intrinsic]
+    fn from_bits(bits: Self::Bits) -> Self;
+}

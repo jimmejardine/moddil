@@ -263,6 +263,11 @@ impl<'a> Layouts<'a> {
                     },
                 })
             }
+            // A packed struct is the integer of its bits (`num.packed.1`).
+            Ty::Adt(..) if self.items.is_packed(ty) => {
+                let t = clif_type(&self.items.packed_bits(ty), word)?.expect("an integer");
+                Ok(scalar(t, None))
+            }
             Ty::Adt(a, ..) => {
                 let def = &self.items.adts[*a as usize];
                 if def.is_enum {

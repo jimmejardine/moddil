@@ -26,15 +26,15 @@ impl Word for Wide {
 
 // The template chooses its associated type by the enum's number of variants, and writes the
 // same choice in a signature, nested in another type.
-#[derive_by(derive_packed)]
-trait Packed {
+#[derive_by(derive_sized)]
+trait Sized {
     type Repr: Word;
     fn reprs() -> Vec<Self::Repr>;
     fn small() -> bool;
 }
 
-const fn derive_packed(t: type) -> Impl<Packed> {
-    impl Packed for t {
+const fn derive_sized(t: type) -> Impl<Sized> {
+    impl Sized for t {
         type Repr = if const t.variant_count() <= 2 { Narrow } else if const t.variant_count() == 3 { Wide } else { Narrow };
 
         fn reprs() -> Vec<if const t.variant_count() <= 2 { Narrow } else if const t.variant_count() == 3 { Wide } else { Narrow }> {
@@ -47,20 +47,20 @@ const fn derive_packed(t: type) -> Impl<Packed> {
     }
 }
 
-#[derive(Packed)]
+#[derive(Sized)]
 enum Two {
     A,
     B,
 }
 
-#[derive(Packed)]
+#[derive(Sized)]
 enum Three {
     A,
     B,
     C,
 }
 
-#[derive(Packed)]
+#[derive(Sized)]
 enum Four {
     A,
     B,
@@ -68,7 +68,7 @@ enum Four {
     D,
 }
 
-fn repr_name<T: Packed>(x: T) -> int {
+fn repr_name<T: Sized>(x: T) -> int {
     T::Repr::name()
 }
 

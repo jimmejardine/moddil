@@ -126,7 +126,7 @@ pub(crate) fn bounded_types(tree: &ItemTree) -> Vec<Found> {
 pub(crate) fn odd_width_fields(tree: &ItemTree) -> Vec<Found> {
     let mut found = Vec::new();
     for a in &tree.adts {
-        if !a.src.is_file() {
+        if !a.src.is_file() || a.packed {
             continue;
         }
         for f in a.variants.iter().flat_map(|v| &v.fields) {
@@ -148,6 +148,51 @@ pub(crate) fn odd_width_fields(tree: &ItemTree) -> Vec<Found> {
                     ),
                 ));
             }
+        }
+    }
+    found
+}
+
+/// A `#[repr(packed)]` struct (`num.packed.1`): not generic, its fields integers, `bool`s and
+/// packed structs, of at most 128 bits together (E0231).
+pub(crate) fn packed_structs(tree: &ItemTree) -> Vec<Found> {
+    let mut found = Vec::new();
+    for (k, a) in tree.adts.iter().enumerate() {
+        if !a.packed {
+            continue;
+        }
+        let mut bad = |range, why: String| {
+            found.push((a.src, None, Diagnostic::error(Code::E0231, range, why)));
+        };
+        if !a.generics.params.is_empty() {
+            bad(
+                a.name_range,
+                "a packed struct is not generic: its layout is its fields' widths".to_string(),
+            );
+            continue;
+        }
+        let mut ok = true;
+        for f in a.variants.iter().flat_map(|v| &v.fields) {
+            if tree.packed_width(&f.ty).is_none() && f.ty != Ty::Error {
+                ok = false;
+                bad(
+                    f.range,
+                    format!(
+                        "a packed struct holds integers, `bool`s and packed structs, not `{}`",
+                        f.ty
+                    ),
+                );
+            }
+        }
+        let ty = a.ty_with(k as u32, Vec::new());
+        if let Some(w) = tree.packed_width(&ty)
+            && ok
+            && w > 128
+        {
+            bad(
+                a.name_range,
+                format!("a packed struct's fields are 128 bits at most together, not {w}"),
+            );
         }
     }
     found
@@ -250,7 +295,8 @@ pub(crate) fn derived_fields(tree: &ItemTree) -> Vec<Diagnostic> {
         let def = &tree.adts[a as usize];
         let name = tr.name.as_ref();
         // A struct's invariants are its own code, checked where they are written.
-        if matches!(name, "Copy" | "Eq" | "__Invariant") || (name == "Clone" && def.copy) {
+        if matches!(name, "Copy" | "Eq" | "__Invariant" | "Packed") || (name == "Clone" && def.copy)
+        {
             continue;
         }
         // A derive with a template asks of the fields only what the template's code does,

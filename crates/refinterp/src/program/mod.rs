@@ -52,6 +52,8 @@ pub(crate) struct AdtInfo {
     pub(crate) module: usize,
     /// A struct's `invariant`s (`contract.invariant.1`), and the file they are in.
     pub(crate) invariants: Vec<ast::Expr>,
+    /// Whether it is `#[repr(packed)]` (`num.packed.1`).
+    pub(crate) packed: bool,
     pub(crate) file: Option<u32>,
 }
 
@@ -812,6 +814,11 @@ impl Program {
                         is_enum: item.kind() == K::ENUM_ITEM,
                         variants,
                         params: generic_names(&item),
+                        packed: item.children().any(|a| {
+                            a.kind() == K::OUTER_ATTR
+                                && a.text().to_string().replace(char::is_whitespace, "")
+                                    == "#[repr(packed)]"
+                        }),
                         derives,
                         bare,
                         module,
@@ -1116,6 +1123,7 @@ impl Program {
                     default: false,
                 }],
                 params: (0..params.len()).map(|i| format!("P{i}")).collect(),
+                packed: false,
                 derives: ["Debug", "Clone", "PartialEq"].map(String::from).to_vec(),
                 bare: false,
                 module,

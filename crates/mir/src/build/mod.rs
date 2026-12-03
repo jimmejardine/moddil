@@ -13,7 +13,9 @@ use moddil_sema::hir::{self, ExprId};
 use moddil_sema::{Callee, Container, Db, Inference, Item, ItemTree, Owner, Solver, Src, Ty};
 use moddil_syntax::TextRange;
 
-use crate::{BinOp, Body, Const, Local, Operand, Place, Rvalue, Statement, Terminator, TrapClass};
+use crate::{
+    BinOp, Body, Const, Local, Operand, Place, Projection, Rvalue, Statement, Terminator, TrapClass,
+};
 
 mod arith;
 mod cfg;
@@ -36,7 +38,65 @@ pub fn mir<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Body> {
     if moddil_sema::has_errors(db, owner.program(db)) {
         return None;
     }
-    build(db, owner)
+    let mut body = build(db, owner)?;
+    copy_packed_borrows(moddil_sema::item_tree(db, owner.program(db)), &mut body);
+    Some(body)
+}
+
+/// Each shared borrow of a packed struct's field (`num.packed.1`), which is some of its bits at
+/// no address of their own, made a borrow of a copy of it: `&h.len` borrows a new local holding
+/// `h.len`. (A `&mut` of one is refused when checked, E0231.)
+pub(crate) fn copy_packed_borrows(items: &ItemTree, body: &mut Body) {
+    if items.adts.iter().all(|a| !a.packed) {
+        return;
+    }
+    let through_packed = |body: &Body, place: &Place| {
+        (0..place.projection.len()).any(|k| {
+            matches!(place.projection[k], Projection::Field(_))
+                && items.is_packed(&body.place_ty(
+                    items,
+                    &Place {
+                        local: place.local,
+                        projection: place.projection[..k].to_vec(),
+                    },
+                ))
+        })
+    };
+    for b in 0..body.blocks.len() {
+        let mut i = 0;
+        while i < body.blocks[b].statements.len() {
+            let Statement::Assign(_, Rvalue::Ref(false, place)) = &body.blocks[b].statements[i]
+            else {
+                i += 1;
+                continue;
+            };
+            if !through_packed(body, place) {
+                i += 1;
+                continue;
+            }
+            let place = place.clone();
+            let ty = body.place_ty(items, &place);
+            let t = Local(body.locals.len() as u32);
+            body.locals.push(moddil_mir_local(ty));
+            let block = &mut body.blocks[b];
+            let (span, node) = (block.spans[i], block.nodes[i]);
+            if let Statement::Assign(_, Rvalue::Ref(_, p)) = &mut block.statements[i] {
+                *p = Place::local(t);
+            }
+            block.statements.insert(
+                i,
+                Statement::Assign(Place::local(t), Rvalue::Use(Operand::Copy(place))),
+            );
+            block.spans.insert(i, span);
+            block.nodes.insert(i, node);
+            i += 2;
+        }
+    }
+}
+
+/// A temporary of type `ty`.
+fn moddil_mir_local(ty: Ty) -> crate::LocalDecl {
+    crate::LocalDecl { ty, name: None }
 }
 
 /// The MIR of `owner` as compiled for `target` (`comptime.target.1`): each `if const` on the

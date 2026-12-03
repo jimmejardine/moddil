@@ -580,6 +580,9 @@ pub struct AdtDef {
     pub root: bool,
     /// Whether it is marked `#[repr(C)]`: laid out as C lays out its struct (`ffi.repr.1`).
     pub repr_c: bool,
+    /// Whether it is marked `#[repr(packed)]`: its fields packed to their bits, in order from
+    /// the lowest, in one unsigned integer (`num.packed.1`).
+    pub packed: bool,
     /// `#[export(python)]`: a class of the mod's Python module (`ffi.python.2`).
     pub py_export: bool,
     /// How a hidden struct is shown, where its name is not what code names it by: a wrapped
@@ -864,6 +867,7 @@ impl AdtDef {
 /// The traits, types and functions of the prelude the language itself refers to.
 const LANG: &[&str] = &[
     "__Invariant",
+    "Packed",
     "Abandon",
     "Alloc",
     "Logger",
@@ -1374,6 +1378,67 @@ impl ItemTree {
         crate::traits::Solver::new(self, &[]).is_copy(ty)
     }
 
+    /// The width in bits of `ty` as a field of a `#[repr(packed)]` struct (`num.packed.1`): an
+    /// integer's width, a `bool`'s 1, a packed struct's fields' together; `None` for a type a
+    /// packed struct cannot hold.
+    pub fn packed_width(&self, ty: &Ty) -> Option<u32> {
+        self.packed_width_depth(ty, 0)
+    }
+
+    fn packed_width_depth(&self, ty: &Ty, depth: u32) -> Option<u32> {
+        if depth > 32 {
+            return None;
+        }
+        match ty {
+            Ty::Int => Some(64),
+            Ty::Bool => Some(1),
+            Ty::Num(n) if !n.is_float() && !n.is_pointer_sized() => Some(n.bits()),
+            Ty::Adt(a, _, args) if args.is_empty() && self.adts[*a as usize].packed => {
+                let mut w = 0;
+                for f in self.field_types(ty, 0) {
+                    w += self.packed_width_depth(&f, depth + 1)?;
+                }
+                Some(w)
+            }
+            _ => None,
+        }
+    }
+
+    /// Where each field of packed struct `ty` is (`num.packed.1`): its lowest bit and its
+    /// width, in order from the lowest bits.
+    pub fn packed_fields(&self, ty: &Ty) -> Vec<(u32, u32)> {
+        let mut at = 0;
+        self.field_types(ty, 0)
+            .iter()
+            .map(|f| {
+                let w = self.packed_width(f).unwrap_or(0);
+                at += w;
+                (at - w, w)
+            })
+            .collect()
+    }
+
+    /// Whether `ty` is a `#[repr(packed)]` struct.
+    pub fn is_packed(&self, ty: &Ty) -> bool {
+        matches!(ty, Ty::Adt(a, ..) if self.adts[*a as usize].packed)
+    }
+
+    /// The type a packed struct's bits are (`Packed::Bits`): the unsigned integer of their
+    /// width, as wide as its fields together (`u1` for none).
+    pub fn packed_bits(&self, ty: &Ty) -> Ty {
+        let w = self.packed_width(ty).unwrap_or(0).max(1);
+        match crate::ty::Num::odd(false, w as u8) {
+            Some(n) => Ty::Num(n),
+            None => match w {
+                8 => Ty::Num(crate::ty::Num::U8),
+                16 => Ty::Num(crate::ty::Num::U16),
+                32 => Ty::Num(crate::ty::Num::U32),
+                64 => Ty::Num(crate::ty::Num::U64),
+                _ => Ty::Num(crate::ty::Num::U128),
+            },
+        }
+    }
+
     /// The size and alignment of `ty` in bytes, as the `Copy` cap counts them: `int` and borrows
     /// are 8, `bool` 1, `()` 0; tuples and structs lay their fields out in order, each at a
     /// multiple of its alignment, rounded up to the largest alignment; an enum is an 8-byte tag
@@ -1412,6 +1477,10 @@ impl ItemTree {
         };
         if depth > 32 {
             return (0, 1);
+        }
+        // A packed struct is the integer of its bits (`num.packed.1`).
+        if self.is_packed(ty) {
+            return self.size_of_depth(&self.packed_bits(ty), depth + 1);
         }
         match ty {
             Ty::Refined(t, ..) => match self.types.get(*t as usize) {

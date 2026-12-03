@@ -167,6 +167,60 @@ fn for_types(entry: &str, tr: &str, odd: &[Num]) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The `#[repr(packed)]` structs of the program's files (`num.packed.1`): each one's source,
+/// attribute, name, and the integer type as wide as its fields, found by their names (an
+/// integer's width, a `bool`'s 1, another packed struct's, by its name).
+fn packed_structs(items: &[(Src, &str, SyntaxNode)]) -> Vec<(Src, TextRange, String, String)> {
+    let mut structs: Vec<(Src, TextRange, String, Vec<String>)> = Vec::new();
+    for (src, _, node) in items {
+        // A generic one is refused where it is collected (E0231).
+        if !src.is_file()
+            || node.kind() != K::STRUCT_ITEM
+            || node.child(K::GENERIC_PARAMS).is_some()
+        {
+            continue;
+        }
+        let attr = node.children().find(|a| {
+            a.kind() == K::OUTER_ATTR
+                && a.text().to_string().replace(char::is_whitespace, "") == "#[repr(packed)]"
+        });
+        let Some(attr) = attr else { continue };
+        let fields = node
+            .child(K::STRUCT_BODY)
+            .into_iter()
+            .flat_map(|b| b.children().collect::<Vec<_>>())
+            .filter(|f| f.kind() == K::FIELD)
+            .filter_map(|f| f.children().find_map(ast::Type::cast))
+            .map(|t| t.syntax().text().to_string().trim().to_string())
+            .collect();
+        structs.push((*src, attr.text_range(), name_of(node), fields));
+    }
+    fn width(t: &str, structs: &[(Src, TextRange, String, Vec<String>)], depth: u32) -> u32 {
+        let last = t.rsplit("::").next().unwrap_or(t);
+        match last {
+            "int" | "i64" => 64,
+            "bool" => 1,
+            n if Num::from_name(n).is_some() => Num::from_name(n).map_or(0, Num::bits),
+            n if depth < 16 => structs.iter().find(|s| s.2 == n).map_or(0, |s| {
+                s.3.iter().map(|f| width(f, structs, depth + 1)).sum()
+            }),
+            _ => 0,
+        }
+    }
+    structs
+        .iter()
+        .map(|(src, range, name, fields)| {
+            let w: u32 = fields.iter().map(|f| width(f, &structs, 0)).sum();
+            let w = w.clamp(1, 128);
+            let bits = match w {
+                8 | 16 | 32 | 64 | 128 => format!("u{w}"),
+                w => Num::odd(false, w as u8).map_or("u128".to_string(), |n| n.name().to_string()),
+            };
+            (*src, *range, name.clone(), bits)
+        })
+        .collect()
+}
+
 /// The integers of odd widths (`num.types.3`) the program's files name, each once, in order:
 /// the prelude makes their impls (`#[derive_for(odd_ints)]`) only for them.
 fn odd_widths(items: &[(Src, &str, SyntaxNode)]) -> Vec<Num> {
@@ -290,8 +344,27 @@ pub(crate) fn expand<'t>(
     paths: &[Vec<String>],
 ) -> Expansion {
     let items: Vec<(Src, &str, SyntaxNode)> = items.collect();
-    let odd = odd_widths(&items);
+    let packed = packed_structs(&items);
+    let mut odd = odd_widths(&items);
+    for (.., bits) in &packed {
+        if let Some(n) = Num::from_name(bits)
+            && n.is_odd()
+            && !odd.contains(&n)
+        {
+            odd.push(n);
+        }
+    }
     let mut out = Expansion::default();
+    // Each `#[repr(packed)]` struct's bits (`num.packed.1`): the prelude's `Packed`, its
+    // `Bits` the integer as wide as its fields (which the collector settles).
+    for (src, range, name, bits) in &packed {
+        let start = out.text.len() as u32;
+        out.text
+            .push_str(&format!("impl Packed for {name} {{ type Bits = {bits}; }}"));
+        let end = out.text.len() as u32;
+        out.text.push('\n');
+        out.origins.push((TextRange::new(start, end), *src, *range));
+    }
     for (src, _text, node) in items {
         // A refinement written in a type, `(u32 where self >= 1)` (`refine.inline.1`): a hidden
         // `type` item of its own, which the type names by where it is.

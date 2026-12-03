@@ -1,0 +1,67 @@
+// covers: num.packed.1, num.types.3
+
+#[repr(packed)]
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Flags {
+    kind: u3,
+    level: i4,
+    on: bool,
+}
+
+// A packed struct within one, and a standard width.
+#[repr(packed)]
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Header {
+    version: u4,
+    flags: Flags,
+    len: u16,
+}
+
+// All 128 bits.
+#[repr(packed)]
+struct Wide {
+    lo: u64,
+    hi: int,
+}
+
+fn level_of(f: &i4) -> i4 {
+    *f
+}
+
+test "fields are packed from the lowest bit" {
+    let f = Flags { kind: 5, level: -2, on: true };
+    f.to_bits()  // => 245
+    ;
+    let back = Flags::from_bits(245);
+    back.level  // => -2
+    ;
+    back == f  // => true
+}
+
+test "a field is read and assigned as any struct's" {
+    let f = Flags { kind: 5, level: -2, on: true };
+    let mut h = Header { version: 9, flags: f, len: 1000 };
+    h.flags.kind = 2;
+    h.len += 1;
+    (h.flags.kind, h.flags.level, h.len)  // => (2, -2, 1001)
+    ;
+    h.to_bits() & 15  // => 9
+    ;
+    Header::from_bits(h.to_bits()) == h  // => true
+    ;
+    fmt"{h:?}"  // => "Header { version: 9, flags: Flags { kind: 2, level: -2, on: true }, len: 1001 }"
+}
+
+test "a borrow of a field borrows a copy of it" {
+    let f = Flags { kind: 1, level: 7, on: false };
+    level_of(&f.level)  // => 7
+}
+
+test "128 bits" {
+    let w = Wide { lo: 18446744073709551615, hi: -2 };
+    w.to_bits()  // => 340282366920938463444927863358058659839
+    ;
+    let mut v = Wide::from_bits(0);
+    v.hi = -1;
+    v.to_bits() >> 64  // => 18446744073709551615
+}

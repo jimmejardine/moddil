@@ -44,8 +44,8 @@ impl Word for Wide {
     }
 }
 
-// The trait bounds its associated type, so `T::W` is a `Word` wherever `T: Packed` is a bound.
-trait Packed {
+// The trait bounds its associated type, so `T::W` is a `Word` wherever `T: Holds` is a bound.
+trait Holds {
     type W: Word;
 }
 
@@ -55,7 +55,7 @@ enum Small {
     B,
 }
 
-impl Packed for Small {
+impl Holds for Small {
     type W = Narrow;
 }
 
@@ -64,7 +64,7 @@ enum Large {
     A,
 }
 
-impl Packed for Large {
+impl Holds for Large {
     type W = Wide;
 }
 
@@ -88,28 +88,28 @@ enum Tiny {
     A,
 }
 
-impl Packed for Tiny {
+impl Holds for Tiny {
     type W = u8;
 }
 
 // A field of an associated type, through the struct's bound.
 #[derive(Clone, Copy, PartialEq, Debug)]
-struct Bits<T: Packed> {
+struct Bits<T: Holds> {
     w: T::W,
 }
 
 // A function of the associated type, `T::W::zero`; `T` is what the call's context says.
-impl<T: Packed> Bits<T> {
+impl<T: Holds> Bits<T> {
     fn new() -> Bits<T> {
         Bits { w: T::W::zero() }
     }
 }
 
-fn empty<T: Packed>() -> Bits<T> {
+fn empty<T: Holds>() -> Bits<T> {
     Bits { w: T::W::zero() }
 }
 
-impl<T: Packed> Bits<T> {
+impl<T: Holds> Bits<T> {
     fn add(&mut self, x: T::W) {
         self.w = self.w.or(x);
     }
@@ -117,21 +117,21 @@ impl<T: Packed> Bits<T> {
 
 // A `where` clause, and an enum.
 #[derive(Clone, PartialEq, Debug)]
-enum Either<T> where T: Packed {
+enum Either<T> where T: Holds {
     Word(T::W),
     Nothing,
 }
 
 // A destructor may have the type's bounds.
-struct Counted<T: Packed> {
+struct Counted<T: Holds> {
     w: T::W,
 }
 
-impl<T: Packed> Drop for Counted<T> {
+impl<T: Holds> Drop for Counted<T> {
     fn drop(self) {}
 }
 
-fn width<T: Packed>(b: Bits<T>) -> int {
+fn width<T: Holds>(b: Bits<T>) -> int {
     b.w.value()
 }
 

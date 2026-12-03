@@ -38,6 +38,26 @@ only in a `#[repr(packed)]` struct, so a typo never changes a layout unseen; as 
 other struct or enum it is warned of (W0202), as `u9` there is more likely a typo for `u8`. It is
 not a C type (E0222), nor a `Simd`'s lane (E0230).
 
+**num.packed.1** A struct marked `#[repr(packed)]` packs its fields to their bits: each, in the
+order declared from the lowest bit, takes its width (an integer's, odd widths included, `int`'s
+64, a `bool`'s 1, a packed struct's fields' together), with nothing between them, at most 128
+bits in all, and the struct is the unsigned integer of that width, stored as **num.types.3**
+says. It is not generic, and its fields are integers, `bool`s and packed structs (E0231). It
+implements the prelude's `Packed`: `s.to_bits()` is that integer, its `Bits` (`u9` for fields
+of 9 bits), and `S::from_bits(b)` the struct whose bits are `b`, so a register, a header or a
+packet reads and writes as one. A field is read and assigned as any struct's; it is some of the
+struct's bits, at no address of its own, so a `&` of one borrows a copy of it, and a `&mut` of
+one is an error (E0231).
+
+```rust
+#[repr(packed)]
+struct Flags { kind: u3, level: i4, on: bool }
+
+let f = Flags { kind: 5, level: -2, on: true };
+f.to_bits()              // => 245
+Flags::from_bits(245).level       // => -2
+```
+
 **num.lit.1** A literal, and an operator whose operands are all literals (or such operations,
 in parentheses), is an exact number until it gets a type, so `200 + 100` is `300` and `0.1 * 3.0`
 is `0.3` exactly; a shift, a quotient of fractional literals, and anything that would overflow
