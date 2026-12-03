@@ -25,6 +25,89 @@ impl Machine<'_> {
         self.program.head_in(self.memory.module(), t)
     }
 
+    /// The type parameters among `names` that function `f`'s result type names, bound to what
+    /// the type written where call `node` is used gives them (`generic.infer.1`): `T` of `fn
+    /// new() -> Bag<T>` is `u8` in `let b: Bag<u8> = Bag::new()`. Those bound already stay.
+    pub(super) fn bind_by_context(
+        &self,
+        node: &SyntaxNode,
+        f: &FnDef,
+        names: &[String],
+        out: &mut HashMap<String, Head>,
+    ) {
+        if names.iter().all(|n| out.contains_key(n)) {
+            return;
+        }
+        let Some(ret) = f.node.ret_type().and_then(|r| r.ty()) else {
+            return;
+        };
+        if let Some((ctx, module)) = self.context_type(node) {
+            self.match_types(&ret, &ctx, module, names, out);
+        }
+    }
+
+    /// Binds the type parameters among `names` that `pattern` names, by where they are in
+    /// `actual`, a type written in module `module`.
+    fn match_types(
+        &self,
+        pattern: &ast::Type,
+        actual: &ast::Type,
+        module: usize,
+        names: &[String],
+        out: &mut HashMap<String, Head>,
+    ) {
+        if matches!(actual, ast::Type::Infer(_)) {
+            return;
+        }
+        if let ast::Type::Path(_) = pattern {
+            let segs = segments(pattern.syntax());
+            if let [n] = segs.as_slice()
+                && names.contains(n)
+            {
+                if !out.contains_key(n) {
+                    let head = match segments(actual.syntax()).as_slice() {
+                        [a] if matches!(actual, ast::Type::Path(_)) => self
+                            .memory
+                            .type_of(a)
+                            .unwrap_or_else(|| self.program.head_in(module, actual)),
+                        _ => self.program.head_in(module, actual),
+                    };
+                    out.insert(n.clone(), head);
+                }
+                return;
+            }
+            // The same type: its arguments, in order.
+            if let ast::Type::Path(_) = actual
+                && segs.last() == segments(actual.syntax()).last()
+            {
+                let args = |t: &ast::Type| -> Vec<ast::Type> {
+                    t.syntax()
+                        .descendants()
+                        .into_iter()
+                        .find(|c| c.kind() == K::GENERIC_ARGS)
+                        .into_iter()
+                        .flat_map(|g| g.children().collect::<Vec<_>>())
+                        .filter(|c| c.kind() == K::TYPE_ARG)
+                        .filter_map(|c| c.children().find_map(ast::Type::cast))
+                        .collect()
+                };
+                for (p, a) in args(pattern).iter().zip(args(actual).iter()) {
+                    self.match_types(p, a, module, names, out);
+                }
+            }
+            return;
+        }
+        // A borrow, a tuple, an array or a slice: their parts, in order.
+        if std::mem::discriminant(pattern) == std::mem::discriminant(actual) {
+            let parts = |t: &ast::Type| -> Vec<ast::Type> {
+                t.syntax().children().filter_map(ast::Type::cast).collect()
+            };
+            for (p, a) in parts(pattern).iter().zip(parts(actual).iter()) {
+                self.match_types(p, a, module, names, out);
+            }
+        }
+    }
+
     /// What `path` names in the running code's module.
     pub(super) fn resolve(&self, path: &[String]) -> Option<(Def, usize)> {
         self.program.resolve(self.memory.module(), path)
@@ -1108,6 +1191,9 @@ impl Machine<'_> {
             Ok(v) => {
                 let ret = f.node.ret_type().and_then(|r| r.ty());
                 let v = self.as_written(v, ret.as_ref(), f.module as usize);
+                // A number where the result's type names one: of that type (`num.lit.1`), as
+                // `fn zero() -> u8 { 0 }` gives a `u8`.
+                let v = crate::num::typed(v, ret.as_ref());
                 self.deref_coerced(v, ret.as_ref(), range)
             }
             r => r,
@@ -1372,7 +1458,8 @@ impl Machine<'_> {
             .and_then(|p| p.children().find(|c| c.kind() == K::GENERIC_ARGS));
         if is_fn && let Some((Def::Item(k), _)) = &resolved {
             let f = self.program.fns[k].clone();
-            let types = self.turbofish(turbofish, &f.params);
+            let mut types = self.turbofish(turbofish, &f.params);
+            self.bind_by_context(node, &f, &f.params, &mut types);
             let values = self.eval_all(&args)?;
             let values = self.arranged(&f, None, node, Vec::new(), values)?;
             return self.invoke(&f, values, types, range);
@@ -1446,6 +1533,11 @@ impl Machine<'_> {
                         .child(K::PATH)
                         .and_then(|p| p.children().filter(|c| c.kind() == K::GENERIC_ARGS).last());
                     types.extend(self.turbofish(own, &f.params));
+                    let mut names = f.params.clone();
+                    if let Some(k) = imp {
+                        names.extend(self.program.impls[k].params.iter().cloned());
+                    }
+                    self.bind_by_context(node, &f, &names, &mut types);
                     let inherited = imp.and_then(|k| self.trait_method(k, name));
                     let values = self.arranged(&f, inherited.as_ref(), node, Vec::new(), values)?;
                     return self.invoke(&f, values, types, range);

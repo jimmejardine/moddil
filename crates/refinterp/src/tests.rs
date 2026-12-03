@@ -222,3 +222,51 @@ fn closures() {
                 }\n";
     assert_eq!(runs(text), vec![(vec!["3".to_string()], None)]);
 }
+
+/// A function's result is of the number type it is declared with, and a type parameter only
+/// the call's context names is bound by it.
+#[test]
+fn results_and_context_give_types() {
+    let text = concat!(
+        "trait Word { fn zero() -> Self; fn or(self, o: Self) -> Self; }
+",
+        "impl Word for u8 { fn zero() -> u8 { 7 } fn or(self, o: u8) -> u8 { self | o } }
+",
+        "fn plain() -> u8 { 7 }
+",
+        "struct B<T: Word> { w: T }
+",
+        "impl<T: Word> B<T> { fn new() -> B<T> { B { w: T::zero() } } }
+",
+        "fn make<T: Word>() -> B<T> { B { w: T::zero() } }
+",
+        "test \"t\" {
+",
+        "    plain().or(8); // => 15
+",
+        "    u8::zero().or(8); // => 15
+",
+        "    let b: B<u8> = B::new();
+",
+        "    b.w.or(8); // => 15
+",
+        "    let m: B<u8> = make();
+",
+        "    m.w.or(16) // => 23
+",
+        "}
+",
+    );
+    assert_eq!(
+        runs(text),
+        vec![(
+            vec![
+                "15".to_string(),
+                "15".to_string(),
+                "15".to_string(),
+                "23".to_string()
+            ],
+            None
+        )]
+    );
+}

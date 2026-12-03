@@ -928,6 +928,19 @@ impl Machine<'_> {
     /// type, a struct field's, a called function's parameter, or the result of the function it
     /// is the value of.
     pub(super) fn context_head(&self, node: &SyntaxNode) -> Option<Head> {
+        let (ty, module) = self.context_type(node)?;
+        // A type parameter: the type its frame binds it to.
+        if let [n] = segments(ty.syntax()).as_slice()
+            && let Some(h) = self.memory.type_of(n)
+        {
+            return Some(h);
+        }
+        Some(self.program.head_in(module, &ty))
+    }
+
+    /// The type written where `node` is used, as [`Machine::context_head`] finds it, and the
+    /// module whose names it uses.
+    pub(super) fn context_type(&self, node: &SyntaxNode) -> Option<(ast::Type, usize)> {
         let parent = node.parent()?;
         // `?` and `?!` give the call's value, and parentheses theirs: the context of what they
         // are part of.
@@ -935,7 +948,7 @@ impl Machine<'_> {
             parent.kind(),
             K::PROPAGATE_EXPR | K::UNWRAP_EXPR | K::PAREN_EXPR
         ) {
-            return self.context_head(&parent);
+            return self.context_type(&parent);
         }
         // A `const { }` block's value, its tail: the block's context (`comptime.block.2`).
         if parent.kind() == K::BLOCK
@@ -947,7 +960,7 @@ impl Machine<'_> {
                 .syntax()
                 == node
         {
-            return self.context_head(&c);
+            return self.context_type(&c);
         }
         // A block's value, its tail, outside a function's body: the context of the block, or of
         // the `if` it is a branch of.
@@ -972,7 +985,7 @@ impl Machine<'_> {
             while let Some(p) = at.parent().filter(|p| p.kind() == K::IF_EXPR) {
                 at = p;
             }
-            return self.context_head(&at);
+            return self.context_type(&at);
         }
         // A template's `[f]: e` (`comptime.template.inline.1`): field `f`'s type, as its struct
         // declares it.
@@ -981,7 +994,7 @@ impl Machine<'_> {
             let (key, v, i) = self.reflected_of(name.syntax())?;
             let adt = self.program.adts.get(&key)?;
             let ty = adt.variants.get(v)?.types.get(i)?.clone()?;
-            return Some(self.program.head_in(adt.module, &ty));
+            return Some((ty, adt.module));
         }
         let (ty, module) = match parent.kind() {
             K::LET_STMT => (
@@ -1052,13 +1065,7 @@ impl Machine<'_> {
                 (f.ret_type()?.ty()?, self.memory.module())
             }
         };
-        // A type parameter: the type its frame binds it to.
-        if let [n] = segments(ty.syntax()).as_slice()
-            && let Some(h) = self.memory.type_of(n)
-        {
-            return Some(h);
-        }
-        Some(self.program.head_in(module, &ty))
+        Some((ty, module))
     }
 
     /// Where the value of the const item a path names is, computing it the first time: its

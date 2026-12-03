@@ -68,14 +68,44 @@ impl Packed for Large {
     type W = Wide;
 }
 
+// A word that is a number.
+impl Word for u8 {
+    fn zero() -> u8 {
+        0
+    }
+
+    fn or(self, other: u8) -> u8 {
+        self | other
+    }
+
+    fn value(self) -> int {
+        self
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Tiny {
+    A,
+}
+
+impl Packed for Tiny {
+    type W = u8;
+}
+
 // A field of an associated type, through the struct's bound.
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Bits<T: Packed> {
     w: T::W,
 }
 
-// A function of the associated type, `T::W::zero`.
-fn empty<T: Packed>(of: T) -> Bits<T> {
+// A function of the associated type, `T::W::zero`; `T` is what the call's context says.
+impl<T: Packed> Bits<T> {
+    fn new() -> Bits<T> {
+        Bits { w: T::W::zero() }
+    }
+}
+
+fn empty<T: Packed>() -> Bits<T> {
     Bits { w: T::W::zero() }
 }
 
@@ -106,12 +136,12 @@ fn width<T: Packed>(b: Bits<T>) -> int {
 }
 
 test "a struct's bounds give its fields the associated types" {
-    let mut b = empty(Small::A);
+    let mut b: Bits<Small> = Bits::new();
     b.add(Narrow { v: 1 });
     b.add(Narrow { v: 4 });
     width(b)  // => 5
     ;
-    let mut l = empty(Large::A);
+    let mut l: Bits<Large> = empty();
     l.add(Wide { v: 7 });
     width(l)  // => 1007
     ;
@@ -123,4 +153,9 @@ test "a struct's bounds give its fields the associated types" {
     ;
     let k: Counted<Small> = Counted { w: Narrow { v: 2 } };
     k.w.value()  // => 2
+    ;
+    let mut t: Bits<Tiny> = Bits::new();
+    t.add(9);
+    t.add(4);
+    width(t)  // => 13
 }
