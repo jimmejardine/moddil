@@ -121,6 +121,38 @@ pub(crate) fn bounded_types(tree: &ItemTree) -> Vec<Found> {
     found
 }
 
+/// An odd-width integer (`num.types.3`) as a field of a struct or enum that is not packed:
+/// stored in the next standard width there, so more likely a typo for it (W0202).
+pub(crate) fn odd_width_fields(tree: &ItemTree) -> Vec<Found> {
+    let mut found = Vec::new();
+    for a in &tree.adts {
+        if !a.src.is_file() {
+            continue;
+        }
+        for f in a.variants.iter().flat_map(|v| &v.fields) {
+            if let Ty::Num(n) = &f.ty
+                && n.is_odd()
+            {
+                let store = n.storage().map_or("int", |s| s.name());
+                found.push((
+                    a.src,
+                    None,
+                    Diagnostic::warning(
+                        Code::W0202,
+                        f.range,
+                        format!(
+                            "`{}` is stored in a `{store}` here, as only a `#[repr(packed)]` \
+                             struct packs it to its bits: write `{store}` if that was meant",
+                            n.name()
+                        ),
+                    ),
+                ));
+            }
+        }
+    }
+    found
+}
+
 pub(crate) fn copy_types(tree: &ItemTree) -> Vec<Found> {
     let Some(copy) = tree.lang("Copy") else {
         return Vec::new();

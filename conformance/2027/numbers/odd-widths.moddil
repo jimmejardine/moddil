@@ -1,0 +1,93 @@
+// covers: num.types.3, num.ops.1, num.wrap.1, num.widen.1, num.convert.1, num.checked.1, num.bits.1
+
+fn id<T>(x: T) -> T {
+    x
+}
+
+test "an odd width holds its range" {
+    let a: u3 = id(6);
+    a + 1  // => 7
+    ;
+    let b: i4 = id(-7);
+    b - 1  // => -8
+    ;
+    b * -1  // => 7
+    ;
+    let n: i24 = id(-5);
+    n * 3  // => -15
+    ;
+    let big: u100 = id(1);
+    (big << 99) > 0  // => true
+    ;
+    let wide: u65 = id(1);
+    (wide << 64).count_ones()  // => 1
+}
+
+test "wrapping, `!` and counting are at its width" {
+    let a: u3 = id(5);
+    a +% a  // => 2
+    ;
+    !a  // => 2
+    ;
+    a.count_ones()  // => 2
+    ;
+    let s: i5 = id(-3);
+    !s  // => 2
+    ;
+    s.count_ones()  // => 4
+    ;
+    let m: i5 = id(-16);
+    m -% 1  // => 15
+}
+
+test "it widens by its width, and converts as written" {
+    let a: u3 = id(7);
+    let w: u8 = a;
+    w  // => 7
+    ;
+    let i: i5 = id(-9);
+    let j: i8 = i;
+    j  // => -9
+    ;
+    300.checked_to::<u3>()  // => None
+    ;
+    7.checked_to::<u3>()  // => Some(7)
+    ;
+    (-1).wrap::<u3>()  // => 7
+    ;
+    (-9).saturate::<i4>()  // => -8
+    ;
+    a.checked_add(a)  // => None
+    ;
+    fmt"{a} {i} {a:?}"  // => "7 -9 7"
+}
+
+test "past its width, it traps" {
+    let a: u3 = id(7);
+    a + 1;  //~ trap
+}
+
+test "under zero, an unsigned one traps" {
+    let a: u3 = id(2);
+    a - 3;  //~ trap
+}
+
+test "negating its least value traps" {
+    let a: i4 = id(-8);
+    -a;  //~ trap
+}
+
+test "a shift that loses its bits traps" {
+    let a: u3 = id(2);
+    a << 2;  //~ trap
+}
+
+test "a shift by its width traps" {
+    let a: u3 = id(1);
+    a << 3;  //~ trap
+}
+
+test "past 64 bits too" {
+    let a: u127 = id(1);
+    (a << 100) * (a << 100);  //~ trap
+}

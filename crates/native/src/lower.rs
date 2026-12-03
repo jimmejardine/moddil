@@ -109,6 +109,11 @@ pub(crate) fn clif_type(ty: &Ty, word: ir::Type) -> Result<Option<ir::Type>, Str
             Num::I128 | Num::U128 => types::I128,
             Num::F32 => types::F32,
             Num::F64 => types::F64,
+            // An odd width, in the next standard one (`num.types.3`).
+            Num::Odd { .. } => match n.storage() {
+                Some(s) => return clif_type(&Ty::Num(s), word),
+                None => types::I64,
+            },
         },
         t => return Err(format!("a value of type `{t}`")),
     }))
@@ -226,6 +231,14 @@ pub(crate) fn word_num(n: Num, word: ir::Type) -> Num {
 }
 
 /// Whether `ty` is a signed integer type.
+/// For an integer of an odd width (`num.types.3`): its width.
+fn odd_width(ty: &Ty) -> Option<u32> {
+    match ty {
+        Ty::Num(n) if n.is_odd() => Some(n.bits()),
+        _ => None,
+    }
+}
+
 fn signed(ty: &Ty) -> bool {
     match ty {
         Ty::Int => true,
@@ -667,6 +680,8 @@ fn c_type_name(items: &ItemTree, ty: &Ty) -> String {
             Num::I128 | Num::U128 => "__int128",
             Num::F16 => "_Float16",
             Num::Bf16 => "__bf16",
+            // Not a C type: refused where C is called.
+            Num::Odd { .. } => n.name(),
         }
         .to_string(),
         Ty::Ptr(m, inner) => {
@@ -3203,7 +3218,25 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 return Err(format!("a `{}` constant, {v}, past 32 bits", n.name()));
             }
         }
-        Ok(self.bits_const(t, bits))
+        let v = self.bits_const(t, bits);
+        Ok(self.canonical(&Ty::Num(n), v))
+    }
+
+    /// `v`, of type `ty`, as its storage holds it: for an integer of an odd width
+    /// (`num.types.3`), its bits past the width are copies of its sign (zero if unsigned),
+    /// whatever they were; other types' values as they are.
+    fn canonical(&mut self, ty: &Ty, v: ir::Value) -> ir::Value {
+        let Some(w) = odd_width(ty) else {
+            return v;
+        };
+        let t = self.b.func.dfg.value_type(v);
+        let k = i64::from(t.bits() - w);
+        let up = self.b.ins().ishl_imm_u(v, k);
+        if signed(ty) {
+            self.b.ins().sshr_imm_u(up, k)
+        } else {
+            self.b.ins().ushr_imm_u(up, k)
+        }
     }
 
     fn bits_const(&mut self, t: ir::Type, bits: u128) -> ir::Value {
@@ -3904,7 +3937,11 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     (UnOp::Neg, t) if is_float(t) => self.b.ins().fneg(v),
                     (UnOp::Neg, _) => self.b.ins().ineg(v),
                     (UnOp::Not, Ty::Bool) => self.b.ins().bxor_imm_u(v, 1),
-                    (UnOp::Not, _) => self.b.ins().bnot(v),
+                    (UnOp::Not, t) => {
+                        let t = t.clone();
+                        let r = self.b.ins().bnot(v);
+                        self.canonical(&t, r)
+                    }
                 }
             }
             // `()` equals itself.
@@ -3931,7 +3968,13 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             Rvalue::Binary(op, a, b) => {
                 let ty = self.operand_ty(a)?;
                 let (x, y) = (self.value(a)?, self.value(b)?);
-                self.binary(*op, &ty, x, y)?
+                let r = self.binary(*op, &ty, x, y)?;
+                // Wrapped at an odd width (`num.wrap.1`).
+                if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Shl) {
+                    self.canonical(&ty, r)
+                } else {
+                    r
+                }
             }
             Rvalue::Overflows(op, a, b) => {
                 let ty = self.operand_ty(a)?;
@@ -3961,6 +4004,11 @@ impl<M: Module> Lower<'_, '_, '_, M> {
     /// The least value of signed integer type `ty`.
     fn min(&mut self, ty: &Ty) -> Result<ir::Value, String> {
         let t = clif_type(ty, self.ptr())?.expect("an integer");
+        if let Ty::Num(n) = ty
+            && n.is_odd()
+        {
+            return Ok(self.bits_const(t, n.int_range().0 as u128));
+        }
         Ok(if t == types::I128 {
             let lo = self.b.ins().iconst(types::I64, 0);
             let hi = self.b.ins().iconst(types::I64, i64::MIN);
@@ -4112,6 +4160,44 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         if is_float(ty) || half_code(ty).is_some() {
             return Ok(self.b.ins().iconst(types::I8, 0));
         }
+        // An odd width (`num.types.3`): its storage's overflow, or a result past its range.
+        if let Ty::Num(n) = ty
+            && n.is_odd()
+            && matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul)
+        {
+            let n = *n;
+            let store = Ty::Num(n.storage().unwrap_or(Num::I128));
+            let store = if n.storage().is_none() {
+                Ty::Int
+            } else {
+                store
+            };
+            let wide = self.overflows(op, &store, x, y)?;
+            let r = self.binary(op, &store, x, y)?;
+            let t = clif_type(ty, self.ptr())?.expect("an integer");
+            let (lo, hi) = n.int_range();
+            let (lo, hi) = (
+                self.bits_const(t, lo as u128),
+                self.bits_const(t, hi as u128),
+            );
+            let s = signed(ty);
+            let below = if s {
+                self.b.ins().icmp(IntCC::SignedLessThan, r, lo)
+            } else {
+                self.b.ins().iconst(types::I8, 0)
+            };
+            let above = self.b.ins().icmp(
+                if s {
+                    IntCC::SignedGreaterThan
+                } else {
+                    IntCC::UnsignedGreaterThan
+                },
+                r,
+                hi,
+            );
+            let out = self.b.ins().bor(below, above);
+            return Ok(self.b.ins().bor(wide, out));
+        }
         let s = signed(ty);
         if op == BinOp::Mul && clif_type(ty, self.ptr())? == Some(types::I128) {
             let flag = self.i128_op(if s { 4 } else { 5 }, x, y, false);
@@ -4139,7 +4225,8 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             }
             BinOp::Shl | BinOp::Shr => {
                 let t = clif_type(ty, self.ptr())?.ok_or("a shift of `()`")?;
-                let w = i64::from(t.bits());
+                // An odd width's own width, not its storage's.
+                let w = i64::from(odd_width(ty).unwrap_or(t.bits()));
                 // Out of range: negative, or the width or more (one unsigned comparison).
                 let out = self
                     .b
@@ -4151,6 +4238,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     // `<<` overflows when shifting back does not give the value (bits, or the
                     // sign, are lost).
                     let shifted = self.b.ins().ishl(x, y);
+                    let shifted = self.canonical(ty, shifted);
                     let back = if s {
                         self.b.ins().sshr(shifted, y)
                     } else {
@@ -4921,6 +5009,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             }
             t => self.b.ins().ireduce(t, lo),
         })
+        .map(|v| self.canonical(ty, v))
     }
 
     /// The code `host` knows a number type by.

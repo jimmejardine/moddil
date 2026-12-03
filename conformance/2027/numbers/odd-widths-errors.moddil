@@ -1,0 +1,21 @@
+// covers: num.types.3, simd.type.1
+
+fn take(x: u8) -> u8 {
+    x
+}
+
+fn narrow(x: u9) -> u8 {
+    take(x)  //~ E0201
+}
+
+fn literal() -> u3 {
+    8  //~ E0204
+}
+
+// Stored in a `u8` here: more likely a typo.
+struct Header {
+    flags: u7,  //~ W0202
+}
+
+// A `Simd`'s lanes are of standard widths.
+fn lanes(x: Simd<u24, 4>) {}  //~ E0230

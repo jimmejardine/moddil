@@ -35,11 +35,19 @@ pub(crate) enum Kind {
     /// The 16-bit floats (`crate::half`).
     F16,
     Bf16,
+    /// An integer of another width, from 1 to 127 (`num.types.3`): `u3`, `i24`.
+    Odd {
+        signed: bool,
+        width: u32,
+    },
 }
 
 impl Kind {
     /// The type a name stands for (`i64` is `int`, so not here).
     pub(crate) fn named(name: &str) -> Option<Kind> {
+        if let Some(k) = Kind::odd_named(name) {
+            return Some(k);
+        }
         Some(match name {
             "i8" => Kind::I8,
             "i16" => Kind::I16,
@@ -60,6 +68,25 @@ impl Kind {
         })
     }
 
+    /// An integer of an odd width (`num.types.3`): `u` or `i`, then a width from 1 to 127 but
+    /// 8, 16, 32 and 64, written without a leading zero.
+    pub(crate) fn odd_named(name: &str) -> Option<Kind> {
+        let (signed, digits) = match name.split_at_checked(1)? {
+            ("u", d) => (false, d),
+            ("i", d) => (true, d),
+            _ => return None,
+        };
+        if digits.is_empty()
+            || digits.starts_with('0')
+            || !digits.bytes().all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
+        let width: u32 = digits.parse().ok()?;
+        ((1..128).contains(&width) && !matches!(width, 8 | 16 | 32 | 64))
+            .then_some(Kind::Odd { signed, width })
+    }
+
     pub(crate) fn is_float(self) -> bool {
         matches!(self, Kind::F16 | Kind::Bf16 | Kind::F32 | Kind::F64)
     }
@@ -76,7 +103,12 @@ impl Kind {
     fn signed(self) -> bool {
         matches!(
             self,
-            Kind::I8 | Kind::I16 | Kind::I32 | Kind::I128 | Kind::Isize
+            Kind::I8
+                | Kind::I16
+                | Kind::I32
+                | Kind::I128
+                | Kind::Isize
+                | Kind::Odd { signed: true, .. }
         )
     }
 
@@ -87,6 +119,7 @@ impl Kind {
             Kind::I32 | Kind::U32 | Kind::F32 => 32,
             Kind::U64 | Kind::F64 | Kind::Isize | Kind::Usize => 64,
             Kind::I128 | Kind::U128 => 128,
+            Kind::Odd { width, .. } => width,
         }
     }
 

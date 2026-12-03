@@ -220,7 +220,27 @@ pub enum Num {
     F16,
     /// `bf16`: bfloat16, an `f32`'s top half.
     Bf16,
+    /// An integer of another width (`num.types.3`): `u3`, `i24`. Its width is from 1 to 127 and
+    /// none of 8, 16, 32 and 64; it is stored in the next of those (see [`Num::storage`]).
+    Odd {
+        /// Whether it is signed.
+        signed: bool,
+        /// Its width in bits.
+        width: u8,
+    },
 }
+
+/// The names of the integers of odd widths: `u1` to `u127`, then `i1` to `i127`, with the
+/// standard widths among them unused.
+static ODD_NAMES: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
+    let mut names = Vec::with_capacity(256);
+    for signed in [false, true] {
+        for w in 0..128 {
+            names.push(format!("{}{w}", if signed { 'i' } else { 'u' }));
+        }
+    }
+    names
+});
 
 impl Num {
     /// Every one, in order.
@@ -260,12 +280,62 @@ impl Num {
             Num::Usize => "usize",
             Num::F16 => "f16",
             Num::Bf16 => "bf16",
+            Num::Odd { signed, width } => {
+                ODD_NAMES[usize::from(signed) * 128 + usize::from(width)].as_str()
+            }
         }
     }
 
-    /// The type a name stands for (`i64` is `int`, so not here).
+    /// The type a name stands for (`i64` is `int`, so not here): one of [`Num::ALL`], or an
+    /// integer of an odd width, `u` or `i` and a width from 1 to 127 written without a leading
+    /// zero (`num.types.3`).
     pub fn from_name(name: &str) -> Option<Num> {
-        Num::ALL.into_iter().find(|n| n.name() == name)
+        if let Some(n) = Num::ALL.into_iter().find(|n| n.name() == name) {
+            return Some(n);
+        }
+        let (signed, digits) = match name.split_at_checked(1)? {
+            ("u", d) => (false, d),
+            ("i", d) => (true, d),
+            _ => return None,
+        };
+        if digits.starts_with('0') || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let width: u8 = digits.parse().ok()?;
+        Num::odd(signed, width)
+    }
+
+    /// The integer of odd width `width`, signed or not: `None` for a standard width (8, 16, 32,
+    /// 64) or one outside 1 to 127.
+    pub fn odd(signed: bool, width: u8) -> Option<Num> {
+        ((1..128).contains(&width) && !matches!(width, 8 | 16 | 32 | 64))
+            .then_some(Num::Odd { signed, width })
+    }
+
+    /// Whether it is an integer of an odd width (`num.types.3`).
+    pub fn is_odd(self) -> bool {
+        matches!(self, Num::Odd { .. })
+    }
+
+    /// The type it is stored as: itself, but for an odd width, the next standard width of its
+    /// signedness (`u3` in a `u8`, `i24` in an `i32`); `None` for `int`, the storage of the signed
+    /// widths from 33 to 63.
+    pub fn storage(self) -> Option<Num> {
+        let Num::Odd { signed, width } = self else {
+            return Some(self);
+        };
+        Some(match (signed, width) {
+            (false, ..=8) => Num::U8,
+            (false, ..=16) => Num::U16,
+            (false, ..=32) => Num::U32,
+            (false, ..=64) => Num::U64,
+            (false, _) => Num::U128,
+            (true, ..=8) => Num::I8,
+            (true, ..=16) => Num::I16,
+            (true, ..=32) => Num::I32,
+            (true, ..=64) => return None,
+            (true, _) => Num::I128,
+        })
     }
 
     /// Whether it is a float: `f16`, `bf16`, `f32` or `f64`.
@@ -292,7 +362,10 @@ impl Num {
 
     /// Whether it is a signed integer.
     pub fn is_signed(self) -> bool {
-        matches!(self, Num::I8 | Num::I16 | Num::I32 | Num::I128 | Num::Isize)
+        matches!(
+            self,
+            Num::I8 | Num::I16 | Num::I32 | Num::I128 | Num::Isize | Num::Odd { signed: true, .. }
+        )
     }
 
     /// Whether it is `usize` or `isize`, as wide as a pointer on the target (`num.types.2`).
@@ -309,6 +382,7 @@ impl Num {
             Num::I32 | Num::U32 | Num::F32 => 32,
             Num::U64 | Num::F64 | Num::Isize | Num::Usize => 64,
             Num::I128 | Num::U128 => 128,
+            Num::Odd { width, .. } => u32::from(width),
         }
     }
 
@@ -325,6 +399,14 @@ impl Num {
             Num::U64 | Num::Usize => (0, u64::MAX.into()),
             Num::Isize => (i64::MIN.into(), i64::MAX.into()),
             Num::U128 | Num::F16 | Num::Bf16 | Num::F32 | Num::F64 => (0, i128::MAX),
+            Num::Odd {
+                signed: false,
+                width,
+            } => (0, i128::MAX >> (127 - width)),
+            Num::Odd {
+                signed: true,
+                width,
+            } => (-(1i128 << (width - 1)), (1i128 << (width - 1)) - 1),
         }
     }
 

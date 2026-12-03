@@ -82,28 +82,50 @@ pub const NUMS: [(&str, u32, bool, bool); 15] = [
 /// The conversions, by number: `checked_to`, `truncate`, `wrap`, `saturate`.
 pub const CONVERSIONS: [&str; 4] = ["checked_to", "truncate", "wrap", "saturate"];
 
+/// The first code of an integer of an odd width (`num.types.3`): `ODD + width` for `u1` to
+/// `u127`, `ODD + 128 + width` for `i1` to `i127`. Past the codes `moddil_rt_text` keeps for
+/// itself (100 to 114).
+pub const ODD: u32 = 1000;
+
 /// A sized number type, by its code (`None` for `int`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct N(u32);
 
 impl N {
     fn of(code: u32) -> Option<N> {
-        (1..=NUMS.len() as u32).contains(&code).then_some(N(code))
+        let odd = code
+            .checked_sub(ODD)
+            .is_some_and(|k| (1..128).contains(&(k % 128)) && k < 256);
+        ((1..=NUMS.len() as u32).contains(&code) || odd).then_some(N(code))
+    }
+    /// An integer of an odd width: whether it is signed, and its width.
+    fn odd(self) -> Option<(bool, u32)> {
+        let k = self.0.checked_sub(ODD)?;
+        Some((k >= 128, k % 128))
     }
     fn bits(self) -> u32 {
-        NUMS[self.0 as usize - 1].1
+        match self.odd() {
+            Some((_, w)) => w,
+            None => NUMS[self.0 as usize - 1].1,
+        }
     }
     fn is_signed(self) -> bool {
-        NUMS[self.0 as usize - 1].2
+        match self.odd() {
+            Some((s, _)) => s,
+            None => NUMS[self.0 as usize - 1].2,
+        }
     }
     fn is_float(self) -> bool {
-        NUMS[self.0 as usize - 1].3
+        self.odd().is_none() && NUMS[self.0 as usize - 1].3
     }
     fn is_f32(self) -> bool {
         self.is_float() && self.bits() == 32
     }
     /// For `f16` or `bf16`: which.
     fn half(self) -> Option<crate::half::Half> {
+        if self.odd().is_some() {
+            return None;
+        }
         crate::half::Half::of_name(NUMS[self.0 as usize - 1].0)
     }
     fn is_u128(self) -> bool {
@@ -364,9 +386,22 @@ pub fn code(name: &str) -> Option<u32> {
     if name == "int" {
         return Some(0);
     }
-    NUMS.iter()
-        .position(|(n, ..)| *n == name)
-        .map(|k| k as u32 + 1)
+    if let Some(k) = NUMS.iter().position(|(n, ..)| *n == name) {
+        return Some(k as u32 + 1);
+    }
+    // `u3`, `i24`: an odd width (`num.types.3`).
+    let (signed, digits) = match name.split_at_checked(1)? {
+        ("u", d) => (false, d),
+        ("i", d) => (true, d),
+        _ => return None,
+    };
+    if digits.starts_with('0') {
+        return None;
+    }
+    let width: u32 = digits.parse().ok()?;
+    let code = ODD + u32::from(signed) * 128 + width;
+    ((1..128).contains(&width) && N::of(code).is_some() && !matches!(width, 8 | 16 | 32 | 64))
+        .then_some(code)
 }
 
 /// An `i128` or `u128` operation native code leaves to the runtime, as Cranelift cannot compile

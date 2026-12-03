@@ -115,6 +115,9 @@ pub(crate) fn ctype(items: &ItemTree, ty: &Ty) -> Result<CType, String> {
             Num::F64 => CType::F64,
             Num::I128 | Num::U128 => return Err("a 128-bit integer given to C".to_string()),
             Num::F16 | Num::Bf16 => return Err("a 16-bit float given to C".to_string()),
+            Num::Odd { .. } => {
+                return Err(format!("`{n}`, of an odd width, given to C", n = n.name()));
+            }
         },
         Ty::Adt(a, ..) if items.adts[*a as usize].repr_c => {
             CType::Struct(Arc::new(layout(items, ty)?))

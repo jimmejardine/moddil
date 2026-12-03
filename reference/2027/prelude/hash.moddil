@@ -70,6 +70,18 @@ impl Hash for isize {
     }
 }
 
+// An integer of an odd width (`num.types.3`) hashes as the `i128` it widens to.
+#[derive_for(odd_ints)]
+const fn odd_hash(t: type) -> Impl<Hash> {
+    impl Hash for t {
+        fn hash<H: Hasher>(&self, state: &mut H) {
+            let v: i128 = *self;
+            state.write_int(v.truncate::<int>());
+            state.write_int((v >> 64).truncate::<int>());
+        }
+    }
+}
+
 impl Hash for i128 {
     fn hash<H: Hasher>(&self, state: &mut H) {
         state.write_int(self.truncate::<int>());

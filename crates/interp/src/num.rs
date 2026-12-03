@@ -213,17 +213,18 @@ pub(crate) fn overflows(op: BinOp, n: Num, a: u128, b: u128) -> bool {
             }
         }
         _ => {
-            // At most 64 bits wide: exact in an `i128`, then checked against the range.
+            // Narrower than 128 bits: in an `i128` (which an odd width past 64 bits may
+            // overflow, as it overflows its own range then), then checked against the range.
             let (x, y) = (signed(n, a), signed(n, b));
             let r = match op {
-                BinOp::Add => x + y,
-                BinOp::Sub => x - y,
-                BinOp::Mul => x * y,
-                BinOp::Div if y != 0 => x / y,
+                BinOp::Add => x.checked_add(y),
+                BinOp::Sub => x.checked_sub(y),
+                BinOp::Mul => x.checked_mul(y),
+                BinOp::Div if y != 0 => x.checked_div(y),
                 _ => return false,
             };
             let (lo, hi) = n.int_range();
-            r < lo || r > hi
+            r.is_none_or(|r| r < lo || r > hi)
         }
     }
 }

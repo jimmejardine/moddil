@@ -26,6 +26,18 @@ and `ptrdiff_t` (**ffi.types.1**); `int` is the type of counts, lengths and indi
 everything **num.types.1** gives the other integers, and their own conversions
 (**num.convert.1**).
 
+**num.types.3** `uN` and `iN`, for a width `N` from 1 to 127 other than 8, 16, 32 and 64 (written
+without a leading zero), are integers of that width: `u3` holds 0 to 7, `i24` -8388608 to
+8388607. Each width is a type of its own, with everything **num.types.1** gives the integers
+(their operators, traps, wrapping, conversions and methods), all at its width: `u3`'s `7 + 1`
+traps, `7 +% 1` is 0, and `!` and `count_ones` count its 3 bits. It widens as **num.widen.1** says
+of any integer, by its width (`u3` to `u8`, `i24` to `i32`), and a wider type converts to it only
+as written (**num.convert.1**). It is stored in the next standard width of its signedness (`u3` in
+a `u8`'s room, `i24` in an `i32`'s; a signed one past 32 bits in an `int`'s), and packed to its bits
+only in a `#[repr(packed)]` struct, so a typo never changes a layout unseen; as a field of any
+other struct or enum it is warned of (W0202), as `u9` there is more likely a typo for `u8`. It is
+not a C type (E0222), nor a `Simd`'s lane (E0230).
+
 **num.lit.1** A literal, and an operator whose operands are all literals (or such operations,
 in parentheses), is an exact number until it gets a type, so `200 + 100` is `300` and `0.1 * 3.0`
 is `0.3` exactly; a shift, a quotient of fractional literals, and anything that would overflow

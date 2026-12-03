@@ -121,7 +121,8 @@ impl<'a> Show<'a> {
                 let n = crate::lower::word_num(*n, self.layouts.word());
                 Node::Num {
                     code: moddil_mir::num_code(Some(n)),
-                    bytes: n.bits() / 8,
+                    // An odd width's storage (`num.types.3`).
+                    bytes: n.storage().map_or(8, |s| s.bits() / 8),
                 }
             }
             Ty::Ref(m, inner) => {

@@ -910,3 +910,84 @@ impl f64 {
         }
     }
 }
+
+// What every integer has, for those of odd widths (`num.types.3`), made for each the program names:
+// the methods the others have of their own (`num.convert.1`, `num.checked.1`, `num.bits.1`).
+trait __OddInt: Copy {
+    fn text(&self) -> &str;
+    fn checked_to<T: Number>(self) -> Option<T>;
+    fn to<T: Number>(self) -> T with fail(RangeError);
+    fn truncate<T: Number>(self) -> T;
+    fn wrap<T: Number>(self) -> T;
+    fn saturate<T: Number>(self) -> T;
+    fn checked_add(self, other: Self) -> Option<Self>;
+    fn checked_sub(self, other: Self) -> Option<Self>;
+    fn checked_mul(self, other: Self) -> Option<Self>;
+    fn count_ones(self) -> int;
+}
+
+#[derive_for(odd_ints)]
+const fn odd_int(t: type) -> Impl<__OddInt> {
+    impl __OddInt for t {
+        // The value as `Display` writes it.
+        #[intrinsic]
+        fn text(&self) -> &str;
+
+        #[intrinsic]
+        fn checked_to<T: Number>(self) -> Option<T>;
+
+        fn to<T: Number>(self) -> T with fail(RangeError) {
+            match self.checked_to::<T>() {
+                Some(v) => v,
+                None    => fail(RangeError),
+            }
+        }
+
+        #[intrinsic]
+        fn truncate<T: Number>(self) -> T;
+        #[intrinsic]
+        fn wrap<T: Number>(self) -> T;
+        #[intrinsic]
+        fn saturate<T: Number>(self) -> T;
+
+        // Exactly in an `i128`, which holds every value of an odd width, then back.
+        fn checked_add(self, other: t) -> Option<t> {
+            let a: i128 = self;
+            let b: i128 = other;
+            match a.checked_add(b) {
+                Some(r) => r.checked_to::<t>(),
+                None    => None,
+            }
+        }
+
+        fn checked_sub(self, other: t) -> Option<t> {
+            let a: i128 = self;
+            let b: i128 = other;
+            match a.checked_sub(b) {
+                Some(r) => r.checked_to::<t>(),
+                None    => None,
+            }
+        }
+
+        fn checked_mul(self, other: t) -> Option<t> {
+            let a: i128 = self;
+            let b: i128 = other;
+            match a.checked_mul(b) {
+                Some(r) => r.checked_to::<t>(),
+                None    => None,
+            }
+        }
+
+        // How many of the value's bits are 1, in its width and two's complement.
+        fn count_ones(self) -> int {
+            let mut x = self;
+            let mut n = 0;
+            while x != 0 {
+                // Clears the lowest 1 bit.
+                x = x & (x -% 1);
+                n += 1;
+            }
+            n
+        }
+    }
+}

@@ -425,6 +425,7 @@ impl Program {
     /// (`comptime.derive.for.1`).
     fn template_impls(&mut self) {
         let mut made = Vec::new();
+        let odd = self.odd_kinds();
         for (key, adt) in &self.adts {
             for d in &adt.derives {
                 // The prelude's derives (`attr.derive.1`) are built in here, structurally, as
@@ -472,7 +473,7 @@ impl Program {
                 continue;
             };
             for ty in types {
-                for head in for_heads(&ty) {
+                for head in for_heads(&ty, &odd) {
                     made.extend(template_impl(def, tr.clone(), head, None));
                 }
             }
@@ -1537,7 +1538,17 @@ fn around_input(attr: &SyntaxNode) -> Option<ast::Expr> {
 
 /// The kinds of value one entry of `#[derive_for(…)]` stands for: a built-in type, or each
 /// size of tuple `tuples(m..=n)` names.
-fn for_heads(entry: &str) -> Vec<Head> {
+fn for_heads(entry: &str, odd: &[crate::num::Kind]) -> Vec<Head> {
+    // The integers of odd widths the program names (`num.types.3`), or the signed ones.
+    if entry == "odd_ints" || entry == "odd_signed" {
+        return odd
+            .iter()
+            .filter(|k| {
+                entry == "odd_ints" || matches!(k, crate::num::Kind::Odd { signed: true, .. })
+            })
+            .map(|k| Head::Num(*k))
+            .collect();
+    }
     let sizes = entry
         .strip_prefix("tuples(")
         .and_then(|r| r.strip_suffix(')'))
@@ -1551,6 +1562,24 @@ fn for_heads(entry: &str) -> Vec<Head> {
     match sizes {
         Some((m, n)) => (m.max(2)..=n).map(Head::Tuple).collect(),
         None => vec![name_head(entry)],
+    }
+}
+
+impl Program {
+    /// The integers of odd widths (`num.types.3`) the files' texts name, each once: the
+    /// prelude's impls for them are made only for these (`#[derive_for(odd_ints)]`).
+    fn odd_kinds(&self) -> Vec<crate::num::Kind> {
+        let mut found: Vec<crate::num::Kind> = Vec::new();
+        for text in &self.texts {
+            for word in text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
+                if let Some(k) = crate::num::Kind::odd_named(word)
+                    && !found.contains(&k)
+                {
+                    found.push(k);
+                }
+            }
+        }
+        found
     }
 }
 

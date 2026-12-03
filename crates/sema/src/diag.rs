@@ -361,6 +361,9 @@ codes! {
     E0710 = "secret sent to a client",
     /// A `match` arm no value can reach.
     W0201 = "unreachable pattern",
+    /// A struct's or enum's field of an odd-width integer outside a packed struct
+    /// (`num.types.3`), more likely a typo than meant.
+    W0202 = "odd-width field outside a packed struct",
     /// Valid Moddil that this implementation does not support yet.
     I0001 = "not supported yet",
 }

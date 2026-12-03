@@ -788,6 +788,8 @@ impl Collector<'_> {
         self.report_found(found);
         let found = validate::bounded_types(&self.tree);
         self.report_found(found);
+        let found = validate::odd_width_fields(&self.tree);
+        self.report_found(found);
         let found = validate::overlap(&self.tree);
         self.report_found(found);
         let found = validate::entry_points(&self.tree);

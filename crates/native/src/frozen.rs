@@ -207,6 +207,12 @@ impl<M: Module> Compiler<'_, M> {
                         }
                         *bits
                     }
+                    // A negative one of an odd signed width, its sign copied up through its
+                    // storage (`num.types.3`).
+                    Frozen::Num(n, bits) if n.is_odd() && n.is_signed() => {
+                        let k = 128 - n.bits();
+                        (((*bits << k) as i128) >> k) as u128
+                    }
                     Frozen::Num(_, bits) => *bits,
                     Frozen::Bool(b) => u128::from(*b),
                     Frozen::Char(c) => u128::from(u32::from(*c)),

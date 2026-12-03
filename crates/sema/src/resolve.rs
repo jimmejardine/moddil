@@ -405,7 +405,11 @@ pub(crate) fn resolve_type(t: &ast::Type, scope: &Scope, diags: &mut Vec<Diagnos
                 Ty::Int | Ty::Bool | Ty::Ptr(..) | Ty::FnPtr(..) | Ty::Error => true,
                 Ty::Num(n) => !matches!(
                     n,
-                    crate::Num::I128 | crate::Num::U128 | crate::Num::F16 | crate::Num::Bf16
+                    crate::Num::I128
+                        | crate::Num::U128
+                        | crate::Num::F16
+                        | crate::Num::Bf16
+                        | crate::Num::Odd { .. }
                 ),
                 _ => false,
             };
@@ -1010,6 +1014,9 @@ fn simd_args(types: &[Ty], range: TextRange, diags: &mut Vec<Diagnostic>) -> boo
             )),
             Ty::Num(crate::ty::Num::F16 | crate::ty::Num::Bf16) => Some(format!(
                 "a `Simd`'s lanes are not 16-bit floats: widen `{t}` to `f32` lanes"
+            )),
+            Ty::Num(n) if n.is_odd() => Some(format!(
+                "a `Simd`'s lanes are of a standard width, not `{t}`"
             )),
             Ty::Len(_) | Ty::Int | Ty::Num(_) | Ty::Param(..) | Ty::Infer(_) | Ty::Error => None,
             t => Some(format!("a `Simd`'s lanes are numbers, not `{t}`")),

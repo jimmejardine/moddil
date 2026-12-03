@@ -74,7 +74,7 @@ fn number(n: Num) -> Option<(&'static str, &'static str, char, u8)> {
         Num::F64 => ("f64", "double", 'f', 8),
         Num::Usize => ("usize", "size_t", 'u', 8),
         Num::Isize => ("isize", "ptrdiff_t", 'i', 8),
-        Num::I128 | Num::U128 | Num::F16 | Num::Bf16 => return None,
+        Num::I128 | Num::U128 | Num::F16 | Num::Bf16 | Num::Odd { .. } => return None,
     })
 }
 

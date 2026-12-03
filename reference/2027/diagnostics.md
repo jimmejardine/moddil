@@ -162,6 +162,7 @@ program from running, and conformance tests expect them like errors.
 | Code | Meaning | Rule |
 |---|---|---|
 | W0201 | An unreachable `match` arm | [expr.match.unreachable.1](expressions/match.md) |
+| W0202 | A field of an odd-width integer outside a packed struct | [num.types.3](numbers.md) |
 
 Implementations may add codes of their own outside the `E` series. The stage-0 compiler reports
 `I0001` for valid Moddil it does not support yet.

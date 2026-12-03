@@ -9,6 +9,7 @@ use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
 use crate::items::Src;
+use crate::ty::Num;
 
 /// The traits that can be derived.
 pub(crate) const DERIVABLE: &[&str] = &[
@@ -125,9 +126,18 @@ pub(crate) fn derive_for_attr(node: &SyntaxNode) -> Option<(TextRange, Vec<Strin
 }
 
 /// The types one entry of `#[derive_for(…)]` stands for, each with the impl's generic
-/// parameters (`<A: Tr, B: Tr>`, or nothing): a built-in type's name, or `tuples(m..=n)`, the
-/// tuples of `m` to `n` elements `A`, `B`, …, each bounded by trait `tr`.
-fn for_types(entry: &str, tr: &str) -> Vec<(String, String)> {
+/// parameters (`<A: Tr, B: Tr>`, or nothing): a built-in type's name; `tuples(m..=n)`, the
+/// tuples of `m` to `n` elements `A`, `B`, …, each bounded by trait `tr`; or `odd_ints` and
+/// `odd_signed`, the integers of odd widths (`num.types.3`) among `odd`, those the program
+/// names, or the signed ones among them.
+fn for_types(entry: &str, tr: &str, odd: &[Num]) -> Vec<(String, String)> {
+    if entry == "odd_ints" || entry == "odd_signed" {
+        return odd
+            .iter()
+            .filter(|n| entry == "odd_ints" || n.is_signed())
+            .map(|n| (String::new(), n.name().to_string()))
+            .collect();
+    }
     let sizes = entry
         .strip_prefix("tuples(")
         .and_then(|r| r.strip_suffix(')'))
@@ -155,6 +165,26 @@ fn for_types(entry: &str, tr: &str) -> Vec<(String, String)> {
             )
         })
         .collect()
+}
+
+/// The integers of odd widths (`num.types.3`) the program's files name, each once, in order:
+/// the prelude makes their impls (`#[derive_for(odd_ints)]`) only for them.
+fn odd_widths(items: &[(Src, &str, SyntaxNode)]) -> Vec<Num> {
+    let mut found = std::collections::BTreeSet::new();
+    for (src, _, node) in items {
+        if !src.is_file() {
+            continue;
+        }
+        for t in node.tokens() {
+            if t.kind() == K::IDENT
+                && let Some(n) = Num::from_name(t.text())
+                && n.is_odd()
+            {
+                found.insert(n);
+            }
+        }
+    }
+    found.into_iter().collect()
 }
 
 /// The associated types (`type Output = t;`) of derive function `node`'s template, for type
@@ -259,6 +289,8 @@ pub(crate) fn expand<'t>(
     items: impl Iterator<Item = (Src, &'t str, SyntaxNode)>,
     paths: &[Vec<String>],
 ) -> Expansion {
+    let items: Vec<(Src, &str, SyntaxNode)> = items.collect();
+    let odd = odd_widths(&items);
     let mut out = Expansion::default();
     for (src, _text, node) in items {
         // A refinement written in a type, `(u32 where self >= 1)` (`refine.inline.1`): a hidden
@@ -295,7 +327,7 @@ pub(crate) fn expand<'t>(
             && let Some((range, types)) = derive_for_attr(&node)
             && let Some(tr) = impl_trait(&node)
         {
-            for (params, ty) in types.iter().flat_map(|t| for_types(t, &tr)) {
+            for (params, ty) in types.iter().flat_map(|t| for_types(t, &tr, &odd)) {
                 let assoc = template_assoc_types(&node, &ty);
                 let start = out.text.len() as u32;
                 out.text

@@ -24,6 +24,7 @@ pub fn num_code(n: Option<Num>) -> u32 {
         Some(Num::Usize) => "usize",
         Some(Num::F16) => "f16",
         Some(Num::Bf16) => "bf16",
+        Some(n @ Num::Odd { .. }) => n.name(),
     };
     moddil_rt::num::code(name).expect("a number type the runtime knows")
 }

@@ -1341,7 +1341,11 @@ impl ItemTree {
             Ty::Int | Ty::Bool | Ty::Ptr(..) | Ty::FnPtr(..) => true,
             Ty::Num(n) => !matches!(
                 n,
-                crate::Num::I128 | crate::Num::U128 | crate::Num::F16 | crate::Num::Bf16
+                crate::Num::I128
+                    | crate::Num::U128
+                    | crate::Num::F16
+                    | crate::Num::Bf16
+                    | crate::Num::Odd { .. }
             ),
             Ty::Refined(..) => self.is_c_scalar(&self.base(ty)),
             _ => false,
@@ -1415,10 +1419,14 @@ impl ItemTree {
                 None => (0, 1),
             },
             Ty::Int | Ty::Ref(..) | Ty::Ptr(..) | Ty::FnPtr(..) => (8, 8),
-            Ty::Num(n) => {
-                let b = u64::from(n.bits() / 8);
-                (b, b)
-            }
+            // An odd width takes its storage's room (`num.types.3`).
+            Ty::Num(n) => match n.storage() {
+                Some(s) => {
+                    let b = u64::from(s.bits() / 8);
+                    (b, b)
+                }
+                None => (8, 8),
+            },
             Ty::Bool => (1, 1),
             Ty::Char => (4, 4),
             // A `Buf` is a pointer, a length and a capacity.
