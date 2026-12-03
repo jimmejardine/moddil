@@ -20,7 +20,7 @@ mod fold;
 mod names;
 mod paths;
 mod patterns;
-mod selectable;
+pub(crate) mod selectable;
 mod templates;
 pub(crate) mod text;
 mod wrappers;
@@ -164,6 +164,12 @@ pub fn body<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Lowered {
             // A trait's method's contracts (`contract.trait.1`), in its hidden functions.
             if let (Some((_, part)), Some(f)) = (sig.contract, &node) {
                 cx.trait_contracts(f.syntax(), part);
+                return cx.out;
+            }
+            // A part of a `#[selectable]` impl method, for a `select` through a bound
+            // (`task.select.5`).
+            if let (Some((_, rest)), Some(f)) = (sig.select_part, &node) {
+                cx.select_part(f, rest);
                 return cx.out;
             }
             if let Some((t, is_new)) = sig.refine {

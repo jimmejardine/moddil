@@ -1,4 +1,4 @@
-// covers: task.select.1, task.select.3, task.select.4
+// covers: task.select.1, task.select.3, task.select.4, task.select.5
 
 fn f() -> int {
     1
@@ -32,4 +32,23 @@ trait Clock {
 #[selectable]
 fn uses_a_handler(h: &Holder) -> int with clock: Clock, suspend {
     h.rx.recv().unwrap_or(0) + clock.now()  //~ E0217
+}
+
+struct Gone;
+
+trait Source {
+    #[selectable]
+    fn take(&self) -> int with suspend, fail(Gone);
+}
+
+impl Source for Holder {
+    fn take(&self) -> int with suspend, fail(Gone) {  //~ E0217
+        self.rx.recv().unwrap_or(0)
+    }
+}
+
+fn select_through_dyn(s: &dyn Source) -> int with suspend, fail(Gone) {
+    select {
+        x = s.take()? => x,  //~ E0217
+    }
 }

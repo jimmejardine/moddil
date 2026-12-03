@@ -114,6 +114,38 @@ impl Lowerer<'_> {
         id
     }
 
+    /// The body of one of the hidden parts of an impl's `#[selectable]` method `f`
+    /// (`task.select.5`): its receiver, borrowed, or (`rest`) the rest of its body with what was
+    /// received, its last parameter, in place of the receive. A body that does not receive first
+    /// is reported with the method.
+    pub(super) fn select_part(&mut self, f: &ast::FnItem, rest: bool) {
+        let Some(block) = f.body() else {
+            return;
+        };
+        let range = block.syntax().text_range();
+        let root = match receive_first(&block) {
+            None => self.alloc(ExprKind::Missing, range),
+            Some((_, place)) if !rest => {
+                let x = self.expr(&place);
+                self.alloc(
+                    ExprKind::Ref {
+                        mutable: false,
+                        expr: x,
+                    },
+                    place.syntax().text_range(),
+                )
+            }
+            Some((recv, _)) => {
+                let got = *self.out.body.params.last().expect("what was received");
+                self.received = Some((recv, got));
+                let b = self.block(&block);
+                self.received = None;
+                b
+            }
+        };
+        self.out.body.root = Some(root);
+    }
+
     /// While the rest of a selectable function is lowered: the receive, by range, becomes
     /// what was received.
     pub(super) fn received_at(&mut self, node: &SyntaxNode) -> Option<ExprId> {
@@ -124,7 +156,7 @@ impl Lowerer<'_> {
 
 /// The receive a selectable body starts with, and the place it receives from: the body is one
 /// expression, and the receive is what it evaluates first.
-pub(super) fn receive_first(block: &ast::Block) -> Option<(TextRange, ast::Expr)> {
+pub(crate) fn receive_first(block: &ast::Block) -> Option<(TextRange, ast::Expr)> {
     let node = block.syntax();
     if node
         .children()

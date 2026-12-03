@@ -349,6 +349,12 @@ pub struct FnSig {
     pub opaque_fn: Option<Ty>,
     /// Whether it is marked `#[selectable]`: a `select` arm may wait on it (`task.select.3`).
     pub selectable: bool,
+    /// For a `#[selectable]` trait method, and each impl's: its two hidden parts, by index among
+    /// the functions, which a `select` reaching it through a bound calls (`task.select.5`): the
+    /// receiver it waits on, and the rest of its body with what was received.
+    pub select_fns: Option<(u32, u32)>,
+    /// For one of those hidden parts: the method it is part of, and whether it is the rest.
+    pub select_part: Option<(u32, bool)>,
     /// Whether it is marked `#[kernel]`: a GPU kernel, one instance per tile (`gpu.kernel.1`).
     pub kernel: bool,
     /// Whether it is a C function, declared in an `extern "C"` block (`ffi.extern.1`): its name
@@ -479,6 +485,8 @@ impl FnSig {
             opaque: Vec::new(),
             opaque_fn: None,
             selectable: false,
+            select_fns: None,
+            select_part: None,
             kernel: false,
             foreign: false,
             export: false,
@@ -862,6 +870,7 @@ const LANG: &[&str] = &[
     "RadixText",
     "Runtime",
     "Option",
+    "Receiver",
     "Result",
     "Ordering",
     "Clone",
@@ -962,11 +971,16 @@ impl ItemTree {
         }
         for s in self.supertraits_of(t) {
             let def = &self.traits[s as usize];
-            if let Some((a, _)) = def.assoc.first() {
+            // A `#[selectable]` method's hidden members are not called through `dyn`
+            // (`task.select.5`): their names are not ones a program writes.
+            if let Some((a, _)) = def.assoc.iter().find(|(a, _)| !a.contains("::")) {
                 return Some(format!("`{}` has an associated type, `{a}`", def.name));
             }
             for &m in &def.methods {
                 let f = &self.fns[m as usize];
+                if f.select_part.is_some() {
+                    continue;
+                }
                 let why = match f.self_kind {
                     None => Some("takes no `self`"),
                     Some(SelfKind::Value) => Some("takes `self` by value"),

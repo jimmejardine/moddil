@@ -6,7 +6,9 @@
 //!
 //! An arm on a `#[selectable]` function (`task.select.4`) evaluates the call's arguments once,
 //! calls the function's first part for the receiver to wait on, and, if chosen, its second
-//! part with what was received: the call's result, or its error.
+//! part with what was received: the call's result, or its error. One on a `#[selectable]` trait
+//! method reached through a bound (`task.select.5`) does the same with the trait's hidden
+//! methods for the two parts, which each impl fills in from its own method.
 
 use moddil_sema::hir::{ExprId, ExprKind, SelectArm};
 use moddil_sema::{Callee, Container, Src, Ty};
@@ -23,9 +25,16 @@ struct ArmOp {
     failed: Local,
     /// Whether the operation is marked with `?`.
     marked: bool,
-    /// For a `#[selectable]` function: the call, the type of its second part, and its
-    /// arguments.
-    rest: Option<(ExprId, Ty, Vec<Local>)>,
+    /// For a `#[selectable]` function: the call, its second part, and its arguments.
+    rest: Option<(ExprId, Rest, Vec<Local>)>,
+}
+
+/// The second part of a `#[selectable]` function.
+enum Rest {
+    /// A closure of the function's body, of this type.
+    Part(Ty),
+    /// A trait's hidden method, with the call's type arguments (`task.select.5`).
+    Method(u32, Vec<Ty>),
 }
 
 impl Builder<'_> {
@@ -46,7 +55,12 @@ impl Builder<'_> {
             let func = callee.func();
             let sig = &self.items.fns[func as usize];
             // A selectable function with no body (a stub mod's) has no parts: it traps.
+            let through_bound = match (&callee, sig.select_fns) {
+                (Callee::Trait { .. }, Some(fns)) => Some(fns),
+                _ => None,
+            };
             let kind = match (owner_name(self.items, func), sig.name.as_str()) {
+                _ if through_bound.is_some() => 5,
                 _ if sig.selectable && self.selectables.contains_key(&func) => 5,
                 _ if sig.selectable => 4,
                 ("Receiver", "recv") => 0,
@@ -56,17 +70,48 @@ impl Builder<'_> {
             };
             // A `#[selectable]` function: its receiver, from its first part.
             let mut rest = None;
-            let (handle, handle_ty) = if kind == 5 {
+            let (handle, handle_ty) = if let Some((recv_f, rest_f)) = through_bound {
+                let targs = callee.args().to_vec();
+                let params: Vec<Ty> = self.items.fns[recv_f as usize]
+                    .params
+                    .iter()
+                    .map(|p| p.ty.subst(&targs))
+                    .collect();
+                let args = self.selectable_args(call, &params);
+                let rx_ty = self.items.fns[recv_f as usize].ret.subst(&targs);
+                let rx = self.temp(rx_ty.clone());
+                let ops = args
+                    .iter()
+                    .map(|&a| Operand::Copy(Place::local(a)))
+                    .collect();
+                let range = self.range(call);
+                self.call_into(
+                    None,
+                    Callee::Trait {
+                        func: recv_f,
+                        args: targs.clone(),
+                    },
+                    Place::local(rx),
+                    ops,
+                    range,
+                );
+                rest = Some((call, Rest::Method(rest_f, targs), args));
+                (Operand::Copy(Place::local(rx)), rx_ty)
+            } else if kind == 5 {
                 let (chan, done) = self.selectables[&func].clone();
                 let (chan, done) = (chan.subst(callee.args()), done.subst(callee.args()));
-                let args = self.selectable_args(call, &chan);
+                let params = match &chan {
+                    Ty::Closure(c) => c.params.to_vec(),
+                    _ => Vec::new(),
+                };
+                let args = self.selectable_args(call, &params);
                 let rx_ty = match &chan {
                     Ty::Closure(c) => c.ret.clone(),
                     _ => Ty::Error,
                 };
                 let rx = self.temp(rx_ty.clone());
                 self.call_part(None, &chan, &args, None, rx);
-                rest = Some((call, done, args));
+                rest = Some((call, Rest::Part(done), args));
                 (Operand::Copy(Place::local(rx)), rx_ty)
             } else {
                 match self.hir.exprs[call].kind.clone() {
@@ -95,7 +140,13 @@ impl Builder<'_> {
             // What is received, for a selectable function: an `Option` of what its receiver
             // carries, which its second part takes last.
             let result_ty = match &rest {
-                Some((_, Ty::Closure(c), _)) => c.params.last().cloned().unwrap_or(Ty::Error),
+                Some((_, Rest::Part(Ty::Closure(c)), _)) => {
+                    c.params.last().cloned().unwrap_or(Ty::Error)
+                }
+                Some((_, Rest::Method(f, targs), _)) => self.items.fns[*f as usize]
+                    .params
+                    .last()
+                    .map_or(Ty::Error, |p| p.ty.subst(targs)),
                 Some(_) => Ty::Error,
                 None => self.ty(call),
             };
@@ -186,10 +237,36 @@ impl Builder<'_> {
             }
             // A selectable function's second part, with what was received.
             let mut result = op.result;
-            if let Some((call, done, args)) = &op.rest {
-                let out = self.temp(self.ty(*call));
-                self.call_part(Some(*call), done, args, Some(op.result), out);
-                result = out;
+            match &op.rest {
+                Some((call, Rest::Part(done), args)) => {
+                    let out = self.temp(self.ty(*call));
+                    self.call_part(Some(*call), done, args, Some(op.result), out);
+                    result = out;
+                }
+                Some((call, Rest::Method(f, targs), args)) => {
+                    let out = self.temp(self.ty(*call));
+                    let mut ops: Vec<Operand> = args
+                        .iter()
+                        .map(|&a| Operand::Copy(Place::local(a)))
+                        .collect();
+                    ops.push(Operand::Move(Place::local(op.result)));
+                    // Its error passes on, as the arm's `?` says.
+                    self.on_error
+                        .insert(*call, super::errors::OnError::Propagate(None));
+                    let range = self.range(*call);
+                    self.call_into(
+                        Some(*call),
+                        Callee::Trait {
+                            func: *f,
+                            args: targs.clone(),
+                        },
+                        Place::local(out),
+                        ops,
+                        range,
+                    );
+                    result = out;
+                }
+                None => {}
             }
             let fail = self.cfg.new_block();
             self.match_pat(arm.pat, &Place::local(result), fail);
@@ -200,12 +277,8 @@ impl Builder<'_> {
     }
 
     /// The arguments of selectable call `call`, each evaluated once into a local of the type
-    /// part `part` takes it as.
-    fn selectable_args(&mut self, call: ExprId, part: &Ty) -> Vec<Local> {
-        let params: Vec<Ty> = match part {
-            Ty::Closure(c) => c.params.to_vec(),
-            _ => Vec::new(),
-        };
+    /// its parts take it as, `params`.
+    fn selectable_args(&mut self, call: ExprId, params: &[Ty]) -> Vec<Local> {
         let mut ops = Vec::new();
         match self.hir.exprs[call].kind.clone() {
             ExprKind::MethodCall { receiver, args, .. } => {

@@ -1217,6 +1217,13 @@ impl Checker<'_> {
                     "a `select` arm waits on `rx.recv()`, `tx.send(v)`, `t.join()`, \
                      `stop_requested()` or a `#[selectable]` function",
                 );
+            } else if self.through_dyn(call) {
+                self.report(
+                    Code::E0217,
+                    self.range(arm.op),
+                    "a `select` arm waits on a `#[selectable]` trait method through a bound \
+                     (`S: Source`), not through `dyn`: what its channel carries is each impl's own",
+                );
             }
             self.check_pat(arm.pat, &t, None);
             self.deferred
@@ -1245,6 +1252,19 @@ impl Checker<'_> {
     }
 
     /// Whether call `e` is of one of the operations a `select` can wait on.
+    /// Whether call `e` is of a `#[selectable]` trait method on a `dyn` value (`task.select.5`).
+    fn through_dyn(&self, e: ExprId) -> bool {
+        match self.out.calls.get(&e) {
+            Some(Callee::Trait { func, args }) => {
+                self.items.fns[*func as usize].select_fns.is_some()
+                    && args
+                        .first()
+                        .is_some_and(|t| matches!(self.solver.table.resolve(t), Ty::Dyn(..)))
+            }
+            _ => false,
+        }
+    }
+
     fn selectable(&self, e: ExprId) -> bool {
         let Some(callee) = self.out.calls.get(&e) else {
             return false;

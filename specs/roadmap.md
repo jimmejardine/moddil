@@ -36,13 +36,6 @@ Python teams and backend teams come before the browser
 - The impl's const parameter in a method of the reference interpreter, which is untyped and
   cannot tell a value's `S` (`Fixed<S>`'s `fn scale(&self) -> int { S }`).
 
-**P15. Selectable trait methods** (`crates/mir` `build/select.rs`, `crates/interp`,
-`crates/native`; L)
-- A `select` arm on a `#[selectable]` trait method reached through a bound
-  (`fn f<S: Source>(s: &S) { select { x = s.take() => … } }`) traps: the impl's two parts
-  (`task.select.4`) are known only once `S` is. Free functions and inherent methods, generic ones
-  too, already work.
-
 **P19. Standard collections** (`mods/collections`, prelude `rc`, `core::collections`; L)
 - `EnumSet`'s bits in the smallest unsigned integer that fits its enum, as `stdlib.md` decides
   (for packed structs and wire formats): a `u128` for now. It waits on generics the compiler

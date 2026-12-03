@@ -1,4 +1,4 @@
-// covers: task.select.3, task.select.4
+// covers: task.select.3, task.select.4, task.select.5
 
 struct Conn {
     id: int,
@@ -61,4 +61,104 @@ test "the rest's error passes on" {
     } catch {
         Gone => -1,
     }  // => -1
+}
+
+/// A trait whose method a `select` may wait on through a bound (`task.select.5`).
+trait Source {
+    #[selectable]
+    fn take(&self, scale: int) -> int with suspend, fail(Gone);
+}
+
+struct Numbers {
+    incoming: Receiver<int>,
+}
+
+impl Source for Numbers {
+    #[selectable]
+    fn take(&self, scale: int) -> int with suspend, fail(Gone) {
+        match self.incoming.recv() {
+            Some(n) => n * scale,
+            None    => fail(Gone),
+        }
+    }
+}
+
+/// An impl whose channel carries another type, through a field of a field.
+struct Inner {
+    words: Receiver<String>,
+}
+struct Words {
+    inner: Inner,
+}
+
+impl Source for Words {
+    #[selectable]
+    fn take(&self, scale: int) -> int with suspend, fail(Gone) {
+        match self.inner.words.recv() {
+            Some(w) => w.len() * scale,
+            None    => fail(Gone),
+        }
+    }
+}
+
+/// A generic impl.
+struct Boxed<T> {
+    incoming: Receiver<T>,
+    size: int,
+}
+
+impl<T> Source for Boxed<T> {
+    #[selectable]
+    fn take(&self, scale: int) -> int with suspend, fail(Gone) {
+        match self.incoming.recv() {
+            Some(_) => self.size * scale,
+            None    => fail(Gone),
+        }
+    }
+}
+
+fn first<S: Source>(s: &S) -> int with suspend, fail(Gone) {
+    select {
+        x = s.take(10)? => x,
+        _ = stop_requested() => -1,
+    }
+}
+
+test "a select on a trait's selectable method through a bound" {
+    let (tx, rx) = channel(4);
+    tx.send(4)?;
+    first(&Numbers { incoming: rx })?  // => 40
+    ;
+    let (tw, rw) = channel(4);
+    tw.send("hello".to_string())?;
+    first(&Words { inner: Inner { words: rw } })?  // => 50
+    ;
+    let (tb, rb) = channel(4);
+    tb.send(true)?;
+    first(&Boxed { incoming: rb, size: 3 })?  // => 30
+}
+
+test "the rest's error passes on through a bound" {
+    let (tx, rx) = channel::<int>(4);
+    drop(tx);
+    try { first(&Numbers { incoming: rx })? } catch {
+        Gone => -1,
+    }  // => -1
+}
+
+test "a trait's selectable method called as any other" {
+    let (tx, rx) = channel(4);
+    tx.send(5)?;
+    let n = Numbers { incoming: rx };
+    n.take(2)?  // => 10
+}
+
+fn through_dyn(s: &dyn Source) -> int with suspend, fail(Gone) {
+    s.take(3)?
+}
+
+test "a trait with a selectable method is still used as `dyn`" {
+    let (tx, rx) = channel(4);
+    tx.send(5)?;
+    through_dyn(&Numbers { incoming: rx })?  // => 15
 }

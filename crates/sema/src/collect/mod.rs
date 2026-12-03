@@ -22,6 +22,7 @@ use crate::{Code, Db, Diagnostic, SourceFile, Ty};
 
 mod adts;
 mod report;
+mod selectable;
 mod sigs;
 mod tags;
 mod templates;

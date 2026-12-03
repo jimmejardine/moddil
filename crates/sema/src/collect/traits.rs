@@ -237,6 +237,7 @@ impl Collector<'_> {
             self.tree.traits[i].methods.push(f);
             self.tree.fns.push(sig);
             self.contract_fns(f, &m_node);
+            self.trait_select_fns(i as u32, f);
         }
     }
 
@@ -661,6 +662,7 @@ impl Collector<'_> {
         // (`item.impl.same-name.1`): two of one kind may not.
         let mut names: HashMap<(String, bool), TextRange> = HashMap::new();
         for m in members {
+            let fn_node = ast::FnItem::cast(m.clone());
             let sig = if m.kind() == K::CONST_ITEM {
                 self.const_sig_in(&m, src, Container::Impl(index), &generics, Some(&self_ty))
             } else if let Some(f) = ast::FnItem::cast(m) {
@@ -688,10 +690,12 @@ impl Collector<'_> {
             } else {
                 names.insert(key, sig.name_range);
             }
-            self.tree.impls[index as usize]
-                .methods
-                .push(self.tree.fns.len() as u32);
+            let f = self.tree.fns.len() as u32;
+            self.tree.impls[index as usize].methods.push(f);
             self.tree.fns.push(sig);
+            if let Some(n) = &fn_node {
+                self.impl_select_fns(index, f, n);
+            }
         }
     }
 }

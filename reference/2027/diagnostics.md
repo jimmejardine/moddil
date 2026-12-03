@@ -52,7 +52,7 @@ and a code never changes meaning.
 | E0214 | An empty range pattern | [pat.range.1](patterns.md) |
 | E0215 | A named argument with no parameter of its name, given twice, or before a positional one | [expr.call.named.1](expressions/calls.md) |
 | E0216 | A default on a method of an impl of a trait | [expr.call.default.1](expressions/calls.md) |
-| E0217 | A `select` arm whose operation is not one a `select` waits on, `#[selectable]` on a function that does not suspend, or one that does not receive first or whose rest uses a handler | [task.select.1](concurrency.md), [task.select.3](concurrency.md), [task.select.4](concurrency.md) |
+| E0217 | A `select` arm whose operation is not one a `select` waits on, `#[selectable]` on a function that does not suspend, or one that does not receive first or whose rest uses a handler, an impl's method of a `#[selectable]` trait method not marked so, or a `select` arm on one through `dyn` | [task.select.1](concurrency.md), [task.select.3](concurrency.md), [task.select.4](concurrency.md), [task.select.5](concurrency.md) |
 | E0218 | A raw pointer dereferenced, or a C function called, outside an `unsafe` block | [type.ptr.1](unsafe.md) |
 | E0219 | An `unsafe` block in a mod without the `unsafe` capability, or with no reason given; `Alloc` implemented in one | [expr.unsafe.1](unsafe.md), [mod.caps.1](unsafe.md), [alloc.trait.1](alloc.md) |
 | E0220 | `core::os` or `core::gpu` named in a mod without the `os` capability | [os.cap.1](os.md), [gpu.cap.1](gpu.md) |

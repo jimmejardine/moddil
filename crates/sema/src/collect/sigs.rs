@@ -170,6 +170,8 @@ impl Collector<'_> {
             opaque: ret.opaque,
             opaque_fn: ret.opaque_fn,
             selectable: attrs.selectable_at.is_some(),
+            select_fns: None,
+            select_part: None,
             kernel: attrs.kernel_at.is_some(),
             foreign,
             export: attrs.export,
