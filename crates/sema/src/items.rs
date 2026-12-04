@@ -738,6 +738,12 @@ pub struct FieldDef {
     pub ty: Ty,
     /// Who can name it (`mod.vis.2`): a struct's fields are its module's unless marked.
     pub vis: Vis,
+    /// Whether it is marked `#[default]`: where a value is decoded without it, it is its type's
+    /// default (`dist.contract.2`).
+    pub default: bool,
+    /// Whether it is marked `#[deprecated]`: still sent, and removable from a component's
+    /// contract (`dist.contract.2`).
+    pub deprecated: bool,
 }
 
 /// A trait.

@@ -95,6 +95,11 @@ impl Encoder {
         self.text.push_str(if b { "true" } else { "false" });
     }
 
+    /// `null`: an `Option`'s `None`.
+    pub fn null(&mut self) {
+        self.text.push_str("null");
+    }
+
     fn quote(&mut self, s: &str) {
         self.text.push_str("\"");
         for c in s.chars() {
@@ -134,6 +139,31 @@ impl Decoder {
             i += 1;
         }
         fail(DecodeError::new(fmt"no field `{name}`"))
+    }
+
+    /// Whether the object has a member `name`: a value sent before its type had the field has
+    /// none (`dist.contract.2`).
+    pub fn has(&self, name: &str) -> bool {
+        let Json::Object(members) = &self.value else {
+            return false;
+        };
+        let mut i = 0;
+        while i < members.len() {
+            let here: &str = &members[i].name;
+            if here == name {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
+    /// Whether the value is `null`.
+    pub fn is_null(&self) -> bool {
+        match &self.value {
+            Json::Null => true,
+            _          => false,
+        }
     }
 
     /// The string the value is.

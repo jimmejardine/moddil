@@ -348,6 +348,36 @@ impl Machine<'_> {
             .is_some_and(|vis| vis.token(K::MOD_KW).is_none())
     }
 
+    /// Whether field `i` of variant `v` of `key`'s type is an `Option`, as its type is written,
+    /// and whether it is marked `#[default]` (`comptime.template.field.3`).
+    fn field_option_default(&self, key: &str, v: usize, i: usize) -> (bool, bool) {
+        let Some(ty) = self
+            .program
+            .adts
+            .get(key)
+            .and_then(|a| a.variants.get(v))
+            .and_then(|x| x.types.get(i).cloned().flatten())
+        else {
+            return (false, false);
+        };
+        let option = ty
+            .syntax()
+            .text()
+            .to_string()
+            .trim_start()
+            .starts_with("Option<");
+        let default = ty.syntax().parent().is_some_and(|field| {
+            field.children().any(|c| {
+                c.kind() == K::OUTER_ATTR
+                    && c.child(K::ATTR)
+                        .and_then(|a| a.child(K::PATH))
+                        .and_then(ast::Path::cast)
+                        .is_some_and(|p| p.segments() == ["default"])
+            })
+        });
+        (option, default)
+    }
+
     /// Whether field `i` of variant `v` of `key`'s type implements the trait the path `tr`
     /// names, in the code's module (`f.implements(Trait)`).
     fn field_implements(&self, key: &str, v: usize, i: usize, tr: &ast::Expr) -> bool {

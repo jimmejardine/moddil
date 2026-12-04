@@ -94,3 +94,43 @@ test "a name that is no variant is refused" {
         Err(e) => assert(e.reason().contains("Huge")),
     }
 }
+
+/// A version of a type with fields added since a value was sent: one an `Option`, one marked
+/// `#[default]` (`dist.contract.2`), and one deprecated, still sent.
+#[derive(Serialize, Deserialize)]
+struct Parcel {
+    id: int,
+    memo: Option<String>,
+    #[default]
+    count: int,
+    #[deprecated]
+    legacy: bool,
+}
+
+test "members a value lacks are `None` and the field's default" {
+    let o: Parcel = json::decode(r#"{"id": 3, "legacy": true}"#)?;
+    assert(o.id == 3 && o.count == 0 && o.legacy);
+    assert(o.memo.is_none());
+    let o: Parcel = json::decode(r#"{"id": 4, "memo": "fragile", "count": 2, "legacy": false}"#)?;
+    assert(o.count == 2);
+    let memo = o.memo.unwrap_or(String::new());
+    let read: &str = &memo;
+    assert(read == "fragile");
+}
+
+test "`None` is `null`, and a deprecated field is still sent" {
+    let o = Parcel { id: 1, memo: None, count: 5, legacy: true };
+    let text = json::encode(&o);
+    let written: &str = &text;
+    assert(written == r#"{"id":1,"memo":null,"count":5,"legacy":true}"#);
+    let back: Parcel = json::decode(written)?;
+    assert(back.memo.is_none() && back.count == 5);
+}
+
+test "a member other fields lack is still refused" {
+    let r = try {
+        let o: Parcel = json::decode(r#"{"memo": null, "legacy": true}"#)?;
+        o.id
+    };
+    assert(r.is_err());
+}

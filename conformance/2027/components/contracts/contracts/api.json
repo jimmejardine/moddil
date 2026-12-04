@@ -12,10 +12,33 @@
         }
       ],
       "result": "int"
+    },
+    "item": {
+      "errors": [],
+      "params": [
+        {
+          "name": "id",
+          "type": "int"
+        }
+      ],
+      "result": "Item"
     }
   },
   "placement": "server",
   "types": {
+    "Item": {
+      "fields": [
+        {
+          "name": "id",
+          "type": "int"
+        },
+        {
+          "name": "legacy",
+          "type": "bool",
+          "deprecated": true
+        }
+      ]
+    },
     "Overflow": {
       "fields": []
     }

@@ -1,4 +1,4 @@
-// covers: dist.contract.1
+// covers: dist.contract.1, dist.contract.2
 
 use remote::{Local, Remote, RemoteError};
 
@@ -7,5 +7,16 @@ test "a change its recorded contract allows: a new operation, an error no longer
         mod::api::client().double(4)?  // => 8
         ;
         mod::api::client().triple(4)?  // => 12
+    }
+}
+
+test "a type that gained an `Option` or a defaulted field, and lost a deprecated one" {
+    with Remote = Local::new(|c: &str, o: &str, a: &str| serve(c, o, a)?) {
+        let it = mod::api::client().item(5)?;
+        it.id  // => 5
+        ;
+        it.count  // => 1
+        ;
+        it.memo.is_none()  // => true
     }
 }

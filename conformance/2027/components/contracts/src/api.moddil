@@ -1,6 +1,8 @@
 #![component(server)]
 
-// covers: dist.contract.1
+// covers: dist.contract.1, dist.contract.2
+
+use serde::{Deserialize, Serialize};
 
 pub fn double(n: int) -> int {
     n * 2
@@ -9,4 +11,19 @@ pub fn double(n: int) -> int {
 // Added since the contract was recorded: a new operation breaks no caller.
 pub fn triple(n: int) -> int {
     n * 3
+}
+
+/// Since the contract was recorded, it gained `memo`, an `Option`, and `count`, marked
+/// `#[default]`, and lost `legacy`, which the recorded contract marks deprecated: none of these
+/// breaks a caller.
+#[derive(Serialize, Deserialize)]
+pub struct Item {
+    pub id: int,
+    pub memo: Option<String>,
+    #[default]
+    pub count: int,
+}
+
+pub fn item(id: int) -> Item {
+    Item { id, memo: None, count: 1 }
 }

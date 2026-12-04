@@ -720,11 +720,17 @@ impl Lowerer<'_> {
             Code::E1007,
             range,
             format!(
-                "a reflected field has `name`, `type_name`, `is_pub()`, `is_refined()` and \
-                 `new(e)`, not `{member}`"
+                "a reflected field has `name`, `type_name`, `is_pub()`, `is_refined()`, \
+                 `is_option()`, `is_default()` and `new(e)`, not `{member}`"
             ),
         );
         self.missing(range)
+    }
+
+    /// The declaration of reflected field `k`, if it is a struct's or a variant's.
+    fn field_def(&self, k: FieldRef) -> Option<&crate::items::FieldDef> {
+        let adt = self.template.and_then(|t| t.adt)?;
+        self.items.variant(adt, k.variant).fields.get(k.k as usize)
     }
 
     /// Whether reflected field `k` is `pub` (`comptime.template.field.2`): one of an enum's
@@ -989,6 +995,12 @@ impl Lowerer<'_> {
                     match method.as_str() {
                         "is_refined" => Some(matches!(ty, Ty::Refined(..))),
                         "is_pub" => Some(self.field_is_pub(k)),
+                        // Whether its type is the prelude's `Option`, and whether it is marked
+                        // `#[default]` (`comptime.template.field.3`).
+                        "is_option" => Some(
+                            matches!(ty, Ty::Adt(a, ..) if Some(a) == self.items.lang("Option")),
+                        ),
+                        "is_default" => Some(self.field_def(k).is_some_and(|f| f.default)),
                         // `f.implements(Trait)`: whether the field's type, as declared, does
                         // (`comptime.template.if.1`); a type parameter does where every type
                         // does.

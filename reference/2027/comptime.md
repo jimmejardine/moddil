@@ -184,7 +184,8 @@ way, it is an error (E1007).
 - `x.[f]` is the field of `x`, and `[f]: e` gives it in a struct literal;
 - `f.is_refined()` says whether the field's type is a refinement ([Refinements](refinements.md));
 - `f.new(e)` is that refinement's `X::new(e)`, for a refined field only;
-- `f.type_name` and `f.is_pub()` (**comptime.template.field.2**).
+- `f.type_name` and `f.is_pub()` (**comptime.template.field.2**);
+- `f.is_option()` and `f.is_default()` (**comptime.template.field.3**).
 
 **comptime.template.field.2** `f.type_name` is the field's type as text, as the compiler writes
 it (`int`, `Vec<String>`): an alias is written as the type it stands for (`Cents` as `int`), a
@@ -194,9 +195,14 @@ field marked `pub`; an enum's variants' fields and a tuple's elements are as vis
 type, so it holds for them. A derive that describes a type to other mods, as `moddil/reflect`'s
 `Reflect` does, keeps to those fields.
 
+**comptime.template.field.3** `f.is_option()` says whether the field's type is the prelude's
+`Option`, and `f.is_default()` whether the field is marked `#[default]` (**dist.contract.2**):
+what a decoder asks to know a field it may find absent.
+
 **comptime.template.if.1** In a template, `if const c { a } else { b }` is `a` if `c` holds and `b`
 if not (`()` without `else`). Only the branch taken is part of the impl, so only it is checked. `c`
-is reflection: `f.is_refined()`, `f.is_pub()`, `f.implements(Trait)` (whether the field's type, as
+is reflection: `f.is_refined()`, `f.is_pub()`, `f.is_option()`, `f.is_default()`,
+`f.implements(Trait)` (whether the field's type, as
 declared, implements `Trait`, by an impl or a derive; a type parameter does only where every type
 does), `f.name == "…"` or `f.type_name == "…"` (or `!=`), `t.is_enum()` (whether the template is
 instantiated for an enum), `t.variant_count()` (an enum's number of variants) compared with an

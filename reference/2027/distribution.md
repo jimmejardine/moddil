@@ -40,9 +40,18 @@ turn. `moddil contracts dir` records each component's in `contracts/<component>.
 mod's manifest (`shop.api.json` for `shop::api`), and a mod's recorded contracts are kept with its
 source. A component whose code breaks its recorded contract is an error (E0709), until it is
 recorded again: an operation removed; a parameter added, or of another type; a result of another
-type; an error added; a field removed or of another type, or added unless it is an `Option`; a
-variant removed or added; or a struct become an enum, or an enum a struct. Adding an operation,
-removing a parameter or an error, and a component with no recorded contract, are not errors.
+type; an error added; a field removed or of another type, or added, but as **dist.contract.2**
+allows; a variant removed or added; or a struct become an enum, or an enum a struct. Adding an
+operation, removing a parameter or an error, and a component with no recorded contract, are not
+errors.
+
+**dist.contract.2** A contract evolves by its fields. A field may be added if it is an `Option`, or
+marked `#[default]` (its type then implements `Default`): `moddil/serde` decodes a value sent
+without it as `None` or as the type's default, so a peer still sending the old type is understood.
+A field marked `#[deprecated]` is still sent and decoded as any other, and the contract records
+the mark (`"deprecated": true`), as it records `#[default]`'s (`"default": true`); once recorded,
+the field may be removed. `#[default]` and `#[deprecated]` are the attributes a struct's field
+takes.
 
 **dist.topology.1** A mod's `topology.toml` names its **topologies**: each a table
 `[topology.<name>]` with a `mode`, `single-process`, `processes` or `sim`, and, for

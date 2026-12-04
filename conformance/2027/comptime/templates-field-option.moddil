@@ -1,0 +1,39 @@
+// covers: comptime.template.field.3, dist.contract.2
+
+/// Each field a decoder may find absent: an `Option`, or one marked `#[default]`.
+#[derive_by(optional)]
+trait Optional {
+    fn optional() -> String;
+}
+
+const fn optional(t: type) -> Impl<Optional> {
+    impl Optional for t {
+        fn optional() -> String {
+            let mut out = String::new();
+            inline for f in fields(t) {
+                if const f.is_option() {
+                    out.push_str(f.name);
+                    out.push_str(" (an Option); ");
+                } else if const f.is_default() {
+                    out.push_str(f.name);
+                    out.push_str(" (default); ");
+                }
+            }
+            out
+        }
+    }
+}
+
+#[derive(Optional)]
+struct Order {
+    id: int,
+    memo: Option<String>,
+    #[default]
+    count: int,
+    #[deprecated]
+    legacy: bool,
+}
+
+test "a template asks whether a field is an `Option` or marked `#[default]`" {
+    Order::optional()  // => "memo (an Option); count (default); "
+}

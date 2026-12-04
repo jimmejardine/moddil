@@ -381,11 +381,6 @@ padding).
 **P88. The distributed example** (`examples/`; M): a client, an API and a worker as components,
 its tests run in CI under every topology mode.
 
-**P89. Evolving a contract compatibly** (`mods/serde`, `crates/sema`; M): `moddil/serde` decoding
-an absent member as `None` for an `Option` field, or as a field's default, so a field can be
-added without breaking a component's contract (`dist.contract.1`); and a field marked deprecated,
-still sent, before it is removed.
-
 **P90. Retry policies in the topology, and cancellation over HTTP** (`crates/project`,
 `crates/moddil`, `mods/remote`, `mods/net`; M): a topology's default deadline and retries for each
 component's calls (`dist.retry.1` takes them only at the call), passed to the program as

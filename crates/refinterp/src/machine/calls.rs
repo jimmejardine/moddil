@@ -1870,6 +1870,18 @@ impl Machine<'_> {
             let refined = self.field_refinement(&key, i);
             return match name.as_str() {
                 "is_refined" => Ok(Value::Bool(refined.is_some())),
+                // `f.is_option()` and `f.is_default()` (`comptime.template.field.3`).
+                "is_option" | "is_default" => {
+                    let (_, v, _) = self
+                        .reflected_of(receiver.syntax())
+                        .expect("a reflected field");
+                    let (option, default) = self.field_option_default(&key, v, i);
+                    Ok(Value::Bool(if name == "is_option" {
+                        option
+                    } else {
+                        default
+                    }))
+                }
                 "is_pub" => {
                     let (_, v, _) = self
                         .reflected_of(receiver.syntax())

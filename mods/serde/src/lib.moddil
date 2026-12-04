@@ -47,8 +47,11 @@ pub trait Deserialize {
 }
 
 /// `Deserialize`'s derive: a struct from an object with a member for each field, by name. A
-/// refined field's value is made with its refinement's `new`: one that breaks it is refused. An
-/// enum of unit variants from its variant's name: any other text is refused.
+/// refined field's value is made with its refinement's `new`: one that breaks it is refused. A
+/// member an object lacks is `None` for an `Option` field and the type's default for a field
+/// marked `#[default]`, so a field so declared can be added to a component's contract
+/// (`dist.contract.2`); for any other field it is refused. An enum of unit variants from its
+/// variant's name: any other text is refused.
 pub const fn deserialize(t: type) -> Impl<Deserialize> {
     impl Deserialize for t {
         fn deserialize(d: Decoder) -> Self with fail(DecodeError) {
@@ -67,6 +70,8 @@ pub const fn deserialize(t: type) -> Impl<Deserialize> {
                     try { f.new(value)? } catch {
                         e => fail(DecodeError::refused(f.name, e)),
                     }
+                } else if const f.is_option() || f.is_default() {
+                    if d.has(f.name) { d.field(f.name)? } else { Default::default() }
                 } else {
                     d.field(f.name)?
                 }, } }
@@ -108,6 +113,26 @@ impl Serialize for bool {
 impl Deserialize for bool {
     fn deserialize(d: Decoder) -> bool with fail(DecodeError) {
         d.boolean()?
+    }
+}
+
+/// `None` as `null`, and `Some(x)` as `x`.
+impl<T: Serialize> Serialize for Option<T> {
+    fn serialize(&self, out: &mut Encoder) {
+        match self {
+            Some(x) => x.serialize(out),
+            None    => out.null(),
+        }
+    }
+}
+
+/// `null` as `None`, and anything else as `Some` of what it decodes to.
+impl<T: Deserialize> Deserialize for Option<T> {
+    fn deserialize(d: Decoder) -> Option<T> with fail(DecodeError) {
+        if d.is_null() {
+            return None;
+        }
+        Some(T::deserialize(d)?)
     }
 }
 

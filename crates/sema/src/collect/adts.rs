@@ -265,8 +265,25 @@ pub(super) fn variant_def(
             if m.kind() != K::FIELD {
                 continue;
             }
+            // `#[default]` and `#[deprecated]` (`dist.contract.2`); no other attribute.
+            let (mut default, mut deprecated) = (false, false);
             for c in m.children() {
-                if c.kind() == K::OUTER_ATTR && !crate::is_doc(&c) {
+                if c.kind() != K::OUTER_ATTR || crate::is_doc(&c) {
+                    continue;
+                }
+                let attr = c.child(K::ATTR);
+                let named = |n: &str| {
+                    attr.as_ref()
+                        .and_then(|a| a.child(K::PATH))
+                        .and_then(ast::Path::cast)
+                        .is_some_and(|p| p.segments() == [n])
+                        && attr.as_ref().and_then(|a| a.child(K::ATTR_INPUT)).is_none()
+                };
+                if named("default") {
+                    default = true;
+                } else if named("deprecated") {
+                    deprecated = true;
+                } else {
                     diagnostics.push(Diagnostic::unsupported(c.text_range(), "an attribute"));
                 }
             }
@@ -296,6 +313,8 @@ pub(super) fn variant_def(
                 range,
                 ty,
                 vis: vis_of(&m),
+                default,
+                deprecated,
             });
         }
         Shape::Named
@@ -319,6 +338,8 @@ pub(super) fn variant_def(
                 range: f.text_range(),
                 ty,
                 vis: vis_of(&f),
+                default: false,
+                deprecated: false,
             });
         }
         Shape::Tuple

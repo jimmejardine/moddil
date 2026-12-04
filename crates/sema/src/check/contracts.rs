@@ -124,7 +124,16 @@ fn schema(items: &ItemTree, c: &Component) -> Value {
                     .iter()
                     .map(|f| {
                         named.push(f.ty.clone());
-                        json!({ "name": f.name, "type": f.ty.to_string() })
+                        // Marked only where set, so a recorded contract stays as it was
+                        // (`dist.contract.2`).
+                        let mut v = json!({ "name": f.name, "type": f.ty.to_string() });
+                        if f.default {
+                            v["default"] = Value::Bool(true);
+                        }
+                        if f.deprecated {
+                            v["deprecated"] = Value::Bool(true);
+                        }
+                        v
                     })
                     .collect();
                 json!({ "fields": fields })
@@ -284,8 +293,19 @@ fn breaks(old: &Value, new: &Value) -> Vec<String> {
             (Some(_), Some(_)) => {
                 let was_fields = named_list(was, "fields");
                 let now_fields = named_list(now, "fields");
+                let marked = |v: &Value, f: &str, key: &str| {
+                    v.get("fields").and_then(Value::as_array).is_some_and(|xs| {
+                        xs.iter().any(|x| {
+                            text(x, "name") == f
+                                && x.get(key).and_then(Value::as_bool) == Some(true)
+                        })
+                    })
+                };
                 for (f, t) in &was_fields {
                     match now_fields.iter().find(|(g, _)| g == f) {
+                        // A field the recorded contract marks deprecated may go
+                        // (`dist.contract.2`).
+                        None if marked(was, f, "deprecated") => {}
                         None => out.push(format!("`{name}`'s field `{f}` is gone")),
                         Some((_, u)) if u != t => {
                             out.push(format!("`{name}`'s field `{f}` is `{u}`, not `{t}`"));
@@ -293,10 +313,15 @@ fn breaks(old: &Value, new: &Value) -> Vec<String> {
                         Some(_) => {}
                     }
                 }
+                // A new field a value made without it can still have: an `Option`, or one
+                // marked `#[default]` (`dist.contract.2`).
                 for (f, t) in &now_fields {
-                    if !was_fields.iter().any(|(g, _)| g == f) && !t.starts_with("Option<") {
+                    if !was_fields.iter().any(|(g, _)| g == f)
+                        && !t.starts_with("Option<")
+                        && !marked(now, f, "default")
+                    {
                         out.push(format!(
-                            "`{name}` has a new field, `{f}`, which is not an `Option`"
+                            "`{name}` has a new field, `{f}`, which is neither an `Option` nor                              marked `#[default]`"
                         ));
                     }
                 }
