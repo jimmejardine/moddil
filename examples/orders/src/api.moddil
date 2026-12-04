@@ -1,0 +1,37 @@
+//! The API: it takes orders from clients, which it does not trust (`dist.trust.1`), and has the
+//! worker price them (`dist.remote.2`).
+#![component(server)]
+
+use remote::{Rejected, Remote, Untrusted};
+use serde::{Deserialize, Serialize};
+
+/// An item's name, from one to twelve characters.
+pub type Item = String where 1 <= self.len() && self.len() <= 12;
+
+/// How many of an item an order may ask for.
+pub type Quantity = int where 1 <= self && self <= 100;
+
+/// What an order comes to.
+#[derive(Serialize, Deserialize)]
+pub struct Quote {
+    pub item: String,
+    pub quantity: int,
+    pub cents: int,
+    /// A remark on the order, added since the first version of this contract (`dist.contract.2`).
+    pub remark: Option<String>,
+}
+
+/// The worker could not be reached, even after the retries the topology gives.
+#[derive(Serialize, Deserialize, Debug)]
+pub struct Busy;
+
+/// What `quantity` of `item` come to: the item checked, its price the worker's.
+pub fn quote(item: Untrusted<String>, quantity: Quantity) -> Quote with Remote, suspend, fail(Rejected | Busy) {
+    let item: Item = item.refine::<Item>()?;
+    let name = item.to_string();
+    let each = try { mod::worker::client().price(name.clone())? } catch {
+        _ => fail(Busy),
+    };
+    let remark = if quantity >= 10 { Some("a bulk order".to_string()) } else { None };
+    Quote { item: name, quantity, cents: each * quantity, remark }
+}

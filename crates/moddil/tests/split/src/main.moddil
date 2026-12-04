@@ -11,10 +11,13 @@ fn main(args: Args, net: NetRoot) -> int {
             let listener = try { net.listen(p)? } catch {
                 _ => return 3,
             };
-            remote::serve_http(&listener, |c: &str, o: &str, a: &str| mod::serve(c, o, a)?);
+            // The component's own calls to others go through this process's link.
+            with Remote = remote::link(all.as_slice(), net, |r: &dyn remote::Remote, c: &str, o: &str, a: &str| mod::serve(r, c, o, a)?) {
+                remote::serve_http(&listener, |r: &dyn remote::Remote, c: &str, o: &str, a: &str| mod::serve(r, c, o, a)?);
+            }
             0
         }
-        None => with Remote = remote::link(all.as_slice(), net, |c: &str, o: &str, a: &str| mod::serve(c, o, a)?) {
+        None => with Remote = remote::link(all.as_slice(), net, |r: &dyn remote::Remote, c: &str, o: &str, a: &str| mod::serve(r, c, o, a)?) {
             try { mod::api::client().double(21)? } catch {
                 _ => 1,
             }

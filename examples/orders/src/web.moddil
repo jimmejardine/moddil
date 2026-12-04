@@ -1,0 +1,21 @@
+//! The client: a user's app, which places orders and shows what they come to.
+#![component(client)]
+
+use mod::api::{Busy, Quantity, Quote};
+use remote::{Rejected, Remote, RemoteError, Untrusted};
+
+/// The receipt line for `quantity` of `item`, or why there is none, and what it comes to in
+/// cents (0 for none).
+pub fn receipt(item: &str, quantity: Quantity) -> (String, int) with Remote, suspend, fail(RemoteError) {
+    try {
+        let q: Quote = mod::api::client().quote(Untrusted::new(item.to_string()), quantity)?;
+        let remark = match &q.remark {
+            Some(n) => fmt" ({n})",
+            None    => String::new(),
+        };
+        (fmt"{q.quantity} x {q.item}: {q.cents / 100}.{q.cents % 100:02}{remark}", q.cents)
+    } catch {
+        Rejected(r) => (fmt"refused: {r.reason}", 0),
+        Busy        => ("the shop is busy: try again".to_string(), 0),
+    }
+}

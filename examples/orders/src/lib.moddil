@@ -1,0 +1,53 @@
+//! Orders, as a distributed program (`specs/distribution.md`): a client places orders, an API
+//! checks them and has a worker price them. Each is a component; how they run, in one process, a
+//! simulated network or a process each, is the topology's (`topology.toml`), not the code's.
+//! The generated `serve`, which runs an operation for a handler, is here.
+
+use remote::{Local, Remote, RemoteError, Simulated};
+
+/// The orders the program places: their receipts, and what the accepted ones come to, in cents.
+pub fn shop() -> (Vec<String>, int) with Remote, suspend, fail(RemoteError) {
+    let receipts = [web::receipt("tea", 2)?, web::receipt("teapot", 12)?, web::receipt("", 1)?, web::receipt("an itemized list", 1)?];
+    let mut lines = Vec::new();
+    let mut cents = 0;
+    for (line, c) in receipts {
+        lines.push(line);
+        cents += c;
+    }
+    (lines, cents)
+}
+
+test "the receipts, every component in this process" {
+    with Remote = Local::new(|r: &dyn remote::Remote, c: &str, o: &str, a: &str| serve(r, c, o, a)?) {
+        let (lines, cents) = shop()?;
+        cents  // => 3336
+        ;
+        lines[0].clone()  // => "2 x tea: 3.48"
+        ;
+        lines[1].clone()  // => "12 x teapot: 29.88 (a bulk order)"
+        ;
+        lines[2].clone()  // => "refused: \"\" is not a Item: 1 <= self.len() && self.len() <= 12"
+        ;
+        lines[3].clone()  // => "refused: \"an itemized list\" is not a Item: 1 <= self.len() && self.len() <= 12"
+    }
+}
+
+test "simulated, the same receipts across a network" {
+    let sim = Simulated::new(7, |r: &dyn remote::Remote, c: &str, o: &str, a: &str| serve(r, c, o, a)?);
+    with Remote = &sim {
+        shop()?.1  // => 3336
+        ;
+        web::receipt("tea", 2)?.0  // => "2 x tea: 3.48"
+    }
+}
+
+test "simulated, the worker down: the api says it is busy" {
+    let sim = Simulated::new(7, |r: &dyn remote::Remote, c: &str, o: &str, a: &str| serve(r, c, o, a)?);
+    with Remote = &sim {
+        sim.crash("worker");
+        web::receipt("tea", 2)?.0  // => "the shop is busy: try again"
+        ;
+        sim.restart("worker");
+        web::receipt("tea", 2)?.0  // => "2 x tea: 3.48"
+    }
+}

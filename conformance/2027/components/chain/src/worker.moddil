@@ -1,0 +1,8 @@
+#![component(worker)]
+
+// covers: dist.remote.2
+
+/// The price of `n` items, in cents.
+pub fn price(n: int) -> int {
+    n * 125
+}

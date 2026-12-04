@@ -1,0 +1,15 @@
+# The distributed example (`reference/2027/distribution.md`): a client, an API and a worker as
+# components of one program, run in one process, in one simulated network, or in a process each,
+# as `topology.toml` says.
+[mod]
+name = "orders"
+edition = "2027"
+
+[[exe]]
+main = "src/main.moddil"
+
+[dependencies]
+moddil = { path = "../../mods/moddil" }
+remote = { path = "../../mods/remote" }
+serde = { path = "../../mods/serde" }
+net = { path = "../../mods/net" }

@@ -13,7 +13,7 @@ fn outcome(n: int) -> int with Remote, suspend {
 
 /// How many of 40 calls answer, on a network of seed `seed` that loses half its messages.
 fn answered(seed: int) -> int with suspend {
-    let sim = Simulated::new(seed, |c: &str, o: &str, a: &str| serve(c, o, a)?);
+    let sim = Simulated::new(seed, |r: &dyn remote::Remote, c: &str, o: &str, a: &str| serve(r, c, o, a)?);
     sim.lose(500);
     let mut n = 0;
     with Remote = &sim {
@@ -27,14 +27,14 @@ fn answered(seed: int) -> int with suspend {
 }
 
 test "a simulated network carries calls" {
-    let sim = Simulated::new(7, |c: &str, o: &str, a: &str| serve(c, o, a)?);
+    let sim = Simulated::new(7, |r: &dyn remote::Remote, c: &str, o: &str, a: &str| serve(r, c, o, a)?);
     with Remote = &sim {
         outcome(21)  // => 42
     }
 }
 
 test "a crashed component refuses calls until it restarts" {
-    let sim = Simulated::new(7, |c: &str, o: &str, a: &str| serve(c, o, a)?);
+    let sim = Simulated::new(7, |r: &dyn remote::Remote, c: &str, o: &str, a: &str| serve(r, c, o, a)?);
     sim.crash("api");
     let refused = with Remote = &sim { outcome(1) };
     sim.restart("api");
@@ -43,7 +43,7 @@ test "a crashed component refuses calls until it restarts" {
 }
 
 test "a component a partition cuts off does not answer until it heals" {
-    let sim = Simulated::new(7, |c: &str, o: &str, a: &str| serve(c, o, a)?);
+    let sim = Simulated::new(7, |r: &dyn remote::Remote, c: &str, o: &str, a: &str| serve(r, c, o, a)?);
     sim.partition("api");
     let lost = with Remote = &sim { outcome(1) };
     sim.heal("api");
@@ -52,7 +52,7 @@ test "a component a partition cuts off does not answer until it heals" {
 }
 
 test "a network that loses every message answers nothing" {
-    let sim = Simulated::new(7, |c: &str, o: &str, a: &str| serve(c, o, a)?);
+    let sim = Simulated::new(7, |r: &dyn remote::Remote, c: &str, o: &str, a: &str| serve(r, c, o, a)?);
     sim.lose(1000);
     with Remote = &sim {
         outcome(1)  // => -1
@@ -67,7 +67,7 @@ test "the same seed loses the same messages" {
 // covers: dist.deadline.1, dist.retry.1
 
 test "a call with a deadline gets an answer within it, or times out" {
-    let sim = Simulated::new(7, |c: &str, o: &str, a: &str| serve(c, o, a)?);
+    let sim = Simulated::new(7, |r: &dyn remote::Remote, c: &str, o: &str, a: &str| serve(r, c, o, a)?);
     sim.latency(100, 100);
     with Remote = &sim {
         let late = try {
@@ -88,7 +88,7 @@ test "a call with a deadline gets an answer within it, or times out" {
 /// seed `seed` that loses half its messages; `idempotent` says whether to call `get`, or
 /// `double`, which is not, so it is never retried.
 fn retried(seed: int, retries: int, idempotent: bool) -> int with suspend {
-    let sim = Simulated::new(seed, |c: &str, o: &str, a: &str| serve(c, o, a)?);
+    let sim = Simulated::new(seed, |r: &dyn remote::Remote, c: &str, o: &str, a: &str| serve(r, c, o, a)?);
     sim.lose(500);
     let mut n = 0;
     with Remote = &sim {

@@ -1,0 +1,38 @@
+//! The program: it serves a component when the topology starts it for one, and otherwise
+//! places the orders, writes their receipts to standard error, and gives what the accepted ones
+//! come to, in cents, which `moddil run` prints: the same under every topology.
+use moddil::io::{Stderr, eprintln};
+use moddil::root::{Args, NetRoot, Stdio};
+use remote::{Remote, RemoteError};
+
+fn main(args: Args, net: NetRoot, stdio: Stdio) -> int {
+    let all = args.all();
+    let port = try { remote::serving(all.as_slice())? } catch {
+        _ => return 2,
+    };
+    match port {
+        Some(p) => {
+            let listener = try { net.listen(p)? } catch {
+                _ => return 3,
+            };
+            // The component's own calls to others go through this process's link.
+            with Remote = remote::link(all.as_slice(), net, |r: &dyn remote::Remote, c: &str, o: &str, a: &str| mod::serve(r, c, o, a)?) {
+                remote::serve_http(&listener, |r: &dyn remote::Remote, c: &str, o: &str, a: &str| mod::serve(r, c, o, a)?);
+            }
+            0
+        }
+        None => with Remote = remote::link(all.as_slice(), net, |r: &dyn remote::Remote, c: &str, o: &str, a: &str| mod::serve(r, c, o, a)?) {
+            match try { mod::shop()? } {
+                Ok((lines, cents)) => {
+                    with Stderr = stdio.err {
+                        for l in lines {
+                            eprintln(l);
+                        }
+                    }
+                    cents
+                }
+                Err(_) => -1,
+            }
+        },
+    }
+}

@@ -292,6 +292,8 @@ pub fn component_code(root: &SyntaxNode, module: &[String]) -> Option<ComponentC
 }
 
 /// The root module's `serve`, which dispatches to `components`, by their names on the wire.
+/// The handler that called it, `remote`, is installed while the operation runs, so an
+/// operation's own calls to other components go through it (`dist.remote.2`).
 pub fn serve_code(components: &[String]) -> String {
     let arms: String = components
         .iter()
@@ -302,7 +304,8 @@ pub fn serve_code(components: &[String]) -> String {
         })
         .collect();
     format!(
-        "pub(mod) fn serve(component: &str, operation: &str, arguments: &str) -> String with \
-         fail(remote::RemoteError) {{ {arms}fail(remote::unknown_component(component)) }}"
+        "pub(mod) fn serve(remote: &dyn remote::Remote, component: &str, operation: &str, \
+         arguments: &str) -> String with fail(remote::RemoteError) {{ with remote::Remote = \
+         remote {{ {arms}fail(remote::unknown_component(component)) }} }}"
     )
 }

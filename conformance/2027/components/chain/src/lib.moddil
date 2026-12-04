@@ -1,0 +1,26 @@
+// covers: dist.remote.2
+
+use remote::{Local, Remote, Simulated};
+
+test "an operation calls another component through the handler that called it" {
+    with Remote = Local::new(|r: &dyn remote::Remote, c: &str, o: &str, a: &str| serve(r, c, o, a)?) {
+        try { mod::api::client().quote(4)? } catch {
+            _ => -1,
+        }  // => 500
+    }
+}
+
+test "simulated, the worker crashing is the api's own error" {
+    let sim = Simulated::new(3, |r: &dyn remote::Remote, c: &str, o: &str, a: &str| serve(r, c, o, a)?);
+    with Remote = &sim {
+        try { mod::api::client().quote(2)? } catch {
+            _ => -1,
+        }  // => 250
+        ;
+        sim.crash("worker");
+        try { mod::api::client().quote(2)? } catch {
+            mod::api::Busy => -2,
+            _              => -3,
+        }  // => -2
+    }
+}

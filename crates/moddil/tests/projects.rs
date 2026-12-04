@@ -150,6 +150,7 @@ projects! {
     fmsynth => "examples/fmsynth",
     mandelbulb => "examples/mandelbulb",
     mandelbulb_web => "examples/mandelbulb/web",
+    orders => "examples/orders",
     python => "examples/python",
     tour => "tour/shorty",
 }

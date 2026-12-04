@@ -3,7 +3,7 @@
 use remote::{Local, Remote, RemoteError};
 
 test "a change its recorded contract allows: a new operation, an error no longer failed with" {
-    with Remote = Local::new(|c: &str, o: &str, a: &str| serve(c, o, a)?) {
+    with Remote = Local::new(|r: &dyn remote::Remote, c: &str, o: &str, a: &str| serve(r, c, o, a)?) {
         mod::api::client().double(4)?  // => 8
         ;
         mod::api::client().triple(4)?  // => 12
@@ -11,7 +11,7 @@ test "a change its recorded contract allows: a new operation, an error no longer
 }
 
 test "a type that gained an `Option` or a defaulted field, and lost a deprecated one" {
-    with Remote = Local::new(|c: &str, o: &str, a: &str| serve(c, o, a)?) {
+    with Remote = Local::new(|r: &dyn remote::Remote, c: &str, o: &str, a: &str| serve(r, c, o, a)?) {
         let it = mod::api::client().item(5)?;
         it.id  // => 5
         ;

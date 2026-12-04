@@ -24,11 +24,18 @@ parameters after `&self`. The method sends its arguments, as JSON, through the
 module's path in its mod. It needs `Remote` and `suspend`, and fails with `remote::RemoteError`
 (`Timeout`, `Unavailable(why)`, `Incompatible(why)` or `Cancelled`) as well as with the
 operation's own errors, which come back as the operation failed with them. The mod's root module
-has a `pub(mod) fn serve(component, operation, arguments) -> String`, which runs an operation for
-its JSON arguments and gives the reply; an unknown component or operation, or arguments that do
-not decode, fail with `Incompatible`. `remote::Local::new(f)` is a `Remote` that answers every
-call with `f`, as `|c, o, a| serve(c, o, a)?` does in one process: the values are still encoded
-and decoded.
+has a `pub(mod) fn serve(remote, component, operation, arguments) -> String`, which runs an
+operation for its JSON arguments and gives the reply; an unknown component or operation, or
+arguments that do not decode, fail with `Incompatible`. `remote::Local::new(f)` is a `Remote` that
+answers every call with `f`, as `|r, c, o, a| serve(r, c, o, a)?` does in one process: the values
+are still encoded and decoded.
+
+**dist.remote.2** An operation may call other components' operations, through their clients, as
+any component's code does: `serve` installs `remote`, the handler that called it, while the
+operation runs, so its calls go where its own call came from. Each handler gives itself:
+`Local` and `Simulated` the components of the process, `remote::link` itself, with its policies
+(**dist.retry.2**); and `remote::serve_http`, which answers calls over HTTP, gives the `Remote`
+installed where it is called, the process's link.
 
 **dist.client.1** A component's code calls another component's operations through its client,
 `mod::api::client().op(…)`, never directly (E0708); a module inside a component is part of it,

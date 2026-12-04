@@ -40,21 +40,21 @@ test "a process given no role serves nothing" {
 
 test "with no peers, the link runs the components in this process" {
     let args = strings(&[]);
-    with Remote = remote::link(args.as_slice(), Nowhere {}, |c: &str, o: &str, a: &str| serve(c, o, a)?) {
+    with Remote = remote::link(args.as_slice(), Nowhere {}, |r: &dyn remote::Remote, c: &str, o: &str, a: &str| serve(r, c, o, a)?) {
         mod::api::client().double(21)?  // => 42
     }
 }
 
 test "given a seed, the link runs the components as if across a network" {
     let args = strings(&["--moddil-sim", "5"]);
-    with Remote = remote::link(args.as_slice(), Nowhere {}, |c: &str, o: &str, a: &str| serve(c, o, a)?) {
+    with Remote = remote::link(args.as_slice(), Nowhere {}, |r: &dyn remote::Remote, c: &str, o: &str, a: &str| serve(r, c, o, a)?) {
         mod::api::client().double(21)?  // => 42
     }
 }
 
 test "with peers, the link calls them over the network" {
     let args = strings(&["--moddil-peers", "api=127.0.0.1:8081"]);
-    with Remote = remote::link(args.as_slice(), Nowhere {}, |c: &str, o: &str, a: &str| serve(c, o, a)?) {
+    with Remote = remote::link(args.as_slice(), Nowhere {}, |r: &dyn remote::Remote, c: &str, o: &str, a: &str| serve(r, c, o, a)?) {
         try { mod::api::client().double(21)? } catch {
             RemoteError::Unavailable(_) => -1,
             _                           => -2,
@@ -94,7 +94,7 @@ impl Remote for Flaky {
         if left > 0 {
             fail(RemoteError::Unavailable("refused".to_string()));
         }
-        serve(component, operation, &arguments)?
+        serve(self, component, operation, &arguments)?
     }
 
     fn policy(&self, component: &str) -> Policy {

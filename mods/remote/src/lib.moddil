@@ -62,8 +62,9 @@ pub struct Policy {
 }
 
 /// The components of this process, called directly: `serve` is the program's generated
-/// `serve(component, operation, arguments)`, called where the components' own effects are
-/// installed.
+/// `serve(remote, component, operation, arguments)`, called where the components' own effects
+/// are installed, and given the handler that calls it, which the operation's own calls to other
+/// components go through (`dist.remote.2`).
 pub struct Local<F> {
     serve: F,
 }
@@ -74,11 +75,11 @@ impl<F> Local<F> {
     }
 }
 
-impl<F: Fn(&str, &str, &str) -> String with fail(RemoteError)> Remote for Local<F> {
+impl<F: Fn(&dyn Remote, &str, &str, &str) -> String with fail(RemoteError)> Remote for Local<F> {
     fn call(&self, component: &str, operation: &str, arguments: String, deadline: Option<Duration>) -> String with suspend, fail(RemoteError) {
         // In the caller's own task: cancelling the caller cancels the operation, and no time
         // passes but the operation's.
-        (self.serve)(component, operation, &arguments)?
+        (self.serve)(self, component, operation, &arguments)?
     }
 }
 
@@ -205,13 +206,15 @@ impl<N: Net> Remote for Http<N> {
 }
 
 /// Answers each `POST /<component>/<operation>` with what `serve` replies, or `400` with why it
-/// cannot; a request's `?deadline=<ms>` goes to `deadlines`.
+/// cannot; a request's `?deadline=<ms>` goes to `deadlines`. The operation's own calls to other
+/// components go through `remote`, this process's handler (`dist.remote.2`).
 view Endpoint<F> {
     serve: &F,
     deadlines: Sender<int>,
+    remote: &dyn Remote,
 }
 
-impl<F: Fn(&str, &str, &str) -> String with fail(RemoteError)> Handler for Endpoint<F> {
+impl<F: Fn(&dyn Remote, &str, &str, &str) -> String with fail(RemoteError)> Handler for Endpoint<F> {
     fn handle(&self, req: &Request) -> Response with suspend {
         let (path, deadline) = match req.path().split_once("?deadline=") {
             Some((p, ms)) => (p, number(ms).unwrap_or(0)),
@@ -227,21 +230,23 @@ impl<F: Fn(&str, &str, &str) -> String with fail(RemoteError)> Handler for Endpo
             },
             None => return Response::text(Status::NotFound, fmt"no operation at `{path}`"),
         };
-        try { Response::text(Status::Ok, (*self.serve)(component, operation, req.body())?) } catch {
+        try { Response::text(Status::Ok, (*self.serve)(self.remote, component, operation, req.body())?) } catch {
             e => Response::text(Status::BadRequest, e.to_string()),
         }
     }
 }
 
 /// Serves calls to this process's components over HTTP, each connection in a task of its own,
-/// until asked to stop: `serve` is the mod's generated `serve`.
-pub fn serve_http<F: Fn(&str, &str, &str) -> String with fail(RemoteError)>(listener: &Listener, serve: F) with suspend, spawn {
+/// until asked to stop: `serve` is the mod's generated `serve`, and the operations' own calls to
+/// other components go through the `Remote` installed where this is called, the process's
+/// `link` (`dist.remote.2`).
+pub fn serve_http<F: Fn(&dyn Remote, &str, &str, &str) -> String with fail(RemoteError)>(listener: &Listener, serve: F) with remote: Remote, suspend, spawn {
     let serve = &serve;
     scope(|s| {
         loop {
             select {
                 conn = listener.accept() => {
-                    s.spawn(|| connection(conn, serve));
+                    s.spawn(|| connection(conn, serve, remote));
                 }
                 _ = stop_requested() => break,
             }
@@ -252,7 +257,7 @@ pub fn serve_http<F: Fn(&str, &str, &str) -> String with fail(RemoteError)>(list
 /// Serves one connection with `serve`. A watchdog task waits out the request's deadline, if it
 /// has one: past it, it fails, which cancels the operation (`dist.deadline.1`); and the caller
 /// closing the connection first, as it does when it is cancelled, cancels it as well.
-fn connection<F: Fn(&str, &str, &str) -> String with fail(RemoteError)>(conn: Conn, serve: &F) with suspend, spawn {
+fn connection<F: Fn(&dyn Remote, &str, &str, &str) -> String with fail(RemoteError)>(conn: Conn, serve: &F, remote: &dyn Remote) with suspend, spawn {
     let (deadlines, deadline) = channel(1);
     try {
         scope(|c| {
@@ -266,7 +271,7 @@ fn connection<F: Fn(&str, &str, &str) -> String with fail(RemoteError)>(conn: Co
                     }
                 }
             })?;
-            let app = Endpoint { serve, deadlines };
+            let app = Endpoint { serve, deadlines, remote };
             // The caller closing the connection cancels the operation too (`dist.deadline.1`).
             try { http::serve_watched(conn, &app)? } catch {
                 _ => {}
@@ -382,7 +387,7 @@ pub enum How<F, N> {
 }
 
 /// The `Remote` handler `args` choose: [`Link`].
-pub fn link<F: Fn(&str, &str, &str) -> String with fail(RemoteError), N: Net>(args: &[String], net: N, serve: F) -> Link<F, N> {
+pub fn link<F: Fn(&dyn Remote, &str, &str, &str) -> String with fail(RemoteError), N: Net>(args: &[String], net: N, serve: F) -> Link<F, N> {
     let policies = policies(args);
     if let Some(seed) = flag(args, "--moddil-sim") {
         return Link { how: How::Simulated(Simulated::new(number(&seed).unwrap_or(0), serve)), policies };
@@ -392,12 +397,13 @@ pub fn link<F: Fn(&str, &str, &str) -> String with fail(RemoteError), N: Net>(ar
     Link { how, policies }
 }
 
-impl<F: Fn(&str, &str, &str) -> String with fail(RemoteError), N: Net> Remote for Link<F, N> {
+impl<F: Fn(&dyn Remote, &str, &str, &str) -> String with fail(RemoteError), N: Net> Remote for Link<F, N> {
     fn call(&self, component: &str, operation: &str, arguments: String, deadline: Option<Duration>) -> String with suspend, fail(RemoteError) {
+        // The operation's own calls come back through the link, with its policies.
         match &self.how {
-            How::Here(l)      => l.call(component, operation, arguments, deadline)?,
+            How::Here(l)      => (l.serve)(self, component, operation, &arguments)?,
             How::Over(h)      => h.call(component, operation, arguments, deadline)?,
-            How::Simulated(s) => s.call(component, operation, arguments, deadline)?,
+            How::Simulated(s) => s.carry(self, component, operation, arguments, deadline)?,
         }
     }
 
@@ -478,7 +484,7 @@ pub struct Faults {
     cut: Vec<String>,
 }
 
-impl<F: Fn(&str, &str, &str) -> String with fail(RemoteError)> Simulated<F> {
+impl<F: Fn(&dyn Remote, &str, &str, &str) -> String with fail(RemoteError)> Simulated<F> {
     /// The components `serve` runs, across a network of seed `seed` whose messages take from 1
     /// to 10 milliseconds and are never lost.
     pub fn new(seed: int, serve: F) -> Simulated<F> {
@@ -532,8 +538,16 @@ impl<F: Fn(&str, &str, &str) -> String with fail(RemoteError)> Simulated<F> {
     }
 }
 
-impl<F: Fn(&str, &str, &str) -> String with fail(RemoteError)> Remote for Simulated<F> {
+impl<F: Fn(&dyn Remote, &str, &str, &str) -> String with fail(RemoteError)> Remote for Simulated<F> {
     fn call(&self, component: &str, operation: &str, arguments: String, deadline: Option<Duration>) -> String with suspend, fail(RemoteError) {
+        self.carry(self, component, operation, arguments, deadline)?
+    }
+}
+
+impl<F: Fn(&dyn Remote, &str, &str, &str) -> String with fail(RemoteError)> Simulated<F> {
+    /// A call carried across the simulated network, the operation's own calls going through
+    /// `me` (`dist.remote.2`).
+    fn carry(&self, me: &dyn Remote, component: &str, operation: &str, arguments: String, deadline: Option<Duration>) -> String with suspend, fail(RemoteError) {
         let (crashed, cut) = self.faults.with(|f| { (f.crashed.iter().any(|c| c.as_str() == component), f.cut.iter().any(|c| c.as_str() == component)) });
         // How long the caller waits: until the deadline, or its patience for a lost message.
         let wait = match &deadline {
@@ -559,7 +573,7 @@ impl<F: Fn(&str, &str, &str) -> String with fail(RemoteError)> Remote for Simula
             sleep(Duration::from_nanos(wait - spent));
             fail(RemoteError::Timeout);
         }
-        let reply = (self.serve)(component, operation, &arguments)?;
+        let reply = (self.serve)(me, component, operation, &arguments)?;
         let back = self.delay().nanos();
         if self.lost() || (deadline.is_some() && spent + back > wait) {
             sleep(Duration::from_nanos(wait - spent));

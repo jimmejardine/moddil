@@ -21,7 +21,7 @@ impl Db for Fixed {
 test "a component's operations, called through its client and the in-process handler" {
     let store = Fixed { value: 10 };
     with Db = store {
-        with Remote = Local::new(|c: &str, o: &str, a: &str| serve(c, o, a)?) {
+        with Remote = Local::new(|r: &dyn remote::Remote, c: &str, o: &str, a: &str| serve(r, c, o, a)?) {
             web::total(5)?  // => 15
             ;
             web::found(3)?  // => "3: 13"

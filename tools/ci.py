@@ -30,6 +30,7 @@ This script never installs anything; when a tool is missing it says how to insta
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -256,7 +257,46 @@ def step_examples():
         if simd and open(wavs[0], "rb").read() != open(wavs[1], "rb").read():
             print("the synthesizer's WAV differs between native and WASM")
             simd = False
-    return preview and simd
+    # The distributed example (examples/orders) under each of its topologies: every component in
+    # one process, in a simulated network, and a process each over HTTP. The receipts and their
+    # total are the same under all three.
+    topologies = True
+    outputs = []
+    # The processes listen on free ports, not the fixed ones topology.toml gives, as another run
+    # on the machine may hold those: a copy of the example with them rewritten.
+    work = tempfile.mkdtemp()
+    orders = os.path.join(work, "orders")
+    shutil.copytree(str(ROOT / "examples" / "orders"), orders)
+    mods = str(ROOT / "mods").replace("\\", "/")
+    manifest = os.path.join(orders, "moddil.toml")
+    with open(manifest, encoding="utf-8") as f:
+        text = f.read().replace('"../../mods/', '"' + mods + "/")
+    with open(manifest, "w", encoding="utf-8") as f:
+        f.write(text)
+    topology_file = os.path.join(orders, "topology.toml")
+    with open(topology_file, encoding="utf-8") as f:
+        text = f.read()
+    for fixed in ["47811", "47812"]:
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            text = text.replace("127.0.0.1:" + fixed, "127.0.0.1:{}".format(s.getsockname()[1]))
+    with open(topology_file, "w", encoding="utf-8") as f:
+        f.write(text)
+    for topology in ["dev", "sim", "local"]:
+        args = cmd + ["run", "--topology", topology, orders]
+        print("$", " ".join(args), flush=True)
+        out = subprocess.run(args, capture_output=True, text=True)
+        receipts = [l for l in out.stderr.splitlines() if " x " in l or l.startswith("refused")]
+        outputs.append((out.stdout.strip(), receipts))
+        if out.returncode != 0 or out.stdout.strip() != "3336":
+            print(f"the orders under `{topology}` gave {out.stdout.strip()!r} (exit {out.returncode}), not 3336")
+            print(out.stderr)
+            topologies = False
+    if topologies and any(o != outputs[0] for o in outputs):
+        print("the orders' receipts differ between topologies:", outputs)
+        topologies = False
+    shutil.rmtree(work, ignore_errors=True)
+    return preview and simd and topologies
 
 
 def step_links():

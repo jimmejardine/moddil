@@ -3,10 +3,11 @@
 The **reference examples as real programs**: the yardstick every language decision is measured
 against ([`specs/examples/README.md`](../specs/examples/README.md)).
 
-**Status:** five are built, and CI runs each on every change: the Mandelbulb, the FM
-synthesizer, and the three interop examples (zlib, cabi, python). The others are empty until
-their items in the roadmap ([`specs/roadmap.md`: On the horizon](../specs/roadmap.md#on-the-horizon)).
-Their design documents are in [`specs/examples/`](../specs/examples/README.md).
+**Status:** six are built, and CI runs each on every change: the Mandelbulb, the FM synthesizer, the
+three interop examples (zlib, cabi, python), and the distributed orders. The others are empty until
+their items in the roadmap ([`specs/roadmap.md`: On the
+horizon](../specs/roadmap.md#on-the-horizon)). Their design documents are in
+[`specs/examples/`](../specs/examples/README.md).
 
 ## Built
 
@@ -17,6 +18,7 @@ Their design documents are in [`specs/examples/`](../specs/examples/README.md).
 | [`zlib/`](zlib/README.md) | C from Moddil: zlib 1.3.1 (fetched, pinned by its hash) behind a typed API, through `extern "C"`; its strings, its CRC table, and `inflateBack` calling Moddil back | Calling C |
 | [`cabi/`](cabi/README.md) | Moddil from C: `#[export]` functions, `#[repr(C)]` structs by pointer and by value, the generated header; C called with the same structs, and calling back | Exporting to C |
 | [`python/`](python/README.md) | A Python module in Moddil: `#[export(python)]` functions and a class, built as a wheel | Exporting to Python |
+| [`orders/`](orders/README.md) | A client, an API and a worker as components, under every topology: one process, a simulated network, a process each over HTTP | Distributed programs |
 
 ```
 moddil run examples/mandelbulb                       # the CPU preview: how many pixels show the surface
@@ -29,7 +31,8 @@ How CI checks them:
   interpreter and WASM (`crates/moddil/tests/projects.rs`).
 - **The examples step** (`python tools/ci.py examples`) runs the Mandelbulb's preview, which
   lights the same 386 pixels everywhere, and the FM synthesizer natively and in WASM, whose demo
-  WAVs must be the same bytes with the expected sample sum.
+  WAVs must be the same bytes with the expected sample sum, and the orders under each of their
+  topologies, whose receipts must be the same.
 - **The interop examples** are built and called from their other side: cabi's library from C
   (`crates/moddil/tests/ffi.rs`), python's wheel from Python (`crates/moddil/tests/python.rs`);
   the Mandelbulb's kernel runs in a browser (`crates/moddil/tests/web.rs`).

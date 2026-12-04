@@ -1,0 +1,8 @@
+[mod]
+name = "chain"
+edition = "2027"
+
+[dependencies]
+remote = { path = "../../../../mods/remote" }
+serde = { path = "../../../../mods/serde" }
+net = { path = "../../../../mods/net" }

@@ -226,7 +226,7 @@ XL): on the CPU pool first, then on WebGPU.
 
 **P47. Distributed programs, v0** ([Staging: distributed programs](#staging-distributed-programs);
 XL): the decisions are in [`distribution.md`: v0](distribution.md#v0-the-decisions), and the work
-is P88 to P91.
+is what is left of P91.
 
 **P48. The browser**: the Hashiverse web client and the game client (XL, after P42).
 
@@ -364,9 +364,6 @@ padding).
 - File I/O as suspension points on io_uring and IOCP, as the network's are; a browser's file
   system (OPFS) for WASM there, which has `NO_FS` today.
 - A `Writer` that is linear (`resources.md`), so one not closed is an error.
-
-**P88. The distributed example** (`examples/`; M): a client, an API and a worker as components,
-its tests run in CI under every topology mode.
 
 **P91. Untrusted and secret values of any type** (`mods/remote`, `crates/refinterp`; M):
 `Untrusted<T>` and `Secret<T>` decoding for any `Deserialize` `T`, not only `String`

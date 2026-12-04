@@ -1,0 +1,8 @@
+//! The worker: it prices what the api gives it, answering no outside request.
+#![component(worker)]
+
+/// The price of one `item`, in cents: a base of 99, and 25 a letter.
+#[idempotent]
+pub fn price(item: String) -> int {
+    99 + 25 * item.len()
+}

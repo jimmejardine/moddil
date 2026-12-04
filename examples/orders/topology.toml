@@ -1,0 +1,21 @@
+# How the components run (`dist.topology.1`): `moddil run --topology <name> examples/orders`.
+# Each topology gives the api's calls a deadline and retries (`dist.retry.2`); the program's
+# output is the same under every one.
+
+# Every component in the program's process.
+[topology.dev]
+mode = "single-process"
+api = { deadline = "5s", retries = "2" }
+
+# Every component in the program's process, as if across a network of seed 7.
+[topology.sim]
+mode = "sim"
+seed = "7"
+api = { deadline = "5s", retries = "2" }
+
+# A process each for the api and the worker, the program calling the api over HTTP and the api
+# calling the worker.
+[topology.local]
+mode = "processes"
+api = { address = "127.0.0.1:47811", deadline = "5s", retries = "2" }
+worker = { address = "127.0.0.1:47812" }

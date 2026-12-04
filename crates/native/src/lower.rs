@@ -3897,6 +3897,11 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                         let Ty::Dyn(sup, _) = &**to else {
                             return Err(format!("a `{from}` as a `{}`", dest.ty));
                         };
+                        // The same trait: the borrow as it is, its vtable already the one
+                        // wanted (a `&dyn Remote` installed as the `Remote` handler).
+                        if sub == sup {
+                            return self.write(&dest, v);
+                        }
                         // The supertrait's own vtable, from the word after the methods that
                         // holds it, with the same value. (Even the first supertrait's: its
                         // methods are a prefix of the subtrait's, but its own supertraits'
