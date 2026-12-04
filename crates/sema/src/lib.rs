@@ -44,6 +44,7 @@ mod validate;
 mod wrap;
 
 pub use check::contracts::{Contract, contracts};
+pub use check::units::ParseAs;
 pub use check::{
     ArgSlot, Callee, Capture, CaptureMode, Effects, Evidence, FnEffects, Inference, Propagated,
     effects, infer, tuple_positions,

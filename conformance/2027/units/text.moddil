@@ -2,6 +2,7 @@
 
 dimension Length;
 dimension Temperature;
+dimension Money;
 
 unit m: Length;
 unit mm = m / 1000;
@@ -9,6 +10,24 @@ unit cm = m / 100;
 unit km = 1000 * m;
 unit K: Temperature;
 unit degC = K + 273.15;
+unit USD: Money;
+unit USc = USD / 100;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Cents {
+    units: int,
+}
+
+impl FromDecimalLiteral for Cents {
+    fn from_decimal(units: int, scale: int) -> Option<Cents> {
+        match scale {
+            0 => Some(Cents { units: units * 100 }),
+            1 => Some(Cents { units: units * 10 }),
+            2 => Some(Cents { units: units }),
+            _ => None,
+        }
+    }
+}
 
 test "a quantity is written in the unit its spec names" {
     let length = 1.25[m];
@@ -38,4 +57,18 @@ test "text of another dimension or without a unit is an error" {
     "12.5 s".parse_quantity::<f64[m]>().is_err()  // => true
     ;
     "12.5".parse_quantity::<f64[m]>().is_err()  // => true
+}
+
+test "a sized number, an `f32` or a decimal type reads its quantity too" {
+    "3 km".parse_quantity::<i32[m]>()  // => Ok(3000)
+    ;
+    "5000000 km".parse_quantity::<i32[m]>().is_err()  // => true
+    ;
+    "250 cm".parse_quantity::<f32[m]>()  // => Ok(2.5)
+    ;
+    "12.5 USD".parse_quantity::<Cents[USD]>()  // => Ok(Cents { units: 1250 })
+    ;
+    "1.234 USD".parse_quantity::<Cents[USD]>().is_err()  // => true
+    ;
+    "5 USc".parse_quantity::<Cents[USD]>().is_err()  // => true
 }

@@ -470,7 +470,13 @@ impl Machine<'_> {
         let Some((base, to)) = self.type_unit(&t) else {
             return Ok(None);
         };
-        let int = base == "int" || base == "i64";
+        // How the number is read (`unit.parse.1`): an `int` or an `f64`, converted to a sized
+        // number type, or made by a `FromDecimalLiteral` type.
+        let kind = crate::num::Kind::named(&base);
+        let head = self.program.head_in(self.memory.module(), &t);
+        let decimal =
+            matches!(head, Head::Adt(_)) && self.program.implements(&head, "FromDecimalLiteral");
+        let int = base == "int" || base == "i64" || kind.is_some_and(|k| !k.is_float());
         let p = self.program;
         let dims = u::dims(p, &to);
         let mut table = String::new();
@@ -485,20 +491,29 @@ impl Machine<'_> {
                 continue;
             }
             seen.push(name.clone());
-            if let Some(line) = u::parse_line(p, &name, &from, &to, int) {
+            if let Some(line) = u::parse_line(p, &name, &from, &to, int)
+                // A type without built-in arithmetic reads units of its quantity's scale only
+                // (`unit.conv.3`).
+                && (!decimal || line.ends_with(",m,1,\n"))
+            {
                 table.push_str(&line);
             }
         }
-        let func = if int {
-            "__parse_quantity_int"
-        } else {
-            "__parse_quantity_f64"
+        let sized = kind.filter(|k| *k != crate::num::Kind::F64);
+        let (func, types) = match (decimal, sized) {
+            (true, _) => ("__parse_quantity_decimal", Some(head)),
+            (false, Some(k)) if k.is_float() => ("__parse_quantity_f64_as", Some(Head::Num(k))),
+            (false, Some(k)) => ("__parse_quantity_int_as", Some(Head::Num(k))),
+            (false, None) if int => ("__parse_quantity_int", None),
+            (false, None) => ("__parse_quantity_f64", None),
         };
+        let types: HashMap<String, Head> =
+            types.map(|h| ("T".to_string(), h)).into_iter().collect();
         let f = self.program.fns[func].clone();
         let r = self.invoke(
             &f,
             vec![recv.clone(), Value::Str(table.into())],
-            HashMap::new(),
+            types,
             range,
         )?;
         Ok(Some(match r {

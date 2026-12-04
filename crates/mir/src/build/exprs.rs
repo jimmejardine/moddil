@@ -801,17 +801,20 @@ impl Builder<'_> {
             }
             // Text read as a quantity (`unit.parse.1`), by the prelude, with its units' table.
             ExprKind::MethodCall { receiver, .. } if self.types.unit_parse(e).is_some() => {
-                let (table, int) = self.types.unit_parse(e).cloned().expect("checked");
+                let (table, how) = self.types.unit_parse(e).cloned().expect("checked");
                 let text = self.operand(receiver, &[]);
                 let table = Operand::Const(self.cfg.str_const(&table));
-                let func = if int {
-                    "__parse_quantity_int"
-                } else {
-                    "__parse_quantity_f64"
+                use moddil_sema::ParseAs;
+                let (func, args) = match how {
+                    ParseAs::Int(None) => ("__parse_quantity_int", Vec::new()),
+                    ParseAs::Float(None) => ("__parse_quantity_f64", Vec::new()),
+                    ParseAs::Int(Some(t)) => ("__parse_quantity_int_as", vec![t]),
+                    ParseAs::Float(Some(t)) => ("__parse_quantity_f64_as", vec![t]),
+                    ParseAs::Decimal(t) => ("__parse_quantity_decimal", vec![t]),
                 };
                 let callee = Callee::Fn {
                     func: self.prelude_fn(func),
-                    args: Vec::new(),
+                    args,
                 };
                 let range = self.range(e);
                 self.call_into(

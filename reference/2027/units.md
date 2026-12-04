@@ -165,7 +165,10 @@ or `{x}` prints it, as its number.
 in unit `u` of its dimension (E0224), converted, then a space and `u` as written. The rest of the
 spec applies to the number.
 
-**unit.parse.1** `s.parse_quantity::<T[u]>()`, for `T` `f64` or `int`, reads text `s` as a number
-and a unit's name (`12.5 km`, `250cm`): `Ok` of the quantity in `u` if the name is a unit of `u`'s
-dimension the program declares, converted as `unit.conv.2` says (an `int` only by whole factors),
-and `Err(UnitParseError)` otherwise.
+**unit.parse.1** `s.parse_quantity::<T[u]>()`, for `T` a number type or a type that implements
+`FromDecimalLiteral`, reads text `s` as a number and a unit's name (`12.5 km`, `250cm`): `Ok` of
+the quantity in `u` if the name is a unit of `u`'s dimension the program declares, converted as
+`unit.conv.2` says (an integer only by whole factors, a decimal type only between units of one
+scale, `unit.conv.3`), and `Err(UnitParseError)` otherwise, or if `T` does not hold the number:
+a sized integer its range, a decimal type its digits (`from_decimal` gives `None`). An integer
+is read as an `int` and a float as an `f64`, then converted to `T`.

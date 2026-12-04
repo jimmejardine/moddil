@@ -33,7 +33,7 @@ mod needs;
 mod operators;
 mod patterns;
 pub(crate) mod placement;
-mod units;
+pub(crate) mod units;
 
 pub use closures::{Capture, CaptureMode};
 use errors::FailCx;
@@ -122,7 +122,7 @@ pub struct Inference {
     pat_values: HashMap<PatId, (IntValue, Option<IntValue>)>,
     /// The `parse_quantity` calls (`unit.parse.1`): the table of the units they read, and
     /// whether the quantity is an `int`.
-    unit_parses: HashMap<ExprId, (String, bool)>,
+    unit_parses: HashMap<ExprId, (String, units::ParseAs)>,
     expr_types: Vec<Ty>,
     pat_types: Vec<Ty>,
     local_types: Vec<Ty>,
@@ -304,7 +304,7 @@ impl Inference {
 
     /// For `s.parse_quantity::<q>()` (`unit.parse.1`): the table of the units it reads, and
     /// whether the quantity is an `int`.
-    pub fn unit_parse(&self, e: ExprId) -> Option<&(String, bool)> {
+    pub fn unit_parse(&self, e: ExprId) -> Option<&(String, units::ParseAs)> {
         self.unit_parses.get(&e)
     }
 

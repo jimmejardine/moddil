@@ -211,3 +211,78 @@ fn __parse_quantity_int(s: &str, table: &str) -> Result<int, UnitParseError> {
         None    => Err(UnitParseError),
     }
 }
+
+// As `__parse_quantity_int`, then converted to `T`: a sized integer's quantity, `Err` if it does
+// not hold the value (`unit.parse.1`).
+fn __parse_quantity_int_as<T: Number>(s: &str, table: &str) -> Result<T, UnitParseError> {
+    match __parse_quantity_int(s, table) {
+        Ok(v) => match v.checked_to::<T>() {
+            Some(x) => Ok(x),
+            None    => Err(UnitParseError),
+        },
+        Err(e) => Err(e),
+    }
+}
+
+// As `__parse_quantity_f64`, then converted to `T`: an `f32`'s quantity, the nearest.
+fn __parse_quantity_f64_as<T: Number>(s: &str, table: &str) -> Result<T, UnitParseError> {
+    match __parse_quantity_f64(s, table) {
+        Ok(v) => match v.checked_to::<T>() {
+            Some(x) => Ok(x),
+            None    => Err(UnitParseError),
+        },
+        Err(e) => Err(e),
+    }
+}
+
+// `s` as a quantity of a type made from its exact decimal value (`num.lit.3`), a `Fixed`'s: the
+// table names the units of the same scale as the quantity's, which convert by nothing
+// (`unit.conv.3`); `Err` if the type does not hold the number exactly.
+fn __parse_quantity_decimal<T: FromDecimalLiteral>(s: &str, table: &str) -> Result<T, UnitParseError> {
+    let Some((number, name)) = __split_quantity(s) else { return Err(UnitParseError) };
+    if __unit_line(table, name).is_none() {
+        return Err(UnitParseError);
+    }
+    let Some((units, scale)) = __decimal_parts(number) else { return Err(UnitParseError) };
+    match T::from_decimal(units, scale) {
+        Some(x) => Ok(x),
+        None    => Err(UnitParseError),
+    }
+}
+
+// A decimal number's exact value, `-12.50`, as `units` × 10^-`scale`: its digits as an `int`, and
+// how many follow the point. `None` for anything else, or digits past what an `int` holds.
+fn __decimal_parts(s: &str) -> Option<(int, int)> {
+    let n = s.len();
+    let mut i = 0;
+    let negative = n > 0 && s.byte_at(0) == 45;
+    if n > 0 && (s.byte_at(0) == 45 || s.byte_at(0) == 43) {
+        i = 1;
+    }
+    let mut units: int = 0;
+    let mut digits = 0;
+    let mut scale = 0;
+    let mut point = false;
+    while i < n {
+        let b = s.byte_at(i);
+        if b == 46 && !point {
+            point = true;
+        } else if __digit(b) {
+            let d = (b - 48).checked_to::<int>()?;
+            units = units
+                .checked_mul(10)?
+                .checked_add(d)?;
+            digits += 1;
+            if point {
+                scale += 1;
+            }
+        } else {
+            return None;
+        }
+        i += 1;
+    }
+    if digits == 0 {
+        return None;
+    }
+    Some((if negative { -units } else { units }, scale))
+}

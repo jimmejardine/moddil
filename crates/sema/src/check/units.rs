@@ -965,18 +965,30 @@ impl Checker<'_> {
         };
         let (b, to) = q.split_unit();
         let to = self.solver.resolve_units(&to);
-        let int = match b {
-            Ty::Int => true,
-            Ty::Num(crate::Num::F64) => false,
+        let decimal = self.items.lang_ref("FromDecimalLiteral").is_some_and(|tr| {
+            matches!(b, Ty::Adt(..))
+                && matches!(
+                    self.solver.implements(&b, &tr),
+                    crate::traits::Answer::Yes(_)
+                )
+        });
+        let how = match &b {
+            Ty::Int => ParseAs::Int(None),
+            Ty::Num(crate::Num::F64) => ParseAs::Float(None),
+            Ty::Num(n) if n.is_float() => ParseAs::Float(Some(b.clone())),
+            Ty::Num(_) => ParseAs::Int(Some(b.clone())),
+            _ if decimal => ParseAs::Decimal(b.clone()),
             _ => {
                 self.report(
                     Code::E0226,
                     range,
-                    "`parse_quantity` gives an `f64` or `int` quantity",
+                    "`parse_quantity` gives a quantity of a number type, or of a type made from \
+                     a decimal literal (`FromDecimalLiteral`)",
                 );
                 return Some(Ty::Error);
             }
         };
+        let int = matches!(how, ParseAs::Int(_));
         let Some(dim) = self.items.dim_of(&to).filter(|_| !to.is_one()) else {
             self.report(
                 Code::E0227,
@@ -993,15 +1005,34 @@ impl Checker<'_> {
             }
             let from = UnitTy::atom(UnitAtom::Named(i as u32, def.name.as_str().into()));
             let conv = self.items.conversion(&from, &to, true);
+            // A type without built-in arithmetic converts between units of one scale only
+            // (`unit.conv.3`).
+            if matches!(how, ParseAs::Decimal(_))
+                && (conv.offset.is_some() || !matches!(conv.factor, Factor::Exact(1, 1)))
+            {
+                continue;
+            }
             let line = parse_line(&def.name, conv, int);
             if let Some(l) = line {
                 table.push_str(&l);
             }
         }
         let err = self.prelude_adt("UnitParseError", Vec::new());
-        self.out.unit_parses.insert(e, (table, int));
+        self.out.unit_parses.insert(e, (table, how));
         Some(self.prelude_adt("Result", vec![q, err]))
     }
+}
+
+/// How `parse_quantity` reads a quantity's number (`unit.parse.1`): as an `int` or an `f64`,
+/// converted to a sized type if one is given, or made by a `FromDecimalLiteral` type.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ParseAs {
+    /// An `int`, by whole factors; then `checked_to` the type given.
+    Int(Option<Ty>),
+    /// An `f64`; then `checked_to` the type given.
+    Float(Option<Ty>),
+    /// Made by the type's `from_decimal`, in a unit of the quantity's scale.
+    Decimal(Ty),
 }
 
 /// A unit's line of a `parse_quantity` table (`name,kind,factor,offset`): its value multiplied
