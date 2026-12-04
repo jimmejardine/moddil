@@ -202,6 +202,8 @@ const TRAPPED: u8 = 70;
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    // The MIR interpreter asks allocators for what native code lays elements out in.
+    moddil_interp::set_layout(moddil_native::interp_layout);
     if matches!(cli.command, Command::Lsp) {
         return match moddil_lsp::run() {
             Ok(()) => ExitCode::SUCCESS,

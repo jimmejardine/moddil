@@ -209,3 +209,38 @@ test "a buffer grows where it is when its allocator can" {
     // One allocation, resized in place each time the vector grew.
     atomic::load(r.allocs.get(), Ordering::SeqCst)  // => 1
 }
+
+/// An allocator that keeps the largest size it was asked for, taking its memory from the default.
+struct Largest {
+    size: UnsafeCell<int>,
+}
+
+impl Alloc for Largest {
+    fn alloc(&self, size: int, align: int) -> *mut u8 with fail(OutOfMemory) {
+        if size > atomic::load(self.size.get(), Ordering::SeqCst) {
+            atomic::store(self.size.get(), size, Ordering::SeqCst);
+        }
+        System.alloc(size, align)?
+    }
+
+    fn free(&self, p: *mut u8, size: int, align: int) {
+        System.free(p, size, align)
+    }
+}
+
+struct Mixed {
+    a: u8,
+    b: int,
+    c: u8,
+}
+
+test "an element takes what its layout does, its fields reordered" {
+    let l = Largest { size: UnsafeCell::new(0) };
+    with Alloc = &l {
+        let v: Vec<Mixed> = Vec::with_capacity(10);
+        v.capacity()
+    }  // => 10
+    ;
+    // Ten of 16 bytes (`b`, then `a` and `c`), and at most a header: not ten of 24, in order.
+    atomic::load(l.size.get(), Ordering::SeqCst) < 200  // => true
+}

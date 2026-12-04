@@ -36,6 +36,30 @@ use moddil_syntax::TextRange;
 
 pub use value::{Pointer, Value};
 
+/// How large a value of a type is, and how it is aligned, in bytes, as native code lays it out:
+/// what [`set_layout`] installs.
+pub type LayoutFn = fn(&moddil_sema::ItemTree, &moddil_sema::Ty) -> Option<(u64, u64)>;
+
+static LAYOUT: std::sync::OnceLock<LayoutFn> = std::sync::OnceLock::new();
+
+/// Has the interpreter ask an allocator for each element of a buffer as native code lays the
+/// element out (a struct's fields reordered, an enum in a niche), so both ask for the same
+/// (`alloc.make.1`). The native back end depends on this crate, so whoever runs both installs
+/// its layout here, once; without one, an element is as large as the checker counts it
+/// (`ItemTree::size_of`).
+pub fn set_layout(f: LayoutFn) {
+    let _ = LAYOUT.set(f);
+}
+
+/// The size and alignment of a value of type `ty`: native code's if [`set_layout`] gave its
+/// layout, else the checker's.
+pub(crate) fn layout_of(items: &moddil_sema::ItemTree, ty: &moddil_sema::Ty) -> (u64, u64) {
+    LAYOUT
+        .get()
+        .and_then(|f| f(items, ty))
+        .unwrap_or_else(|| items.size_of(ty))
+}
+
 /// A trap: what kind, and the source of the check that failed (or of the call, for a stack
 /// overflow).
 #[derive(Clone, Debug, PartialEq, Eq)]

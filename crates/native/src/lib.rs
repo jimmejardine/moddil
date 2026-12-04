@@ -10,6 +10,16 @@ mod dwarf;
 mod host;
 mod jit;
 pub mod layout;
+
+/// The size and alignment native code gives a value of type `ty` on a 64-bit target, for the
+/// MIR interpreter to ask allocators for the same (`moddil_interp::set_layout`).
+#[must_use]
+pub fn interp_layout(items: &moddil_sema::ItemTree, ty: &moddil_sema::Ty) -> Option<(u64, u64)> {
+    let l = layout::Layouts::new(items, cranelift_codegen::ir::types::I64)
+        .of(ty)
+        .ok()?;
+    Some((u64::from(l.size), u64::from(l.align)))
+}
 mod lower;
 pub mod show;
 

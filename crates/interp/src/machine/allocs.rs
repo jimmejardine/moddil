@@ -125,12 +125,11 @@ impl Machine<'_> {
         if !matches!(items.impls[k as usize].self_ty, Ty::Buf(_)) {
             return false;
         }
-        // The bytes and alignment of each element, as the checker counts them
-        // (`ItemTree::size_of`): the allocator is asked for what the elements take. Native code
-        // may lay a struct or an enum out smaller, reordering its fields or using a niche.
+        // The bytes and alignment of each element, as native code lays it out where its layout
+        // is installed (`crate::set_layout`): the allocator is asked for what the elements take.
         let (stride, align) = match type_args.first() {
             Some(t) => {
-                let (size, align) = items.size_of(&self.concrete(t));
+                let (size, align) = crate::layout_of(items, &self.concrete(t));
                 let align = align.max(1);
                 (size.div_ceil(align) * align, align)
             }

@@ -194,6 +194,8 @@ impl Implementation for MirInterpreter {
         if moddil_interp::has_errors(&db, program) {
             return outcome;
         }
+        // Allocators are asked for what native code lays elements out in.
+        moddil_interp::set_layout(moddil_native::interp_layout);
         let items = moddil_sema::item_tree(&db, program);
         for i in 0..items.tests.len() as u32 {
             let mut observed = Vec::new();
