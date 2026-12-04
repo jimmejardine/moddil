@@ -352,8 +352,9 @@ loop {
   ([`freestanding.md`: Memory without an operating system](freestanding.md#memory-without-an-operating-system)).
 - `scope` takes `&mut self`, so scopes cannot overlap on one `Scratch`. Each task that needs one
   has its own.
-- Debug builds poison reset memory and report the high-water mark per scope, so the capacity
-  can be tuned.
+- Debug builds (`if const target.debug`) poison reset memory with `0xCD` and record what each
+  scope used (`last_scope()`) and the most any used (`high_water()`), so the capacity can be
+  tuned.
 - The arena is put in scope as any allocator is, with `with Alloc = tmp`
   ([`memory.md`: The allocator in scope](memory.md#the-allocator-in-scope)); there is no
   `Vec::new_in`.

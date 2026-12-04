@@ -80,8 +80,6 @@ Python teams and backend teams come before the browser
 
 **P29. The allocator in scope, what is left** (`mods/alloc`, `crates/sema`, `crates/mir`, the
 runners; M each)
-- `Scratch` in debug builds: poison reset memory and report each scope's high-water mark
-  (`stdlib.md`: Scratch arenas).
 - Running out of room: growth traps today (`alloc.oom.1`); in freestanding profiles it should fail
   with `OutOfMemory` to the caller (`freestanding.md`).
 - A bound for "holds no borrow", so `Scratch::scope` can return a value made outside the arena.

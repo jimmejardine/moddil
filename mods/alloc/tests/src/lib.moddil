@@ -1,4 +1,4 @@
-use alloc::{Arena, Scratch};
+use alloc::{Arena, POISON, Scratch};
 
 test "what a block allocates comes from the arena" {
     let a = Arena::new(1024);
@@ -79,6 +79,25 @@ test "a scratch arena is reset after each scope" {
         total += seen;
     }
     assert(total == 60);
+    // A debug build records what each scope used: the last used the most.
+    assert(s.last_scope() > 0);
+    assert(s.high_water() == s.last_scope());
+}
+
+test "a debug build poisons what a reset gives back" {
+    let mut a = Arena::new(64);
+    let p = match try { a.alloc(8, 1)? } {
+        Ok(p)  => p,
+        Err(_) => return,
+    };
+    unsafe("the arena's block is alive until the arena is dropped") {
+        *p = 7;
+    }
+    a.reset();
+    let after = unsafe("reset keeps the arena's first block") {
+        *p
+    };
+    assert(after == POISON);
 }
 
 test "a task started in the block allocates from the arena" {

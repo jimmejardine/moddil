@@ -246,6 +246,7 @@ fn a_c_part_may_be_for_some_targets() {
     let windows = moddil_syntax::target::Target {
         os: moddil_syntax::target::Os::Windows,
         arch: moddil_syntax::target::Arch::X86_64,
+        debug: true,
     };
     assert!(win.eval(&windows));
     assert!(!win.eval(&moddil_syntax::target::Target::WASM));

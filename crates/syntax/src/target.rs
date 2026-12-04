@@ -1,8 +1,8 @@
 //! What a program is compiled for (`comptime.target.1`): the `target` that `if const` decides by,
 //! in code (`if const target.arch == Arch::Wasm32 { … } else { … }`) and in a manifest
 //! (`[[when."target.os == Os::Windows".c]]`). A predicate is read from the syntax tree, not run:
-//! `true`, `false`, `!`, `&&`, `||`, parentheses, and `target.os` or `target.arch` compared with
-//! `==` or `!=` to one of their values.
+//! `true`, `false`, `!`, `&&`, `||`, parentheses, `target.os` or `target.arch` compared with
+//! `==` or `!=` to one of their values, and `target.debug`.
 
 use crate::SyntaxKind as K;
 use crate::ast::{self, AstNode};
@@ -32,13 +32,15 @@ pub enum Arch {
     Wasm32,
 }
 
-/// A target: its operating system and architecture.
+/// A target: its operating system and architecture, and whether it is a debug build.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Target {
     /// Its operating system.
     pub os: Os,
     /// Its architecture.
     pub arch: Arch,
+    /// Whether it is a debug build (`target.debug`): every build but a native `--release` one.
+    pub debug: bool,
 }
 
 impl Target {
@@ -46,7 +48,17 @@ impl Target {
     pub const WASM: Target = Target {
         os: Os::Browser,
         arch: Arch::Wasm32,
+        debug: true,
     };
+
+    /// The same target, for a release build: `target.debug` is false.
+    #[must_use]
+    pub fn release(self) -> Target {
+        Target {
+            debug: false,
+            ..self
+        }
+    }
 
     /// The machine this runs on: what native code and the interpreters run as.
     pub fn host() -> Target {
@@ -64,7 +76,11 @@ impl Target {
         } else {
             Arch::X86_64
         };
-        Target { os, arch }
+        Target {
+            os,
+            arch,
+            debug: true,
+        }
     }
 }
 
@@ -90,13 +106,16 @@ pub enum Pred {
     Or(Box<Pred>, Box<Pred>),
     /// `target.os == Os::Linux` (`true`), or with `!=` (`false`).
     Is(Field, bool),
+    /// `target.debug`: whether it is a debug build.
+    Debug,
 }
 
 /// What a predicate may be, for a message about one that is not.
 pub const FORMS: &str = "`if const` decides by the target: `target.os` (`Os::Linux`, \
                          `Os::Windows`, `Os::Macos`, `Os::Browser`) or `target.arch` \
                          (`Arch::X86_64`, `Arch::Aarch64`, `Arch::Wasm32`) compared with `==` or \
-                         `!=`, `true` and `false`, with `!`, `&&`, `||` and parentheses";
+                         `!=`, `target.debug`, `true` and `false`, with `!`, `&&`, `||` and \
+                         parentheses";
 
 impl Pred {
     /// Whether it holds for `t`.
@@ -108,6 +127,7 @@ impl Pred {
             Pred::Or(a, b) => a.eval(t) || b.eval(t),
             Pred::Is(Field::Os(os), eq) => (t.os == *os) == *eq,
             Pred::Is(Field::Arch(arch), eq) => (t.arch == *arch) == *eq,
+            Pred::Debug => t.debug,
         }
     }
 
@@ -129,6 +149,8 @@ impl Pred {
                 Some(s) => Pred::from_expr(s),
                 None => bad(),
             },
+            // `target.debug`, a `bool` of its own.
+            ast::Expr::Field(_) if field(e) == Some("debug") => Ok(Pred::Debug),
             ast::Expr::Literal(_) => match node.tokens().first().map(|t| t.kind()) {
                 Some(K::TRUE_KW) => Ok(Pred::Bool(true)),
                 Some(K::FALSE_KW) => Ok(Pred::Bool(false)),
@@ -199,6 +221,7 @@ fn field(e: &ast::Expr) -> Option<&'static str> {
     match ast::member_name(n)?.text() {
         "os" => Some("os"),
         "arch" => Some("arch"),
+        "debug" => Some("debug"),
         _ => None,
     }
 }
@@ -238,6 +261,7 @@ mod tests {
         let linux = Target {
             os: Os::Linux,
             arch: Arch::X86_64,
+            debug: true,
         };
         let p = Pred::parse("target.arch == Arch::Wasm32 || !(target.os != Os::Linux)")
             .expect("a predicate");
@@ -251,8 +275,13 @@ mod tests {
                 .eval(&Target {
                     os: Os::Macos,
                     arch: Arch::Aarch64,
+                    debug: true,
                 })
         );
+        let debug = Pred::parse("target.debug && !(target.os == Os::Windows)").expect("debug");
+        assert!(debug.eval(&linux));
+        assert!(!debug.eval(&linux.release()));
+        assert!(Pred::parse("target.debug == true").is_err());
         assert!(Pred::parse("target.os == Os::Plan9").is_err());
         assert!(Pred::parse("target.cpu == Arch::X86_64").is_err());
         assert!(Pred::parse("1 + 2").is_err());

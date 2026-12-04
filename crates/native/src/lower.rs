@@ -1012,10 +1012,11 @@ pub(crate) fn build<'db, M: Module>(
     let mut c = Compiler {
         db,
         program,
-        target: if ptr == types::I32 {
-            moddil_syntax::target::Target::WASM
-        } else {
-            moddil_syntax::target::Target::host()
+        // A release build is not a debug one (`target.debug`).
+        target: match (ptr == types::I32, lines) {
+            (true, _) => moddil_syntax::target::Target::WASM,
+            (false, false) => moddil_syntax::target::Target::host(),
+            (false, true) => moddil_syntax::target::Target::host().release(),
         },
         items,
         layouts: Layouts::new(items, module.target_config().pointer_type()),

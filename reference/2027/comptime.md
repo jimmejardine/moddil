@@ -230,8 +230,9 @@ impl Variant for t {
 **comptime.target.1** Outside a template, `if const c { a } else { b }` decides by what the
 program is compiled for: `c` compares `target.os` (`Os::Linux`, `Os::Windows`, `Os::Macos`,
 `Os::Browser`, a JavaScript host running WASM) or `target.arch` (`Arch::X86_64`, `Arch::Aarch64`,
-`Arch::Wasm32`) with `==` or `!=`, on either side, and joins such comparisons, `true` and `false`
-with `!`, `&&`, `||` and parentheses; anything else is E1007. It is a `bool` known for each target:
+`Arch::Wasm32`) with `==` or `!=`, on either side, or is `target.debug`, true but in a native
+`--release` build; and joins such conditions, `true` and `false` with `!`, `&&`, `||` and
+parentheses; anything else is E1007. It is a `bool` known for each target:
 both branches are checked, as any `if`'s are (their types agree, E0201; each names what it uses),
 and only the branch for the target is compiled, so the other may call what that target lacks (C,
 `ffi.native.1`). Native code and both interpreters are compiled for the machine they run on, `--wasm`

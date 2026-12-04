@@ -413,6 +413,7 @@ fn every_if_const_on_the_target_is_decided() {
         moddil_syntax::target::Target {
             os: moddil_syntax::target::Os::Windows,
             arch: moddil_syntax::target::Arch::X86_64,
+            debug: true,
         },
     ] {
         let decided = dump_for(text, Some(t));

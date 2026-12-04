@@ -12,6 +12,10 @@ use core::cell::UnsafeCell;
 /// block; a request aligned more gets a block of its own.
 const BLOCK_ALIGN: int = 16;
 
+/// The byte a debug build fills an arena's memory with when it is reset, so what reads memory
+/// after its scope reads this rather than what was there (`specs/stdlib.md`: Scratch arenas).
+pub const POISON: u8 = 0xCD;
+
 /// A bump allocator. It hands out memory from its current block, in order, and takes another
 /// block from the default allocator when that one is full. Freeing one allocation does nothing:
 /// `reset` gives all of it back at once, and dropping the arena returns its blocks.
@@ -54,10 +58,20 @@ impl Arena {
     }
 
     /// Gives back everything it handed out, keeping its first block for what comes next. It
-    /// takes `&mut self`, so nothing it allocated is still used (`alloc.view.1`).
+    /// takes `&mut self`, so nothing it allocated is still used (`alloc.view.1`). A debug build
+    /// (`target.debug`) first fills all of it with [`POISON`].
     pub fn reset(&mut self) {
         unsafe("`&mut self`: no other task uses the arena") {
             let blocks = &mut *self.blocks.get();
+            if const target.debug {
+                for &(p, size, _) in blocks.iter() {
+                    let mut i = 0;
+                    while i < size {
+                        *core::ptr::add_mut(p, i) = POISON;
+                        i += 1;
+                    }
+                }
+            }
             while blocks.len() > 1 {
                 if let Some((p, size, align)) = blocks.pop() {
                     System.free(p, size, align);
@@ -150,21 +164,44 @@ impl Drop for Arena {
 /// frame's temporary memory, given back in one step.
 pub struct Scratch {
     arena: Arena,
+    /// The most bytes a scope used, in a debug build.
+    high_water: int,
+    /// The bytes the last scope to end used, in a debug build.
+    last: int,
 }
 
 impl Scratch {
     /// A scratch arena whose blocks are `capacity` bytes.
     pub fn with_capacity(capacity: int) -> Scratch {
-        Scratch { arena: Arena::new(capacity) }
+        Scratch { arena: Arena::new(capacity), high_water: 0, last: 0 }
     }
 
     /// Runs `f` with the arena, then resets it. `f` installs it where it wants its memory
     /// (`with Alloc = tmp { … }`); what it allocates there cannot outlive `f`
     /// (`alloc.view.1`), and `f` gives nothing back, so nothing is used after the reset. What a
     /// frame keeps goes out through what `f` captures, made outside the arena.
+    /// A debug build (`target.debug`) records what each scope used, and poisons the memory it
+    /// gives back (`Arena::reset`).
     pub fn scope(&mut self, f: impl FnOnce(&Arena)) {
         f(&self.arena);
+        if const target.debug {
+            self.last = self.arena.used();
+            if self.last > self.high_water {
+                self.high_water = self.last;
+            }
+        }
         self.arena.reset();
+    }
+
+    /// The most bytes any scope has used, to tune the capacity by: recorded in a debug build,
+    /// and 0 in a release one.
+    pub fn high_water(&self) -> int {
+        self.high_water
+    }
+
+    /// The bytes the last scope to end used: recorded in a debug build, and 0 in a release one.
+    pub fn last_scope(&self) -> int {
+        self.last
     }
 
     /// The bytes the arena handed out in the scope running now, or since the last one ended.
