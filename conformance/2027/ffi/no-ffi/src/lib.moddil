@@ -1,0 +1,17 @@
+// covers: mod.caps.2
+
+// `unsafe` is not enough to declare C functions: foreign code needs `ffi`.
+extern "C" {
+    fn abs(x: i32) -> i32;  //~ E0232
+}
+
+fn pointer() -> *const u8 {
+    core::ffi::text_ptr("x")  //~ E0232
+}
+
+// An `unsafe` block is still allowed.
+fn read(p: *const int) -> int {
+    unsafe("p points to an int") {
+        *p
+    }
+}

@@ -40,6 +40,20 @@ enum Command {
         /// A mod's directory (with a `moddil.toml`).
         dir: PathBuf,
     },
+    /// Writes `moddil.lock` beside the mod's manifest (`mod.caps.2`): each mod of the program,
+    /// its version, a hash of its tree, the capabilities it declares, and its C code with each
+    /// part's source and SHA-256.
+    Lock {
+        /// A mod's directory (with a `moddil.toml`).
+        dir: PathBuf,
+    },
+    /// Lists each mod of the program with its capabilities and C code, and what changed since
+    /// `moddil.lock` (`mod.caps.2`): it fails if a mod now uses a capability it did not, or
+    /// its C code is new or changed, until `moddil lock` records it.
+    Audit {
+        /// A mod's directory (with a `moddil.toml`).
+        dir: PathBuf,
+    },
     /// Records each component's contract in `contracts/<component>.json` beside the mod's
     /// manifest (`dist.contract.1`), once the mod checks but for broken contracts: what makes a
     /// change to a component's operations or their types deliberate.
@@ -229,6 +243,8 @@ fn main() -> ExitCode {
         Command::Lsp | Command::Fmt { .. } => unreachable!("handled above"),
         Command::Check { file }
         | Command::Fetch { dir: file }
+        | Command::Lock { dir: file }
+        | Command::Audit { dir: file }
         | Command::Contracts { dir: file }
         | Command::Doc { file, .. }
         | Command::Explain { file, .. }
@@ -248,6 +264,10 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // The program's supply chain (`mod.caps.2`), from its manifests: nothing is checked.
+    if let Command::Lock { dir } | Command::Audit { dir } = &cli.command {
+        return lock_or_audit(&project, dir, matches!(cli.command, Command::Audit { .. }));
+    }
     // Every mod's source, whether or not a program calls its C.
     if matches!(cli.command, Command::Fetch { .. }) {
         let mut n = 0;
@@ -405,6 +425,8 @@ fn main() -> ExitCode {
     match &cli.command {
         Command::Check { .. }
         | Command::Fetch { .. }
+        | Command::Lock { .. }
+        | Command::Audit { .. }
         | Command::Contracts { .. }
         | Command::Doc { .. } => ExitCode::SUCCESS,
         Command::Run {
@@ -1150,6 +1172,8 @@ fn build_wheel(
         stub: false,
         unsafe_ok: true,
         os_ok: false,
+        // The shims are the glue C calls: foreign code (`mod.caps.2`).
+        ffi_ok: true,
         contracts: Vec::new(),
     });
     let with_shims = Program::new(db, files, mods);
@@ -1861,4 +1885,82 @@ fn report_trap(w: &mut dyn Write, name: &str, text: &str, items: &ItemTree, trap
         ));
     }
     let _ = report.finish().write((name, Source::from(text)), w);
+}
+
+/// `moddil lock` and `moddil audit` (`mod.caps.2`): writes the lockfile of the program whose
+/// root mod is in `dir`, or lists its mods' capabilities and C code and what changed since the
+/// lockfile, failing if a capability or C code did.
+fn lock_or_audit(project: &moddil_project::Project, dir: &Path, audit: bool) -> ExitCode {
+    use moddil_project::audit;
+    let base = if dir.is_dir() {
+        dir.to_path_buf()
+    } else {
+        dir.parent().map_or_else(PathBuf::new, Path::to_path_buf)
+    };
+    let lockfile = base.join(audit::LOCKFILE);
+    let now = audit::locked(project);
+    if !audit {
+        return match std::fs::write(&lockfile, audit::lock_text(&now)) {
+            Ok(()) => {
+                println!("wrote {} ({} mods)", lockfile.display(), now.len());
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("moddil: writing {}: {e}", lockfile.display());
+                ExitCode::FAILURE
+            }
+        };
+    }
+    for m in &now {
+        let version = m
+            .version
+            .as_deref()
+            .map_or(String::new(), |v| format!(" {v}"));
+        let caps = if m.capabilities.is_empty() {
+            "no capabilities".to_string()
+        } else {
+            m.capabilities.join(", ")
+        };
+        // Foreign and unsafe code is what an audit looks at first.
+        let risk = if m.capabilities.iter().any(|c| c == "ffi" || c == "unsafe") {
+            "  (foreign or unsafe code: review it)"
+        } else {
+            ""
+        };
+        println!("{}{version}: {caps}{risk}", m.name);
+        for c in &m.c {
+            println!("  C `{}`: {} ({})", c.name, c.source, c.sha256);
+        }
+    }
+    let before = match std::fs::read_to_string(&lockfile) {
+        Ok(text) => match audit::parse_lock(&text) {
+            Ok(b) => b,
+            Err(why) => {
+                eprintln!("moddil: {} is not a lockfile: {why}", lockfile.display());
+                return ExitCode::FAILURE;
+            }
+        },
+        Err(_) => {
+            println!("no {}: `moddil lock` writes one", audit::LOCKFILE);
+            return ExitCode::SUCCESS;
+        }
+    };
+    let changes = audit::changes(&before, &now);
+    if changes.is_empty() {
+        println!("as {} records", audit::LOCKFILE);
+        return ExitCode::SUCCESS;
+    }
+    println!("since {}:", audit::LOCKFILE);
+    for (line, flagged) in &changes {
+        println!("  {}{line}", if *flagged { "! " } else { "" });
+    }
+    let flagged = changes.iter().filter(|(_, f)| *f).count();
+    if flagged == 0 {
+        return ExitCode::SUCCESS;
+    }
+    eprintln!(
+        "moddil: {flagged} change{} to capabilities or C code to review: `moddil lock` records them",
+        if flagged == 1 { "" } else { "s" }
+    );
+    ExitCode::FAILURE
 }

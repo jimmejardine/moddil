@@ -367,6 +367,7 @@ impl Collector<'_> {
                 stub: m.stub,
                 unsafe_ok: m.unsafe_ok,
                 os_ok: m.os_ok,
+                ffi_ok: m.ffi_ok,
             });
         }
         for (f, file) in files.iter().enumerate() {
@@ -416,6 +417,7 @@ impl Collector<'_> {
             stub: false,
             unsafe_ok: true,
             os_ok: true,
+            ffi_ok: true,
         });
     }
 

@@ -221,7 +221,7 @@ fn a_prebuilt_static_library_is_linked_in() {
     std::fs::write(
         m.join("moddil.toml"),
         format!(
-            "[mod]\nname = \"app\"\nedition = \"2027\"\ncapabilities = [\"unsafe\"]\n\n\
+            "[mod]\nname = \"app\"\nedition = \"2027\"\ncapabilities = [\"ffi\", \"unsafe\"]\n\n\
              [[c]]\nname = \"geometry\"\nlib_dirs = [\"{lib_dir}\"]\n\
              static_libs = [\"geometry\"]\n"
         ),
@@ -263,7 +263,7 @@ fn wasm_refuses_only_c_it_reaches() {
     std::fs::create_dir_all(dir.join("src")).expect("a directory");
     std::fs::write(
         dir.join("moddil.toml"),
-        "[mod]\nname = \"declared\"\nedition = \"2027\"\ncapabilities = [\"unsafe\"]\n",
+        "[mod]\nname = \"declared\"\nedition = \"2027\"\ncapabilities = [\"ffi\", \"unsafe\"]\n",
     )
     .expect("written");
     let lib = |test: &str| {
@@ -311,7 +311,7 @@ fn c_is_fetched_only_when_called() {
     std::fs::create_dir_all(dir.join("src")).expect("a directory");
     std::fs::write(
         dir.join("moddil.toml"),
-        "[mod]\nname = \"lazy\"\nedition = \"2027\"\ncapabilities = [\"unsafe\"]\n\n\
+        "[mod]\nname = \"lazy\"\nedition = \"2027\"\ncapabilities = [\"ffi\", \"unsafe\"]\n\n\
          [[c]]\nname = \"lazy\"\nurl = \"missing.tar.gz\"\n\
          sha256 = \"0000000000000000000000000000000000000000000000000000000000000000\"\n\
          sources = [\"*.c\"]\n",
@@ -370,7 +370,7 @@ fn per_target_code_and_c_parts() {
         r#"[mod]
 name = "per_target"
 edition = "2027"
-capabilities = ["unsafe"]
+capabilities = ["ffi", "unsafe"]
 
 [[c]]
 name = "twice"

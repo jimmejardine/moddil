@@ -114,7 +114,9 @@ fn c_manifest(
 ) -> (PathBuf, Result<Project, Vec<Problem>>) {
     let mut all = vec![(
         "moddil.toml",
-        format!("[mod]\nname = \"m\"\nedition = \"2027\"\ncapabilities = [\"unsafe\"]\n\n{parts}"),
+        format!(
+            "[mod]\nname = \"m\"\nedition = \"2027\"\ncapabilities = [\"ffi\", \"unsafe\"]\n\n{parts}"
+        ),
     )];
     all.extend(files.iter().map(|(p, t)| (*p, (*t).to_string())));
     let all: Vec<(&str, &str)> = all.iter().map(|(p, t)| (*p, t.as_str())).collect();
@@ -249,4 +251,50 @@ fn a_c_part_may_be_for_some_targets() {
     assert!(!win.eval(&moddil_syntax::target::Target::WASM));
     assert!(c[1].when.is_none());
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn c_code_needs_the_ffi_capability() {
+    let dir = tree(
+        "c-without-ffi",
+        &[(
+            "moddil.toml",
+            "[mod]\nname = \"m\"\nedition = \"2027\"\ncapabilities = [\"unsafe\"]\n\n\
+             [[c]]\nname = \"shim\"\nsources = [\"c/shim.c\"]\n",
+        )],
+    );
+    let problems = load(&dir).expect_err("a problem");
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.code == "E0232" && p.message.contains("`ffi`")),
+        "{problems:?}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A tree's hash is the same with `\r\n` line ends as with `\n`, so a checkout on any system
+/// locks the same (`mod.caps.2`), and changes when a file does.
+#[test]
+fn a_tree_hash_ignores_line_ends() {
+    let unix = tree(
+        "hash-lf",
+        &[
+            ("moddil.toml", "[mod]\nname = \"m\"\n"),
+            ("src/lib.moddil", "fn f() {}\n"),
+        ],
+    );
+    let dos = tree(
+        "hash-crlf",
+        &[
+            ("moddil.toml", "[mod]\r\nname = \"m\"\r\n"),
+            ("src/lib.moddil", "fn f() {}\r\n"),
+        ],
+    );
+    let a = audit::tree_hash(&unix);
+    assert_eq!(a, audit::tree_hash(&dos));
+    fs::write(unix.join("src/lib.moddil"), "fn g() {}\n").expect("written");
+    assert_ne!(a, audit::tree_hash(&unix));
+    let _ = fs::remove_dir_all(&unix);
+    let _ = fs::remove_dir_all(&dos);
 }

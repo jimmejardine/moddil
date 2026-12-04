@@ -1,17 +1,17 @@
-// covers: ffi.extern.1, ffi.native.1, ffi.core.1, ffi.python.1, type.fnptr.1, ffi.export.3
+// covers: mod.caps.2, ffi.extern.1, ffi.native.1, ffi.core.1, ffi.python.1, type.fnptr.1, ffi.export.3
 
-// A single file has no capabilities, so it declares no C functions.
+// A single file has no capabilities, so it declares no C functions: that needs `ffi`.
 extern "C" {
-    fn abs(x: i32) -> i32;  //~ E0219
+    fn abs(x: i32) -> i32;  //~ E0232
 }
 
 // Only C's ABI is declared.
 extern "Rust" {  //~ E0222
 }
 
-// `core::ffi` needs the `unsafe` capability too.
+// `core::ffi` needs the `ffi` capability too.
 fn pointer() -> *const u8 {
-    core::ffi::text_ptr("x")  //~ E0219
+    core::ffi::text_ptr("x")  //~ E0232
 }
 
 // A `fn` type is a C function pointer: C's scalar types only.

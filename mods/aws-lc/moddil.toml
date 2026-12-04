@@ -4,7 +4,7 @@
 [mod]
 name = "moddil.com/aws-lc"
 edition = "2027"
-capabilities = ["unsafe"]
+capabilities = ["ffi", "unsafe"]
 
 # The library, from its pinned release, built by its own CMake: the portable C build, without
 # assembly, so no NASM, Go or Perl is needed to build it, and leaving its source as fetched

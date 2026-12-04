@@ -16,8 +16,20 @@ dereferenced. The text says why what it does is sound; it is required, and an em
 error (E0219). An `unsafe` block does not make the function it is in unsafe to call.
 
 **mod.caps.1** A mod's manifest may list the capabilities it uses under `[mod]`:
-`capabilities = ["unsafe"]`. Only `unsafe` is checked yet: an `unsafe` block in a mod that does not
-list it, or in a single file, is an error (E0219). The prelude and `core` may use it.
+`capabilities = ["unsafe"]`. `unsafe`, `os` (**os.cap.1**) and `ffi` (**mod.caps.2**) are checked
+yet: an `unsafe` block in a mod that does not list `unsafe`, or in a single file, is an error
+(E0219). The prelude and `core` may use them all.
+
+**mod.caps.2** A mod that uses **foreign code** lists the `ffi` capability, apart from `unsafe`:
+declaring C functions (**ffi.extern.1**), naming `core::ffi` (**ffi.core.1**), or having C code,
+`[[c]]` parts (**ffi.c.1**), each without it is an error (E0232). A binding mod lists both, as
+calling a C function needs an `unsafe` block: `capabilities = ["ffi", "unsafe"]`. A mod's
+capabilities are visible to every consumer: `moddil doc` shows them and its C code on its root
+module's page; `moddil lock` writes `moddil.lock` beside the root manifest, recording for each mod
+of the program its version, a hash of its tree, its capabilities and each C part's source and
+SHA-256; and `moddil audit` lists them and what changed since the lock, failing when a mod now
+uses a capability it did not or its C code is new or changed ("`lib` 1.5.0 now uses `ffi`"),
+until `moddil lock` records it.
 
 **core.ptr.1** The `core` mod's `ptr` module ([source](core/ptr.moddil)) holds `cast_mut(p)`,
 which gives the `*mut T` with the address of the `*const T` `p`; `drop_in_place(p)`, which drops

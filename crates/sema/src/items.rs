@@ -209,6 +209,9 @@ pub struct ModDef {
     pub unsafe_ok: bool,
     /// Whether it may name the `core` mod's `os` module (`os.cap.1`).
     pub os_ok: bool,
+    /// Whether it may use foreign code: declare C functions and name `core::ffi`
+    /// (`mod.caps.2`).
+    pub ffi_ok: bool,
 }
 
 /// A type parameter.

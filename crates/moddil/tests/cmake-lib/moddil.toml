@@ -4,7 +4,7 @@
 [mod]
 name = "cmake_lib"
 edition = "2027"
-capabilities = ["unsafe"]
+capabilities = ["ffi", "unsafe"]
 
 [[c]]
 name = "geometry"

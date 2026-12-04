@@ -5,7 +5,7 @@
 [mod]
 name = "zlib"
 edition = "2027"
-capabilities = ["unsafe"]
+capabilities = ["ffi", "unsafe"]
 
 [[exe]]
 main = "src/main.moddil"

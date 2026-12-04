@@ -669,6 +669,7 @@ fn program_codes(
             stub: false,
             unsafe_ok: false,
             os_ok: false,
+            ffi_ok: false,
             contracts: Vec::new(),
         })
         .collect();

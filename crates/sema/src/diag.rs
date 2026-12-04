@@ -159,6 +159,9 @@ codes! {
     /// A `#[repr(packed)]` struct with a field it cannot pack, of more than 128 bits, generic,
     /// or a `&mut` borrow of its field (`num.packed.1`).
     E0231 = "invalid packed struct",
+    /// Foreign code in a mod whose manifest does not declare the `ffi` capability: a C function
+    /// declared, `core::ffi` named, or C code built (`mod.caps.2`).
+    E0232 = "foreign code without the `ffi` capability",
     /// An assignment to, or a `&mut` borrow of, a local not declared `mut`.
     E0301 = "mutation of an immutable local",
     /// An assignment through, or a `&mut` borrow through, a shared borrow.

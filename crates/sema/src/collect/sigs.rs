@@ -329,17 +329,18 @@ impl Collector<'_> {
                     "a C function in an `extern \"C\"` block is a signature: `fn f(…) -> T;`",
                 ));
             }
-            let unsafe_ok = self
+            // Foreign code (`mod.caps.2`).
+            let ffi_ok = self
                 .tree
                 .mods
                 .get(self.tree.mod_of(self.module) as usize)
-                .is_none_or(|m| m.unsafe_ok);
-            if !unsafe_ok {
+                .is_none_or(|m| m.ffi_ok);
+            if !ffi_ok {
                 ds.push(Diagnostic::error(
-                    Code::E0219,
+                    Code::E0232,
                     name_range,
-                    "C functions are declared only in a mod whose manifest lists the `unsafe` \
-                     capability: `capabilities = [\"unsafe\"]` under `[mod]`",
+                    "C functions are declared only in a mod whose manifest lists the `ffi` \
+                     capability: `capabilities = [\"ffi\", \"unsafe\"]` under `[mod]`",
                 ));
             }
         }

@@ -1168,6 +1168,7 @@ mod tests {
                 stub: false,
                 unsafe_ok: false,
                 os_ok: false,
+                ffi_ok: false,
                 c: Vec::new(),
                 version: None,
                 runtime: None,

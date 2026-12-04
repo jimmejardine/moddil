@@ -404,7 +404,7 @@ impl Lowerer<'_> {
     /// the `os` capability (`os.cap.1`).
     fn check_os(&mut self, func: u32, range: TextRange) {
         let m = &self.items.modules[self.items.fns[func as usize].module as usize];
-        // `core::ffi` only with the `unsafe` capability (`ffi.core.1`).
+        // `core::ffi` only with the `ffi` capability (`ffi.core.1`, `mod.caps.2`).
         if m.path == ["ffi"]
             && self
                 .items
@@ -417,13 +417,13 @@ impl Lowerer<'_> {
                 .items
                 .mods
                 .get(here.mod_ as usize)
-                .is_none_or(|d| d.unsafe_ok)
+                .is_none_or(|d| d.ffi_ok)
             {
                 self.report(
-                    Code::E0219,
+                    Code::E0232,
                     range,
-                    "`core::ffi` is named only in a mod whose manifest lists the `unsafe` \
-                     capability: `capabilities = [\"unsafe\"]` under `[mod]`",
+                    "`core::ffi` is named only in a mod whose manifest lists the `ffi` \
+                     capability: `capabilities = [\"ffi\", \"unsafe\"]` under `[mod]`",
                 );
             }
             return;

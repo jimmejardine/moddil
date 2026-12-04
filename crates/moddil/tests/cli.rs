@@ -989,3 +989,66 @@ fn a_topology_runs_components_in_processes() {
         .expect("moddil runs");
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "1");
 }
+
+/// `moddil lock` records each mod's capabilities and C code, and `moddil audit` flags a
+/// dependency that now uses `ffi` and has C code, until the lock records it (`mod.caps.2`).
+#[test]
+fn audit_flags_a_dependency_that_now_uses_ffi() {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-audit");
+    let _ = std::fs::remove_dir_all(&root);
+    let (app, lib) = (root.join("app"), root.join("lib"));
+    for d in [&app, &lib] {
+        std::fs::create_dir_all(d.join("src")).expect("a directory");
+    }
+    std::fs::write(
+        app.join("moddil.toml"),
+        "[mod]\nname = \"app\"\nedition = \"2027\"\n\n[dependencies]\nlib = { path = \"../lib\" }\n",
+    )
+    .expect("written");
+    std::fs::write(
+        app.join("src/lib.moddil"),
+        "pub fn two() -> int { lib::one() + 1 }\n",
+    )
+    .expect("written");
+    let lib_manifest = |extra: &str| {
+        std::fs::write(
+            lib.join("moddil.toml"),
+            format!("[mod]\nname = \"lib\"\nedition = \"2027\"\nversion = \"1.0.0\"\n{extra}"),
+        )
+        .expect("written");
+    };
+    lib_manifest("");
+    std::fs::write(lib.join("src/lib.moddil"), "pub fn one() -> int { 1 }\n").expect("written");
+    let lock = moddil(&["lock"], &app);
+    assert!(
+        lock.status.success(),
+        "{}",
+        String::from_utf8_lossy(&lock.stderr)
+    );
+    let text = std::fs::read_to_string(app.join("moddil.lock")).expect("a lockfile");
+    assert!(
+        text.contains("name = \"lib\"") && text.contains("capabilities = []"),
+        "{text}"
+    );
+    let same = moddil(&["audit"], &app);
+    assert!(same.status.success());
+    assert!(String::from_utf8_lossy(&same.stdout).contains("as moddil.lock records"));
+    // The dependency's next version uses foreign code.
+    std::fs::create_dir_all(lib.join("c")).expect("a directory");
+    std::fs::write(lib.join("c/one.c"), "int one(void) { return 1; }\n").expect("written");
+    lib_manifest(
+        "capabilities = [\"ffi\", \"unsafe\"]\n\n[[c]]\nname = \"one\"\nsources = [\"c/one.c\"]\n",
+    );
+    let changed = moddil(&["audit"], &app);
+    let out = String::from_utf8_lossy(&changed.stdout);
+    assert!(!changed.status.success(), "{out}");
+    assert!(
+        out.contains("! `lib` 1.0.0 now uses `ffi` and `unsafe`"),
+        "{out}"
+    );
+    assert!(out.contains("! `lib` 1.0.0 has new C code `one`"), "{out}");
+    // Recorded, it passes again.
+    assert!(moddil(&["lock"], &app).status.success());
+    assert!(moddil(&["audit"], &app).status.success());
+    let _ = std::fs::remove_dir_all(&root);
+}

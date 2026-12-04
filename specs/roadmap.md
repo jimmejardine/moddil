@@ -249,7 +249,8 @@ per-switch cost measured on the game client ([`compiler.md`](compiler.md); L).
 Astro (Starlight) for the site and, after P23, `moddil doc`'s API pages and checked code blocks
 ([`web.md`: Hosting](web.md#hosting); L).
 
-**P53. The semantic diff** and per-definition content hashes, which give structured storage's
+**P53. The semantic diff** (with each mod's capability changes, as `moddil audit` reports them
+against the lockfile, `mod.caps.2`) and per-definition content hashes, which give structured storage's
 benefits over plain text files ([`semantic-vcs.md`](semantic-vcs.md); L).
 
 **P54. The generated Rust bridge** (a Moddil mod as a Rust crate, and Rust crates read from
@@ -357,10 +358,11 @@ Moddil keeps doing the IO: a `TlsConn` wraps a `net::Conn`, its handshake and re
 as Moddil tasks; certificates verified against the OS's roots; the hybrid post-quantum key
 exchange (X25519MLKEM768) by default; `https` in the `http` client and server. Needs P72.
 
-**P76. The `ffi` capability and its audit** (`crates/project`, supply chain; M). Only `unsafe` is
-checked today; [`interop.md`](interop.md) requires `ffi`, apart from it, shown in signatures, in
-`moddil audit` and in diffs, with each mod's C libraries, their versions and hashes, in the
-lockfile.
+**P76. The lockfile, further** (`crates/project`, `crates/moddil`; M): `moddil.lock` records each
+mod's capabilities, C code and tree hash, and `moddil audit` flags a new capability or C code
+(`mod.caps.2`), but nothing checks a build against it: a build whose mod's tree or C code differs
+from the lock should say so, and the lockfile should take git dependencies' commits and signing
+keys once mods come from git (`packages-and-supply-chain.md`: Lockfile and vendoring).
 
 **P78. `#[constant_time]`** (`crates/mir`; L): the compiler check [`security.md`](security.md)
 specifies, for the Moddil code around the C calls that handles secrets (comparisons, encodings,

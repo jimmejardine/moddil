@@ -7,12 +7,14 @@ The **`moddil` command**: one tool for building, testing, formatting and everyth
 [`moddil-project`](../project/README.md)), runs them and their tests compiled to native code
 ([`moddil-native`](../native/README.md)), and builds them into executables. A failed `assert`
 shows the value of each part of its condition. The rest of the command set (`diff`,
-`audit`, `bind`, …) arrives over the milestones.
+`bind`, …) arrives over the milestones.
 
 ```
 moddil check file.moddil           # report errors (exit 1 if any)
 moddil contracts dir               # record its components' contracts in contracts/*.json
 moddil fetch dir                   # fetch the C sources its [[c]] parts pin, into the cache
+moddil lock dir                    # record each mod's capabilities and C code in moddil.lock
+moddil audit dir                   # list them; fail on a new capability or C code since the lock
 moddil doc dir [-o out]            # its API pages, a Markdown file a module (target/doc)
 moddil explain file.moddil [item]  # what its derives, wrappers and tagged literals expand to
 moddil run file.moddil             # run `fn main()` natively and print its result (70 on a trap)

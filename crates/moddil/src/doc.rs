@@ -27,7 +27,14 @@ pub(crate) fn write(project: &Project, out: &Path) -> std::io::Result<Vec<std::p
         } else {
             format!("{name}::{}", f.module.join("::"))
         };
-        let page = page(&title, &root);
+        let mut page = page(&title, &root);
+        // The root module's page says what the mod may do that its callers cannot see in its
+        // signatures: the capabilities it declares, and its C code (`mod.caps.2`).
+        if f.module.is_empty()
+            && let Some(m) = project.mods.first()
+        {
+            page = with_capabilities(&page, m);
+        }
         let file = if f.module.is_empty() {
             "index.md".to_string()
         } else {
@@ -41,6 +48,30 @@ pub(crate) fn write(project: &Project, out: &Path) -> std::io::Result<Vec<std::p
         written.push(path);
     }
     Ok(written)
+}
+
+/// `page`, a root module's, with what mod `m` declares after its title: its capabilities, and
+/// its C code's parts, each with its source.
+fn with_capabilities(page: &str, m: &moddil_project::Mod) -> String {
+    let caps = m.capabilities();
+    if caps.is_empty() && m.c.is_empty() {
+        return page.to_string();
+    }
+    let (title, rest) = page.split_once("\n\n").unwrap_or((page, ""));
+    let mut out = format!("{title}\n\n");
+    if !caps.is_empty() {
+        let list: Vec<String> = caps.iter().map(|c| format!("`{c}`")).collect();
+        let _ = writeln!(out, "**Capabilities:** {}\n", list.join(", "));
+    }
+    for p in &m.c {
+        let source = match &p.origin {
+            moddil_project::Origin::Fetch(f) => format!("{} (SHA-256 `{}`)", f.url, f.sha256),
+            moddil_project::Origin::Dir(_) => "a directory of the mod".to_string(),
+        };
+        let _ = writeln!(out, "**C code** `{}`: {source}\n", p.name);
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The page of the module whose file parses to `root`, titled `title`.

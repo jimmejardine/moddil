@@ -7,8 +7,8 @@ MIR interpreter in M3c; header import (`#[c_import]`) comes later.
 **ffi.extern.1** `extern "C" { fn name(params) -> T; … }` declares C functions: each is a free
 function without a body, named by its C symbol, called with the platform's C calling convention.
 Only C's ABI is declared (another string is E0222), and a C function has no body (E0222). Only a
-mod whose manifest lists the `unsafe` capability declares them (E0219), and a call of one is
-allowed only inside an `unsafe` block (E0218): nothing checks what C does.
+mod whose manifest lists the `ffi` capability declares them (E0232, **mod.caps.2**), and a call of
+one is allowed only inside an `unsafe` block (E0218): nothing checks what C does.
 
 **ffi.types.1** A C function's, and an `#[export]` function's, parameters and result have **C's
 types** (E0222 otherwise): the sized numbers but the 128-bit ones and `f16` and `bf16` (`i8` as `int8_t`, … `f64` as
@@ -61,7 +61,7 @@ call into the library on that thread, which sets it to 0 again; the trap's messa
 standard error. The library goes on working: a value the trap left behind is not dropped.
 
 **ffi.core.1** The `core` mod's `ffi` module ([source](core/ffi.moddil)), named only in a mod
-with the `unsafe` capability (E0219), makes borrows of what C gives and hands boxes to C:
+with the `ffi` capability (E0232), makes borrows of what C gives and hands boxes to C:
 `slice(p, n)` and `slice_mut(p, n)` (the `n` values at `p`), `text(p, n)` (`n` bytes of UTF-8),
 `ptr_of(s)` and `text_ptr(s)` (where a slice's or a text's values are), `into_raw(b)` and
 `from_raw(p)` (a box's value kept alive behind a raw pointer, and owned again), and `free_raw(p)`

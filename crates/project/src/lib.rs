@@ -14,6 +14,7 @@ use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+pub mod audit;
 mod c;
 mod fetch;
 mod manifest;
@@ -73,6 +74,9 @@ pub struct Mod {
     /// Whether its manifest declares the `os` capability, so its code may name `core::os`
     /// (`os.cap.1`).
     pub os_ok: bool,
+    /// Whether its manifest declares the `ffi` capability, so it may use foreign code: declare C
+    /// functions, name `core::ffi`, and have `[[c]]` parts (`mod.caps.2`).
+    pub ffi_ok: bool,
     /// Its C code, its manifest's `[[c]]` parts (`ffi.c.1`), with paths resolved; none if it has
     /// no C.
     pub c: Vec<CPart>,
@@ -95,13 +99,15 @@ struct ModSection {
     stub: bool,
     unsafe_ok: bool,
     os_ok: bool,
+    ffi_ok: bool,
     version: Option<String>,
 }
 
 /// A problem reading a project: a manifest that is wrong, or a file that cannot be read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Problem {
-    /// The code: `E0704` (an invalid manifest) or `E0705` (a dependency cycle).
+    /// The code: `E0704` (an invalid manifest), `E0705` (a dependency cycle) or `E0232` (C code
+    /// without the `ffi` capability, `mod.caps.2`).
     pub code: &'static str,
     /// The file it is in, as shown in messages.
     pub display: String,
@@ -175,6 +181,7 @@ pub fn load(path: &Path) -> Result<Project, Vec<Problem>> {
                 stub: false,
                 unsafe_ok: false,
                 os_ok: false,
+                ffi_ok: false,
                 c: Vec::new(),
                 version: None,
                 runtime: None,
@@ -292,6 +299,7 @@ impl Loader {
             stub: false,
             unsafe_ok: false,
             os_ok: false,
+            ffi_ok: false,
             c: Vec::new(),
             version: None,
             runtime: None,
@@ -309,9 +317,11 @@ impl Loader {
         this.stub = section.stub;
         this.unsafe_ok = section.unsafe_ok;
         this.os_ok = section.os_ok;
+        this.ffi_ok = section.ffi_ok;
         this.version = section.version;
         this.contracts = contracts(dir);
-        self.project.mods[index as usize].c = self.c_parts(&m, dir);
+        let ffi_ok = self.project.mods[index as usize].ffi_ok;
+        self.project.mods[index as usize].c = self.c_parts(&m, dir, ffi_ok);
         let (src_dir, root) = self.lib_root(&m, dir);
         let exes = self.exes(&m, dir, index);
         self.module_tree(dir, &src_dir, root.as_deref(), &exes, index);
@@ -408,10 +418,12 @@ impl Loader {
             match (p.key.as_str(), &p.value) {
                 ("name", Value::Str(s)) => out.name = s.clone(),
                 ("stub", Value::Bool(b)) => out.stub = *b,
-                // The capabilities the mod may use (`mod.caps.1`); `unsafe` and `os` are checked.
+                // The capabilities the mod may use (`mod.caps.1`); `unsafe`, `os` and `ffi` are
+                // checked.
                 ("capabilities", Value::Array(caps)) => {
                     out.unsafe_ok = caps.iter().any(|c| c == "unsafe");
                     out.os_ok = caps.iter().any(|c| c == "os");
+                    out.ffi_ok = caps.iter().any(|c| c == "ffi");
                 }
                 // Three numbers, as packages are versioned (`1.4.0`).
                 ("version", Value::Str(v))
@@ -458,7 +470,7 @@ impl Loader {
     }
 
     /// `[[c]]`: the mod's C code (`ffi.c.1`), its parts in order.
-    fn c_parts(&mut self, m: &Manifest, dir: &Path) -> Vec<CPart> {
+    fn c_parts(&mut self, m: &Manifest, dir: &Path, ffi_ok: bool) -> Vec<CPart> {
         for t in m.tables {
             let old = (t.name == "c" && !t.array) || t.name == "c.fetch" || t.name == "c.cmake";
             if old {
@@ -487,6 +499,18 @@ impl Loader {
             })
             .collect();
         let (parts, problems) = c::parts(&tables, dir);
+        // C code is foreign code: only a mod with the `ffi` capability has it (`mod.caps.2`).
+        if !ffi_ok && let Some((t, _)) = tables.first() {
+            self.problem(
+                "E0232",
+                m.path,
+                m.text,
+                t.range.clone(),
+                "a mod's C code is foreign code: its manifest lists the `ffi` capability, \
+                 `capabilities = [\"ffi\", \"unsafe\"]` under `[mod]`"
+                    .to_string(),
+            );
+        }
         for (range, why) in problems {
             self.problem("E0704", m.path, m.text, range, why);
         }
