@@ -95,7 +95,9 @@ or two plain numbers. Two different units of it convert first: to the unit a typ
 comparison chain compares all its operands in its finest unit.
 
 **unit.op.mul.1** `*` and `/` multiply and divide units: `f64[m] / f64[s]` is `f64[m/s]`, and
-`2.0 * 3.0[m]` is `6.0[m]`.
+`2.0 * 3.0[m]` is `6.0[m]`. Of a base without built-in arithmetic, the base's own `Mul` or `Div`
+gives the number, whatever its result type: `Fixed<6>[EUR/USD] * Fixed<4>[USD]` is a
+`Fixed<10>[EUR]`.
 
 **unit.op.mul.2** A quotient of two units of one dimension converts to the finer first, and is a
 plain number: `1.0[m] / 5.0[cm]` is `20.0`. A product with no dimension left is a plain number,

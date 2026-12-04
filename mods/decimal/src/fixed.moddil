@@ -184,6 +184,15 @@ impl<const S: int> Sub for Fixed<S> {
     }
 }
 
+/// The exact product, as `mul_exact`: a `Fixed<6>` exchange rate times a `Fixed<4>` amount is a
+/// `Fixed<10>`, and with units, `Fixed<6>[EUR/USD] * Fixed<4>[USD]` is a `Fixed<10>[EUR]`.
+impl<const S: int, const T: int> Mul<Fixed<T>> for Fixed<S> {
+    type Output = Fixed<{ S + T }>;
+    fn mul(self, rhs: Fixed<T>) -> Fixed<{ S + T }> {
+        self.mul_exact(rhs)
+    }
+}
+
 impl<const S: int> Neg for Fixed<S> {
     type Output = Fixed<S>;
     fn neg(self) -> Fixed<S> {

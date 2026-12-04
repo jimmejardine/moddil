@@ -51,6 +51,10 @@ test "money in a fixed-point type keeps its currency" {
     assert(total > a);
     assert(total.value_in::<[USD]>() == Fixed::<2>::from_units(1275));
     let c: Fixed<2>[EUR] = 1.00[EUR];
+    // An exchange rate converts, exactly, at the scale of the two together.
+    let rate: Fixed<6>[EUR / USD] = 0.920000[EUR / USD];
+    let euros: Fixed<8>[EUR] = rate * total;
+    assert(euros.value_in::<[EUR]>() == Fixed::<8>::from_units(1173000000));
     assert(c.value_in::<[EUR]>().units() == 100);
 }
 

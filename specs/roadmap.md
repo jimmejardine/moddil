@@ -294,9 +294,6 @@ way, not checked by the compiler ([`examples/hft-platform.md`](examples/hft-plat
 each)
 - Units in wire contracts across tiers (`units.md`: Across tiers), with P65's data contracts:
   serde writes a quantity as its number today.
-- Exchange rates (`Fixed<6>[EUR/USD] * Fixed<4>[USD]`): a `Fixed` `*` across scales as an
-  operator (`Fixed::mul_exact` gives `Fixed<{S + T}>` now), and generic `Mul`/`Div` on
-  quantities whose base is not a number.
 - Impls of one trait on quantity types that differ only in their unit (`impl T for f64[m]` and
   `for f64[cm]`): units are erased, so generic code is compiled once for both today, and E0406
   refuses them (`unit.impl.1`).

@@ -71,6 +71,9 @@ test "fixed products and quotients name their scale" {
     let both = px.mul_exact(fee);
     let six: Fixed<6> = both;
     check(&six, "25.313750");
+    // `*` is the exact product too.
+    let also: Fixed<6> = px * fee;
+    check(&also, "25.313750");
     let third: Fixed<4> = price("1.00").div(price("3.00"), Round::NearestEven);
     check(&third, "0.3333");
     let up: Fixed<4> = price("2.00").div(price("3.00"), Round::Up);

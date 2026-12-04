@@ -1,0 +1,38 @@
+// covers: unit.op.mul.1
+
+dimension Eur;
+dimension Usd;
+
+unit EUR: Eur;
+unit USD: Usd;
+
+#[derive(Clone, Copy)]
+struct Fx<const S: int> {
+    units: int,
+}
+
+impl<const S: int, const T: int> Mul<Fx<T>> for Fx<S> {
+    type Output = Fx<{ S + T }>;
+    fn mul(self, rhs: Fx<T>) -> Fx<{ S + T }> {
+        Fx { units: self.units * rhs.units }
+    }
+}
+
+impl<const S: int> Div for Fx<S> {
+    type Output = Fx<S>;
+    fn div(self, rhs: Fx<S>) -> Fx<S> {
+        Fx { units: self.units / rhs.units }
+    }
+}
+
+test "a base's own operators multiply and divide its units" {
+    let rate = Fx::<6> { units: 920000 }.with_unit::<[EUR / USD]>();
+    let amount = Fx::<2> { units: 1000 }.with_unit::<[USD]>();
+    let x: Fx<8>[EUR] = rate * amount;
+    x.value_in::<[EUR]>().units  // => 920000000
+    ;
+    let e = Fx::<0> { units: 90 }.with_unit::<[EUR]>();
+    let u = Fx::<0> { units: 3 }.with_unit::<[USD]>();
+    let r: Fx<0>[EUR / USD] = e / u;
+    r.value_in::<[EUR / USD]>().units  // => 30
+}
