@@ -1,0 +1,5 @@
+// covers: mod.use.glob.1
+
+use mod::shapes::*;  //~ E0702
+
+fn main() {}

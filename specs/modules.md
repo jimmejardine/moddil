@@ -112,9 +112,10 @@ use moddil::units::si::prelude::*                     // allowed: a declared pre
   not crates, so Rust's `crate::` is not used, and `crate` is not a keyword; `mod::` matches
   `pub(mod)`, which means visible anywhere in this mod.
 - **`pub use` re-exports** let a mod present a facade over its internal layout.
-- **No glob imports**, with one exception: a mod may declare **one `prelude` module**, which can be
-  imported with `*`. This keeps unit packs and similar vocabularies convenient
-  ([`units.md`: Imports](units.md#imports)) while ordinary code stays local.
+- **No glob imports**, with one exception: a module named **`prelude`**, anywhere in a mod, can be
+  imported with `*`, so each unit pack has its own. This keeps unit packs and similar
+  vocabularies convenient ([`units.md`: Imports](units.md#imports)) while ordinary code stays
+  local.
 - **`self` in an import group.** `use moddil::net::http::{self, Request}`
   imports the module the path names and some of its items; `{self as h}` renames it. `self` is
   named at most once in a group, and only in one ([`tour.md`: Gaps](tour.md#gaps-the-tour-exposed), 6).

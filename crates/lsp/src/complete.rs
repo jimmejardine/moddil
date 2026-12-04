@@ -307,9 +307,15 @@ fn module_names(
         }
     }
     for i in &module.imports {
-        if items.visible(m, i.vis, from)
-            && let Some(def) = items.import_target(m, i, 0)
-        {
+        if !items.visible(m, i.vis, from) {
+            continue;
+        }
+        // A prelude imported whole brings in each of its names (`mod.use.glob.1`).
+        if i.glob {
+            if let Some(p) = items.glob_target(m, i, 0) {
+                out.extend(module_names(db, program, items, p, m));
+            }
+        } else if let Some(def) = items.import_target(m, i, 0) {
             out.push(of_def(db, program, items, &i.name, def));
         }
     }
@@ -346,6 +352,7 @@ fn path_members(items: &ItemTree, from: u32, segs: &[&str]) -> Vec<Completion> {
             }
             for i in &module.imports {
                 if items.visible(m, i.vis, from)
+                    && !i.glob
                     && let Some(def) = items.import_target(m, i, 0)
                 {
                     out.push(short(&i.name, kind_of(def), String::new()));

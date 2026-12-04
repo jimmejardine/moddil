@@ -1,0 +1,3 @@
+//! The `angle` pack whole, for `use units::angle::prelude::*` (`mod.use.glob.1`).
+
+pub use mod::angle::{turn, deg, arcmin, arcsec};

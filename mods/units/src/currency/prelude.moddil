@@ -1,0 +1,3 @@
+//! The `currency` pack whole, for `use units::currency::prelude::*` (`mod.use.glob.1`).
+
+pub use mod::currency::{Usd, Eur, Gbp, Jpy, Chf, Cny, USD, USc, EUR, EURc, GBP, GBp, JPY, CHF, CHFc, CNY, CNYf};

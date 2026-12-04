@@ -129,7 +129,7 @@ and a code never changes meaning.
 | E0802 | A stored closure (`Box<dyn Fn…>`) that captures a local holding a borrow | [expr.closure.stored.1](expressions/closures.md) |
 | E0803 | `escape` with no function to leave: in a stored closure, a `defer` block, an anonymous impl's method, a test or a const | [expr.escape.2](expressions/closures.md) |
 | E0701 | A path or import naming an item its module cannot see | [mod.vis.1](modules.md), [mod.use.1](modules.md) |
-| E0702 | A `use` that names nothing, a glob import, or a declared module | [mod.use.1](modules.md), [mod.tree.1](modules.md) |
+| E0702 | A `use` that names nothing, a glob import of a module not named `prelude`, or a declared module | [mod.use.1](modules.md), [mod.use.glob.1](modules.md), [mod.tree.1](modules.md) |
 | E0703 | An item whose signature names something less visible than itself | [mod.expose.1](modules.md) |
 | E0704 | A manifest that is not as a manifest is, or names files that are not there | [mod.1](modules.md), [mod.tree.1](modules.md) |
 | E0705 | Mods that depend on each other in a cycle | [mod.dep.1](modules.md) |

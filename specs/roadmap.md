@@ -300,7 +300,6 @@ each)
 - Exchange rates (`Fixed<6>[EUR/USD] * Fixed<4>[USD]`): a `Fixed` `*` across scales as an
   operator (`Fixed::mul_exact` gives `Fixed<{S + T}>` now), and generic `Mul`/`Div` on
   quantities whose base is not a number.
-- Unit packs' preludes (`use moddil::units::si::prelude::*`).
 - Impls on quantity types.
 - A dimension bound on a unit parameter (`fn f<U: Length>`).
 - `parse_quantity` of `f32`, the sized integers and `Fixed`; the unit name in plain `{x}`.

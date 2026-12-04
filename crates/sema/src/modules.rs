@@ -55,6 +55,11 @@ impl ItemTree {
     }
 
     fn member_depth(&self, m: u32, name: &str, from: u32, depth: u32) -> Member {
+        self.member_globs(m, name, from, depth, true)
+    }
+
+    /// What `name` is in module `m`, and through its glob imports if `globs`.
+    fn member_globs(&self, m: u32, name: &str, from: u32, depth: u32, globs: bool) -> Member {
         let module = &self.modules[m as usize];
         if let Some(e) = module.items.get(name) {
             return if self.visible(m, e.vis, from) {
@@ -68,7 +73,7 @@ impl ItemTree {
         if let Some(&c) = module.children.get(name) {
             return Member::Found(Def::Module(c));
         }
-        if let Some(i) = module.imports.iter().find(|i| i.name == name) {
+        if let Some(i) = module.imports.iter().find(|i| i.name == name && !i.glob) {
             let Some(def) = self.import_target(m, i, depth) else {
                 return Member::Missing;
             };
@@ -78,7 +83,58 @@ impl ItemTree {
                 Member::Hidden(def)
             };
         }
+        // Then the names of the preludes it imports whole (`mod.use.glob.1`), each as this
+        // module sees it.
+        for i in module.imports.iter().filter(|i| i.glob && globs) {
+            let Some(p) = self.glob_target(m, i, depth) else {
+                continue;
+            };
+            if let Member::Found(def) = self.member_depth(p, name, m, depth + 1) {
+                return if self.visible(m, i.vis, from) {
+                    Member::Found(def)
+                } else {
+                    Member::Hidden(def)
+                };
+            }
+        }
         Member::Missing
+    }
+
+    /// The module glob import `i` of module `m` names (`mod.use.glob.1`). Its first segment is
+    /// looked up without the module's globs, so looking up a name through them does not look
+    /// through them again.
+    pub fn glob_target(&self, m: u32, i: &crate::items::Import, depth: u32) -> Option<u32> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        let segs: Vec<&str> = i.path.iter().map(|(s, _)| s.as_str()).collect();
+        let (&first, rest) = segs.split_first()?;
+        let mod_def = self.mods.get(self.mod_of(m) as usize);
+        let mut def = match first {
+            "mod" => Def::Module(mod_def?.root),
+            "self" => Def::Module(m),
+            name => match self.member_globs(m, name, m, depth + 1, false) {
+                Member::Found(d) => d,
+                _ => match mod_def.and_then(|d| d.deps.get(name)) {
+                    Some(&d) => Def::Module(self.mods[d as usize].root),
+                    None => match self.member_depth(PRELUDE_MODULE, name, m, depth + 1) {
+                        Member::Found(d) => d,
+                        _ => return None,
+                    },
+                },
+            },
+        };
+        for seg in rest {
+            let Def::Module(p) = def else { return None };
+            def = match self.member_depth(p, seg, m, depth + 1) {
+                Member::Found(d) => d,
+                _ => return None,
+            };
+        }
+        match def {
+            Def::Module(p) => Some(p),
+            _ => None,
+        }
     }
 
     /// What import `i` of module `m` names, if it resolves.

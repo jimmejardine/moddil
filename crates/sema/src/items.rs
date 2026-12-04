@@ -128,6 +128,9 @@ pub struct Import {
     pub vis: Vis,
     /// Where the imported name is written.
     pub range: TextRange,
+    /// Whether it is a glob import of a prelude module (`use a::prelude::*`, `mod.use.glob.1`),
+    /// which brings in each name the module has; its `name` is then `*`.
+    pub glob: bool,
 }
 
 /// A module: a file of a mod, or a directory of them, or the prelude.

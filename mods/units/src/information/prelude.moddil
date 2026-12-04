@@ -1,0 +1,3 @@
+//! The `information` pack whole, for `use units::information::prelude::*` (`mod.use.glob.1`).
+
+pub use mod::information::{Information, bit, B, kB, MB, GB, TB, KiB, MiB, GiB, TiB};

@@ -1,0 +1,14 @@
+// covers: mod.use.glob.1
+
+use mod::shapes::prelude::*;
+
+fn area(s: &Square) -> int {
+    s.side * 10
+}
+
+test "a prelude imported whole brings in its names" {
+    let s = Square { side: 3 };
+    shapes::area(&s)  // => 9
+    ;
+    area(&s)  // => 30
+}

@@ -507,7 +507,11 @@ impl Collector<'_> {
         self.reporter.report(src, None, ds);
         for i in out {
             let m = &self.tree.modules[self.module as usize];
-            let first = m.imports.iter().find(|x| x.name == i.name).map(|x| x.range);
+            let first = m
+                .imports
+                .iter()
+                .find(|x| x.name == i.name && !i.glob)
+                .map(|x| x.range);
             if let Some(first) = first {
                 self.reporter.report(
                     src,
@@ -1205,6 +1209,7 @@ fn use_tree(
                     path: path.clone(),
                     vis,
                     range,
+                    glob: false,
                 });
                 continue;
             }
@@ -1213,11 +1218,22 @@ fn use_tree(
         return;
     }
     if let Some(star) = tree.token(K::STAR) {
-        ds.push(Diagnostic::error(
-            Code::E0702,
-            star.text_range(),
-            "imports name what they bring in: `use x::*` is only for a mod's declared prelude",
-        ));
+        // Only a prelude module is imported whole (`mod.use.glob.1`).
+        if path.last().is_some_and(|(n, _)| n == "prelude") {
+            out.push(Import {
+                name: "*".to_string(),
+                path,
+                vis,
+                range: star.text_range(),
+                glob: true,
+            });
+        } else {
+            ds.push(Diagnostic::error(
+                Code::E0702,
+                star.text_range(),
+                "imports name what they bring in: `use x::*` is only for a module named `prelude`",
+            ));
+        }
         return;
     }
     let (name, range) = match tree.child(K::NAME).and_then(ast::Name::cast) {
@@ -1240,6 +1256,7 @@ fn use_tree(
         path,
         vis,
         range,
+        glob: false,
     });
 }
 

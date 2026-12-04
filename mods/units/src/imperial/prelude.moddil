@@ -1,0 +1,3 @@
+//! The `imperial` pack whole, for `use units::imperial::prelude::*` (`mod.use.glob.1`).
+
+pub use mod::imperial::{inch, ft, yd, mi, oz, lb, st, mph, degR, degF, gal, qt, pt, fl_oz, lbf, psi};

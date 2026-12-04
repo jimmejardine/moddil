@@ -534,6 +534,11 @@ impl Program {
     }
 
     fn member(&self, module: usize, name: &str, depth: u32) -> Option<Def> {
+        self.member_globs(module, name, depth, true)
+    }
+
+    /// What `name` is in `module`, and through its glob imports if `globs`.
+    fn member_globs(&self, module: usize, name: &str, depth: u32, globs: bool) -> Option<Def> {
         let m = &self.modules[module];
         if let Some(d) = m.names.get(name) {
             return Some(d.clone());
@@ -549,7 +554,40 @@ impl Program {
                 _ => None,
             };
         }
-        m.children.get(name).map(|&c| Def::Module(c))
+        if let Some(&c) = m.children.get(name) {
+            return Some(Def::Module(c));
+        }
+        // A prelude imported whole (`mod.use.glob.1`): its path's first segment is looked up
+        // without the globs, so a lookup through them does not look through them again.
+        if depth < 32 && globs {
+            for (_, path) in m.imports.iter().filter(|(n, _)| n == "*") {
+                let Some((first, rest)) = path.split_first() else {
+                    continue;
+                };
+                let here = self.modules[module].mod_;
+                let start = match first.as_str() {
+                    "mod" => Some(Def::Module(self.mods[here].root)),
+                    "self" => Some(Def::Module(module)),
+                    f => self
+                        .member_globs(module, f, depth + 1, false)
+                        .or_else(|| self.mods[here].root_of_dep(f, &self.mods).map(Def::Module))
+                        .or_else(|| self.member(PRELUDE_MODULE, f, depth + 1)),
+                };
+                let mut def = start;
+                for seg in rest {
+                    def = match def {
+                        Some(Def::Module(p)) => self.member(p, seg, depth + 1),
+                        _ => None,
+                    };
+                }
+                if let Some(Def::Module(p)) = def
+                    && let Some(d) = self.member(p, name, depth + 1)
+                {
+                    return Some(d);
+                }
+            }
+        }
+        None
     }
 
     /// What the leading segments of `path`, in `module`, name, and how many they are: modules,
@@ -1421,6 +1459,11 @@ fn use_tree(tree: &SyntaxNode, prefix: &[String], out: &mut Vec<(String, Vec<Str
         for sub in list.children().filter(|c| c.kind() == K::USE_TREE) {
             use_tree(&sub, &path, out);
         }
+        return;
+    }
+    // `use a::prelude::*` (`mod.use.glob.1`).
+    if tree.token(K::STAR).is_some() {
+        out.push(("*".to_string(), path));
         return;
     }
     let name = tree

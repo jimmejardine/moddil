@@ -177,9 +177,9 @@ Unit names are imported like types:
 use moddil::units::si::{m, cm, mm, s, ms};
 ```
 
-A whole unit pack is meant to be importable through its declared prelude
+A whole unit pack is importable through its prelude module
 (`use moddil::units::si::prelude::*`), the one glob import allowed
-([`modules.md`: Imports](modules.md#imports)); not built yet.
+([`modules.md`: Imports](modules.md#imports)).
 
 ## Across tiers
 

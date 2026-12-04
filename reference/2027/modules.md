@@ -56,7 +56,14 @@ last segment's name, and `use path as name;` under `name`; `use a::{b, c as d};`
 and `self` among them (`use a::{self, b}`, `{self as h}`) the module `a` itself (**mod.use.self.1**).
 The path must name something the module can see (E0702 if it names nothing, E0701 if it is not
 visible). An import is private to its module unless it is `pub use` or `pub(mod) use`, which
-re-exports it. There are no glob imports: `use x::*` is an error (E0702).
+re-exports it. A glob import, `use x::*`, is only of a module named `prelude`
+(**mod.use.glob.1**); of anything else it is an error (E0702).
+
+**mod.use.glob.1** `use a::prelude::*;` imports each name the module `a::prelude` gives the
+importing module, as if each were imported by name; a pack of names, such as a unit pack's units,
+is meant to be imported so. A name the module declares or imports by name comes first, and a
+`pub use` of a glob re-exports its names. A glob of a path that is not a module names nothing
+(E0702).
 
 **mod.use.self.1** `self` in an import group stands for the path before the group: `use a::b::{self,
 C};` imports the module `a::b` as `b` and its item `C`; `self as h` imports it as `h`. It is

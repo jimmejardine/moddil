@@ -18,6 +18,16 @@ pub(crate) fn imports(tree: &ItemTree) -> Vec<Found> {
             let segs: Vec<&str> = i.path.iter().map(|(s, _)| s.as_str()).collect();
             let at = |k: usize| i.path.get(k).map_or(i.range, |(_, r)| *r);
             let d = match tree.path(m as u32, &segs, false) {
+                // A glob imports a module's names (`mod.use.glob.1`).
+                Ok((Def::Module(_), n)) if n == segs.len() => continue,
+                Ok((def, n)) if n == segs.len() && i.glob => Diagnostic::error(
+                    Code::E0702,
+                    at(n - 1),
+                    format!(
+                        "`{}` is not a module, so `*` imports nothing from it",
+                        tree.def_name(def)
+                    ),
+                ),
                 Ok((_, n)) if n == segs.len() => continue,
                 Ok((Def::Adt(a), n))
                     if n + 1 == segs.len() && tree.adts[a as usize].variant(segs[n]).is_some() =>
