@@ -72,3 +72,11 @@ test "a compound assignment keeps the left's unit" {
     x += 50.0[cm];
     x  // => 1.5
 }
+
+fn in_km(x: f64[km]) -> f64[km] {
+    x
+}
+
+test "a sum takes the unit its parameter wants before adding" {
+    in_km(0.1[km] + 0.1[m]).value_in::<[km]>()  // => 0.10010000000000001
+}

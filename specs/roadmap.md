@@ -293,8 +293,6 @@ each)
   refuses them (`unit.impl.1`).
 - The unit name in plain `{x}` of a quantity: `unit.trait.1` writes the number alone today, and
   writing the unit too changes what every quantity's `Display` gives (a decision).
-- The reference interpreter gives a sum the unit a type wants only at a `let`; elsewhere it adds in
-  the finer unit and converts after, which a float may round differently from compiled code.
 - Hashiverse's durations and sizes (`500[ms]`, `64[MiB]`) as quantities.
 
 **P62. `Simd`** ([`performance.md`](performance.md); XL), beyond `reference/2027/simd.md`:

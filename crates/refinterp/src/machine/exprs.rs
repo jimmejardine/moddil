@@ -1255,7 +1255,9 @@ impl Machine<'_> {
                 let b = self.eval(&r)?;
                 // A refined value's operators are its base's (`refine.base.1`).
                 let (a, b) = (self.read_through(a).plain(), self.read_through(b).plain());
-                // Quantities (`unit.op.*`), in the unit a type gives a sum, if it does.
+                // Quantities (`unit.op.*`), in the unit a type gives a sum, if it does: a
+                // `let`'s, or wherever the sum is used, a parameter's, a field's or a result's
+                // (`unit.op.add.1`).
                 if matches!(a, Value::Quantity(..)) || matches!(b, Value::Quantity(..)) {
                     let target = match self.sum_unit.take() {
                         Some((at, u)) if at == range => Some((u, false)),
@@ -1264,6 +1266,13 @@ impl Machine<'_> {
                             None
                         }
                     };
+                    let target = target.or_else(|| {
+                        matches!(k, K::PLUS | K::MINUS)
+                            .then(|| self.context_type(node))
+                            .flatten()
+                            .and_then(|(t, _)| self.type_unit(&t))
+                            .map(|(_, u)| (u, false))
+                    });
                     return self.quantity_arith(k, op.text(), a, b, target, range);
                 }
                 // Numbers of a sized type, and the literals that meet them (`num.ops.1`).
