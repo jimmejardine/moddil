@@ -107,7 +107,9 @@ used. It crosses as its value does (`Untrusted::new(v)` to send one), and its va
 only by validating it: `refine::<R>()` makes it an `R` through `R`'s refinement, and
 `check(valid, reason)` gives it if `valid` holds; either fails with `remote::Rejected`, which
 crosses back to the caller as the operation's error. An `Untrusted<String>` decodes; others are
-sent but not yet decoded.
+sent but not yet decoded. What a `client` or `peer` component sends is checked before it is used:
+its call through another component's client to an operation that takes an argument other than
+as an `Untrusted<T>` or as a refined type, which decoding checks, is an error (E0711).
 
 **dist.trust.2** A `Secret<T>` ([Secrets](secrets.md)) is never sent to a `client`: between
 components other than `client`s it crosses as its value does (a `Secret<String>` decodes). A `client` component's call

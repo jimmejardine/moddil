@@ -1,6 +1,6 @@
 #![component(client)]
 
-// covers: dist.trust.2
+// covers: dist.trust.1, dist.trust.2
 
 use remote::{Remote, RemoteError};
 
@@ -10,6 +10,11 @@ pub fn shown() -> int with Remote, suspend, fail(RemoteError) {
     let profile = mod::api::client().profile(1)?;  //~ E0710
     let name = mod::api::client().name(1)?;
     name.len()
+}
+
+// What a client sends is taken as `Untrusted` or as a refined type, which decoding checks.
+pub fn renamed() -> int with Remote, suspend, fail(RemoteError) {
+    mod::api::client().rename("x".to_string(), 1)?  //~ E0711
 }
 
 // A secret has no `Display`.

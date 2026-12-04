@@ -2,16 +2,16 @@
 
 // covers: dist.client.1
 
-use mod::api::NotFound;
+use mod::api::{Key, NotFound};
 use remote::{Remote, RemoteError};
 
 /// A call to the server: through its client, so it is a `Remote` effect.
-pub fn total(n: int) -> int with Remote, suspend, fail(RemoteError) {
+pub fn total(n: Key) -> int with Remote, suspend, fail(RemoteError) {
     mod::api::client().lookup(n)?
 }
 
 /// An operation's own error comes back typed.
-pub fn found(n: int) -> String with Remote, suspend, fail(RemoteError) {
+pub fn found(n: Key) -> String with Remote, suspend, fail(RemoteError) {
     try { fmt"{n}: {mod::api::client().checked(n)?}" } catch {
         NotFound(e) => fmt"not found: {e.key}",
     }

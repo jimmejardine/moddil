@@ -24,6 +24,7 @@ impl Checker<'_> {
         let callee = &self.items.fns[func as usize];
         if callee.component_code {
             self.secret_to_client(here, func, range);
+            self.untrusted_from_caller(here, func, range);
             return;
         }
         if !callee.src.is_file() {
@@ -79,6 +80,54 @@ impl Checker<'_> {
             format!(
                 "`{name}` gives a `Secret`, which never crosses to a `client` component, and \
                  `{client}` is one"
+            ),
+        );
+    }
+
+    /// A `client` or `peer` component's call through another component's client to an
+    /// operation that takes an argument other than as `remote::Untrusted<T>` or a refined type,
+    /// which decoding checks (`dist.trust.1`): E0711, for the first such parameter.
+    fn untrusted_from_caller(&mut self, here: u32, func: u32, range: TextRange) {
+        use super::placement::component_of;
+        let callee = &self.items.fns[func as usize];
+        let (Some((mine, placement)), Some((theirs, _))) = (
+            component_of(self.items, here),
+            component_of(self.items, callee.module),
+        ) else {
+            return;
+        };
+        if mine == theirs || !matches!(placement, Placement::Client | Placement::Peer) {
+            return;
+        }
+        let trusted = |t: &Ty| match t {
+            Ty::Refined(..) => true,
+            Ty::Adt(a, ..) => self.items.adts[*a as usize].name == "Untrusted",
+            _ => false,
+        };
+        // The client's method takes `&self` first, then the operation's parameters.
+        let Some(p) = callee
+            .params
+            .iter()
+            .skip(usize::from(callee.self_kind.is_some()))
+            .find(|p| !trusted(&p.ty))
+        else {
+            return;
+        };
+        let (name, param, ty) = (
+            callee.name.clone(),
+            p.name.clone().unwrap_or_default(),
+            p.ty.clone(),
+        );
+        let caller = self.items.modules[mine as usize].path.join("::");
+        let shown = self.show(&ty);
+        self.report(
+            Code::E0711,
+            range,
+            format!(
+                "`{caller}` is a `{}` component, which the others do not trust, and `{name}` \
+                 takes `{param}` as `{shown}`: take it as `remote::Untrusted<{shown}>`, or as a \
+                 refined type, which decoding checks",
+                placement.name()
             ),
         );
     }

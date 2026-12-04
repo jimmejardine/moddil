@@ -1,0 +1,25 @@
+// covers: refine.1
+
+/// A key from -1000 to 1000.
+type Key = int where -1000 <= self && self <= 1000;
+
+/// A temperature in degrees, above absolute zero.
+type Celsius = f64 where self > -273.15;
+
+fn negative(key: Key) -> bool {
+    key < 0
+}
+
+test "a refined value compares and negates as its base type does" {
+    let k: Key = -1;
+    negative(k)  // => true
+    ;
+    k < 0  // => true
+    ;
+    -k  // => 1
+    ;
+    let t: Celsius = -40.0;
+    t < 0.0  // => true
+    ;
+    -t  // => 40.0
+}

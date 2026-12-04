@@ -11,11 +11,14 @@ pub struct NotFound {
     pub key: int,
 }
 
-pub fn lookup(key: int) -> int with db: Db {
+/// A key a client may ask for: decoding checks it (`dist.trust.1`).
+pub type Key = int where -1000 <= self && self <= 1000;
+
+pub fn lookup(key: Key) -> int with db: Db {
     db.get(key)
 }
 
-pub fn checked(key: int) -> int with db: Db, fail(NotFound) {
+pub fn checked(key: Key) -> int with db: Db, fail(NotFound) {
     if key < 0 {
         fail(NotFound { key });
     }

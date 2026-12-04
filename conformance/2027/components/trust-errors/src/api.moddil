@@ -1,8 +1,16 @@
 #![component(server)]
 
-// covers: dist.trust.2
+// covers: dist.trust.1, dist.trust.2
 
 use serde::{Deserialize, Serialize};
+
+/// A number a client may send: decoding checks it.
+pub type Small = int where 0 <= self && self < 100;
+
+/// Renames a profile: it takes the name as it comes, trusting it.
+pub fn rename(name: String, n: Small) -> int {
+    n
+}
 
 /// A profile, with a secret in it.
 #[derive(Serialize, Deserialize)]
@@ -11,14 +19,14 @@ pub struct Profile {
     pub token: Secret<String>,
 }
 
-pub fn key(n: int) -> Secret<String> {
+pub fn key(n: Small) -> Secret<String> {
     Secret::new(fmt"key-{n}")
 }
 
-pub fn profile(n: int) -> Profile {
+pub fn profile(n: Small) -> Profile {
     Profile { name: "ann".to_string(), token: Secret::new("t".to_string()) }
 }
 
-pub fn name(n: int) -> String {
+pub fn name(n: Small) -> String {
     "ann".to_string()
 }

@@ -375,11 +375,13 @@ padding).
 **P88. The distributed example** (`examples/`; M): a client, an API and a worker as components,
 its tests run in CI under every topology mode.
 
-**P91. Trust, checked** (`crates/sema`, `crates/refinterp`, `mods/remote`; M): an operation a
-`client` or `peer` component calls taking a value it has not been given as `Untrusted` (or as a
-refined type, which decoding checks) is an error (`dist.trust.1`); and `Untrusted<T>` and
-`Secret<T>` decoding for any `Deserialize` `T`, not only `String`, once the
-reference interpreter binds an impl's type parameters in a function with no `self`.
+**P91. Untrusted and secret values of any type** (`mods/remote`, `crates/refinterp`; M):
+`Untrusted<T>` and `Secret<T>` decoding for any `Deserialize` `T`, not only `String`
+(`dist.trust.1`, `dist.trust.2`). The impls are generic on the other runners, but the reference
+interpreter knows a value's type without its arguments (`Untrusted<int>` as `Untrusted`), so in
+`impl<T: Deserialize> Deserialize for Untrusted<T>` it cannot tell what `T::deserialize` is: its
+types need their arguments first. serde's `Option<T>` decoding (`dist.contract.2`) waits on the
+same for a member that is present.
 
 **P98. Per-target code, further** (`crates/syntax`, `crates/mir`, `crates/interp`; M). A const's
 value per target (it is the host's: a const block or item under `if const` evaluated once per

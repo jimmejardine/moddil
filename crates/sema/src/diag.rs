@@ -365,6 +365,9 @@ codes! {
     /// A `client` component calling an operation whose result or errors carry a `Secret`
     /// (`dist.trust.2`).
     E0710 = "secret sent to a client",
+    /// A `client` or `peer` component calling an operation that takes an argument other than as
+    /// `Untrusted` or a refined type (`dist.trust.1`).
+    E0711 = "untrusted value taken as trusted",
     /// A `match` arm no value can reach.
     W0201 = "unreachable pattern",
     /// A struct's or enum's field of an odd-width integer outside a packed struct

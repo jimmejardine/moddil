@@ -3201,6 +3201,15 @@ impl<M: Module> Lower<'_, '_, '_, M> {
 
     // ----- operands --------------------------------------------------------------------------
 
+    /// The type of `o` as arithmetic and comparisons see it: a refined type as its base, so a
+    /// refined integer compares as signed (`refine.1`).
+    fn number_ty(&mut self, o: &Operand) -> Result<Ty, String> {
+        Ok(match self.operand_ty(o)? {
+            t @ Ty::Refined(..) => self.c.items.base(&t),
+            t => t,
+        })
+    }
+
     fn operand_ty(&mut self, o: &Operand) -> Result<Ty, String> {
         Ok(match o {
             Operand::Copy(p) | Operand::Move(p) => self.place(p)?.ty,
@@ -4063,7 +4072,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
     fn scalar_rvalue(&mut self, r: &Rvalue) -> Result<Option<ir::Value>, String> {
         Ok(Some(match r {
             Rvalue::Unary(op, a) => {
-                let ty = self.operand_ty(a)?;
+                let ty = self.number_ty(a)?;
                 let v = self.value(a)?;
                 match (op, &ty) {
                     // A 16-bit float's sign is its top bit.
@@ -4102,7 +4111,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 self.b.ins().icmp_imm_s(cc, c, 0)
             }
             Rvalue::Binary(op, a, b) => {
-                let ty = self.operand_ty(a)?;
+                let ty = self.number_ty(a)?;
                 let (x, y) = (self.value(a)?, self.value(b)?);
                 let r = self.binary(*op, &ty, x, y)?;
                 // Wrapped at an odd width (`num.wrap.1`).
@@ -4113,12 +4122,12 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 }
             }
             Rvalue::Overflows(op, a, b) => {
-                let ty = self.operand_ty(a)?;
+                let ty = self.number_ty(a)?;
                 let (x, y) = (self.value(a)?, self.value(b)?);
                 self.overflows(*op, &ty, x, y)?
             }
             Rvalue::NegOverflows(a) => {
-                let ty = self.operand_ty(a)?;
+                let ty = self.number_ty(a)?;
                 let v = self.value(a)?;
                 if signed(&ty) {
                     let min = self.min(&ty)?;

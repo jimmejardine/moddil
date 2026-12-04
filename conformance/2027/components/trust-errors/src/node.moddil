@@ -1,0 +1,10 @@
+#![component(peer)]
+
+// covers: dist.trust.1
+
+use remote::{Remote, RemoteError};
+
+// A peer is trusted no more than a client is.
+fn renamed() -> int with Remote, suspend, fail(RemoteError) {
+    mod::api::client().rename("x".to_string(), 1)?  //~ E0711
+}
