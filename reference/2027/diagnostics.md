@@ -123,7 +123,7 @@ and a code never changes meaning.
 | E0610 | A task spawned into a scope opened outside a `with` whose handler it uses, or outside the `with Alloc` block it is started in | [task.with.1](concurrency.md), [alloc.task.2](alloc.md) |
 | E0611 | A runtime installed other than by `main`'s outermost `with`, once | [task.runtime.1](concurrency.md) |
 | E0612 | `Alloc` named in a signature | [alloc.ambient.1](alloc.md) |
-| E0613 | In a `with Alloc` block, a need met by a trait's handler installed outside it | [alloc.handler.1](alloc.md) |
+| E0613 | In a `with Alloc` block, a need met by a trait's handler installed outside it, of a trait that does not promise `KeepsNothing` | [alloc.handler.1](alloc.md), [alloc.handler.2](alloc.md) |
 | E0609 | A handler's effect in the bound of a closure parameter, or in a stored or returned closure's type: a closure's needs are met where it is written | [expr.closure.effects.2](expressions/closures.md), [expr.closure.stored.1](expressions/closures.md), [expr.closure.result.1](expressions/closures.md) |
 | E0801 | A closure whose kind is weaker than a bound needs, or an anonymous impl's method that changes what it owns without `&mut self`, or moves it out | [expr.closure.param.1](expressions/closures.md), [expr.anon-impl.2](expressions/closures.md) |
 | E0802 | A stored closure (`Box<dyn Fn…>`) that captures a local holding a borrow | [expr.closure.stored.1](expressions/closures.md) |

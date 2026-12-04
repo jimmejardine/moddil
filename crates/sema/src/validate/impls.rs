@@ -58,6 +58,27 @@ pub(crate) fn check_impls(tree: &ItemTree) -> Vec<Found> {
             );
             continue;
         }
+        // A handler's promise to keep nothing past a call is not checked: implementing it is
+        // unsafe code (`alloc.handler.2`).
+        if let Some(tr) = &imp.trait_ref
+            && tree.lang("KeepsNothing") == Some(tr.trait_)
+            && imp.src != Src::Prelude
+            && !tree
+                .mods
+                .get(tree.mod_of(imp.module) as usize)
+                .is_none_or(|m| m.unsafe_ok)
+        {
+            push(
+                &mut found,
+                Diagnostic::error(
+                    Code::E0219,
+                    imp.range,
+                    "`KeepsNothing` promises, unchecked, that a handler keeps nothing it is given \
+                     or allocates past a call, so it is implemented only in a mod whose manifest \
+                     lists the `unsafe` capability: `capabilities = [\"unsafe\"]` under `[mod]`",
+                ),
+            );
+        }
         // An allocator gives memory compiled code writes to: implementing one is unsafe code
         // (`alloc.trait.1`).
         if let Some(tr) = &imp.trait_ref

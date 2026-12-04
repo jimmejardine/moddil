@@ -1,4 +1,4 @@
-// covers: alloc.trait.1, alloc.with.1, alloc.make.1, alloc.keep.1, alloc.task.1, alloc.self.1, alloc.system.1, alloc.oom.1, alloc.resize.1
+// covers: alloc.trait.1, alloc.with.1, alloc.make.1, alloc.keep.1, alloc.task.1, alloc.self.1, alloc.system.1, alloc.oom.1, alloc.resize.1, alloc.handler.2
 
 use core::atomic::{self, Ordering};
 use core::cell::UnsafeCell;
@@ -243,4 +243,37 @@ test "an element takes what its layout does, its fields reordered" {
     ;
     // Ten of 16 bytes (`b`, then `a` and `c`), and at most a header: not ten of 24, in order.
     atomic::load(l.size.get(), Ordering::SeqCst) < 200  // => true
+}
+
+/// A handler that keeps a sum, a number: nothing it is given or allocates outlives a call.
+trait Tally: KeepsNothing {
+    fn add(&self, n: int);
+}
+
+struct Sum {
+    total: UnsafeCell<int>,
+}
+
+impl KeepsNothing for Sum {}
+
+impl Tally for Sum {
+    fn add(&self, n: int) {
+        atomic::fetch_add(self.total.get(), n, Ordering::SeqCst);
+    }
+}
+
+fn tally_len(v: &Vec<int>) with tally: Tally {
+    tally.add(v.len())
+}
+
+test "a handler that keeps nothing serves a block with its own allocator" {
+    let s = Sum { total: UnsafeCell::new(0) };
+    let c = Counting::new();
+    with Tally = &s {
+        with Alloc = &c {
+            let v: Vec<int> = [1, 2, 3];
+            tally_len(&v);
+        }
+    }
+    atomic::load(s.total.get(), Ordering::SeqCst)  // => 3
 }

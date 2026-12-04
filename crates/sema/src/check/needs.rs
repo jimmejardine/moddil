@@ -405,12 +405,19 @@ impl Checker<'_> {
                 if let Some(at) = n.installs.iter().rposition(|(_, _, x)| *x == t) {
                     let (w, k, _) = n.installs[at];
                     // A trait's handler from outside an allocator's block could keep what the
-                    // block allocates, past the block (`alloc.handler.1`).
+                    // block allocates, past the block (`alloc.handler.1`), unless its trait
+                    // promises it keeps nothing (`alloc.handler.2`).
                     let alloc = self.items.lang("Alloc");
                     let inside_alloc = n.installs[at + 1..]
                         .iter()
                         .any(|(_, _, x)| matches!(x, Ty::Dyn(tr, _) if Some(tr.trait_) == alloc));
-                    if inside_alloc && matches!(t, Ty::Dyn(..)) {
+                    let keeps_nothing = match (&t, self.items.lang("KeepsNothing")) {
+                        (Ty::Dyn(tr, _), Some(k)) => {
+                            self.items.supertraits_of(tr.trait_).contains(&k)
+                        }
+                        _ => false,
+                    };
+                    if inside_alloc && matches!(t, Ty::Dyn(..)) && !keeps_nothing {
                         let name = show_effect(&t);
                         self.report(
                             Code::E0613,
@@ -418,7 +425,9 @@ impl Checker<'_> {
                             format!(
                                 "this call uses the `{name}` handler installed outside the \
                                  `with Alloc` around it, which could keep memory the block's \
-                                 allocator gives past the block: install `{name}` inside it"
+                                 allocator gives past the block: install `{name}` inside it, \
+                                 or have its trait promise it keeps nothing \
+                                 (`trait {name}: KeepsNothing`)"
                             ),
                         );
                     }

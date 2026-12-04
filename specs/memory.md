@@ -371,7 +371,8 @@ with Alloc = &frame {
   given a value that may hold the block's memory: the caller could not see that it now depends
   on the arena. Change it outside the block, or build the value inside and return it.
 - **Handlers and tasks.** A trait's handler installed outside the block cannot be used in it,
-  since it could keep what the block allocates; a task started in the block allocates from the
+  since it could keep what the block allocates, unless its trait promises it keeps nothing
+  (`trait Log: KeepsNothing`, unsafe to implement as the promise is unchecked); a task started in the block allocates from the
   arena too, so its scope is opened inside the block. Implementing `Alloc` is unsafe code: an
   allocator gives memory the program writes to.
 - **`#[no_alloc]` is unchanged.** It forbids any call into an allocator, whichever one is in scope

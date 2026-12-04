@@ -1,4 +1,4 @@
-// covers: alloc.ambient.1, alloc.handler.1, alloc.task.2
+// covers: alloc.ambient.1, alloc.handler.1, alloc.handler.2, alloc.task.2
 
 /// An allocator that takes its memory from the default.
 struct Pool;
@@ -66,5 +66,30 @@ fn spawned_in() {
                 v.len()
             });
         });
+    }
+}
+
+trait Tally: KeepsNothing {
+    fn add(&self, n: int);
+}
+
+fn count(n: int) with tally: Tally {
+    tally.add(n)
+}
+
+struct Ignore;
+
+impl KeepsNothing for Ignore {}
+
+impl Tally for Ignore {
+    fn add(&self, n: int) {}
+}
+
+fn outer_promising_handler() {
+    with Tally = Ignore {
+        with Alloc = Pool {
+            let v: Vec<int> = [1, 2];
+            count(v.len());
+        }
     }
 }

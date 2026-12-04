@@ -76,3 +76,9 @@ the caller lent cannot be such a place (E0317).
 
 **alloc.handler.1** In a `with Alloc` block, a need is not met by a trait's handler installed
 outside the block (E0613): the handler could keep what the block allocates past it.
+
+**alloc.handler.2** A trait with the prelude's `KeepsNothing` as a supertrait (`trait Log:
+KeepsNothing`) promises its handlers keep nothing past a call, neither what they are given nor
+what they allocate in it, so a handler of it installed outside a `with Alloc` block meets needs
+in it. The promise is not checked: `KeepsNothing` is implemented, by each handler's type, only in
+a mod with the `unsafe` capability (E0219).

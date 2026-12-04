@@ -83,8 +83,6 @@ runners; M each)
 - Running out of room: growth traps today (`alloc.oom.1`); in freestanding profiles it should fail
   with `OutOfMemory` to the caller (`freestanding.md`).
 - A bound for "holds no borrow", so `Scratch::scope` can return a value made outside the arena.
-- A trait's handler from outside a `with Alloc` block (E0613) allowed when its trait promises not
-  to keep what it is given (a marker trait).
 - The header: in a program that installs an allocator anywhere, every allocation carries one,
   the default's included; a table of the arenas' address ranges would spare the default ones.
   Which table is a decision: one entry per allocation an installed allocator makes (a locked

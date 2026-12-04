@@ -17,6 +17,12 @@ trait Alloc {
     }
 }
 
+// A promise that a trait's handlers keep nothing past a call (`alloc.handler.2`): neither what
+// they are given nor what they allocate in it. A handler of a trait that has it as a supertrait,
+// `trait Log: KeepsNothing`, may be installed outside a `with Alloc` block and used in it. The
+// promise is not checked, so implementing it is unsafe code.
+trait KeepsNothing {}
+
 // An allocator with no room left (`alloc.oom.1`).
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct OutOfMemory;
