@@ -280,14 +280,18 @@ pub(crate) fn overlap(tree: &ItemTree) -> Vec<Found> {
             let mut s = Solver::new(tree, &[]);
             let xa = s.fresh_n(a.generics.params.len());
             let xb = s.fresh_n(b.generics.params.len());
-            let mut overlaps = s.unify(&a.self_ty.subst(&xa), &b.self_ty.subst(&xb));
+            // Units are erased (`unit.erase.1`), so impls on quantity types of one base overlap
+            // whatever their units (`unit.impl.1`).
+            let (ea, eb) = (a.self_ty.erase_units(), b.self_ty.erase_units());
+            let units = ea != a.self_ty || eb != b.self_ty;
+            let mut overlaps = s.unify(&ea.subst(&xa), &eb.subst(&xb));
             if let (Some(x), Some(y)) = (&a.trait_ref, &b.trait_ref) {
                 overlaps &= x
                     .subst(&xa)
                     .args
                     .iter()
                     .zip(y.subst(&xb).args.iter())
-                    .all(|(p, q)| s.unify(p, q));
+                    .all(|(p, q)| s.unify(&p.erase_units(), &q.erase_units()));
             }
             // Bounds rule a type out: `impl<I: Iterator> IntoIterator for I` does not apply to
             // `&Deque<T>`, which no impl makes an `Iterator`. A bound that may hold keeps the
@@ -318,11 +322,20 @@ pub(crate) fn overlap(tree: &ItemTree) -> Vec<Found> {
                     Diagnostic::error(
                         Code::E0406,
                         b.range,
-                        format!(
-                            "`{t}` is already implemented for `{}`: a type has at most one \
-                             impl of a trait",
-                            b.self_ty
-                        ),
+                        if units {
+                            format!(
+                                "`{t}` is already implemented for `{}`: units are erased, so \
+                                 a quantity type shares its impls with its number type's, \
+                                 whatever the unit",
+                                a.self_ty
+                            )
+                        } else {
+                            format!(
+                                "`{t}` is already implemented for `{}`: a type has at most one \
+                                 impl of a trait",
+                                b.self_ty
+                            )
+                        },
                     )
                     .with_label(a.range, "the other impl"),
                 )),

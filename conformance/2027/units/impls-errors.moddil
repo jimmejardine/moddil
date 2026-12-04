@@ -1,0 +1,46 @@
+// covers: unit.impl.1
+
+dimension Length;
+
+unit m: Length;
+unit cm = m / 100;
+
+trait Describe {
+    fn describe(&self) -> f64;
+}
+
+impl Describe for f64[m] {
+    fn describe(&self) -> f64 {
+        1.0
+    }
+}
+
+impl Describe for f64[cm] {  //~ E0406
+    fn describe(&self) -> f64 {
+        2.0
+    }
+}
+
+trait Name {
+    fn name(&self) -> int;
+}
+
+impl Name for int {
+    fn name(&self) -> int {
+        1
+    }
+}
+
+impl Name for int[m] {  //~ E0406
+    fn name(&self) -> int {
+        2
+    }
+}
+
+fn via<T: Describe>(x: T) -> f64 {
+    x.describe()
+}
+
+fn main() {
+    let a = via(2.0);  //~ E0402
+}

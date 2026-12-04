@@ -115,6 +115,12 @@ or divided (E0228).
 **unit.trait.1** A quantity has its base's `Copy`, `Clone`, `PartialEq`, `Eq`, `PartialOrd`,
 `Ord`, `Hash`, `Debug`, `Display` and `Default`, which compare and show it as its number.
 
+**unit.impl.1** A trait is implemented for a quantity type as for any type,
+`impl Describe for f64[m] { … }`, and the quantity has its methods and meets bounds on it; a
+quantity of another unit, or a plain number, does not. Units are erased (**unit.erase.1**), so
+an impl on a quantity type may not share a trait with another impl on its number type, whatever
+either's unit (E0406): `impl T for f64[m]` with `impl T for f64[cm]`, or with `impl T for f64`.
+
 **unit.method.1** A quantity has the methods of its number type that keep its unit (`abs`, `floor`,
 `ceil`, `trunc`, `fract`, `min`, `max`, `clamp`, whose other operands are in its unit), those that
 convert it to another number type in its unit (`round::<T>`, `to::<T>`), and `is_nan`,

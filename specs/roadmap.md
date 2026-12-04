@@ -300,7 +300,9 @@ each)
 - Exchange rates (`Fixed<6>[EUR/USD] * Fixed<4>[USD]`): a `Fixed` `*` across scales as an
   operator (`Fixed::mul_exact` gives `Fixed<{S + T}>` now), and generic `Mul`/`Div` on
   quantities whose base is not a number.
-- Impls on quantity types.
+- Impls of one trait on quantity types that differ only in their unit (`impl T for f64[m]` and
+  `for f64[cm]`): units are erased, so generic code is compiled once for both today, and E0406
+  refuses them (`unit.impl.1`).
 - `parse_quantity` of `f32`, the sized integers and `Fixed`; the unit name in plain `{x}`.
 - The reference interpreter gives a sum the unit a type wants only at a `let`; elsewhere it adds in
   the finer unit and converts after, which a float may round differently from compiled code.

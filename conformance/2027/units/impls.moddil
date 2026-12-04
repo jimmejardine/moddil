@@ -1,0 +1,27 @@
+// covers: unit.impl.1
+
+dimension Length;
+
+unit m: Length;
+unit cm = m / 100;
+
+trait Describe {
+    fn describe(&self) -> f64;
+}
+
+impl Describe for f64[m] {
+    fn describe(&self) -> f64 {
+        let x = *self;
+        x.value_in::<[cm]>()
+    }
+}
+
+fn via<T: Describe>(x: T) -> f64 {
+    x.describe()
+}
+
+test "a quantity type has the impls written for it" {
+    2.0[m].describe()  // => 200.0
+    ;
+    via(3.0[m])  // => 300.0
+}
