@@ -23,6 +23,7 @@ impl Collector<'_> {
             konst: false,
             unit: false,
             default: None,
+            dim: None,
         };
         let (params, _) = self.params(src, None, node.child(K::GENERIC_PARAMS), &[self_param]);
         let mut assoc = Vec::new();

@@ -76,8 +76,13 @@ impl Collector<'_> {
                 impl_assoc: impl_assoc.clone(),
                 ..self.scope()
             };
-            preds_of(node, &bounded, &scope, &mut ds)
+            let dims = crate::resolve::dim_bounds(&bounded, &scope);
+            (preds_of(node, &bounded, &scope, &mut ds), dims)
         };
+        let (own, dims) = own;
+        for (i, d) in dims {
+            generics.params[i].dim = Some(d);
+        }
         self.reporter.report(src, origin, ds);
         generics.preds.extend(own);
         let scope = Scope {
@@ -809,6 +814,7 @@ fn impl_params(
                 range,
                 konst: false,
                 unit: false,
+                dim: None,
             });
         }
     }

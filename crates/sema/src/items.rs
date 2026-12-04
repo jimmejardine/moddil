@@ -233,6 +233,9 @@ pub struct GenericParam {
     /// Whether it is a unit parameter (`unit.param.1`): one written in a unit (`f64[U]`), whose
     /// arguments are units ([`Ty::Units`]) rather than types.
     pub unit: bool,
+    /// The dimension a function's unit parameter is bounded by (`fn f<U: Length>`,
+    /// `unit.param.3`): each unit given for it is of that dimension.
+    pub dim: Option<crate::units::Dim>,
 }
 
 /// The type parameters an item can name, and the bounds on them.

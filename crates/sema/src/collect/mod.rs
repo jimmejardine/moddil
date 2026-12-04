@@ -970,6 +970,7 @@ impl Collector<'_> {
                             konst: false,
                             default: None,
                             unit,
+                            dim: None,
                         });
                     }
                     // `const N: int` (`generic.const.1`): its arguments are lengths.
@@ -1006,6 +1007,7 @@ impl Collector<'_> {
                             konst: true,
                             default: None,
                             unit: false,
+                            dim: None,
                         });
                     }
                     _ => {}

@@ -1,0 +1,20 @@
+// covers: unit.param.3
+
+dimension Length;
+
+unit m: Length;
+unit cm = m / 100;
+
+fn twice<U: Length>(x: int[U]) -> int[U] {
+    x + x
+}
+
+fn four<V: Length>(x: int[V]) -> int[V] {
+    twice(twice(x))
+}
+
+test "a unit parameter bounded by a dimension takes its units" {
+    twice(3[cm]).value_in::<[cm]>()  // => 6
+    ;
+    four(2[m]).value_in::<[m]>()  // => 8
+}

@@ -1486,6 +1486,49 @@ pub(crate) fn trait_path(
 }
 
 /// The bounds of `bounded` parameters and of the `where` clause of `item`.
+/// Whether `node`, bounding `ty`, is a function's unit parameter's declaration (`unit.param.3`).
+fn fn_unit_param(node: &SyntaxNode, ty: &Ty, scope: &Scope) -> bool {
+    matches!(ty, Ty::Param(i, _) if scope.params.get(*i as usize).is_some_and(|p| p.unit))
+        && node.kind() == K::TYPE_PARAM
+        && node
+            .parent()
+            .and_then(|g| g.parent())
+            .is_some_and(|f| f.kind() == K::FN_ITEM)
+}
+
+/// The dimensions bounding a function's unit parameters (`fn f<U: Length>`, `unit.param.3`),
+/// by the parameter's index.
+pub(crate) fn dim_bounds(
+    bounded: &[(usize, SyntaxNode)],
+    scope: &Scope,
+) -> Vec<(usize, crate::units::Dim)> {
+    let mut out = Vec::new();
+    for (i, node) in bounded {
+        let ty = Ty::Param(*i as u32, scope.params[*i].name.as_str().into());
+        if !fn_unit_param(node, &ty, scope) {
+            continue;
+        }
+        for b in node.children().filter(|c| c.kind() == K::BOUND) {
+            let Some(path) = b.child(K::PATH) else {
+                continue;
+            };
+            let names: Vec<String> = path_segments(&path)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|s| s.name)
+                .collect();
+            let segs: Vec<&str> = names.iter().map(String::as_str).collect();
+            if let Ok((Def::Dimension(d), n)) =
+                scope.tree.path(scope.module, &segs, scope.prelude_first)
+                && n == segs.len()
+            {
+                out.push((*i, scope.tree.dimensions[d as usize].dim.clone()));
+            }
+        }
+    }
+    out
+}
+
 pub(crate) fn preds_of(
     item: &SyntaxNode,
     bounded: &[(usize, SyntaxNode)],
@@ -1746,6 +1789,31 @@ pub(crate) fn bounds(
                 scope,
                 diags,
             ));
+            continue;
+        }
+        // A dimension bounds a function's unit parameter (`unit.param.3`), as `dim_bounds`
+        // reads it; nothing else.
+        let names: Vec<String> = path_segments(&path)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|s| s.name)
+            .collect();
+        let segs: Vec<&str> = names.iter().map(String::as_str).collect();
+        if let Ok((Def::Dimension(_), n)) =
+            scope.tree.path(scope.module, &segs, scope.prelude_first)
+            && n == segs.len()
+        {
+            if !fn_unit_param(node, ty, scope) {
+                diags.push(Diagnostic::error(
+                    Code::E0401,
+                    b.text_range(),
+                    format!(
+                        "`{}` is a dimension, which bounds only a function's unit parameter: \
+                         `fn f<U: {0}>(x: f64[U])`",
+                        names.join("::")
+                    ),
+                ));
+            }
             continue;
         }
         // A default argument naming `Self` names what is bounded (`T: Add` is `T: Add<T>`).

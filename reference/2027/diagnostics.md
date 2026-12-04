@@ -59,7 +59,7 @@ and a code never changes meaning.
 | E0221 | A `#[kernel]` that is not `fn k(params: &P, out: &mut Tile)`, or that needs handlers, can fail, suspends or spawns, or holds what a GPU does not have | [gpu.kernel.1](gpu.md), [gpu.kernel.2](gpu.md) |
 | E0222 | A C or `#[export]` function with a type C does not have, or with effects, errors or suspension; an `extern` block that is not `extern "C"`; a C function with a body; an `on_trap` that is not one of the result's integers | [ffi.types.1](interop.md), [ffi.extern.1](interop.md), [ffi.export.1](interop.md), [ffi.export.3](interop.md) |
 | E0223 | A `unit` or `dimension` item, or a unit, that is malformed: a name that is no unit or dimension, a definition in terms of itself, an affine unit inside another | [unit.decl.2](units.md), [unit.decl.3](units.md) |
-| E0224 | Quantities of different dimensions where one is needed | [unit.conv.3](units.md), [unit.op.add.1](units.md), [unit.pat.1](units.md) |
+| E0224 | Quantities of different dimensions where one is needed | [unit.conv.3](units.md), [unit.op.add.1](units.md), [unit.pat.1](units.md), [unit.param.3](units.md) |
 | E0225 | An integer quantity converted to a unit it is not a whole number of | [unit.conv.1](units.md), [unit.pat.1](units.md) |
 | E0226 | A unit conversion of a type without built-in arithmetic | [unit.conv.3](units.md) |
 | E0227 | An operation a quantity does not have | [unit.op.3](units.md), [unit.method.1](units.md) |
@@ -89,7 +89,7 @@ and a code never changes meaning.
 | E0319 | A linear type made `Copy`, `Clone` or `Drop`, or a linear value made a `dyn` | [lin.forbid.1](linear.md) |
 | E0320 | A linear type given to a generic function or type that may drop values of it | [lin.generic.1](linear.md) |
 | E0321 | A `linear struct` without an `abandon`, or an `abandon` for a type that is not one | [lin.abandon.1](linear.md) |
-| E0401 | A name used as a trait that is not one | [item.trait.1](items/traits.md) |
+| E0401 | A name used as a trait that is not one, or a dimension bounding what is not a function's unit parameter | [item.trait.1](items/traits.md), [unit.param.3](units.md) |
 | E0402 | A type that does not implement a trait it must | [generic.bound.1](generics.md), [generic.bound.2](generics.md), [item.trait.super.1](items/traits.md), [item.trait.assoc.bound.1](items/traits.md), [attr.derive.1](attributes.md), [type.dyn.coerce.1](types.md), [eff.with.1](effects.md), [expr.fmt.2](text.md) |
 | E0403 | A method or function that the type does not have | [expr.method.1](expressions/methods.md), [expr.path.assoc.1](expressions/methods.md), [generic.bound.1](generics.md) |
 | E0404 | Wrong number of type arguments | [generic.1](generics.md) |

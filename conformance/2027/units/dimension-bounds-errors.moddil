@@ -1,0 +1,24 @@
+// covers: unit.param.3
+
+dimension Length;
+dimension Time;
+
+unit m: Length;
+unit s: Time;
+
+fn twice<U: Length>(x: int[U]) -> int[U] {
+    x + x
+}
+
+fn loose<W>(x: int[W]) -> int[W] {
+    twice(x)  //~ E0224
+}
+
+fn plain<T: Length>(x: T) -> T {  //~ E0401
+    x
+}
+
+fn main() {
+    let a = twice(3[s]);  //~ E0224
+    let b = twice(3);     //~ E0224
+}

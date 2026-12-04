@@ -67,6 +67,10 @@ as any unit is written: `to_unit::<[cm]>`, `value_in::<[m/s]>`. A bare unit name
 argument (E0102).
 A plain number where `f64[U]` is wanted gives `U` no unit.
 
+**unit.param.3** A function's unit parameter may be bounded by a dimension, `fn f<U: Length>`:
+each unit given for it is of that dimension (E0224), and in the function, the parameter is of
+it. A dimension bounds nothing else (E0401).
+
 **unit.conv.1** A quantity where another unit of its dimension is wanted is converted to it:
 passed, returned, stored, or assigned. A float converts by its units' scale ratio. An integer
 converts only when the ratio is a whole number (`cm` to `mm`): otherwise it converts with

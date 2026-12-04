@@ -60,6 +60,71 @@ impl Checker<'_> {
         }
     }
 
+    /// Each unit given for a unit parameter bounded by a dimension is of it (`unit.param.3`):
+    /// a parameter of the function being checked in it is of the dimension that bounds it.
+    pub(super) fn check_dim_reqs(&mut self) {
+        for (t, want, range) in std::mem::take(&mut self.dim_reqs) {
+            let Ty::Units(u) = self.solver.deep(&t) else {
+                continue;
+            };
+            let u = self.solver.resolve_units(&u);
+            let own = match self.owner {
+                crate::Item::Fn(f) => Some(f),
+                _ => None,
+            };
+            let mut got = crate::units::Dim::new();
+            let mut known = true;
+            for (a, e) in u.parts() {
+                let d = match a {
+                    UnitAtom::Named(i, _) => Some(self.items.units[*i as usize].dim.clone()),
+                    UnitAtom::Param(i, _) => own.and_then(|f| {
+                        self.items.fns[f as usize]
+                            .generics
+                            .params
+                            .get(*i as usize)
+                            .and_then(|p| p.dim.clone())
+                    }),
+                    _ => None,
+                };
+                match d {
+                    Some(d) if crate::units::dim_mul(&mut got, &d, *e).is_some() => {}
+                    _ => known = false,
+                }
+            }
+            let name = |d: &crate::units::Dim| {
+                self.items
+                    .dimensions
+                    .iter()
+                    .find(|x| x.dim == *d)
+                    .map_or_else(
+                        || "another dimension".to_string(),
+                        |x| format!("`{}`", x.name),
+                    )
+            };
+            if !known {
+                let shown = self.show_unit(&u);
+                self.report(
+                    Code::E0224,
+                    range,
+                    format!(
+                        "this unit parameter takes a unit of {}, and {shown} is of no dimension \
+                         known here: bound its parameter by one (`<U: Length>`)",
+                        name(&want)
+                    ),
+                );
+            } else if got != want {
+                let shown = self.show_unit(&u);
+                let (w, g) = (name(&want), name(&got));
+                let g = if u.is_one() { "none".to_string() } else { g };
+                self.report(
+                    Code::E0224,
+                    range,
+                    format!("this unit parameter takes a unit of {w}, and {shown} is of {g}"),
+                );
+            }
+        }
+    }
+
     /// E0224: `what` needs `a` and `b` in one dimension.
     fn dimensions_differ(&mut self, range: TextRange, what: &str, a: &UnitTy, b: &UnitTy) {
         let (a, b) = (self.show_unit(a), self.show_unit(b));

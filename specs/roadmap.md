@@ -301,7 +301,6 @@ each)
   operator (`Fixed::mul_exact` gives `Fixed<{S + T}>` now), and generic `Mul`/`Div` on
   quantities whose base is not a number.
 - Impls on quantity types.
-- A dimension bound on a unit parameter (`fn f<U: Length>`).
 - `parse_quantity` of `f32`, the sized integers and `Fixed`; the unit name in plain `{x}`.
 - The reference interpreter gives a sum the unit a type wants only at a `let`; elsewhere it adds in
   the finer unit and converts after, which a float may round differently from compiled code.

@@ -110,6 +110,12 @@ impl Checker<'_> {
                 ret = h;
             }
         }
+        // A unit parameter bounded by a dimension takes a unit of it (`unit.param.3`).
+        for (p, a) in sig.generics.params.iter().zip(args) {
+            if let Some(d) = &p.dim {
+                self.dim_reqs.push((a.clone(), d.clone(), range));
+            }
+        }
         for p in sig.generics.preds.clone() {
             let (ty, tr) = (p.ty.subst(args), p.trait_ref.subst(args));
             // A closure bound that lists control effects takes them (`expr.closure.control.1`).

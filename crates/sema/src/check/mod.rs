@@ -627,6 +627,7 @@ pub(crate) fn check_body<'db>(db: &'db dyn Db, owner: Owner<'db>, fx: &Effects) 
         kind_reqs: Vec::new(),
         copy_reqs: Vec::new(),
         assoc_eqs: Vec::new(),
+        dim_reqs: Vec::new(),
         hint: None,
         refined_results: HashMap::new(),
         sig_hint: None,
@@ -1027,6 +1028,9 @@ struct Checker<'a> {
     /// Bounds' fixed associated types (`Output = R`) still to settle: the associated type, the
     /// type it must be, and where.
     assoc_eqs: Vec<(Ty, Ty, TextRange)>,
+    /// The units given for unit parameters bounded by a dimension (`unit.param.3`), each with
+    /// the dimension and where: checked once units are inferred.
+    dim_reqs: Vec<(Ty, crate::units::Dim, TextRange)>,
     /// For a closure about to be checked: the type expected of it.
     hint: Option<closures::Hint>,
     /// The literals that may be a function's refined result, with the refined type.
@@ -1472,6 +1476,7 @@ impl Checker<'_> {
         }
         let (errors, pending) = std::mem::take(&mut self.obligations).solve(&mut self.solver);
         self.out.diagnostics.extend(errors);
+        self.check_dim_reqs();
         if let Some(d) = finish::uninferred(self.body, &self.out, &mut self.solver, &pending) {
             self.out.diagnostics.push(d);
         }
