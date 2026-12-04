@@ -957,9 +957,10 @@ fn a_topology_runs_components_in_processes() {
     write(
         "topology.toml",
         &format!(
-            "[topology.dev]\nmode = \"single-process\"\n\n[topology.sim]\nmode = \"sim\"\n\
-             seed = \"3\"\n\n[topology.local]\nmode = \"processes\"\n\
-             api = {{ address = \"127.0.0.1:{port}\" }}\n"
+            "[topology.dev]\nmode = \"single-process\"\napi = {{ retries = \"2\" }}\n\n\
+             [topology.sim]\nmode = \"sim\"\nseed = \"3\"\napi = {{ deadline = \"5s\" }}\n\n\
+             [topology.local]\nmode = \"processes\"\n\
+             api = {{ address = \"127.0.0.1:{port}\", deadline = \"30s\", retries = \"1\" }}\n"
         ),
     );
     for topology in ["dev", "sim", "local"] {

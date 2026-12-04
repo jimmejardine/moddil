@@ -298,3 +298,26 @@ fn a_tree_hash_ignores_line_ends() {
     let _ = fs::remove_dir_all(&unix);
     let _ = fs::remove_dir_all(&dos);
 }
+
+/// A topology gives a component's calls a default deadline and retries (`dist.retry.2`), as
+/// `--moddil-policy` entries; an address is needed only to run components in processes.
+#[test]
+fn a_topology_gives_components_deadlines_and_retries() {
+    let dir = tree(
+        "topology-policy",
+        &[(
+            "topology.toml",
+            "[topology.dev]\nmode = \"single-process\"\napi = { deadline = \"500ms\", retries = \"3\" }\n\
+             web = { deadline = \"2s\" }\n\n[topology.local]\nmode = \"processes\"\n\
+             api = { retries = \"1\" }\n\n[topology.bad]\nmode = \"sim\"\napi = { deadline = \"soon\" }\n",
+        )],
+    );
+    let dev = topology(&dir, "dev").expect("a topology");
+    assert_eq!(dev.policies, ["api=500:3", "web=2000:0"]);
+    assert!(dev.components.is_empty());
+    let local = topology(&dir, "local").expect_err("an address is needed");
+    assert!(local.contains("no `address`"), "{local}");
+    let bad = topology(&dir, "bad").expect_err("a time");
+    assert!(bad.contains("is a time"), "{bad}");
+    let _ = fs::remove_dir_all(&dir);
+}

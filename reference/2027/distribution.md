@@ -82,13 +82,24 @@ gets its answer within `d`, or fails with `Timeout`, and the operation is cancel
 passed. `remote::Local` runs the operation in the caller's task, so cancelling the caller cancels
 it. Over HTTP the deadline goes with the request (`?deadline=<ms>`), the caller waits no longer,
 and the server runs the operation in a scope that is cancelled when the deadline passes
-([task.cancel.1](concurrency.md)). `remote::Simulated` counts the messages' times against it.
+([task.cancel.1](concurrency.md)); a caller cancelled before its deadline closes its
+connection, and the server, watching the connection while the operation runs, cancels it then
+too (`net::http::serve_watched`). `remote::Simulated` counts the messages' times against it.
 
 **dist.retry.1** An operation marked `#[idempotent]` may be retried. `client().retries(n)` is a
 client whose calls to such an operation are tried up to `n` more times while they fail with
 `Timeout` or `Unavailable`, waiting `remote::backoff(i)` before try `i + 1` (50 milliseconds,
 doubled for each try after the first, up to five seconds). A call to any other operation is tried
 once. There is no fire-and-forget: every call waits for its answer.
+
+**dist.retry.2** A topology gives each component's calls a default deadline and retries:
+`<component> = { deadline = "500ms", retries = "3" }` in its table of `topology.toml`
+(**dist.topology.1**; a deadline is `"<n>ms"` or `"<n>s"`, and an address is needed only for
+`processes`). `moddil run --topology` passes them to every process it starts
+(`--moddil-policy api=500:3`), `remote::link` reads them, and its handler gives them through
+`Remote::policy(component)`, a `remote::Policy`, which a handler of its own may give too (none,
+by default). A client that sets no deadline (`within`) or retries (`retries`) of its own calls
+with the policy's; one that does keeps its own.
 
 **dist.trust.1** `remote::Untrusted<T>` is a value from a component its receiver does not trust,
 a `client` or a `peer`: an operation takes one where what arrives must be checked before it is

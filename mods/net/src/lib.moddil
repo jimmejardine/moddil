@@ -151,6 +151,25 @@ impl Conn {
         }
     }
 
+    /// The next bytes received (`Some(None)` once the other end is gone), or `None` if the
+    /// task is asked to stop first: what watches a connection for its closing while its
+    /// request is answered.
+    pub fn read_unless_stopped(&self) -> Option<Option<Vec<u8>>> with suspend {
+        match &self.link {
+            Link::Sim { incoming, .. } => select {
+                m = incoming.recv() => Some(m),
+                _ = stop_requested() => None,
+            },
+            Link::Os { id, arrivals } => select {
+                n = arrivals.recv() => Some(match n {
+                    Some(n) => Some(taken(*id, n)),
+                    None    => None,
+                }),
+                _ = stop_requested() => None,
+            },
+        }
+    }
+
     /// The next bytes received, or `None` if none come within `d` or the other end is gone.
     pub fn read_within(&self, d: Duration) -> Option<Vec<u8>> with suspend {
         match &self.link {

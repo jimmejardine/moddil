@@ -5,3 +5,9 @@
 pub fn double(n: int) -> int {
     n * 2
 }
+
+/// An operation that may be tried again.
+#[idempotent]
+pub fn same(n: int) -> int {
+    n
+}

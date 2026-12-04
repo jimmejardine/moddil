@@ -45,6 +45,20 @@ impl Display for RemoteError {
 /// is cancelled once it has passed (`dist.deadline.1`).
 pub trait Remote {
     fn call(&self, component: &str, operation: &str, arguments: String, deadline: Option<Duration>) -> String with suspend, fail(RemoteError);
+
+    /// The deadline and retries a call to `component` gets where its client sets none
+    /// (`dist.retry.2`): the topology's, as `link` reads them. None, by default.
+    fn policy(&self, component: &str) -> Policy {
+        Policy { deadline: None, retries: 0 }
+    }
+}
+
+/// The deadline and retries calls to a component get where their client sets none
+/// (`dist.retry.2`).
+#[derive(Clone, Debug)]
+pub struct Policy {
+    pub deadline: Option<Duration>,
+    pub retries: int,
 }
 
 /// The components of this process, called directly: `serve` is the program's generated
@@ -236,7 +250,8 @@ pub fn serve_http<F: Fn(&str, &str, &str) -> String with fail(RemoteError)>(list
 }
 
 /// Serves one connection with `serve`. A watchdog task waits out the request's deadline, if it
-/// has one: past it, it fails, which cancels the operation (`dist.deadline.1`).
+/// has one: past it, it fails, which cancels the operation (`dist.deadline.1`); and the caller
+/// closing the connection first, as it does when it is cancelled, cancels it as well.
 fn connection<F: Fn(&str, &str, &str) -> String with fail(RemoteError)>(conn: Conn, serve: &F) with suspend, spawn {
     let (deadlines, deadline) = channel(1);
     try {
@@ -252,7 +267,8 @@ fn connection<F: Fn(&str, &str, &str) -> String with fail(RemoteError)>(conn: Co
                 }
             })?;
             let app = Endpoint { serve, deadlines };
-            try { http::serve_connection(conn, &app)? } catch {
+            // The caller closing the connection cancels the operation too (`dist.deadline.1`).
+            try { http::serve_watched(conn, &app)? } catch {
                 _ => {}
             };
             drop(app);
@@ -349,8 +365,14 @@ pub fn serving(args: &[String]) -> Option<Port> with fail(RemoteError) {
 
 /// The `Remote` handler for this process (`dist.topology.1`): over HTTP to the peers
 /// `moddil run --topology` gives it, simulated if it gives a seed, or, with neither, `serve` in
-/// this process.
-pub enum Link<F, N> {
+/// this process; with each component's policy, as the topology gives it (`dist.retry.2`).
+pub struct Link<F, N> {
+    how: How<F, N>,
+    policies: Vec<(String, Policy)>,
+}
+
+/// Where a `Link` sends calls: every component here, over HTTP, or simulated.
+pub enum How<F, N> {
     /// Every component in this process.
     Here(Local<F>),
     /// The components over HTTP.
@@ -361,21 +383,60 @@ pub enum Link<F, N> {
 
 /// The `Remote` handler `args` choose: [`Link`].
 pub fn link<F: Fn(&str, &str, &str) -> String with fail(RemoteError), N: Net>(args: &[String], net: N, serve: F) -> Link<F, N> {
+    let policies = policies(args);
     if let Some(seed) = flag(args, "--moddil-sim") {
-        return Link::Simulated(Simulated::new(number(&seed).unwrap_or(0), serve));
+        return Link { how: How::Simulated(Simulated::new(number(&seed).unwrap_or(0), serve)), policies };
     }
     let peers = peers(args);
-    if peers.is_empty() { Link::Here(Local::new(serve)) } else { Link::Over(Http::new(net, peers)) }
+    let how = if peers.is_empty() { How::Here(Local::new(serve)) } else { How::Over(Http::new(net, peers)) };
+    Link { how, policies }
 }
 
 impl<F: Fn(&str, &str, &str) -> String with fail(RemoteError), N: Net> Remote for Link<F, N> {
     fn call(&self, component: &str, operation: &str, arguments: String, deadline: Option<Duration>) -> String with suspend, fail(RemoteError) {
-        match self {
-            Link::Here(l)      => l.call(component, operation, arguments, deadline)?,
-            Link::Over(h)      => h.call(component, operation, arguments, deadline)?,
-            Link::Simulated(s) => s.call(component, operation, arguments, deadline)?,
+        match &self.how {
+            How::Here(l)      => l.call(component, operation, arguments, deadline)?,
+            How::Over(h)      => h.call(component, operation, arguments, deadline)?,
+            How::Simulated(s) => s.call(component, operation, arguments, deadline)?,
         }
     }
+
+    fn policy(&self, component: &str) -> Policy {
+        for (name, p) in &self.policies {
+            if name.as_str() == component {
+                return p.clone();
+            }
+        }
+        Policy { deadline: None, retries: 0 }
+    }
+}
+
+/// The policies `moddil run --topology` gives a process (`--moddil-policy api=500:3,…`): each
+/// component's deadline in milliseconds (none if empty or 0) and its retries (`dist.retry.2`).
+pub fn policies(args: &[String]) -> Vec<(String, Policy)> {
+    let mut out = Vec::new();
+    if let Some(list) = flag(args, "--moddil-policy") {
+        let mut rest: &str = &list;
+        loop {
+            let (entry, more) = match rest.split_once(",") {
+                Some((e, m)) => (e, Some(m)),
+                None         => (rest, None),
+            };
+            if let Some((name, policy)) = entry.split_once("=") {
+                let (ms, tries) = match policy.split_once(":") {
+                    Some((d, r)) => (number(d).unwrap_or(0), number(r).unwrap_or(0)),
+                    None         => (number(policy).unwrap_or(0), 0),
+                };
+                let deadline = if ms > 0 { Some(Duration::millis(ms)) } else { None };
+                out.push((name.to_string(), Policy { deadline, retries: tries }));
+            }
+            match more {
+                Some(m) => rest = m,
+                None    => break,
+            }
+        }
+    }
+    out
 }
 
 /// `names` without `name`.

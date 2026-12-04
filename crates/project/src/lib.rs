@@ -762,11 +762,15 @@ pub struct Topology {
     pub components: Vec<(String, String)>,
     /// The simulation's seed, for `sim` (`seed = "42"`): `0` if it gives none.
     pub seed: String,
+    /// Each component's calls' default deadline, in milliseconds, and retries
+    /// (`dist.retry.2`), for those that give either: `--moddil-policy`'s entries, `api=500:3`.
+    pub policies: Vec<String>,
 }
 
 /// The topology `name` of `topology.toml` in `dir`: its `[topology.<name>]` table, with `mode`,
 /// for `sim` a `seed`, and, for each component, `<component> = { address = "host:port" }`
-/// (`shop.api` for `shop::api`).
+/// (`shop.api` for `shop::api`), the address required for `processes`, and its calls' default
+/// `deadline` (`"500ms"`, `"2s"`) and `retries` (`"3"`) (`dist.retry.2`).
 ///
 /// # Errors
 ///
@@ -785,6 +789,8 @@ pub fn topology(dir: &Path, name: &str) -> Result<Topology, String> {
     let mut mode = None;
     let mut seed = "0".to_string();
     let mut components = Vec::new();
+    let mut policies = Vec::new();
+    let mut unplaced = Vec::new();
     for pair in &table.pairs {
         match (pair.key.as_str(), &pair.value) {
             ("mode", Value::Str(m)) => mode = Some(m.clone()),
@@ -792,17 +798,53 @@ pub fn topology(dir: &Path, name: &str) -> Result<Topology, String> {
                 seed = s.clone();
             }
             (component, Value::Table(fields)) => {
-                let address = fields
-                    .iter()
-                    .find(|(k, _)| k == "address")
-                    .map(|(_, v)| v.clone())
-                    .ok_or_else(|| format!("`{component}` in `{header}` has no `address`"))?;
-                components.push((component.replace('.', "::"), address));
+                let name = component.replace('.', "::");
+                let get = |k: &str| fields.iter().find(|(f, _)| f == k).map(|(_, v)| v.clone());
+                for (k, _) in fields {
+                    if !["address", "deadline", "retries"].contains(&k.as_str()) {
+                        return Err(format!(
+                            "`{k}` in `{component}` of `{header}` is not a component's key:                              `address`, `deadline` or `retries`"
+                        ));
+                    }
+                }
+                let deadline = match get("deadline") {
+                    Some(d) => Some(millis(&d).ok_or_else(|| {
+                        format!(
+                            "`{component}`'s deadline in `{header}` is a time, `\"500ms\"` or                              `\"2s\"`, not `{d}`"
+                        )
+                    })?),
+                    None => None,
+                };
+                let retries = match get("retries") {
+                    Some(r) if !r.is_empty() && r.bytes().all(|b| b.is_ascii_digit()) => Some(r),
+                    Some(r) => {
+                        return Err(format!(
+                            "`{component}`'s retries in `{header}` are a number, not `{r}`"
+                        ));
+                    }
+                    None => None,
+                };
+                if deadline.is_some() || retries.is_some() {
+                    policies.push(format!(
+                        "{name}={}:{}",
+                        deadline.unwrap_or(0),
+                        retries.unwrap_or_else(|| "0".to_string())
+                    ));
+                }
+                match get("address") {
+                    Some(address) => components.push((name, address)),
+                    None => unplaced.push(component.to_string()),
+                }
             }
             (key, _) => return Err(format!("`{key}` in `{header}` is not a topology's key")),
         }
     }
     let mode = mode.ok_or_else(|| format!("`{header}` has no `mode`"))?;
+    if mode == "processes"
+        && let Some(component) = unplaced.first()
+    {
+        return Err(format!("`{component}` in `{header}` has no `address`"));
+    }
     if !["single-process", "processes", "sim"].contains(&mode.as_str()) {
         return Err(format!(
             "`{header}`'s mode is `single-process`, `processes` or `sim`, not `{mode}`"
@@ -812,5 +854,20 @@ pub fn topology(dir: &Path, name: &str) -> Result<Topology, String> {
         mode,
         components,
         seed,
+        policies,
     })
+}
+
+/// A time written `500ms` or `2s` (or a bare number of milliseconds), in milliseconds.
+fn millis(text: &str) -> Option<u64> {
+    let t = text.trim();
+    let (digits, scale) = if let Some(n) = t.strip_suffix("ms") {
+        (n, 1)
+    } else if let Some(n) = t.strip_suffix('s') {
+        (n, 1000)
+    } else {
+        (t, 1)
+    };
+    let n: u64 = digits.trim().parse().ok()?;
+    n.checked_mul(scale)
 }

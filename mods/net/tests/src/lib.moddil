@@ -73,3 +73,60 @@ test "a path parameter is refined, or the answer is 404" {
         app().handle(&Request::get("/x/y".to_string())).status() == Status::NotFound  // => true
     }
 }
+
+/// Answers after half a second, telling `said` when it starts (0) and when it ends (1).
+struct Slow {
+    said: Sender<int>,
+}
+
+impl Handler for Slow {
+    fn handle(&self, req: &Request) -> Response with suspend {
+        try { self.said.send(0)? } catch {
+            _ => {}
+        };
+        sleep(Duration::millis(500));
+        try { self.said.send(1)? } catch {
+            _ => {}
+        };
+        Response::text(Status::Ok, "late".to_string())
+    }
+}
+
+/// Serves one request on a fresh connection, its client closing it after `wait` milliseconds
+/// unless `wait` is negative: what the answer said (that it started, and that it ended), and
+/// whether the client read an answer.
+fn watched(wait: int) -> (Vec<int>, bool) with suspend, spawn, fail(net::NetError) {
+    let (tx, rx) = channel(4);
+    let (client, server) = net::Conn::pair();
+    let app = Slow { said: tx };
+    let mut read = false;
+    scope(|s| {
+        s.spawn(|| {
+            try { net::http::serve_watched(server, &app)? } catch {
+                _ => {}
+            }
+        });
+        client.write_text("POST /x HTTP/1.1\r\nhost: here\r\ncontent-length: 0\r\n\r\n")?;
+        if wait >= 0 {
+            sleep(Duration::millis(wait));
+            drop(client);
+        } else {
+            read = client.read().is_some();
+        }
+    })?;
+    drop(app);
+    let mut said = Vec::new();
+    while let Some(n) = rx.recv() {
+        said.push(n);
+    }
+    (said, read)
+}
+
+test "a client that closes its connection cancels the answer" {
+    // It started, and did not end.
+    watched(50)?  // => ([0], false)
+}
+
+test "a client that waits gets the answer" {
+    watched(-1)?  // => ([0, 1], true)
+}

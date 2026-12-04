@@ -152,11 +152,12 @@ pub fn component_code(root: &SyntaxNode, module: &[String]) -> Option<ComponentC
             true,
         ),
         (
-            "pub fn client() -> Client { Client { __deadline: 0, __retries: 0 } }".to_string(),
+            "pub fn client() -> Client { Client { __deadline: -1, __retries: -1 } }".to_string(),
             true,
         ),
     ];
-    // The policy a call is made with (`dist.deadline.1`, `dist.retry.1`).
+    // The policy a call is made with (`dist.deadline.1`, `dist.retry.1`): -1 for one the client
+    // does not set, which the topology's then gives (`dist.retry.2`).
     let mut methods = String::from(
         "pub fn within(self, deadline: Duration) -> Client { Client { __deadline: \
          deadline.nanos(), __retries: self.__retries } } pub fn retries(self, n: int) -> Client \
@@ -224,7 +225,7 @@ pub fn component_code(root: &SyntaxNode, module: &[String]) -> Option<ComponentC
             format!(
                 "let mut __reply = String::new(); let mut __tries = 0; loop {{ let __answer: \
                  Option<String> = try {{ Some({send}?) }} catch {{ __e => {{ if __tries < \
-                 self.__retries && remote::retryable(&__e) {{ None }} else {{ fail(__e) }} }} }}; \
+                 __retries && remote::retryable(&__e) {{ None }} else {{ fail(__e) }} }} }}; \
                  match __answer {{ Some(r) => {{ __reply = r; break; }} None => {{ \
                  sleep(remote::backoff(__tries)); __tries += 1; }} }} }}"
             )
@@ -234,8 +235,11 @@ pub fn component_code(root: &SyntaxNode, module: &[String]) -> Option<ComponentC
         methods.push_str(&format!(
             "pub fn {name}(&self, {fields}){ret} with __remote: remote::Remote, suspend, \
              fail({fails}) {{ let __arguments = serde::json::encode(&{args} {{ {names} }}); \
-             let __deadline = if self.__deadline > 0 {{ Some(Duration::from_nanos(\
-             self.__deadline)) }} else {{ None }}; {reply} let __error = \
+             let __policy = __remote.policy(\"{component}\"); let __deadline = if \
+             self.__deadline > 0 {{ Some(Duration::from_nanos(self.__deadline)) }} else if \
+             self.__deadline < 0 {{ __policy.deadline }} else {{ None }}; let __retries = if \
+             self.__retries >= 0 {{ self.__retries }} else {{ __policy.retries }}; {reply} \
+             let __error = \
              remote::error_of(&__reply)?; if __error.is_empty() {{ {result} }} {typed}\
              fail(remote::unknown_error(&__error)) }} ",
             name = op.name,

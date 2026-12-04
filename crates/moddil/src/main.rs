@@ -1607,6 +1607,13 @@ fn run_topology(file: &Path, name: &str, flags: &[String], args: &[String]) -> E
             return ExitCode::FAILURE;
         }
     };
+    // Each component's calls' default deadline and retries, to every process
+    // (`dist.retry.2`).
+    let policy: Vec<String> = if topology.policies.is_empty() {
+        Vec::new()
+    } else {
+        vec!["--moddil-policy".to_string(), topology.policies.join(",")]
+    };
     let run = |extra: &[String]| {
         let mut p = Process::new(&me);
         p.arg("run")
@@ -1614,7 +1621,8 @@ fn run_topology(file: &Path, name: &str, flags: &[String], args: &[String]) -> E
             .arg(file)
             .arg("--")
             .args(args)
-            .args(extra);
+            .args(extra)
+            .args(&policy);
         p
     };
     let code = |status: std::process::ExitStatus| {

@@ -1,8 +1,10 @@
-// covers: dist.topology.1
+// covers: dist.topology.1, dist.retry.2
 
 use net::Conn;
 use net::{Net, NetError};
-use remote::{Remote, RemoteError};
+use remote::{Policy, Remote, RemoteError};
+use core::atomic::{self, Ordering};
+use core::cell::UnsafeCell;
 
 /// A network with nothing on it: `link` with no peers never uses it.
 struct Nowhere {}
@@ -58,4 +60,94 @@ test "with peers, the link calls them over the network" {
             _                           => -2,
         }  // => -1
     }
+}
+
+test "a topology gives each component its calls' deadline and retries" {
+    let args = strings(&["--moddil-policy", "api=250:2,web=:1"]);
+    let ps = remote::policies(args.as_slice());
+    ps.len()  // => 2
+    ;
+    let (name, p) = &ps[0];
+    (name.clone(), p.deadline.map(|d| d.nanos() / 1000000), p.retries)  // => ("api", Some(250), 2)
+    ;
+    let (name, p) = &ps[1];
+    (name.clone(), p.deadline.is_none(), p.retries)  // => ("web", true, 1)
+}
+
+/// A link that refuses its first `refusals` calls, as `Unavailable`, with the policies `args`
+/// give.
+struct Flaky {
+    refusals: UnsafeCell<int>,
+    /// The deadline of the last call, in milliseconds (-1 for none).
+    deadline: UnsafeCell<int>,
+    policies: Vec<(String, Policy)>,
+}
+
+impl Remote for Flaky {
+    fn call(&self, component: &str, operation: &str, arguments: String, deadline: Option<Duration>) -> String with suspend, fail(RemoteError) {
+        let ms = match &deadline {
+            Some(d) => d.nanos() / 1000000,
+            None    => -1,
+        };
+        atomic::store(self.deadline.get(), ms, Ordering::SeqCst);
+        let left = atomic::fetch_add(self.refusals.get(), -1, Ordering::SeqCst);
+        if left > 0 {
+            fail(RemoteError::Unavailable("refused".to_string()));
+        }
+        serve(component, operation, &arguments)?
+    }
+
+    fn policy(&self, component: &str) -> Policy {
+        for (name, p) in &self.policies {
+            if name.as_str() == component {
+                return p.clone();
+            }
+        }
+        Policy { deadline: None, retries: 0 }
+    }
+}
+
+/// `same(7)` through a link that refuses `refusals` calls, with the topology's retries for
+/// `api` given as `policy`, and the client's own if `own` is 0 or more.
+fn tried(refusals: int, policy: &str, own: int) -> int with suspend {
+    let args = strings(&["--moddil-policy", policy]);
+    let flaky = Flaky { refusals: UnsafeCell::new(refusals), deadline: UnsafeCell::new(0), policies: remote::policies(args.as_slice()) };
+    with Remote = &flaky {
+        let client = if own >= 0 { mod::api::client().retries(own) } else { mod::api::client() };
+        try { client.same(7)? } catch {
+            RemoteError::Unavailable(_) => -1,
+            _                           => -2,
+        }
+    }
+}
+
+test "a client that sets no retries takes the topology's" {
+    tried(2, "api=0:2", -1)  // => 7
+    ;
+    tried(3, "api=0:2", -1)  // => -1
+    ;
+    // The client's own say wins.
+    tried(2, "api=0:2", 0)  // => -1
+}
+
+/// The deadline, in milliseconds (-1 for none), a call to `api` is made with under topology
+/// policy `policy`, with the client's own if `own` is 0 or more.
+fn deadline_of(policy: &str, own: int) -> int with suspend {
+    let args = strings(&["--moddil-policy", policy]);
+    let flaky = Flaky { refusals: UnsafeCell::new(0), deadline: UnsafeCell::new(0), policies: remote::policies(args.as_slice()) };
+    with Remote = &flaky {
+        let client = if own >= 0 { mod::api::client().within(Duration::millis(own)) } else { mod::api::client() };
+        try { client.same(7)? } catch {
+            _ => -2,
+        };
+    }
+    atomic::load(flaky.deadline.get(), Ordering::SeqCst)
+}
+
+test "a client that sets no deadline takes the topology's" {
+    deadline_of("api=250", -1)  // => 250
+    ;
+    deadline_of("web=250", -1)  // => -1
+    ;
+    deadline_of("api=250", 100)  // => 100
 }

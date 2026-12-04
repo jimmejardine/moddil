@@ -415,6 +415,40 @@ pub fn serve_connection<H: Handler>(conn: Conn, app: &H) with suspend, fail(Http
     }
 }
 
+/// `serve_connection`, with the connection watched while `app` answers: if the client closes
+/// it first, the answer is cancelled, as a caller cancelled before its deadline cancels what it
+/// asked for (`dist.deadline.1`), and this fails.
+pub fn serve_watched<H: Handler>(conn: Conn, app: &H) with suspend, spawn, fail(HttpError) {
+    let m = match read_message(&conn, None) {
+        Some(m) => m,
+        None    => fail(HttpError::new("the connection closed before a request")),
+    };
+    let req = match Request::parse(&m) {
+        Some(r) => r,
+        None    => fail(HttpError::new("a request that does not parse")),
+    };
+    let conn = &conn;
+    let resp = scope(|s| {
+        // Bytes after the request are not read as another; the connection closing fails this
+        // task, and so the scope, which cancels the answer.
+        s.spawn(|| {
+            loop {
+                match conn.read_unless_stopped() {
+                    Some(Some(_)) => {}
+                    Some(None)    => fail(HttpError::new("the client closed the connection")),
+                    None          => break,
+                }
+            }
+        })?;
+        let r = app.handle(&req);
+        s.stop();
+        r
+    })?;
+    try { conn.write_text(&resp.to_text())? } catch {
+        e => fail(HttpError::new(e.reason())),
+    }
+}
+
 /// How long `post` waits for an answer before it tries again, in milliseconds.
 const PATIENCE: int = 1000;
 

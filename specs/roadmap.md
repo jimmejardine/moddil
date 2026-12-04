@@ -381,12 +381,6 @@ padding).
 **P88. The distributed example** (`examples/`; M): a client, an API and a worker as components,
 its tests run in CI under every topology mode.
 
-**P90. Retry policies in the topology, and cancellation over HTTP** (`crates/project`,
-`crates/moddil`, `mods/remote`, `mods/net`; M): a topology's default deadline and retries for each
-component's calls (`dist.retry.1` takes them only at the call), passed to the program as
-`remote::link` reads its peers; and a caller cancelled before its deadline cancelling the
-operation over HTTP, as the deadline does (`dist.deadline.1`), through the connection's closing.
-
 **P91. Trust, checked** (`crates/sema`, `crates/refinterp`, `mods/remote`; M): an operation a
 `client` or `peer` component calls taking a value it has not been given as `Untrusted` (or as a
 refined type, which decoding checks) is an error (`dist.trust.1`); and `Untrusted<T>` and
