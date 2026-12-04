@@ -59,6 +59,11 @@ the same units. Two units of one dimension (`m`, `cm`) are different units, whic
 unit. Arithmetic on unit literals is not folded as plain literals' is (`num.lit.1`); it is the
 quantities'.
 
+**unit.lit.2** A unit literal where a quantity in its unit of a type implementing
+`FromDecimalLiteral` is expected is made by that type exactly, as a plain literal is
+(**num.lit.3**), and is in its unit: `let p: Fixed<4>[USD] = 101.2550[USD];`. E0204 if the type
+does not hold it.
+
 **unit.param.1** A type parameter written in a unit (`fn sqr<U>(x: f64[U]) -> f64[U^2]`) is a unit
 parameter: its arguments are units. It is used only in units (E0102).
 

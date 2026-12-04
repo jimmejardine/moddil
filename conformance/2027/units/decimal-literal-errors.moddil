@@ -1,0 +1,22 @@
+// covers: unit.lit.2
+
+dimension Money;
+
+unit USD: Money;
+
+struct Cents {
+    units: int,
+}
+
+impl FromDecimalLiteral for Cents {
+    fn from_decimal(units: int, scale: int) -> Option<Cents> {
+        if scale > 2 {
+            return None;
+        }
+        Some(Cents { units: units })
+    }
+}
+
+fn main() {
+    let a: Cents[USD] = 0.105[USD];  //~ E0204
+}

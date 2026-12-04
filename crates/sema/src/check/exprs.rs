@@ -832,6 +832,24 @@ impl Checker<'_> {
     /// the type holds it exactly. E0204 if its digits do not fit an `int`.
     pub(super) fn decimal_literal(&mut self, e: ExprId, expected: &Ty) -> Option<Ty> {
         let target = self.norm(expected);
+        // A unit literal where a quantity of such a type in its unit is expected is made the
+        // same way, and is in its unit (`unit.lit.2`): `let p: Fixed<4>[USD] = 101.2550[USD]`.
+        let written = match &self.body.exprs[e].kind {
+            ExprKind::Unary(crate::hir::UnaryOp::Neg, x) => self.body.units.get(x),
+            _ => self.body.units.get(&e),
+        }
+        .cloned();
+        let (target, unit) = match (target, written) {
+            (Ty::Quantity(b, u), Some(w)) => {
+                let (u, w) = (self.solver.resolve_units(&u), self.solver.resolve_units(&w));
+                if u != w {
+                    return None;
+                }
+                ((*b).clone(), Some(u))
+            }
+            (t, None) => (t, None),
+            _ => return None,
+        };
         if !matches!(target, Ty::Adt(..) | Ty::Param(..)) {
             return None;
         }
@@ -885,8 +903,12 @@ impl Checker<'_> {
             }
         }
         self.require(target.clone(), tr, range);
-        self.out.expr_types[index(e)] = target.clone();
-        Some(target)
+        let ty = match unit {
+            Some(u) => Ty::quantity(target, u),
+            None => target,
+        };
+        self.out.expr_types[index(e)] = ty.clone();
+        Some(ty)
     }
 
     pub(super) fn refined_literal(&mut self, e: ExprId, expected: &Ty) -> Option<Ty> {

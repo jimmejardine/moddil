@@ -639,23 +639,7 @@ fn fold_of(e: &moddil_syntax::ast::Expr) -> Option<Folded> {
     match e {
         // A unit literal's arithmetic is its unit's too (`unit.lit.1`).
         ast::Expr::Literal(_) if e.syntax().child(K::UNIT_SUFFIX).is_some() => None,
-        ast::Expr::Literal(_) => {
-            let tok = e.syntax().child_tokens().find(|t| !t.kind().is_trivia())?;
-            match tok.kind() {
-                K::INTEGER => Some(Folded::Int(ast::int_value(tok.text())?)),
-                K::FLOAT => {
-                    let t: String = tok.text().chars().filter(|&c| c != '_').collect();
-                    let (digits, exp) = match t.find(['e', 'E']) {
-                        Some(i) => (t[..i].to_string(), t[i + 1..].parse::<i32>().ok()?),
-                        None => (t.clone(), 0),
-                    };
-                    let (int, frac) = digits.split_once('.').unwrap_or((&digits, ""));
-                    let m: i128 = format!("{int}{frac}").parse().ok()?;
-                    Some(Folded::Dec(m, exp - i32::try_from(frac.len()).ok()?))
-                }
-                _ => None,
-            }
-        }
+        ast::Expr::Literal(_) => literal_folded(e),
         ast::Expr::Paren(_) => fold_of(e.sub_exprs().first()?),
         ast::Expr::Prefix(_) => {
             let neg = e.syntax().child_tokens().any(|t| t.kind() == K::MINUS);
@@ -719,7 +703,59 @@ fn fold_of(e: &moddil_syntax::ast::Expr) -> Option<Folded> {
 /// `(units, scale)`, `units` × 10^-`scale`: what a type's `FromDecimalLiteral` is given
 /// (`num.lit.3`). `None` if it is not one, or its digits do not fit an `int`.
 pub(crate) fn decimal_parts(e: &moddil_syntax::ast::Expr) -> Option<(i64, i64)> {
-    let (m, exp) = match fold_of(e)? {
+    parts_of(fold_of(e)?)
+}
+
+/// A unit literal's exact value, as [`decimal_parts`] gives a plain one's, and its unit
+/// (`unit.lit.2`): `101.2550[USD]`, `-0.10[USD]`.
+pub(crate) fn unit_decimal_parts(
+    e: &moddil_syntax::ast::Expr,
+) -> Option<((i64, i64), moddil_syntax::SyntaxNode)> {
+    use moddil_syntax::SyntaxKind as K;
+    use moddil_syntax::ast::{self, AstNode};
+    let (lit, neg) = match e {
+        ast::Expr::Literal(_) => (e.clone(), false),
+        ast::Expr::Prefix(_) if e.syntax().child_tokens().any(|t| t.kind() == K::MINUS) => {
+            match e.sub_exprs().first()? {
+                x @ ast::Expr::Literal(_) => (x.clone(), true),
+                _ => return None,
+            }
+        }
+        _ => return None,
+    };
+    let unit = lit.syntax().child(K::UNIT_SUFFIX)?;
+    let f = match (literal_folded(&lit)?, neg) {
+        (Folded::Int(v), true) => Folded::Int(v.checked_neg()?),
+        (Folded::Dec(m, k), true) => Folded::Dec(m.checked_neg()?, k),
+        (f, false) => f,
+    };
+    Some((parts_of(f)?, unit))
+}
+
+/// A literal token's exact value, its unit aside.
+fn literal_folded(e: &moddil_syntax::ast::Expr) -> Option<Folded> {
+    use moddil_syntax::SyntaxKind as K;
+    use moddil_syntax::ast::{self, AstNode};
+    let tok = e.syntax().child_tokens().find(|t| !t.kind().is_trivia())?;
+    match tok.kind() {
+        K::INTEGER => Some(Folded::Int(ast::int_value(tok.text())?)),
+        K::FLOAT => {
+            let t: String = tok.text().chars().filter(|&c| c != '_').collect();
+            let (digits, exp) = match t.find(['e', 'E']) {
+                Some(i) => (t[..i].to_string(), t[i + 1..].parse::<i32>().ok()?),
+                None => (t.clone(), 0),
+            };
+            let (int, frac) = digits.split_once('.').unwrap_or((&digits, ""));
+            let m: i128 = format!("{int}{frac}").parse().ok()?;
+            Some(Folded::Dec(m, exp - i32::try_from(frac.len()).ok()?))
+        }
+        _ => None,
+    }
+}
+
+/// An exact value as `units` × 10^-`scale`, if both fit an `int`.
+fn parts_of(f: Folded) -> Option<(i64, i64)> {
+    let (m, exp) = match f {
         Folded::Int(v) => (v, 0),
         Folded::Dec(m, k) => (m, k),
     };

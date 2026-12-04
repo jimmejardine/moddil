@@ -35,6 +35,23 @@ impl Machine<'_> {
                 _ => unreachable!("compiling checked the literal is one"),
             };
         }
+        // A unit literal of such a type in its unit (`unit.lit.2`).
+        if let Some(((units, scale), unit)) = crate::num::unit_decimal_parts(e)
+            && let Some(head) = self.decimal_target(node)
+        {
+            let m = self
+                .program
+                .trait_method("FromDecimalLiteral", &head, "from_decimal")
+                .expect("a checked literal");
+            let v = self.run_method(m, &head, vec![Value::Int(units), Value::Int(scale)], range)?;
+            let unit = self.unit_of(&unit);
+            return match v {
+                Value::Adt {
+                    variant, fields, ..
+                } if variant == "Some" => Ok(crate::units::quantity(fields[0].clone(), unit)),
+                _ => unreachable!("compiling checked the literal is one"),
+            };
+        }
         match e {
             // `100[cm]` (`unit.lit.1`).
             ast::Expr::Literal(_) if node.child(K::UNIT_SUFFIX).is_some() => {

@@ -1,0 +1,39 @@
+// covers: unit.lit.2
+
+dimension Money;
+
+unit USD: Money;
+
+#[derive(Clone, Copy)]
+struct Cents {
+    units: int,
+}
+
+impl FromDecimalLiteral for Cents {
+    fn from_decimal(units: int, scale: int) -> Option<Cents> {
+        if scale > 2 {
+            return None;
+        }
+        let mut u = units;
+        let mut s = scale;
+        while s < 2 {
+            u = u * 10;
+            s += 1;
+        }
+        Some(Cents { units: u })
+    }
+}
+
+fn price() -> Cents[USD] {
+    12.34[USD]
+}
+
+test "a unit literal is made exactly by its type" {
+    let a: Cents[USD] = 0.10[USD];
+    a.value_in::<[USD]>().units  // => 10
+    ;
+    let b: Cents[USD] = -2.5[USD];
+    b.value_in::<[USD]>().units  // => -250
+    ;
+    price().value_in::<[USD]>().units  // => 1234
+}

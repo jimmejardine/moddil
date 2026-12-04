@@ -294,9 +294,6 @@ way, not checked by the compiler ([`examples/hft-platform.md`](examples/hft-plat
 each)
 - Units in wire contracts across tiers (`units.md`: Across tiers), with P65's data contracts:
   serde writes a quantity as its number today.
-- Exact decimal unit literals for `Fixed` (`101.2550[USD]`): a decimal literal makes a `Fixed`
-  exactly (`num.lit.3`), but a unit literal's number is not made by `FromDecimalLiteral`, so a
-  `Fixed` takes its unit by `with_unit` today.
 - Exchange rates (`Fixed<6>[EUR/USD] * Fixed<4>[USD]`): a `Fixed` `*` across scales as an
   operator (`Fixed::mul_exact` gives `Fixed<{S + T}>` now), and generic `Mul`/`Div` on
   quantities whose base is not a number.

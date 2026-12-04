@@ -45,12 +45,12 @@ test "angles in degrees" {
 }
 
 test "money in a fixed-point type keeps its currency" {
-    let a = Fixed::<2>::from_units(1050).with_unit::<[USD]>();
-    let b = Fixed::<2>::from_units(225).with_unit::<[USD]>();
+    let a: Fixed<2>[USD] = 10.50[USD];
+    let b: Fixed<2>[USD] = 2.25[USD];
     let total = a + b;
     assert(total > a);
     assert(total.value_in::<[USD]>() == Fixed::<2>::from_units(1275));
-    let c = Fixed::<2>::from_units(100).with_unit::<[EUR]>();
+    let c: Fixed<2>[EUR] = 1.00[EUR];
     assert(c.value_in::<[EUR]>().units() == 100);
 }
 

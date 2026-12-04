@@ -740,7 +740,8 @@ pub(crate) fn check_body<'db>(db: &'db dyn Db, owner: Owner<'db>, fx: &Effects) 
     if let Some(root) = body.root {
         // A literal the function's refined result may be is taken as one (`refine.lit.1`), and
         // one its result's `FromDecimalLiteral` makes is made by it (`num.lit.3`).
-        if !is_test && matches!(ret, Ty::Refined(..) | Ty::Adt(..) | Ty::Param(..)) {
+        let made = |t: &Ty| matches!(t, Ty::Refined(..) | Ty::Adt(..) | Ty::Param(..));
+        if !is_test && (made(&ret) || matches!(&ret, Ty::Quantity(b, _) if made(b))) {
             cx.result_literals(root, &ret);
             for (_, x) in body.exprs.iter() {
                 if let ExprKind::Return(Some(v)) = x.kind {
