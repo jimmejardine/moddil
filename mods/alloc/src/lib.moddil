@@ -74,6 +74,7 @@ impl Arena {
             }
             while blocks.len() > 1 {
                 if let Some((p, size, align)) = blocks.pop() {
+                    release_memory(p);
                     System.free(p, size, align);
                 }
             }
@@ -107,6 +108,9 @@ impl Arena {
                     Ok(p)  => p,
                     Err(e) => return Err(e),
                 };
+                // Claimed, so what it hands out of the block needs no record of its own
+                // (`alloc.claim.1`).
+                claim_memory(self, current, n);
                 blocks.push((current, n, al));
                 off = 0;
             }
@@ -131,6 +135,11 @@ impl Alloc for Arena {
     /// all of them.
     fn free(&self, p: *mut u8, size: int, align: int) {}
 
+    /// Everything it hands out is in the blocks it claims (`alloc.claim.1`).
+    fn claims(&self) -> bool {
+        true
+    }
+
     /// The last allocation grows or shrinks where it is while its block has room: a `Vec`
     /// pushed onto in a loop in the arena is not copied each time it grows (`alloc.resize.1`).
     fn resize_in_place(&self, p: *mut u8, old: int, new: int, align: int) -> bool {
@@ -154,6 +163,7 @@ impl Drop for Arena {
         unsafe("the arena is dropped, so no other task uses it") {
             let blocks = &mut *self.blocks.get();
             while let Some((p, size, align)) = blocks.pop() {
+                release_memory(p);
                 System.free(p, size, align);
             }
         }

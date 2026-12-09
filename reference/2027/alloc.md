@@ -37,6 +37,15 @@ says no. A buffer grown or shrunk (**alloc.keep.1**) asks its allocator to do th
 if it cannot is a new allocation made, the contents moved, and the old one freed. `moddil/alloc`'s
 `Arena` resizes its last allocation while its block has room.
 
+**alloc.claim.1** A buffer finds the allocator it came from (**alloc.keep.1**) by its address: an
+allocation carries no record of its own. An allocator whose `claims(&self)` says so hands out
+memory only from blocks it has claimed, `claim_memory(self, start, len)` when it takes one and
+`release_memory(start)` before it gives one back; what is freed in a claimed block goes back to
+the allocator that claimed it, as it is installed when it last allocated there. Another
+allocator's allocations are recorded one by one as they are made, and forgotten as they are
+freed; an address that is in no claimed block and no recorded allocation is the default
+allocator's. `Alloc`'s own `claims` says no; `moddil/alloc`'s `Arena` claims its blocks.
+
 **alloc.system.1** `System` is the default allocator as a value: an allocator of its own may take
 its memory from it.
 

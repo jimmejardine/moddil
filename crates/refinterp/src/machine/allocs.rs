@@ -64,6 +64,9 @@ impl Machine<'_> {
                 Value::Unit
             }
             "__alloc_top" => super::tasks::option(self.alloc_top()),
+            // Each buffer's allocator is kept in its value, so no table of the ranges
+            // allocators own is needed (`alloc.claim.1`): an address is in none.
+            "__range_owner" => super::tasks::option(None),
             // The innermost logger (`obs.log.2`): `with Logger = h` put it among the handlers.
             "__logger_top" => {
                 let key = match self
@@ -125,8 +128,9 @@ impl Machine<'_> {
             "__raw_alloc" => Value::Ref(self.memory.alloc(Value::Unit), true),
             // `with Logger = h` keeps the logger among the handlers itself.
             // The `catch` arms are begun and ended where they run.
+            // And no table of ranges is kept (`alloc.claim.1`).
             "__raw_free" | "__raw_move" | "__logger_push" | "__logger_pop" | "__catch_begin"
-            | "__catch_end" => Value::Unit,
+            | "__catch_end" | "__range_add" | "__range_remove" | "__range_own" => Value::Unit,
             _ => return None,
         })
     }

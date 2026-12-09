@@ -149,7 +149,7 @@ test "an allocator is asked for each element's size" {
         let v: Vec<u8> = Vec::with_capacity(1000);
         assert(v.capacity() == 1000);
     }
-    // A thousand bytes (and, natively, the 16 that say which allocator they came from), not a
-    // word for each.
-    assert(a.used() <= 1016);
+    // A thousand bytes, not a word for each, and nothing more: no allocation carries a header
+    // naming its allocator (`alloc.claim.1`).
+    assert(a.used() == 1000);
 }

@@ -39,6 +39,10 @@ impl Machine<'_> {
                 let top = self.alloc_top(me);
                 self.natives.option_of(top)
             }
+            // The interpreter keeps each buffer's allocator in its value, so it needs no table
+            // of the ranges allocators own (`alloc.claim.1`): an address is in none.
+            "range_add" | "range_remove" | "range_own" => Value::Unit,
+            "range_owner" => self.natives.option_of(None),
             // The loggers in scope (`obs.log.2`).
             "logger_push" => {
                 self.loggers.entry(me).or_default().push(values[0].clone());

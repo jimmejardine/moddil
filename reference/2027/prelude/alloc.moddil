@@ -15,6 +15,25 @@ trait Alloc {
     fn resize_in_place(&self, p: *mut u8, old: int, new: int, align: int) -> bool {
         false
     }
+
+    // Whether everything it gives is in blocks it has claimed with `claim_memory`
+    // (`alloc.claim.1`), so that what it gives needs no record of its own. This one does not:
+    // each of its allocations is recorded as it is made, and forgotten as it is freed.
+    fn claims(&self) -> bool {
+        false
+    }
+}
+
+// The `len` bytes at `start` are allocator `owner`'s to hand out (`alloc.claim.1`): what is
+// freed in them goes back to it. An allocator that says it `claims` its memory claims each block
+// it takes, and releases it (`release_memory`) before it gives the block back.
+fn claim_memory(owner: &dyn Alloc, start: *mut u8, len: int) {
+    __range_add(start, len, owner);
+}
+
+// The block claimed at `start` is no longer its allocator's (`alloc.claim.1`).
+fn release_memory(start: *mut u8) {
+    __range_remove(start);
 }
 
 // A promise that a trait's handlers keep nothing past a call (`alloc.handler.2`): neither what
@@ -69,17 +88,22 @@ fn __raw_free(p: *mut u8, size: int, align: int);
 #[intrinsic]
 fn __raw_move(dst: *mut u8, src: *const u8, n: int);
 
-// In a program that installs an allocator, each allocation is preceded by a header: its last 16
-// bytes name the allocator it came from, `None` for the default (`alloc.keep.1`). The header is
-// as large as the alignment, and at least 16 bytes.
-fn __header(align: int) -> int {
-    if align > 16 { align } else { 16 }
-}
+// The ranges of addresses allocators own (`alloc.claim.1`), which a free looks an allocation's
+// allocator up in: a block an allocator has claimed, or an allocation of one that does not claim
+// its memory; an address in none is the default allocator's.
+#[intrinsic]
+fn __range_add(start: *mut u8, len: int, owner: &dyn Alloc);
 
-// Where an allocation's allocator is named, before its first byte `p`.
-fn __owner_of(p: *mut u8) -> *mut Option<&dyn Alloc> {
-    core::ptr::cast_mut_to::<u8, Option<&dyn Alloc>>(core::ptr::add_mut(p, -16))
-}
+#[intrinsic]
+fn __range_remove(start: *mut u8);
+
+// The allocator that owns the range `p` is in, if one does.
+#[intrinsic]
+fn __range_owner(p: *mut u8) -> Option<&dyn Alloc>;
+
+// The range `p` is in is `owner`'s from now on: reached where it is now, as it is installed.
+#[intrinsic]
+fn __range_own(p: *mut u8, owner: &dyn Alloc);
 
 // `size` bytes aligned to `align` from allocator `a`, with the default in scope while it runs
 // (`alloc.self.1`). An allocator with no room left traps (`alloc.oom.1`).
@@ -121,54 +145,68 @@ fn __realloc_by(r: (&dyn Alloc, *mut u8, int, int), size: int) -> *mut u8 {
     q
 }
 
-// `size` bytes aligned to `align` from `owner` (the default if `None`), after a header naming
-// it.
-fn __alloc_from(owner: Option<&dyn Alloc>, size: int, align: int) -> *mut u8 {
-    let h = __header(align);
-    let base = match owner {
-        Some(a) => __alloc_by(a, size + h, h),
-        None    => __raw_alloc(size + h, h),
-    };
-    let p = core::ptr::add_mut(base, h);
-    unsafe("p is after a header of at least 16 bytes this function was given") {
-        *__owner_of(p) = owner;
+// Allocator `a` gave `p`, `size` bytes: recorded, so a free finds it (`alloc.claim.1`): in a
+// block it claimed, which is its from now on as it is installed now, or as an allocation of its
+// own.
+fn __record(a: &dyn Alloc, p: *mut u8, size: int) {
+    if a.claims() {
+        __range_own(p, a);
+    } else {
+        __range_add(p, size, a);
     }
-    p
 }
 
-// A new allocation: from the allocator in scope (`alloc.make.1`).
+// A new allocation: from the allocator in scope (`alloc.make.1`). The default allocator's carries
+// nothing; another's is recorded (`alloc.claim.1`).
 fn __heap_alloc(size: int, align: int) -> *mut u8 {
-    __alloc_from(__alloc_top(), size, align)
-}
-
-// Frees what `__heap_alloc` or `__heap_realloc` gave, to the allocator it came from.
-fn __heap_free(p: *mut u8, size: int, align: int) {
-    let h = __header(align);
-    let owner = unsafe("p came with a header") {
-        *__owner_of(p)
-    };
-    let base = core::ptr::add_mut(p, -h);
-    match owner {
-        Some(a) => __free_by((a, base, size + h, h)),
-        None    => __raw_free(base, size + h, h),
-    }
-}
-
-// The allocation `p` of `old` bytes made `new` bytes, from the allocator it came from
-// (`alloc.keep.1`): its first bytes kept.
-fn __heap_realloc(p: *mut u8, old: int, new: int, align: int) -> *mut u8 {
-    let owner = unsafe("p came with a header") {
-        *__owner_of(p)
-    };
-    // Where it is, with its header, if its allocator can (`alloc.resize.1`).
-    if let Some(a) = owner {
-        let h = __header(align);
-        if __resize_by(a, core::ptr::add_mut(p, -h), old + h, new + h, h) {
-            return p;
+    match __alloc_top() {
+        None    => __raw_alloc(size, align),
+        Some(a) => {
+            let p = __alloc_by(a, size, align);
+            __record(a, p, size);
+            p
         }
     }
-    let q = __alloc_from(owner, new, align);
-    __raw_move(q, p, if old < new { old } else { new });
-    __heap_free(p, old, align);
-    q
+}
+
+// Frees what `__heap_alloc` or `__heap_realloc` gave, to the allocator it came from
+// (`alloc.keep.1`): the one whose range it is in, or the default.
+fn __heap_free(p: *mut u8, size: int, align: int) {
+    match __range_owner(p) {
+        None    => __raw_free(p, size, align),
+        Some(a) => {
+            if !a.claims() {
+                __range_remove(p);
+            }
+            __free_by((a, p, size, align));
+        }
+    }
+}
+
+// The allocation `p` of `old` bytes made `new` bytes, by the allocator it came from
+// (`alloc.keep.1`): its first bytes kept, where it is if that allocator can (`alloc.resize.1`).
+fn __heap_realloc(p: *mut u8, old: int, new: int, align: int) -> *mut u8 {
+    let kept = if old < new { old } else { new };
+    match __range_owner(p) {
+        None => {
+            let q = __raw_alloc(new, align);
+            __raw_move(q, p, kept);
+            __raw_free(p, old, align);
+            q
+        }
+        Some(a) => {
+            if __resize_by(a, p, old, new, align) {
+                if !a.claims() {
+                    __range_remove(p);
+                    __range_add(p, new, a);
+                }
+                return p;
+            }
+            let q = __alloc_by(a, new, align);
+            __record(a, q, new);
+            __raw_move(q, p, kept);
+            __heap_free(p, old, align);
+            q
+        }
+    }
 }

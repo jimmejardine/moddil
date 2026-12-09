@@ -357,8 +357,9 @@ with Alloc = &frame {
   particular allocator is built inside its own `with Alloc = … { … }` block, so there is one way to
   choose an allocator, and no API comes in two versions.
 - **A buffer keeps its allocator.** Only making storage uses the allocator in scope; growing,
-  shrinking and freeing go back to the allocator the buffer was made with, which a header before
-  the storage names (in a program that installs an allocator at all). A `Vec` made outside the
+  shrinking and freeing go back to the allocator the buffer was made with, found by the storage's
+  address: in a block that allocator claimed, or among the allocations recorded for one that
+  claims none; any other address is the default allocator's. A `Vec` made outside the
   block and pushed to inside it stays in the default allocator's memory.
 - **Lifetimes are checked by the borrow rules.** What the block may allocate is a view of the
   allocator ([View types](#view-types)): the result of each call in it that may hold memory, and

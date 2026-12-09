@@ -1,4 +1,4 @@
-// covers: alloc.trait.1, alloc.with.1, alloc.make.1, alloc.keep.1, alloc.task.1, alloc.self.1, alloc.system.1, alloc.oom.1, alloc.resize.1, alloc.handler.2
+// covers: alloc.trait.1, alloc.with.1, alloc.make.1, alloc.keep.1, alloc.task.1, alloc.self.1, alloc.system.1, alloc.oom.1, alloc.resize.1, alloc.handler.2, alloc.claim.1
 
 use core::atomic::{self, Ordering};
 use core::cell::UnsafeCell;
@@ -330,4 +330,43 @@ test "an allocator is asked for what the elements take" {
         large - small
     };
     maybe  // => 10
+}
+
+/// An allocator that claims each block it takes (`alloc.claim.1`): what it hands out needs no
+/// record of its own, and what is freed in a block comes back to it.
+struct Claiming {
+    frees: UnsafeCell<int>,
+}
+
+impl Alloc for Claiming {
+    fn alloc(&self, size: int, align: int) -> *mut u8 with fail(OutOfMemory) {
+        let p = System.alloc(size, align)?;
+        claim_memory(self, p, size);
+        p
+    }
+
+    fn free(&self, p: *mut u8, size: int, align: int) {
+        atomic::fetch_add(self.frees.get(), 1, Ordering::SeqCst);
+        release_memory(p);
+        System.free(p, size, align);
+    }
+
+    fn claims(&self) -> bool {
+        true
+    }
+}
+
+test "what an allocator that claims its blocks gives is freed back to it" {
+    let c = Claiming { frees: UnsafeCell::new(0) };
+    let n = with Alloc = &c {
+        let mut v: Vec<int> = Vec::new();
+        for i in 0..20 {
+            v.push(i);
+        }
+        v[19]
+    };
+    n  // => 19
+    ;
+    // Every buffer it gave came back to it, when it was dropped or grown.
+    atomic::load(c.frees.get(), Ordering::SeqCst) > 0  // => true
 }

@@ -83,12 +83,6 @@ runners; M each)
 - Running out of room: growth traps today (`alloc.oom.1`); in freestanding profiles it should fail
   with `OutOfMemory` to the caller (`freestanding.md`).
 - A bound for "holds no borrow", so `Scratch::scope` can return a value made outside the arena.
-- The header: in a program that installs an allocator anywhere, every allocation carries one,
-  the default's included; a table of the arenas' address ranges would spare the default ones.
-  Which table is a decision: one entry per allocation an installed allocator makes (a locked
-  insert for each, and a lookup on every free, the default's too), or ranges an allocator
-  declares for the blocks it hands out from (a new `Alloc` method, and per-allocation entries
-  still for allocators that declare none).
 - The reference interpreter asks an allocator for 8 bytes an element where it does not know the
   element's type, or a generic field's type arguments (a `Vec<Wrap<T>>`'s `T` inside `Wrap`).
 - Decisions to revisit:

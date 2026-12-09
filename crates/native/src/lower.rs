@@ -380,6 +380,10 @@ const TASK_FNS: &[(&str, &[char], Option<char>)] = &[
     ("alloc_push", &['w', 'w'], None),
     ("alloc_pop", &[], None),
     ("alloc_top", &['p'], None),
+    ("range_add", &['w', 'w', 'w', 'w'], None),
+    ("range_remove", &['w'], None),
+    ("range_owner", &['w', 'p'], None),
+    ("range_own", &['w', 'w', 'w'], None),
     ("logger_push", &['w', 'w'], None),
     ("logger_pop", &[], None),
     ("logger_top", &['p'], None),
@@ -5727,6 +5731,40 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             "alloc_top" | "logger_top" => {
                 let a = self.addr_of(d)?;
                 self.task_call(op, &[a]);
+                Ok(())
+            }
+            // The ranges allocators own (`alloc.claim.1`): an address, a length, and a
+            // `&dyn Alloc`'s two words.
+            "range_add" | "range_remove" | "range_owner" | "range_own" => {
+                let p = self.value(&args[0])?;
+                let p = self.int_of(p);
+                let owner = |this: &mut Self, o: &Operand| -> Result<[ir::Value; 2], String> {
+                    let Val::Mem(w) = this.operand(o)? else {
+                        return Err("an allocator not as a `&dyn Alloc`".to_string());
+                    };
+                    let wb = this.wb();
+                    let data = this.load_word(w, 0);
+                    let vt = this.load_word(w, wb);
+                    Ok([this.int_of(data), this.int_of(vt)])
+                };
+                match op {
+                    "range_add" => {
+                        let len = self.value(&args[1])?;
+                        let [data, vt] = owner(self, &args[2])?;
+                        self.task_call(op, &[p, len, data, vt]);
+                    }
+                    "range_remove" => {
+                        self.task_call(op, &[p]);
+                    }
+                    "range_owner" => {
+                        let a = self.addr_of(d)?;
+                        self.task_call(op, &[p, a]);
+                    }
+                    _ => {
+                        let [data, vt] = owner(self, &args[1])?;
+                        self.task_call(op, &[p, data, vt]);
+                    }
+                }
                 Ok(())
             }
             "suppressed_count" | "note_count" => {
