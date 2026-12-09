@@ -25,13 +25,15 @@ Python teams and backend teams come before the browser
 ([`adoption.md`: First audiences](adoption.md#first-audiences)).
 
 **P11. Compile-time evaluation** (`crates/sema`, the MIR interpreter as evaluator; XL)
-- Const parameters of types other than `int` (`specs/types.md`: `bool`, `char`, strings, and
-  enums and structs of them): a type form for const values, compared by structure, through
-  resolution, unification and every runner.
+- Const parameters of structs and of enums with fields (`specs/types.md`), and of a const
+  item's value as the argument (`Format<UTF8>`): `Ty::Value` holding fields, built by each
+  runner as a variant without fields is.
 - Const arithmetic on parameters beyond `+`, `-` and an integer times one (`N * M`, `N / 2`,
   shifts), if a use needs it: kept as an expression, equal only when the same.
 - The impl's const parameter in a method of the reference interpreter, which is untyped and
-  cannot tell a value's `S` (`Fixed<S>`'s `fn scale(&self) -> int { S }`).
+  cannot tell a value's `S` (`Fixed<S>`'s `fn scale(&self) -> int { S }`), nor a function's
+  inferred from a type argument no field holds (`name(&f)` of a `Format<"utf-8">`): the
+  conformance tests write such arguments out.
 
 **P19. Standard collections** (`mods/collections`, prelude `rc`, `core::collections`; L)
 - Perceus-style reuse of a node no one else holds, as a pass on MIR (`mir.md`: Reference

@@ -3,7 +3,7 @@
 use moddil_syntax::TextRange;
 
 use crate::hir::{Arm, ExprId, ExprKind};
-use crate::{Callee, Code, Diagnostic, Ty};
+use crate::{Callee, Code, Diagnostic, Item, Ty};
 
 use super::finish::Deferred;
 use super::{Checker, LoopCx, index};
@@ -163,7 +163,16 @@ impl Checker<'_> {
                 );
                 Ty::Error
             }
-            ExprKind::ConstParam(_) => Ty::Int,
+            // Its value, of the type it declares (`generic.const.5`).
+            &ExprKind::ConstParam(i) => match self.owner {
+                Item::Fn(f) | Item::Closure(f, false, _) => self.items.fns[f as usize]
+                    .generics
+                    .params
+                    .get(i as usize)
+                    .and_then(|p| p.const_ty.clone())
+                    .unwrap_or(Ty::Int),
+                _ => Ty::Int,
+            },
             &ExprKind::ConstBlock(x) => self.infer(x),
             // In the refinement's `new`, whose type parameters are the refinement's.
             &ExprKind::Refine(x, t) => {

@@ -98,7 +98,7 @@ impl Cfg {
             | Rvalue::Ref(..)
             | Rvalue::Len(_)
             | Rvalue::Holds(_)
-            | Rvalue::Length(_)
+            | Rvalue::ConstArg(_)
             | Rvalue::StaticRef(_)
             | Rvalue::StaticBlock(_)
             | Rvalue::FnPtr(_) => false,

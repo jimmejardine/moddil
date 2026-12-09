@@ -7,7 +7,7 @@ use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
 use crate::program::{Def, FnDef, Method, SelfKind, first_name};
-use crate::value::{Head, Pointer, Value};
+use crate::value::{ConstVal, Head, Pointer, Value};
 use crate::{Eval, Flow, MAX_DEPTH, TrapClass, trap};
 
 use super::patterns::Src;
@@ -279,8 +279,8 @@ impl Machine<'_> {
             for (n, arg) in names.iter().zip(args) {
                 // A length (`generic.const.1`, `generic.const.3`): an integer, `{e}`, or a const
                 // item's name.
-                if let Some(v) = self.const_arg(&arg) {
-                    out.insert(n.clone(), Head::Len(v));
+                if let Some(h) = self.const_arg(&arg) {
+                    out.insert(n.clone(), h);
                     continue;
                 }
                 let Some(t) = arg.children().find_map(ast::Type::cast) else {
@@ -299,22 +299,43 @@ impl Machine<'_> {
     }
 
     /// The value of const argument `arg` (a `TYPE_ARG` or `CONST_ARG`), if it is one: an integer,
-    /// `{e}`, or the name of an `int` const item.
-    fn const_arg(&mut self, arg: &SyntaxNode) -> Option<i64> {
+    /// `{e}`, or the name of an `int` const item, as a length; a `bool`, `char` or string, or a
+    /// variant without fields (`generic.const.5`).
+    fn const_arg(&mut self, arg: &SyntaxNode) -> Option<Head> {
         if arg.kind() == K::CONST_ARG {
             if let Some(b) = arg.child(K::BLOCK).and_then(ast::Block::cast)
                 && let Ok(Value::Int(v)) = self.block(&b)
             {
-                return Some(v);
+                return Some(Head::Len(v));
+            }
+            if arg
+                .child_tokens()
+                .any(|t| matches!(t.kind(), K::STRING | K::CHAR | K::TRUE_KW | K::FALSE_KW))
+            {
+                return ConstVal::of(&super::literal(arg, false)).map(Head::Value);
             }
             let lit = arg.child_tokens().find(|t| t.kind() == K::INTEGER)?;
             let v = ast::int_value(lit.text()).and_then(|v| i64::try_from(v).ok())?;
-            return Some(if arg.token(K::MINUS).is_some() { -v } else { v });
+            return Some(Head::Len(if arg.token(K::MINUS).is_some() {
+                -v
+            } else {
+                v
+            }));
         }
         let path = arg.children().find(|c| c.kind() == K::PATH_TYPE)?;
+        // `Mode::Fast`: a variant without fields of an enum.
+        let segs = segments(&path);
+        if segs.len() >= 2
+            && let Some((ty, info)) = self.ctor(&segs)
+            && info.fields.is_empty()
+            && self.program.adts.get(&ty).is_some_and(|a| a.is_enum)
+        {
+            let name = info.name.clone();
+            return Some(Head::Value(ConstVal::Variant(ty, name)));
+        }
         match self.const_place(&path) {
             Ok(Some(at)) => match self.memory.load(&at) {
-                Value::Int(v) => Some(v),
+                Value::Int(v) => Some(Head::Len(v)),
                 _ => None,
             },
             _ => None,

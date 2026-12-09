@@ -158,7 +158,14 @@ impl Lowerer<'_> {
                 let sig = &self.items.fns[f as usize];
                 let want = sig.generics.params.len() - sig.generics.parent as usize;
                 let args = match &last.args {
-                    Some(a) => self.type_args(a, want, &format!("`{}`", last.name)),
+                    Some(a) => {
+                        let mut args = self.type_args(a, want, &format!("`{}`", last.name));
+                        let own = &sig.generics.params[sig.generics.parent as usize..];
+                        let mut ds = Vec::new();
+                        crate::resolve::const_args(own, &mut args, a.text_range(), &mut ds);
+                        self.out.diagnostics.extend(ds);
+                        args
+                    }
                     None => vec![Ty::Infer(Ty::HOLE); want],
                 };
                 Some(Resolved::Fn(f, args))

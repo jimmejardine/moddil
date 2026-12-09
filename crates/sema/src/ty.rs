@@ -41,6 +41,9 @@ pub enum Ty {
     /// `2 * N`, in a normal form compared by structure. Make one with [`Ty::len_sum`], which
     /// gives a [`Ty::Len`] once no parameter is left.
     LenSum(LenSum),
+    /// The argument of a const parameter of a type other than `int` (`generic.const.5`): a
+    /// `bool`, a `char`, a string or an enum's variant, compared by value.
+    Value(Arc<ConstValue>),
     /// A struct or enum, by its index in the item tree, with its name and type arguments.
     Adt(u32, Arc<str>, Arc<[Ty]>),
     /// A refined type (`refine.1`), by its index among the `type` items, with its name and type
@@ -91,6 +94,43 @@ pub enum Ty {
     /// The type of an expression that already has an error; it matches everything, so one error
     /// is reported once.
     Error,
+}
+
+/// The value of a const argument of a type other than `int` (`generic.const.5`).
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum ConstValue {
+    /// A `bool`.
+    Bool(bool),
+    /// A `char`.
+    Char(char),
+    /// A string, a `&str`.
+    Str(Arc<str>),
+    /// A variant without fields of an enum: the enum, by its index in the item tree, and its
+    /// name, then the variant's index and name.
+    Variant(u32, Arc<str>, u32, Arc<str>),
+}
+
+impl ConstValue {
+    /// The type of the value: for a variant, its enum's, `None` if it is generic.
+    pub fn ty(&self) -> Ty {
+        match self {
+            ConstValue::Bool(_) => Ty::Bool,
+            ConstValue::Char(_) => Ty::Char,
+            ConstValue::Str(_) => Ty::Ref(false, Arc::new(Ty::Str)),
+            ConstValue::Variant(adt, name, ..) => Ty::Adt(*adt, name.clone(), Arc::new([])),
+        }
+    }
+}
+
+impl fmt::Display for ConstValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ConstValue::Bool(b) => write!(f, "{b}"),
+            ConstValue::Char(c) => write!(f, "{c:?}"),
+            ConstValue::Str(s) => write!(f, "{s:?}"),
+            ConstValue::Variant(_, e, _, v) => write!(f, "{e}::{v}"),
+        }
+    }
 }
 
 /// Where a `dyn` closure type keeps its control effects, as a `Len` of their bits, among its
@@ -936,6 +976,7 @@ impl fmt::Debug for Ty {
             Ty::Slice(t) => write!(f, "[{t:?}]"),
             Ty::Buf(t) => write!(f, "Buf<{t:?}>"),
             Ty::Len(n) => write!(f, "{n}"),
+            Ty::Value(v) => write!(f, "{v}"),
             Ty::LenSum(s) => write!(f, "{{{}}}", len_sum_text(s)),
             Ty::Ref(true, t) => write!(f, "&mut {t:?}"),
             Ty::Ref(false, t) => write!(f, "&{t:?}"),

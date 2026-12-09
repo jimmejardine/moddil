@@ -1,0 +1,71 @@
+// covers: generic.const.5
+
+enum Mode {
+    Fast,
+    Safe,
+}
+
+/// A format named by a string, which no field holds.
+struct Format<const NAME: &str> {
+    size: int,
+}
+
+fn name<const NAME: &str>(f: &Format<NAME>) -> &str {
+    NAME
+}
+
+fn echo<const S: &str>() -> &str {
+    S
+}
+
+fn pick<const LOUD: bool>() -> int {
+    if LOUD { 10 } else { 1 }
+}
+
+fn mark<const C: char>() -> char {
+    C
+}
+
+fn speed<const M: Mode>() -> int {
+    match M {
+        Mode::Fast => 2,
+        Mode::Safe => 1,
+    }
+}
+
+/// Holds as many as its mode allows: the mode is part of its type.
+struct Queue<const M: Mode> {
+    items: Vec<int>,
+}
+
+fn limit<const M: Mode>(q: &Queue<M>) -> int {
+    speed::<M>() * 10 + q.items.len()
+}
+
+test "a `bool`, `char` or string const argument" {
+    pick::<true>()  // => 10
+    ;
+    pick::<false>()  // => 1
+    ;
+    mark::<'x'>()  // => 'x'
+    ;
+    let f = Format::<"utf-8"> { size: 1 };
+    name::<"utf-8">(&f)  // => "utf-8"
+}
+
+test "each string is an instance of its own" {
+    echo::<"x">()  // => "x"
+    ;
+    echo::<"y">()  // => "y"
+    ;
+    echo::<"a \"b\" c/d::<e>">()  // => "a \"b\" c/d::<e>"
+}
+
+test "an enum's variant as a const argument" {
+    speed::<Mode::Fast>()  // => 2
+    ;
+    speed::<Mode::Safe>()  // => 1
+    ;
+    let q = Queue::<Mode::Safe> { items: Vec::new() };
+    limit::<Mode::Safe>(&q)  // => 10
+}

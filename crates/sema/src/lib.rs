@@ -65,7 +65,9 @@ pub use items::{
 pub use lower::{Lowered, body};
 pub use modules::{Member, PathError};
 pub use traits::{Adjust, Answer, Lit, Pick, Solver, Source, Table, elaborate};
-pub use ty::{AnonTy, AssocTy, ClosureKind, ClosureTy, LenSum, Num, OpaqueTy, TraitRef, Ty};
+pub use ty::{
+    AnonTy, AssocTy, ClosureKind, ClosureTy, ConstValue, LenSum, Num, OpaqueTy, TraitRef, Ty,
+};
 
 use moddil_syntax::TextRange;
 

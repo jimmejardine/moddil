@@ -39,7 +39,8 @@ use moddil_mir::{
     Statement, Terminator, TrapClass, UnOp,
 };
 use moddil_sema::{
-    Callee, ClosureTy, Db, Item, ItemTree, Num, Owner, Program, Solver, Src, TraitRef, Ty,
+    Callee, ClosureTy, ConstValue, Db, Item, ItemTree, Num, Owner, Program, Solver, Src, TraitRef,
+    Ty,
 };
 use moddil_syntax::TextRange;
 
@@ -3815,12 +3816,37 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let ok = self.b.ins().band(x, y);
                 self.write(&dest, Val::Scalar(ok))
             }
-            Rvalue::Length(n) => {
-                let Ty::Len(k) = self.c.concrete(n, self.targs) else {
-                    return Err(format!("the length `{n}`"));
+            // A const parameter's value (`generic.const.1`, `generic.const.5`).
+            Rvalue::ConstArg(n) => {
+                let v = match self.c.concrete(n, self.targs) {
+                    Ty::Len(k) => Val::Scalar(self.b.ins().iconst(types::I64, k)),
+                    Ty::Value(v) => match &*v {
+                        ConstValue::Bool(b) => {
+                            Val::Scalar(self.b.ins().iconst(types::I8, i64::from(*b)))
+                        }
+                        ConstValue::Char(c) => {
+                            Val::Scalar(self.b.ins().iconst(types::I32, i64::from(u32::from(*c))))
+                        }
+                        ConstValue::Str(text) => {
+                            let data = self.c.text_data(text)?;
+                            let gv = self.c.module.declare_data_in_func(data, self.b.func);
+                            let ptr = self.ptr();
+                            let p = self.b.ins().symbol_value(ptr, gv);
+                            let n = self.b.ins().iconst(types::I64, text.len() as i64);
+                            Val::Mem(self.wide(p, n))
+                        }
+                        ConstValue::Variant(adt, name, variant, vname) => {
+                            let kind = AggregateKind::Adt {
+                                adt: *adt,
+                                variant: *variant,
+                                path: format!("{name}::{vname}"),
+                            };
+                            return self.aggregate(&dest, &kind, &[]);
+                        }
+                    },
+                    _ => return Err(format!("the const argument `{n}`")),
                 };
-                let v = self.b.ins().iconst(types::I64, k);
-                self.write(&dest, Val::Scalar(v))
+                self.write(&dest, v)
             }
             // `Rc<T>` or `Weak<T>` as one of a `dyn Trait`: its pointer, with `T`'s vtable
             // (`rc.dyn.1`).

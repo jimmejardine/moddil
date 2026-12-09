@@ -216,7 +216,12 @@ impl Machine<'_> {
             Head::Refined(k, _) => Value::Refined(k, Box::new(v.plain())),
             // A type parameter, or a type this does not know: as it is.
             Head::Adt(k) if !self.program.adts.contains_key(&k) => v,
-            Head::Unit | Head::Closure | Head::Ref | Head::Len(_) | Head::Units(_) => v,
+            Head::Unit
+            | Head::Closure
+            | Head::Ref
+            | Head::Len(_)
+            | Head::Value(_)
+            | Head::Units(_) => v,
             _ => v.plain(),
         }
     }

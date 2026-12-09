@@ -412,206 +412,206 @@ fn x < const : x ! = "s" > ( ) ;
 // ---
 fn x < const x : ! = 1 1 > ( ) ;
 // ---
-fn x < const x : ! = true > ( ;
+fn x < const x : ! = 'c' > ( ;
 // ---
-fn x < const x : = false > ( ) ;
+fn x < const x : = true > ( ) ;
 // ---
-fn x const < x : ! = { } > ( ) ;
+fn x < const x : ! = false > ( ; )
 // ---
-fn x < x Self > ( ) ;
+fn x const x : ! = { } > ( ) ;
 // ---
-fn x < x = = ! > ( ) ;
+fn x < x : : Self > ( ) ;
 // ---
-fn ( /// doc
-* ) ;
+fn x < x = ! > ( )
 // ---
-fn x x ( self ) ;
+fn x ( /// doc
+* ) ) ;
 // ---
-fn x ( ( _ ) ;
+fn x ( ( self ) ;
 // ---
-fn ( & self ) ;
+fn x ( _ )
 // ---
-impl Self }
+x ( & self ) ;
 // ---
-impl & ! }
+Self { }
 // ---
-impl * ! const { }
+impl ! & { }
 // ---
-impl [ x ^ 1 ] { >>= }
+impl >>= * const ! { }
 // ---
-impl [ ! { }
+impl [ x ^ 1 ] {
+// ---
+impl [ ! ] ] { }
 // ---
 impl ( ) { { }
 // ---
-impl { x : ! } { } }
+impl { x : ! } {
 // ---
-impl fn ( ) {
+impl ( fn ) { }
 // ---
-impl { _ }
+impl -= _ { }
 // ---
-impl -= type { }
+impl type { { }
 // ---
-fn fn x ( ) from x , x ;
+impl if const escape { ! } else { { ! } { }
 // ---
-fn x ( ) with with suspend , suspend ;
+fn x ( ) from x , == x ;
 // ---
-fn x ( ) requires always == escape ;
+fn x ( with ) suspend , suspend ;
 // ---
-test "s" { } { }
++= fn x ( ) requires always escape ;
 // ---
-test += "s" { escape }
+test "s" { { } } }
 // ---
-"s" { .. }
+"s" { escape }
 // ---
-test test "s" { escape ; }
+test test "s" { || escape }
 // ---
-view x { /// doc
-invariant trait escape }
+trait test "s" { .. }
 // ---
-view x { : x ! }
+test "s" { ; escape }
 // ---
-struct /// doc
-x ( /// doc
-! ) ;
+view /// doc
+x { /// doc
+invariant escape }
 // ---
-struct x ( pub type ! ) ;
+view x { x type : ! }
 // ---
-x trait : Self ( ) { }
+struct x ( ! /// doc
+) ;
 // ---
-trait x { type x : Self ; +% }
+struct x ( pub ! ; )
 // ---
-trait x { type = x ! ; }
+x : Self ( ) { }
 // ---
-trait x type { x = ! | ! ; }
+trait x type { x : Self ; }
 // ---
-trait x { const x : ! escape ; }
+trait x { type x = = ! ; }
 // ---
-impl impl ! with ( suspend ) { }
+trait x { type x = ! | ; }
 // ---
-fn x ( ) ) with spawn ;
+trait x { const x : = ! escape ; }
 // ---
-fn ( ) with nondet ;
+impl dimension ! with ( suspend ) { }
 // ---
-fn x x ( ) with fail ( ! ) ;
+fn x ( ) with spawn ; ;
 // ---
-fn x ( ) with with & ! ;
+fn x ( ) with with nondet ;
 // ---
-fn x ) with Self ;
+fn x ( ) with fail ( ! )
 // ---
-impl ! with ( suspend , suspend ) spawn { }
+fn x spawn ( ) with & ! ;
 // ---
-impl default ! with ( suspend , ) { }
+default fn x ( ) with Self ;
+// ---
+impl ! with ( suspend , suspend . ) { }
+// ---
+impl ; ! with ( suspend , ) { }
 // ---
 impl ! { /// doc
-type . x ; }
+-% type x ; }
 // ---
-impl ; ! { note "s" type x ; }
+impl ! { note "s" type ; }
 // ---
-impl ! { pub -% type x ; }
+impl ! { pub type x ; } }
 // ---
-impl ! { default x ; }
+impl ! { { fn x ( ) ; }
 // ---
-impl ! { fn x ( ( ) ; }
+impl ! { const x : ! = if escape ; }
 // ---
-impl ! { const x : = escape ; }
+const const x : ! = yield escape ;
 // ---
-const x : : ! = escape escape ;
+const x : = ! return escape ;
 // ---
-const x : ! if = yield escape ;
+const x ! = break 'a ;
 // ---
-const const x : ! = break 'a ;
+const x : = break escape ;
 // ---
-const x : = ! break escape ;
+const x : ! = continue : 'a ;
 // ---
-const x ! = continue 'a ;
+const x : -= ! = | | escape ;
 // ---
-const x : ! = | | escape
+const x : ! = | _ | ;
 // ---
-const x : : ! = | _ | escape ;
+const x : ! = | _ _ | escape ;
 // ---
-const x : -= ! = | _ , _ | escape ;
+const x : ! = = || -> ! { } ;
 // ---
-const x : ! = | _ , | escape
+const x : ! = //! doc
+"s" ;
 // ---
-x : ! = || -> ! { } ;
+const x : ! = .. = = escape ;
 // ---
-const x : ! = "s" yield ;
+x const : ! = .. += escape ;
 // ---
-const x : ! = .. = escape ; ;
+const x : ! .. = -= escape ;
 // ---
-const //! doc
-x : ! = .. += escape ;
+const x : ! ! = .. *= escape ;
 // ---
-const x : ! = .. -= -= escape ;
+const x : : ! = .. /= escape ;
 // ---
-x const : ! = .. *= escape ;
+const x : ! = .. ^= ^= escape ;
 // ---
-const x : ! .. = /= escape ;
+const : ! = .. &= escape ;
 // ---
-const x : ! ! = .. %= escape ;
+const x ! : = .. |= escape ;
 // ---
-const x : : ! = .. ^= escape ;
+const x : ! = .. <<= ; escape
 // ---
-const x : ! = .. |= |= escape ;
+const x : ! = .. >>= escape -= ;
 // ---
-const : ! = .. <<= escape ;
+const x : ! = .. +%= escape >= ;
 // ---
-const x ! : = .. >>= escape ;
+const x : ! .. -%= escape ;
 // ---
-const x : ! = .. +%= ; escape
+const / x : ! = .. *%= escape ;
 // ---
-const x : ! = .. -%= escape -= ;
+use self ; ;
 // ---
-const x : ! = .. *%= escape >= ;
+use ; super
 // ---
-use ;
+use 'a mod ;
 // ---
-use / super ;
+x use :: x ;
 // ---
-use mod ; ;
+use { x } } ;
 // ---
-use :: x x ;
+use { x , x } <<= ;
 // ---
-use { x 'a } ;
+use { 'c' x , } ;
 // ---
-use { x , x ; }
+property "s" for < ! Self as > ( ) { }
 // ---
-use { x , , } ;
+property "s" for self ( ) .. { }
 // ---
-property "s" for < ! as Self > ( ) <<= { }
+property "s" for Self ( ) in { }
 // ---
-property "s" 'c' for self ( ) { }
+property "s" for super ( ) { } }
 // ---
-property for "s" Self ( ) { }
+property "s" for mod ( ) { % }
 // ---
-property "s" for super ( ) .. { }
+property "s" for x :: x ( ( ) { }
 // ---
-property "s" for mod ( ) in { }
+property property "s" for x :: < > ( ) { }
 // ---
-property "s" "s" for x :: x ( ) { }
+unit x mod :: Self ;
 // ---
-property "s" for x % :: < > ( ) { }
+linear unit x : x ;
 // ---
-unit x : mod :: Self Self ;
+invariant unit x : self ;
 // ---
-unit unit x : x ;
+unit x : super /= ;
 // ---
-unit x : ;
+unit x : Self :: x Self ;
 // ---
-linear unit x : super ;
+unit dyn x : Self [ 1 ] ;
 // ---
-unit x invariant : Self :: Self ;
+unit x = 1 1 * 1 ;
 // ---
-unit : x Self [ 1 ] ;
-// ---
-x = 1 * 1 ;
-// ---
-unit x = 1 where / 1 ;
+unit x = = 1 / 1 ;
 // ---
 dimension x = = x ;
 // ---
-dimension x = ( ( 1 ) ;
+dimension x = == ( 1 ) ;
 // ---
-dimension x = = 1 ^ 1 ;
-// ---
-impl [ x ^ ( 1 ) ] ] { }
+dimension x = 1 ^ 1

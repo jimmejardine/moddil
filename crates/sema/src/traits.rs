@@ -1209,7 +1209,8 @@ impl<'a> Solver<'a> {
             | Ty::Str
             | Ty::Units(_)
             | Ty::Len(_)
-            | Ty::LenSum(_) => false,
+            | Ty::LenSum(_)
+            | Ty::Value(_) => false,
             Ty::Array(t, _) | Ty::Slice(t) | Ty::Quantity(t, _) => {
                 self.needs_drop_inner(t, depth + 1)
             }

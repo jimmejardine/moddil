@@ -76,7 +76,7 @@ impl fmt::Display for Rvalue {
             Rvalue::Ref(true, p) => write!(f, "&mut {p:?}"),
             Rvalue::Ref(false, p) => write!(f, "&{p:?}"),
             Rvalue::Repeat(a, n) => write!(f, "[{a:?}; {n:?}]"),
-            Rvalue::Length(n) => write!(f, "length({n:?})"),
+            Rvalue::ConstArg(n) => write!(f, "length({n:?})"),
             Rvalue::InBounds(i, p) => write!(f, "in_bounds({i:?}, {p:?})"),
             Rvalue::StaticRef(c) => write!(f, "&static#{}", c.func()),
             Rvalue::StaticBlock(item) => write!(f, "&static{item:?}"),

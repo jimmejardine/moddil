@@ -89,6 +89,49 @@ pub(crate) struct Pointer {
     pub(crate) span: Option<(usize, usize)>,
 }
 
+/// The argument of a const parameter of a type other than `int` (`generic.const.5`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ConstVal {
+    /// A `bool`, a `char` or a string.
+    Scalar(Scalar),
+    /// A variant without fields: its enum's key and its name.
+    Variant(String, String),
+}
+
+/// A `bool`, `char` or string const argument.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Scalar {
+    Bool(bool),
+    Char(char),
+    Str(std::sync::Arc<str>),
+}
+
+impl ConstVal {
+    /// The value it is.
+    pub(crate) fn value(&self) -> Value {
+        match self {
+            ConstVal::Scalar(Scalar::Bool(b)) => Value::Bool(*b),
+            ConstVal::Scalar(Scalar::Char(c)) => Value::Char(*c),
+            ConstVal::Scalar(Scalar::Str(s)) => Value::Str(s.clone()),
+            ConstVal::Variant(ty, variant) => Value::Adt {
+                ty: ty.clone(),
+                variant: variant.clone(),
+                fields: Vec::new(),
+            },
+        }
+    }
+
+    /// The const argument value `v` is, if it is one.
+    pub(crate) fn of(v: &Value) -> Option<ConstVal> {
+        Some(match v {
+            Value::Bool(b) => ConstVal::Scalar(Scalar::Bool(*b)),
+            Value::Char(c) => ConstVal::Scalar(Scalar::Char(*c)),
+            Value::Str(s) => ConstVal::Scalar(Scalar::Str(s.clone())),
+            _ => return None,
+        })
+    }
+}
+
 /// The kind of a value, which decides which impl a method comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Head {
@@ -105,6 +148,8 @@ pub(crate) enum Head {
     Array,
     /// The argument of a const parameter: a length.
     Len(i64),
+    /// The argument of a const parameter of another type (`generic.const.5`).
+    Value(ConstVal),
     /// A `Buf`, which is also a slice's storage.
     Buf,
     Ref,

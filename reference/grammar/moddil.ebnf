@@ -265,7 +265,7 @@ type_segment   ::= IDENT generic_args? | 'Self' | 'self' | 'super'      # `mod` 
 qualified_path ::= '<' type 'as' type_path '>'                       # <Money as Display>
 generic_args   ::= '<' ( generic_arg ( ',' generic_arg )* ','? )? '>'
 generic_arg    ::= type | const_arg | IDENT '=' type                  # LL(2): Item = int
-const_arg      ::= '-'? INTEGER | STRING | 'true' | 'false' | block
+const_arg      ::= '-'? INTEGER | STRING | CHAR | 'true' | 'false' | block
 bounds         ::= bound ( '+' bound )*
 bound          ::= type_path fn_sugar?                                # Fn(&T) -> U; in a type, `with` is the type's
 pred_bounds    ::= pred_bound ( '+' pred_bound )*                     # a parameter's or a `where` clause's bounds

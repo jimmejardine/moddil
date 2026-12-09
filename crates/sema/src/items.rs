@@ -230,6 +230,9 @@ pub struct GenericParam {
     /// Whether it is a const parameter (`const N: int`), whose arguments are lengths
     /// ([`Ty::Len`]) rather than types.
     pub konst: bool,
+    /// For a const parameter, the type of its values (`generic.const.5`): `int`, `bool`,
+    /// `char`, `&str` or an enum without type parameters; `None` while an enum's is not known.
+    pub const_ty: Option<Ty>,
     /// Its default (`generic.default.1`), a type parameter of a trait, struct or enum only: the
     /// type an argument left out is, which may name the parameters before it and `Self`.
     pub default: Option<Ty>,
@@ -1532,6 +1535,7 @@ impl ItemTree {
             | Ty::Slice(_)
             | Ty::Len(_)
             | Ty::LenSum(_)
+            | Ty::Value(_)
             | Ty::Units(_)
             | Ty::Unit
             | Ty::Never

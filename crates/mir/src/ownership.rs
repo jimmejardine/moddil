@@ -773,7 +773,7 @@ impl<'a> Checker<'a> {
                         self.operand(at, span, o, h, m, check);
                     }
                     // `Holds` asks whether the place was moved out of: no use of its value.
-                    Rvalue::Length(_)
+                    Rvalue::ConstArg(_)
                     | Rvalue::StaticRef(_)
                     | Rvalue::StaticBlock(_)
                     | Rvalue::FnPtr(_)
@@ -1355,7 +1355,7 @@ fn rvalue_uses(r: &Rvalue, local: Local) -> bool {
         | Rvalue::Unary(_, a)
         | Rvalue::NegOverflows(a)
         | Rvalue::Repeat(a, _) => uses(a),
-        Rvalue::Length(_) | Rvalue::StaticRef(_) | Rvalue::StaticBlock(_) | Rvalue::FnPtr(_) => {
+        Rvalue::ConstArg(_) | Rvalue::StaticRef(_) | Rvalue::StaticBlock(_) | Rvalue::FnPtr(_) => {
             false
         }
         Rvalue::InBounds(a, p) => uses(a) || p.local == local,
@@ -1391,7 +1391,7 @@ fn uses_defs(stmt: Option<&Statement>, term: Option<&Terminator>) -> (Vec<Local>
                     | Rvalue::Repeat(a, _) => {
                         op(a, &mut uses);
                     }
-                    Rvalue::Length(_)
+                    Rvalue::ConstArg(_)
                     | Rvalue::StaticRef(_)
                     | Rvalue::StaticBlock(_)
                     | Rvalue::FnPtr(_) => {}

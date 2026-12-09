@@ -64,6 +64,35 @@ impl Collector<'_> {
     pub(super) fn adt_fields(&mut self, i: usize, src: Src, node: &SyntaxNode) {
         self.unsupported_parts(src, node, true);
         let mut ds = Vec::new();
+        // Its const parameters' types, an enum declared after it among them (`generic.const.5`).
+        let consts: Vec<SyntaxNode> = node
+            .child(K::GENERIC_PARAMS)
+            .map(|g| {
+                g.children()
+                    .filter(|p| p.kind() == K::CONST_PARAM)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut k = 0;
+        for j in 0..self.tree.adts[i].generics.params.len() {
+            if !self.tree.adts[i].generics.params[j].konst {
+                continue;
+            }
+            let Some(p) = consts.get(k) else { break };
+            k += 1;
+            if self.tree.adts[i].generics.params[j].const_ty.is_some() {
+                continue;
+            }
+            let t = p.children().find_map(ast::Type::cast);
+            match t.as_ref().and_then(|t| self.const_param_ty(t)) {
+                Some(t) => self.tree.adts[i].generics.params[j].const_ty = Some(t),
+                None => ds.push(Diagnostic::unsupported(
+                    p.text_range(),
+                    "a const parameter of a type other than `int`, `bool`, `char`, `&str` or an \
+                     enum without type parameters",
+                )),
+            }
+        }
         let params = self.tree.adts[i].generics.params.clone();
         // Its type parameters' defaults (`generic.default.1`).
         let mut with_defaults = params.clone();

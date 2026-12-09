@@ -346,7 +346,7 @@ impl Builder<'_> {
             ExprKind::ConstParam(i) => {
                 // Substitution goes by index, so the name is only for printing.
                 self.cfg
-                    .assign(dest, Rvalue::Length(Ty::Param(i, "const".into())));
+                    .assign(dest, Rvalue::ConstArg(Ty::Param(i, "const".into())));
             }
             ExprKind::Tuple(xs) => {
                 let ops = self.operands(&xs);
@@ -1259,7 +1259,7 @@ impl Builder<'_> {
             ExprKind::Repeat(x, n) => {
                 let op = self.operand(x, &[]);
                 let k = self.temp(Ty::Int);
-                self.cfg.assign(k, Rvalue::Length(n));
+                self.cfg.assign(k, Rvalue::ConstArg(n));
                 vec![op, Operand::Copy(Place::local(k))]
             }
             ExprKind::RepeatN(x, n) => self.operands(&[x, n]),

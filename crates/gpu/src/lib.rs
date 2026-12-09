@@ -1863,7 +1863,7 @@ impl<'l, 'a> FnLowering<'l, 'a> {
                     components: vec![v; n as usize],
                 }))
             }
-            Rvalue::Length(n) => {
+            Rvalue::ConstArg(n) => {
                 let Ty::Len(n) = self.concrete(n) else {
                     return Err("a length not known in a kernel".to_string());
                 };

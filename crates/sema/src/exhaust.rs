@@ -354,7 +354,13 @@ impl Cx<'_> {
                 }
             }
             Ty::Never => Vec::new(),
-            Ty::Error | Ty::Ref(..) | Ty::Infer(_) | Ty::Len(_) | Ty::LenSum(_) | Ty::Units(_) => {
+            Ty::Error
+            | Ty::Ref(..)
+            | Ty::Infer(_)
+            | Ty::Len(_)
+            | Ty::LenSum(_)
+            | Ty::Value(_)
+            | Ty::Units(_) => {
                 return None;
             }
         })

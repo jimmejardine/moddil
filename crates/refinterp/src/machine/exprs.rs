@@ -102,10 +102,12 @@ impl Machine<'_> {
                     return Ok(self.take(&p, indirect));
                 }
                 // A const parameter's value (`generic.const.1`).
-                if let [n] = segments(node).as_slice()
-                    && let Some(Head::Len(v)) = self.memory.type_of(n)
-                {
-                    return Ok(Value::Int(v));
+                if let [n] = segments(node).as_slice() {
+                    match self.memory.type_of(n) {
+                        Some(Head::Len(v)) => return Ok(Value::Int(v)),
+                        Some(Head::Value(c)) => return Ok(c.value()),
+                        _ => {}
+                    }
                 }
                 // A const item's value (`comptime.const.1`).
                 if let Some(p) = self.const_place(node)? {

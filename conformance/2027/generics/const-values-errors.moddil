@@ -1,0 +1,30 @@
+// covers: generic.const.5
+
+enum Mode {
+    Fast,
+    Safe,
+}
+
+enum Shape {
+    Dot,
+    Circle(int),
+}
+
+struct Format<const NAME: &str> {
+    size: int,
+}
+
+fn pick<const LOUD: bool>() -> int {
+    if LOUD { 10 } else { 1 }
+}
+
+fn speed<const M: Mode>() -> int {
+    0
+}
+
+fn wrong() {
+    let a = pick::<'x'>();               //~ E0201
+    let b = pick::<3>();                 //~ E0201
+    let c = Format::<true> { size: 1 };  //~ E0201
+    let d = speed::<Shape::Dot>();       //~ E0201
+}

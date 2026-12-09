@@ -392,7 +392,7 @@ pub(crate) fn generic_args(p: &mut Parser) {
             a.complete(p, K::ASSOC_ARG);
         } else if matches!(
             p.current(),
-            T!["-"] | K::INTEGER | K::STRING | T![true] | T![false]
+            T!["-"] | K::INTEGER | K::STRING | K::CHAR | T![true] | T![false]
         ) || (p.at(T!["{"]) && !at_record(p))
         {
             const_arg(p);
@@ -416,7 +416,7 @@ pub(crate) fn generic_args(p: &mut Parser) {
     m.complete(p, K::GENERIC_ARGS);
 }
 
-/// `const_arg ::= '-'? INTEGER | STRING | 'true' | 'false' | block`
+/// `const_arg ::= '-'? INTEGER | STRING | CHAR | 'true' | 'false' | block`
 pub(crate) fn const_arg(p: &mut Parser) {
     let m = p.start();
     match p.current() {
@@ -424,7 +424,7 @@ pub(crate) fn const_arg(p: &mut Parser) {
             p.bump(T!["-"]);
             p.expect(K::INTEGER);
         }
-        K::INTEGER | K::STRING | T![true] | T![false] => p.bump_any(),
+        K::INTEGER | K::STRING | K::CHAR | T![true] | T![false] => p.bump_any(),
         T!["{"] => {
             block(p);
         }

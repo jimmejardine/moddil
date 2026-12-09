@@ -11,7 +11,7 @@ use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 use crate::items::{Def, GenericParam, ItemTree, Pred};
 use crate::modules::PathError;
 use crate::traits::elaborate;
-use crate::ty::{AssocTy, TraitRef};
+use crate::ty::{AssocTy, ConstValue, TraitRef};
 use crate::units::{UnitAtom, UnitTy};
 use crate::{Code, Diagnostic, Ty};
 
@@ -760,8 +760,6 @@ pub(crate) fn const_param(scope: &Scope, name: &str) -> Option<Ty> {
         .then(|| Ty::Param(i as u32, name.into()))
 }
 
-/// The value of the `int` const item path `segs` names in `scope`, if it names one
-/// (`generic.const.3`).
 /// What a name or call in a const expression in `scope` stands for ([`crate::constfold::Names`]).
 pub(crate) fn const_name(
     scope: &Scope,
@@ -782,6 +780,8 @@ pub(crate) fn const_name(
     }
 }
 
+/// The value of the `int` const item path `segs` names in `scope`, if it names one
+/// (`generic.const.3`).
 pub(crate) fn const_named(scope: &Scope, segs: &[String]) -> Option<Result<i64, String>> {
     let names: Vec<&str> = segs.iter().map(String::as_str).collect();
     match scope.tree.path(scope.module, &names, scope.prelude_first) {
@@ -813,6 +813,58 @@ fn const_type_arg(t: &ast::Type, scope: &Scope) -> Option<Result<i64, String>> {
         return None;
     }
     const_named(scope, &segs)
+}
+
+/// The `bool`, `char` or string const argument `arg` is (`generic.const.5`), if it is one.
+fn const_value_arg(arg: &SyntaxNode) -> Option<Result<ConstValue, String>> {
+    let tok = arg
+        .child_tokens()
+        .find(|t| matches!(t.kind(), K::STRING | K::CHAR | K::TRUE_KW | K::FALSE_KW))?;
+    Some(match tok.kind() {
+        K::TRUE_KW => Ok(ConstValue::Bool(true)),
+        K::FALSE_KW => Ok(ConstValue::Bool(false)),
+        K::CHAR => crate::lower::text::char_value(tok.text()).map(ConstValue::Char),
+        _ => crate::lower::text::string_value(tok.text()).map(|s| ConstValue::Str(s.into())),
+    })
+}
+
+/// The variant without fields of an enum without type parameters that type argument `t` names
+/// (`Mode::Fast`), as a const argument (`generic.const.5`), if it names one.
+fn variant_arg(t: &ast::Type, scope: &Scope) -> Option<ConstValue> {
+    let ast::Type::Path(_) = t else {
+        return None;
+    };
+    let segs: Vec<String> = t
+        .syntax()
+        .descendants()
+        .into_iter()
+        .filter(|n| n.kind() == K::PATH_SEGMENT)
+        .map(|s| {
+            s.token(K::IDENT)
+                .map(|t| t.text().to_string())
+                .filter(|_| s.child(K::GENERIC_ARGS).is_none())
+        })
+        .collect::<Option<Vec<String>>>()?;
+    if segs.len() < 2 {
+        return None;
+    }
+    let names: Vec<&str> = segs.iter().map(String::as_str).collect();
+    let (a, v) = match scope.tree.path(scope.module, &names, scope.prelude_first) {
+        Ok((Def::Variant(a, v), n)) if n == segs.len() => (a, v),
+        Ok((Def::Adt(a), n)) if n == segs.len() - 1 => {
+            let last = segs.last()?;
+            let v = scope.tree.adts[a as usize]
+                .variants
+                .iter()
+                .position(|x| x.name == *last)?;
+            (a, v as u32)
+        }
+        _ => return None,
+    };
+    let def = &scope.tree.adts[a as usize];
+    let variant = def.variants.get(v as usize)?;
+    (def.is_enum && def.generics.params.is_empty() && variant.fields.is_empty())
+        .then(|| ConstValue::Variant(a, def.name.as_str().into(), v, variant.name.as_str().into()))
 }
 
 /// Whether the type node `node` is what a borrow (`&T`) points to, or the type an impl is for:
@@ -858,6 +910,10 @@ pub(crate) fn generic_args(
                 {
                     types.push(dyn_type(d.syntax(), scope, diags));
                 }
+                // An enum's variant as a const argument (`generic.const.5`).
+                Some(t) if let Some(v) = variant_arg(&t, scope) => {
+                    types.push(Ty::Value(Arc::new(v)));
+                }
                 // A const item's name as a const argument (`generic.const.3`).
                 Some(t) if let Some(v) = const_type_arg(&t, scope) => match v {
                     Ok(v) => types.push(Ty::Len(v)),
@@ -886,6 +942,14 @@ pub(crate) fn generic_args(
                     assoc.push((n.text().to_string(), n.text_range(), t));
                 }
             }
+            // A `bool`, `char` or string (`generic.const.5`).
+            K::CONST_ARG if let Some(v) = const_value_arg(&c) => match v {
+                Ok(v) => types.push(Ty::Value(Arc::new(v))),
+                Err(why) => {
+                    diags.push(Diagnostic::error(Code::E0201, c.text_range(), why));
+                    types.push(Ty::Error);
+                }
+            },
             K::CONST_ARG => {
                 let lit = c.child_tokens().find(|t| t.kind() == K::INTEGER);
                 let neg = c.token(K::MINUS).is_some();
@@ -973,6 +1037,36 @@ pub(crate) fn with_defaults(
 }
 
 /// The arguments of a struct or enum written with `args` (or without any).
+/// Checks the arguments `args` given for `params`, from the first of them, by their kinds
+/// (`generic.const.5`): one for a const parameter of a type other than `int` is a value of that
+/// type, one for an `int` const parameter is not such a value, and neither is one for a type
+/// parameter (E0201). A wrong one becomes [`Ty::Error`].
+pub(crate) fn const_args(
+    params: &[GenericParam],
+    args: &mut [Ty],
+    range: TextRange,
+    diags: &mut Vec<Diagnostic>,
+) {
+    for (p, a) in params.iter().zip(args.iter_mut()) {
+        let why = match (&p.const_ty, &*a) {
+            (_, Ty::Error | Ty::Infer(_) | Ty::Param(..)) => None,
+            (Some(Ty::Int), Ty::Value(v)) => Some(format!(
+                "`{}` is a length, an `int`, not the value `{v}`",
+                p.name
+            )),
+            (Some(Ty::Int) | None, _) if p.konst => None,
+            (Some(t), Ty::Value(v)) if v.ty() == *t => None,
+            (Some(t), a) => Some(format!("`{}` is a value of type `{t}`, not `{a}`", p.name)),
+            (None, Ty::Value(v)) => Some(format!("`{}` is a type, not the value `{v}`", p.name)),
+            (None, _) => None,
+        };
+        if let Some(why) = why {
+            diags.push(Diagnostic::error(Code::E0201, range, why));
+            *a = Ty::Error;
+        }
+    }
+}
+
 pub(crate) fn adt_args(
     adt: u32,
     args: Option<&SyntaxNode>,
@@ -998,6 +1092,8 @@ pub(crate) fn adt_args(
                 types
             };
             if arity(&format!("`{}`", def.name), want, types.len(), range, diags) {
+                let mut types = types;
+                const_args(&def.generics.params, &mut types, range, diags);
                 if def.src == crate::items::Src::Prelude
                     && matches!(def.name.as_str(), "Simd" | "Mask")
                     && !simd_args(&types, range, diags)

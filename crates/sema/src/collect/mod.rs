@@ -970,6 +970,7 @@ impl Collector<'_> {
                             name,
                             range,
                             konst: false,
+                            const_ty: None,
                             default: None,
                             unit,
                             dim: None,
@@ -988,14 +989,19 @@ impl Collector<'_> {
                                 .with_label(first.range, "first declared here"),
                             );
                         }
-                        let ty = p
-                            .children()
-                            .find_map(ast::Type::cast)
-                            .map(|t| t.syntax().text().to_string());
-                        if ty.as_deref() != Some("int") {
+                        let ty = p.children().find_map(ast::Type::cast);
+                        let const_ty = ty.as_ref().and_then(|t| self.const_param_ty(t));
+                        // A struct's or enum's may name an enum declared after it: found with
+                        // its fields.
+                        let adt = matches!(
+                            g.parent().map(|o| o.kind()),
+                            Some(K::STRUCT_ITEM | K::ENUM_ITEM | K::VIEW_ITEM)
+                        );
+                        if const_ty.is_none() && !adt {
                             ds.push(Diagnostic::unsupported(
                                 p.text_range(),
-                                "a const parameter of a type other than `int`",
+                                "a const parameter of a type other than `int`, `bool`, `char`, \
+                                 `&str` or an enum without type parameters",
                             ));
                         } else if p.token(K::EQ).is_some() {
                             ds.push(Diagnostic::unsupported(
@@ -1007,6 +1013,7 @@ impl Collector<'_> {
                             name,
                             range,
                             konst: true,
+                            const_ty,
                             default: None,
                             unit: false,
                             dim: None,
@@ -1018,6 +1025,42 @@ impl Collector<'_> {
         }
         self.reporter.report(src, origin, ds);
         (params, bounded)
+    }
+
+    /// The type of a const parameter's values written `t` (`generic.const.5`): `int`, `bool`,
+    /// `char`, `&str`, or an enum without type parameters declared so far.
+    pub(super) fn const_param_ty(&self, t: &ast::Type) -> Option<Ty> {
+        let text = t.syntax().text().to_string();
+        match text.trim() {
+            "int" => return Some(Ty::Int),
+            "bool" => return Some(Ty::Bool),
+            "char" => return Some(Ty::Char),
+            "&str" => return Some(Ty::Ref(false, std::sync::Arc::new(Ty::Str))),
+            _ => {}
+        }
+        let ast::Type::Path(_) = t else {
+            return None;
+        };
+        let segs: Vec<String> = t
+            .syntax()
+            .descendants()
+            .into_iter()
+            .filter(|n| n.kind() == K::PATH_SEGMENT)
+            .map(|s| {
+                s.token(K::IDENT)
+                    .map(|t| t.text().to_string())
+                    .filter(|_| s.child(K::GENERIC_ARGS).is_none())
+            })
+            .collect::<Option<Vec<String>>>()?;
+        let names: Vec<&str> = segs.iter().map(String::as_str).collect();
+        match self.tree.path(self.module, &names, self.prelude_first) {
+            Ok((Def::Adt(a), n)) if n == segs.len() => {
+                let def = &self.tree.adts[a as usize];
+                (def.is_enum && def.generics.params.is_empty())
+                    .then(|| Ty::Adt(a, def.name.as_str().into(), std::sync::Arc::new([])))
+            }
+            _ => None,
+        }
     }
 
     /// The defaults of the type parameters `node`'s `GENERIC_PARAMS` declare

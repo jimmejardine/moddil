@@ -21,6 +21,7 @@ impl Collector<'_> {
             name: "Self".to_string(),
             range: name_range,
             konst: false,
+            const_ty: None,
             unit: false,
             default: None,
             dim: None,

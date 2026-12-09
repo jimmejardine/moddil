@@ -214,7 +214,7 @@ literal_1_opt_opt: (unit_suffix)?
 generic_param_1_rep: (outer_attr generic_param_1_rep)?
 generic_param_2_grp: "const" IDENT ":" type generic_param_4_opt | IDENT generic_param_6_opt generic_param_8_opt
 generic_param_3_grp: "=" const_arg
-const_arg: const_arg_1_opt INTEGER | STRING | "true" | "false" | block
+const_arg: const_arg_1_opt INTEGER | STRING | CHAR | "true" | "false" | block
 generic_param_4_opt: (generic_param_3_grp)?
 generic_param_5_grp: ":" pred_bounds
 pred_bounds: pred_bound pred_bounds_2_rep
@@ -225,7 +225,7 @@ param_entry_1_rep: (outer_attr param_entry_1_rep)?
 param_entry_2_grp: self_param | "*" | param
 self_param: "&" self_param_1_opt "self" | self_param_2_opt "self" self_param_4_opt
 param: pattern_no_alt param_2_opt param_4_opt
-type_core: path_type | "&" type_core_1_opt type_nb | "*" type_core_2_grp type_nb | "[" type_core_3_grp unit_tail "]" | "[" type type_core_5_opt "]" | "(" paren_type_rest | "{" member_name ":" type type_core_7_rep type_core_8_opt "}" | "fn" "(" type_core_9_opt ")" type_core_11_opt | "!" | "_" | "type"
+type_core: path_type | "&" type_core_1_opt type_nb | "*" type_core_2_grp type_nb | "[" type_core_3_grp unit_tail "]" | "[" type type_core_5_opt "]" | "(" paren_type_rest | "{" member_name ":" type type_core_7_rep type_core_8_opt "}" | "fn" "(" type_core_9_opt ")" type_core_11_opt | "!" | "_" | "type" | if_type
 from_clause_1_grp: "," IDENT
 from_clause_2_rep: (from_clause_1_grp from_clause_2_rep)?
 sig_effect: sig_effect_2_opt effect_atom
@@ -342,6 +342,7 @@ type_list: type type_list_2_rep type_list_3_opt
 type_core_9_opt: (type_list)?
 type_core_10_grp: "->" type_nb
 type_core_11_opt: (type_core_10_grp)?
+if_type: "if" "const" expr_ns type_block "else" if_type_1_grp
 sig_effect_1_grp: IDENT ":"
 sig_effect_2_opt: (sig_effect_1_grp)?
 contract_body_1_grp: IDENT ":"
@@ -428,6 +429,8 @@ paren_type_rest_2_opt: (type_list)?
 type_list_1_grp: "," type
 type_list_2_rep: (type_list_1_grp type_list_2_rep)?
 type_list_3_opt: (",")?
+type_block: "{" type "}"
+if_type_1_grp: if_type | type_block
 jump_ns: "escape" jump_ns_1_opt | "yield" jump_ns_2_opt | "return" jump_ns_3_opt | "break" jump_ns_4_opt jump_ns_5_opt | "continue" jump_ns_6_opt
 closure_ns: closure_ns_1_grp closure_ns_7_grp
 assign_ns: range_ns assign_ns_2_opt
@@ -443,7 +446,7 @@ block_like_keyword: if_expr | match_expr | loop_expr | while_expr | for_expr | l
 range_stmt: or_stmt range_stmt_3_opt | range_op range_stmt_4_opt
 assign_stmt_1_grp: assign_op expr
 assign_stmt_2_opt: (assign_stmt_1_grp)?
-type_core_ns: path_type | "&" type_core_ns_1_opt type_nb | "*" type_core_ns_2_grp type_nb | "[" type_core_ns_3_grp unit_tail "]" | "[" type type_core_ns_5_opt "]" | "(" paren_type_rest | "fn" "(" type_core_ns_6_opt ")" type_core_ns_8_opt | "!" | "_" | "type"
+type_core_ns: path_type | "&" type_core_ns_1_opt type_nb | "*" type_core_ns_2_grp type_nb | "[" type_core_ns_3_grp unit_tail "]" | "[" type type_core_ns_5_opt "]" | "(" paren_type_rest | "fn" "(" type_core_ns_6_opt ")" type_core_ns_8_opt | "!" | "_" | "type" | if_type
 error_types_1_grp: "|" type_no_set
 error_types_2_rep: (error_types_1_grp error_types_2_rep)?
 and: and_operand and_2_rep

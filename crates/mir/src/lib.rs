@@ -419,8 +419,10 @@ pub enum Rvalue {
     /// `[x; n]`: an array of `n` copies of the operand, `n` a length type (in terms of the body's
     /// type parameters).
     Repeat(Operand, Ty),
-    /// The value of a length type (a const parameter's argument), as an `int`.
-    Length(Ty),
+    /// The value of a const parameter (`generic.const.1`, `generic.const.5`), after
+    /// substitution: a length (a [`Ty::Len`]) is an `int`; a [`Ty::Value`], its `bool`, `char`,
+    /// string or variant.
+    ConstArg(Ty),
     /// Whether the index is in bounds for the array or slice at the place.
     InBounds(Operand, Place),
     /// The length of the array or slice at the place, as an `int`.

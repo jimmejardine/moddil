@@ -440,6 +440,8 @@ fn x < const x : ! = "s" > ( ) ;
 // ---
 fn x < const x : ! = 1 > ( ) ;
 // ---
+fn x < const x : ! = 'c' > ( ) ;
+// ---
 fn x < const x : ! = true > ( ) ;
 // ---
 fn x < const x : ! = false > ( ) ;
@@ -478,6 +480,8 @@ impl fn ( ) { }
 impl _ { }
 // ---
 impl type { }
+// ---
+impl if const escape { ! } else { ! } { }
 // ---
 fn x ( ) from x , x ;
 // ---
@@ -971,6 +975,8 @@ impl fn ( ! , ! ) { }
 // ---
 impl fn ( ! , ) { }
 // ---
+impl if const escape { ! } else if const escape { ! } else { ! } { }
+// ---
 fn x ( ) requires yield ;
 // ---
 fn x ( ) requires return ;
@@ -1032,6 +1038,8 @@ view x where fn ( ) : Self { }
 view x where _ : Self { }
 // ---
 view x where type : Self { }
+// ---
+view x where if const escape { ! } else { ! } : Self { }
 // ---
 fn x ( ) with fail ( ! | ! ) ;
 // ---

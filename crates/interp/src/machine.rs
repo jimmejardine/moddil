@@ -4,7 +4,7 @@
 use moddil_mir::{
     AggregateKind, Body, Local, Place, Projection, Rvalue, Statement, Terminator, TrapClass,
 };
-use moddil_sema::{Callee, Db, Item, Owner, Program, Ty};
+use moddil_sema::{Callee, ConstValue, Db, Item, Owner, Program, Ty};
 use moddil_syntax::TextRange;
 
 use crate::calls::{CallPlan, plan};
@@ -934,7 +934,20 @@ impl<'a> Machine<'a> {
                 let v = self.stack.take(a);
                 Value::Array(vec![v; self.dispatch.length(n, self.stack.type_args())])
             }
-            Rvalue::Length(n) => Value::Int(self.dispatch.length(n, self.stack.type_args()) as i64),
+            // A const parameter's value (`generic.const.5`).
+            Rvalue::ConstArg(n) => match self.dispatch.concrete(n, self.stack.type_args()) {
+                Ty::Value(v) => match &*v {
+                    ConstValue::Bool(b) => Value::Bool(*b),
+                    ConstValue::Char(c) => Value::Char(*c),
+                    ConstValue::Str(s) => Value::Str(s.clone()),
+                    ConstValue::Variant(adt, _, variant, _) => Value::Adt {
+                        adt: *adt,
+                        variant: *variant,
+                        fields: Vec::new(),
+                    },
+                },
+                _ => Value::Int(self.dispatch.length(n, self.stack.type_args()) as i64),
+            },
             Rvalue::Len(p) => Value::Int(self.stack.len_of(p) as i64),
             // A moved-out place holds nothing (`lin.errdefer.1`).
             Rvalue::Holds(p) => {

@@ -70,8 +70,8 @@ a type parameter is, or written as an integer (`f::<3>()`). In the item it is th
 types (`[T; N]`), and its value as an `int` where it is named in an expression.
 
 **generic.const.2** A const parameter is a length, not a type, and a type parameter a type, not a
-length: naming one where the other is expected is an error (E0102, E0201). For now a const
-parameter is an `int`.
+length: naming one where the other is expected is an error (E0102, E0201). A const parameter of
+another type is a value (**generic.const.5**).
 
 **generic.const.3** A length (an array type's, `[x; n]`'s, or a const argument) is an integer
 literal, a const parameter, or a const expression: the name of a free `int` const item, a call
@@ -93,3 +93,14 @@ error (E0201).
 a length, which is then worked out first. One that cannot be (calling a function that is not a
 `const fn`, trapping, running out of steps, or needing a length that needs it) is an error at
 the length (E0201).
+
+**generic.const.5** A const parameter may have type `bool`, `char`, `&str` or an enum without
+type parameters (`const LOUD: bool`, `const NAME: &str`, `const M: Mode`). Its argument is a value
+of that type: `true` or `false`, a character or string literal, or one of the enum's variants
+without fields, named by its path (`pick::<true>()`, `Format<"utf-8">`, `Queue<Mode::Safe>`).
+Two such arguments are the same when their values are equal, so `Format<"utf-8">` is one type
+wherever it is written, and each value gives an instance of its own. In the item, the parameter
+named in an expression is its value, of the type it declares. An argument of another type, a
+value given for a type parameter or an `int` one, or a type given for such a parameter is an
+error (E0201). For now a const parameter of another type (a struct, an enum with fields or type
+parameters, a float) is not supported (I0001).
