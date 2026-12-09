@@ -54,6 +54,8 @@ pub(crate) struct AdtInfo {
     pub(crate) invariants: Vec<ast::Expr>,
     /// Whether it is `#[repr(packed)]` (`num.packed.1`).
     pub(crate) packed: bool,
+    /// Whether it is `#[repr(C)]`: its fields in the order written (`ffi.repr.1`).
+    pub(crate) repr_c: bool,
     pub(crate) file: Option<u32>,
 }
 
@@ -857,6 +859,11 @@ impl Program {
                                 && a.text().to_string().replace(char::is_whitespace, "")
                                     == "#[repr(packed)]"
                         }),
+                        repr_c: item.children().any(|a| {
+                            a.kind() == K::OUTER_ATTR
+                                && a.text().to_string().replace(char::is_whitespace, "")
+                                    == "#[repr(C)]"
+                        }),
                         derives,
                         bare,
                         module,
@@ -1162,6 +1169,7 @@ impl Program {
                 }],
                 params: (0..params.len()).map(|i| format!("P{i}")).collect(),
                 packed: false,
+                repr_c: false,
                 derives: ["Debug", "Clone", "PartialEq"].map(String::from).to_vec(),
                 bare: false,
                 module,

@@ -89,8 +89,8 @@ runners; M each)
   insert for each, and a lookup on every free, the default's too), or ranges an allocator
   declares for the blocks it hands out from (a new `Alloc` method, and per-allocation entries
   still for allocators that declare none).
-- What an allocator is asked for, per element, is not native code's everywhere: the reference
-  interpreter, which does not type its values, asks for 8 bytes.
+- The reference interpreter asks an allocator for 8 bytes an element where it does not know the
+  element's type, or a generic field's type arguments (a `Vec<Wrap<T>>`'s `T` inside `Wrap`).
 - Decisions to revisit:
   - In a `with Alloc` block, every place borrowed `&mut` whose type may own heap memory holds
     the allocator's loan, not only types like `Vec<String>`: a call given `&mut v` of a

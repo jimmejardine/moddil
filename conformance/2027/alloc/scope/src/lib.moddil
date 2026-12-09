@@ -277,3 +277,57 @@ test "a handler that keeps nothing serves a block with its own allocator" {
     }
     atomic::load(s.total.get(), Ordering::SeqCst)  // => 3
 }
+
+/// An allocator that remembers the size of the last allocation it was asked for.
+struct Sizing {
+    last: UnsafeCell<int>,
+}
+
+impl Alloc for Sizing {
+    fn alloc(&self, size: int, align: int) -> *mut u8 with fail(OutOfMemory) {
+        atomic::store(self.last.get(), size, Ordering::SeqCst);
+        System.alloc(size, align)?
+    }
+
+    fn free(&self, p: *mut u8, size: int, align: int) {
+        System.free(p, size, align)
+    }
+}
+
+/// A pair of a byte and an `int`: 16 bytes, as the checker lays it out.
+struct Tagged {
+    tag: u8,
+    n: int,
+}
+
+test "an allocator is asked for what the elements take" {
+    let s = Sizing { last: UnsafeCell::new(0) };
+    let bytes = with Alloc = &s {
+        let a: Vec<u8> = Vec::with_capacity(10);
+        let small = atomic::load(s.last.get(), Ordering::SeqCst);
+        let b: Vec<u8> = Vec::with_capacity(20);
+        let large = atomic::load(s.last.get(), Ordering::SeqCst);
+        a.capacity() + b.capacity() + large - small
+    };
+    // Ten more bytes, whatever each runner adds to every allocation.
+    bytes  // => 40
+    ;
+    let tagged = with Alloc = &s {
+        let a: Vec<Tagged> = Vec::with_capacity(1);
+        let small = atomic::load(s.last.get(), Ordering::SeqCst);
+        let b: Vec<Tagged> = Vec::with_capacity(3);
+        let large = atomic::load(s.last.get(), Ordering::SeqCst);
+        a.capacity() + b.capacity() + large - small
+    };
+    tagged  // => 36
+    ;
+    // An `Option<bool>` is one byte: `None` is a value a `bool` never has.
+    let maybe = with Alloc = &s {
+        let a: Vec<Option<bool>> = Vec::with_capacity(10);
+        let small = atomic::load(s.last.get(), Ordering::SeqCst);
+        let b: Vec<Option<bool>> = Vec::with_capacity(20);
+        let large = atomic::load(s.last.get(), Ordering::SeqCst);
+        large - small
+    };
+    maybe  // => 10
+}

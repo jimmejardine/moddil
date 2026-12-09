@@ -2239,7 +2239,7 @@ fn refined_key(name: &str) -> String {
 
 /// The key under which type parameter `name`'s type argument `i` is kept beside it: `T<0>` is
 /// `int` while `T` is an `Untrusted<int>`.
-fn arg_key(name: &str, i: usize) -> String {
+pub(super) fn arg_key(name: &str, i: usize) -> String {
     format!("{name}<{i}>")
 }
 
