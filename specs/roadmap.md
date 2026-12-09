@@ -25,9 +25,6 @@ Python teams and backend teams come before the browser
 ([`adoption.md`: First audiences](adoption.md#first-audiences)).
 
 **P11. Compile-time evaluation** (`crates/sema`, the MIR interpreter as evaluator; XL)
-- A length a `const fn` gives (`[int; table_size()]`): sema folds lengths from the syntax when
-  it collects the program, before bodies are checked, so it would run the interpreter on
-  demand, with cycle detection.
 - Const parameters of types other than `int` (`specs/types.md`: `bool`, `char`, strings, and
   enums and structs of them): a type form for const values, compared by structure, through
   resolution, unification and every runner.

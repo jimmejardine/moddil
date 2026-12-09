@@ -1,0 +1,30 @@
+// covers: generic.const.4
+
+fn helper() -> int {
+    3
+}
+
+const fn trap() -> int {
+    let v: Vec<int> = Vec::new();
+    v[1]
+}
+
+const fn first() -> int {
+    let x: [int; second()] = [0; 1];  //~ E0201
+    1
+}
+
+const fn second() -> int {
+    let x: [int; first()] = [0; 1];  //~ E0201
+    1
+}
+
+fn arrays<const N: int>() {
+    let a: [int; helper()] = [0; 3];  //~ E0201
+    let b: [int; trap()] = [0; 3];    //~ E0201
+    let c: [int; side(N)] = [0; 3];   //~ E0201
+}
+
+const fn side(k: int) -> int {
+    k
+}

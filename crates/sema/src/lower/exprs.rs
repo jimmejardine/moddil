@@ -333,7 +333,7 @@ impl Lowerer<'_> {
                 // (`generic.const.3`).
                 _ => crate::constfold::fold_len(
                     len,
-                    &mut |segs| crate::resolve::const_named(&self.types, segs),
+                    &mut |n| crate::resolve::const_name(&self.types, n),
                     &|n| crate::resolve::const_param(&self.types, n),
                 )
                 .is_ok(),

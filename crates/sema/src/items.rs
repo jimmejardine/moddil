@@ -41,6 +41,9 @@ pub struct ItemTree {
     /// The value of each free `int` const item whose initialiser folds from its syntax, by its
     /// function's index, or why it does not (`generic.const.3`): what types may name.
     pub const_values: std::collections::BTreeMap<u32, Result<i64, String>>,
+    /// The value of each call in a length (`generic.const.4`), by its file and where it starts
+    /// and ends there, evaluated before the program is collected, or why it has none.
+    pub length_calls: std::collections::BTreeMap<(u32, u32, u32), Result<i64, String>>,
     /// The structs and enums.
     pub adts: Vec<AdtDef>,
     /// The `type` items: aliases and refinements.

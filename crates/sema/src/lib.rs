@@ -51,8 +51,8 @@ pub use check::{
 };
 pub use collect::{item_tree, parse, typed_item_tree};
 pub use db::{
-    Database, Db, Evaluator, FileId, Item, ModInfo, Owner, Program, ProgramFile, SourceFile,
-    TagAnswer, TagRequest,
+    Database, Db, Evaluator, FileId, Item, LengthRequest, ModInfo, Owner, Program, ProgramFile,
+    SourceFile, TagAnswer, TagRequest,
 };
 pub use diag::{CODES, Code, Diagnostic, Severity};
 pub use explain::{Explained, explain};

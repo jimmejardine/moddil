@@ -21,6 +21,7 @@ use crate::validate;
 use crate::{Code, Db, Diagnostic, SourceFile, Ty};
 
 mod adts;
+mod lengths;
 mod report;
 mod selectable;
 mod sigs;
@@ -271,6 +272,7 @@ fn collect(db: &dyn Db, program: Program, expansion: &Expansion, dparse: &Parse)
         derive_by_names: HashMap::new(),
         extern_fns: std::collections::HashSet::new(),
     };
+    c.tree.length_calls = lengths::length_calls(db, program).clone();
     c.modules(program.files(db), program.mods(db));
     c.run(&sources);
     let (shown, hidden) = c.reporter.finish();
@@ -1624,13 +1626,21 @@ fn fold_const(
         return Err("it has no value".to_string());
     };
     seen.push(f);
-    let v = crate::constfold::fold(&init, &mut |segs| {
-        let names: Vec<&str> = segs.iter().map(String::as_str).collect();
-        match tree.path(*module, &names, false) {
-            Ok((Def::Fn(g), n)) if n == segs.len() && consts.contains_key(&g) => {
-                Some(fold_const(tree, consts, done, g, seen))
+    let v = crate::constfold::fold(&init, &mut |name| match name {
+        crate::constfold::Name::Path(segs) => {
+            let names: Vec<&str> = segs.iter().map(String::as_str).collect();
+            match tree.path(*module, &names, false) {
+                Ok((Def::Fn(g), n)) if n == segs.len() && consts.contains_key(&g) => {
+                    Some(fold_const(tree, consts, done, g, seen))
+                }
+                _ => None,
             }
-            _ => None,
+        }
+        crate::constfold::Name::Call(range) => {
+            let file = tree.modules[*module as usize].file?;
+            tree.length_calls
+                .get(&(file, range.start, range.end))
+                .cloned()
         }
     });
     seen.pop();

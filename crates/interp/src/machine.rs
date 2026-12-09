@@ -77,9 +77,11 @@ pub(crate) fn with_sound_bodies<R>(f: impl FnOnce() -> R) -> R {
 /// The MIR of a function, test or closure of a checked program.
 fn body<'db>(db: &'db dyn Db, owner: Owner<'db>) -> &'db Body {
     if SOUND_BODIES.get() {
+        // Code with errors cannot run: what runs it is given up, without the panic hook's
+        // report (a tag's or a length's code reaching it fails, `comptime.tag.fields.2`).
         return moddil_mir::mir_of_sound_body(db, owner)
             .as_ref()
-            .expect("a tag's code without errors");
+            .unwrap_or_else(|| std::panic::resume_unwind(Box::new("code with errors")));
     }
     moddil_mir::mir_for(db, owner, moddil_syntax::target::Target::host())
         .as_ref()

@@ -739,9 +739,7 @@ pub(crate) fn array_len(e: &ast::Expr, scope: &Scope, diags: &mut Vec<Diagnostic
     }
     // A const item, or arithmetic on literals, const items and const parameters
     // (`generic.const.3`).
-    match crate::constfold::fold_len(e, &mut |segs| const_named(scope, segs), &|n| {
-        const_param(scope, n)
-    }) {
+    match crate::constfold::fold_len(e, &mut |n| const_name(scope, n), &|n| const_param(scope, n)) {
         Ok(t) => t,
         Err(why) => {
             diags.push(Diagnostic::error(
@@ -764,6 +762,26 @@ pub(crate) fn const_param(scope: &Scope, name: &str) -> Option<Ty> {
 
 /// The value of the `int` const item path `segs` names in `scope`, if it names one
 /// (`generic.const.3`).
+/// What a name or call in a const expression in `scope` stands for ([`crate::constfold::Names`]).
+pub(crate) fn const_name(
+    scope: &Scope,
+    name: crate::constfold::Name,
+) -> Option<Result<i64, String>> {
+    match name {
+        crate::constfold::Name::Path(segs) => const_named(scope, segs),
+        // Derived code has no calls evaluated (`generic.const.4`).
+        crate::constfold::Name::Call(_) if scope.prelude_first => None,
+        crate::constfold::Name::Call(range) => {
+            let file = scope.tree.modules[scope.module as usize].file?;
+            scope
+                .tree
+                .length_calls
+                .get(&(file, range.start, range.end))
+                .cloned()
+        }
+    }
+}
+
 pub(crate) fn const_named(scope: &Scope, segs: &[String]) -> Option<Result<i64, String>> {
     let names: Vec<&str> = segs.iter().map(String::as_str).collect();
     match scope.tree.path(scope.module, &names, scope.prelude_first) {
@@ -887,7 +905,7 @@ pub(crate) fn generic_args(
                     None if let Some(b) = c.child(K::BLOCK) => {
                         match crate::constfold::fold_len_block(
                             &b,
-                            &mut |segs| const_named(scope, segs),
+                            &mut |n| const_name(scope, n),
                             &|n| const_param(scope, n),
                         ) {
                             Ok(t) => types.push(t),

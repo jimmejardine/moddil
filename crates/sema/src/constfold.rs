@@ -1,18 +1,27 @@
 //! Const expressions in types (`generic.const.3`): an array's length or a const argument
 //! written as an `int` const item's name, or as arithmetic on literals and such names, folded
-//! from the syntax when the program is collected, before any body is checked.
+//! from the syntax when the program is collected, before any body is checked. A call in one
+//! (`generic.const.4`) was evaluated before that, and has its value.
 
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode};
 
 use crate::Ty;
 
+/// A name in a const expression, or a call, by its range in its file.
+#[derive(Clone, Copy)]
+pub(crate) enum Name<'a> {
+    Path(&'a [String]),
+    Call(moddil_syntax::TextRange),
+}
+
 /// What a name in a const expression stands for: a const item's value, if it is one whose
-/// value folds, `None` if it is not.
-pub(crate) type Names<'a> = dyn FnMut(&[String]) -> Option<Result<i64, String>> + 'a;
+/// value folds, `None` if it is not; and a call's value, if it was evaluated.
+pub(crate) type Names<'a> = dyn FnMut(Name<'_>) -> Option<Result<i64, String>> + 'a;
 
 /// The value of const expression `e`, or why it has none: a literal, a const item's name,
-/// `-e`, `(e)`, `{ e }`, and `+ - * / % << >> & | ^` on them, without overflow.
+/// `-e`, `(e)`, `{ e }`, and `+ - * / % << >> & | ^` on them, without overflow; and a call of a
+/// `const fn` (`generic.const.4`).
 pub(crate) fn fold(e: &ast::Expr, names: &mut Names<'_>) -> Result<i64, String> {
     let node = e.syntax();
     match e {
@@ -34,9 +43,13 @@ pub(crate) fn fold(e: &ast::Expr, names: &mut Names<'_>) -> Result<i64, String> 
                 .filter(|n| n.kind() == K::PATH_SEGMENT)
                 .filter_map(|s| s.token(K::IDENT).map(|t| t.text().to_string()))
                 .collect();
-            names(&segs)
+            names(Name::Path(&segs))
                 .unwrap_or_else(|| Err(format!("`{}` is not an `int` const", segs.join("::"))))
         }
+        // A call, evaluated before the program was collected (`generic.const.4`).
+        ast::Expr::Call(_) | ast::Expr::MethodCall(_) => names(Name::Call(node.text_range()))
+            .unwrap_or_else(|| Err("a call here is not evaluated when compiling".to_string()))
+            .map_err(|why| format!("`{}`: {why}", node.text().to_string().trim())),
         ast::Expr::Prefix(_) if ast::operator(node).is_some_and(|t| t.kind() == K::MINUS) => {
             fold(&only(node)?, names)?
                 .checked_neg()
@@ -64,7 +77,10 @@ pub(crate) fn fold(e: &ast::Expr, names: &mut Names<'_>) -> Result<i64, String> 
             };
             v.ok_or_else(overflow)
         }
-        _ => Err("only literals, `int` consts and arithmetic fold in a type".to_string()),
+        _ => Err(
+            "only literals, `int` consts, `const fn` calls and arithmetic fold in a type"
+                .to_string(),
+        ),
     }
 }
 

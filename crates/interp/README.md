@@ -44,7 +44,10 @@ moddil_interp::run_test(&db, file, index, &mut |range, value| …) // observed v
 - Running programs and tests before any backend exists.
 - **Compile-time evaluation** ([`specs/comptime.md`](../../specs/comptime.md)), and, through the
   `Evaluator` its [`database()`](src/tags.rs) gives sema, the tags a tagged literal's fields come
-  from (`comptime.tag.fields.2`), each run in a program of its own mod and its dependencies.
+  from (`comptime.tag.fields.2`), each run in a program of its own mod and its dependencies, and
+  the calls in lengths (`generic.const.4`, [`src/lengths.rs`](src/lengths.rs)), each run as a
+  const item in a copy of the program, in rounds until the ones whose code needs another's are
+  known.
 - The **Miri-style `unsafe` checker** ([`specs/unsafe.md`: Checking](../../specs/unsafe.md#checking)).
 - The **playground** ([`specs/toolchain.md`](../../specs/toolchain.md)).
 - A deterministic scheduler for tasks (slice S9), the start of `moddil/runtime-sim`.

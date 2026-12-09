@@ -181,6 +181,21 @@ pub trait Evaluator: Send + Sync + std::panic::RefUnwindSafe {
     /// `TagFields::field_names` of the value of the tag `request` names, called with its
     /// literal's text, in a program of the tag's mod and its dependencies.
     fn tag_fields(&self, request: &TagRequest) -> TagAnswer;
+
+    /// The values of the calls in a program's lengths (`generic.const.4`), each as a const
+    /// item's initialiser at the end of its file: an `int`, or why there is none.
+    fn lengths(&self, request: &LengthRequest) -> Vec<Result<i64, String>>;
+}
+
+/// The calls in a program's lengths to evaluate (`generic.const.4`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct LengthRequest {
+    /// The program's files: each one's path, text, mod and module path.
+    pub files: Vec<(String, String, u32, Vec<String>)>,
+    /// Its mods.
+    pub mods: Vec<ModInfo>,
+    /// The calls: each one's file, by its index in `files`, and where it starts and ends there.
+    pub calls: Vec<(u32, u32, u32)>,
 }
 
 /// A tag to evaluate for its literal's fields: the program of the tag's mod (mod 0) and its

@@ -17,8 +17,8 @@ use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
 
 use moddil_sema::{
-    Database, Evaluator, Item, ModInfo, Program, ProgramFile, SourceFile, Src, TagAnswer,
-    TagRequest,
+    Database, Evaluator, Item, LengthRequest, ModInfo, Program, ProgramFile, SourceFile, Src,
+    TagAnswer, TagRequest,
 };
 use salsa::Setter;
 
@@ -43,16 +43,21 @@ pub fn database() -> Database {
 pub struct TagEvaluator {
     programs: Mutex<HashMap<u64, Probe>>,
     answers: Mutex<HashMap<TagRequest, TagAnswer>>,
+    lengths: Mutex<HashMap<LengthRequest, Vec<Result<i64, String>>>>,
 }
 
 /// A program of a tag's mod and its dependencies, and the extra module's file.
-struct Probe {
-    db: Database,
-    program: Program,
+pub(crate) struct Probe {
+    pub(crate) db: Database,
+    pub(crate) program: Program,
     file: SourceFile,
 }
 
 impl Evaluator for TagEvaluator {
+    fn lengths(&self, request: &LengthRequest) -> Vec<Result<i64, String>> {
+        self.lengths_of(request)
+    }
+
     fn tag_fields(&self, request: &TagRequest) -> TagAnswer {
         if let Some(a) = self.answers.lock().expect("answers").get(request) {
             return a.clone();
@@ -76,6 +81,27 @@ impl Evaluator for TagEvaluator {
 }
 
 impl TagEvaluator {
+    /// The calls of `request`, each run as a const item's initialiser at the end of its file
+    /// (`generic.const.4`), on a thread of its own as a tag is.
+    fn lengths_of(&self, request: &LengthRequest) -> Vec<Result<i64, String>> {
+        if let Some(a) = self.lengths.lock().expect("lengths").get(request) {
+            return a.clone();
+        }
+        let answer = std::thread::scope(|s| {
+            std::thread::Builder::new()
+                .stack_size(256 << 20)
+                .spawn_scoped(s, || crate::lengths::evaluate(request))
+                .expect("a thread")
+                .join()
+        })
+        .unwrap_or_else(|_| vec![Err("evaluating it panicked".to_string()); request.calls.len()]);
+        self.lengths
+            .lock()
+            .expect("lengths")
+            .insert(request.clone(), answer.clone());
+        answer
+    }
+
     fn evaluate(&self, request: &TagRequest) -> TagAnswer {
         let mut hasher = DefaultHasher::new();
         (&request.files, &request.mods, request.own).hash(&mut hasher);
@@ -163,7 +189,7 @@ impl TagEvaluator {
 }
 
 /// The program of `files` and `mods`, and an empty file for the extra module, in mod 0.
-fn build(files: &[(String, String, u32, Vec<String>)], mods: &[ModInfo]) -> Probe {
+pub(crate) fn build(files: &[(String, String, u32, Vec<String>)], mods: &[ModInfo]) -> Probe {
     let db = Database::default();
     let mut list: Vec<ProgramFile> = files
         .iter()

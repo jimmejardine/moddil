@@ -74,13 +74,22 @@ length: naming one where the other is expected is an error (E0102, E0201). For n
 parameter is an `int`.
 
 **generic.const.3** A length (an array type's, `[x; n]`'s, or a const argument) is an integer
-literal, a const parameter, or a const expression: the name of a free `int` const item, or
-`+ - * / % << >> & | ^` on literals and such names, in parentheses or a block for a const
-argument (`[int; SIZE * 2]`, `Grid<SIZE>`, `f::<{SIZE + 1}>()`). The const items' initialisers
-are themselves such expressions, worked out when compiling, before the program is checked. A
+literal, a const parameter, or a const expression: the name of a free `int` const item, a call
+(**generic.const.4**), or `+ - * / % << >> & | ^` on literals and such names, in parentheses or a
+block for a const argument (`[int; SIZE * 2]`, `Grid<SIZE>`, `f::<{SIZE + 1}>()`). The const
+items' initialisers are themselves such expressions, worked out when compiling, before the
+program is checked. A
 const expression may name const parameters too, with `+`, `-` and an integer times one
 (`[T; N + 1]`, `Fixed<{S + T}>`, `[int; 2 * N]`): such lengths are the same when they are as
 sums (`N + 1` is `1 + N`), are worked out for each instance, and inference finds a parameter
-from them (`[int; N + 1]` given a `[int; 3]` has `N` 2). A length that is not (one calling a
-`const fn`, overflowing, dividing by zero, or applying another operation to a const parameter,
-`N * M` or `N / 2`) is an error (E0201).
+from them (`[int; N + 1]` given a `[int; 3]` has `N` 2). A length that is not (overflowing,
+dividing by zero, or applying another operation to a const parameter, `N * M` or `N / 2`) is an
+error (E0201).
+
+**generic.const.4** A call in a const expression (`[int; table_size()]`, `Grid<{side(2) * 2}>`,
+`const DOUBLE: int = table_size() * 2;`) is compile-time code
+([Compile-time evaluation](comptime.md)), run before the program is checked, and its value, an
+`int`, is the length. It names no const parameter or local. A `const fn`'s own code may need such
+a length, which is then worked out first. One that cannot be (calling a function that is not a
+`const fn`, trapping, running out of steps, or needing a length that needs it) is an error at
+the length (E0201).
