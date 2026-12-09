@@ -77,7 +77,7 @@ and a code never changes meaning.
 | E0307 | Use of a value borrowed with `&mut` | [borrow.rules.1](borrows.md) |
 | E0308 | A borrow that outlives its value | [borrow.scope.1](borrows.md), [item.fn.ret-borrow.1](items/functions.md), [view.borrow.1](views.md), [alloc.view.1](alloc.md) |
 | E0309 | A borrow, closure or view stored in a field of a struct or enum that is not a view, or a `&mut` of a borrow | [borrow.type.1](borrows.md), [view.2](views.md), [expr.closure.capture.1](expressions/closures.md) |
-| E0310 | A returned borrow from a parameter the signature does not allow, or of a handler the function was given | [item.fn.ret-borrow.1](items/functions.md), [expr.closure.stored.1](expressions/closures.md) |
+| E0310 | A returned borrow from a parameter the signature does not allow, or of a handler the function was given; memory an allocator it was given allocated, returned in a type that holds no borrow | [item.fn.ret-borrow.1](items/functions.md), [expr.closure.stored.1](expressions/closures.md), [alloc.view.1](alloc.md) |
 | E0311 | A type that cannot be `Copy` | [own.copy.derive.1](ownership.md) |
 | E0312 | A `Copy` type over 64 bytes | [own.copy.derive.1](ownership.md) |
 | E0313 | `return`, `break` or `continue` out of a `defer` block | [stmt.defer.1](statements.md) |
@@ -90,7 +90,7 @@ and a code never changes meaning.
 | E0320 | A linear type given to a generic function or type that may drop values of it | [lin.generic.1](linear.md) |
 | E0321 | A `linear struct` without an `abandon`, or an `abandon` for a type that is not one | [lin.abandon.1](linear.md) |
 | E0401 | A name used as a trait that is not one, or a dimension bounding what is not a function's unit parameter | [item.trait.1](items/traits.md), [unit.param.3](units.md) |
-| E0402 | A type that does not implement a trait it must | [generic.bound.1](generics.md), [generic.bound.2](generics.md), [item.trait.super.1](items/traits.md), [item.trait.assoc.bound.1](items/traits.md), [attr.derive.1](attributes.md), [type.dyn.coerce.1](types.md), [eff.with.1](effects.md), [expr.fmt.2](text.md) |
+| E0402 | A type that does not implement a trait it must | [generic.bound.1](generics.md), [generic.bound.2](generics.md), [item.trait.super.1](items/traits.md), [item.trait.assoc.bound.1](items/traits.md), [attr.derive.1](attributes.md), [type.dyn.coerce.1](types.md), [eff.with.1](effects.md), [expr.fmt.2](text.md), [alloc.owned.1](alloc.md) |
 | E0403 | A method or function that the type does not have | [expr.method.1](expressions/methods.md), [expr.path.assoc.1](expressions/methods.md), [generic.bound.1](generics.md) |
 | E0404 | Wrong number of type arguments | [generic.1](generics.md) |
 | E0405 | A type that cannot be inferred | [generic.infer.1](generics.md) |

@@ -186,14 +186,14 @@ impl Scratch {
         Scratch { arena: Arena::new(capacity), high_water: 0, last: 0 }
     }
 
-    /// Runs `f` with the arena, then resets it. `f` installs it where it wants its memory
-    /// (`with Alloc = tmp { … }`); what it allocates there cannot outlive `f`
-    /// (`alloc.view.1`), and `f` gives nothing back, so nothing is used after the reset. What a
-    /// frame keeps goes out through what `f` captures, made outside the arena.
+    /// Runs `f` with the arena, then resets it, and gives what `f` gave. `f` installs it where it
+    /// wants its memory (`with Alloc = tmp { … }`); what it allocates there cannot outlive `f`
+    /// (`alloc.view.1`), and what it gives back holds no borrow (`alloc.owned.1`), so it holds
+    /// nothing of the arena: a count, a total, or a value made outside the arena.
     /// A debug build (`target.debug`) records what each scope used, and poisons the memory it
     /// gives back (`Arena::reset`).
-    pub fn scope(&mut self, f: impl FnOnce(&Arena)) {
-        f(&self.arena);
+    pub fn scope<R: Owned>(&mut self, f: impl FnOnce(&Arena) -> R) -> R {
+        let r = f(&self.arena);
         if const target.debug {
             self.last = self.arena.used();
             if self.last > self.high_water {
@@ -201,6 +201,7 @@ impl Scratch {
             }
         }
         self.arena.reset();
+        r
     }
 
     /// The most bytes any scope has used, to tune the capacity by: recorded in a debug build,

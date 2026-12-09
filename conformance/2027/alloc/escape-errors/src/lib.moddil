@@ -1,0 +1,25 @@
+// covers: alloc.view.1, alloc.owned.1
+
+use alloc::{Arena, Scratch};
+
+// What an allocator gave leaves a function only in a type its caller takes as a borrow: a
+// `Vec<int>` holds none, so nothing would keep it from outliving the arena.
+fn leak(tmp: &Arena) -> Vec<int> {
+    with Alloc = tmp {  //~ E0310
+        let mut v: Vec<int> = Vec::new();
+        v.push(1);
+        v
+    }
+}
+
+// Nor does it leave a scope's closure, to be used after the arena is reset.
+fn arena_vec(s: &mut Scratch) -> int {
+    let v = s.scope(|tmp| {
+        with Alloc = tmp {  //~ E0310
+            let mut v: Vec<int> = Vec::new();
+            v.push(1);
+            v
+        }
+    });
+    v.len()
+}

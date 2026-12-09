@@ -80,8 +80,18 @@ signature (E0612), and no function's signature says it allocates.
 type may hold storage (a buffer or a borrow, anywhere in it), each place the block borrows `&mut`
 whose type may, and each place it borrows shared whose type has interior mutability (an
 `UnsafeCell`, a channel's end, a scope, `dyn`). So none of it outlives `a`, is alive where `a` is
-changed or moved, or leaves the function (E0308, E0306, E0310). A place reached through a borrow
-the caller lent cannot be such a place (E0317).
+changed or moved, or leaves the function (E0308, E0306, E0310). What an allocator a function or
+closure is given allocates may leave it only in a type that holds a borrow, so that its caller
+keeps it no longer than the allocator: in another (a `Vec<int>`), it is E0310. A place reached
+through a borrow the caller lent cannot be such a place (E0317).
+
+**alloc.owned.1** The prelude's `Owned` is implemented by every type that holds no borrow
+anywhere: no `&` or `&mut`, no view, and no closure, `dyn` value or type argument that may hold
+one (a `dyn Trait` is `Owned` only if `Owned` is among its trait's supertraits). A raw pointer
+holds none. No impl of it is written; a type parameter bounded by it is `Owned`. `moddil/alloc`'s
+`Scratch::scope` gives back what its closure gives, which must be `Owned` (E0402): a count, or a
+`Vec<String>` made outside the arena, but not the arena, and not what it allocated (E0310, by
+**alloc.view.1**).
 
 **alloc.handler.1** In a `with Alloc` block, a need is not met by a trait's handler installed
 outside the block (E0613): the handler could keep what the block allocates past it.

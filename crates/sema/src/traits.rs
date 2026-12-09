@@ -854,6 +854,12 @@ impl<'a> Solver<'a> {
                 a => a,
             };
         }
+        // A type holds no borrow if none is anywhere in it (`alloc.owned.1`): a type parameter
+        // does only if a bound says so, as below.
+        if self.is_lang(tr, "Owned") && !matches!(ty, Ty::Param(..) | Ty::Assoc(_) | Ty::Opaque(_))
+        {
+            return self.owned(&ty, 0);
+        }
         if self.is_lang(tr, "Copy") || self.is_lang(tr, "Clone") {
             match &ty {
                 Ty::Ref(false, _) | Ty::Ptr(..) | Ty::FnPtr(..) => {
@@ -1059,6 +1065,74 @@ impl<'a> Solver<'a> {
             // No impl's type unifies with `ty`, even where it is still being inferred.
             _ if maybe => Answer::Maybe,
             _ => Answer::No,
+        }
+    }
+
+    /// Whether `ty` holds no borrow anywhere (`alloc.owned.1`): no `&` or `&mut`, no view, and no
+    /// closure, `dyn` value or type argument that may hold one. A raw pointer holds none (nothing
+    /// checks what it points to), and a `dyn Trait` only if `Owned` is among its trait's
+    /// supertraits.
+    fn owned(&mut self, ty: &Ty, depth: u32) -> Answer {
+        if depth > 16 {
+            return Answer::Yes(Source::Builtin);
+        }
+        let Some(owned) = self.tree.lang_ref("Owned") else {
+            return Answer::No;
+        };
+        let all = |this: &mut Self, ts: Vec<Ty>| {
+            let mut out = Answer::Yes(Source::Builtin);
+            for t in ts {
+                let t = this.norm(&t);
+                let a = match t {
+                    Ty::Param(..) | Ty::Assoc(_) | Ty::Opaque(_) | Ty::Infer(_) => {
+                        this.implements(&t, &owned)
+                    }
+                    _ => this.owned(&t, depth + 1),
+                };
+                match a {
+                    Answer::No => return Answer::No,
+                    Answer::Maybe => out = Answer::Maybe,
+                    Answer::Yes(_) => {}
+                }
+            }
+            out
+        };
+        match ty {
+            Ty::Ref(..) => Answer::No,
+            Ty::Adt(a, _, args) => {
+                let def = &self.tree.adts[*a as usize];
+                if def.is_view {
+                    return Answer::No;
+                }
+                let fields: Vec<Ty> = def
+                    .variants
+                    .iter()
+                    .flat_map(|v| &v.fields)
+                    .map(|f| f.ty.subst(args))
+                    .collect();
+                all(self, fields)
+            }
+            Ty::Array(t, _) | Ty::Slice(t) | Ty::Quantity(t, _) | Ty::Buf(t) => {
+                all(self, vec![(**t).clone()])
+            }
+            Ty::Refined(..) => {
+                let base = self.tree.base(ty);
+                all(self, vec![base])
+            }
+            Ty::Tuple(ts) | Ty::Errors(ts) => all(self, ts.to_vec()),
+            Ty::Closure(c) => all(self, c.captures.to_vec()),
+            Ty::Anon(a) => all(self, a.captures().to_vec()),
+            Ty::Dyn(d, _) => {
+                if with_supertraits(self.tree, ty, d)
+                    .iter()
+                    .any(|t| t.trait_ == owned.trait_)
+                {
+                    Answer::Yes(Source::Builtin)
+                } else {
+                    Answer::No
+                }
+            }
+            _ => Answer::Yes(Source::Builtin),
         }
     }
 

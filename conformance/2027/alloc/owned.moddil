@@ -1,0 +1,22 @@
+// covers: alloc.owned.1
+
+/// Gives back what holds no borrow.
+fn keep<T: Owned>(x: T) -> T {
+    x
+}
+
+struct Totals {
+    names: Vec<String>,
+    count: int,
+}
+
+test "a type with no borrow in it is `Owned`" {
+    keep(3)  // => 3
+    ;
+    keep("text".to_string()).len()  // => 4
+    ;
+    let t = keep(Totals { names: Vec::new(), count: 2 });
+    t.count  // => 2
+    ;
+    keep((1, Some(2))).0  // => 1
+}

@@ -82,7 +82,6 @@ Python teams and backend teams come before the browser
 runners; M each)
 - Running out of room: growth traps today (`alloc.oom.1`); in freestanding profiles it should fail
   with `OutOfMemory` to the caller (`freestanding.md`).
-- A bound for "holds no borrow", so `Scratch::scope` can return a value made outside the arena.
 - The reference interpreter asks an allocator for 8 bytes an element where it does not know the
   element's type, or a generic field's type arguments (a `Vec<Wrap<T>>`'s `T` inside `Wrap`).
 - Decisions to revisit:
@@ -91,9 +90,6 @@ runners; M each)
     `Vec<int>` could replace it with arena memory (`*v = Vec::new()`). So pushing onto an outer
     `Vec<int>` in the block is allowed, but the `Vec` then cannot outlive the arena, and a place
     the caller lent cannot be changed there at all (E0317).
-  - `Scratch::scope` gives nothing back (a generic result could borrow the arena, and no bound
-    says it does not): a frame's results leave through what its closure captures, changed
-    outside its `with Alloc` block.
   - `mods/alloc` is not run by the reference interpreter, which has no raw pointers
     (`core::ptr`); giving it them would let it cross-check the arena.
   - While an allocator's own `alloc` or `free` runs, the default allocator is in scope

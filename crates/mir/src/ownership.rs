@@ -1222,8 +1222,23 @@ impl<'a> Checker<'a> {
             return;
         }
         let mut found = Vec::new();
+        // What an allocator gave leaves only in a type its caller takes as a borrow: in another,
+        // nothing would keep it from outliving the allocator (`alloc.view.1`).
+        let ret_view = self
+            .items
+            .is_view(&self.body.locals[Local::RETURN.index()].ty);
         for &li in &h[Local::RETURN.index()] {
             let loan = &self.loans[li];
+            if !ret_view && loan.param.is_some() && self.alloc_loans.contains(&li) {
+                found.push(Diagnostic::error(
+                    Code::E0310,
+                    span,
+                    "this returns memory an allocator it was given allocated, in a type that \
+                     holds no borrow, so its caller could not keep it from outliving the \
+                     allocator: allocate it where it is used",
+                ));
+                continue;
+            }
             // A borrow through a borrow borrows what that one points to, whose own loans are
             // checked with it.
             let from_param = loan.place.projection.first() == Some(&Projection::Deref);

@@ -883,6 +883,7 @@ impl AdtDef {
 const LANG: &[&str] = &[
     "__Invariant",
     "KeepsNothing",
+    "Owned",
     "Packed",
     "Abandon",
     "Alloc",

@@ -1,0 +1,9 @@
+// covers: alloc.owned.1, alloc.view.1
+
+use alloc::{Arena, Scratch};
+
+// What a scope gives back holds no borrow: not the arena itself.
+fn the_arena(s: &mut Scratch) -> int {
+    let a = s.scope(|tmp| tmp);  //~ E0402
+    a.used()
+}

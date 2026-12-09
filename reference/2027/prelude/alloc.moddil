@@ -42,6 +42,12 @@ fn release_memory(start: *mut u8) {
 // promise is not checked, so implementing it is unsafe code.
 trait KeepsNothing {}
 
+// A type that holds no borrow anywhere (`alloc.owned.1`): no `&`, view, or closure or `dyn` value
+// that may hold one. Every type that has none implements it, and no impl may be written; a type
+// parameter bounded by it does. What only holds such values outlives every borrow it was made
+// with: `Scratch::scope` gives one back past the arena's reset.
+trait Owned {}
+
 // An allocator with no room left (`alloc.oom.1`).
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct OutOfMemory;

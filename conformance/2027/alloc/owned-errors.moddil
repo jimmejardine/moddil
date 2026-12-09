@@ -1,0 +1,18 @@
+// covers: alloc.owned.1
+
+fn keep<T: Owned>(x: T) -> T {
+    x
+}
+
+/// A view: it holds a borrow.
+view Window {
+    of: &int,
+}
+
+fn borrowed() -> int {
+    let n = 3;
+    let r = keep(&n);                 //~ E0402
+    let w = keep(Window { of: &n });  //~ E0402
+    let f = keep(|| n + 1);
+    *r
+}

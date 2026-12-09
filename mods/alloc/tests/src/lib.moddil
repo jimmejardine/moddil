@@ -153,3 +153,24 @@ test "an allocator is asked for each element's size" {
     // naming its allocator (`alloc.claim.1`).
     assert(a.used() == 1000);
 }
+
+test "a scope gives back what holds no borrow" {
+    let mut scratch = Scratch::with_capacity(1024);
+    let n = scratch.scope(|tmp| {
+        with Alloc = tmp {
+            let mut v: Vec<int> = Vec::new();
+            for i in 0..10 {
+                v.push(i);
+            }
+            v.len()
+        }
+    });
+    assert(n == 10);
+    // What the scope gives may be anything without a borrow in it, made outside the arena.
+    let names = scratch.scope(|tmp| {
+        let mut out: Vec<String> = Vec::new();
+        out.push("made outside".to_string());
+        out
+    });
+    assert(names.len() == 1);
+}
