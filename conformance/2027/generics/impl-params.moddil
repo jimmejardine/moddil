@@ -1,0 +1,38 @@
+// covers: generic.bound.1, generic.infer.1
+
+/// A type that makes a value of itself, with no value to start from.
+trait Make {
+    fn make() -> Self;
+}
+
+impl Make for int {
+    fn make() -> int {
+        7
+    }
+}
+
+struct Wrap<T> {
+    v: T,
+}
+
+/// A wrapper makes its value with its parameter's own `make`: the impl's `T` is known only
+/// from the type it is called for.
+impl<T: Make> Make for Wrap<T> {
+    fn make() -> Wrap<T> {
+        Wrap { v: T::make() }
+    }
+}
+
+fn build<T: Make>() -> T {
+    T::make()
+}
+
+test "a generic impl's function with no `self`, through a type parameter" {
+    let w: Wrap<int> = build();
+    w.v  // => 7
+    ;
+    let ww: Wrap<Wrap<int>> = build();
+    ww.v.v  // => 7
+    ;
+    build::<Wrap<Wrap<Wrap<int>>>>().v.v.v  // => 7
+}

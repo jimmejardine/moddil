@@ -22,6 +22,16 @@
         }
       ],
       "result": "Item"
+    },
+    "noted": {
+      "errors": [],
+      "params": [
+        {
+          "name": "id",
+          "type": "int"
+        }
+      ],
+      "result": "Item"
     }
   },
   "placement": "server",

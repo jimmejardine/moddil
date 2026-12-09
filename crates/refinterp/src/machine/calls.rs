@@ -73,6 +73,7 @@ impl Machine<'_> {
                         _ => self.program.head_in(module, actual),
                     };
                     out.insert(n.clone(), head);
+                    self.bind_args(n, actual, module, out);
                 }
                 return;
             }
@@ -104,6 +105,70 @@ impl Machine<'_> {
             };
             for (p, a) in parts(pattern).iter().zip(parts(actual).iter()) {
                 self.match_types(p, a, module, names, out);
+            }
+        }
+    }
+
+    /// Binds the kinds of type `t`'s type arguments (written in `module`) for type parameter
+    /// `name`, each under its [`arg_key`], and theirs in turn: what binds an impl's parameters
+    /// when a function with no `self` is called through `name` ([`Machine::bind_impl_params`]).
+    /// A `t` that is a type parameter of the running code gives its own.
+    fn bind_args(&self, name: &str, t: &ast::Type, module: usize, out: &mut HashMap<String, Head>) {
+        let args = type_args(t);
+        if args.is_empty() {
+            if let ast::Type::Path(_) = t
+                && let [p] = segments(t.syntax()).as_slice()
+                && self.memory.type_of(p).is_some()
+            {
+                self.copy_args(p, name, out);
+            }
+            return;
+        }
+        for (i, a) in args.iter().enumerate() {
+            let k = arg_key(name, i);
+            let head = match segments(a.syntax()).as_slice() {
+                [p] if matches!(a, ast::Type::Path(_)) => self
+                    .memory
+                    .type_of(p)
+                    .unwrap_or_else(|| self.program.head_in(module, a)),
+                _ => self.program.head_in(module, a),
+            };
+            out.insert(k.clone(), head);
+            self.bind_args(&k, a, module, out);
+        }
+    }
+
+    /// Copies the kinds of the type arguments the running code knows for `from` to `to`'s keys.
+    pub(super) fn copy_args(&self, from: &str, to: &str, out: &mut HashMap<String, Head>) {
+        let mut i = 0;
+        while let Some(h) = self.memory.type_of(&arg_key(from, i)) {
+            out.insert(arg_key(to, i), h);
+            self.copy_args(&arg_key(from, i), &arg_key(to, i), out);
+            i += 1;
+        }
+    }
+
+    /// Binds the impl's parameters `params` its type `self_ty` names, from the kinds of the type
+    /// arguments the running code knows for `from`, by where they are: `T` of
+    /// `impl<T> … for Untrusted<T>` is `from`'s first argument.
+    pub(super) fn bind_impl_params(
+        &self,
+        self_ty: &ast::Type,
+        params: &[String],
+        from: &str,
+        out: &mut HashMap<String, Head>,
+    ) {
+        for (i, a) in type_args(self_ty).iter().enumerate() {
+            let k = arg_key(from, i);
+            let Some(h) = self.memory.type_of(&k) else {
+                continue;
+            };
+            match segments(a.syntax()).as_slice() {
+                [p] if params.contains(p) && matches!(a, ast::Type::Path(_)) => {
+                    out.entry(p.clone()).or_insert(h);
+                    self.copy_args(&k, p, out);
+                }
+                _ => self.bind_impl_params(a, params, &k, out),
             }
         }
     }
@@ -222,6 +287,7 @@ impl Machine<'_> {
                     continue;
                 };
                 out.insert(n.clone(), self.head_of(&t));
+                self.bind_args(n, &t, self.memory.module(), &mut out);
                 // A refinement named for a parameter is remembered beside its base's kind, for
                 // `T::refine` (`refine.trait.1`).
                 if let Some(k) = self.refinement_named(&t) {
@@ -1630,6 +1696,17 @@ impl Machine<'_> {
                         let v = self.target_shallow(first);
                         self.infer_types(&i.self_ty, &v, &i.params, &mut types);
                     }
+                    // A function with no `self` called through a type parameter whose type
+                    // arguments are known (`T::deserialize`, `T` an `Untrusted<int>`): the
+                    // impl's parameters are those arguments, by where its type names them.
+                    if let Some(k) = imp
+                        && let [p] = ty
+                        && self.memory.type_of(p).is_some()
+                    {
+                        let i = &self.program.impls[k];
+                        self.bind_impl_params(&i.self_ty, &i.params, p, &mut types);
+                        self.copy_args(p, "Self", &mut types);
+                    }
                     let own = callee
                         .syntax()
                         .child(K::PATH)
@@ -2135,8 +2212,10 @@ impl Machine<'_> {
                 self.infer_types(&i.self_ty, &sv, &i.params, &mut types);
             }
             types.extend(self.turbofish(node.child(K::GENERIC_ARGS), &f.params));
-            // A type parameter only the result names (`collect`'s `C`): the type the context
-            // names (`iter.collect.1`).
+            // A type parameter only the result names (`collect`'s `C`, `field`'s `T`): the type
+            // the context writes, with its arguments (`iter.collect.1`), or else the kind the
+            // context names.
+            self.bind_by_context(node, f, &f.params, &mut types);
             if let Some(ret) = f.node.ret_type().and_then(|r| r.ty()) {
                 let ret = ret.syntax().text().to_string();
                 if f.params.contains(&ret)
@@ -2156,6 +2235,28 @@ impl Machine<'_> {
 /// Where a frame's types keep the refinement type parameter `name` is bound to.
 fn refined_key(name: &str) -> String {
     format!("{name}#refined")
+}
+
+/// The key under which type parameter `name`'s type argument `i` is kept beside it: `T<0>` is
+/// `int` while `T` is an `Untrusted<int>`.
+fn arg_key(name: &str, i: usize) -> String {
+    format!("{name}<{i}>")
+}
+
+/// The type arguments written in type `t` (`int` of `Untrusted<int>`), in order.
+fn type_args(t: &ast::Type) -> Vec<ast::Type> {
+    if !matches!(t, ast::Type::Path(_)) {
+        return Vec::new();
+    }
+    t.syntax()
+        .descendants()
+        .into_iter()
+        .find(|c| c.kind() == K::GENERIC_ARGS)
+        .into_iter()
+        .flat_map(|g| g.children().collect::<Vec<_>>())
+        .filter(|c| c.kind() == K::TYPE_ARG)
+        .filter_map(|c| c.children().find_map(ast::Type::cast))
+        .collect()
 }
 
 /// A length written as `a * N + k` for one of the parameters `names` (`generic.const.3`): the

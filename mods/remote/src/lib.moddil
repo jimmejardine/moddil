@@ -654,11 +654,10 @@ impl<T: Serialize> Serialize for Untrusted<T> {
     }
 }
 
-// An `Untrusted<String>` decodes; one of any `Deserialize` type waits for the reference
-// interpreter to bind an impl's parameters in a function with no `self` (P91).
-impl Deserialize for Untrusted<String> {
-    fn deserialize(d: Decoder) -> Untrusted<String> with fail(DecodeError) {
-        Untrusted { value: String::deserialize(d)? }
+/// An `Untrusted<T>` decodes as its value does, for any `Deserialize` `T`.
+impl<T: Deserialize> Deserialize for Untrusted<T> {
+    fn deserialize(d: Decoder) -> Untrusted<T> with fail(DecodeError) {
+        Untrusted { value: T::deserialize(d)? }
     }
 }
 
@@ -671,10 +670,9 @@ impl<T: Serialize + Zeroize> Serialize for Secret<T> {
     }
 }
 
-// A `Secret<String>` decodes; one of any `Deserialize` type waits for the reference
-// interpreter to bind an impl's parameters in a function with no `self` (P91).
-impl Deserialize for Secret<String> {
-    fn deserialize(d: Decoder) -> Secret<String> with fail(DecodeError) {
-        Secret::new(String::deserialize(d)?)
+/// A `Secret<T>` decodes as its value does, for any `Deserialize` `T` it can wipe.
+impl<T: Deserialize + Zeroize> Deserialize for Secret<T> {
+    fn deserialize(d: Decoder) -> Secret<T> with fail(DecodeError) {
+        Secret::new(T::deserialize(d)?)
     }
 }

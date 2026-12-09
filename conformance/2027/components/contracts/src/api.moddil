@@ -27,3 +27,7 @@ pub struct Item {
 pub fn item(id: int) -> Item {
     Item { id, memo: None, count: 1 }
 }
+
+pub fn noted(id: int) -> Item {
+    Item { id, memo: Some("five".to_string()), count: 1 }
+}

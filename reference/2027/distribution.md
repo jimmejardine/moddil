@@ -113,12 +113,12 @@ a `client` or a `peer`: an operation takes one where what arrives must be checke
 used. It crosses as its value does (`Untrusted::new(v)` to send one), and its value is reached
 only by validating it: `refine::<R>()` makes it an `R` through `R`'s refinement, and
 `check(valid, reason)` gives it if `valid` holds; either fails with `remote::Rejected`, which
-crosses back to the caller as the operation's error. An `Untrusted<String>` decodes; others are
-sent but not yet decoded. What a `client` or `peer` component sends is checked before it is used:
+crosses back to the caller as the operation's error. An `Untrusted<T>` decodes as its value does,
+for any `Deserialize` `T`. What a `client` or `peer` component sends is checked before it is used:
 its call through another component's client to an operation that takes an argument other than
 as an `Untrusted<T>` or as a refined type, which decoding checks, is an error (E0711).
 
 **dist.trust.2** A `Secret<T>` ([Secrets](secrets.md)) is never sent to a `client`: between
-components other than `client`s it crosses as its value does (a `Secret<String>` decodes). A `client` component's call
+components other than `client`s it crosses as its value does (a `Secret<T>` decodes for any `Deserialize` `T`). A `client` component's call
 through another component's client to an operation whose result or errors carry a `Secret`,
 itself or in a field, at any depth, is an error (E0710).

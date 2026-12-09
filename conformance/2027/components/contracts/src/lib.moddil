@@ -20,3 +20,10 @@ test "a type that gained an `Option` or a defaulted field, and lost a deprecated
         it.memo.is_none()  // => true
     }
 }
+
+test "an `Option` member that is present decodes as its value" {
+    with Remote = Local::new(|r: &dyn remote::Remote, c: &str, o: &str, a: &str| serve(r, c, o, a)?) {
+        let it = mod::api::client().noted(5)?;
+        it.memo.unwrap_or(String::new())  // => "five"
+    }
+}

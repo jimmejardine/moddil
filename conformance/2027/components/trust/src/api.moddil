@@ -23,3 +23,13 @@ pub fn open(path: Untrusted<String>) -> int with fail(Rejected) {
 pub fn key(n: int) -> Secret<String> {
     Secret::new(fmt"key-{n}")
 }
+
+/// An amount, checked before it is used: any type decodes untrusted.
+pub fn pay(amount: Untrusted<int>) -> int with fail(Rejected) {
+    amount.check(|a: &int| *a > 0, "a positive amount")?
+}
+
+/// A PIN, for other servers only: any type crosses as a secret.
+pub fn pin(n: int) -> Secret<int> {
+    Secret::new(n * 1000 + 7)
+}

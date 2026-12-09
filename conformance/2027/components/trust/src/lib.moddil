@@ -28,3 +28,16 @@ test "a secret crosses between components that are not clients, and is reached b
         key.expose().clone()  // => "key-7"
     }
 }
+
+test "an untrusted value and a secret of any type cross" {
+    with Remote = Local::new(|r: &dyn remote::Remote, c: &str, o: &str, a: &str| serve(r, c, o, a)?) {
+        mod::api::client().pay(Untrusted::new(5))?  // => 5
+        ;
+        let refused = try { mod::api::client().pay(Untrusted::new(-5))? } catch {
+            Rejected(_) => 0,
+        };
+        refused  // => 0
+        ;
+        *mod::api::client().pin(3)?.expose()  // => 3007
+    }
+}

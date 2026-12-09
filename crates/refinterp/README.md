@@ -16,7 +16,10 @@ there.
 
 Since it does not infer types, it chooses a trait's method from the kind of value it is called on,
 and knows a type parameter (for `T::f()`) only from the values of the arguments given for it or
-from type arguments written at the call. Three things it cannot run yet, so the suite avoids them:
+from type arguments written at the call. A type parameter bound from a written type keeps that
+type's arguments beside it, so a generic impl's function with no `self` called through it
+(`T::deserialize`, `T` an `Untrusted<int>`) has the impl's parameters bound. Three things it
+cannot run yet, so the suite avoids them:
 a trait's function without `self` called through the trait (`Zero::zero()`), where only the
 expected type says which impl; two impls of a trait for different arguments of one generic type
 (`impl Tr for Wrap<int>` and `impl Tr for Wrap<bool>`), which it does not tell apart; and, in

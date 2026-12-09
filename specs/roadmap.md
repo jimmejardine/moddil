@@ -224,10 +224,6 @@ XL): on the CPU pool first, then on WebGPU.
 **P46. A backend service**: the web store API with `sql`, HTTP and deterministic simulation
 ([`examples/web-store.md`](examples/web-store.md); XL).
 
-**P47. Distributed programs, v0** ([Staging: distributed programs](#staging-distributed-programs);
-XL): the decisions are in [`distribution.md`: v0](distribution.md#v0-the-decisions), and the work
-is what is left of P91.
-
 **P48. The browser**: the Hashiverse web client and the game client (XL, after P42).
 
 **P49. fumoca**: its `engine`, `sim` and `gpu` replaced together, its workbooks compiled to
@@ -365,14 +361,6 @@ padding).
   system (OPFS) for WASM there, which has `NO_FS` today.
 - A `Writer` that is linear (`resources.md`), so one not closed is an error.
 
-**P91. Untrusted and secret values of any type** (`mods/remote`, `crates/refinterp`; M):
-`Untrusted<T>` and `Secret<T>` decoding for any `Deserialize` `T`, not only `String`
-(`dist.trust.1`, `dist.trust.2`). The impls are generic on the other runners, but the reference
-interpreter knows a value's type without its arguments (`Untrusted<int>` as `Untrusted`), so in
-`impl<T: Deserialize> Deserialize for Untrusted<T>` it cannot tell what `T::deserialize` is: its
-types need their arguments first. serde's `Option<T>` decoding (`dist.contract.2`) waits on the
-same for a member that is present.
-
 **P98. Per-target code, further** (`crates/syntax`, `crates/mir`, `crates/interp`; M). A const's
 value per target (it is the host's: a const block or item under `if const` evaluated once per
 target the program is built for); `target.family`, `profile` and `Os::Wasi` beside `os` and
@@ -418,7 +406,7 @@ statements and around items (chunks of code on or off), and as a type outside a 
 
 | Stage | Delivers |
 |---|---|
-| **v0** | Layer A: components and placement, the `Remote` effect over in-process, HTTP and simulated handlers, generated contracts checked against the recorded ones, deadlines and retries, `Untrusted` and `Secret`, a minimal topology file (P88 to P91) |
+| **v0** | Layer A: components and placement, the `Remote` effect over in-process, HTTP and simulated handlers, generated contracts checked against the recorded ones, deadlines and retries, `Untrusted` and `Secret`, a minimal topology file (built) |
 | **v1** | One binary per component, OCI images, Compose and Kubernetes adapters, skew checking against deployed contracts, the topology's platform keys |
 | **Later** | Nomad and WASI-platform adapters, generated policies, Temporal/Restate workflow handlers, choreographies |
 
