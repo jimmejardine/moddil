@@ -21,7 +21,7 @@ pub mod target;
 mod text;
 mod tree;
 
-pub use components::{ComponentCode, component_code, serve_code};
+pub use components::{ComponentCode, REMOTE, component_code, serve_code};
 pub use doc::{DocExample, doc_examples, doc_links};
 pub use expected::{Expected, Runner, expected};
 pub use kinds::SyntaxKind;
@@ -34,6 +34,11 @@ pub use tree::{
 /// The first segment of a path that starts at the prelude's module: how the code the compiler
 /// writes names the prelude's items, whatever the module it is written into declares.
 pub const PRELUDE_ROOT: &str = "__prelude";
+
+/// The first segment of a path that starts at the dependencies of the mod it is written in, the
+/// next being a dependency's name (`__deps::remote::Remote`): how the code the compiler writes
+/// names the items of other mods, whatever the module it is written into declares.
+pub const DEPS_ROOT: &str = "__deps";
 
 /// The result of parsing: the tree, and the errors found on the way.
 #[derive(Clone, PartialEq, Eq)]

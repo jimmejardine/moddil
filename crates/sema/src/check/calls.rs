@@ -77,8 +77,7 @@ impl Checker<'_> {
     /// `remote::Untrusted` (`dist.trust.1`) as the mod of module `m` names it: the struct of
     /// the mod it depends on as `remote`, as a component's generated code names that mod.
     fn untrusted(&self, m: u32) -> Option<u32> {
-        let mod_ = self.items.mods.get(self.items.mod_of(m) as usize)?;
-        let remote = self.items.mods[*mod_.deps.get("remote")? as usize].root;
+        let remote = self.items.dependency(m, moddil_syntax::REMOTE)?;
         match self.items.member(remote, "Untrusted", m) {
             Member::Found(Def::Adt(a)) => Some(a),
             _ => None,

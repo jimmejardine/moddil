@@ -39,7 +39,7 @@ fn components(db: &dyn Db, program: Program, items: &ItemTree) -> Vec<Component>
         };
         let remote = mods
             .get(module.mod_ as usize)
-            .is_some_and(|i| i.deps.iter().any(|(n, _)| n == "remote"));
+            .is_some_and(crate::db::ModInfo::has_remote);
         if placement == Placement::Client || module.path.is_empty() || !remote {
             continue;
         }

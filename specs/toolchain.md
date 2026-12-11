@@ -50,8 +50,8 @@ function's), the hidden items of its wrapped functions and of its tagged literal
 and each wrapped function's body as the wrapper call it is. Each piece comes under a comment
 naming the attribute or literal it comes from and where. The code is in its item's module, where
 a name may be the module's own, so it names the prelude's items from the prelude's module
-(`__prelude::Clone`). Desugarings, effect sets, error sets
-and handler stacks come later.
+(`__prelude::Clone`) and another mod's from its mod's dependencies (`__deps::core::text::Match`).
+Desugarings, effect sets, error sets and handler stacks come later.
 
 ## Formatter
 

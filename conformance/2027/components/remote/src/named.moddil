@@ -1,0 +1,29 @@
+#![component(server)]
+
+// covers: dist.remote.1
+// A component's code names the mods it calls through from its mod's dependencies, whatever the
+// component's module declares.
+
+use mod::api::Key;
+
+fn remote(n: int) -> int {
+    n + 1
+}
+
+fn serde(n: int) -> int {
+    n * 2
+}
+
+fn core(n: int) -> int {
+    n - 1
+}
+
+pub fn stepped(n: Key) -> int {
+    core(serde(remote(n)))
+}
+
+/// One that is tried again: its client names `remote` once more.
+#[idempotent]
+pub fn again(n: Key) -> int {
+    remote(n)
+}

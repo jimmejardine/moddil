@@ -71,7 +71,9 @@ followed by `// =>` on its line is marked as **observed**, so the test harness s
   function's hidden items, a tagged literal's, a component's client) is Moddil source in the
   module of what it is written for, resolved as any other. What the program wrote is copied into
   it as written, and what it names of the prelude it names from the prelude's module
-  (`__prelude::Clone`, `moddil_syntax::PRELUDE_ROOT`), which no name of the module shadows.
+  (`__prelude::Clone`, `moddil_syntax::PRELUDE_ROOT`), and what it names of another mod from
+  its mod's dependencies (`__deps::remote::Remote`, `moddil_syntax::DEPS_ROOT`), which no name
+  of the module shadows.
 - **The prelude's own items:** what the compiler does for an item of the prelude or of `core` it
   asks of that item, never of a name, so a program's `Option`, `Drop` or `Scope` is never taken for
   one: `ItemTree::lang` (a type or trait of the prelude's module), `prelude_fn` (a function of it),

@@ -67,6 +67,15 @@ pub struct ModInfo {
     pub contracts: Vec<(String, String)>,
 }
 
+impl ModInfo {
+    /// Whether it depends on `moddil/remote` by the name a component's generated code names
+    /// it by ([`moddil_syntax::REMOTE`]): only then are its components' clients and servers
+    /// written.
+    pub(crate) fn has_remote(&self) -> bool {
+        self.deps.iter().any(|(n, _)| n == moddil_syntax::REMOTE)
+    }
+}
+
 impl Program {
     /// The program of one file, which is the root module of a mod of its own.
     pub fn single(db: &dyn Db, path: String, text: String) -> Program {

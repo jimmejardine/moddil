@@ -15,6 +15,11 @@ pub fn doubled(n: mod::api::Duration) -> int with Remote, suspend, fail(RemoteEr
     mod::api::client().sleep(n)?
 }
 
+/// Operations of a component whose module has items named as the mods its code calls.
+pub fn stepped(n: Key) -> int with Remote, suspend, fail(RemoteError) {
+    mod::named::client().stepped(n)? + mod::named::client().again(n)?
+}
+
 /// An operation's own error comes back typed.
 pub fn found(n: Key) -> String with Remote, suspend, fail(RemoteError) {
     try { fmt"{n}: {mod::api::client().checked(n)?}" } catch {

@@ -8,10 +8,11 @@
 //! Imports are followed when a name is looked up, so they may name each other in any order.
 //!
 //! The code the compiler writes is in the module of what it is written for, whose names may
-//! shadow the prelude's: it names the prelude's items from [`PRELUDE_ROOT`], the prelude's
-//! module, so what it names is the prelude's whatever the module declares.
+//! shadow the prelude's and the dependencies': it names the prelude's items from
+//! [`PRELUDE_ROOT`], the prelude's module, and another mod's from [`DEPS_ROOT`] and the name its
+//! mod depends on that one by, so what it names is theirs whatever the module declares.
 
-use moddil_syntax::PRELUDE_ROOT;
+use moddil_syntax::{DEPS_ROOT, PRELUDE_ROOT};
 
 use crate::items::{Def, ItemTree, PRELUDE_MODULE, Vis};
 
@@ -52,6 +53,16 @@ impl ItemTree {
     /// The mod module `m` belongs to.
     pub fn mod_of(&self, m: u32) -> u32 {
         self.modules[m as usize].mod_
+    }
+
+    /// The root module of the mod that the mod of module `from` depends on as `name`. The
+    /// prelude belongs to no mod, and names `core` as every mod does.
+    pub fn dependency(&self, from: u32, name: &str) -> Option<u32> {
+        let dep = match self.mods.get(self.mod_of(from) as usize) {
+            Some(m) => m.deps.get(name).copied(),
+            None => self.core_mod().filter(|_| name == "core"),
+        };
+        dep.map(|d| self.mods[d as usize].root)
     }
 
     /// What `name` is in module `m`, as module `from` names it: an item, an import or a module
@@ -184,28 +195,26 @@ impl ItemTree {
         let Some(&first) = segs.first() else {
             return Err(PathError::Unresolved(0));
         };
-        let here = self.mod_of(from);
-        let mod_def = self.mods.get(here as usize);
-        let mut def = match first {
-            "mod" => match mod_def {
-                Some(m) => Def::Module(m.root),
-                None => return Err(PathError::Unresolved(0)),
+        // Where the path starts, and how many segments say so.
+        let (start, taken) = match first {
+            "mod" => (self.mods.get(self.mod_of(from) as usize).map(|m| m.root), 1),
+            "self" => (Some(from), 1),
+            PRELUDE_ROOT => (Some(PRELUDE_MODULE), 1),
+            DEPS_ROOT => match segs.get(1) {
+                Some(name) => (self.dependency(from, name), 2),
+                None => (None, 1),
             },
-            "self" => Def::Module(from),
-            PRELUDE_ROOT => Def::Module(PRELUDE_MODULE),
             name => match self.lookup_depth(from, name, depth) {
-                Some(d) => d,
-                // The prelude belongs to no mod, and names `core` as every mod does.
-                None => match mod_def.map_or_else(
-                    || self.core_mod().filter(|_| name == "core"),
-                    |m| m.deps.get(name).copied(),
-                ) {
-                    Some(d) => Def::Module(self.mods[d as usize].root),
-                    None => return Err(PathError::Unresolved(0)),
-                },
+                Some(Def::Module(m)) => (Some(m), 1),
+                Some(d) => return Ok((d, 1)),
+                None => (self.dependency(from, name), 1),
             },
         };
-        for (i, seg) in segs.iter().enumerate().skip(1) {
+        let Some(start) = start else {
+            return Err(PathError::Unresolved(taken - 1));
+        };
+        let mut def = Def::Module(start);
+        for (i, seg) in segs.iter().enumerate().skip(taken) {
             let Def::Module(m) = def else {
                 return Ok((def, i));
             };

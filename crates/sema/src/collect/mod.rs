@@ -119,7 +119,7 @@ pub(crate) fn derived_base(db: &dyn Db, program: Program) -> (Expansion, Parse) 
         let remote = program
             .mods(db)
             .get(file.mod_ as usize)
-            .is_some_and(|m| m.deps.iter().any(|(n, _)| n == "remote"));
+            .is_some_and(crate::db::ModInfo::has_remote);
         files.push(crate::components::File {
             index: f as u32,
             mod_: file.mod_,

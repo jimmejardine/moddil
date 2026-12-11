@@ -5,13 +5,22 @@
 //! an operation for its JSON arguments and gives its reply; and the root module's
 //! `serve(component, operation, arguments)`, which dispatches to the components.
 //!
-//! The code names `moddil/remote` and `moddil/serde` as `remote` and `serde`, which a mod with
-//! components depends on, and the prelude's items from the prelude's module ([`PRELUDE_ROOT`]):
-//! it is in the component's module, where the operations' names and types mean what the module
-//! says, whatever the prelude calls its own. The compiler adds it to the program.
+//! The code names `moddil/remote` and `moddil/serde` as the dependencies [`REMOTE`] and `serde`
+//! of its mod ([`DEPS_ROOT`]), which a mod with components depends on, and the prelude's items
+//! from the prelude's module ([`PRELUDE_ROOT`]): it is in the component's module, where the
+//! operations' names and types mean what the module says, whatever the prelude and the mods
+//! call their own. The compiler adds it to the program.
 
 use crate::ast::{self, AstNode};
-use crate::{PRELUDE_ROOT as P, SyntaxKind as K, SyntaxNode, TextRange};
+use crate::{DEPS_ROOT as D, PRELUDE_ROOT as P, SyntaxKind as K, SyntaxNode, TextRange};
+
+/// The name a mod with components depends on `moddil/remote` by: the code names it so.
+pub const REMOTE: &str = "remote";
+
+/// The dependency `name` of the code's mod, as the code names it.
+fn dep(name: &str) -> String {
+    format!("{D}::{name}")
+}
 
 /// An operation of a component: a `pub fn` of its module.
 struct Operation {
@@ -135,6 +144,7 @@ pub fn component_code(root: &SyntaxNode, module: &[String]) -> Option<ComponentC
         return None;
     }
     let component = module.join("::");
+    let (rem, ser) = (dep(REMOTE), dep("serde"));
     let mut items: Vec<(String, bool)> = vec![
         (
             "pub struct Client { __deadline: int, __retries: int }".to_string(),
@@ -165,8 +175,8 @@ pub fn component_code(root: &SyntaxNode, module: &[String]) -> Option<ComponentC
             .collect();
         items.push((
             format!(
-                "impl serde::Serialize for {args} {{ fn serialize(&self, out: &mut \
-                 serde::json::Encoder) {{ out.begin_object(); {writes}out.end_object(); }} }}"
+                "impl {ser}::Serialize for {args} {{ fn serialize(&self, out: &mut \
+                 {ser}::json::Encoder) {{ out.begin_object(); {writes}out.end_object(); }} }}"
             ),
             false,
         ));
@@ -177,21 +187,21 @@ pub fn component_code(root: &SyntaxNode, module: &[String]) -> Option<ComponentC
             .collect();
         items.push((
             format!(
-                "impl serde::Deserialize for {args} {{ fn deserialize(d: serde::json::Decoder) \
-                 -> Self with fail(serde::DecodeError) {{ {args} {{ {} }} }} }}",
+                "impl {ser}::Deserialize for {args} {{ fn deserialize(d: {ser}::json::Decoder) \
+                 -> Self with fail({ser}::DecodeError) {{ {args} {{ {} }} }} }}",
                 reads.join(", ")
             ),
             false,
         ));
         // The client's method: the arguments sent, the reply's result or error given back.
-        let mut fails = vec!["remote::RemoteError".to_string()];
+        let mut fails = vec![format!("{rem}::RemoteError")];
         fails.extend(op.errors.iter().cloned());
         let ret = op
             .ret
             .as_ref()
             .map_or(String::new(), |t| format!(" -> {t}"));
         let result = match &op.ret {
-            Some(t) => format!("return remote::value_of::<{t}>(&__reply)?;"),
+            Some(t) => format!("return {rem}::value_of::<{t}>(&__reply)?;"),
             None => "return;".to_string(),
         };
         let typed: String = op
@@ -199,7 +209,7 @@ pub fn component_code(root: &SyntaxNode, module: &[String]) -> Option<ComponentC
             .iter()
             .map(|e| {
                 format!(
-                    "if __error.as_str() == \"{e}\" {{ fail(remote::value_of::<{e}>(&__reply)?); \
+                    "if __error.as_str() == \"{e}\" {{ fail({rem}::value_of::<{e}>(&__reply)?); \
                      }} "
                 )
             })
@@ -214,24 +224,24 @@ pub fn component_code(root: &SyntaxNode, module: &[String]) -> Option<ComponentC
             format!(
                 "let mut __reply = {P}::String::new(); let mut __tries = 0; loop {{ let __answer: \
                  {P}::Option<{P}::String> = try {{ {P}::Some({send}?) }} catch {{ __e => {{ if \
-                 __tries < __retries && remote::retryable(&__e) {{ {P}::None }} else {{ \
+                 __tries < __retries && {rem}::retryable(&__e) {{ {P}::None }} else {{ \
                  fail(__e) }} }} }}; match __answer {{ {P}::Some(r) => {{ __reply = r; break; }} \
-                 {P}::None => {{ {P}::sleep(remote::backoff(__tries)); __tries += 1; }} }} }}"
+                 {P}::None => {{ {P}::sleep({rem}::backoff(__tries)); __tries += 1; }} }} }}"
             )
         } else {
             format!("let __reply = {send}?;")
         };
         methods.push_str(&format!(
-            "pub fn {name}(&self, {fields}){ret} with __remote: remote::Remote, suspend, \
-             fail({fails}) {{ let __arguments = serde::json::encode(&{args} {{ {names} }}); \
+            "pub fn {name}(&self, {fields}){ret} with __remote: {rem}::Remote, suspend, \
+             fail({fails}) {{ let __arguments = {ser}::json::encode(&{args} {{ {names} }}); \
              let __policy = __remote.policy(\"{component}\"); let __deadline = if \
              self.__deadline > 0 {{ {P}::Some({P}::Duration::from_nanos(self.__deadline)) }} \
              else if self.__deadline < 0 {{ __policy.deadline }} else {{ {P}::None }}; let \
              __retries = if \
              self.__retries >= 0 {{ self.__retries }} else {{ __policy.retries }}; {reply} \
              let __error = \
-             remote::error_of(&__reply)?; if __error.is_empty() {{ {result} }} {typed}\
-             fail(remote::unknown_error(&__error)) }} ",
+             {rem}::error_of(&__reply)?; if __error.is_empty() {{ {result} }} {typed}\
+             fail({rem}::unknown_error(&__error)) }} ",
             name = op.name,
             fields = fields.join(", "),
             fails = fails.join(" | "),
@@ -249,9 +259,9 @@ pub fn component_code(root: &SyntaxNode, module: &[String]) -> Option<ComponentC
         );
         let q = if op.errors.is_empty() { "" } else { "?" };
         let reply = if op.ret.is_some() {
-            format!("remote::ok({call}{q})")
+            format!("{rem}::ok({call}{q})")
         } else {
-            format!("{{ {call}{q}; remote::done() }}")
+            format!("{{ {call}{q}; {rem}::done() }}")
         };
         let reply = if op.errors.is_empty() {
             reply
@@ -259,13 +269,13 @@ pub fn component_code(root: &SyntaxNode, module: &[String]) -> Option<ComponentC
             let arms: Vec<String> = op
                 .errors
                 .iter()
-                .map(|e| format!("{e}(__e) => remote::failed(\"{e}\", __e)"))
+                .map(|e| format!("{e}(__e) => {rem}::failed(\"{e}\", __e)"))
                 .collect();
             format!("try {{ {reply} }} catch {{ {} }}", arms.join(", "))
         };
         serve.push_str(&format!(
             "if __operation == \"{name}\" {{ let __a = \
-             remote::arguments::<{args}>(__arguments)?; return {reply}; }} ",
+             {rem}::arguments::<{args}>(__arguments)?; return {reply}; }} ",
             name = op.name,
         ));
     }
@@ -273,7 +283,7 @@ pub fn component_code(root: &SyntaxNode, module: &[String]) -> Option<ComponentC
     items.push((
         format!(
             "pub(mod) fn __serve(__operation: &str, __arguments: &str) -> {P}::String with \
-             fail(remote::RemoteError) {{ {serve}fail(remote::unknown_operation(\
+             fail({rem}::RemoteError) {{ {serve}fail({rem}::unknown_operation(\
              \"{component}\", __operation)) }}"
         ),
         true,
@@ -293,9 +303,10 @@ pub fn serve_code(components: &[String]) -> String {
             )
         })
         .collect();
+    let rem = dep(REMOTE);
     format!(
-        "pub(mod) fn serve(remote: &dyn remote::Remote, component: &str, operation: &str, \
-         arguments: &str) -> {P}::String with fail(remote::RemoteError) {{ with remote::Remote = \
-         remote {{ {arms}fail(remote::unknown_component(component)) }} }}"
+        "pub(mod) fn serve(remote: &dyn {rem}::Remote, component: &str, operation: &str, \
+         arguments: &str) -> {P}::String with fail({rem}::RemoteError) {{ with {rem}::Remote = \
+         remote {{ {arms}fail({rem}::unknown_component(component)) }} }}"
     )
 }
