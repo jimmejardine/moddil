@@ -1,0 +1,15 @@
+// covers: refine.lit.1
+
+// The `f32` next above 1.
+type Next = f32 where self == 1.00000011920928955078125;
+
+// A literal is the `f32` nearest to it, rounded once. This one is just below halfway between
+// the two `f32`s above 1, so it is the lower; rounded to an `f64` first it would be the higher.
+fn next() -> Next {
+    1.00000017881393432617187499
+}
+
+test "a fractional literal is checked as the value it is" {
+    let n: f32 = next();
+    n == 1.00000011920928955078125  // => true
+}

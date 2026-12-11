@@ -26,7 +26,7 @@ mod sized;
 mod trap;
 
 pub use build::{mir, mir_for, mir_of_sound_body};
-pub use convert::{convert, exp_text, fixed_text, float_bits, half_bits, num_code, num_text};
+pub use convert::{convert, exp_text, fixed_text, float_bits, num_code, num_text};
 pub use moddil_rt::half;
 pub use moddil_rt::num::{float_f32, float_f64};
 pub use ownership::{borrowck, diagnostics, has_errors};
@@ -660,27 +660,14 @@ pub fn int_const(t: &Ty, v: moddil_syntax::ast::IntValue) -> Const {
     }
 }
 
-/// The constant of float type `t` for the literal `text`, rounded to the nearest value.
+/// The constant of float type `t` (an `f64` for any other) for the literal `text`, rounded to
+/// the nearest value.
 pub fn float_const(t: &Ty, text: &str) -> Const {
-    use moddil_sema::Num;
-    match t {
-        Ty::Num(Num::F32) => {
-            let v: f32 = text.parse().unwrap_or(f32::NAN);
-            Const::Num(Num::F32, u128::from(v.to_bits()))
-        }
-        Ty::Num(n @ (Num::F16 | Num::Bf16)) => {
-            let h = if *n == Num::F16 {
-                half::Half::F16
-            } else {
-                half::Half::Bf16
-            };
-            Const::Num(*n, u128::from(half::from_decimal(h, text)))
-        }
-        _ => {
-            let v: f64 = text.parse().unwrap_or(f64::NAN);
-            Const::Num(Num::F64, u128::from(v.to_bits()))
-        }
-    }
+    let n = match t {
+        Ty::Num(n) if n.is_float() => *n,
+        _ => moddil_sema::Num::F64,
+    };
+    Const::Num(n, float_bits(n, text))
 }
 
 #[cfg(test)]

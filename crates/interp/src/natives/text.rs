@@ -1,7 +1,7 @@
 //! The built-in methods of the text types (`char`, `str`, `String`), their `Display`, and the
 //! slice `len`.
 
-use moddil_sema::Ty;
+use moddil_sema::{Num, Ty};
 
 use super::Natives;
 use crate::stack::Stack;
@@ -71,15 +71,19 @@ impl Natives<'_> {
             (Ty::Char, "quoted_text") => str_of(format!("{:?}", ch(stack, 0))),
             // The bits of the float a decimal number is nearest to (`text.fromstr.1`).
             (Ty::Str, "__float_bits") => {
-                let f32 = matches!(arg(stack, 1), Value::Bool(true));
-                let bits = moddil_mir::float_bits(f32, &text(stack, 0));
-                Value::Num(moddil_sema::Num::U64, u128::from(bits))
+                let n = match arg(stack, 1) {
+                    Value::Bool(true) => Num::F32,
+                    _ => Num::F64,
+                };
+                Value::Num(Num::U64, moddil_mir::float_bits(n, &text(stack, 0)))
             }
             // The bits of the 16-bit float a decimal number is nearest to (`text.fromstr.1`).
             (Ty::Str, "__half_bits") => {
-                let bf16 = matches!(arg(stack, 1), Value::Bool(true));
-                let bits = moddil_mir::half_bits(bf16, &text(stack, 0));
-                Value::Num(moddil_sema::Num::U16, u128::from(bits))
+                let n = match arg(stack, 1) {
+                    Value::Bool(true) => Num::Bf16,
+                    _ => Num::F16,
+                };
+                Value::Num(Num::U16, moddil_mir::float_bits(n, &text(stack, 0)))
             }
             (Ty::Str, "char_at_byte") => {
                 let at = arg(stack, 1).as_int();
@@ -95,7 +99,7 @@ impl Natives<'_> {
                 let bytes = text(stack, 0)
                     .as_bytes()
                     .iter()
-                    .map(|b| Value::Num(moddil_sema::Num::U8, u128::from(*b)))
+                    .map(|b| Value::Num(Num::U8, u128::from(*b)))
                     .collect();
                 match stack.alloc(Value::Array(bytes)) {
                     Value::Ref(p, _) => Value::Ref(p, false),

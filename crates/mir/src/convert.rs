@@ -46,21 +46,16 @@ pub fn fixed_text(n: Num, bits: u128, digits: usize) -> String {
     moddil_rt::num::float_text_of(num_code(Some(n)), bits, Some(digits), None)
 }
 
-/// The bits of the float decimal number `text` is nearest to, an `f32`'s for `f32`, correctly
-/// rounded (`text.fromstr.1`), as `moddil-rt`'s `float_bits` reads it.
-pub fn float_bits(f32: bool, text: &str) -> u64 {
-    moddil_rt::num::float_bits(f32, text)
-}
-
-/// The bits of the 16-bit float the decimal number `text` is nearest to, rounded once: a
-/// `bf16`'s for `bf16`, else an `f16`'s (`text.fromstr.1`).
-pub fn half_bits(bf16: bool, text: &str) -> u16 {
-    let h = if bf16 {
-        moddil_rt::half::Half::Bf16
-    } else {
-        moddil_rt::half::Half::F16
-    };
-    moddil_rt::half::from_decimal(h, text)
+/// The bits of the float of type `n` that the decimal number `text` (`1.5`, `-2e-3`) is nearest
+/// to, rounded once (`text.fromstr.1`), as `moddil-rt` reads it: what a literal of the type is,
+/// and what the prelude's `FromStr` gives. Text that is not a number gives 0.
+pub fn float_bits(n: Num, text: &str) -> u128 {
+    use moddil_rt::half::{Half, from_decimal};
+    match n {
+        Num::F16 => u128::from(from_decimal(Half::F16, text)),
+        Num::Bf16 => u128::from(from_decimal(Half::Bf16, text)),
+        _ => u128::from(moddil_rt::num::float_bits(n == Num::F32, text)),
+    }
 }
 
 /// A float's text in exponent form (`expr.fmt.spec.5`), as `moddil-rt`'s `exp_text` writes it:

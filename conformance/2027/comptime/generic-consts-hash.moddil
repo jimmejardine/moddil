@@ -1,0 +1,31 @@
+// covers: comptime.static.1, coll.hash.2
+
+use core::collections::hash_of;
+
+trait Keyed {
+    const KEY: int;
+}
+
+struct One {}
+
+impl Keyed for One {
+    const KEY: int = 1;
+}
+
+struct Of<T> {
+    t: T,
+}
+
+// A pointer is not static data, so this const is computed where it is used, in the run: its
+// hash is one under the run's hash seed.
+impl<T: Keyed> Of<T> {
+    const HASHED: (int, *const int) = (hash_of(&T::KEY), core::ptr::null());
+}
+
+fn hashed<T: Keyed>() -> int {
+    Of::<T>::HASHED.0
+}
+
+test "a const computed in the run hashes as the run does" {
+    hashed::<One>() == hash_of(&1)  // => true
+}

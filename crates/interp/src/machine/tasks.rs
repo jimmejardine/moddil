@@ -147,9 +147,7 @@ impl Machine<'_> {
             // the orders they may (`task.runtime.1`).
             TaskOp::Parallel => return self.deliver(ret, Ok(Value::Bool(false))),
             TaskOp::HashSeed => {
-                let s = *self
-                    .hash_seed
-                    .get_or_insert_with(|| moddil_os::random() as u64 & !(1 << 63));
+                let s = self.run_hash_seed();
                 return self.deliver(ret, Ok(Value::Int(s as i64)));
             }
             TaskOp::InstallRuntime => {

@@ -3,15 +3,19 @@
 //! (`comptime.static.1`, `comptime.block.2`: E1004, E1008, E1010); a literal taken as a refined
 //! value is given to the refinement's predicate (`refine.lit.1`: E1101); a number literal made
 //! by its type's `FromDecimalLiteral` is one the type holds exactly (`num.lit.3`: E0204). What is
-//! in generic code is checked for each instance of it the program reaches.
+//! in generic code is checked for each instance of it the program reaches, in one walk of them.
+
+use std::collections::HashSet;
 
 use moddil_mir::TrapClass;
-use moddil_sema::{Code, Db, Diagnostic, Item, Program};
+use moddil_sema::hir::{ExprId, ExprKind, TagText};
+use moddil_sema::{Code, Db, Diagnostic, Item, Owner, Program, Ty};
 use moddil_syntax::TextRange;
 
 use crate::machine::{self, Run};
 use crate::{
-    FUEL, Stop, Value, dispatch, frozen, frozen_instance, frozen_item, fuel_of, instances,
+    FUEL, FrozenValue, Stop, Value, dispatch, frozen, frozen_instance, frozen_item, fuel_of,
+    instances,
 };
 
 /// Every diagnostic for `program`: the front end's and the ownership check's, then, if it has
@@ -30,54 +34,27 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
         if !f.const_item || !f.src.is_file() || !items.is_frozen_const(i as u32) {
             continue;
         }
-        let result = frozen(db, program, i as u32).map(Some);
-        let why = match result {
-            // `compile_error` (`comptime.error.1`), at the const.
-            Err(Stop::Trap(t)) if t.at.is_some() => {
-                let d = Diagnostic::error(Code::E1010, f.name_range, t.reason.unwrap_or_default());
-                out.extend(moddil_sema::in_file(items, Item::Fn(i as u32), &[d]));
-                continue;
-            }
-            Ok(Some(Err(what))) => {
-                let d = Diagnostic::error(
-                    Code::E1008,
-                    f.name_range,
-                    format!("`{}` holds {what}, which cannot be static data", f.name),
-                );
-                out.extend(moddil_sema::in_file(items, Item::Fn(i as u32), &[d]));
-                continue;
-            }
-            Ok(_) => continue,
-            Err(Stop::Trap(t)) if t.class == TrapClass::OutOfFuel => format!(
-                "evaluating `{}` when compiling takes more than {} steps (`#[fuel(n)]` allows \
-                 more)",
-                f.name,
-                fuel_of(db, program, Item::Fn(i as u32))
-            ),
-            Err(Stop::Trap(t)) => format!(
-                "evaluating `{}` when compiling traps: {}",
-                f.name,
-                t.class.name()
-            ),
-            Err(Stop::Failed { .. }) => format!("evaluating `{}` when compiling fails", f.name),
+        let item = Item::Fn(i as u32);
+        let of = Evaluated {
+            item,
+            name: format!("`{}`", f.name),
+            instance: None,
+            range: f.name_range,
+            tagged: None,
         };
-        let d = Diagnostic::error(Code::E1004, f.name_range, why);
-        out.extend(moddil_sema::in_file(items, Item::Fn(i as u32), &[d]));
+        if let Some(d) = of.diagnostic(db, program, frozen(db, program, i as u32)) {
+            out.extend(moddil_sema::in_file(items, item, &[d]));
+        }
     }
-    // Each `const { }` block computed when compiling (`comptime.block.2`): as a const's.
+    // What generic code holds that only an instance decides.
+    let mut generic = Generic::default();
     for owner in moddil_sema::reported_owners(db, program) {
         let base = owner.item(db);
         let body = &moddil_sema::body(db, owner).body;
-        if !body
-            .exprs
-            .iter()
-            .any(|(_, x)| matches!(x.kind, moddil_sema::hir::ExprKind::ConstBlock(_)))
-        {
-            continue;
-        }
         let types = moddil_sema::infer(db, owner);
+        // Each `const { }` block computed when compiling (`comptime.block.2`): as a const's.
         for (e, x) in body.exprs.iter() {
-            let moddil_sema::hir::ExprKind::ConstBlock(_) = x.kind else {
+            let ExprKind::ConstBlock(_) = x.kind else {
                 continue;
             };
             // One whose type names a type parameter is checked for each instance.
@@ -90,65 +67,23 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
                 Item::Test(i) => Item::Closure(i, true, index),
                 Item::Closure(..) => continue,
             };
-            let d = match frozen_item(db, program, item) {
-                Ok(Ok(_)) => continue,
-                // `compile_error` (`comptime.error.1`): where it says, in a tagged literal's text.
-                Err(Stop::Trap(t)) if t.at.is_some() => {
-                    let (s, end) = t.at.unwrap_or_default();
-                    let at = match body.tagged.get(&e) {
-                        Some(text) => TextRange::new(
-                            text.file_offset(s),
-                            text.file_offset(end.max(s)).max(text.file_offset(s)),
-                        ),
-                        None => x.range,
-                    };
-                    Diagnostic::error(Code::E1010, at, t.reason.unwrap_or_default())
-                }
-                Ok(Err(what)) => Diagnostic::error(
-                    Code::E1008,
-                    x.range,
-                    format!("this block's value holds {what}, which cannot be static data"),
-                ),
-                Err(Stop::Trap(t)) if t.class == TrapClass::OutOfFuel => Diagnostic::error(
-                    Code::E1004,
-                    x.range,
-                    format!(
-                        "evaluating this block when compiling takes more than {} steps \
-                         (`#[fuel(n)]` allows more)",
-                        fuel_of(db, program, item)
-                    ),
-                ),
-                Err(Stop::Trap(t)) => Diagnostic::error(
-                    Code::E1004,
-                    x.range,
-                    format!(
-                        "evaluating this block when compiling traps: {}",
-                        t.class.name()
-                    ),
-                ),
-                Err(Stop::Failed { .. }) => Diagnostic::error(
-                    Code::E1004,
-                    x.range,
-                    "evaluating this block when compiling fails",
-                ),
+            let of = Evaluated {
+                item,
+                name: "this block".to_string(),
+                instance: None,
+                range: x.range,
+                tagged: body.tagged.get(&e),
             };
-            out.extend(moddil_sema::in_file(items, base, &[d]));
+            if let Some(d) = of.diagnostic(db, program, frozen_item(db, program, item)) {
+                out.extend(moddil_sema::in_file(items, base, &[d]));
+            }
         }
-    }
-    // Each literal taken as a refined value satisfies the refinement (`refine.lit.1`); one of a
-    // generic refinement whose arguments are type parameters, for each instance of the code it
-    // is in (`refine.generic.1`).
-    let mut generic = Vec::new();
-    for owner in moddil_sema::reported_owners(db, program) {
-        let item = owner.item(db);
-        let types = moddil_sema::infer(db, owner);
-        if types.refined_literals().is_empty() {
-            continue;
-        }
-        let body = &moddil_sema::body(db, owner).body;
+        // Each literal taken as a refined value satisfies the refinement (`refine.lit.1`); one
+        // of a generic refinement whose arguments are type parameters, for each instance of the
+        // code it is in (`refine.generic.1`).
         for (e, refined) in types.refined_literals() {
             if refined.has_param() {
-                generic.push((item, *e, refined.clone()));
+                generic.refined.push((base, *e, refined.clone()));
                 continue;
             }
             let at = Literal {
@@ -157,24 +92,108 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
                 instance: None,
             };
             if let Some(d) = check_literal(db, program, &at, refined) {
-                out.extend(moddil_sema::in_file(items, item, &[d]));
+                out.extend(moddil_sema::in_file(items, base, &[d]));
+            }
+        }
+        // Each number literal made by its type's `FromDecimalLiteral` is a value the type holds
+        // exactly (`num.lit.3`); one whose type names a type parameter, for each instance.
+        for (e, ty, units, scale) in types.decimal_literals() {
+            if ty.has_param() {
+                generic
+                    .decimals
+                    .push((base, *e, ty.clone(), (*units, *scale)));
+                continue;
+            }
+            let range = body.exprs[*e].range;
+            if let Some(d) = check_decimal(db, program, range, ty, (*units, *scale), None) {
+                out.extend(moddil_sema::in_file(items, base, &[d]));
             }
         }
     }
-    if !generic.is_empty() {
-        out.extend(check_instances(db, program, &generic));
-    }
-    out.extend(check_decimals(db, program));
-    out.extend(check_generic_values(db, program));
+    out.extend(check_instances(db, program, &generic));
     out.sort_by_key(|d| (d.file, d.range.start, d.range.end, d.code));
     out
+}
+
+/// A const item or a `const { }` block evaluated when compiling, as its diagnostics name it.
+struct Evaluated<'a> {
+    /// The const, or the block's item.
+    item: Item,
+    /// What it is called: `` `NAME` ``, or `this block`.
+    name: String,
+    /// The instance of generic code it is evaluated for, as shown (`f::<Small>`).
+    instance: Option<&'a str>,
+    /// Where it is.
+    range: TextRange,
+    /// For a tagged literal's block: where the text its tag was given is in the file.
+    tagged: Option<&'a TagText>,
+}
+
+impl Evaluated<'_> {
+    /// The diagnostic for `result`, what evaluating it gave, unless that is a value static data
+    /// holds: E1010 for its `compile_error` (`comptime.error.1`, where it says in a tagged
+    /// literal's text), E1004 if it traps, runs out of fuel or fails (`comptime.eval.1`), and
+    /// E1008 for a value static data cannot hold (`comptime.static.2`).
+    fn diagnostic(
+        &self,
+        db: &dyn Db,
+        program: Program,
+        result: Result<Result<FrozenValue, String>, Stop>,
+    ) -> Option<Diagnostic> {
+        let stop = match result {
+            Ok(Ok(_)) => return None,
+            Ok(Err(what)) => {
+                let holder = match self.item {
+                    Item::Closure(..) => format!("{}'s value", self.name),
+                    _ => self.name.clone(),
+                };
+                let within = self.instance.map(|i| format!(" (in `{i}`)"));
+                let message = format!(
+                    "{holder}{} holds {what}, which cannot be static data",
+                    within.unwrap_or_default()
+                );
+                return Some(Diagnostic::error(Code::E1008, self.range, message));
+            }
+            Err(stop) => stop,
+        };
+        let within = self.instance.map(|i| format!(" (for `{i}`)"));
+        let evaluating = format!(
+            "evaluating {} when compiling{}",
+            self.name,
+            within.unwrap_or_default()
+        );
+        let message = match stop {
+            Stop::Trap(t) if t.at.is_some() => {
+                let at = match (t.at, self.tagged) {
+                    (Some((start, end)), Some(text)) => TextRange::new(
+                        text.file_offset(start),
+                        text.file_offset(end.max(start))
+                            .max(text.file_offset(start)),
+                    ),
+                    _ => self.range,
+                };
+                return Some(Diagnostic::error(
+                    Code::E1010,
+                    at,
+                    t.reason.unwrap_or_default(),
+                ));
+            }
+            Stop::Trap(t) if t.class == TrapClass::OutOfFuel => format!(
+                "{evaluating} takes more than {} steps (`#[fuel(n)]` allows more)",
+                fuel_of(db, program, self.item)
+            ),
+            Stop::Trap(t) => format!("{evaluating} traps: {}", t.class.name()),
+            Stop::Failed { .. } => format!("{evaluating} fails"),
+        };
+        Some(Diagnostic::error(Code::E1004, self.range, message))
+    }
 }
 
 /// A literal taken as a refined value: its body and expression, and the instance of generic
 /// code it is checked for, as shown (`f::<Small>`).
 struct Literal<'a> {
     body: &'a moddil_sema::hir::Body,
-    e: moddil_sema::hir::ExprId,
+    e: ExprId,
     instance: Option<String>,
 }
 
@@ -185,10 +204,10 @@ fn check_literal(
     db: &dyn Db,
     program: Program,
     at: &Literal<'_>,
-    refined: &moddil_sema::Ty,
+    refined: &Ty,
 ) -> Option<Diagnostic> {
     let items = moddil_sema::item_tree(db, program);
-    let moddil_sema::Ty::Refined(t, _, type_args) = refined else {
+    let Ty::Refined(t, _, type_args) = refined else {
         return None;
     };
     let def = &items.types[*t as usize];
@@ -241,64 +260,13 @@ fn check_literal(
     }
 }
 
-/// Each number literal made by its type's `FromDecimalLiteral` is a value the type holds exactly
-/// (`num.lit.3`): E0204 if its `from_decimal` gives `None`, E1004 if checking it fails. One whose
-/// type names a type parameter is checked for each instance of the code it is in.
-fn check_decimals(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
-    let items = moddil_sema::item_tree(db, program);
-    let mut out = Vec::new();
-    let mut generic = Vec::new();
-    for owner in moddil_sema::reported_owners(db, program) {
-        let item = owner.item(db);
-        let types = moddil_sema::infer(db, owner);
-        for (e, ty, units, scale) in types.decimal_literals() {
-            if ty.has_param() {
-                generic.push((item, *e, ty.clone(), *units, *scale));
-                continue;
-            }
-            let range = moddil_sema::body(db, owner).body.exprs[*e].range;
-            if let Some(d) = check_decimal(db, program, range, ty, (*units, *scale), None) {
-                out.extend(moddil_sema::in_file(items, item, &[d]));
-            }
-        }
-    }
-    if generic.is_empty() {
-        return out;
-    }
-    let Some(all) = instances::instances(db, program) else {
-        return out;
-    };
-    let dispatch = dispatch::Dispatch::new(items, Some((db, program)));
-    let mut done = std::collections::HashSet::new();
-    for (item, targs) in &all {
-        for (owner, e, ty, units, scale) in &generic {
-            if owner != item {
-                continue;
-            }
-            let t = dispatch.concrete(ty, targs);
-            if t.has_param() || !done.insert((*item, *e, t.clone())) {
-                continue;
-            }
-            let body = &moddil_sema::body(db, moddil_sema::Owner::new(db, program, *item)).body;
-            let range = body.exprs[*e].range;
-            let instance = instance_name(items, *item, targs);
-            if let Some(d) =
-                check_decimal(db, program, range, &t, (*units, *scale), Some(&instance))
-            {
-                out.extend(moddil_sema::in_file(items, *item, &[d]));
-            }
-        }
-    }
-    out
-}
-
 /// Whether the literal at `range`, of value `units` × 10^-`scale`, is a value of `ty` exactly
 /// (`num.lit.3`), in generic code's instance `instance` if it is in one.
 fn check_decimal(
     db: &dyn Db,
     program: Program,
     range: TextRange,
-    ty: &moddil_sema::Ty,
+    ty: &Ty,
     (units, scale): (i64, i64),
     instance: Option<&str>,
 ) -> Option<Diagnostic> {
@@ -334,43 +302,62 @@ fn check_decimal(
     }
 }
 
-/// The literals of generic refinements in generic code, each checked for every instance of the
-/// code it is in that the program reaches (`refine.generic.1`).
-fn check_instances(
-    db: &dyn Db,
-    program: Program,
-    literals: &[(Item, moddil_sema::hir::ExprId, moddil_sema::Ty)],
-) -> Vec<Diagnostic> {
+/// What generic code holds that only an instance decides.
+#[derive(Default)]
+struct Generic {
+    /// The literals of generic refinements whose arguments are type parameters
+    /// (`refine.generic.1`): each one's owner, expression and refined type.
+    refined: Vec<(Item, ExprId, Ty)>,
+    /// The number literals made by a type parameter's `FromDecimalLiteral` (`num.lit.3`): each
+    /// one's owner, expression and type, and its value as units and a scale.
+    decimals: Vec<(Item, ExprId, Ty, (i64, i64))>,
+}
+
+/// What generic code holds, checked for every instance of the code that the program reaches,
+/// in one walk of them: the literals of `generic`, each for the types it has there
+/// (`refine.generic.1`, `num.lit.3`), and the consts of generic code and of traits and the
+/// `const { }` blocks whose types name a type parameter, each evaluated when compiling
+/// (`comptime.static.1`, `comptime.block.2`). A program of more instances than are walked has
+/// one error (E1004), at the first of these.
+fn check_instances(db: &dyn Db, program: Program, generic: &Generic) -> Vec<Diagnostic> {
     let items = moddil_sema::item_tree(db, program);
-    let mut out = Vec::new();
+    let values = generic_values(db, program);
+    if generic.refined.is_empty() && generic.decimals.is_empty() && values.is_empty() {
+        return Vec::new();
+    }
     let Some(all) = instances::instances(db, program) else {
-        let (item, e, _) = &literals[0];
-        let body = &moddil_sema::body(db, moddil_sema::Owner::new(db, program, *item)).body;
-        let d = Diagnostic::error(
-            Code::E1004,
-            body.exprs[*e].range,
-            format!(
-                "checking this literal for each instance of the generic code it is in reaches \
-                 more than {} instances",
-                instances::CAP
-            ),
-        );
-        return moddil_sema::in_file(items, *item, &[d]);
+        return unchecked(db, program, generic, &values);
     };
     let dispatch = dispatch::Dispatch::new(items, Some((db, program)));
-    let mut done = std::collections::HashSet::new();
+    let body_of = |item: Item| &moddil_sema::body(db, Owner::new(db, program, item)).body;
+    let mut out = Vec::new();
+    // A literal is checked once for each type it has, whatever instances give it that type.
+    let (mut refined, mut decimals) = (HashSet::new(), HashSet::new());
     for (item, targs) in &all {
-        for (owner, e, refined) in literals {
-            if owner != item {
+        if let Some((owner, range, name)) = generic_value(db, program, *item) {
+            let instance = instance_name(items, *item, targs);
+            let result = frozen_instance(db, program, *item, targs.clone());
+            // A const whose value static data cannot hold is computed where it is used.
+            if matches!(item, Item::Closure(..)) || !matches!(result, Ok(Err(_))) {
+                let of = Evaluated {
+                    item: *item,
+                    name,
+                    instance: Some(&instance),
+                    range,
+                    tagged: None,
+                };
+                if let Some(d) = of.diagnostic(db, program, result) {
+                    out.extend(moddil_sema::in_file(items, owner, &[d]));
+                }
+            }
+        }
+        for (_, e, ty) in generic.refined.iter().filter(|l| l.0 == *item) {
+            let t = dispatch.concrete(ty, targs);
+            if t.has_param() || !refined.insert((*item, *e, t.clone())) {
                 continue;
             }
-            let t = dispatch.concrete(refined, targs);
-            if t.has_param() || !done.insert((*item, *e, t.clone())) {
-                continue;
-            }
-            let body = &moddil_sema::body(db, moddil_sema::Owner::new(db, program, *item)).body;
             let at = Literal {
-                body,
+                body: body_of(*item),
                 e: *e,
                 instance: Some(instance_name(items, *item, targs)),
             };
@@ -378,117 +365,107 @@ fn check_instances(
                 out.extend(moddil_sema::in_file(items, *item, &[d]));
             }
         }
+        for (_, e, ty, value) in generic.decimals.iter().filter(|l| l.0 == *item) {
+            let t = dispatch.concrete(ty, targs);
+            if t.has_param() || !decimals.insert((*item, *e, t.clone())) {
+                continue;
+            }
+            let range = body_of(*item).exprs[*e].range;
+            let instance = instance_name(items, *item, targs);
+            if let Some(d) = check_decimal(db, program, range, &t, *value, Some(&instance)) {
+                out.extend(moddil_sema::in_file(items, *item, &[d]));
+            }
+        }
     }
     out
 }
 
-/// The consts of generic code and of traits, and the `const { }` blocks of generic functions
-/// whose types name a type parameter, each evaluated when compiling for every instance the
-/// program reaches (`comptime.static.1`, `comptime.block.2`): E1004 if it traps or runs out of
-/// fuel, E1010 for its `compile_error`, E1008 for a block whose value static data cannot hold.
-fn check_generic_values(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
+/// For a program of more instances than are walked ([`instances::CAP`]): E1004 at the first
+/// thing that leaves unchecked, a literal of `generic` or one of `values`.
+fn unchecked(db: &dyn Db, program: Program, generic: &Generic, values: &[Item]) -> Vec<Diagnostic> {
     let items = moddil_sema::item_tree(db, program);
-    let consts = items
-        .fns
+    let reaches = format!(
+        "for each instance of the generic code it is in reaches more than {} instances",
+        instances::CAP
+    );
+    let literals = (generic.refined.iter().map(|l| (l.0, l.1)))
+        .chain(generic.decimals.iter().map(|l| (l.0, l.1)))
+        .map(|(item, e)| {
+            let body = &moddil_sema::body(db, Owner::new(db, program, item)).body;
+            let message = format!("checking this literal {reaches}");
+            (item, body.exprs[e].range, message)
+        });
+    let values = values
         .iter()
-        .enumerate()
-        .any(|(i, f)| f.const_item && f.has_body && !items.is_frozen_const(i as u32));
+        .filter_map(|item| generic_value(db, program, *item))
+        .map(|(owner, range, name)| {
+            let message = format!("evaluating {name} when compiling {reaches}");
+            (owner, range, message)
+        });
+    // The first that is in a file: the prelude's own are not reported.
+    literals
+        .chain(values)
+        .map(|(owner, range, message)| {
+            let d = Diagnostic::error(Code::E1004, range, message);
+            moddil_sema::in_file(items, owner, &[d])
+        })
+        .find(|ds| !ds.is_empty())
+        .unwrap_or_default()
+}
+
+/// The consts and `const { }` blocks that may be evaluated for each instance of the code they
+/// are in: the consts of generic code and of traits, and the blocks of the functions that do
+/// not compute theirs once.
+fn generic_values(db: &dyn Db, program: Program) -> Vec<Item> {
+    let items = moddil_sema::item_tree(db, program);
+    let consts = (0..items.fns.len() as u32)
+        .map(Item::Fn)
+        .filter(|item| generic_value(db, program, *item).is_some());
     let blocks = moddil_sema::reported_owners(db, program)
         .into_iter()
-        .any(|o| {
-            let base = o.item(db);
-            !items.freezes_blocks(base)
-                && moddil_sema::body(db, o)
-                    .body
-                    .exprs
-                    .iter()
-                    .any(|(_, x)| matches!(x.kind, moddil_sema::hir::ExprKind::ConstBlock(_)))
+        .filter_map(|o| match o.item(db) {
+            Item::Fn(f) if !items.freezes_blocks(Item::Fn(f)) => Some((f, o)),
+            _ => None,
+        })
+        .flat_map(|(f, o)| {
+            let exprs = moddil_sema::body(db, o).body.exprs.iter();
+            exprs
+                .filter(|(_, x)| matches!(x.kind, ExprKind::ConstBlock(_)))
+                .map(move |(e, _)| Item::Closure(f, false, e.into_raw().into_u32()))
         });
-    if !consts && !blocks {
-        return Vec::new();
-    }
-    let Some(all) = instances::instances(db, program) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    let mut done = std::collections::HashSet::new();
-    for (item, targs) in all {
-        let (range, name, owner) = match item {
-            Item::Fn(f)
-                if items.fns[f as usize].const_item
-                    && items.fns[f as usize].has_body
-                    && !items.is_frozen_const(f) =>
-            {
-                let sig = &items.fns[f as usize];
-                (sig.name_range, format!("`{}`", sig.name), item)
-            }
-            Item::Closure(i, test, e) => {
-                let base = if test { Item::Test(i) } else { Item::Fn(i) };
-                let owner = moddil_sema::Owner::new(db, program, base);
-                let body = &moddil_sema::body(db, owner).body;
-                let id = moddil_sema::hir::ExprId::from_raw(la_arena::RawIdx::from_u32(e));
-                let Some(x) = body.exprs.iter().find(|(i, _)| *i == id).map(|(_, x)| x) else {
-                    continue;
-                };
-                // One whose type names no type parameter has one value, checked as such.
-                if !matches!(x.kind, moddil_sema::hir::ExprKind::ConstBlock(_))
-                    || items.freezes_blocks(base)
-                    || !moddil_sema::infer(db, owner).expr(id).has_param()
-                {
-                    continue;
-                }
-                (x.range, "this block".to_string(), base)
-            }
-            _ => continue,
-        };
-        if !done.insert((item, targs.clone())) {
-            continue;
+    consts.chain(blocks).collect()
+}
+
+/// For `item` a const of generic code or of a trait, or a `const { }` block whose type names a
+/// type parameter, which is evaluated when compiling for each instance (`comptime.static.1`,
+/// `comptime.block.2`): the function or test its diagnostics are in, where it is, and what it
+/// is called.
+fn generic_value(db: &dyn Db, program: Program, item: Item) -> Option<(Item, TextRange, String)> {
+    let items = moddil_sema::item_tree(db, program);
+    match item {
+        Item::Fn(f) => {
+            let sig = &items.fns[f as usize];
+            (sig.const_item && sig.has_body && !items.is_frozen_const(f))
+                .then(|| (item, sig.name_range, format!("`{}`", sig.name)))
         }
-        let instance = instance_name(items, item, &targs);
-        let block = matches!(item, Item::Closure(..));
-        let d = match frozen_instance(db, program, item, targs) {
-            Ok(Ok(_)) => continue,
-            Ok(Err(_)) if !block => continue,
-            Ok(Err(what)) => Diagnostic::error(
-                Code::E1008,
-                range,
-                format!(
-                    "{name}'s value (in `{instance}`) holds {what}, which cannot be static data"
-                ),
-            ),
-            Err(Stop::Trap(t)) if t.at.is_some() => {
-                Diagnostic::error(Code::E1010, range, t.reason.unwrap_or_default())
-            }
-            Err(Stop::Trap(t)) if t.class == TrapClass::OutOfFuel => Diagnostic::error(
-                Code::E1004,
-                range,
-                format!(
-                    "evaluating {name} when compiling (for `{instance}`) takes more than {} steps \
-                     (`#[fuel(n)]` allows more)",
-                    fuel_of(db, program, item)
-                ),
-            ),
-            Err(Stop::Trap(t)) => Diagnostic::error(
-                Code::E1004,
-                range,
-                format!(
-                    "evaluating {name} when compiling (for `{instance}`) traps: {}",
-                    t.class.name()
-                ),
-            ),
-            Err(Stop::Failed { .. }) => Diagnostic::error(
-                Code::E1004,
-                range,
-                format!("evaluating {name} when compiling (for `{instance}`) fails"),
-            ),
-        };
-        out.extend(moddil_sema::in_file(items, owner, &[d]));
+        Item::Closure(i, test, e) => {
+            let base = if test { Item::Test(i) } else { Item::Fn(i) };
+            let owner = Owner::new(db, program, base);
+            let body = &moddil_sema::body(db, owner).body;
+            let id = ExprId::from_raw(la_arena::RawIdx::from_u32(e));
+            let x = body.exprs.iter().find(|(i, _)| *i == id).map(|(_, x)| x)?;
+            // One whose type names no type parameter has one value, checked as such.
+            (matches!(x.kind, ExprKind::ConstBlock(_))
+                && !items.freezes_blocks(base)
+                && moddil_sema::infer(db, owner).expr(id).has_param())
+            .then(|| (base, x.range, "this block".to_string()))
+        }
+        Item::Test(_) => None,
     }
-    out
 }
 
 /// An instance as shown: `f::<Small>`, or a closure's in one.
-fn instance_name(items: &moddil_sema::ItemTree, item: Item, targs: &[moddil_sema::Ty]) -> String {
+fn instance_name(items: &moddil_sema::ItemTree, item: Item, targs: &[Ty]) -> String {
     let args = targs
         .iter()
         .map(ToString::to_string)
@@ -512,13 +489,9 @@ fn instance_name(items: &moddil_sema::ItemTree, item: Item, targs: &[moddil_sema
 
 /// The value of a literal expression of a body, as a value of type `base` (a refinement's
 /// base): an integer as an `int` or a sized integer, a fractional number as a float.
-fn literal_value(
-    body: &moddil_sema::hir::Body,
-    e: moddil_sema::hir::ExprId,
-    base: &moddil_sema::Ty,
-) -> Option<Value> {
-    use moddil_sema::hir::{ExprKind, UnaryOp};
-    use moddil_sema::{Num, Ty};
+fn literal_value(body: &moddil_sema::hir::Body, e: ExprId, base: &Ty) -> Option<Value> {
+    use moddil_sema::Num;
+    use moddil_sema::hir::UnaryOp;
     let float = |x: f64| match base {
         Ty::Num(Num::F32) => Some(Value::Num(Num::F32, u128::from((x as f32).to_bits()))),
         Ty::Num(Num::F64) => Some(Value::Num(Num::F64, u128::from(x.to_bits()))),
@@ -529,14 +502,17 @@ fn literal_value(
             Ty::Num(n) if n.is_float() => float(v.to_i128()? as f64)?,
             _ => Value::Int(i64::try_from(v.to_i128()?).ok()?),
         },
-        ExprKind::Float(s) => float(s.replace('_', "").parse::<f64>().ok()?)?,
+        ExprKind::Float(text) => match base {
+            Ty::Num(n) if n.is_float() => Value::Num(*n, moddil_mir::float_bits(*n, text)),
+            _ => return None,
+        },
         ExprKind::Bool(b) => Value::Bool(*b),
         ExprKind::Char(c) => Value::Char(*c),
         ExprKind::Str(s) => Value::Str(s.as_str().into()),
         ExprKind::Unary(UnaryOp::Neg, x) => match literal_value(body, *x, base)? {
             Value::Int(v) => Value::Int(v.checked_neg()?),
-            Value::Num(Num::F64, b) => float(-f64::from_bits(b as u64))?,
-            Value::Num(Num::F32, b) => float(-f64::from(f32::from_bits(b as u32)))?,
+            // A float's sign is its highest bit.
+            Value::Num(n, b) if n.is_float() => Value::Num(n, b ^ (1 << (n.bits() - 1))),
             _ => return None,
         },
         _ => return None,

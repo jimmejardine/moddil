@@ -104,6 +104,9 @@ pub(crate) struct Run {
     pub(crate) seed: u64,
     /// The hash seed that orders its maps (`coll.hash.2`): drawn from the OS if `None`.
     pub(crate) hash_seed: Option<u64>,
+    /// Whether its result is given as it is, its borrows not yet shown: for a const frozen
+    /// when compiling (`comptime.static.1`).
+    pub(crate) raw_result: bool,
 }
 
 impl Default for Run {
@@ -114,6 +117,7 @@ impl Default for Run {
             os: None,
             seed: 0,
             hash_seed: Some(0),
+            raw_result: false,
         }
     }
 }
@@ -127,47 +131,7 @@ pub(crate) fn run(
     observer: Observer<'_>,
     how: Run,
 ) -> Result<Value, Stop> {
-    let Run {
-        type_args,
-        fuel,
-        os,
-        seed,
-        hash_seed,
-    } = how;
-    let items = moddil_sema::item_tree(db, program);
-    let first = Frame::new(
-        body(db, Owner::new(db, program, item)),
-        args.to_vec(),
-        type_args,
-        Ret::Top,
-    );
-    let mut m = Machine {
-        db,
-        program,
-        stack: Stack::new(first, items),
-        dispatch: Dispatch::new(items, Some((db, program))),
-        natives: Natives::new(items),
-        fuel,
-        sched: {
-            let mut s = Scheduler::new();
-            if let Some(args) = os {
-                s.set_os(crate::sched::RunOs::new(args));
-            }
-            s.set_seed(seed);
-            s
-        },
-        pending: std::collections::HashMap::new(),
-        raw_result: false,
-        hash_seed,
-        tree: None,
-        allocs: std::collections::HashMap::new(),
-        traces: std::collections::HashMap::new(),
-        sup_values: std::collections::HashMap::new(),
-        caught: std::collections::HashMap::new(),
-        caught_notes: std::collections::HashMap::new(),
-        loggers: std::collections::HashMap::new(),
-    };
-    m.run_to_end(observer)
+    Machine::new(db, program, item, args.to_vec(), how).run_to_end(observer)
 }
 
 /// Runs const item `item` (or a `const { }` block's item) as compiling does, for the instance
@@ -180,37 +144,61 @@ pub(crate) fn run_frozen(
     type_args: Vec<Ty>,
     fuel: Option<u64>,
 ) -> Result<Result<crate::FrozenValue, String>, Stop> {
-    let items = moddil_sema::item_tree(db, program);
-    let first = Frame::new(
-        body(db, Owner::new(db, program, item)),
-        Vec::new(),
+    let how = Run {
         type_args,
-        Ret::Top,
-    );
-    let mut m = Machine {
-        db,
-        program,
-        stack: Stack::new(first, items),
-        dispatch: Dispatch::new(items, Some((db, program))),
-        natives: Natives::new(items),
         fuel,
-        sched: Scheduler::new(),
-        pending: std::collections::HashMap::new(),
         raw_result: true,
-        hash_seed: Some(0),
-        tree: None,
-        allocs: std::collections::HashMap::new(),
-        traces: std::collections::HashMap::new(),
-        sup_values: std::collections::HashMap::new(),
-        caught: std::collections::HashMap::new(),
-        caught_notes: std::collections::HashMap::new(),
-        loggers: std::collections::HashMap::new(),
+        ..Run::default()
     };
+    let mut m = Machine::new(db, program, item, Vec::new(), how);
     let v = m.run_to_end(&mut |_, _, _| {})?;
     Ok(crate::frozen::freeze(&m.stack, &v))
 }
 
 impl<'a> Machine<'a> {
+    /// A machine about to run `item` of `program` with `args`, as `how` says.
+    fn new(db: &'a dyn Db, program: Program, item: Item, args: Vec<Value>, how: Run) -> Self {
+        let Run {
+            type_args,
+            fuel,
+            os,
+            seed,
+            hash_seed,
+            raw_result,
+        } = how;
+        let items = moddil_sema::item_tree(db, program);
+        let first = Frame::new(
+            body(db, Owner::new(db, program, item)),
+            args,
+            type_args,
+            Ret::Top,
+        );
+        let mut sched = Scheduler::new();
+        if let Some(args) = os {
+            sched.set_os(crate::sched::RunOs::new(args));
+        }
+        sched.set_seed(seed);
+        Machine {
+            db,
+            program,
+            stack: Stack::new(first, items),
+            dispatch: Dispatch::new(items, Some((db, program))),
+            natives: Natives::new(items),
+            fuel,
+            sched,
+            pending: std::collections::HashMap::new(),
+            raw_result,
+            hash_seed,
+            tree: None,
+            allocs: std::collections::HashMap::new(),
+            traces: std::collections::HashMap::new(),
+            sup_values: std::collections::HashMap::new(),
+            caught: std::collections::HashMap::new(),
+            caught_notes: std::collections::HashMap::new(),
+            loggers: std::collections::HashMap::new(),
+        }
+    }
+
     /// Error value `v`, kept on the heap to be suppressed: its name, and what keeps it.
     pub(crate) fn keep_suppressed(&mut self, v: Value) -> (String, Suppressed) {
         let items = moddil_sema::item_tree(self.db, self.program);
@@ -791,6 +779,34 @@ impl<'a> Machine<'a> {
         None
     }
 
+    /// The run's hash seed (`coll.hash.2`): drawn from the OS the first time it is asked for,
+    /// for a run given none.
+    fn run_hash_seed(&mut self) -> u64 {
+        *self
+            .hash_seed
+            .get_or_insert_with(|| moddil_os::random() as u64 & !(1 << 63))
+    }
+
+    /// The value of const item `f` for the instance of type arguments `targs`, computed in the
+    /// run, where it is used (`comptime.static.1`): under the run's hash seed. It was checked
+    /// when compiling, so it does not fail.
+    fn const_value(&mut self, f: u32, targs: Vec<Ty>) -> Value {
+        let how = Run {
+            type_args: targs,
+            hash_seed: Some(self.run_hash_seed()),
+            ..Run::default()
+        };
+        run(
+            self.db,
+            self.program,
+            Item::Fn(f),
+            &[],
+            &mut |_, _, _| {},
+            how,
+        )
+        .unwrap_or_else(|_| unreachable!("a const evaluated when compiling"))
+    }
+
     /// `ty` as the top frame runs it.
     fn concrete(&self, ty: &Ty) -> Ty {
         self.dispatch.concrete(ty, self.stack.type_args())
@@ -834,7 +850,7 @@ impl<'a> Machine<'a> {
                     {
                         Ok(Ok(fv)) => crate::frozen::thaw(&mut self.stack, &fv),
                         // A value static data cannot hold: computed here, once.
-                        _ => machine_run_typed(self.db, self.program, f, targs),
+                        _ => self.const_value(f, targs),
                     };
                 self.stack.set_static(n, v);
                 self.stack.static_ref(n).expect("just set")
@@ -853,15 +869,7 @@ impl<'a> Machine<'a> {
                     self.stack.set_static(*f, v);
                     return self.stack.static_ref(*f).expect("set");
                 }
-                let v = run(
-                    self.db,
-                    self.program,
-                    Item::Fn(*f),
-                    &[],
-                    &mut |_, _, _| {},
-                    Run::default(),
-                )
-                .unwrap_or_else(|_| unreachable!("a const evaluated when compiling"));
+                let v = self.const_value(*f, Vec::new());
                 self.stack.set_static(*f, v);
                 self.stack.static_ref(*f).expect("just set")
             }
@@ -1059,24 +1067,6 @@ impl<'a> Machine<'a> {
             at: None,
         }
     }
-}
-
-/// The value of const item `f` for the instance of type arguments `targs`, computed at run
-/// time: one checked when compiling, so it does not fail.
-fn machine_run_typed(db: &dyn Db, program: Program, f: u32, targs: Vec<Ty>) -> Value {
-    run(
-        db,
-        program,
-        Item::Fn(f),
-        &[],
-        &mut |_, _, _| {},
-        Run {
-            type_args: targs,
-            hash_seed: None,
-            ..Run::default()
-        },
-    )
-    .unwrap_or_else(|_| unreachable!("a const evaluated when compiling"))
 }
 
 /// A suppressed error (`err.suppressed.1`): its value, kept on the heap, and its type.

@@ -1,0 +1,18 @@
+// covers: refine.lit.1
+
+// A fractional literal of a 16-bit float is checked as one of any other float is.
+type Small = f16 where self < 2.0;
+
+fn fine() -> Small {
+    1.5
+}
+
+fn too_much() -> Small {
+    2.5  //~ E1101
+}
+
+type Brain = bf16 where self < 2.0;
+
+fn too_much_again() -> Brain {
+    3.0  //~ E1101
+}
