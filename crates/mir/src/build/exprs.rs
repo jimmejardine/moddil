@@ -1,9 +1,10 @@
 //! Expressions and statements: each HIR expression kind as blocks and statements.
 
 use moddil_sema::hir::{
-    Align, ExprId, ExprKind, FmtPiece, Halt, Handler, LogicOp, PatKind, Radix, Spec, Stmt, UnaryOp,
+    Align, Arm, BinaryOp, ExprId, ExprKind, FmtPiece, Halt, Handler, LocalId, LogicOp, PatKind,
+    Radix, Spec, Stmt, UnaryOp,
 };
-use moddil_sema::{Callee, Container, Item, Ty};
+use moddil_sema::{Callee, Container, Item, ItemTree, Ty};
 use moddil_syntax::TextRange;
 
 use super::places::Found;
@@ -217,6 +218,7 @@ impl Builder<'_> {
         self.cfg.set_span(outer);
     }
 
+    /// Evaluates `e`, as the kind of expression it is, into `dest`.
     pub(super) fn eval_kind(&mut self, dest: Local, e: ExprId) {
         let range = self.range(e);
         match self.hir.exprs[e].kind.clone() {
@@ -233,27 +235,14 @@ impl Builder<'_> {
             | ExprKind::Unit
             | ExprKind::Char(_)
             | ExprKind::Str(_)
-            | ExprKind::Local(_)
-            | ExprKind::Field { .. }
-            | ExprKind::Index { .. }
-            | ExprKind::Slice { .. }
-            | ExprKind::Deref(_) => {
-                let place = match self.hir.exprs[e].kind {
-                    ExprKind::Field { .. }
-                    | ExprKind::Index { .. }
-                    | ExprKind::Slice { .. }
-                    | ExprKind::Deref(_) => Some(self.place(e)),
-                    _ => None,
-                };
-                let op = match place {
-                    Some(p) => {
-                        let ty = self.ty(e);
-                        self.use_place(p, &ty)
-                    }
-                    None => self.operand(e, &[]),
-                };
+            | ExprKind::Local(_) => {
+                let op = self.operand(e, &[]);
                 self.cfg.assign(dest, Rvalue::Use(op));
             }
+            ExprKind::Field { .. }
+            | ExprKind::Index { .. }
+            | ExprKind::Slice { .. }
+            | ExprKind::Deref(_) => self.place_into(dest, e),
             // `&N` of a const item borrows its static value.
             ExprKind::Ref {
                 mutable: false,
@@ -273,38 +262,19 @@ impl Builder<'_> {
                 let place = self.place(expr);
                 self.cfg.assign(dest, Rvalue::Ref(mutable, place));
             }
-            // A `const { }` block is evaluated where it is, for now; a refined value is its
-            // base's, as it is.
-            // Computed when compiling, if its value can be copied out of its static data
-            // (`comptime.block.2`); else where it is.
+            // A `const { }` block computed when compiling, if its value can be copied out of
+            // its static data (`comptime.block.2`).
             ExprKind::ConstBlock(_)
                 if self.frozen_block(e).is_some() && self.is_copy(&self.ty(e)) =>
             {
-                let p = self.place(e);
-                let ty = self.ty(e);
-                let op = self.use_place(p, &ty);
-                self.cfg.assign(dest, Rvalue::Use(op));
+                self.place_into(dest, e);
             }
             // One whose value is `Clone`: each use a clone of its static data, so it is
             // computed once, when compiling (`comptime.block.3`).
             ExprKind::ConstBlock(_)
                 if self.frozen_block(e).is_some() && self.clone_fn(&self.ty(e)).is_some() =>
             {
-                let ty = self.ty(e);
-                let func = self.clone_fn(&ty).expect("a clone");
-                let p = self.place(e);
-                let r = self.temp(Ty::reference(false, ty.clone()));
-                self.cfg.assign(r, Rvalue::Ref(false, p));
-                self.call_into(
-                    None,
-                    Callee::Trait {
-                        func,
-                        args: vec![ty],
-                    },
-                    Place::local(dest),
-                    vec![Operand::Move(Place::local(r))],
-                    range,
-                );
+                self.clone_frozen_block(dest, e, range);
             }
             // A wrapper's argument is static data whatever its type (`attr.around.args.1`): one
             // neither `Copy` nor `Clone` is moved out of it, which the ownership check refuses
@@ -312,11 +282,10 @@ impl Builder<'_> {
             ExprKind::ConstBlock(_)
                 if self.hir.wrapper_args.contains(&e) && self.frozen_block(e).is_some() =>
             {
-                let p = self.place(e);
-                let ty = self.ty(e);
-                let op = self.use_place(p, &ty);
-                self.cfg.assign(dest, Rvalue::Use(op));
+                self.place_into(dest, e);
             }
+            // Any other `const { }` block is evaluated where it is; a refined value is its
+            // base's, as it is.
             ExprKind::ConstBlock(x) | ExprKind::Refine(x, _) => self.eval_into(dest, x),
             ExprKind::Fmt(pieces) => self.fmt(dest, &pieces, range),
             ExprKind::Array(_) | ExprKind::Repeat(..) | ExprKind::RepeatN(..)
@@ -329,20 +298,7 @@ impl Builder<'_> {
                 self.cfg
                     .assign(dest, Rvalue::Aggregate(AggregateKind::Array, ops));
             }
-            ExprKind::Repeat(x, n) => {
-                let t = self.ty(x);
-                let op = self.operand(x, &[]);
-                if self.is_copy(&t) {
-                    self.cfg.assign(dest, Rvalue::Repeat(op, n));
-                } else {
-                    // Clones of a value that is not `Copy` (`expr.array.repeat.1`).
-                    let callee = Callee::Fn {
-                        func: self.prelude_fn("repeat_array"),
-                        args: vec![t, n],
-                    };
-                    self.call_into(Some(e), callee, Place::local(dest), vec![op], range);
-                }
-            }
+            ExprKind::Repeat(x, n) => self.repeat(dest, e, x, n, range),
             ExprKind::RepeatN(..) => unreachable!("a checked `[x; n]` makes a value of a type"),
             ExprKind::ConstParam(i) => {
                 // Substitution goes by index, so the name is only for printing.
@@ -359,83 +315,13 @@ impl Builder<'_> {
                 variant,
                 fields,
                 ..
-            } => {
-                // Evaluated in source order, stored in field order.
-                let values: Vec<ExprId> = fields.iter().map(|&(_, x)| x).collect();
-                let ops = self.operands(&values);
-                let mut ordered = vec![Operand::Const(Const::Unit); fields.len()];
-                for (&(i, _), op) in fields.iter().zip(ops) {
-                    ordered[i as usize] = op;
-                }
-                let path = self.items.adts[adt as usize].path(variant);
-                self.cfg.assign(
-                    dest,
-                    Rvalue::Aggregate(AggregateKind::Adt { adt, variant, path }, ordered),
-                );
-                // A struct with invariants holds them once made (`contract.invariant.1`).
-                let ty = self.ty(e);
-                self.invariant(Place::local(dest), &ty, range);
-            }
+            } => self.adt_value(dest, e, adt, variant, &fields, range),
             ExprKind::Block {
                 stmts,
                 tail,
                 observe_tail,
-            } => {
-                self.scopes.open();
-                for s in &stmts {
-                    let mark = self.scopes.mark();
-                    self.stmt(s);
-                    self.drop_temps(mark);
-                }
-                match tail {
-                    Some(t) if observe_tail => {
-                        let place = self.place(t);
-                        self.cfg.push(Statement::Observe {
-                            range: self.range(t),
-                            value: Operand::Copy(place.clone()),
-                        });
-                        let ty = self.ty(t);
-                        let op = self.use_place(place, &ty);
-                        self.cfg.assign(dest, Rvalue::Use(op));
-                    }
-                    Some(t) => self.eval_into(dest, t),
-                    None => self
-                        .cfg
-                        .assign(dest, Rvalue::Use(Operand::Const(Const::Unit))),
-                }
-                let depth = self.scopes.depth() - 1;
-                self.leave_scopes(depth);
-                self.scopes.close();
-                self.cfg.node = self.scopes.node();
-            }
-            ExprKind::If { cond, then, else_ } => {
-                let c = self.operand(cond, &[]);
-                let then_bb = self.cfg.new_block();
-                let join = self.cfg.new_block();
-                let else_bb = match else_ {
-                    Some(_) => self.cfg.new_block(),
-                    None => {
-                        self.cfg
-                            .assign(dest, Rvalue::Use(Operand::Const(Const::Unit)));
-                        join
-                    }
-                };
-                self.cfg.terminate_into(
-                    Terminator::SwitchBool {
-                        cond: c,
-                        then: then_bb,
-                        else_: else_bb,
-                    },
-                    then_bb,
-                );
-                self.eval_into(dest, then);
-                self.cfg.terminate_into(Terminator::Goto(join), else_bb);
-                if let Some(x) = else_ {
-                    self.eval_into(dest, x);
-                    self.cfg.terminate_into(Terminator::Goto(join), join);
-                }
-                self.cfg.continue_in(join);
-            }
+            } => self.block(dest, &stmts, tail, observe_tail),
+            ExprKind::If { cond, then, else_ } => self.if_else(dest, cond, then, else_),
             ExprKind::Let { pat, init } => {
                 let place = self.scrutinee(init);
                 let fail = self.cfg.new_block();
@@ -449,100 +335,10 @@ impl Builder<'_> {
                 self.cfg.terminate_into(Terminator::Goto(join), join);
             }
             ExprKind::Select(arms) => self.select(e, dest, &arms),
-            ExprKind::Match { scrutinee, arms } => {
-                let place = self.scrutinee(scrutinee);
-                // While guards run, the matched value is borrowed, so a guard cannot change it.
-                let guarded = arms.iter().any(|a| a.guard.is_some());
-                let fake = guarded.then(|| {
-                    let t = self.temp(Ty::reference(false, self.ty(scrutinee)));
-                    self.cfg.assign(t, Rvalue::Ref(false, place.clone()));
-                    t
-                });
-                let join = self.cfg.new_block();
-                for arm in &arms {
-                    let next = self.cfg.new_block();
-                    let moved = self.match_pat(arm.pat, &place, next);
-                    if let Some(g) = arm.guard {
-                        let c = self.operand(g, &[]);
-                        if let Some(f) = fake {
-                            self.cfg.push(Statement::Read(Place::local(f)));
-                        }
-                        self.guard_branch(c, &moved, next);
-                    }
-                    self.eval_into(dest, arm.body);
-                    self.cfg.terminate_into(Terminator::Goto(join), next);
-                }
-                // The arms are exhaustive, so control never gets past the last one.
-                self.cfg.terminate_into(Terminator::Unreachable, join);
-            }
-            ExprKind::Loop { body } => {
-                let header = self.cfg.new_block();
-                let exit = self.cfg.new_block();
-                self.cfg.terminate_into(Terminator::Goto(header), header);
-                self.scopes.enter_loop(LoopCx {
-                    id: e,
-                    exit,
-                    header,
-                    dest,
-                    depth: self.scopes.depth(),
-                });
-                let t = self.temp(Ty::Unit);
-                self.eval_into(t, body);
-                self.scopes.exit_loop();
-                self.cfg.terminate_into(Terminator::Goto(header), exit);
-            }
-            ExprKind::While { cond, body } => {
-                let header = self.cfg.new_block();
-                let exit = self.cfg.new_block();
-                self.cfg.terminate_into(Terminator::Goto(header), header);
-                // The condition's `let` bindings live for one iteration.
-                self.scopes.open();
-                let c = self.operand(cond, &[]);
-                let body_bb = self.cfg.new_block();
-                let leave = self.cfg.new_block();
-                self.cfg.terminate_into(
-                    Terminator::SwitchBool {
-                        cond: c,
-                        then: body_bb,
-                        else_: leave,
-                    },
-                    body_bb,
-                );
-                self.scopes.enter_loop(LoopCx {
-                    id: e,
-                    exit,
-                    header,
-                    dest,
-                    depth: self.scopes.depth() - 1,
-                });
-                let t = self.temp(Ty::Unit);
-                self.eval_into(t, body);
-                self.scopes.exit_loop();
-                let depth = self.scopes.depth() - 1;
-                self.leave_scopes(depth);
-                self.cfg.terminate_into(Terminator::Goto(header), leave);
-                self.leave_scopes(depth);
-                self.scopes.close();
-                self.cfg.node = self.scopes.node();
-                self.cfg.terminate_into(Terminator::Goto(exit), exit);
-                self.cfg
-                    .assign(dest, Rvalue::Use(Operand::Const(Const::Unit)));
-            }
-            ExprKind::Break { target, value } => {
-                let cx = self.scopes.loop_cx(target);
-                let (exit, loop_dest, depth) = (cx.exit, cx.dest, cx.depth);
-                let is_while = matches!(self.hir.exprs[target].kind, ExprKind::While { .. });
-                match value {
-                    Some(v) => self.eval_into(loop_dest, v),
-                    None if !is_while => {
-                        self.cfg
-                            .assign(loop_dest, Rvalue::Use(Operand::Const(Const::Unit)));
-                    }
-                    None => {}
-                }
-                self.leave_scopes(depth);
-                self.cfg.terminate(Terminator::Goto(exit));
-            }
+            ExprKind::Match { scrutinee, arms } => self.match_arms(dest, scrutinee, &arms),
+            ExprKind::Loop { body } => self.loop_forever(dest, e, body),
+            ExprKind::While { cond, body } => self.while_loop(dest, e, cond, body),
+            ExprKind::Break { target, value } => self.break_loop(target, value),
             ExprKind::Continue { target } => {
                 let cx = self.scopes.loop_cx(target);
                 let (header, depth) = (cx.header, cx.depth);
@@ -584,24 +380,7 @@ impl Builder<'_> {
                 catch: Some(arms),
             } => self.try_catch(e, dest, body, &arms),
             ExprKind::With { handlers, body } => self.with_into(e, dest, &handlers, body),
-            // `escape v` in a closure (`expr.escape.1`): `Some(v)` into the function's slot, then
-            // unwinding as far as the function.
-            ExprKind::Escape { value, slot } => {
-                let slot_ty = self.types.local(slot);
-                let inner = match &slot_ty {
-                    Ty::Adt(_, _, args) => args.first().cloned().unwrap_or(Ty::Error),
-                    _ => Ty::Error,
-                };
-                let v = self.temp(inner);
-                self.eval_into(v, value);
-                let some = self.temp(slot_ty);
-                self.wrap(some, "Option", 1, vec![Operand::Move(Place::local(v))]);
-                let slot = self.local_place(slot);
-                self.cfg.terminate(Terminator::Escape {
-                    slot,
-                    value: Operand::Move(Place::local(some)),
-                });
-            }
+            ExprKind::Escape { value, slot } => self.escape(value, slot),
             ExprKind::Return(v) => {
                 match v {
                     Some(v) => self.eval_into(Local::RETURN, v),
@@ -620,51 +399,7 @@ impl Builder<'_> {
                 };
                 self.cfg.terminate(Terminator::Trap(class, reason));
             }
-            ExprKind::Assert(cond) => {
-                let mut exprs = Vec::new();
-                self.assert_parts(cond, &mut exprs);
-                let mut parts = Vec::new();
-                for &x in &exprs {
-                    let value = self.temp(self.ty(x));
-                    let evaluated = self.temp(Ty::Bool);
-                    self.cfg
-                        .assign(evaluated, Rvalue::Use(Operand::Const(Const::Bool(false))));
-                    self.recording.insert(x, (value, evaluated));
-                    parts.push(AssertPart {
-                        range: self.range(x),
-                        value: Place::local(value),
-                        evaluated,
-                    });
-                }
-                let c = self.operand(cond, &[]);
-                for x in &exprs {
-                    self.recording.remove(x);
-                }
-                // A part moved away has no value left to show (and reading it would read what
-                // its new owner may have freed).
-                let mut kept = Vec::with_capacity(parts.len());
-                for (x, mut part) in exprs.iter().zip(parts) {
-                    let mut moved = self.moved_parts.remove(x);
-                    if let Some((p, mark)) = self.parts_in_place.remove(x) {
-                        // Shown where it lives, unless the rest of the condition moved it away.
-                        moved |= self.cfg.moved_since(&mark, p.local);
-                        part.value = p;
-                    }
-                    if !moved {
-                        kept.push(part);
-                    }
-                }
-                let parts = kept;
-                self.cfg.push(Statement::Assert {
-                    cond: c,
-                    expected: true,
-                    trap: TrapClass::Assertion,
-                    range,
-                    parts,
-                });
-                self.cfg
-                    .assign(dest, Rvalue::Use(Operand::Const(Const::Unit)));
-            }
+            ExprKind::Assert(cond) => self.assert(dest, cond, range),
             ExprKind::Unary(_, x) if self.types.callee(e).is_some() => {
                 let a = self.read_operand(x, &[]);
                 self.call(e, dest, vec![a]);
@@ -674,106 +409,24 @@ impl Builder<'_> {
                 let b = self.read_operand(r, &[]);
                 self.call(e, dest, vec![a, b]);
             }
-            ExprKind::Unary(op, x) => {
-                let a = self.read_operand(x, &[]);
-                let float = matches!(self.ty(e), Ty::Num(n) if n.is_float());
-                if op == UnaryOp::Neg && !float {
-                    let t = self.temp(Ty::Bool);
-                    self.cfg.assign(t, Rvalue::NegOverflows(a.clone()));
-                    self.check(t, TrapClass::Overflow, range);
-                }
-                let op = match op {
-                    UnaryOp::Neg => UnOp::Neg,
-                    UnaryOp::Not => UnOp::Not,
-                };
-                self.cfg.assign(dest, Rvalue::Unary(op, a));
-            }
+            ExprKind::Unary(op, x) => self.unary(dest, e, op, x, range),
             ExprKind::Binary(op, l, r) => {
                 let a = self.read_operand(l, &[r]);
                 let b = self.read_operand(r, &[]);
                 let ty = self.read_ty(l);
                 self.arith(Place::local(dest), op, &ty, a, b, range);
             }
-            ExprKind::Logic(op, l, r) => {
-                let a = self.operand(l, &[]);
-                let rhs = self.cfg.new_block();
-                let short = self.cfg.new_block();
-                let join = self.cfg.new_block();
-                let (then, else_, value) = match op {
-                    LogicOp::And => (rhs, short, false),
-                    LogicOp::Or => (short, rhs, true),
-                };
-                self.cfg.terminate_into(
-                    Terminator::SwitchBool {
-                        cond: a,
-                        then,
-                        else_,
-                    },
-                    short,
-                );
-                self.cfg
-                    .assign(dest, Rvalue::Use(Operand::Const(Const::Bool(value))));
-                self.cfg.terminate_into(Terminator::Goto(join), rhs);
-                self.eval_into(dest, r);
-                self.cfg.terminate_into(Terminator::Goto(join), join);
-            }
+            ExprKind::Logic(op, l, r) => self.logic(dest, op, l, r),
             ExprKind::Compare { first, rest } => {
                 self.compare_expr = e;
                 self.compare(dest, first, &rest);
             }
             ExprKind::Assign { target, op, value } => {
-                let ty = self.ty(target);
-                let changed = match op {
-                    None => {
-                        let t = self.temp(self.ty(value));
-                        self.eval_into(t, value);
-                        let place = self.place(target);
-                        // The old value is dropped before the new one is stored.
-                        self.drop_place(place.clone(), &ty, false);
-                        let op = self.use_place(Place::local(t), &ty);
-                        self.cfg.assign(place.clone(), Rvalue::Use(op));
-                        place
-                    }
-                    // Through its operator trait (`expr.assign.compound.2`): `x = x + y`.
-                    Some(_) if self.types.callee(e).is_some() => {
-                        let place = self.place(target);
-                        let b = self.read_operand(value, &[]);
-                        let a = self.use_place(place.clone(), &ty);
-                        let t = self.temp(ty.clone());
-                        self.call(e, t, vec![a, b]);
-                        let op = self.use_place(Place::local(t), &ty);
-                        self.cfg.assign(place.clone(), Rvalue::Use(op));
-                        place
-                    }
-                    Some(op) => {
-                        let place = self.place(target);
-                        let a = if self.assigns(value) {
-                            let t = self.temp(ty.clone());
-                            self.cfg
-                                .assign(t, Rvalue::Use(Operand::Copy(place.clone())));
-                            Operand::Copy(Place::local(t))
-                        } else {
-                            Operand::Copy(place.clone())
-                        };
-                        let b = self.read_operand(value, &[]);
-                        self.arith(place.clone(), op, &ty, a, b, range);
-                        place
-                    }
-                };
-                // A field changed in place: the invariants of the structs it is in
-                // (`contract.invariant.1`).
-                self.changed_in_place(&changed, range);
-                self.cfg
-                    .assign(dest, Rvalue::Use(Operand::Const(Const::Unit)));
+                self.assignment(dest, e, target, op, value, range);
             }
             // A const item computed when compiling (`comptime.static.1`): read from its static
             // data, copied if it is `Copy` (a move of it is refused, E1009).
-            ExprKind::Call { .. } if self.frozen_const(e).is_some() => {
-                let p = self.place(e);
-                let ty = self.ty(e);
-                let op = self.use_place(p, &ty);
-                self.cfg.assign(dest, Rvalue::Use(op));
-            }
+            ExprKind::Call { .. } if self.frozen_const(e).is_some() => self.place_into(dest, e),
             ExprKind::Call { callee, args } => {
                 if let Some(func) = self.closure_call(e, callee) {
                     self.call_closure(e, func, dest, callee, &args);
@@ -800,83 +453,11 @@ impl Builder<'_> {
             {
                 self.unit_method(dest, e, receiver, &args);
             }
-            // Text read as a quantity (`unit.parse.1`), by the prelude, with its units' table.
             ExprKind::MethodCall { receiver, .. } if self.types.unit_parse(e).is_some() => {
-                let (table, how) = self.types.unit_parse(e).cloned().expect("checked");
-                let text = self.operand(receiver, &[]);
-                let table = Operand::Const(self.cfg.str_const(&table));
-                use moddil_sema::ParseAs;
-                let (func, args) = match how {
-                    ParseAs::Int(None) => ("__parse_quantity_int", Vec::new()),
-                    ParseAs::Float(None) => ("__parse_quantity_f64", Vec::new()),
-                    ParseAs::Int(Some(t)) => ("__parse_quantity_int_as", vec![t]),
-                    ParseAs::Float(Some(t)) => ("__parse_quantity_f64_as", vec![t]),
-                    ParseAs::Decimal(t) => ("__parse_quantity_decimal", vec![t]),
-                };
-                let callee = Callee::Fn {
-                    func: self.prelude_fn(func),
-                    args,
-                };
-                let range = self.range(e);
-                self.call_into(
-                    Some(e),
-                    callee,
-                    Place::local(dest),
-                    vec![text, table],
-                    range,
-                );
+                self.parse_quantity(dest, e, receiver);
             }
-            // Through `Deref` (`expr.method.deref.1`): the receiver is what `deref` (or
-            // `deref_mut`) gives.
             ExprKind::MethodCall { receiver, args, .. } if self.types.method_deref(e).is_some() => {
-                let adjust = self.types.adjust(e);
-                let callee = self.types.method_deref(e).expect("checked").clone();
-                let mutable = self
-                    .items
-                    .fns
-                    .get(callee.func() as usize)
-                    .is_some_and(|f| f.name == "deref_mut");
-                self.part_in_place(receiver);
-                let mut place = self.place(receiver);
-                let mut base = self.ty(receiver);
-                while let Ty::Ref(_, inner) = base.clone() {
-                    place = place.deref();
-                    base = (*inner).clone();
-                }
-                let target = match self.types.callee(e) {
-                    Some(c) => {
-                        let f = &self.items.fns[c.func() as usize];
-                        match f.params.first().map(|p| p.ty.subst(c.args())) {
-                            Some(Ty::Ref(_, t)) => (*t).clone(),
-                            Some(t) => t,
-                            None => base.clone(),
-                        }
-                    }
-                    None => base.clone(),
-                };
-                let b = self.temp(Ty::reference(mutable, base));
-                self.cfg.assign(b, Rvalue::Ref(mutable, place));
-                let r = self.temp(Ty::reference(mutable, target.clone()));
-                let range = self.range(e);
-                self.call_into(
-                    None,
-                    callee,
-                    Place::local(r),
-                    vec![Operand::Move(Place::local(b))],
-                    range,
-                );
-                let inner = Place::local(r).deref();
-                let recv = match adjust.autoref {
-                    Some(m) => {
-                        let t = self.temp(Ty::reference(m, target));
-                        self.cfg.assign(t, Rvalue::Ref(m, inner));
-                        Operand::Move(Place::local(t))
-                    }
-                    None => self.use_place(inner, &target),
-                };
-                let mut ops = vec![recv];
-                ops.extend(self.operands(&args));
-                self.call(e, dest, ops);
+                self.method_call_through_deref(dest, e, receiver, &args);
             }
             ExprKind::MethodCall { receiver, .. } if self.fmt_sink(e).is_some() => {
                 let pieces = self.fmt_sink(e).expect("a `fmt` literal");
@@ -886,60 +467,559 @@ impl Builder<'_> {
                     .assign(dest, Rvalue::Use(Operand::Const(Const::Unit)));
             }
             ExprKind::MethodCall { receiver, args, .. } => {
-                let adjust = self.types.adjust(e);
-                let recv = match adjust.autoref {
-                    Some(m) => {
-                        self.part_in_place(receiver);
-                        let mut place = self.place(receiver);
-                        if adjust.deref {
-                            place = place.deref();
-                        }
-                        let inner = match self.ty(receiver) {
-                            Ty::Ref(_, t) if adjust.deref => (*t).clone(),
-                            t => t,
-                        };
-                        let t = self.temp(Ty::reference(m, inner));
-                        if m {
-                            // Two-phase (`expr.method.twophase.1`): the receiver's place first,
-                            // its `&mut` borrow once the arguments are evaluated, so they may
-                            // read it (`v.push(v.len())`).
-                            let rest = self.operands(&args);
-                            self.cfg.assign(t, Rvalue::Ref(m, place));
-                            let mut ops = vec![Operand::Move(Place::local(t))];
-                            ops.extend(rest);
-                            self.call(e, dest, ops);
-                            return;
-                        }
-                        self.cfg.assign(t, Rvalue::Ref(m, place));
-                        Operand::Move(Place::local(t))
-                    }
-                    None if adjust.deref => {
-                        let place = self.place(receiver).deref();
-                        let inner = match self.ty(receiver) {
-                            Ty::Ref(_, t) => (*t).clone(),
-                            t => t,
-                        };
-                        self.use_place(place, &inner)
-                    }
-                    None => match self.found(receiver, &args) {
-                        Found::Value(o) => o,
-                        // Two-phase for a receiver that is a `&mut` borrow already: it is
-                        // lent again once the arguments are evaluated (`c.add(c.get())`).
-                        Found::Place(place) => {
-                            let rest = self.operands(&args);
-                            let ty = self.ty(receiver);
-                            let mut ops = vec![self.use_place(place, &ty)];
-                            ops.extend(rest);
-                            self.call(e, dest, ops);
-                            return;
-                        }
-                    },
-                };
-                let mut ops = vec![recv];
-                ops.extend(self.operands(&args));
-                self.call(e, dest, ops);
+                self.method_call(dest, e, receiver, &args);
             }
         }
+    }
+
+    /// The value of the place `e` is, read into `dest`: copied if its type is `Copy`, else
+    /// moved.
+    fn place_into(&mut self, dest: Local, e: ExprId) {
+        let place = self.place(e);
+        let ty = self.ty(e);
+        let op = self.use_place(place, &ty);
+        self.cfg.assign(dest, Rvalue::Use(op));
+    }
+
+    /// A clone of the static data of `const { }` block `e`, whose value is `Clone`
+    /// (`comptime.block.3`).
+    fn clone_frozen_block(&mut self, dest: Local, e: ExprId, range: TextRange) {
+        let ty = self.ty(e);
+        let func = self.clone_fn(&ty).expect("a clone");
+        let p = self.place(e);
+        let r = self.temp(Ty::reference(false, ty.clone()));
+        self.cfg.assign(r, Rvalue::Ref(false, p));
+        self.call_into(
+            None,
+            Callee::Trait {
+                func,
+                args: vec![ty],
+            },
+            Place::local(dest),
+            vec![Operand::Move(Place::local(r))],
+            range,
+        );
+    }
+
+    /// `[x; n]` (expression `e`): `n` copies of `x`, or clones of one that is not `Copy`
+    /// (`expr.array.repeat.1`).
+    fn repeat(&mut self, dest: Local, e: ExprId, x: ExprId, n: Ty, range: TextRange) {
+        let t = self.ty(x);
+        let op = self.operand(x, &[]);
+        if self.is_copy(&t) {
+            self.cfg.assign(dest, Rvalue::Repeat(op, n));
+        } else {
+            let callee = Callee::Fn {
+                func: self.prelude_fn("repeat_array"),
+                args: vec![t, n],
+            };
+            self.call_into(Some(e), callee, Place::local(dest), vec![op], range);
+        }
+    }
+
+    /// A struct or variant (expression `e`) from its fields' values: evaluated in source order,
+    /// stored in field order. A struct with invariants holds them once made
+    /// (`contract.invariant.1`).
+    fn adt_value(
+        &mut self,
+        dest: Local,
+        e: ExprId,
+        adt: u32,
+        variant: u32,
+        fields: &[(u32, ExprId)],
+        range: TextRange,
+    ) {
+        let values: Vec<ExprId> = fields.iter().map(|&(_, x)| x).collect();
+        let ops = self.operands(&values);
+        let mut ordered = vec![Operand::Const(Const::Unit); fields.len()];
+        for (&(i, _), op) in fields.iter().zip(ops) {
+            ordered[i as usize] = op;
+        }
+        let path = self.items.adts[adt as usize].path(variant);
+        self.cfg.assign(
+            dest,
+            Rvalue::Aggregate(AggregateKind::Adt { adt, variant, path }, ordered),
+        );
+        let ty = self.ty(e);
+        self.invariant(Place::local(dest), &ty, range);
+    }
+
+    /// `{ stmts; tail }`: each statement, its temporaries dropped after it, then the tail's
+    /// value (reported to a test first, if a `// =>` follows it), or `()`; then the block's
+    /// scope is left.
+    fn block(&mut self, dest: Local, stmts: &[Stmt], tail: Option<ExprId>, observe_tail: bool) {
+        self.scopes.open();
+        for s in stmts {
+            let mark = self.scopes.mark();
+            self.stmt(s);
+            self.drop_temps(mark);
+        }
+        match tail {
+            Some(t) if observe_tail => {
+                let place = self.place(t);
+                self.cfg.push(Statement::Observe {
+                    range: self.range(t),
+                    value: Operand::Copy(place.clone()),
+                });
+                let ty = self.ty(t);
+                let op = self.use_place(place, &ty);
+                self.cfg.assign(dest, Rvalue::Use(op));
+            }
+            Some(t) => self.eval_into(dest, t),
+            None => self
+                .cfg
+                .assign(dest, Rvalue::Use(Operand::Const(Const::Unit))),
+        }
+        let depth = self.scopes.depth() - 1;
+        self.leave_scopes(depth);
+        self.scopes.close();
+        self.cfg.node = self.scopes.node();
+    }
+
+    /// `if cond { then } else { else_ }`: a branch to each, joined after; without an `else`,
+    /// `()` where the condition does not hold.
+    fn if_else(&mut self, dest: Local, cond: ExprId, then: ExprId, else_: Option<ExprId>) {
+        let c = self.operand(cond, &[]);
+        let then_bb = self.cfg.new_block();
+        let join = self.cfg.new_block();
+        let else_bb = match else_ {
+            Some(_) => self.cfg.new_block(),
+            None => {
+                self.cfg
+                    .assign(dest, Rvalue::Use(Operand::Const(Const::Unit)));
+                join
+            }
+        };
+        self.cfg.terminate_into(
+            Terminator::SwitchBool {
+                cond: c,
+                then: then_bb,
+                else_: else_bb,
+            },
+            then_bb,
+        );
+        self.eval_into(dest, then);
+        self.cfg.terminate_into(Terminator::Goto(join), else_bb);
+        if let Some(x) = else_ {
+            self.eval_into(dest, x);
+            self.cfg.terminate_into(Terminator::Goto(join), join);
+        }
+        self.cfg.continue_in(join);
+    }
+
+    /// `match scrutinee { arms }`: each arm's pattern tested in order, then its guard; the
+    /// first arm that matches gives the value.
+    fn match_arms(&mut self, dest: Local, scrutinee: ExprId, arms: &[Arm]) {
+        let place = self.scrutinee(scrutinee);
+        // While guards run, the matched value is borrowed, so a guard cannot change it.
+        let guarded = arms.iter().any(|a| a.guard.is_some());
+        let fake = guarded.then(|| {
+            let t = self.temp(Ty::reference(false, self.ty(scrutinee)));
+            self.cfg.assign(t, Rvalue::Ref(false, place.clone()));
+            t
+        });
+        let join = self.cfg.new_block();
+        for arm in arms {
+            let next = self.cfg.new_block();
+            let moved = self.match_pat(arm.pat, &place, next);
+            if let Some(g) = arm.guard {
+                let c = self.operand(g, &[]);
+                if let Some(f) = fake {
+                    self.cfg.push(Statement::Read(Place::local(f)));
+                }
+                self.guard_branch(c, &moved, next);
+            }
+            self.eval_into(dest, arm.body);
+            self.cfg.terminate_into(Terminator::Goto(join), next);
+        }
+        // The arms are exhaustive, so control never gets past the last one.
+        self.cfg.terminate_into(Terminator::Unreachable, join);
+    }
+
+    /// `loop { body }` (expression `e`): the body again and again; a `break` gives `dest` the
+    /// loop's value and goes to its exit.
+    fn loop_forever(&mut self, dest: Local, e: ExprId, body: ExprId) {
+        let header = self.cfg.new_block();
+        let exit = self.cfg.new_block();
+        self.cfg.terminate_into(Terminator::Goto(header), header);
+        self.scopes.enter_loop(LoopCx {
+            id: e,
+            exit,
+            header,
+            dest,
+            depth: self.scopes.depth(),
+        });
+        let t = self.temp(Ty::Unit);
+        self.eval_into(t, body);
+        self.scopes.exit_loop();
+        self.cfg.terminate_into(Terminator::Goto(header), exit);
+    }
+
+    /// `while cond { body }` (expression `e`): the condition, then the body, again and again
+    /// until the condition does not hold; its value is `()`.
+    fn while_loop(&mut self, dest: Local, e: ExprId, cond: ExprId, body: ExprId) {
+        let header = self.cfg.new_block();
+        let exit = self.cfg.new_block();
+        self.cfg.terminate_into(Terminator::Goto(header), header);
+        // The condition's `let` bindings live for one iteration.
+        self.scopes.open();
+        let c = self.operand(cond, &[]);
+        let body_bb = self.cfg.new_block();
+        let leave = self.cfg.new_block();
+        self.cfg.terminate_into(
+            Terminator::SwitchBool {
+                cond: c,
+                then: body_bb,
+                else_: leave,
+            },
+            body_bb,
+        );
+        self.scopes.enter_loop(LoopCx {
+            id: e,
+            exit,
+            header,
+            dest,
+            depth: self.scopes.depth() - 1,
+        });
+        let t = self.temp(Ty::Unit);
+        self.eval_into(t, body);
+        self.scopes.exit_loop();
+        let depth = self.scopes.depth() - 1;
+        self.leave_scopes(depth);
+        self.cfg.terminate_into(Terminator::Goto(header), leave);
+        self.leave_scopes(depth);
+        self.scopes.close();
+        self.cfg.node = self.scopes.node();
+        self.cfg.terminate_into(Terminator::Goto(exit), exit);
+        self.cfg
+            .assign(dest, Rvalue::Use(Operand::Const(Const::Unit)));
+    }
+
+    /// `break value` out of loop `target`: the loop's value (`()` for a `loop` left without
+    /// one; a `while`'s is given at its exit), then the scopes inside the loop are left.
+    fn break_loop(&mut self, target: ExprId, value: Option<ExprId>) {
+        let cx = self.scopes.loop_cx(target);
+        let (exit, loop_dest, depth) = (cx.exit, cx.dest, cx.depth);
+        let is_while = matches!(self.hir.exprs[target].kind, ExprKind::While { .. });
+        match value {
+            Some(v) => self.eval_into(loop_dest, v),
+            None if !is_while => {
+                self.cfg
+                    .assign(loop_dest, Rvalue::Use(Operand::Const(Const::Unit)));
+            }
+            None => {}
+        }
+        self.leave_scopes(depth);
+        self.cfg.terminate(Terminator::Goto(exit));
+    }
+
+    /// `escape value` in a closure (`expr.escape.1`): `Some(value)` into the function's slot,
+    /// then unwinding as far as the function.
+    fn escape(&mut self, value: ExprId, slot: LocalId) {
+        let slot_ty = self.types.local(slot);
+        let inner = match &slot_ty {
+            Ty::Adt(_, _, args) => args.first().cloned().unwrap_or(Ty::Error),
+            _ => Ty::Error,
+        };
+        let v = self.temp(inner);
+        self.eval_into(v, value);
+        let some = self.temp(slot_ty);
+        self.wrap(some, "Option", 1, vec![Operand::Move(Place::local(v))]);
+        let slot = self.local_place(slot);
+        self.cfg.terminate(Terminator::Escape {
+            slot,
+            value: Operand::Move(Place::local(some)),
+        });
+    }
+
+    /// `assert(cond)`: the condition, each part of it that a failure shows evaluated into a
+    /// local of its own and marked as evaluated, then the check.
+    fn assert(&mut self, dest: Local, cond: ExprId, range: TextRange) {
+        let mut exprs = Vec::new();
+        self.assert_parts(cond, &mut exprs);
+        let mut parts = Vec::new();
+        for &x in &exprs {
+            let value = self.temp(self.ty(x));
+            let evaluated = self.temp(Ty::Bool);
+            self.cfg
+                .assign(evaluated, Rvalue::Use(Operand::Const(Const::Bool(false))));
+            self.recording.insert(x, (value, evaluated));
+            parts.push(AssertPart {
+                range: self.range(x),
+                value: Place::local(value),
+                evaluated,
+            });
+        }
+        let c = self.operand(cond, &[]);
+        for x in &exprs {
+            self.recording.remove(x);
+        }
+        // A part moved away has no value left to show (and reading it would read what its new
+        // owner may have freed).
+        let mut kept = Vec::with_capacity(parts.len());
+        for (x, mut part) in exprs.iter().zip(parts) {
+            let mut moved = self.moved_parts.remove(x);
+            if let Some((p, mark)) = self.parts_in_place.remove(x) {
+                // Shown where it lives, unless the rest of the condition moved it away.
+                moved |= self.cfg.moved_since(&mark, p.local);
+                part.value = p;
+            }
+            if !moved {
+                kept.push(part);
+            }
+        }
+        self.cfg.push(Statement::Assert {
+            cond: c,
+            expected: true,
+            trap: TrapClass::Assertion,
+            range,
+            parts: kept,
+        });
+        self.cfg
+            .assign(dest, Rvalue::Use(Operand::Const(Const::Unit)));
+    }
+
+    /// `-x` or `!x` (expression `e`) of a built-in type: an integer's negation is checked for
+    /// overflow first.
+    fn unary(&mut self, dest: Local, e: ExprId, op: UnaryOp, x: ExprId, range: TextRange) {
+        let a = self.read_operand(x, &[]);
+        let float = matches!(self.ty(e), Ty::Num(n) if n.is_float());
+        if op == UnaryOp::Neg && !float {
+            let t = self.temp(Ty::Bool);
+            self.cfg.assign(t, Rvalue::NegOverflows(a.clone()));
+            self.check(t, TrapClass::Overflow, range);
+        }
+        let op = match op {
+            UnaryOp::Neg => UnOp::Neg,
+            UnaryOp::Not => UnOp::Not,
+        };
+        self.cfg.assign(dest, Rvalue::Unary(op, a));
+    }
+
+    /// `l && r` or `l || r`: `r` is evaluated only if `l` does not decide the value.
+    fn logic(&mut self, dest: Local, op: LogicOp, l: ExprId, r: ExprId) {
+        let a = self.operand(l, &[]);
+        let rhs = self.cfg.new_block();
+        let short = self.cfg.new_block();
+        let join = self.cfg.new_block();
+        let (then, else_, value) = match op {
+            LogicOp::And => (rhs, short, false),
+            LogicOp::Or => (short, rhs, true),
+        };
+        self.cfg.terminate_into(
+            Terminator::SwitchBool {
+                cond: a,
+                then,
+                else_,
+            },
+            short,
+        );
+        self.cfg
+            .assign(dest, Rvalue::Use(Operand::Const(Const::Bool(value))));
+        self.cfg.terminate_into(Terminator::Goto(join), rhs);
+        self.eval_into(dest, r);
+        self.cfg.terminate_into(Terminator::Goto(join), join);
+    }
+
+    /// `target = value` or `target op= value` (expression `e`): the place is given its new
+    /// value, then the structs it is a field of check their invariants; the expression's value
+    /// is `()`.
+    fn assignment(
+        &mut self,
+        dest: Local,
+        e: ExprId,
+        target: ExprId,
+        op: Option<BinaryOp>,
+        value: ExprId,
+        range: TextRange,
+    ) {
+        let ty = self.ty(target);
+        let changed = match op {
+            None => {
+                let t = self.temp(self.ty(value));
+                self.eval_into(t, value);
+                let place = self.place(target);
+                // The old value is dropped before the new one is stored.
+                self.drop_place(place.clone(), &ty, false);
+                let op = self.use_place(Place::local(t), &ty);
+                self.cfg.assign(place.clone(), Rvalue::Use(op));
+                place
+            }
+            // Through its operator trait (`expr.assign.compound.2`): `x = x + y`.
+            Some(_) if self.types.callee(e).is_some() => {
+                let place = self.place(target);
+                let b = self.read_operand(value, &[]);
+                let a = self.use_place(place.clone(), &ty);
+                let t = self.temp(ty.clone());
+                self.call(e, t, vec![a, b]);
+                let op = self.use_place(Place::local(t), &ty);
+                self.cfg.assign(place.clone(), Rvalue::Use(op));
+                place
+            }
+            Some(op) => {
+                let place = self.place(target);
+                let a = if self.assigns(value) {
+                    let t = self.temp(ty.clone());
+                    self.cfg
+                        .assign(t, Rvalue::Use(Operand::Copy(place.clone())));
+                    Operand::Copy(Place::local(t))
+                } else {
+                    Operand::Copy(place.clone())
+                };
+                let b = self.read_operand(value, &[]);
+                self.arith(place.clone(), op, &ty, a, b, range);
+                place
+            }
+        };
+        // A field changed in place: the invariants of the structs it is in
+        // (`contract.invariant.1`).
+        self.changed_in_place(&changed, range);
+        self.cfg
+            .assign(dest, Rvalue::Use(Operand::Const(Const::Unit)));
+    }
+
+    /// Text read as a quantity (`unit.parse.1`, method call `e`), by the prelude, with its
+    /// units' table.
+    fn parse_quantity(&mut self, dest: Local, e: ExprId, receiver: ExprId) {
+        use moddil_sema::ParseAs;
+        let (table, how) = self.types.unit_parse(e).cloned().expect("checked");
+        let text = self.operand(receiver, &[]);
+        let table = Operand::Const(self.cfg.str_const(&table));
+        let (func, args) = match how {
+            ParseAs::Int(None) => ("__parse_quantity_int", Vec::new()),
+            ParseAs::Float(None) => ("__parse_quantity_f64", Vec::new()),
+            ParseAs::Int(Some(t)) => ("__parse_quantity_int_as", vec![t]),
+            ParseAs::Float(Some(t)) => ("__parse_quantity_f64_as", vec![t]),
+            ParseAs::Decimal(t) => ("__parse_quantity_decimal", vec![t]),
+        };
+        let callee = Callee::Fn {
+            func: self.prelude_fn(func),
+            args,
+        };
+        let range = self.range(e);
+        self.call_into(
+            Some(e),
+            callee,
+            Place::local(dest),
+            vec![text, table],
+            range,
+        );
+    }
+
+    /// Method call `e` through `Deref` (`expr.method.deref.1`): the receiver is what `deref`
+    /// (or `deref_mut`) gives.
+    fn method_call_through_deref(
+        &mut self,
+        dest: Local,
+        e: ExprId,
+        receiver: ExprId,
+        args: &[ExprId],
+    ) {
+        let adjust = self.types.adjust(e);
+        let callee = self.types.method_deref(e).expect("checked").clone();
+        let mutable = self
+            .items
+            .fns
+            .get(callee.func() as usize)
+            .is_some_and(|f| f.name == "deref_mut");
+        self.part_in_place(receiver);
+        let mut place = self.place(receiver);
+        let mut base = self.ty(receiver);
+        while let Ty::Ref(_, inner) = base.clone() {
+            place = place.deref();
+            base = (*inner).clone();
+        }
+        let target = match self.types.callee(e) {
+            Some(c) => {
+                let f = &self.items.fns[c.func() as usize];
+                match f.params.first().map(|p| p.ty.subst(c.args())) {
+                    Some(Ty::Ref(_, t)) => (*t).clone(),
+                    Some(t) => t,
+                    None => base.clone(),
+                }
+            }
+            None => base.clone(),
+        };
+        let b = self.temp(Ty::reference(mutable, base));
+        self.cfg.assign(b, Rvalue::Ref(mutable, place));
+        let r = self.temp(Ty::reference(mutable, target.clone()));
+        let range = self.range(e);
+        self.call_into(
+            None,
+            callee,
+            Place::local(r),
+            vec![Operand::Move(Place::local(b))],
+            range,
+        );
+        let inner = Place::local(r).deref();
+        let recv = match adjust.autoref {
+            Some(m) => {
+                let t = self.temp(Ty::reference(m, target));
+                self.cfg.assign(t, Rvalue::Ref(m, inner));
+                Operand::Move(Place::local(t))
+            }
+            None => self.use_place(inner, &target),
+        };
+        let mut ops = vec![recv];
+        ops.extend(self.operands(args));
+        self.call(e, dest, ops);
+    }
+
+    /// Method call `e`: the receiver as its method takes it (borrowed, dereferenced or as it
+    /// is), then the arguments.
+    fn method_call(&mut self, dest: Local, e: ExprId, receiver: ExprId, args: &[ExprId]) {
+        let adjust = self.types.adjust(e);
+        let recv = match adjust.autoref {
+            Some(m) => {
+                self.part_in_place(receiver);
+                let mut place = self.place(receiver);
+                if adjust.deref {
+                    place = place.deref();
+                }
+                let inner = match self.ty(receiver) {
+                    Ty::Ref(_, t) if adjust.deref => (*t).clone(),
+                    t => t,
+                };
+                let t = self.temp(Ty::reference(m, inner));
+                if m {
+                    // Two-phase (`expr.method.twophase.1`): the receiver's place first, its
+                    // `&mut` borrow once the arguments are evaluated, so they may read it
+                    // (`v.push(v.len())`).
+                    let rest = self.operands(args);
+                    self.cfg.assign(t, Rvalue::Ref(m, place));
+                    let mut ops = vec![Operand::Move(Place::local(t))];
+                    ops.extend(rest);
+                    self.call(e, dest, ops);
+                    return;
+                }
+                self.cfg.assign(t, Rvalue::Ref(m, place));
+                Operand::Move(Place::local(t))
+            }
+            None if adjust.deref => {
+                let place = self.place(receiver).deref();
+                let inner = match self.ty(receiver) {
+                    Ty::Ref(_, t) => (*t).clone(),
+                    t => t,
+                };
+                self.use_place(place, &inner)
+            }
+            None => match self.found(receiver, args) {
+                Found::Value(o) => o,
+                // Two-phase for a receiver that is a `&mut` borrow already: it is lent again
+                // once the arguments are evaluated (`c.add(c.get())`).
+                Found::Place(place) => {
+                    let rest = self.operands(args);
+                    let ty = self.ty(receiver);
+                    let mut ops = vec![self.use_place(place, &ty)];
+                    ops.extend(rest);
+                    self.call(e, dest, ops);
+                    return;
+                }
+            },
+        };
+        let mut ops = vec![recv];
+        ops.extend(self.operands(args));
+        self.call(e, dest, ops);
     }
 
     /// Calls what `e` (a call, method call or operator) runs, with `args`, into `dest`.
@@ -1205,9 +1285,6 @@ impl Builder<'_> {
         self.cfg.node = self.scopes.node();
     }
 
-    /// A call; if its function can fail, its error edge goes where the `?` or `?!` around
-    /// call `e` says.
-    /// The const item whose value `e` is, if it is a use of one.
     /// The item of `const { }` block `e`, if it is computed when compiling (`comptime.block.2`).
     pub(super) fn frozen_block(&self, e: ExprId) -> Option<Item> {
         let ExprKind::ConstBlock(_) = self.hir.exprs[e].kind else {
@@ -1399,7 +1476,6 @@ impl Builder<'_> {
 
     /// `fmt"…"`'s pieces written onto `sink` (`expr.fmt.1`, `text.write.2`).
     fn fmt_into(&mut self, sink: Sink, pieces: &[FmtPiece], range: TextRange) {
-        let new = self.string_method("new");
         for p in pieces {
             match p {
                 FmtPiece::Lit(s) => {
@@ -1407,156 +1483,134 @@ impl Builder<'_> {
                     self.sink_str(sink, Operand::Const(c), range);
                 }
                 FmtPiece::Hole(h, spec) if spec.is_plain() => self.write_hole(*h, sink),
-                FmtPiece::Hole(h, spec) if matches!(sink, Sink::Dyn(_)) => {
-                    self.padded_hole(*h, spec, sink, range);
-                }
-                FmtPiece::Hole(h, spec) => {
-                    let h = *h;
-                    let piece = self.temp(self.items.string_ty());
-                    self.call_into(None, new.clone(), Place::local(piece), Vec::new(), range);
-                    let base = match self.ty(h) {
-                        Ty::Ref(_, t) => (*t).clone(),
-                        t => t,
-                    };
-                    let base = self.items.base(&base);
-                    let number = matches!(base, Ty::Int | Ty::Num(_));
-                    let text = base == Ty::Str || base == self.items.string_ty();
-                    // The precision, written or named (`.name$`), as an operand; -1 for none.
-                    let precision = match (spec.precision, spec.precision_arg) {
-                        (_, Some(x)) => Some(self.operand(x, &[])),
-                        (Some(k), None) => Some(Operand::Const(Const::Int(i64::from(k)))),
-                        (None, None) => None,
-                    };
-                    let float = matches!(base, Ty::Num(n) if n.is_float());
-                    // A float's fixed digits (`expr.fmt.spec.3`), or its exponent form
-                    // (`expr.fmt.spec.5`): the float's `fixed_text` or `exp_text`.
-                    let fixed = match (&precision, spec.exponent) {
-                        (_, Some(upper)) if float => {
-                            self.items.builtin_method(&base, "exp_text").map(|f| {
-                                let digits =
-                                    precision.clone().unwrap_or(Operand::Const(Const::Int(-1)));
-                                (f, vec![digits, Operand::Const(Const::Bool(upper))])
-                            })
-                        }
-                        (Some(digits), None) if float => self
-                            .items
-                            .builtin_method(&base, "fixed_text")
-                            .map(|f| (f, vec![digits.clone()])),
-                        _ => None,
-                    };
-                    let radix = spec.radix.and_then(|r| {
-                        let tr = self.items.lang("RadixText")?;
-                        let func = self.items.traits[tr as usize]
-                            .methods
-                            .iter()
-                            .copied()
-                            .find(|&m| self.items.fns[m as usize].name == "write_radix")?;
-                        Some((r, func))
-                    });
-                    match fixed {
-                        _ if radix.is_some() => {
-                            // An integer's digits in base 2, 8 or 16 (`expr.fmt.spec.4`).
-                            let (r, func) = radix.expect("a base");
-                            let this = self.hole_ref(h);
-                            let out = self.sink_ref(Sink::String(piece));
-                            let unit = self.temp(Ty::Unit);
-                            let callee = Callee::Trait {
-                                func,
-                                args: vec![base.clone()],
-                            };
-                            let args = vec![
-                                this,
-                                out,
-                                Operand::Const(Const::Int(r.bits())),
-                                Operand::Const(Const::Bool(r == Radix::UpperHex)),
-                                Operand::Const(Const::Bool(spec.prefix)),
-                            ];
-                            self.call_into(None, callee, Place::local(unit), args, self.range(h));
-                        }
-                        Some((func, rest)) => {
-                            let this = self.hole_ref(h);
-                            let s = self.temp(Ty::reference(false, Ty::Str));
-                            let callee = Callee::Fn {
-                                func,
-                                args: Vec::new(),
-                            };
-                            let mut args = vec![this];
-                            args.extend(rest);
-                            self.call_into(None, callee, Place::local(s), args, self.range(h));
-                            self.push_str(piece, Operand::Move(Place::local(s)), range);
-                        }
-                        None => self.write_hole(h, Sink::String(piece)),
-                    }
-                    if spec.plus {
-                        let out = self.temp(Ty::reference(true, self.items.string_ty()));
-                        self.cfg.assign(out, Rvalue::Ref(true, Place::local(piece)));
-                        let unit = self.temp(Ty::Unit);
-                        let plus = self.string_method("sign_plus");
-                        let args = vec![Operand::Move(Place::local(out))];
-                        self.call_into(None, plus, Place::local(unit), args, range);
-                    }
-                    let align = match spec.align {
-                        Some(Align::Center) => 1,
-                        Some(Align::Right) => 2,
-                        None if number => 2,
-                        Some(Align::Left) | None => 0,
-                    };
-                    let keep = match precision {
-                        Some(k) if text && !spec.debug => k,
-                        _ => Operand::Const(Const::Int(-1)),
-                    };
-                    // The width, written or named (`name$`).
-                    let width = match spec.width_arg {
-                        Some(x) => self.operand(x, &[]),
-                        None => Operand::Const(Const::Int(spec.width.map_or(0, i64::from))),
-                    };
-                    // Padded onto the `String`, or into one of its own that is then written
-                    // onto the sink.
-                    let (dest, padded_alone) = match sink {
-                        Sink::String(dest) => (dest, None),
-                        Sink::Dyn(_) => {
-                            let alone = self.temp(self.items.string_ty());
-                            self.call_into(
-                                None,
-                                new.clone(),
-                                Place::local(alone),
-                                Vec::new(),
-                                range,
-                            );
-                            (alone, Some(alone))
-                        }
-                    };
-                    let out = self.temp(Ty::reference(true, self.items.string_ty()));
-                    self.cfg.assign(out, Rvalue::Ref(true, Place::local(dest)));
-                    let unit = self.temp(Ty::Unit);
-                    let args = vec![
-                        Operand::Move(Place::local(out)),
-                        Operand::Move(Place::local(piece)),
-                        Operand::Const(Const::Char(spec.fill.unwrap_or(' '))),
-                        Operand::Const(Const::Int(align)),
-                        width,
-                        Operand::Const(Const::Bool(spec.zero)),
-                        keep,
-                    ];
-                    let padded = self.string_method("push_padded");
-                    self.call_into(None, padded, Place::local(unit), args, range);
-                    if let Some(alone) = padded_alone {
-                        let text = self.temp(Ty::reference(false, Ty::Str));
-                        let as_str = self.string_method("as_str");
-                        let s = self.temp(Ty::reference(false, self.items.string_ty()));
-                        self.cfg.assign(s, Rvalue::Ref(false, Place::local(alone)));
-                        self.call_into(
-                            None,
-                            as_str,
-                            Place::local(text),
-                            vec![Operand::Move(Place::local(s))],
-                            range,
-                        );
-                        self.sink_str(sink, Operand::Move(Place::local(text)), range);
-                    }
-                }
+                FmtPiece::Hole(h, spec) => match sink {
+                    Sink::String(dest) => self.padded_piece(*h, spec, dest, range),
+                    Sink::Dyn(_) => self.padded_hole(*h, spec, sink, range),
+                },
             }
         }
+    }
+
+    /// How hole `h` with spec `spec` gets its text, its precision in `precision` if it has one.
+    fn hole_text(&self, h: ExprId, spec: &Spec, precision: Option<&Operand>) -> HoleText {
+        let base = match self.ty(h) {
+            Ty::Ref(_, t) => (*t).clone(),
+            t => t,
+        };
+        let base = self.items.base(&base);
+        let is_float = matches!(base, Ty::Num(n) if n.is_float());
+        let float = match (precision, spec.exponent) {
+            (_, Some(upper)) if is_float => self.items.builtin_method(&base, "exp_text").map(|f| {
+                let digits = precision.cloned().unwrap_or(Operand::Const(Const::Int(-1)));
+                (f, vec![digits, Operand::Const(Const::Bool(upper))])
+            }),
+            (Some(digits), None) if is_float => self
+                .items
+                .builtin_method(&base, "fixed_text")
+                .map(|f| (f, vec![digits.clone()])),
+            _ => None,
+        };
+        let radix = spec.radix.and_then(|r| {
+            let tr = self.items.lang("RadixText")?;
+            let func = self.items.traits[tr as usize]
+                .methods
+                .iter()
+                .copied()
+                .find(|&m| self.items.fns[m as usize].name == "write_radix")?;
+            Some((r, func))
+        });
+        HoleText { base, radix, float }
+    }
+
+    /// Hole `h`'s text, before it is padded, written onto `sink`: `this` is the borrow of its
+    /// value, and `text` how it is written.
+    fn write_hole_text(
+        &mut self,
+        h: ExprId,
+        this: Operand,
+        text: &HoleText,
+        spec: &Spec,
+        sink: Sink,
+        range: TextRange,
+    ) {
+        match (&text.radix, &text.float) {
+            (Some((r, func)), _) => {
+                let out = self.sink_ref(sink);
+                let unit = self.temp(Ty::Unit);
+                let callee = Callee::Trait {
+                    func: *func,
+                    args: vec![text.base.clone()],
+                };
+                let args = vec![
+                    this,
+                    out,
+                    Operand::Const(Const::Int(r.bits())),
+                    Operand::Const(Const::Bool(*r == Radix::UpperHex)),
+                    Operand::Const(Const::Bool(spec.prefix)),
+                ];
+                self.call_into(None, callee, Place::local(unit), args, self.range(h));
+            }
+            (None, Some((func, rest))) => {
+                let s = self.temp(Ty::reference(false, Ty::Str));
+                let callee = Callee::Fn {
+                    func: *func,
+                    args: Vec::new(),
+                };
+                let mut args = vec![this];
+                args.extend(rest.iter().cloned());
+                self.call_into(None, callee, Place::local(s), args, self.range(h));
+                self.sink_str(sink, Operand::Move(Place::local(s)), range);
+            }
+            (None, None) => self.write_hole_of(h, this, sink),
+        }
+    }
+
+    /// A hole with a spec in a `fmt"…"` that makes a `String` (`expr.fmt.spec.1`): its text is
+    /// written into a `String` of its own, which is then cut and padded onto the one in `dest`.
+    fn padded_piece(&mut self, h: ExprId, spec: &Spec, dest: Local, range: TextRange) {
+        let piece = self.temp(self.items.string_ty());
+        let new = self.string_method("new");
+        self.call_into(None, new, Place::local(piece), Vec::new(), range);
+        // The precision, written or named (`.name$`), as an operand.
+        let precision = match (spec.precision, spec.precision_arg) {
+            (_, Some(x)) => Some(self.operand(x, &[])),
+            (Some(k), None) => Some(Operand::Const(Const::Int(i64::from(k)))),
+            (None, None) => None,
+        };
+        let text = self.hole_text(h, spec, precision.as_ref());
+        let this = self.hole_ref(h);
+        self.write_hole_text(h, this, &text, spec, Sink::String(piece), range);
+        if spec.plus {
+            let out = self.temp(Ty::reference(true, self.items.string_ty()));
+            self.cfg.assign(out, Rvalue::Ref(true, Place::local(piece)));
+            let unit = self.temp(Ty::Unit);
+            let plus = self.string_method("sign_plus");
+            let args = vec![Operand::Move(Place::local(out))];
+            self.call_into(None, plus, Place::local(unit), args, range);
+        }
+        let keep = match precision {
+            Some(k) if text.cuts(self.items, spec) => k,
+            _ => Operand::Const(Const::Int(-1)),
+        };
+        // The width, written or named (`name$`).
+        let width = match spec.width_arg {
+            Some(x) => self.operand(x, &[]),
+            None => Operand::Const(Const::Int(spec.width.map_or(0, i64::from))),
+        };
+        let out = self.temp(Ty::reference(true, self.items.string_ty()));
+        self.cfg.assign(out, Rvalue::Ref(true, Place::local(dest)));
+        let unit = self.temp(Ty::Unit);
+        let args = vec![
+            Operand::Move(Place::local(out)),
+            Operand::Move(Place::local(piece)),
+            Operand::Const(Const::Char(spec.fill.unwrap_or(' '))),
+            Operand::Const(Const::Int(text.align(spec))),
+            width,
+            Operand::Const(Const::Bool(spec.zero)),
+            keep,
+        ];
+        let padded = self.string_method("push_padded");
+        self.call_into(None, padded, Place::local(unit), args, range);
     }
 
     /// A hole with a spec written onto the `&mut dyn TextWrite` sink of `w.write_fmt(…)`
@@ -1564,14 +1618,6 @@ impl Builder<'_> {
     /// to count it, then once more onto the sink through a `Padded`, which adds the fill or the
     /// zeros, the `+`, and cuts it to a precision. The hole's value is taken once.
     fn padded_hole(&mut self, h: ExprId, spec: &Spec, sink: Sink, range: TextRange) {
-        let base = match self.ty(h) {
-            Ty::Ref(_, t) => (*t).clone(),
-            t => t,
-        };
-        let base = self.items.base(&base);
-        let number = matches!(base, Ty::Int | Ty::Num(_));
-        let text = base == Ty::Str || base == self.items.string_ty();
-        let float = matches!(base, Ty::Num(n) if n.is_float());
         // The value's borrow, the precision and the width, each in a local, used twice.
         let this_ty = match self.ty(h) {
             t @ Ty::Ref(..) => t,
@@ -1580,10 +1626,11 @@ impl Builder<'_> {
         let this_op = self.hole_ref(h);
         let this = self.temp(this_ty);
         self.cfg.assign(this, Rvalue::Use(this_op));
+        let this = Operand::Copy(Place::local(this));
         let int_local = |b: &mut Self, op: Operand| {
             let t = b.temp(Ty::Int);
             b.cfg.assign(t, Rvalue::Use(op));
-            t
+            Operand::Copy(Place::local(t))
         };
         let precision = match (spec.precision, spec.precision_arg) {
             (_, Some(x)) => {
@@ -1598,63 +1645,7 @@ impl Builder<'_> {
             None => Operand::Const(Const::Int(spec.width.map_or(0, i64::from))),
         };
         let width = int_local(self, width);
-        let fixed = match (precision, spec.exponent) {
-            (_, Some(upper)) if float => self.items.builtin_method(&base, "exp_text").map(|f| {
-                let digits = precision.map_or(Operand::Const(Const::Int(-1)), |p| {
-                    Operand::Copy(Place::local(p))
-                });
-                (f, vec![digits, Operand::Const(Const::Bool(upper))])
-            }),
-            (Some(digits), None) if float => self
-                .items
-                .builtin_method(&base, "fixed_text")
-                .map(|f| (f, vec![Operand::Copy(Place::local(digits))])),
-            _ => None,
-        };
-        let radix = spec.radix.and_then(|r| {
-            let tr = self.items.lang("RadixText")?;
-            let func = self.items.traits[tr as usize]
-                .methods
-                .iter()
-                .copied()
-                .find(|&m| self.items.fns[m as usize].name == "write_radix")?;
-            Some((r, func))
-        });
-        // Writes the hole's text onto the sink in `out` (a local holding a `&mut dyn
-        // TextWrite`).
-        let produce = |b: &mut Self, out: Local| {
-            let this = Operand::Copy(Place::local(this));
-            match (&radix, &fixed) {
-                (Some((r, func)), _) => {
-                    let to = b.sink_ref(Sink::Dyn(out));
-                    let unit = b.temp(Ty::Unit);
-                    let callee = Callee::Trait {
-                        func: *func,
-                        args: vec![base.clone()],
-                    };
-                    let args = vec![
-                        this,
-                        to,
-                        Operand::Const(Const::Int(r.bits())),
-                        Operand::Const(Const::Bool(*r == Radix::UpperHex)),
-                        Operand::Const(Const::Bool(spec.prefix)),
-                    ];
-                    b.call_into(None, callee, Place::local(unit), args, b.range(h));
-                }
-                (None, Some((func, rest))) => {
-                    let s = b.temp(Ty::reference(false, Ty::Str));
-                    let callee = Callee::Fn {
-                        func: *func,
-                        args: Vec::new(),
-                    };
-                    let mut args = vec![this];
-                    args.extend(rest.iter().cloned());
-                    b.call_into(None, callee, Place::local(s), args, b.range(h));
-                    b.sink_str(Sink::Dyn(out), Operand::Move(Place::local(s)), range);
-                }
-                (None, None) => b.write_hole_of(h, this, Sink::Dyn(out)),
-            }
-        };
+        let text = self.hole_text(h, spec, precision.as_ref());
         // First counted.
         let measure_new = self.prelude_fn("measure_new");
         let measure_ty = self.items.fns[measure_new as usize].ret.clone();
@@ -1665,16 +1656,10 @@ impl Builder<'_> {
         };
         self.call_into(None, callee, Place::local(m), Vec::new(), range);
         let counting = self.dyn_sink(m, &measure_ty);
-        produce(self, counting);
+        self.write_hole_text(h, this.clone(), &text, spec, Sink::Dyn(counting), range);
         // Then written, padded.
-        let align = match spec.align {
-            Some(Align::Center) => 1,
-            Some(Align::Right) => 2,
-            None if number => 2,
-            Some(Align::Left) | None => 0,
-        };
         let keep = match precision {
-            Some(k) if text && !spec.debug => Operand::Copy(Place::local(k)),
+            Some(k) if text.cuts(self.items, spec) => k,
             _ => Operand::Const(Const::Int(-1)),
         };
         let start = self.prelude_fn("padded_start");
@@ -1687,8 +1672,8 @@ impl Builder<'_> {
             out,
             Operand::Move(Place::local(m_ref)),
             Operand::Const(Const::Char(spec.fill.unwrap_or(' '))),
-            Operand::Const(Const::Int(align)),
-            Operand::Copy(Place::local(width)),
+            Operand::Const(Const::Int(text.align(spec))),
+            width,
             Operand::Const(Const::Bool(spec.zero)),
             keep,
             Operand::Const(Const::Bool(spec.plus)),
@@ -1699,7 +1684,7 @@ impl Builder<'_> {
         };
         self.call_into(None, callee, Place::local(p), args, range);
         let writing = self.dyn_sink(p, &padded_ty);
-        produce(self, writing);
+        self.write_hole_text(h, this, &text, spec, Sink::Dyn(writing), range);
         let finish = self
             .items
             .builtin_method(&padded_ty, "finish")
@@ -1802,6 +1787,8 @@ impl Builder<'_> {
         );
     }
 
+    /// A call of `callee` with `args`, its result into `dest`; if the function can fail, its
+    /// error edge goes where the `?` or `?!` around call `e` says.
     pub(super) fn call_into(
         &mut self,
         e: Option<ExprId>,
@@ -1921,4 +1908,35 @@ impl Builder<'_> {
 enum Sink {
     String(Local),
     Dyn(Local),
+}
+
+/// How a hole with a spec gets its text, before it is padded.
+struct HoleText {
+    /// The type written: what a borrow points to, and a refinement's base.
+    base: Ty,
+    /// For a spec with a base (`expr.fmt.spec.4`): the base, and `RadixText::write_radix`,
+    /// which writes an integer's digits in it.
+    radix: Option<(Radix, u32)>,
+    /// For a float with fixed digits (`expr.fmt.spec.3`) or in exponent form
+    /// (`expr.fmt.spec.5`): its `fixed_text` or `exp_text`, and the arguments after the float.
+    float: Option<(u32, Vec<Operand>)>,
+}
+
+impl HoleText {
+    /// Where the text goes in its width, as the prelude's padding takes it: 0 for the left, 1
+    /// for the centre, 2 for the right, where a number goes unless the spec says.
+    fn align(&self, spec: &Spec) -> i64 {
+        match spec.align {
+            Some(Align::Center) => 1,
+            Some(Align::Right) => 2,
+            None if matches!(self.base, Ty::Int | Ty::Num(_)) => 2,
+            Some(Align::Left) | None => 0,
+        }
+    }
+
+    /// Whether a precision cuts the text: it does for text, unless written as `Debug` shows
+    /// it.
+    fn cuts(&self, items: &ItemTree, spec: &Spec) -> bool {
+        (self.base == Ty::Str || self.base == items.string_ty()) && !spec.debug
+    }
 }

@@ -221,15 +221,14 @@ impl Cfg {
         );
     }
 
-    /// The finished body, without the blocks control never reaches (those after a `return`,
-    /// say), the rest renumbered in order.
-    /// The constant for the string literal `s`.
+    /// The constant for `p`, an `if const` condition on the target.
     pub(super) fn target_const(&mut self, p: &moddil_syntax::target::Pred) -> Const {
         let targets = &mut self.body.targets;
         targets.push(p.clone());
         Const::Target((targets.len() - 1) as u32)
     }
 
+    /// The constant for the string literal `s`.
     pub(super) fn str_const(&mut self, s: &str) -> Const {
         let strs = &mut self.body.strs;
         let i = strs.iter().position(|x| x == s).unwrap_or_else(|| {
@@ -270,6 +269,8 @@ impl Cfg {
         self.body.escape
     }
 
+    /// The finished body, without the blocks control never reaches (those after a `return`,
+    /// say), the rest renumbered in order.
     pub(super) fn finish(mut self) -> Body {
         let body = &mut self.body;
         let mut reachable = vec![false; body.blocks.len()];

@@ -1,6 +1,6 @@
 //! Patterns: testing a place against a pattern and binding its names.
 
-use moddil_sema::hir::{PatId, PatKind};
+use moddil_sema::hir::{LocalId, PatId, PatKind};
 use moddil_sema::{Ty, tuple_positions};
 
 use super::Builder;
@@ -98,98 +98,12 @@ impl Builder<'_> {
             PatKind::Missing | PatKind::Wild | PatKind::Unit => {}
             // The error's type is tested before (`try_catch`); here the pattern matches it.
             PatKind::OfType { pat: inner, .. } => self.test_pat(inner, place, fail),
-            // `p: X`: `X::holds` on (a copy of) the value, then `p`. A value that is not `Copy`
-            // is moved into `holds` and put back from what it gives back.
             PatKind::Refined {
                 refinement,
                 pat: inner,
                 ..
-            } => {
-                let r = self.items.types[refinement as usize]
-                    .refinement
-                    .as_ref()
-                    .expect("a refinement");
-                let (holds, holds_ref) = (r.holds, r.holds_ref);
-                // The refined type the inner pattern matches, with its type arguments
-                // (`refine.generic.1`).
-                let refined = self.types.pat(inner);
-                let args = match &refined {
-                    Ty::Refined(_, _, args) => args.to_vec(),
-                    _ => Vec::new(),
-                };
-                let base = self.items.base(&refined);
-                let copy = self.is_copy(&base);
-                // Matched through a borrow, a value that is not `Copy` is tested where it is
-                // (`refine.pat.2`).
-                if !copy
-                    && self.types.pat_through_borrow(pat)
-                    && let Some(f) = holds_ref
-                {
-                    let r = self.temp(Ty::reference(false, base));
-                    self.cfg.assign(r, Rvalue::Ref(false, place.clone()));
-                    let ok = self.temp(Ty::Bool);
-                    let range = self.hir.pats[pat].range;
-                    self.call_into(
-                        None,
-                        moddil_sema::Callee::Fn {
-                            func: f,
-                            args: args.clone(),
-                        },
-                        Place::local(ok),
-                        vec![Operand::Move(Place::local(r))],
-                        range,
-                    );
-                    self.cfg.branch(Operand::Copy(Place::local(ok)), fail);
-                    self.test_pat(inner, place, fail);
-                    return;
-                }
-                let ok = self.temp(Ty::tuple(vec![Ty::Bool, base]));
-                let range = self.hir.pats[pat].range;
-                let value = if copy {
-                    Operand::Copy(place.clone())
-                } else {
-                    Operand::Move(place.clone())
-                };
-                self.call_into(
-                    None,
-                    moddil_sema::Callee::Fn { func: holds, args },
-                    Place::local(ok),
-                    vec![value],
-                    range,
-                );
-                if !copy {
-                    self.cfg.assign(
-                        place.clone(),
-                        Rvalue::Use(Operand::Move(Place::local(ok).field(1))),
-                    );
-                }
-                self.cfg
-                    .branch(Operand::Copy(Place::local(ok).field(0)), fail);
-                self.test_pat(inner, place, fail);
-            }
-            PatKind::Bind { local, sub } => {
-                if let Some(s) = sub {
-                    self.test_pat(s, place, fail);
-                }
-                let l = self.local(local);
-                let value = match self.types.binds_borrow(pat) {
-                    Some(m) => Rvalue::Ref(m, place.clone()),
-                    None => {
-                        let ty = self.types.pat(pat);
-                        Rvalue::Use(self.use_place(place.clone(), &ty))
-                    }
-                };
-                match &mut self.binds {
-                    Some(found) => {
-                        let from = match &value {
-                            Rvalue::Use(Operand::Move(p)) if !p.is_indirect() => Some(p.clone()),
-                            _ => None,
-                        };
-                        found.push((l, value, from));
-                    }
-                    None => self.cfg.assign(l, value),
-                }
-            }
+            } => self.test_refined(pat, refinement, inner, place, fail),
+            PatKind::Bind { local, sub } => self.test_bind(pat, local, sub, place, fail),
             PatKind::Ref { pat: inner, .. } => self.test_pat(inner, &place.deref(), fail),
             // At the scrutinee's integer type (`pat.lit.1`).
             PatKind::Int(v) => {
@@ -225,53 +139,11 @@ impl Builder<'_> {
                     self.test_cmp(op, place, bound(hi), fail);
                 }
             }
-            // `[a, .., z]` (`pat.slice.1`): the length, then each element from the front or the
-            // back, then what `..` stands for, as a part.
             PatKind::Slice {
                 pats,
                 rest,
                 rest_pat,
-            } => {
-                let len = self.temp(Ty::Int);
-                self.cfg.assign(len, Rvalue::Len(place.clone()));
-                let n = pats.len() as i64;
-                let op = if rest.is_some() { BinOp::Ge } else { BinOp::Eq };
-                self.test_cmp(op, &Place::local(len), Const::Int(n), fail);
-                let before = rest.unwrap_or(pats.len());
-                for (i, &s) in pats.iter().enumerate() {
-                    let at = self.temp(Ty::Int);
-                    if i < before {
-                        self.cfg
-                            .assign(at, Rvalue::Use(Operand::Const(Const::Int(i as i64))));
-                    } else {
-                        // Counted from the end.
-                        self.cfg.assign(
-                            at,
-                            Rvalue::Binary(
-                                BinOp::Sub,
-                                Operand::Copy(Place::local(len)),
-                                Operand::Const(Const::Int(n - i as i64)),
-                            ),
-                        );
-                    }
-                    self.test_pat(s, &place.index(at), fail);
-                }
-                if let Some(r) = rest_pat {
-                    let from = self.temp(Ty::Int);
-                    self.cfg
-                        .assign(from, Rvalue::Use(Operand::Const(Const::Int(before as i64))));
-                    let to = self.temp(Ty::Int);
-                    self.cfg.assign(
-                        to,
-                        Rvalue::Binary(
-                            BinOp::Sub,
-                            Operand::Copy(Place::local(len)),
-                            Operand::Const(Const::Int(n - before as i64)),
-                        ),
-                    );
-                    self.test_pat(r, &place.subslice(from, to), fail);
-                }
-            }
+            } => self.test_slice(&pats, rest, rest_pat, place, fail),
             PatKind::Tuple { pats, rest } => {
                 let arity = match self.types.pat(pat).strip_ref() {
                     Ty::Tuple(ts) => ts.len(),
@@ -285,50 +157,7 @@ impl Builder<'_> {
                 adt,
                 variant,
                 fields,
-            } => {
-                let inner = if self.items.adts[adt as usize].is_enum {
-                    let d = self.temp(Ty::Int);
-                    self.cfg.assign(d, Rvalue::Discriminant(place.clone()));
-                    self.test_cmp(
-                        BinOp::Eq,
-                        &Place::local(d),
-                        Const::Int(i64::from(variant)),
-                        fail,
-                    );
-                    place.downcast(variant)
-                } else {
-                    place.clone()
-                };
-                // A linear value taken apart is consumed, past its tests (`lin.consume.1`).
-                let ty = self.cfg.place_ty(self.items, place);
-                if self.solver.is_linear(&ty) {
-                    self.cfg.push(Statement::Destructure(place.clone()));
-                }
-                // A `linear struct` it owns is taken apart for good: each field is moved out, so
-                // that nothing is left for its `abandon` to run on (`lin.abandon.1`). The pattern
-                // matches the fields as moved.
-                let def = &self.items.adts[adt as usize];
-                if def.linear && !def.is_enum && !place.is_indirect() {
-                    let tys = self.items.field_types(&ty, 0);
-                    let moved: Vec<Place> = tys
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, t)| {
-                            let l = self.temp(t);
-                            self.cfg
-                                .assign(l, Rvalue::Use(Operand::Move(inner.field(i as u32))));
-                            Place::local(l)
-                        })
-                        .collect();
-                    for (i, s) in fields {
-                        self.test_pat(s, &moved[i as usize], fail);
-                    }
-                    return;
-                }
-                for (i, s) in fields {
-                    self.test_pat(s, &inner.field(i), fail);
-                }
-            }
+            } => self.test_adt(adt, variant, &fields, place, fail),
             PatKind::Or(alts) => {
                 let matched = self.cfg.new_block();
                 for (k, &alt) in alts.iter().enumerate() {
@@ -345,6 +174,219 @@ impl Builder<'_> {
                 }
                 self.cfg.continue_in(matched);
             }
+        }
+    }
+
+    /// Tests `pat`, an `inner: X` of refinement `X` (`refine.pat.1`): `X::holds` on (a copy
+    /// of) the value at `place`, then `inner`. A value that is not `Copy` is moved into
+    /// `holds` and put back from what it gives back.
+    fn test_refined(
+        &mut self,
+        pat: PatId,
+        refinement: u32,
+        inner: PatId,
+        place: &Place,
+        fail: BlockId,
+    ) {
+        let r = self.items.types[refinement as usize]
+            .refinement
+            .as_ref()
+            .expect("a refinement");
+        let (holds, holds_ref) = (r.holds, r.holds_ref);
+        // The refined type the inner pattern matches, with its type arguments (`refine.generic.1`).
+        let refined = self.types.pat(inner);
+        let args = match &refined {
+            Ty::Refined(_, _, args) => args.to_vec(),
+            _ => Vec::new(),
+        };
+        let base = self.items.base(&refined);
+        let copy = self.is_copy(&base);
+        // Matched through a borrow, a value that is not `Copy` is tested where it is
+        // (`refine.pat.2`).
+        if !copy
+            && self.types.pat_through_borrow(pat)
+            && let Some(f) = holds_ref
+        {
+            let r = self.temp(Ty::reference(false, base));
+            self.cfg.assign(r, Rvalue::Ref(false, place.clone()));
+            let ok = self.temp(Ty::Bool);
+            let range = self.hir.pats[pat].range;
+            self.call_into(
+                None,
+                moddil_sema::Callee::Fn {
+                    func: f,
+                    args: args.clone(),
+                },
+                Place::local(ok),
+                vec![Operand::Move(Place::local(r))],
+                range,
+            );
+            self.cfg.branch(Operand::Copy(Place::local(ok)), fail);
+            self.test_pat(inner, place, fail);
+            return;
+        }
+        let ok = self.temp(Ty::tuple(vec![Ty::Bool, base]));
+        let range = self.hir.pats[pat].range;
+        let value = if copy {
+            Operand::Copy(place.clone())
+        } else {
+            Operand::Move(place.clone())
+        };
+        self.call_into(
+            None,
+            moddil_sema::Callee::Fn { func: holds, args },
+            Place::local(ok),
+            vec![value],
+            range,
+        );
+        if !copy {
+            self.cfg.assign(
+                place.clone(),
+                Rvalue::Use(Operand::Move(Place::local(ok).field(1))),
+            );
+        }
+        self.cfg
+            .branch(Operand::Copy(Place::local(ok).field(0)), fail);
+        self.test_pat(inner, place, fail);
+    }
+
+    /// Tests `pat`, a binding of `local` (with `sub`, the pattern after its `@`, if it has
+    /// one): the value at `place`, or a borrow of it, goes into the local, now or once the
+    /// whole pattern has matched.
+    fn test_bind(
+        &mut self,
+        pat: PatId,
+        local: LocalId,
+        sub: Option<PatId>,
+        place: &Place,
+        fail: BlockId,
+    ) {
+        if let Some(s) = sub {
+            self.test_pat(s, place, fail);
+        }
+        let l = self.local(local);
+        let value = match self.types.binds_borrow(pat) {
+            Some(m) => Rvalue::Ref(m, place.clone()),
+            None => {
+                let ty = self.types.pat(pat);
+                Rvalue::Use(self.use_place(place.clone(), &ty))
+            }
+        };
+        match &mut self.binds {
+            Some(found) => {
+                let from = match &value {
+                    Rvalue::Use(Operand::Move(p)) if !p.is_indirect() => Some(p.clone()),
+                    _ => None,
+                };
+                found.push((l, value, from));
+            }
+            None => self.cfg.assign(l, value),
+        }
+    }
+
+    /// Tests `[a, .., z]` (`pat.slice.1`) on the array or slice at `place`: the length, then
+    /// each element of `pats` from the front or, past `rest` (where the `..` is), from the
+    /// back, then what the `..` stands for, as a part, against `rest_pat`.
+    fn test_slice(
+        &mut self,
+        pats: &[PatId],
+        rest: Option<usize>,
+        rest_pat: Option<PatId>,
+        place: &Place,
+        fail: BlockId,
+    ) {
+        let len = self.temp(Ty::Int);
+        self.cfg.assign(len, Rvalue::Len(place.clone()));
+        let n = pats.len() as i64;
+        let op = if rest.is_some() { BinOp::Ge } else { BinOp::Eq };
+        self.test_cmp(op, &Place::local(len), Const::Int(n), fail);
+        let before = rest.unwrap_or(pats.len());
+        for (i, &s) in pats.iter().enumerate() {
+            let at = self.temp(Ty::Int);
+            if i < before {
+                self.cfg
+                    .assign(at, Rvalue::Use(Operand::Const(Const::Int(i as i64))));
+            } else {
+                // Counted from the end.
+                self.cfg.assign(
+                    at,
+                    Rvalue::Binary(
+                        BinOp::Sub,
+                        Operand::Copy(Place::local(len)),
+                        Operand::Const(Const::Int(n - i as i64)),
+                    ),
+                );
+            }
+            self.test_pat(s, &place.index(at), fail);
+        }
+        if let Some(r) = rest_pat {
+            let from = self.temp(Ty::Int);
+            self.cfg
+                .assign(from, Rvalue::Use(Operand::Const(Const::Int(before as i64))));
+            let to = self.temp(Ty::Int);
+            self.cfg.assign(
+                to,
+                Rvalue::Binary(
+                    BinOp::Sub,
+                    Operand::Copy(Place::local(len)),
+                    Operand::Const(Const::Int(n - before as i64)),
+                ),
+            );
+            self.test_pat(r, &place.subslice(from, to), fail);
+        }
+    }
+
+    /// Tests a struct's or a variant's pattern on the value at `place`: the variant, for an
+    /// enum, then each of `fields` (a field's index and its pattern).
+    fn test_adt(
+        &mut self,
+        adt: u32,
+        variant: u32,
+        fields: &[(u32, PatId)],
+        place: &Place,
+        fail: BlockId,
+    ) {
+        let inner = if self.items.adts[adt as usize].is_enum {
+            let d = self.temp(Ty::Int);
+            self.cfg.assign(d, Rvalue::Discriminant(place.clone()));
+            self.test_cmp(
+                BinOp::Eq,
+                &Place::local(d),
+                Const::Int(i64::from(variant)),
+                fail,
+            );
+            place.downcast(variant)
+        } else {
+            place.clone()
+        };
+        // A linear value taken apart is consumed, past its tests (`lin.consume.1`).
+        let ty = self.cfg.place_ty(self.items, place);
+        if self.solver.is_linear(&ty) {
+            self.cfg.push(Statement::Destructure(place.clone()));
+        }
+        // A `linear struct` it owns is taken apart for good: each field is moved out, so that
+        // nothing is left for its `abandon` to run on (`lin.abandon.1`). The pattern matches the
+        // fields as moved.
+        let def = &self.items.adts[adt as usize];
+        if def.linear && !def.is_enum && !place.is_indirect() {
+            let tys = self.items.field_types(&ty, 0);
+            let moved: Vec<Place> = tys
+                .into_iter()
+                .enumerate()
+                .map(|(i, t)| {
+                    let l = self.temp(t);
+                    self.cfg
+                        .assign(l, Rvalue::Use(Operand::Move(inner.field(i as u32))));
+                    Place::local(l)
+                })
+                .collect();
+            for &(i, s) in fields {
+                self.test_pat(s, &moved[i as usize], fail);
+            }
+            return;
+        }
+        for &(i, s) in fields {
+            self.test_pat(s, &inner.field(i), fail);
         }
     }
 
