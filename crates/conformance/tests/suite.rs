@@ -5,16 +5,11 @@
 //! Each area (a directory of the suite) is its own test, so the test runner spreads the suite
 //! over every core; `every_area_has_a_test` catches an area missing from the list.
 
-use std::path::{Path, PathBuf};
-
 use moddil_conformance::{
     EDITION, Implementation, MirInterpreter, Native, NativeOneThread, NativeParallel, Wasm, areas,
     coverage, run_area,
 };
-
-fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
+use moddil_test_support::repo;
 
 fn run(area: &str) {
     let implementations: [&dyn Implementation; 5] = [

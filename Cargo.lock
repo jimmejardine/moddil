@@ -1039,6 +1039,7 @@ dependencies = [
  "moddil-py",
  "moddil-sema",
  "moddil-syntax",
+ "moddil-test-support",
  "moddil-wasm",
  "serde_json",
  "sha2",
@@ -1054,6 +1055,7 @@ dependencies = [
  "moddil-project",
  "moddil-sema",
  "moddil-syntax",
+ "moddil-test-support",
  "moddil-wasm",
 ]
 
@@ -1076,6 +1078,7 @@ version = "0.0.0"
 dependencies = [
  "insta",
  "moddil-syntax",
+ "moddil-test-support",
 ]
 
 [[package]]
@@ -1091,6 +1094,9 @@ dependencies = [
 [[package]]
 name = "moddil-grammar"
 version = "0.0.0"
+dependencies = [
+ "moddil-test-support",
+]
 
 [[package]]
 name = "moddil-interp"
@@ -1119,6 +1125,7 @@ dependencies = [
  "moddil-sema",
  "moddil-sources",
  "moddil-syntax",
+ "moddil-test-support",
  "salsa",
  "serde",
  "serde_json",
@@ -1174,6 +1181,7 @@ version = "0.0.0"
 dependencies = [
  "flate2",
  "moddil-syntax",
+ "moddil-test-support",
  "sha2",
  "tar",
 ]
@@ -1228,6 +1236,7 @@ dependencies = [
  "moddil-project",
  "moddil-sources",
  "moddil-syntax",
+ "moddil-test-support",
  "salsa",
  "serde_json",
 ]
@@ -1242,6 +1251,9 @@ dependencies = [
 [[package]]
 name = "moddil-sources"
 version = "0.0.0"
+dependencies = [
+ "moddil-test-support",
+]
 
 [[package]]
 name = "moddil-syntax"
@@ -1249,9 +1261,14 @@ version = "0.0.0"
 dependencies = [
  "insta",
  "moddil-grammar",
+ "moddil-test-support",
  "unicode-ident",
  "unicode-normalization",
 ]
+
+[[package]]
+name = "moddil-test-support"
+version = "0.0.0"
 
 [[package]]
 name = "moddil-wasm"

@@ -3,31 +3,12 @@
 //! `examples/python/py/check.py`. Skipped where there is no Python 3.11 or later, but not on CI
 //! (`CI` set, as GitHub sets it), where Python and numpy must be there.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
-mod runtime;
+use moddil_test_support::{fresh_dir, python, repo};
 
-/// A Python 3.11 or later: `MODDIL_PYTHON`, `python3` or `python`.
-fn python() -> Option<String> {
-    let candidates = std::env::var("MODDIL_PYTHON")
-        .ok()
-        .into_iter()
-        .chain(["python3".to_string(), "python".to_string()]);
-    for exe in candidates {
-        let ok = Command::new(&exe)
-            .args([
-                "-c",
-                "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)",
-            ])
-            .status()
-            .is_ok_and(|s| s.success());
-        if ok {
-            return Some(exe);
-        }
-    }
-    None
-}
+mod runtime;
 
 #[test]
 fn the_example_builds_installs_and_runs_as_a_python_module() {
@@ -38,16 +19,14 @@ fn the_example_builds_installs_and_runs_as_a_python_module() {
         return;
     };
     runtime::ensure();
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("python");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("a directory");
+    let repo = repo();
+    let dir = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("python"));
     let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
         .args(["build", "--wheel"])
         .arg(repo.join("examples/python"))
         .arg("-o")
         .arg(&dir)
-        .env("MODDIL_PYTHON", &py)
+        .env("MODDIL_PYTHON", py)
         .output()
         .expect("moddil runs");
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -68,7 +47,7 @@ fn the_example_builds_installs_and_runs_as_a_python_module() {
         wheel.display()
     );
     let site = dir.join("site");
-    let pip = Command::new(&py)
+    let pip = Command::new(py)
         .args([
             "-m",
             "pip",
@@ -92,7 +71,7 @@ fn the_example_builds_installs_and_runs_as_a_python_module() {
         String::from_utf8_lossy(&pip.stderr)
     );
     assert!(site.join("stats.pyi").is_file(), "the stubs are installed");
-    let run = Command::new(&py)
+    let run = Command::new(py)
         .arg(repo.join("examples/python/py/check.py"))
         .env("PYTHONPATH", &site)
         .output()

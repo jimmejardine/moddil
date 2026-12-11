@@ -15,5 +15,8 @@ moddil-syntax.workspace = true
 sha2.workspace = true
 tar.workspace = true
 
+[dev-dependencies]
+moddil-test-support.workspace = true
+
 [lints]
 workspace = true

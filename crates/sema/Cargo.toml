@@ -17,5 +17,8 @@ salsa.workspace = true
 la-arena.workspace = true
 serde_json.workspace = true
 
+[dev-dependencies]
+moddil-test-support.workspace = true
+
 [lints]
 workspace = true

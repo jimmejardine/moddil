@@ -115,9 +115,7 @@ mod tests {
 
     /// The `.moddil` files of `reference/2027/<dir>`, each one's text.
     fn files(dir: &str) -> Vec<(String, String)> {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../reference/2027")
-            .join(dir);
+        let dir = moddil_test_support::repo().join("reference/2027").join(dir);
         let mut out = Vec::new();
         for entry in std::fs::read_dir(&dir).expect("the directory") {
             let path = entry.expect("an entry").path();

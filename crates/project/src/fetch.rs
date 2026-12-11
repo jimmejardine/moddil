@@ -173,9 +173,9 @@ mod tests {
 
     #[test]
     fn an_archive_is_fetched_checked_and_unpacked_once() {
-        let dir = std::env::temp_dir().join(format!("moddil-fetch-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("a directory");
+        let dir = moddil_test_support::fresh_dir(
+            std::env::temp_dir().join(format!("moddil-fetch-{}", std::process::id())),
+        );
         let cache = dir.join("cache");
         let source = |u: &str, s: &str, t: &str| source_in(&cache, u, s, t);
         let file = dir.join("lib.tar.gz");

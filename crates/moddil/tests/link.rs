@@ -5,20 +5,17 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use moddil_test_support::{fresh_dir, write};
+
 mod runtime;
 
 /// A fresh directory for the test `name`.
 fn fresh(name: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("link")
-        .join(name);
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("a directory");
-    dir
-}
-
-fn write(at: &Path, text: &str) {
-    std::fs::write(at, text).unwrap_or_else(|e| panic!("writing {}: {e}", at.display()));
+    fresh_dir(
+        Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join("link")
+            .join(name),
+    )
 }
 
 /// A program, in `dir`.
@@ -33,11 +30,11 @@ fn library(dir: &Path) -> PathBuf {
     let project = dir.join("odd");
     std::fs::create_dir_all(project.join("src")).expect("a directory");
     write(
-        &project.join("moddil.toml"),
+        project.join("moddil.toml"),
         "[mod]\nname = \"odd\"\nedition = \"2027\"\n",
     );
     write(
-        &project.join("src/lib.moddil"),
+        project.join("src/lib.moddil"),
         "#[export]\npub fn odd_twice(x: int) -> int {\n    x + x\n}\n",
     );
     project
@@ -85,7 +82,7 @@ fn moddil_without_tools(tools: &Path) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_moddil"));
     if cfg!(windows) {
         for tool in ["link.exe", "lib.exe"] {
-            write(&tools.join(tool), "not a program");
+            write(tools.join(tool), "not a program");
         }
         cmd.env("VCINSTALLDIR", tools)
             .env_remove("VSCMD_ARG_TGT_ARCH");
@@ -122,7 +119,7 @@ fn a_link_whose_tool_does_not_start_leaves_no_file() {
         let out = dir.join("out");
         std::fs::create_dir_all(&out).expect("a directory");
         for name in THEIRS {
-            write(&out.join(name), "theirs");
+            write(out.join(name), "theirs");
         }
         let lib = how.contains(&"--lib");
         let (source, output) = if lib {
@@ -188,7 +185,7 @@ fn a_link_leaves_the_files_beside_its_output() {
             .filter(|&name| kind != "shared" || (name != made && name != archive))
             .collect();
         for name in &theirs {
-            write(&out.join(name), "theirs");
+            write(out.join(name), "theirs");
         }
         let lib = how.contains(&"--lib");
         let (source, output) = if lib {
@@ -279,7 +276,7 @@ fn rust_lld_is_looked_for_under_the_host_rustc_names() {
     let tools = sysroot.join("lib/rustlib").join(host).join("bin");
     std::fs::create_dir_all(&tools).expect("a directory");
     write(
-        &tools.join(format!("rust-lld{}", std::env::consts::EXE_SUFFIX)),
+        tools.join(format!("rust-lld{}", std::env::consts::EXE_SUFFIX)),
         "not a program",
     );
     // A `rustc` that answers `--print sysroot --print host-tuple` with these.

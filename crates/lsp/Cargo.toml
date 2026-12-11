@@ -22,6 +22,7 @@ serde.workspace = true
 salsa.workspace = true
 
 [dev-dependencies]
+moddil-test-support.workspace = true
 lsp-server.workspace = true
 
 [lints]

@@ -8,9 +8,8 @@ use serde_json::{Value, json};
 
 fn file() -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("moddil-lsp-server-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("a temporary directory");
     let path = dir.join("main.moddil");
-    std::fs::write(&path, "fn f() -> int {\n    1\n}\n").expect("the file");
+    moddil_test_support::write(&path, "fn f() -> int {\n    1\n}\n");
     path
 }
 

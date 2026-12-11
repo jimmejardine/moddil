@@ -3,7 +3,7 @@
 //! server down.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::PathBuf;
+use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -141,11 +141,9 @@ fn main() -> int {
 
 #[test]
 fn an_editor_session_over_the_protocol() {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("lsp-session");
-    std::fs::create_dir_all(&dir).expect("a directory");
-    let path = dir.join("session.moddil");
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("lsp-session/session.moddil");
     let broken = FIXED.replace("norm(p)\n}", "norm(p) + true\n}");
-    std::fs::write(&path, &broken).expect("written");
+    moddil_test_support::write(&path, &broken);
     let uri = moddil_lsp_uri(&path);
 
     let mut s = Server::start();
@@ -218,7 +216,7 @@ fn an_editor_session_over_the_protocol() {
 }
 
 /// The URI an editor gives `path`.
-fn moddil_lsp_uri(path: &std::path::Path) -> String {
+fn moddil_lsp_uri(path: &Path) -> String {
     let canonical = std::fs::canonicalize(path).expect("the file exists");
     moddil_lsp::path_uri(&canonical)
 }

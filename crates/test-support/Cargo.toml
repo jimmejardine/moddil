@@ -1,0 +1,12 @@
+[package]
+name = "moddil-test-support"
+description = "What the workspace's tests share: the repository's root, directories to write into, the Moddil sources, the probes for Node, Chrome and Python"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

@@ -19,5 +19,8 @@ moddil-sema.workspace = true
 moddil-syntax.workspace = true
 
 
+[dev-dependencies]
+moddil-test-support.workspace = true
+
 [lints]
 workspace = true

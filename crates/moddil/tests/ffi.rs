@@ -2,8 +2,10 @@
 //! (or, with `--static`, a static one) and its header, and `examples/cabi/c/main.c`, compiled by
 //! the system's C compiler against them, calls every export and checks its result.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
+
+use moddil_test_support::{fresh_dir, repo};
 
 mod runtime;
 
@@ -32,14 +34,12 @@ fn c_calls_the_exports_in_a_static_library() {
 /// Builds `examples/cabi` as a library (shared, or static), and `main.c` against it, and runs it.
 fn c_calls_the_library(static_lib: bool) {
     runtime::ensure();
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(if static_lib {
+    let repo = repo();
+    let dir = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join(if static_lib {
         "cabi-static"
     } else {
         "cabi"
-    });
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("a directory");
+    }));
     let mut build = Command::new(env!("CARGO_BIN_EXE_moddil"));
     build.args(["build", "--lib"]);
     if static_lib {
@@ -136,10 +136,8 @@ fn c_calls_the_library(static_lib: bool) {
 #[test]
 fn a_cmake_library_is_linked_in() {
     runtime::ensure();
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cmake-lib");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("a directory");
+    let repo = repo();
+    let dir = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("cmake-lib"));
     let exe = dir.join(if cfg!(windows) { "area.exe" } else { "area" });
     let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
         .arg("build")
@@ -163,9 +161,8 @@ fn a_cmake_library_is_linked_in() {
 /// the fixture's library, built here by CMake directly, called from a mod that names it.
 #[test]
 fn a_prebuilt_static_library_is_linked_in() {
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("prebuilt");
-    let _ = std::fs::remove_dir_all(&dir);
+    let repo = repo();
+    let dir = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("prebuilt"));
     let build = dir.join("build");
     let cmake = |args: &[&std::ffi::OsStr]| {
         let out = Command::new("cmake").args(args).output();
@@ -258,8 +255,7 @@ fn a_prebuilt_static_library_is_linked_in() {
 /// mod declares but its tests never call does not stop it.
 #[test]
 fn wasm_refuses_only_c_it_reaches() {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("declared-c");
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("declared-c"));
     std::fs::create_dir_all(dir.join("src")).expect("a directory");
     std::fs::write(
         dir.join("moddil.toml"),
@@ -306,8 +302,7 @@ fn wasm_refuses_only_c_it_reaches() {
 /// fails on the fetch once one calls its C.
 #[test]
 fn c_is_fetched_only_when_called() {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("lazy-c");
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("lazy-c"));
     std::fs::create_dir_all(dir.join("src")).expect("a directory");
     std::fs::write(
         dir.join("moddil.toml"),
@@ -360,8 +355,7 @@ fn c_is_fetched_only_when_called() {
 /// the host's is built.
 #[test]
 fn per_target_code_and_c_parts() {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("per-target");
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("per-target"));
     std::fs::create_dir_all(dir.join("src")).expect("a directory");
     std::fs::create_dir_all(dir.join("c")).expect("a directory");
     let write = |p: &str, text: &str| std::fs::write(dir.join(p), text).expect("written");

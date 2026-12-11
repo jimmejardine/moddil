@@ -6,28 +6,7 @@
 //!   grammar's own LL(3) recogniser (`moddil-grammar`); the parser must agree on every one.
 //! - Every tree is lossless, including for every prefix of the samples (truncated input).
 
-use std::path::{Path, PathBuf};
-
-fn grammar_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../reference/grammar")
-}
-
-/// The cases of a corpus file: each whole file after a `// ---` line.
-fn cases(file: &str) -> Vec<String> {
-    let path = grammar_dir().join("tests").join(file);
-    let text = std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-        .replace("\r\n", "\n");
-    let mut cases: Vec<Vec<&str>> = Vec::new();
-    for line in text.lines() {
-        if line == "// ---" {
-            cases.push(Vec::new());
-        } else if let Some(case) = cases.last_mut() {
-            case.push(line);
-        }
-    }
-    cases.into_iter().map(|lines| lines.join("\n")).collect()
-}
+use moddil_test_support::{corpus_cases, repo};
 
 fn lossless(text: &str) -> moddil_syntax::Parse {
     let parse = moddil_syntax::parse(text);
@@ -54,9 +33,9 @@ fn show(failures: &[String], total: usize, what: &str) -> String {
 
 #[test]
 fn valid_cases_parse_without_errors() {
-    let cases: Vec<String> = cases("valid.moddil")
+    let cases: Vec<String> = corpus_cases("valid.moddil")
         .into_iter()
-        .chain(cases("samples.moddil"))
+        .chain(corpus_cases("samples.moddil"))
         .collect();
     assert_eq!(cases.len(), 824);
     let mut failures = Vec::new();
@@ -74,7 +53,7 @@ fn valid_cases_parse_without_errors() {
 
 #[test]
 fn invalid_cases_report_errors() {
-    let cases = cases("invalid.moddil");
+    let cases = corpus_cases("invalid.moddil");
     assert_eq!(cases.len(), 300);
     let accepted: Vec<String> = cases
         .iter()
@@ -95,7 +74,8 @@ const EDIT_PARTS: u64 = 8;
 /// The differential test: the parser and the grammar agree on random edits of the valid corpus.
 #[test]
 fn random_edits() {
-    let source = std::fs::read_to_string(grammar_dir().join("moddil.ebnf")).expect("the grammar");
+    let source =
+        std::fs::read_to_string(repo().join("reference/grammar/moddil.ebnf")).expect("the grammar");
     // 1000 in all by default; CI's grammars step runs many more in release (`MODDIL_EDITS`, the
     // total over the parts), and `MODDIL_SEED` explores other edits.
     let var = |name: &str| std::env::var(name).ok().and_then(|n| n.parse::<u64>().ok());
@@ -139,7 +119,7 @@ fn random_edits() {
 }
 #[test]
 fn every_prefix_of_the_samples_parses_losslessly() {
-    for case in cases("samples.moddil") {
+    for case in corpus_cases("samples.moddil") {
         let mut cut = 0;
         while cut < case.len() {
             lossless(&case[..cut]);
@@ -178,7 +158,7 @@ fn random_text_never_panics_and_stays_lossless() {
 /// does not start with attributes of the file, which only a file's start has.
 #[test]
 fn a_parse_followed_by_another_is_the_parse_of_the_joined_text() {
-    let cases = cases("valid.moddil");
+    let cases = corpus_cases("valid.moddil");
     let mut failures = Vec::new();
     let mut total = 0;
     for pair in cases.windows(2) {

@@ -57,6 +57,7 @@ moddil-gpu = { path = "crates/gpu", version = "0.0.0" }
 moddil-lsp = { path = "crates/lsp", version = "0.0.0" }
 moddil-ffi = { path = "crates/ffi", version = "0.0.0" }
 moddil-py = { path = "crates/py", version = "0.0.0" }
+moddil-test-support = { path = "crates/test-support", version = "0.0.0" }  # dev-only: what the tests share
 
 # External crates (versions checked on crates.io, November 2026).
 salsa = "0.28.5"            # query-based incremental compilation

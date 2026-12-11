@@ -4,28 +4,15 @@
 //! project with `-E 'test(regex::)'`, or one runtime everywhere with `-E 'test(::wasm)'`.
 //! `every_project_has_a_test` catches a project missing from the list.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
-fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-/// Whether Node can run WASM tests: it has JSPI.
-fn node_has_jspi() -> bool {
-    Command::new(std::env::var("MODDIL_NODE").unwrap_or_else(|_| "node".to_string()))
-        .args([
-            "-e",
-            "process.exit(typeof WebAssembly.Suspending === 'function' ? 0 : 1)",
-        ])
-        .status()
-        .is_ok_and(|s| s.success())
-}
+use moddil_test_support::{node_with_jspi, repo};
 
 /// Runs the tests of the project at `dir` (from the repository's root) the way `how` says (no
 /// flag: natively): they all pass, at least one of them, and none falls back to the interpreter.
 fn passes(dir: &str, how: Option<&str>) {
-    if how == Some("--wasm") && !node_has_jspi() {
+    if how == Some("--wasm") && node_with_jspi().is_none() {
         eprintln!("skipped: no Node with JSPI");
         return;
     }

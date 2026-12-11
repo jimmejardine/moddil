@@ -864,7 +864,7 @@ fn an_attribute_without_a_wrapper_is_reported_once() {
 /// left out of the list in `collect`.
 #[test]
 fn the_prelude_is_every_file_of_its_directory() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../reference/2027/prelude");
+    let dir = moddil_test_support::repo().join("reference/2027/prelude");
     let prelude = &collect::PRELUDE[..collect::CORE_START];
     let mut total = 0;
     for entry in std::fs::read_dir(&dir).expect("the prelude's directory") {

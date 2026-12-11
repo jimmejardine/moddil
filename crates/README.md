@@ -53,6 +53,7 @@ python tools/ci.py --wsl       # the same steps in WSL (Linux); --all runs both
 | [`rt-wasm/`](rt-wasm/README.md) | `moddil-rt-wasm` | `moddil-rt` built for wasm32: the runtime a WASM module shares its memory with |
 | [`project/`](project/README.md) | `moddil-project` | Reads a program from disk: the manifest, the module tree, dependencies by path |
 | [`moddil/`](moddil/README.md) | `moddil` | The `moddil` command |
+| [`test-support/`](test-support/src/lib.rs) | `moddil-test-support` | What the crates' tests share, a dev-dependency only: the repository's root, directories and files to write into, the walk over `.moddil` files, the grammar corpus's cases, and the probes for Node with JSPI, Chrome and Python (each asked once a process). It depends on no crate of the workspace, so every crate's tests can take it |
 
 ## Rules
 

@@ -1,16 +1,17 @@
 use std::fs;
 use std::path::PathBuf;
 
+use moddil_test_support::{fresh_dir, write};
+
 use super::*;
 
 /// A fresh directory holding `files` (path and text).
 fn tree(name: &str, files: &[(&str, &str)]) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("moddil-project-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
+    let dir = fresh_dir(
+        std::env::temp_dir().join(format!("moddil-project-{name}-{}", std::process::id())),
+    );
     for (p, text) in files {
-        let path = dir.join(p);
-        fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
-        fs::write(path, text).expect("written");
+        write(dir.join(p), text);
     }
     dir
 }

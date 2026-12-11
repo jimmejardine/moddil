@@ -249,9 +249,9 @@ mod tests {
     }
 
     fn repo_file(path: &str) -> String {
-        let full = format!("{}/../../{path}", env!("CARGO_MANIFEST_DIR"));
+        let full = moddil_test_support::repo().join(path);
         std::fs::read_to_string(&full)
-            .unwrap_or_else(|e| panic!("{full}: {e}"))
+            .unwrap_or_else(|e| panic!("{}: {e}", full.display()))
             .replace("\r\n", "\n")
     }
 

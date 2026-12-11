@@ -9,6 +9,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
+use moddil_test_support::{chrome, node_with_jspi, repo};
+
 /// Uses a task (so JSPI), recursion, the log and an exit code.
 const PROGRAM: &str = "\
 fn fib(n: int) -> int { if n < 2 { n } else { fib(n - 1) + fib(n - 2) } }
@@ -52,23 +54,10 @@ fn built(name: &str, text: &str) -> PathBuf {
     glue
 }
 
-/// Node, if it has JSPI (Node 26).
-fn node() -> Option<String> {
-    let node = std::env::var("MODDIL_NODE").unwrap_or_else(|_| "node".to_string());
-    let out = Command::new(&node)
-        .args([
-            "-e",
-            "process.exit(typeof WebAssembly.Suspending === 'function' ? 0 : 1)",
-        ])
-        .output()
-        .ok()?;
-    out.status.success().then_some(node)
-}
-
 #[test]
 fn a_built_program_runs_in_node() {
     let glue = built("hello", PROGRAM);
-    let Some(node) = node() else {
+    let Some(node) = node_with_jspi() else {
         eprintln!("skipped: no Node with JSPI");
         return;
     };
@@ -84,7 +73,7 @@ fn a_built_program_reports_a_trap_in_node() {
         "boom",
         "fn main() { let v = Vec::from_array([1, 2]); let i = 5; let x = v[i]; }\n",
     );
-    let Some(node) = node() else {
+    let Some(node) = node_with_jspi() else {
         eprintln!("skipped: no Node with JSPI");
         return;
     };
@@ -93,36 +82,6 @@ fn a_built_program_reports_a_trap_in_node() {
     assert_eq!(out.status.code(), Some(70), "{stderr}");
     assert!(stderr.contains("trap: index out of bounds"), "{stderr}");
     assert!(stderr.contains("boom.moddil:1:"), "{stderr}");
-}
-
-/// Chrome, Chromium or Edge, from `MODDIL_CHROME`, the path, or their usual places.
-fn chrome() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("MODDIL_CHROME") {
-        return Some(PathBuf::from(p));
-    }
-    for name in [
-        "google-chrome",
-        "google-chrome-stable",
-        "chromium",
-        "chromium-browser",
-        "chrome",
-    ] {
-        if Command::new(name)
-            .arg("--version")
-            .output()
-            .is_ok_and(|o| o.status.success())
-        {
-            return Some(PathBuf::from(name));
-        }
-    }
-    [
-        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    ]
-    .iter()
-    .map(PathBuf::from)
-    .find(|p| p.exists())
 }
 
 /// Appended to the served `.html` page: once the program has set `data-exit`, it posts the page's
@@ -265,7 +224,7 @@ fn the_mandelbulb_flies_on_webgpu_in_a_browser() {
         .join("web")
         .join("flight");
     std::fs::create_dir_all(&dir).expect("a temporary directory");
-    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/mandelbulb/web");
+    let example = repo().join("examples/mandelbulb/web");
     let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
         .args(["build", "--wasm"])
         .arg(&example)

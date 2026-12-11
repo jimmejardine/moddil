@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use moddil_native::layout::{Layouts, NATIVE_WORD, Shape};
 use moddil_sema::{Database, ModInfo, Program, ProgramFile, SourceFile, Ty};
+use moddil_test_support::repo;
 
 fn program(db: &Database, path: &Path) -> Program {
     let project = moddil_project::load(path).expect("the example loads");
@@ -59,7 +60,7 @@ fn wgsl(root: &Path, name: &str) -> String {
 
 #[test]
 fn the_mandelbulb_kernel_lowers_to_valid_wgsl() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/mandelbulb/web");
+    let root = repo().join("examples/mandelbulb/web");
     let wgsl = wgsl(&root, "render");
     // A workgroup per tile, a thread per pixel.
     assert!(wgsl.contains("@compute @workgroup_size(8, 8, 1)"), "{wgsl}");
@@ -103,7 +104,7 @@ pub fn k(p: &P, out: &mut Tile) {
 fn kernel_mod(name: &str, source: &str) -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("gpu-{name}"));
     std::fs::create_dir_all(dir.join("src")).expect("a directory");
-    let mods = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/gpu");
+    let mods = repo().join("mods/gpu");
     let mods = std::fs::canonicalize(mods).expect("mods/gpu");
     let mods = mods.to_string_lossy().replace('\\', "/");
     let mods = mods.strip_prefix("//?/").unwrap_or(&mods);
@@ -203,7 +204,7 @@ fn a_program_s_method_named_as_one_the_gpu_has_is_the_program_s() {
 
 #[test]
 fn a_kernel_with_arrays_and_slices_lowers_to_valid_wgsl() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/gpu/tests");
+    let root = repo().join("mods/gpu/tests");
     let wgsl = wgsl(&root, "bands");
     // Its own array, the parameters' array, and the slices of it a helper is given.
     assert!(
@@ -220,7 +221,7 @@ fn a_kernel_with_arrays_and_slices_lowers_to_valid_wgsl() {
 
 #[test]
 fn a_kernel_s_workgroup_is_its_tile() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/gpu/tests");
+    let root = repo().join("mods/gpu/tests");
     let wgsl = wgsl(&root, "stripes");
     assert!(
         wgsl.contains("@compute @workgroup_size(16, 4, 1)"),

@@ -1,7 +1,7 @@
 //! The language server's answers (`moddil-lsp`'s `Analysis`), over a small program written to a
 //! file of its own.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use moddil_lsp::{Analysis, CompletionKind, HintKind};
 
@@ -39,12 +39,11 @@ test \"points\" {
 
 /// `text` written as `name.moddil` in a directory of its own, and an analysis of it.
 fn open(name: &str, text: &str) -> (Analysis, PathBuf) {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join("lsp")
-        .join(name);
-    std::fs::create_dir_all(&dir).expect("a directory");
-    let path = dir.join(format!("{name}.moddil"));
-    std::fs::write(&path, text).expect("written");
+        .join(name)
+        .join(format!("{name}.moddil"));
+    moddil_test_support::write(&path, text);
     let mut a = Analysis::new();
     assert!(a.set_text(&path, text), "the file is a program");
     (a, path)

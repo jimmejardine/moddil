@@ -1,16 +1,18 @@
 //! Runs the `moddil` binary on small files: `check`, `run` and `test`, with their exit codes.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+
+use moddil_test_support::{fresh_dir, node_with_jspi, repo, write};
 
 mod runtime;
 
-/// Writes `text` to a file named `name` in a fresh directory under the target directory.
+/// Writes `text` to a file named `name` in the tests' directory under the target directory.
 fn file(name: &str, text: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli");
-    std::fs::create_dir_all(&dir).expect("a temporary directory");
-    let path = dir.join(name);
-    std::fs::write(&path, text).expect("written");
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("cli")
+        .join(name);
+    write(&path, text);
     path
 }
 
@@ -295,7 +297,7 @@ fn run_exits_with_mains_exit_code() {
 #[test]
 fn a_main_with_root_capabilities_runs_and_builds() {
     runtime::ensure();
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance/2027/main/roots");
+    let dir = repo().join("conformance/2027/main/roots");
     for how in [&["run"][..], &["run", "--interp"], &["run", "--wasm"]] {
         let out = moddil(how, &dir);
         assert!(
@@ -331,16 +333,16 @@ fn a_main_with_root_capabilities_runs_and_builds() {
 /// its own (`os.file.1`).
 #[test]
 fn a_main_reads_and_writes_files_through_fs_root() {
-    let project =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance/2027/main/files");
+    let project = repo().join("conformance/2027/main/files");
     for (k, how) in [&["run"][..], &["run", "--interp"], &["run", "--wasm"]]
         .into_iter()
         .enumerate()
     {
-        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-            .join("cli")
-            .join(format!("files-{k}"));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = fresh_dir(
+            Path::new(env!("CARGO_TARGET_TMPDIR"))
+                .join("cli")
+                .join(format!("files-{k}")),
+        );
         std::fs::create_dir_all(dir.join("out")).expect("a temporary directory");
         let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
             .args(how)
@@ -398,10 +400,11 @@ fn a_test_takes_a_root_capability() {
         .into_iter()
         .enumerate()
     {
-        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-            .join("cli")
-            .join(format!("caps-{k}"));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = fresh_dir(
+            Path::new(env!("CARGO_TARGET_TMPDIR"))
+                .join("cli")
+                .join(format!("caps-{k}")),
+        );
         std::fs::create_dir_all(dir.join("data")).expect("a temporary directory");
         let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
             .args(how)
@@ -488,7 +491,7 @@ fn free_port() -> u16 {
 /// and stops at a `stop` line on standard input, exiting with 0.
 fn the_tour_serves(how: &[&str]) {
     use std::io::Write;
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tour/shorty");
+    let dir = repo().join("tour/shorty");
     let port = free_port();
     let mut child = Command::new(env!("CARGO_BIN_EXE_moddil"))
         .arg("run")
@@ -573,14 +576,7 @@ fn the_tour_serves_on_the_interpreter() {
 
 #[test]
 fn the_tour_serves_as_wasm() {
-    let jspi = Command::new(std::env::var("MODDIL_NODE").unwrap_or_else(|_| "node".to_string()))
-        .args([
-            "-e",
-            "process.exit(typeof WebAssembly.Suspending === 'function' ? 0 : 1)",
-        ])
-        .status()
-        .is_ok_and(|s| s.success());
-    if jspi {
+    if node_with_jspi().is_some() {
         the_tour_serves(&["--wasm"]);
     }
 }
@@ -836,8 +832,7 @@ pub fn twice(x: int) -> int {
 fn hidden() {}
 ",
     );
-    let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-doc");
-    let _ = std::fs::remove_dir_all(&out);
+    let out = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-doc"));
     let run = Command::new(env!("CARGO_BIN_EXE_moddil"))
         .args(["doc", "-o"])
         .arg(&out)
@@ -895,10 +890,9 @@ fn explain_prints_an_items_expansion() {
 /// `check`, until `moddil contracts` records it again (`dist.contract.1`).
 #[test]
 fn contracts_are_recorded_and_checked() {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-contracts");
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-contracts"));
     std::fs::create_dir_all(dir.join("src")).expect("a directory");
-    let mods = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../mods");
+    let mods = repo().join("mods");
     let mods = mods.display().to_string().replace('\\', "/");
     std::fs::write(
         dir.join("moddil.toml"),
@@ -957,10 +951,9 @@ fn contracts_are_recorded_and_checked() {
 /// process and in two, the second calling the first over HTTP. The program is `tests/split`.
 #[test]
 fn a_topology_runs_components_in_processes() {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-topology");
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-topology"));
     std::fs::create_dir_all(dir.join("src")).expect("a directory");
-    let mods = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../mods");
+    let mods = repo().join("mods");
     let mods = mods.display().to_string().replace('\\', "/");
     let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).expect("written");
     write(
@@ -1017,8 +1010,7 @@ fn a_topology_runs_components_in_processes() {
 /// dependency that now uses `ffi` and has C code, until the lock records it (`mod.caps.2`).
 #[test]
 fn audit_flags_a_dependency_that_now_uses_ffi() {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-audit");
-    let _ = std::fs::remove_dir_all(&root);
+    let root = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-audit"));
     let (app, lib) = (root.join("app"), root.join("lib"));
     for d in [&app, &lib] {
         std::fs::create_dir_all(d.join("src")).expect("a directory");

@@ -13,6 +13,7 @@ publish.workspace = true
 moddil-syntax.workspace = true
 
 [dev-dependencies]
+moddil-test-support.workspace = true
 insta.workspace = true
 
 [lints]
