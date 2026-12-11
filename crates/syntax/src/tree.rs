@@ -300,12 +300,14 @@ impl SyntaxNode {
 
     /// The node and every node inside it, in preorder.
     pub fn descendants(&self) -> Vec<SyntaxNode> {
-        let mut out = vec![self.clone()];
-        let mut i = 0;
-        while i < out.len() {
-            let children: Vec<SyntaxNode> = out[i].children().collect();
-            out.splice(i + 1..i + 1, children);
-            i += 1;
+        let mut out = Vec::new();
+        // The nodes still to visit, the next one last: a node's children wait in reverse.
+        let mut waiting = vec![self.clone()];
+        while let Some(node) = waiting.pop() {
+            let first = waiting.len();
+            waiting.extend(node.children());
+            waiting[first..].reverse();
+            out.push(node);
         }
         out
     }
@@ -409,5 +411,32 @@ impl fmt::Debug for SyntaxToken {
             self.text_range(),
             self.text()
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::SyntaxKind as K;
+
+    #[test]
+    fn descendants_are_in_preorder() {
+        let root =
+            crate::parse("fn f(a: int) -> int { g(a, 1) + 2 }\nstruct S { x: int }\n").syntax();
+        let nodes = root.descendants();
+        // Each node comes before the nodes inside it, and siblings in the order of the text:
+        // the order a recursive walk gives.
+        fn walk(n: &super::SyntaxNode, out: &mut Vec<(K, crate::TextRange)>) {
+            out.push((n.kind(), n.text_range()));
+            for c in n.children() {
+                walk(&c, out);
+            }
+        }
+        let mut expected = Vec::new();
+        walk(&root, &mut expected);
+        let found: Vec<_> = nodes.iter().map(|n| (n.kind(), n.text_range())).collect();
+        assert_eq!(found, expected);
+        assert_eq!(found[0].0, K::SOURCE_FILE);
+        assert_eq!(found[1].0, K::FN_ITEM);
+        assert_eq!(found.last().map(|(k, _)| *k), Some(K::PATH_SEGMENT));
     }
 }
