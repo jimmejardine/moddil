@@ -197,15 +197,10 @@ impl ItemTree {
                 Some(d) => d,
                 // The prelude belongs to no mod, and names `core` as every mod does.
                 None => match mod_def.map_or_else(
-                    || {
-                        self.mods
-                            .iter()
-                            .rev()
-                            .find(|m| m.name == "core" && name == "core")
-                    },
-                    |m| m.deps.get(name).map(|&d| &self.mods[d as usize]),
+                    || self.core_mod().filter(|_| name == "core"),
+                    |m| m.deps.get(name).copied(),
                 ) {
-                    Some(d) => Def::Module(d.root),
+                    Some(d) => Def::Module(self.mods[d as usize].root),
                     None => return Err(PathError::Unresolved(0)),
                 },
             },

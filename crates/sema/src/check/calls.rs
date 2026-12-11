@@ -705,8 +705,7 @@ impl Checker<'_> {
         if self.items.fns[pick.func as usize].name == "spawn"
             && let Container::Impl(k) = self.items.fns[pick.func as usize].container
             && let Some(a) = self.items.impls[k as usize].self_ty.adt()
-            && self.items.adts[a as usize].name == "Scope"
-            && self.items.adts[a as usize].src == crate::items::Src::Prelude
+            && self.items.lang("Scope") == Some(a)
             && let Some(&f) = args.first()
         {
             self.spawns.push((e, receiver, f));
@@ -870,7 +869,7 @@ fn secret_in(items: &crate::items::ItemTree, t: &Ty, seen: &mut Vec<u32>) -> boo
     match t {
         Ty::Adt(a, _, args) => {
             let adt = &items.adts[*a as usize];
-            if adt.name == "Secret" && adt.src == crate::items::Src::Prelude {
+            if items.lang("Secret") == Some(*a) {
                 return true;
             }
             if args.iter().any(|x| secret_in(items, x, seen)) {

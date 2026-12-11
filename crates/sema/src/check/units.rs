@@ -870,17 +870,7 @@ impl Checker<'_> {
 
     /// The prelude's `Round`, as a type.
     fn round_ty(&self) -> Ty {
-        self.items
-            .modules
-            .first()
-            .and_then(|m| m.items.get("Round"))
-            .and_then(|x| match x.def {
-                crate::items::Def::Adt(a) => {
-                    Some(self.items.adts[a as usize].ty_with(a, Vec::new()))
-                }
-                _ => None,
-            })
-            .unwrap_or(Ty::Error)
+        self.prelude_adt("Round", Vec::new())
     }
 
     /// Infers `args`, which a call takes none of (E0202 if there are some).
@@ -924,15 +914,10 @@ impl Checker<'_> {
 impl Checker<'_> {
     /// The prelude's struct or enum `name`, with type arguments `args`.
     fn prelude_adt(&self, name: &str, args: Vec<Ty>) -> Ty {
-        self.items
-            .modules
-            .first()
-            .and_then(|m| m.items.get(name))
-            .and_then(|x| match x.def {
-                crate::items::Def::Adt(a) => Some(self.items.adts[a as usize].ty_with(a, args)),
-                _ => None,
-            })
-            .unwrap_or(Ty::Error)
+        match self.items.lang(name) {
+            Some(a) => self.items.adts[a as usize].ty_with(a, args),
+            None => Ty::Error,
+        }
     }
 
     /// `s.parse_quantity::<f64[m]>()` on a `&str` (`unit.parse.1`): the text as a quantity of

@@ -11,10 +11,10 @@
 //! methods for the two parts, which each impl fills in from its own method.
 
 use moddil_sema::hir::{ExprId, ExprKind, SelectArm};
-use moddil_sema::{Callee, Container, Src, Ty};
+use moddil_sema::{Callee, Container, Ty};
 
 use super::Builder;
-use crate::{BinOp, BlockId, Const, Local, Operand, Place, Rvalue, Terminator};
+use crate::{BinOp, BlockId, Const, Local, Operand, Place, RuntimeOp, Rvalue, TaskOp, Terminator};
 
 /// What `__select` is told of one arm: what kind of operation, on which handle, with which
 /// value to send, and where its result, error and failure go.
@@ -96,13 +96,13 @@ impl Builder<'_> {
             (Callee::Trait { .. }, Some(fns)) => Some(fns),
             _ => None,
         };
-        let kind = match (owner_name(self.items, func), sig.name.as_str()) {
+        let kind = match crate::runtime_op(self.items, func) {
             _ if through_bound.is_some() => 5,
             _ if sig.selectable && self.selectables.contains_key(&func) => 5,
             _ if sig.selectable => 4,
-            ("Receiver", "recv") => 0,
-            ("Sender", "send") => 1,
-            ("Task", "join") => 2,
+            Some(RuntimeOp::Task(TaskOp::Recv)) => 0,
+            Some(RuntimeOp::Task(TaskOp::Send)) => 1,
+            Some(RuntimeOp::Task(TaskOp::Join)) => 2,
             _ => 3,
         };
         let (handle, handle_ty, rest) = if let Some(parts) = through_bound {
@@ -433,23 +433,6 @@ impl Builder<'_> {
 
     /// The prelude's free function `name`.
     pub(super) fn prelude_fn(&self, name: &str) -> u32 {
-        self.items
-            .fns
-            .iter()
-            .position(|f| {
-                f.src == Src::Prelude && f.name == name && matches!(f.container, Container::Free)
-            })
-            .expect("a prelude function") as u32
-    }
-}
-
-/// The name of the type whose impl function `f` is in, or `""` for a free function.
-fn owner_name(items: &moddil_sema::ItemTree, f: u32) -> &str {
-    match items.fns[f as usize].container {
-        Container::Impl(k) => match &items.impls[k as usize].self_ty {
-            Ty::Adt(a, ..) => items.adts[*a as usize].name.as_str(),
-            _ => "",
-        },
-        _ => "",
+        self.items.prelude_fn(name).expect("a prelude function")
     }
 }

@@ -1,6 +1,6 @@
 //! Values, and the pointers borrows hold.
 
-use moddil_sema::{ItemTree, Shape, Src, Ty};
+use moddil_sema::{ItemTree, Shape, Ty};
 
 /// A value.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -147,17 +147,12 @@ impl Value {
                 format!("[{}]", xs.join(", "))
             }
             // A `String` is shown as its text, in quotes.
-            Value::Adt { adt, .. }
-                if items.adts[*adt as usize].src == Src::Prelude
-                    && items.adts[*adt as usize].name == "String" =>
-            {
+            Value::Adt { adt, .. } if items.lang("String") == Some(*adt) => {
                 format!("{:?}", string_text(items, self).unwrap_or_default())
             }
             // A `Vec` is shown as the literal that makes one.
             Value::Adt { adt, fields, .. }
-                if items.adts[*adt as usize].src == Src::Prelude
-                    && items.adts[*adt as usize].name == "Vec"
-                    && fields.len() == 1 =>
+                if items.lang("Vec") == Some(*adt) && fields.len() == 1 =>
             {
                 fields[0].render(items)
             }
@@ -202,11 +197,7 @@ impl Value {
 
 /// The prelude's struct or enum `name`.
 fn prelude_adt(items: &ItemTree, name: &str) -> u32 {
-    items
-        .adts
-        .iter()
-        .position(|a| a.src == Src::Prelude && a.name == name)
-        .expect("a prelude type") as u32
+    items.lang(name).expect("a prelude type")
 }
 
 /// The text of a prelude `String` value (`text.string.inline.1`): its bytes, inline or on the

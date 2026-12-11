@@ -2,7 +2,7 @@
 //! closure for the pixel of the tile this thread draws.
 
 use moddil_mir::Operand;
-use moddil_sema::{Item, Solver, Src, TraitRef, Ty};
+use moddil_sema::{Def, Item, Solver, TraitRef, Ty};
 use naga::{BinaryOperator, Expression, Handle, ScalarKind};
 
 use super::FnLowering;
@@ -62,11 +62,9 @@ impl FnLowering<'_, '_, '_> {
         pixel: &Ty,
     ) -> Result<Handle<Expression>, String> {
         let items = self.l.items;
-        let t = items
-            .traits
-            .iter()
-            .position(|t| t.name == "Pixel" && t.src == Src::Prelude)
-            .ok_or("`core::gpu::Pixel`")? as u32;
+        let Some(Def::Trait(t)) = items.core_item("gpu", "Pixel") else {
+            return Err("`core::gpu::Pixel`".to_string());
+        };
         let func = items
             .fns
             .iter()

@@ -6,7 +6,7 @@ use cranelift_codegen::ir::{self, InstBuilder, types};
 use cranelift_module::Module;
 use moddil_mir::{Operand, Place, TrapClass};
 use moddil_rt::RtFn;
-use moddil_sema::{Num, Src, Ty};
+use moddil_sema::{Num, Ty};
 use moddil_syntax::TextRange;
 
 use super::call::Run;
@@ -34,13 +34,11 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             return self.runtime_op(op, targs, args, d, range, catch);
         }
         let sig = &items.fns[f as usize];
-        if sig.src == Src::Prelude && items.modules[sig.module as usize].path == ["ffi"] {
+        let module = items.core_module(sig.module);
+        if module == Some("ffi") {
             return self.ffi(sig.name.as_str(), targs, args, d);
         }
-        if sig.src == Src::Prelude
-            && items.modules[sig.module as usize].path == ["ptr"]
-            && sig.name != "cast_mut"
-        {
+        if module == Some("ptr") && sig.name != "cast_mut" {
             return self.ptr_op(sig.name.as_str(), targs, args, d);
         }
         let self_ty = match sig.container {
@@ -67,10 +65,9 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         }
         // `Simd` and `Mask` (`simd.*`).
         if let Ty::Adt(a, ..) = &self_ty
-            && items.adts[*a as usize].src == Src::Prelude
-            && matches!(items.adts[*a as usize].name.as_str(), "Simd" | "Mask")
+            && let mask = items.lang("Mask") == Some(*a)
+            && (mask || items.lang("Simd") == Some(*a))
         {
-            let mask = items.adts[*a as usize].name == "Mask";
             return self.simd(name, mask, targs, args, d, range);
         }
         let out = match (&self_ty, name) {
@@ -91,7 +88,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             (Ty::Int, _) => self.int_intrinsic(name, args)?,
             (Ty::Unit, _) => self.mem_intrinsic(name, targs, args, d)?,
             (Ty::Adt(a, ..), "stderr_debug" | "stderr_info" | "stderr_warn" | "stderr_error")
-                if items.adts[*a as usize].name == "Log" =>
+                if items.lang("Log") == Some(*a) =>
             {
                 self.log(&name["stderr_".len()..], args, range)?
             }

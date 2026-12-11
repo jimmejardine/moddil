@@ -25,7 +25,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         d: &PlaceRef,
     ) -> Result<bool, String> {
         let sig = &self.c.items.fns[f as usize];
-        if sig.src != Src::Prelude || self.c.items.modules[sig.module as usize].path != ["atomic"] {
+        if self.c.items.core_module(sig.module) != Some("atomic") {
             return Ok(false);
         }
         let name = sig.name.as_str();

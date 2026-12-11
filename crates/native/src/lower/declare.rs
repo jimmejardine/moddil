@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use cranelift_module::{DataDescription, DataId, FuncId, Module};
 use moddil_mir::{Body, Operand, Terminator};
-use moddil_sema::{ClosureTy, Item, Owner, Solver, Src, Ty};
+use moddil_sema::{ClosureTy, Item, Owner, Solver, Ty};
 
 use super::Compiler;
 
@@ -127,10 +127,8 @@ impl<M: Module> Compiler<'_, M> {
     pub(super) fn prelude_ty(&self, name: &str) -> Result<Ty, String> {
         let a = self
             .items
-            .adts
-            .iter()
-            .position(|d| d.src == Src::Prelude && d.name == name)
+            .lang(name)
             .ok_or_else(|| format!("the prelude's `{name}`"))?;
-        Ok(Ty::Adt(a as u32, name.into(), Arc::from([])))
+        Ok(Ty::Adt(a, name.into(), Arc::from([])))
     }
 }

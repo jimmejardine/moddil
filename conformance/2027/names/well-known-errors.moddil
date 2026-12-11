@@ -1,0 +1,86 @@
+// covers: prelude.1
+// What the language does for the prelude's `Box`, `Option`, `Result`, `Range`, `Vec` and
+// `String`, it does not do for a program's own types of those names.
+
+trait Shape {
+    fn area(&self) -> int;
+}
+
+struct Box<T> {
+    value: T,
+}
+
+struct Rc<T> {
+    value: T,
+}
+
+enum Option<T> {
+    Some(T),
+    None,
+}
+
+enum Result<T, E> {
+    Ok(T),
+    Err(E),
+}
+
+struct Range {
+    start: int,
+    end: int,
+}
+
+struct Vec {
+    n: int,
+}
+
+struct String {
+    n: int,
+}
+
+struct Odd(int);
+
+// Only the prelude's `Box`, `Rc` and `Weak` hold a `dyn` value.
+fn boxed(b: &Box<dyn Shape>) -> int {  //~ E0605
+    0
+}
+
+fn shared(b: &Rc<dyn Shape>) -> int {  //~ E0605
+    0
+}
+
+// `?` passes on the prelude's `Option` and `Result`.
+fn unwrapped(o: Option<int>) -> int {
+    let n = try { o? + 1 };  //~ E0504
+    0
+}
+
+fn checked(r: Result<int, Odd>) -> int with fail(Odd) {
+    r?  //~ E0504
+}
+
+// A loop is over the prelude's `IntoIterator`.
+fn looped(r: Range) -> int {
+    let mut total = 0;
+    for i in r {  //~ E0402 E0402
+        total += 1;
+    }
+    total
+}
+
+// Indexing is the prelude's `Index`, and a format is its `Display`.
+fn indexed(v: &Vec) -> int {
+    v[0]  //~ E0205
+}
+
+fn shown(s: &String) -> int {
+    fmt"{s}".len()  //~ E0402
+}
+
+// A literal makes the prelude's `String` and an array, not this module's types.
+fn literal() -> String {
+    "text".to_string()  //~ E0201
+}
+
+fn listed() -> Vec {
+    [1, 2, 3]  //~ E0201
+}

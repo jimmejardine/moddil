@@ -89,25 +89,24 @@ impl Machine<'_> {
             return;
         };
         let id = id_of(v);
-        match items.adts[*a as usize].name.as_str() {
+        let is = |name: &str| items.lang(name) == Some(*a);
+        let (task, sender, receiver) = (is("Task"), is("Sender"), is("Receiver"));
+        if task {
             // The interpreter drops values itself, so the scheduler gives none back.
-            "Task" => {
-                self.sched.detach(id);
-            }
-            "Sender" => self.sched.drop_sender(id),
+            self.sched.detach(id);
+        } else if sender {
+            self.sched.drop_sender(id);
+        } else if receiver {
             // What the channel holds is dropped, its destructors first (`task.channel.2`).
-            "Receiver" => {
-                let left = self.sched.drop_receiver(id);
-                if let Some(t) = type_args.first() {
-                    let t = self.concrete(t);
-                    let calls: Vec<_> = left
-                        .into_iter()
-                        .flat_map(|x| self.dispatch.drop_glue(x, &t, true))
-                        .collect();
-                    self.stack.drops_first(calls);
-                }
+            let left = self.sched.drop_receiver(id);
+            if let Some(t) = type_args.first() {
+                let t = self.concrete(t);
+                let calls: Vec<_> = left
+                    .into_iter()
+                    .flat_map(|x| self.dispatch.drop_glue(x, &t, true))
+                    .collect();
+                self.stack.drops_first(calls);
             }
-            _ => {}
         }
     }
 

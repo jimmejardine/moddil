@@ -50,8 +50,10 @@ which say whether a closure holds for every item, or some. `replace(&mut x, v)` 
 `x` and gives back what was there; `swap(&mut a, &mut b)` exchanges two values. The built-in
 `core` mod's `collections` module holds the maps and sets (**coll.core.1**). Every module sees them, and
 `Option`'s and `Result`'s variants, without importing them; an item or import of the module with the
-same name shadows them ([Modules](modules.md)). The operators, `?` and `try` use the prelude's traits
-and types whatever the module calls its own.
+same name shadows them ([Modules](modules.md)). The operators, `?`, `try`, loops, literals, formats
+and destructors use the prelude's traits and types whatever the module calls its own; and an item of
+a program named as one of the prelude's or `core`'s is not that one, so nothing the language does for
+the prelude's `Box`, `Vec`, `Option` or `Drop` does it do for a type or trait of that name.
 
 **prelude.option.1** `enum Option<T> { None, Some(T) }` is an optional value. Its variants are
 named on their own: `Some(3)`, `None` (and also `Option::Some`). Its methods `is_some`, `is_none`

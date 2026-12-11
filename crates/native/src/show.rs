@@ -178,14 +178,14 @@ impl<'a> Show<'a> {
             },
             // A `String` is shown as its text, in quotes; a `Vec` as the literal that makes one.
             Ty::Adt(a, ..)
-                if items.adts[*a as usize].src == moddil_sema::Src::Prelude
-                    && matches!(items.adts[*a as usize].name.as_str(), "String" | "Vec") =>
+                if let vec = items.lang("Vec") == Some(*a)
+                    && (vec || items.lang("String") == Some(*a)) =>
             {
                 let Shape::Fields(fs) = &l.shape else {
                     return Node::Opaque(ty.to_string());
                 };
                 let (offset, inner) = fs[0].clone();
-                if items.adts[*a as usize].name == "Vec" {
+                if vec {
                     return Node::Vec {
                         offset,
                         buf: self.describe(&inner),

@@ -750,13 +750,7 @@ impl<'a> Solver<'a> {
             // A quantity has the traits of its base that do not change a value's unit
             // (`unit.trait.1`): copied, compared, hashed and shown as its base is.
             // Other traits come from impls on quantity types (`unit.impl.1`), as any type's.
-            Ty::Quantity(b, u)
-                if {
-                    let t = &self.tree.traits[tr as usize];
-                    t.src == crate::items::Src::Prelude
-                        && UNIT_TRANSPARENT.contains(&t.name.as_str())
-                } =>
-            {
+            Ty::Quantity(b, u) if UNIT_TRANSPARENT.iter().any(|name| self.is_lang(tr, name)) => {
                 let mut args = Vec::new();
                 for a in trait_ref.args.iter() {
                     match self.norm(a) {

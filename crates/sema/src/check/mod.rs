@@ -863,14 +863,9 @@ impl<'a> Checker<'a> {
         let received = match &chan {
             Ty::Closure(c) => match self.norm(&c.ret) {
                 Ty::Ref(_, r) => match self.norm(&r) {
-                    Ty::Adt(a, _, args)
-                        if items.adts[a as usize].src == crate::items::Src::Prelude
-                            && items.adts[a as usize].name == "Receiver" =>
-                    {
-                        items
-                            .lang("Option")
-                            .map(|o| items.adts[o as usize].ty_with(o, args.to_vec()))
-                    }
+                    Ty::Adt(a, _, args) if items.lang("Receiver") == Some(a) => items
+                        .lang("Option")
+                        .map(|o| items.adts[o as usize].ty_with(o, args.to_vec())),
                     _ => None,
                 },
                 _ => None,

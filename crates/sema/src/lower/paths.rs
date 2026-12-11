@@ -407,15 +407,9 @@ impl Lowerer<'_> {
     /// A function of the `core` mod's `os` module is named only in a mod whose manifest lists
     /// the `os` capability (`os.cap.1`).
     fn check_os(&mut self, func: u32, range: TextRange) {
-        let m = &self.items.modules[self.items.fns[func as usize].module as usize];
+        let module = self.items.core_module(self.items.fns[func as usize].module);
         // `core::ffi` only with the `ffi` capability (`ffi.core.1`, `mod.caps.2`).
-        if m.path == ["ffi"]
-            && self
-                .items
-                .mods
-                .get(m.mod_ as usize)
-                .is_some_and(|d| d.name == "core")
-        {
+        if module == Some("ffi") {
             let here = &self.items.modules[self.types.module as usize];
             if !self
                 .items
@@ -432,13 +426,7 @@ impl Lowerer<'_> {
             }
             return;
         }
-        let in_os = (m.path == ["os"] || m.path == ["gpu"])
-            && self
-                .items
-                .mods
-                .get(m.mod_ as usize)
-                .is_some_and(|d| d.name == "core");
-        if !in_os {
+        if module != Some("os") && module != Some("gpu") {
             return;
         }
         let here = &self.items.modules[self.types.module as usize];

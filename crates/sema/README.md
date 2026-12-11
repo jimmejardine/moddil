@@ -72,6 +72,10 @@ followed by `// =>` on its line is marked as **observed**, so the test harness s
   module of what it is written for, resolved as any other. What the program wrote is copied into
   it as written, and what it names of the prelude it names from the prelude's module
   (`__prelude::Clone`, `moddil_syntax::PRELUDE_ROOT`), which no name of the module shadows.
+- **The prelude's own items:** what the compiler does for an item of the prelude or of `core` it
+  asks of that item, never of a name, so a program's `Option`, `Drop` or `Scope` is never taken for
+  one: `ItemTree::lang` (a type or trait of the prelude's module), `prelude_fn` (a function of it),
+  `core_item` and `core_module` (the built-in `core` mod's, the last of the mods).
 - **Components:** each component's placement and the effects it allows (`check/placement.rs`),
   its generated client and `serve` added to the derived source (`components.rs`), and calls
   across components only through a client (E0708).

@@ -2,7 +2,7 @@
 //! that the MIR interpreter, which does them itself, and the back ends, which call `moddil-rt`
 //! for them, agree on what there is.
 
-use moddil_sema::{Container, Src, Ty};
+use moddil_sema::{Container, Ty};
 
 /// A group of operations: each one's name, and the built-in function of the prelude that
 /// stands for it, a free function or (`in`) a method of a type.
@@ -164,16 +164,14 @@ pub enum RuntimeOp {
 /// The runtime's operation that built-in function `f` of the prelude stands for, if it is one.
 pub fn runtime_op(items: &moddil_sema::ItemTree, f: u32) -> Option<RuntimeOp> {
     let sig = &items.fns[f as usize];
-    if sig.src != Src::Prelude || !sig.intrinsic {
+    if !sig.intrinsic {
         return None;
     }
     let name = sig.name.as_str();
-    let module = &items.modules[sig.module as usize].path;
-    if module == &["os"] {
-        return OsOp::declared_as("", name).map(RuntimeOp::Os);
-    }
-    if module == &["gpu"] {
-        return GpuOp::declared_as("", name).map(RuntimeOp::Gpu);
+    match items.core_module(sig.module) {
+        Some("os") => return OsOp::declared_as("", name).map(RuntimeOp::Os),
+        Some("gpu") => return GpuOp::declared_as("", name).map(RuntimeOp::Gpu),
+        _ => {}
     }
     let owner = match sig.container {
         Container::Impl(k) => match &items.impls[k as usize].self_ty {

@@ -26,9 +26,8 @@ impl Natives<'_> {
         type_args: &[Ty],
         stack: &mut Stack<'_>,
     ) -> Option<Result<Value, TrapClass>> {
-        let path = &self.items.modules[module as usize].path;
-        let ptr = path == &["ptr"];
-        let ffi = path == &["ffi"];
+        let module = self.items.core_module(module);
+        let (ptr, ffi) = (module == Some("ptr"), module == Some("ffi"));
         let elem = || type_args.first().cloned().unwrap_or(Ty::Unit);
         let stride = |t: &Ty| {
             size_align(self.items, t)

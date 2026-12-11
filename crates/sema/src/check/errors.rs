@@ -559,11 +559,7 @@ impl Checker<'_> {
     /// Whether call `e` of `func` is of the prelude's `scope` with `isolate` left out or known to
     /// be `false` when checking (`task.isolate.1`).
     fn not_isolated(&self, e: ExprId, func: u32) -> bool {
-        let sig = &self.items.fns[func as usize];
-        if sig.src != crate::items::Src::Prelude
-            || sig.name != "scope"
-            || !matches!(sig.container, crate::items::Container::Free)
-        {
+        if self.items.prelude_fn("scope") != Some(func) {
             return false;
         }
         let ExprKind::Call { args, .. } = &self.body.exprs[e].kind else {

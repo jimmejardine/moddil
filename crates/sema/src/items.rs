@@ -985,6 +985,20 @@ const LANG: &[&str] = &[
     "Refined",
     "Trapped",
     "String",
+    "StringRepr",
+    "Vec",
+    "ExitCode",
+    "Log",
+    "Simd",
+    "Mask",
+    "Secret",
+    "Wrapping",
+    "Round",
+    "UnitParseError",
+    "Scope",
+    "Task",
+    "Sender",
+    "Closed",
 ];
 
 /// The process's exit code for each variant of the prelude's `ExitCode` that names one
@@ -1155,7 +1169,9 @@ impl ItemTree {
     }
 
     /// The prelude item the language refers to by `name` (`"Copy"`, `"Option"`): a trait's or
-    /// a struct's or enum's index.
+    /// a struct's or enum's index. It is the prelude's module that is asked, so no item of a
+    /// program is one, whatever its name: a type is the prelude's `Option` if it is
+    /// `lang("Option")`.
     pub fn lang(&self, name: &str) -> Option<u32> {
         debug_assert!(LANG.contains(&name), "not a language item: {name}");
         match self
@@ -1231,8 +1247,30 @@ impl ItemTree {
 
     /// Whether struct or enum `adt` is the prelude's `ExitCode` (`main.exit.1`).
     pub fn is_exit_code(&self, adt: u32) -> bool {
-        let def = &self.adts[adt as usize];
-        def.src == Src::Prelude && def.name == "ExitCode"
+        self.lang("ExitCode") == Some(adt)
+    }
+
+    /// The built-in `core` mod: the last of the mods, whatever a program names its own.
+    pub fn core_mod(&self) -> Option<u32> {
+        (self.mods.len() as u32).checked_sub(1)
+    }
+
+    /// The name of module `m` if it is a module of the built-in `core` mod (`"os"` for
+    /// `core::os`), whatever a program names its own mods and modules.
+    pub fn core_module(&self, m: u32) -> Option<&str> {
+        let module = &self.modules[m as usize];
+        match module.path.as_slice() {
+            [name] if Some(module.mod_) == self.core_mod() => Some(name),
+            _ => None,
+        }
+    }
+
+    /// What `name` is in module `module` of the built-in `core` mod
+    /// (`core::cell::UnsafeCell`): the compiler's way to one of its items.
+    pub fn core_item(&self, module: &str, name: &str) -> Option<Def> {
+        let root = self.mods[self.core_mod()? as usize].root;
+        let m = *self.modules[root as usize].children.get(module)?;
+        Some(self.modules[m as usize].items.get(name)?.def)
     }
 
     /// The prelude's free function `name`, which the compiler calls for some forms
@@ -1297,10 +1335,12 @@ impl ItemTree {
     pub fn has_interior(&self, ty: &Ty) -> bool {
         self.type_has(ty, &mut Vec::new(), &|t| match t {
             Ty::Dyn(..) | Ty::Param(..) | Ty::Opaque(_) | Ty::Assoc(_) => true,
-            Ty::Adt(a, ..) => matches!(
-                &*self.adts[*a as usize].name,
-                "UnsafeCell" | "Sender" | "Receiver" | "Scope"
-            ),
+            Ty::Adt(a, ..) => {
+                self.core_item("cell", "UnsafeCell") == Some(Def::Adt(*a))
+                    || ["Sender", "Receiver", "Scope"]
+                        .into_iter()
+                        .any(|name| self.lang(name) == Some(*a))
+            }
             _ => false,
         })
     }
@@ -1364,8 +1404,7 @@ impl ItemTree {
         let Ty::Adt(a, _, args) = ty else {
             return None;
         };
-        let def = &self.adts[*a as usize];
-        (def.src == Src::Prelude && def.name == "Mask")
+        (self.lang("Mask") == Some(*a))
             .then(|| args.first().cloned())
             .flatten()
     }
@@ -1375,8 +1414,7 @@ impl ItemTree {
         let Ty::Adt(a, _, args) = ty else {
             return None;
         };
-        let def = &self.adts[*a as usize];
-        (def.src == Src::Prelude && def.name == "Simd")
+        (self.lang("Simd") == Some(*a))
             .then(|| args.first().cloned())
             .flatten()
     }
@@ -1395,16 +1433,6 @@ impl ItemTree {
             .flat_map(|i| i.methods.iter().copied())
             .find(|&m| self.fns[m as usize].name == name)
             .map(|m| (m, args.to_vec()))
-    }
-
-    /// The prelude's free function `drop`.
-    pub fn drop_fn(&self) -> Option<u32> {
-        self.fns
-            .iter()
-            .position(|f| {
-                f.name == "drop" && f.src == Src::Prelude && f.container == Container::Free
-            })
-            .map(|i| i as u32)
     }
 
     /// Whether `ty` is one of C's types, as C functions and `#[export]` functions take and give

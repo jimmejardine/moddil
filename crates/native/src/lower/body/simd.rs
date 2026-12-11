@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use moddil_mir::{BinOp, Operand, Place, Rvalue, Statement, Terminator, TrapClass};
 use moddil_rt::RtFn;
-use moddil_sema::{Num, Src, Ty};
+use moddil_sema::{Num, Ty};
 use moddil_syntax::TextRange;
 
 use super::{Lower, PlaceRef, Val, rvalue_operands};
@@ -40,8 +40,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         let Ty::Adt(a, _, args) = ty else {
             return None;
         };
-        let def = &self.c.items.adts[*a as usize];
-        if def.src != Src::Prelude || def.name != "Simd" {
+        if self.c.items.lang("Simd") != Some(*a) {
             return None;
         }
         let (t, n) = lane_type(args).ok()?;

@@ -1,0 +1,152 @@
+// Traits and functions of this mod, named as the prelude's are.
+
+/// Counts the calls of `Drop::drop` below.
+pub(mod) struct Count {
+    pub(mod) drops: int,
+}
+
+// Not the prelude's `Drop`: nothing calls it when a value's scope ends.
+pub(mod) trait Drop {
+    fn drop(&mut self);
+}
+
+impl Drop for Count {
+    fn drop(&mut self) {
+        self.drops += 1;
+    }
+}
+
+pub(mod) trait Clone {
+    fn clone(&self) -> int;
+}
+
+pub(mod) trait Copy {
+    fn copy(&self) -> int;
+}
+
+pub(mod) trait Iterator {
+    fn next(&mut self) -> int;
+}
+
+pub(mod) trait IntoIterator {
+    fn into_iter(self) -> int;
+}
+
+pub(mod) trait Display {
+    fn fmt(&self) -> int;
+}
+
+pub(mod) trait Debug {
+    fn fmt(&self) -> int;
+}
+
+pub(mod) trait Index {
+    fn index(&self, i: int) -> int;
+}
+
+pub(mod) trait Deref {
+    fn deref(&self) -> int;
+}
+
+pub(mod) trait Add {
+    fn add(&self, n: int) -> int;
+}
+
+pub(mod) trait PartialEq {
+    fn eq(&self, n: int) -> int;
+}
+
+pub(mod) trait Fn {
+    fn call(&self) -> int;
+}
+
+pub(mod) trait Error {
+    fn code(&self) -> int;
+}
+
+/// A pair that every trait here is implemented for, each in its own way.
+pub(mod) struct Pair {
+    pub(mod) a: int,
+    pub(mod) b: int,
+}
+
+impl Clone for Pair {
+    fn clone(&self) -> int {
+        self.a
+    }
+}
+
+impl Copy for Pair {
+    fn copy(&self) -> int {
+        self.b
+    }
+}
+
+impl Iterator for Pair {
+    fn next(&mut self) -> int {
+        self.a += 1;
+        self.a
+    }
+}
+
+impl IntoIterator for Pair {
+    fn into_iter(self) -> int {
+        self.a + self.b
+    }
+}
+
+impl Display for Pair {
+    fn fmt(&self) -> int {
+        self.a * 10
+    }
+}
+
+impl Index for Pair {
+    fn index(&self, i: int) -> int {
+        if i == 0 { self.a } else { self.b }
+    }
+}
+
+impl Deref for Pair {
+    fn deref(&self) -> int {
+        self.a - self.b
+    }
+}
+
+impl Add for Pair {
+    fn add(&self, n: int) -> int {
+        self.a + self.b + n
+    }
+}
+
+impl PartialEq for Pair {
+    fn eq(&self, n: int) -> int {
+        n - self.a
+    }
+}
+
+impl Fn for Pair {
+    fn call(&self) -> int {
+        self.b
+    }
+}
+
+pub(mod) fn drop(n: int) -> int {
+    n + 1
+}
+
+pub(mod) fn scope(n: int) -> int {
+    n + 2
+}
+
+pub(mod) fn channel(n: int) -> int {
+    n + 4
+}
+
+pub(mod) fn drop_in_place(n: int) -> int {
+    n + 5
+}
+
+pub(mod) fn debug_pretty(n: int) -> int {
+    n + 6
+}

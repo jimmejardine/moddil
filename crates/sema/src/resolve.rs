@@ -872,17 +872,27 @@ fn behind_borrow(node: &SyntaxNode) -> bool {
         .is_some_and(|p| matches!(p.kind(), K::REF_TYPE | K::IMPL_ITEM))
 }
 
-/// Whether `GENERIC_ARGS` node `args` is a `Box`'s, an `Rc`'s or a `Weak`'s, whose argument may
-/// be a `dyn` type (`type.box.dyn.1`, `rc.dyn.1`).
-fn boxed_arg(args: &SyntaxNode) -> bool {
-    args.parent()
-        .and_then(|seg| seg.token(K::IDENT))
-        .is_some_and(|t| matches!(t.text(), "Box" | "Rc" | "Weak"))
+/// Whether struct or enum `adt` is the prelude's `Box`, `Rc` or `Weak`, whose argument may be a
+/// `dyn` type (`type.box.dyn.1`, `rc.dyn.1`).
+fn holds_dyn(tree: &ItemTree, adt: u32) -> bool {
+    ["Box", "Rc", "Weak"]
+        .into_iter()
+        .any(|name| tree.lang(name) == Some(adt))
 }
 
 /// The type arguments and associated-type bindings (`Item = int`) of a `GENERIC_ARGS` node.
 pub(crate) fn generic_args(
     node: &SyntaxNode,
+    scope: &Scope,
+    diags: &mut Vec<Diagnostic>,
+) -> (Vec<Ty>, Vec<(String, TextRange, Ty)>) {
+    generic_args_of(node, false, scope, diags)
+}
+
+/// [`generic_args`], of something whose argument may be a `dyn` type if `dyn_ok`.
+fn generic_args_of(
+    node: &SyntaxNode,
+    dyn_ok: bool,
     scope: &Scope,
     diags: &mut Vec<Diagnostic>,
 ) -> (Vec<Ty>, Vec<(String, TextRange, Ty)>) {
@@ -895,7 +905,7 @@ pub(crate) fn generic_args(
                 // (`type.box.dyn.1`): `Box<dyn Trait>`, `Box<dyn Fn() with E>`; an `Rc` or a
                 // `Weak` shares one (`rc.dyn.1`).
                 Some(t)
-                    if boxed_arg(node)
+                    if dyn_ok
                         && let Some(d) = match &t {
                             ast::Type::Dyn(_) => Some(t.clone()),
                             ast::Type::Effect(_) => t
@@ -1076,7 +1086,7 @@ pub(crate) fn adt_args(
     let want = def.generics.params.len();
     match args {
         Some(a) => {
-            let (types, assoc) = generic_args(a, scope, diags);
+            let (types, assoc) = generic_args_of(a, holds_dyn(scope.tree, adt), scope, diags);
             for (_, r, _) in assoc {
                 diags.push(Diagnostic::error(
                     Code::E0413,
@@ -1092,8 +1102,7 @@ pub(crate) fn adt_args(
             if arity(&format!("`{}`", def.name), want, types.len(), range, diags) {
                 let mut types = types;
                 const_args(&def.generics.params, &mut types, range, diags);
-                if def.src == crate::items::Src::Prelude
-                    && matches!(def.name.as_str(), "Simd" | "Mask")
+                if [scope.tree.lang("Simd"), scope.tree.lang("Mask")].contains(&Some(adt))
                     && !simd_args(&types, range, diags)
                 {
                     return vec![Ty::Error; want];

@@ -1,0 +1,115 @@
+// covers: prelude.1, alloc.view.1
+// A program's own types, traits and functions named as the prelude's are not the prelude's:
+// what the compiler does for `Option`, `Vec`, `String`, `Drop`, `Clone` and the rest, it does
+// for the prelude's items, never for a name.
+
+use mod::traits::Count;
+
+// The prelude's `Iterator`, for this mod's `Range`: it counts down, where the prelude's counts
+// up.
+impl Iterator for mod::types::Range {
+    type Item = int;
+
+    fn next(&mut self) -> Option<int> {
+        if self.start >= self.end {
+            return None;
+        }
+        self.end -= 1;
+        Some(self.end)
+    }
+}
+
+/// An allocator that takes its memory from the default.
+struct Pool;
+
+impl Alloc for Pool {
+    fn alloc(&self, size: int, align: int) -> *mut u8 with fail(OutOfMemory) {
+        System.alloc(size, align)?
+    }
+
+    fn free(&self, p: *mut u8, size: int, align: int) {
+        System.free(p, size, align)
+    }
+}
+
+fn peek(s: &mod::types::Scope) -> int {
+    s.n
+}
+
+// A shared borrow of this mod's `Scope`, plain data, takes nothing of the allocator's with it:
+// the struct outlives the allocator.
+fn borrowed_in_a_block() -> int {
+    let s = mod::types::Scope { n: 4 };
+    let n = {
+        let p = Pool;
+        with Alloc = &p { peek(&s) }
+    };
+    n + s.n
+}
+
+test "a loop, `?`, a literal and a format where the prelude's names are shadowed" {
+    mod::shadowed::sum_below(5)  // => 10
+    ;
+    mod::shadowed::sum_of_literal()  // => 7
+    ;
+    mod::shadowed::quartered(12)  // => 3
+    ;
+    mod::shadowed::quartered(6)  // => -3
+    ;
+    mod::shadowed::doubled()  // => (4, 4)
+    ;
+    mod::shadowed::text()  // => (5, true)
+    ;
+    mod::shadowed::called()  // => 15
+}
+
+test "the mod's own traits, functions and types, named as the prelude's" {
+    mod::shadowed::own()  // => 107
+    ;
+    mod::shadowed::built()  // => 45
+    ;
+    mod::shadowed::more()  // => 120
+}
+
+test "a value of a type named as the prelude's is shown as its own" {
+    mod::types::Option::Some(1)  // => Option::Some(1)
+    ;
+    mod::types::Option::<int>::None  // => Option::None
+    ;
+    mod::types::Vec { first: 1, second: 2 }  // => Vec { first: 1, second: 2 }
+    ;
+    mod::types::String { n: 3 }  // => String { n: 3 }
+    ;
+    mod::types::Box { value: 4 }  // => Box { value: 4 }
+    ;
+    mod::types::Ordering::Less  // => Ordering::Less
+}
+
+test "a type named as the prelude's, formatted, indexed and looped over" {
+    let s = mod::types::String { n: 3 };
+    fmt"{s} and {s:?}"  // => "a string of 3 and String { n: 3 }"
+    ;
+    let v = mod::types::Vec { first: 7, second: 8 };
+    v[0] * 10 + v[1]  // => 78
+    ;
+    let mut seen: Vec<int> = [];
+    let down = mod::types::Range { start: 0, end: 3 };
+    for i in down {
+        seen.push(i);
+    }
+    seen  // => [2, 1, 0]
+}
+
+test "a trait named `Drop` is no destructor" {
+    let mut c = Count { drops: 0 };
+    {
+        let inner = Count { drops: 0 };
+        c.drops += inner.drops;
+    }
+    mod::traits::Drop::drop(&mut c);
+    c.drops  // => 1
+}
+
+test "a struct named `Scope` is plain data to an allocator's block" {
+    borrowed_in_a_block()  // => 8
+}

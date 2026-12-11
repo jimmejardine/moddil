@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 
-use moddil_sema::{Db, ItemTree, Num, Program, Src, Ty};
+use moddil_sema::{Db, Def, ItemTree, Num, Program, Ty};
 use naga::{ArraySize, Handle, Scalar, StructMember, Type, TypeInner, UniqueArena};
 
 use crate::{U, body_of, closure_item};
@@ -92,13 +92,10 @@ impl<'a> Types<'a> {
 
     /// The naga type of `int`: `core::gpu::WideInt`, its two words.
     pub(crate) fn wide(&mut self) -> Result<Handle<Type>, String> {
-        let a = self
-            .items
-            .adts
-            .iter()
-            .position(|a| a.name == "WideInt" && a.src == Src::Prelude)
-            .ok_or("`core::gpu::WideInt`, for `int` in a kernel")?;
-        let t = Ty::Adt(a as u32, "WideInt".into(), std::sync::Arc::from([]));
+        let Some(Def::Adt(a)) = self.items.core_item("gpu", "WideInt") else {
+            return Err("`core::gpu::WideInt`, for `int` in a kernel".to_string());
+        };
+        let t = Ty::Adt(a, "WideInt".into(), std::sync::Arc::from([]));
         self.ty(&t)?
             .ok_or_else(|| "a `WideInt` with no value".to_string())
     }
@@ -116,8 +113,7 @@ impl<'a> Types<'a> {
     /// Whether `t` is `core::gpu::Tile` (`gpu.tile.1`): by its struct, not its name.
     pub(crate) fn is_tile(&self, t: &Ty) -> bool {
         matches!(self.plain(t), Ty::Adt(a, ..)
-            if self.items.adts[a as usize].name == "Tile"
-                && self.items.adts[a as usize].src == Src::Prelude)
+            if self.items.core_item("gpu", "Tile") == Some(Def::Adt(a)))
     }
 
     /// Tile type `t`'s pixel type, width and height.
@@ -211,8 +207,7 @@ impl<'a> Types<'a> {
             }
             // `Simd` is the CPU's; a kernel's own lanes are its threads (`simd.type.1`).
             Ty::Adt(a, ..)
-                if self.items.adts[*a as usize].src == Src::Prelude
-                    && matches!(self.items.adts[*a as usize].name.as_str(), "Simd" | "Mask") =>
+                if [self.items.lang("Simd"), self.items.lang("Mask")].contains(&Some(*a)) =>
             {
                 return Err(format!("a `{t}` in a kernel: `Simd` is for the CPU"));
             }

@@ -1,0 +1,123 @@
+// A module where the prelude's names are this mod's own: what the language does itself (a
+// loop, `?`, a comparison, a literal, a format) still goes through the prelude's.
+
+use mod::traits::{Add, Clone, Copy, Debug, Deref, Display, Drop, Error, Fn, Index, IntoIterator, Iterator, Pair, PartialEq, channel, debug_pretty, drop, drop_in_place, scope};
+use mod::types::{Box, Duration, ExitCode, Mask, Option, Ordering, Range, Rc, Receiver, Result, Scope, Secret, Sender, Simd, String, Task, Tile, UnsafeCell, Untrusted, Vec, Wrapping};
+
+pub(mod) struct Odd(int);
+
+fn half(n: int) -> int with fail(Odd) {
+    if n % 2 == 1 {
+        fail(Odd(n));
+    }
+    n / 2
+}
+
+/// The sum of the numbers below `n`, by a loop over the prelude's range.
+pub(mod) fn sum_below(n: int) -> int {
+    let mut total = 0;
+    for i in 0..n {
+        total += i;
+    }
+    total
+}
+
+/// The sum of `xs`, a literal's array, by a loop and by index.
+pub(mod) fn sum_of_literal() -> int {
+    let xs = [1, 2, 3];
+    let mut total = xs[0];
+    for x in xs {
+        total += x;
+    }
+    total
+}
+
+/// `half(n)` twice, the error passed on by `?`.
+pub(mod) fn quarter(n: int) -> int with fail(Odd) {
+    half(half(n)?)?
+}
+
+/// What `quarter(n)` comes to: a `try` block's value is the prelude's `Result`.
+pub(mod) fn quartered(n: int) -> int {
+    match try { quarter(n)? } {
+        Ok(q)       => q,
+        Err(Odd(m)) => 0 - m,
+    }
+}
+
+/// Twice the first number from `start` below 3, or -1 if there is none: `?` in a `try` block
+/// makes the prelude's `Option`.
+fn first_doubled(start: int) -> int {
+    let mut rest = start..3;
+    let doubled = try { rest.next()? * 2 };
+    match doubled {
+        Some(n) => n,
+        None    => 0 - 1,
+    }
+}
+
+pub(mod) fn doubled() -> (int, int) {
+    let mut one = 5..6;
+    let b = if let Some(n) = one.next() { n } else { 0 };
+    (first_doubled(2), first_doubled(3) + b)
+}
+
+/// A string's text and length: a literal's `String` is the prelude's.
+pub(mod) fn text() -> (int, bool) {
+    let s = "four".to_string();
+    let t = fmt"{s}!";
+    (t.len(), 1 < 2 && s == "four".to_string())
+}
+
+/// A closure, called: its traits are the prelude's.
+pub(mod) fn called() -> int {
+    let add = |a: int, b: int| a + b;
+    add(1, 2) + 3 * 4
+}
+
+/// This mod's own, each named plainly here.
+pub(mod) fn own() -> int {
+    let p = Pair { a: 5, b: 2 };
+    let mut q = Pair { a: 0, b: 0 };
+    let total = p.clone() + p.copy() + q.next() + p.fmt() + p.index(1) + p.deref() + p.add(1) + p.eq(9) + p.call();
+    total + p.into_iter() + drop(1) + scope(1) + channel(1) + drop_in_place(1) + debug_pretty(1)
+}
+
+/// This mod's types, each built and read.
+pub(mod) fn built() -> int {
+    let o = Option::Some(1);
+    let r: Result<int, int> = Result::Ok(2);
+    let a = match o {
+        Option::Some(n) => n,
+        Option::None    => 0,
+    };
+    let b = match r {
+        Result::Ok(n)  => n,
+        Result::Err(e) => e,
+    };
+    let v = Vec { first: 3, second: 4 };
+    let s = String { n: 5 };
+    let boxed = Box { value: 6 };
+    let shared = Rc { value: 7 };
+    let range = Range { start: 8, end: 9 };
+    let c = if Ordering::Greater == Ordering::Less { 100 } else { 0 };
+    a + b + v[0] + v[1] + s.n + boxed.value + shared.value + range.start + range.end + c
+}
+
+/// More of them: none is the runtime's handle, the compiler's vector or the process's code.
+pub(mod) fn more() -> int {
+    let secret = Secret { value: 1 };
+    let d = Duration { ms: 2 };
+    let u = Untrusted { value: 3 };
+    let w = Wrapping { value: 4 };
+    let lanes = Simd::<int, 2> { lanes: [5, 6] };
+    let m = Mask { bits: 7 };
+    let t = Tile { x: 8, y: 9 };
+    let e = if ExitCode::Usage == ExitCode::Ok { 100 } else { 10 };
+    let scope = Scope { n: 11 };
+    let tx = Sender { n: 12 };
+    let rx = Receiver { n: 13 };
+    let task = Task { n: 14 };
+    let cell = UnsafeCell { n: 15 };
+    secret.value + d.ms + u.value + w.value + lanes.lanes[0] + lanes.lanes[1] + m.bits + t.x + t.y + e + scope.n + tx.n + rx.recv() + task.join() + cell.n
+}

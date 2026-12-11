@@ -7,7 +7,7 @@ mod simd;
 mod text;
 
 use moddil_mir::TrapClass;
-use moddil_sema::{Container, ItemTree, Num, Src, Ty};
+use moddil_sema::{Container, Def, ItemTree, Num, Ty};
 
 use crate::stack::Stack;
 use crate::value::{Pointer, Value};
@@ -18,7 +18,9 @@ pub(crate) struct Natives<'a> {
     prelude: Prelude,
 }
 
-/// The prelude's `Option` and `Ordering`, by index, found once.
+/// The prelude's and `core`'s items the interpreter asks about at each built-in call, by index,
+/// found once: `Option` and `Ordering` with their variants, `Simd` and `Mask`, and the
+/// functions `compile_error` and `core::ptr::drop_in_place`.
 struct Prelude {
     option: u32,
     some: u32,
@@ -27,17 +29,15 @@ struct Prelude {
     less: u32,
     equal: u32,
     greater: u32,
+    simd: u32,
+    mask: u32,
+    compile_error: Option<u32>,
+    drop_in_place: Option<u32>,
 }
 
 impl<'a> Natives<'a> {
     pub(crate) fn new(items: &'a ItemTree) -> Self {
-        let adt = |name: &str| {
-            items
-                .adts
-                .iter()
-                .position(|a| a.src == Src::Prelude && a.name == name)
-                .expect("a prelude type") as u32
-        };
+        let adt = |name: &str| items.lang(name).expect("a prelude type");
         let variant = |adt: u32, name: &str| {
             items.adts[adt as usize]
                 .variants
@@ -56,8 +56,25 @@ impl<'a> Natives<'a> {
                 less: variant(ordering, "Less"),
                 equal: variant(ordering, "Equal"),
                 greater: variant(ordering, "Greater"),
+                simd: adt("Simd"),
+                mask: adt("Mask"),
+                compile_error: items.prelude_fn("compile_error"),
+                drop_in_place: match items.core_item("ptr", "drop_in_place") {
+                    Some(Def::Fn(f)) => Some(f),
+                    _ => None,
+                },
             },
         }
+    }
+
+    /// Whether built-in function `f` is the prelude's `compile_error` (`comptime.error.1`).
+    pub(crate) fn is_compile_error(&self, f: u32) -> bool {
+        self.prelude.compile_error == Some(f)
+    }
+
+    /// Whether built-in function `f` is `core::ptr::drop_in_place` (`core.ptr.1`).
+    pub(crate) fn is_drop_in_place(&self, f: u32) -> bool {
+        self.prelude.drop_in_place == Some(f)
     }
 
     /// Runs built-in function `f` on `args`, reading and writing through borrows in `stack`.
@@ -95,20 +112,14 @@ impl<'a> Natives<'a> {
             });
         }
         // Raw pointers and C's memory (`core.ptr.2`, `ffi.core.2`).
-        if sig.src == Src::Prelude
-            && let Some(r) = self.c_native(sig.module, name, args, type_args, stack)
-        {
+        if let Some(r) = self.c_native(sig.module, name, args, type_args, stack) {
             return r;
         }
         Ok(match (&self_ty, name) {
             (Ty::Buf(_), _) => return self.buf(name, args, stack),
             // `Simd` and `Mask` (`simd.*`).
-            (Ty::Adt(a, ..), _)
-                if self.items.adts[*a as usize].src == Src::Prelude
-                    && matches!(self.items.adts[*a as usize].name.as_str(), "Simd" | "Mask") =>
-            {
-                let mask = self.items.adts[*a as usize].name == "Mask";
-                return self.simd(name, mask, args, type_args, stack);
+            (Ty::Adt(a, ..), _) if [self.prelude.simd, self.prelude.mask].contains(a) => {
+                return self.simd(name, *a == self.prelude.mask, args, type_args, stack);
             }
             // A byte of the text (`text.string.inline.1`).
             (Ty::Str, "byte_at") => {
@@ -170,7 +181,7 @@ impl<'a> Natives<'a> {
             // A box's value, kept on the heap behind a raw pointer, and taken back
             // (`ffi.core.1`).
             (Ty::Unit, "into_raw") => match &args[0] {
-                Value::Adt { adt, fields, .. } if self.items.adts[*adt as usize].name == "Box" => {
+                Value::Adt { adt, fields, .. } if *adt == self.prelude_adt("Box") => {
                     match &fields[..] {
                         [Value::Buf(_, xs)] if xs.len() == 1 => stack.alloc(xs[0].clone()),
                         other => unreachable!("a box's buffer: {other:?}"),
@@ -246,7 +257,7 @@ impl<'a> Natives<'a> {
             ),
             // The ambient log (`obs.log.1`).
             (Ty::Adt(a, ..), "stderr_debug" | "stderr_info" | "stderr_warn" | "stderr_error")
-                if self.items.adts[*a as usize].name == "Log" =>
+                if self.items.lang("Log") == Some(*a) =>
             {
                 let msg = crate::value::string_text(self.items, &args[1])
                     .unwrap_or_else(|| format!("{:?}", args[1]));
@@ -293,11 +304,7 @@ impl<'a> Natives<'a> {
     }
 
     fn prelude_adt(&self, name: &str) -> u32 {
-        self.items
-            .adts
-            .iter()
-            .position(|a| a.src == Src::Prelude && a.name == name)
-            .expect("a prelude type") as u32
+        self.items.lang(name).expect("a prelude type")
     }
 
     /// A value of the prelude's `Option`.

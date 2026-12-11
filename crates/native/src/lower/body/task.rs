@@ -275,24 +275,23 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             .b
             .ins()
             .load(types::I64, ir::MemFlagsData::trusted(), addr, 0);
-        match self.c.items.adts[*a as usize].name.as_str() {
-            "Task" => {
-                let st = self.rt_call(RtFn::Detach, &[id]).expect("a status");
-                self.passed_on(st)?;
-            }
-            "Sender" => {
-                self.rt_call(RtFn::DropSender, &[id]);
-            }
+        let items = self.c.items;
+        let is = |name: &str| items.lang(name) == Some(*a);
+        if is("Task") {
+            let st = self.rt_call(RtFn::Detach, &[id]).expect("a status");
+            self.passed_on(st)?;
+        } else if is("Sender") {
+            self.rt_call(RtFn::DropSender, &[id]);
+        } else if is("Receiver") {
             // What the channel holds is dropped (`task.channel.2`).
-            "Receiver" => {
-                let t = args.first().cloned().ok_or("a receiver without its type")?;
-                let d = self.drop_fn(&t)?;
-                let st = self
-                    .rt_call(RtFn::DropReceiver, &[id, d])
-                    .expect("a status");
-                self.passed_on(st)?;
-            }
-            _ => return Err(format!("the built-in destructor of `{ty}`")),
+            let t = args.first().cloned().ok_or("a receiver without its type")?;
+            let d = self.drop_fn(&t)?;
+            let st = self
+                .rt_call(RtFn::DropReceiver, &[id, d])
+                .expect("a status");
+            self.passed_on(st)?;
+        } else {
+            return Err(format!("the built-in destructor of `{ty}`"));
         }
         Ok(())
     }

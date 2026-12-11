@@ -49,7 +49,7 @@ pub(crate) fn tree(
 impl Natives<'_> {
     fn simd_value(&self, lanes: Vec<Value>) -> Value {
         Value::Adt {
-            adt: self.prelude_adt("Simd"),
+            adt: self.prelude.simd,
             variant: 0,
             fields: vec![Value::Array(lanes)],
         }
@@ -57,7 +57,7 @@ impl Natives<'_> {
 
     fn mask_value(&self, lanes: Vec<bool>) -> Value {
         Value::Adt {
-            adt: self.prelude_adt("Mask"),
+            adt: self.prelude.mask,
             variant: 0,
             fields: vec![Value::Array(lanes.into_iter().map(Value::Bool).collect())],
         }

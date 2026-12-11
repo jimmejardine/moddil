@@ -13,7 +13,7 @@
 
 use std::fmt::Write as _;
 
-use moddil_sema::{Container, ItemTree, Num, SelfKind, Src, Ty, Vis};
+use moddil_sema::{Container, ItemTree, Num, SelfKind, Ty, Vis};
 
 /// What [`generate`] gives.
 pub struct Bindings {
@@ -99,12 +99,7 @@ fn elem(t: &Ty) -> Option<Elem> {
 /// The prelude's struct `name`, with its type arguments, if `t` is one.
 fn prelude_adt<'t>(items: &ItemTree, t: &'t Ty, name: &str) -> Option<&'t [Ty]> {
     match t {
-        Ty::Adt(a, _, args)
-            if items.adts[*a as usize].src == Src::Prelude
-                && items.adts[*a as usize].name == name =>
-        {
-            Some(args)
-        }
+        Ty::Adt(a, _, args) if items.lang(name) == Some(*a) => Some(args),
         _ => None,
     }
 }

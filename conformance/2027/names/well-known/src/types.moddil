@@ -1,0 +1,138 @@
+// Types of this mod, named as the prelude's and `core`'s are: none of them is one of those.
+
+// The prelude's `Option` has `None` first, and its `Result` has `Ok` first.
+#[derive(Clone, PartialEq, Debug)]
+pub(mod) enum Option<T> {
+    Some(T),
+    None,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub(mod) enum Result<T, E> {
+    Err(E),
+    Ok(T),
+}
+
+#[derive(Copy, Clone, PartialEq, Debug)]
+pub(mod) enum Ordering {
+    Greater,
+    Equal,
+    Less,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub(mod) struct Vec {
+    pub(mod) first: int,
+    pub(mod) second: int,
+}
+
+impl Index<int> for Vec {
+    type Output = int;
+
+    fn index(&self, i: int) -> &int {
+        if i == 0 { &self.first } else { &self.second }
+    }
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub(mod) struct String {
+    pub(mod) n: int,
+}
+
+impl Display for String {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        out.write_str("a string of ");
+        Display::fmt(&self.n, out);
+    }
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub(mod) struct Box<T> {
+    pub(mod) value: T,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub(mod) struct Rc<T> {
+    pub(mod) value: T,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub(mod) struct Range {
+    pub(mod) start: int,
+    pub(mod) end: int,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub(mod) struct Secret<T> {
+    pub(mod) value: T,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub(mod) struct Duration {
+    pub(mod) ms: int,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub(mod) struct Untrusted<T> {
+    pub(mod) value: T,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub(mod) struct Wrapping<T> {
+    pub(mod) value: T,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub(mod) struct Simd<T, const N: int> {
+    pub(mod) lanes: [T; N],
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub(mod) struct Mask {
+    pub(mod) bits: int,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub(mod) struct Tile {
+    pub(mod) x: int,
+    pub(mod) y: int,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub(mod) enum ExitCode {
+    Ok,
+    Usage,
+}
+
+// The prelude's are handles the runtime changes; these are plain data.
+pub(mod) struct Scope {
+    pub(mod) n: int,
+}
+
+pub(mod) struct Sender {
+    pub(mod) n: int,
+}
+
+pub(mod) struct Receiver {
+    pub(mod) n: int,
+}
+
+impl Receiver {
+    pub(mod) fn recv(&self) -> int {
+        self.n
+    }
+}
+
+pub(mod) struct Task {
+    pub(mod) n: int,
+}
+
+impl Task {
+    pub(mod) fn join(self) -> int {
+        self.n
+    }
+}
+
+pub(mod) struct UnsafeCell {
+    pub(mod) n: int,
+}

@@ -3,7 +3,7 @@
 //! function for it.
 
 use moddil_mir::BinOp;
-use moddil_sema::{Item, Src};
+use moddil_sema::{Def, Item};
 use naga::{Expression, Handle, Literal, UnaryOperator};
 
 use super::FnLowering;
@@ -42,14 +42,10 @@ impl FnLowering<'_, '_, '_> {
         name: &str,
         args: Vec<Handle<Expression>>,
     ) -> Result<Handle<Expression>, String> {
-        let id = self
-            .l
-            .items
-            .fns
-            .iter()
-            .position(|f| f.name == name && f.src == Src::Prelude)
-            .ok_or_else(|| format!("`core::gpu::{name}`, for `int` in a kernel"))?;
-        let h = self.l.function(Item::Fn(id as u32), &[], &[])?;
+        let Some(Def::Fn(id)) = self.l.items.core_item("gpu", name) else {
+            return Err(format!("`core::gpu::{name}`, for `int` in a kernel"));
+        };
+        let h = self.l.function(Item::Fn(id), &[], &[])?;
         Ok(self.call_value(h, args))
     }
 

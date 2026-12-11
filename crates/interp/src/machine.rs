@@ -718,9 +718,7 @@ impl<'a> Machine<'a> {
             }
             CallPlan::Intrinsic(f, values, type_args) => {
                 // Compile-time code's error (`comptime.error.1`): a trap that says where.
-                if self.dispatch.items().fns[f as usize].name == "compile_error"
-                    && self.dispatch.items().fns[f as usize].src == moddil_sema::Src::Prelude
-                {
+                if self.natives.is_compile_error(f) {
                     let mut t = self.trap(TrapClass::Unreachable, Some(range), Vec::new());
                     t.reason = match self.stack.deref(&values[0]) {
                         Value::Str(s) => Some(s.to_string()),
@@ -734,8 +732,7 @@ impl<'a> Machine<'a> {
                 }
                 // A value dropped where it is (`core.ptr.1`): its destructors run, then the
                 // call returns.
-                let sig = &self.dispatch.items().fns[f as usize];
-                if sig.name == "drop_in_place" && sig.src == moddil_sema::Src::Prelude {
+                if self.natives.is_drop_in_place(f) {
                     let Value::Ref(p, _) = &values[0] else {
                         unreachable!("a pointer")
                     };

@@ -1,0 +1,4 @@
+[mod]
+name = "well_known"
+edition = "2027"
+capabilities = ["unsafe"]

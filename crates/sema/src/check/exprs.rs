@@ -837,8 +837,7 @@ impl Checker<'_> {
         let Ty::Adt(a, _, args) = &target else {
             return None;
         };
-        let def = &self.items.adts[*a as usize];
-        if def.name != "Wrapping" || def.src != crate::Src::Prelude {
+        if self.items.lang("Wrapping") != Some(*a) {
             return None;
         }
         let literal = match &self.body.exprs[e].kind {
@@ -1397,20 +1396,25 @@ impl Checker<'_> {
         if sig.selectable {
             return true;
         }
-        if sig.src != crate::items::Src::Prelude || !sig.intrinsic {
+        if !sig.intrinsic {
             return false;
         }
-        let owner = match sig.container {
-            crate::items::Container::Impl(k) => match &self.items.impls[k as usize].self_ty {
-                Ty::Adt(a, ..) => self.items.adts[*a as usize].name.as_str(),
-                _ => return false,
-            },
-            _ => "",
+        // The prelude's built-in operations that wait: a method of a channel's end or a task,
+        // or `stop_requested`.
+        let of = |name: &str| match sig.container {
+            crate::items::Container::Impl(k) => {
+                let owner = self.items.impls[k as usize].self_ty.adt();
+                owner.is_some() && owner == self.items.lang(name)
+            }
+            _ => false,
         };
-        matches!(
-            (owner, sig.name.as_str()),
-            ("Receiver", "recv") | ("Sender", "send") | ("Task", "join") | ("", "stop_requested")
-        )
+        match sig.name.as_str() {
+            "recv" => of("Receiver"),
+            "send" => of("Sender"),
+            "join" => of("Task"),
+            "stop_requested" => self.items.prelude_fn("stop_requested") == Some(callee.func()),
+            _ => false,
+        }
     }
 }
 
