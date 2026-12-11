@@ -36,6 +36,10 @@ which translates each function to core WebAssembly with our own emitter, on `was
   - The heap grows above all that.
 - **The core** ([`core.mjs`](src/core.mjs)), an ES module for any JS engine:
   - it instantiates the shim, the runtime and the program, and runs entries and tasks;
+  - the host's imports are a function a part (what the runtime reports, tasks, the OS, the file
+    system, the GPU and the window, Web Crypto), each giving its part of the import object;
+    what they share (the memory, the OS's and the tasks' state, the modules' exports) is one
+    context object;
   - the test host and the generated glue both use it.
 - **Built for the web** ([`package.rs`](src/package.rs)): `moddil build --wasm` writes
   `name.mjs`, `name.wasm`, `moddil-rt.wasm` and `name.html`.

@@ -16,6 +16,9 @@ export const jspi =
 const PSTACK = 4 << 20;
 const RSTACK = 256 << 10;
 
+/** `f` as an import that may suspend its caller (JSPI); `otherwise`, where there is no JSPI. */
+const suspending = (f, otherwise) => (jspi ? new WebAssembly.Suspending(f) : otherwise);
+
 /**
  * Instantiates a program.
  *
@@ -29,9 +32,45 @@ const RSTACK = 256 << 10;
  *   grow further than a plain call's), not only those of a module with tasks.
  */
 export async function instantiate({ runtime, shim, program, layout, observe, log, promisingAlways }) {
-  const L = layout;
-  const memory = new WebAssembly.Memory({ initial: L.pages });
-  const table = new WebAssembly.Table({ element: 'anyfunc', initial: L.table });
+  const memory = new WebAssembly.Memory({ initial: layout.pages });
+  const table = new WebAssembly.Table({ element: 'anyfunc', initial: layout.table });
+  const node = typeof process !== 'undefined' && !!process.versions?.node;
+  // What the host's parts share: the program's memory and how to read it, Node's modules (none
+  // in a browser), the OS's and the tasks' state, and the runtime's and the program's exports,
+  // once they are instantiated.
+  const ctx = {
+    layout,
+    memory,
+    ...reader(memory),
+    node,
+    net: node ? await import('node:net') : null,
+    fs: node ? await import('node:fs') : null,
+    promising: jspi && (layout.tasks || promisingAlways),
+    os: { args: [], handles: [], events: [], last: [], signals: false, wake: null },
+    tasks: { all: new Map(), current: 0, aborted: false, crashed: null, pool: [], start: null },
+    rt: null,
+    prog: null,
+  };
+  const host = {
+    ...reportImports(ctx, observe, log),
+    ...taskImports(ctx),
+    ...osImports(ctx),
+    ...fsImports(ctx),
+    ...gpuImports(ctx),
+    ...cryptoImports(ctx),
+  };
+  const exportsOf = (i) => (i.instance ?? i).exports;
+  const shimI = await WebAssembly.instantiate(shim, { env: { table } });
+  const rtI = await WebAssembly.instantiate(runtime, { env: { memory }, shim: exportsOf(shimI), host });
+  ctx.rt = exportsOf(rtI);
+  if (jspi) ctx.tasks.start = WebAssembly.promising(ctx.rt.moddil_wasm_task);
+  const progI = await WebAssembly.instantiate(program, { env: { memory, table }, rt: ctx.rt, host });
+  ctx.prog = exportsOf(progI);
+  return entries(ctx);
+}
+
+/** How the program's memory is read: `bytes(at, n)`, a copy, and `text(at, n)`. */
+function reader(memory) {
   const bytes = (at, n) => {
     const size = memory.buffer.byteLength;
     const from = Math.min(at, size);
@@ -41,114 +80,215 @@ export async function instantiate({ runtime, shim, program, layout, observe, log
     return b;
   };
   const text = (at, n) => new TextDecoder().decode(bytes(at, n));
-  const LEVELS = ['debug', 'info', 'warn', 'error'];
+  return { bytes, text };
+}
 
-  // Web Crypto (`os.web.1`): operation `op` on the bytes `a`, `b` and `c`, its result written to
-  // `out`; the bytes written, or -1 if it refused. Keys arrive as raw bytes: an Ed25519 or X25519
-  // private key is imported as PKCS #8 (its fixed prefix, then the 32 bytes), and a public key
-  // read back from the JWK its private key exports.
-  const PKCS8 = {
-    Ed25519: [0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20],
-    X25519: [0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x04, 0x22, 0x04, 0x20],
+/** What runs the instantiated program's entries: what `instantiate` gives. */
+function entries(ctx) {
+  const { layout: L, memory, rt, prog, os } = ctx;
+  // The stacks and the data, as each run finds them.
+  const sp = prog.sp.value;
+  const rsp = rt.__stack_pointer.value;
+  const data = ctx.bytes(L.dataFrom, L.dataTo - L.dataFrom);
+  // A run starts afresh: the stacks, the data, the runtime's state.
+  const begin = () => {
+    prog.sp.value = sp;
+    rt.__stack_pointer.value = rsp;
+    new Uint8Array(memory.buffer).set(data, L.dataFrom);
+    rt.moddil_wasm_begin();
+    if (L.siteCount) rt.moddil_wasm_sites(L.siteCount, L.sites, L.strings);
   };
-  const SHA = { 1: 'SHA-256', 2: 'SHA-384', 3: 'SHA-512' };
-  const unb64 = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
-  const privateKey = (name, raw, usages) =>
-    crypto.subtle.importKey('pkcs8', new Uint8Array([...PKCS8[name], ...raw]), { name }, true, usages);
-  const publicOf = async (name, raw, usages) =>
-    unb64((await crypto.subtle.exportKey('jwk', await privateKey(name, raw, usages))).x);
-  // `c` is `[ad length, 4 bytes little-endian][ad][text]`: AES-GCM's two inputs after the key
-  // and the nonce.
-  const split = (c) => {
-    const n = new DataView(c.buffer, c.byteOffset, 4).getUint32(0, true);
-    return [c.subarray(4, 4 + n), c.subarray(4 + n)];
-  };
-  const webCrypto = async (op, ap, an, bp, bn, cp, cn, outp, outn) => {
-    const a = bytes(ap >>> 0, an >>> 0);
-    const b = bytes(bp >>> 0, bn >>> 0);
-    const c = bytes(cp >>> 0, cn >>> 0);
-    let got;
-    try {
-      if (op >= 1 && op <= 3) {
-        got = await crypto.subtle.digest(SHA[op], a);
-      } else if (op >= 11 && op <= 13) {
-        const key = await crypto.subtle.importKey('raw', a, { name: 'HMAC', hash: SHA[op - 10] }, false, ['sign']);
-        got = await crypto.subtle.sign('HMAC', key, b);
-      } else if (op === 21) {
-        const key = await crypto.subtle.importKey('raw', a, 'HKDF', false, ['deriveBits']);
-        got = await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: b, info: c }, key, (outn >>> 0) * 8);
-      } else if (op === 31 || op === 32) {
-        const key = await crypto.subtle.importKey('raw', a, 'AES-GCM', false, ['encrypt', 'decrypt']);
-        const [ad, data] = split(c);
-        const params = { name: 'AES-GCM', iv: b, additionalData: ad, tagLength: 128 };
-        got = op === 31
-          ? await crypto.subtle.encrypt(params, key, data)
-          : await crypto.subtle.decrypt(params, key, data);
-      } else if (op === 41) {
-        got = await publicOf('Ed25519', a, ['sign']);
-      } else if (op === 42) {
-        got = await crypto.subtle.sign('Ed25519', await privateKey('Ed25519', a, ['sign']), b);
-      } else if (op === 43) {
-        const key = await crypto.subtle.importKey('raw', a, 'Ed25519', false, ['verify']);
-        got = new Uint8Array([(await crypto.subtle.verify('Ed25519', key, c, b)) ? 1 : 0]);
-      } else if (op === 51) {
-        got = await publicOf('X25519', a, ['deriveBits']);
-      } else if (op === 52) {
-        const peer = await crypto.subtle.importKey('raw', b, 'X25519', false, []);
-        const mine = await privateKey('X25519', a, ['deriveBits']);
-        got = await crypto.subtle.deriveBits({ name: 'X25519', public: peer }, mine, 256);
-      } else if (op === 61) {
-        got = crypto.getRandomValues(new Uint8Array(outn >>> 0));
-      } else {
-        return -1;
+  const suffix = (k) => (k === 0 ? '' : '_' + k);
+
+  return {
+    memory,
+    bytes: ctx.bytes,
+    /** Runs entry `k` afresh (the stacks, the data, a new run): its status. */
+    run: async (k) => {
+      begin();
+      return call(ctx, prog['moddil_entry' + suffix(k)], [L.out, L.err]);
+    },
+    /**
+     * Runs entry `k`, `main`, with the OS (`os.1`): `args` are the program's arguments; its
+     * status.
+     */
+    runMain: async (k, args) => {
+      begin();
+      os.args = args;
+      rt.moddil_wasm_os();
+      // A promising call, so the runtime can wait for the OS (`moddil_host_os_poll`).
+      const s = await call(ctx, prog['moddil_entry' + suffix(k)], [L.out, L.err], true);
+      for (const h of os.handles) {
+        if (h.kind === 'conn') h.socket.destroy();
+        else if (h.kind === 'listener') h.server.close();
       }
-    } catch {
-      return -1;
-    }
-    const res = new Uint8Array(got);
-    const n = Math.min(res.length, outn >>> 0);
-    // A view made after the awaits: memory may have grown meanwhile.
-    new Uint8Array(memory.buffer, outp >>> 0, n).set(res.subarray(0, n));
-    return n;
+      return s;
+    },
+    /** A signal for the run of `main`: 1 an interrupt, 2 a request to end (`os.1`). */
+    signal: (n) => {
+      if (os.signals) osEvent(os, 3, n, 0);
+      return os.signals;
+    },
+    /** Drops entry `k`'s result: its status. */
+    drop: (k) => call(ctx, prog['moddil_drop_result' + suffix(k)], [L.out]),
+    /** How many allocations are not freed. */
+    live: () => Number(rt.moddil_wasm_live()),
+    /** Sets the run's hash seed (`coll.hash.2`), given as decimal text. */
+    hashSeed: (s) => rt.moddil_wasm_hash_seed(BigInt(s)),
+    /** Lets go of the suppressed errors the record gave, once shown (`moddil_wasm_release`). */
+    release: () => rt.moddil_wasm_release(),
+    /** What the run recorded, as words (`moddil_wasm_record`). */
+    record: () => {
+      const n = rt.moddil_wasm_record(L.record, L.words);
+      return Array.from(new Uint32Array(memory.buffer, L.record, n));
+    },
+    /** The exit code for `main`'s result (`main.exit.1`), for a built program. */
+    exitCode: () => prog.moddil_exit_code(L.out),
+    /** The run's trap, as its class and where it is reported (`file:line:column`). */
+    trapText: () => {
+      const n = rt.moddil_wasm_trap_text(L.record, L.words * 4);
+      const s = ctx.text(L.record, n);
+      const nl = s.indexOf('\n');
+      return nl < 0 ? { class: s, at: '' } : { class: s.slice(0, nl), at: s.slice(nl + 1) };
+    },
   };
+}
 
-  // The OS a run of `main` has (`core::os`, `os.1`): Node's `net` module, where there is one.
-  // Handles are numbers; what arrives is queued as events, which the runtime's scheduler polls
-  // for when no task is ready, suspending (JSPI) until one comes or its next timer is due.
-  const node = typeof process !== 'undefined' && !!process.versions?.node;
-  const net = node ? await import('node:net') : null;
-  // The file system (`os.file.1`): Node's `fs`, synchronous; none in a browser. Each call gives 0
-  // or more, or an error code (`os.file.2`).
-  const fs = node ? await import('node:fs') : null;
-  const FS = { NOT_FOUND: -1, DENIED: -2, EXISTS: -3, IS_DIR: -4, NOT_DIR: -5, NO_FS: -6, OTHER: -7 };
-  const fsCode = (e) =>
-    ({ ENOENT: FS.NOT_FOUND, EACCES: FS.DENIED, EPERM: FS.DENIED, EEXIST: FS.EXISTS, EISDIR: FS.IS_DIR, ENOTDIR: FS.NOT_DIR })[e?.code] ??
-    FS.OTHER;
-  const files = [];
-  const fsDo = (f) => {
-    if (!fs) return FS.NO_FS;
-    try {
-      return f();
-    } catch (e) {
-      return fsCode(e);
+// ---- What the runtime reports: a test's observations, and the log --------------------------
+
+const LEVELS = ['debug', 'info', 'warn', 'error'];
+
+function reportImports(ctx, observe, log) {
+  // An observation may wait for its host (a run of `main`'s, `host.cjs`): a promise then.
+  const seen = (site, addr) => observe(site, Number(addr));
+  return {
+    moddil_rt_observe: suspending(seen, seen),
+    moddil_rt_log: (level, p, n) => log(LEVELS[level], ctx.text(Number(p), Number(n))),
+  };
+}
+
+// ---- Tasks ----------------------------------------------------------------------------------
+//
+// The tasks of the run going on (`ctx.tasks.all`): each one's turn (a resolver, while it waits),
+// its stacks' pointers (while it waits), and its call (a promise, once started). A task's stacks
+// are a region taken by growing memory, and pooled when it ends.
+
+function taskImports(ctx) {
+  return {
+    moddil_host_switch: suspending(
+      (next) => switchTo(ctx, next),
+      () => {
+        throw new Error('tasks need JSPI');
+      },
+    ),
+    moddil_host_resume: (next) => go(ctx, next),
+    moddil_host_abort: () => abortAll(ctx),
+  };
+}
+
+function abortAll(ctx) {
+  ctx.tasks.aborted = true;
+  for (const e of ctx.tasks.all.values()) {
+    if (e.turn) {
+      const r = e.turn;
+      e.turn = null;
+      queueMicrotask(() => r(1));
     }
-  };
-  const os = {
-    args: [],
-    handles: [],
-    events: [],
-    last: [],
-    signals: false,
-    wake: null,
-  };
-  const event = (kind, a, b) => {
-    os.events.push([kind, a, b]);
-    if (os.wake) {
-      const w = os.wake;
-      os.wake = null;
-      w();
+  }
+}
+
+// A region for a task's two stacks: one a task that ended left, or more memory.
+function stackRegion(ctx) {
+  const { pool } = ctx.tasks;
+  if (pool.length > 0) return pool.pop();
+  return ctx.memory.grow((PSTACK + RSTACK) / 65536) * 65536;
+}
+
+// Task `t` goes on: resumed if it waits, started if it has not run.
+function go(ctx, t) {
+  const T = ctx.tasks;
+  queueMicrotask(() => {
+    const e = T.all.get(t);
+    if (e) {
+      if (e.turn) {
+        const r = e.turn;
+        e.turn = null;
+        r(T.aborted ? 1 : 0);
+      }
+      return;
     }
-  };
+    const base = stackRegion(ctx);
+    const task = { turn: null, sp: 0, rsp: 0, call: null };
+    T.all.set(t, task);
+    T.current = t;
+    ctx.prog.sp.value = base + PSTACK;
+    ctx.rt.__stack_pointer.value = base + PSTACK + RSTACK;
+    task.call = T.start(t).then(
+      () => T.pool.push(base),
+      (err) => {
+        // The engine stopped the task: the run cannot go on.
+        T.crashed = T.crashed || String(err);
+        abortAll(ctx);
+      },
+    );
+  });
+}
+
+// The running task hands the turn to task `next`, and waits for its own to come again: 1 if
+// the run was aborted meanwhile.
+async function switchTo(ctx, next) {
+  const { tasks: T, prog, rt } = ctx;
+  const me = T.current;
+  const e = T.all.get(me);
+  e.sp = prog.sp.value;
+  e.rsp = rt.__stack_pointer.value;
+  const turn = new Promise((r) => {
+    e.turn = r;
+  });
+  go(ctx, next);
+  const r = await turn;
+  T.current = me;
+  prog.sp.value = e.sp;
+  rt.__stack_pointer.value = e.rsp;
+  return T.aborted ? 1 : r;
+}
+
+// Calls `f` as a promising call (or a plain one), then waits for every task it left
+// suspended to be woken and to end.
+async function call(ctx, f, args, alwaysPromising = false) {
+  const T = ctx.tasks;
+  T.all = new Map([[0, { turn: null, sp: 0, rsp: 0, call: null }]]);
+  T.current = 0;
+  T.aborted = false;
+  T.crashed = null;
+  const s =
+    ctx.promising || (alwaysPromising && jspi) ? await WebAssembly.promising(f)(...args) : f(...args);
+  const left = [...T.all.values()].filter((e) => e.call);
+  if (left.some((e) => e.turn)) abortAll(ctx);
+  await Promise.all(left.map((e) => e.call));
+  if (T.crashed) throw new Error(T.crashed);
+  return s;
+}
+
+// ---- The OS ---------------------------------------------------------------------------------
+//
+// The OS a run of `main` has (`core::os`, `os.1`): Node's `net` module, where there is one.
+// Handles are numbers; what arrives is queued as events, which the runtime's scheduler polls
+// for when no task is ready, suspending (JSPI) until one comes or its next timer is due.
+
+// One more event of kind `kind` for the run of `main`, which is woken if it waits for one.
+function osEvent(os, kind, a, b) {
+  os.events.push([kind, a, b]);
+  if (os.wake) {
+    const w = os.wake;
+    os.wake = null;
+    w();
+  }
+}
+
+function osImports(ctx) {
+  const { os, memory, bytes, text, node, net } = ctx;
+  const event = (kind, a, b) => osEvent(os, kind, a, b);
   const addConn = (socket) => {
     const h = { kind: 'conn', socket, buf: [], watched: false, ended: false };
     const id = os.handles.push(h) - 1;
@@ -167,7 +307,18 @@ export async function instantiate({ runtime, shim, program, layout, observe, log
     return id;
   };
   const argBytes = (i) => new TextEncoder().encode(os.args[i] ?? '');
-  const hostOs = {
+  const poll = async (ms) => {
+    if (os.events.length === 0) {
+      await new Promise((r) => {
+        os.wake = r;
+        if (ms >= 0) setTimeout(r, ms);
+      });
+      os.wake = null;
+    }
+    os.last = os.events.splice(0);
+    return os.last.length;
+  };
+  return {
     moddil_host_os_arg_count: () => os.args.length,
     moddil_host_os_arg_len: (i) => argBytes(i).length,
     moddil_host_os_arg_copy: (i, out) => new Uint8Array(memory.buffer).set(argBytes(i), out),
@@ -244,6 +395,45 @@ export async function instantiate({ runtime, shim, program, layout, observe, log
     moddil_host_os_watch_signals: () => {
       os.signals = true;
     },
+    moddil_host_os_waiting: () =>
+      os.signals ||
+      os.handles.some((h) => (h.kind === 'listener' && h.watched) || (h.kind === 'conn' && h.watched && !h.ended))
+        ? 1
+        : 0,
+    moddil_host_os_event: (i, out) => {
+      const [kind, a, b] = os.last[i];
+      const f = new Float64Array(memory.buffer, out, 2);
+      f[0] = a;
+      f[1] = b;
+      return kind;
+    },
+    moddil_host_os_poll: suspending(poll, () => {
+      throw new Error('the OS needs JSPI');
+    }),
+  };
+}
+
+// ---- The file system ------------------------------------------------------------------------
+//
+// The file system (`os.file.1`): Node's `fs`, synchronous; none in a browser. Each call gives 0
+// or more, or an error code (`os.file.2`).
+const FS = { NOT_FOUND: -1, DENIED: -2, EXISTS: -3, IS_DIR: -4, NOT_DIR: -5, NO_FS: -6, OTHER: -7 };
+const fsCode = (e) =>
+  ({ ENOENT: FS.NOT_FOUND, EACCES: FS.DENIED, EPERM: FS.DENIED, EEXIST: FS.EXISTS, EISDIR: FS.IS_DIR, ENOTDIR: FS.NOT_DIR })[e?.code] ??
+  FS.OTHER;
+
+function fsImports(ctx) {
+  const { fs, memory, bytes, text } = ctx;
+  const files = [];
+  const fsDo = (f) => {
+    if (!fs) return FS.NO_FS;
+    try {
+      return f();
+    } catch (e) {
+      return fsCode(e);
+    }
+  };
+  return {
     moddil_host_fs_open: (p, n, mode) =>
       fsDo(() => {
         const flags = ['r', 'w', 'a', 'wx'][mode];
@@ -310,46 +500,47 @@ export async function instantiate({ runtime, shim, program, layout, observe, log
         new Uint8Array(memory.buffer).set(all.subarray(0, Math.min(all.length, cap >>> 0)), out >>> 0);
         return all.length;
       }),
-    moddil_host_os_waiting: () =>
-      os.signals ||
-      os.handles.some((h) => (h.kind === 'listener' && h.watched) || (h.kind === 'conn' && h.watched && !h.ended))
-        ? 1
-        : 0,
-    moddil_host_os_event: (i, out) => {
-      const [kind, a, b] = os.last[i];
-      const f = new Float64Array(memory.buffer, out, 2);
-      f[0] = a;
-      f[1] = b;
-      return kind;
-    },
   };
-  const poll = async (ms) => {
-    if (os.events.length === 0) {
-      await new Promise((r) => {
-        os.wake = r;
-        if (ms >= 0) setTimeout(r, ms);
-      });
-      os.wake = null;
-    }
-    os.last = os.events.splice(0);
-    return os.last.length;
-  };
-  const promising = jspi && (L.tasks || promisingAlways);
+}
 
-  // The GPU and the window a run of `main` has in a browser (`gpu.1`): WebGPU, a canvas the
-  // image is shown on, and the page's keyboard and mouse. Without WebGPU a dispatch says it
-  // could not (so `gpu::launch` and `gpu::present` run the kernel on the CPU simulator, and
-  // `gpu::show` draws its image on a 2D canvas); outside a page, a frame asks the program to
-  // stop. A page's `?size=WxH` fixes the window's size, and `?frames=N` stops the program after
-  // N frames (as the browser test does).
-  //
-  // With WebGPU, an image is drawn into a pixel buffer and shown by a full-screen pass that reads
-  // it, so a frame costs no copy back to the CPU; it is read back only when the program asks.
-  // Pipelines, buffers and bind groups are made once and kept (buffers grow as images do). A
-  // corner of the page shows the frame rate, the image's size and the GPU's time per frame.
+// ---- The GPU and the window -----------------------------------------------------------------
+//
+// The GPU and the window a run of `main` has in a browser (`gpu.1`): WebGPU, a canvas the
+// image is shown on, and the page's keyboard and mouse. Without WebGPU a dispatch says it
+// could not (so `gpu::launch` and `gpu::present` run the kernel on the CPU simulator, and
+// `gpu::show` draws its image on a 2D canvas); outside a page, a frame asks the program to
+// stop. A page's `?size=WxH` fixes the window's size, and `?frames=N` stops the program after
+// N frames (as the browser test does).
+//
+// With WebGPU, an image is drawn into a pixel buffer and shown by a full-screen pass that reads
+// it, so a frame costs no copy back to the CPU; it is read back only when the program asks.
+// Pipelines, buffers and bind groups are made once and kept (buffers grow as images do). A
+// corner of the page shows the frame rate, the image's size and the GPU's time per frame.
+
+const KEYS = { KeyW: 1, KeyA: 2, KeyS: 4, KeyD: 8, KeyQ: 16, KeyE: 32 };
+// The pass that shows the pixel buffer: a triangle covering the canvas, each fragment the
+// pixel under it (the canvas is the image's size, shown a pixel for each of the screen's).
+const BLIT = `
+@group(0) @binding(0) var<storage, read> pixels: array<u32>;
+@group(0) @binding(1) var<storage, read> size: array<u32>;
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  var p = array(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+  return vec4f(p[i], 0.0, 1.0);
+}
+@fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
+  let x = min(u32(at.x), size[0] - 1u);
+  let y = min(u32(at.y), size[1] - 1u);
+  return unpack4x8unorm(pixels[y * size[0] + x]);
+}`;
+const STORAGE = () => GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST;
+
+// The page's screen: the GPU's device, the canvas and what is made once and kept, the input
+// since the last frame, and what the overlay shows.
+function newScreen() {
   const page = typeof document !== 'undefined';
-  const query = page ? new URLSearchParams(location.search) : null;
-  const screen = {
+  return {
+    page,
+    query: page ? new URLSearchParams(location.search) : null,
     device: undefined,
     format: null,
     canvas: null,
@@ -370,197 +561,234 @@ export async function instantiate({ runtime, shim, program, layout, observe, log
     size: '',
     dispatches: 0,
   };
-  const KEYS = { KeyW: 1, KeyA: 2, KeyS: 4, KeyD: 8, KeyQ: 16, KeyE: 32 };
-  // The canvas and the overlay, made (with the input's listeners) the first time they are needed.
-  const canvas = () => {
-    if (screen.canvas) return screen.canvas;
-    const c = document.createElement('canvas');
-    c.id = 'screen';
-    c.style.cssText = 'position:fixed;left:0;top:0;z-index:-1;background:#000';
-    document.body.prepend(c);
-    const o = document.createElement('div');
-    o.id = 'stats';
-    o.style.cssText =
-      'position:fixed;right:8px;top:8px;padding:4px 8px;font:12px ui-monospace,monospace;' +
-      'color:#e8eef8;background:rgba(0,0,0,.45);border-radius:4px;pointer-events:none';
-    document.body.append(o);
-    screen.overlay = o;
-    addEventListener('keydown', (e) => {
-      screen.keys |= KEYS[e.code] ?? 0;
-    });
-    addEventListener('keyup', (e) => {
-      screen.keys &= ~(KEYS[e.code] ?? 0);
-    });
-    c.addEventListener('click', () => c.requestPointerLock?.());
-    addEventListener('mousemove', (e) => {
-      if (document.pointerLockElement !== c && !(e.buttons & 1)) return;
-      screen.dx += e.movementX;
-      screen.dy += e.movementY;
-    });
-    addEventListener('wheel', (e) => {
-      screen.wheel += Math.sign(e.deltaY);
-    });
-    screen.canvas = c;
-    return c;
-  };
-  // The window's size: the page's `?size=WxH`, or the window's in device pixels, so an image of
-  // that size is shown a pixel for each of the screen's (`fit`).
-  const windowSize = () => {
-    const m = /^(\d+)x(\d+)$/.exec(query.get('size') ?? '');
-    if (m) return [Number(m[1]), Number(m[2])];
-    const r = devicePixelRatio || 1;
-    return [Math.max(8, Math.round(innerWidth * r)), Math.max(8, Math.round(innerHeight * r))];
-  };
-  // Sizes canvas `c` for a `width` x `height` image, shown with no scaling: its CSS size is the
-  // image's in device pixels.
-  const fit = (c, width, height) => {
-    if (c.width !== width || c.height !== height) {
-      c.width = width;
-      c.height = height;
-    }
-    const r = devicePixelRatio || 1;
-    const w = `${width / r}px`;
-    const h = `${height / r}px`;
-    if (c.style.width !== w) c.style.width = w;
-    if (c.style.height !== h) c.style.height = h;
-  };
-  const device = async () => {
-    if (screen.device !== undefined) return screen.device;
-    screen.device = null;
-    try {
-      const adapter = await navigator.gpu?.requestAdapter();
-      if (adapter) {
-        screen.device = await adapter.requestDevice();
-        screen.format = navigator.gpu.getPreferredCanvasFormat();
-      }
-    } catch {
-      screen.device = null;
-    }
-    // For a test (and anyone curious): no WebGPU here, so the CPU simulator draws.
-    if (!screen.device && page) document.body.dataset.gpu = 'none';
-    return screen.device;
-  };
-  // Buffer `name`, at least `bytes` long, with `usage`: kept, and made again (bigger) only when
-  // it is too small; a new one forgets the bind groups that named the old.
-  const buffer = (d, name, bytes, usage) => {
-    const size = Math.max(16, Math.ceil(bytes / 16) * 16);
-    const b = screen.buffers[name];
-    if (b && b.size >= size) return b;
-    b?.destroy();
-    screen.groups.clear();
-    const made = d.createBuffer({ size, usage });
-    screen.buffers[name] = made;
-    return made;
-  };
-  // The bind group of `layout`'s `buffers`, kept by `key` until a buffer is made again.
-  const group = (d, key, layout, buffers) => {
-    let g = screen.groups.get(key);
-    if (!g) {
-      g = d.createBindGroup({
-        layout,
-        entries: buffers.map((b, i) => ({ binding: i, resource: { buffer: b } })),
-      });
-      screen.groups.set(key, g);
-    }
-    return g;
-  };
-  // The pass that shows the pixel buffer: a triangle covering the canvas, each fragment the
-  // pixel under it (the canvas is the image's size, shown a pixel for each of the screen's).
-  const BLIT = `
-@group(0) @binding(0) var<storage, read> pixels: array<u32>;
-@group(0) @binding(1) var<storage, read> size: array<u32>;
-@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
-  var p = array(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
-  return vec4f(p[i], 0.0, 1.0);
 }
-@fragment fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
-  let x = min(u32(at.x), size[0] - 1u);
-  let y = min(u32(at.y), size[1] - 1u);
-  return unpack4x8unorm(pixels[y * size[0] + x]);
-}`;
-  // Encodes showing the pixel buffer (`width` x `height`) on the canvas.
-  const encodeShow = (d, enc, width, height) => {
-    const c = canvas();
-    if (!screen.context) {
-      screen.context = c.getContext('webgpu');
-      screen.context.configure({ device: d, format: screen.format, alphaMode: 'opaque' });
+
+// The canvas and the overlay, made (with the input's listeners) the first time they are needed.
+function canvasOf(screen) {
+  if (screen.canvas) return screen.canvas;
+  const c = document.createElement('canvas');
+  c.id = 'screen';
+  c.style.cssText = 'position:fixed;left:0;top:0;z-index:-1;background:#000';
+  document.body.prepend(c);
+  const o = document.createElement('div');
+  o.id = 'stats';
+  o.style.cssText =
+    'position:fixed;right:8px;top:8px;padding:4px 8px;font:12px ui-monospace,monospace;' +
+    'color:#e8eef8;background:rgba(0,0,0,.45);border-radius:4px;pointer-events:none';
+  document.body.append(o);
+  screen.overlay = o;
+  addEventListener('keydown', (e) => {
+    screen.keys |= KEYS[e.code] ?? 0;
+  });
+  addEventListener('keyup', (e) => {
+    screen.keys &= ~(KEYS[e.code] ?? 0);
+  });
+  c.addEventListener('click', () => c.requestPointerLock?.());
+  addEventListener('mousemove', (e) => {
+    if (document.pointerLockElement !== c && !(e.buttons & 1)) return;
+    screen.dx += e.movementX;
+    screen.dy += e.movementY;
+  });
+  addEventListener('wheel', (e) => {
+    screen.wheel += Math.sign(e.deltaY);
+  });
+  screen.canvas = c;
+  return c;
+}
+
+// The window's size: the page's `?size=WxH`, or the window's in device pixels, so an image of
+// that size is shown a pixel for each of the screen's (`fit`).
+function windowSize(screen) {
+  const m = /^(\d+)x(\d+)$/.exec(screen.query.get('size') ?? '');
+  if (m) return [Number(m[1]), Number(m[2])];
+  const r = devicePixelRatio || 1;
+  return [Math.max(8, Math.round(innerWidth * r)), Math.max(8, Math.round(innerHeight * r))];
+}
+
+// Sizes canvas `c` for a `width` x `height` image, shown with no scaling: its CSS size is the
+// image's in device pixels.
+function fit(c, width, height) {
+  if (c.width !== width || c.height !== height) {
+    c.width = width;
+    c.height = height;
+  }
+  const r = devicePixelRatio || 1;
+  const w = `${width / r}px`;
+  const h = `${height / r}px`;
+  if (c.style.width !== w) c.style.width = w;
+  if (c.style.height !== h) c.style.height = h;
+}
+
+// The GPU's device, asked for once: `null` where there is no WebGPU.
+async function deviceOf(screen) {
+  if (screen.device !== undefined) return screen.device;
+  screen.device = null;
+  try {
+    const adapter = await navigator.gpu?.requestAdapter();
+    if (adapter) {
+      screen.device = await adapter.requestDevice();
+      screen.format = navigator.gpu.getPreferredCanvasFormat();
     }
-    fit(c, width, height);
-    if (!screen.blit) {
-      const module = d.createShaderModule({ code: BLIT });
-      screen.blit = d.createRenderPipeline({
-        layout: 'auto',
-        vertex: { module, entryPoint: 'vs' },
-        fragment: { module, entryPoint: 'fs', targets: [{ format: screen.format }] },
-        primitive: { topology: 'triangle-list' },
-      });
-    }
-    const pass = enc.beginRenderPass({
-      colorAttachments: [
-        {
-          view: screen.context.getCurrentTexture().createView(),
-          loadOp: 'clear',
-          storeOp: 'store',
-          clearValue: { r: 0, g: 0, b: 0, a: 1 },
-        },
-      ],
+  } catch {
+    screen.device = null;
+  }
+  // For a test (and anyone curious): no WebGPU here, so the CPU simulator draws.
+  if (!screen.device && screen.page) document.body.dataset.gpu = 'none';
+  return screen.device;
+}
+
+// Buffer `name`, at least `bytes` long, with `usage`: kept, and made again (bigger) only when
+// it is too small; a new one forgets the bind groups that named the old.
+function bufferOf(screen, d, name, bytes, usage) {
+  const size = Math.max(16, Math.ceil(bytes / 16) * 16);
+  const b = screen.buffers[name];
+  if (b && b.size >= size) return b;
+  b?.destroy();
+  screen.groups.clear();
+  const made = d.createBuffer({ size, usage });
+  screen.buffers[name] = made;
+  return made;
+}
+
+// The bind group of `layout`'s `buffers`, kept by `key` until a buffer is made again.
+function groupOf(screen, d, key, layout, buffers) {
+  let g = screen.groups.get(key);
+  if (!g) {
+    g = d.createBindGroup({
+      layout,
+      entries: buffers.map((b, i) => ({ binding: i, resource: { buffer: b } })),
     });
-    pass.setPipeline(screen.blit);
-    const { pixels, size } = screen.buffers;
-    pass.setBindGroup(0, group(d, 'blit', screen.blit.getBindGroupLayout(0), [pixels, size]));
-    pass.draw(3);
-    pass.end();
-  };
-  const STORAGE = () => GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST;
-  // The pixel and size buffers for a `width` x `height` image.
-  const imageBuffers = (d, width, height) => {
-    const pixels = buffer(d, 'pixels', width * height * 4, STORAGE() | GPUBufferUsage.COPY_SRC);
-    const size = buffer(d, 'size', 16, STORAGE());
-    d.queue.writeBuffer(size, 0, new Uint32Array([width, height, 0, 0]));
-    return { pixels, size };
-  };
+    screen.groups.set(key, g);
+  }
+  return g;
+}
+
+// Encodes showing the pixel buffer (`width` x `height`) on the canvas.
+function encodeShow(screen, d, enc, width, height) {
+  const c = canvasOf(screen);
+  if (!screen.context) {
+    screen.context = c.getContext('webgpu');
+    screen.context.configure({ device: d, format: screen.format, alphaMode: 'opaque' });
+  }
+  fit(c, width, height);
+  if (!screen.blit) {
+    const module = d.createShaderModule({ code: BLIT });
+    screen.blit = d.createRenderPipeline({
+      layout: 'auto',
+      vertex: { module, entryPoint: 'vs' },
+      fragment: { module, entryPoint: 'fs', targets: [{ format: screen.format }] },
+      primitive: { topology: 'triangle-list' },
+    });
+  }
+  const pass = enc.beginRenderPass({
+    colorAttachments: [
+      {
+        view: screen.context.getCurrentTexture().createView(),
+        loadOp: 'clear',
+        storeOp: 'store',
+        clearValue: { r: 0, g: 0, b: 0, a: 1 },
+      },
+    ],
+  });
+  pass.setPipeline(screen.blit);
+  const { pixels, size } = screen.buffers;
+  pass.setBindGroup(0, groupOf(screen, d, 'blit', screen.blit.getBindGroupLayout(0), [pixels, size]));
+  pass.draw(3);
+  pass.end();
+}
+
+// The pixel and size buffers for a `width` x `height` image.
+function imageBuffers(screen, d, width, height) {
+  const pixels = bufferOf(screen, d, 'pixels', width * height * 4, STORAGE() | GPUBufferUsage.COPY_SRC);
+  const size = bufferOf(screen, d, 'size', 16, STORAGE());
+  d.queue.writeBuffer(size, 0, new Uint32Array([width, height, 0, 0]));
+  return { pixels, size };
+}
+
+// The compute pipeline of the kernel `source`, made once.
+function pipelineOf(screen, d, source) {
+  let pipeline = screen.pipelines.get(source);
+  if (!pipeline) {
+    const module = d.createShaderModule({ code: source });
+    pipeline = d.createComputePipeline({ layout: 'auto', compute: { module, entryPoint: 'main' } });
+    screen.pipelines.set(source, pipeline);
+  }
+  return pipeline;
+}
+
+// The first `bytes` bytes of `buffer`, once the GPU has written them, as words.
+async function readWords(buffer, bytes) {
+  await buffer.mapAsync(GPUMapMode.READ, 0, bytes);
+  const words = new Uint32Array(buffer.getMappedRange(0, bytes).slice(0));
+  buffer.unmap();
+  return words;
+}
+
+// The next animation frame's 8 words: the microseconds since the last frame, the window's
+// size, the keys held, the mouse's and wheel's movement, and whether to stop.
+async function nextFrame(screen) {
+  canvasOf(screen);
+  const now = await new Promise((r) => requestAnimationFrame(r));
+  const dt = screen.last === null ? 0 : Math.round((now - screen.last) * 1000);
+  if (screen.last !== null && dt > 0) {
+    const fps = 1e6 / dt;
+    screen.fps = screen.fps ? screen.fps * 0.9 + fps * 0.1 : fps;
+  }
+  screen.last = now;
+  screen.frames += 1;
+  const gpu = screen.gpuMs === null ? '' : ` · gpu ${screen.gpuMs.toFixed(1)} ms`;
+  screen.overlay.textContent = `${screen.fps.toFixed(0)} fps · ${screen.size}${gpu}`;
+  const limit = Number(screen.query.get('frames') ?? 0);
+  const [w, h] = windowSize(screen);
+  const stop = limit > 0 && screen.frames > limit ? 1 : 0;
+  const words = [dt, w, h, screen.keys, screen.dx, screen.dy, screen.wheel, stop];
+  screen.dx = 0;
+  screen.dy = 0;
+  screen.wheel = 0;
+  return words;
+}
+
+function gpuImports(ctx) {
+  const { memory, bytes, text } = ctx;
+  const screen = newScreen();
   // Runs the kernel `source` over a `width` x `height` image: a workgroup of `tw` x `th`
-  // invocations per tile of that size, the kernel's. `mode` 1 shows the image, 2 reads its pixels back into `out`. 0 if it could
-  // not run, 1 if it ran, and `k + 2` if it trapped at its check `k` (`gpu.trap.1`): read back
-  // with the pixels, or (showing only) at the frames whose GPU time is measured.
+  // invocations per tile of that size, the kernel's. `mode` 1 shows the image, 2 reads its
+  // pixels back into `out`. 0 if it could not run, 1 if it ran, and `k + 2` if it trapped at its
+  // check `k` (`gpu.trap.1`): read back with the pixels, or (showing only) at the frames whose
+  // GPU time is measured.
   const dispatch = async (sp, sn, pp, pn, width, height, tw, th, op, on, mode) => {
-    const d = page ? await device() : null;
+    const d = screen.page ? await deviceOf(screen) : null;
     if (!d || width <= 0 || height <= 0) return 0;
     try {
       const source = text(sp >>> 0, sn >>> 0);
-      let pipeline = screen.pipelines.get(source);
-      if (!pipeline) {
-        const module = d.createShaderModule({ code: source });
-        pipeline = d.createComputePipeline({ layout: 'auto', compute: { module, entryPoint: 'main' } });
-        screen.pipelines.set(source, pipeline);
-      }
+      const pipeline = pipelineOf(screen, d, source);
       const n = pn >>> 0;
-      const params = buffer(d, 'params', n, STORAGE());
+      const params = bufferOf(screen, d, 'params', n, STORAGE());
       const padded = new Uint8Array(Math.ceil(n / 4) * 4);
       padded.set(bytes(pp >>> 0, n));
       d.queue.writeBuffer(params, 0, padded);
-      const { pixels, size } = imageBuffers(d, width, height);
+      const { pixels, size } = imageBuffers(screen, d, width, height);
       // The trap word, cleared: the site of a check that failed, plus one.
-      const trap = buffer(d, 'trap', 16, STORAGE() | GPUBufferUsage.COPY_SRC);
+      const trap = bufferOf(screen, d, 'trap', 16, STORAGE() | GPUBufferUsage.COPY_SRC);
       d.queue.writeBuffer(trap, 0, new Uint32Array(4));
       const enc = d.createCommandEncoder();
       const pass = enc.beginComputePass();
       pass.setPipeline(pipeline);
       const layout = pipeline.getBindGroupLayout(0);
-      pass.setBindGroup(0, group(d, source, layout, [params, pixels, size, trap]));
+      pass.setBindGroup(0, groupOf(screen, d, source, layout, [params, pixels, size, trap]));
       pass.dispatchWorkgroups(Math.ceil(width / tw), Math.ceil(height / th));
       pass.end();
-      if (mode & 1) encodeShow(d, enc, width, height);
+      if (mode & 1) encodeShow(screen, d, enc, width, height);
       const words = Math.min(on >>> 0, width * height);
       let read = null;
       if (mode & 2) {
-        read = buffer(d, 'read', words * 4, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+        read = bufferOf(screen, d, 'read', words * 4, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
         enc.copyBufferToBuffer(pixels, 0, read, 0, words * 4);
       }
       const timed = screen.dispatches++ % 30 === 0;
       let trapped = null;
       if (read || timed) {
-        trapped = buffer(d, 'trapped', 16, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+        trapped = bufferOf(screen, d, 'trapped', 16, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
         enc.copyBufferToBuffer(trap, 0, trapped, 0, 16);
       }
       const t0 = performance.now();
@@ -571,16 +799,9 @@ export async function instantiate({ runtime, shim, program, layout, observe, log
         await d.queue.onSubmittedWorkDone();
         screen.gpuMs = performance.now() - t0;
       }
-      let site = 0;
-      if (trapped) {
-        await trapped.mapAsync(GPUMapMode.READ, 0, 16);
-        site = new Uint32Array(trapped.getMappedRange(0, 16))[0];
-        trapped.unmap();
-      }
+      const site = trapped ? (await readWords(trapped, 16))[0] : 0;
       if (read) {
-        await read.mapAsync(GPUMapMode.READ, 0, words * 4);
-        const got = new Uint32Array(read.getMappedRange(0, words * 4).slice(0));
-        read.unmap();
+        const got = await readWords(read, words * 4);
         new Uint32Array(memory.buffer, op >>> 0, words).set(got);
       }
       // For a test (and anyone curious): the GPU drew a frame.
@@ -594,233 +815,110 @@ export async function instantiate({ runtime, shim, program, layout, observe, log
   // Shows `n` pixels at `p`, a `width` x `height` image the CPU drew: through WebGPU's pass
   // where the GPU is in use, else on a 2D canvas.
   const show = (p, n, width, height) => {
-    if (!page || width <= 0 || height <= 0) return;
+    if (!screen.page || width <= 0 || height <= 0) return;
     const pixels = new Uint32Array(memory.buffer, p >>> 0, Math.min(n >>> 0, width * height)).slice();
     const d = screen.device;
     screen.size = `${width}x${height}`;
     if (d) {
-      const b = imageBuffers(d, width, height);
+      const b = imageBuffers(screen, d, width, height);
       d.queue.writeBuffer(b.pixels, 0, pixels);
       const enc = d.createCommandEncoder();
-      encodeShow(d, enc, width, height);
+      encodeShow(screen, d, enc, width, height);
       d.queue.submit([enc.finish()]);
       return;
     }
-    const c = canvas();
+    const c = canvasOf(screen);
     fit(c, width, height);
     const rgba = new Uint8ClampedArray(pixels.buffer, 0, width * height * 4);
     c.getContext('2d').putImageData(new ImageData(rgba, width, height), 0, 0);
   };
-  // Waits for the next animation frame, then writes its 8 words to `out`: the microseconds
-  // since the last frame, the window's size, the keys held, the mouse's and wheel's movement,
-  // and whether to stop.
-  const frame = async (out) => {
-    const words = [0, 0, 0, 0, 0, 0, 0, 1];
-    if (page) {
-      canvas();
-      const now = await new Promise((r) => requestAnimationFrame(r));
-      const dt = screen.last === null ? 0 : Math.round((now - screen.last) * 1000);
-      if (screen.last !== null && dt > 0) {
-        const fps = 1e6 / dt;
-        screen.fps = screen.fps ? screen.fps * 0.9 + fps * 0.1 : fps;
-      }
-      screen.last = now;
-      screen.frames += 1;
-      const gpu = screen.gpuMs === null ? '' : ` · gpu ${screen.gpuMs.toFixed(1)} ms`;
-      screen.overlay.textContent = `${screen.fps.toFixed(0)} fps · ${screen.size}${gpu}`;
-      const limit = Number(query.get('frames') ?? 0);
-      const [w, h] = windowSize();
-      words.splice(0, 8, dt, w, h, screen.keys, screen.dx, screen.dy, screen.wheel, 0);
-      if (limit > 0 && screen.frames > limit) words[7] = 1;
-      screen.dx = 0;
-      screen.dy = 0;
-      screen.wheel = 0;
-    }
-    new BigInt64Array(memory.buffer, out >>> 0, 8).set(words.map(BigInt));
-  };
-
-  let rt = null;
-  let prog = null;
-  let callTask = null;
-  // The tasks of the run going on: each one's turn (a resolver, while it waits), its stacks'
-  // pointers (while it waits), its stacks, and its call (a promise, once started).
-  const pool = [];
-  let tasks = new Map();
-  let current = 0;
-  let aborted = false;
-  let crashed = null;
-  const region = () => {
-    if (pool.length > 0) return pool.pop();
-    return memory.grow((PSTACK + RSTACK) / 65536) * 65536;
-  };
-  const abortAll = () => {
-    aborted = true;
-    for (const e of tasks.values()) {
-      if (e.turn) {
-        const r = e.turn;
-        e.turn = null;
-        queueMicrotask(() => r(1));
-      }
-    }
-  };
-  // Task `t` goes on: resumed if it waits, started if it has not run.
-  const go = (t) =>
-    queueMicrotask(() => {
-      const e = tasks.get(t);
-      if (e) {
-        if (e.turn) {
-          const r = e.turn;
-          e.turn = null;
-          r(aborted ? 1 : 0);
-        }
-        return;
-      }
-      const base = region();
-      const task = { turn: null, sp: 0, rsp: 0, call: null };
-      tasks.set(t, task);
-      current = t;
-      prog.sp.value = base + PSTACK;
-      rt.__stack_pointer.value = base + PSTACK + RSTACK;
-      task.call = callTask(t).then(
-        () => pool.push(base),
-        (err) => {
-          // The engine stopped the task: the run cannot go on.
-          crashed = crashed || String(err);
-          abortAll();
-        },
-      );
-    });
-  const switchTo = async (next) => {
-    const me = current;
-    const e = tasks.get(me);
-    e.sp = prog.sp.value;
-    e.rsp = rt.__stack_pointer.value;
-    const turn = new Promise((r) => {
-      e.turn = r;
-    });
-    go(next);
-    const r = await turn;
-    current = me;
-    prog.sp.value = e.sp;
-    rt.__stack_pointer.value = e.rsp;
-    return aborted ? 1 : r;
-  };
-
-  const host = {
-    // An observation may wait for its host (a run of `main`'s, `host.cjs`): a promise then.
-    moddil_rt_observe: jspi
-      ? new WebAssembly.Suspending((site, addr) => observe(site, Number(addr)))
-      : (site, addr) => observe(site, Number(addr)),
-    moddil_rt_log: (level, p, n) => log(LEVELS[level], text(Number(p), Number(n))),
-    moddil_host_switch: jspi
-      ? new WebAssembly.Suspending(switchTo)
-      : () => {
-          throw new Error('tasks need JSPI');
-        },
-    moddil_host_resume: (next) => go(next),
-    moddil_host_abort: () => abortAll(),
-    ...hostOs,
-    moddil_host_os_poll: jspi
-      ? new WebAssembly.Suspending(poll)
-      : () => {
-          throw new Error('the OS needs JSPI');
-        },
-    moddil_host_gpu_dispatch: jspi ? new WebAssembly.Suspending(dispatch) : () => 0,
-    moddil_host_gpu_show: show,
-    moddil_host_web_crypto: jspi ? new WebAssembly.Suspending(webCrypto) : () => -1,
-    moddil_host_gpu_frame: jspi
-      ? new WebAssembly.Suspending(frame)
-      : (out) => new BigInt64Array(memory.buffer, out >>> 0, 8).set([0n, 0n, 0n, 0n, 0n, 0n, 0n, 1n]),
-  };
-  const shimI = await WebAssembly.instantiate(shim, { env: { table } });
-  const rtI = await WebAssembly.instantiate(runtime, {
-    env: { memory },
-    shim: (shimI.instance ?? shimI).exports,
-    host,
-  });
-  rt = (rtI.instance ?? rtI).exports;
-  if (jspi) callTask = WebAssembly.promising(rt.moddil_wasm_task);
-  const progI = await WebAssembly.instantiate(program, { env: { memory, table }, rt, host });
-  prog = (progI.instance ?? progI).exports;
-  const sp = prog.sp.value;
-  const rsp = rt.__stack_pointer.value;
-  const data = bytes(L.dataFrom, L.dataTo - L.dataFrom);
-
-  // Calls `f` as a promising call (or a plain one), then waits for every task it left
-  // suspended to be woken and to end.
-  const call = async (f, args, alwaysPromising = false) => {
-    tasks = new Map([[0, { turn: null, sp: 0, rsp: 0, call: null }]]);
-    current = 0;
-    aborted = false;
-    crashed = null;
-    const s =
-      promising || (alwaysPromising && jspi) ? await WebAssembly.promising(f)(...args) : f(...args);
-    const left = [...tasks.values()].filter((e) => e.call);
-    if (left.some((e) => e.turn)) abortAll();
-    await Promise.all(left.map((e) => e.call));
-    if (crashed) throw new Error(crashed);
-    return s;
-  };
-  const suffix = (k) => (k === 0 ? '' : '_' + k);
-
+  // Waits for the next animation frame, then writes its 8 words to `out` (`nextFrame`);
+  // outside a page, they ask the program to stop.
+  const stopped = [0, 0, 0, 0, 0, 0, 0, 1];
+  const writeFrame = (out, words) => new BigInt64Array(memory.buffer, out >>> 0, 8).set(words.map(BigInt));
+  const frame = async (out) => writeFrame(out, screen.page ? await nextFrame(screen) : stopped);
   return {
-    memory,
-    bytes,
-    /** Runs entry `k` afresh (the stacks, the data, a new run): its status. */
-    run: async (k) => {
-      prog.sp.value = sp;
-      rt.__stack_pointer.value = rsp;
-      new Uint8Array(memory.buffer).set(data, L.dataFrom);
-      rt.moddil_wasm_begin();
-      if (L.siteCount) rt.moddil_wasm_sites(L.siteCount, L.sites, L.strings);
-      return call(prog['moddil_entry' + suffix(k)], [L.out, L.err]);
-    },
-    /**
-     * Runs entry `k`, `main`, with the OS (`os.1`): `args` are the program's arguments; its
-     * status.
-     */
-    runMain: async (k, args) => {
-      prog.sp.value = sp;
-      rt.__stack_pointer.value = rsp;
-      new Uint8Array(memory.buffer).set(data, L.dataFrom);
-      rt.moddil_wasm_begin();
-      if (L.siteCount) rt.moddil_wasm_sites(L.siteCount, L.sites, L.strings);
-      os.args = args;
-      rt.moddil_wasm_os();
-      // A promising call, so the runtime can wait for the OS (`moddil_host_os_poll`).
-      const s = await call(prog['moddil_entry' + suffix(k)], [L.out, L.err], true);
-      for (const h of os.handles) {
-        if (h.kind === 'conn') h.socket.destroy();
-        else if (h.kind === 'listener') h.server.close();
-      }
-      return s;
-    },
-    /** A signal for the run of `main`: 1 an interrupt, 2 a request to end (`os.1`). */
-    signal: (n) => {
-      if (os.signals) event(3, n, 0);
-      return os.signals;
-    },
-    /** Drops entry `k`'s result: its status. */
-    drop: (k) => call(prog['moddil_drop_result' + suffix(k)], [L.out]),
-    /** How many allocations are not freed. */
-    live: () => Number(rt.moddil_wasm_live()),
-    /** Sets the run's hash seed (`coll.hash.2`), given as decimal text. */
-    hashSeed: (s) => rt.moddil_wasm_hash_seed(BigInt(s)),
-    /** Lets go of the suppressed errors the record gave, once shown (`moddil_wasm_release`). */
-    release: () => rt.moddil_wasm_release(),
-    /** What the run recorded, as words (`moddil_wasm_record`). */
-    record: () => {
-      const n = rt.moddil_wasm_record(L.record, L.words);
-      return Array.from(new Uint32Array(memory.buffer, L.record, n));
-    },
-    /** The exit code for `main`'s result (`main.exit.1`), for a built program. */
-    exitCode: () => prog.moddil_exit_code(L.out),
-    /** The run's trap, as its class and where it is reported (`file:line:column`). */
-    trapText: () => {
-      const n = rt.moddil_wasm_trap_text(L.record, L.words * 4);
-      const s = text(L.record, n);
-      const nl = s.indexOf('\n');
-      return nl < 0 ? { class: s, at: '' } : { class: s.slice(0, nl), at: s.slice(nl + 1) };
-    },
+    moddil_host_gpu_dispatch: suspending(dispatch, () => 0),
+    moddil_host_gpu_show: show,
+    moddil_host_gpu_frame: suspending(frame, (out) => writeFrame(out, stopped)),
   };
+}
+
+// ---- Web Crypto -----------------------------------------------------------------------------
+//
+// Web Crypto (`os.web.1`): operation `op` on the bytes `a`, `b` and `c`, its result written to
+// `out`; the bytes written, or -1 if it refused. Keys arrive as raw bytes: an Ed25519 or X25519
+// private key is imported as PKCS #8 (its fixed prefix, then the 32 bytes), and a public key
+// read back from the JWK its private key exports.
+const PKCS8 = {
+  Ed25519: [0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20],
+  X25519: [0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x6e, 0x04, 0x22, 0x04, 0x20],
+};
+const SHA = { 1: 'SHA-256', 2: 'SHA-384', 3: 'SHA-512' };
+const unb64 = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+const privateKey = (name, raw, usages) =>
+  crypto.subtle.importKey('pkcs8', new Uint8Array([...PKCS8[name], ...raw]), { name }, true, usages);
+const publicOf = async (name, raw, usages) =>
+  unb64((await crypto.subtle.exportKey('jwk', await privateKey(name, raw, usages))).x);
+// `c` is `[ad length, 4 bytes little-endian][ad][text]`: AES-GCM's two inputs after the key
+// and the nonce.
+const split = (c) => {
+  const n = new DataView(c.buffer, c.byteOffset, 4).getUint32(0, true);
+  return [c.subarray(4, 4 + n), c.subarray(4 + n)];
+};
+
+// The result of operation `op` on the bytes `a`, `b` and `c`, at most `outn` bytes of it wanted;
+// `undefined` for an operation there is none of.
+async function cryptoOp(op, a, b, c, outn) {
+  if (op >= 1 && op <= 3) return crypto.subtle.digest(SHA[op], a);
+  if (op >= 11 && op <= 13) {
+    const key = await crypto.subtle.importKey('raw', a, { name: 'HMAC', hash: SHA[op - 10] }, false, ['sign']);
+    return crypto.subtle.sign('HMAC', key, b);
+  }
+  if (op === 21) {
+    const key = await crypto.subtle.importKey('raw', a, 'HKDF', false, ['deriveBits']);
+    return crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: b, info: c }, key, outn * 8);
+  }
+  if (op === 31 || op === 32) {
+    const key = await crypto.subtle.importKey('raw', a, 'AES-GCM', false, ['encrypt', 'decrypt']);
+    const [ad, data] = split(c);
+    const params = { name: 'AES-GCM', iv: b, additionalData: ad, tagLength: 128 };
+    return op === 31 ? crypto.subtle.encrypt(params, key, data) : crypto.subtle.decrypt(params, key, data);
+  }
+  if (op === 41) return publicOf('Ed25519', a, ['sign']);
+  if (op === 42) return crypto.subtle.sign('Ed25519', await privateKey('Ed25519', a, ['sign']), b);
+  if (op === 43) {
+    const key = await crypto.subtle.importKey('raw', a, 'Ed25519', false, ['verify']);
+    return new Uint8Array([(await crypto.subtle.verify('Ed25519', key, c, b)) ? 1 : 0]);
+  }
+  if (op === 51) return publicOf('X25519', a, ['deriveBits']);
+  if (op === 52) {
+    const peer = await crypto.subtle.importKey('raw', b, 'X25519', false, []);
+    const mine = await privateKey('X25519', a, ['deriveBits']);
+    return crypto.subtle.deriveBits({ name: 'X25519', public: peer }, mine, 256);
+  }
+  if (op === 61) return crypto.getRandomValues(new Uint8Array(outn));
+  return undefined;
+}
+
+function cryptoImports(ctx) {
+  const { memory, bytes } = ctx;
+  const webCrypto = async (op, ap, an, bp, bn, cp, cn, outp, outn) => {
+    const a = bytes(ap >>> 0, an >>> 0);
+    const b = bytes(bp >>> 0, bn >>> 0);
+    const c = bytes(cp >>> 0, cn >>> 0);
+    let got;
+    try {
+      got = await cryptoOp(op, a, b, c, outn >>> 0);
+    } catch {
+      return -1;
+    }
+    if (got === undefined) return -1;
+    const res = new Uint8Array(got);
+    const n = Math.min(res.length, outn >>> 0);
+    // A view made after the awaits: memory may have grown meanwhile.
+    new Uint8Array(memory.buffer, outp >>> 0, n).set(res.subarray(0, n));
+    return n;
+  };
+  return { moddil_host_web_crypto: suspending(webCrypto, () => -1) };
 }
