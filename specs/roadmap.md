@@ -24,16 +24,27 @@ each area's document ([index](README.md)); what was built is in the git history,
 Python teams and backend teams come before the browser
 ([`adoption.md`: First audiences](adoption.md#first-audiences)).
 
+**P1. Mutation testing of `sema` and MIR building** (`tools/`, `crates/sema`, `crates/mir`;
+M): break one rule at a time (a check removed, a comparison flipped, a branch taken the other
+way, as `cargo-mutants` does) and run the conformance suite; a mutant no test fails is a rule the
+suite does not pin, and gets a test. Run when asked, not on every CI run.
+
+**P2. A program fuzzer** (`crates/fuzz`, new; L), in Csmith and YARPGen's style
+([`correctness.md`: Differential testing of the compiler](correctness.md#differential-testing-of-the-compiler)):
+- Generated valid programs run on the MIR interpreter, native code and WASM (and LLVM, P43),
+  which must give the same results; a trap the MIR interpreter's checker reports is a bug.
+- Metamorphic rewrites, for the front end every runner shares: a call inlined, names changed,
+  expressions wrapped in blocks, an `if` negated with its branches swapped, independent `let`s
+  reordered; each must give the program's result.
+- Any input, valid or not, must never make the compiler panic.
+- Failures shrunk to a small program, which joins the conformance suite.
+
 **P11. Compile-time evaluation** (`crates/sema`, the MIR interpreter as evaluator; XL)
 - Const parameters of structs and of enums with fields (`specs/types.md`), and of a const
   item's value as the argument (`Format<UTF8>`): `Ty::Value` holding fields, built by each
   runner as a variant without fields is.
 - Const arithmetic on parameters beyond `+`, `-` and an integer times one (`N * M`, `N / 2`,
   shifts), if a use needs it: kept as an expression, equal only when the same.
-- The impl's const parameter in a method of the reference interpreter, which is untyped and
-  cannot tell a value's `S` (`Fixed<S>`'s `fn scale(&self) -> int { S }`), nor a function's
-  inferred from a type argument no field holds (`name(&f)` of a `Format<"utf-8">`): the
-  conformance tests write such arguments out.
 
 **P19. Standard collections** (`mods/collections`, prelude `rc`, `core::collections`; L)
 - Perceus-style reuse of a node no one else holds, as a pass on MIR (`mir.md`: Reference
@@ -81,16 +92,12 @@ Python teams and backend teams come before the browser
 runners; M each)
 - Running out of room: growth traps today (`alloc.oom.1`); in freestanding profiles it should fail
   with `OutOfMemory` to the caller (`freestanding.md`).
-- The reference interpreter asks an allocator for 8 bytes an element where it does not know the
-  element's type, or a generic field's type arguments (a `Vec<Wrap<T>>`'s `T` inside `Wrap`).
 - Decisions to revisit:
   - In a `with Alloc` block, every place borrowed `&mut` whose type may own heap memory holds
     the allocator's loan, not only types like `Vec<String>`: a call given `&mut v` of a
     `Vec<int>` could replace it with arena memory (`*v = Vec::new()`). So pushing onto an outer
     `Vec<int>` in the block is allowed, but the `Vec` then cannot outlive the arena, and a place
     the caller lent cannot be changed there at all (E0317).
-  - `mods/alloc` is not run by the reference interpreter, which has no raw pointers
-    (`core::ptr`); giving it them would let it cross-check the arena.
   - While an allocator's own `alloc` or `free` runs, the default allocator is in scope
     (`alloc.self.1`), not the one below it in the stack: popping and re-pushing breaks when the
     buffer's allocator is not the innermost one.
@@ -103,19 +110,6 @@ runners; M each)
     running drops and `abandon`.
 - Add a benchmark that guards the cost of isolated scopes.
 - Keep traps at the C ABI as they are now (`ffi.export.3`).
-
-**P36. The reference interpreter's own type inference** (`crates/refinterp`; L, in stages)
-- Written from the reference's typing rules, not taken from `sema` (the reference interpreter
-  stays independent), so that it checks the checker too. One commit per stage:
-  1. Literals and collection literals typed locally, from expected types and later uses
-     (`let x = 250; let y: u8 = x;` makes `250` a `u8`), from every context, not only a
-     `let`'s type, a parameter or a result.
-  2. Associated types and error sets resolved from the impls (`I::Fails`), so `?` on a call
-     whose errors turn out to be `!` takes apart its `Option`.
-  3. Trait selection by type: a trait's function without `self` by the expected type
-     (`Zero::zero()`), impls of one trait for different arguments of a generic type told apart,
-     and a bound trait's method preferred over an inherent one of the same name in generic code;
-     then the conformance suite's avoidance of these ends.
 
 The parallel runtime is three packages, done in this order: what is left of P40 and P41's logic
 half, then P38's stages, with P41's benchmarks as each lands (`runtime.md`).
@@ -238,7 +232,7 @@ rustdoc's JSON) and **`moddil migrate rust`**
 [`adoption.md`: Adopting inside existing codebases](adoption.md#adopting-inside-existing-codebases); XL).
 
 **P55. The mechanised core model** in Lean ([`model/`](../model/README.md)), from which the
-reference's core rules are generated and against which the reference interpreter is validated
+reference's core rules are generated and against which the conformance suite's core tests are validated
 ([`definition.md`](definition.md); XL).
 
 **P56. Packaging** (XL): registry dependencies, a lockfile, targets and profiles, executables

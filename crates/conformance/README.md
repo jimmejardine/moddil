@@ -2,11 +2,10 @@
 
 The runner for the [conformance suite](../../conformance/README.md).
 
-**Status:** slices S0 to S11: runs the suite on the MIR interpreter and the reference interpreter,
-and checks reference coverage; `cargo test -p moddil-conformance` runs it (`tests/suite.rs`), one
+**Status:** slices S0 to S11: runs the suite on the MIR interpreter, native code and WASM, and
+checks reference coverage; `cargo test -p moddil-conformance` runs it (`tests/suite.rs`), one
 test per area so the test runner spreads it over every core (a new area joins the `areas!` list
-there). The reference interpreter does not check programs, so it runs only files that expect no
-diagnostics.
+there).
 The markers and how they bind are in the [suite's README](../../conformance/README.md).
 
 ## Does
@@ -14,8 +13,7 @@ The markers and how they bind are in the [suite's README](../../conformance/READ
 - Finds `conformance/<edition>/<feature>/*.moddil` files, and directories with a `moddil.toml`
   (read with [`moddil-project`](../project/README.md)), and their inline expectations: `// =>`
   values, `//~ E…` diagnostic codes, `//~ trap`, `//~ error`, and `#~ E…` in a manifest.
-- Runs each test on every available implementation (the reference interpreter, the MIR
-  interpreter, native code, native code under the parallel runtime, native code built for one
+- Runs each test on every available implementation (the MIR interpreter, native code, native code under the parallel runtime, native code built for one
   thread, and WASM) and reports any disagreement; under the parallel runtime a `// =>` line may
   also give what its `(in parallel, …)` lists (`item.test.value.2`). The native backend runs
   only the files whose code it compiles so far; `MODDIL_NATIVE_WHY=1` prints, for each file it

@@ -68,8 +68,7 @@ with the `ffi` capability (E0232), makes borrows of what C gives and hands boxes
 (that memory freed, its value already dropped or moved out: for a struct whose last field is a
 `dyn`, by the vtable's size, **rc.dyn.1**). Nothing checks that a pointer and a length describe
 live memory. Native code and the MIR interpreter run them all, the interpreter as
-**ffi.native.2** says; the reference interpreter runs `into_raw`, `from_raw` and `free_raw`
-(keeping the value on a heap of its own) and traps on the others.
+**ffi.native.2** says.
 
 **ffi.core.2** `core::ffi` also has C's strings: `c_len(p)` (the bytes of the NUL-terminated
 string at `p` before its NUL), `c_text(p)` (that string as text, which traps if it is not UTF-8)
@@ -135,8 +134,7 @@ pointer argument's value (and the rest of the array it points into) is copied in
 the call and back after it; a pointer C gives is kept as its address (**ffi.native.2**). WASM does
 not run C yet: building or testing a program as WASM is an error when its `main`, its tests or
 its exports may reach a call of a C function, as compiled for WASM (one its mods only declare, or
-one in an `if const` branch for another target, **comptime.target.1**, does not stop it), and the
-reference interpreter does not run it.
+one in an `if const` branch for another target, **comptime.target.1**, does not stop it).
 
 **ffi.native.2** On the MIR interpreter, a pointer C gives is read and written through as in
 native code, in C's layout: what it points to, its fields, and the values after it. A Moddil

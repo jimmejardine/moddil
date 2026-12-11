@@ -58,7 +58,7 @@ cargo run -p moddil -- run examples/fmsynth -- --out demo.wav    # the benchmark
 specs/        the design: one document per area, indexed by specs/README.md
 reference/    the normative reference, and the grammar (reference/grammar/moddil.ebnf)
 conformance/  the shared test suite every implementation must pass
-crates/       the Rust implementation: the compiler, the MIR and reference interpreters, the
+crates/       the Rust implementation: the compiler, the MIR interpreter, the
               native and WASM backends, the C and Python bindings, and the language server
 mods/         the standard mods, written in Moddil
 tour/         the dogfood tour, the tour/shorty mod

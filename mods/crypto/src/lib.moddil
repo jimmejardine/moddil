@@ -5,7 +5,7 @@
 //! promises the calls wait for (`comptime.target.1`, `os.web.1`), which has no SHA-3 or
 //! ChaCha20-Poly1305. Keys are `Secret`s (`secret.1`), wiped when dropped; a tag is checked in
 //! constant time; what is refused is `fail(CryptoError)`. `portable` has hashes written in Moddil,
-//! which run everywhere, the reference interpreter too.
+//! which run everywhere, as WASM too.
 
 pub use mod::curve25519::{Ed25519SigningKey, Ed25519VerifyingKey, X25519PrivateKey, X25519PublicKey};
 

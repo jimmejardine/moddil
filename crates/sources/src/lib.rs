@@ -1,9 +1,8 @@
 //! The Moddil sources every implementation reads, as text: the prelude
 //! (`reference/2027/prelude/`) and the built-in `core` mod's modules (`reference/2027/core/`).
 //!
-//! The compiler (`moddil-sema`) and the reference interpreter (`moddil-refinterp`) both take
-//! them from here, so a file added to either directory is listed once. This crate holds data
-//! only: the reference interpreter stays independent of the compiler's code.
+//! The compiler (`moddil-sema`) takes them from here, so a file added to either directory is
+//! listed once. This crate holds data only.
 
 /// The prelude's files, in the order they are joined: each one's path under `reference/2027/`,
 /// and its file.

@@ -1,7 +1,6 @@
 //! Reads a Moddil program from disk (`modules.md`): a single file, or a mod's directory with its
 //! manifest (`moddil.toml`), its module tree and the mods it depends on by path. The result is
-//! plain data that the compiler and the reference interpreter both take. See this crate's
-//! `README.md`.
+//! plain data that the compiler takes. See this crate's `README.md`.
 //!
 //! - **The file tree is the module tree.** Every `.moddil` file under the mod's source directory
 //!   is a module: the library root (`[lib] root`, by default `src/lib.moddil`) is the root module,

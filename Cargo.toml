@@ -45,7 +45,6 @@ moddil-fmt = { path = "crates/fmt", version = "0.0.0" }
 moddil-sema = { path = "crates/sema", version = "0.0.0" }
 moddil-mir = { path = "crates/mir", version = "0.0.0" }
 moddil-interp = { path = "crates/interp", version = "0.0.0" }
-moddil-refinterp = { path = "crates/refinterp", version = "0.0.0" }
 moddil-project = { path = "crates/project", version = "0.0.0" }
 moddil-rt = { path = "crates/rt", version = "0.0.0" }
 moddil-show = { path = "crates/show", version = "0.0.0" }
@@ -67,8 +66,7 @@ clap = { version = "4.6.9", features = ["derive"] }
 insta = "1.49.0"            # snapshot tests
 unicode-ident = "1.0.27"     # UAX #31 identifier classes (the lexer)
 unicode-normalization = "0.1.26"  # NFC checks on identifiers (the lexer)
-cargo_metadata = "0.23.1"   # the refinterp independence check
-libm = "0.2.16"             # float functions with the same bits on every platform (both interpreters)
+libm = "0.2.16"             # float functions with the same bits on every platform
 corosensei = "0.3.4"        # stackful coroutines: the parallel runtime's tasks on worker threads (`moddil-rt`)
 crossbeam-deque = "0.8.8"   # the parallel runtime's work-stealing queues (`moddil-rt`)
 core_affinity = "0.8.3"     # pinning a pinned executor's workers to its cores (`moddil-rt`)

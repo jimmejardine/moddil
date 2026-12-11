@@ -1,8 +1,8 @@
 # Reference
 
-The **normative reference** for Moddil: what every implementation must do. It is one of three
-artefacts with one meaning, alongside the reference interpreter (`crates/refinterp`) and the Lean
-core model (`model/`); any disagreement between them is a bug
+The **normative reference** for Moddil: what every implementation must do. It is one of two
+artefacts with one meaning, alongside the Lean core model (`model/`), and the conformance suite
+(`conformance/`) checks implementations against it; any disagreement between them is a bug
 ([`specs/definition.md`](../specs/definition.md)).
 
 **Status:** the [grammar](grammar/README.md), and the [2027 edition](2027/README.md) up to slice S7a.

@@ -1,6 +1,4 @@
 // covers: num.wrap.2, num.wrap.3, expr.assign.compound.2
-// Each literal is typed where it is bound: the reference interpreter types a literal by its own
-// context only.
 
 // FNV-1a over `bytes`: a hash, whose multiplication wraps by design.
 fn fnv(bytes: &[u8]) -> Wrapping<u64> {

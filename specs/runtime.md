@@ -44,7 +44,7 @@ dependency tree.
 - **One runtime per process,** installed once, beneath `suspend` and `spawn`, which stay as they
   are in signatures. Libraries never install one.
 - **Under tests the default is `runtime-sim`:** the deterministic scheduler every implementation
-  shares (the two interpreters, native code and WASM), so a test's interleaving is the same on
+  shares (the MIR interpreter, native code and WASM), so a test's interleaving is the same on
   all of them. The parallel runtime is `main`'s default, and is stress-tested on its own.
 
 The same mechanism generalises the pluggable traits that real projects build by hand. Hashiverse,

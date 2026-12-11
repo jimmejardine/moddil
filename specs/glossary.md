@@ -75,7 +75,6 @@ authoritative; if the two disagree, fix this line.
 | **Prelude** | The names every module sees without `use`, and the one glob-importable module a mod may declare ([The prelude](stdlib.md#the-prelude)). |
 | **`pub(mod)`** | Visibility to every module in the same mod, between private and exported `pub` ([Three visibility levels](modules.md#three-visibility-levels)). |
 | **Rc** | `Rc<T>`: a shared, reference-counted handle to immutable data, made with `.to_rc()` ([Sharing: `.to_rc()`](memory.md#sharing-to_rc)). |
-| **Reference interpreter** | An interpreter over the canonical AST, kept separate from the compiler for differential testing ([Two interpreters](compiler.md#two-interpreters)). |
 | **Refinement** | A validated newtype such as `type Port = u16 where self >= 1024` ([Validated newtypes (lightweight refinements)](correctness.md#validated-newtypes-lightweight-refinements)). |
 | **`Remote`** | The effect performed by a call that crosses tiers, with its own failures ([The `Remote` effect](distribution.md#the-remote-effect)). |
 | **`requires always`** | A precondition checked under every `Contracts` policy, even `none` ([Checking policy: the `Contracts` handler](correctness.md#checking-policy-the-contracts-handler)). |

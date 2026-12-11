@@ -9,8 +9,8 @@ patterns, `match`, `if let`, `let … else`, loops and `assert` (S1); moves, `Co
 `defer` (S2); generics, traits, impls, methods, operators through traits, derives, destructors and
 the prelude (S3); errors, `try` and `catch` (S4); effects, handlers, inference and `dyn` borrows
 (S5); modules, mods, visibility and the manifest (S6); closures and anonymous impls (S7a); text (S7b); arrays, views, iteration and collections (S7c); compile-time evaluation and derives (S8a); refinements and contracts (S8b); function wrappers (S8c); tasks and scopes (S9a); cancellation, isolation, channels, `select` and named arguments (S9b); functions as values, `impl Trait` results, iterator adapters, `test … for`, `log`, `main`'s root capabilities and `#[selectable]` (S9c); stub mods, doc comments, `Pattern` and bounds on a closure's errors (S9d); numbers (S10); `String` in Moddil (S11). It cites every paragraph of the
-[2027 reference](../reference/2027/README.md), and every test runs on both the MIR interpreter and
-the reference interpreter. The runner is [`crates/conformance`](../crates/conformance/README.md);
+[2027 reference](../reference/2027/README.md), and every test runs on the MIR interpreter, native code
+and WASM. The runner is [`crates/conformance`](../crates/conformance/README.md);
 `cargo test -p moddil-conformance` runs the suite.
 
 ## Layout
@@ -61,7 +61,7 @@ fn f() -> int {
 | `//~ trap` | A trap on this line: the line of the operation that fails, which may be inside a function the test calls |
 | `//~ error` | An error leaves a test on this line (the `?`, `fail` or `try` in the test's body it leaves through), failing the test |
 | `// disputed` | The test does not count until the reference is clarified |
-| `// native` | The file calls C (`ffi.native.1`): only native code and the MIR interpreter run it; WASM and the reference interpreter skip it |
+| `// native` | The file calls C (`ffi.native.1`): only native code and the MIR interpreter run it; WASM skips it |
 
 - **Values are observed in `test` items.** A file has only items at the top level, so the runner
   runs every `test` in the file, and every `// =>` line must run and produce exactly its value.
@@ -77,6 +77,6 @@ fn f() -> int {
   scheduler.
 - The spec team owns the suite; any implementation may contribute. A disputed test is marked
   *disputed* and does not count until the reference is clarified.
-- Every test runs on the reference interpreter, the MIR interpreter and, from M1, compiled code; a
-  difference is a bug in one of them. The reference interpreter does not check programs, so it
-  runs only files that expect no diagnostics.
+- Every test runs on the MIR interpreter, native code and WASM, each against the test's own marks:
+  a result other than the one a mark gives is a bug in that implementation. The marks, written
+  from the reference, are the independent check: no implementation is the reference.

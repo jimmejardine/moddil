@@ -23,9 +23,9 @@ major browser and in Node 26, on every operating system. **WASM stack switching*
 long-term lowering and is added for Wasmtime and other WASI hosts once it leaves Tier 3
 ([WASM concurrency lowering](#wasm-concurrency-lowering)).
 
-**The reference interpreter.** The reference interpreter is a **separate, small interpreter over the
-canonical AST**, independent of the compiler's MIR, so that the two can check each other
-([Two interpreters](#two-interpreters)).
+**No reference interpreter.** The conformance suite's hand-written expectations are the check
+that does not share the compiler's code, and generated programs compare the runners with each
+other ([The interpreter and differential testing](#the-interpreter-and-differential-testing)).
 
 ---
 
@@ -153,23 +153,26 @@ problem, which is exactly the supply-chain concern of [Package management and su
 - **Interpreter first.** Every slice runs on the MIR interpreter; no code-generation backend exists
   until M1.
 
-### Two interpreters
+### The interpreter and differential testing
 
-| Interpreter | Runs | Used for |
-|---|---|---|
-| **MIR interpreter** (part of the compiler) | Target-independent MIR, before per-target lowering ([`mir.md`: Pipeline](mir.md#pipeline)) | Compile-time evaluation, fast tests before any backend, the Miri-style `unsafe` checker ([`correctness.md`: A Miri-style checker](correctness.md#a-miri-style-checker)), the playground |
-| **Reference interpreter** (separate) | The canonical AST, directly | The executable form of the language reference ([`definition.md`](definition.md)); written for clarity, not speed |
+The **MIR interpreter**, part of the compiler, runs target-independent MIR before per-target
+lowering ([`mir.md`: Pipeline](mir.md#pipeline)). It is used for compile-time evaluation, fast tests
+before any backend, the Miri-style `unsafe` checker
+([`correctness.md`: A Miri-style checker](correctness.md#a-miri-style-checker)) and the playground.
 
-- **Why two:** if the reference were the compiler's own MIR interpreter, a front-end or lowering bug
-  would change the compiler and the "reference" at the same time, and nothing would notice.
-- **Differential testing:** conformance tests and fuzzed programs run on the reference interpreter,
-  the MIR interpreter and compiled code; any difference in results is a bug in one of them.
-- The reference interpreter covers the safe language and the closed list of undefined behaviour
-  ([`unsafe.md`](unsafe.md)); it does not need to be fast enough for real programs.
-- **Timing:** the reference interpreter covers every slice from slice S1 of M0 on ([`roadmap.md`: How work is built](roadmap.md#how-work-is-built)).
-- **Independence:** it shares only the parser and AST (`crates/syntax`, pinned down by the
-  grammar's generated tests) with the compiler, and never depends on semantic analysis, MIR or the
-  MIR interpreter ([Repository layout](#repository-layout)).
+- **The MIR interpreter is not the reference.** The prose reference is
+  ([`definition.md`](definition.md)), and the conformance suite's expectations, written from it,
+  are the check that shares no code with the compiler: every runner (the MIR interpreter, native
+  code under each runtime, WASM) is compared with them, never only with each other.
+- **Differential testing:** generated programs run on the MIR interpreter and every backend, and
+  must give the same results. That catches lowering and code-generation bugs. Bugs in checking
+  and MIR building, which every runner shares, are caught by the conformance suite and by
+  metamorphic testing: rewriting a program into equivalent forms must not change its result
+  ([`roadmap.md`](roadmap.md), P2).
+- **No reference interpreter.** One was built beside the compiler and removed. It checked no types
+  of its own, so it shared the front end's judgement of what a program is, and it ran only tests
+  whose results the suite already pins. An independent implementation written from the reference
+  is for when Moddil is standardised ([`definition.md`](definition.md)).
 
 ## Repository layout
 
@@ -190,7 +193,6 @@ moddil/
 │  ├─ sema/               names, types, effects; the typed HIR (split as it grows)
 │  ├─ mir/                the MIR, its phases and ownership checking (mir.md)
 │  ├─ interp/             the MIR interpreter
-│  ├─ refinterp/          the reference interpreter (depends only on syntax)
 │  ├─ conformance/        the conformance runner (// =>, //~ E…, //~ trap)
 │  └─ moddil/             the `moddil` command
 ├─ mods/                  standard mods written in Moddil: core-*, collections, text, …
@@ -216,9 +218,6 @@ moddil/
   `rust-version`), and every dependency is declared once in the root `Cargo.toml`. CI is defined
   once, in `tools/ci.py`: GitHub Actions runs it on Linux, Windows and macOS, and it runs locally
   on Windows and in WSL. `cargo-deny` checks licences, advisories and sources.
-- **The reference interpreter's independence is checked:** CI fails if `crates/refinterp` depends on
-  anything but `crates/syntax`, `crates/sources` (the prelude's text, which every implementation
-  reads, and no code) and general-purpose crates ([Two interpreters](#two-interpreters)).
 - **The reference examples become code in `examples/<name>/`**, built and tested in CI on every
   change, so a language change that breaks one is caught at once. `specs/examples/*.md` stay their
   design documents; Hashiverse may move to its own repository once it ships.

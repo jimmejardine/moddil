@@ -1,5 +1,5 @@
-//! Runs the conformance suite (`conformance/2027/`) on the MIR interpreter and the reference
-//! interpreter, and checks that every paragraph of the reference (`reference/2027/`) is cited by
+//! Runs the conformance suite (`conformance/2027/`) on the MIR interpreter, native code and WASM,
+//! and checks that every paragraph of the reference (`reference/2027/`) is cited by
 //! a test and every cited paragraph exists.
 //!
 //! Each area (a directory of the suite) is its own test, so the test runner spreads the suite
@@ -8,8 +8,8 @@
 use std::path::{Path, PathBuf};
 
 use moddil_conformance::{
-    EDITION, Implementation, MirInterpreter, Native, NativeOneThread, NativeParallel,
-    ReferenceInterpreter, Wasm, areas, coverage, run_area,
+    EDITION, Implementation, MirInterpreter, Native, NativeOneThread, NativeParallel, Wasm, areas,
+    coverage, run_area,
 };
 
 fn repo() -> PathBuf {
@@ -17,9 +17,8 @@ fn repo() -> PathBuf {
 }
 
 fn run(area: &str) {
-    let implementations: [&dyn Implementation; 6] = [
+    let implementations: [&dyn Implementation; 5] = [
         &MirInterpreter,
-        &ReferenceInterpreter,
         &Native,
         &NativeParallel,
         &NativeOneThread,

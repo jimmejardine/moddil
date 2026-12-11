@@ -4,7 +4,7 @@
 
 | Rule | One line |
 |---|---|
-| **Three artefacts, one meaning** | A normative prose reference with formal core rules, an executable reference interpreter, and a mechanised core model; any disagreement is a bug. |
+| **Two artefacts, one meaning** | A normative prose reference with formal core rules, and a mechanised core model; the conformance suite checks implementations against them, and any disagreement is a bug. |
 | **Stable paragraph IDs** | Every rule in the reference has a permanent ID that tests cite. |
 | **Unicode identifiers, safely** | UAX #31 identifiers, NFC-normalised, with confusable and mixed-script lints; bidi controls rejected. |
 | **One grammar source** | An unambiguous LL(k) grammar that generates the parser tests, the tree-sitter grammar and the grammars for constrained decoding. |
@@ -38,23 +38,26 @@ fuzzers, and Alive2 (translation validation for LLVM optimisations).
 
 ## Specification
 
-### Three artefacts, one meaning
+### Two artefacts, one meaning
 
 | Artefact | Role |
 |---|---|
 | **The reference** | **Normative.** Prose, with formal rules for the core (types, effects, borrows and evaluation). |
-| **The reference interpreter** | The executable form of the reference: a **separate, small interpreter over the canonical AST**, independent of the compiler's MIR interpreter (which runs comptime and the unsafe checker), so that each can check the other; it shares only the parser and AST with the compiler ([`compiler.md`: Two interpreters](compiler.md#two-interpreters)). Tested against the reference. |
-| **The core model** | A mechanised model of the core **in Lean** that proves the core rules sound and validates the interpreter ([`correctness.md`: A formal semantics of the core](correctness.md#a-formal-semantics-of-the-core)). |
+| **The core model** | A mechanised model of the core **in Lean** that proves the core rules sound and validates the conformance suite's core tests ([`correctness.md`: A formal semantics of the core](correctness.md#a-formal-semantics-of-the-core)). |
 
 - **Any disagreement between them is a bug.** The reference decides the intended meaning (changing it
-  if it was wrong), and the fix lands in all three.
-- *Why:* this is WebAssembly's arrangement, which has kept several engines in close agreement.
+  if it was wrong), and the fix lands in both, and in the tests.
+- **No reference interpreter yet.** WebAssembly also has an executable reference, which shows that
+  the prose is enough to build an engine from. Moddil has one implementation for now: the
+  conformance suite's expectations, written from the reference, are its independent check
+  ([`compiler.md`: The interpreter and differential testing](compiler.md#the-interpreter-and-differential-testing)).
+  A second implementation written from the reference alone is for when Moddil is standardised.
 - **Lean is the source of truth for the core.** The reference shows the core rules as
   inference rules generated from the Lean definitions, so the two cannot drift.
 - **The formal core covers everything from the start:** dynamic semantics, type and
   effect soundness, and borrows, in the style of RustBelt.
 - **When each starts:** the reference and the conformance suite grow from the first M0
-  slice; the reference interpreter from slice S1; work on the Lean model after slice S5, once the core
+  slice; work on the Lean model after slice S5, once the core
   has settled ([`roadmap.md`: On the horizon](roadmap.md#on-the-horizon), P55).
 
 ### The reference
@@ -164,13 +167,16 @@ fn leak() -> int { counter.tick() }   //~ E0601
 
 ### Testing the compiler
 
-- **Differential testing**: generated programs run through the interpreter and every backend
+- **Differential testing**: generated programs run through the MIR interpreter and every backend
   ([`correctness.md`: Differential testing of the compiler](correctness.md#differential-testing-of-the-compiler)).
 - **Grammar-based fuzzing** of the parser and the type checker.
 - **Debug and release builds** must have the same observable behaviour; the test runner compares
   them.
 - **Translation validation** (Alive2-style) for the optimisations Moddil writes itself.
-- The core model validates the interpreter, which in turn validates the backends.
+- **Metamorphic testing** of the front end: a program rewritten into an equivalent form must give
+  the same result. **Mutation testing** finds rules no conformance test fails without
+  ([`roadmap.md`](roadmap.md), P1 and P2).
+- The core model validates the suite's core tests, which in turn check every runner.
 
 ### Open implementations, protected name
 

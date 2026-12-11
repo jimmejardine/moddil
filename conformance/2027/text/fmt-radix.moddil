@@ -1,6 +1,4 @@
 // covers: expr.fmt.spec.4, expr.fmt.spec.1, expr.fmt.spec.2
-// Each value is typed where it is bound: the reference interpreter types a literal by its own
-// context only.
 
 test "an integer's digits in base 16, 2 and 8" {
     let c: int = 255;

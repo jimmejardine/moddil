@@ -3,7 +3,7 @@
 Reads a Moddil program from disk: a single `.moddil` file, or a mod's directory with its manifest,
 `moddil.toml` ([`specs/modules.md`: The manifest](../../specs/modules.md#the-manifest)), its module
 tree and the mods it depends on by path. The result is plain data (files with their mod and module
-path, and mods with their dependencies) that the compiler and the reference interpreter both take.
+path, and mods with their dependencies) that the compiler takes.
 
 **Status:** slices S6 and S9d: the manifest's subset of TOML (`[mod]`, with `stub = true` for a
 stub mod, `[lib]`, `[[exe]]`,

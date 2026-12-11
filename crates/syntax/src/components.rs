@@ -6,7 +6,7 @@
 //! `serve(component, operation, arguments)`, which dispatches to the components.
 //!
 //! The code names `moddil/remote` and `moddil/serde` as `remote` and `serde`, which a mod with
-//! components depends on. The compiler and the reference interpreter both add it to the program.
+//! components depends on. The compiler adds it to the program.
 
 use crate::ast::{self, AstNode};
 use crate::{SyntaxKind as K, SyntaxNode, TextRange};

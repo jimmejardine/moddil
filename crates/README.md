@@ -34,11 +34,10 @@ python tools/ci.py --wsl       # the same steps in WSL (Linux); --all runs both
 | [`grammar/`](grammar/README.md) | `moddil-grammar` | Checks the EBNF grammar and generates tests and grammars |
 | [`syntax/`](syntax/README.md) | `moddil-syntax` | Lexer, parser and AST |
 | [`fmt/`](fmt/README.md) | `moddil-fmt` | The canonical formatter: no line width, no settings |
-| [`sources/`](sources/src/lib.rs) | `moddil-sources` | The prelude's and the `core` mod's sources, as text: the one list the compiler and the reference interpreter both read |
+| [`sources/`](sources/src/lib.rs) | `moddil-sources` | The prelude's and the `core` mod's sources, as text: the one list of them, which the compiler and the tools read |
 | [`sema/`](sema/README.md) | `moddil-sema` | Names, types and effects; produces the typed HIR |
 | [`mir/`](mir/README.md) | `moddil-mir` | The MIR, its phases, and ownership checking ([`specs/mir.md`](../specs/mir.md)) |
 | [`interp/`](interp/README.md) | `moddil-interp` | The MIR interpreter |
-| [`refinterp/`](refinterp/README.md) | `moddil-refinterp` | The reference interpreter |
 | [`conformance/`](conformance/README.md) | `moddil-conformance` | The conformance runner |
 | [`native/`](native/README.md) | `moddil-native` | The native backend: MIR to Cranelift, run by its JIT (M1) |
 | [`wasm/`](wasm/README.md) | `moddil-wasm` | The WASM backend: the native lowering's Cranelift IR translated to core WebAssembly modules, run in Node (M1) |
@@ -59,8 +58,5 @@ python tools/ci.py --wsl       # the same steps in WSL (Linux); --all runs both
 
 - **Query-based and incremental** (Salsa), demand-driven, down to individual declarations.
 - **Many small crates:** start coarse and split as they grow, so the compiler itself builds fast.
-- **`refinterp` depends only on `syntax`** (and general-purpose crates). The test
-  `crates/refinterp/tests/independence.rs` enforces this, so the reference interpreter stays
-  independent of the compiler's semantics.
 - **Interpreter first:** no code-generation backend exists until M1 (Cranelift, then LLVM and the own
   WASM emitter).

@@ -65,7 +65,7 @@ pub struct Expectations {
     /// Marked `// disputed`.
     pub disputed: bool,
     /// Marked `// native`: it calls C (`ffi.extern.1`), which runs only in native code and on
-    /// the MIR interpreter, so WASM and the reference interpreter skip it.
+    /// the MIR interpreter, so WASM skips it.
     pub native: bool,
 }
 
@@ -129,12 +129,8 @@ pub trait Implementation: Sync {
     fn run_if(&self, program: &Loaded, checked: Option<Checked>) -> Option<Outcome> {
         Some(self.run(program, checked))
     }
-    /// Whether it is built on the compiler's front end, so runs a program [`Checked`] for it.
-    fn compiles(&self) -> bool {
-        true
-    }
-    /// Whether it checks programs. One that does not (the reference interpreter) only runs tests
-    /// that expect no diagnostics.
+    /// Whether it checks programs. One that does not (a backend, given the front end's check)
+    /// only runs tests that expect no diagnostics.
     fn checks(&self) -> bool {
         true
     }
@@ -429,77 +425,6 @@ impl Implementation for Wasm {
             }
         }
         Some(outcome)
-    }
-
-    fn checks(&self) -> bool {
-        false
-    }
-}
-
-/// The reference interpreter. It runs checked programs and does not check them itself.
-pub struct ReferenceInterpreter;
-
-impl Implementation for ReferenceInterpreter {
-    fn name(&self) -> &str {
-        "reference interpreter"
-    }
-
-    // It reads the program itself, with no front end.
-    fn compiles(&self) -> bool {
-        false
-    }
-
-    fn run(&self, loaded: &Loaded, _: Option<Checked>) -> Outcome {
-        let mut outcome = Outcome::default();
-        let Ok(project) = loaded else {
-            return outcome;
-        };
-        let files = project
-            .files
-            .iter()
-            .map(|f| moddil_refinterp::SourceSpec {
-                path: f.display.clone(),
-                text: f.text.clone(),
-                mod_: f.mod_,
-                module: f.module.clone(),
-            })
-            .collect();
-        let mods = project
-            .mods
-            .iter()
-            .map(|m| moddil_refinterp::ModSpec {
-                deps: m.deps.clone(),
-            })
-            .collect();
-        let Some(runs) = moddil_refinterp::run_program(files, mods) else {
-            outcome
-                .diagnostics
-                .insert(((String::new(), 0), "(the interpreter panicked)".to_string()));
-            return outcome;
-        };
-        for run in runs {
-            outcome.observed.extend(
-                run.observed
-                    .into_iter()
-                    .map(|(file, range, value)| (line_of(project, file, range.end), value)),
-            );
-            if let Some(trap) = run.trap {
-                outcome
-                    .traps
-                    .insert(line_of(project, trap.file, trap.range.start));
-            }
-            if let Some((file, range)) = run.error {
-                let at = line_of(project, file, range.start);
-                outcome.errors.insert(at.clone());
-                for n in run.suppressed {
-                    outcome.suppressed.insert((at.clone(), type_of_shown(&n)));
-                }
-            }
-            for (f, r, note) in run.trace {
-                outcome.traces.insert((line_of(project, f, r.start), note));
-            }
-        }
-        outcome
     }
 
     fn checks(&self) -> bool {
@@ -991,14 +916,11 @@ fn run_test(repo: &Path, t: &Path, implementations: &[&dyn Implementation]) -> T
         .iter()
         .map(|imp| {
             !((!imp.checks() && !expected.diagnostics.is_empty())
-                || (expected.native && matches!(imp.name(), "wasm" | "reference interpreter")))
+                || (expected.native && imp.name() == "wasm"))
         })
         .collect();
-    // Checked once, for every implementation built on the front end that runs it.
-    let compiled = implementations
-        .iter()
-        .zip(&runs)
-        .any(|(imp, run)| *run && imp.compiles());
+    // Checked once, for every implementation that runs it.
+    let compiled = runs.iter().any(|run| *run);
     let checked = match &loaded {
         Ok(project) if compiled => Some(Checked::new(project)),
         _ => None,
@@ -1110,11 +1032,6 @@ mod tests {
     #[test]
     fn version_has_three_parts() {
         assert_eq!(VERSION.split('.').count(), 3);
-    }
-
-    #[test]
-    fn dependencies_are_wired() {
-        assert_eq!(moddil_refinterp::VERSION, VERSION);
     }
 
     #[test]

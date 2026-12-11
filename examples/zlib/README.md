@@ -75,7 +75,7 @@ Some details worth noticing:
   into it during the C call; the `Vec` behind `push`'s `void *` crosses as a handle, since C
   can't read it.
 - **WASM doesn't run C yet.** `moddil test --wasm examples/zlib` is refused ("runs only in native
-  code"), and the reference interpreter doesn't run it either.
+  code").
 - **CI:** `crates/moddil/tests/projects.rs` runs the tests natively and on the interpreter, and
   checks that WASM refuses them.
 

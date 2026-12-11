@@ -43,8 +43,7 @@ parse.tree();       // the typed AST (`ast::SourceFile`)
   error per position. Every loop makes progress, so the parser always finishes.
 - **Typed AST** (`src/ast.rs`): views over the tree with accessors that return `Option`.
 - **Components' code** (`src/components.rs`): the client, `__serve` and `serve` a component's
-  module makes (`dist.remote.1`), written as source from its syntax, so the compiler and the
-  reference interpreter add the same code.
+  module makes (`dist.remote.1`), written as source from its syntax.
 
 ## How the parser is kept in step with the grammar
 
@@ -64,5 +63,4 @@ splitting, recovery) with `insta`; review changes with `cargo insta review`.
 
 ## Used by
 
-`moddil-sema` and the rest of the compiler, and **`moddil-refinterp`**, which shares only this crate
-with the compiler.
+`moddil-sema` and the rest of the compiler, the formatter and the language server.

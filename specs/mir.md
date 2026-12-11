@@ -67,7 +67,7 @@ canonical AST ──► typed HIR ──► MIR (built) ──► MIR (analysed)
 - **Phases**, after Rust's: *built*, as lowered from HIR; *analysed*, after ownership
   checking and drop elaboration; *runtime*, after checks, handlers, reference counting and generics
   are made explicit. The interpreter runs analysed or runtime MIR; it never needs target lowering
-  ([`compiler.md`: Two interpreters](compiler.md#two-interpreters)).
+  ([`compiler.md`: The interpreter and differential testing](compiler.md#the-interpreter-and-differential-testing)).
 - **Lowered MIR** is per target: suspension, layouts and calling conventions are made concrete for
   native, JSPI, WASM stack switching or GPU.
 

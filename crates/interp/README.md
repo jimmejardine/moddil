@@ -51,5 +51,3 @@ moddil_interp::run_test(&db, file, index, &mut |range, value| …) // observed v
 - The **Miri-style `unsafe` checker** ([`specs/unsafe.md`: Checking](../../specs/unsafe.md#checking)).
 - The **playground** ([`specs/toolchain.md`](../../specs/toolchain.md)).
 - A deterministic scheduler for tasks (slice S9), the start of `moddil/runtime-sim`.
-
-Not to be confused with the reference interpreter in [`refinterp/`](../refinterp/README.md).

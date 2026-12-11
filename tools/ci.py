@@ -18,7 +18,7 @@ runtime's benchmarks, what each operation costs under each runtime (not gated).
 
 `quick` is not one of them: it checks what the uncommitted changes (`git status`) affect. It
 runs `cargo fmt`, the layout check on the changed `.moddil` files, the tests of each changed
-crate, and the conformance areas whose files changed (on all four implementations). It cannot
+crate, and the conformance areas whose files changed (on every implementation). It cannot
 see which areas a change to the compiler or the prelude reaches, so name them:
 `ci.py quick borrows comparison`; a target may also be a package (`moddil-mir`). It leaves out
 the CLI's tests (its commands, the projects on each runtime, the browser and Python tests),
@@ -92,7 +92,7 @@ def step_test():
 
 
 # What `quick` cannot see the reach of: a change to these crates can affect any area.
-COMPILER = {"moddil-syntax", "moddil-sema", "moddil-mir", "moddil-interp", "moddil-refinterp",
+COMPILER = {"moddil-syntax", "moddil-sema", "moddil-mir", "moddil-interp",
             "moddil-native", "moddil-wasm"}
 # Files every package depends on: a change to one runs every package's tests.
 WORKSPACE_FILES = {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml"}

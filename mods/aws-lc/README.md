@@ -15,7 +15,6 @@ FIPS 140-3 validated), as a Moddil mod: the C library and safe functions over it
   (`x25519_keypair`, `x25519_public`, `x25519`) and Ed25519 (`ed25519_keypair`,
   `ed25519_from_seed`, `ed25519_sign`, `ed25519_verify`), `random`, `constant_time_eq` and `wipe`.
   What aws-lc refuses is `fail(AwsLcError)`.
-- **Where it runs:** natively and on the MIR interpreter. C does not run as WASM or on the
-  reference interpreter.
+- **Where it runs:** natively and on the MIR interpreter. C does not run as WASM.
 
 Its tests ([`tests/`](tests/src/lib.moddil)) check each function against published vectors.

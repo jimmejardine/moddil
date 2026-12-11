@@ -26,7 +26,7 @@ Moddil's design remove the usual obstacles:
 | **Effects** ([Effects and capabilities as a unifying idea](effects-and-capabilities.md)) | The compiler can *check* that contract expressions are pure; most languages can only trust them to be. Effect handlers swap real I/O, time and scheduling for test versions. |
 | **Ownership; immutable rc contents; shared mutation only in sync cells** ([`memory.md`](memory.md)) | No unrestricted aliasing, so a verifier knows what a function can modify (the "frame problem"). This is why Verus, Prusti and Creusot work for Rust and why C/C++ verification is so hard. |
 | **Linear resources** | Typestate: protocols such as "open → write → commit or rollback" checked by the type system. |
-| **Two interpreters** ([`compiler.md`: Two interpreters](compiler.md#two-interpreters)) | The MIR interpreter is a Miri-style undefined-behaviour checker; the separate reference interpreter gives a reference semantics for testing the compiler and backends against. |
+| **The MIR interpreter** ([`compiler.md`: The interpreter and differential testing](compiler.md#the-interpreter-and-differential-testing)) | A Miri-style undefined-behaviour checker, and one of the runners generated programs compare. |
 | **Deterministic runtime** (`moddil/runtime-sim`, [Determinism and reproducibility](determinism.md)) | Reproducible tests and systematic exploration of task interleavings. |
 | **Comptime and static reflection** | Test-data generators derived from types (`#[derive(Arbitrary)]`); contracts on literals checked at compile time. |
 
@@ -168,9 +168,11 @@ shuttle, Coyote, FoundationDB). Every failure replays from a seed ([Determinism 
 
 ### Differential testing of the compiler
 
-Run generated programs (Csmith, YARPGen style) through the interpreter, Cranelift, LLVM and WASM
-backends; any disagreement is a compiler bug. The interpreter is the executable form of the
-reference ([`definition.md`](definition.md)).
+Run generated programs (Csmith, YARPGen style) through the MIR interpreter, Cranelift, LLVM and
+WASM backends; any disagreement is a compiler bug. Since all of them share the front end,
+metamorphic testing covers it: a program rewritten into an equivalent form (a call inlined,
+names changed, an `if` negated with its branches swapped) must give the same result
+([`roadmap.md`](roadmap.md), P2).
 
 ## State of the art not to miss (design now, build later)
 
@@ -249,9 +251,9 @@ correctness property.
 ### A formal semantics of the core
 
 A mechanised model of Moddil-core (for example in Lean), as WebAssembly (WasmCert), CakeML and
-CompCert have, used to validate the reference interpreter. This keeps "what Moddil means" precise,
-which every other tool here depends on. How the model, the reference and the interpreter relate is
-set out in [`definition.md`: Three artefacts, one meaning](definition.md#three-artefacts-one-meaning).
+CompCert have, used to validate the conformance suite's core tests. This keeps "what Moddil means"
+precise, which every other tool here depends on. How the model and the reference relate is set out
+in [`definition.md`: Two artefacts, one meaning](definition.md#two-artefacts-one-meaning).
 
 ### LLMs plus verification
 

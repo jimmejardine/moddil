@@ -10,7 +10,6 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-moddil-refinterp.workspace = true
 moddil-interp.workspace = true
 moddil-native.workspace = true
 moddil-wasm.workspace = true
