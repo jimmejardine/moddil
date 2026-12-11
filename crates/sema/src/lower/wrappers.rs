@@ -150,8 +150,10 @@ impl Lowerer<'_> {
     }
 
     /// The wrapper `#[around(…)]` attribute `attr` names: a function's path, or a call of one
-    /// with its compile-time arguments (E1005 otherwise).
+    /// with its compile-time arguments (E1005 otherwise). One that names nothing is reported
+    /// with the function's signature, where its attributes are read.
     fn wrapper(&mut self, attr: &SyntaxNode) -> Option<Wrapper> {
+        attr.child(K::ATTR_INPUT)?;
         let range = attr.text_range();
         let e = crate::wrap::input(self.text, attr);
         match e.as_ref().map(|e| e.syntax().kind()) {

@@ -830,6 +830,16 @@ fn wrappers_not_supported_yet() {
     );
 }
 
+/// An `#[around]` that names no wrapper is reported once (E1005), alone or in a list, as one
+/// whose wrapper is not a function's path or a call of one is.
+#[test]
+fn an_attribute_without_a_wrapper_is_reported_once() {
+    err("#[around]\nfn f() -> int { 1 }", &[("E1005", 1)]);
+    err("#[bounded, around]\nfn f() -> int { 1 }", &[("E1005", 1)]);
+    err("#[around()]\nfn f() -> int { 1 }", &[("E1005", 1)]);
+    err("#[around(1 + 2)]\nfn f() -> int { 1 }", &[("E1005", 1)]);
+}
+
 /// The prelude is every file of `reference/2027/prelude/`, each once: one added there is not
 /// left out of the list in `collect`.
 #[test]
