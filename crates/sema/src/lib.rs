@@ -328,27 +328,16 @@ pub fn reported_owners(db: &dyn Db, program: Program) -> Vec<Owner<'_>> {
 /// Whether the program installs an allocator anywhere (`with Alloc = …`, `alloc.with.1`): if it
 /// does, each allocation carries a header naming the allocator it came from, so it goes back
 /// to that one (`alloc.keep.1`); if not, allocations are made as without allocators.
+///
+/// The prelude's own bodies install none (a test of this crate looks through them), and they
+/// are the same in every program, so only the program's are looked through.
 #[salsa::tracked]
 pub fn installs_alloc(db: &dyn Db, program: Program) -> bool {
-    /// Whether the prelude does: its bodies are the same in every program, so they are looked
-    /// through once a process, in a program of nothing else. That is another database, and a
-    /// thread's queries are all on one, so it is asked on a thread of its own.
-    static PRELUDE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
-        let asked = std::thread::spawn(|| {
-            let db = Database::default();
-            let program = Program::single(&db, String::new(), String::new());
-            owners(&db, program)
-                .into_iter()
-                .any(|o| installs_alloc_in(&db, o))
-        });
-        asked.join().expect("the prelude's bodies lower")
-    });
     let prelude = collect::prelude().fns.len();
-    *PRELUDE
-        || owners(db, program)
-            .into_iter()
-            .filter(|o| !matches!(o.item(db), Item::Fn(f) if (f as usize) < prelude))
-            .any(|o| installs_alloc_in(db, o))
+    owners(db, program)
+        .into_iter()
+        .filter(|o| !matches!(o.item(db), Item::Fn(f) if (f as usize) < prelude))
+        .any(|o| installs_alloc_in(db, o))
 }
 
 /// Whether the body of `owner` installs an allocator.

@@ -142,6 +142,26 @@ fn the_prelude_and_its_derives_check_cleanly() {
     }
 }
 
+/// No body of the prelude installs an allocator: [`installs_alloc`] looks only through a
+/// program's own, and one that installs none has the prelude's allocations without headers.
+#[test]
+fn the_prelude_installs_no_allocator() {
+    let db = Database::default();
+    let file = Program::single(&db, "t.moddil".to_string(), String::new());
+    let items = item_tree(&db, file);
+    assert!(!installs_alloc(&db, file));
+    for owner in owners(&db, file) {
+        let Item::Fn(i) = owner.item(&db) else {
+            continue;
+        };
+        assert!(
+            !installs_alloc_in(&db, owner),
+            "`{}` installs an allocator",
+            items.fns[i as usize].name
+        );
+    }
+}
+
 /// Each attribute of a list is read (`attr.list.1`): one not supported is reported wherever it
 /// is in its list, and the ones beside it hold.
 #[test]
