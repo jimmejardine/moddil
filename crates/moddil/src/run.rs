@@ -35,7 +35,9 @@ pub(crate) fn run(
             moddil_native::run_main(db, program, main, args, options).map_err(Stopped::native)
         }
         Runner::Interp => interpreted(checked, main, args),
-        Runner::Wasm => moddil_wasm::run_main(db, program, main, &args).map_err(Stopped::wasm),
+        Runner::Wasm => moddil_wasm::Hosts::new()
+            .run_main(db, program, main, &args)
+            .map_err(Stopped::wasm),
     };
     match result {
         // An `ExitCode` (`main.exit.1`): the number it stands for.

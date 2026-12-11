@@ -372,9 +372,12 @@ fn run_native(
 }
 
 /// The WASM backend (M1): the front end, then a file's tests compiled into one WebAssembly
-/// module and run in Node. A file whose tests reach code it does not compile yet is skipped, and
-/// so is every file where there is no Node.
-pub struct Wasm;
+/// module and run in Node, in a host kept from one file to the next. A file whose tests reach
+/// code it does not compile yet is skipped, and so is every file where there is no Node.
+#[derive(Default)]
+pub struct Wasm {
+    hosts: moddil_wasm::Hosts,
+}
 
 impl Implementation for Wasm {
     fn name(&self) -> &str {
@@ -397,7 +400,7 @@ impl Implementation for Wasm {
         }
         let items = moddil_sema::item_tree(&db, program);
         let tests: Vec<u32> = (0..items.tests.len() as u32).collect();
-        let runs = match moddil_wasm::run_tests(&db, program, &tests, 0) {
+        let runs = match self.hosts.run_tests(&db, program, &tests, 0) {
             Ok(r) => r,
             Err(why) => {
                 // `MODDIL_WASM_WHY=1` says what keeps each file from running as WASM.

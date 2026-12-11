@@ -2,6 +2,13 @@
 //! code: each entry's result or error shown, its result dropped, its allocations counted, its
 //! trap reported where the interpreter reports it, and the values it observes shown while it
 //! waits. Values are read from the module's memory over the pipe, a page at a time.
+//!
+//! [`Hosts`] runs the programs: a host (a Node process, with the runtime compiled) is kept from
+//! one program's tests to the next's, each program in instances and a memory of its own. A
+//! program that has the OS (`main`, or a test that takes root capabilities) and a host an engine
+//! stopped a run in are the exceptions: what they leave in the process (open files and sockets,
+//! timers, a stack the engine unwound) is not the next program's to find, so such a host runs
+//! that program only.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -9,6 +16,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use moddil_mir::TrapClass;
 use moddil_native::backend::Site;
@@ -132,6 +140,15 @@ fn parse(line: &str) -> Option<Line> {
     }
 }
 
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut s = String::with_capacity(2 * bytes.len());
+    for b in bytes {
+        let _ = write!(s, "{b:02x}");
+    }
+    s
+}
+
 fn unhex(s: &str) -> Vec<u8> {
     (0..s.len() / 2)
         .filter_map(|k| u8::from_str_radix(&s[2 * k..2 * k + 2], 16).ok())
@@ -151,60 +168,66 @@ pub fn host_available() -> bool {
         .is_ok_and(|o| o.status.success())
 }
 
-/// A host running a module, and the directory its files are in.
-struct Host {
-    child: Child,
-    /// Shared, so a run of `main` can be sent signals while it goes on; taken (closed) when the
-    /// host ends, so its pending read of it ends.
-    stdin: std::sync::Arc<std::sync::Mutex<Option<ChildStdin>>>,
-    stdout: BufReader<ChildStdout>,
+/// What every host runs from, in a directory of their own: the host and the core it imports,
+/// the runtime and the shim.
+struct Files {
     dir: PathBuf,
 }
 
-impl Host {
-    fn start(c: &Compiled<'_>) -> Result<Host, Wasm> {
+impl Files {
+    fn write() -> std::io::Result<Files> {
         static N: AtomicU64 = AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
             "moddil-wasm-{}-{}",
             std::process::id(),
             N.fetch_add(1, Ordering::Relaxed)
         ));
-        let io = |e: std::io::Error| Wasm::NoHost(e.to_string());
-        std::fs::create_dir_all(&dir).map_err(io)?;
-        let (rt, shim, module, host) = (
-            dir.join("runtime.wasm"),
-            dir.join("shim.wasm"),
-            dir.join("module.wasm"),
-            dir.join("host.cjs"),
-        );
-        std::fs::write(&rt, crate::runtime::BYTES).map_err(io)?;
-        std::fs::write(&shim, crate::module::shim()).map_err(io)?;
-        std::fs::write(&module, &c.bytes).map_err(io)?;
-        std::fs::write(&host, include_str!("host.cjs")).map_err(io)?;
-        std::fs::write(dir.join("core.mjs"), include_str!("core.mjs")).map_err(io)?;
-        let l = c.layout;
+        std::fs::create_dir_all(&dir)?;
+        let files = Files { dir };
+        std::fs::write(files.host(), include_str!("host.cjs"))?;
+        std::fs::write(files.dir.join("core.mjs"), include_str!("core.mjs"))?;
+        std::fs::write(files.runtime(), crate::runtime::BYTES)?;
+        std::fs::write(files.shim(), crate::module::shim())?;
+        Ok(files)
+    }
+
+    fn host(&self) -> PathBuf {
+        self.dir.join("host.cjs")
+    }
+
+    fn runtime(&self) -> PathBuf {
+        self.dir.join("runtime.wasm")
+    }
+
+    fn shim(&self) -> PathBuf {
+        self.dir.join("shim.wasm")
+    }
+}
+
+impl Drop for Files {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// A host: a Node process that has the runtime compiled, and runs the program last loaded.
+struct Host {
+    child: Child,
+    /// Shared, so a run of `main` can be sent signals while it goes on; taken (closed) when the
+    /// host ends, so its pending read of it ends.
+    stdin: Arc<Mutex<Option<ChildStdin>>>,
+    stdout: BufReader<ChildStdout>,
+    /// Whether its Node has JSPI, which tasks suspend with (Node has it from version 26).
+    jspi: bool,
+}
+
+impl Host {
+    /// A new host, with no program yet.
+    fn start(files: &Files) -> Result<Host, Wasm> {
         let mut child = Command::new(node())
-            .arg(&host)
-            .arg(&rt)
-            .arg(&shim)
-            .arg(&module)
-            .args(
-                [
-                    l.pages,
-                    l.table,
-                    l.out,
-                    l.err,
-                    l.record,
-                    RECORD_WORDS,
-                    l.data.0,
-                    l.data.1,
-                    l.sites.0,
-                    l.sites.1,
-                    l.sites.2,
-                    u32::from(l.tasks),
-                ]
-                .map(|n| n.to_string()),
-            )
+            .arg(files.host())
+            .arg(files.runtime())
+            .arg(files.shim())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -222,28 +245,49 @@ impl Host {
         );
         let mut h = Host {
             child,
-            stdin: std::sync::Arc::new(std::sync::Mutex::new(Some(stdin))),
+            stdin: Arc::new(Mutex::new(Some(stdin))),
             stdout,
-            dir,
+            jspi: false,
         };
         let l = h.line()?;
         if !l.contains_key("ready") {
             return Err(Wasm::Crash(format!("the host did not start: {l:?}")));
         }
-        // Tasks suspend with JSPI, which Node has from version 26.
-        if c.layout.tasks && l.get("jspi").map_or(0, Value::num) == 0 {
+        h.jspi = l.get("jspi").map_or(0, Value::num) != 0;
+        Ok(h)
+    }
+
+    /// Loads `c`, in place of the program it had: instantiated afresh, in a memory of its own.
+    /// [`Wasm::NoHost`], with the host as it was, if its Node cannot run `c`.
+    fn load(&mut self, c: &Compiled<'_>) -> Result<(), Wasm> {
+        if c.layout.tasks && !self.jspi {
             return Err(Wasm::NoHost(
                 "tasks need JSPI, which this Node lacks (Node 26 has it)".to_string(),
             ));
         }
-        Ok(h)
+        let l = c.layout;
+        let layout = [
+            l.pages,
+            l.table,
+            l.out,
+            l.err,
+            l.record,
+            RECORD_WORDS,
+            l.data.0,
+            l.data.1,
+            l.sites.0,
+            l.sites.1,
+            l.sites.2,
+            u32::from(l.tasks),
+        ]
+        .map(|n| n.to_string())
+        .join(",");
+        self.ask(&format!("load {layout} {}", hex(&c.bytes)))?;
+        Ok(())
     }
 
     fn send(&mut self, cmd: &str) -> Result<(), Wasm> {
-        let mut stdin = self
-            .stdin
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut stdin = self.stdin.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(stdin) = stdin.as_mut() else {
             return Err(Wasm::Crash("the host has ended".to_string()));
         };
@@ -289,11 +333,10 @@ impl Drop for Host {
         drop(
             self.stdin
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .unwrap_or_else(PoisonError::into_inner)
                 .take(),
         );
         let _ = self.child.wait();
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -540,76 +583,151 @@ fn trap_of(
     }
 }
 
-/// Runs tests `tests` of `program` in Node, all in one module: what each observed and how it
-/// ended.
-///
-/// # Errors
-///
-/// [`Wasm::Unsupported`] if any of them reaches code not compiled to WASM yet, and
-/// [`Wasm::NoHost`] if there is no Node to run them in.
-pub fn run_tests(
-    db: &dyn Db,
-    program: Program,
-    tests: &[u32],
-    hash_seed: u64,
-) -> Result<TestRuns, Wasm> {
-    let items: Vec<Item> = tests.iter().map(|t| Item::Test(*t)).collect();
-    let c = compile(db, program, &items).map_err(Wasm::Unsupported)?;
-    let mut host = Host::start(&c)?;
-    host.ask(&format!("hashseed {hash_seed}"))?;
-    let mut out = Vec::new();
-    let all = &moddil_sema::item_tree(db, program).tests;
-    for k in 0..items.len() {
-        // A test that takes root capabilities runs with the OS, as `main` does (`test.cap.1`).
-        let (observed, result) = if all[tests[k] as usize].caps.is_empty() {
-            run_entry(&c, &mut host, k)
-        } else {
-            run_command(&c, &mut host, k, &format!("main {k} []"))
-        };
-        // A crash leaves the host in no state to go on.
-        let crashed = matches!(result, Err(Wasm::Crash(_)));
-        out.push((observed, result.map(|_| ())));
-        if crashed && k + 1 < items.len() {
-            host = Host::start(&c)?;
-        }
-    }
-    Ok(out)
+/// The hosts programs run in, and the files they run from, written for the first of them and
+/// removed with this.
+#[derive(Default)]
+pub struct Hosts {
+    /// The hosts no program is running in, each fit for another.
+    idle: Mutex<Vec<Host>>,
+    /// What the hosts run from, once the first needs it, or why it could not be written.
+    /// Dropped after `idle`: removed once the hosts have ended.
+    files: OnceLock<Result<Files, String>>,
 }
 
-/// Runs `fn main()` (function `index`) of `program` in Node: its result, as Moddil source, and
-/// the process's exit code if it gives an `ExitCode` (`main.exit.1`).
-///
-/// # Errors
-///
-/// As [`run_tests`], and [`Wasm::Trap`] if it traps or [`Wasm::Failed`] if an error leaves it.
-pub fn run_main(
-    db: &dyn Db,
-    program: Program,
-    index: u32,
-    args: &[String],
-) -> Result<(String, Option<u8>), Wasm> {
-    let c = compile(db, program, &[Item::Fn(index)]).map_err(Wasm::Unsupported)?;
-    let mut host = Host::start(&c)?;
-    // A `stop` line on this process's standard input is an interrupt for the run (`os.1`).
-    let stdin = std::sync::Arc::clone(&host.stdin);
-    std::thread::spawn(move || {
-        let mut line = String::new();
-        while std::io::stdin().read_line(&mut line).is_ok_and(|n| n > 0) {
-            if line.trim() == "stop" {
-                let mut s = stdin
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                let Some(s) = s.as_mut() else { break };
-                if writeln!(s, "signal 1").and_then(|()| s.flush()).is_err() {
-                    break;
+impl Hosts {
+    /// No host yet: the first program run starts one.
+    pub fn new() -> Hosts {
+        Hosts::default()
+    }
+
+    /// A new host running `c`.
+    fn start(&self, c: &Compiled<'_>) -> Result<Host, Wasm> {
+        let files = self
+            .files
+            .get_or_init(|| Files::write().map_err(|e| e.to_string()))
+            .as_ref()
+            .map_err(|e| Wasm::NoHost(e.clone()))?;
+        let mut host = Host::start(files)?;
+        host.load(c)?;
+        Ok(host)
+    }
+
+    /// A host running `c`: one kept from the programs before, if there is one.
+    fn take(&self, c: &Compiled<'_>) -> Result<Host, Wasm> {
+        let kept = self
+            .idle
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop();
+        let Some(mut host) = kept else {
+            return self.start(c);
+        };
+        match host.load(c) {
+            Ok(()) => Ok(host),
+            Err(e) => {
+                // Its Node cannot run `c`, which leaves it fit for another program.
+                if matches!(e, Wasm::NoHost(_)) {
+                    self.keep(host);
                 }
+                Err(e)
             }
-            line.clear();
         }
-    });
-    let json: Vec<String> = args
-        .iter()
-        .map(|a| format!("\"{}\"", a.replace('\\', "\\\\").replace('"', "\\\"")))
-        .collect();
-    run_command(&c, &mut host, 0, &format!("main 0 [{}]", json.join(","))).1
+    }
+
+    /// Keeps `host` for the next program.
+    fn keep(&self, host: Host) {
+        self.idle
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(host);
+    }
+
+    /// Runs tests `tests` of `program` in Node, all in one module: what each observed and how
+    /// it ended.
+    ///
+    /// # Errors
+    ///
+    /// [`Wasm::Unsupported`] if any of them reaches code not compiled to WASM yet, and
+    /// [`Wasm::NoHost`] if there is no Node to run them in.
+    pub fn run_tests(
+        &self,
+        db: &dyn Db,
+        program: Program,
+        tests: &[u32],
+        hash_seed: u64,
+    ) -> Result<TestRuns, Wasm> {
+        let items: Vec<Item> = tests.iter().map(|t| Item::Test(*t)).collect();
+        let c = compile(db, program, &items).map_err(Wasm::Unsupported)?;
+        // A test that takes root capabilities runs with the OS, as `main` does (`test.cap.1`),
+        // and a program with one in a host of its own.
+        let all = &moddil_sema::item_tree(db, program).tests;
+        let os: Vec<bool> = tests
+            .iter()
+            .map(|t| !all[*t as usize].caps.is_empty())
+            .collect();
+        let own = os.contains(&true);
+        let mut host = if own { self.start(&c)? } else { self.take(&c)? };
+        host.ask(&format!("hashseed {hash_seed}"))?;
+        let mut host = Some(host);
+        let mut out = Vec::new();
+        for (k, &os) in os.iter().enumerate() {
+            let h = match &mut host {
+                Some(h) => h,
+                None => host.insert(self.start(&c)?),
+            };
+            let (observed, result) = if os {
+                run_command(&c, h, k, &format!("main {k} []"))
+            } else {
+                run_entry(&c, h, k)
+            };
+            // A crash leaves the host in no state to go on.
+            if matches!(result, Err(Wasm::Crash(_))) {
+                host = None;
+            }
+            out.push((observed, result.map(|_| ())));
+        }
+        if !own && let Some(host) = host {
+            self.keep(host);
+        }
+        Ok(out)
+    }
+
+    /// Runs `fn main()` (function `index`) of `program` in Node, in a host of its own: its
+    /// result, as Moddil source, and the process's exit code if it gives an `ExitCode`
+    /// (`main.exit.1`).
+    ///
+    /// # Errors
+    ///
+    /// As [`Hosts::run_tests`], and [`Wasm::Trap`] if it traps or [`Wasm::Failed`] if an error
+    /// leaves it.
+    pub fn run_main(
+        &self,
+        db: &dyn Db,
+        program: Program,
+        index: u32,
+        args: &[String],
+    ) -> Result<(String, Option<u8>), Wasm> {
+        let c = compile(db, program, &[Item::Fn(index)]).map_err(Wasm::Unsupported)?;
+        let mut host = self.start(&c)?;
+        // A `stop` line on this process's standard input is an interrupt for the run (`os.1`).
+        let stdin = Arc::clone(&host.stdin);
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            while std::io::stdin().read_line(&mut line).is_ok_and(|n| n > 0) {
+                if line.trim() == "stop" {
+                    let mut s = stdin.lock().unwrap_or_else(PoisonError::into_inner);
+                    let Some(s) = s.as_mut() else { break };
+                    if writeln!(s, "signal 1").and_then(|()| s.flush()).is_err() {
+                        break;
+                    }
+                }
+                line.clear();
+            }
+        });
+        let json: Vec<String> = args
+            .iter()
+            .map(|a| format!("\"{}\"", a.replace('\\', "\\\\").replace('"', "\\\"")))
+            .collect();
+        run_command(&c, &mut host, 0, &format!("main 0 [{}]", json.join(","))).1
+    }
 }

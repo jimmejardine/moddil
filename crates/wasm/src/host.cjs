@@ -1,6 +1,12 @@
-// moddil-wasm's test host: runs a program's module with the shared core (`core.mjs`, beside
-// it), in a worker thread whose stack is deep enough for the calls a run may make, as the Rust
-// side says. It reads a command a line from standard input and answers a JSON object a line:
+// moddil-wasm's test host: runs programs' modules, one after another, with the shared core
+// (`core.mjs`, beside it), in a worker thread whose stack is deep enough for the calls a run may
+// make, as the Rust side says. The runtime and the shim are compiled once; each program has its
+// own instances of them and its own memory and table, so nothing of one program is there for
+// the next. It reads a command a line from standard input and answers a JSON object a line:
+//   load l hex     the next program, in place of the last: its layout `l` (`pages`, `table`,
+//                  `out`, `err`, `record`, `words`, `data_from`, `data_to`, `site_count`,
+//                  `sites`, `strings`, `tasks`, with commas between) and its module's bytes
+//                  in hex: {"s": 0}
 //   run k          entry k's trampoline: {"s": status}, or {"crash": why}
 //   main k args    entry k, `main`, with the OS and the program's arguments (a JSON array):
 //                  {"s": status}; while it runs, `signal n` lines are signals for it (`os.1`)
@@ -15,8 +21,7 @@
 // An observation, while a run goes on, is {"o": site, "a": address}; the host then answers
 // commands (reads) until `go`. It starts with {"ready": 1, "jspi": 0 or 1}, or {"fatal": why}.
 //
-// Usage: node host.cjs runtime.wasm shim.wasm module.wasm pages table out err record words
-//   data_from data_to site_count sites strings tasks
+// Usage: node host.cjs runtime.wasm shim.wasm
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -80,7 +85,7 @@ if (isMainThread) {
   // sockets go on: its lines queue here, and `signal n` lines go to the run.
   let lines = null;
   let waiting = null;
-  // The instantiated program, once it is.
+  // The program loaded, once one is.
   let p = null;
   const readAsync = () => {
     lines = [];
@@ -124,10 +129,10 @@ if (isMainThread) {
   };
 
   (async () => {
-    const [rtPath, shimPath, modPath, ...nums] = workerData;
-    const [pages, table, out, err, record, words, dataFrom, dataTo, siteCount, sites, strings, tasks] =
-      nums.map(Number);
+    const [rtPath, shimPath] = workerData;
     const core = await import(pathToFileURL(path.join(__dirname, 'core.mjs')).href);
+    const runtime = await WebAssembly.compile(fs.readFileSync(rtPath));
+    const shim = await WebAssembly.compile(fs.readFileSync(shimPath));
     const hex = (a, n) => Buffer.from(p.bytes(Number(a), Number(n))).toString('hex');
     // Answers reads while an observation waits, until `go`. Once a run of `main` reads standard
     // input without blocking (a failed `assert` in it shows its parts), the lines come from
@@ -155,11 +160,15 @@ if (isMainThread) {
       })();
     };
     const log = (level, text) => fs.writeSync(2, `[${level}] ${text}\n`);
-    try {
-      p = await core.instantiate({
-        runtime: fs.readFileSync(rtPath),
-        shim: fs.readFileSync(shimPath),
-        program: fs.readFileSync(modPath),
+    // The program of module `module` (its bytes in hex), laid out as `layout` says: instantiated
+    // afresh, with a memory and a table of its own.
+    const load = (layout, module) => {
+      const [pages, table, out, err, record, words, dataFrom, dataTo, siteCount, sites, strings, tasks] =
+        layout.split(',').map(Number);
+      return core.instantiate({
+        runtime,
+        shim,
+        program: Buffer.from(module, 'hex'),
         layout: {
           pages,
           table,
@@ -179,16 +188,16 @@ if (isMainThread) {
         // Every entry a promising call, so an observation may wait for its host (`observe`).
         promisingAlways: true,
       });
-    } catch (e) {
-      say({ fatal: String(e) });
-      process.exit(1);
-    }
+    };
     say({ ready: 1, jspi: core.jspi ? 1 : 0 });
     for (;;) {
       const l = await nextLine();
       const [cmd, a, b] = l.split(' ');
       if (cmd === 'quit') return quit();
-      if (cmd === 'read') {
+      if (cmd === 'load') {
+        p = await load(a, b);
+        say({ s: 0 });
+      } else if (cmd === 'read') {
         say({ hex: hex(a, b) });
       } else if (cmd === 'live') {
         say({ n: p.live() });

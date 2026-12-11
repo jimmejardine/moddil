@@ -46,8 +46,14 @@ which translates each function to core WebAssembly with our own emitter, on `was
   - `name.mjs` is the glue: the core, the layout, the shim, and `run()`.
   - `run()` fetches the modules beside it in a browser and reads them in Node, then runs `main`
     and gives its exit code.
-- **Running:** [`host.cjs`](src/host.cjs) runs the module in a worker thread with a deep stack,
+- **Running:** [`host.cjs`](src/host.cjs) runs modules in a worker thread with a deep stack,
   as [`run.rs`](src/run.rs) says over a pipe.
+  - A host (`Hosts`) is kept from one program's tests to the next's: its files are written and
+    the runtime compiled once, and each program is loaded over the pipe into instances, a memory
+    and a table of its own.
+  - A program with the OS (`main`, or a test that takes root capabilities) has a host of its
+    own, and a host the engine stopped a run in runs nothing more: what those leave in the
+    process is no other program's to find.
   - Before each entry, the data is restored as it was, so one entry's `const` items aren't
     another's.
   - The renderer ([`moddil_native::show`](../native/src/show.rs)) reads values from memory a

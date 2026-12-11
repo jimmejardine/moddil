@@ -22,7 +22,7 @@ fn run(area: &str) {
         &Native,
         &NativeParallel,
         &NativeOneThread,
-        &Wasm,
+        &Wasm::default(),
     ];
     let report = run_area(&repo(), EDITION, area, &implementations);
     println!(

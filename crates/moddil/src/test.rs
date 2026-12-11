@@ -42,48 +42,48 @@ pub(crate) fn test(
     let tests = checked.tests();
     let items = checked.items();
     let (program, files) = (checked.program, &checked.files[..]);
-    let mut runs =
-        match runner {
-            // As many at once as there are cores. Each thread has its own handle to the database,
-            // which shares what is already worked out.
-            Runner::Interp => in_parallel(
-                tests.len(),
-                || checked.db.clone(),
-                |db, k| {
-                    under_seeds(seeds, |seed| {
-                        interpreted(db, program, files, tests[k], seed, hash_seed)
-                    })
-                },
-            ),
-            Runner::Native(options) => {
-                let options = moddil_native::Options {
-                    hash_seed: Some(hash_seed),
-                    ..options
-                };
-                let name = |i: u32| items.tests[i as usize].name.clone();
-                child::run(path, &tests, seeds, options, &name)
-            }
-            Runner::Wasm => {
-                let runs = moddil_wasm::run_tests(&checked.db, program, &tests, hash_seed)
-                    .map_err(|e| match Stopped::wasm(e) {
-                        Stopped::Broken(why) => why,
-                        _ => unreachable!("a test's own stop is its run's"),
-                    })?;
-                // Its values as on wasm32 (`// => v (on wasm32, w)`).
-                let runner = moddil_syntax::Runner {
-                    parallel: false,
-                    wasm32: true,
-                };
-                tests
-                    .iter()
-                    .zip(runs)
-                    .map(|(&i, (observed, result))| {
-                        let t = &items.tests[i as usize];
-                        judged(files, t, &observed, result.map_err(Stopped::wasm), runner)
-                    })
-                    .collect()
-            }
-        };
+    let mut runs = match runner {
+        // As many at once as there are cores. Each thread has its own handle to the database,
+        // which shares what is already worked out.
+        Runner::Interp => in_parallel(
+            tests.len(),
+            || checked.db.clone(),
+            |db, k| {
+                under_seeds(seeds, |seed| {
+                    interpreted(db, program, files, tests[k], seed, hash_seed)
+                })
+            },
+        ),
+        Runner::Native(options) => {
+            let options = moddil_native::Options {
+                hash_seed: Some(hash_seed),
+                ..options
+            };
+            let name = |i: u32| items.tests[i as usize].name.clone();
+            child::run(path, &tests, seeds, options, &name)
+        }
+        Runner::Wasm => {
+            let runs = moddil_wasm::Hosts::new()
+                .run_tests(&checked.db, program, &tests, hash_seed)
+                .map_err(|e| match Stopped::wasm(e) {
+                    Stopped::Broken(why) => why,
+                    _ => unreachable!("a test's own stop is its run's"),
+                })?;
+            // Its values as on wasm32 (`// => v (on wasm32, w)`).
+            let runner = moddil_syntax::Runner {
+                parallel: false,
+                wasm32: true,
+            };
+            tests
+                .iter()
+                .zip(runs)
+                .map(|(&i, (observed, result))| {
+                    let t = &items.tests[i as usize];
+                    judged(files, t, &observed, result.map_err(Stopped::wasm), runner)
+                })
+                .collect()
+        }
+    };
     let mut failed = 0;
     for (run, &i) in runs.iter_mut().zip(&tests) {
         // The root capabilities it used for real, if it takes any (`test.cap.1`).

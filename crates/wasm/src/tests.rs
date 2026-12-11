@@ -24,7 +24,11 @@ fn run(text: &str) -> Option<Result<String, Wasm>> {
         eprintln!("skipped: no Node to run WASM in");
         return None;
     }
-    Some(run_main(&db, file, main, &[]).map(|(shown, _)| shown))
+    Some(
+        Hosts::new()
+            .run_main(&db, file, main, &[])
+            .map(|(shown, _)| shown),
+    )
 }
 
 fn check(text: &str, want: &str) {
@@ -214,7 +218,7 @@ fn tests_observe_values() {
     if !host_available() {
         return;
     }
-    let runs = run_tests(&db, file, &[0, 1], 0).expect("ran");
+    let runs = Hosts::new().run_tests(&db, file, &[0, 1], 0).expect("ran");
     let shown: Vec<Vec<&str>> = runs
         .iter()
         .map(|(observed, result)| {
@@ -223,6 +227,91 @@ fn tests_observe_values() {
         })
         .collect();
     assert_eq!(shown, [vec!["P { x: 4, y: true }", "5"], vec!["[1, 2]"]]);
+}
+
+/// A host kept from one program to the next runs each as a host of its own does: after a
+/// program that trapped, one whose error left it and one with tasks.
+#[test]
+fn a_kept_host_runs_each_program_as_a_new_one_does() {
+    if !host_available() {
+        return;
+    }
+    let programs = [
+        "test \"adds\" {
+            40 + 2                                  // => 42
+        }
+        test \"traps\" {
+            let v = Vec::from_array([1]);
+            v[3];
+        }",
+        "struct Oops { n: int }
+        fn oops() -> int with fail(Oops) { fail(Oops { n: 3 }) }
+        test \"keeps a vector\" {
+            let v = Vec::from_array([1, 2]);
+            v                                       // => [1, 2]
+        }
+        test \"fails\" {
+            oops()?;
+        }",
+        "test \"tasks\" {
+            let (tx, rx) = channel::<int>(1);
+            scope(|s| {
+                s.spawn(|| { let tx = tx; tx.send(7)?! \"alive\"; });
+                rx.recv()                           // => Some(7)
+            });
+        }
+        test \"deadlocks\" {
+            let (tx, rx) = channel::<int>(1);
+            rx.recv();
+        }",
+        "struct P { x: int, y: bool }
+        test \"shows a struct\" {
+            P { x: 4, y: true }                     // => P { x: 4, y: true }
+        }",
+    ];
+    let db = Database::default();
+    let run = |hosts: &Hosts, text: &str| {
+        let file = Program::single(&db, "t.moddil".to_string(), text.to_string());
+        let tests: Vec<u32> = (0..moddil_sema::item_tree(&db, file).tests.len() as u32).collect();
+        hosts.run_tests(&db, file, &tests, 0)
+    };
+    let alone: Vec<Result<TestRuns, Wasm>> = programs
+        .iter()
+        .map(|text| run(&Hosts::new(), text))
+        .collect();
+    if let Some(Err(Wasm::NoHost(why))) = alone.get(2) {
+        eprintln!("skipped: {why}");
+        return;
+    }
+    let ends: Vec<Vec<&str>> = alone
+        .iter()
+        .map(|runs| {
+            let ends = runs
+                .as_ref()
+                .expect("ran")
+                .iter()
+                .map(|(_, end)| match end {
+                    Ok(()) => "ok",
+                    Err(Wasm::Trap(..)) => "trap",
+                    Err(Wasm::Failed(..)) => "failed",
+                    Err(_) => "stopped",
+                });
+            ends.collect()
+        })
+        .collect();
+    assert_eq!(
+        ends,
+        [
+            vec!["ok", "trap"],
+            vec!["ok", "failed"],
+            vec!["ok", "trap"],
+            vec!["ok"]
+        ]
+    );
+    let kept = Hosts::new();
+    for k in (0..programs.len()).chain((0..programs.len()).rev()) {
+        assert_eq!(run(&kept, programs[k]), alone[k], "{}", programs[k]);
+    }
 }
 
 /// As [`check`], for code with tasks: skipped where Node has no JSPI.
