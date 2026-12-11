@@ -1,5 +1,6 @@
-//! `moddil fmt`: Moddil source rewritten in canonical format ([`moddil_fmt`]), or, with
-//! `--check`, the files that are not.
+//! The `moddil fmt` command: files rewritten in canonical format ([`crate::format`]), or, with
+//! `--check`, the files that are not listed. Here, not in the CLI, so that this crate's `fmt`
+//! example is the same command without the compiler behind it.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -7,7 +8,7 @@ use std::process::ExitCode;
 /// Formats the `.moddil` files `paths` name (files, or directories walked for them; `.` when
 /// none is named). With `check`, rewrites nothing: lists the files that would change, and
 /// fails if there are any.
-pub(crate) fn run(paths: &[PathBuf], check: bool) -> ExitCode {
+pub fn run(paths: &[PathBuf], check: bool) -> ExitCode {
     let here = [PathBuf::from(".")];
     let paths = if paths.is_empty() { &here[..] } else { paths };
     let mut files = Vec::new();
@@ -85,9 +86,9 @@ fn file(path: &Path, named: bool, check: bool) -> Outcome {
             return Outcome::Failed;
         }
     };
-    let formatted = match moddil_fmt::format(&text) {
+    let formatted = match crate::format(&text) {
         Ok(f) => f,
-        Err(moddil_fmt::Error::Syntax(errors)) if named => {
+        Err(crate::Error::Syntax(errors)) if named => {
             let lf = text.replace("\r\n", "\n");
             for e in &errors {
                 let (line, col) = moddil_syntax::line_col(&lf, e.range.start);
@@ -99,7 +100,7 @@ fn file(path: &Path, named: bool, check: bool) -> Outcome {
             );
             return Outcome::Failed;
         }
-        Err(moddil_fmt::Error::Syntax(_)) => {
+        Err(crate::Error::Syntax(_)) => {
             eprintln!("moddil: skipped {}: it does not parse", path.display());
             return Outcome::Skipped;
         }

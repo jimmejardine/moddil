@@ -7,6 +7,7 @@
 //! and contract clauses) and after a line comment, which is also how a writer breaks a list by
 //! choice. See this crate's `README.md` for the rules.
 
+pub mod command;
 mod out;
 mod print;
 mod space;

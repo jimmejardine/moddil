@@ -2,7 +2,6 @@
 //! or on the MIR interpreter), builds them into executables, and formats them. See `crates/moddil/README.md`.
 
 mod doc;
-mod fmt;
 mod link;
 mod wheel;
 
@@ -214,7 +213,7 @@ fn main() -> ExitCode {
         };
     }
     if let Command::Fmt { paths, check } = &cli.command {
-        return fmt::run(paths, *check);
+        return moddil_fmt::command::run(paths, *check);
     }
     if let Command::Run {
         file,

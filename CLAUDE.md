@@ -9,7 +9,7 @@
   name them (`python tools/ci.py quick borrows comparison`), or a package (`moddil-mir`).
 - **Before committing**: `python tools/ci.py fmt clippy links test tour examples`, the steps CI
   runs. `quick` leaves out clippy, the CLI's tests (its commands, the mods, the tour and the
-  examples on each runtime, the browser and Python tests), doc tests, `tour` and `examples`.
+  examples on each runtime, the browser and Python tests), `tour` and `examples`.
 - If the change touches the CLI (`crates/moddil`), `mods/`, `tour/` or `examples/`, run the
   `test` step while working too: `quick` does not exercise them.
 - Run the steps inside WSL (`--wsl`) only when the change has Linux-specific parts.

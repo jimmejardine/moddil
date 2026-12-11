@@ -22,11 +22,14 @@ crate, and the conformance areas whose files changed (on every implementation). 
 see which areas a change to the compiler or the prelude reaches, so name them:
 `ci.py quick borrows comparison`; a target may also be a package (`moddil-mir`). It leaves out
 the CLI's tests (its commands, the projects on each runtime, the browser and Python tests),
-`random_edits`, doc tests, clippy, deny, links, `tour`, `examples` and `grammars`: run the steps
+`random_edits`, clippy, deny, links, `tour`, `examples` and `grammars`: run the steps
 themselves before committing.
+
+There are no doc tests: the examples in the crates' documentation are text, not Rust.
 This script never installs anything; when a tool is missing it says how to install it.
 """
 
+import json
 import os
 import re
 import shutil
@@ -53,8 +56,46 @@ def run(*args, env=None):
     return subprocess.call(list(args), cwd=str(ROOT), env=full_env) == 0
 
 
+def captured(*args):
+    """As `run`, with what the command printed kept, not shown: the finished process."""
+    print("$ " + " ".join(args), flush=True)
+    return subprocess.run(list(args), cwd=str(ROOT), stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, universal_newlines=True)
+
+
 def has_cargo_tool(name):
     return shutil.which("cargo-" + name) is not None
+
+
+def nextest():
+    """Whether cargo-nextest is here; if not, says so, and that `cargo test` runs instead."""
+    if has_cargo_tool("nextest"):
+        return True
+    print("(cargo-nextest not installed; using cargo test. "
+          "Install it with: cargo install --locked cargo-nextest)")
+    return False
+
+
+def toolchains():
+    """The installed toolchains' names. Asked outside the repository: inside it,
+    rust-toolchain.toml makes rustup install the pinned one, and nothing here installs."""
+    return subprocess.run(["rustup", "toolchain", "list"], stdout=subprocess.PIPE,
+                          universal_newlines=True, cwd=str(Path.home())).stdout.splitlines()
+
+
+_cli = []
+
+
+def moddil(*args):
+    """The command line of the `moddil` command with `args`, the CLI built first (once)."""
+    if not _cli:
+        if not run("cargo", "build", "-q", "-p", "moddil"):
+            sys.exit("the `moddil` command did not build")
+        meta = subprocess.run(["cargo", "metadata", "--no-deps", "--format-version", "1"],
+                              stdout=subprocess.PIPE, universal_newlines=True, cwd=str(ROOT)).stdout
+        exe = "moddil.exe" if os.name == "nt" else "moddil"
+        _cli.append(str(Path(json.loads(meta)["target_directory"]) / "debug" / exe))
+    return [_cli[0], *args]
 
 
 # The repository's Moddil sources kept in `moddil fmt`'s layout. The grammar's corpus
@@ -62,9 +103,16 @@ def has_cargo_tool(name):
 MODDIL_SOURCES = ["reference/2027/prelude", "mods", "tour", "examples", "conformance"]
 
 
+def moddil_layout(paths):
+    """Whether the `.moddil` files `paths` name (files, or directories walked for them) are in
+    `moddil fmt`'s layout. By the formatter's own example, which is `moddil fmt`: the CLI, with
+    both backends, is not built for it."""
+    return run("cargo", "run", "-q", "-p", "moddil-fmt", "--example", "fmt", "--",
+               "--check", *paths)
+
+
 def step_fmt():
-    return run("cargo", "fmt", "--all", "--check") and run(
-        "cargo", "run", "-q", "-p", "moddil", "--", "fmt", "--check", *MODDIL_SOURCES)
+    return run("cargo", "fmt", "--all", "--check") and moddil_layout(MODDIL_SOURCES)
 
 
 def step_clippy():
@@ -82,13 +130,10 @@ def step_test():
     # the CLI's).
     if not run("cargo", "build", "-q", "-p", "moddil-rt-main"):
         return False
-    if has_cargo_tool("nextest"):
-        ok = run("cargo", "nextest", "run", "--workspace")
-    else:
-        print("(cargo-nextest not installed; using cargo test. "
-              "Install it with: cargo install --locked cargo-nextest)")
-        ok = run("cargo", "test", "--workspace", "--all-targets")
-    return run("cargo", "test", "--workspace", "--doc") and ok
+    if nextest():
+        return run("cargo", "nextest", "run", "--workspace")
+    # The tests, not the benchmark `--all-targets` would run with them.
+    return run("cargo", "test", "--workspace", "--lib", "--bins", "--tests")
 
 
 # What `quick` cannot see the reach of: a change to these crates can affect any area.
@@ -186,12 +231,11 @@ def step_quick(targets=()):
     pkgs, run_areas, meta, moddil_files, notes = affected(changed_paths(), targets)
     ok = run("cargo", "fmt", "--all", "--check")
     if moddil_files:
-        ok = run("cargo", "run", "-q", "-p", "moddil-fmt", "--example", "fmt", "--",
-                 "--check", *moddil_files) and ok
+        ok = moddil_layout(moddil_files) and ok
     suite = sorted(run_areas) + sorted(meta)
     if not pkgs and not suite:
         print("nothing the changes affect has tests here")
-    elif has_cargo_tool("nextest"):
+    elif nextest():
         filters = ["package({})".format(p) for p in sorted(pkgs)]
         if suite:
             filters.append("(package(moddil-conformance) & test(/^(r#)?({})$/))"
@@ -203,10 +247,9 @@ def step_quick(targets=()):
         expr = "({}) & not test(random_edits)".format(" | ".join(filters))
         ok = run(*args, "-E", expr) and ok
     else:
-        print("(cargo-nextest not installed; using cargo test, random_edits included. "
-              "Install it with: cargo install --locked cargo-nextest)")
+        # `random_edits` included: `cargo test` has no filter to leave it out with.
         for p in sorted(pkgs):
-            ok = run("cargo", "test", "-p", p, "--all-targets") and ok
+            ok = run("cargo", "test", "-p", p, "--lib", "--bins", "--tests") and ok
         if suite:
             names = ["r#" + n if n in KEYWORD_AREAS else n for n in suite]
             ok = run("cargo", "test", "-p", "moddil-conformance", "--test", "suite", "--",
@@ -220,83 +263,88 @@ def step_tour():
     # M0's gate (specs/roadmap.md): the standard mods check together through the umbrella mod
     # mods/moddil, which nothing else checks as a whole. The tour itself, tour/shorty, is checked
     # and its tests run in the test step (crates/moddil/tests/projects.rs).
-    return run("cargo", "run", "-q", "-p", "moddil", "--", "check", "mods/moddil")
+    return run(*moddil("check", "mods/moddil"))
 
 
-def step_examples():
+def gives(what, out, value):
+    """Whether the finished process `out` succeeded and printed `value`; if not, says what
+    `what` gave instead."""
+    printed = out.stdout.strip()
+    if out.returncode == 0 and printed == value:
+        return True
+    print("{} gave {!r} (exit {}), not {}".format(what, printed, out.returncode, value))
+    print(out.stderr)
+    return False
+
+
+def mandelbulb():
     # The Mandelbulb's CPU preview (specs/examples/mandelbulb.md) lights the same 386 pixels on
     # every platform (floats are IEEE 754, their functions from libm). Its tests run in the test
     # step (crates/moddil/tests/projects.rs).
-    cmd = ["cargo", "run", "-q", "-p", "moddil", "--"]
-    print("$", " ".join(cmd + ["run", "examples/mandelbulb"]), flush=True)
-    out = subprocess.run(cmd + ["run", "examples/mandelbulb"], capture_output=True, text=True)
-    lit = out.stdout.strip()
-    preview = out.returncode == 0 and lit == "386"
-    if not preview:
-        print(f"the preview gave {lit!r} (exit {out.returncode}), not 386")
-        print(out.stderr)
+    return gives("the preview", captured(*moddil("run", "examples/mandelbulb")), "386")
+
+
+def fmsynth():
     # The FM synthesizer, a voice at a time and in `Simd` lanes (examples/fmsynth): its demo's
     # WAV, written natively and in WASM, the same bytes, and its sample sum the expected one.
-    simd = True
     with tempfile.TemporaryDirectory() as tmp:
         wavs = []
         for runner in ([], ["--wasm"]):
             wav = os.path.join(tmp, "demo{}.wav".format(len(wavs)))
-            args = cmd + ["run"] + runner + ["examples/fmsynth", "--", "--out", wav, "--buffers", "40"]
-            print("$", " ".join(args), flush=True)
-            out = subprocess.run(args, capture_output=True, text=True)
-            total = out.stdout.strip()
-            if out.returncode != 0 or total != "43254":
-                print(f"the synthesizer gave {total!r} (exit {out.returncode}), not 43254")
-                print(out.stderr)
-                simd = False
-            else:
-                for line in out.stderr.splitlines()[-10:]:
-                    print(line)
-            wavs.append(wav)
-        if simd and open(wavs[0], "rb").read() != open(wavs[1], "rb").read():
-            print("the synthesizer's WAV differs between native and WASM")
-            simd = False
+            out = captured(*moddil("run", *runner, "examples/fmsynth", "--",
+                                   "--out", wav, "--buffers", "40"))
+            if not gives("the synthesizer", out, "43254"):
+                return False
+            for line in out.stderr.splitlines()[-10:]:
+                print(line)
+            wavs.append(Path(wav).read_bytes())
+    if wavs[0] != wavs[1]:
+        print("the synthesizer's WAV differs between native and WASM")
+        return False
+    return True
+
+
+def rewrite(path, change):
+    """The file at `path` with its text replaced by `change` of it."""
+    path.write_text(change(path.read_text(encoding="utf-8")), encoding="utf-8")
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def orders():
     # The distributed example (examples/orders) under each of its topologies: every component in
     # one process, in a simulated network, and a process each over HTTP. The receipts and their
     # total are the same under all three.
-    topologies = True
-    outputs = []
-    # The processes listen on free ports, not the fixed ones topology.toml gives, as another run
-    # on the machine may hold those: a copy of the example with them rewritten.
-    work = tempfile.mkdtemp()
-    orders = os.path.join(work, "orders")
-    shutil.copytree(str(ROOT / "examples" / "orders"), orders)
-    mods = str(ROOT / "mods").replace("\\", "/")
-    manifest = os.path.join(orders, "moddil.toml")
-    with open(manifest, encoding="utf-8") as f:
-        text = f.read().replace('"../../mods/', '"' + mods + "/")
-    with open(manifest, "w", encoding="utf-8") as f:
-        f.write(text)
-    topology_file = os.path.join(orders, "topology.toml")
-    with open(topology_file, encoding="utf-8") as f:
-        text = f.read()
-    for fixed in ["47811", "47812"]:
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            text = text.replace("127.0.0.1:" + fixed, "127.0.0.1:{}".format(s.getsockname()[1]))
-    with open(topology_file, "w", encoding="utf-8") as f:
-        f.write(text)
-    for topology in ["dev", "sim", "local"]:
-        args = cmd + ["run", "--topology", topology, orders]
-        print("$", " ".join(args), flush=True)
-        out = subprocess.run(args, capture_output=True, text=True)
-        receipts = [l for l in out.stderr.splitlines() if " x " in l or l.startswith("refused")]
-        outputs.append((out.stdout.strip(), receipts))
-        if out.returncode != 0 or out.stdout.strip() != "3336":
-            print(f"the orders under `{topology}` gave {out.stdout.strip()!r} (exit {out.returncode}), not 3336")
-            print(out.stderr)
-            topologies = False
-    if topologies and any(o != outputs[0] for o in outputs):
+    with tempfile.TemporaryDirectory() as work:
+        # The processes listen on free ports, not the fixed ones topology.toml gives, as another
+        # run on the machine may hold those: a copy of the example with them rewritten.
+        copy = Path(work) / "orders"
+        shutil.copytree(str(ROOT / "examples" / "orders"), str(copy))
+        mods = (ROOT / "mods").as_posix()
+        rewrite(copy / "moddil.toml", lambda t: t.replace('"../../mods/', '"' + mods + "/"))
+        for fixed in ["47811", "47812"]:
+            free = "127.0.0.1:{}".format(free_port())
+            rewrite(copy / "topology.toml", lambda t: t.replace("127.0.0.1:" + fixed, free))
+        outputs = []
+        for topology in ["dev", "sim", "local"]:
+            out = captured(*moddil("run", "--topology", topology, str(copy)))
+            if not gives("the orders under `{}`".format(topology), out, "3336"):
+                return False
+            outputs.append([l for l in out.stderr.splitlines()
+                            if " x " in l or l.startswith("refused")])
+    if any(o != outputs[0] for o in outputs):
         print("the orders' receipts differ between topologies:", outputs)
-        topologies = False
-    shutil.rmtree(work, ignore_errors=True)
-    return preview and simd and topologies
+        return False
+    return True
+
+
+def step_examples():
+    # Each runs whatever the others did.
+    return all([mandelbulb(), fmsynth(), orders()])
 
 
 def step_links():
@@ -327,9 +375,7 @@ def step_loom():
 def step_tsan():
     if not sys.platform.startswith("linux"):
         raise Skip("ThreadSanitizer runs on Linux here: `ci.py --wsl tsan`")
-    out = subprocess.run(["rustup", "toolchain", "list"], stdout=subprocess.PIPE,
-                         universal_newlines=True, cwd=str(Path.home())).stdout
-    if not any(line.startswith("nightly-") for line in out.splitlines()):
+    if not any(name.startswith("nightly-") for name in toolchains()):
         raise Skip("ThreadSanitizer needs a nightly toolchain: rustup toolchain install nightly "
                    "--profile minimal --component rust-src; rustup target add "
                    "wasm32-unknown-unknown --toolchain nightly")
@@ -368,11 +414,7 @@ DEFAULT = [name for name in STEPS if name not in ("quick", "loom", "tsan", "benc
 def check_toolchain():
     if shutil.which("rustup") is None or shutil.which("cargo") is None:
         sys.exit("rustup and cargo are needed: https://rustup.rs")
-    # Run outside the repository: inside it, rust-toolchain.toml makes rustup install the pinned
-    # toolchain automatically, and this check must not install anything.
-    out = subprocess.run(["rustup", "toolchain", "list"], stdout=subprocess.PIPE,
-                         universal_newlines=True, cwd=str(Path.home())).stdout
-    if not any(line.startswith(TOOLCHAIN + "-") for line in out.splitlines()):
+    if not any(name.startswith(TOOLCHAIN + "-") for name in toolchains()):
         sys.exit("The pinned toolchain {0} is not installed. Install it with:\n"
                  "  rustup toolchain install {0} --profile minimal "
                  "--component rustfmt clippy".format(TOOLCHAIN))
