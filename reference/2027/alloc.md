@@ -57,6 +57,13 @@ unwinding.
 **alloc.make.1** Storage is made from the allocator in scope: a `Buf`'s, and so a `Vec`'s, a
 `String`'s, a `Box`'s and an `Rc`'s, made by `Buf::with_capacity` or `Buf::from_array`.
 
+**alloc.make.2** Storage made where an allocator is installed is an allocation of at least one
+byte: for a buffer with no room, or one whose elements have no size, the allocator is asked for
+one byte, and is given that byte back when the buffer is freed. So every allocation an allocator
+has given and not taken back has an address of its own to be found by (**alloc.claim.1**), and a
+buffer made empty is its allocator's from the start (**alloc.keep.1**). Where none is installed
+such a buffer asks for nothing: the default allocator gives no memory for no bytes.
+
 **alloc.keep.1** A buffer keeps the allocator it was made with. Growing it, shrinking it and
 freeing it go back to that allocator, wherever that happens: a `Vec` made outside a `with Alloc`
 block and grown inside it stays in the default allocator's memory.

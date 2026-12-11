@@ -162,12 +162,19 @@ fn __record(a: &dyn Alloc, p: *mut u8, size: int) {
     }
 }
 
+// The bytes an installed allocator is asked for, for storage of `size` bytes (`alloc.make.2`):
+// one at least, so that each allocation it gives has an address of its own to be found by.
+fn __asked(size: int) -> int {
+    if size < 1 { 1 } else { size }
+}
+
 // A new allocation: from the allocator in scope (`alloc.make.1`). The default allocator's carries
-// nothing; another's is recorded (`alloc.claim.1`).
+// nothing, and is nothing for no bytes; another's is recorded (`alloc.claim.1`).
 fn __heap_alloc(size: int, align: int) -> *mut u8 {
     match __alloc_top() {
         None    => __raw_alloc(size, align),
         Some(a) => {
+            let size = __asked(size);
             let p = __alloc_by(a, size, align);
             __record(a, p, size);
             p
@@ -184,7 +191,7 @@ fn __heap_free(p: *mut u8, size: int, align: int) {
             if !a.claims() {
                 __range_remove(p);
             }
-            __free_by((a, p, size, align));
+            __free_by((a, p, __asked(size), align));
         }
     }
 }
@@ -201,6 +208,7 @@ fn __heap_realloc(p: *mut u8, old: int, new: int, align: int) -> *mut u8 {
             q
         }
         Some(a) => {
+            let (old, new) = (__asked(old), __asked(new));
             if __resize_by(a, p, old, new, align) {
                 if !a.claims() {
                     __range_remove(p);

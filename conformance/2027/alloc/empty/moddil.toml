@@ -1,0 +1,4 @@
+[mod]
+name = "empty"
+edition = "2027"
+capabilities = ["unsafe"]

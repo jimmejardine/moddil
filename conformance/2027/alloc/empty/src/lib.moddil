@@ -1,0 +1,125 @@
+// covers: alloc.make.2, alloc.keep.1, alloc.claim.1
+//
+// A buffer with no room made where an allocator is installed is an allocation of that
+// allocator's, with an address of its own: it is grown and freed by the allocator it was made
+// with, whatever other empty buffers are made and dropped meanwhile.
+
+use core::atomic::{self, Ordering};
+use core::cell::UnsafeCell;
+
+/// An allocator that counts what it gives and takes back, and remembers the fewest bytes it was
+/// asked for, taking its memory from the default.
+struct Counting {
+    allocs: UnsafeCell<int>,
+    frees: UnsafeCell<int>,
+    least: UnsafeCell<int>,
+}
+
+impl Counting {
+    fn new() -> Counting {
+        Counting { allocs: UnsafeCell::new(0), frees: UnsafeCell::new(0), least: UnsafeCell::new(1_000_000) }
+    }
+
+    /// What it has given, and what it has taken back.
+    fn counts(&self) -> (int, int) {
+        (atomic::load(self.allocs.get(), Ordering::SeqCst), atomic::load(self.frees.get(), Ordering::SeqCst))
+    }
+
+    /// The fewest bytes one call asked for or gave back.
+    fn least(&self) -> int {
+        atomic::load(self.least.get(), Ordering::SeqCst)
+    }
+
+    fn saw(&self, size: int) {
+        if size < self.least() {
+            atomic::store(self.least.get(), size, Ordering::SeqCst);
+        }
+    }
+}
+
+impl Alloc for Counting {
+    fn alloc(&self, size: int, align: int) -> *mut u8 with fail(OutOfMemory) {
+        atomic::fetch_add(self.allocs.get(), 1, Ordering::SeqCst);
+        self.saw(size);
+        System.alloc(size, align)?
+    }
+
+    fn free(&self, p: *mut u8, size: int, align: int) {
+        atomic::fetch_add(self.frees.get(), 1, Ordering::SeqCst);
+        self.saw(size);
+        System.free(p, size, align)
+    }
+}
+
+test "two empty vectors of one allocator" {
+    let c = Counting::new();
+    with Alloc = &c {
+        let mut v: Vec<int> = Vec::new();
+        {
+            let w: Vec<int> = Vec::new();
+        }
+        v.push(1);
+        v.len()
+    }  // => 1
+    ;
+    c.counts()  // => (3, 3)
+}
+
+test "empty vectors of two allocators" {
+    let a = Counting::new();
+    let b = Counting::new();
+    with Alloc = &a {
+        let mut v: Vec<int> = Vec::new();
+        with Alloc = &b {
+            let w: Vec<int> = Vec::new();
+            v.push(1);
+            w.len()
+        }
+    }  // => 0
+    ;
+    a.counts()  // => (2, 2)
+    ;
+    b.counts()  // => (1, 1)
+}
+
+test "an empty buffer asks its allocator for a byte, and gives it back" {
+    let c = Counting::new();
+    with Alloc = &c {
+        let v: Vec<int> = Vec::new();
+        let s: Vec<u8> = Vec::new();
+        v.len() + s.len()
+    }  // => 0
+    ;
+    c.counts()  // => (2, 2)
+    ;
+    c.least()  // => 1
+}
+
+test "elements of no size take a byte of an allocator" {
+    let c = Counting::new();
+    with Alloc = &c {
+        let mut v: Vec<()> = Vec::new();
+        v.push(());
+        v.push(());
+        v.len()
+    }  // => 2
+    ;
+    let (allocs, frees) = c.counts();
+    allocs > 0 && allocs == frees  // => true
+    ;
+    c.least()  // => 1
+}
+
+test "the default allocator is asked for nothing" {
+    let c = Counting::new();
+    let mut v: Vec<int> = Vec::new();
+    with Alloc = &c {
+        let w: Vec<int> = Vec::new();
+        v.push(1);
+        w.len()
+    }  // => 0
+    ;
+    v.len()  // => 1
+    ;
+    c.counts()  // => (1, 1)
+}

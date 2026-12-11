@@ -14,6 +14,12 @@ use super::Machine;
 use crate::stack::{Frame, Ret};
 use crate::value::{Pointer, Value};
 
+/// The bytes an installed allocator is asked for, for storage of `size` bytes: one at least
+/// (`alloc.make.2`), as the prelude's `__asked` has it for compiled code.
+fn asked(size: i64) -> i64 {
+    size.max(1)
+}
+
 impl Machine<'_> {
     /// The allocator operation `op` on `values`.
     pub(super) fn alloc_op(&mut self, op: AllocOp, values: &[Value]) -> Value {
@@ -149,7 +155,7 @@ impl Machine<'_> {
                 let Value::Buf(cap, _) = result else {
                     return false;
                 };
-                let size = cap.n as i64 * stride;
+                let size = asked(cap.n as i64 * stride);
                 self.stack.store(dest, result.clone());
                 let args = vec![owner.clone(), Value::Int(size), Value::Int(align)];
                 let ret = Ret::Buf(dest.clone(), target, Box::new(owner), size, align);
@@ -171,7 +177,7 @@ impl Machine<'_> {
                     return false;
                 };
                 let owner = r[0].clone();
-                let size = cap.n as i64 * stride;
+                let size = asked(cap.n as i64 * stride);
                 self.stack.store(dest, result.clone());
                 let ret = Ret::Buf(at.clone(), target, Box::new(owner), size, align);
                 self.call_prelude("__realloc_by", vec![*rec, Value::Int(size)], ret);
