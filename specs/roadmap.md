@@ -419,8 +419,22 @@ allocator in scope, or allocators give distinct addresses for size 0; the refere
   blanket `impl<M: Map<K, V> + Default> FromArrayLiteral<(K, V)> for M` is refused (E0406), so
   each map writes its own; the generic SHA-2 state made `mods/crypto/tests` slower in the
   interpreter (2.5 s to 3.9 s);
-- `__prelude::` (the path generated code names the prelude by) can be written in a program,
-  as `__Invariant` can: nothing reserves the names that start `__`.
+- `__prelude::` and `__deps::` (the paths generated code names the prelude and a dependency
+  by) can be written in a program, as `__Invariant` can: nothing reserves the names that start
+  `__`; and a mod with a dependency of its own named `core` has no path to the built-in `core`;
+- as WebAssembly, a frame the stack has no room for stops the engine when it is an entry's own
+  or a task's first (there is no call to report it at), and a C-convention function that
+  returns a `u8` would return the overflow's status as its value (`crates/wasm/src/clif.rs`:
+  "returns a status" is read off the first return's type);
+- a diagnostic in a tagged literal's hidden items is reported in the mod's first file, not the
+  literal's (`collect/tags.rs`);
+- `ItemTree::lang` finds a well-known item of the prelude by a string, checked only in debug
+  builds: typed keys, once the base's ids can be constants;
+- speed, each a decision: the Windows process heap is about a quarter of a cold check (another
+  global allocator for `moddil`); a WebAssembly test's values are read out of the module's
+  memory by the host's pages (`moddil-show` in the runtime would make every run one exchange,
+  and the shipped runtime larger); `Scope` and `FnSig` hold an impl's generics by value, cloned
+  for each method.
 
 ## Known limits, with no package yet
 - ThreadSanitizer cannot follow tasks yet: on coroutines' stacks it crashes in
