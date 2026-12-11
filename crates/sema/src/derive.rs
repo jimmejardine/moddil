@@ -634,7 +634,7 @@ fn invariant_impl(
         .map(|f| name_of(&f))
         .collect();
     Some(format!(
-        "impl{} __Invariant for {name}{} {{ fn __holds(&self) -> bool {{ let {name} {{ {} }} = \
+        "impl{} __Invariant for {name}{} {{ fn __holds(&self) -> bool {{ let Self {{ {} }} = \
          self; {} }} }}",
         unbounded(generics),
         args_of(generics),

@@ -6,20 +6,13 @@
 // read or write is already atomic.
 
 // How an atomic operation is ordered against the others.
+#[derive(Copy, Clone)]
 pub enum Ordering {
     Relaxed,
     Acquire,
     Release,
     AcqRel,
     SeqCst,
-}
-
-impl Copy for Ordering {}
-
-impl Clone for Ordering {
-    fn clone(&self) -> Ordering {
-        *self
-    }
 }
 
 // The value `p` points to. `p` must point to a value.

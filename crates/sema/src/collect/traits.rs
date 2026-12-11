@@ -449,8 +449,16 @@ impl Collector<'_> {
         } else {
             types.first()
         };
+        // The type an impl is for is named as its module names it, in derived code too: a
+        // derive is for the type its attribute is on, whatever the prelude calls its own.
         let self_ty = match self_node {
-            Some(t) => resolve_type(t, &scope, &mut ds),
+            Some(t) => {
+                let named_here = Scope {
+                    prelude_first: false,
+                    ..scope.clone()
+                };
+                resolve_type(t, &named_here, &mut ds)
+            }
             None => Ty::Error,
         };
         let header_end = self_node.map_or(node.text_range().end, |t| t.syntax().text_range().end);

@@ -1,0 +1,28 @@
+// A module of a directory names its own types first too.
+#[derive(Copy, Clone, PartialEq, Debug)]
+pub(mod) enum Result {
+    Good(int),
+    Bad,
+}
+
+#[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Ordering {
+    Short,
+    Long,
+}
+
+pub(mod) fn longest() -> Result {
+    let longer = if Ordering::Short < Ordering::Long { Ordering::Long } else { Ordering::Short };
+    match longer {
+        Ordering::Long  => Result::Good(3),
+        Ordering::Short => Result::Bad,
+    }
+}
+
+test "the module's own `Result` and `Ordering`" {
+    let r = Result::Bad;
+    let copy = r;
+    r == copy  // => true
+    ;
+    fmt"{longest():?}"  // => "Result::Good(3)"
+}

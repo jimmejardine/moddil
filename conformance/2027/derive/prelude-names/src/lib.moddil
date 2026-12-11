@@ -1,0 +1,79 @@
+// covers: attr.derive.1, contract.invariant.1
+
+// A derive is for the type its attribute is on, whatever the prelude calls its own types.
+#[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
+enum Ordering {
+    #[default]
+    Before,
+    After,
+}
+
+#[derive(Clone, PartialEq, Debug, Default)]
+struct String {
+    n: int,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+enum Option<T> {
+    Nothing,
+    Just(T),
+}
+
+#[derive(Clone, PartialEq, Debug)]
+struct Tagged<const O: Ordering> {
+    n: int,
+}
+
+// Its invariant is checked on the struct here, not on the prelude's `Vec`.
+#[derive(Clone, PartialEq)]
+struct Vec {
+    n: int,
+    invariant self.n >= 0,
+}
+
+test "an enum named like the prelude's" {
+    let a = Ordering::After;
+    let b = a;
+    a == b  // => true
+    ;
+    Ordering::Before < a  // => true
+    ;
+    fmt"{Ordering::default():?}"  // => "Ordering::Before"
+}
+
+test "a struct named like the prelude's" {
+    let s = String { n: 2 };
+    s.clone() == s  // => true
+    ;
+    String::default().n  // => 0
+    ;
+    fmt"{s:?}"  // => "String { n: 2 }"
+}
+
+test "a generic enum named like the prelude's" {
+    let j = Option::Just(3);
+    j.clone() == Option::Just(3)  // => true
+    ;
+    j == Option::Nothing  // => false
+    ;
+    fmt"{j:?}"  // => "Option::Just(3)"
+}
+
+test "a const parameter of such an enum" {
+    let t = Tagged::<Ordering::After> { n: 1 };
+    t.clone() == t  // => true
+}
+
+test "a struct with an invariant" {
+    let v = Vec { n: 1 };
+    v.clone() == v  // => true
+}
+
+test "a negative length" {
+    let n = 0 - 1;
+    Vec { n };  //~ trap
+}
+
+test "the prelude's types of other modules" {
+    inner::types::longest() == inner::types::Result::Good(3)  // => true
+}
