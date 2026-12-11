@@ -153,7 +153,7 @@ impl<'a> Lowerer<'a> {
             types: Scope {
                 holes: true,
                 module,
-                prelude_first: src == Src::Derived,
+                derived: src == Src::Derived,
                 ..Scope::new(items)
             },
             template: None,
@@ -528,8 +528,7 @@ impl<'a> Lowerer<'a> {
 impl Lowerer<'_> {
     /// What the item name `name` means in the body's module.
     fn item(&self, name: &str) -> Option<Def> {
-        self.items
-            .lookup(self.types.module, name, self.types.prelude_first)
+        self.items.lookup(self.types.module, name)
     }
 
     /// The types in a `GENERIC_ARGS` node, for something with `want` parameters.

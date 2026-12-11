@@ -260,7 +260,7 @@ pub(crate) fn simple_binding(
             match segments.as_slice() {
                 [one]
                     if !matches!(
-                        tree.lookup(module, one, false),
+                        tree.lookup(module, one),
                         Some(Def::Adt(_) | Def::Variant(..))
                     ) =>
                 {
@@ -382,8 +382,8 @@ struct Collector<'a> {
     reporter: Reporter<'a>,
     /// The module of the item being collected.
     module: u32,
-    /// Whether the item being collected is derived code, whose names are the prelude's first.
-    prelude_first: bool,
+    /// Whether the item being collected is derived code.
+    derived: bool,
     /// The module of each file of the program.
     file_modules: Vec<u32>,
     /// The built-in `core` mod's modules: where each one's source starts in the prelude's, and
@@ -411,7 +411,7 @@ impl<'a> Collector<'a> {
             tree,
             reporter: Reporter::new(expansion),
             module: PRELUDE_MODULE,
-            prelude_first: false,
+            derived: false,
             file_modules: Vec::new(),
             core_modules: Vec::new(),
             derivers: HashMap::new(),
@@ -428,7 +428,7 @@ impl Collector<'_> {
     fn scope(&self) -> Scope<'_> {
         Scope {
             module: self.module,
-            prelude_first: self.prelude_first,
+            derived: self.derived,
             template: self.template.as_ref().map(|t| (t.var.as_str(), &t.ty)),
             ..Scope::new(&self.tree)
         }
@@ -437,7 +437,7 @@ impl Collector<'_> {
     /// Enters the item at `site`: its module, and whether it is derived.
     fn enter(&mut self, src: Src, module: u32) {
         self.module = module;
-        self.prelude_first = src == Src::Derived;
+        self.derived = src == Src::Derived;
     }
 
     /// The modules every tree starts with (`modules.md`: Mods and modules): the prelude's, and
@@ -824,9 +824,6 @@ impl Collector<'_> {
             if *src == Src::Derived
                 && !tags::is_wrapper_impl(node)
                 && let Some(tr) = derived_trait(node)
-                && tr != "__Invariant"
-                && tr != "Packed"
-                && !derive::DERIVABLE.contains(&tr.as_str())
                 && !self.stub_trait(&tr)
                 && self.derive_fn(&tr).is_none()
                 && self.derive_for_of(node.text_range()).is_none()
@@ -840,8 +837,7 @@ impl Collector<'_> {
         // (`DATE::Fields`, `comptime.tag.fields.3`): known before a signature names it.
         for (k, (src, module, node)) in nodes.fns.iter().enumerate() {
             if let Some(range) = tags::const_literal(node)
-                && let Some(Def::Adt(a)) =
-                    self.tree.lookup(*module, &tags::fields_name(range), false)
+                && let Some(Def::Adt(a)) = self.tree.lookup(*module, &tags::fields_name(range))
             {
                 let _ = src;
                 self.tree.fns[first_free + k].tag_fields = Some(a);
@@ -961,7 +957,7 @@ impl Collector<'_> {
         let Some(last) = segs.last() else {
             return false;
         };
-        match self.tree.path(module, &segs, false) {
+        match self.tree.path(module, &segs) {
             Ok((_, n)) if n == segs.len() => true,
             Ok((Def::Adt(a), n)) if n + 1 == segs.len() => {
                 let def = &self.tree.adts[a as usize];
@@ -1175,7 +1171,7 @@ impl Collector<'_> {
             })
             .collect::<Option<Vec<String>>>()?;
         let names: Vec<&str> = segs.iter().map(String::as_str).collect();
-        match self.tree.path(self.module, &names, self.prelude_first) {
+        match self.tree.path(self.module, &names) {
             Ok((Def::Adt(a), n)) if n == segs.len() => {
                 let def = &self.tree.adts[a as usize];
                 (def.is_enum && def.generics.params.is_empty())
@@ -1591,7 +1587,7 @@ impl Collector<'_> {
     /// Whether `name`, named in the current module, is a trait of a stub mod, whose derive
     /// declares an impl of it (`mod.stub.1`).
     pub(super) fn stub_trait(&self, name: &str) -> bool {
-        match self.tree.path(self.module, &[name], false) {
+        match self.tree.path(self.module, &[name]) {
             Ok((Def::Trait(t), 1)) => {
                 let m = self.tree.traits[t as usize].module;
                 self.tree
@@ -1702,10 +1698,12 @@ impl Collector<'_> {
     }
 }
 
-/// The trait a derived impl, `impl Trait for T { … }`, is of.
+/// The trait a derived impl, `impl Trait for T { … }`, is of, if a `derive` attribute named it:
+/// not one of the prelude's the compiler names itself, from the prelude's module.
 fn derived_trait(node: &SyntaxNode) -> Option<String> {
     let t = node.children().find_map(ast::Type::cast)?;
-    Some(t.syntax().text().to_string().trim().to_string())
+    let text = t.syntax().text().to_string().trim().to_string();
+    (!text.starts_with(moddil_syntax::PRELUDE_ROOT)).then_some(text)
 }
 
 /// The order to resolve `type` items in: each after the `type` items of its module that its type
@@ -1787,7 +1785,7 @@ fn fold_const(
     let v = crate::constfold::fold(&init, &mut |name| match name {
         crate::constfold::Name::Path(segs) => {
             let names: Vec<&str> = segs.iter().map(String::as_str).collect();
-            match tree.path(*module, &names, false) {
+            match tree.path(*module, &names) {
                 Ok((Def::Fn(g), n)) if n == segs.len() && consts.contains_key(&g) => {
                     Some(fold_const(tree, consts, done, g, seen))
                 }

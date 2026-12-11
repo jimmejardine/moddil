@@ -10,6 +10,11 @@ pub fn total(n: Key) -> int with Remote, suspend, fail(RemoteError) {
     mod::api::client().lookup(n)?
 }
 
+/// An operation and its type named as the prelude's own are.
+pub fn doubled(n: mod::api::Duration) -> int with Remote, suspend, fail(RemoteError) {
+    mod::api::client().sleep(n)?
+}
+
 /// An operation's own error comes back typed.
 pub fn found(n: Key) -> String with Remote, suspend, fail(RemoteError) {
     try { fmt"{n}: {mod::api::client().checked(n)?}" } catch {

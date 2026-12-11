@@ -6,6 +6,12 @@
 //! module of the mod), at a dependency's name (its root module), at `self`, or at a name in scope,
 //! and each further segment is a name in the module before it that the naming module can see.
 //! Imports are followed when a name is looked up, so they may name each other in any order.
+//!
+//! The code the compiler writes is in the module of what it is written for, whose names may
+//! shadow the prelude's: it names the prelude's items from [`PRELUDE_ROOT`], the prelude's
+//! module, so what it names is the prelude's whatever the module declares.
+
+use moddil_syntax::PRELUDE_ROOT;
 
 use crate::items::{Def, ItemTree, PRELUDE_MODULE, Vis};
 
@@ -143,7 +149,7 @@ impl ItemTree {
             return None;
         }
         let segs: Vec<&str> = i.path.iter().map(|(s, _)| s.as_str()).collect();
-        match self.path_depth(m, &segs, false, depth + 1) {
+        match self.path_depth(m, &segs, depth + 1) {
             Ok((def, n)) if n == segs.len() => Some(def),
             Ok((Def::Adt(a, ..), n)) if n + 1 == segs.len() => {
                 let v = self.adts[a as usize].variant(segs[n])?;
@@ -153,48 +159,28 @@ impl ItemTree {
         }
     }
 
-    /// What `name` means in module `from`, unqualified: its own names, then the prelude's (or
-    /// the prelude's first, for derived code, which must name the prelude's traits whatever the
-    /// module calls its own items).
-    pub fn lookup(&self, from: u32, name: &str, prelude_first: bool) -> Option<Def> {
-        self.lookup_depth(from, name, prelude_first, 0)
+    /// What `name` means in module `from`, unqualified: its own names, then the prelude's.
+    pub fn lookup(&self, from: u32, name: &str) -> Option<Def> {
+        self.lookup_depth(from, name, 0)
     }
 
-    fn lookup_depth(&self, from: u32, name: &str, prelude_first: bool, depth: u32) -> Option<Def> {
-        let own = || match self.member_depth(from, name, from, depth) {
-            Member::Found(d) => Some(d),
-            _ => None,
-        };
-        let prelude = || match self.member_depth(PRELUDE_MODULE, name, from, depth) {
-            Member::Found(d) => Some(d),
-            _ => None,
-        };
-        if prelude_first {
-            prelude().or_else(own)
-        } else {
-            own().or_else(prelude)
-        }
+    fn lookup_depth(&self, from: u32, name: &str, depth: u32) -> Option<Def> {
+        [from, PRELUDE_MODULE].into_iter().find_map(|m| {
+            match self.member_depth(m, name, from, depth) {
+                Member::Found(d) => Some(d),
+                _ => None,
+            }
+        })
     }
 
     /// What the leading segments of the path `segs`, named in module `from`, stand for: the
     /// longest prefix that names modules and then one item, and how many segments it takes. The
     /// rest (a variant, an associated function) are the caller's.
-    pub fn path(
-        &self,
-        from: u32,
-        segs: &[&str],
-        prelude_first: bool,
-    ) -> Result<(Def, usize), PathError> {
-        self.path_depth(from, segs, prelude_first, 0)
+    pub fn path(&self, from: u32, segs: &[&str]) -> Result<(Def, usize), PathError> {
+        self.path_depth(from, segs, 0)
     }
 
-    fn path_depth(
-        &self,
-        from: u32,
-        segs: &[&str],
-        prelude_first: bool,
-        depth: u32,
-    ) -> Result<(Def, usize), PathError> {
+    fn path_depth(&self, from: u32, segs: &[&str], depth: u32) -> Result<(Def, usize), PathError> {
         let Some(&first) = segs.first() else {
             return Err(PathError::Unresolved(0));
         };
@@ -206,7 +192,8 @@ impl ItemTree {
                 None => return Err(PathError::Unresolved(0)),
             },
             "self" => Def::Module(from),
-            name => match self.lookup_depth(from, name, prelude_first, depth) {
+            PRELUDE_ROOT => Def::Module(PRELUDE_MODULE),
+            name => match self.lookup_depth(from, name, depth) {
                 Some(d) => d,
                 // The prelude belongs to no mod, and names `core` as every mod does.
                 None => match mod_def.map_or_else(

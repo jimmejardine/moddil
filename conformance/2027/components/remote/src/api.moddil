@@ -18,6 +18,14 @@ pub fn lookup(key: Key) -> int with db: Db {
     db.get(key)
 }
 
+/// A type named as one of the prelude's is: the operations' types are the module's.
+pub type Duration = int where 0 <= self && self <= 1000;
+
+/// So are the operations: this one is named as the prelude's `sleep` is.
+pub fn sleep(d: Duration) -> int {
+    d * 2
+}
+
 pub fn checked(key: Key) -> int with db: Db, fail(NotFound) {
     if key < 0 {
         fail(NotFound { key });

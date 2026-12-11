@@ -79,8 +79,9 @@ pub(crate) struct Scope<'a> {
     pub holes: bool,
     /// The module whose names are in scope.
     pub module: u32,
-    /// Whether the prelude's names come before the module's (in derived code).
-    pub prelude_first: bool,
+    /// Whether the text is derived source, not the module's file: its ranges are not the
+    /// file's, so the calls in its lengths have no values (`generic.const.4`).
+    pub derived: bool,
     /// In a template's method (`comptime.template.1`): the template's parameter's name, and the
     /// type it names.
     pub template: Option<(&'a str, &'a Ty)>,
@@ -99,7 +100,7 @@ impl<'a> Scope<'a> {
             impl_assoc: None,
             holes: false,
             module: crate::items::PRELUDE_MODULE,
-            prelude_first: false,
+            derived: false,
             template: None,
         }
     }
@@ -171,7 +172,7 @@ pub(crate) fn resolve_unit(
             return None;
         }
         let strs: Vec<&str> = names.iter().map(String::as_str).collect();
-        let what = match scope.tree.path(scope.module, &strs, scope.prelude_first) {
+        let what = match scope.tree.path(scope.module, &strs) {
             Ok((Def::Unit(u), n)) if n == strs.len() => {
                 let name = names.join("::");
                 return Some(UnitTy::atom(UnitAtom::Named(u, name.as_str().into())));
@@ -482,7 +483,7 @@ pub(crate) fn resolve_type(t: &ast::Type, scope: &Scope, diags: &mut Vec<Diagnos
         // (`refine.inline.1`).
         ast::Type::Refined(_) => {
             let name = crate::derive::inline_refinement_name(range);
-            match scope.tree.lookup(scope.module, &name, false) {
+            match scope.tree.lookup(scope.module, &name) {
                 Some(Def::Type(t)) => type_of_item(scope.tree, t),
                 _ => {
                     diags.push(Diagnostic::unsupported(range, "this refinement, here,"));
@@ -514,7 +515,7 @@ pub(crate) fn effect_type(t: &ast::Type, scope: &Scope, diags: &mut Vec<Diagnost
         && let Some(segs) = path_segments(&path)
         && !(segs.len() == 1 && scope.param(&segs[0].name).is_some())
         && let names = segs.iter().map(|s| s.name.as_str()).collect::<Vec<_>>()
-        && let Ok((Def::Trait(_), n)) = scope.tree.path(scope.module, &names, scope.prelude_first)
+        && let Ok((Def::Trait(_), n)) = scope.tree.path(scope.module, &names)
         && n == names.len()
     {
         return match trait_path(&path, scope, diags) {
@@ -767,8 +768,7 @@ pub(crate) fn const_name(
 ) -> Option<Result<i64, String>> {
     match name {
         crate::constfold::Name::Path(segs) => const_named(scope, segs),
-        // Derived code has no calls evaluated (`generic.const.4`).
-        crate::constfold::Name::Call(_) if scope.prelude_first => None,
+        crate::constfold::Name::Call(_) if scope.derived => None,
         crate::constfold::Name::Call(range) => {
             let file = scope.tree.modules[scope.module as usize].file?;
             scope
@@ -784,7 +784,7 @@ pub(crate) fn const_name(
 /// (`generic.const.3`).
 pub(crate) fn const_named(scope: &Scope, segs: &[String]) -> Option<Result<i64, String>> {
     let names: Vec<&str> = segs.iter().map(String::as_str).collect();
-    match scope.tree.path(scope.module, &names, scope.prelude_first) {
+    match scope.tree.path(scope.module, &names) {
         Ok((Def::Fn(f), n)) if n == segs.len() => scope.tree.const_values.get(&f).cloned(),
         _ => None,
     }
@@ -849,7 +849,7 @@ fn variant_arg(t: &ast::Type, scope: &Scope) -> Option<ConstValue> {
         return None;
     }
     let names: Vec<&str> = segs.iter().map(String::as_str).collect();
-    let (a, v) = match scope.tree.path(scope.module, &names, scope.prelude_first) {
+    let (a, v) = match scope.tree.path(scope.module, &names) {
         Ok((Def::Variant(a, v), n)) if n == segs.len() => (a, v),
         Ok((Def::Adt(a), n)) if n == segs.len() - 1 => {
             let last = segs.last()?;
@@ -1226,7 +1226,7 @@ pub(crate) fn path_type(
                 no_args(one, diags);
                 return p;
             }
-            let what = match tree.lookup(scope.module, name, scope.prelude_first) {
+            let what = match tree.lookup(scope.module, name) {
                 Some(Def::Adt(a)) => {
                     let args = adt_args(a, one.args.as_ref(), range, scope, diags);
                     return tree.adts[a as usize].ty_with(a, args);
@@ -1260,7 +1260,7 @@ pub(crate) fn path_type(
             // A path through modules: `mod::shapes::Point`.
             let names: Vec<&str> = segs.iter().map(|s| s.name.as_str()).collect();
             let last = segs.last().expect("two or more segments");
-            match tree.path(scope.module, &names, scope.prelude_first) {
+            match tree.path(scope.module, &names) {
                 // `f::Args`: a wrapped function's arguments (`attr.around.args.1`), the alias
                 // its expansion has beside it, taking the function's type parameters
                 // (`f::Args<T>`); `Type::method::Args` for a method (`attr.around.method.1`).
@@ -1534,7 +1534,7 @@ pub(crate) fn trait_path(
     let found = if segs.len() == 1 && scope.param(&seg.name).is_some() {
         None
     } else {
-        match scope.tree.path(scope.module, &names, scope.prelude_first) {
+        match scope.tree.path(scope.module, &names) {
             Ok((def, n)) if n == names.len() => Some(def),
             Err(PathError::Private(k, def)) => {
                 diags.push(scope.tree.hidden(def, segs[k].range));
@@ -1632,8 +1632,7 @@ pub(crate) fn dim_bounds(
                 .map(|s| s.name)
                 .collect();
             let segs: Vec<&str> = names.iter().map(String::as_str).collect();
-            if let Ok((Def::Dimension(d), n)) =
-                scope.tree.path(scope.module, &segs, scope.prelude_first)
+            if let Ok((Def::Dimension(d), n)) = scope.tree.path(scope.module, &segs)
                 && n == segs.len()
             {
                 out.push((*i, scope.tree.dimensions[d as usize].dim.clone()));
@@ -1703,7 +1702,7 @@ fn closure_bound(
         .map(|s| s.name)
         .collect();
     let names: Vec<&str> = segs.iter().map(String::as_str).collect();
-    let found = match tree.path(scope.module, &names, scope.prelude_first) {
+    let found = match tree.path(scope.module, &names) {
         Ok((Def::Trait(t), n)) if n == names.len() => Some(t),
         _ => None,
     };
@@ -1913,8 +1912,7 @@ pub(crate) fn bounds(
             .map(|s| s.name)
             .collect();
         let segs: Vec<&str> = names.iter().map(String::as_str).collect();
-        if let Ok((Def::Dimension(_), n)) =
-            scope.tree.path(scope.module, &segs, scope.prelude_first)
+        if let Ok((Def::Dimension(_), n)) = scope.tree.path(scope.module, &segs)
             && n == segs.len()
         {
             if !fn_unit_param(node, ty, scope) {

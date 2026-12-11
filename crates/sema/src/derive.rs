@@ -4,11 +4,16 @@
 //! `derives.moddil` for the built-in derives (`attr.derive.1`), when the impl is collected.
 //! `Copy`, `Eq` and a `Copy` type's `*self` clone are written here, as are a wrapped function's
 //! `Args` impls (`struct_impl`).
+//!
+//! Derived source is in the module of what it is written for, and its names mean what they do
+//! there. So what the program wrote (a type's name, an invariant, a parameter's type) is copied
+//! as it is, and what the compiler names of the prelude is named from the prelude's module
+//! ([`of_prelude`]), which nothing the module declares shadows.
 
 use std::sync::LazyLock;
 
 use moddil_syntax::ast::{self, AstNode};
-use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
+use moddil_syntax::{PRELUDE_ROOT, SyntaxKind as K, SyntaxNode, TextRange};
 
 use crate::items::Src;
 use crate::ty::Num;
@@ -42,6 +47,22 @@ pub(crate) struct Expansion {
     /// The ranges of the items a component's code is (`dist.remote.1`): kept, though they are
     /// impls no derive wrote.
     pub components: Vec<TextRange>,
+}
+
+/// The prelude's item `name`, as derived source names it: by its path from the prelude's
+/// module.
+pub(crate) fn of_prelude(name: &str) -> String {
+    format!("{PRELUDE_ROOT}::{name}")
+}
+
+/// The trait `#[derive(name)]` names, as derived source names it: the prelude's for a built-in
+/// derive (`attr.derive.1`), and otherwise the trait `name` is where the attribute is.
+fn trait_of_derive(name: &str) -> String {
+    if DERIVABLE.contains(&name) {
+        of_prelude(name)
+    } else {
+        name.to_string()
+    }
 }
 
 /// The name of the hidden `type` item a refinement written in a type at `range` of its file is
@@ -395,7 +416,7 @@ pub(crate) fn expand(items: &[(u32, SyntaxNode)], paths: &[Vec<String>]) -> Expa
     // Each `#[repr(packed)]` struct's bits (`num.packed.1`): the prelude's `Packed`, its
     // `Bits` the integer as wide as its fields (which the collector settles).
     for (file, range, name, bits) in &packed {
-        let item = format!("impl Packed for {name} {{ type Bits = {bits}; }}");
+        let item = format!("impl {PRELUDE_ROOT}::Packed for {name} {{ type Bits = {bits}; }}");
         out.push(&item, Src::File(*file), *range);
     }
     // The prelude's impls for the integers of odd widths the program names
@@ -589,8 +610,9 @@ fn adt_impls(src: Src, node: &SyntaxNode, out: &mut Expansion) {
             // trait is dropped there.
             if !matches!(d.as_str(), "Copy" | "Eq") && !copies {
                 let item = format!(
-                    "impl{} {d} for {name}{} {{ }}",
+                    "impl{} {} for {name}{} {{ }}",
                     unbounded(&generics),
+                    trait_of_derive(d),
                     args_of(&generics)
                 );
                 out.push(&item, src, *range);
@@ -599,7 +621,7 @@ fn adt_impls(src: Src, node: &SyntaxNode, out: &mut Expansion) {
             // `Copy` and `Eq` have no methods; a copying `Clone` is `*self`. A const
             // parameter does not stop `*self`: only a type parameter, which might not be
             // `Copy`, does.
-            let header = header(d, &name, &generics);
+            let header = header(&trait_of_derive(d), &name, &generics);
             let body = if copies {
                 "fn clone(&self) -> Self { *self }"
             } else {
@@ -634,8 +656,8 @@ fn invariant_impl(
         .map(|f| name_of(&f))
         .collect();
     Some(format!(
-        "impl{} __Invariant for {name}{} {{ fn __holds(&self) -> bool {{ let Self {{ {} }} = \
-         self; {} }} }}",
+        "impl{} {PRELUDE_ROOT}::__Invariant for {name}{} {{ fn __holds(&self) -> bool {{ let \
+         Self {{ {} }} = self; {} }} }}",
         unbounded(generics),
         args_of(generics),
         fields.join(", "),
@@ -643,8 +665,8 @@ fn invariant_impl(
     ))
 }
 
-/// The derived impl of trait `tr` for struct `name` with type parameters `params` and named
-/// fields `fields` (a unit struct if none), shown by `Debug` as `shown`.
+/// The derived impl of the prelude's trait `tr` for struct `name` with type parameters `params`
+/// and named fields `fields` (a unit struct if none), shown by `Debug` as `shown`.
 pub(crate) fn struct_impl(
     tr: &str,
     name: &str,
@@ -666,7 +688,7 @@ pub(crate) fn struct_impl(
     };
     let generics: Vec<(String, Option<String>)> =
         params.iter().map(|p| (p.clone(), None)).collect();
-    format!("{} {{ {body} }}", header(tr, name, &generics))
+    format!("{} {{ {body} }}", header(&of_prelude(tr), name, &generics))
 }
 
 /// `<A, S>` for generic parameters `generics` (type parameters, and const parameters with their
@@ -742,7 +764,7 @@ fn debug(variants: &[Variant]) -> String {
                 for (i, f) in v.fields.iter().enumerate() {
                     let sep = if i == 0 { "" } else { ", " };
                     parts.push(text(&format!("{sep}{f}: ")));
-                    parts.push(format!("Debug::fmt(a{i}, out);"));
+                    parts.push(format!("{PRELUDE_ROOT}::Debug::fmt(a{i}, out);"));
                 }
                 parts.push(text(" }"));
             } else {
@@ -751,7 +773,7 @@ fn debug(variants: &[Variant]) -> String {
                     if i > 0 {
                         parts.push(text(", "));
                     }
-                    parts.push(format!("Debug::fmt(a{i}, out);"));
+                    parts.push(format!("{PRELUDE_ROOT}::Debug::fmt(a{i}, out);"));
                 }
                 parts.push(text(")"));
             }
@@ -759,7 +781,7 @@ fn debug(variants: &[Variant]) -> String {
         })
         .collect();
     format!(
-        "fn fmt(&self, out: &mut dyn TextWrite) {{ match self {{ {} }} }}",
+        "fn fmt(&self, out: &mut dyn {PRELUDE_ROOT}::TextWrite) {{ match self {{ {} }} }}",
         arms.join(" ")
     )
 }

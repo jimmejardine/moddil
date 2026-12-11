@@ -17,7 +17,7 @@ pub(crate) fn imports(tree: &ItemTree) -> Vec<Found> {
         for i in &module.imports {
             let segs: Vec<&str> = i.path.iter().map(|(s, _)| s.as_str()).collect();
             let at = |k: usize| i.path.get(k).map_or(i.range, |(_, r)| *r);
-            let d = match tree.path(m as u32, &segs, false) {
+            let d = match tree.path(m as u32, &segs) {
                 // A glob imports a module's names (`mod.use.glob.1`).
                 Ok((Def::Module(_), n)) if n == segs.len() => continue,
                 Ok((def, n)) if n == segs.len() && i.glob => Diagnostic::error(

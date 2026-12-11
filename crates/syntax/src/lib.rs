@@ -31,6 +31,10 @@ pub use tree::{
     GreenBuilder, GreenElement, GreenNode, GreenToken, SyntaxElement, SyntaxNode, SyntaxToken,
 };
 
+/// The first segment of a path that starts at the prelude's module: how the code the compiler
+/// writes names the prelude's items, whatever the module it is written into declares.
+pub const PRELUDE_ROOT: &str = "__prelude";
+
 /// The result of parsing: the tree, and the errors found on the way.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Parse {

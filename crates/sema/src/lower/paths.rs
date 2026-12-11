@@ -102,10 +102,7 @@ impl Lowerer<'_> {
             return self.of_type(t, item);
         }
         let names: Vec<&str> = segs.iter().map(|s| s.name.as_str()).collect();
-        let (def, n) = match self
-            .items
-            .path(self.types.module, &names, self.types.prelude_first)
-        {
+        let (def, n) = match self.items.path(self.types.module, &names) {
             Ok(found) => found,
             Err(PathError::Private(k, def)) => {
                 let d = self.items.hidden(def, segs[k].range);

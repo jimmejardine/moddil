@@ -335,7 +335,7 @@ fn path_members(items: &ItemTree, from: u32, segs: &[&str]) -> Vec<Completion> {
         kind,
         detail,
     };
-    let Ok((def, n)) = items.path(from, segs, false) else {
+    let Ok((def, n)) = items.path(from, segs) else {
         return Vec::new();
     };
     if n != segs.len() {

@@ -399,14 +399,14 @@ impl Collector<'_> {
         // `read` gives (`comptime.tag.fields.3`).
         let mut tag_fields = None;
         if let Some(range) = super::tags::const_literal(node)
-            && let Some(crate::items::Def::Adt(w)) =
-                self.tree
-                    .lookup(self.module, &super::wrapper_names(range).0, false)
+            && let Some(crate::items::Def::Adt(w)) = self
+                .tree
+                .lookup(self.module, &super::wrapper_names(range).0)
         {
             ret = self.tree.adts[w as usize].ty_with(w, vec![ret]);
-            if let Some(crate::items::Def::Adt(a)) =
-                self.tree
-                    .lookup(self.module, &super::tags::fields_name(range), false)
+            if let Some(crate::items::Def::Adt(a)) = self
+                .tree
+                .lookup(self.module, &super::tags::fields_name(range))
             {
                 tag_fields = Some(a);
             }
@@ -448,7 +448,7 @@ impl Collector<'_> {
     fn test_subject(&self, path: &SyntaxNode) -> Option<u32> {
         let segs = crate::resolve::path_segments(path)?;
         let names: Vec<&str> = segs.iter().map(|s| s.name.as_str()).collect();
-        let (def, n) = self.tree.path(self.module, &names, false).ok()?;
+        let (def, n) = self.tree.path(self.module, &names).ok()?;
         let last = *names.last()?;
         let named = |f: &u32| self.tree.fns[*f as usize].name == last;
         match def {

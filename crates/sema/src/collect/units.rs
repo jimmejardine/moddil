@@ -216,7 +216,7 @@ impl Collector<'_> {
     ) -> Option<Def> {
         let names = atom_path(node)?;
         let strs: Vec<&str> = names.iter().map(String::as_str).collect();
-        let found = match self.tree.path(module, &strs, false) {
+        let found = match self.tree.path(module, &strs) {
             Ok((def, n)) if n == strs.len() => Some(def),
             _ => None,
         };

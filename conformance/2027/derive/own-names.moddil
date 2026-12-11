@@ -1,0 +1,132 @@
+// covers: attr.derive.1, attr.derive-by.1, contract.invariant.1, generic.const.5, attr.around.args.1, refine.inline.1
+// What a program writes means what its module says, where the compiler copies it into code of
+// its own too; and what the compiler's code names of the prelude is the prelude's, whatever the
+// module declares.
+
+// The prelude has a `replace`, an `Option`, an `Ordering` and an `Iterator` of its own.
+fn replace(n: int) -> bool {
+    n >= 0
+}
+
+#[derive(Copy, Clone, PartialEq, Debug)]
+enum Option {
+    Off,
+    On,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+struct Ordering {
+    n: int,
+}
+
+#[derive_by(counted)]
+trait Iterator {
+    fn count(&self) -> int;
+}
+
+const fn counted(t: type) -> Impl<Iterator> {
+    impl Iterator for t {
+        fn count(&self) -> int {
+            let mut n = 0;
+            inline for f in fields(t) {
+                n += 1;
+            }
+            n
+        }
+    }
+}
+
+// The compiler's code names these of the prelude: the module's own are not them.
+trait TextWrite {
+    fn written(&self) -> int;
+}
+
+struct ParamInfo {
+    n: int,
+}
+
+fn unreachable(n: int) -> int {
+    n + 1
+}
+
+// An invariant calls the module's `replace`.
+struct Count {
+    n: int,
+    invariant replace(*n),
+}
+
+// A const parameter is of the module's `Option`, in the derived impls too.
+#[derive(Clone, PartialEq, Debug)]
+struct Switch<const S: Option> {
+    n: int,
+}
+
+// A derive names the module's `Iterator`.
+#[derive(Iterator)]
+struct Pair {
+    a: int,
+    b: int,
+}
+
+fn plain<A, R>(f: &FnInfo, args: A, inner: impl FnOnce(A) -> R) -> R {
+    inner(args)
+}
+
+fn shown<A: Debug, R>(f: &FnInfo, args: A, inner: impl FnOnce(A) -> R) -> String {
+    let p = f.params[0].ty.clone();
+    fmt"{args:?} of {p}"
+}
+
+// A wrapped function's `Args` holds the module's `Ordering`.
+#[around(plain)]
+fn get(o: Ordering) -> int {
+    o.n
+}
+
+#[around(shown)]
+fn show(o: Ordering) -> String {
+    String::new()
+}
+
+fn first(a: get::Args) -> int {
+    a.o.n
+}
+
+// A refinement written in a type calls the module's `replace`.
+fn whole(n: (int where replace(self))) -> int {
+    n
+}
+
+test "an invariant that calls a function of the module" {
+    Count { n: 1 }.n  // => 1
+}
+
+test "the invariant, broken" {
+    let n = 0 - 1;
+    Count { n };  //~ trap
+}
+
+test "a const parameter of an enum of the module" {
+    let s = Switch::<Option::On> { n: 1 };
+    s.clone() == s  // => true
+    ;
+    fmt"{s:?}"  // => "Switch { n: 1 }"
+}
+
+test "a derive of a trait of the module" {
+    Pair { a: 1, b: 2 }.count()  // => 2
+}
+
+test "a wrapped function's arguments" {
+    get(Ordering { n: 3 })  // => 3
+    ;
+    first(get::Args { o: Ordering { n: 4 } })  // => 4
+    ;
+    show(Ordering { n: 5 })  // => "show::Args { o: Ordering { n: 5 } } of Ordering"
+}
+
+test "a refinement written in a type" {
+    whole(2)  // => 2
+    ;
+    unreachable(1) + ParamInfo { n: 1 }.n  // => 3
+}

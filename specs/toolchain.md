@@ -48,7 +48,9 @@ the compiler writes for the program's own items, or for one (`Point`, `Counter::
 its derives expand to (one whose members a derive function's template gives says which
 function's), the hidden items of its wrapped functions and of its tagged literals with fields,
 and each wrapped function's body as the wrapper call it is. Each piece comes under a comment
-naming the attribute or literal it comes from and where. Desugarings, effect sets, error sets
+naming the attribute or literal it comes from and where. The code is in its item's module, where
+a name may be the module's own, so it names the prelude's items from the prelude's module
+(`__prelude::Clone`). Desugarings, effect sets, error sets
 and handler stacks come later.
 
 ## Formatter

@@ -1,0 +1,45 @@
+// covers: comptime.tag.fields.1
+// A literal's hidden items name the prelude's own, whatever the literal's module declares.
+
+use regex::re;
+
+enum Option {
+    No,
+    Yes,
+}
+
+struct String {
+    n: int,
+}
+
+trait Clone {
+    fn copies(&self) -> int;
+}
+
+trait Deref {
+    fn target(&self) -> int;
+}
+
+trait FromStr {
+    fn read(&self) -> int;
+}
+
+fn unreachable(n: int) -> int {
+    n + 1
+}
+
+test "a literal with fields, in a module with names of the prelude's" {
+    let date = re"(?<year:int>\d{4})-(?<month>\d{2})(-(?<day>\d{2}))?";
+    let d = date.read("on 2026-11, say") ?! "a date";
+    d.year + 1  // => 2027
+    ;
+    d.month.len()  // => 2
+    ;
+    d.day.is_none()  // => true
+    ;
+    d.clone() == d  // => true
+    ;
+    fmt"{d:?}"  // => "{ year: 2026, month: \"11\", day: None }"
+    ;
+    unreachable(String { n: 1 }.n)  // => 2
+}

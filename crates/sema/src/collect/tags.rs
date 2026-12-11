@@ -6,7 +6,7 @@
 //! tag of the literal's own mod runs in that mod as it is before its literals have fields.
 
 use moddil_syntax::ast::{self, AstNode};
-use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
+use moddil_syntax::{PRELUDE_ROOT as P, SyntaxKind as K, SyntaxNode, TextRange};
 
 use super::{item_tree_base, parse};
 use crate::db::{Program, TagAnswer, TagRequest};
@@ -69,7 +69,7 @@ pub(crate) fn tag_items(db: &dyn Db, program: Program) -> TagItems {
         };
         let tagged = moddil_syntax::Tagged::of(&text);
         let (tag, lit) = (tagged.tag, tagged.lit);
-        let Some(Def::Fn(t)) = tree.lookup(module as u32, tag, false) else {
+        let Some(Def::Fn(t)) = tree.lookup(module as u32, tag) else {
             continue;
         };
         let sig = &tree.fns[t as usize];
@@ -200,7 +200,7 @@ pub(crate) fn tag_items(db: &dyn Db, program: Program) -> TagItems {
                 return None;
             }
             // Declared in the tag's module, not imported.
-            let declared = match tree.lookup(sig.module, ty, false) {
+            let declared = match tree.lookup(sig.module, ty) {
                 Some(Def::Adt(a)) => tree.adts[a as usize].module,
                 Some(Def::Type(t)) => tree.types[t as usize].module,
                 _ => return None,
@@ -358,84 +358,95 @@ pub(crate) fn fields_name(range: TextRange) -> String {
 fn items(range: TextRange, fields: &[(String, bool, String)]) -> Vec<String> {
     let (wrapper, make) = wrapper_names(range);
     let read = fields_name(range);
-    let every_has = "unreachable(\"a field every reading has\")";
+    let every_has = format!("{P}::unreachable(\"a field every reading has\")");
+    // Each field's type as the items name it: the prelude's `String` from the prelude's module,
+    // a type of the tag's module by its path, and a number by its name, which is no item's.
+    let types: Vec<String> = fields
+        .iter()
+        .map(|(_, _, ty)| match ty.as_str() {
+            "Match" => "core::text::Match".to_string(),
+            "String" => format!("{P}::String"),
+            ty => ty.to_string(),
+        })
+        .collect();
     let decls: Vec<String> = fields
         .iter()
-        .map(|(n, every, ty)| {
-            let ty = if ty == "Match" {
-                "core::text::Match"
-            } else {
-                ty.as_str()
-            };
+        .zip(&types)
+        .map(|((n, every, _), ty)| {
             if *every {
                 format!("pub {n}: {ty}")
             } else {
-                format!("pub {n}: Option<{ty}>")
+                format!("pub {n}: {P}::Option<{ty}>")
             }
         })
         .collect();
+    let (some, none) = (format!("{P}::Some"), format!("{P}::None"));
     let inits: Vec<String> = fields
         .iter()
+        .zip(&types)
         .enumerate()
-        .map(|(i, (n, every, ty))| match (ty.as_str(), *every) {
+        .map(|(i, ((n, every, ty), named))| match (ty.as_str(), *every) {
             ("String", true) => {
-                format!("{n}: match parts[{i}].clone() {{ Some(t) => t, None => {every_has} }}")
+                format!("{n}: match parts[{i}].clone() {{ {some}(t) => t, {none} => {every_has} }}")
             }
             ("String", false) => format!("{n}: parts[{i}].clone()"),
             ("Match", true) => format!(
-                "{n}: match spans[{i}] {{ Some((s, e)) => core::text::Match::new(s, e), None => \
+                "{n}: match spans[{i}] {{ {some}((s, e)) => {named}::new(s, e), {none} => \
                  {every_has} }}"
             ),
             ("Match", false) => format!(
-                "{n}: match spans[{i}] {{ Some((s, e)) => Some(core::text::Match::new(s, e)), \
-                 None => None }}"
+                "{n}: match spans[{i}] {{ {some}((s, e)) => {some}({named}::new(s, e)), {none} \
+                 => {none} }}"
             ),
-            (ty, true) => format!(
-                "{n}: match parts[{i}].clone() {{ Some(t) => {{ let r: Option<{ty}> = \
-                 FromStr::from_str(t.as_str()); match r {{ Some(v) => v, None => return None }} }}, \
-                 None => {every_has} }}"
+            (_, true) => format!(
+                "{n}: match parts[{i}].clone() {{ {some}(t) => {{ let r: {P}::Option<{named}> = \
+                 {P}::FromStr::from_str(t.as_str()); match r {{ {some}(v) => v, {none} => return \
+                 {none} }} }}, {none} => {every_has} }}"
             ),
-            (ty, false) => format!(
-                "{n}: match parts[{i}].clone() {{ Some(t) => {{ let r: Option<{ty}> = \
-                 FromStr::from_str(t.as_str()); match r {{ Some(v) => Some(v), None => return \
-                 None }} }}, None => None }}"
+            (_, false) => format!(
+                "{n}: match parts[{i}].clone() {{ {some}(t) => {{ let r: {P}::Option<{named}> = \
+                 {P}::FromStr::from_str(t.as_str()); match r {{ {some}(v) => {some}(v), {none} => \
+                 return {none} }} }}, {none} => {none} }}"
             ),
         })
         .collect();
     // Where the fields are, for a `Match` field.
     let spans = if fields.iter().any(|(_, _, t)| t == "Match") {
-        "let spans = match self.value.field_spans(text) { Some(s) => s, None => return None }; "
+        format!(
+            "let spans = match self.value.field_spans(text) {{ {some}(s) => s, {none} => return \
+             {none} }}; "
+        )
     } else {
-        ""
+        String::new()
     };
     vec![
         format!("pub struct {wrapper}<V> {{ value: V }}"),
         format!("fn {make}<V>(value: V) -> {wrapper}<V> {{ {wrapper} {{ value: value }} }}"),
         format!(
-            "impl<V> Deref for {wrapper}<V> {{ type Output = V; fn deref(&self) -> &V {{ \
+            "impl<V> {P}::Deref for {wrapper}<V> {{ type Output = V; fn deref(&self) -> &V {{ \
              &self.value }} }}"
         ),
         format!(
-            "impl<V: TagFields> {wrapper}<V> {{ pub fn read(&self, text: &str) -> \
-             Option<{read}> {{ match self.value.field_values(text) {{ Some(parts) => {{ \
-             {spans}Some({read} {{ {} }}) }}, None => None }} }} }}",
+            "impl<V: {P}::TagFields> {wrapper}<V> {{ pub fn read(&self, text: &str) -> \
+             {P}::Option<{read}> {{ match self.value.field_values(text) {{ {some}(parts) => {{ \
+             {spans}{some}({read} {{ {} }}) }}, {none} => {none} }} }} }}",
             inits.join(", ")
         ),
         format!("pub struct {read} {{ {} }}", decls.join(", ")),
-        format!("impl Clone for {read} {{ }}"),
+        format!("impl {P}::Clone for {read} {{ }}"),
         format!(
-            "impl Debug for {read} {{ fn fmt(&self, out: &mut dyn TextWrite) {{ \
+            "impl {P}::Debug for {read} {{ fn fmt(&self, out: &mut dyn {P}::TextWrite) {{ \
              out.write_str(\"{{ \"); {} out.write_str(\" }}\"); }} }}",
             fields
                 .iter()
                 .enumerate()
                 .map(|(i, (n, _, _))| {
                     let sep = if i == 0 { "" } else { ", " };
-                    format!("out.write_str(\"{sep}{n}: \"); Debug::fmt(&self.{n}, out);")
+                    format!("out.write_str(\"{sep}{n}: \"); {P}::Debug::fmt(&self.{n}, out);")
                 })
                 .collect::<Vec<_>>()
                 .join(" ")
         ),
-        format!("impl PartialEq for {read} {{ }}"),
+        format!("impl {P}::PartialEq for {read} {{ }}"),
     ]
 }

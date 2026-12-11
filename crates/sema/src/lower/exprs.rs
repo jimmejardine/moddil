@@ -1298,6 +1298,24 @@ impl Lowerer<'_> {
         )
     }
 
+    /// Which of the prelude's functions that are no items (`old`, `discard`, `assert`,
+    /// `unreachable`, `todo`) a call's callee `segments` names, if one. They are named as the
+    /// prelude's items are: by the name alone, which a local or an item of that name shadows,
+    /// or from the prelude's module.
+    fn built_in<'s>(&self, segments: &'s [crate::resolve::Segment]) -> Option<&'s str> {
+        let (name, of_prelude) = match segments {
+            [one] => (&one.name, false),
+            [root, one] if root.name == moddil_syntax::PRELUDE_ROOT => (&one.name, true),
+            _ => return None,
+        };
+        let known = matches!(
+            name.as_str(),
+            "old" | "discard" | "assert" | "unreachable" | "todo"
+        );
+        let shadowed = || self.lookup(name).is_some() || self.item(name).is_some();
+        (known && (of_prelude || !shadowed())).then_some(name)
+    }
+
     pub(super) fn call(&mut self, node: &SyntaxNode, e: &ast::Expr) -> ExprId {
         let range = node.text_range();
         let callee_node = e.sub_exprs().into_iter().next();
@@ -1324,13 +1342,9 @@ impl Lowerer<'_> {
                     range,
                 );
             }
+            let built_in = self.built_in(&segments);
             // `old(e)` in a postcondition: `e` as it was on entry (`contract.old.1`).
-            if let [one] = segments.as_slice()
-                && one.name == "old"
-                && self.olds.is_some()
-                && self.lookup("old").is_none()
-                && self.item("old").is_none()
-            {
+            if built_in == Some("old") && self.olds.is_some() {
                 let args: Vec<ast::Expr> = node
                     .child(K::ARG_LIST)
                     .and_then(ast::ArgList::cast)
@@ -1355,20 +1369,10 @@ impl Lowerer<'_> {
                 }
                 return self.alloc(ExprKind::Local(local), range);
             }
-            // `discard` is in the prelude too.
-            if let [one] = segments.as_slice()
-                && one.name == "discard"
-                && self.lookup("discard").is_none()
-                && self.item("discard").is_none()
-            {
+            if built_in == Some("discard") {
                 return self.discard(node, range);
             }
-            // `assert` is in the prelude: a local or item of the same name shadows it.
-            if let [one] = segments.as_slice()
-                && one.name == "assert"
-                && self.lookup("assert").is_none()
-                && self.item("assert").is_none()
-            {
+            if built_in == Some("assert") {
                 let args = self.args(node);
                 if args.len() != 1 {
                     self.report(
@@ -1383,17 +1387,15 @@ impl Lowerer<'_> {
                 }
                 return self.alloc(ExprKind::Assert(args[0]), range);
             }
-            // So are `unreachable` and `todo` (`expr.unreachable.1`, `expr.todo.1`).
-            if let [one] = segments.as_slice()
-                && let Some(halt) = match one.name.as_str() {
+            // `unreachable` and `todo` (`expr.unreachable.1`, `expr.todo.1`).
+            if let Some(name) = built_in
+                && let Some(halt) = match name {
                     "unreachable" => Some(Halt::Unreachable),
                     "todo" => Some(Halt::Todo),
                     _ => None,
                 }
-                && self.lookup(&one.name).is_none()
-                && self.item(&one.name).is_none()
             {
-                return self.halt(node, halt, &one.name, range);
+                return self.halt(node, halt, name, range);
             }
             let resolved = self.resolve(c.syntax());
             if let Some(Resolved::Fn(func, _)) = &resolved

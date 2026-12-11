@@ -6,10 +6,12 @@
 //! `serve(component, operation, arguments)`, which dispatches to the components.
 //!
 //! The code names `moddil/remote` and `moddil/serde` as `remote` and `serde`, which a mod with
-//! components depends on. The compiler adds it to the program.
+//! components depends on, and the prelude's items from the prelude's module ([`PRELUDE_ROOT`]):
+//! it is in the component's module, where the operations' names and types mean what the module
+//! says, whatever the prelude calls its own. The compiler adds it to the program.
 
 use crate::ast::{self, AstNode};
-use crate::{SyntaxKind as K, SyntaxNode, TextRange};
+use crate::{PRELUDE_ROOT as P, SyntaxKind as K, SyntaxNode, TextRange};
 
 /// An operation of a component: a `pub fn` of its module.
 struct Operation {
@@ -145,10 +147,10 @@ pub fn component_code(root: &SyntaxNode, module: &[String]) -> Option<ComponentC
     ];
     // The policy a call is made with (`dist.deadline.1`, `dist.retry.1`): -1 for one the client
     // does not set, which the topology's then gives (`dist.retry.2`).
-    let mut methods = String::from(
-        "pub fn within(self, deadline: Duration) -> Client { Client { __deadline: \
-         deadline.nanos(), __retries: self.__retries } } pub fn retries(self, n: int) -> Client \
-         { Client { __deadline: self.__deadline, __retries: n } } ",
+    let mut methods = format!(
+        "pub fn within(self, deadline: {P}::Duration) -> Client {{ Client {{ __deadline: \
+         deadline.nanos(), __retries: self.__retries }} }} pub fn retries(self, n: int) -> Client \
+         {{ Client {{ __deadline: self.__deadline, __retries: n }} }} "
     );
     let mut serve = String::new();
     for op in operations(root) {
@@ -210,11 +212,11 @@ pub fn component_code(root: &SyntaxNode, module: &[String]) -> Option<ComponentC
         // or is unavailable.
         let reply = if op.idempotent {
             format!(
-                "let mut __reply = String::new(); let mut __tries = 0; loop {{ let __answer: \
-                 Option<String> = try {{ Some({send}?) }} catch {{ __e => {{ if __tries < \
-                 __retries && remote::retryable(&__e) {{ None }} else {{ fail(__e) }} }} }}; \
-                 match __answer {{ Some(r) => {{ __reply = r; break; }} None => {{ \
-                 sleep(remote::backoff(__tries)); __tries += 1; }} }} }}"
+                "let mut __reply = {P}::String::new(); let mut __tries = 0; loop {{ let __answer: \
+                 {P}::Option<{P}::String> = try {{ {P}::Some({send}?) }} catch {{ __e => {{ if \
+                 __tries < __retries && remote::retryable(&__e) {{ {P}::None }} else {{ \
+                 fail(__e) }} }} }}; match __answer {{ {P}::Some(r) => {{ __reply = r; break; }} \
+                 {P}::None => {{ {P}::sleep(remote::backoff(__tries)); __tries += 1; }} }} }}"
             )
         } else {
             format!("let __reply = {send}?;")
@@ -223,8 +225,9 @@ pub fn component_code(root: &SyntaxNode, module: &[String]) -> Option<ComponentC
             "pub fn {name}(&self, {fields}){ret} with __remote: remote::Remote, suspend, \
              fail({fails}) {{ let __arguments = serde::json::encode(&{args} {{ {names} }}); \
              let __policy = __remote.policy(\"{component}\"); let __deadline = if \
-             self.__deadline > 0 {{ Some(Duration::from_nanos(self.__deadline)) }} else if \
-             self.__deadline < 0 {{ __policy.deadline }} else {{ None }}; let __retries = if \
+             self.__deadline > 0 {{ {P}::Some({P}::Duration::from_nanos(self.__deadline)) }} \
+             else if self.__deadline < 0 {{ __policy.deadline }} else {{ {P}::None }}; let \
+             __retries = if \
              self.__retries >= 0 {{ self.__retries }} else {{ __policy.retries }}; {reply} \
              let __error = \
              remote::error_of(&__reply)?; if __error.is_empty() {{ {result} }} {typed}\
@@ -269,7 +272,7 @@ pub fn component_code(root: &SyntaxNode, module: &[String]) -> Option<ComponentC
     items.push((format!("impl Client {{ {methods}}}"), false));
     items.push((
         format!(
-            "pub(mod) fn __serve(__operation: &str, __arguments: &str) -> String with \
+            "pub(mod) fn __serve(__operation: &str, __arguments: &str) -> {P}::String with \
              fail(remote::RemoteError) {{ {serve}fail(remote::unknown_operation(\
              \"{component}\", __operation)) }}"
         ),
@@ -292,7 +295,7 @@ pub fn serve_code(components: &[String]) -> String {
         .collect();
     format!(
         "pub(mod) fn serve(remote: &dyn remote::Remote, component: &str, operation: &str, \
-         arguments: &str) -> String with fail(remote::RemoteError) {{ with remote::Remote = \
+         arguments: &str) -> {P}::String with fail(remote::RemoteError) {{ with remote::Remote = \
          remote {{ {arms}fail(remote::unknown_component(component)) }} }}"
     )
 }

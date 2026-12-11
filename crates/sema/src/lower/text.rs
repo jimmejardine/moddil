@@ -300,11 +300,7 @@ impl Lowerer<'_> {
     /// text's parts between them, and its value's `bind` with the holes' values.
     fn tag_call(&mut self, t: &moddil_syntax::Tagged<'_>, range: TextRange) -> ExprId {
         let (tag, lit) = (t.tag, t.lit);
-        let f = match self
-            .types
-            .tree
-            .lookup(self.types.module, tag, self.types.prelude_first)
-        {
+        let f = match self.types.tree.lookup(self.types.module, tag) {
             Some(crate::Def::Fn(f))
                 if self.items.fns[f as usize].tag && self.items.fns[f as usize].is_const =>
             {
@@ -377,11 +373,7 @@ impl Lowerer<'_> {
     /// fields, if it has any (`comptime.tag.fields.1`); the call is at `at`.
     fn with_fields(&mut self, block: ExprId, literal: TextRange, at: TextRange) -> ExprId {
         let (_, make) = crate::collect::wrapper_names(literal);
-        if let Some(crate::Def::Fn(w)) =
-            self.types
-                .tree
-                .lookup(self.types.module, &make, self.types.prelude_first)
-        {
+        if let Some(crate::Def::Fn(w)) = self.types.tree.lookup(self.types.module, &make) {
             // Its type parameter, the value's type, inferred.
             let callee = self.alloc(
                 ExprKind::Fn {

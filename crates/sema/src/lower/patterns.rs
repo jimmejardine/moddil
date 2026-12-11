@@ -445,7 +445,7 @@ impl Lowerer<'_> {
         // A path through modules: `mod::shapes::Shape::Circle`, `shapes::Point`.
         if segments.len() > 2 || (segments.len() == 2 && adt_named(self, &segments[0]).is_none()) {
             let names: Vec<&str> = segments.iter().map(String::as_str).collect();
-            let found = self.items.path(self.types.module, &names, false);
+            let found = self.items.path(self.types.module, &names);
             return match found {
                 Ok((Def::Adt(a), n))
                     if n == names.len() && !self.items.adts[a as usize].is_enum =>

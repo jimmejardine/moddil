@@ -8,7 +8,7 @@
 //! `__INFO_f: FnInfo`. The call itself is built in HIR when the body is lowered.
 
 use moddil_syntax::ast::{self, AstNode};
-use moddil_syntax::{SyntaxKind as K, SyntaxNode};
+use moddil_syntax::{PRELUDE_ROOT, SyntaxKind as K, SyntaxNode};
 
 /// The `#[around(…)]` attributes on `node`, in the order written: each `ATTR` node.
 pub(crate) fn around_attrs(node: &SyntaxNode) -> Vec<SyntaxNode> {
@@ -63,10 +63,10 @@ pub(crate) fn args_items(items: &crate::ItemTree, f: u32) -> Option<(u32, Option
     use crate::items::Def;
     let sig = &items.fns[f as usize];
     let key = key(items, sig)?;
-    let Some(Def::Adt(adt)) = items.lookup(sig.module, &args_name(&key), false) else {
+    let Some(Def::Adt(adt)) = items.lookup(sig.module, &args_name(&key)) else {
         return None;
     };
-    let alias = match items.lookup(sig.module, &args_type_name(&key), false) {
+    let alias = match items.lookup(sig.module, &args_type_name(&key)) {
         Some(Def::Type(t)) => Some(t),
         _ => None,
     };
@@ -442,7 +442,10 @@ pub(crate) fn items(
             } else {
                 n.as_str()
             };
-            format!("ParamInfo {{ name: fmt{n:?}, ty: fmt{:?} }}", escape(t))
+            format!(
+                "{PRELUDE_ROOT}::ParamInfo {{ name: fmt{n:?}, ty: fmt{:?} }}",
+                escape(t)
+            )
         })
         .collect();
     let texts = |xs: &[String]| -> String {
@@ -450,7 +453,8 @@ pub(crate) fn items(
         format!("[{}]", xs.join(", "))
     };
     out.push(format!(
-        "const {}: FnInfo = FnInfo {{ path: fmt{:?}, params: [{}], attrs: {}, effects: {} }};",
+        "const {}: {PRELUDE_ROOT}::FnInfo = {PRELUDE_ROOT}::FnInfo {{ path: fmt{:?}, params: [{}], \
+         attrs: {}, effects: {} }};",
         info_name(f),
         escape(path),
         infos.join(", "),

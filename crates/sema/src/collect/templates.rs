@@ -67,7 +67,7 @@ impl Collector<'_> {
     /// The derive function of the trait named `name` here, if its `#[derive_by]` names one
     /// (resolved, or still to be).
     pub(super) fn derive_fn(&self, name: &str) -> Option<u32> {
-        match self.tree.path(self.module, &[name], false) {
+        match self.tree.path(self.module, &[name]) {
             Ok((Def::Trait(t), 1)) => self
                 .tree
                 .traits
@@ -92,7 +92,7 @@ impl Collector<'_> {
             }
         }
         if let Some((name, range)) = derive_by_attr(node) {
-            let f = match self.tree.path(self.module, &[name.as_str()], false) {
+            let f = match self.tree.path(self.module, &[name.as_str()]) {
                 Ok((Def::Fn(f), 1)) if self.derivers.contains_key(&f) => Some(f),
                 _ => None,
             };
@@ -214,9 +214,9 @@ impl Collector<'_> {
                 return;
             }
         };
-        let (old_module, old_first) = (self.module, self.prelude_first);
+        let (old_module, old_derived) = (self.module, self.derived);
         self.module = module;
-        self.prelude_first = false;
+        self.derived = false;
         self.template = Some(Template {
             var,
             ty: self_ty.clone(),
@@ -279,6 +279,6 @@ impl Collector<'_> {
         }
         self.template = None;
         self.module = old_module;
-        self.prelude_first = old_first;
+        self.derived = old_derived;
     }
 }

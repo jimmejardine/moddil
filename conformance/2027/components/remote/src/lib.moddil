@@ -27,6 +27,8 @@ test "a component's operations, called through its client and the in-process han
             web::found(3)?  // => "3: 13"
             ;
             web::found(-1)?  // => "not found: -1"
+            ;
+            web::doubled(4)?  // => 8
         }
     }
 }

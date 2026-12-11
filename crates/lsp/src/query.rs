@@ -160,7 +160,7 @@ impl<'db> Query<'db> {
             && segs.len() > 1
         {
             let refs: Vec<&str> = segs.iter().map(String::as_str).collect();
-            match self.items.path(self.module(), &refs, false) {
+            match self.items.path(self.module(), &refs) {
                 Ok((d, n)) if n == refs.len() => return Some(d),
                 // A variant, after its enum.
                 Ok((Def::Adt(a), n)) if n + 1 == refs.len() => {
@@ -173,7 +173,7 @@ impl<'db> Query<'db> {
                 _ => {}
             }
         }
-        self.items.lookup(self.module(), &name, false)
+        self.items.lookup(self.module(), &name)
     }
 
     /// The names of the path the identifier at `offset` is a segment of, up to and including it;

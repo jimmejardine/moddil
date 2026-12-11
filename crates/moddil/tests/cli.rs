@@ -872,7 +872,10 @@ fn explain_prints_an_items_expansion() {
         stdout.contains("plain(&__INFO_add, add::Args { a, b }, |add::Args { a, b }| { a + b })"),
         "{stdout}"
     );
-    assert!(stdout.contains("impl Clone for P {}"), "{stdout}");
+    assert!(
+        stdout.contains("impl __prelude::Clone for P {}"),
+        "{stdout}"
+    );
     assert!(
         stdout.contains("the template of `derive_clone`"),
         "{stdout}"
@@ -884,7 +887,7 @@ fn explain_prints_an_items_expansion() {
         .output()
         .expect("moddil runs");
     let only = String::from_utf8_lossy(&only.stdout);
-    assert!(only.contains("impl Clone for P"), "{only}");
+    assert!(only.contains("impl __prelude::Clone for P"), "{only}");
     assert!(!only.contains("__Args_add"), "{only}");
 }
 
