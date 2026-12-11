@@ -49,5 +49,6 @@ the range's value (`Range`, `RangeInclusive`, `RangeFrom`) if it has an impl for
 type; arrays, slices, a `Vec` and text are sliced as they are (**expr.slice.1**).
 
 **expr.index.move.1** An element of an array or slice whose type is not `Copy` cannot be moved
-out of by indexing (E0315); it can be swapped out, replaced (`replace(&mut a[i], x)`), or cloned.
+out of by indexing (E0315); it can be swapped out, replaced (`replace(&mut a[i], x)`), or cloned,
+and a pattern can take the whole array apart (**own.move.array.1**): `let [a, b] = pair;`.
 Through `Index`, the element is behind a borrow (E0304).

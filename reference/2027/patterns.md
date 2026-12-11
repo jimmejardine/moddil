@@ -44,8 +44,9 @@ fields. A pattern must use the form the struct or variant is declared with (E011
 pattern, in order (E0213 for an array of another length); `[p₁, …, pₖ, .., q₁, …, qₘ]` one of at
 least `k + m`, the `pᵢ` from the start and the `qᵢ` from the end. `name @ ..` in place of `..`
 binds the elements it stands for, as a slice borrow, so it is allowed only when the array or slice
-is matched through a borrow (E0605). A `match` on a slice covers every length its arms do, a
-`..` pattern each length from its count up (E0208).
+is matched through a borrow (E0605). A `match` on a slice, or on an array whose length is a
+const parameter, covers every length its arms do, a `..` pattern each length from its count up
+(E0208).
 
 **pat.or.1** `p₁ | … | pₙ` matches what any `pᵢ` matches, trying them in order, and binds what the
 first that matches binds. Every alternative binds the same names (E0105).
@@ -57,7 +58,8 @@ gets the type of the part it binds.
 **pat.mode.1** Matching a borrow with a pattern that tests a value (a literal, range, tuple,
 struct or variant pattern) tests the value it points to, and the names inside bind borrows of the
 parts they match: `&` from a `&` borrow and `&mut` from a `&mut` one. Matching an owned value
-moves or copies the parts into the names ([Ownership](ownership.md)).
+moves or copies the parts into the names ([Ownership](ownership.md)), once the whole pattern has
+matched; an array whose elements it moves out is taken apart (**own.move.array.1**).
 
 **pat.ref.1** `&p` matches a `&T` borrow and `&mut p` a `&mut T` one (E0201), by matching `p`
 against the value the borrow points to. The names in `p` bind copies of its parts, so they must

@@ -47,6 +47,17 @@ test "an array matches a pattern of its length" {
     product  // => 20
 }
 
+fn head<const N: int>(xs: [int; N]) -> int {
+    match xs {
+        [x, ..] => x,
+        []      => -1,
+    }
+}
+
+test "an array whose length is a const parameter matches by its length" {
+    (head([7, 8]), head([9]))  // => (7, 9)
+}
+
 test "a part borrowed with &mut through a pattern" {
     let mut v = [1, 2, 3];
     match &mut v[..] {

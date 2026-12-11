@@ -1,0 +1,32 @@
+// covers: own.move.array.1, expr.index.move.1
+
+struct Name {
+    text: String,
+}
+
+// The array is moved.
+fn again(names: [Name; 2]) -> [Name; 2] {
+    let [a, b] = names;
+    names  //~ E0303
+}
+
+// Through a borrow the elements stay where they are.
+fn borrowed(names: &[Name; 2]) -> Name {
+    let [a, _] = *names;  //~ E0315
+    a
+}
+
+// A length that is a const parameter is not known where the pattern is.
+fn sized<const N: int>(names: [Name; N]) -> Name {
+    match names {
+        [a, ..] => a,  //~ E0315
+        _       => Name { text: "none".to_string() },
+    }
+}
+
+// Each name moves its element once.
+fn twice(names: [Name; 2]) -> Name {
+    let [a, b] = names;
+    let [c, d] = names;  //~ E0303
+    a
+}

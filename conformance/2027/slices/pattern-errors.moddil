@@ -7,6 +7,13 @@ fn uncovered(xs: &[int]) -> int {
     }
 }
 
+fn uncovered_lengths<const N: int>(xs: [int; N]) -> int {
+    match xs {  //~ E0208
+        []     => 0,
+        [a, b] => a + b,
+    }
+}
+
 fn wrong_length() {
     let [a, b] = [1, 2, 3];  //~ E0213
 }

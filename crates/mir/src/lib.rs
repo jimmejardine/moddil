@@ -331,8 +331,10 @@ pub enum Statement {
     },
     /// The local's storage ends: it leaves scope, so nothing may borrow it any more.
     StorageDead(Local),
-    /// A pattern takes apart the linear value at `place` (`let Txn { id } = self`): the value is
-    /// consumed, and its fields are what is left to move (`lin.consume.1`). It runs nothing.
+    /// A pattern takes apart the value at `place`. A linear value (`let Txn { id } = self`) is
+    /// consumed, and its fields are what is left to move (`lin.consume.1`). An array is one the
+    /// pattern moved into a local of its own, whose elements it then moves out, each once
+    /// (`own.move.array.1`). It runs nothing.
     Destructure(Place),
     /// Reports a value to the test harness: an expression followed by a `// =>` expectation.
     Observe {

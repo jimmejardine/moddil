@@ -1,0 +1,52 @@
+// covers: lin.consume.1, own.move.array.1
+
+linear struct Txn {
+    id: int,
+}
+
+impl Abandon for Txn {
+    fn abandon(self) {
+        let Txn { id } = self;
+    }
+}
+
+impl Txn {
+    fn rollback(self) -> int {
+        let Txn { id } = self;
+        -id
+    }
+}
+
+fn begin(id: int) -> Txn {
+    Txn { id }
+}
+
+// Taken apart, each element is consumed in turn.
+fn each(txns: [Txn; 2]) -> int {
+    let [a, b] = txns;
+    a.rollback() * 10 + b.rollback()
+}
+
+// An element taken apart by its own pattern is consumed by it.
+fn ids(txns: [Txn; 2]) -> int {
+    let [Txn { id: a }, Txn { id: b }] = txns;
+    a * 10 + b
+}
+
+fn parameter([a, b]: [Txn; 2]) -> int {
+    a.rollback() - b.rollback()
+}
+
+fn chosen(txns: [Option<Txn>; 2]) -> int {
+    match txns {
+        [Some(a), Some(b)]                => a.rollback() + b.rollback(),
+        [Some(a), None] | [None, Some(a)] => a.rollback(),
+        [None, None]                      => 0,
+    }
+}
+
+test "an array of linear values is consumed by taking it apart" {
+    (each([begin(1), begin(2)]), ids([begin(1), begin(2)]), parameter([begin(5), begin(3)]))  // => (-12, 12, -2)
+    ;
+    (chosen([Some(begin(1)), Some(begin(2))]), chosen([None, Some(begin(4))]), chosen([None, None]))  // => (-3, -4, 0)
+}

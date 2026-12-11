@@ -209,6 +209,8 @@ struct Checker<'a> {
     written_params: u32,
     /// Whether the body is a destructor, which may move fields out of its `self` (`_1`).
     destructor: bool,
+    /// The locals holding an array while a pattern takes it apart (`own.move.array.1`).
+    apart: HashSet<Local>,
     /// The locals holding the address of a const item's static data (`comptime.static.1`).
     statics: HashSet<Local>,
     /// Whether the body is a const's computed when compiling, whose result is frozen with what
@@ -391,6 +393,20 @@ impl<'a> Checker<'a> {
             destructor: false,
             static_result: false,
             alloc_loans: HashSet::new(),
+            apart: body
+                .blocks
+                .iter()
+                .flat_map(|b| &b.statements)
+                .filter_map(|st| match st {
+                    Statement::Destructure(p)
+                        if p.projection.is_empty()
+                            && matches!(body.locals[p.local.index()].ty, Ty::Array(..)) =>
+                    {
+                        Some(p.local)
+                    }
+                    _ => None,
+                })
+                .collect(),
             statics: body
                 .blocks
                 .iter()
@@ -405,6 +421,12 @@ impl<'a> Checker<'a> {
                 })
                 .collect(),
         }
+    }
+
+    /// Whether `p` is an element of an array a pattern takes apart (`own.move.array.1`): of the
+    /// local the array moved into, which nothing else names.
+    fn taken_apart(&self, p: &Place) -> bool {
+        matches!(p.projection.as_slice(), [Projection::Index(_)]) && self.apart.contains(&p.local)
     }
 
     /// Moving out a field of a value whose type has a destructor (E0314): the destructor would
@@ -681,6 +703,8 @@ impl<'a> Checker<'a> {
                     self.access((at, span), p, Access::Read, h, m, None);
                 }
             }
+            // An element of an array a pattern takes apart: the pattern moves each out once.
+            Operand::Move(p) if self.taken_apart(p) => {}
             Operand::Move(p) => {
                 if check {
                     self.access((at, span), p, Access::Move, h, m, None);
@@ -824,7 +848,8 @@ impl<'a> Checker<'a> {
                     self.access((at, span), p, Access::Read, h, m, None);
                 }
             }
-            // The linear check's marker: what moves the parts is checked where they move.
+            // What moves the parts is checked where they move, but an array's elements
+            // (`Checker::taken_apart`).
             Statement::Destructure(_) => {}
             Statement::Trace { note, .. } => {
                 if let Some(n) = note {

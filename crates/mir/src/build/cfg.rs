@@ -121,6 +121,11 @@ impl Cfg {
         })
     }
 
+    /// The source of what is built now.
+    pub(super) fn span(&self) -> TextRange {
+        self.span
+    }
+
     /// Records `span` with what is built from now on, and returns the span it replaces.
     pub(super) fn set_span(&mut self, span: TextRange) -> TextRange {
         std::mem::replace(&mut self.span, span)

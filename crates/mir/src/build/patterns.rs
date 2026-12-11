@@ -2,13 +2,72 @@
 
 use moddil_sema::hir::{LocalId, PatId, PatKind};
 use moddil_sema::{Ty, tuple_positions};
+use moddil_syntax::TextRange;
 
 use super::Builder;
 use crate::{BinOp, BlockId, Const, Local, Operand, Place, Rvalue, Statement, Terminator};
 
-/// A binding a pattern makes once it has matched: the local, its value, and the place it moves
-/// out of, if it does.
-pub(super) type Binding = (Local, Rvalue, Option<Place>);
+/// What a pattern does once it has matched, at the pattern it is done for.
+pub(super) struct Bound {
+    step: Step,
+    span: TextRange,
+}
+
+enum Step {
+    /// A local is given its value: a name the pattern binds, or a part it moves out to take
+    /// apart.
+    Bind {
+        local: Local,
+        value: Rvalue,
+        /// The place the value moves out of, if it does.
+        from: Option<Place>,
+    },
+    /// The value at a place is taken apart ([`Statement::Destructure`]).
+    Apart(Place),
+}
+
+impl Bound {
+    /// The places it names but the local it binds.
+    fn places(&mut self) -> impl Iterator<Item = &mut Place> {
+        let (read, from) = match &mut self.step {
+            Step::Bind { value, from, .. } => {
+                let read = match value {
+                    Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) | Rvalue::Ref(_, p) => Some(p),
+                    _ => None,
+                };
+                (read, from.as_mut())
+            }
+            Step::Apart(p) => (Some(p), None),
+        };
+        read.into_iter().chain(from)
+    }
+
+    /// Whether it moves a value out of `part` or of a place inside it, or takes one apart
+    /// there.
+    fn takes_from(&self, part: &Place) -> bool {
+        match &self.step {
+            Step::Bind { from: Some(p), .. } => inside(p, part),
+            Step::Apart(p) => inside(p, part) && !p.is_indirect(),
+            Step::Bind { from: None, .. } => false,
+        }
+    }
+
+    /// Names `to` for `part` wherever it names `part` or a place inside it: `part`'s value is
+    /// in `to` by the time it runs.
+    fn rebase(&mut self, part: &Place, to: Local) {
+        for p in self.places() {
+            if inside(p, part) {
+                p.local = to;
+                p.projection.drain(..part.projection.len());
+            }
+        }
+    }
+}
+
+/// Whether `p` is `part` or a place inside it.
+fn inside(p: &Place, part: &Place) -> bool {
+    p.local == part.local && p.projection.starts_with(&part.projection)
+}
 
 impl Builder<'_> {
     /// Tests whether the value at `place` matches `pat`, and only then binds its names, so a
@@ -21,21 +80,28 @@ impl Builder<'_> {
         place: &Place,
         fail: BlockId,
     ) -> Vec<(Local, Place)> {
-        let outer = self.binds.replace(Vec::new());
+        let outer = std::mem::take(&mut self.binds);
         self.test_pat(pat, place, fail);
-        let found = std::mem::replace(&mut self.binds, outer).unwrap_or_default();
+        let found = std::mem::replace(&mut self.binds, outer);
         let mut moved = Vec::new();
-        for (l, value, from) in found {
-            self.cfg.assign(l, value);
-            if let Some(p) = from {
-                moved.push((l, p));
+        for b in found {
+            let outer = self.cfg.set_span(b.span);
+            match b.step {
+                Step::Bind { local, value, from } => {
+                    self.cfg.assign(local, value);
+                    if let Some(p) = from {
+                        moved.push((local, p));
+                    }
+                }
+                Step::Apart(p) => self.cfg.push(Statement::Destructure(p)),
             }
+            self.cfg.set_span(outer);
         }
         moved
     }
 
     /// Continues if `cond` (a guard) holds; if not, moves the values `moved` back where they
-    /// came from and goes to `fail`.
+    /// came from, the last moved first, and goes to `fail`.
     pub(super) fn guard_branch(&mut self, cond: Operand, moved: &[(Local, Place)], fail: BlockId) {
         if moved.is_empty() {
             self.cfg.branch(cond, fail);
@@ -45,23 +111,23 @@ impl Builder<'_> {
         self.cfg.branch(cond, back);
         let matched = self.cfg.current();
         self.cfg.continue_in(back);
-        for (l, p) in moved {
+        for (l, p) in moved.iter().rev() {
             self.cfg
                 .assign(p.clone(), Rvalue::Use(Operand::Move(Place::local(*l))));
         }
         self.cfg.terminate_into(Terminator::Goto(fail), matched);
     }
 
-    /// Tests whether the value at `place` matches `pat`, binding its names as it goes; continues
-    /// in the current block if it does and goes to `fail` if not.
-    pub(super) fn test_pat(&mut self, pat: PatId, place: &Place, fail: BlockId) {
+    /// Tests whether the value at `place` matches `pat`, noting what to bind once the whole
+    /// pattern has matched; continues in the current block if it does and goes to `fail` if not.
+    fn test_pat(&mut self, pat: PatId, place: &Place, fail: BlockId) {
         let span = self.hir.pats[pat].range;
         let outer = self.cfg.set_span(span);
         self.test_pat_kind(pat, place, fail);
         self.cfg.set_span(outer);
     }
 
-    pub(super) fn test_pat_kind(&mut self, pat: PatId, place: &Place, fail: BlockId) {
+    fn test_pat_kind(&mut self, pat: PatId, place: &Place, fail: BlockId) {
         // Matching through a borrow tests what it points to.
         let place = &if self.types.pat_through_borrow(pat) {
             place.deref()
@@ -143,7 +209,7 @@ impl Builder<'_> {
                 pats,
                 rest,
                 rest_pat,
-            } => self.test_slice(&pats, rest, rest_pat, place, fail),
+            } => self.test_slice(pat, &pats, rest, rest_pat, place, fail),
             PatKind::Tuple { pats, rest } => {
                 let arity = match self.types.pat(pat).strip_ref() {
                     Ty::Tuple(ts) => ts.len(),
@@ -157,7 +223,7 @@ impl Builder<'_> {
                 adt,
                 variant,
                 fields,
-            } => self.test_adt(adt, variant, &fields, place, fail),
+            } => self.test_adt(pat, adt, variant, &fields, place, fail),
             PatKind::Or(alts) => {
                 let matched = self.cfg.new_block();
                 for (k, &alt) in alts.iter().enumerate() {
@@ -166,10 +232,8 @@ impl Builder<'_> {
                     } else {
                         self.cfg.new_block()
                     };
-                    // Each alternative binds on its own path to the join.
-                    let outer = self.binds.take();
-                    self.test_pat(alt, place, next);
-                    self.binds = outer;
+                    // Each alternative binds on its own path to the join, once it has matched.
+                    self.match_pat(alt, place, next);
                     self.cfg.terminate_into(Terminator::Goto(matched), next);
                 }
                 self.cfg.continue_in(matched);
@@ -251,8 +315,8 @@ impl Builder<'_> {
     }
 
     /// Tests `pat`, a binding of `local` (with `sub`, the pattern after its `@`, if it has
-    /// one): the value at `place`, or a borrow of it, goes into the local, now or once the
-    /// whole pattern has matched.
+    /// one): the value at `place`, or a borrow of it, goes into the local once the whole
+    /// pattern has matched.
     fn test_bind(
         &mut self,
         pat: PatId,
@@ -272,23 +336,27 @@ impl Builder<'_> {
                 Rvalue::Use(self.use_place(place.clone(), &ty))
             }
         };
-        match &mut self.binds {
-            Some(found) => {
-                let from = match &value {
-                    Rvalue::Use(Operand::Move(p)) if !p.is_indirect() => Some(p.clone()),
-                    _ => None,
-                };
-                found.push((l, value, from));
-            }
-            None => self.cfg.assign(l, value),
-        }
+        let from = match &value {
+            Rvalue::Use(Operand::Move(p)) if !p.is_indirect() => Some(p.clone()),
+            _ => None,
+        };
+        self.binds.push(Bound {
+            step: Step::Bind {
+                local: l,
+                value,
+                from,
+            },
+            span: self.hir.pats[pat].range,
+        });
     }
 
     /// Tests `[a, .., z]` (`pat.slice.1`) on the array or slice at `place`: the length, then
     /// each element of `pats` from the front or, past `rest` (where the `..` is), from the
-    /// back, then what the `..` stands for, as a part, against `rest_pat`.
+    /// back, then what the `..` stands for, as a part, against `rest_pat`. An array whose
+    /// elements `pat` moves out of or takes apart is then taken apart (`own.move.array.1`).
     fn test_slice(
         &mut self,
+        pat: PatId,
         pats: &[PatId],
         rest: Option<usize>,
         rest_pat: Option<PatId>,
@@ -301,8 +369,14 @@ impl Builder<'_> {
         let op = if rest.is_some() { BinOp::Ge } else { BinOp::Eq };
         self.test_cmp(op, &Place::local(len), Const::Int(n), fail);
         let before = rest.unwrap_or(pats.len());
+        let first = self.binds.len();
+        let mut elements = Vec::new();
         for (i, &s) in pats.iter().enumerate() {
             let at = self.temp(Ty::Int);
+            // Where it is in an array of `k` elements.
+            elements.push((place.index(at), move |k: usize| {
+                if i < before { i } else { k - (pats.len() - i) }
+            }));
             if i < before {
                 self.cfg
                     .assign(at, Rvalue::Use(Operand::Const(Const::Int(i as i64))));
@@ -334,12 +408,71 @@ impl Builder<'_> {
             );
             self.test_pat(r, &place.subslice(from, to), fail);
         }
+        let ty = self.cfg.place_ty(self.items, place);
+        let Ty::Array(elem, len) = &ty else {
+            return;
+        };
+        // An array whose length is not known here, or reached through a borrow, stays whole
+        // (`expr.index.move.1`).
+        let (Ty::Len(k), false) = (&**len, place.is_indirect()) else {
+            return;
+        };
+        if !self.binds[first..]
+            .iter()
+            .any(|b| elements.iter().any(|(e, _)| b.takes_from(e)))
+        {
+            return;
+        }
+        // The array moves into a local of its own and each element from there into a
+        // temporary, where what the pattern binds finds it. That local is never dropped: it
+        // holds nothing once its elements are out.
+        let span = self.hir.pats[pat].range;
+        let k = *k as usize;
+        let whole = self.cfg.new_local(ty.clone(), None);
+        let mut parts = vec![
+            Bound {
+                step: Step::Bind {
+                    local: whole,
+                    value: Rvalue::Use(Operand::Move(place.clone())),
+                    from: Some(place.clone()),
+                },
+                span,
+            },
+            Bound {
+                step: Step::Apart(Place::local(whole)),
+                span,
+            },
+        ];
+        let mut temps = Vec::new();
+        for i in 0..k {
+            let at = self.temp(Ty::Int);
+            self.cfg
+                .assign(at, Rvalue::Use(Operand::Const(Const::Int(i as i64))));
+            let from = Place::local(whole).index(at);
+            let t = self.temp((**elem).clone());
+            parts.push(Bound {
+                step: Step::Bind {
+                    local: t,
+                    value: Rvalue::Use(Operand::Move(from.clone())),
+                    from: Some(from),
+                },
+                span,
+            });
+            temps.push(t);
+        }
+        for b in &mut self.binds[first..] {
+            for (e, at) in &elements {
+                b.rebase(e, temps[at(k)]);
+            }
+        }
+        self.binds.splice(first..first, parts);
     }
 
     /// Tests a struct's or a variant's pattern on the value at `place`: the variant, for an
     /// enum, then each of `fields` (a field's index and its pattern).
     fn test_adt(
         &mut self,
+        pat: PatId,
         adt: u32,
         variant: u32,
         fields: &[(u32, PatId)],
@@ -359,35 +492,43 @@ impl Builder<'_> {
         } else {
             place.clone()
         };
-        // A linear value taken apart is consumed, past its tests (`lin.consume.1`).
-        let ty = self.cfg.place_ty(self.items, place);
-        if self.solver.is_linear(&ty) {
-            self.cfg.push(Statement::Destructure(place.clone()));
-        }
-        // A `linear struct` it owns is taken apart for good: each field is moved out, so that
-        // nothing is left for its `abandon` to run on (`lin.abandon.1`). The pattern matches the
-        // fields as moved.
-        let def = &self.items.adts[adt as usize];
-        if def.linear && !def.is_enum && !place.is_indirect() {
-            let tys = self.items.field_types(&ty, 0);
-            let moved: Vec<Place> = tys
-                .into_iter()
-                .enumerate()
-                .map(|(i, t)| {
-                    let l = self.temp(t);
-                    self.cfg
-                        .assign(l, Rvalue::Use(Operand::Move(inner.field(i as u32))));
-                    Place::local(l)
-                })
-                .collect();
-            for &(i, s) in fields {
-                self.test_pat(s, &moved[i as usize], fail);
-            }
-            return;
-        }
+        let first = self.binds.len();
         for &(i, s) in fields {
             self.test_pat(s, &inner.field(i), fail);
         }
+        // A linear value taken apart is consumed, once the pattern has matched
+        // (`lin.consume.1`).
+        let ty = self.cfg.place_ty(self.items, place);
+        if !self.solver.is_linear(&ty) {
+            return;
+        }
+        let span = self.hir.pats[pat].range;
+        let mut parts = vec![Bound {
+            step: Step::Apart(place.clone()),
+            span,
+        }];
+        // A `linear struct` it owns is taken apart for good: each field is moved out, so that
+        // nothing is left for its `abandon` to run on (`lin.abandon.1`), and what the pattern
+        // binds finds the fields where they moved to.
+        let def = &self.items.adts[adt as usize];
+        if def.linear && !def.is_enum && !place.is_indirect() {
+            for (i, t) in self.items.field_types(&ty, 0).into_iter().enumerate() {
+                let from = inner.field(i as u32);
+                let l = self.temp(t);
+                for b in &mut self.binds[first..] {
+                    b.rebase(&from, l);
+                }
+                parts.push(Bound {
+                    step: Step::Bind {
+                        local: l,
+                        value: Rvalue::Use(Operand::Move(from.clone())),
+                        from: Some(from),
+                    },
+                    span,
+                });
+            }
+        }
+        self.binds.splice(first..first, parts);
     }
 
     /// Continues if `place op c` holds, else goes to `fail`.

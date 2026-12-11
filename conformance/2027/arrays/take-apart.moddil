@@ -1,0 +1,113 @@
+// covers: own.move.array.1, expr.index.move.1
+
+#[derive(Debug, PartialEq)]
+struct Name {
+    text: String,
+}
+
+fn name(s: &str) -> Name {
+    Name { text: s.to_string() }
+}
+
+fn both(names: [Name; 2]) -> (Name, Name) {
+    let [a, b] = names;
+    (b, a)
+}
+
+// Each element is taken apart in turn.
+fn texts(names: [Name; 2]) -> (String, String) {
+    let [Name { text: a }, Name { text: b }] = names;
+    (a, b)
+}
+
+fn first(names: [Name; 3]) -> Name {
+    let [a, ..] = names;
+    a
+}
+
+fn last(names: [Name; 3]) -> Name {
+    let [.., z] = names;
+    z
+}
+
+fn parameter([a, _]: [Name; 2]) -> Name {
+    a
+}
+
+fn corners(grid: [[Name; 2]; 2]) -> (Name, Name) {
+    let [[a, _], [_, d]] = grid;
+    (a, d)
+}
+
+// An array inside another value: only it is moved.
+fn inside(pair: ([Name; 2], Name)) -> (Name, Name) {
+    let ([a, _], _) = pair;
+    (a, pair.1)
+}
+
+// The elements move only once the whole pattern has matched, and an arm whose guard fails leaves
+// the array whole for the next.
+fn either(names: [Option<Name>; 2]) -> Name {
+    match names {
+        [Some(a), None]                                   => a,
+        [None, Some(b)]                                   => b,
+        [Some(a), Some(b)] if a.text.len() > b.text.len() => a,
+        [_, Some(b)]                                      => b,
+        [None, None]                                      => name("neither"),
+    }
+}
+
+fn any(names: [Option<Name>; 2]) -> Name {
+    match names {
+        [Some(a), _] | [_, Some(a)] => a,
+        [None, None]                => name("neither"),
+    }
+}
+
+test "an array pattern takes an owned array apart" {
+    both([name("a"), name("b")])  // => (Name { text: "b" }, Name { text: "a" })
+    ;
+    texts([name("a"), name("b")])  // => ("a", "b")
+    ;
+    (first([name("a"), name("b"), name("c")]), last([name("a"), name("b"), name("c")]))  // => (Name { text: "a" }, Name { text: "c" })
+    ;
+    parameter([name("p"), name("q")])  // => Name { text: "p" }
+    ;
+    corners([[name("a"), name("b")], [name("c"), name("d")]])  // => (Name { text: "a" }, Name { text: "d" })
+    ;
+    inside(([name("a"), name("b")], name("c")))  // => (Name { text: "a" }, Name { text: "c" })
+}
+
+test "the elements move once the whole pattern has matched" {
+    either([Some(name("a")), None])  // => Name { text: "a" }
+    ;
+    either([None, Some(name("b"))])  // => Name { text: "b" }
+    ;
+    either([Some(name("long")), Some(name("b"))])  // => Name { text: "long" }
+    ;
+    either([Some(name("a")), Some(name("long"))])  // => Name { text: "long" }
+    ;
+    either([None, None])  // => Name { text: "neither" }
+    ;
+    (any([Some(name("a")), Some(name("b"))]), any([None, Some(name("b"))]), any([None, None]))  // => (Name { text: "a" }, Name { text: "b" }, Name { text: "neither" })
+}
+
+// Dropping an armed guard traps.
+struct Guard {
+    armed: bool,
+}
+impl Drop for Guard {
+    fn drop(self) {
+        assert(!self.armed);  //~ trap
+    }
+}
+
+test "an element the pattern does not bind is dropped at the end of the statement" {
+    let [a, _] = [Guard { armed: false }, Guard { armed: true }];
+    assert(false);
+}
+
+test "an element it binds is dropped with the name" {
+    let [a, _] = [Guard { armed: true }, Guard { armed: false }];
+    a.armed  // => true
+}

@@ -438,17 +438,51 @@ fn borrows_through_a_refined_borrow() {
     );
 }
 
-/// A pattern that takes apart a linear element of an array moves out of the element, as one
-/// that takes apart any other element does (`expr.index.move.1`).
+/// A pattern whose names move out of an array's elements takes the array apart
+/// (`own.move.array.1`), a linear element's included, and what it reports is at the pattern.
 #[test]
-fn a_linear_element_is_not_taken_apart() {
+fn an_array_pattern_takes_the_array_apart() {
+    const TXN: &str = "linear struct Txn { id: int }\n\
+                       impl Abandon for Txn { fn abandon(self) { let Txn { id } = self; } }\n";
+    accepted(&format!(
+        "{TXN}fn f(txns: [Txn; 2]) -> int {{\n\
+         let [Txn {{ id: a }}, Txn {{ id: b }}] = txns;\n\
+         a + b\n\
+         }}"
+    ));
+    accepted(&format!(
+        "{S}fn f(ps: [P; 3], first: bool) -> P {{\n\
+         match ps {{ [a, ..] if first => a, [.., z] => z }}\n\
+         }}"
+    ));
+    // The array is moved, and an element the pattern leaves is discarded.
+    rejected(
+        &format!("{S}fn f(ps: [P; 2]) -> [P; 2] {{\nlet [a, b] = ps;\nps\n}}"),
+        &[("E0303", 7)],
+    );
+    rejected(
+        &format!("{TXN}fn f(txns: [Txn; 2]) -> Txn {{\nlet [a, _] = txns;\na\n}}"),
+        &[("E0318", 3)],
+    );
+    // Through a borrow the elements stay where they are.
+    rejected(
+        &format!("{S}fn f(ps: &[P; 2]) -> P {{\nlet [a,\nb] = *ps;\na\n}}"),
+        &[("E0315", 6), ("E0315", 7)],
+    );
+}
+
+/// A parameter still holding a linear value where the body ends is reported at the parameter.
+#[test]
+fn an_unconsumed_parameter_is_reported_where_it_is_declared() {
     let text = "linear struct Txn { id: int }\n\
                 impl Abandon for Txn { fn abandon(self) { let Txn { id } = self; } }\n\
-                fn f(txns: [Txn; 2]) -> int {\n\
-                let [Txn { id: a }, Txn { id: b }] = txns;\n\
-                a + b\n\
+                fn f(\n\
+                n: int,\n\
+                txns: [Txn; 2],\n\
+                ) -> int {\n\
+                n\n\
                 }";
-    assert!(ownership(text).contains(&("E0315".to_string(), 4)));
+    assert_eq!(ownership(text), vec![("E0318".to_string(), 5)]);
 }
 
 #[test]

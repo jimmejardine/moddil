@@ -220,6 +220,7 @@ fn build<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Body> {
     b.glue_only = glue_only.then_some(Local(1));
     for &p in &hir.params {
         b.local(p);
+        b.params.push(hir.locals[p].range);
     }
     // The handlers of the function's effects, each named as its signature names it, if it does.
     for (n, t) in needs.iter().enumerate() {
@@ -240,7 +241,7 @@ fn build<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Body> {
     for &(local, pat) in &hir.param_pats {
         let place = Place::local(b.local(local));
         let fail = b.cfg.new_block();
-        b.test_pat(pat, &place, fail);
+        b.match_pat(pat, &place, fail);
     }
     // Contracts (`contract.1`): the preconditions, then the values `old(e)` keeps.
     for &e in &hir.requires {
@@ -428,9 +429,10 @@ struct Builder<'a> {
     targets: Vec<Target>,
     /// For a call marked with `?` or `?!`: what happens to its error.
     on_error: HashMap<ExprId, OnError>,
-    /// While a pattern is tested with [`Builder::match_pat`]: the bindings to make once it
-    /// matches.
-    binds: Option<Vec<patterns::Binding>>,
+    /// Where each parameter a function's source names is, in order: the locals from `_1`.
+    params: Vec<TextRange>,
+    /// While a pattern is tested with [`Builder::match_pat`]: what to do once it matches.
+    binds: Vec<patterns::Bound>,
     /// Every function's effects and errors.
     fx: &'a moddil_sema::Effects,
     /// Where the function's own handlers are, by their index in its needs: its hidden
@@ -495,7 +497,8 @@ impl<'a> Builder<'a> {
             targets: vec![Target::Out],
             on_error: HashMap::new(),
             selectables: selectables(db, program, hir, types),
-            binds: None,
+            params: Vec::new(),
+            binds: Vec::new(),
             fx: moddil_sema::effects(db, program),
             evidence: HashMap::new(),
             installed: HashMap::new(),
@@ -667,7 +670,15 @@ impl Builder<'_> {
                 ScopeItem::Local(l) => {
                     let ty = self.cfg.local_ty(l);
                     let glue = self.glue_only == Some(l);
+                    // Past the body's end there is no source: a parameter is dropped at its
+                    // own name.
+                    let at = match self.params.get(l.index().wrapping_sub(1)) {
+                        Some(&param) if self.cfg.span() == TextRange::default() => param,
+                        _ => self.cfg.span(),
+                    };
+                    let outer = self.cfg.set_span(at);
                     self.drop_place(Place::local(l), &ty, glue);
+                    self.cfg.set_span(outer);
                     self.cfg.push(Statement::StorageDead(l));
                 }
                 ScopeItem::Temp(t) => {

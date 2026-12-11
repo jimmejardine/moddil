@@ -11,7 +11,9 @@ type is linear too: a struct or enum with a field of one, a tuple or array of on
 **lin.consume.1** A linear value is **consumed** by moving it: into a call that takes it by value,
 into a field, or out as a result, each of which hands the duty to consume it on. A pattern that
 takes it apart (`let Txn { id } = self`) consumes it; its fields that are linear are then left to
-be consumed in turn. Outside its type's module its private fields cannot be named, so code there
+be consumed in turn. An array of linear values is consumed by a pattern that takes it apart
+(**own.move.array.1**), `let [a, b] = txns;`: each element is then consumed in turn, so one the
+pattern does not bind is an error (E0318). Outside its type's module its private fields cannot be named, so code there
 consumes it by calling the methods that take it by value (`commit(self)`, `rollback(self)`). A
 place that may still hold a linear value where it would be dropped is an error (E0318): at the end
 of its scope, on a `?` or `return` path, where it is assigned again, or where an expression that

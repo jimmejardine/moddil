@@ -22,8 +22,8 @@ impl Drop for Holder {
 fn field(h: Holder) -> Guard {
     h.g  //~ E0314
 }
-fn pattern(h: Holder) {  //~ E0314
-    let Holder { g, n } = h;
+fn pattern(h: Holder) {
+    let Holder { g, n } = h;  //~ E0314
 }
 fn copy_field(h: Holder) -> int {
     h.n

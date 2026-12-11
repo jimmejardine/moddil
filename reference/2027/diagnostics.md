@@ -82,7 +82,7 @@ and a code never changes meaning.
 | E0312 | A `Copy` type over 64 bytes | [own.copy.derive.1](ownership.md) |
 | E0313 | `return`, `break` or `continue` out of a `defer` block | [stmt.defer.1](statements.md) |
 | E0314 | A field moved out of a value whose type has a destructor | [own.drop.partial.1](ownership.md) |
-| E0315 | An element moved out of an array or slice | [expr.index.move.1](expressions/arrays.md) |
+| E0315 | An element moved out of an array or slice | [expr.index.move.1](expressions/arrays.md), [own.move.array.1](ownership.md) |
 | E0316 | Text sliced with a position found in other text | [text.pos.1](text.md) |
 | E0317 | In a `with Alloc` block, a place the caller lent given what the block's allocator may give | [alloc.view.1](alloc.md) |
 | E0318 | A place that may still hold a linear value where it would be dropped, or across a call that may suspend | [lin.consume.1](linear.md), [lin.cancel.1](linear.md) |

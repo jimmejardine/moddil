@@ -1,0 +1,43 @@
+// covers: lin.consume.1, own.move.array.1
+
+linear struct Txn {
+    id: int,
+}
+
+impl Abandon for Txn {
+    fn abandon(self) {
+        let Txn { id } = self;
+    }
+}
+
+impl Txn {
+    fn rollback(self) -> int {
+        let Txn { id } = self;
+        -id
+    }
+}
+
+struct Other {}
+
+// Never consumed: reported at the parameter.
+fn forgotten(
+    other: Other, txns: [Txn; 2],  //~ E0318
+) -> int {
+    1
+}
+
+// An element the pattern does not bind would be dropped.
+fn half(txns: [Txn; 2]) -> int {  //~ E0318
+    let [a, _] = txns;
+    a.rollback()
+}
+
+fn rest(txns: [Txn; 3]) -> int {  //~ E0318
+    let [a, ..] = txns;
+    a.rollback()
+}
+
+// An element is not moved out by itself.
+fn by_index(txns: [Txn; 2]) -> int {  //~ E0318
+    txns[0].rollback()  //~ E0315
+}

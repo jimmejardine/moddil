@@ -18,6 +18,17 @@ The check follows every path through the function, so a move on any path to a us
 can still be used, but the whole value cannot (E0303) until the moved field, or the whole, is
 assigned again.
 
+**own.move.array.1** An array's elements are one place: none is moved out by itself
+(**expr.index.move.1**). An array pattern takes the whole array apart instead, where it is matched
+against an array that is owned (not reached through a borrow) and a name in it binds by moving.
+Once the whole pattern has matched, the array is moved (E0303 for a use of it after that) and each
+element goes to its pattern: into a name, or taken apart in turn. The elements the pattern does
+not bind (`_`, and those `..` stands for), and the parts of an element it does not bind, are
+dropped as temporaries are (**own.drop.1**): at the end of the statement the pattern is in, or of
+the call for a parameter's pattern. A `match` arm whose guard then fails leaves the array whole
+for the next arm. The array's length is known where the pattern is: an array whose length is a
+const parameter is not taken apart (E0315).
+
 **own.move.discard.1** An expression statement whose expression is a place (a variable, a field,
 or `*r`) reads it without moving it: its value is discarded, as `let _ = p;` would.
 

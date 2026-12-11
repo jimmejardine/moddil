@@ -18,7 +18,8 @@ closure is a value built from its captures, and has a body of its own whose two 
 captures and its arguments, as tuples; calls of closures go through the closure traits' methods. An
 opaque `impl Trait` result is replaced by its function's hidden type wherever it appears. Places are a local with field, downcast and deref projections; operands copy or
 move; aggregates build tuples, structs and variants; patterns become tests on places and
-discriminants, tried arm by arm; loops are back edges; `defer` blocks are emitted on every exit of
+discriminants, tried arm by arm, and bind once all of one has matched (an array whose elements it
+moves out is moved into a local of its own then, and each element from there into a temporary); loops are back edges; `defer` blocks are emitted on every exit of
 their scope, and locals end with `StorageDead`. The `borrowck(owner)` query checks ownership on
 it: moves (maybe-moved places), loans (which locals hold which borrows, and which locals are live)
 and their conflicts, borrows outliving their locals or temporaries, returned borrows, and moves out

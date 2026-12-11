@@ -309,13 +309,10 @@ impl Cx<'_> {
                 cs.push(Ctor::OtherStr);
                 cs
             }
-            // An array has its length; a slice any, split at the lengths the rows name, the
-            // longest standing for all longer.
-            Ty::Array(_, n) => match **n {
-                Ty::Len(n) => vec![Ctor::Len(n as usize, false)],
-                _ => vec![Ctor::Single],
-            },
-            Ty::Slice(_) => {
+            // An array has its length; a slice, or an array whose length is a const parameter,
+            // any, split at the lengths the rows name, the longest standing for all longer.
+            Ty::Array(_, n) if let Ty::Len(n) = **n => vec![Ctor::Len(n as usize, false)],
+            Ty::Array(..) | Ty::Slice(_) => {
                 let longest = heads
                     .iter()
                     .map(|h| match h.ctor {
