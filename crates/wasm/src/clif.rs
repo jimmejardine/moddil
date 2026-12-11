@@ -412,100 +412,10 @@ impl Translator<'_> {
             (Opcode::Ishl | Opcode::Ushr | Opcode::Sshr | Opcode::Rotl | Opcode::Rotr, _) => {
                 self.shift(op, &args, results[0])?;
             }
-            (Opcode::Ineg, _) => {
-                let t = self.ty(args[0]);
-                match t {
-                    types::I128 => {
-                        // 0 - x: lo = -x.lo; hi = -x.hi - (x.lo != 0).
-                        self.e(I::I64Const(0));
-                        self.get_lo(args[0])?;
-                        self.e(I::I64Sub);
-                        self.e(I::I64Const(0));
-                        self.get_hi(args[0])?;
-                        self.e(I::I64Sub);
-                        self.get_lo(args[0])?;
-                        self.e(I::I64Const(0));
-                        self.e(I::I64Ne);
-                        self.e(I::I64ExtendI32U);
-                        self.e(I::I64Sub);
-                    }
-                    types::I64 => {
-                        self.e(I::I64Const(0));
-                        self.get(args[0])?;
-                        self.e(I::I64Sub);
-                    }
-                    t => {
-                        self.e(I::I32Const(0));
-                        self.get(args[0])?;
-                        self.e(I::I32Sub);
-                        self.canon(t);
-                    }
-                }
-                self.set(results[0])?;
-            }
-            (Opcode::Bnot, _) => {
-                let t = self.ty(args[0]);
-                match t {
-                    types::I128 => {
-                        self.get_lo(args[0])?;
-                        self.e(I::I64Const(-1));
-                        self.e(I::I64Xor);
-                        self.get_hi(args[0])?;
-                        self.e(I::I64Const(-1));
-                        self.e(I::I64Xor);
-                    }
-                    types::I64 => {
-                        self.get(args[0])?;
-                        self.e(I::I64Const(-1));
-                        self.e(I::I64Xor);
-                    }
-                    t => {
-                        self.get(args[0])?;
-                        self.e(I::I32Const(-1));
-                        self.e(I::I32Xor);
-                        self.canon(t);
-                    }
-                }
-                self.set(results[0])?;
-            }
+            (Opcode::Ineg, _) => self.ineg(args[0], results[0])?,
+            (Opcode::Bnot, _) => self.bnot(args[0], results[0])?,
             (Opcode::Popcnt | Opcode::Clz | Opcode::Ctz, _) => {
-                let t = self.ty(args[0]);
-                let w = t.bits() as i32;
-                match (op, t) {
-                    (_, types::I128) => return Err(format!("`{op}` on an `i128`")),
-                    (Opcode::Popcnt, types::I64) => {
-                        self.get(args[0])?;
-                        self.e(I::I64Popcnt);
-                    }
-                    (Opcode::Clz, types::I64) => {
-                        self.get(args[0])?;
-                        self.e(I::I64Clz);
-                    }
-                    (_, types::I64) => {
-                        self.get(args[0])?;
-                        self.e(I::I64Ctz);
-                    }
-                    (Opcode::Popcnt, _) => {
-                        self.get(args[0])?;
-                        self.e(I::I32Popcnt);
-                    }
-                    (Opcode::Clz, _) => {
-                        self.get(args[0])?;
-                        self.e(I::I32Clz);
-                        self.e(I::I32Const(32 - w));
-                        self.e(I::I32Sub);
-                    }
-                    _ => {
-                        // A bit just past the value's, so that 0 counts its width.
-                        self.get(args[0])?;
-                        if w < 32 {
-                            self.e(I::I32Const(1 << w));
-                            self.e(I::I32Or);
-                        }
-                        self.e(I::I32Ctz);
-                    }
-                }
-                self.set(results[0])?;
+                self.count_bits(op, args[0], results[0])?;
             }
             (Opcode::Icmp, InstructionData::IntCompare { cond, .. }) => {
                 self.icmp(cond, args[0], args[1])?;
@@ -516,60 +426,10 @@ impl Translator<'_> {
                 self.set(results[0])?;
             }
             (Opcode::Select | Opcode::SelectSpectreGuard, _) => {
-                let t = self.ty(args[1]);
-                if t == types::I128 {
-                    self.get_lo(args[1])?;
-                    self.get_lo(args[2])?;
-                    self.cond(args[0])?;
-                    self.e(I::Select);
-                    self.get_hi(args[1])?;
-                    self.get_hi(args[2])?;
-                    self.cond(args[0])?;
-                    self.e(I::Select);
-                } else {
-                    self.get(args[1])?;
-                    self.get(args[2])?;
-                    self.cond(args[0])?;
-                    self.e(I::Select);
-                }
-                self.set(results[0])?;
+                self.select(args[0], args[1], args[2], results[0])?;
             }
-            (Opcode::Uextend, _) => {
-                let (from, to) = (self.ty(args[0]), rty.ok_or("an extension")?);
-                self.get(args[0])?;
-                match (from, to) {
-                    (types::I64, types::I128) => self.e(I::I64Const(0)),
-                    (_, types::I128) => {
-                        self.e(I::I64ExtendI32U);
-                        self.e(I::I64Const(0));
-                    }
-                    (types::I64, _) => {}
-                    (_, types::I64) => self.e(I::I64ExtendI32U),
-                    // Zero-extended already.
-                    _ => {}
-                }
-                self.set(results[0])?;
-            }
-            (Opcode::Sextend, _) => {
-                let (from, to) = (self.ty(args[0]), rty.ok_or("an extension")?);
-                self.get_signed(args[0])?;
-                match (from, to) {
-                    (_, types::I128) => {
-                        if from != types::I64 {
-                            self.e(I::I64ExtendI32S);
-                        }
-                        let lo = self.local(ValType::I64);
-                        self.e(I::LocalTee(lo));
-                        self.e(I::LocalGet(lo));
-                        self.e(I::I64Const(63));
-                        self.e(I::I64ShrS);
-                    }
-                    (types::I64, _) => {}
-                    (_, types::I64) => self.e(I::I64ExtendI32S),
-                    (_, t) => self.canon(t),
-                }
-                self.set(results[0])?;
-            }
+            (Opcode::Uextend, _) => self.uextend(args[0], results[0])?,
+            (Opcode::Sextend, _) => self.sextend(args[0], results[0])?,
             (Opcode::Ireduce, _) => {
                 let (from, to) = (self.ty(args[0]), rty.ok_or("a reduction")?);
                 if from == types::I128 {
@@ -616,28 +476,7 @@ impl Translator<'_> {
                 | Opcode::Fmax
                 | Opcode::Fcopysign,
                 _,
-            ) => {
-                let f64_ = rty == Some(types::F64);
-                self.get(args[0])?;
-                self.get(args[1])?;
-                self.e(match (op, f64_) {
-                    (Opcode::Fadd, true) => I::F64Add,
-                    (Opcode::Fsub, true) => I::F64Sub,
-                    (Opcode::Fmul, true) => I::F64Mul,
-                    (Opcode::Fdiv, true) => I::F64Div,
-                    (Opcode::Fmin, true) => I::F64Min,
-                    (Opcode::Fmax, true) => I::F64Max,
-                    (_, true) => I::F64Copysign,
-                    (Opcode::Fadd, false) => I::F32Add,
-                    (Opcode::Fsub, false) => I::F32Sub,
-                    (Opcode::Fmul, false) => I::F32Mul,
-                    (Opcode::Fdiv, false) => I::F32Div,
-                    (Opcode::Fmin, false) => I::F32Min,
-                    (Opcode::Fmax, false) => I::F32Max,
-                    _ => I::F32Copysign,
-                });
-                self.set(results[0])?;
-            }
+            ) => self.float_binary(op, args[0], args[1], results[0])?,
             (
                 Opcode::Fneg
                 | Opcode::Fabs
@@ -647,27 +486,7 @@ impl Translator<'_> {
                 | Opcode::Trunc
                 | Opcode::Nearest,
                 _,
-            ) => {
-                let f64_ = rty == Some(types::F64);
-                self.get(args[0])?;
-                self.e(match (op, f64_) {
-                    (Opcode::Fneg, true) => I::F64Neg,
-                    (Opcode::Fabs, true) => I::F64Abs,
-                    (Opcode::Sqrt, true) => I::F64Sqrt,
-                    (Opcode::Ceil, true) => I::F64Ceil,
-                    (Opcode::Floor, true) => I::F64Floor,
-                    (Opcode::Trunc, true) => I::F64Trunc,
-                    (_, true) => I::F64Nearest,
-                    (Opcode::Fneg, false) => I::F32Neg,
-                    (Opcode::Fabs, false) => I::F32Abs,
-                    (Opcode::Sqrt, false) => I::F32Sqrt,
-                    (Opcode::Ceil, false) => I::F32Ceil,
-                    (Opcode::Floor, false) => I::F32Floor,
-                    (Opcode::Trunc, false) => I::F32Trunc,
-                    _ => I::F32Nearest,
-                });
-                self.set(results[0])?;
-            }
+            ) => self.float_unary(op, args[0], results[0])?,
             (Opcode::Fpromote, _) => {
                 self.get(args[0])?;
                 self.e(I::F64PromoteF32);
@@ -679,26 +498,7 @@ impl Translator<'_> {
                 self.set(results[0])?;
             }
             (Opcode::FcvtFromSint | Opcode::FcvtFromUint, _) => {
-                let from = self.ty(args[0]);
-                let to64 = rty == Some(types::F64);
-                let s = op == Opcode::FcvtFromSint;
-                if s {
-                    self.get_signed(args[0])?;
-                } else {
-                    self.get(args[0])?;
-                }
-                self.e(match (from, to64, s) {
-                    (types::I128, ..) => return Err("an `i128` as a float".to_string()),
-                    (types::I64, true, true) => I::F64ConvertI64S,
-                    (types::I64, true, false) => I::F64ConvertI64U,
-                    (types::I64, false, true) => I::F32ConvertI64S,
-                    (types::I64, false, false) => I::F32ConvertI64U,
-                    (_, true, true) => I::F64ConvertI32S,
-                    (_, true, false) => I::F64ConvertI32U,
-                    (_, false, true) => I::F32ConvertI32S,
-                    (_, false, false) => I::F32ConvertI32U,
-                });
-                self.set(results[0])?;
+                self.int_to_float(op, args[0], results[0])?;
             }
             (
                 Opcode::FcvtToSint
@@ -706,34 +506,7 @@ impl Translator<'_> {
                 | Opcode::FcvtToSintSat
                 | Opcode::FcvtToUintSat,
                 _,
-            ) => {
-                let from64 = self.ty(args[0]) == types::F64;
-                let to = rty.ok_or("a conversion")?;
-                let s = matches!(op, Opcode::FcvtToSint | Opcode::FcvtToSintSat);
-                let sat = matches!(op, Opcode::FcvtToSintSat | Opcode::FcvtToUintSat);
-                self.get(args[0])?;
-                let i = match (to, from64, s, sat) {
-                    (types::I64, true, true, false) => I::I64TruncF64S,
-                    (types::I64, true, false, false) => I::I64TruncF64U,
-                    (types::I64, false, true, false) => I::I64TruncF32S,
-                    (types::I64, false, false, false) => I::I64TruncF32U,
-                    (types::I64, true, true, true) => I::I64TruncSatF64S,
-                    (types::I64, true, false, true) => I::I64TruncSatF64U,
-                    (types::I64, false, true, true) => I::I64TruncSatF32S,
-                    (types::I64, false, false, true) => I::I64TruncSatF32U,
-                    (types::I32, true, true, false) => I::I32TruncF64S,
-                    (types::I32, true, false, false) => I::I32TruncF64U,
-                    (types::I32, false, true, false) => I::I32TruncF32S,
-                    (types::I32, false, false, false) => I::I32TruncF32U,
-                    (types::I32, true, true, true) => I::I32TruncSatF64S,
-                    (types::I32, true, false, true) => I::I32TruncSatF64U,
-                    (types::I32, false, true, true) => I::I32TruncSatF32S,
-                    (types::I32, false, false, true) => I::I32TruncSatF32U,
-                    (t, ..) => return Err(format!("a float as a `{t}`")),
-                };
-                self.e(i);
-                self.set(results[0])?;
-            }
+            ) => self.float_to_int(op, args[0], results[0])?,
             (
                 Opcode::SaddOverflow
                 | Opcode::UaddOverflow
@@ -752,100 +525,17 @@ impl Translator<'_> {
                 | Opcode::Uload32
                 | Opcode::Sload32,
                 InstructionData::Load { offset, .. },
-            ) => {
-                let t = rty.ok_or("a load")?;
-                let offset = i32::from(offset);
-                if t == types::I128 {
-                    let a = self.address_local(args[0], offset)?;
-                    self.e(I::LocalGet(a));
-                    self.e(I::I64Load(mem(0, 3)));
-                    self.e(I::LocalGet(a));
-                    self.e(I::I64Load(mem(8, 3)));
-                } else {
-                    let off = self.address(args[0], offset)?;
-                    let i = match (op, t) {
-                        (Opcode::Uload8, types::I64) => I::I64Load8U(mem(off, 0)),
-                        (Opcode::Sload8, types::I64) => I::I64Load8S(mem(off, 0)),
-                        (Opcode::Uload16, types::I64) => I::I64Load16U(mem(off, 1)),
-                        (Opcode::Sload16, types::I64) => I::I64Load16S(mem(off, 1)),
-                        (Opcode::Load, types::I8) | (Opcode::Uload8, _) => {
-                            I::I32Load8U(mem(off, 0))
-                        }
-                        (Opcode::Load, types::I16) | (Opcode::Uload16, _) => {
-                            I::I32Load16U(mem(off, 1))
-                        }
-                        (Opcode::Load, types::I32) => I::I32Load(mem(off, 2)),
-                        (Opcode::Load, types::I64) => I::I64Load(mem(off, 3)),
-                        (Opcode::Load, types::F32) => I::F32Load(mem(off, 2)),
-                        (Opcode::Load, types::F64) => I::F64Load(mem(off, 3)),
-                        (Opcode::Sload8, _) => I::I32Load8S(mem(off, 0)),
-                        (Opcode::Sload16, _) => I::I32Load16S(mem(off, 1)),
-                        (Opcode::Uload32, _) => I::I64Load32U(mem(off, 2)),
-                        (Opcode::Sload32, _) => I::I64Load32S(mem(off, 2)),
-                        (op, t) => return Err(format!("`{op}` of a `{t}`")),
-                    };
-                    self.e(i);
-                    if matches!(op, Opcode::Sload8 | Opcode::Sload16) {
-                        self.canon(t);
-                    }
-                }
-                self.set(results[0])?;
-            }
+            ) => self.load(op, args[0], i32::from(offset), results[0])?,
             (
                 Opcode::Store | Opcode::Istore8 | Opcode::Istore16 | Opcode::Istore32,
                 InstructionData::Store { offset, .. },
-            ) => {
-                let (x, p) = (args[0], args[1]);
-                let t = self.ty(x);
-                let offset = i32::from(offset);
-                if t == types::I128 {
-                    let a = self.address_local(p, offset)?;
-                    self.e(I::LocalGet(a));
-                    self.get_lo(x)?;
-                    self.e(I::I64Store(mem(0, 3)));
-                    self.e(I::LocalGet(a));
-                    self.get_hi(x)?;
-                    self.e(I::I64Store(mem(8, 3)));
-                } else {
-                    let off = self.address(p, offset)?;
-                    self.get(x)?;
-                    let i = match (op, t) {
-                        (Opcode::Istore8, types::I64) => I::I64Store8(mem(off, 0)),
-                        (Opcode::Istore16, types::I64) => I::I64Store16(mem(off, 1)),
-                        (Opcode::Store, types::I8) | (Opcode::Istore8, _) => {
-                            I::I32Store8(mem(off, 0))
-                        }
-                        (Opcode::Store, types::I16) | (Opcode::Istore16, _) => {
-                            I::I32Store16(mem(off, 1))
-                        }
-                        (Opcode::Store, types::I32) => I::I32Store(mem(off, 2)),
-                        (Opcode::Store, types::I64) => I::I64Store(mem(off, 3)),
-                        (Opcode::Store, types::F32) => I::F32Store(mem(off, 2)),
-                        (Opcode::Store, types::F64) => I::F64Store(mem(off, 3)),
-                        (Opcode::Istore32, _) => I::I64Store32(mem(off, 2)),
-                        (op, t) => return Err(format!("`{op}` of a `{t}`")),
-                    };
-                    self.e(i);
-                }
-            }
+            ) => self.store(op, args[0], args[1], i32::from(offset))?,
             (
                 Opcode::StackAddr,
                 InstructionData::StackAddr {
                     stack_slot, offset, ..
                 },
-            ) => {
-                let at = self.slots[&stack_slot] as i64 + i64::from(i32::from(offset));
-                self.e(I::LocalGet(self.fp));
-                if at != 0 {
-                    self.e(I::I32Const(at as i32));
-                    self.e(I::I32Add);
-                }
-                // The lowering's pointers are 32-bit; an `i64` one only where asked for.
-                if self.ty(results[0]) == types::I64 {
-                    self.e(I::I64ExtendI32U);
-                }
-                self.set(results[0])?;
-            }
+            ) => self.stack_addr(stack_slot, i32::from(offset), results[0])?,
             (Opcode::SymbolValue, InstructionData::UnaryGlobalValue { global_value, .. }) => {
                 let GlobalValueData::Symbol { name, offset, .. } =
                     &self.func.global_values[global_value]
@@ -867,77 +557,10 @@ impl Translator<'_> {
                 self.set(results[0])?;
             }
             (Opcode::Call, InstructionData::Call { func_ref, .. }) => {
-                let ext = &self.func.dfg.ext_funcs[func_ref];
-                let name = ext.name.clone();
-                let sig = self.func.dfg.signatures[ext.signature].clone();
-                let (_, index) = self.user_name(&name)?;
-                let f = FuncId::from_u32(index);
-                match self.env.callee(f)? {
-                    Callee::AsDeclared => {
-                        for &a in &args {
-                            self.get(a)?;
-                        }
-                        self.code.push(Op::Call(f));
-                        for &r in results.iter().rev() {
-                            self.set(r)?;
-                        }
-                    }
-                    Callee::Adapted(ps, rs) => {
-                        let mut k = 0;
-                        for &a in &args {
-                            let t = self.ty(a);
-                            for (j, have) in vals(t)?.iter().enumerate() {
-                                let (lo, hi) = self.slot_of(a)?;
-                                self.e(I::LocalGet(if j == 0 { lo } else { hi.unwrap_or(lo) }));
-                                let want = *ps.get(k).ok_or("a runtime call's arguments")?;
-                                self.convert(*have, want);
-                                k += 1;
-                            }
-                        }
-                        self.code.push(Op::Call(f));
-                        // The results, last first, each as the code wants it.
-                        let mut wants = Vec::new();
-                        for r in &sig.returns {
-                            for w in vals(r.value_type)? {
-                                wants.push((*w, r.value_type));
-                            }
-                        }
-                        if wants.len() != rs.len() {
-                            return Err("a runtime call's results".to_string());
-                        }
-                        let mut k = rs.len();
-                        for &r in results.iter().rev() {
-                            let n = vals(self.ty(r))?.len();
-                            let (lo, hi) = self.slot_of(r)?;
-                            let locs = [lo, hi.unwrap_or(lo)];
-                            for j in (0..n).rev() {
-                                k -= 1;
-                                self.convert(rs[k], wants[k].0);
-                                self.canon(wants[k].1);
-                                self.e(I::LocalSet(locs[j]));
-                            }
-                        }
-                    }
-                }
+                self.call(func_ref, &args, &results)?;
             }
             (Opcode::CallIndirect, InstructionData::CallIndirect { sig_ref, .. }) => {
-                let sig = self.func.dfg.signatures[sig_ref].clone();
-                let (ps, rs) = signature(&sig)?;
-                let ty = self.env.type_index(&ps, &rs);
-                for &a in &args[1..] {
-                    self.get(a)?;
-                }
-                self.get(args[0])?;
-                if self.ty(args[0]) == types::I64 {
-                    self.e(I::I32WrapI64);
-                }
-                self.e(I::CallIndirect {
-                    type_index: ty,
-                    table_index: 0,
-                });
-                for &r in results.iter().rev() {
-                    self.set(r)?;
-                }
+                self.call_indirect(sig_ref, &args, &results)?;
             }
             (Opcode::Trapz | Opcode::Trapnz, _) => {
                 self.cond(args[0])?;
@@ -949,6 +572,440 @@ impl Translator<'_> {
                 self.e(I::End);
             }
             (op, _) => return Err(format!("the Cranelift instruction `{op}`")),
+        }
+        Ok(())
+    }
+
+    /// `r = -x`.
+    fn ineg(&mut self, x: Value, r: Value) -> Result<(), String> {
+        match self.ty(x) {
+            types::I128 => {
+                // 0 - x: lo = -x.lo; hi = -x.hi - (x.lo != 0).
+                self.e(I::I64Const(0));
+                self.get_lo(x)?;
+                self.e(I::I64Sub);
+                self.e(I::I64Const(0));
+                self.get_hi(x)?;
+                self.e(I::I64Sub);
+                self.get_lo(x)?;
+                self.e(I::I64Const(0));
+                self.e(I::I64Ne);
+                self.e(I::I64ExtendI32U);
+                self.e(I::I64Sub);
+            }
+            types::I64 => {
+                self.e(I::I64Const(0));
+                self.get(x)?;
+                self.e(I::I64Sub);
+            }
+            t => {
+                self.e(I::I32Const(0));
+                self.get(x)?;
+                self.e(I::I32Sub);
+                self.canon(t);
+            }
+        }
+        self.set(r)
+    }
+
+    /// `r = !x`.
+    fn bnot(&mut self, x: Value, r: Value) -> Result<(), String> {
+        match self.ty(x) {
+            types::I128 => {
+                self.get_lo(x)?;
+                self.e(I::I64Const(-1));
+                self.e(I::I64Xor);
+                self.get_hi(x)?;
+                self.e(I::I64Const(-1));
+                self.e(I::I64Xor);
+            }
+            types::I64 => {
+                self.get(x)?;
+                self.e(I::I64Const(-1));
+                self.e(I::I64Xor);
+            }
+            t => {
+                self.get(x)?;
+                self.e(I::I32Const(-1));
+                self.e(I::I32Xor);
+                self.canon(t);
+            }
+        }
+        self.set(r)
+    }
+
+    /// `r` is `x`'s count `op`: its ones, or its leading or trailing zeros.
+    fn count_bits(&mut self, op: Opcode, x: Value, r: Value) -> Result<(), String> {
+        let t = self.ty(x);
+        let w = t.bits() as i32;
+        match (op, t) {
+            (_, types::I128) => return Err(format!("`{op}` on an `i128`")),
+            (Opcode::Popcnt, types::I64) => {
+                self.get(x)?;
+                self.e(I::I64Popcnt);
+            }
+            (Opcode::Clz, types::I64) => {
+                self.get(x)?;
+                self.e(I::I64Clz);
+            }
+            (_, types::I64) => {
+                self.get(x)?;
+                self.e(I::I64Ctz);
+            }
+            (Opcode::Popcnt, _) => {
+                self.get(x)?;
+                self.e(I::I32Popcnt);
+            }
+            (Opcode::Clz, _) => {
+                self.get(x)?;
+                self.e(I::I32Clz);
+                self.e(I::I32Const(32 - w));
+                self.e(I::I32Sub);
+            }
+            _ => {
+                // A bit just past the value's, so that 0 counts its width.
+                self.get(x)?;
+                if w < 32 {
+                    self.e(I::I32Const(1 << w));
+                    self.e(I::I32Or);
+                }
+                self.e(I::I32Ctz);
+            }
+        }
+        self.set(r)
+    }
+
+    /// `r` is `x` if `c`, else `y`.
+    fn select(&mut self, c: Value, x: Value, y: Value, r: Value) -> Result<(), String> {
+        if self.ty(x) == types::I128 {
+            self.get_lo(x)?;
+            self.get_lo(y)?;
+            self.cond(c)?;
+            self.e(I::Select);
+            self.get_hi(x)?;
+            self.get_hi(y)?;
+            self.cond(c)?;
+            self.e(I::Select);
+        } else {
+            self.get(x)?;
+            self.get(y)?;
+            self.cond(c)?;
+            self.e(I::Select);
+        }
+        self.set(r)
+    }
+
+    /// `r` is `x` zero-extended to `r`'s type.
+    fn uextend(&mut self, x: Value, r: Value) -> Result<(), String> {
+        let (from, to) = (self.ty(x), self.ty(r));
+        self.get(x)?;
+        match (from, to) {
+            (types::I64, types::I128) => self.e(I::I64Const(0)),
+            (_, types::I128) => {
+                self.e(I::I64ExtendI32U);
+                self.e(I::I64Const(0));
+            }
+            (types::I64, _) => {}
+            (_, types::I64) => self.e(I::I64ExtendI32U),
+            // Zero-extended already.
+            _ => {}
+        }
+        self.set(r)
+    }
+
+    /// `r` is `x` sign-extended to `r`'s type.
+    fn sextend(&mut self, x: Value, r: Value) -> Result<(), String> {
+        let (from, to) = (self.ty(x), self.ty(r));
+        self.get_signed(x)?;
+        match (from, to) {
+            (_, types::I128) => {
+                if from != types::I64 {
+                    self.e(I::I64ExtendI32S);
+                }
+                let lo = self.local(ValType::I64);
+                self.e(I::LocalTee(lo));
+                self.e(I::LocalGet(lo));
+                self.e(I::I64Const(63));
+                self.e(I::I64ShrS);
+            }
+            (types::I64, _) => {}
+            (_, types::I64) => self.e(I::I64ExtendI32S),
+            (_, t) => self.canon(t),
+        }
+        self.set(r)
+    }
+
+    /// `r = x op y`, on floats.
+    fn float_binary(&mut self, op: Opcode, x: Value, y: Value, r: Value) -> Result<(), String> {
+        let f64_ = self.ty(r) == types::F64;
+        self.get(x)?;
+        self.get(y)?;
+        self.e(match (op, f64_) {
+            (Opcode::Fadd, true) => I::F64Add,
+            (Opcode::Fsub, true) => I::F64Sub,
+            (Opcode::Fmul, true) => I::F64Mul,
+            (Opcode::Fdiv, true) => I::F64Div,
+            (Opcode::Fmin, true) => I::F64Min,
+            (Opcode::Fmax, true) => I::F64Max,
+            (_, true) => I::F64Copysign,
+            (Opcode::Fadd, false) => I::F32Add,
+            (Opcode::Fsub, false) => I::F32Sub,
+            (Opcode::Fmul, false) => I::F32Mul,
+            (Opcode::Fdiv, false) => I::F32Div,
+            (Opcode::Fmin, false) => I::F32Min,
+            (Opcode::Fmax, false) => I::F32Max,
+            _ => I::F32Copysign,
+        });
+        self.set(r)
+    }
+
+    /// `r = op x`, on a float.
+    fn float_unary(&mut self, op: Opcode, x: Value, r: Value) -> Result<(), String> {
+        let f64_ = self.ty(r) == types::F64;
+        self.get(x)?;
+        self.e(match (op, f64_) {
+            (Opcode::Fneg, true) => I::F64Neg,
+            (Opcode::Fabs, true) => I::F64Abs,
+            (Opcode::Sqrt, true) => I::F64Sqrt,
+            (Opcode::Ceil, true) => I::F64Ceil,
+            (Opcode::Floor, true) => I::F64Floor,
+            (Opcode::Trunc, true) => I::F64Trunc,
+            (_, true) => I::F64Nearest,
+            (Opcode::Fneg, false) => I::F32Neg,
+            (Opcode::Fabs, false) => I::F32Abs,
+            (Opcode::Sqrt, false) => I::F32Sqrt,
+            (Opcode::Ceil, false) => I::F32Ceil,
+            (Opcode::Floor, false) => I::F32Floor,
+            (Opcode::Trunc, false) => I::F32Trunc,
+            _ => I::F32Nearest,
+        });
+        self.set(r)
+    }
+
+    /// `r` is the integer `x` as a float: `op` says whether `x` is signed.
+    fn int_to_float(&mut self, op: Opcode, x: Value, r: Value) -> Result<(), String> {
+        let from = self.ty(x);
+        let to64 = self.ty(r) == types::F64;
+        let s = op == Opcode::FcvtFromSint;
+        if s {
+            self.get_signed(x)?;
+        } else {
+            self.get(x)?;
+        }
+        self.e(match (from, to64, s) {
+            (types::I128, ..) => return Err("an `i128` as a float".to_string()),
+            (types::I64, true, true) => I::F64ConvertI64S,
+            (types::I64, true, false) => I::F64ConvertI64U,
+            (types::I64, false, true) => I::F32ConvertI64S,
+            (types::I64, false, false) => I::F32ConvertI64U,
+            (_, true, true) => I::F64ConvertI32S,
+            (_, true, false) => I::F64ConvertI32U,
+            (_, false, true) => I::F32ConvertI32S,
+            (_, false, false) => I::F32ConvertI32U,
+        });
+        self.set(r)
+    }
+
+    /// `r` is the float `x` as an integer: `op` says whether signed, and whether a value out of
+    /// range saturates or traps.
+    fn float_to_int(&mut self, op: Opcode, x: Value, r: Value) -> Result<(), String> {
+        let from64 = self.ty(x) == types::F64;
+        let to = self.ty(r);
+        let s = matches!(op, Opcode::FcvtToSint | Opcode::FcvtToSintSat);
+        let sat = matches!(op, Opcode::FcvtToSintSat | Opcode::FcvtToUintSat);
+        self.get(x)?;
+        let i = match (to, from64, s, sat) {
+            (types::I64, true, true, false) => I::I64TruncF64S,
+            (types::I64, true, false, false) => I::I64TruncF64U,
+            (types::I64, false, true, false) => I::I64TruncF32S,
+            (types::I64, false, false, false) => I::I64TruncF32U,
+            (types::I64, true, true, true) => I::I64TruncSatF64S,
+            (types::I64, true, false, true) => I::I64TruncSatF64U,
+            (types::I64, false, true, true) => I::I64TruncSatF32S,
+            (types::I64, false, false, true) => I::I64TruncSatF32U,
+            (types::I32, true, true, false) => I::I32TruncF64S,
+            (types::I32, true, false, false) => I::I32TruncF64U,
+            (types::I32, false, true, false) => I::I32TruncF32S,
+            (types::I32, false, false, false) => I::I32TruncF32U,
+            (types::I32, true, true, true) => I::I32TruncSatF64S,
+            (types::I32, true, false, true) => I::I32TruncSatF64U,
+            (types::I32, false, true, true) => I::I32TruncSatF32S,
+            (types::I32, false, false, true) => I::I32TruncSatF32U,
+            (t, ..) => return Err(format!("a float as a `{t}`")),
+        };
+        self.e(i);
+        self.set(r)
+    }
+
+    /// `r` is what is at `p + offset`, read as `op` says.
+    fn load(&mut self, op: Opcode, p: Value, offset: i32, r: Value) -> Result<(), String> {
+        let t = self.ty(r);
+        if t == types::I128 {
+            let a = self.address_local(p, offset)?;
+            self.e(I::LocalGet(a));
+            self.e(I::I64Load(mem(0, 3)));
+            self.e(I::LocalGet(a));
+            self.e(I::I64Load(mem(8, 3)));
+        } else {
+            let off = self.address(p, offset)?;
+            let i = match (op, t) {
+                (Opcode::Uload8, types::I64) => I::I64Load8U(mem(off, 0)),
+                (Opcode::Sload8, types::I64) => I::I64Load8S(mem(off, 0)),
+                (Opcode::Uload16, types::I64) => I::I64Load16U(mem(off, 1)),
+                (Opcode::Sload16, types::I64) => I::I64Load16S(mem(off, 1)),
+                (Opcode::Load, types::I8) | (Opcode::Uload8, _) => I::I32Load8U(mem(off, 0)),
+                (Opcode::Load, types::I16) | (Opcode::Uload16, _) => I::I32Load16U(mem(off, 1)),
+                (Opcode::Load, types::I32) => I::I32Load(mem(off, 2)),
+                (Opcode::Load, types::I64) => I::I64Load(mem(off, 3)),
+                (Opcode::Load, types::F32) => I::F32Load(mem(off, 2)),
+                (Opcode::Load, types::F64) => I::F64Load(mem(off, 3)),
+                (Opcode::Sload8, _) => I::I32Load8S(mem(off, 0)),
+                (Opcode::Sload16, _) => I::I32Load16S(mem(off, 1)),
+                (Opcode::Uload32, _) => I::I64Load32U(mem(off, 2)),
+                (Opcode::Sload32, _) => I::I64Load32S(mem(off, 2)),
+                (op, t) => return Err(format!("`{op}` of a `{t}`")),
+            };
+            self.e(i);
+            if matches!(op, Opcode::Sload8 | Opcode::Sload16) {
+                self.canon(t);
+            }
+        }
+        self.set(r)
+    }
+
+    /// Stores `x` at `p + offset`, as `op` says.
+    fn store(&mut self, op: Opcode, x: Value, p: Value, offset: i32) -> Result<(), String> {
+        let t = self.ty(x);
+        if t == types::I128 {
+            let a = self.address_local(p, offset)?;
+            self.e(I::LocalGet(a));
+            self.get_lo(x)?;
+            self.e(I::I64Store(mem(0, 3)));
+            self.e(I::LocalGet(a));
+            self.get_hi(x)?;
+            self.e(I::I64Store(mem(8, 3)));
+        } else {
+            let off = self.address(p, offset)?;
+            self.get(x)?;
+            let i = match (op, t) {
+                (Opcode::Istore8, types::I64) => I::I64Store8(mem(off, 0)),
+                (Opcode::Istore16, types::I64) => I::I64Store16(mem(off, 1)),
+                (Opcode::Store, types::I8) | (Opcode::Istore8, _) => I::I32Store8(mem(off, 0)),
+                (Opcode::Store, types::I16) | (Opcode::Istore16, _) => I::I32Store16(mem(off, 1)),
+                (Opcode::Store, types::I32) => I::I32Store(mem(off, 2)),
+                (Opcode::Store, types::I64) => I::I64Store(mem(off, 3)),
+                (Opcode::Store, types::F32) => I::F32Store(mem(off, 2)),
+                (Opcode::Store, types::F64) => I::F64Store(mem(off, 3)),
+                (Opcode::Istore32, _) => I::I64Store32(mem(off, 2)),
+                (op, t) => return Err(format!("`{op}` of a `{t}`")),
+            };
+            self.e(i);
+        }
+        Ok(())
+    }
+
+    /// `r` is the address `offset` into stack slot `slot`.
+    fn stack_addr(&mut self, slot: ir::StackSlot, offset: i32, r: Value) -> Result<(), String> {
+        let at = self.slots[&slot] as i64 + i64::from(offset);
+        self.e(I::LocalGet(self.fp));
+        if at != 0 {
+            self.e(I::I32Const(at as i32));
+            self.e(I::I32Add);
+        }
+        // The lowering's pointers are 32-bit; an `i64` one only where asked for.
+        if self.ty(r) == types::I64 {
+            self.e(I::I64ExtendI32U);
+        }
+        self.set(r)
+    }
+
+    /// A call of `func_ref` with `args`, giving `results`: as the callee is declared, or each
+    /// argument and result converted to what a runtime function takes and gives.
+    fn call(
+        &mut self,
+        func_ref: ir::FuncRef,
+        args: &[Value],
+        results: &[Value],
+    ) -> Result<(), String> {
+        let ext = &self.func.dfg.ext_funcs[func_ref];
+        let name = ext.name.clone();
+        let sig = self.func.dfg.signatures[ext.signature].clone();
+        let (_, index) = self.user_name(&name)?;
+        let f = FuncId::from_u32(index);
+        match self.env.callee(f)? {
+            Callee::AsDeclared => {
+                for &a in args {
+                    self.get(a)?;
+                }
+                self.code.push(Op::Call(f));
+                for &r in results.iter().rev() {
+                    self.set(r)?;
+                }
+            }
+            Callee::Adapted(ps, rs) => {
+                let mut k = 0;
+                for &a in args {
+                    let t = self.ty(a);
+                    for (j, have) in vals(t)?.iter().enumerate() {
+                        let (lo, hi) = self.slot_of(a)?;
+                        self.e(I::LocalGet(if j == 0 { lo } else { hi.unwrap_or(lo) }));
+                        let want = *ps.get(k).ok_or("a runtime call's arguments")?;
+                        self.convert(*have, want);
+                        k += 1;
+                    }
+                }
+                self.code.push(Op::Call(f));
+                // The results, last first, each as the code wants it.
+                let mut wants = Vec::new();
+                for r in &sig.returns {
+                    for w in vals(r.value_type)? {
+                        wants.push((*w, r.value_type));
+                    }
+                }
+                if wants.len() != rs.len() {
+                    return Err("a runtime call's results".to_string());
+                }
+                let mut k = rs.len();
+                for &r in results.iter().rev() {
+                    let n = vals(self.ty(r))?.len();
+                    let (lo, hi) = self.slot_of(r)?;
+                    let locs = [lo, hi.unwrap_or(lo)];
+                    for j in (0..n).rev() {
+                        k -= 1;
+                        self.convert(rs[k], wants[k].0);
+                        self.canon(wants[k].1);
+                        self.e(I::LocalSet(locs[j]));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A call through the table of the function `args[0]` points to, of type `sig_ref`, with the
+    /// rest of `args`, giving `results`.
+    fn call_indirect(
+        &mut self,
+        sig_ref: ir::SigRef,
+        args: &[Value],
+        results: &[Value],
+    ) -> Result<(), String> {
+        let sig = self.func.dfg.signatures[sig_ref].clone();
+        let (ps, rs) = signature(&sig)?;
+        let ty = self.env.type_index(&ps, &rs);
+        for &a in &args[1..] {
+            self.get(a)?;
+        }
+        self.get(args[0])?;
+        if self.ty(args[0]) == types::I64 {
+            self.e(I::I32WrapI64);
+        }
+        self.e(I::CallIndirect {
+            type_index: ty,
+            table_index: 0,
+        });
+        for &r in results.iter().rev() {
+            self.set(r)?;
         }
         Ok(())
     }
