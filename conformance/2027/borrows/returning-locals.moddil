@@ -12,3 +12,10 @@ fn by_value(a: int, b: &int) -> &int {
 fn wrong_source(a: &int, b: &int) -> &int from a {
     b  //~ E0310
 }
+
+fn through_a_tuple(a: &mut int) -> &mut int {
+    let mut x = 1;
+    let t = (&mut x, 2);  //~ E0308
+    let r = t.0;
+    r
+}

@@ -63,3 +63,11 @@ test "read-modify-writes give back what was there" {
     atomic::store(x.get(), 8, Ordering::Release);
     x.into_inner()  // => 8
 }
+
+test "an ordering is copied" {
+    let x = UnsafeCell::new(1);
+    let order = Ordering::AcqRel;
+    atomic::compare_exchange(x.get(), 1, 2, order, order)  // => Ok(1)
+    ;
+    atomic::load(x.get(), order)  // => 2
+}

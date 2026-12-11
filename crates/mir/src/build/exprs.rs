@@ -6,6 +6,7 @@ use moddil_sema::hir::{
 use moddil_sema::{Callee, Container, Item, Ty};
 use moddil_syntax::TextRange;
 
+use super::places::Found;
 use super::scopes::{LoopCx, ScopeItem};
 use super::{Builder, fn_name};
 use crate::{
@@ -920,7 +921,19 @@ impl Builder<'_> {
                         };
                         self.use_place(place, &inner)
                     }
-                    None => self.operand(receiver, &args),
+                    None => match self.found(receiver, &args) {
+                        Found::Value(o) => o,
+                        // Two-phase for a receiver that is a `&mut` borrow already: it is
+                        // lent again once the arguments are evaluated (`c.add(c.get())`).
+                        Found::Place(place) => {
+                            let rest = self.operands(&args);
+                            let ty = self.ty(receiver);
+                            let mut ops = vec![self.use_place(place, &ty)];
+                            ops.extend(rest);
+                            self.call(e, dest, ops);
+                            return;
+                        }
+                    },
                 };
                 let mut ops = vec![recv];
                 ops.extend(self.operands(&args));

@@ -14,3 +14,7 @@ fn kept_borrow() {
     let mut c = Counter { n: 1 };
     c.absorb(&c);  //~ E0305
 }
+
+fn kept_through_a_borrow(c: &mut Counter) {
+    c.absorb(&*c);  //~ E0305
+}

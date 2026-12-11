@@ -44,9 +44,6 @@ fn dump_for(text: &str, target: Option<moddil_syntax::target::Target>) -> String
         .join("\n")
 }
 
-/// A program's diagnostics leave the prelude's bodies out (`moddil_sema::reported_owners`): they
-/// are the same in every program, and are checked here. The functions listed do not pass yet
-/// (`specs/roadmap.md`, P101); nothing is to be added to them.
 /// The functions [`runtime_op`]'s tables name are the prelude's: each operation is one that a
 /// built-in function of the prelude stands for.
 #[test]
@@ -65,14 +62,10 @@ fn each_runtime_operation_is_a_built_in_function_of_the_prelude() {
     assert!(missing.is_empty(), "not in the prelude: {missing:?}");
 }
 
+/// A program's diagnostics leave the prelude's bodies out (`moddil_sema::reported_owners`): they
+/// are the same in every program, and are checked here.
 #[test]
 fn the_prelude_passes_the_ownership_checks() {
-    const KNOWN: &[(&str, &str)] = &[
-        ("push_byte", "E0305"),
-        ("share", "E0303"),
-        ("split_at_mut", "E0308"),
-        ("upgrade", "E0303"),
-    ];
     let db = Database::default();
     let program = Program::single(&db, "t.moddil".to_string(), String::new());
     let items = moddil_sema::item_tree(&db, program);
@@ -87,11 +80,9 @@ fn the_prelude_passes_the_ownership_checks() {
             .chain(linear::unconsumed(&db, owner))
             .chain(linear::generic_drops(&db, owner));
         let name = items.fns[i as usize].name.as_str();
-        found.extend(ds.map(|d| (name, d.code.as_str())));
+        found.extend(ds.map(|d| (name, d.code.as_str(), d.message.as_str())));
     }
-    found.sort_unstable();
-    found.dedup();
-    assert_eq!(found, KNOWN);
+    assert!(found.is_empty(), "{found:#?}");
 }
 
 #[test]

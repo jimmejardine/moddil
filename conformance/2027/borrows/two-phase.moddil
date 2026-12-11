@@ -15,6 +15,17 @@ impl Counter {
     }
 }
 
+// A receiver that is a `&mut` borrow already is lent again once the arguments are evaluated.
+fn grow(v: &mut Vec<int>) {
+    v.push(v.len());
+}
+
+fn grow_first(vs: &mut (Vec<int>, int)) {
+    match vs {
+        (v, _) => v.push(v.len()),
+    }
+}
+
 test "arguments read the receiver" {
     let mut v: Vec<int> = [1, 2];
     v.push(v.len());
@@ -24,4 +35,12 @@ test "arguments read the receiver" {
     c.bump();
     c.add(c.n);
     c.n  // => 10
+}
+
+test "arguments borrow what a `&mut` receiver points to" {
+    let mut v: Vec<int> = [7];
+    grow(&mut v);
+    let mut vs = (v, 0);
+    grow_first(&mut vs);
+    vs.0  // => [7, 1, 2]
 }

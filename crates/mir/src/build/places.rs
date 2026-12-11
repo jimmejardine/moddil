@@ -7,6 +7,14 @@ use moddil_sema::hir::{ExprId, ExprKind, FmtPiece, Stmt};
 use super::Builder;
 use crate::{Const, Local, Operand, Place, Rvalue};
 
+/// An expression evaluated as far as an operand needs before it is used.
+pub(super) enum Found {
+    /// Its value.
+    Value(Operand),
+    /// The place it is, which `Builder::use_place` uses: copies, moves or lends again.
+    Place(Place),
+}
+
 impl Builder<'_> {
     /// Whether evaluating `e` may assign to a local.
     pub(super) fn assigns(&self, e: ExprId) -> bool {
@@ -517,33 +525,45 @@ impl Builder<'_> {
     /// `e` as an operand. If an expression evaluated later (`later`) may assign to a local, a
     /// place's value is taken into a temporary first, so the operand keeps the value it had here.
     pub(super) fn operand(&mut self, e: ExprId, later: &[ExprId]) -> Operand {
+        match self.found(e, later) {
+            Found::Value(o) => o,
+            Found::Place(place) => {
+                let ty = self.ty(e);
+                self.use_place(place, &ty)
+            }
+        }
+    }
+
+    /// `e` evaluated as far as an operand needs before it is used: its value, or, where it is
+    /// a place that nothing in `later` may assign to, that place, which `use_place` then uses.
+    pub(super) fn found(&mut self, e: ExprId, later: &[ExprId]) -> Found {
         if self.unit_conv(e).is_some() {
             let ty = self.ty(e);
             let t = self.temp(ty.clone());
             self.eval_into(t, e);
-            return self.use_place(Place::local(t), &ty);
+            return Found::Value(self.use_place(Place::local(t), &ty));
         }
         if self.types.decimal_literal(e).is_some() {
             let t = self.temp(self.ty(e));
             self.eval_into(t, e);
-            return Operand::Move(Place::local(t));
+            return Found::Value(Operand::Move(Place::local(t)));
         }
         if self.uncoerced != Some(e)
             && let Some(w) = self.types.wrapped(e).cloned()
         {
             let t = self.temp(w);
             self.eval_into(t, e);
-            return Operand::Move(Place::local(t));
+            return Found::Value(Operand::Move(Place::local(t)));
         }
         if let Some(target) = self.coercion(e) {
             let shared = matches!(target, Ty::Ref(false, _));
             let t = self.temp(target);
             self.eval_into(t, e);
-            return if shared {
+            return Found::Value(if shared {
                 Operand::Copy(Place::local(t))
             } else {
                 Operand::Move(Place::local(t))
-            };
+            });
         }
         // A borrow used as a borrow of what it dereferences to (`type.deref.coerce.1`): a local
         // holding a `&Rc<T>` passed as a `&T` goes through `deref` as `&x` does.
@@ -553,55 +573,54 @@ impl Builder<'_> {
             let shared = matches!(to, Ty::Ref(false, _));
             let t = self.temp(to);
             self.eval_into(t, e);
-            return if shared {
+            return Found::Value(if shared {
                 Operand::Copy(Place::local(t))
             } else {
                 Operand::Move(Place::local(t))
-            };
+            });
         }
         if let Some(&(v, _)) = self.recording.get(&e) {
             self.eval_into(v, e);
             // Used as any value is: moved if it is not `Copy`, so `assert(f(v))` with `f` taking
             // `v` gives it away, and the part's local is not dropped again after.
             let ty = self.ty(e);
-            return self.use_part(e, v, &ty);
+            return Found::Value(self.use_part(e, v, &ty));
         }
         match self.hir.exprs[e].kind {
             ExprKind::Int(v) => {
                 let t = self.items.base(&self.ty(e));
-                return Operand::Const(crate::int_const(&t, v));
+                return Found::Value(Operand::Const(crate::int_const(&t, v)));
             }
             ExprKind::Float(ref text) => {
                 let t = self.items.base(&self.ty(e));
-                return Operand::Const(crate::float_const(&t, text));
+                return Found::Value(Operand::Const(crate::float_const(&t, text)));
             }
-            ExprKind::Bool(v) => return Operand::Const(Const::Bool(v)),
+            ExprKind::Bool(v) => return Found::Value(Operand::Const(Const::Bool(v))),
             ExprKind::TargetIs(ref p) => {
                 let p = p.clone();
-                return Operand::Const(self.cfg.target_const(&p));
+                return Found::Value(Operand::Const(self.cfg.target_const(&p)));
             }
-            ExprKind::Unit => return Operand::Const(Const::Unit),
-            ExprKind::Char(c) => return Operand::Const(Const::Char(c)),
+            ExprKind::Unit => return Found::Value(Operand::Const(Const::Unit)),
+            ExprKind::Char(c) => return Found::Value(Operand::Const(Const::Char(c))),
             ExprKind::Str(ref s) => {
                 let s = s.clone();
-                return Operand::Const(self.cfg.str_const(&s));
+                return Found::Value(Operand::Const(self.cfg.str_const(&s)));
             }
             _ => {}
         }
         if !later.iter().any(|&x| self.assigns(x))
             && let Some(place) = self.place_of(e)
         {
-            let ty = self.ty(e);
-            return self.use_place(place, &ty);
+            return Found::Place(place);
         }
         let ty = self.ty(e);
         let t = self.temp(ty.clone());
         self.eval_into(t, e);
-        if self.is_copy(&ty) {
+        Found::Value(if self.is_copy(&ty) {
             Operand::Copy(Place::local(t))
         } else {
             Operand::Move(Place::local(t))
-        }
+        })
     }
 
     /// The operands of `xs`, evaluated left to right.

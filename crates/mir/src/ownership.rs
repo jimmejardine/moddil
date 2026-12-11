@@ -934,10 +934,7 @@ impl<'a> Checker<'a> {
     fn storage_dead(&mut self, at: Point, l: Local, h: &Holders) {
         for li in self.live_loans(at, h) {
             let loan = &self.loans[li];
-            if loan.param.is_none()
-                && loan.place.local == l
-                && loan.place.projection.first() != Some(&Projection::Deref)
-            {
+            if loan.param.is_none() && loan.place.local == l && !loan.place.is_indirect() {
                 let what = self.name(&Place::local(l));
                 let text = if self.alloc_loans.contains(&li) {
                     format!(
@@ -1241,7 +1238,7 @@ impl<'a> Checker<'a> {
             }
             // A borrow through a borrow borrows what that one points to, whose own loans are
             // checked with it.
-            let from_param = loan.place.projection.first() == Some(&Projection::Deref);
+            let from_param = loan.place.is_indirect();
             // A borrow of the view a parameter borrows, not of what it holds: `&self.spare`
             // where the trait's result holds no borrow (`view.borrow.1`).
             if self.returns_held && loan.param.is_none() && self.of_borrowed_view(&loan.place) {

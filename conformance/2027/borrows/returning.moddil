@@ -21,6 +21,16 @@ fn leftmost<T>(a: T, b: &int) -> T from a {
 fn biggest(p: &mut Pair) -> &mut int {
     if p.a > p.b { &mut p.a } else { &mut p.b }
 }
+// Borrows taken out of a tuple a call gave are still the parameter's.
+fn halves(s: &mut [int], at: int) -> (&mut [int], &mut [int]) {
+    let (a, b) = s.split_at_mut(at);
+    (a, b)
+}
+fn back(s: &mut [int], at: int) -> &mut [int] {
+    let parts = s.split_at_mut(at);
+    let b = parts.1;
+    b
+}
 
 test "returning borrows" {
     let p = Pair { a: 1, b: 2 };
@@ -37,4 +47,14 @@ test "returning borrows" {
     ;
     *biggest(&mut q) += 1;
     q  // => Pair { a: 5, b: 10 }
+}
+
+test "returning borrows taken out of a tuple" {
+    let mut xs = [1, 2, 3, 4];
+    let (a, b) = halves(&mut xs, 1);
+    a[0] = 10;
+    b[0] = 20;
+    let last = back(&mut xs, 3);
+    last[0] = 40;
+    xs  // => [10, 20, 3, 40]
 }

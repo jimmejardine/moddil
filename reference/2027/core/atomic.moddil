@@ -14,6 +14,14 @@ pub enum Ordering {
     SeqCst,
 }
 
+impl Copy for Ordering {}
+
+impl Clone for Ordering {
+    fn clone(&self) -> Ordering {
+        *self
+    }
+}
+
 // The value `p` points to. `p` must point to a value.
 pub fn load<T: Copy>(p: *const T, order: Ordering) -> T {
     unsafe("the caller's pointer points to a value") {
