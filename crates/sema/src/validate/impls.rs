@@ -1,10 +1,13 @@
 //! Checks on the impls: each against its trait, and impls that could apply to the same type.
 
+use std::collections::HashMap;
+
 use moddil_syntax::TextRange;
 
 use super::Found;
 use crate::items::{Counts, FnSig, ImplDef, ItemTree, Src};
-use crate::traits::{Answer, Solver};
+use crate::traits::{Answer, Solver, Table};
+use crate::ty::Num;
 use crate::{Code, Diagnostic, Ty};
 
 /// Checks each impl of a trait against the trait: it defines every required method and
@@ -285,28 +288,24 @@ fn own_bounds(tree: &ItemTree, imp: &ImplDef) -> bool {
 /// methods defined twice for the same type (E0103).
 pub(crate) fn overlap(tree: &ItemTree, from: &Counts) -> Vec<Found> {
     let mut found = Vec::new();
-    for (j, later) in tree.impls.iter().enumerate().skip(from.impls) {
-        for earlier in &tree.impls[..j] {
+    let mut seen = Seen::default();
+    let mut s = Solver::new(tree, &[]);
+    for (j, later) in tree.impls.iter().enumerate() {
+        if later.self_ty == Ty::Error {
+            continue;
+        }
+        let earlier = if j < from.impls {
+            Vec::new()
+        } else {
+            seen.may_overlap(later)
+        };
+        seen.add(j, later);
+        for earlier in earlier.into_iter().map(|i| &tree.impls[i]) {
             let (a, b) = reported_last(earlier, later);
             if a.src == Src::Prelude && b.src == Src::Prelude {
                 continue;
             }
-            let same_trait = match (&a.trait_ref, &b.trait_ref) {
-                (Some(x), Some(y)) => x.trait_ == y.trait_,
-                (None, None) => true,
-                _ => false,
-            };
-            if !same_trait || a.self_ty == Ty::Error || b.self_ty == Ty::Error {
-                continue;
-            }
-            // Two structs or enums are never one type: most pairs, told apart before anything
-            // is solved.
-            if let (Ty::Adt(i, ..), Ty::Adt(j, ..)) = (&a.self_ty, &b.self_ty)
-                && i != j
-            {
-                continue;
-            }
-            let mut s = Solver::new(tree, &[]);
+            s.table = Table::default();
             let xa = s.fresh_n(a.generics.params.len());
             let xb = s.fresh_n(b.generics.params.len());
             // Units are erased (`unit.erase.1`), so impls on quantity types of one base overlap
@@ -413,6 +412,103 @@ pub(crate) fn overlap(tree: &ItemTree, from: &Counts) -> Vec<Found> {
     found
 }
 
+/// The impls seen so far, by what they are of and for, so that an impl is tried only against
+/// those that could be for a type it is for: most pairs are of different traits, or for types
+/// that are never one (two structs, a struct and a number), told apart before anything is
+/// solved.
+#[derive(Default)]
+struct Seen {
+    /// By trait, `None` for the inherent impls.
+    by_trait: HashMap<Option<u32>, OfTrait>,
+}
+
+/// The impls of one trait, in the tree's order.
+#[derive(Default)]
+struct OfTrait {
+    all: Vec<usize>,
+    /// Those for types of each outermost form.
+    by_head: HashMap<Head, Vec<usize>>,
+    /// Those for a type that may be of any form.
+    open: Vec<usize>,
+}
+
+impl Seen {
+    fn add(&mut self, index: usize, imp: &ImplDef) {
+        let of_trait = self.by_trait.entry(trait_of(imp)).or_default();
+        of_trait.all.push(index);
+        match Head::of(&imp.self_ty) {
+            Some(head) => of_trait.by_head.entry(head).or_default().push(index),
+            None => of_trait.open.push(index),
+        }
+    }
+
+    /// The impls seen that `imp` could overlap, in the tree's order.
+    fn may_overlap(&self, imp: &ImplDef) -> Vec<usize> {
+        let Some(of_trait) = self.by_trait.get(&trait_of(imp)) else {
+            return Vec::new();
+        };
+        let Some(head) = Head::of(&imp.self_ty) else {
+            return of_trait.all.clone();
+        };
+        let mut out = of_trait.open.clone();
+        out.extend(of_trait.by_head.get(&head).into_iter().flatten());
+        out.sort_unstable();
+        out
+    }
+}
+
+/// The trait `imp` is of, if it is of one.
+fn trait_of(imp: &ImplDef) -> Option<u32> {
+    imp.trait_ref.as_ref().map(|t| t.trait_)
+}
+
+/// The outermost form of a type with its units erased, where types of two forms are never one
+/// type.
+#[derive(PartialEq, Eq, Hash)]
+enum Head {
+    Int,
+    Num(Num),
+    Bool,
+    Char,
+    Str,
+    Unit,
+    Tuple(usize),
+    Array,
+    Slice,
+    Buf,
+    Adt(u32),
+    Refined(u32),
+    Ref(bool),
+    Ptr(bool),
+    FnPtr(usize),
+}
+
+impl Head {
+    /// The form of `ty`, or `None` for a type that may turn out to be of any: a type
+    /// parameter, an associated type, and the kinds of type impls are seldom for.
+    fn of(ty: &Ty) -> Option<Head> {
+        Some(match ty {
+            Ty::Int => Head::Int,
+            Ty::Num(n) => Head::Num(*n),
+            Ty::Bool => Head::Bool,
+            Ty::Char => Head::Char,
+            Ty::Str => Head::Str,
+            Ty::Unit | Ty::Units(_) => Head::Unit,
+            Ty::Tuple(ts) => Head::Tuple(ts.len()),
+            Ty::Array(..) => Head::Array,
+            Ty::Slice(_) => Head::Slice,
+            Ty::Buf(_) => Head::Buf,
+            Ty::Adt(a, ..) => Head::Adt(*a),
+            Ty::Refined(t, ..) => Head::Refined(*t),
+            Ty::Ref(m, _) => Head::Ref(*m),
+            Ty::Ptr(m, _) => Head::Ptr(*m),
+            Ty::FnPtr(ps, _) => Head::FnPtr(ps.len()),
+            Ty::Quantity(base, _) => return Head::of(base),
+            _ => return None,
+        })
+    }
+}
+
 /// Two impls, the second being the one reported when they overlap: the later one, a derive
 /// written in a file coming after what the files write, whichever is collected first. An impl
 /// derived for the prelude has no place in a file, so the program's is the one reported.
@@ -470,10 +566,16 @@ fn signature_mismatch(
             p.name.as_str().into(),
         ));
     }
-    let mut solver = Solver::new(tree, &isig.generics.preds);
+    // Most are the same as written; the others may be once their associated types are
+    // worked out.
+    let mut solver = None;
     let mut same = |a: &Ty, b: &Ty| {
-        let a = solver.deep(&a.subst(&subst));
-        let b = solver.deep(b);
+        let a = a.subst(&subst);
+        if a == *b {
+            return true;
+        }
+        let solver = solver.get_or_insert_with(|| Solver::new(tree, &isig.generics.preds));
+        let (a, b) = (solver.deep(&a), solver.deep(b));
         a == b || a.has_error() || b.has_error()
     };
     for (k, (tp, ip)) in tsig.params.iter().zip(&isig.params).enumerate() {
@@ -526,12 +628,14 @@ fn signature_mismatch(
     }
     // An impl may fail with fewer errors than the trait declares, never more.
     // Each as the impl's bounds make it: `Self::Fails` is the impl's own.
+    let fails = isig.fails.members();
+    if fails.is_empty() {
+        return None;
+    }
     let mut solver = Solver::new(tree, &isig.generics.preds);
     let allowed: Vec<Ty> = solver.deep(&tsig.fails.subst(&subst)).members();
     let allowed: Vec<Ty> = allowed.iter().map(|m| solver.deep(m)).collect();
-    if let Some(extra) = isig
-        .fails
-        .members()
+    if let Some(extra) = fails
         .into_iter()
         .find(|m| !allowed.contains(&solver.deep(m)) && !m.has_error())
     {

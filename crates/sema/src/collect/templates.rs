@@ -177,6 +177,13 @@ impl Collector<'_> {
         sig
     }
 
+    /// The template of derive function `f`, which is `node`: looked for in its body once,
+    /// however many impls are derived by it.
+    fn template_of(&mut self, f: u32, node: &SyntaxNode) -> Option<SyntaxNode> {
+        let found = self.templates.entry(f);
+        found.or_insert_with(|| template_impl(node)).clone()
+    }
+
     /// The methods of impl `index`, a derive of a trait whose derive function `f` is a
     /// template, or an impl `f`'s `#[derive_for]` makes (`for_types`): each of the template's
     /// methods, collected where the template is, with its parameter and `Self` naming `self_ty`.
@@ -195,7 +202,7 @@ impl Collector<'_> {
         let Some((src, module, node)) = self.derivers.get(&f).cloned() else {
             return;
         };
-        let Some(template) = template_impl(&node) else {
+        let Some(template) = self.template_of(f, &node) else {
             return;
         };
         // The function's signature is collected after the impls: its parameter is read here.

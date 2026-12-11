@@ -395,6 +395,8 @@ struct Collector<'a> {
     /// Each prelude derive function's `#[derive_for(…)]` (`comptime.derive.for.1`), by the
     /// attribute's range: the function, whose template each impl it makes is.
     derive_for: HashMap<TextRange, u32>,
+    /// The template of each derive function asked for it ([`Collector::template_methods`]).
+    templates: HashMap<u32, Option<SyntaxNode>>,
     /// While a template's methods are collected: what its parameter is.
     template: Option<crate::items::Template>,
     /// Each trait's `#[derive_by(f)]`, by the trait's index: the name it gives, before it is
@@ -416,6 +418,7 @@ impl<'a> Collector<'a> {
             core_modules: Vec::new(),
             derivers: HashMap::new(),
             derive_for: HashMap::new(),
+            templates: HashMap::new(),
             template: None,
             derive_by_names: HashMap::new(),
             extern_fns: std::collections::HashSet::new(),
@@ -1221,7 +1224,13 @@ impl Collector<'_> {
     /// reads the item's attributes itself.
     fn unsupported_parts(&mut self, src: Src, node: &SyntaxNode, attrs_handled: bool) {
         let mut ds = Vec::new();
-        for c in node.children() {
+        let parts = |k| {
+            matches!(
+                k,
+                K::OUTER_ATTR | K::EFFECT_CLAUSE | K::CONTRACT | K::RESUME_CLAUSE
+            )
+        };
+        for c in node.children_of(parts) {
             let what = match c.kind() {
                 K::OUTER_ATTR if attrs_handled || crate::is_doc(&c) => continue,
                 K::OUTER_ATTR => "an attribute",
@@ -1635,7 +1644,8 @@ impl Collector<'_> {
         let prelude = prelude_parse().syntax();
         for f in first..self.tree.fns.len() {
             let sig = &self.tree.fns[f];
-            if sig.const_item || sig.default_arg {
+            let skip = usize::from(sig.self_kind.is_some());
+            if sig.const_item || sig.default_arg || sig.params.len() <= skip {
                 continue;
             }
             let root = match sig.src {
@@ -1648,7 +1658,6 @@ impl Collector<'_> {
             else {
                 continue;
             };
-            let skip = usize::from(sig.self_kind.is_some());
             let (src, module, container) = (sig.src, sig.module, sig.container);
             let params: Vec<ast::Param> = node
                 .params()
@@ -1656,7 +1665,8 @@ impl Collector<'_> {
                 .unwrap_or_default();
             let mut defaults = vec![None; sig.params.len()];
             for (k, p) in params.iter().enumerate() {
-                let Some(e) = p.syntax().children().find_map(ast::Expr::cast) else {
+                let default = p.syntax().children_of(ast::Expr::can_cast).next();
+                let Some(e) = default.and_then(ast::Expr::cast) else {
                     continue;
                 };
                 let Some(param) = self.tree.fns[f].params.get(k + skip).cloned() else {
