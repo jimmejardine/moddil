@@ -45,10 +45,12 @@ moddil run --wasm file.moddil      # `main` as WebAssembly, in Node (and `test -
 - **`build`** links the program's object with the runtime library `moddil-rt-main`
   ([`link.rs`](src/link.rs)): with MSVC's `link.exe` on Windows, the system's `cc` elsewhere. The
   library is found beside the `moddil` executable (`cargo build -p moddil-rt-main` puts it
-  there), or where `MODDIL_RT_LIB` says.
-- **`build --release`** links with the Rust toolchain's `rust-lld`, found with
-  `rustc --print sysroot` (or with `mold`, where it is installed). It writes DWARF line tables,
-  split into `name.debug` on Linux; on Windows there are none yet.
+  there), or where `MODDIL_RT_LIB` says. The object is a file while the link runs, beside the
+  output under a name no file there has (`app.exe.0.obj`), and is removed however the link ends.
+- **`build --release`** links with the Rust toolchain's `rust-lld`, found in the sysroot and
+  under the host `rustc --print sysroot --print host-tuple` names (or with `mold`, where it is
+  installed). It writes DWARF line tables, split into `name.debug` on Linux (`name` is the
+  executable's whole file name); on Windows there are none yet.
 - **`build --wasm`** writes the files that run the program in a browser or in Node
   ([`moddil-wasm`](../wasm/README.md)): `node name.mjs`, or serve the directory over HTTP and
   open `name.html`. The tests run the page in headless Chrome, found as `MODDIL_CHROME`, on the
