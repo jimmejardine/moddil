@@ -59,8 +59,15 @@ which translates each function to core WebAssembly with our own emitter, on `was
     process is no other program's to find.
   - Before each entry, the data is restored as it was, so one entry's `const` items aren't
     another's.
-  - The renderer ([`moddil_native::show`](../native/src/show.rs)) reads values from memory a
-    page at a time while they are there.
+  - The exchange (a command a line, a JSON object a line) is described at the top of
+    [`host.cjs`](src/host.cjs). The renderer ([`moddil_native::show`](../native/src/show.rs))
+    shows a value here, from its bytes. `run.rs` says, with the program, which observations are
+    shown from their own bytes alone (`Show::in_place`: numbers, and structs, enums, tuples and
+    arrays of them), and with a run whether its result is: the host sends those bytes with the
+    observation, and a result's with the run's status, having dropped it and counted the
+    allocations left, so such a run is one command and one answer. For a value that points
+    elsewhere (a `String`, a `Vec`, a borrow) the host waits while its memory is read, a page
+    at a time.
   - Results, errors, failed `assert`s' parts, leaks and traps are reported as the JIT runner
     reports them.
   - Node is found on the path, or where `MODDIL_NODE` says.

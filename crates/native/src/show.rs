@@ -69,6 +69,15 @@ impl<'a> Show<'a> {
         self.types.render(mem, t, p)
     }
 
+    /// How many bytes a value of type `ty` is, if showing it reads those only: it holds no
+    /// pointer the showing follows (a `String` may, so it is not one).
+    pub fn in_place(&mut self, ty: &Ty) -> Option<u32> {
+        let t = self.describe(ty);
+        self.types
+            .in_place(t)
+            .then(|| self.layouts.of(ty).map_or(0, |l| l.size))
+    }
+
     /// The table describing `ty`, and its index in it: what a built program holds to show a
     /// value of `ty` with.
     pub fn table(mut self, ty: &Ty) -> (Types, u32) {

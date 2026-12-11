@@ -2,24 +2,35 @@
 // (`core.mjs`, beside it), in a worker thread whose stack is deep enough for the calls a run may
 // make, as the Rust side says. The runtime and the shim are compiled once; each program has its
 // own instances of them and its own memory and table, so nothing of one program is there for
-// the next. It reads a command a line from standard input and answers a JSON object a line:
-//   load l hex     the next program, in place of the last: its layout `l` (`pages`, `table`,
+// the next.
+//
+// The exchange. The host reads a command a line from standard input and answers a JSON object a
+// line. The values a run gives are shown by the Rust side, from their bytes: it says which are
+// shown from their own bytes alone, and the host sends those bytes without being asked, so a
+// run of such values is one command and one answer; for the others it waits and answers reads.
+// Bytes are in hex; `-` is a field left out.
+//   load l seed sites hex
+//                  the next program, in place of the last: its layout `l` (`pages`, `table`,
 //                  `out`, `err`, `record`, `words`, `data_from`, `data_to`, `site_count`,
-//                  `sites`, `strings`, `tasks`, with commas between) and its module's bytes
-//                  in hex: {"s": 0}
-//   run k          entry k's trampoline: {"s": status}, or {"crash": why}
-//   main k args    entry k, `main`, with the OS and the program's arguments (a JSON array):
-//                  {"s": status}; while it runs, `signal n` lines are signals for it (`os.1`)
-//   drop k         entry k's drop of its result: {"s": status}, or {"crash": why}
-//   live           how many allocations are not freed: {"n": n}
-//   hashseed n     the run's hash seed is n: {"s": 0}
-//   record         what the run recorded: {"w": "word,word,..."}
-//   release        lets go of the suppressed errors the record gave: {"s": 0}
-//   read a n       n bytes of memory from a: {"hex": "..."}
+//                  `sites`, `strings`, `tasks`, with commas between), the hash seed of its
+//                  runs, the observations shown from their own bytes (`site:bytes`, with commas
+//                  between) and its module's bytes: {"s": 0}
+//   run k n        entry k's trampoline: {"s": status}. With `n`, its result is shown from its
+//                  own `n` bytes: if it returns, the answer is those bytes and `drop k`'s,
+//                  {"v": bytes, "s": status, "n": live}
+//   main k n args  as `run k n`, as `main`, with the OS and the program's arguments (a JSON
+//                  array); while it runs, `signal n` lines are signals for it (`os.1`)
+//   drop k         entry k's drop of its result: {"s": status}, and with status 0 how many
+//                  allocations are not freed, {"s": 0, "n": live}
+//   release        lets go of the suppressed errors a record gave: {"s": 0}
+//   read a n       n bytes of memory from a: {"hex": bytes}
 //   go             (while an observation waits) the run goes on
 //   quit           the host ends
-// An observation, while a run goes on, is {"o": site, "a": address}; the host then answers
-// commands (reads) until `go`. It starts with {"ready": 1, "jspi": 0 or 1}, or {"fatal": why}.
+// An answer with a status other than 0 has what the run recorded too, {"w": "word,word,..."}
+// (`moddil_wasm_record`); if the engine stopped the run, the answer is {"crash": why}.
+// An observation, while a run goes on, is {"o": site, "a": address, "v": bytes} for a site
+// `load` listed, and the run goes on; for any other it is {"o": site, "a": address}, and the
+// host answers reads until `go`. It starts with {"ready": 1, "jspi": 0 or 1}, or {"fatal": why}.
 //
 // Usage: node host.cjs runtime.wasm shim.wasm
 'use strict';
@@ -85,8 +96,11 @@ if (isMainThread) {
   // sockets go on: its lines queue here, and `signal n` lines go to the run.
   let lines = null;
   let waiting = null;
-  // The program loaded, once one is.
+  // The program loaded, once one is; where its entries' results are; and the observations
+  // shown from their own bytes, each site's count of them.
   let p = null;
+  let out = 0;
+  let inPlace = new Map();
   const readAsync = () => {
     lines = [];
     let partial = pending;
@@ -150,6 +164,11 @@ if (isMainThread) {
       return false;
     };
     const observe = (site, addr) => {
+      const n = inPlace.get(site);
+      if (n !== undefined) {
+        say({ o: site, a: addr, v: hex(addr, n) });
+        return;
+      }
       say({ o: site, a: addr });
       if (!lines) {
         while (!answer(line()));
@@ -160,12 +179,17 @@ if (isMainThread) {
       })();
     };
     const log = (level, text) => fs.writeSync(2, `[${level}] ${text}\n`);
-    // The program of module `module` (its bytes in hex), laid out as `layout` says: instantiated
-    // afresh, with a memory and a table of its own.
-    const load = (layout, module) => {
-      const [pages, table, out, err, record, words, dataFrom, dataTo, siteCount, sites, strings, tasks] =
+    // Loads the program of module `module` (its bytes in hex), laid out as `layout` says:
+    // instantiated afresh, with a memory and a table of its own, its runs' hash seed `seed`
+    // and its observations `sites` shown from their own bytes.
+    const load = async (layout, seed, sites, module) => {
+      const [pages, table, result, err, record, words, dataFrom, dataTo, siteCount, siteTable, strings, tasks] =
         layout.split(',').map(Number);
-      return core.instantiate({
+      out = result;
+      inPlace = new Map(
+        sites === '-' ? [] : sites.split(',').map((s) => s.split(':').map(Number)),
+      );
+      p = await core.instantiate({
         runtime,
         shim,
         program: Buffer.from(module, 'hex'),
@@ -179,7 +203,7 @@ if (isMainThread) {
           dataFrom,
           dataTo,
           siteCount,
-          sites,
+          sites: siteTable,
           strings,
           tasks: tasks === 1,
         },
@@ -188,46 +212,60 @@ if (isMainThread) {
         // Every entry a promising call, so an observation may wait for its host (`observe`).
         promisingAlways: true,
       });
+      // The seed is the instance's, so each load starts without one.
+      if (seed !== '-') p.hashSeed(seed);
+    };
+    // Drops entry `k`'s result: the status, and how many allocations are then not freed.
+    const drop = async (k) => {
+      const s = await p.drop(k);
+      return s === 0 ? { s, n: p.live() } : { s };
+    };
+    // Runs entry `k` as `entry` does: the status, or, if it returns a result shown from its
+    // own `n` bytes, those and how its drop went.
+    const run = async (k, n, entry) => {
+      const s = await entry();
+      if (s !== 0 || n === '-') return { s };
+      const v = hex(out, n);
+      return { v, ...(await drop(k)) };
+    };
+    // Answers how a run or a drop `ending` ended: with what was recorded, unless all is well.
+    const end = async (ending) => {
+      let o;
+      try {
+        o = await ending();
+      } catch (e) {
+        say({ crash: String(e) });
+        return;
+      }
+      if (o.s !== 0) o.w = p.record().join(',');
+      say(o);
     };
     say({ ready: 1, jspi: core.jspi ? 1 : 0 });
     for (;;) {
       const l = await nextLine();
-      const [cmd, a, b] = l.split(' ');
+      const [cmd, a, b, c, d] = l.split(' ');
+      const k = Number(a);
       if (cmd === 'quit') return quit();
       if (cmd === 'load') {
-        p = await load(a, b);
+        await load(a, b, c, d);
         say({ s: 0 });
       } else if (cmd === 'read') {
         say({ hex: hex(a, b) });
-      } else if (cmd === 'live') {
-        say({ n: p.live() });
-      } else if (cmd === 'hashseed') {
-        p.hashSeed(a);
-        say({ s: 0 });
-      } else if (cmd === 'record') {
-        say({ w: p.record().join(',') });
       } else if (cmd === 'release') {
         p.release();
         say({ s: 0 });
+      } else if (cmd === 'run') {
+        await end(() => run(k, b, () => p.run(k)));
       } else if (cmd === 'main') {
-        const args = JSON.parse(l.split(' ').slice(2).join(' ') || '[]');
+        const args = JSON.parse(l.split(' ').slice(3).join(' ') || '[]');
         // Without JSPI an observation cannot wait for a promise: it reads its answers as it
         // always has, and `main` runs to its end before a line is read again.
         if (!lines && core.jspi) readAsync();
-        try {
-          say({ s: await p.runMain(Number(a), args) });
-        } catch (e) {
-          say({ crash: String(e) });
-        }
+        await end(() => run(k, b, () => p.runMain(k, args)));
+      } else if (cmd === 'drop') {
+        await end(() => drop(k));
       } else if (cmd === 'signal') {
-        p.signal(Number(a));
-      } else if (cmd === 'run' || cmd === 'drop') {
-        try {
-          const s = cmd === 'run' ? await p.run(Number(a)) : await p.drop(Number(a));
-          say({ s });
-        } catch (e) {
-          say({ crash: String(e) });
-        }
+        p.signal(k);
       } else {
         say({ fatal: 'an unknown command: ' + cmd });
       }

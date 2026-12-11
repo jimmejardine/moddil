@@ -1,7 +1,13 @@
 //! Running a compiled module in Node ([`host.cjs`](host.cjs)), as the JIT runner runs native
 //! code: each entry's result or error shown, its result dropped, its allocations counted, its
-//! trap reported where the interpreter reports it, and the values it observes shown while it
-//! waits. Values are read from the module's memory over the pipe, a page at a time.
+//! trap reported where the interpreter reports it, and the values it observes shown.
+//!
+//! A value is shown here, from its bytes in the module's memory ([`Remote`]). The host is told
+//! which values are shown from their own bytes alone (most are: numbers, and structs, enums,
+//! tuples and arrays of them), and sends those bytes with the observation, and a result's with
+//! the run's status, having dropped it and counted what is left; so a run is then one exchange.
+//! A value that points elsewhere (a `String`, a `Vec`, a borrow) is read while the host waits,
+//! a page at a time. The exchange is described at the top of [`host.cjs`](host.cjs).
 //!
 //! [`Hosts`] runs the programs: a host (a Node process, with the runtime compiled) is kept from
 //! one program's tests to the next's, each program in instances and a memory of its own. A
@@ -284,11 +290,32 @@ impl Host {
         ]
         .map(|n| n.to_string())
         .join(",");
-        self.ask(&format!("load {layout} {}", hex(&c.bytes)))?;
-        // The seed is the instance's, so each load starts without one.
-        if let Some(seed) = hash_seed {
-            self.ask(&format!("hashseed {seed}"))?;
-        }
+        let seed = hash_seed.map_or_else(|| "-".to_string(), |s| s.to_string());
+        // The observations shown from their own bytes: each one's site and how many those are.
+        let mut show = Show::new(c.items, &c.dyn_types, moddil_native::layout::WASM32_WORD);
+        let in_place: Vec<String> = c
+            .sites
+            .iter()
+            .enumerate()
+            .filter_map(|(k, site)| {
+                let n = match site {
+                    Site::Observe(_, _, ty) | Site::Part(_, Some(ty), _) => show.in_place(ty)?,
+                    // A part that was not evaluated has no value.
+                    Site::Part(_, None, _) => 0,
+                    _ => return None,
+                };
+                Some(format!("{k}:{n}"))
+            })
+            .collect();
+        let in_place = if in_place.is_empty() {
+            "-".to_string()
+        } else {
+            in_place.join(",")
+        };
+        self.ask(&format!(
+            "load {layout} {seed} {in_place} {}",
+            hex(&c.bytes)
+        ))?;
         Ok(())
     }
 
@@ -304,7 +331,7 @@ impl Host {
             .map_err(|e| Wasm::Crash(format!("the host stopped: {e}")))
     }
 
-    /// The next line the host writes.
+    /// The next line the host writes; [`Wasm::Crash`] if it says the host or the engine stopped.
     fn line(&mut self) -> Result<Line, Wasm> {
         let mut s = String::new();
         loop {
@@ -317,8 +344,8 @@ impl Host {
                 return Err(Wasm::Crash("the host stopped".to_string()));
             }
             if let Some(l) = parse(&s) {
-                if let Some(f) = l.get("fatal") {
-                    return Err(Wasm::Crash(f.str().to_string()));
+                if let Some(why) = l.get("fatal").or_else(|| l.get("crash")) {
+                    return Err(Wasm::Crash(why.str().to_string()));
                 }
                 return Ok(l);
             }
@@ -349,25 +376,57 @@ impl Drop for Host {
 /// How much of memory is read at a time.
 const PAGE: u64 = 4096;
 
-/// The module's memory, read over the pipe a page at a time while the values are there.
+/// The module's memory, as far as the host shows it: the bytes it sent of a value, and, while
+/// it waits, the rest, read over the pipe a page at a time. What it does not show reads as 0.
 struct Remote<'h> {
-    host: RefCell<&'h mut Host>,
+    /// Where the bytes the host sent are, and those bytes.
+    sent: (u64, Vec<u8>),
+    /// The host, while it answers reads.
+    host: Option<RefCell<&'h mut Host>>,
     pages: RefCell<HashMap<u64, Vec<u8>>>,
 }
 
 impl<'h> Remote<'h> {
-    fn new(host: &'h mut Host) -> Self {
-        Remote {
-            host: RefCell::new(host),
-            pages: RefCell::new(HashMap::new()),
+    /// The memory of a value at `addr`, as `line` gives it: its bytes (`v`), if the host sent
+    /// them (it then does not wait); if not, what `host` reads.
+    fn of(line: &Line, addr: u64, host: &'h mut Host) -> Self {
+        match line.get("v") {
+            Some(v) => Remote {
+                sent: (addr, unhex(v.str())),
+                host: None,
+                pages: RefCell::default(),
+            },
+            None => Remote::read_by(host),
         }
     }
 
+    /// The memory `host` reads, which waits.
+    fn read_by(host: &'h mut Host) -> Self {
+        Remote {
+            sent: (0, Vec::new()),
+            host: Some(RefCell::new(host)),
+            pages: RefCell::default(),
+        }
+    }
+
+    /// Whether the host waits while this is read.
+    fn waited_for(&self) -> bool {
+        self.host.is_some()
+    }
+
     fn byte(&self, addr: u64) -> u8 {
+        let (at, sent) = &self.sent;
+        if let Some(b) = addr
+            .checked_sub(*at)
+            .and_then(|k| sent.get(usize::try_from(k).ok()?))
+        {
+            return *b;
+        }
+        let Some(host) = &self.host else { return 0 };
         let page = addr / PAGE;
         let mut pages = self.pages.borrow_mut();
         let p = pages.entry(page).or_insert_with(|| {
-            let mut h = self.host.borrow_mut();
+            let mut h = host.borrow_mut();
             h.ask(&format!("read {} {PAGE}", page * PAGE))
                 .map(|l| unhex(l.get("hex").map_or("", Value::str)))
                 .unwrap_or_default()
@@ -394,149 +453,163 @@ impl Memory for Remote<'_> {
 /// code for an `ExitCode`), or why there is none.
 type Ran = (Vec<Observed>, Result<(String, Option<u8>), Wasm>);
 
-/// Runs entry `k` of `c` in `host`, as the JIT runs one.
-fn run_entry(c: &Compiled<'_>, host: &mut Host, k: usize) -> Ran {
-    run_command(c, host, k, &format!("run {k}"))
-}
-
-/// Runs entry `k` with host command `cmd`: as [`run_entry`].
-fn run_command(c: &Compiled<'_>, host: &mut Host, k: usize, cmd: &str) -> Ran {
+/// Runs entry `k` of `c` in `host`, as the JIT runs one: as `main`, with the OS and the
+/// program's arguments `main` (a JSON array), if there are any.
+fn run_entry(c: &Compiled<'_>, host: &mut Host, k: usize, main: Option<&str>) -> Ran {
     let mut show = Show::new(c.items, &c.dyn_types, moddil_native::layout::WASM32_WORD);
     let mut observed = Vec::new();
     let mut parts: Vec<(TextRange, Option<String>)> = Vec::new();
     let entry = &c.entries[k];
-    let status = match (|| -> Result<i64, Wasm> {
-        host.send(cmd)?;
-        loop {
+    // A result shown from its own bytes comes with the status, dropped; any other is read,
+    // and then dropped.
+    let result = show
+        .in_place(&entry.ret)
+        .map_or_else(|| "-".to_string(), |n| n.to_string());
+    let cmd = match main {
+        None => format!("run {k} {result}"),
+        Some(args) => format!("main {k} {result} {args}"),
+    };
+    let ended = (|| -> Result<Ended, Wasm> {
+        host.send(&cmd)?;
+        let mut end = loop {
             let l = host.line()?;
-            if let Some(site) = l.get("o") {
-                let addr = l.get("a").map_or(0, Value::num) as u64;
-                let mem = Remote::new(host);
-                match c.sites.get(site.num() as usize) {
-                    Some(Site::Observe(file, range, ty)) => {
-                        let text = show.render(&mem, ty, addr);
-                        observed.push((*file, *range, text));
-                    }
-                    Some(Site::Part(range, ty, first)) => {
-                        if *first {
-                            parts.clear();
-                        }
-                        let text = ty.as_ref().map(|t| show.render(&mem, t, addr));
-                        parts.push((*range, text));
-                    }
-                    _ => {}
+            let Some(site) = l.get("o") else { break l };
+            let addr = l.get("a").map_or(0, Value::num) as u64;
+            let mem = Remote::of(&l, addr, host);
+            match c.sites.get(site.num() as usize) {
+                Some(Site::Observe(file, range, ty)) => {
+                    let text = show.render(&mem, ty, addr);
+                    observed.push((*file, *range, text));
                 }
-                drop(mem);
-                host.send("go")?;
-            } else if let Some(cr) = l.get("crash") {
-                return Err(Wasm::Crash(cr.str().to_string()));
-            } else {
-                return Ok(l.get("s").map_or(-1, Value::num));
+                Some(Site::Part(range, ty, first)) => {
+                    if *first {
+                        parts.clear();
+                    }
+                    let text = ty.as_ref().map(|t| show.render(&mem, t, addr));
+                    parts.push((*range, text));
+                }
+                _ => {}
             }
+            let waited = mem.waited_for();
+            drop(mem);
+            if waited {
+                host.send("go")?;
+            }
+        };
+        let status = |l: &Line| l.get("s").map_or(-1, Value::num);
+        let out = u64::from(c.layout.out);
+        let mut shown = None;
+        if end.contains_key("v") || status(&end) == 0 {
+            // It returned: its result is shown, and dropped once it is.
+            let mem = Remote::of(&end, out, host);
+            let text = show.render(&mem, &entry.ret, out);
+            let exit = show.exit_code(&mem, &entry.ret, out);
+            let waited = mem.waited_for();
+            drop(mem);
+            if waited {
+                end = host.ask(&format!("drop {k}"))?;
+            }
+            shown = Some((text, exit));
         }
-    })() {
-        Ok(s) => s,
+        let error = (status(&end) == 2).then(|| {
+            let mem = Remote::read_by(host);
+            show.error(&mem, &entry.errors, u64::from(c.layout.err))
+        });
+        let record = record(end.get("w").map_or("", Value::str));
+        // The errors suppressed with an error that left the run, shown from the module's
+        // memory while they are still there, then let go (`err.suppressed.1`).
+        let suppressed: Vec<String> = {
+            let mem = Remote::read_by(host);
+            record
+                .suppressed
+                .iter()
+                .map(|&(adt, at)| {
+                    moddil_native::backend::show_error(c.items, &mut show, &mem, adt, at as usize)
+                })
+                .collect()
+        };
+        if !suppressed.is_empty() {
+            host.ask("release")?;
+        }
+        Ok(Ended {
+            status: status(&end),
+            shown,
+            leaked: end.get("n").map_or(0, Value::num),
+            error,
+            record,
+            suppressed,
+        })
+    })();
+    let end = match ended {
+        Ok(end) => end,
         Err(e) => return (observed, Err(e)),
     };
-    let out = u64::from(c.layout.out);
-    let text = {
-        let mem = Remote::new(host);
-        match status {
-            0 => Some(show.render(&mem, &entry.ret, out)),
-            2 => Some(show.error(&mem, &entry.errors, u64::from(c.layout.err))),
-            _ => None,
-        }
-    };
-    let exit = if status == 0 {
-        let mem = Remote::new(host);
-        show.exit_code(&mem, &entry.ret, out)
-    } else {
-        None
-    };
-    // Once shown, the result is dropped; then a run that returned has freed everything.
-    let mut status = status;
-    let mut leaked = 0;
-    let after = (|| -> Result<(), Wasm> {
-        if status == 0 {
-            let l = host.ask(&format!("drop {k}"))?;
-            if let Some(cr) = l.get("crash") {
-                return Err(Wasm::Crash(cr.str().to_string()));
-            }
-            status = l.get("s").map_or(-1, Value::num);
-            if status == 0 {
-                leaked = host.ask("live")?.get("n").map_or(0, Value::num);
-            }
-        }
-        Ok(())
-    })();
-    if let Err(e) = after {
-        return (observed, Err(e));
-    }
-    let result = match text {
-        Some(_) if status == 0 && leaked != 0 => Err(Wasm::Leak(leaked)),
-        Some(t) if status == 0 => Ok((t, exit)),
-        _ => match record(host).and_then(|(trap, failed, trace, suppressed)| {
-            // The errors suppressed with an error that left the run, shown from the module's
-            // memory while they are still there, then let go (`err.suppressed.1`).
-            let shown: Vec<String> = {
-                let mem = Remote::new(host);
-                let mut show = Show::new(c.items, &c.dyn_types, moddil_native::layout::WASM32_WORD);
-                suppressed
-                    .iter()
-                    .map(|&(adt, at)| {
-                        moddil_native::backend::show_error(
-                            c.items,
-                            &mut show,
-                            &mem,
-                            adt,
-                            at as usize,
-                        )
-                    })
-                    .collect()
-            };
-            host.ask("release")?;
-            Ok((trap, failed, trace, shown))
-        }) {
-            Err(e) => Err(e),
-            Ok((trap, failed, trace, suppressed)) => match (status, failed, trap) {
-                (2, Some(f), _) => match (c.sites.get(f as usize), text) {
-                    (Some(Site::Fail(file, range)), Some(t)) => Err(Wasm::Failed(
-                        *file,
-                        *range,
-                        t,
-                        moddil_native::backend::trace_steps(&c.sites, &trace),
-                        suppressed,
-                    )),
-                    _ => Err(Wasm::Unsupported("an error without a site".to_string())),
-                },
-                (_, _, Some(t)) => Err(trap_of(&c.sites, &t, parts)),
-                _ => Err(Wasm::Crash(format!(
-                    "a run that ended with status {status}"
-                ))),
+    let result = match (end.status, end.shown, end.error, end.record) {
+        // A run that returned has freed everything, once its result is dropped.
+        (0, Some(_), _, _) if end.leaked != 0 => Err(Wasm::Leak(end.leaked)),
+        (0, Some(shown), _, _) => Ok(shown),
+        (
+            2,
+            _,
+            Some(error),
+            Record {
+                failed: Some(f),
+                trace,
+                ..
             },
+        ) => match c.sites.get(f as usize) {
+            Some(Site::Fail(file, range)) => Err(Wasm::Failed(
+                *file,
+                *range,
+                error,
+                moddil_native::backend::trace_steps(&c.sites, &trace),
+                end.suppressed,
+            )),
+            _ => Err(Wasm::Unsupported("an error without a site".to_string())),
         },
+        (_, _, _, Record { trap: Some(t), .. }) => Err(trap_of(&c.sites, &t, parts)),
+        (status, ..) => Err(Wasm::Crash(format!(
+            "a run that ended with status {status}"
+        ))),
     };
     (observed, result)
 }
 
-/// What a run recorded: its trap, the last `fail`'s site, its error's trace, and the types of
-/// the errors suppressed with it.
-type Record = (
-    Option<moddil_rt::Trapped>,
-    Option<u32>,
-    Vec<(u32, Option<String>)>,
-    Vec<(u32, u32)>,
-);
+/// How a run ended, with its result dropped if it gave one.
+struct Ended {
+    /// The run's status, or, if it returned, its result's drop's.
+    status: i64,
+    /// Its result as Moddil source, and the exit code if it is an `ExitCode`: if it returned.
+    shown: Option<(String, Option<u8>)>,
+    /// How many allocations are not freed, if the result was dropped.
+    leaked: i64,
+    /// The error that left it, as Moddil source: with status 2.
+    error: Option<String>,
+    /// What it recorded: with a status other than 0.
+    record: Record,
+    /// The errors suppressed with the one that left it, as Moddil source.
+    suppressed: Vec<String>,
+}
 
-/// What the run recorded.
-fn record(host: &mut Host) -> Result<Record, Wasm> {
-    let l = host.ask("record")?;
-    let w: Vec<u32> = l
-        .get("w")
-        .map_or("", Value::str)
-        .split(',')
-        .filter_map(|x| x.parse().ok())
-        .collect();
+/// What a run recorded.
+#[derive(Default)]
+struct Record {
+    trap: Option<moddil_rt::Trapped>,
+    /// The last `fail`'s site.
+    failed: Option<u32>,
+    /// Its error's trace: each step's site and note.
+    trace: Vec<(u32, Option<String>)>,
+    /// The errors suppressed with it: each one's type and where its value is.
+    suppressed: Vec<(u32, u32)>,
+}
+
+/// What a run recorded, from the record's words as the host writes them (`moddil_wasm_record`):
+/// nothing, from none.
+fn record(words: &str) -> Record {
+    let w: Vec<u32> = words.split(',').filter_map(|x| x.parse().ok()).collect();
+    if w.is_empty() {
+        return Record::default();
+    }
     let at = |k: usize| w.get(k).copied().unwrap_or(0);
     let trap = (at(0) == 1).then(|| moddil_rt::Trapped {
         site: at(1),
@@ -569,7 +642,12 @@ fn record(host: &mut Host) -> Result<Record, Wasm> {
     let suppressed = (0..at(u) as usize)
         .map(|j| (at(u + 1 + 2 * j), at(u + 2 + 2 * j)))
         .collect();
-    Ok((trap, failed, trace, suppressed))
+    Record {
+        trap,
+        failed,
+        trace,
+        suppressed,
+    }
 }
 
 /// The trap as the interpreter reports it, with a failed `assert`'s parts if it is reported
@@ -684,11 +762,7 @@ impl Hosts {
                 Some(h) => h,
                 None => host.insert(self.start(&c, seed)?),
             };
-            let (observed, result) = if os {
-                run_command(&c, h, k, &format!("main {k} []"))
-            } else {
-                run_entry(&c, h, k)
-            };
+            let (observed, result) = run_entry(&c, h, k, os.then_some("[]"));
             // A crash leaves the host in no state to go on.
             if matches!(result, Err(Wasm::Crash(_))) {
                 host = None;
@@ -737,6 +811,6 @@ impl Hosts {
             .iter()
             .map(|a| format!("\"{}\"", a.replace('\\', "\\\\").replace('"', "\\\"")))
             .collect();
-        run_command(&c, &mut host, 0, &format!("main 0 [{}]", json.join(","))).1
+        run_entry(&c, &mut host, 0, Some(&format!("[{}]", json.join(",")))).1
     }
 }

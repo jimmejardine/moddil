@@ -299,6 +299,31 @@ impl Types {
         }
     }
 
+    /// Whether showing a value of type `ty` reads the value's own bytes only: it holds no
+    /// pointer the showing follows.
+    pub fn in_place(&self, ty: u32) -> bool {
+        match self.nodes.get(ty as usize) {
+            None
+            | Some(
+                Node::Unit
+                | Node::Int
+                | Node::Bool
+                | Node::Char
+                | Node::Num { .. }
+                | Node::Opaque(_),
+            ) => true,
+            Some(Node::Ref { .. } | Node::Buf { .. } | Node::Vec { .. } | Node::String { .. }) => {
+                false
+            }
+            Some(Node::Tuple(fs)) => fs.iter().all(|(_, t)| self.in_place(*t)),
+            Some(Node::Array { elem, .. }) => self.in_place(*elem),
+            Some(Node::Adt { variants, .. }) => variants
+                .iter()
+                .all(|v| v.parts.iter().all(|(_, t)| self.in_place(*t))),
+            Some(Node::Errors { members, .. }) => members.iter().all(|(_, t)| self.in_place(*t)),
+        }
+    }
+
     /// `n` elements of type `elem` from `q`, `stride` apart, as a list.
     fn list(&self, mem: &dyn Memory, elem: u32, q: u64, stride: u32, n: u32) -> String {
         let xs: Vec<String> = (0..n)
@@ -679,5 +704,26 @@ mod tests {
         let mut mem = (-3i64).to_le_bytes().to_vec();
         mem.push(1);
         assert_eq!(back.render(&Bytes(mem), 0, 0), "P { x: -3, ok: true }");
+    }
+
+    #[test]
+    fn a_value_is_in_place_unless_a_part_of_it_points_elsewhere() {
+        let types = Types {
+            nodes: vec![
+                Node::Tuple(vec![(0, 1), (8, 2)]),
+                Node::Int,
+                Node::Array {
+                    elem: 1,
+                    stride: 8,
+                    len: 2,
+                },
+                Node::Tuple(vec![(0, 1), (8, 4)]),
+                Node::Buf { elem: 1, stride: 8 },
+            ],
+            dyns: vec![],
+            word: 8,
+        };
+        assert!(types.in_place(0));
+        assert!(!types.in_place(3));
     }
 }
