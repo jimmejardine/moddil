@@ -138,7 +138,7 @@ fn open_socket() -> Socket with Net {
 - **Every branch is type-checked, whatever the target**, so platform code cannot rot unnoticed;
   only the branch for the target being built is compiled
   ([`reference/2027/comptime.md`: comptime.target.1](../reference/2027/comptime.md)). Native code
-  and the interpreters are built for the host, `--wasm` for `Os::Browser` and `Arch::Wasm32`.
+  and the interpreter are built for the host, `--wasm` for `Os::Browser` and `Arch::Wasm32`.
 - Test-only code is written as attached tests ([`docs.md`](docs.md)), not
   `#[cfg(test)]` modules.
 - **Platform-specific dependencies use the same predicate.** The manifest declares them

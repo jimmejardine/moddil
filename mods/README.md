@@ -1,6 +1,6 @@
 # Standard mods
 
-The **standard mods**, written in Moddil: `core-*`, `collections`, `text`, `net`, `serde` and the
+The **standard mods**, written in Moddil: `collections`, `text`, `net`, `serde` and the
 rest of the catalogue ([`specs/stdlib.md`](../specs/stdlib.md)).
 
 **Status:** M2 slices M2c to M2e: the mods the tour and Mandelbulb flight reach, each with its tests in its own `tests/`

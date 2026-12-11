@@ -14,7 +14,9 @@ Ctrl-C, stops it gracefully:
 ```
 curl -i -X POST --data '{"url": "https://moddil.com"}' http://127.0.0.1:8080/links
 curl -i http://127.0.0.1:8080/<code>
-``` Where the code had to differ from the tour as first written, the gaps table in
+```
+
+Where the code had to differ from the tour as first written, the gaps table in
 [`specs/tour.md`](../../specs/tour.md#gaps-the-tour-exposed) says why.
 
 ## Layout

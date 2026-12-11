@@ -198,7 +198,7 @@ Scheduling is a core **effect**; runtimes are mods that provide handlers ([R2](r
 | Priorities, real time | Priority lives on executors only (OS thread priority per pool); tasks within an executor are scheduled fairly, so latency-critical work gets its own executor. Moddil's `Mutex` uses priority inheritance across executors where the OS supports it. Guarantees of `pinned`: [`performance.md`: Real-time guarantees](performance.md#real-time-guarantees). |
 
 **As built (November 2026):** the runtime is the single deterministic scheduler: one task runs at
-a time, in the interpreters' order. Natively each task is an OS thread that waits for the baton
+a time, in the interpreter's order. Natively each task is an OS thread that waits for the baton
 (`crates/rt`), and on WASM a JSPI call. The stackful coroutines on M:N workers described above
 come with the parallel runtime (P38 in [`roadmap.md`: On the horizon](roadmap.md#on-the-horizon)).
 

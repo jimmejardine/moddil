@@ -144,7 +144,7 @@ and `--seeds n` with each seed up to `n`, naming one a test fails with. `with Ru
 runtime::cpus::parallel(&cpus)` (or, natively, `--runtime parallel`) runs them under the
 **parallel runtime**: as many at once as the machine has cores, so the order they run in, and
 what depends on it, may differ from run to run, and the tasks share only what sync cells hold.
-The interpreters and WASM run its tasks one at a time, in an order it may also take.
+The interpreter and WASM run its tasks one at a time, in an order it may also take.
 
 **task.executor.1** An `Executor` is where tasks run: a pool of threads with a priority, which
 `main` makes from the `Cpus` root capability with `moddil/runtime`'s `pool`, `pinned`, `blocking`

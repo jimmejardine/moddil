@@ -64,10 +64,11 @@ mods/         the standard mods, written in Moddil
 tour/         the dogfood tour, the tour/shorty mod
 examples/     the reference examples as programs: Mandelbulb, an FM synthesizer, zlib, a C ABI,
               a Python module
-editors/      editor support: the tree-sitter grammar
+editors/      editor support: the tree-sitter grammar and the VS Code extension
 model/        the Lean model of the core
 bootstrap/    reserved for after self-hosting
-tools/        helper scripts: the CI script, the spec link checker and the grammar check
+tools/        helper scripts: the CI script, the spec link checker, the grammar check, and
+              the generators of the time zone and grapheme data
 ```
 
 The full layout, including the directories that fill up during M0, is in
@@ -122,7 +123,9 @@ moddil build     compiles fn main() into an executable (--release: a release bui
 moddil lsp       the language server, for an editor
 ```
 
-See [`crates/README.md`](crates/README.md) for more.
+The rest (`fetch`, `lock`, `audit`, `contracts`, `doc`, `explain`) are listed in
+[`crates/moddil/README.md`](crates/moddil/README.md); see [`crates/README.md`](crates/README.md)
+for the crates.
 
 ## Licence
 

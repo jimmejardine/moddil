@@ -112,7 +112,7 @@ problem, which is exactly the supply-chain concern of [Package management and su
     error pointer says), and 3 unwinding.
   - **Unwinding:** a cancelled task, or one that traps in an isolated scope, unwinds with status
     3. Each frame runs the MIR's cleanup code for the point it is at, then returns 3 to its
-    caller, so destructors run as the interpreters run them.
+    caller, so destructors run as the interpreter runs them.
 - **`moddil build`.** The same lowering writes an object file with
   `cranelift-object`.
   - **Linking:** the object is linked with `moddil-rt-main`, the runtime as a static library,
@@ -193,9 +193,12 @@ moddil/
 │  ├─ sema/               names, types, effects; the typed HIR (split as it grows)
 │  ├─ mir/                the MIR, its phases and ownership checking (mir.md)
 │  ├─ interp/             the MIR interpreter
+│  ├─ native/, wasm/      the backends: Cranelift, and its IR as WebAssembly
+│  ├─ rt/, sched/, os/    the runtime compiled code calls
 │  ├─ conformance/        the conformance runner (// =>, //~ E…, //~ trap)
-│  └─ moddil/             the `moddil` command
-├─ mods/                  standard mods written in Moddil: core-*, collections, text, …
+│  ├─ moddil/             the `moddil` command
+│  └─ …                   the rest, one line each in crates/README.md
+├─ mods/                  standard mods written in Moddil: collections, text, net, …
 ├─ tour/shorty/           the dogfood tour, from M0 (tour.md)
 ├─ examples/              the reference examples as programs, from M3
 ├─ model/                 the Lean core model, from slice S5
@@ -210,7 +213,7 @@ moddil/
 - **Standard mods release independently anyway.** Each is released with a path-prefixed tag
   (`mods/net/v0.3.1`) and reached through a vanity name (`moddil.com/net`)
   ([`packages-and-supply-chain.md`: Versions and majors](packages-and-supply-chain.md#versions-and-majors));
-  only `mods/core-*` ships inside the toolchain ([`stdlib.md`: Distribution and versioning](stdlib.md#distribution-and-versioning)).
+  only the prelude and the `core` mod (`reference/2027/`) ship inside the toolchain ([`stdlib.md`: Distribution and versioning](stdlib.md#distribution-and-versioning)).
 - **Crates** are published as `moddil-<name>`. They start coarse and split as they grow (`sema` into
   names, types and effects), following the many-small-crates rule in
   [Stage 0 language: Rust](#stage-0-language-rust).

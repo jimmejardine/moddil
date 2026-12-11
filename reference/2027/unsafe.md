@@ -57,7 +57,7 @@ operations on a value behind a raw pointer, each with an `Ordering` (`Relaxed`, 
 if it was the one expected and was replaced, `Err` with it if not) and `fetch_add` (overflow
 traps). On a value of a number type other than a float, `bool`, `char` or a pointer, each is atomic
 and sequentially consistent, as strong as any `Ordering` asks; on other values it is as written in
-the source, over plain reads and writes. Code that runs on one thread (WASM, the interpreters) needs
+the source, over plain reads and writes. Code that runs on one thread (WASM, the interpreter) needs
 nothing more, as one task runs at a time there.
 
 ## Diagnostics
