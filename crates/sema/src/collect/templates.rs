@@ -25,18 +25,13 @@ pub(super) fn is_deriver(node: &SyntaxNode) -> bool {
 
 /// The name `#[derive_by(f)]` on trait `node` gives, and where it is.
 pub(super) fn derive_by_attr(node: &SyntaxNode) -> Option<(String, TextRange)> {
-    for attr in node.children().filter(|c| c.kind() == K::OUTER_ATTR) {
-        let Some(a) = ast::Attr::first_in(&attr).filter(|a| a.is("derive_by")) else {
-            continue;
-        };
-        let name = a
-            .input()
-            .and_then(|i| i.child_tokens().find(|t| t.kind() == K::IDENT))
-            .map(|t| t.text().to_string())
-            .unwrap_or_default();
-        return Some((name, attr.text_range()));
-    }
-    None
+    let a = ast::attrs(node).into_iter().find(|a| a.is("derive_by"))?;
+    let name = a
+        .input()
+        .and_then(|i| i.child_tokens().find(|t| t.kind() == K::IDENT))
+        .map(|t| t.text().to_string())
+        .unwrap_or_default();
+    Some((name, a.syntax().text_range()))
 }
 
 /// The name of a derive function's parameter (`t`).
@@ -87,15 +82,13 @@ impl Collector<'_> {
     /// module, and its template implements the trait. Any other attribute waits.
     pub(super) fn derive_by(&mut self, i: usize, src: Src, node: &SyntaxNode) {
         let mut ds = Vec::new();
-        for attr in node
-            .children()
-            .filter(|c| c.kind() == K::OUTER_ATTR && !crate::is_doc(c))
-        {
-            let is_derive_by =
-                ast::Attr::first_in(&attr).is_some_and(|a| a.is("derive_by") || a.is("placement"));
+        for attr in ast::attrs(node) {
             // `#[placement(…)]` is read with the trait (`dist.placement.1`).
-            if !is_derive_by {
-                ds.push(Diagnostic::unsupported(attr.text_range(), "this attribute"));
+            if !attr.is("derive_by") && !attr.is("placement") {
+                ds.push(Diagnostic::unsupported(
+                    attr.syntax().text_range(),
+                    "this attribute",
+                ));
             }
         }
         if let Some((name, range)) = derive_by_attr(node) {

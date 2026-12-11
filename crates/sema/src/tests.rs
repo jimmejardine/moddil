@@ -142,6 +142,46 @@ fn the_prelude_and_its_derives_check_cleanly() {
     }
 }
 
+/// Each attribute of a list is read (`attr.list.1`): one not supported is reported wherever it
+/// is in its list, and the ones beside it hold.
+#[test]
+fn every_attribute_of_a_list_is_read() {
+    err(
+        "#[track_caller, nonsense]\nfn f() -> int { 1 }",
+        &[("I0001", 1)],
+    );
+    err(
+        "#[derive(Clone), nonsense]\nstruct S { n: int }",
+        &[("I0001", 1)],
+    );
+    err(
+        "struct S {\n#[default, nonsense]\nn: int }",
+        &[("I0001", 2)],
+    );
+    err(
+        "#[derive_by(f), nonsense]\ntrait T {}",
+        &[("E1006", 1), ("I0001", 1)],
+    );
+    // The variant is the enum's default, though another attribute comes first.
+    err(
+        "#[derive(Default)]\nenum E { A,\n#[nonsense, default]\nB }",
+        &[("I0001", 3)],
+    );
+    err(
+        "trait T { fn t(&self) -> int; }\n#[bounded, derive_for(i8)]\nconst fn f(t: type) -> Impl<T> { impl T for t { fn t(&self) -> int { 1 } } }",
+        &[("I0001", 2)],
+    );
+    // A file's own: `component` is read after an attribute that is not supported.
+    err(
+        "#![nonsense, component(cloud)]\nfn f() {}",
+        &[("I0001", 1), ("E0706", 1)],
+    );
+    err(
+        "fn f() -> int {\n#[fuel(10), nonsense]\nlet n = 1; n }",
+        &[("I0001", 2)],
+    );
+}
+
 #[test]
 fn beyond_s0_is_not_supported_yet() {
     err("fn f() -> (impl Clone, int) { (1, 2) }", &[("I0001", 1)]);

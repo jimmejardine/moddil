@@ -1,5 +1,10 @@
 # Attributes
 
+**attr.list.1** One `#[…]` may hold several attributes, separated by commas: `#[a, b]` before an
+item means what `#[a]` and then `#[b]` before it do, and so does `#![a, b]` in a file. Each
+attribute of a list is read where a `#[…]` of its own would be, and a problem with one is
+reported at that attribute.
+
 ```rust
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Version { major: int, minor: int }

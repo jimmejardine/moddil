@@ -532,6 +532,15 @@ impl Collector<'_> {
         }
     }
 
+    /// The module the top-level `node` of source `src` is in.
+    fn module_of(&self, src: Src, node: &SyntaxNode) -> u32 {
+        match src {
+            Src::Prelude => self.prelude_module_at(node.text_range().start as usize),
+            Src::File(f) => self.file_modules[f as usize],
+            Src::Derived => self.derived_module(node),
+        }
+    }
+
     fn run(&mut self, sources: &[(Src, SyntaxNode)]) {
         let mut nodes = Nodes::default();
         for (src, root) in sources {
@@ -569,12 +578,24 @@ impl Collector<'_> {
                         .push((*f, self.file_modules[*f as usize], t, Some(name)));
                 }
             }
+            for attr in ast::inner_attrs(root) {
+                let module = self.module_of(*src, attr.syntax());
+                // `#![component(server)]`: the module is a component (`dist.component.1`).
+                if attr.is("component") {
+                    self.component_attr(*src, module, &attr);
+                } else {
+                    self.reporter.report(
+                        *src,
+                        None,
+                        vec![Diagnostic::unsupported(
+                            attr.syntax().text_range(),
+                            "an attribute",
+                        )],
+                    );
+                }
+            }
             for node in root.children() {
-                let module = match src {
-                    Src::Prelude => self.prelude_module_at(node.text_range().start as usize),
-                    Src::File(f) => self.file_modules[*f as usize],
-                    Src::Derived => self.derived_module(&node),
-                };
+                let module = self.module_of(*src, &node);
                 match node.kind() {
                     K::STRUCT_ITEM | K::ENUM_ITEM | K::VIEW_ITEM => {
                         nodes.adts.push((*src, module, node));
@@ -625,19 +646,8 @@ impl Collector<'_> {
                              `src/a/b.moddil` is the module `a::b`",
                         )],
                     ),
-                    K::INNER_ATTR if crate::is_doc(&node) => {}
-                    // `#![component(server)]`: the module is a component (`dist.component.1`).
-                    K::INNER_ATTR
-                        if ast::Attr::first_in(&node).is_some_and(|a| a.is("component")) =>
-                    {
-                        self.component_attr(*src, module, &node);
-                    }
-                    K::INNER_ATTR => self.reporter.report(
-                        *src,
-                        None,
-                        vec![Diagnostic::unsupported(node.text_range(), "an attribute")],
-                    ),
-                    K::ERROR => {}
+                    // The file's own attributes are read above; a doc comment has none.
+                    K::INNER_ATTR | K::ERROR => {}
                     _ => self.reporter.report(
                         *src,
                         None,
@@ -1114,11 +1124,10 @@ impl Collector<'_> {
     }
 }
 
-/// The names the input of attribute node `attr` (an `OUTER_ATTR` or `INNER_ATTR`) lists:
-/// `server, worker` for `#[placement(server, worker)]`, each with where it is.
-fn attr_names(attr: &SyntaxNode) -> Vec<(String, TextRange)> {
-    ast::Attr::first_in(attr)
-        .and_then(|a| a.input())
+/// The names the input of `attr` lists: `server, worker` for `placement(server, worker)`, each
+/// with where it is.
+fn attr_names(attr: &ast::Attr) -> Vec<(String, TextRange)> {
+    attr.input()
         .map(|i| {
             i.descendants()
                 .into_iter()
@@ -1132,8 +1141,9 @@ fn attr_names(attr: &SyntaxNode) -> Vec<(String, TextRange)> {
 
 impl Collector<'_> {
     /// `#![component(placement)]` on module `module`'s file (`dist.component.1`).
-    fn component_attr(&mut self, src: Src, module: u32, node: &SyntaxNode) {
-        let names = attr_names(node);
+    fn component_attr(&mut self, src: Src, module: u32, attr: &ast::Attr) {
+        let names = attr_names(attr);
+        let at = attr.syntax().text_range();
         let mut ds = Vec::new();
         match names.as_slice() {
             [(name, range)] => match crate::items::Placement::named(name) {
@@ -1142,7 +1152,7 @@ impl Collector<'_> {
                 }
                 Some(_) => ds.push(Diagnostic::error(
                     Code::E0706,
-                    node.text_range(),
+                    at,
                     "a module is one component: `#![component(…)]` is written once",
                 )),
                 None => ds.push(Diagnostic::error(
@@ -1156,7 +1166,7 @@ impl Collector<'_> {
             },
             _ => ds.push(Diagnostic::error(
                 Code::E0706,
-                node.text_range(),
+                at,
                 "a component has one placement: `#![component(server)]`",
             )),
         }
@@ -1168,10 +1178,8 @@ impl Collector<'_> {
     fn placement_attr(&mut self, src: Src, node: &SyntaxNode) -> Vec<crate::items::Placement> {
         let mut out = Vec::new();
         let mut ds = Vec::new();
-        for attr in node.children().filter(|c| {
-            c.kind() == K::OUTER_ATTR && ast::Attr::first_in(c).is_some_and(|a| a.is("placement"))
-        }) {
-            for (name, range) in attr_names(&attr) {
+        for attr in ast::attrs(node).iter().filter(|a| a.is("placement")) {
+            for (name, range) in attr_names(attr) {
                 match crate::items::Placement::named(&name) {
                     Some(p) if !out.contains(&p) => out.push(p),
                     Some(_) => {}

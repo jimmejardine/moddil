@@ -661,18 +661,21 @@ impl Lowerer<'_> {
     /// of what it holds may take. Any other attribute is not supported here.
     fn fuel_attr(&mut self, node: &SyntaxNode) -> Option<u64> {
         let mut fuel = None;
-        for attr in node
-            .children()
-            .filter(|c| c.kind() == K::OUTER_ATTR && !crate::is_doc(c))
-        {
-            let text = attr.text().to_string();
-            let n = text
-                .strip_prefix("#[fuel(")
-                .and_then(|t| t.strip_suffix(")]"))
-                .and_then(|t| t.trim().replace('_', "").parse::<u64>().ok());
+        for attr in ast::attrs(node) {
+            let n = attr
+                .input()
+                .filter(|_| attr.is("fuel"))
+                .map(|i| i.text().to_string())
+                .and_then(|t| {
+                    let n = t.trim().strip_prefix('(')?.strip_suffix(')')?;
+                    n.trim().replace('_', "").parse::<u64>().ok()
+                });
             match n {
                 Some(n) => fuel = Some(n),
-                None => self.error(Diagnostic::unsupported(attr.text_range(), "an attribute")),
+                None => self.error(Diagnostic::unsupported(
+                    attr.syntax().text_range(),
+                    "an attribute",
+                )),
             }
         }
         fuel

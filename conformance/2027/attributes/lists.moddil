@@ -1,0 +1,112 @@
+// covers: attr.list.1
+
+// Calls `inner` twice.
+fn twice<A: Clone>(f: &FnInfo, args: A, inner: impl Fn(A) -> int) -> int {
+    inner(args.clone()) + inner(args)
+}
+
+/// Names the fields marked `#[default]`.
+#[placement(server, worker), derive_by(defaults)]
+trait Defaults {
+    fn defaults() -> String;
+}
+
+const fn defaults(t: type) -> Impl<Defaults> {
+    impl Defaults for t {
+        fn defaults() -> String {
+            let mut out = String::new();
+            inline for f in fields(t) {
+                if const f.is_default() {
+                    out.push_str(f.name);
+                    out.push_str(";");
+                }
+            }
+            out
+        }
+    }
+}
+
+#[derive(Clone, Copy), repr(packed), derive(PartialEq, Debug)]
+struct Flags {
+    kind: u3,
+    on: bool,
+}
+
+#[derive(Debug), derive(Defaults)]
+struct Order {
+    id: int,
+    #[deprecated, default]
+    count: int,
+}
+
+#[bounded, track_caller]
+fn positive(n: int) -> int {
+    assert(n > 0);
+    n
+}
+
+#[track_caller, bounded, around(twice)]
+fn add(a: int, b: int) -> int {
+    a + b
+}
+
+struct Parts {
+    n: int,
+}
+
+#[bounded, tag]
+const fn parts(parts: &[&str]) -> Parts {
+    Parts { n: parts.len() }
+}
+
+impl Parts {
+    fn bind(self, args: (int, int)) -> int {
+        self.n + args.0 + args.1
+    }
+}
+
+struct Inbox {
+    incoming: Receiver<int>,
+}
+
+#[bounded, selectable]
+fn next(i: &Inbox) -> int with suspend {
+    i.incoming.recv().unwrap_or(-1) * 10
+}
+
+test "each derive of a list is derived, and its repr is read" {
+    let f = Flags { kind: 5, on: true };
+    let g = f;
+    f == g  // => true
+    ;
+    fmt"{g:?}"  // => "Flags { kind: 5, on: true }"
+    ;
+    f.to_bits()  // => 13
+}
+
+test "a trait's derive function is named second, a field's mark too" {
+    Order::defaults()  // => "count;"
+}
+
+test "a function is tracked when the list's second says so" {
+    positive(2)  // => 2
+    ;
+    positive(-1);  //~ trap
+}
+
+test "a wrapper last in a list wraps" {
+    add(1, 2)  // => 6
+}
+
+test "a tag last in a list is a tag" {
+    parts"{1} and {2}"  // => 6
+}
+
+test "a selectable function last in a list is waited on" {
+    let (tx, rx) = channel(4);
+    let i = Inbox { incoming: rx };
+    tx.send(7)?;
+    select {
+        n = next(&i) => n,
+    }  // => 70
+}

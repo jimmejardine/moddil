@@ -36,20 +36,13 @@ pub struct ComponentCode {
 /// Whether the module of file `root` is a component: where its `#![component(…)]` is, and
 /// whether it is a `client`, which no other component calls.
 fn component_attr(root: &SyntaxNode) -> Option<(TextRange, bool)> {
-    let attr = root
-        .children()
-        .filter(|c| c.kind() == K::INNER_ATTR)
-        .find(|a| {
-            a.child(K::ATTR)
-                .and_then(|x| x.child(K::PATH))
-                .and_then(ast::Path::cast)
-                .is_some_and(|p| p.segments() == ["component"])
-        })?;
+    let attr = ast::inner_attrs(root)
+        .into_iter()
+        .find(|a| a.is("component"))?;
     let client = attr
-        .child(K::ATTR)
-        .and_then(|x| x.child(K::ATTR_INPUT))
+        .input()
         .is_some_and(|i| i.text().to_string().contains("client"));
-    Some((attr.text_range(), client))
+    Some((attr.syntax().text_range(), client))
 }
 
 /// The operations of a component's module: its `pub fn`s with bodies and plain parameters.
@@ -93,13 +86,7 @@ fn operations(root: &SyntaxNode) -> Vec<Operation> {
             .child(K::EFFECT_CLAUSE)
             .map(|c| fail_types(&c.text().to_string()))
             .unwrap_or_default();
-        let idempotent = node.children().any(|a| {
-            a.kind() == K::OUTER_ATTR
-                && a.child(K::ATTR)
-                    .and_then(|x| x.child(K::PATH))
-                    .and_then(ast::Path::cast)
-                    .is_some_and(|p| p.segments() == ["idempotent"])
-        });
+        let idempotent = ast::attrs(node).iter().any(|a| a.is("idempotent"));
         out.push(Operation {
             name,
             params,

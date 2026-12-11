@@ -130,11 +130,13 @@ impl Collector<'_> {
                 .flat_map(|l| l.children().collect::<Vec<_>>())
                 .filter(|c| c.kind() == K::VARIANT)
             {
-                for c in v.children() {
+                for a in ast::attrs(&v) {
                     // `#[default]` marks the variant `#[derive(Default)]` gives.
-                    let is_default = ast::Attr::first_in(&c).is_some_and(|a| a.is("default"));
-                    if c.kind() == K::OUTER_ATTR && !is_default && !crate::is_doc(&c) {
-                        ds.push(Diagnostic::unsupported(c.text_range(), "an attribute"));
+                    if !a.is("default") {
+                        ds.push(Diagnostic::unsupported(
+                            a.syntax().text_range(),
+                            "an attribute",
+                        ));
                     }
                 }
                 if v.token(K::EQ).is_some() {
@@ -167,14 +169,10 @@ impl Collector<'_> {
                 .mods
                 .get(self.tree.mod_of(self.module) as usize)
                 .is_some_and(|m| m.stub || m.os_ok);
-        for attr in node
-            .children()
-            .filter(|c| c.kind() == K::OUTER_ATTR && !crate::is_doc(c))
-        {
-            let first = ast::Attr::first_in(&attr);
-            let path = first.as_ref().map(|a| a.path()).unwrap_or_default();
-            let input = first
-                .and_then(|a| a.input())
+        for attr in ast::attrs(node) {
+            let path = attr.path();
+            let input = attr
+                .input()
                 .map(|t| t.text().replace(char::is_whitespace, ""));
             if path == ["root_capability"] && stub && node.kind() == K::STRUCT_ITEM {
                 self.tree.adts[i].root = true;
@@ -207,7 +205,10 @@ impl Collector<'_> {
                 self.tree.adts[i].shown = Some(s.to_string());
             } else if path != ["derive"] && path != ["placement"] {
                 // `#[placement(…)]` is read with the struct (`dist.placement.1`).
-                ds.push(Diagnostic::unsupported(attr.text_range(), "this attribute"));
+                ds.push(Diagnostic::unsupported(
+                    attr.syntax().text_range(),
+                    "this attribute",
+                ));
             }
         }
         for (range, names) in derive::derive_attrs(node) {
@@ -225,11 +226,7 @@ impl Collector<'_> {
                     .child(K::VARIANT_LIST)
                     .into_iter()
                     .flat_map(|l| l.children().collect::<Vec<_>>())
-                    .filter(|v| {
-                        v.children()
-                            .filter_map(|c| ast::Attr::first_in(&c))
-                            .any(|a| a.is("default"))
-                    })
+                    .filter(derive::is_default)
                     .collect();
                 let unit = |v: &SyntaxNode| {
                     v.child(K::STRUCT_BODY).is_none() && v.child(K::TUPLE_FIELDS).is_none()
@@ -285,21 +282,17 @@ pub(super) fn variant_def(
             }
             // `#[default]` and `#[deprecated]` (`dist.contract.2`); no other attribute.
             let (mut default, mut deprecated) = (false, false);
-            for c in m.children() {
-                if c.kind() != K::OUTER_ATTR || crate::is_doc(&c) {
-                    continue;
-                }
-                let attr = ast::Attr::first_in(&c);
-                let named = |n: &str| {
-                    attr.as_ref()
-                        .is_some_and(|a| a.is(n) && a.input().is_none())
-                };
+            for attr in ast::attrs(&m) {
+                let named = |n: &str| attr.is(n) && attr.input().is_none();
                 if named("default") {
                     default = true;
                 } else if named("deprecated") {
                     deprecated = true;
                 } else {
-                    diagnostics.push(Diagnostic::unsupported(c.text_range(), "an attribute"));
+                    diagnostics.push(Diagnostic::unsupported(
+                        attr.syntax().text_range(),
+                        "an attribute",
+                    ));
                 }
             }
             if m.token(K::EQ).is_some() {

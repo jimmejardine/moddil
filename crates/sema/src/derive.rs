@@ -61,49 +61,43 @@ struct Variant {
     unit: bool,
 }
 
-/// The derive names of each `#[derive(…)]` attribute on `node`, with the attribute's range.
+/// The derive names of each `derive(…)` attribute on `node`, with the attribute's range.
 pub(crate) fn derive_attrs(node: &SyntaxNode) -> Vec<(TextRange, Vec<String>)> {
-    let mut out = Vec::new();
-    for attr in node.children().filter(|c| c.kind() == K::OUTER_ATTR) {
-        let Some(a) = ast::Attr::first_in(&attr).filter(|a| a.is("derive")) else {
-            continue;
-        };
-        let names = a
-            .input()
-            .map(|i| {
-                i.child_tokens()
-                    .filter(|t| t.kind() == K::IDENT)
-                    .map(|t| t.text().to_string())
-                    .collect()
-            })
-            .unwrap_or_default();
-        out.push((attr.text_range(), names));
-    }
-    out
+    ast::attrs(node)
+        .into_iter()
+        .filter(|a| a.is("derive"))
+        .map(|a| {
+            let names = a
+                .input()
+                .map(|i| {
+                    i.child_tokens()
+                        .filter(|t| t.kind() == K::IDENT)
+                        .map(|t| t.text().to_string())
+                        .collect()
+                })
+                .unwrap_or_default();
+            (a.syntax().text_range(), names)
+        })
+        .collect()
 }
 
 /// The types `#[derive_for(…)]` on derive function `node` lists (`comptime.derive.for.1`), with
 /// the attribute's range.
 pub(crate) fn derive_for_attr(node: &SyntaxNode) -> Option<(TextRange, Vec<String>)> {
-    for attr in node.children().filter(|c| c.kind() == K::OUTER_ATTR) {
-        let Some(a) = ast::Attr::first_in(&attr).filter(|a| a.is("derive_for")) else {
-            continue;
-        };
-        let input = a.input().map(|i| i.text().to_string()).unwrap_or_default();
-        let input = input.trim();
-        let inner = input
-            .strip_prefix('(')
-            .and_then(|i| i.strip_suffix(')'))
-            .unwrap_or(input);
-        let types = inner
-            .split(',')
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
-            .map(str::to_string)
-            .collect();
-        return Some((attr.text_range(), types));
-    }
-    None
+    let a = ast::attrs(node).into_iter().find(|a| a.is("derive_for"))?;
+    let input = a.input().map(|i| i.text().to_string()).unwrap_or_default();
+    let input = input.trim();
+    let inner = input
+        .strip_prefix('(')
+        .and_then(|i| i.strip_suffix(')'))
+        .unwrap_or(input);
+    let types = inner
+        .split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .collect();
+    Some((a.syntax().text_range(), types))
 }
 
 /// The types one entry of `#[derive_for(…)]` stands for, each with the impl's generic
@@ -161,9 +155,10 @@ fn packed_structs(items: &[(Src, &str, SyntaxNode)]) -> Vec<(Src, TextRange, Str
         {
             continue;
         }
-        let attr = node.children().find(|a| {
-            a.kind() == K::OUTER_ATTR
-                && a.text().to_string().replace(char::is_whitespace, "") == "#[repr(packed)]"
+        let attr = ast::attrs(node).into_iter().find(|a| {
+            a.is("repr")
+                && a.input()
+                    .is_some_and(|i| i.text().replace(char::is_whitespace, "") == "(packed)")
         });
         let Some(attr) = attr else { continue };
         let fields = node
@@ -174,7 +169,7 @@ fn packed_structs(items: &[(Src, &str, SyntaxNode)]) -> Vec<(Src, TextRange, Str
             .filter_map(|f| f.children().find_map(ast::Type::cast))
             .map(|t| t.syntax().text().to_string().trim().to_string())
             .collect();
-        structs.push((*src, attr.text_range(), name_of(node), fields));
+        structs.push((*src, attr.syntax().text_range(), name_of(node), fields));
     }
     fn width(t: &str, structs: &[(Src, TextRange, String, Vec<String>)], depth: u32) -> u32 {
         let last = t.rsplit("::").next().unwrap_or(t);
@@ -276,10 +271,7 @@ fn name_of(node: &SyntaxNode) -> String {
 
 /// Whether a variant is marked `#[default]`.
 pub(crate) fn is_default(node: &SyntaxNode) -> bool {
-    node.children()
-        .filter(|c| c.kind() == K::OUTER_ATTR)
-        .filter_map(|c| ast::Attr::first_in(&c))
-        .any(|a| a.is("default"))
+    ast::attrs(node).iter().any(|a| a.is("default"))
 }
 
 impl Variant {

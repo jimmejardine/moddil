@@ -428,11 +428,6 @@ impl Path {
 }
 
 impl Attr {
-    /// The first attribute of `holder`, an `OUTER_ATTR` or `INNER_ATTR`: `a` of `#[a, b]`,
-    /// none of a doc comment.
-    pub fn first_in(holder: &SyntaxNode) -> Option<Attr> {
-        child(holder)
-    }
     /// The path's segments, in order: `["derive"]` for `derive(Copy)`. Empty if it has none.
     pub fn path(&self) -> Vec<String> {
         child::<Path>(&self.0)
@@ -452,8 +447,19 @@ impl Attr {
 /// The attributes written on `node`, in order: each one of each `#[…]` among its children.
 /// A doc comment has none.
 pub fn attrs(node: &SyntaxNode) -> Vec<Attr> {
+    attrs_held(node, SyntaxKind::OUTER_ATTR)
+}
+
+/// The attributes written in `node`, a file or a block, for itself, in order: each one of each
+/// `#![…]` among its children. A doc comment has none.
+pub fn inner_attrs(node: &SyntaxNode) -> Vec<Attr> {
+    attrs_held(node, SyntaxKind::INNER_ATTR)
+}
+
+/// Each attribute of each child of `node` of kind `holder`, an `OUTER_ATTR` or `INNER_ATTR`.
+fn attrs_held(node: &SyntaxNode, holder: SyntaxKind) -> Vec<Attr> {
     node.children()
-        .filter(|c| c.kind() == SyntaxKind::OUTER_ATTR)
+        .filter(|c| c.kind() == holder)
         .flat_map(|a| children::<Attr>(&a).collect::<Vec<_>>())
         .collect()
 }

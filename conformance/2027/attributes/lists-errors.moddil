@@ -1,0 +1,49 @@
+// covers: attr.list.1
+
+trait Named {
+    fn name() -> String;
+}
+
+const fn named(t: type) -> Impl<Named> {
+    impl Named for t {
+        fn name() -> String {
+            "a type".to_string()
+        }
+    }
+}
+
+#[derive_by(named), placement(server, cloud)]  //~ E0706
+trait Listed {
+    fn name() -> String;
+}
+
+#[placement(server), derive_by(missing)]  //~ E1006
+trait Unlisted {
+    fn name() -> String;
+}
+
+#[derive(Clone), repr(packed)]
+struct Text {
+    len: u8,
+    text: String,  //~ E0231
+}
+
+#[repr(packed), derive(Copy)]  //~ E0311
+struct Bits {
+    low: u4,
+}
+
+#[bounded, around]  //~ E1005
+fn unwrapped() -> int {
+    1
+}
+
+#[bounded, selectable]  //~ E0217
+fn no_wait() -> int {
+    1
+}
+
+#[bounded, export(nonsense)]  //~ E0222
+pub fn exported() -> int {
+    1
+}

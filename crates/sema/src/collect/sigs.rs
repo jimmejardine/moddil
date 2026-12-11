@@ -647,13 +647,10 @@ struct FnAttrs {
 /// A function's attributes. Those not listed in [`FnAttrs`] wait.
 fn fn_attrs(node: &SyntaxNode, src: Src, ds: &mut Vec<Diagnostic>) -> FnAttrs {
     let mut a = FnAttrs::default();
-    for attr in node
-        .children()
-        .filter(|c| c.kind() == K::OUTER_ATTR && !crate::is_doc(c))
-    {
-        let first = ast::Attr::first_in(&attr);
-        let path = first.as_ref().map(|a| a.path()).unwrap_or_default();
-        let input = first.and_then(|a| a.input());
+    for attr in ast::attrs(node) {
+        let at = attr.syntax().text_range();
+        let path = attr.path();
+        let input = attr.input();
         if path == ["track_caller"] && input.is_none() {
             a.track_caller = true;
         } else if path == ["bounded"] && input.is_none() {
@@ -661,9 +658,9 @@ fn fn_attrs(node: &SyntaxNode, src: Src, ds: &mut Vec<Diagnostic>) -> FnAttrs {
         } else if path == ["tag"] && input.is_none() {
             a.tag = true;
         } else if path == ["selectable"] && input.is_none() {
-            a.selectable_at = Some(attr.text_range());
+            a.selectable_at = Some(at);
         } else if path == ["kernel"] && input.is_none() {
-            a.kernel_at = Some(attr.text_range());
+            a.kernel_at = Some(at);
         } else if path == ["export"] && src.is_file() {
             let how = input
                 .as_ref()
@@ -682,7 +679,7 @@ fn fn_attrs(node: &SyntaxNode, src: Src, ds: &mut Vec<Diagnostic>) -> FnAttrs {
                         Ok(v) => a.on_trap = Some(v),
                         Err(_) => ds.push(Diagnostic::error(
                             Code::E0222,
-                            attr.text_range(),
+                            at,
                             "`on_trap` is an integer literal, the value C is given if the \
                              function traps",
                         )),
@@ -690,28 +687,28 @@ fn fn_attrs(node: &SyntaxNode, src: Src, ds: &mut Vec<Diagnostic>) -> FnAttrs {
                 }
                 Some(_) => ds.push(Diagnostic::error(
                     Code::E0222,
-                    attr.text_range(),
+                    at,
                     "`#[export]` is for C, `#[export(on_trap = v)]` gives `v` on a trap, \
                      `#[export(python)]` is for Python",
                 )),
             }
-            a.export_at = Some(attr.text_range());
+            a.export_at = Some(at);
         } else if path == ["around"] && src.is_file() {
             if input.is_none() {
                 ds.push(Diagnostic::error(
                     Code::E1005,
-                    attr.text_range(),
+                    at,
                     "`#[around(w)]` names the function that wraps this one",
                 ));
             }
-            a.around.push(attr.text_range());
+            a.around.push(at);
         } else if path == ["intrinsic"] && input.is_none() && src == Src::Prelude {
             a.intrinsic = true;
         } else if path == ["idempotent"] && input.is_none() && src.is_file() {
             // A component's operation that may be retried (`dist.retry.1`): its client's
             // generated code reads it.
         } else {
-            ds.push(Diagnostic::unsupported(attr.text_range(), "this attribute"));
+            ds.push(Diagnostic::unsupported(at, "this attribute"));
         }
     }
     a

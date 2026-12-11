@@ -1,0 +1,19 @@
+// covers: attr.list.1, comptime.eval.2
+
+const fn count(n: int) -> int {
+    let mut i = 0;
+    while i < n {
+        i += 1;
+    }
+    i
+}
+
+// The last of a list's is the one that holds, as the last of several `#[fuel(n)]` is.
+#[fuel(1000000), fuel(100)]
+const FEW: int = count(1000);  //~ E1004
+
+fn block() -> int {
+    #[fuel(1000000), fuel(100)]
+    let n = const { count(1000) };  //~ E1004
+    n + FEW
+}
