@@ -194,12 +194,11 @@ fn interpreted(
 ) -> TestRun {
     let items = moddil_sema::item_tree(db, program);
     let mut observed = Vec::new();
-    let result = moddil_interp::run_test_hashed(
+    let result = moddil_interp::run_test(
         db,
         program,
         index,
-        seed,
-        hash_seed,
+        moddil_interp::TestOptions { seed, hash_seed },
         &mut |file, range, value| observed.push((file, range, value.render(items))),
     );
     judged(

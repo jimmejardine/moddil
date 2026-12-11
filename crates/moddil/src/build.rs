@@ -207,7 +207,8 @@ pub(crate) fn executable(
 ) -> Result<(), String> {
     let (db, program, name) = (&checked.db, checked.program, &checked.name);
     let main = checked.main_fn()?;
-    let built = moddil_native::build_object_with(db, program, main, release, threads);
+    let how = moddil_native::Build { release, threads };
+    let built = moddil_native::build_object(db, program, main, how);
     let object = native_object(name, built)?;
     let out = output.map_or_else(
         || {

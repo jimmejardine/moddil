@@ -32,7 +32,7 @@ pub(crate) fn run(
     let (db, program) = (&checked.db, checked.program);
     let result = match runner {
         Runner::Native(options) => {
-            moddil_native::run_main_with(db, program, main, args, options).map_err(Stopped::native)
+            moddil_native::run_main(db, program, main, args, options).map_err(Stopped::native)
         }
         Runner::Interp => interpreted(checked, main, args),
         Runner::Wasm => moddil_wasm::run_main(db, program, main, &args).map_err(Stopped::wasm),

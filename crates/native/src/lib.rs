@@ -69,19 +69,24 @@ pub struct Options {
     pub hash_seed: Option<u64>,
 }
 
-/// Runs test `index` of `program` natively: its observed values, or why it gave none. The values
-/// observed before a trap are given with it.
+/// How `main` is built ahead of time. The default is a debug build for several threads.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Build {
+    /// Whether it is a release build: with the functions' line tables (DWARF), in an ELF or
+    /// Mach-O object (a COFF one has none yet: debuggers there read PDB).
+    pub release: bool,
+    /// How many threads its code may run on.
+    pub threads: Threads,
+}
+
+/// Runs test `index` of `program` natively, with `options`: its observed values, and how it
+/// ended. The values observed before a trap are given with it.
 ///
 /// # Errors
 ///
 /// [`Native::Unsupported`] if the test reaches code not compiled natively yet, and
 /// [`Native::Trap`] if it traps.
-pub fn run_test(db: &dyn Db, program: Program, index: u32) -> (Vec<Observed>, Result<(), Native>) {
-    run_test_with(db, program, index, Options::default())
-}
-
-/// As [`run_test`], with `options`.
-pub fn run_test_with(
+pub fn run_test(
     db: &dyn Db,
     program: Program,
     index: u32,
@@ -93,7 +98,7 @@ pub fn run_test_with(
     }
 }
 
-/// As [`run_test_with`], once for each of `runs`, the test compiled once: what each observed
+/// As [`run_test`], once for each of `runs`, the test compiled once: what each observed
 /// and how it ended. For running one test under many seeds (`task.runtime.1`).
 pub fn run_test_runs(
     db: &dyn Db,
@@ -153,37 +158,15 @@ impl<'db> Tests<'db> {
     }
 }
 
-/// Runs `fn main()` (function `index`) of `program` natively: its result, as Moddil source.
+/// Runs `fn main()` (function `index`) of `program` natively, with the program's arguments
+/// `args` and the OS (`os.1`), and with `options`: its result, as Moddil source, and the
+/// process's exit code if `main` gives an `ExitCode` (`main.exit.1`).
 ///
 /// # Errors
 ///
 /// [`Native::Unsupported`] if it reaches code not compiled natively yet, and [`Native::Trap`]
 /// if it traps.
-pub fn run_main(db: &dyn Db, program: Program, index: u32) -> Result<String, Native> {
-    run_main_exit(db, program, index, Vec::new()).map(|(shown, _)| shown)
-}
-
-/// As [`run_main`], with the program's arguments `args` and the OS (`os.1`), and with the
-/// process's exit code if `main` gives an `ExitCode` (`main.exit.1`).
-///
-/// # Errors
-///
-/// As [`run_main`].
-pub fn run_main_exit(
-    db: &dyn Db,
-    program: Program,
-    index: u32,
-    args: Vec<String>,
-) -> Result<(String, Option<u8>), Native> {
-    run_main_with(db, program, index, args, Options::default())
-}
-
-/// As [`run_main_exit`], with `options`.
-///
-/// # Errors
-///
-/// As [`run_main`].
-pub fn run_main_with(
+pub fn run_main(
     db: &dyn Db,
     program: Program,
     index: u32,
@@ -196,42 +179,21 @@ pub fn run_main_with(
     result.map(|shown| (shown, exit))
 }
 
-/// Compiles `main` (function `index` of `program`) ahead of time: an object file to link with
-/// the `moddil-rt-main` static library into an executable.
+/// Compiles `main` (function `index` of `program`) ahead of time, as `how` says: an object file
+/// to link with the `moddil-rt-main` static library into an executable.
 ///
 /// # Errors
 ///
 /// [`Native::Unsupported`] if it reaches code not compiled natively yet, or if `main` takes root
 /// capabilities or gives something other than `()` or `ExitCode`.
-pub fn build_object(db: &dyn Db, program: Program, index: u32) -> Result<Vec<u8>, Native> {
-    build_object_with(db, program, index, false, Threads::Many)
-}
-
-/// As [`build_object`], with line tables if `release` (as [`build_release_object`]), for code
-/// that runs on `threads` threads.
-///
-/// # Errors
-///
-/// As [`build_object`].
-pub fn build_object_with(
+pub fn build_object(
     db: &dyn Db,
     program: Program,
     index: u32,
-    release: bool,
-    threads: Threads,
+    how: Build,
 ) -> Result<Vec<u8>, Native> {
-    lower::compile_object(db, program, Item::Fn(index), release, threads)
+    lower::compile_object(db, program, Item::Fn(index), how.release, how.threads)
         .map_err(Native::Unsupported)
-}
-
-/// As [`build_object`], for a release build: with the functions' line tables (DWARF), in an
-/// ELF or Mach-O object (a COFF one has none yet: debuggers there read PDB).
-///
-/// # Errors
-///
-/// As [`build_object`].
-pub fn build_release_object(db: &dyn Db, program: Program, index: u32) -> Result<Vec<u8>, Native> {
-    build_object_with(db, program, index, true, Threads::Many)
 }
 
 /// Compiles the `#[export]` functions `exports` of `program` (`ffi.export.1`) into an object

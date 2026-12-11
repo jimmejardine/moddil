@@ -11,7 +11,7 @@ fn run(text: &str) -> Result<String, Native> {
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let items = moddil_sema::item_tree(&db, file);
     let main = items.main_fn().expect("a main");
-    run_main(&db, file, main)
+    run_main(&db, file, main, Vec::new(), Options::default()).map(|(shown, _)| shown)
 }
 
 fn value(text: &str) -> String {
@@ -493,7 +493,7 @@ fn run_one_test(text: &str) -> (Vec<String>, Result<(), Native>) {
     let file = Program::single(&db, "t.moddil".to_string(), text.to_string());
     let diagnostics = moddil_mir::diagnostics(&db, file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let (observed, result) = run_test(&db, file, 0);
+    let (observed, result) = run_test(&db, file, 0, Options::default());
     (observed.into_iter().map(|(_, _, v)| v).collect(), result)
 }
 
@@ -717,7 +717,16 @@ fn a_release_object_has_line_tables() {
     let file = Program::single(&db, "lines.moddil".to_string(), text.to_string());
     let items = moddil_sema::item_tree(&db, file);
     let main = items.main_fn().expect("a main");
-    let bytes = build_release_object(&db, file, main).expect("an object");
+    let bytes = build_object(
+        &db,
+        file,
+        main,
+        Build {
+            release: true,
+            ..Build::default()
+        },
+    )
+    .expect("an object");
     let obj = object::File::parse(&*bytes).expect("an object to read");
     let load = |id: gimli::SectionId| -> Result<std::borrow::Cow<'_, [u8]>, gimli::Error> {
         Ok(obj

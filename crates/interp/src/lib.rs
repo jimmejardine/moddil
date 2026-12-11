@@ -272,7 +272,17 @@ pub fn has_errors(db: &dyn Db, program: Program) -> bool {
         .any(|d| d.severity == moddil_sema::Severity::Error)
 }
 
-/// Runs test `index` of `program`.
+/// How a test runs. The default is what every implementation's conformance tests see.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TestOptions {
+    /// The seed that picks the order its tasks run in (`task.runtime.1`): with 0, first in,
+    /// first out.
+    pub seed: u64,
+    /// The hash seed that orders its maps (`coll.hash.2`).
+    pub hash_seed: u64,
+}
+
+/// Runs test `index` of `program`, as `options` says.
 ///
 /// # Panics
 ///
@@ -285,39 +295,7 @@ pub fn run_test(
     db: &dyn Db,
     program: Program,
     index: u32,
-    observer: Observer<'_>,
-) -> Result<(), Stop> {
-    run_test_seeded(db, program, index, 0, observer)
-}
-
-/// As [`run_test`], its tasks run in the order seed `seed` picks (`task.runtime.1`): with 0,
-/// first in, first out.
-///
-/// # Errors
-///
-/// As [`run_test`].
-pub fn run_test_seeded(
-    db: &dyn Db,
-    program: Program,
-    index: u32,
-    seed: u64,
-    observer: Observer<'_>,
-) -> Result<(), Stop> {
-    run_test_hashed(db, program, index, seed, 0, observer)
-}
-
-/// As [`run_test_seeded`], its maps in the order hash seed `hash_seed` gives (`coll.hash.2`):
-/// with 0, the order every implementation's conformance tests see.
-///
-/// # Errors
-///
-/// As [`run_test`].
-pub fn run_test_hashed(
-    db: &dyn Db,
-    program: Program,
-    index: u32,
-    seed: u64,
-    hash_seed: u64,
+    options: TestOptions,
     observer: Observer<'_>,
 ) -> Result<(), Stop> {
     let item = Item::Test(index);
@@ -334,8 +312,8 @@ pub fn run_test_hashed(
         observer,
         Run {
             os,
-            seed,
-            hash_seed: Some(hash_seed),
+            seed: options.seed,
+            hash_seed: Some(options.hash_seed),
             ..Run::default()
         },
     )

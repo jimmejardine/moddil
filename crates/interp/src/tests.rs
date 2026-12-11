@@ -158,7 +158,7 @@ fn tests_report_observed_values() {
     let db = Database::default();
     let file = Program::single(&db, "t.moddil".to_string(), text.to_string());
     let mut seen = Vec::new();
-    run_test(&db, file, 0, &mut |_, range, v| {
+    run_test(&db, file, 0, TestOptions::default(), &mut |_, range, v| {
         seen.push((moddil_syntax::line_col(text, range.start).0, v));
     })
     .expect("no trap");

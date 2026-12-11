@@ -218,11 +218,14 @@ fn interpreted(
                             }
                             let items = moddil_sema::item_tree(&db, program);
                             let mut got = Vec::new();
-                            let r = moddil_interp::run_test_seeded(
+                            let r = moddil_interp::run_test(
                                 &db,
                                 program,
                                 index,
-                                seed,
+                                moddil_interp::TestOptions {
+                                    seed,
+                                    ..Default::default()
+                                },
                                 &mut |_, _, v| got.push(v.render(items)),
                             );
                             match r {

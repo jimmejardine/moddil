@@ -195,9 +195,11 @@ impl Implementation for MirInterpreter {
         let items = moddil_sema::item_tree(&db, program);
         for i in 0..items.tests.len() as u32 {
             let mut observed = Vec::new();
-            let result = moddil_interp::run_test(&db, program, i, &mut |file, range, value| {
-                observed.push((line_of(project, file, range.end), value.render(items)));
-            });
+            let options = moddil_interp::TestOptions::default();
+            let result =
+                moddil_interp::run_test(&db, program, i, options, &mut |file, range, value| {
+                    observed.push((line_of(project, file, range.end), value.render(items)));
+                });
             outcome.observed.extend(observed);
             match result {
                 Ok(()) => {}

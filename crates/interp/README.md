@@ -22,8 +22,8 @@ of its condition with the trap. It runs every M0 slice, since no code-generation
 until M1.
 
 ```rust
-moddil_interp::call_fn(&db, file, index, &args, &mut |_, _| {})   // -> Result<Value, Trap>
-moddil_interp::run_test(&db, file, index, &mut |range, value| …) // observed values
+moddil_interp::call_fn(&db, file, index, &args, &mut |_, _, _| {}) // -> Result<Value, Stop>
+moddil_interp::run_test(&db, file, index, TestOptions::default(), &mut |file, range, value| …) // observed values
 ```
 
 ## Layout
