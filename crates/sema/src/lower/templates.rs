@@ -1030,9 +1030,9 @@ impl Lowerer<'_> {
     fn implements(&mut self, node: &SyntaxNode, ty: &Ty) -> Option<bool> {
         let path = node
             .child(K::ARG_LIST)?
-            .descendants()
+            .descendants_of(|k| k == K::PATH)
             .into_iter()
-            .find(|n| n.kind() == K::PATH)?;
+            .next()?;
         let mut ds = Vec::new();
         let found = crate::resolve::trait_path(&path, &self.types, &mut ds);
         self.out.diagnostics.extend(ds);

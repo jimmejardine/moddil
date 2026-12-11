@@ -824,12 +824,10 @@ impl Lowerer<'_> {
             ContractPart::Olds => {
                 let mut kept = Vec::new();
                 for (_, e) in clauses.iter().filter(|(r, _)| !*r) {
-                    for call in e.syntax().descendants() {
-                        if call.kind() != K::CALL_EXPR
-                            || !call
-                                .children()
-                                .find(|x| x.kind() == K::PATH_EXPR)
-                                .is_some_and(|p| p.text().to_string().trim() == "old")
+                    for call in e.syntax().descendants_of(|k| k == K::CALL_EXPR) {
+                        if !call
+                            .child(K::PATH_EXPR)
+                            .is_some_and(|p| p.text().to_string().trim() == "old")
                         {
                             continue;
                         }

@@ -48,9 +48,8 @@ fn param_name(node: &SyntaxNode) -> String {
 fn template_impl(node: &SyntaxNode) -> Option<SyntaxNode> {
     let body = node.child(K::BLOCK)?;
     let items: Vec<SyntaxNode> = body
-        .descendants()
+        .descendants_of(|k| k == K::IMPL_ITEM)
         .into_iter()
-        .filter(|n| n.kind() == K::IMPL_ITEM)
         .filter(|n| {
             n.parent().is_some_and(|p| {
                 p.kind() == K::BLOCK || p.parent().is_some_and(|q| q.kind() == K::BLOCK)

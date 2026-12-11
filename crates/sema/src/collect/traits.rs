@@ -288,11 +288,9 @@ impl Collector<'_> {
             .filter(|c| c.token(K::REQUIRES_KW).is_none())
             .collect();
         let olds = ensures.iter().any(|c| {
-            c.descendants().iter().any(|d| {
-                d.kind() == K::CALL_EXPR
-                    && d.children()
-                        .find(|x| x.kind() == K::PATH_EXPR)
-                        .is_some_and(|p| p.text().to_string().trim() == "old")
+            c.descendants_of(|k| k == K::CALL_EXPR).iter().any(|d| {
+                d.child(K::PATH_EXPR)
+                    .is_some_and(|p| p.text().to_string().trim() == "old")
             })
         });
         // A borrow, or a number, `bool` or `char`, as it is; anything else as a borrow.
@@ -329,13 +327,11 @@ impl Collector<'_> {
         // The parameters the `ensures` name outside `old(e)`.
         let named = |name: &str| {
             ensures.iter().any(|c| {
-                c.descendants().iter().any(|d| {
-                    let ident = d.kind() == K::PATH_EXPR && d.text().to_string().trim() == name;
-                    ident
+                c.descendants_of(|k| k == K::PATH_EXPR).iter().any(|d| {
+                    d.text().to_string().trim() == name
                         && !d.ancestors().any(|a| {
                             a.kind() == K::CALL_EXPR
-                                && a.children()
-                                    .find(|x| x.kind() == K::PATH_EXPR)
+                                && a.child(K::PATH_EXPR)
                                     .is_some_and(|p| p.text().to_string().trim() == "old")
                         })
                 })
@@ -343,9 +339,8 @@ impl Collector<'_> {
         };
         // A parameter that destructures is named by the names its pattern binds.
         let pattern_names = |p: &crate::items::ParamSig| -> Vec<String> {
-            node.descendants()
+            node.descendants_of(|k| k == K::PARAM)
                 .into_iter()
-                .filter(|d| d.kind() == K::PARAM)
                 .find(|d| {
                     let r = d.text_range();
                     (r.start <= p.range.start && p.range.end <= r.end)
@@ -353,9 +348,8 @@ impl Collector<'_> {
                 })
                 .map(|d| {
                     // A name in a pattern is a one-segment path pattern, or `mut x`.
-                    d.descendants()
+                    d.descendants_of(|k| matches!(k, K::IDENT_PAT | K::PATH_PAT))
                         .into_iter()
-                        .filter(|x| matches!(x.kind(), K::IDENT_PAT | K::PATH_PAT))
                         .map(|x| {
                             x.text()
                                 .to_string()

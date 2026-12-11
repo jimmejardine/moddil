@@ -38,9 +38,8 @@ pub(crate) fn fold(e: &ast::Expr, names: &mut Names<'_>) -> Result<i64, String> 
         ast::Expr::Block(_) => fold_block(node, names),
         ast::Expr::Path(_) => {
             let segs: Vec<String> = node
-                .descendants()
+                .descendants_of(|k| k == K::PATH_SEGMENT)
                 .into_iter()
-                .filter(|n| n.kind() == K::PATH_SEGMENT)
                 .filter_map(|s| s.token(K::IDENT).map(|t| t.text().to_string()))
                 .collect();
             names(Name::Path(&segs))
@@ -129,9 +128,8 @@ pub(crate) fn fold_len(
         ast::Expr::Block(_) => fold_len_block(node, names, params),
         ast::Expr::Path(_) => {
             let segs: Vec<String> = node
-                .descendants()
+                .descendants_of(|k| k == K::PATH_SEGMENT)
                 .into_iter()
-                .filter(|n| n.kind() == K::PATH_SEGMENT)
                 .filter_map(|s| s.token(K::IDENT).map(|t| t.text().to_string()))
                 .collect();
             if let [one] = segs.as_slice()

@@ -299,6 +299,13 @@ pub(crate) fn overlap(tree: &ItemTree, from: &Counts) -> Vec<Found> {
             if !same_trait || a.self_ty == Ty::Error || b.self_ty == Ty::Error {
                 continue;
             }
+            // Two structs or enums are never one type: most pairs, told apart before anything
+            // is solved.
+            if let (Ty::Adt(i, ..), Ty::Adt(j, ..)) = (&a.self_ty, &b.self_ty)
+                && i != j
+            {
+                continue;
+            }
             let mut s = Solver::new(tree, &[]);
             let xa = s.fresh_n(a.generics.params.len());
             let xb = s.fresh_n(b.generics.params.len());

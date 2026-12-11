@@ -798,9 +798,8 @@ fn const_type_arg(t: &ast::Type, scope: &Scope) -> Option<Result<i64, String>> {
     };
     let segs: Vec<String> = t
         .syntax()
-        .descendants()
+        .descendants_of(|k| k == K::PATH_SEGMENT)
         .into_iter()
-        .filter(|n| n.kind() == K::PATH_SEGMENT)
         .map(|s| {
             s.token(K::IDENT)
                 .map(|t| t.text().to_string())
@@ -836,9 +835,8 @@ fn variant_arg(t: &ast::Type, scope: &Scope) -> Option<ConstValue> {
     };
     let segs: Vec<String> = t
         .syntax()
-        .descendants()
+        .descendants_of(|k| k == K::PATH_SEGMENT)
         .into_iter()
-        .filter(|n| n.kind() == K::PATH_SEGMENT)
         .map(|s| {
             s.token(K::IDENT)
                 .map(|t| t.text().to_string())

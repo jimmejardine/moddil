@@ -300,11 +300,7 @@ pub(crate) fn params(node: &SyntaxNode) -> Option<Vec<(String, bool, String)>> {
                 let [one] = segments.as_slice() else {
                     return None;
                 };
-                if pat
-                    .descendants()
-                    .into_iter()
-                    .any(|n| n.kind() == K::GENERIC_ARGS)
-                {
+                if !pat.descendants_of(|k| k == K::GENERIC_ARGS).is_empty() {
                     return None;
                 }
                 (one.clone(), false)

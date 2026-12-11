@@ -56,7 +56,13 @@ pub(crate) fn length_calls(
 /// each `[x; n]`'s, each const argument's block, and each free `int` const item's initialiser.
 fn calls(root: &SyntaxNode) -> Vec<SyntaxNode> {
     let mut out = Vec::new();
-    for node in root.descendants() {
+    let holds_length = |k| {
+        matches!(
+            k,
+            K::ARRAY_TYPE | K::ARRAY_EXPR | K::CONST_ARG | K::CONST_ITEM
+        )
+    };
+    for node in root.descendants_of(holds_length) {
         let length = match node.kind() {
             K::ARRAY_TYPE => node.children().find_map(ast::Expr::cast),
             K::ARRAY_EXPR if node.token(K::SEMI).is_some() => {
@@ -79,13 +85,12 @@ fn calls(root: &SyntaxNode) -> Vec<SyntaxNode> {
         };
         let Some(length) = length else { continue };
         let root = length.syntax().clone();
-        for n in root.descendants() {
-            if matches!(n.kind(), K::CALL_EXPR | K::METHOD_CALL_EXPR)
-                && !n
-                    .ancestors()
-                    .skip(1)
-                    .take_while(|a| *a != root)
-                    .any(|a| matches!(a.kind(), K::CALL_EXPR | K::METHOD_CALL_EXPR))
+        for n in root.descendants_of(|k| matches!(k, K::CALL_EXPR | K::METHOD_CALL_EXPR)) {
+            if !n
+                .ancestors()
+                .skip(1)
+                .take_while(|a| *a != root)
+                .any(|a| matches!(a.kind(), K::CALL_EXPR | K::METHOD_CALL_EXPR))
                 && !out.contains(&n)
             {
                 out.push(n);

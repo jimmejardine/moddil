@@ -237,11 +237,10 @@ fn template_assoc_types(node: &SyntaxNode, ty: &str) -> String {
         .and_then(|p| p.pat())
         .map(|p| p.syntax().text().trim().to_string())
         .unwrap_or_default();
-    let Some(template) = node.child(K::BLOCK).and_then(|b| {
-        b.descendants()
-            .into_iter()
-            .find(|n| n.kind() == K::IMPL_ITEM)
-    }) else {
+    let Some(template) = node
+        .child(K::BLOCK)
+        .and_then(|b| b.descendants_of(|k| k == K::IMPL_ITEM).into_iter().next())
+    else {
         return String::new();
     };
     let mut out = String::new();
@@ -431,11 +430,7 @@ pub(crate) fn expand(items: &[(u32, SyntaxNode)], paths: &[Vec<String>]) -> Expa
         let src = Src::File(*file);
         // A refinement written in a type, `(u32 where self >= 1)` (`refine.inline.1`): a hidden
         // `type` item of its own, which the type names by where it is.
-        for r in node
-            .descendants()
-            .into_iter()
-            .filter(|d| d.kind() == K::REFINED_TYPE)
-        {
+        for r in node.descendants_of(|k| k == K::REFINED_TYPE).into_iter() {
             let base = r.children().find_map(ast::Type::cast);
             let pred = r.children().find_map(ast::Expr::cast);
             let (Some(base), Some(pred)) = (base, pred) else {

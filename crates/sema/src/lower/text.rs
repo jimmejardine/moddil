@@ -668,9 +668,9 @@ impl Lowerer<'_> {
         let parse = moddil_syntax::parse(&format!("fn f() -> f64[{text}] {{}}"));
         let suffix = parse
             .syntax()
-            .descendants()
+            .descendants_of(|k| k == moddil_syntax::SyntaxKind::UNIT_SUFFIX)
             .into_iter()
-            .find(|n| n.kind() == moddil_syntax::SyntaxKind::UNIT_SUFFIX);
+            .next();
         let mut ds = Vec::new();
         let unit = match (parse.errors().is_empty(), suffix) {
             (true, Some(s)) => crate::resolve::resolve_unit(&s, &self.types, &mut ds),
@@ -699,9 +699,9 @@ impl Lowerer<'_> {
         }
         let expr = parse
             .syntax()
-            .descendants()
+            .descendants_of(|k| k == K::PAREN_EXPR)
             .into_iter()
-            .find(|n| n.kind() == K::PAREN_EXPR)
+            .next()
             .and_then(|p| p.children().find_map(ast::Expr::cast));
         match expr {
             Some(e) if !text.trim().is_empty() => Some(self.expr(&e)),

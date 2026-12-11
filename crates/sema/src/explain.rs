@@ -48,10 +48,7 @@ pub fn explain(db: &dyn Db, program: Program) -> Vec<Explained> {
     }
     for (f, file) in program.files(db).iter().enumerate() {
         let root = crate::collect::parse(db, file.source).syntax();
-        for node in root.descendants() {
-            if node.kind() != K::FN_ITEM {
-                continue;
-            }
+        for node in root.descendants_of(|k| k == K::FN_ITEM) {
             let attrs = crate::wrap::around_attrs(&node);
             let (Some(first), Some(params)) = (attrs.first(), crate::wrap::params(&node)) else {
                 continue;
@@ -103,9 +100,9 @@ pub fn explain(db: &dyn Db, program: Program) -> Vec<Explained> {
 
 /// `range`, or where it is one attribute of a `#[…]`, the whole `#[…]`.
 fn whole_attr(root: &SyntaxNode, range: TextRange) -> TextRange {
-    root.descendants()
+    root.descendants_of(|k| k == K::ATTR)
         .into_iter()
-        .find(|n| n.kind() == K::ATTR && n.text_range() == range)
+        .find(|n| n.text_range() == range)
         .and_then(|n| n.parent())
         .filter(|p| p.kind() == K::OUTER_ATTR)
         .map_or(range, |p| p.text_range())

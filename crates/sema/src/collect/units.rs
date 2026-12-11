@@ -9,24 +9,21 @@ use crate::items::{Def, DimensionDef, Src, UnitDef, Vis};
 use crate::units::{Dim, Ratio, Scale, dim_mul};
 use crate::{Code, Diagnostic};
 
-/// Whether item `item` writes `name` as (part of) a unit: `f64[U]`, `f64[U^2]`, `Vec<f64[U]>`.
-pub(super) fn names_in_units(item: &SyntaxNode, name: &str) -> bool {
-    item.descendants()
+/// The names item `item` writes as (part of) a unit: `U` of `f64[U]`, `f64[U^2]`,
+/// `Vec<f64[U]>`.
+pub(super) fn names_in_units(item: &SyntaxNode) -> Vec<String> {
+    item.descendants_of(|k| k == K::UNIT_SUFFIX)
         .iter()
-        .filter(|n| n.kind() == K::UNIT_SUFFIX)
-        .any(|s| {
-            s.descendants().iter().any(|p| {
-                p.kind() == K::PATH_TYPE
-                    && p.child(K::PATH).is_some_and(|path| {
-                        let segs: Vec<String> = path
-                            .children()
-                            .filter(|c| c.kind() == K::PATH_SEGMENT)
-                            .filter_map(|c| c.token(K::IDENT).map(|t| t.text().to_string()))
-                            .collect();
-                        segs.len() == 1 && segs[0] == name
-                    })
-            })
+        .flat_map(|s| s.descendants_of(|k| k == K::PATH_TYPE))
+        .filter_map(|p| {
+            let path = p.child(K::PATH)?;
+            let mut segs = path.children_of(|k| k == K::PATH_SEGMENT);
+            let (one, None) = (segs.next()?, segs.next()) else {
+                return None;
+            };
+            one.token(K::IDENT).map(|t| t.text().to_string())
         })
+        .collect()
 }
 
 /// A unit expression's exponent: `2`, `-1`, `(1/2)`, `(-3/2)`.

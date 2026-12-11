@@ -1044,6 +1044,8 @@ impl Collector<'_> {
         let mut ds = Vec::new();
         let mut defaulted = false;
         if let Some(g) = node {
+            // The names the item writes in units, read when its first type parameter is.
+            let mut in_units: Option<Vec<String>> = None;
             for p in g.children() {
                 match p.kind() {
                     K::TYPE_PARAM => {
@@ -1083,7 +1085,13 @@ impl Collector<'_> {
                         }
                         bounded.push((params.len(), p.clone()));
                         // One the item writes in a unit is a unit parameter (`unit.param.1`).
-                        let unit = g.parent().is_some_and(|o| units::names_in_units(&o, &name));
+                        let unit = in_units
+                            .get_or_insert_with(|| {
+                                g.parent()
+                                    .map(|o| units::names_in_units(&o))
+                                    .unwrap_or_default()
+                            })
+                            .contains(&name);
                         params.push(GenericParam {
                             name,
                             range,
@@ -1161,9 +1169,8 @@ impl Collector<'_> {
         };
         let segs: Vec<String> = t
             .syntax()
-            .descendants()
+            .descendants_of(|k| k == K::PATH_SEGMENT)
             .into_iter()
-            .filter(|n| n.kind() == K::PATH_SEGMENT)
             .map(|s| {
                 s.token(K::IDENT)
                     .map(|t| t.text().to_string())
@@ -1725,9 +1732,8 @@ fn type_order(types: &[(Src, u32, SyntaxNode)]) -> Vec<usize> {
                 return Vec::new();
             };
             t.syntax()
-                .descendants()
+                .descendants_of(|k| k == K::PATH)
                 .into_iter()
-                .filter(|d| d.kind() == K::PATH)
                 .filter_map(|p| {
                     let segs: Vec<SyntaxNode> = p
                         .children()
