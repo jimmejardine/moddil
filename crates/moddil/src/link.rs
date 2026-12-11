@@ -8,15 +8,20 @@
 //!   them into `name.dSYM` where it is installed.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
+
+/// The static library `name`'s file name on this platform.
+fn static_library_name(name: &str) -> String {
+    if cfg!(windows) {
+        format!("{name}.lib")
+    } else {
+        format!("lib{name}.a")
+    }
+}
 
 /// The runtime library's file name on this platform.
-fn library_name() -> &'static str {
-    if cfg!(windows) {
-        "moddil_rt_main.lib"
-    } else {
-        "libmoddil_rt_main.a"
-    }
+fn library_name() -> String {
+    static_library_name("moddil_rt_main")
 }
 
 /// Where the runtime library is: where `MODDIL_RT_LIB` says, or beside the `moddil` executable
@@ -47,23 +52,16 @@ pub(crate) fn link(
     c: &[moddil_ffi::Built],
 ) -> Result<(), String> {
     let lib = library()?;
-    let obj = out.with_extension(if cfg!(windows) { "obj" } else { "o" });
-    std::fs::write(&obj, object).map_err(|e| format!("writing {}: {e}", obj.display()))?;
+    let obj = write_object(out.with_extension(object_extension()), object)?;
     let cmd = if release {
         release_linker(&obj, &lib, out)
     } else {
         linker(&obj, &lib, out)
     };
-    let cmd = cmd.map(|mut cmd| {
+    let linked = cmd.and_then(|mut cmd| {
         c_libs(&mut cmd, c);
-        cmd
+        run(cmd, "the linker")
     });
-    let status = cmd.and_then(|mut c| c.status().map_err(|e| format!("running the linker: {e}")));
-    let linked = match status {
-        Ok(s) if s.success() => Ok(()),
-        Ok(s) => Err(format!("the linker failed ({s})")),
-        Err(e) => Err(e),
-    };
     let split = if release && linked.is_ok() {
         split_debug(out)
     } else {
@@ -139,16 +137,8 @@ pub(crate) fn archive_library(
     c: &[moddil_ffi::Built],
 ) -> Result<(PathBuf, Vec<String>), String> {
     let lib = library()?;
-    let out = dir.join(if cfg!(windows) {
-        format!("{name}.lib")
-    } else {
-        format!("lib{name}.a")
-    });
-    let obj = dir.join(format!(
-        "{name}.{}",
-        if cfg!(windows) { "obj" } else { "o" }
-    ));
-    std::fs::write(&obj, object).map_err(|e| format!("writing {}: {e}", obj.display()))?;
+    let out = dir.join(static_library_name(name));
+    let obj = write_object(dir.join(format!("{name}.{}", object_extension())), object)?;
     let _ = std::fs::remove_file(&out);
     let inputs: Vec<&Path> = std::iter::once(lib.as_path())
         .chain(
@@ -156,33 +146,41 @@ pub(crate) fn archive_library(
                 .flat_map(|b| b.static_libs.iter().map(PathBuf::as_path)),
         )
         .collect();
-    let o = if cfg!(windows) {
-        let target = format!("{}-pc-windows-msvc", std::env::consts::ARCH);
-        let tool = cc::windows_registry::find_tool(&target, "lib.exe")
-            .ok_or("MSVC's lib.exe (install Visual Studio's C++ build tools)")?;
-        let mut cmd = tool.to_command();
+    finish(archive(&out, &obj, &inputs)?, "the archiver", &obj)?;
+    let mut args = system_lib_args();
+    for b in c {
+        args.extend(b.libs.iter().map(|l| lib_arg(l)));
+    }
+    Ok((out, args))
+}
+
+/// Runs the platform's archiver over `obj` and the static libraries `inputs`, into `out`: what
+/// it printed, if it ran.
+fn archive(out: &Path, obj: &Path, inputs: &[&Path]) -> Result<std::io::Result<Output>, String> {
+    Ok(if cfg!(windows) {
+        let mut cmd = msvc_tool("lib.exe", "lib.exe")?.to_command();
         cmd.arg("/NOLOGO")
             .arg(format!("/OUT:{}", out.display()))
-            .arg(&obj)
-            .args(&inputs);
+            .arg(obj)
+            .args(inputs);
         cmd.output()
     } else if cfg!(target_os = "macos") {
         Command::new("libtool")
             .arg("-static")
             .arg("-o")
-            .arg(&out)
-            .arg(&obj)
-            .args(&inputs)
+            .arg(out)
+            .arg(obj)
+            .args(inputs)
             .output()
     } else {
         // GNU `ar`'s MRI script: the object, and each archive's members.
         use std::io::Write as _;
         let mut script = format!("create {}\naddmod {}\n", out.display(), obj.display());
-        for i in &inputs {
+        for i in inputs {
             script.push_str(&format!("addlib {}\n", i.display()));
         }
         script.push_str("save\nend\n");
-        let mut child = Command::new(std::env::var_os("AR").unwrap_or_else(|| "ar".into()))
+        let mut child = tool("AR", "ar")
             .arg("-M")
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -196,22 +194,7 @@ pub(crate) fn archive_library(
             .write_all(script.as_bytes())
             .map_err(|e| format!("writing ar's script: {e}"))?;
         child.wait_with_output()
-    }
-    .map_err(|e| format!("running the archiver: {e}"))?;
-    let _ = std::fs::remove_file(&obj);
-    if !o.status.success() {
-        return Err(format!(
-            "the archiver failed ({}):\n{}{}",
-            o.status,
-            String::from_utf8_lossy(&o.stdout),
-            String::from_utf8_lossy(&o.stderr)
-        ));
-    }
-    let mut args = system_lib_args();
-    for b in c {
-        args.extend(b.libs.iter().map(|l| lib_arg(l)));
-    }
-    Ok((out, args))
+    })
 }
 
 /// A shared library's link ([`link_shared`]).
@@ -239,10 +222,16 @@ struct Shared<'a> {
 /// exports named; elsewhere with `cc`, each export kept even if only a static input defines it.
 fn link_shared(l: &Shared<'_>) -> Result<(), String> {
     let lib = library()?;
-    let obj = l
-        .out
-        .with_extension(if cfg!(windows) { "obj" } else { "o" });
-    std::fs::write(&obj, l.object).map_err(|e| format!("writing {}: {e}", obj.display()))?;
+    let obj = write_object(l.out.with_extension(object_extension()), l.object)?;
+    let mut cmd = shared_linker(l, &obj, &lib)?;
+    system_libs(&mut cmd);
+    c_libs(&mut cmd, l.c);
+    finish(cmd.output(), "the linker", &obj)
+}
+
+/// The linker's command for the shared library `l` of `obj` and `lib`, before the system's and
+/// the C code's libraries.
+fn shared_linker(l: &Shared<'_>, obj: &Path, lib: &Path) -> Result<Command, String> {
     let mut cmd;
     if cfg!(windows) {
         cmd = msvc_link()?;
@@ -253,13 +242,10 @@ fn link_shared(l: &Shared<'_>) -> Result<(), String> {
         for s in l.exports {
             cmd.arg(format!("/EXPORT:{s}"));
         }
-        cmd.arg(&obj)
-            .args(l.inputs)
-            .arg(&lib)
-            .args(l.windows_inputs);
+        cmd.arg(obj).args(l.inputs).arg(lib).args(l.windows_inputs);
     } else {
         let mac = cfg!(target_os = "macos");
-        cmd = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()));
+        cmd = tool("CC", "cc");
         cmd.arg(if mac { "-dynamiclib" } else { "-shared" });
         if mac && l.python {
             cmd.args(["-undefined", "dynamic_lookup"]);
@@ -271,17 +257,41 @@ fn link_shared(l: &Shared<'_>) -> Result<(), String> {
                 cmd.arg(format!("-Wl,-u,{}{s}", if mac { "_" } else { "" }));
             }
         }
-        cmd.arg(&obj).args(l.inputs).arg(&lib).arg("-o").arg(l.out);
+        cmd.arg(obj).args(l.inputs).arg(lib).arg("-o").arg(l.out);
     }
-    system_libs(&mut cmd);
-    c_libs(&mut cmd, l.c);
-    let o = cmd
-        .output()
-        .map_err(|e| format!("running the linker: {e}"))?;
-    let _ = std::fs::remove_file(&obj);
+    Ok(cmd)
+}
+
+/// An object file's extension on this platform.
+fn object_extension() -> &'static str {
+    if cfg!(windows) { "obj" } else { "o" }
+}
+
+/// Writes the object file `at`, a link's input, which the link removes after. Its path.
+fn write_object(at: PathBuf, object: &[u8]) -> Result<PathBuf, String> {
+    std::fs::write(&at, object).map_err(|e| format!("writing {}: {e}", at.display()))?;
+    Ok(at)
+}
+
+/// Runs `cmd`, named `what` in the error if it does not run or fails; its output is the
+/// user's to read.
+fn run(mut cmd: Command, what: &str) -> Result<(), String> {
+    let s = cmd.status().map_err(|e| format!("running {what}: {e}"))?;
+    if s.success() {
+        Ok(())
+    } else {
+        Err(format!("{what} failed ({s})"))
+    }
+}
+
+/// Ends a link whose tool `what` was run for its output, `ran`: removes the object `obj` once
+/// the tool has run, and reports what the tool printed if it failed.
+fn finish(ran: std::io::Result<Output>, what: &str, obj: &Path) -> Result<(), String> {
+    let o = ran.map_err(|e| format!("running {what}: {e}"))?;
+    let _ = std::fs::remove_file(obj);
     if !o.status.success() {
         return Err(format!(
-            "the linker failed ({}):\n{}{}",
+            "{what} failed ({}):\n{}{}",
             o.status,
             String::from_utf8_lossy(&o.stdout),
             String::from_utf8_lossy(&o.stderr)
@@ -290,12 +300,25 @@ fn link_shared(l: &Shared<'_>) -> Result<(), String> {
     Ok(())
 }
 
+/// The tool the environment variable `var` names, or `default` from the path.
+fn tool(var: &str, default: &str) -> Command {
+    Command::new(std::env::var_os(var).unwrap_or_else(|| default.into()))
+}
+
+/// The MSVC target's triple for this machine.
+fn msvc_target() -> String {
+    format!("{}-pc-windows-msvc", std::env::consts::ARCH)
+}
+
+/// MSVC's tool `exe` with its environment; `what` names what is missing without it.
+fn msvc_tool(exe: &str, what: &str) -> Result<cc::Tool, String> {
+    cc::windows_registry::find_tool(&msvc_target(), exe)
+        .ok_or_else(|| format!("MSVC's {what} (install Visual Studio's C++ build tools)"))
+}
+
 /// MSVC's `link.exe`, with its environment.
 fn msvc_link() -> Result<Command, String> {
-    let target = format!("{}-pc-windows-msvc", std::env::consts::ARCH);
-    let tool = cc::windows_registry::find_tool(&target, "link.exe")
-        .ok_or("MSVC's link.exe (install Visual Studio's C++ build tools)")?;
-    Ok(tool.to_command())
+    Ok(msvc_tool("link.exe", "link.exe")?.to_command())
 }
 
 /// The system libraries the runtime needs (Rust's standard library's): the ones
@@ -347,7 +370,7 @@ fn c_libs(cmd: &mut Command, c: &[moddil_ffi::Built]) {
 /// Where the Rust toolchain's own tools are (`rust-lld`, `rust-objcopy`, the `gcc-ld` wrappers):
 /// its sysroot's `lib/rustlib/<host>/bin`.
 fn rust_tools() -> Result<PathBuf, String> {
-    let out = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+    let out = tool("RUSTC", "rustc")
         .args(["--print", "sysroot"])
         .output()
         .map_err(|e| {
@@ -355,7 +378,7 @@ fn rust_tools() -> Result<PathBuf, String> {
         })?;
     let sysroot = String::from_utf8_lossy(&out.stdout).trim().to_string();
     let host = if cfg!(windows) {
-        format!("{}-pc-windows-msvc", std::env::consts::ARCH)
+        msvc_target()
     } else if cfg!(target_os = "macos") {
         format!("{}-apple-darwin", std::env::consts::ARCH)
     } else {
@@ -391,9 +414,7 @@ fn on_path(name: &str) -> bool {
 fn release_linker(obj: &Path, lib: &Path, out: &Path) -> Result<Command, String> {
     if cfg!(windows) {
         let tools = rust_tools()?;
-        let target = format!("{}-pc-windows-msvc", std::env::consts::ARCH);
-        let msvc = cc::windows_registry::find_tool(&target, "link.exe")
-            .ok_or("MSVC's libraries (install Visual Studio's C++ build tools)")?;
+        let msvc = msvc_tool("link.exe", "libraries")?;
         let mut cmd = Command::new(tools.join(exe("rust-lld")));
         cmd.args(["-flavor", "link"]);
         for (k, v) in msvc.get_envs() {
@@ -438,24 +459,18 @@ fn split_debug(out: &Path) -> Result<(), String> {
         .filter(|p| p.exists())
         .unwrap_or_else(|| PathBuf::from("objcopy"));
     let debug = out.with_extension("debug");
-    let run = |args: &[&std::ffi::OsStr]| -> Result<(), String> {
-        let s = Command::new(&objcopy)
-            .args(args)
-            .status()
-            .map_err(|e| format!("running {}: {e}", objcopy.display()))?;
-        if s.success() {
-            Ok(())
-        } else {
-            Err(format!("{} failed ({s})", objcopy.display()))
-        }
+    let copy = |args: &[&std::ffi::OsStr]| -> Result<(), String> {
+        let mut cmd = Command::new(&objcopy);
+        cmd.args(args);
+        run(cmd, &objcopy.display().to_string())
     };
-    run(&[
+    copy(&[
         "--only-keep-debug".as_ref(),
         out.as_os_str(),
         debug.as_os_str(),
     ])?;
     let link = format!("--add-gnu-debuglink={}", debug.display());
-    run(&["--strip-debug".as_ref(), link.as_ref(), out.as_os_str()])
+    copy(&["--strip-debug".as_ref(), link.as_ref(), out.as_os_str()])
 }
 
 /// The system libraries a Windows program needs beside the runtime (Rust's standard library's).
@@ -481,7 +496,7 @@ fn linker(obj: &Path, lib: &Path, out: &Path) -> Result<Command, String> {
             .arg(lib);
         cmd
     } else {
-        let mut cmd = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()));
+        let mut cmd = tool("CC", "cc");
         cmd.arg(obj).arg(lib).arg("-o").arg(out);
         cmd
     };

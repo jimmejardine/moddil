@@ -34,9 +34,14 @@ moddil run --wasm file.moddil      # `main` as WebAssembly, in Node (and `test -
 ```
 
 - **Native by default.** Native code compiles every checked program; one it could not would be
-  reported as a bug in moddil (it once ran on the MIR interpreter instead). Each native test runs
-  in a process of its own, so a crash in compiled code fails that test, reported as a bug in the
-  backend.
+  reported as a bug in moddil (it once ran on the MIR interpreter instead). The native tests run
+  in a process of their own ([`test/child.rs`](src/test/child.rs)), which checks the program
+  once and compiles the tests together; if compiled code crashes it, the tests it was running
+  are run again alone, so the crash fails one test, reported as a bug in the backend.
+- **A module a job** under [`src/`](src): `main.rs` is the commands and their dispatch,
+  `program.rs` reads and checks a program, `report.rs` shows diagnostics and how a run stopped
+  (the same for every runtime), and `run`, `test`, `build`, `topology`, `lock`, `contracts`,
+  `explain` and `doc` are a command each.
 - **`build`** links the program's object with the runtime library `moddil-rt-main`
   ([`link.rs`](src/link.rs)): with MSVC's `link.exe` on Windows, the system's `cc` elsewhere. The
   library is found beside the `moddil` executable (`cargo build -p moddil-rt-main` puts it
