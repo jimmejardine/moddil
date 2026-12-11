@@ -58,9 +58,19 @@ enum Event {
     Error(String),
 }
 
+/// A token that is not trivia, and the grammar token that starts at it.
+#[derive(Clone, Copy)]
+struct Lexed {
+    /// The lexer's token.
+    raw: SyntaxKind,
+    /// The grammar token starting here, by maximal munch, and how many raw tokens it spans.
+    glued: SyntaxKind,
+    n_raw: u8,
+}
+
 pub(crate) struct Parser {
-    /// The tokens without trivia: kind and joint flag.
-    tokens: Vec<(SyntaxKind, bool)>,
+    /// The tokens without trivia.
+    tokens: Vec<Lexed>,
     pos: usize,
     events: Vec<Event>,
     /// Lookahead calls since the last token was consumed: a guard against loops that make no
@@ -92,48 +102,40 @@ pub(crate) struct CompletedMarker {
 
 impl Parser {
     pub(crate) fn new(raw: &[Token]) -> Parser {
-        let tokens = raw
+        let lexed: Vec<(SyntaxKind, bool)> = raw
             .iter()
             .filter(|t| !t.kind.is_trivia())
             .map(|t| (t.kind, t.joint))
             .collect();
+        let tokens = (0..lexed.len())
+            .map(|i| {
+                let (glued, n_raw) = munch(&lexed[i..]);
+                Lexed {
+                    raw: lexed[i].0,
+                    glued,
+                    n_raw,
+                }
+            })
+            .collect();
+        // A token's event, and about as many again that start and finish nodes.
+        let events = Vec::with_capacity(lexed.len() * 2);
         Parser {
             tokens,
             pos: 0,
-            events: Vec::new(),
+            events,
             steps: 0,
         }
     }
 
     fn raw(&self, i: usize) -> SyntaxKind {
-        self.tokens.get(i).map_or(SyntaxKind::EOF, |t| t.0)
+        self.tokens.get(i).map_or(SyntaxKind::EOF, |t| t.raw)
     }
 
-    /// The grammar token at raw position `i`, by maximal munch: its kind and how many raw tokens
-    /// it spans.
-    fn munch(&self, i: usize) -> (SyntaxKind, usize) {
-        let first = self.raw(i);
-        let Some(text) = first
-            .text()
-            .filter(|t| t.len() == 1 && !t.chars().all(char::is_alphanumeric))
-        else {
-            return (first, 1);
-        };
-        let mut s = String::from(text);
-        let mut j = i;
-        while s.len() < 3 && self.tokens.get(j).is_some_and(|t| t.1) {
-            j += 1;
-            match self.raw(j).text() {
-                Some(t) if t.len() == 1 && !t.chars().all(char::is_alphanumeric) => s.push_str(t),
-                _ => break,
-            }
-        }
-        for &(compound, kind) in SyntaxKind::compounds() {
-            if s.starts_with(compound) {
-                return (kind, compound.len());
-            }
-        }
-        (first, 1)
+    /// The grammar token at raw position `i`: its kind and how many raw tokens it spans.
+    fn glued(&self, i: usize) -> (SyntaxKind, usize) {
+        self.tokens
+            .get(i)
+            .map_or((SyntaxKind::EOF, 1), |t| (t.glued, usize::from(t.n_raw)))
     }
 
     /// The `n`th grammar token ahead.
@@ -146,9 +148,9 @@ impl Parser {
         );
         let mut i = self.pos;
         for _ in 0..n {
-            i += self.munch(i).1;
+            i += self.glued(i).1;
         }
-        self.munch(i).0
+        self.glued(i).0
     }
 
     pub(crate) fn current(&mut self) -> SyntaxKind {
@@ -194,7 +196,7 @@ impl Parser {
 
     /// Consumes the current grammar token, which must be `kind`.
     pub(crate) fn bump(&mut self, kind: SyntaxKind) {
-        let (k, n) = self.munch(self.pos);
+        let (k, n) = self.glued(self.pos);
         assert_eq!(k, kind, "bump: expected {kind:?}");
         self.do_bump(kind, n);
     }
@@ -204,7 +206,7 @@ impl Parser {
         if self.pos >= self.tokens.len() {
             return;
         }
-        let (k, n) = self.munch(self.pos);
+        let (k, n) = self.glued(self.pos);
         self.do_bump(k, n);
     }
 
@@ -270,6 +272,37 @@ impl Parser {
     pub(crate) fn finish(self, raw: &[Token], text: &str) -> (GreenNode, Vec<SyntaxError>) {
         build(self.events, raw, text)
     }
+}
+
+/// The character of a punctuation token of one character.
+fn punct(kind: SyntaxKind) -> Option<u8> {
+    match kind.text()?.as_bytes() {
+        &[c] if !c.is_ascii_alphanumeric() => Some(c),
+        _ => None,
+    }
+}
+
+/// The grammar token at the start of `tokens` (each a kind and whether the next is joined to
+/// it), by maximal munch: its kind and how many of them it spans.
+fn munch(tokens: &[(SyntaxKind, bool)]) -> (SyntaxKind, u8) {
+    let first = tokens[0].0;
+    let mut chars = [0u8; 3];
+    let mut len = 0;
+    for &(kind, joint) in tokens.iter().take(chars.len()) {
+        let Some(c) = punct(kind) else { break };
+        chars[len] = c;
+        len += 1;
+        if !joint {
+            break;
+        }
+    }
+    if len < 2 {
+        return (first, 1);
+    }
+    SyntaxKind::compounds()
+        .iter()
+        .find(|(compound, _)| chars[..len].starts_with(compound.as_bytes()))
+        .map_or((first, 1), |&(compound, kind)| (kind, compound.len() as u8))
 }
 
 impl Marker {

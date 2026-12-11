@@ -69,6 +69,20 @@ nodes! {
     INLINE_FOR, INLINE_FOR_FIELDS, REFLECTED_FIELD_EXPR, REFLECTED_FIELD_INIT, TYPE_TYPE,
 }
 
+/// The punctuation the lexer emits that is one character, by the character.
+const SINGLE_PUNCT: [Option<SyntaxKind>; 128] = {
+    let mut by_char = [None; 128];
+    let mut i = 0;
+    while i < LEXED_PUNCT.len() {
+        let (text, kind) = LEXED_PUNCT[i];
+        if text.len() == 1 {
+            by_char[text.as_bytes()[0] as usize] = Some(kind);
+        }
+        i += 1;
+    }
+    by_char
+};
+
 impl SyntaxKind {
     /// Whitespace and comments other than doc comments: kept in the tree, skipped by the parser.
     pub fn is_trivia(self) -> bool {
@@ -80,7 +94,9 @@ impl SyntaxKind {
 
     /// A keyword.
     pub fn is_keyword(self) -> bool {
-        KEYWORDS.iter().any(|&(_, k)| k == self)
+        // The keywords' kinds are numbered one after another, in `KEYWORDS`' order.
+        let first = KEYWORDS[0].1.0;
+        (first..first + KEYWORDS.len() as u16).contains(&self.0)
     }
 
     /// The fixed text of a punctuation or keyword token, if it has one.
@@ -119,11 +135,21 @@ impl SyntaxKind {
         KEYWORDS.iter().find(|&&(t, _)| t == text).map(|&(_, k)| k)
     }
 
+    /// The punctuation token the lexer reads at the start of `text`: its length and kind.
     pub(crate) fn lexed_punct(text: &str) -> Option<(usize, SyntaxKind)> {
-        LEXED_PUNCT
+        // The longer ones come first in the table, so one is read before the character it
+        // starts with.
+        let longer = LEXED_PUNCT
             .iter()
-            .find(|&&(t, _)| text.starts_with(t))
-            .map(|&(t, k)| (t.len(), k))
+            .take_while(|(t, _)| t.len() > 1)
+            .find(|(t, _)| text.starts_with(t));
+        match longer {
+            Some(&(t, k)) => Some((t.len(), k)),
+            None => {
+                let first = usize::from(*text.as_bytes().first()?);
+                Some((1, (*SINGLE_PUNCT.get(first)?)?))
+            }
+        }
     }
 
     pub(crate) fn compounds() -> &'static [(&'static str, SyntaxKind)] {
@@ -134,5 +160,34 @@ impl SyntaxKind {
 impl fmt::Debug for SyntaxKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.name())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn punctuation_is_read_longest_first() {
+        for &(text, kind) in LEXED_PUNCT {
+            assert_eq!(SyntaxKind::lexed_punct(text), Some((text.len(), kind)));
+            let longer = format!("{text}x");
+            assert_eq!(SyntaxKind::lexed_punct(&longer), Some((text.len(), kind)));
+        }
+        assert_eq!(SyntaxKind::lexed_punct("x"), None);
+        assert_eq!(SyntaxKind::lexed_punct("\u{e9}"), None);
+        assert_eq!(SyntaxKind::lexed_punct(""), None);
+    }
+
+    #[test]
+    fn keywords_are_the_kinds_numbered_after_the_first_ones() {
+        for (i, &(text, kind)) in KEYWORDS.iter().enumerate() {
+            assert_eq!(kind.0, KEYWORDS[0].1.0 + i as u16, "{text}");
+            assert!(kind.is_keyword(), "{text}");
+        }
+        let keywords = (0..TOKEN_COUNT + NODE_NAMES.len() as u16)
+            .filter(|&k| SyntaxKind(k).is_keyword())
+            .count();
+        assert_eq!(keywords, KEYWORDS.len());
     }
 }

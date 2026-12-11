@@ -76,13 +76,16 @@ struct Lexer<'t> {
     as_written: bool,
 }
 
-impl Lexer<'_> {
-    fn rest(&self) -> &str {
+impl<'t> Lexer<'t> {
+    fn rest(&self) -> &'t str {
         &self.text[self.pos..]
     }
 
     fn peek(&self) -> Option<char> {
-        self.rest().chars().next()
+        match *self.text.as_bytes().get(self.pos)? {
+            b if b.is_ascii() => Some(char::from(b)),
+            _ => self.rest().chars().next(),
+        }
     }
 
     fn peek_at(&self, n: usize) -> Option<char> {
@@ -517,7 +520,7 @@ impl Lexer<'_> {
 
     /// IDENT_TEXT: `XID_START XID_CONTINUE*` or `_ XID_CONTINUE+`. `None` (and nothing eaten)
     /// for a lone `_`.
-    fn ident_text(&mut self) -> Option<&str> {
+    fn ident_text(&mut self) -> Option<&'t str> {
         let start = self.pos;
         let first = self.bump()?;
         let n = self.eat_while(is_xid_continue);
@@ -535,9 +538,8 @@ impl Lexer<'_> {
             self.pos += 1;
             return T![_];
         };
-        let word = word.to_string();
         let next = self.peek();
-        match (word.as_str(), next) {
+        match (word, next) {
             ("r" | "br", Some('"' | '#')) if self.raw_ahead(0) => {
                 if word == "r" && self.block_opener() {
                     self.block_body(start, true);
@@ -555,7 +557,7 @@ impl Lexer<'_> {
                 self.quote(start);
                 return SyntaxKind::BYTE;
             }
-            (_, Some('"')) if !matches!(word.as_str(), "r" | "br" | "b") => {
+            (_, Some('"')) if !matches!(word, "r" | "br" | "b") => {
                 self.as_written = word != "fmt";
                 let kind = self.string(start, true);
                 self.as_written = false;
@@ -569,10 +571,10 @@ impl Lexer<'_> {
             }
             _ => {}
         }
-        if let Some(kw) = SyntaxKind::keyword(&word) {
+        if let Some(kw) = SyntaxKind::keyword(word) {
             return kw;
         }
-        if !word.is_ascii() && !is_nfc(&word) {
+        if !word.is_ascii() && !is_nfc(word) {
             self.error(
                 start,
                 self.pos,

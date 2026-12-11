@@ -44,11 +44,11 @@ macro_rules! node {
 }
 
 fn child<N: AstNode>(parent: &SyntaxNode) -> Option<N> {
-    parent.children().find_map(N::cast)
+    children(parent).next()
 }
 
 fn children<'a, N: AstNode + 'a>(parent: &'a SyntaxNode) -> impl Iterator<Item = N> + 'a {
-    parent.children().filter_map(N::cast)
+    parent.children_of(N::can_cast).filter_map(N::cast)
 }
 
 node!(
