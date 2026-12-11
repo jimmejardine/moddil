@@ -56,6 +56,22 @@ impl GreenNode {
     pub fn children(&self) -> &[GreenElement] {
         &self.0.children
     }
+
+    /// A node of this one's kind with this one's children, then `next`'s: the tree of this
+    /// one's text followed by `next`'s.
+    pub(crate) fn followed_by(&self, next: &GreenNode) -> GreenNode {
+        let children: Vec<GreenElement> = self
+            .children()
+            .iter()
+            .chain(next.children())
+            .cloned()
+            .collect();
+        GreenNode(Arc::new(GreenNodeData {
+            kind: self.kind(),
+            text_len: self.text_len() + next.text_len(),
+            children,
+        }))
+    }
 }
 
 impl GreenToken {
@@ -257,6 +273,29 @@ impl SyntaxNode {
             SyntaxElement::Token(t) => Some(t),
             SyntaxElement::Node(_) => None,
         })
+    }
+
+    /// The first child node whose text holds all of `range`, if one does. Only that child is
+    /// made a node, so finding it costs little even among thousands.
+    pub fn child_covering(&self, range: TextRange) -> Option<SyntaxNode> {
+        let mut offset = self.0.offset;
+        for c in self.0.green.children() {
+            if offset > range.start {
+                break;
+            }
+            let end = offset + c.text_len();
+            if let GreenElement::Node(n) = c
+                && range.end <= end
+            {
+                return Some(SyntaxNode(Arc::new(NodeData {
+                    green: n.clone(),
+                    parent: Some(self.clone()),
+                    offset,
+                })));
+            }
+            offset = end;
+        }
+        None
     }
 
     /// The node and every node inside it, in preorder.

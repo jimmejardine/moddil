@@ -46,7 +46,7 @@ changes:
 | Query | Result |
 |---|---|
 | `parse(file)` | The lossless syntax tree |
-| `item_tree(file)` | The functions, tests, structs and enums, with their signatures. A program with tagged literals whose tag's value implements `TagFields` is collected twice: first without their hidden items, to find each tag and call it through the database's `Evaluator` (`comptime.tag.fields.2`, `collect/tags.rs`), then with them. The calls in lengths (`[int; table_size()]`) are found in the files' syntax and evaluated through it before anything is collected (`generic.const.4`, `collect/lengths.rs`) |
+| `item_tree(file)` | The functions, tests, structs and enums, with their signatures. The prelude's items, and those derived for them, are collected and checked once a process: a program's tree starts as a copy of them, and only its own items are collected and checked (`collect/mod.rs`). A program with tagged literals whose tag's value implements `TagFields` is collected twice: first without their hidden items, to find each tag and call it through the database's `Evaluator` (`comptime.tag.fields.2`, `collect/tags.rs`), then with them. The calls in lengths (`[int; table_size()]`) are found in the files' syntax and evaluated through it before anything is collected (`generic.const.4`, `collect/lengths.rs`) |
 | `body(owner)` | A function's or test's body in HIR, with names resolved and sugar removed |
 | `infer(owner)` | The types of the body's expressions, patterns and locals; type errors; exhaustiveness (Maranget's usefulness algorithm, with integer ranges split at their bounds) |
 | `diagnostics(file)` | Everything wrong with the file, in source order (only syntax errors if there are any) |

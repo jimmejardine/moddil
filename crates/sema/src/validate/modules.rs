@@ -4,7 +4,7 @@
 use moddil_syntax::TextRange;
 
 use super::Found;
-use crate::items::{Container, Def, ItemTree, Src, Vis};
+use crate::items::{Container, Counts, Def, ItemTree, Src, Vis};
 use crate::modules::PathError;
 use crate::{Code, Diagnostic, Ty};
 
@@ -67,9 +67,9 @@ pub(crate) fn imports(tree: &ItemTree) -> Vec<Found> {
 
 /// The items whose signatures name something less visible than they are (E0703): a `pub`
 /// function's parameter, result, error or effect types, a `pub` struct's or enum's field types.
-pub(crate) fn exposed(tree: &ItemTree) -> Vec<Found> {
+pub(crate) fn exposed(tree: &ItemTree, from: &Counts) -> Vec<Found> {
     let mut found = Vec::new();
-    for f in &tree.fns {
+    for f in &tree.fns[from.fns..] {
         if !f.src.is_file()
             || f.vis == Vis::Private
             || !matches!(f.container, Container::Free | Container::Impl(_))
@@ -98,7 +98,7 @@ pub(crate) fn exposed(tree: &ItemTree) -> Vec<Found> {
             found.push((f.src, f.origin, d));
         }
     }
-    for a in &tree.adts {
+    for a in &tree.adts[from.adts..] {
         if !a.src.is_file() || a.vis == Vis::Private {
             continue;
         }

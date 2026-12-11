@@ -58,6 +58,23 @@ impl Parse {
     pub fn green(&self) -> &GreenNode {
         &self.green
     }
+
+    /// The parse of this text followed by `next`'s, made of the two: this one's items and
+    /// errors, then `next`'s, where they are in the joined text. Each text is whole items, the
+    /// first ending at a line's end and `next` starting with no attribute of the file
+    /// (`#![…]`), so the joined text parses to the same; neither is parsed again.
+    #[must_use]
+    pub fn followed_by(&self, next: &Parse) -> Parse {
+        let shift = self.green.text_len();
+        let shifted = next.errors.iter().map(|e| SyntaxError {
+            range: TextRange::new(e.range.start + shift, e.range.end + shift),
+            message: e.message.clone(),
+        });
+        Parse {
+            green: self.green.followed_by(&next.green),
+            errors: self.errors.iter().cloned().chain(shifted).collect(),
+        }
+    }
 }
 
 /// Parses a whole source file.

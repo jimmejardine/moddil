@@ -3,13 +3,13 @@
 use moddil_syntax::TextRange;
 
 use super::Found;
-use crate::items::{COPY_CAP, ItemTree, Src};
+use crate::items::{COPY_CAP, Counts, ItemTree, Src};
 use crate::traits::{Answer, Solver};
 use crate::{Code, Diagnostic, Ty};
 
 /// Reports every struct or enum that contains itself without indirection (E0211), and makes
 /// the fields of each an error so that later passes need not care.
-pub(crate) fn recursive_types(tree: &mut ItemTree) -> Vec<Found> {
+pub(crate) fn recursive_types(tree: &mut ItemTree, from: &Counts) -> Vec<Found> {
     // A type holds what its fields hold by value: through other structs, enums, tuples and
     // arrays, with their type arguments in place. A `Box` or a `Vec` keeps its values on the
     // heap (its fields hold a `Buf`), which is the indirection (`type.box.1`).
@@ -38,7 +38,7 @@ pub(crate) fn recursive_types(tree: &mut ItemTree) -> Vec<Found> {
         }
     }
     let mut cyclic = Vec::new();
-    for start in 0..tree.adts.len() {
+    for start in from.adts..tree.adts.len() {
         let mut seen = std::collections::HashSet::new();
         let found = tree.adts[start]
             .variants
@@ -75,7 +75,7 @@ pub(crate) fn recursive_types(tree: &mut ItemTree) -> Vec<Found> {
 /// The types the items' signatures, fields and impl headers name meet the bounds of the
 /// structs and enums they name (`generic.bound.2`): E0402 where one does not, as the item's
 /// own bounds give it.
-pub(crate) fn bounded_types(tree: &ItemTree) -> Vec<Found> {
+pub(crate) fn bounded_types(tree: &ItemTree, from: &Counts) -> Vec<Found> {
     let mut found = Vec::new();
     if tree.adts.iter().all(|a| a.generics.preds.is_empty()) {
         return found;
@@ -92,19 +92,19 @@ pub(crate) fn bounded_types(tree: &ItemTree) -> Vec<Found> {
             ));
         }
     };
-    for a in &tree.adts {
+    for a in &tree.adts[from.adts..] {
         for f in a.variants.iter().flat_map(|v| &v.fields) {
             check(a.src, None, &a.generics.preds, &f.ty, f.range);
         }
     }
-    for f in &tree.fns {
+    for f in &tree.fns[from.fns..] {
         for p in &f.params {
             check(f.src, f.origin, &f.generics.preds, &p.ty, p.range);
         }
         let at = f.ret_range.unwrap_or(f.name_range);
         check(f.src, f.origin, &f.generics.preds, &f.ret, at);
     }
-    for imp in &tree.impls {
+    for imp in &tree.impls[from.impls..] {
         check(
             imp.src,
             imp.origin,
@@ -123,9 +123,9 @@ pub(crate) fn bounded_types(tree: &ItemTree) -> Vec<Found> {
 
 /// An odd-width integer (`num.types.3`) as a field of a struct or enum that is not packed:
 /// stored in the next standard width there, so more likely a typo for it (W0202).
-pub(crate) fn odd_width_fields(tree: &ItemTree) -> Vec<Found> {
+pub(crate) fn odd_width_fields(tree: &ItemTree, from: &Counts) -> Vec<Found> {
     let mut found = Vec::new();
-    for a in &tree.adts {
+    for a in &tree.adts[from.adts..] {
         if !a.src.is_file() || a.packed {
             continue;
         }
@@ -155,9 +155,9 @@ pub(crate) fn odd_width_fields(tree: &ItemTree) -> Vec<Found> {
 
 /// A `#[repr(packed)]` struct (`num.packed.1`): not generic, its fields integers, `bool`s and
 /// packed structs, of at most 128 bits together (E0231).
-pub(crate) fn packed_structs(tree: &ItemTree) -> Vec<Found> {
+pub(crate) fn packed_structs(tree: &ItemTree, from: &Counts) -> Vec<Found> {
     let mut found = Vec::new();
-    for (k, a) in tree.adts.iter().enumerate() {
+    for (k, a) in tree.adts.iter().enumerate().skip(from.adts) {
         if !a.packed {
             continue;
         }
@@ -198,12 +198,12 @@ pub(crate) fn packed_structs(tree: &ItemTree) -> Vec<Found> {
     found
 }
 
-pub(crate) fn copy_types(tree: &ItemTree) -> Vec<Found> {
+pub(crate) fn copy_types(tree: &ItemTree, from: &Counts) -> Vec<Found> {
     let Some(copy) = tree.lang("Copy") else {
         return Vec::new();
     };
     let mut found: Vec<(Src, Option<TextRange>, Diagnostic)> = Vec::new();
-    for imp in &tree.impls {
+    for imp in &tree.impls[from.impls..] {
         if imp.trait_ref.as_ref().map(|t| t.trait_) != Some(copy) {
             continue;
         }
@@ -285,9 +285,9 @@ pub(crate) fn copy_types(tree: &ItemTree) -> Vec<Found> {
 /// A derive needs every field to implement the trait derived (E0402, at the attribute). A
 /// type parameter's field counts, since the impl requires it to. `Clone` with `Copy` is
 /// left to the `Copy` check.
-pub(crate) fn derived_fields(tree: &ItemTree) -> Vec<Diagnostic> {
+pub(crate) fn derived_fields(tree: &ItemTree, from: &Counts) -> Vec<Diagnostic> {
     let mut found = Vec::new();
-    for imp in &tree.impls {
+    for imp in &tree.impls[from.impls..] {
         let (Some(origin), Some(tr), Some(a)) = (imp.origin, &imp.trait_ref, imp.self_ty.adt())
         else {
             continue;

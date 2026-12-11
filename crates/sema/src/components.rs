@@ -20,14 +20,10 @@ pub(crate) struct File<'a> {
 
 /// Appends `item` to `out`, from `src` at `at`; `named`, if its name is declared.
 fn push(out: &mut Expansion, item: &str, src: Src, at: TextRange, named: bool) {
-    let start = out.text.len() as u32;
-    out.text.push_str(item);
-    let end = out.text.len() as u32;
-    out.text.push('\n');
-    out.origins.push((TextRange::new(start, end), src, at));
-    out.components.push(TextRange::new(start, end));
+    let range = out.push(item, src, at);
+    out.components.push(range);
     if named {
-        out.named.push(TextRange::new(start, end));
+        out.named.push(range);
     }
 }
 

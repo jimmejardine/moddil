@@ -3,7 +3,7 @@
 use moddil_syntax::TextRange;
 
 use super::Found;
-use crate::items::{FnSig, ItemTree, Src};
+use crate::items::{Counts, FnSig, ImplDef, ItemTree, Src};
 use crate::traits::{Answer, Solver};
 use crate::{Code, Diagnostic, Ty};
 
@@ -11,11 +11,11 @@ use crate::{Code, Diagnostic, Ty};
 /// associated type and nothing else, its methods have the trait's signatures, and the type
 /// implements the trait's supertraits. Destructors may only be written for the impl's own
 /// struct or enum, for all its type arguments.
-pub(crate) fn check_impls(tree: &ItemTree) -> Vec<Found> {
+pub(crate) fn check_impls(tree: &ItemTree, from: &Counts) -> Vec<Found> {
     let mut found: Vec<(Src, Option<TextRange>, Diagnostic)> = Vec::new();
     let drop = tree.lang("Drop");
     let abandon = tree.lang("Abandon");
-    for imp in &tree.impls {
+    for imp in &tree.impls[from.impls..] {
         let push = |found: &mut Vec<_>, d: Diagnostic| found.push((imp.src, imp.origin, d));
         // A refinement's own methods and impls are written beside it (`refine.own.1`): in the
         // source that declares it. Its own `new` would hide the built-in one.
@@ -269,7 +269,7 @@ pub(crate) fn check_impls(tree: &ItemTree) -> Vec<Found> {
 
 /// Whether destructor `imp`'s bounds are only its type's own (`generic.bound.2`), so it runs
 /// for every value of the type.
-fn own_bounds(tree: &ItemTree, imp: &crate::items::ImplDef) -> bool {
+fn own_bounds(tree: &ItemTree, imp: &ImplDef) -> bool {
     let Some(a) = imp.self_ty.adt() else {
         return imp.generics.preds.is_empty();
     };
@@ -283,10 +283,11 @@ fn own_bounds(tree: &ItemTree, imp: &crate::items::ImplDef) -> bool {
 
 /// Two impls of the same trait that could apply to the same type (E0406), and inherent
 /// methods defined twice for the same type (E0103).
-pub(crate) fn overlap(tree: &ItemTree) -> Vec<Found> {
+pub(crate) fn overlap(tree: &ItemTree, from: &Counts) -> Vec<Found> {
     let mut found = Vec::new();
-    for (j, b) in tree.impls.iter().enumerate() {
-        for a in &tree.impls[..j] {
+    for (j, later) in tree.impls.iter().enumerate().skip(from.impls) {
+        for earlier in &tree.impls[..j] {
+            let (a, b) = reported_last(earlier, later);
             if a.src == Src::Prelude && b.src == Src::Prelude {
                 continue;
             }
@@ -388,6 +389,16 @@ pub(crate) fn overlap(tree: &ItemTree) -> Vec<Found> {
         }
     }
     found
+}
+
+/// Two impls, the second being the one reported when they overlap: the later one, derived code
+/// coming after what the files write, whichever is collected first.
+fn reported_last<'a>(earlier: &'a ImplDef, later: &'a ImplDef) -> (&'a ImplDef, &'a ImplDef) {
+    if earlier.src == Src::Derived && later.src.is_file() {
+        (later, earlier)
+    } else {
+        (earlier, later)
+    }
 }
 
 /// Why impl method `isig` does not have the signature of trait method `tsig`, if it does not.

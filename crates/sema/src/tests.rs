@@ -855,3 +855,53 @@ fn the_prelude_is_every_file_of_its_directory() {
         "the prelude is not its directory's files, each once"
     );
 }
+
+#[test]
+fn a_program_starts_with_the_prelude_s_items() {
+    let prelude = collect::prelude();
+    assert!(prelude.fns.len() > 1000 && prelude.impls.len() > 500);
+    assert!(prelude.diagnostics.is_empty() && prelude.hidden.is_empty());
+    let programs = [
+        "",
+        "fn main() {}",
+        "#[derive(Clone, Debug, Eq)]
+struct P { x: int, y: u7 }
+enum E { A, B(P) }
+trait T { fn f(self: &Self) -> int; }
+impl T for P { fn f(self: &P) -> int { self.x } }
+impl Clone for E { fn clone(self: &E) -> E { E::A } }
+fn main() {}
+test \"t\" { assert(1 == 1); }",
+    ];
+    for text in programs {
+        let db = Database::default();
+        let program = Program::single(&db, "test.moddil".to_string(), text.to_string());
+        let tree = item_tree(&db, program);
+        assert!(tree.fns[..prelude.fns.len()] == prelude.fns[..], "{text}");
+        assert!(
+            tree.adts[..prelude.adts.len()] == prelude.adts[..],
+            "{text}"
+        );
+        assert!(
+            tree.types[..prelude.types.len()] == prelude.types[..],
+            "{text}"
+        );
+        assert!(tree.dimensions[..prelude.dimensions.len()] == prelude.dimensions[..]);
+        assert!(
+            tree.units[..prelude.units.len()] == prelude.units[..],
+            "{text}"
+        );
+        assert!(
+            tree.traits[..prelude.traits.len()] == prelude.traits[..],
+            "{text}"
+        );
+        assert!(
+            tree.impls[..prelude.impls.len()] == prelude.impls[..],
+            "{text}"
+        );
+        // The prelude's modules too, whose mod comes after the program's.
+        for (mine, base) in tree.modules.iter().zip(&prelude.modules) {
+            assert!(mine.path == base.path, "{text}");
+        }
+    }
+}

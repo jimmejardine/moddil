@@ -4,7 +4,7 @@
 
 use moddil_syntax::TextRange;
 
-use crate::items::{Container, ItemTree};
+use crate::items::{Container, Counts, ItemTree};
 use crate::{Code, Diagnostic, TraitRef, Ty};
 
 use super::Found;
@@ -14,9 +14,9 @@ use crate::check::show_effect;
 /// or an impl of one (E0604), or are listed twice (E0606), and makes them errors in the
 /// signature so later passes need not care (a name they bind stays bound); and reports `dyn`
 /// types of traits that cannot be used as `dyn` (E0605).
-pub(crate) fn signature_effects(tree: &mut ItemTree) -> Vec<Found> {
+pub(crate) fn signature_effects(tree: &mut ItemTree, from: &Counts) -> Vec<Found> {
     let mut found = Vec::new();
-    for i in 0..tree.fns.len() {
+    for i in from.fns..tree.fns.len() {
         let f = &tree.fns[i];
         let in_trait = match f.container {
             Container::Trait(_) => true,

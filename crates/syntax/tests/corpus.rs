@@ -173,3 +173,31 @@ fn random_text_never_panics_and_stays_lossless() {
         lossless(&text);
     }
 }
+
+/// A text's parse followed by another's is the parse of the two texts joined, where the second
+/// does not start with attributes of the file, which only a file's start has.
+#[test]
+fn a_parse_followed_by_another_is_the_parse_of_the_joined_text() {
+    let cases = cases("valid.moddil");
+    let mut failures = Vec::new();
+    let mut total = 0;
+    for pair in cases.windows(2) {
+        let first = format!("{}\n", pair[0].trim_end());
+        let next = &pair[1];
+        if next.trim_start().starts_with("#!") {
+            continue;
+        }
+        total += 1;
+        let joined = moddil_syntax::parse(&first).followed_by(&moddil_syntax::parse(next));
+        if joined != moddil_syntax::parse(&format!("{first}{next}")) {
+            failures.push(format!("{first}{next}"));
+        }
+    }
+    assert!(total > 500, "the corpus has cases to join");
+    assert!(failures.is_empty(), "{}", show(&failures, total, "differ"));
+    // The errors of the second are where they are in the joined text.
+    let (first, next) = ("fn f() {}\n", "fn g( {}\n");
+    let joined = moddil_syntax::parse(first).followed_by(&moddil_syntax::parse(next));
+    assert!(!joined.errors().is_empty());
+    assert!(joined == moddil_syntax::parse(&format!("{first}{next}")));
+}

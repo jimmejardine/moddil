@@ -5,6 +5,8 @@
 //! `Copy`, `Eq` and a `Copy` type's `*self` clone are written here, as are a wrapped function's
 //! `Args` impls (`struct_impl`).
 
+use std::sync::LazyLock;
+
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
@@ -24,11 +26,12 @@ pub(crate) const DERIVABLE: &[&str] = &[
     "Default",
 ];
 
-/// The impls derived for the structs and enums of a file, as Moddil source, with where each one
-/// comes from.
+/// The derived source: the impls derived for structs and enums and the other items the compiler
+/// writes for a program, as Moddil source, with where each one comes from. The prelude's come
+/// first ([`prelude`]), the same text in every program, then the program's.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub(crate) struct Expansion {
-    /// The source text: one impl per line.
+    /// The source text: one item per line.
     pub text: String,
     /// For each impl, in order: its range in `text`, and the source and range of the `derive`
     /// attribute it comes from.
@@ -101,18 +104,10 @@ pub(crate) fn derive_for_attr(node: &SyntaxNode) -> Option<(TextRange, Vec<Strin
 }
 
 /// The types one entry of `#[derive_for(…)]` stands for, each with the impl's generic
-/// parameters (`<A: Tr, B: Tr>`, or nothing): a built-in type's name; `tuples(m..=n)`, the
-/// tuples of `m` to `n` elements `A`, `B`, …, each bounded by trait `tr`; or `odd_ints` and
-/// `odd_signed`, the integers of odd widths (`num.types.3`) among `odd`, those the program
-/// names, or the signed ones among them.
-fn for_types(entry: &str, tr: &str, odd: &[Num]) -> Vec<(String, String)> {
-    if entry == "odd_ints" || entry == "odd_signed" {
-        return odd
-            .iter()
-            .filter(|n| entry == "odd_ints" || n.is_signed())
-            .map(|n| (String::new(), n.name().to_string()))
-            .collect();
-    }
+/// parameters (`<A: Tr, B: Tr>`, or nothing): a built-in type's name, or `tuples(m..=n)`, the
+/// tuples of `m` to `n` elements `A`, `B`, …, each bounded by trait `tr`. (`odd_ints` and
+/// `odd_signed` stand for what a program names: [`OddTemplate`].)
+fn for_types(entry: &str, tr: &str) -> Vec<(String, String)> {
     let sizes = entry
         .strip_prefix("tuples(")
         .and_then(|r| r.strip_suffix(')'))
@@ -142,17 +137,14 @@ fn for_types(entry: &str, tr: &str, odd: &[Num]) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The `#[repr(packed)]` structs of the program's files (`num.packed.1`): each one's source,
+/// The `#[repr(packed)]` structs of the program's files (`num.packed.1`): each one's file,
 /// attribute, name, and the integer type as wide as its fields, found by their names (an
 /// integer's width, a `bool`'s 1, another packed struct's, by its name).
-fn packed_structs(items: &[(Src, &str, SyntaxNode)]) -> Vec<(Src, TextRange, String, String)> {
-    let mut structs: Vec<(Src, TextRange, String, Vec<String>)> = Vec::new();
-    for (src, _, node) in items {
+fn packed_structs(items: &[(u32, SyntaxNode)]) -> Vec<(u32, TextRange, String, String)> {
+    let mut structs: Vec<(u32, TextRange, String, Vec<String>)> = Vec::new();
+    for (file, node) in items {
         // A generic one is refused where it is collected (E0231).
-        if !src.is_file()
-            || node.kind() != K::STRUCT_ITEM
-            || node.child(K::GENERIC_PARAMS).is_some()
-        {
+        if node.kind() != K::STRUCT_ITEM || node.child(K::GENERIC_PARAMS).is_some() {
             continue;
         }
         let attr = ast::attrs(node).into_iter().find(|a| {
@@ -169,9 +161,9 @@ fn packed_structs(items: &[(Src, &str, SyntaxNode)]) -> Vec<(Src, TextRange, Str
             .filter_map(|f| f.children().find_map(ast::Type::cast))
             .map(|t| t.syntax().text().to_string().trim().to_string())
             .collect();
-        structs.push((*src, attr.syntax().text_range(), name_of(node), fields));
+        structs.push((*file, attr.syntax().text_range(), name_of(node), fields));
     }
-    fn width(t: &str, structs: &[(Src, TextRange, String, Vec<String>)], depth: u32) -> u32 {
+    fn width(t: &str, structs: &[(u32, TextRange, String, Vec<String>)], depth: u32) -> u32 {
         let last = t.rsplit("::").next().unwrap_or(t);
         match last {
             "int" | "i64" => 64,
@@ -185,26 +177,23 @@ fn packed_structs(items: &[(Src, &str, SyntaxNode)]) -> Vec<(Src, TextRange, Str
     }
     structs
         .iter()
-        .map(|(src, range, name, fields)| {
+        .map(|(file, range, name, fields)| {
             let w: u32 = fields.iter().map(|f| width(f, &structs, 0)).sum();
             let w = w.clamp(1, 128);
             let bits = match w {
                 8 | 16 | 32 | 64 | 128 => format!("u{w}"),
                 w => Num::odd(false, w as u8).map_or("u128".to_string(), |n| n.name().to_string()),
             };
-            (*src, *range, name.clone(), bits)
+            (*file, *range, name.clone(), bits)
         })
         .collect()
 }
 
 /// The integers of odd widths (`num.types.3`) the program's files name, each once, in order:
 /// the prelude makes their impls (`#[derive_for(odd_ints)]`) only for them.
-fn odd_widths(items: &[(Src, &str, SyntaxNode)]) -> Vec<Num> {
+fn odd_widths(items: &[(u32, SyntaxNode)]) -> Vec<Num> {
     let mut found = std::collections::BTreeSet::new();
-    for (src, _, node) in items {
-        if !src.is_file() {
-            continue;
-        }
+    for (_, node) in items {
         for t in node.tokens() {
             if t.kind() == K::IDENT
                 && let Some(n) = Num::from_name(t.text())
@@ -305,16 +294,95 @@ impl Variant {
     }
 }
 
-/// The derived impls of every struct and enum among `items` (top-level nodes, with their source
-/// and its text), and the items each wrapped function's expansion names (`crate::wrap`);
-/// `paths` is each file's module path.
-pub(crate) fn expand<'t>(
-    items: impl Iterator<Item = (Src, &'t str, SyntaxNode)>,
-    paths: &[Vec<String>],
-) -> Expansion {
-    let items: Vec<(Src, &str, SyntaxNode)> = items.collect();
-    let packed = packed_structs(&items);
-    let mut odd = odd_widths(&items);
+impl Expansion {
+    /// Appends `item`, which comes from `at` in `src`, on a line of its own: where it is.
+    pub(crate) fn push(&mut self, item: &str, src: Src, at: TextRange) -> TextRange {
+        let start = self.text.len() as u32;
+        self.text.push_str(item);
+        let range = TextRange::new(start, self.text.len() as u32);
+        self.text.push('\n');
+        self.origins.push((range, src, at));
+        range
+    }
+}
+
+/// What the prelude's own items expand to, the same in every program: the derived source
+/// starts with it.
+pub(crate) fn prelude() -> &'static Expansion {
+    &PRELUDE.expansion
+}
+
+/// The prelude's expansion, made once a process.
+static PRELUDE: LazyLock<Prelude> = LazyLock::new(|| {
+    let mut prelude = Prelude {
+        expansion: Expansion::default(),
+        odd: Vec::new(),
+    };
+    for node in crate::collect::prelude_parse().syntax().children() {
+        // A derive function's `#[derive_for(…)]`: its template's impl for each type listed
+        // (`comptime.derive.for.1`). Elsewhere it is reported where it is collected.
+        if node.kind() == K::FN_ITEM
+            && let Some((attr, entries)) = derive_for_attr(&node)
+            && let Some(trait_) = impl_trait(&node)
+        {
+            for entry in entries {
+                if matches!(entry.as_str(), "odd_ints" | "odd_signed") {
+                    prelude.odd.push(OddTemplate {
+                        node: node.clone(),
+                        attr,
+                        trait_: trait_.clone(),
+                        signed: entry == "odd_signed",
+                    });
+                    continue;
+                }
+                for (params, ty) in for_types(&entry, &trait_) {
+                    let item = template_impl(&node, &trait_, &params, &ty);
+                    prelude.expansion.push(&item, Src::Prelude, attr);
+                }
+            }
+            continue;
+        }
+        adt_impls(Src::Prelude, &node, &mut prelude.expansion);
+    }
+    prelude
+});
+
+/// The prelude's expansion, and what of it waits for a program.
+struct Prelude {
+    expansion: Expansion,
+    /// Each `odd_ints` or `odd_signed` a derive function's `#[derive_for(…)]` lists, in order.
+    odd: Vec<OddTemplate>,
+}
+
+/// A prelude derive function whose `#[derive_for(…)]` lists the integers of odd widths
+/// (`num.types.3`): its impls are made only for those a program names, so with the program's
+/// derived items.
+struct OddTemplate {
+    /// The derive function.
+    node: SyntaxNode,
+    /// Its `#[derive_for(…)]`.
+    attr: TextRange,
+    /// The trait its template implements.
+    trait_: String,
+    /// Whether it lists only the signed ones (`odd_signed`).
+    signed: bool,
+}
+
+/// The impl of `trait_` that derive function `node`'s template makes for type `ty`, with the
+/// impl's generic parameters `params`: empty but for its associated types, its methods being
+/// the template's.
+fn template_impl(node: &SyntaxNode, trait_: &str, params: &str, ty: &str) -> String {
+    let assoc = template_assoc_types(node, ty);
+    format!("impl{params} {trait_} for {ty} {{ {assoc}}}")
+}
+
+/// The derived source of a program: the prelude's ([`prelude`]), then the impls its files'
+/// structs and enums derive, and the items each wrapped function's expansion names
+/// (`crate::wrap`). `items` are the files' top-level nodes, each with its file; `paths` is each
+/// file's module path.
+pub(crate) fn expand(items: &[(u32, SyntaxNode)], paths: &[Vec<String>]) -> Expansion {
+    let packed = packed_structs(items);
+    let mut odd = odd_widths(items);
     for (.., bits) in &packed {
         if let Some(n) = Num::from_name(bits)
             && n.is_odd()
@@ -323,255 +391,223 @@ pub(crate) fn expand<'t>(
             odd.push(n);
         }
     }
-    let mut out = Expansion::default();
+    let mut out = PRELUDE.expansion.clone();
     // Each `#[repr(packed)]` struct's bits (`num.packed.1`): the prelude's `Packed`, its
     // `Bits` the integer as wide as its fields (which the collector settles).
-    for (src, range, name, bits) in &packed {
-        let start = out.text.len() as u32;
-        out.text
-            .push_str(&format!("impl Packed for {name} {{ type Bits = {bits}; }}"));
-        let end = out.text.len() as u32;
-        out.text.push('\n');
-        out.origins.push((TextRange::new(start, end), *src, *range));
+    for (file, range, name, bits) in &packed {
+        let item = format!("impl Packed for {name} {{ type Bits = {bits}; }}");
+        out.push(&item, Src::File(*file), *range);
     }
-    for (src, _text, node) in items {
+    // The prelude's impls for the integers of odd widths the program names
+    // (`comptime.derive.for.1`).
+    for t in &PRELUDE.odd {
+        for n in odd.iter().filter(|n| !t.signed || n.is_signed()) {
+            let item = template_impl(&t.node, &t.trait_, "", n.name());
+            out.push(&item, Src::Prelude, t.attr);
+        }
+    }
+    for (file, node) in items {
+        let src = Src::File(*file);
         // A refinement written in a type, `(u32 where self >= 1)` (`refine.inline.1`): a hidden
         // `type` item of its own, which the type names by where it is.
-        if let Src::File(_) = src {
-            for r in node
-                .descendants()
-                .into_iter()
-                .filter(|d| d.kind() == K::REFINED_TYPE)
-            {
-                let base = r.children().find_map(ast::Type::cast);
-                let pred = r.children().find_map(ast::Expr::cast);
-                let (Some(base), Some(pred)) = (base, pred) else {
-                    continue;
-                };
-                let line = format!(
-                    "type {} = {} where {};",
-                    inline_refinement_name(r.text_range()),
-                    base.syntax().text(),
-                    pred.syntax().text()
-                );
-                let start = out.text.len() as u32;
-                out.text.push_str(&line);
-                let end = out.text.len() as u32;
-                out.text.push('\n');
-                out.origins
-                    .push((TextRange::new(start, end), src, r.text_range()));
-            }
-        }
-        // A prelude derive function's `#[derive_for(…)]`: its template's impl for each type
-        // listed (`comptime.derive.for.1`). Elsewhere it is reported where it is collected.
-        if node.kind() == K::FN_ITEM
-            && src == Src::Prelude
-            && let Some((range, types)) = derive_for_attr(&node)
-            && let Some(tr) = impl_trait(&node)
+        for r in node
+            .descendants()
+            .into_iter()
+            .filter(|d| d.kind() == K::REFINED_TYPE)
         {
-            for (params, ty) in types.iter().flat_map(|t| for_types(t, &tr, &odd)) {
-                let assoc = template_assoc_types(&node, &ty);
-                let start = out.text.len() as u32;
-                out.text
-                    .push_str(&format!("impl{params} {tr} for {ty} {{ {assoc}}}"));
-                let end = out.text.len() as u32;
-                out.text.push('\n');
-                out.origins.push((TextRange::new(start, end), src, range));
-            }
-            continue;
-        }
-        // A wrapped function's items (`attr.around.1`), and those of each wrapped method of an
-        // impl, inherent or of a trait (`attr.around.method.1`).
-        if node.kind() == K::FN_ITEM || node.kind() == K::IMPL_ITEM {
-            let Src::File(f) = src else {
+            let base = r.children().find_map(ast::Type::cast);
+            let pred = r.children().find_map(ast::Expr::cast);
+            let (Some(base), Some(pred)) = (base, pred) else {
                 continue;
             };
-            let module = paths.get(f as usize).cloned().unwrap_or_default();
-            let (fns, owner) = if node.kind() == K::FN_ITEM {
-                (vec![node.clone()], None)
-            } else {
-                let Some(owner) = crate::wrap::impl_self(&node) else {
-                    continue;
-                };
-                let fns = node
-                    .child(K::IMPL_BODY)
-                    .map(|b| b.children().filter(|c| c.kind() == K::FN_ITEM).collect())
-                    .unwrap_or_default();
-                (fns, Some(owner))
-            };
-            for func in fns {
-                let attrs = crate::wrap::around_attrs(&func);
-                let (Some(first), Some(params)) = (attrs.first(), crate::wrap::params(&func))
-                else {
-                    continue;
-                };
-                let name = name_of(&func);
-                let mut path = module.clone();
-                let mut generics = Vec::new();
-                let (key, shown) = match &owner {
-                    Some(o) => {
-                        path.push(o.name.clone());
-                        generics.extend(crate::wrap::generic_decls(&node));
-                        (o.key(&name), o.args(&name))
+            let line = format!(
+                "type {} = {} where {};",
+                inline_refinement_name(r.text_range()),
+                base.syntax().text(),
+                pred.syntax().text()
+            );
+            out.push(&line, src, r.text_range());
+        }
+        let module = || paths.get(*file as usize).cloned().unwrap_or_default();
+        match node.kind() {
+            // A wrapped function's items (`attr.around.1`).
+            K::FN_ITEM => wrapped_items(src, node, None, module(), &mut out),
+            // Those of each wrapped method of an impl, inherent or of a trait
+            // (`attr.around.method.1`).
+            K::IMPL_ITEM => {
+                if let Some(owner) = crate::wrap::impl_self(node) {
+                    let fns: Vec<SyntaxNode> = node
+                        .child(K::IMPL_BODY)
+                        .map(|b| b.children().filter(|c| c.kind() == K::FN_ITEM).collect())
+                        .unwrap_or_default();
+                    for func in fns {
+                        wrapped_items(src, &func, Some((node, &owner)), module(), &mut out);
                     }
-                    None => (name.clone(), format!("{name}::Args")),
-                };
-                path.push(name.clone());
-                // A trait's impl's method is `<Type as Trait>::method`.
-                let mut path = path.join("::");
-                if let Some(Some((_, tr))) = owner.as_ref().map(|o| &o.trait_) {
-                    let (head, method) = path.rsplit_once("::").unwrap_or(("", &path));
-                    path = format!("<{head} as {tr}>::{method}");
-                }
-                generics.extend(crate::wrap::generic_decls(&func));
-                let named = crate::wrap::Named {
-                    key: &key,
-                    shown,
-                    path,
-                    generics,
-                    self_ty: owner.as_ref().map(|o| o.text.clone()),
-                };
-                let range = first.text_range();
-                let described = crate::wrap::attrs_and_effects(&func);
-                for line in crate::wrap::items(&named, &params, &described) {
-                    let start = out.text.len() as u32;
-                    out.text.push_str(&line);
-                    let end = out.text.len() as u32;
-                    out.text.push('\n');
-                    out.origins.push((TextRange::new(start, end), src, range));
                 }
             }
-            if node.kind() == K::FN_ITEM {
-                continue;
-            }
-        }
-        // A trait's own method, its default body (`attr.around.method.3`): its items are the
-        // trait's, generic over the type that implements it.
-        if node.kind() == K::TRAIT_ITEM {
-            let Src::File(f) = src else {
-                continue;
-            };
-            let trait_name = name_of(&node);
-            let fns: Vec<SyntaxNode> = node
-                .child(K::TRAIT_BODY)
-                .map(|b| b.children().filter(|c| c.kind() == K::FN_ITEM).collect())
-                .unwrap_or_default();
-            for func in fns {
-                let attrs = crate::wrap::around_attrs(&func);
-                let (Some(first), Some(params)) = (attrs.first(), crate::wrap::params(&func))
-                else {
-                    continue;
-                };
-                if func.child(K::BLOCK).is_none() {
-                    continue;
-                }
-                let name = name_of(&func);
-                let mut path = paths.get(f as usize).cloned().unwrap_or_default();
-                path.push(trait_name.clone());
-                path.push(name.clone());
-                let mut generics = vec!["__Self".to_string()];
-                generics.extend(crate::wrap::generic_decls(&node));
-                generics.extend(crate::wrap::generic_decls(&func));
-                let key = format!("{trait_name}_{name}");
-                let named = crate::wrap::Named {
-                    key: &key,
-                    shown: format!("{trait_name}::{name}::Args"),
-                    path: path.join("::"),
-                    generics,
-                    self_ty: Some("__Self".to_string()),
-                };
-                let range = first.text_range();
-                let described = crate::wrap::attrs_and_effects(&func);
-                for line in crate::wrap::items(&named, &params, &described) {
-                    let start = out.text.len() as u32;
-                    out.text.push_str(&line);
-                    let end = out.text.len() as u32;
-                    out.text.push('\n');
-                    out.origins.push((TextRange::new(start, end), src, range));
-                }
-            }
-            continue;
-        }
-        if !matches!(node.kind(), K::STRUCT_ITEM | K::ENUM_ITEM | K::VIEW_ITEM) {
-            continue;
-        }
-        let name = name_of(&node);
-        // Its generic parameters, in order: each a type parameter, or a const parameter with
-        // its declaration (`const S: int`), which the impl declares as it is, with no bound.
-        let generics: Vec<(String, Option<String>)> = node
-            .child(K::GENERIC_PARAMS)
-            .map(|g| {
-                g.children()
-                    .filter(|c| matches!(c.kind(), K::TYPE_PARAM | K::CONST_PARAM))
-                    .map(|p| {
-                        let decl = (p.kind() == K::CONST_PARAM)
-                            .then(|| p.text().to_string().trim().to_string());
-                        (name_of(&p), decl)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let type_params = generics.iter().any(|(_, decl)| decl.is_none());
-        // A struct's invariants (`contract.invariant.1`): the prelude's `__Invariant`, whose
-        // `__holds` is them all, the fields named as they are.
-        if let Some(line) = invariant_impl(&node, &name, &generics) {
-            let at = node
-                .child(K::STRUCT_BODY)
-                .and_then(|b| b.children().find(|c| c.kind() == K::INVARIANT))
-                .map_or(node.text_range(), |i| i.text_range());
-            let start = out.text.len() as u32;
-            out.text.push_str(&line);
-            let end = out.text.len() as u32;
-            out.text.push('\n');
-            out.origins.push((TextRange::new(start, end), src, at));
-        }
-        let attrs = derive_attrs(&node);
-        let all: Vec<&String> = attrs.iter().flat_map(|(_, n)| n).collect();
-        let copy = all.iter().any(|n| *n == "Copy");
-        let has_clone = all.iter().any(|n| *n == "Clone");
-        for (range, names) in &attrs {
-            for d in names {
-                // `Copy` without `Clone` is reported where the item is collected.
-                if d == "Copy" && !has_clone {
-                    continue;
-                }
-                // A `Copy` type without type parameters clones by copying.
-                let copies = d == "Clone" && copy && !type_params;
-                // A trait whose derive is a template (the prelude's `derives.moddil` for
-                // `Clone`, `PartialEq`, `PartialOrd`, `Ord`, `Hash`, `Debug` and `Default`), or a
-                // stub mod's, whose derive declares the impl (`mod.stub.1`): an impl whose
-                // methods and bounds are added where it is collected. An impl of any other
-                // trait is dropped there.
-                if !matches!(d.as_str(), "Copy" | "Eq") && !copies {
-                    let start = out.text.len() as u32;
-                    out.text.push_str(&format!(
-                        "impl{} {d} for {name}{} {{ }}",
-                        unbounded(&generics),
-                        args_of(&generics)
-                    ));
-                    let end = out.text.len() as u32;
-                    out.text.push('\n');
-                    out.origins.push((TextRange::new(start, end), src, *range));
-                    continue;
-                }
-                // `Copy` and `Eq` have no methods; a copying `Clone` is `*self`. A const
-                // parameter does not stop `*self`: only a type parameter, which might not be
-                // `Copy`, does.
-                let header = header(d, &name, &generics);
-                let body = if copies {
-                    "fn clone(&self) -> Self { *self }"
-                } else {
-                    ""
-                };
-                let start = out.text.len() as u32;
-                out.text.push_str(&format!("{header} {{ {body} }}"));
-                let end = out.text.len() as u32;
-                out.text.push('\n');
-                out.origins.push((TextRange::new(start, end), src, *range));
-            }
+            // A trait's own method, its default body (`attr.around.method.3`): its items are
+            // the trait's, generic over the type that implements it.
+            K::TRAIT_ITEM => trait_wrapped_items(src, node, &module(), &mut out),
+            _ => adt_impls(src, node, &mut out),
         }
     }
     out
+}
+
+/// The items the expansion of wrapped function `func` names (`attr.around.1`), if it is
+/// wrapped: a free function of module `module`, or a method of the impl `owner` (its node, and
+/// what it is for).
+fn wrapped_items(
+    src: Src,
+    func: &SyntaxNode,
+    owner: Option<(&SyntaxNode, &crate::wrap::Owner)>,
+    module: Vec<String>,
+    out: &mut Expansion,
+) {
+    let attrs = crate::wrap::around_attrs(func);
+    let (Some(first), Some(params)) = (attrs.first(), crate::wrap::params(func)) else {
+        return;
+    };
+    let name = name_of(func);
+    let mut path = module;
+    let mut generics = Vec::new();
+    let (key, shown) = match owner {
+        Some((node, o)) => {
+            path.push(o.name.clone());
+            generics.extend(crate::wrap::generic_decls(node));
+            (o.key(&name), o.args(&name))
+        }
+        None => (name.clone(), format!("{name}::Args")),
+    };
+    path.push(name.clone());
+    // A trait's impl's method is `<Type as Trait>::method`.
+    let mut path = path.join("::");
+    if let Some(Some((_, tr))) = owner.map(|(_, o)| &o.trait_) {
+        let (head, method) = path.rsplit_once("::").unwrap_or(("", &path));
+        path = format!("<{head} as {tr}>::{method}");
+    }
+    generics.extend(crate::wrap::generic_decls(func));
+    let named = crate::wrap::Named {
+        key: &key,
+        shown,
+        path,
+        generics,
+        self_ty: owner.map(|(_, o)| o.text.clone()),
+    };
+    let described = crate::wrap::attrs_and_effects(func);
+    for line in crate::wrap::items(&named, &params, &described) {
+        out.push(&line, src, first.text_range());
+    }
+}
+
+/// The items the expansions of trait `node`'s wrapped methods with default bodies name
+/// (`attr.around.method.3`), the trait being of module `module`.
+fn trait_wrapped_items(src: Src, node: &SyntaxNode, module: &[String], out: &mut Expansion) {
+    let trait_name = name_of(node);
+    let fns: Vec<SyntaxNode> = node
+        .child(K::TRAIT_BODY)
+        .map(|b| b.children().filter(|c| c.kind() == K::FN_ITEM).collect())
+        .unwrap_or_default();
+    for func in fns {
+        let attrs = crate::wrap::around_attrs(&func);
+        let (Some(first), Some(params)) = (attrs.first(), crate::wrap::params(&func)) else {
+            continue;
+        };
+        if func.child(K::BLOCK).is_none() {
+            continue;
+        }
+        let name = name_of(&func);
+        let mut path = module.to_vec();
+        path.push(trait_name.clone());
+        path.push(name.clone());
+        let mut generics = vec!["__Self".to_string()];
+        generics.extend(crate::wrap::generic_decls(node));
+        generics.extend(crate::wrap::generic_decls(&func));
+        let key = format!("{trait_name}_{name}");
+        let named = crate::wrap::Named {
+            key: &key,
+            shown: format!("{trait_name}::{name}::Args"),
+            path: path.join("::"),
+            generics,
+            self_ty: Some("__Self".to_string()),
+        };
+        let described = crate::wrap::attrs_and_effects(&func);
+        for line in crate::wrap::items(&named, &params, &described) {
+            out.push(&line, src, first.text_range());
+        }
+    }
+}
+
+/// The impls struct or enum `node` of `src` derives, and that of its invariants; nothing for
+/// any other item.
+fn adt_impls(src: Src, node: &SyntaxNode, out: &mut Expansion) {
+    if !matches!(node.kind(), K::STRUCT_ITEM | K::ENUM_ITEM | K::VIEW_ITEM) {
+        return;
+    }
+    let name = name_of(node);
+    // Its generic parameters, in order: each a type parameter, or a const parameter with
+    // its declaration (`const S: int`), which the impl declares as it is, with no bound.
+    let generics: Vec<(String, Option<String>)> = node
+        .child(K::GENERIC_PARAMS)
+        .map(|g| {
+            g.children()
+                .filter(|c| matches!(c.kind(), K::TYPE_PARAM | K::CONST_PARAM))
+                .map(|p| {
+                    let decl = (p.kind() == K::CONST_PARAM)
+                        .then(|| p.text().to_string().trim().to_string());
+                    (name_of(&p), decl)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let type_params = generics.iter().any(|(_, decl)| decl.is_none());
+    // A struct's invariants (`contract.invariant.1`): the prelude's `__Invariant`, whose
+    // `__holds` is them all, the fields named as they are.
+    if let Some(line) = invariant_impl(node, &name, &generics) {
+        let at = node
+            .child(K::STRUCT_BODY)
+            .and_then(|b| b.children().find(|c| c.kind() == K::INVARIANT))
+            .map_or(node.text_range(), |i| i.text_range());
+        out.push(&line, src, at);
+    }
+    let attrs = derive_attrs(node);
+    let all: Vec<&String> = attrs.iter().flat_map(|(_, n)| n).collect();
+    let copy = all.iter().any(|n| *n == "Copy");
+    let has_clone = all.iter().any(|n| *n == "Clone");
+    for (range, names) in &attrs {
+        for d in names {
+            // `Copy` without `Clone` is reported where the item is collected.
+            if d == "Copy" && !has_clone {
+                continue;
+            }
+            // A `Copy` type without type parameters clones by copying.
+            let copies = d == "Clone" && copy && !type_params;
+            // A trait whose derive is a template (the prelude's `derives.moddil` for
+            // `Clone`, `PartialEq`, `PartialOrd`, `Ord`, `Hash`, `Debug` and `Default`), or a
+            // stub mod's, whose derive declares the impl (`mod.stub.1`): an impl whose
+            // methods and bounds are added where it is collected. An impl of any other
+            // trait is dropped there.
+            if !matches!(d.as_str(), "Copy" | "Eq") && !copies {
+                let item = format!(
+                    "impl{} {d} for {name}{} {{ }}",
+                    unbounded(&generics),
+                    args_of(&generics)
+                );
+                out.push(&item, src, *range);
+                continue;
+            }
+            // `Copy` and `Eq` have no methods; a copying `Clone` is `*self`. A const
+            // parameter does not stop `*self`: only a type parameter, which might not be
+            // `Copy`, does.
+            let header = header(d, &name, &generics);
+            let body = if copies {
+                "fn clone(&self) -> Self { *self }"
+            } else {
+                ""
+            };
+            out.push(&format!("{header} {{ {body} }}"), src, *range);
+        }
+    }
 }
 
 /// The impl of the prelude's `__Invariant` for struct `node`, named `name` with `generics`, if it

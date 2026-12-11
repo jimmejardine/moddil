@@ -4,6 +4,11 @@
 //! [`sigs`] (function and test signatures). Types are resolved by [`crate::resolve`]. Once the
 //! tree is built, the checks in [`crate::validate`] run on it, and the [`report::Reporter`]
 //! decides which problems the user sees.
+//!
+//! The prelude cannot name a program's items, so its part of the tree is the same in every
+//! program: it is collected once a process ([`Base`]), and a program's tree starts as a copy
+//! of it, to which the program's own items are added. So the prelude's items come first among
+//! each kind of item, with the same indexes in every program.
 
 use std::collections::HashMap;
 
@@ -59,20 +64,57 @@ pub(crate) fn prelude_parse() -> &'static Parse {
     &PARSED
 }
 
-/// The impls the derives of the prelude and the program's files expand to, and their parse.
+/// The prelude's items, which every program's tree starts with, and what collecting a program
+/// on top of them needs: made once a process.
+struct Base {
+    /// The prelude's items and those its derives expand to, checked.
+    tree: ItemTree,
+    /// The parse of the prelude's derived source ([`derive::prelude`]).
+    derived: Parse,
+    /// [`Collector::core_modules`].
+    core_modules: Vec<(usize, u32)>,
+    /// [`Collector::derivers`]: the prelude's.
+    derivers: HashMap<u32, Site>,
+    /// [`Collector::derive_for`].
+    derive_for: HashMap<TextRange, u32>,
+}
+
+fn base() -> &'static Base {
+    static BASE: std::sync::LazyLock<Base> = std::sync::LazyLock::new(|| {
+        let expansion = derive::prelude();
+        let derived = moddil_syntax::parse(&expansion.text);
+        let mut c = Collector::new(ItemTree::default(), expansion);
+        c.prelude_modules();
+        c.run(&[
+            Source::whole(Src::Prelude, prelude_parse().syntax()),
+            Source::whole(Src::Derived, derived.syntax()),
+        ]);
+        Base {
+            tree: c.tree,
+            derived,
+            core_modules: c.core_modules,
+            derivers: c.derivers,
+            derive_for: c.derive_for,
+        }
+    });
+    &BASE
+}
+
+/// The prelude's items and its derived ones: what every program's tree starts with, each list
+/// of its items the start of the program's.
+pub(crate) fn prelude() -> &'static ItemTree {
+    &base().tree
+}
+
+/// The derived source of the program's files, after the prelude's, and its parse.
 #[salsa::tracked(returns(ref))]
 pub(crate) fn derived_base(db: &dyn Db, program: Program) -> (Expansion, Parse) {
-    let prelude = prelude_parse().syntax();
-    let mut items: Vec<(Src, &str, SyntaxNode)> = prelude
-        .children()
-        .map(|n| (Src::Prelude, PRELUDE, n))
-        .collect();
+    let mut items: Vec<(u32, SyntaxNode)> = Vec::new();
     let mut paths = Vec::new();
     let mut files = Vec::new();
     for (f, file) in program.files(db).iter().enumerate() {
         let root = parse(db, file.source).syntax();
-        let text = file.source.text(db).as_str();
-        items.extend(root.children().map(|n| (Src::File(f as u32), text, n)));
+        items.extend(root.children().map(|n| (f as u32, n)));
         paths.push(file.module.clone());
         let remote = program
             .mods(db)
@@ -86,11 +128,18 @@ pub(crate) fn derived_base(db: &dyn Db, program: Program) -> (Expansion, Parse) 
             remote,
         });
     }
-    let mut expansion = derive::expand(items.into_iter(), &paths);
+    let mut expansion = derive::expand(&items, &paths);
     // The components' clients and servers (`dist.remote.1`).
     crate::components::expand(&files, &mut expansion);
-    let parse = moddil_syntax::parse(&expansion.text);
+    let parse = parse_derived(&expansion);
     (expansion, parse)
+}
+
+/// The parse of derived source `expansion`: the prelude's part, parsed once a process, then
+/// the program's.
+fn parse_derived(expansion: &Expansion) -> Parse {
+    let own = &expansion.text[derive::prelude().text.len()..];
+    base().derived.followed_by(&moddil_syntax::parse(own))
 }
 
 /// The derived items: [`derived_base`]'s, then the hidden items of the tagged literals with
@@ -112,7 +161,7 @@ pub(crate) fn derived(db: &dyn Db, program: Program) -> (Expansion, Parse) {
             .origins
             .push((TextRange::new(start, end), Src::File(*f), *range));
     }
-    let parse = moddil_syntax::parse(&expansion.text);
+    let parse = parse_derived(&expansion);
     (expansion, parse)
 }
 
@@ -140,16 +189,27 @@ pub(crate) fn source(db: &dyn Db, program: Program, src: Src) -> (SyntaxNode, &s
 /// that contain `range`, so it costs the depth of the tree, not its size: it runs for every
 /// function of the program, the prelude's included.
 pub(crate) fn node_at(root: &SyntaxNode, kind: K, range: TextRange) -> Option<SyntaxNode> {
+    outermost_at(root, range, |k| k == kind)
+}
+
+/// The outermost expression at `range` in the tree under `root`, found as [`node_at`] finds a
+/// node.
+pub(crate) fn expr_at(root: &SyntaxNode, range: TextRange) -> Option<ast::Expr> {
+    outermost_at(root, range, ast::Expr::can_cast).and_then(ast::Expr::cast)
+}
+
+/// The outermost node at `range` in the tree under `root` whose kind is one `wanted` says.
+fn outermost_at(
+    root: &SyntaxNode,
+    range: TextRange,
+    wanted: impl Fn(K) -> bool,
+) -> Option<SyntaxNode> {
     let mut node = root.clone();
     loop {
-        if node.kind() == kind && node.text_range() == range {
+        if node.text_range() == range && wanted(node.kind()) {
             return Some(node);
         }
-        let next = node.children().into_iter().find(|c| {
-            let r = c.text_range();
-            r.start <= range.start && range.end <= r.end
-        })?;
-        node = next;
+        node = node.child_covering(range)?;
     }
 }
 
@@ -251,38 +311,55 @@ pub(crate) fn item_tree_base(db: &dyn Db, program: Program) -> ItemTree {
     collect(db, program, expansion, dparse)
 }
 
-/// The tree of `program`'s items, with the derived items `expansion` (parsed as `dparse`).
+/// The tree of `program`'s items, with the derived items `expansion` (parsed as `dparse`):
+/// the base's, and the program's own collected on top.
 fn collect(db: &dyn Db, program: Program, expansion: &Expansion, dparse: &Parse) -> ItemTree {
-    let mut sources = vec![(Src::Prelude, prelude_parse().syntax())];
-    for (f, file) in program.files(db).iter().enumerate() {
-        sources.push((Src::File(f as u32), parse(db, file.source).syntax()));
-    }
-    sources.push((Src::Derived, dparse.syntax()));
-    let mut c = Collector {
-        tree: ItemTree::default(),
-        reporter: Reporter::new(expansion),
-        module: PRELUDE_MODULE,
-        prelude_first: false,
-        file_modules: Vec::new(),
-        core_modules: Vec::new(),
-        derivers: HashMap::new(),
-        derive_for: HashMap::new(),
-        template: None,
-        derive_by_names: HashMap::new(),
-        extern_fns: std::collections::HashSet::new(),
-    };
+    let base = base();
+    let mut c = Collector::new(base.tree.clone(), expansion);
+    c.core_modules.clone_from(&base.core_modules);
+    c.derivers.clone_from(&base.derivers);
+    c.derive_for.clone_from(&base.derive_for);
     c.tree.length_calls = lengths::length_calls(db, program).clone();
-    c.modules(program.files(db), program.mods(db));
+    c.program_modules(program.files(db), program.mods(db));
+    let mut sources = Vec::new();
+    for (f, file) in program.files(db).iter().enumerate() {
+        let root = parse(db, file.source).syntax();
+        sources.push(Source::whole(Src::File(f as u32), root));
+    }
+    sources.push(Source {
+        src: Src::Derived,
+        root: dparse.syntax(),
+        from: derive::prelude().text.len() as u32,
+    });
     c.run(&sources);
-    let (shown, hidden) = c.reporter.finish();
-    let mut tree = c.tree;
-    tree.diagnostics = shown;
-    tree.hidden.extend(hidden);
-    tree
+    c.tree
 }
 
 /// An item to collect: its source, its module and its node.
 type Site = (Src, u32, SyntaxNode);
+
+/// A source to collect items from: its root, and where the items to collect start in it.
+struct Source {
+    src: Src,
+    root: SyntaxNode,
+    /// The derived source of a program starts with the prelude's, which the base holds.
+    from: u32,
+}
+
+impl Source {
+    /// A source all of whose items are collected.
+    fn whole(src: Src, root: SyntaxNode) -> Source {
+        Source { src, root, from: 0 }
+    }
+
+    /// Its top-level nodes to collect.
+    fn items(&self) -> impl Iterator<Item = SyntaxNode> {
+        let from = self.from;
+        self.root
+            .children()
+            .filter(move |n| n.text_range().start >= from)
+    }
+}
 
 /// The parts of an item to collect, by source.
 #[derive(Default)]
@@ -327,6 +404,25 @@ struct Collector<'a> {
     extern_fns: std::collections::HashSet<(Src, TextRange)>,
 }
 
+impl<'a> Collector<'a> {
+    /// A collector that adds to `tree`, the derived source being `expansion`.
+    fn new(tree: ItemTree, expansion: &'a Expansion) -> Collector<'a> {
+        Collector {
+            tree,
+            reporter: Reporter::new(expansion),
+            module: PRELUDE_MODULE,
+            prelude_first: false,
+            file_modules: Vec::new(),
+            core_modules: Vec::new(),
+            derivers: HashMap::new(),
+            derive_for: HashMap::new(),
+            template: None,
+            derive_by_names: HashMap::new(),
+            extern_fns: std::collections::HashSet::new(),
+        }
+    }
+}
+
 impl Collector<'_> {
     /// What names in types mean in the item being collected.
     fn scope(&self) -> Scope<'_> {
@@ -344,32 +440,67 @@ impl Collector<'_> {
         self.prelude_first = src == Src::Derived;
     }
 
-    /// The module tree (`modules.md`: Mods and modules): the prelude's module, each mod's root
-    /// module, and a module for each file and each directory of files, nested by their paths.
-    fn modules(&mut self, files: &[crate::db::ProgramFile], mods: &[crate::db::ModInfo]) {
-        let module = |mod_: u32, path: Vec<String>| ModuleDef {
-            mod_,
-            path,
-            file: None,
-            exe: false,
-            items: std::collections::BTreeMap::new(),
-            imports: Vec::new(),
-            children: std::collections::BTreeMap::new(),
-            component: None,
-        };
-        self.tree.modules.push(module(PRELUDE_MOD, Vec::new()));
+    /// The modules every tree starts with (`modules.md`: Mods and modules): the prelude's, and
+    /// those of the built-in `core` mod, each starting where its source does. `core` is the
+    /// last of a tree's mods: here, the only one.
+    fn prelude_modules(&mut self) {
+        let core = 0;
+        self.tree
+            .modules
+            .push(ModuleDef::new(PRELUDE_MOD, Vec::new()));
+        let root = self.tree.modules.len() as u32;
+        self.tree.modules.push(ModuleDef::new(core, Vec::new()));
+        let mut start = CORE_START;
+        for (name, src) in CORE_MODULES {
+            let m = self.tree.modules.len() as u32;
+            self.tree
+                .modules
+                .push(ModuleDef::new(core, vec![name.to_string()]));
+            self.tree.modules[root as usize]
+                .children
+                .insert(name.to_string(), m);
+            self.core_modules.push((start, m));
+            start += src.len();
+        }
+        self.tree.mods.push(ModDef {
+            name: "core".to_string(),
+            root,
+            deps: std::collections::BTreeMap::new(),
+            stub: false,
+            unsafe_ok: true,
+            os_ok: true,
+            ffi_ok: true,
+        });
+    }
+
+    /// A program's mods and modules, added to the base's: each mod's root module, and a module
+    /// for each file and each directory of files, nested by their paths. The mods come before
+    /// `core`, which every one depends on (as `core`, unless it names a dependency so itself).
+    fn program_modules(&mut self, files: &[crate::db::ProgramFile], mods: &[crate::db::ModInfo]) {
+        let core = mods.len() as u32;
+        for m in &mut self.tree.modules {
+            if m.mod_ != PRELUDE_MOD {
+                m.mod_ = core;
+            }
+        }
         for (i, m) in mods.iter().enumerate() {
             let root = self.tree.modules.len() as u32;
-            self.tree.modules.push(module(i as u32, Vec::new()));
-            self.tree.mods.push(ModDef {
-                name: m.name.clone(),
-                root,
-                deps: m.deps.iter().cloned().collect(),
-                stub: m.stub,
-                unsafe_ok: m.unsafe_ok,
-                os_ok: m.os_ok,
-                ffi_ok: m.ffi_ok,
-            });
+            self.tree.modules.push(ModuleDef::new(i as u32, Vec::new()));
+            let mut deps: std::collections::BTreeMap<String, u32> =
+                m.deps.iter().cloned().collect();
+            deps.entry("core".to_string()).or_insert(core);
+            self.tree.mods.insert(
+                i,
+                ModDef {
+                    name: m.name.clone(),
+                    root,
+                    deps,
+                    stub: m.stub,
+                    unsafe_ok: m.unsafe_ok,
+                    os_ok: m.os_ok,
+                    ffi_ok: m.ffi_ok,
+                },
+            );
         }
         for (f, file) in files.iter().enumerate() {
             let mut at = self.tree.mods[file.mod_ as usize].root;
@@ -380,7 +511,7 @@ impl Collector<'_> {
                         let c = self.tree.modules.len() as u32;
                         self.tree
                             .modules
-                            .push(module(file.mod_, file.module[..=k].to_vec()));
+                            .push(ModuleDef::new(file.mod_, file.module[..=k].to_vec()));
                         self.tree.modules[at as usize]
                             .children
                             .insert(name.clone(), c);
@@ -393,33 +524,6 @@ impl Collector<'_> {
             m.exe = file.exe;
             self.file_modules.push(at);
         }
-        // The built-in `core` mod, which every mod depends on (as `core`, unless it names a
-        // dependency so itself), and its modules, each starting where its source does.
-        let core = self.tree.mods.len() as u32;
-        let root = self.tree.modules.len() as u32;
-        self.tree.modules.push(module(core, Vec::new()));
-        let mut start = CORE_START;
-        for (name, src) in CORE_MODULES {
-            let m = self.tree.modules.len() as u32;
-            self.tree.modules.push(module(core, vec![name.to_string()]));
-            self.tree.modules[root as usize]
-                .children
-                .insert(name.to_string(), m);
-            self.core_modules.push((start, m));
-            start += src.len();
-        }
-        for m in &mut self.tree.mods {
-            m.deps.entry("core".to_string()).or_insert(core);
-        }
-        self.tree.mods.push(ModDef {
-            name: "core".to_string(),
-            root,
-            deps: std::collections::BTreeMap::new(),
-            stub: false,
-            unsafe_ok: true,
-            os_ok: true,
-            ffi_ok: true,
-        });
     }
 
     /// The module of the prelude's source at offset `at`: the prelude's, or a `core` module's.
@@ -541,9 +645,13 @@ impl Collector<'_> {
         }
     }
 
-    fn run(&mut self, sources: &[(Src, SyntaxNode)]) {
+    /// Collects the items of `sources`, adding them to the tree's, and checks them.
+    fn run(&mut self, sources: &[Source]) {
+        // Where the items collected here start, among the tree's.
+        let from = self.tree.counts();
         let mut nodes = Nodes::default();
-        for (src, root) in sources {
+        for source in sources {
+            let (src, root) = (&source.src, &source.root);
             // The examples in its doc comments, each a test of its module (`test.doc.1`), its
             // code where the example is.
             if let Src::File(f) = src {
@@ -594,7 +702,7 @@ impl Collector<'_> {
                     );
                 }
             }
-            for node in root.children() {
+            for node in source.items() {
                 let module = self.module_of(*src, &node);
                 match node.kind() {
                     K::STRUCT_ITEM | K::ENUM_ITEM | K::VIEW_ITEM => {
@@ -693,21 +801,21 @@ impl Collector<'_> {
         for k in type_order(&nodes.types) {
             let (src, module, node) = &nodes.types[k];
             self.enter(*src, *module);
-            self.type_item(k, *src, node);
+            self.type_item(from.types + k, *src, node);
         }
         // The traits' headers before the fields, which may name an associated type through a
         // bound (`bits: T::Bits`).
         for (i, (src, module, node)) in nodes.traits.iter().enumerate() {
             self.enter(*src, *module);
-            self.trait_header(i, *src, node);
+            self.trait_header(from.traits + i, *src, node);
         }
         for (i, (src, module, node)) in nodes.adts.iter().enumerate() {
             self.enter(*src, *module);
-            self.adt_fields(i, *src, node);
+            self.adt_fields(from.adts + i, *src, node);
         }
         for (i, (src, module, node)) in nodes.traits.iter().enumerate() {
             self.enter(*src, *module);
-            self.trait_methods(i, *src, node);
+            self.trait_methods(from.traits + i, *src, node);
         }
         for (src, module, node) in &nodes.impls {
             self.enter(*src, *module);
@@ -760,8 +868,8 @@ impl Collector<'_> {
                 self.tree.fns[first_free + k] = sig;
             }
         }
-        self.defaults(sources);
-        self.number_opaques();
+        self.defaults(sources, from.fns);
+        self.number_opaques(from.fns);
         for (file, module, node, doc) in &nodes.tests {
             self.enter(Src::File(*file), *module);
             if let Some(t) = ast::TestItem::cast(node.clone()) {
@@ -771,17 +879,17 @@ impl Collector<'_> {
         }
         // The checks on the finished tree. Recursive types come first: they make the fields of
         // a type that contains itself errors, so the later checks need not care.
-        let found = validate::recursive_types(&mut self.tree);
+        let found = validate::recursive_types(&mut self.tree, &from);
         self.report_found(found);
-        let found = validate::copy_types(&self.tree);
+        let found = validate::copy_types(&self.tree, &from);
         self.report_found(found);
-        for d in validate::derived_fields(&self.tree) {
+        for d in validate::derived_fields(&self.tree, &from) {
             self.reporter.push_in(d.file, d);
         }
         // A refinement's base is `Debug`, for `RefinementError` (`refine.new.1`).
         if let Some(debug) = self.tree.lang_ref("Debug") {
             let mut found = Vec::new();
-            for t in &self.tree.types {
+            for t in &self.tree.types[from.types..] {
                 // A generic one's is checked where `new` is called (`refine.generic.1`).
                 if t.refinement.is_none() || t.ty == Ty::Error || t.ty.has_param() {
                     continue;
@@ -804,26 +912,26 @@ impl Collector<'_> {
             }
             self.report_found(found);
         }
-        let found = validate::check_impls(&self.tree);
+        let found = validate::check_impls(&self.tree, &from);
         self.report_found(found);
-        let found = validate::bounded_types(&self.tree);
+        let found = validate::bounded_types(&self.tree, &from);
         self.report_found(found);
-        let found = validate::odd_width_fields(&self.tree);
+        let found = validate::odd_width_fields(&self.tree, &from);
         self.report_found(found);
-        let found = validate::packed_structs(&self.tree);
+        let found = validate::packed_structs(&self.tree, &from);
         self.report_found(found);
-        let found = validate::overlap(&self.tree);
+        let found = validate::overlap(&self.tree, &from);
         self.report_found(found);
-        let found = validate::entry_points(&self.tree);
+        let found = validate::entry_points(&self.tree, &from);
         self.report_found(found);
-        let found = validate::signature_effects(&mut self.tree);
+        let found = validate::signature_effects(&mut self.tree, &from);
         self.report_found(found);
         let found = validate::imports(&self.tree);
         self.report_found(found);
-        let found = validate::exposed(&self.tree);
+        let found = validate::exposed(&self.tree, &from);
         self.report_found(found);
         // The links to code in the files' doc comments name it (`test.doc.link.1`).
-        for (src, root) in sources {
+        for Source { src, root, .. } in sources {
             let Src::File(f) = src else { continue };
             let Some(module) = self.tree.modules.iter().position(|m| m.file == Some(*f)) else {
                 continue;
@@ -841,6 +949,9 @@ impl Collector<'_> {
                 .collect();
             self.reporter.report(*src, None, ds);
         }
+        let (shown, hidden) = self.reporter.finish();
+        self.tree.diagnostics.extend(shown);
+        self.tree.hidden.extend(hidden);
     }
 
     /// Whether doc link `link` (`Account::open`) names something from `module`: an item or
@@ -1477,8 +1588,6 @@ impl Collector<'_> {
 }
 
 impl Collector<'_> {
-    /// The defaults of the functions' parameters (`expr.call.default.1`): each a hidden const
-    /// of the parameter's type, in the function's module, whose value is the default.
     /// Whether `name`, named in the current module, is a trait of a stub mod, whose derive
     /// declares an impl of it (`mod.stub.1`).
     pub(super) fn stub_trait(&self, name: &str) -> bool {
@@ -1494,8 +1603,9 @@ impl Collector<'_> {
         }
     }
 
-    /// Each opaque result type (`type.impl.ret.1`) names its function.
-    fn number_opaques(&mut self) {
+    /// Each opaque result type (`type.impl.ret.1`) of the functions from `first` on names its
+    /// function.
+    fn number_opaques(&mut self, first: usize) {
         let number = |t: &Ty, f: u32| match t {
             Ty::Opaque(o) => Ty::Opaque(std::sync::Arc::new(crate::ty::OpaqueTy {
                 func: f,
@@ -1503,7 +1613,7 @@ impl Collector<'_> {
             })),
             t => t.clone(),
         };
-        for (f, sig) in self.tree.fns.iter_mut().enumerate() {
+        for (f, sig) in self.tree.fns.iter_mut().enumerate().skip(first) {
             if !matches!(sig.ret, Ty::Opaque(_)) {
                 continue;
             }
@@ -1514,16 +1624,23 @@ impl Collector<'_> {
         }
     }
 
-    fn defaults(&mut self, sources: &[(Src, SyntaxNode)]) {
-        for f in 0..self.tree.fns.len() {
+    /// The defaults of the parameters of the functions from `first` on
+    /// (`expr.call.default.1`): each a hidden const of the parameter's type, in the function's
+    /// module, whose value is the default.
+    fn defaults(&mut self, sources: &[Source], first: usize) {
+        // A template's method is the prelude's, whatever is collected.
+        let prelude = prelude_parse().syntax();
+        for f in first..self.tree.fns.len() {
             let sig = &self.tree.fns[f];
             if sig.const_item || sig.default_arg {
                 continue;
             }
-            let Some(node) = sources
-                .iter()
-                .find(|(s, _)| *s == sig.src)
-                .and_then(|(_, root)| node_at(root, K::FN_ITEM, sig.node))
+            let root = match sig.src {
+                Src::Prelude => Some(&prelude),
+                src => sources.iter().find(|s| s.src == src).map(|s| &s.root),
+            };
+            let Some(node) = root
+                .and_then(|root| node_at(root, K::FN_ITEM, sig.node))
                 .and_then(ast::FnItem::cast)
             else {
                 continue;

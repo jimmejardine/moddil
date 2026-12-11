@@ -95,8 +95,11 @@ impl<'a> Reporter<'a> {
             .and_then(|&(_, s, _)| s.file())
     }
 
-    /// The problems shown, and those hidden.
-    pub(super) fn finish(self) -> (Vec<Diagnostic>, Vec<Diagnostic>) {
-        (self.shown, self.hidden)
+    /// The problems reported: those shown, and those hidden.
+    pub(super) fn finish(&mut self) -> (Vec<Diagnostic>, Vec<Diagnostic>) {
+        (
+            std::mem::take(&mut self.shown),
+            std::mem::take(&mut self.hidden),
+        )
     }
 }

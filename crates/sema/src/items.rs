@@ -32,8 +32,8 @@ impl Src {
     }
 }
 
-/// A program's items: the prelude's first, then the file's, then the derived impls. Items refer
-/// to each other by index.
+/// A program's items: of each kind the prelude's first, with the impls derived for them, then
+/// the files', then those derived for the files'. Items refer to each other by index.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct ItemTree {
     /// The functions, including methods of traits and impls, in source order.
@@ -69,6 +69,30 @@ pub struct ItemTree {
     pub diagnostics: Vec<Diagnostic>,
     /// Problems found in the prelude and its derived impls, which a correct prelude has none of.
     pub hidden: Vec<Diagnostic>,
+}
+
+/// How many items of each kind a tree holds: the items collected after it was so are those
+/// from these indexes on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Counts {
+    pub(crate) fns: usize,
+    pub(crate) adts: usize,
+    pub(crate) types: usize,
+    pub(crate) traits: usize,
+    pub(crate) impls: usize,
+}
+
+impl ItemTree {
+    /// How many items of each kind the tree holds.
+    pub(crate) fn counts(&self) -> Counts {
+        Counts {
+            fns: self.fns.len(),
+            adts: self.adts.len(),
+            types: self.types.len(),
+            traits: self.traits.len(),
+            impls: self.impls.len(),
+        }
+    }
 }
 
 /// The prelude's module, the first.
@@ -156,6 +180,22 @@ pub struct ModuleDef {
     /// Its placement, if it is a component (`#![component(server)]`, `dist.component.1`): the
     /// modules inside it are part of it.
     pub component: Option<Placement>,
+}
+
+impl ModuleDef {
+    /// A module of mod `mod_` at `path` in it, with nothing in it yet.
+    pub(crate) fn new(mod_: u32, path: Vec<String>) -> ModuleDef {
+        ModuleDef {
+            mod_,
+            path,
+            file: None,
+            exe: false,
+            items: std::collections::BTreeMap::new(),
+            imports: Vec::new(),
+            children: std::collections::BTreeMap::new(),
+            component: None,
+        }
+    }
 }
 
 /// Where a component runs (`dist.component.1`).

@@ -330,15 +330,35 @@ pub fn reported_owners(db: &dyn Db, program: Program) -> Vec<Owner<'_>> {
 /// to that one (`alloc.keep.1`); if not, allocations are made as without allocators.
 #[salsa::tracked]
 pub fn installs_alloc(db: &dyn Db, program: Program) -> bool {
-    let items = item_tree(db, program);
-    let Some(alloc) = items.lang("Alloc") else {
+    /// Whether the prelude does: its bodies are the same in every program, so they are looked
+    /// through once a process, in a program of nothing else. That is another database, and a
+    /// thread's queries are all on one, so it is asked on a thread of its own.
+    static PRELUDE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        let asked = std::thread::spawn(|| {
+            let db = Database::default();
+            let program = Program::single(&db, String::new(), String::new());
+            owners(&db, program)
+                .into_iter()
+                .any(|o| installs_alloc_in(&db, o))
+        });
+        asked.join().expect("the prelude's bodies lower")
+    });
+    let prelude = collect::prelude().fns.len();
+    *PRELUDE
+        || owners(db, program)
+            .into_iter()
+            .filter(|o| !matches!(o.item(db), Item::Fn(f) if (f as usize) < prelude))
+            .any(|o| installs_alloc_in(db, o))
+}
+
+/// Whether the body of `owner` installs an allocator.
+fn installs_alloc_in(db: &dyn Db, owner: Owner<'_>) -> bool {
+    let Some(alloc) = item_tree(db, owner.program(db)).lang("Alloc") else {
         return false;
     };
-    owners(db, program).into_iter().any(|o| {
-        body(db, o).body.exprs.iter().any(|(_, x)| {
-            matches!(&x.kind, hir::ExprKind::With { handlers, .. }
-                if handlers.iter().any(|h| matches!(&h.effect, Ty::Dyn(t, _) if t.trait_ == alloc)))
-        })
+    body(db, owner).body.exprs.iter().any(|(_, x)| {
+        matches!(&x.kind, hir::ExprKind::With { handlers, .. }
+            if handlers.iter().any(|h| matches!(&h.effect, Ty::Dyn(t, _) if t.trait_ == alloc)))
     })
 }
 

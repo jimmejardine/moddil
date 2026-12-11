@@ -7,7 +7,7 @@
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
-use crate::collect::{node_at, source};
+use crate::collect::{expr_at, node_at, source};
 use crate::hir::{
     Body, Expr, ExprId, ExprKind, FmtPiece, Local, LocalId, Pat, PatId, PatKind, Stmt,
 };
@@ -300,10 +300,7 @@ pub fn body<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Lowered {
             // A const item's body is its initialiser.
             if sig.const_item {
                 let init = if sig.default_arg {
-                    root.descendants()
-                        .into_iter()
-                        .find(|n| n.text_range() == sig.node && ast::Expr::can_cast(n.kind()))
-                        .and_then(ast::Expr::cast)
+                    expr_at(&root, sig.node)
                 } else {
                     node_at(&root, K::CONST_ITEM, sig.node)
                         .and_then(|n| n.children().find_map(ast::Expr::cast))

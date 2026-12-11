@@ -3,16 +3,16 @@
 
 use moddil_syntax::TextRange;
 
-use crate::items::{ItemTree, Src};
+use crate::items::{Counts, ItemTree, Src};
 use crate::{Code, Diagnostic, Ty};
 
 use super::Found;
 
 /// `main` declaring `with fail(…)` (E0507), or taking what is not a root capability, or one
 /// twice (E0608, `main.root.1`); and a test taking such (`test.cap.1`).
-pub(crate) fn entry_points(tree: &ItemTree) -> Vec<Found> {
+pub(crate) fn entry_points(tree: &ItemTree, from: &Counts) -> Vec<Found> {
     let mut out = Vec::new();
-    for (i, f) in tree.fns.iter().enumerate() {
+    for (i, f) in tree.fns.iter().enumerate().skip(from.fns) {
         if !tree.is_main(i as u32) {
             continue;
         }
