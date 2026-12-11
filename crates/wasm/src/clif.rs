@@ -11,8 +11,7 @@
 //! - **Calls** to the runtime's functions are adapted to their wasm32 signatures, where they
 //!   differ from the lowering's.
 
-use std::collections::HashMap;
-
+use cranelift_codegen::entity::SecondaryMap;
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{
     self, BlockArg, ExternalName, Function, GlobalValueData, InstructionData, Opcode, Type, Value,
@@ -62,7 +61,7 @@ pub(crate) enum Callee {
     /// given).
     AsDeclared,
     /// With these wasm types, which the code's are adapted to: the runtime's.
-    Adapted(Vec<ValType>, Vec<ValType>),
+    Adapted(&'static [ValType], &'static [ValType]),
 }
 
 /// What a translation asks of the module.
@@ -127,12 +126,12 @@ pub(crate) fn translate(func: &Function, env: &mut dyn Env) -> Result<Body, Stri
         nparams: params.len() as u32,
         locals: Vec::new(),
         code: Vec::new(),
-        values: HashMap::new(),
+        values: SecondaryMap::with_capacity(func.dfg.num_values()),
         order: Vec::new(),
-        index: HashMap::new(),
+        index: SecondaryMap::new(),
         fp: 0,
         frame: 0,
-        slots: HashMap::new(),
+        slots: SecondaryMap::new(),
     };
     t.body()?;
     Ok(Body {
@@ -149,16 +148,18 @@ struct Translator<'a> {
     nparams: u32,
     locals: Vec<ValType>,
     code: Vec<Op>,
-    /// Each value's local, and for an `i128` its high word's.
-    values: HashMap<Value, (u32, Option<u32>)>,
+    /// Each value's local, and for an `i128` its high word's, once it has been seen. An alias
+    /// has the locals of the value it stands for, so a value is resolved where its locals are
+    /// looked up, and nowhere else.
+    values: SecondaryMap<Value, Option<(u32, Option<u32>)>>,
     /// The blocks, entry first, and each one's number.
     order: Vec<ir::Block>,
-    index: HashMap<ir::Block, usize>,
+    index: SecondaryMap<ir::Block, usize>,
     /// The local holding the frame's address.
     fp: u32,
     frame: u32,
     /// Each stack slot's offset in the frame.
-    slots: HashMap<ir::StackSlot, u32>,
+    slots: SecondaryMap<ir::StackSlot, u32>,
 }
 
 impl Translator<'_> {
@@ -178,8 +179,8 @@ impl Translator<'_> {
     /// Value `v`'s locals, made the first time it is seen.
     fn slot_of(&mut self, v: Value) -> Result<(u32, Option<u32>), String> {
         let v = self.func.dfg.resolve_aliases(v);
-        if let Some(l) = self.values.get(&v) {
-            return Ok(*l);
+        if let Some(l) = self.values[v] {
+            return Ok(l);
         }
         let vs = vals(self.ty(v))?;
         let lo = self.local(vs[0]);
@@ -188,7 +189,7 @@ impl Translator<'_> {
         } else {
             None
         };
-        self.values.insert(v, (lo, hi));
+        self.values[v] = Some((lo, hi));
         Ok((lo, hi))
     }
 
@@ -257,14 +258,14 @@ impl Translator<'_> {
             }
         }
         for (k, b) in self.order.iter().enumerate() {
-            self.index.insert(*b, k);
+            self.index[*b] = k;
         }
         // The parameters are the entry block's.
         let mut n = 0u32;
         for &p in self.func.dfg.block_params(entry) {
             let w = vals(self.ty(p))?.len() as u32;
             let hi = (w == 2).then_some(n + 1);
-            self.values.insert(p, (n, hi));
+            self.values[p] = Some((n, hi));
             n += w;
         }
         self.fp = self.local(ValType::I32);
@@ -272,7 +273,7 @@ impl Translator<'_> {
         for (slot, data) in &self.func.sized_stack_slots {
             let align = 1u32 << data.align_shift.min(4);
             let at = self.frame.div_ceil(align) * align;
-            self.slots.insert(slot, at);
+            self.slots[slot] = at;
             self.frame = at + data.size;
         }
         self.frame = self.frame.div_ceil(16) * 16;
@@ -308,11 +309,11 @@ impl Translator<'_> {
         let pool = &self.func.dfg.value_lists;
         Ok(match &self.func.dfg.insts[last] {
             InstructionData::Jump { destination, .. } => {
-                vec![self.index[&destination.block(pool)]]
+                vec![self.index[destination.block(pool)]]
             }
             InstructionData::Brif { blocks, .. } => vec![
-                self.index[&blocks[0].block(pool)],
-                self.index[&blocks[1].block(pool)],
+                self.index[blocks[0].block(pool)],
+                self.index[blocks[1].block(pool)],
             ],
             _ => Vec::new(),
         })
@@ -357,18 +358,15 @@ impl Translator<'_> {
     }
 
     fn inst(&mut self, inst: ir::Inst) -> Result<(), String> {
-        let dfg = &self.func.dfg;
+        let func = self.func;
+        let dfg = &func.dfg;
         let data = dfg.insts[inst];
         let op = data.opcode();
-        let results: Vec<Value> = dfg.inst_results(inst).to_vec();
-        let args: Vec<Value> = dfg
-            .inst_args(inst)
-            .iter()
-            .map(|v| dfg.resolve_aliases(*v))
-            .collect();
+        let results = dfg.inst_results(inst);
+        let args = dfg.inst_args(inst);
         let rty = results.first().map(|r| self.ty(*r));
         if rty.is_some_and(|t| t.is_vector()) || args.iter().any(|a| self.ty(*a).is_vector()) {
-            return self.vector_inst(op, data, &args, &results);
+            return self.vector_inst(op, data, args, results);
         }
         match (op, data) {
             (Opcode::Nop, _) => {}
@@ -408,9 +406,9 @@ impl Translator<'_> {
                 | Opcode::Umin
                 | Opcode::Umax,
                 _,
-            ) => self.int_binary(op, &args, results[0])?,
+            ) => self.int_binary(op, args, results[0])?,
             (Opcode::Ishl | Opcode::Ushr | Opcode::Sshr | Opcode::Rotl | Opcode::Rotr, _) => {
-                self.shift(op, &args, results[0])?;
+                self.shift(op, args, results[0])?;
             }
             (Opcode::Ineg, _) => self.ineg(args[0], results[0])?,
             (Opcode::Bnot, _) => self.bnot(args[0], results[0])?,
@@ -538,7 +536,7 @@ impl Translator<'_> {
             ) => self.stack_addr(stack_slot, i32::from(offset), results[0])?,
             (Opcode::SymbolValue, InstructionData::UnaryGlobalValue { global_value, .. }) => {
                 let GlobalValueData::Symbol { name, offset, .. } =
-                    &self.func.global_values[global_value]
+                    &func.global_values[global_value]
                 else {
                     return Err("a global value that is not a symbol".to_string());
                 };
@@ -551,16 +549,15 @@ impl Translator<'_> {
                 self.set(results[0])?;
             }
             (Opcode::FuncAddr, InstructionData::FuncAddr { func_ref, .. }) => {
-                let name = self.func.dfg.ext_funcs[func_ref].name.clone();
-                let (_, index) = self.user_name(&name)?;
+                let (_, index) = self.user_name(&dfg.ext_funcs[func_ref].name)?;
                 self.code.push(Op::FuncAddr(FuncId::from_u32(index)));
                 self.set(results[0])?;
             }
             (Opcode::Call, InstructionData::Call { func_ref, .. }) => {
-                self.call(func_ref, &args, &results)?;
+                self.call(func_ref, args, results)?;
             }
             (Opcode::CallIndirect, InstructionData::CallIndirect { sig_ref, .. }) => {
-                self.call_indirect(sig_ref, &args, &results)?;
+                self.call_indirect(sig_ref, args, results)?;
             }
             (Opcode::Trapz | Opcode::Trapnz, _) => {
                 self.cond(args[0])?;
@@ -906,7 +903,7 @@ impl Translator<'_> {
 
     /// `r` is the address `offset` into stack slot `slot`.
     fn stack_addr(&mut self, slot: ir::StackSlot, offset: i32, r: Value) -> Result<(), String> {
-        let at = self.slots[&slot] as i64 + i64::from(offset);
+        let at = i64::from(self.slots[slot]) + i64::from(offset);
         self.e(I::LocalGet(self.fp));
         if at != 0 {
             self.e(I::I32Const(at as i32));
@@ -927,10 +924,9 @@ impl Translator<'_> {
         args: &[Value],
         results: &[Value],
     ) -> Result<(), String> {
-        let ext = &self.func.dfg.ext_funcs[func_ref];
-        let name = ext.name.clone();
-        let sig = self.func.dfg.signatures[ext.signature].clone();
-        let (_, index) = self.user_name(&name)?;
+        let func = self.func;
+        let ext = &func.dfg.ext_funcs[func_ref];
+        let (_, index) = self.user_name(&ext.name)?;
         let f = FuncId::from_u32(index);
         match self.env.callee(f)? {
             Callee::AsDeclared => {
@@ -957,7 +953,7 @@ impl Translator<'_> {
                 self.code.push(Op::Call(f));
                 // The results, last first, each as the code wants it.
                 let mut wants = Vec::new();
-                for r in &sig.returns {
+                for r in &func.dfg.signatures[ext.signature].returns {
                     for w in vals(r.value_type)? {
                         wants.push((*w, r.value_type));
                     }
@@ -990,8 +986,7 @@ impl Translator<'_> {
         args: &[Value],
         results: &[Value],
     ) -> Result<(), String> {
-        let sig = self.func.dfg.signatures[sig_ref].clone();
-        let (ps, rs) = signature(&sig)?;
+        let (ps, rs) = signature(&self.func.dfg.signatures[sig_ref])?;
         let ty = self.env.type_index(&ps, &rs);
         for &a in &args[1..] {
             self.get(a)?;
@@ -1698,25 +1693,26 @@ fn cmp(cond: IntCC, wide: bool) -> I<'static> {
 impl cfg::Emit for Translator<'_> {
     fn node(&mut self, n: usize) -> Result<Exit, String> {
         let b = self.order[n];
-        let insts: Vec<ir::Inst> = self.func.layout.block_insts(b).collect();
-        let Some((&last, rest)) = insts.split_last() else {
+        let func = self.func;
+        let Some(last) = func.layout.last_inst(b) else {
             return Ok(Exit::Done);
         };
-        for &i in rest {
-            self.inst(i)?;
+        for i in func.layout.block_insts(b) {
+            if i != last {
+                self.inst(i)?;
+            }
         }
-        let dfg = &self.func.dfg;
+        let dfg = &func.dfg;
         let pool = &dfg.value_lists;
         match dfg.insts[last] {
             InstructionData::Jump { destination, .. } => {
-                Ok(Exit::Goto(self.index[&destination.block(pool)]))
+                Ok(Exit::Goto(self.index[destination.block(pool)]))
             }
             InstructionData::Brif { arg, blocks, .. } => {
                 let (t, f) = (
-                    self.index[&blocks[0].block(pool)],
-                    self.index[&blocks[1].block(pool)],
+                    self.index[blocks[0].block(pool)],
+                    self.index[blocks[1].block(pool)],
                 );
-                let arg = dfg.resolve_aliases(arg);
                 self.cond(arg)?;
                 Ok(Exit::Branch(t, f))
             }
@@ -1724,13 +1720,8 @@ impl cfg::Emit for Translator<'_> {
                 opcode: Opcode::Return,
                 ..
             } => {
-                let args: Vec<Value> = dfg
-                    .inst_args(last)
-                    .iter()
-                    .map(|v| dfg.resolve_aliases(*v))
-                    .collect();
                 self.epilogue();
-                for a in args {
+                for &a in dfg.inst_args(last) {
                     self.get(a)?;
                 }
                 self.e(I::Return);
@@ -1749,32 +1740,23 @@ impl cfg::Emit for Translator<'_> {
 
     fn edge(&mut self, from: usize, k: usize) -> Result<(), String> {
         let b = self.order[from];
-        let last = self
-            .func
-            .layout
-            .last_inst(b)
-            .ok_or("an edge from nothing")?;
-        let dfg = &self.func.dfg;
+        let func = self.func;
+        let last = func.layout.last_inst(b).ok_or("an edge from nothing")?;
+        let dfg = &func.dfg;
         let pool = &dfg.value_lists;
         let call = match dfg.insts[last] {
             InstructionData::Jump { destination, .. } => destination,
             InstructionData::Brif { blocks, .. } => blocks[k],
             _ => return Ok(()),
         };
-        let target = call.block(pool);
-        let mut args = Vec::new();
+        // All read, then all written: an argument may be another parameter.
         for a in call.args(pool) {
             match a {
-                BlockArg::Value(v) => args.push(dfg.resolve_aliases(v)),
+                BlockArg::Value(v) => self.get(v)?,
                 _ => return Err("a block argument of an exception".to_string()),
             }
         }
-        let params: Vec<Value> = dfg.block_params(target).to_vec();
-        // All read, then all written: an argument may be another parameter.
-        for &a in &args {
-            self.get(a)?;
-        }
-        for &p in params.iter().rev() {
+        for &p in dfg.block_params(call.block(pool)).iter().rev() {
             self.set(p)?;
         }
         Ok(())

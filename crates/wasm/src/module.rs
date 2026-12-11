@@ -122,11 +122,10 @@ fn type_index(
     ps: &[ValType],
     rs: &[ValType],
 ) -> u32 {
-    let key = (ps.to_vec(), rs.to_vec());
-    if let Some(k) = types.iter().position(|t| *t == key) {
+    if let Some(k) = types.iter().position(|(p, r)| p == ps && r == rs) {
         return k as u32;
     }
-    types.push(key);
+    types.push((ps.to_vec(), rs.to_vec()));
     (types.len() - 1) as u32
 }
 
@@ -144,7 +143,6 @@ impl Env for Answers<'_> {
             .runtime
             .funcs
             .get(&*name)
-            .cloned()
             .ok_or_else(|| format!("the runtime's `{name}`"))?;
         Ok(Callee::Adapted(ps, rs))
     }
@@ -312,8 +310,11 @@ impl WasmModule {
             }
             let mut f = Function::new(locals);
             for op in &body.code {
-                let i = match op {
-                    Op::I(i) => i.clone(),
+                let resolved = match op {
+                    Op::I(i) => {
+                        f.instruction(i);
+                        continue;
+                    }
                     Op::Call(g) => I::Call(index[g]),
                     Op::CallRuntime(name) => I::Call(rt_index[*name]),
                     Op::FuncAddr(g) => I::I32Const(index[g] as i32 + 1),
@@ -322,7 +323,7 @@ impl WasmModule {
                             as i32,
                     ),
                 };
-                f.instruction(&i);
+                f.instruction(&resolved);
             }
             f.instruction(&I::End);
             code.function(&f);
