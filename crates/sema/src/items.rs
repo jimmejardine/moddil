@@ -946,6 +946,13 @@ const LANG: &[&str] = &[
     "String",
 ];
 
+/// The process's exit code for each variant of the prelude's `ExitCode` that names one
+/// (`main.exit.1`), in the order they are declared: `Ok` is 0, then `sysexits.h`'s, `Usage` (64)
+/// to `Config` (78). The variant after them, `Other(n)`, holds its own.
+pub const EXIT_CODES: [u8; 16] = [
+    0, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78,
+];
+
 impl ItemTree {
     /// Why `ty` cannot be an effect, if it cannot: an effect is a trait whose methods, its
     /// supertraits' included, all take `&self` and which can be used as `dyn` (there is at least
@@ -1179,6 +1186,12 @@ impl ItemTree {
             || (body.wrapper_args.contains(&e)
                 && !ty.has_param()
                 && matches!(item, crate::Item::Fn(f) if !self.fns[f as usize].const_item))
+    }
+
+    /// Whether struct or enum `adt` is the prelude's `ExitCode` (`main.exit.1`).
+    pub fn is_exit_code(&self, adt: u32) -> bool {
+        let def = &self.adts[adt as usize];
+        def.src == Src::Prelude && def.name == "ExitCode"
     }
 
     /// The prelude's free function `name`, which the compiler calls for some forms

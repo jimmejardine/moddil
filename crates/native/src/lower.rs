@@ -1941,17 +1941,14 @@ impl<M: Module> Compiler<'_, M> {
                 } else {
                     b.ins().uextend(types::I32, t)
                 };
-                // `Ok` 0, then `Usage` 64 to `Config` 78; `Other(n)` its `n`.
-                const CODES: [i64; 16] = [
-                    0, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78,
-                ];
+                // The code each variant names; `Other(n)` its `n`.
                 let other = variants.len() - 1;
                 let at = variants[other].first().map_or(0, |f| f.0);
                 let n = b.ins().load(types::I64, flags, out, at as i32);
                 let mut code = b.ins().ireduce(types::I32, n);
-                for (k, c) in CODES.iter().enumerate() {
+                for (k, c) in moddil_sema::EXIT_CODES.iter().enumerate() {
                     let is = b.ins().icmp_imm_s(IntCC::Equal, d, k as i64);
-                    let v = b.ins().iconst(types::I32, *c);
+                    let v = b.ins().iconst(types::I32, i64::from(*c));
                     code = b.ins().select(is, v, code);
                 }
                 code

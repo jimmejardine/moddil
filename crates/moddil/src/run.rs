@@ -91,9 +91,6 @@ fn interpreted(
 /// The process's exit code for `main`'s result, if it is an `ExitCode` (`main.exit.1`): the
 /// number its variant stands for, or the one it holds.
 fn exit_code(items: &ItemTree, value: &Value) -> Option<u8> {
-    const CODES: [u8; 16] = [
-        0, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78,
-    ];
     let Value::Adt {
         adt,
         variant,
@@ -102,11 +99,11 @@ fn exit_code(items: &ItemTree, value: &Value) -> Option<u8> {
     else {
         return None;
     };
-    let def = &items.adts[*adt as usize];
-    if def.src != moddil_sema::Src::Prelude || def.name != "ExitCode" {
+    if !items.is_exit_code(*adt) {
         return None;
     }
-    Some(match (CODES.get(*variant as usize), fields.first()) {
+    let named = moddil_sema::EXIT_CODES.get(*variant as usize);
+    Some(match (named, fields.first()) {
         (Some(&c), _) => c,
         (None, Some(Value::Int(n))) => (*n).clamp(0, 255) as u8,
         _ => 1,

@@ -226,19 +226,15 @@ impl<'a> Show<'a> {
     /// `sysexits.h` number, or `Other(n)`'s `n`, as the interpreter's `moddil run` gives it.
     pub fn exit_code(&mut self, mem: &dyn Memory, ty: &Ty, p: u64) -> Option<u8> {
         let Ty::Adt(a, ..) = ty else { return None };
-        let def = &self.items.adts[*a as usize];
-        if def.src != moddil_sema::Src::Prelude || def.name != "ExitCode" {
+        if !self.items.is_exit_code(*a) {
             return None;
         }
         let l = self.layouts.of(ty).ok()?;
         let Shape::Enum { tag: t, variants } = &l.shape else {
             return None;
         };
-        const CODES: [u8; 16] = [
-            0, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78,
-        ];
         let v = moddil_show::variant_at(mem, &tag(t), variants.len() as u32, p);
-        if let Some(c) = CODES.get(v as usize) {
+        if let Some(c) = moddil_sema::EXIT_CODES.get(v as usize) {
             return Some(*c);
         }
         let at = variants[v as usize].first()?.0;
