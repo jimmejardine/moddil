@@ -99,9 +99,9 @@ pub fn k(p: &P, out: &mut Tile) {
 }
 ";
 
-#[test]
-fn a_shape_wgsl_cannot_structure_keeps_the_dispatcher_and_validates() {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("gpu-two-loops");
+/// A mod named `name` whose one file is `source`, depending on `mods/gpu`: its directory.
+fn kernel_mod(name: &str, source: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("gpu-{name}"));
     std::fs::create_dir_all(dir.join("src")).expect("a directory");
     let mods = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mods/gpu");
     let mods = std::fs::canonicalize(mods).expect("mods/gpu");
@@ -111,7 +111,7 @@ fn a_shape_wgsl_cannot_structure_keeps_the_dispatcher_and_validates() {
         dir.join("moddil.toml"),
         format!(
             "[mod]
-name = \"twoloops\"
+name = \"{name}\"
 edition = \"2027\"
 
 [dependencies]
@@ -120,11 +120,85 @@ gpu = {{ path = \"{mods}\" }}
         ),
     )
     .expect("written");
-    std::fs::write(dir.join("src/lib.moddil"), TWO_LOOPS).expect("written");
-    let wgsl = wgsl(&dir, "k");
+    std::fs::write(dir.join("src/lib.moddil"), source).expect("written");
+    dir
+}
+
+#[test]
+fn a_shape_wgsl_cannot_structure_keeps_the_dispatcher_and_validates() {
+    let wgsl = wgsl(&kernel_mod("twoloops", TWO_LOOPS), "k");
     // `first` keeps the loop-over-switch; the kernel and its closure are structured.
     assert!(wgsl.contains("switch"), "{wgsl}");
     assert!(wgsl.contains("@compute @workgroup_size(8, 8, 1)"), "{wgsl}");
+}
+
+/// A kernel calling the program's own methods that are named as ones the GPU has itself: of a
+/// struct named `Tile`, of one named `slice`, and of a trait of its own for `int` and for a
+/// slice.
+const OWN_METHODS: &str = "use gpu::Rgba8;
+
+pub struct P {
+    pub n: int,
+}
+
+struct Tile {
+    n: int,
+}
+
+impl Tile {
+    fn set(&self, by: int) -> int {
+        self.n + by + 1001
+    }
+}
+
+struct slice {
+    n: int,
+}
+
+impl slice {
+    fn len(&self) -> int {
+        self.n + 1002
+    }
+}
+
+trait Scaled {
+    fn to(self, by: int) -> int;
+}
+
+impl Scaled for int {
+    fn to(self, by: int) -> int {
+        self * by + 1003
+    }
+}
+
+trait Counted {
+    fn len(&self) -> int;
+}
+
+impl Counted for [int] {
+    fn len(&self) -> int {
+        1004
+    }
+}
+
+#[kernel]
+pub fn k(p: &P, out: &mut gpu::Tile) {
+    let t = Tile { n: p.n };
+    let s = slice { n: p.n };
+    let xs = [p.n, 2];
+    let n = t.set(1) + s.len() + Scaled::to(p.n, 3) + Counted::len(&xs[..]);
+    let v = if n > 3 { 1.0 } else { 0.0 };
+    out.each(|_x, _y| Rgba8::grey(v));
+}
+";
+
+#[test]
+fn a_program_s_method_named_as_one_the_gpu_has_is_the_program_s() {
+    let wgsl = wgsl(&kernel_mod("ownmethods", OWN_METHODS), "k");
+    // Each body is there: none was taken for the tile's, a slice's or a number's.
+    for own in ["1001", "1002", "1003", "1004"] {
+        assert!(wgsl.contains(own), "{own} in {wgsl}");
+    }
 }
 
 #[test]

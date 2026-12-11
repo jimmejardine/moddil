@@ -9,6 +9,20 @@ use naga::{Expression, Function, Handle, MathFunction, Statement as S};
 use super::FnLowering;
 use crate::types::SLICE_LEN;
 
+/// What a function is a method of, where the GPU may have the method itself: one of the
+/// prelude's impls of a type the GPU has. A program's own impl, of a struct of any name or of
+/// its trait for a number or a slice, is `Other`: its functions are lowered as written.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Owner {
+    /// `core::gpu::Tile` (`gpu.tile.1`).
+    Tile,
+    /// A number type.
+    Number,
+    /// A slice.
+    Slice,
+    Other,
+}
+
 impl FnLowering<'_, '_, '_> {
     /// Calls `callee` with `args`, its result into `dest`.
     pub(super) fn call(
@@ -28,16 +42,16 @@ impl FnLowering<'_, '_, '_> {
             }
         }
         let result = match (self.owner(sig), name) {
-            ("slice", "len") => {
+            (Owner::Slice, "len") => {
                 let n = self.w.member(*vals.first().ok_or("a slice")?, SLICE_LEN);
                 Some(self.wide_of_i32(n)?)
             }
-            ("Tile", "set") => {
+            (Owner::Tile, "set") => {
                 let pixel = self.pixel_ty(&args[0])?;
                 return self.set_pixel(&vals, &pixel);
             }
-            ("Tile", "each") => return self.each(&args[0], &args[1], &vals),
-            ("number", _) if sig.intrinsic || name == "to" => {
+            (Owner::Tile, "each") => return self.each(&args[0], &args[1], &vals),
+            (Owner::Number, _) if sig.intrinsic || name == "to" => {
                 self.number_fn(name, args, &vals, &targs)?
             }
             _ => None,
@@ -70,19 +84,21 @@ impl FnLowering<'_, '_, '_> {
         }
     }
 
-    /// What the function with signature `sig` is a method of: the tile, a struct by its name,
-    /// a number, a slice, or nothing.
-    fn owner(&self, sig: &FnSig) -> &str {
-        let items = self.l.items;
-        match sig.container {
-            Container::Impl(k) => match &items.impls[k as usize].self_ty {
-                t if self.l.types.is_tile(t) => "Tile",
-                Ty::Adt(a, ..) => items.adts[*a as usize].name.as_str(),
-                Ty::Num(_) | Ty::Int => "number",
-                Ty::Slice(_) => "slice",
-                _ => "",
-            },
-            _ => "",
+    /// What the function with signature `sig` is a method of.
+    fn owner(&self, sig: &FnSig) -> Owner {
+        let Container::Impl(k) = sig.container else {
+            return Owner::Other;
+        };
+        let of = &self.l.items.impls[k as usize];
+        // The prelude's impls are in its source, or made by its derives.
+        if of.src.file().is_some() {
+            return Owner::Other;
+        }
+        match &of.self_ty {
+            t if self.l.types.is_tile(t) => Owner::Tile,
+            Ty::Num(_) | Ty::Int => Owner::Number,
+            Ty::Slice(_) => Owner::Slice,
+            _ => Owner::Other,
         }
     }
 
