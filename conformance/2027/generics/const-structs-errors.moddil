@@ -1,0 +1,41 @@
+// covers: generic.const.5
+
+struct Point {
+    x: int,
+    y: int,
+}
+
+enum Shape {
+    Dot,
+    Circle(int),
+}
+
+struct Encoding {
+    bits: int,
+}
+
+struct File<const E: Encoding> {
+    size: int,
+}
+
+const fn made() -> Point {
+    Point { x: 1, y: 2 }
+}
+
+const MADE: Point = made();
+const ASCII: Encoding = Encoding { bits: 7 };
+
+fn at<const P: Point>() -> int {
+    P.x
+}
+
+fn wrong() {
+    let a = at::<{ Point { x: 1 } }>();                                                    //~ E0201
+    let b = at::<{ Point { x: 1, y: 2, z: 3 } }>();                                        //~ E0201
+    let c = at::<{ Point { x: true, y: 2 } }>();                                           //~ E0201
+    let d = at::<MADE>();                                                                  //~ E0201
+    let e = at::<ASCII>();                                                                 //~ E0201
+    let f = at::<Shape::Circle>();                                                         //~ E0201
+    let g = File::<{ Shape::Circle(1) }> { size: 1 };                                      //~ E0201
+    let h: File<{ Encoding { bits: 7 } }> = File::<{ Encoding { bits: 8 } }> { size: 1 };  //~ E0201
+}

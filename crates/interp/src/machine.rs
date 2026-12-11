@@ -930,16 +930,7 @@ impl<'a> Machine<'a> {
             }
             // A const parameter's value (`generic.const.5`).
             Rvalue::ConstArg(n) => match self.dispatch.concrete(n, self.stack.type_args()) {
-                Ty::Value(v) => match &*v {
-                    ConstValue::Bool(b) => Value::Bool(*b),
-                    ConstValue::Char(c) => Value::Char(*c),
-                    ConstValue::Str(s) => Value::Str(s.clone()),
-                    ConstValue::Variant(adt, _, variant, _) => Value::Adt {
-                        adt: *adt,
-                        variant: *variant,
-                        fields: Vec::new(),
-                    },
-                },
+                Ty::Value(v) => const_value(&v),
                 _ => Value::Int(self.dispatch.length(n, self.stack.type_args()) as i64),
             },
             Rvalue::Len(p) => Value::Int(self.stack.len_of(p) as i64),
@@ -1072,4 +1063,19 @@ impl<'a> Machine<'a> {
 pub(crate) struct Suppressed {
     ptr: Pointer,
     ty: Ty,
+}
+
+/// A const argument's value (`generic.const.5`).
+fn const_value(v: &ConstValue) -> Value {
+    match v {
+        ConstValue::Int(n) => Value::Int(*n),
+        ConstValue::Bool(b) => Value::Bool(*b),
+        ConstValue::Char(c) => Value::Char(*c),
+        ConstValue::Str(s) => Value::Str(s.clone()),
+        ConstValue::Adt(a) => Value::Adt {
+            adt: a.adt,
+            variant: a.variant,
+            fields: a.fields.iter().map(|(_, v)| const_value(v)).collect(),
+        },
+    }
 }

@@ -828,9 +828,31 @@ fn const_value_arg(arg: &SyntaxNode) -> Option<Result<ConstValue, String>> {
     })
 }
 
-/// The variant without fields of an enum without type parameters that type argument `t` names
-/// (`Mode::Fast`), as a const argument (`generic.const.5`), if it names one.
-fn variant_arg(t: &ast::Type, scope: &Scope) -> Option<ConstValue> {
+/// The names a const argument's value in `scope` may name (`generic.const.5`).
+struct ScopeConsts<'a, 'b>(&'a Scope<'b>);
+
+impl crate::constvalue::Consts for ScopeConsts<'_, '_> {
+    fn int(&mut self, name: crate::constfold::Name<'_>) -> Option<Result<i64, String>> {
+        const_name(self.0, name)
+    }
+
+    fn item(&mut self, f: u32) -> Option<Result<ConstValue, String>> {
+        self.0.tree.const_data.get(&f).cloned()
+    }
+}
+
+fn value_at<'a>(scope: &Scope<'a>) -> crate::constvalue::At<'a> {
+    crate::constvalue::At {
+        tree: scope.tree,
+        module: scope.module,
+    }
+}
+
+/// The value type argument `t` names as a const argument (`generic.const.5`), if it names one:
+/// one of an enum's variants (`Mode::Fast`), or a const item holding a value of a type other
+/// than `int` (`Format<UTF8>`). A struct named is a type.
+fn value_arg(t: &ast::Type, scope: &Scope) -> Option<Result<ConstValue, String>> {
+    use crate::constvalue::Named;
     let ast::Type::Path(_) = t else {
         return None;
     };
@@ -844,26 +866,46 @@ fn variant_arg(t: &ast::Type, scope: &Scope) -> Option<ConstValue> {
                 .filter(|_| s.child(K::GENERIC_ARGS).is_none())
         })
         .collect::<Option<Vec<String>>>()?;
-    if segs.len() < 2 {
+    if let [one] = segs.as_slice()
+        && scope.params.iter().any(|p| p.name == *one)
+    {
         return None;
     }
-    let names: Vec<&str> = segs.iter().map(String::as_str).collect();
-    let (a, v) = match scope.tree.path(scope.module, &names) {
-        Ok((Def::Variant(a, v), n)) if n == segs.len() => (a, v),
-        Ok((Def::Adt(a), n)) if n == segs.len() - 1 => {
-            let last = segs.last()?;
-            let v = scope.tree.adts[a as usize]
-                .variants
-                .iter()
-                .position(|x| x.name == *last)?;
-            (a, v as u32)
+    match crate::constvalue::named(&segs, value_at(scope))? {
+        Named::Variant(..) if segs.len() < 2 => None,
+        Named::Variant(a, v) => {
+            let def = &scope.tree.adts[a as usize];
+            let variant = &def.variants[v as usize];
+            Some(if !def.generics.params.is_empty() {
+                Err(format!("`{}` has type parameters", def.name))
+            } else if !variant.fields.is_empty() {
+                Err(format!(
+                    "`{}` has fields: its value is written in a block, `{{ … }}`",
+                    def.path(v)
+                ))
+            } else {
+                Ok(ConstValue::Adt(Arc::new(crate::ty::AdtValue {
+                    adt: a,
+                    name: def.name.as_str().into(),
+                    variant: v,
+                    variant_name: Some(variant.name.as_str().into()),
+                    positional: false,
+                    fields: Vec::new(),
+                })))
+            })
         }
-        _ => return None,
-    };
-    let def = &scope.tree.adts[a as usize];
-    let variant = def.variants.get(v as usize)?;
-    (def.is_enum && def.generics.params.is_empty() && variant.fields.is_empty())
-        .then(|| ConstValue::Variant(a, def.name.as_str().into(), v, variant.name.as_str().into()))
+        Named::Const(f) => scope.tree.const_data.get(&f).cloned(),
+        Named::Struct(_) => None,
+    }
+}
+
+/// The value a const argument's block gives (`{Point { x: 1, y: 2 }}`), if it is written as one
+/// rather than as a length (`generic.const.5`).
+fn block_value(block: &SyntaxNode, scope: &Scope) -> Option<Result<ConstValue, String>> {
+    let e = ast::Expr::cast(block.clone())?;
+    let mut names = ScopeConsts(scope);
+    crate::constvalue::is_value(&e, value_at(scope), &mut names)
+        .then(|| crate::constvalue::value(&e, None, value_at(scope), &mut names))
 }
 
 /// Whether the type node `node` is what a borrow (`&T`) points to, or the type an impl is for:
@@ -919,10 +961,19 @@ fn generic_args_of(
                 {
                     types.push(dyn_type(d.syntax(), scope, diags));
                 }
-                // An enum's variant as a const argument (`generic.const.5`).
-                Some(t) if let Some(v) = variant_arg(&t, scope) => {
-                    types.push(Ty::Value(Arc::new(v)));
-                }
+                // An enum's variant, or a const item's value, as a const argument
+                // (`generic.const.5`).
+                Some(t) if let Some(v) = value_arg(&t, scope) => match v {
+                    Ok(v) => types.push(Ty::Value(Arc::new(v))),
+                    Err(why) => {
+                        diags.push(Diagnostic::error(
+                            Code::E0201,
+                            c.text_range(),
+                            format!("a const argument is known when compiling: {why}"),
+                        ));
+                        types.push(Ty::Error);
+                    }
+                },
                 // A const item's name as a const argument (`generic.const.3`).
                 Some(t) if let Some(v) = const_type_arg(&t, scope) => match v {
                     Ok(v) => types.push(Ty::Len(v)),
@@ -974,6 +1025,22 @@ fn generic_args_of(
                             types.push(Ty::Error);
                         }
                     },
+                    // A value with fields, `{Point { x: 1, y: 2 }}` (`generic.const.5`).
+                    None if let Some(v) =
+                        c.child(K::BLOCK).and_then(|b| block_value(&b, scope)) =>
+                    {
+                        match v {
+                            Ok(v) => types.push(Ty::Value(Arc::new(v))),
+                            Err(why) => {
+                                diags.push(Diagnostic::error(
+                                    Code::E0201,
+                                    c.text_range(),
+                                    format!("a const argument is known when compiling: {why}"),
+                                ));
+                                types.push(Ty::Error);
+                            }
+                        }
+                    }
                     // `{N * 2}`, `{S + T}` (`generic.const.3`).
                     None if let Some(b) = c.child(K::BLOCK) => {
                         match crate::constfold::fold_len_block(

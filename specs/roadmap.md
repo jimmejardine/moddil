@@ -26,9 +26,9 @@ Python teams and backend teams come before the browser
 ([`adoption.md`: First audiences](adoption.md#first-audiences)).
 
 **P11. Compile-time evaluation** (`crates/sema`, the MIR interpreter as evaluator; XL)
-- Const parameters of structs and of enums with fields (`specs/types.md`), and of a const
-  item's value as the argument (`Format<UTF8>`): `Ty::Value` holding fields, built by each
-  runner as a variant without fields is.
+- A const value with fields worked out by running code, not only from how it is written: a
+  `const fn` call giving a struct (`const MADE: Point = made();`) or in a field of one
+  (`Shape::Circle(size())`), through the evaluator `generic.const.4` uses for lengths.
 - Const arithmetic on parameters beyond `+`, `-` and an integer times one (`N * M`, `N / 2`,
   shifts), if a use needs it: kept as an expression, equal only when the same.
 

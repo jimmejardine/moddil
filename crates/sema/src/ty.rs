@@ -96,28 +96,48 @@ pub enum Ty {
     Error,
 }
 
-/// The value of a const argument of a type other than `int` (`generic.const.5`).
+/// The value of a const argument of a type other than `int` (`generic.const.5`), or of a field
+/// of one.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum ConstValue {
+    /// An `int`: a field's (a const argument that is an `int` is a [`Ty::Len`]).
+    Int(i64),
     /// A `bool`.
     Bool(bool),
     /// A `char`.
     Char(char),
     /// A string, a `&str`.
     Str(Arc<str>),
-    /// A variant without fields of an enum: the enum, by its index in the item tree, and its
-    /// name, then the variant's index and name.
-    Variant(u32, Arc<str>, u32, Arc<str>),
+    /// A struct's value, or one of an enum's variants, with its fields' values.
+    Adt(Arc<AdtValue>),
+}
+
+/// A struct's or a variant's value as a const argument (`generic.const.5`).
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct AdtValue {
+    /// The struct or enum, by its index in the item tree.
+    pub adt: u32,
+    /// Its name.
+    pub name: Arc<str>,
+    /// The variant's index (0 for a struct).
+    pub variant: u32,
+    /// The variant's name, for an enum.
+    pub variant_name: Option<Arc<str>>,
+    /// Whether its fields are positional (`Circle(3)`) rather than named.
+    pub positional: bool,
+    /// The fields' names and values, in their declared order.
+    pub fields: Vec<(Arc<str>, ConstValue)>,
 }
 
 impl ConstValue {
-    /// The type of the value: for a variant, its enum's, `None` if it is generic.
+    /// The type of the value.
     pub fn ty(&self) -> Ty {
         match self {
+            ConstValue::Int(_) => Ty::Int,
             ConstValue::Bool(_) => Ty::Bool,
             ConstValue::Char(_) => Ty::Char,
             ConstValue::Str(_) => Ty::Ref(false, Arc::new(Ty::Str)),
-            ConstValue::Variant(adt, name, ..) => Ty::Adt(*adt, name.clone(), Arc::new([])),
+            ConstValue::Adt(a) => Ty::Adt(a.adt, a.name.clone(), Arc::new([])),
         }
     }
 }
@@ -125,10 +145,36 @@ impl ConstValue {
 impl fmt::Display for ConstValue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            ConstValue::Int(n) => write!(f, "{n}"),
             ConstValue::Bool(b) => write!(f, "{b}"),
             ConstValue::Char(c) => write!(f, "{c:?}"),
             ConstValue::Str(s) => write!(f, "{s:?}"),
-            ConstValue::Variant(_, e, _, v) => write!(f, "{e}::{v}"),
+            ConstValue::Adt(a) => {
+                write!(f, "{}", a.name)?;
+                if let Some(v) = &a.variant_name {
+                    write!(f, "::{v}")?;
+                }
+                if a.fields.is_empty() {
+                    return Ok(());
+                }
+                let (open, close) = if a.positional {
+                    ("(", ")")
+                } else {
+                    (" { ", " }")
+                };
+                write!(f, "{open}")?;
+                for (k, (name, v)) in a.fields.iter().enumerate() {
+                    if k > 0 {
+                        write!(f, ", ")?;
+                    }
+                    if a.positional {
+                        write!(f, "{v}")?;
+                    } else {
+                        write!(f, "{name}: {v}")?;
+                    }
+                }
+                write!(f, "{close}")
+            }
         }
     }
 }

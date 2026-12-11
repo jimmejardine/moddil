@@ -88,8 +88,8 @@ impl Collector<'_> {
                 Some(t) => self.tree.adts[i].generics.params[j].const_ty = Some(t),
                 None => ds.push(Diagnostic::unsupported(
                     p.text_range(),
-                    "a const parameter of a type other than `int`, `bool`, `char`, `&str` or an \
-                     enum without type parameters",
+                    "a const parameter of a type other than `int`, `bool`, `char`, `&str`, or a \
+                     struct or enum without type parameters",
                 )),
             }
         }

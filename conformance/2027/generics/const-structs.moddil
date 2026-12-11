@@ -1,0 +1,91 @@
+// covers: generic.const.5
+
+struct Point {
+    x: int,
+    y: int,
+}
+
+enum Shape {
+    Dot,
+    Circle(int),
+    Rect { w: int, h: int },
+}
+
+/// A text encoding: a file's type says which one it is in.
+struct Encoding {
+    bits: int,
+    bom: bool,
+}
+
+/// A view holding text is a value too, written in a block.
+view Label {
+    text: &str,
+    level: int,
+}
+
+const UTF8: Encoding = Encoding { bits: 8, bom: false };
+const SIDE: int = 3;
+const SQUARE: Shape = Shape::Rect { w: SIDE, h: SIDE };
+const LOUD: bool = true;
+
+fn x_of<const P: Point>() -> int {
+    P.x
+}
+
+fn area<const S: Shape>() -> int {
+    match S {
+        Shape::Dot           => 0,
+        Shape::Circle(r)     => 3 * r * r,
+        Shape::Rect { w, h } => w * h,
+    }
+}
+
+fn pick<const L: bool>() -> int {
+    if L { 10 } else { 1 }
+}
+
+fn text<const L: Label>() -> &str {
+    L.text
+}
+
+struct File<const E: Encoding> {
+    size: int,
+}
+
+fn bits<const E: Encoding>(f: &File<E>) -> int {
+    E.bits
+}
+
+fn marked<const E: Encoding>(f: &File<E>) -> bool {
+    E.bom
+}
+
+test "a struct's value as a const argument" {
+    x_of::<{ Point { x: 4, y: -1 } }>()  // => 4
+    ;
+    x_of::<{ Point { y: 2, x: 7 } }>()  // => 7
+    ;
+    text::<{ Label { text: "warn", level: 2 } }>()  // => "warn"
+}
+
+test "a variant with fields" {
+    area::<{ Shape::Circle(2) }>()  // => 12
+    ;
+    area::<SQUARE>()  // => 9
+    ;
+    area::<Shape::Dot>()  // => 0
+}
+
+test "a const item's value" {
+    let f = File::<UTF8> { size: 1 };
+    bits(&f)  // => 8
+    ;
+    marked(&f)  // => false
+    ;
+    pick::<LOUD>()  // => 10
+}
+
+test "equal values are one type" {
+    let f: File<{ Encoding { bits: 8, bom: false } }> = File::<UTF8> { size: 2 };
+    bits(&f) + f.size  // => 10
+}

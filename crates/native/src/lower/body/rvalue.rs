@@ -2,7 +2,7 @@
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
-use moddil_mir::{AggregateKind, Operand, Place, Rvalue};
+use moddil_mir::{AggregateKind, Const, Operand, Place, Rvalue};
 use moddil_sema::Lang;
 use moddil_sema::{ConstValue, Ty};
 
@@ -204,37 +204,14 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 self.write(&dest, Val::Scalar(ok))
             }
             // A const parameter's value (`generic.const.1`, `generic.const.5`).
-            Rvalue::ConstArg(n) => {
-                let v = match self.c.concrete(n, self.targs) {
-                    Ty::Len(k) => Val::Scalar(self.b.ins().iconst(types::I64, k)),
-                    Ty::Value(v) => match &*v {
-                        ConstValue::Bool(b) => {
-                            Val::Scalar(self.b.ins().iconst(types::I8, i64::from(*b)))
-                        }
-                        ConstValue::Char(c) => {
-                            Val::Scalar(self.b.ins().iconst(types::I32, i64::from(u32::from(*c))))
-                        }
-                        ConstValue::Str(text) => {
-                            let data = self.c.text_data(text)?;
-                            let gv = self.c.module.declare_data_in_func(data, self.b.func);
-                            let ptr = self.ptr();
-                            let p = self.b.ins().symbol_value(ptr, gv);
-                            let n = self.b.ins().iconst(types::I64, text.len() as i64);
-                            Val::Mem(self.wide(p, n))
-                        }
-                        ConstValue::Variant(adt, name, variant, vname) => {
-                            let kind = AggregateKind::Adt {
-                                adt: *adt,
-                                variant: *variant,
-                                path: format!("{name}::{vname}"),
-                            };
-                            return self.aggregate(&dest, &kind, &[]);
-                        }
-                    },
-                    _ => return Err(format!("the const argument `{n}`")),
-                };
-                self.write(&dest, v)
-            }
+            Rvalue::ConstArg(n) => match self.c.concrete(n, self.targs) {
+                Ty::Len(k) => {
+                    let v = Val::Scalar(self.b.ins().iconst(types::I64, k));
+                    self.write(&dest, v)
+                }
+                Ty::Value(v) => self.const_value(&dest, &v),
+                _ => Err(format!("the const argument `{n}`")),
+            },
             // `Rc<T>` or `Weak<T>` as one of a `dyn Trait`: its pointer, with `T`'s vtable
             // (`rc.dyn.1`).
             Rvalue::Unsize(o, from)
@@ -428,6 +405,70 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             self.set_variant(base, tag, v);
         }
         Ok(())
+    }
+
+    /// Writes const argument `v` to `dest` (`generic.const.5`): a struct's or a variant's
+    /// field by field.
+    fn const_value(&mut self, dest: &PlaceRef, v: &ConstValue) -> Result<(), String> {
+        let x = match v {
+            ConstValue::Int(n) => Val::Scalar(self.b.ins().iconst(types::I64, *n)),
+            ConstValue::Bool(b) => Val::Scalar(self.b.ins().iconst(types::I8, i64::from(*b))),
+            ConstValue::Char(c) => {
+                Val::Scalar(self.b.ins().iconst(types::I32, i64::from(u32::from(*c))))
+            }
+            ConstValue::Str(text) => {
+                let data = self.c.text_data(text)?;
+                let gv = self.c.module.declare_data_in_func(data, self.b.func);
+                let ptr = self.ptr();
+                let p = self.b.ins().symbol_value(ptr, gv);
+                let n = self.b.ins().iconst(types::I64, text.len() as i64);
+                Val::Mem(self.wide(p, n))
+            }
+            // A packed struct's fields are bits of one integer: built as other values of it are.
+            ConstValue::Adt(a) if a.fields.is_empty() || self.c.items.is_packed(&dest.ty) => {
+                let ops = a
+                    .fields
+                    .iter()
+                    .map(|(_, f)| match f {
+                        ConstValue::Int(n) => Ok(Operand::Const(Const::Int(*n))),
+                        ConstValue::Bool(b) => Ok(Operand::Const(Const::Bool(*b))),
+                        ConstValue::Char(c) => Ok(Operand::Const(Const::Char(*c))),
+                        _ => Err(format!("the const argument `{v}`")),
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                let path = match &a.variant_name {
+                    Some(name) => format!("{}::{name}", a.name),
+                    None => a.name.to_string(),
+                };
+                let kind = AggregateKind::Adt {
+                    adt: a.adt,
+                    variant: a.variant,
+                    path,
+                };
+                return self.aggregate(dest, &kind, &ops);
+            }
+            ConstValue::Adt(a) => {
+                let l = self.layout(&dest.ty)?;
+                if l.size == 0 {
+                    return Ok(());
+                }
+                let base = self.addr_of(dest)?;
+                let fields = match &l.shape {
+                    Shape::Fields(fs) => fs.clone(),
+                    Shape::Enum { variants, .. } => variants[a.variant as usize].clone(),
+                    _ => return Err(format!("building a `{}`", dest.ty)),
+                };
+                for ((off, ty), (_, f)) in fields.iter().zip(&a.fields) {
+                    let addr = self.offset(base, *off);
+                    self.const_value(&PlaceRef::at(addr, ty.clone()), f)?;
+                }
+                if let Shape::Enum { tag, .. } = &l.shape {
+                    self.set_variant(base, tag, a.variant);
+                }
+                return Ok(());
+            }
+        };
+        self.write(dest, x)
     }
 
     /// Marks the enum at `base` as holding variant `v`.

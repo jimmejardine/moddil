@@ -215,6 +215,12 @@ fn beyond_s0_is_not_supported_yet() {
         "trait T { fn t(&self) -> int; }\n#[derive_for(i8)]\nconst fn f(t: type) -> Impl<T> { impl T for t { fn t(&self) -> int { 1 } } }",
         &[("I0001", 2)],
     );
+    // A const parameter whose struct has a field of a type no const value has
+    // (`generic.const.5`), and one of a generic struct.
+    err(
+        "struct R { v: f64 }\nfn f<const X: R>() {}\nstruct G<T> { t: T }\nfn g<const Y: G<int>>() {}",
+        &[("I0001", 2), ("I0001", 4)],
+    );
 }
 
 #[test]

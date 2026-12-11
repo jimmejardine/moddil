@@ -94,13 +94,20 @@ a length, which is then worked out first. One that cannot be (calling a function
 `const fn`, trapping, running out of steps, or needing a length that needs it) is an error at
 the length (E0201).
 
-**generic.const.5** A const parameter may have type `bool`, `char`, `&str` or an enum without
-type parameters (`const LOUD: bool`, `const NAME: &str`, `const M: Mode`). Its argument is a value
-of that type: `true` or `false`, a character or string literal, or one of the enum's variants
-without fields, named by its path (`pick::<true>()`, `Format<"utf-8">`, `Queue<Mode::Safe>`).
-Two such arguments are the same when their values are equal, so `Format<"utf-8">` is one type
-wherever it is written, and each value gives an instance of its own. In the item, the parameter
-named in an expression is its value, of the type it declares. An argument of another type, a
-value given for a type parameter or an `int` one, or a type given for such a parameter is an
-error (E0201). For now a const parameter of another type (a struct, an enum with fields or type
-parameters, a float) is not supported (I0001).
+**generic.const.5** A const parameter may have type `bool`, `char`, `&str`, or a struct or enum
+without type parameters whose fields are all `int`s or of these types (`const LOUD: bool`,
+`const NAME: &str`, `const M: Mode`, `const P: Point`). Its argument is a value of that type:
+`true` or `false`, a character or string literal, one of the enum's variants without fields named
+by its path, the name of a const item holding such a value, or, in a block, a struct literal or a
+variant with its fields (`pick::<true>()`, `Format<"utf-8">`, `Queue<Mode::Safe>`,
+`File<UTF8>`, `at::<{Point { x: 1, y: 2 }}>()`, `area::<{Shape::Circle(2)}>()`). A field's
+value is such a value too, or an `int` const expression (**generic.const.3**); a call is worked
+out only where its value is an `int`. Such values are worked out when compiling, from how they
+are written. Two arguments are the same when their values are equal, so `Format<"utf-8">` is one
+type wherever it is written and `File<UTF8>` is `File<{Encoding { bits: 8, bom: false }}>` when
+`UTF8` is that value, and each value gives an instance of its own. In the item, the parameter
+named in an expression is its value, of the type it declares. An argument of another type, a value
+given for a type parameter or an `int` one, a type given for such a parameter, or a value that
+cannot be worked out (a field missing or given twice, a call, a const item whose value is not
+written this way) is an error (E0201). For now a const parameter of another type (a float, or a
+struct or enum with type parameters or with a field of another type) is not supported (I0001).

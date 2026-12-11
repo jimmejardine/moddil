@@ -26,6 +26,7 @@ mod check;
 mod collect;
 mod components;
 mod constfold;
+mod constvalue;
 mod db;
 mod derive;
 mod diag;
@@ -67,7 +68,8 @@ pub use lower::{Lowered, body};
 pub use modules::{Member, PathError};
 pub use traits::{Adjust, Answer, Lit, Pick, Solver, Source, Table, elaborate};
 pub use ty::{
-    AnonTy, AssocTy, ClosureKind, ClosureTy, ConstValue, LenSum, Num, OpaqueTy, TraitRef, Ty,
+    AdtValue, AnonTy, AssocTy, ClosureKind, ClosureTy, ConstValue, LenSum, Num, OpaqueTy, TraitRef,
+    Ty,
 };
 
 /// The prelude's source (`reference/2027/prelude/`), followed by the `core` mod's.

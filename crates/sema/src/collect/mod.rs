@@ -819,6 +819,9 @@ impl Collector<'_> {
             self.enter(*src, *module);
             self.adt_fields(from.adts + i, *src, node);
         }
+        // The values const items give const arguments of other types than `int`, once the
+        // fields they set are known.
+        self.const_data(first_free, &nodes.fns);
         for (i, (src, module, node)) in nodes.traits.iter().enumerate() {
             self.enter(*src, *module);
             self.trait_methods(from.traits + i, *src, node);
@@ -917,6 +920,8 @@ impl Collector<'_> {
         let found = validate::check_impls(&self.tree, &from);
         self.report_found(found);
         let found = validate::bounded_types(&self.tree, &from);
+        self.report_found(found);
+        let found = validate::const_params(&self.tree);
         self.report_found(found);
         let found = validate::odd_width_fields(&self.tree, &from);
         self.report_found(found);
@@ -1030,6 +1035,40 @@ impl Collector<'_> {
         self.tree.const_values = done;
     }
 
+    /// The value of each free const item of a type a const parameter may have other than `int`
+    /// (`bool`, `char`, `&str`, a struct or an enum), folded from its initialiser
+    /// (`generic.const.5`), the first of `fns` being function `first`.
+    fn const_data(&mut self, first: usize, fns: &[Site]) {
+        let mut consts = HashMap::new();
+        for (k, (src, module, node)) in fns.iter().enumerate() {
+            if node.kind() != K::CONST_ITEM || !src.is_file() {
+                continue;
+            }
+            self.enter(*src, *module);
+            if let Some(ty) = node
+                .children()
+                .find_map(ast::Type::cast)
+                .and_then(|t| self.const_param_ty(&t))
+                .filter(|t| *t != Ty::Int)
+            {
+                consts.insert((first + k) as u32, (*module, node.clone(), ty));
+            }
+        }
+        let mut items = ItemConsts {
+            tree: &self.tree,
+            consts: &consts,
+            done: std::collections::BTreeMap::new(),
+            seen: Vec::new(),
+            module: 0,
+        };
+        let mut keys: Vec<u32> = consts.keys().copied().collect();
+        keys.sort_unstable();
+        for f in keys {
+            let _ = items.fold(f);
+        }
+        self.tree.const_data = items.done;
+    }
+
     fn report_found(&mut self, found: Vec<validate::Found>) {
         for (src, origin, d) in found {
             self.reporter.report(src, origin, vec![d]);
@@ -1133,7 +1172,7 @@ impl Collector<'_> {
                             ds.push(Diagnostic::unsupported(
                                 p.text_range(),
                                 "a const parameter of a type other than `int`, `bool`, `char`, \
-                                 `&str` or an enum without type parameters",
+                                 `&str`, or a struct or enum without type parameters",
                             ));
                         } else if p.token(K::EQ).is_some() {
                             ds.push(Diagnostic::unsupported(
@@ -1160,7 +1199,8 @@ impl Collector<'_> {
     }
 
     /// The type of a const parameter's values written `t` (`generic.const.5`): `int`, `bool`,
-    /// `char`, `&str`, or an enum without type parameters declared so far.
+    /// `char`, `&str`, or a struct or enum without type parameters declared so far (its fields
+    /// are checked once they are known, [`validate::const_params`]).
     pub(super) fn const_param_ty(&self, t: &ast::Type) -> Option<Ty> {
         let text = t.syntax().text().to_string();
         match text.trim() {
@@ -1187,7 +1227,9 @@ impl Collector<'_> {
         match self.tree.path(self.module, &names) {
             Ok((Def::Adt(a), n)) if n == segs.len() => {
                 let def = &self.tree.adts[a as usize];
-                (def.is_enum && def.generics.params.is_empty())
+                def.generics
+                    .params
+                    .is_empty()
                     .then(|| Ty::Adt(a, def.name.as_str().into(), std::sync::Arc::new([])))
             }
             _ => None,
@@ -1831,4 +1873,76 @@ fn fold_const(
     seen.pop();
     done.insert(f, v.clone());
     v
+}
+
+/// The const items whose values const arguments of types other than `int` may name, folded as
+/// they are needed (`generic.const.5`).
+struct ItemConsts<'a> {
+    tree: &'a ItemTree,
+    /// Each such item's module, node and type, by its function's index.
+    consts: &'a HashMap<u32, (u32, SyntaxNode, Ty)>,
+    done: std::collections::BTreeMap<u32, Result<crate::ty::ConstValue, String>>,
+    /// Those being folded, so one naming itself is not followed forever.
+    seen: Vec<u32>,
+    /// The module of the item being folded.
+    module: u32,
+}
+
+impl ItemConsts<'_> {
+    fn fold(&mut self, f: u32) -> Result<crate::ty::ConstValue, String> {
+        if let Some(v) = self.done.get(&f) {
+            return v.clone();
+        }
+        if self.seen.contains(&f) {
+            return Err("it is defined by itself".to_string());
+        }
+        let Some((module, node, ty)) = self.consts.get(&f).cloned() else {
+            return Err("it holds no value a const parameter may have".to_string());
+        };
+        let Some(init) = node.children().find_map(ast::Expr::cast) else {
+            return Err("it has no value".to_string());
+        };
+        if let Err(why) = crate::constvalue::valued(self.tree, &ty, &mut Vec::new()) {
+            self.done.insert(f, Err(why.clone()));
+            return Err(why);
+        }
+        self.seen.push(f);
+        let outer = std::mem::replace(&mut self.module, module);
+        let at = crate::constvalue::At {
+            tree: self.tree,
+            module,
+        };
+        let v = crate::constvalue::value(&init, Some(&ty), at, self);
+        self.module = outer;
+        self.seen.pop();
+        self.done.insert(f, v.clone());
+        v
+    }
+}
+
+impl crate::constvalue::Consts for ItemConsts<'_> {
+    fn int(&mut self, name: crate::constfold::Name<'_>) -> Option<Result<i64, String>> {
+        match name {
+            crate::constfold::Name::Path(segs) => {
+                let names: Vec<&str> = segs.iter().map(String::as_str).collect();
+                match self.tree.path(self.module, &names) {
+                    Ok((Def::Fn(g), n)) if n == segs.len() => {
+                        self.tree.const_values.get(&g).cloned()
+                    }
+                    _ => None,
+                }
+            }
+            crate::constfold::Name::Call(range) => {
+                let file = self.tree.modules[self.module as usize].file?;
+                self.tree
+                    .length_calls
+                    .get(&(file, range.start, range.end))
+                    .cloned()
+            }
+        }
+    }
+
+    fn item(&mut self, f: u32) -> Option<Result<crate::ty::ConstValue, String>> {
+        self.consts.contains_key(&f).then(|| self.fold(f))
+    }
 }

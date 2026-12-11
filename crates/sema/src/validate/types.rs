@@ -329,3 +329,40 @@ pub(crate) fn derived_fields(tree: &ItemTree, from: &Counts) -> Vec<Diagnostic> 
     }
     found
 }
+
+/// The const parameters of a struct's or enum's type (`generic.const.5`) whose fields are not
+/// all of types such a parameter may have (I0001, for now): its values are worked out when
+/// compiling and compared, so they are made of integers, `bool`s, `char`s and strings.
+pub(crate) fn const_params(tree: &ItemTree) -> Vec<Found> {
+    let mut found = Vec::new();
+    let mut done = std::collections::HashSet::new();
+    let generics = tree
+        .adts
+        .iter()
+        .map(|a| (a.src, &a.generics))
+        .chain(tree.fns.iter().map(|f| (f.src, &f.generics)))
+        .chain(tree.impls.iter().map(|i| (i.src, &i.generics)))
+        .chain(tree.traits.iter().map(|t| (t.src, &t.generics)));
+    for (src, g) in generics {
+        for p in &g.params {
+            let Some(t @ Ty::Adt(..)) = &p.const_ty else {
+                continue;
+            };
+            if !src.is_file() || !done.insert((src, p.range)) {
+                continue;
+            }
+            if let Err(why) = crate::constvalue::valued(tree, t, &mut Vec::new()) {
+                found.push((
+                    src,
+                    None,
+                    Diagnostic::error(
+                        Code::I0001,
+                        p.range,
+                        format!("a const parameter of type `{t}` is not supported yet: {why}"),
+                    ),
+                ));
+            }
+        }
+    }
+    found
+}
