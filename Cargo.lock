@@ -1164,6 +1164,9 @@ dependencies = [
  "moddil-show",
  "moddil-syntax",
  "object",
+ "region",
+ "wasmtime-internal-jit-icache-coherence",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

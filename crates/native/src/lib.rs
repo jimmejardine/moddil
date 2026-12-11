@@ -6,6 +6,7 @@
 //! subset compiled so far gives [`Native::Unsupported`], so a caller can say so or fall back to
 //! an interpreter.
 
+mod arena;
 pub mod backend;
 mod dwarf;
 mod host;

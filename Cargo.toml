@@ -72,7 +72,7 @@ corosensei = "0.3.4"        # stackful coroutines: the parallel runtime's tasks 
 crossbeam-deque = "0.8.8"   # the parallel runtime's work-stealing queues (`moddil-rt`)
 core_affinity = "0.8.3"     # pinning a pinned executor's workers to its cores (`moddil-rt`)
 thread-priority = "3.1.1"   # an executor's workers' priority (`moddil-rt`)
-windows-sys = "0.61.2"      # the NUMA nodes' cores on Windows (`moddil-rt`)
+windows-sys = "0.61.2"      # the NUMA nodes' cores on Windows (`moddil-rt`); reserving the JIT's memory (`moddil-native`)
 loom = "0.7.3"              # the runtime's workers' sleeping, in every order (`ci.py loom`)
 shuttle = "0.9.10"          # and in random orders
 getrandom = "0.4.3"          # the OS's CSPRNG: `getrandom`, `BCryptGenRandom`, `getentropy` (`moddil-os`)
@@ -93,6 +93,8 @@ cranelift-module = "0.138.0"
 cranelift-jit = "0.138.0"
 cranelift-native = "0.138.0"
 cranelift-object = "0.138.0"
+region = "3.0.2"            # protecting the pages of the JIT's memory (cranelift-jit's version)
+wasmtime-internal-jit-icache-coherence = "51.0.0"  # telling the processor of the JIT's new code, as cranelift-jit does (its version)
 target-lexicon = "0.13.6"  # a target's pointer width, as Cranelift names it (`moddil-wasm`'s 32 bits)
 cc = "1.2.30"             # finding the linker for `moddil build` (MSVC on Windows)
 gimli = { version = "0.33.0", default-features = false, features = ["std", "write", "read"] }  # line tables for release builds (Cranelift's version)

@@ -66,9 +66,7 @@ impl<M: Module> Compiler<'_, M> {
         lw.b.seal_all_blocks();
         let config = lw.c.module.target_config();
         lw.b.finalize(config);
-        self.module
-            .define_function(id, &mut ctx)
-            .map_err(|e| format!("Cranelift: {e:?}"))?;
+        self.define(id, &mut ctx)?;
         self.module.clear_context(&mut ctx);
         Ok(())
     }

@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use cranelift_codegen::ir::{Signature, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
-use cranelift_module::{FuncId, Module};
+use cranelift_module::{FuncId, Module, ModuleError};
 use moddil_sema::{Db, Item, Program, Ty};
 
 use super::{Built, Compiler, Entry, Rt, Threads};
@@ -122,9 +122,20 @@ impl<M: Module> Compiler<'_, M> {
         let out = build(self, &mut b)?;
         b.seal_all_blocks();
         b.finalize(self.module.target_config());
-        self.module
-            .define_function(id, &mut ctx)
-            .map_err(|e| format!("Cranelift: {e:?}"))?;
+        self.define(id, &mut ctx)?;
         Ok(out)
+    }
+
+    /// Defines function `id` in the module as `ctx` has it built.
+    pub(super) fn define(
+        &mut self,
+        id: FuncId,
+        ctx: &mut cranelift_codegen::Context,
+    ) -> Result<(), String> {
+        self.module.define_function(id, ctx).map_err(|e| match e {
+            // The module's memory has no room for it, and says how much it had.
+            ModuleError::Allocation { err } => err.to_string(),
+            e => format!("Cranelift: {e:?}"),
+        })
     }
 }

@@ -1,5 +1,6 @@
-//! Running compiled code, and reading the values it observes: the one place `unsafe` is allowed,
-//! to call the code Cranelift made and to read its values' bytes while they are alive.
+//! Running compiled code, and reading the values it observes: `unsafe` is allowed here, to call
+//! the code Cranelift made and to read its values' bytes while they are alive, and where that
+//! code's memory is mapped ([`crate::arena`]).
 
 #![allow(unsafe_code)]
 
@@ -233,13 +234,5 @@ impl Compiled<'_> {
             },
         };
         (observed, result, exit)
-    }
-}
-
-impl Drop for Compiled<'_> {
-    fn drop(&mut self) {
-        // SAFETY: the module is taken once, here, and nothing runs its code after this: a run
-        // borrows `self` until all its tasks have ended.
-        unsafe { std::mem::ManuallyDrop::take(&mut self.module).free_memory() };
     }
 }

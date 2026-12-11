@@ -754,116 +754,37 @@ fn a_release_object_has_line_tables() {
     assert!(lines.contains(&2) && lines.contains(&5), "{lines:?}");
 }
 
-/// Code that runs wherever the JIT's memory puts it: a module whose data is out of an
-/// instruction's reach from its code.
-#[cfg(target_arch = "x86_64")]
-mod apart {
-    use cranelift_jit::{ArenaMemoryProvider, BranchProtection, JITMemoryKind, JITMemoryProvider};
-    use cranelift_module::ModuleResult;
+/// A module's code and data are in one arena ([`crate::arena`]), where each reaches the others.
+mod arena {
     use moddil_sema::{Database, Item, Program};
 
-    /// How much code, and how much data, a module has room for.
-    const ROOM: usize = 16 << 20;
-    /// What lies between the code and the data: more than a 32-bit displacement reaches.
-    const GAP: usize = 1 << 31;
+    use crate::arena::{Arena, PART};
 
-    /// A part of the memory, given out from its start.
-    struct Part {
-        next: usize,
-        end: usize,
-    }
-
-    impl Part {
-        fn new(start: *mut u8) -> Part {
-            let next = start.expose_provenance();
-            Part {
-                next,
-                end: next + ROOM,
-            }
+    const TEXT: &str = r#"
+        trait Shape { fn area(&self) -> int; }
+        struct Sq { s: int }
+        impl Shape for Sq { fn area(&self) -> int { self.s * self.s } }
+        const SIDES: [int; 3] = [1, 2, 3];
+        fn total(shapes: &Vec<Box<dyn Shape>>) -> int {
+            let mut n = 0;
+            for s in shapes { n += s.area(); }
+            n
         }
+        fn main() -> String {
+            let mut shapes: Vec<Box<dyn Shape>> = Vec::new();
+            for s in SIDES { shapes.push(Box::new(Sq { s })); }
+            let n = scope(|s| {
+                let t = s.spawn(|| total(&shapes));
+                t.join()
+            });
+            let mut out = "a string long enough for the heap: ".to_string();
+            out.push_str(&n.to_string());
+            out
+        }"#;
 
-        fn allocate(&mut self, size: usize, align: u64) -> std::io::Result<*mut u8> {
-            let at = self.next.next_multiple_of(align as usize);
-            if at + size > self.end {
-                return Err(std::io::Error::other("no room left"));
-            }
-            self.next = at + size;
-            Ok(std::ptr::with_exposed_provenance_mut(at))
-        }
-    }
-
-    /// Memory that keeps a module's code [`GAP`] bytes from its data: one reservation, the code
-    /// at its start and the data (all of it writable) at its end.
-    struct Apart {
-        arena: ArenaMemoryProvider,
-        code: Part,
-        data: Part,
-    }
-
-    impl Apart {
-        fn new() -> Apart {
-            let page = 4096;
-            let mut arena =
-                ArenaMemoryProvider::new_with_size(2 * ROOM + GAP).expect("address space");
-            let mut part = |size, kind| arena.allocate(size, page, kind).expect("a part");
-            let code = Part::new(part(ROOM, JITMemoryKind::Executable));
-            part(GAP, JITMemoryKind::ReadOnly);
-            let data = Part::new(part(ROOM, JITMemoryKind::Writable));
-            Apart { arena, code, data }
-        }
-    }
-
-    impl JITMemoryProvider for Apart {
-        fn allocate(
-            &mut self,
-            size: usize,
-            align: u64,
-            kind: JITMemoryKind,
-        ) -> std::io::Result<*mut u8> {
-            match kind {
-                JITMemoryKind::Executable => self.code.allocate(size, align),
-                JITMemoryKind::Writable | JITMemoryKind::ReadOnly => {
-                    self.data.allocate(size, align)
-                }
-            }
-        }
-
-        #[allow(unsafe_code)]
-        unsafe fn free_memory(&mut self) {
-            // SAFETY: as the caller says, nothing uses the memory any more.
-            unsafe { self.arena.free_memory() }
-        }
-
-        fn finalize(&mut self, branch_protection: BranchProtection) -> ModuleResult<()> {
-            self.arena.finalize(branch_protection)
-        }
-    }
-
-    /// A function takes the address of a string's bytes, of a vtable, of a `const`'s value and
-    /// of a task's code, and calls the runtime, each further away than its instructions reach.
-    #[test]
-    fn code_runs_with_its_data_out_of_reach() {
-        let text = r#"
-            trait Shape { fn area(&self) -> int; }
-            struct Sq { s: int }
-            impl Shape for Sq { fn area(&self) -> int { self.s * self.s } }
-            const SIDES: [int; 3] = [1, 2, 3];
-            fn total(shapes: &Vec<Box<dyn Shape>>) -> int {
-                let mut n = 0;
-                for s in shapes { n += s.area(); }
-                n
-            }
-            fn main() -> String {
-                let mut shapes: Vec<Box<dyn Shape>> = Vec::new();
-                for s in SIDES { shapes.push(Box::new(Sq { s })); }
-                let n = scope(|s| {
-                    let t = s.spawn(|| total(&shapes));
-                    t.join()
-                });
-                let mut out = "a string long enough for the heap: ".to_string();
-                out.push_str(&n.to_string());
-                out
-            }"#;
+    /// Compiles `text`'s `main` into an arena whose parts have room for `part` bytes, and runs
+    /// it.
+    fn run_in(text: &str, part: usize) -> Result<String, String> {
         let db = Database::default();
         let file = Program::single(&db, "t.moddil".to_string(), text.to_string());
         let diagnostics = moddil_mir::diagnostics(&db, file);
@@ -874,13 +795,42 @@ mod apart {
             file,
             &[Item::Fn(main)],
             crate::Threads::default(),
-            Box::new(Apart::new()),
-        )
-        .expect("compiled");
+            Arena::reserve(part).expect("address space"),
+        )?;
         let (_, result, _) = compiled.run(0, Some(Vec::new()), crate::Options::default());
+        result.map_err(|e| format!("{e:?}"))
+    }
+
+    /// A function takes the address of a string's bytes, of a vtable, of a `const`'s value and
+    /// of a task's code, and calls the runtime: all of it runs from an arena.
+    #[test]
+    fn code_runs_from_an_arena() {
         assert_eq!(
-            result,
+            run_in(TEXT, PART),
             Ok(r#""a string long enough for the heap: 14""#.to_string())
+        );
+    }
+
+    /// A program with more code than its arena has room for is refused, and says what it had:
+    /// nothing panics. These functions are several pages of code, whatever a page's size.
+    #[test]
+    fn a_program_too_large_for_its_arena_is_refused() {
+        use std::fmt::Write;
+        let mut text = String::new();
+        let mut sum = String::new();
+        for k in 0..200 {
+            let body = "let x = x * x - 7 * x + 1; ".repeat(12);
+            writeln!(text, "fn f{k}(x: int) -> int {{ {body} x % {} }}", k + 2).expect("written");
+            writeln!(sum, "n += f{k}(n);").expect("written");
+        }
+        writeln!(text, "fn main() -> int {{ let mut n = 3; {sum} n }}").expect("written");
+        let page = region::page::size();
+        assert_eq!(
+            run_in(&text, 1),
+            Err(format!(
+                "a program run in process has {} KiB for its code, and this one needs more",
+                page >> 10
+            ))
         );
     }
 }

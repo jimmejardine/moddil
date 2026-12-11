@@ -175,9 +175,7 @@ impl<M: Module> Compiler<'_, M> {
         lw.function()?;
         let config = lw.c.module.target_config();
         lw.b.finalize(config);
-        self.module
-            .define_function(id, &mut ctx)
-            .map_err(|e| format!("Cranelift: {e:?}"))?;
+        self.define(id, &mut ctx)?;
         if let (Some(lines), Some(code)) = (&mut self.lines, ctx.compiled_code()) {
             let base = ctx.func.params.base_srcloc();
             let runs = code

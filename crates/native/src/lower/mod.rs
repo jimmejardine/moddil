@@ -70,9 +70,11 @@ pub enum Site {
     Part(TextRange, Option<Ty>, bool),
 }
 
-/// A program compiled for its entry points, ready to run. Its code is freed when it is dropped.
+/// A program compiled for its entry points, ready to run. Its code is freed when it is dropped,
+/// with the module's memory ([`crate::arena::Arena`]): a run borrows it until all its tasks
+/// have ended.
 pub(crate) struct Compiled<'db> {
-    pub(crate) module: std::mem::ManuallyDrop<JITModule>,
+    pub(crate) module: JITModule,
     /// The entry points, in the order they were asked for.
     pub(crate) entries: Vec<Entry>,
     pub(crate) sites: Vec<Site>,

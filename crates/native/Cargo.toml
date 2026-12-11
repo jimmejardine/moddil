@@ -24,8 +24,13 @@ cranelift-module.workspace = true
 cranelift-jit.workspace = true
 cranelift-native.workspace = true
 cranelift-object.workspace = true
+region.workspace = true
+wasmtime-internal-jit-icache-coherence.workspace = true
 gimli.workspace = true
 object.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_System_Memory"] }
 
 [dev-dependencies]
 moddil-project.workspace = true
