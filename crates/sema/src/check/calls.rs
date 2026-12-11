@@ -3,7 +3,8 @@
 use moddil_syntax::TextRange;
 
 use crate::hir::{ExprId, ExprKind};
-use crate::items::{FnSig, Placement};
+use crate::items::{Container, Def, FnSig, Placement, Vis};
+use crate::modules::Member;
 use crate::traits::Answer;
 use crate::ty::TraitRef;
 use crate::{Code, Diagnostic, Item, Ty};
@@ -23,8 +24,10 @@ impl Checker<'_> {
         };
         let callee = &self.items.fns[func as usize];
         if callee.component_code {
-            self.secret_to_client(here, func, range);
-            self.untrusted_from_caller(here, func, range);
+            if let Some(operation) = self.operation_of(func) {
+                self.secret_to_client(here, operation, range);
+                self.untrusted_from_caller(here, operation, range);
+            }
             return;
         }
         if !callee.src.is_file() {
@@ -51,11 +54,42 @@ impl Checker<'_> {
         );
     }
 
-    /// A `client` component's call through another component's client to an operation whose
+    /// The operation a call of `func`, a function of a component's generated code, sends to
+    /// (`dist.remote.1`): the component's `pub fn` a method of its client is named after. The
+    /// rest of the code is for no operation: `client()`, and the client's `within` and
+    /// `retries`, which set how its calls are made (`dist.deadline.1`, `dist.retry.1`).
+    fn operation_of(&self, func: u32) -> Option<u32> {
+        let method = &self.items.fns[func as usize];
+        if !matches!(method.container, Container::Impl(_)) {
+            return None;
+        }
+        let entry = self.items.modules[method.module as usize]
+            .items
+            .get(&method.name)?;
+        match entry.def {
+            Def::Fn(f) if entry.vis == Vis::Pub && self.items.fns[f as usize].src.is_file() => {
+                Some(f)
+            }
+            _ => None,
+        }
+    }
+
+    /// `remote::Untrusted` (`dist.trust.1`) as the mod of module `m` names it: the struct of
+    /// the mod it depends on as `remote`, as a component's generated code names that mod.
+    fn untrusted(&self, m: u32) -> Option<u32> {
+        let mod_ = self.items.mods.get(self.items.mod_of(m) as usize)?;
+        let remote = self.items.mods[*mod_.deps.get("remote")? as usize].root;
+        match self.items.member(remote, "Untrusted", m) {
+            Member::Found(Def::Adt(a)) => Some(a),
+            _ => None,
+        }
+    }
+
+    /// A `client` component's call through another component's client to `operation`, whose
     /// result or errors carry a `Secret` (`dist.trust.2`): E0710.
-    fn secret_to_client(&mut self, here: u32, func: u32, range: TextRange) {
+    fn secret_to_client(&mut self, here: u32, operation: u32, range: TextRange) {
         use super::placement::component_of;
-        let callee = &self.items.fns[func as usize];
+        let callee = &self.items.fns[operation as usize];
         let (Some((mine, Placement::Client)), Some((theirs, _))) = (
             component_of(self.items, here),
             component_of(self.items, callee.module),
@@ -84,12 +118,12 @@ impl Checker<'_> {
         );
     }
 
-    /// A `client` or `peer` component's call through another component's client to an
-    /// operation that takes an argument other than as `remote::Untrusted<T>` or a refined type,
-    /// which decoding checks (`dist.trust.1`): E0711, for the first such parameter.
-    fn untrusted_from_caller(&mut self, here: u32, func: u32, range: TextRange) {
+    /// A `client` or `peer` component's call through another component's client to
+    /// `operation`, which takes an argument other than as `remote::Untrusted<T>` or a refined
+    /// type, which decoding checks (`dist.trust.1`): E0711, for the first such parameter.
+    fn untrusted_from_caller(&mut self, here: u32, operation: u32, range: TextRange) {
         use super::placement::component_of;
-        let callee = &self.items.fns[func as usize];
+        let callee = &self.items.fns[operation as usize];
         let (Some((mine, placement)), Some((theirs, _))) = (
             component_of(self.items, here),
             component_of(self.items, callee.module),
@@ -99,18 +133,13 @@ impl Checker<'_> {
         if mine == theirs || !matches!(placement, Placement::Client | Placement::Peer) {
             return;
         }
+        let untrusted = self.untrusted(callee.module);
         let trusted = |t: &Ty| match t {
             Ty::Refined(..) => true,
-            Ty::Adt(a, ..) => self.items.adts[*a as usize].name == "Untrusted",
+            Ty::Adt(a, ..) => Some(*a) == untrusted,
             _ => false,
         };
-        // The client's method takes `&self` first, then the operation's parameters.
-        let Some(p) = callee
-            .params
-            .iter()
-            .skip(usize::from(callee.self_kind.is_some()))
-            .find(|p| !trusted(&p.ty))
-        else {
+        let Some(p) = callee.params.iter().find(|p| !trusted(&p.ty)) else {
             return;
         };
         let (name, param, ty) = (
@@ -674,7 +703,7 @@ impl Checker<'_> {
         self.out.adjusts.insert(e, pick.adjust);
         // A task's closure, whose handlers are checked against its scope (`task.with.1`).
         if self.items.fns[pick.func as usize].name == "spawn"
-            && let crate::items::Container::Impl(k) = self.items.fns[pick.func as usize].container
+            && let Container::Impl(k) = self.items.fns[pick.func as usize].container
             && let Some(a) = self.items.impls[k as usize].self_ty.adt()
             && self.items.adts[a as usize].name == "Scope"
             && self.items.adts[a as usize].src == crate::items::Src::Prelude

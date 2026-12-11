@@ -1,0 +1,16 @@
+#![component(server)]
+
+// covers: dist.trust.1
+
+use serde::{Deserialize, Serialize};
+
+/// A type of this component's own, named as `remote`'s is: nothing checks what it holds.
+#[derive(Serialize, Deserialize)]
+pub struct Untrusted<T> {
+    pub value: T,
+}
+
+/// Keeps a line, trusting it as it comes.
+pub fn keep(line: Untrusted<String>) -> int {
+    line.value.len()
+}

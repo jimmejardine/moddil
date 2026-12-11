@@ -17,6 +17,19 @@ pub fn renamed() -> int with Remote, suspend, fail(RemoteError) {
     mod::api::client().rename("x".to_string(), 1)?  //~ E0711
 }
 
+// Only `remote`'s `Untrusted` is one: a component's own type of that name is trusted as it is.
+pub fn kept() -> int with Remote, suspend, fail(RemoteError) {
+    mod::store::client().keep(mod::store::Untrusted { value: "x".to_string() })?  //~ E0711
+}
+
+// A deadline and retries are the client's own, not an operation's arguments.
+pub fn named() -> String with Remote, suspend, fail(RemoteError) {
+    mod::api::client()
+        .within(Duration::seconds(1))
+        .retries(2)
+        .name(1)?
+}
+
 // A secret has no `Display`.
 pub fn printed(key: Secret<String>) -> String {
     fmt"{key}"  //~ E0402

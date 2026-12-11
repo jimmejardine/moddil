@@ -41,3 +41,11 @@ test "an untrusted value and a secret of any type cross" {
         *mod::api::client().pin(3)?.expose()  // => 3007
     }
 }
+
+test "a client component sets its calls' deadline and retries" {
+    with Remote = Local::new(|r: &dyn remote::Remote, c: &str, o: &str, a: &str| serve(r, c, o, a)?) {
+        mod::web::sign_in("ann")?  // => "hello, ann"
+        ;
+        mod::web::sign_in("")?  // => "rejected"
+    }
+}

@@ -1,0 +1,16 @@
+#![component(client)]
+
+// covers: dist.trust.1, dist.deadline.1, dist.retry.1
+
+use remote::{Rejected, Remote, RemoteError, Untrusted};
+
+/// Signs `name` in, within a second and tried up to twice more: a deadline and retries are the
+/// client's own, set by a component the others do not trust as by any other.
+pub fn sign_in(name: &str) -> String with Remote, suspend, fail(RemoteError) {
+    let api = mod::api::client()
+        .within(Duration::seconds(1))
+        .retries(2);
+    try { api.sign_in(Untrusted::new(name.to_string()))? } catch {
+        Rejected(_) => "rejected".to_string(),
+    }
+}
