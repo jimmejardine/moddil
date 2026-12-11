@@ -11,7 +11,9 @@ use moddil_rt::RtFn;
 use moddil_sema::Ty;
 
 use super::Compiler;
-use super::abi::{Pass, clif_type, copy_bytes, load_pass, scratch, signed, store_pass, zero};
+use super::abi::{
+    Pass, clif_type, copy_bytes, entry_block, load_pass, scratch, signed, store_pass, zero,
+};
 use crate::layout::Shape;
 
 /// What a C-ABI wrapper does when the Moddil function it calls traps.
@@ -168,10 +170,7 @@ impl<M: Module> Compiler<'_, M> {
         let cret = self.c_type(ret)?;
         let ret_pass = self.pass(ret)?;
         self.define_fn(id, sig, |this, b| {
-            let block = b.create_block();
-            b.append_block_params_for_function_params(block);
-            b.switch_to_block(block);
-            let mut args = b.block_params(block).to_vec();
+            let mut args = entry_block(b);
             let flags = ir::MemFlagsData::trusted();
             // A struct result given through a hidden pointer: the first parameter.
             let sret = match &cret {
@@ -222,13 +221,7 @@ impl<M: Module> Compiler<'_, M> {
                 vals.push(r);
             }
             // Room for an error, which an export cannot give.
-            let slot = b.create_sized_stack_slot(ir::StackSlotData::new(
-                ir::StackSlotKind::ExplicitSlot,
-                64,
-                3,
-            ));
-            let err = b.ins().stack_addr(ptr, slot, 0);
-            vals.push(err);
+            vals.push(scratch(b, 64, ptr));
             let target = this.module.declare_func_in_func(target, b.func);
             let call = b.ins().call(target, &vals);
             let results = b.inst_results(call).to_vec();

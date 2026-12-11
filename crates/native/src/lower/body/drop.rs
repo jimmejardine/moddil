@@ -1,19 +1,18 @@
 //! Drops: the drop flags, a `Drop` of a place by them, and drop glue (a type's `Drop` impl,
 //! then its fields).
 
-use std::collections::HashMap;
-
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{FuncId, Module};
 use moddil_mir::{Body, Local, LocalDecl, Operand, Place, Statement, Terminator};
 use moddil_sema::{Solver, Src, Ty};
-use moddil_syntax::TextRange;
 
+use super::buf::Heap;
 use super::call::Run;
 use super::{Loc, Lower, PlaceRef, rvalue_operands};
 use crate::layout::Shape;
+use crate::lower::abi::entry_block;
 use crate::lower::{Compiler, ERROR_VALUE};
 
 impl<M: Module> Compiler<'_, M> {
@@ -58,31 +57,11 @@ impl<M: Module> Compiler<'_, M> {
         let mut ctx = self.module.make_context();
         ctx.func.signature = self.signature(&params, &Ty::Unit, false)?;
         let mut fctx = FunctionBuilderContext::new();
-        let mut lw = Lower {
-            c: self,
-            body: &body,
-            targs: &[],
-            tys: vec![Ty::Unit, Ty::reference(true, Ty::Unit)],
-            file: 0,
-            tracked: true,
-            closure: false,
-            safe_points: false,
-            span: TextRange::default(),
-            b: FunctionBuilder::new(&mut ctx.func, &mut fctx),
-            locs: Vec::new(),
-            blocks: Vec::new(),
-            flags: HashMap::new(),
-            err_ptr: None,
-            point: (0, 0),
-            defs: HashMap::new(),
-            through_slot: Default::default(),
-        };
-        let entry = lw.b.create_block();
-        lw.b.append_block_params_for_function_params(entry);
-        lw.b.switch_to_block(entry);
-        let addr = lw.b.block_params(entry)[0];
-        lw.err_ptr = Some(lw.b.block_params(entry)[1]);
-        lw.drop_own(addr, ty)?;
+        let b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
+        let mut lw = Lower::new(self, &body, &[], b, false, false);
+        let params = entry_block(&mut lw.b);
+        lw.err_ptr = Some(params[1]);
+        lw.drop_own(params[0], ty)?;
         lw.return_status(0)?;
         lw.b.seal_all_blocks();
         let config = lw.c.module.target_config();
@@ -409,7 +388,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     self.each(p, n, stride, &elem)?;
                     let bytes = self.b.ins().imul_imm_s(cap, i64::from(stride));
                     let align = self.b.ins().iconst(types::I64, i64::from(e.align));
-                    self.heap_free(p, bytes, align)?;
+                    self.heap(Heap::Free, &[p, bytes, align])?;
                 }
             }
             // An error set: the member it holds, by its id.
@@ -460,7 +439,8 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             Some(c) => self.b.ins().imul(size, c),
             None => size,
         };
-        self.heap_free(p, bytes, align)
+        self.heap(Heap::Free, &[p, bytes, align])?;
+        Ok(())
     }
 
     /// Drops each of the `n` values of type `elem` from `base`, `stride` apart, first to last.

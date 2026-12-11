@@ -3,7 +3,7 @@
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use cranelift_module::Module;
-use moddil_mir::{Operand, OsOp, TrapClass};
+use moddil_mir::{GpuOp, Operand, OsOp, TrapClass};
 use moddil_rt::RtFn;
 use moddil_sema::{Src, Ty};
 
@@ -138,17 +138,17 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         self.write(d, Val::Scalar(v))
     }
 
-    /// A call of the `core` mod's `gpu` module, `name`, into `d` (`gpu.1`): a kernel's WGSL
+    /// A call of the `core` mod's `gpu` module, `op`, into `d` (`gpu.1`): a kernel's WGSL
     /// (made here, kept as text), a value's bytes, and the runtime's dispatch and frame.
     pub(super) fn gpu(
         &mut self,
-        name: &str,
+        op: GpuOp,
         targs: &[Ty],
         args: &[Operand],
         d: &PlaceRef,
     ) -> Result<(), String> {
-        match name {
-            "source" => {
+        match op {
+            GpuOp::Source => {
                 let (db, program) = (self.c.db, self.c.program);
                 let k = moddil_gpu::kernel_of(db, program, &targs[0])
                     .ok_or("`gpu::source` of other than a `#[kernel]` named as a value")?;
@@ -172,14 +172,14 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let w = self.wide(p, n);
                 self.write(d, Val::Mem(w))
             }
-            "bytes" => {
+            GpuOp::Bytes => {
                 let size = self.layout(&targs[0])?.size;
                 let p = self.value(&args[0])?;
                 let n = self.b.ins().iconst(types::I64, i64::from(size));
                 let w = self.wide(p, n);
                 self.write(d, Val::Mem(w))
             }
-            "dispatch" => {
+            GpuOp::Dispatch => {
                 let (sp, sn) = self.text(&args[0])?;
                 let (pp, pn) = self.text(&args[1])?;
                 let width = self.value(&args[2])?;
@@ -189,7 +189,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let (op, on) = self.text(&args[6])?;
                 let mode = self.value(&args[7])?;
                 let r = self
-                    .task_call(
+                    .rt_call(
                         RtFn::GpuDispatch,
                         &[
                             sp,
@@ -210,7 +210,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             }
             // A kernel's trap, reported by the GPU as its site (`gpu.trap.1`): trapped here, at
             // the check's own source.
-            "trap" => {
+            GpuOp::Trap => {
                 let (db, program) = (self.c.db, self.c.program);
                 let k = moddil_gpu::kernel_of(db, program, &targs[0])
                     .ok_or("`gpu::trap` of other than a `#[kernel]` named as a value")?;
@@ -246,19 +246,18 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 self.b.switch_to_block(after);
                 Ok(())
             }
-            "show" => {
+            GpuOp::Show => {
                 let (p, n) = self.text(&args[0])?;
                 let width = self.value(&args[1])?;
                 let height = self.value(&args[2])?;
-                self.task_call(RtFn::GpuShow, &[p, n, width, height]);
+                self.rt_call(RtFn::GpuShow, &[p, n, width, height]);
                 Ok(())
             }
-            "frame" => {
+            GpuOp::Frame => {
                 let (p, _) = self.text(&args[0])?;
-                self.task_call(RtFn::GpuFrame, &[p]);
+                self.rt_call(RtFn::GpuFrame, &[p]);
                 Ok(())
             }
-            _ => Err(format!("the built-in function `gpu::{name}`")),
         }
     }
 
@@ -270,48 +269,48 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         // A channel the OS feeds: its id is the `Receiver`'s.
         let channel = |this: &mut Self, kind: i64, id: ir::Value| -> Result<(), String> {
             let k = this.b.ins().iconst(types::I64, kind);
-            let c = this.task_call(f, &[k, id]).expect("a channel");
+            let c = this.rt_call(f, &[k, id]).expect("a channel");
             let a = this.addr_of(d)?;
             this.b.ins().store(flags, c, a, 0);
             Ok(())
         };
         match op {
             OsOp::ArgCount | OsOp::Random | OsOp::WallClock | OsOp::TaskTreeLen => {
-                let r = self.task_call(f, &[]).expect("a number");
+                let r = self.rt_call(f, &[]).expect("a number");
                 self.write(d, Val::Scalar(r))
             }
             OsOp::ArgLen | OsOp::Listen | OsOp::FileClose => {
                 let x = self.value(&args[0])?;
-                let r = self.task_call(f, &[x]).expect("a number");
+                let r = self.rt_call(f, &[x]).expect("a number");
                 self.write(d, Val::Scalar(r))
             }
             OsOp::ArgCopy => {
                 let i = self.value(&args[0])?;
                 let (p, n) = self.text(&args[1])?;
-                self.task_call(f, &[i, p, n]);
+                self.rt_call(f, &[i, p, n]);
                 Ok(())
             }
             OsOp::WriteStderr | OsOp::TaskTreeCopy => {
                 let (p, n) = self.text(&args[0])?;
-                self.task_call(f, &[p, n]);
+                self.rt_call(f, &[p, n]);
                 Ok(())
             }
             OsOp::Connect => {
                 let (p, n) = self.text(&args[0])?;
                 let port = self.value(&args[1])?;
-                let r = self.task_call(f, &[p, n, port]).expect("a handle");
+                let r = self.rt_call(f, &[p, n, port]).expect("a handle");
                 self.write(d, Val::Scalar(r))
             }
             OsOp::Take => {
                 let conn = self.value(&args[0])?;
                 let (p, n) = self.text(&args[1])?;
-                let r = self.task_call(f, &[conn, p, n]).expect("a count");
+                let r = self.rt_call(f, &[conn, p, n]).expect("a count");
                 self.write(d, Val::Scalar(r))
             }
             OsOp::Send => {
                 let conn = self.value(&args[0])?;
                 let (p, n) = self.text(&args[1])?;
-                let r = self.task_call(f, &[conn, p, n]).expect("a flag");
+                let r = self.rt_call(f, &[conn, p, n]).expect("a flag");
                 self.write(d, Val::Scalar(r))
             }
             OsOp::WebCrypto => {
@@ -321,26 +320,26 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let (cp, cn) = self.text(&args[3])?;
                 let (op_, on) = self.text(&args[4])?;
                 let r = self
-                    .task_call(f, &[code, ap, an, bp, bn, cp, cn, op_, on])
+                    .rt_call(f, &[code, ap, an, bp, bn, cp, cn, op_, on])
                     .expect("a count");
                 self.write(d, Val::Scalar(r))
             }
             OsOp::Close => {
                 let x = self.value(&args[0])?;
-                self.task_call(f, &[x]);
+                self.rt_call(f, &[x]);
                 Ok(())
             }
             // The file system (`os.file.1`).
             OsOp::FileOpen => {
                 let (p, n) = self.text(&args[0])?;
                 let mode = self.value(&args[1])?;
-                let r = self.task_call(f, &[p, n, mode]).expect("a number");
+                let r = self.rt_call(f, &[p, n, mode]).expect("a number");
                 self.write(d, Val::Scalar(r))
             }
             OsOp::FileRead | OsOp::FileWrite => {
                 let file = self.value(&args[0])?;
                 let (p, n) = self.text(&args[1])?;
-                let r = self.task_call(f, &[file, p, n]).expect("a number");
+                let r = self.rt_call(f, &[file, p, n]).expect("a number");
                 self.write(d, Val::Scalar(r))
             }
             OsOp::FileSize | OsOp::FileRemove | OsOp::DirCreate => {
@@ -351,13 +350,13 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 };
                 let what = self.b.ins().iconst(types::I64, what);
                 let (p, n) = self.text(&args[0])?;
-                let r = self.task_call(f, &[what, p, n]).expect("a number");
+                let r = self.rt_call(f, &[what, p, n]).expect("a number");
                 self.write(d, Val::Scalar(r))
             }
             OsOp::FileRename | OsOp::DirList => {
                 let (p, n) = self.text(&args[0])?;
                 let (q, m) = self.text(&args[1])?;
-                let r = self.task_call(f, &[p, n, q, m]).expect("a number");
+                let r = self.rt_call(f, &[p, n, q, m]).expect("a number");
                 self.write(d, Val::Scalar(r))
             }
             OsOp::Incoming => {

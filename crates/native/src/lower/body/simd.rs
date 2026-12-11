@@ -209,11 +209,11 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         };
         let k = self.b.ins().iconst(types::I32, k as i64);
         let rt = if n == Num::F32 {
-            self.c.rt.func(RtFn::FloatFnF32)
+            RtFn::FloatFnF32
         } else {
-            self.c.rt.func(RtFn::FloatFn)
+            RtFn::FloatFn
         };
-        Ok(self.rt_call(rt, &[k, x, y]))
+        Ok(self.rt_call(rt, &[k, x, y]).expect("a float"))
     }
 
     /// Lane `x`'s `min` or `max` with `y`: a float's by its scalar function, an integer's by

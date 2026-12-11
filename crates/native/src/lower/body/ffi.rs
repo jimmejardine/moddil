@@ -7,6 +7,7 @@ use moddil_ffi::CType;
 use moddil_mir::Operand;
 use moddil_sema::Ty;
 
+use super::buf::Heap;
 use super::{Lower, PlaceRef, Val};
 use crate::layout::Shape;
 use crate::lower::abi::{clif_type, copy_bytes, scratch, signed};
@@ -186,13 +187,15 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     let bigger = self.b.ins().icmp(IntCC::UnsignedGreaterThan, va, ha);
                     let align = self.b.ins().select(bigger, va, ha);
                     let size = up(self, end, align);
-                    return self.heap_free(p, size, align);
+                    self.heap(Heap::Free, &[p, size, align])?;
+                    return Ok(());
                 }
                 let p = self.value(&args[0])?;
                 let l = self.layout(&t)?;
                 let size = self.b.ins().iconst(types::I64, i64::from(l.size));
                 let align = self.b.ins().iconst(types::I64, i64::from(l.align.max(1)));
-                self.heap_free(p, size, align)
+                self.heap(Heap::Free, &[p, size, align])?;
+                Ok(())
             }
             "slice" | "slice_mut" | "text" => {
                 let p = self.value(&args[0])?;

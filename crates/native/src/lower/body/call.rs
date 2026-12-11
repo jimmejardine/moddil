@@ -367,12 +367,9 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         // Count the frame, so that recursion without end traps.
         let site = self.site(Site::Call(self.file, range, self.tracked));
         let tracked = self.b.ins().iconst(types::I8, i64::from(self.tracked));
-        let enter = self
-            .c
-            .module
-            .declare_func_in_func(self.c.rt.func(RtFn::Enter), self.b.func);
-        let e = self.b.ins().call(enter, &[site, tracked]);
-        let deep = self.b.inst_results(e)[0];
+        let deep = self
+            .rt_call(RtFn::Enter, &[site, tracked])
+            .expect("a status");
         let call_block = self.b.create_block();
         let too_deep = self.b.create_block();
         self.b.ins().brif(deep, too_deep, &[], call_block, &[]);
@@ -391,11 +388,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             }
         };
         let results = self.b.inst_results(call).to_vec();
-        let leave = self
-            .c
-            .module
-            .declare_func_in_func(self.c.rt.func(RtFn::Leave), self.b.func);
-        self.b.ins().call(leave, &[]);
+        self.rt_call(RtFn::Leave, &[]);
         let ok = self.b.create_block();
         let trapped = self.b.create_block();
         self.b.ins().brif(results[0], trapped, &[], ok, &[]);
@@ -505,7 +498,6 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         Ok(())
     }
 
-    /// Calls the runtime's `f` with `args`: its one result.
     /// Calls the prelude's function `name` with scalar arguments `args`: its scalar result, if
     /// it has one.
     pub(super) fn prelude_call(
@@ -538,11 +530,5 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             _ => types::I64,
         };
         Ok(Some(self.b.ins().load(t, flags, w, 0)))
-    }
-
-    pub(super) fn rt_call(&mut self, f: FuncId, args: &[ir::Value]) -> ir::Value {
-        let f = self.c.module.declare_func_in_func(f, self.b.func);
-        let call = self.b.ins().call(f, args);
-        self.b.inst_results(call)[0]
     }
 }

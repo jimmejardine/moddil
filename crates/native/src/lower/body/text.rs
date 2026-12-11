@@ -44,7 +44,9 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         };
         let len = self.slot(&l);
         let code = self.b.ins().iconst(types::I32, i64::from(code));
-        let at = self.rt_call(self.c.rt.func(RtFn::Text), &[code, lo, hi, p, n, len]);
+        let at = self
+            .rt_call(RtFn::Text, &[code, lo, hi, p, n, len])
+            .expect("an address");
         let n = self
             .b
             .ins()
@@ -82,20 +84,25 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 self.char_option(&d.ty, name)?;
                 let (p, n) = self.text(&args[0])?;
                 let i = self.value(&args[1])?;
-                Val::Scalar(self.rt_call(self.c.rt.func(RtFn::CharAtByte), &[p, n, i]))
+                Val::Scalar(self.rt_call(RtFn::CharAtByte, &[p, n, i]).expect("a char"))
             }
             // The bits of the 16-bit float a decimal number is nearest to (`text.fromstr.1`).
             "__half_bits" => {
                 let (p, n) = self.text(&args[0])?;
                 let bf16 = self.value(&args[1])?;
-                let bits = self.rt_call(self.c.rt.func(RtFn::HalfBits), &[p, n, bf16]);
+                let bits = self
+                    .rt_call(RtFn::HalfBits, &[p, n, bf16])
+                    .expect("its bits");
                 Val::Scalar(self.b.ins().ireduce(types::I16, bits))
             }
             // The bits of the float a decimal number is nearest to (`text.fromstr.1`).
             "__float_bits" => {
                 let (p, n) = self.text(&args[0])?;
                 let f32 = self.value(&args[1])?;
-                Val::Scalar(self.rt_call(self.c.rt.func(RtFn::FloatBits), &[p, n, f32]))
+                Val::Scalar(
+                    self.rt_call(RtFn::FloatBits, &[p, n, f32])
+                        .expect("its bits"),
+                )
             }
             // Whether two texts are the same text: where they are, and how long (`text.pos.1`).
             "same_text" => {
@@ -109,7 +116,9 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             "bytes_between" => {
                 let (p, n) = self.text(&args[0])?;
                 let (a, b) = (self.value(&args[1])?, self.value(&args[2])?);
-                let ok = self.rt_call(self.c.rt.func(RtFn::IsBetween), &[p, n, a, b]);
+                let ok = self
+                    .rt_call(RtFn::IsBetween, &[p, n, a, b])
+                    .expect("whether");
                 self.check(ok, TrapClass::IndexOutOfBounds, range)?;
                 let len = self.b.ins().isub(b, a);
                 let a = self.word_of(a);
@@ -119,7 +128,9 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             "eq" | "ne" | "cmp" | "lt" | "le" | "gt" | "ge" => {
                 let (p, n) = self.text(&args[0])?;
                 let (q, m) = self.text(&args[1])?;
-                let c = self.rt_call(self.c.rt.func(RtFn::StrCmp), &[p, n, q, m]);
+                let c = self
+                    .rt_call(RtFn::StrCmp, &[p, n, q, m])
+                    .expect("an ordering");
                 match name {
                     "cmp" => {
                         // `Ordering`'s variants are `Less`, `Equal` and `Greater`, in order.
@@ -219,7 +230,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 };
                 let c = self.value(&args[0])?;
                 let w = self.b.ins().iconst(types::I32, which);
-                Val::Scalar(self.rt_call(self.c.rt.func(RtFn::CharIs), &[w, c]))
+                Val::Scalar(self.rt_call(RtFn::CharIs, &[w, c]).expect("whether"))
             }
             // The `char` with this code, if there is one: an `Option<char>`, whose `None` is the
             // first value past the last character (its niche).

@@ -50,8 +50,8 @@ combines it with the front end's.
 - **Checks:** overflow, bounds, refinements, `?!` and contracts are `Assert` statements with a trap
   class and a source span.
 - **The runtime's operations** ([`src/runtime_op.rs`](src/runtime_op.rs)): `runtime_op` says
-  which operation a built-in function of the prelude stands for (`RuntimeOp`: the `os` module's,
-  the allocators', a `catch` arm's, the scheduler's), so the interpreter, which does them itself,
+  which operation a built-in function of the prelude stands for (`RuntimeOp`: the `os` and `gpu`
+  modules', the allocators', a `catch` arm's, the scheduler's), so the interpreter, which does them itself,
   and the back ends, which call `moddil-rt` for them, match on the same names.
 
 It is the single input to every backend: the MIR interpreter now; Cranelift, LLVM, the own WASM

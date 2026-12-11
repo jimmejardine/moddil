@@ -4,11 +4,11 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use cranelift_codegen::ir::{self, InstBuilder, types};
+use cranelift_codegen::ir::InstBuilder;
 use cranelift_module::{DataDescription, DataId, FuncId, Module};
 use moddil_sema::{Item, ItemTree, Solver, TraitRef, Ty};
 
-use super::abi::{Pass, load_pass, pass_of};
+use super::abi::{Pass, copy_bytes, entry_block, load_pass, pass_of, stack_slot, store_pass};
 use super::{Compiler, VTABLE_HEADER};
 use crate::layout::Shape;
 
@@ -254,49 +254,27 @@ impl<M: Module> Compiler<'_, M> {
             .map(|t| self.layouts.of(t).map(|l| l.size))
             .collect::<Result<_, _>>()?;
         self.define_fn(id, sig, |this, b| {
-            let block = b.create_block();
-            b.append_block_params_for_function_params(block);
-            b.switch_to_block(block);
-            let ps = b.block_params(block).to_vec();
-            let flags = ir::MemFlagsData::trusted();
+            let ps = entry_block(b);
             // Its captures are the impl's value (`expr.anon-impl.2`).
             let captures = ps[0];
             // The arguments, as the tuple the closure takes.
-            let slot = b.create_sized_stack_slot(ir::StackSlotData::new(
-                ir::StackSlotKind::ExplicitSlot,
-                tl.size.max(1),
-                4,
-            ));
             let ptr = this.module.target_config().pointer_type();
-            let tuple = b.ins().stack_addr(ptr, slot, 0);
+            let tuple = stack_slot(b, tl.size, 16, ptr);
             let mut i = 1;
             for (e, (pass, size)) in elem_passes.iter().zip(&elem_sizes).enumerate() {
-                let at = toffs.get(e).copied().unwrap_or(0) as i32;
-                match pass {
-                    Pass::Nothing => {}
-                    Pass::Scalar(_) => {
-                        b.ins().store(flags, ps[i], tuple, at);
-                        i += 1;
-                    }
-                    Pass::Words(ts) => {
-                        let mut o = at;
-                        for t in ts {
-                            b.ins().store(flags, ps[i], tuple, o);
-                            o += t.bytes() as i32;
-                            i += 1;
-                        }
-                    }
+                let at = toffs.get(e).copied().unwrap_or(0);
+                let to = b.ins().iadd_imm_s(tuple, i64::from(at));
+                let n = match pass {
+                    Pass::Nothing => 0,
+                    Pass::Scalar(_) => 1,
+                    Pass::Words(ts) => ts.len(),
                     Pass::Indirect => {
-                        let src = ps[i];
-                        let mut o = 0;
-                        while o < *size as i32 {
-                            let v = b.ins().load(types::I8, flags, src, o);
-                            b.ins().store(flags, v, tuple, at + o);
-                            o += 1;
-                        }
-                        i += 1;
+                        copy_bytes(b, to, ps[i], *size);
+                        1
                     }
-                }
+                };
+                store_pass(b, pass, &ps[i..i + n], to);
+                i += n;
             }
             let mut vals = vec![captures];
             vals.extend(load_pass(b, &tuple_pass, tuple));

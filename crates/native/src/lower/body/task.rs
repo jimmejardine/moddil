@@ -27,14 +27,6 @@ enum Before {
 impl<M: Module> Lower<'_, '_, '_, M> {
     // ----- tasks -----------------------------------------------------------------------------
 
-    /// Calls the runtime's function `f` with `args`: its result, if it has one.
-    pub(super) fn task_call(&mut self, f: RtFn, args: &[ir::Value]) -> Option<ir::Value> {
-        let f = self.c.rt.func(f);
-        let f = self.c.module.declare_func_in_func(f, self.b.func);
-        let call = self.b.ins().call(f, args);
-        self.b.inst_results(call).first().copied()
-    }
-
     /// The site a suspending operation deadlocks at, and whether its code is tracked.
     fn task_site(&mut self, range: TextRange) -> (ir::Value, ir::Value) {
         let site = self.site(Site::Trap(TrapClass::Deadlock, self.file, range));
@@ -139,7 +131,9 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         let flags = ir::MemFlagsData::trusted();
         let size = self.b.ins().iconst(types::I64, i64::from(l.size));
         let align = self.b.ins().iconst(types::I64, i64::from(l.align.max(1)));
-        let captures = self.rt_call(self.c.rt.func(RtFn::Alloc), &[size, align]);
+        let captures = self
+            .rt_call(RtFn::Alloc, &[size, align])
+            .expect("an address");
         if let Val::Mem(a) = self.operand(f)? {
             self.copy(captures, a, l.size);
         }
@@ -257,7 +251,9 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 niche: None,
             });
             let which = self.b.ins().iconst(types::I32, which as i64);
-            let p = self.rt_call(self.c.rt.func(RtFn::Trapped), &[which, len]);
+            let p = self
+                .rt_call(RtFn::Trapped, &[which, len])
+                .expect("an address");
             let n = self.b.ins().load(types::I64, flags, len, 0);
             let w = self.wide(p, n);
             let at = self.offset(buf, ERROR_VALUE + off);
@@ -281,18 +277,18 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             .load(types::I64, ir::MemFlagsData::trusted(), addr, 0);
         match self.c.items.adts[*a as usize].name.as_str() {
             "Task" => {
-                let st = self.task_call(RtFn::Detach, &[id]).expect("a status");
+                let st = self.rt_call(RtFn::Detach, &[id]).expect("a status");
                 self.passed_on(st)?;
             }
             "Sender" => {
-                self.task_call(RtFn::DropSender, &[id]);
+                self.rt_call(RtFn::DropSender, &[id]);
             }
             // What the channel holds is dropped (`task.channel.2`).
             "Receiver" => {
                 let t = args.first().cloned().ok_or("a receiver without its type")?;
                 let d = self.drop_fn(&t)?;
                 let st = self
-                    .task_call(RtFn::DropReceiver, &[id, d])
+                    .rt_call(RtFn::DropReceiver, &[id, d])
                     .expect("a status");
                 self.passed_on(st)?;
             }
@@ -313,6 +309,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
     ) -> Result<(), String> {
         match op {
             RuntimeOp::Os(op) => self.os(op, args, d),
+            RuntimeOp::Gpu(op) => self.gpu(op, targs, args, d),
             RuntimeOp::Alloc(op) => self.alloc_op(op, args, d),
             RuntimeOp::Catch(op) => self.catch_op(op, args, d),
             RuntimeOp::Task(op) => self.task(op, targs, args, d, range, catch),
@@ -342,17 +339,17 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     _ => RtFn::LoggerPush,
                 };
                 let [data, vt] = self.dyn_words(&args[0])?;
-                self.task_call(f, &[data, vt]);
+                self.rt_call(f, &[data, vt]);
             }
             AllocOp::PushNone => {
                 let zero = self.b.ins().iconst(types::I64, 0);
-                self.task_call(RtFn::AllocPush, &[zero, zero]);
+                self.rt_call(RtFn::AllocPush, &[zero, zero]);
             }
             AllocOp::Pop => {
-                self.task_call(RtFn::AllocPop, &[]);
+                self.rt_call(RtFn::AllocPop, &[]);
             }
             AllocOp::LoggerPop => {
-                self.task_call(RtFn::LoggerPop, &[]);
+                self.rt_call(RtFn::LoggerPop, &[]);
             }
             AllocOp::Top | AllocOp::LoggerTop => {
                 let f = match op {
@@ -360,45 +357,47 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     _ => RtFn::LoggerTop,
                 };
                 let a = self.addr_of(d)?;
-                self.task_call(f, &[a]);
+                self.rt_call(f, &[a]);
             }
             AllocOp::RangeAdd => {
                 let p = self.range_start(&args[0])?;
                 let len = self.value(&args[1])?;
                 let [data, vt] = self.dyn_words(&args[2])?;
-                self.task_call(RtFn::RangeAdd, &[p, len, data, vt]);
+                self.rt_call(RtFn::RangeAdd, &[p, len, data, vt]);
             }
             AllocOp::RangeRemove => {
                 let p = self.range_start(&args[0])?;
-                self.task_call(RtFn::RangeRemove, &[p]);
+                self.rt_call(RtFn::RangeRemove, &[p]);
             }
             AllocOp::RangeOwner => {
                 let p = self.range_start(&args[0])?;
                 let a = self.addr_of(d)?;
-                self.task_call(RtFn::RangeOwner, &[p, a]);
+                self.rt_call(RtFn::RangeOwner, &[p, a]);
             }
             AllocOp::RangeOwn => {
                 let p = self.range_start(&args[0])?;
                 let [data, vt] = self.dyn_words(&args[1])?;
-                self.task_call(RtFn::RangeOwn, &[p, data, vt]);
+                self.rt_call(RtFn::RangeOwn, &[p, data, vt]);
             }
             AllocOp::RawAlloc => {
                 let size = self.value(&args[0])?;
                 let align = self.value(&args[1])?;
-                let p = self.rt_call(self.c.rt.func(RtFn::Alloc), &[size, align]);
+                let p = self
+                    .rt_call(RtFn::Alloc, &[size, align])
+                    .expect("an address");
                 return self.write(d, Val::Scalar(p));
             }
             AllocOp::RawFree => {
                 let p = self.value(&args[0])?;
                 let size = self.value(&args[1])?;
                 let align = self.value(&args[2])?;
-                self.task_call(RtFn::Free, &[p, size, align]);
+                self.rt_call(RtFn::Free, &[p, size, align]);
             }
             AllocOp::RawMove => {
                 let dst = self.value(&args[0])?;
                 let src = self.value(&args[1])?;
                 let n = self.value(&args[2])?;
-                self.task_call(RtFn::Memmove, &[dst, src, n]);
+                self.rt_call(RtFn::Memmove, &[dst, src, n]);
             }
         }
         Ok(())
@@ -414,11 +413,11 @@ impl<M: Module> Lower<'_, '_, '_, M> {
     fn catch_op(&mut self, op: CatchOp, args: &[Operand], d: &PlaceRef) -> Result<(), String> {
         match op {
             CatchOp::Begin => {
-                self.task_call(RtFn::CatchBegin, &[]);
+                self.rt_call(RtFn::CatchBegin, &[]);
                 Ok(())
             }
             CatchOp::End => {
-                self.task_call(RtFn::CatchEnd, &[]);
+                self.rt_call(RtFn::CatchEnd, &[]);
                 Ok(())
             }
             CatchOp::SuppressedCount | CatchOp::NoteCount => {
@@ -427,7 +426,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     _ => RtFn::NoteCount,
                 };
                 let of = self.value(&args[0])?;
-                let n = self.task_call(f, &[of]).expect("a count");
+                let n = self.rt_call(f, &[of]).expect("a count");
                 self.write(d, Val::Scalar(n))
             }
             CatchOp::SuppressedAt | CatchOp::NoteAt => {
@@ -437,7 +436,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 };
                 let i = self.value(&args[0])?;
                 let a = self.addr_of(d)?;
-                self.task_call(f, &[i, a]);
+                self.rt_call(f, &[i, a]);
                 Ok(())
             }
         }
@@ -459,15 +458,15 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             TaskOp::InstallRuntime => {
                 let seed = self.value(&args[0])?;
                 let workers = self.value(&args[1])?;
-                self.task_call(RtFn::InstallRuntime, &[seed, workers]);
+                self.rt_call(RtFn::InstallRuntime, &[seed, workers]);
                 Ok(())
             }
             TaskOp::Parallel => {
-                let p = self.task_call(RtFn::Parallel, &[]).expect("whether");
+                let p = self.rt_call(RtFn::Parallel, &[]).expect("whether");
                 self.write(d, Val::Scalar(p))
             }
             TaskOp::HashSeed => {
-                let s = self.task_call(RtFn::HashSeed, &[]).expect("a seed");
+                let s = self.rt_call(RtFn::HashSeed, &[]).expect("a seed");
                 self.write(d, Val::Scalar(s))
             }
             TaskOp::TaskId => {
@@ -477,13 +476,13 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                         let at = self.b.ins().symbol_value(ptr, gv);
                         self.b.ins().atomic_load(types::I64, flags, at)
                     }
-                    None => self.task_call(RtFn::TaskId, &[]).expect("a task's number"),
+                    None => self.rt_call(RtFn::TaskId, &[]).expect("a task's number"),
                 };
                 self.write(d, Val::Scalar(t))
             }
             TaskOp::ExecutorOfTask => {
                 let e = self
-                    .task_call(RtFn::ExecutorOfTask, &[])
+                    .rt_call(RtFn::ExecutorOfTask, &[])
                     .expect("an executor");
                 self.write(d, Val::Scalar(e))
             }
@@ -492,16 +491,14 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     .iter()
                     .map(|a| self.value(a))
                     .collect::<Result<Vec<_>, _>>()?;
-                let e = self
-                    .task_call(RtFn::ExecutorNew, &vals)
-                    .expect("an executor");
+                let e = self.rt_call(RtFn::ExecutorNew, &vals).expect("an executor");
                 self.write(d, Val::Scalar(e))
             }
             TaskOp::ScopeOpen => {
                 let isolated = self.value(&args[0])?;
                 let on = self.value(&args[1])?;
                 let s = self
-                    .task_call(RtFn::ScopeOpen, &[isolated, on])
+                    .rt_call(RtFn::ScopeOpen, &[isolated, on])
                     .expect("a scope");
                 self.write(d, Val::Scalar(s))
             }
@@ -517,7 +514,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let buf = self.error_buffer(catch)?;
                 let (site, tracked) = self.task_site(range);
                 let st = self
-                    .task_call(RtFn::ScopeRun, &[id, spec, out, buf, site, tracked])
+                    .rt_call(RtFn::ScopeRun, &[id, spec, out, buf, site, tracked])
                     .expect("a status");
                 // 4: an isolated scope that trapped fails with `Trapped`.
                 let trapped = self.b.create_block();
@@ -550,9 +547,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     Val::Mem(a) => self.b.ins().load(types::I64, flags, a, 0),
                     _ => return Err("an executor not as a number".to_string()),
                 };
-                let t = self
-                    .task_call(RtFn::Spawn, &[id, spec, on])
-                    .expect("a task");
+                let t = self.rt_call(RtFn::Spawn, &[id, spec, on]).expect("a task");
                 let a = self.addr_of(d)?;
                 self.b.ins().store(flags, t, a, 0);
                 Ok(())
@@ -561,7 +556,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let sty = self.operand_ty(&args[0])?;
                 let scope = self.operand(&args[0])?;
                 let id = self.handle_id(scope, &sty)?;
-                self.task_call(RtFn::Stop, &[id]);
+                self.rt_call(RtFn::Stop, &[id]);
                 Ok(())
             }
             TaskOp::Join => {
@@ -572,7 +567,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let buf = self.error_buffer(catch)?;
                 let (site, tracked) = self.task_site(range);
                 let st = self
-                    .task_call(RtFn::Join, &[id, out, buf, site, tracked])
+                    .rt_call(RtFn::Join, &[id, out, buf, site, tracked])
                     .expect("a status");
                 self.task_status(st, catch, buf, Before::Nothing)?;
                 self.result_into(d, out)
@@ -583,7 +578,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     _ => RtFn::StopRequested,
                 };
                 let (site, tracked) = self.task_site(range);
-                let st = self.task_call(f, &[site, tracked]).expect("a status");
+                let st = self.rt_call(f, &[site, tracked]).expect("a status");
                 let null = self.b.ins().iconst(ptr, 0);
                 self.task_status(st, catch, null, Before::Nothing)
             }
@@ -593,7 +588,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let expected = self.value(&args[1])?;
                 let (site, tracked) = self.task_site(range);
                 let st = self
-                    .task_call(RtFn::Park, &[p, expected, site, tracked])
+                    .rt_call(RtFn::Park, &[p, expected, site, tracked])
                     .expect("a status");
                 let null = self.b.ins().iconst(ptr, 0);
                 self.task_status(st, catch, null, Before::Nothing)
@@ -601,13 +596,13 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             TaskOp::Unpark => {
                 let p = self.value(&args[0])?;
                 let n = self.value(&args[1])?;
-                let woken = self.task_call(RtFn::Unpark, &[p, n]).expect("a count");
+                let woken = self.rt_call(RtFn::Unpark, &[p, n]).expect("a count");
                 self.write(d, Val::Scalar(woken))
             }
             // A timer's channel (`task.timer.1`): its id is the `Receiver`'s.
             TaskOp::Timer => {
                 let n = self.value(&args[0])?;
-                let c = self.task_call(RtFn::Timer, &[n]).expect("a channel");
+                let c = self.rt_call(RtFn::Timer, &[n]).expect("a channel");
                 let a = self.addr_of(d)?;
                 self.b.ins().store(flags, c, a, 0);
                 Ok(())
@@ -617,7 +612,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let zero = self.b.ins().iconst(types::I64, 0);
                 let ok = self.b.ins().icmp(IntCC::SignedGreaterThanOrEqual, n, zero);
                 self.check(ok, TrapClass::CapacityExceeded, range)?;
-                let c = self.task_call(RtFn::Channel, &[n]).expect("a channel");
+                let c = self.rt_call(RtFn::Channel, &[n]).expect("a channel");
                 let a = self.addr_of(d)?;
                 let l = self.layout(&d.ty)?;
                 if let Shape::Fields(fs) = &l.shape {
@@ -631,7 +626,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let sty = self.operand_ty(&args[0])?;
                 let sender = self.operand(&args[0])?;
                 let id = self.handle_id(sender, &sty)?;
-                self.task_call(RtFn::CloneSender, &[id]);
+                self.rt_call(RtFn::CloneSender, &[id]);
                 let a = self.addr_of(d)?;
                 self.b.ins().store(flags, id, a, 0);
                 Ok(())
@@ -651,7 +646,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let buf = self.error_buffer(catch)?;
                 let (site, tracked) = self.task_site(range);
                 let st = self
-                    .task_call(RtFn::Send, &[id, tmp, n, drop, site, tracked])
+                    .rt_call(RtFn::Send, &[id, tmp, n, drop, site, tracked])
                     .expect("a status");
                 self.task_status(st, catch, buf, Before::Closed)
             }
@@ -661,7 +656,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let id = self.handle_id(receiver, &rty)?;
                 let (site, tracked) = self.task_site(range);
                 self.receive(d, |lw, out| {
-                    lw.task_call(RtFn::Recv, &[id, out, site, tracked])
+                    lw.rt_call(RtFn::Recv, &[id, out, site, tracked])
                         .expect("a status")
                 })
             }
@@ -812,7 +807,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         let count = self.b.ins().iconst(types::I64, i64::from(n));
         let (site, tracked) = self.task_site(range);
         let chosen = self
-            .task_call(RtFn::Select, &[count, ops, site, tracked])
+            .rt_call(RtFn::Select, &[count, ops, site, tracked])
             .expect("an index");
         // -1: a trap; -3: unwind.
         let ok = self.b.create_block();
@@ -843,7 +838,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             match a.kind {
                 0 => {
                     self.receive(&result, |lw, out| {
-                        lw.task_call(RtFn::RecvNow, &[id, out]).expect("a status")
+                        lw.rt_call(RtFn::RecvNow, &[id, out]).expect("a status")
                     })?;
                     self.set_init(&a.result);
                 }
@@ -857,7 +852,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     let drop = self.drop_fn(&pr.ty)?;
                     let (site, tracked) = self.task_site(range);
                     let st = self
-                        .task_call(RtFn::SendNow, &[id, at, size, drop, site, tracked])
+                        .rt_call(RtFn::SendNow, &[id, at, size, drop, site, tracked])
                         .expect("a status");
                     self.set_flag(&p, false);
                     // 2: closed; 1 or 3: a trap, or unwinding, while it waited for its
@@ -897,7 +892,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                         niche: None,
                     });
                     let st = self
-                        .task_call(RtFn::JoinNow, &[id, out, buf])
+                        .rt_call(RtFn::JoinNow, &[id, out, buf])
                         .expect("a status");
                     let done = self.b.create_block();
                     let not = self.b.create_block();

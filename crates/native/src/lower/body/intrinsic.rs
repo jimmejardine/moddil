@@ -34,9 +34,6 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             return self.runtime_op(op, targs, args, d, range, catch);
         }
         let sig = &items.fns[f as usize];
-        if sig.src == Src::Prelude && items.modules[sig.module as usize].path == ["gpu"] {
-            return self.gpu(sig.name.as_str(), targs, args, d);
-        }
         if sig.src == Src::Prelude && items.modules[sig.module as usize].path == ["ffi"] {
             return self.ffi(sig.name.as_str(), targs, args, d);
         }
@@ -251,11 +248,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             .position(|l| *l == name)
             .unwrap_or(0);
         let level = self.b.ins().iconst(types::I32, level as i64);
-        let f = self
-            .c
-            .module
-            .declare_func_in_func(self.c.rt.func(RtFn::Log), self.b.func);
-        self.b.ins().call(f, &[level, p, n]);
+        self.rt_call(RtFn::Log, &[level, p, n]);
         self.drop_value(msg, &msg_ty)?;
         Ok(Val::Unit)
     }

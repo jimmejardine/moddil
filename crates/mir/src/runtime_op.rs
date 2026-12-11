@@ -73,6 +73,18 @@ ops! {
 }
 
 ops! {
+    /// An operation of the `core` mod's `gpu` module (`gpu.1`).
+    GpuOp {
+        Source = "source",
+        Bytes = "bytes",
+        Dispatch = "dispatch",
+        Trap = "trap",
+        Show = "show",
+        Frame = "frame",
+    }
+}
+
+ops! {
     /// An operation on the allocators (`alloc.with.1`) and the loggers (`obs.log.2`) in scope,
     /// on the ranges allocators own (`alloc.claim.1`), or on memory itself.
     AllocOp {
@@ -139,6 +151,8 @@ ops! {
 pub enum RuntimeOp {
     /// Of the `os` module.
     Os(OsOp),
+    /// Of the `gpu` module.
+    Gpu(GpuOp),
     /// On allocators, loggers and memory.
     Alloc(AllocOp),
     /// Of a `catch` arm.
@@ -154,8 +168,12 @@ pub fn runtime_op(items: &moddil_sema::ItemTree, f: u32) -> Option<RuntimeOp> {
         return None;
     }
     let name = sig.name.as_str();
-    if items.modules[sig.module as usize].path == ["os"] {
+    let module = &items.modules[sig.module as usize].path;
+    if module == &["os"] {
         return OsOp::declared_as("", name).map(RuntimeOp::Os);
+    }
+    if module == &["gpu"] {
+        return GpuOp::declared_as("", name).map(RuntimeOp::Gpu);
     }
     let owner = match sig.container {
         Container::Impl(k) => match &items.impls[k as usize].self_ty {

@@ -31,11 +31,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             // them than this set has (its view of the errors).
             if let Val::Mem(a) = v {
                 let n = self.error_size(a, ms)?;
-                let f = self
-                    .c
-                    .module
-                    .declare_func_in_func(self.c.rt.func(RtFn::Memmove), self.b.func);
-                self.b.ins().call(f, &[to, a, n]);
+                self.rt_call(RtFn::Memmove, &[to, a, n]);
             }
             return Ok(());
         }

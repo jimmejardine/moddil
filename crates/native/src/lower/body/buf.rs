@@ -11,49 +11,36 @@ use moddil_syntax::TextRange;
 use super::{Lower, PlaceRef, Val};
 use crate::layout::{Layout, Shape};
 
+/// What is done to a `Buf`'s storage.
+#[derive(Clone, Copy)]
+pub(super) enum Heap {
+    Alloc,
+    Realloc,
+    Free,
+}
+
 impl<M: Module> Lower<'_, '_, '_, M> {
-    /// New storage of `size` bytes aligned to `align`, for a `Buf`: from the allocator in scope
-    /// (`alloc.make.1`).
-    fn heap_alloc(&mut self, size: ir::Value, align: ir::Value) -> Result<ir::Value, String> {
-        if self.c.uses_alloc {
-            let p = self.prelude_call("__heap_alloc", &[size, align])?;
-            return p.ok_or_else(|| "`__heap_alloc` without a result".to_string());
-        }
-        Ok(self.rt_call(self.c.rt.func(RtFn::Alloc), &[size, align]))
-    }
-
-    /// Frees a `Buf`'s storage, to the allocator it came from (`alloc.keep.1`).
-    pub(super) fn heap_free(
+    /// A `Buf`'s storage made (`args`: its size and alignment), grown or shrunk (the storage,
+    /// its size, the new size and its alignment) or freed (the storage, its size and
+    /// alignment): new storage's address. New storage is the allocator in scope's
+    /// (`alloc.make.1`), and storage is grown and freed by the allocator it came from
+    /// (`alloc.keep.1`): through the prelude's `__heap_*` if the program installs an
+    /// allocator, by the runtime if not.
+    pub(super) fn heap(
         &mut self,
-        p: ir::Value,
-        size: ir::Value,
-        align: ir::Value,
-    ) -> Result<(), String> {
+        op: Heap,
+        args: &[ir::Value],
+    ) -> Result<Option<ir::Value>, String> {
+        let (prelude, rt) = match op {
+            Heap::Alloc => ("__heap_alloc", RtFn::Alloc),
+            Heap::Realloc => ("__heap_realloc", RtFn::Realloc),
+            Heap::Free => ("__heap_free", RtFn::Free),
+        };
         if self.c.uses_alloc {
-            self.prelude_call("__heap_free", &[p, size, align])?;
-            return Ok(());
+            self.prelude_call(prelude, args)
+        } else {
+            Ok(self.rt_call(rt, args))
         }
-        let f = self
-            .c
-            .module
-            .declare_func_in_func(self.c.rt.func(RtFn::Free), self.b.func);
-        self.b.ins().call(f, &[p, size, align]);
-        Ok(())
-    }
-
-    /// A `Buf`'s storage grown or shrunk, by the allocator it came from (`alloc.keep.1`).
-    fn heap_realloc(
-        &mut self,
-        p: ir::Value,
-        old: ir::Value,
-        new: ir::Value,
-        align: ir::Value,
-    ) -> Result<ir::Value, String> {
-        if self.c.uses_alloc {
-            let q = self.prelude_call("__heap_realloc", &[p, old, new, align])?;
-            return q.ok_or_else(|| "`__heap_realloc` without a result".to_string());
-        }
-        Ok(self.rt_call(self.c.rt.func(RtFn::Realloc), &[p, old, new, align]))
     }
 
     /// A `Buf`'s built-in function (`text.string.inline.1`'s storage): its address, length and
@@ -106,13 +93,11 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             };
             let bytes = self.b.ins().imul_imm_s(n, i64::from(stride));
             let al = self.b.ins().iconst(types::I64, i64::from(align));
-            let p = self.heap_alloc(bytes, al)?;
+            let p = self
+                .heap(Heap::Alloc, &[bytes, al])?
+                .ok_or("new storage without an address")?;
             if let Some(Val::Mem(src)) = src {
-                let f = self
-                    .c
-                    .module
-                    .declare_func_in_func(self.c.rt.func(RtFn::Memmove), self.b.func);
-                self.b.ins().call(f, &[p, src, bytes]);
+                self.rt_call(RtFn::Memmove, &[p, src, bytes]);
             }
             self.b.ins().store(flags, p, a, 0);
             self.store_len(len, a, w);
@@ -135,14 +120,10 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             let cap = self.load_len(src, 2 * w);
             let a = self.addr_of(d)?;
             let bytes = self.b.ins().iconst(types::I64, k * i64::from(stride));
-            let f = self
-                .c
-                .module
-                .declare_func_in_func(self.c.rt.func(RtFn::Memmove), self.b.func);
-            self.b.ins().call(f, &[a, p, bytes]);
+            self.rt_call(RtFn::Memmove, &[a, p, bytes]);
             let size = self.b.ins().imul_imm_s(cap, i64::from(stride));
             let al = self.b.ins().iconst(types::I64, i64::from(align));
-            self.heap_free(p, size, al)?;
+            self.heap(Heap::Free, &[p, size, al])?;
             return Ok(());
         }
         // The others take the `Buf` by borrow.
@@ -182,7 +163,9 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let old = self.b.ins().imul(cap, s);
                 let new = self.b.ins().imul(c, s);
                 let al = self.b.ins().iconst(types::I64, i64::from(align));
-                let q = self.heap_realloc(p, old, new, al)?;
+                let q = self
+                    .heap(Heap::Realloc, &[p, old, new, al])?
+                    .ok_or("new storage without an address")?;
                 self.b.ins().store(flags, q, b, 0);
                 self.store_len(c, b, 2 * w);
                 Val::Unit
@@ -201,11 +184,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     let to = self.b.ins().iadd_imm_s(from, i64::from(stride));
                     let k = self.b.ins().isub(n, i);
                     let bytes = self.b.ins().imul_imm_s(k, i64::from(stride));
-                    let f = self
-                        .c
-                        .module
-                        .declare_func_in_func(self.c.rt.func(RtFn::Memmove), self.b.func);
-                    self.b.ins().call(f, &[to, from, bytes]);
+                    self.rt_call(RtFn::Memmove, &[to, from, bytes]);
                     (i, &args[2])
                 };
                 let at = elem_at(self, p, i);
@@ -255,11 +234,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let k = self.b.ins().isub(n, i);
                 let k = self.b.ins().iadd_imm_s(k, -1);
                 let bytes = self.b.ins().imul_imm_s(k, i64::from(stride));
-                let f = self
-                    .c
-                    .module
-                    .declare_func_in_func(self.c.rt.func(RtFn::Memmove), self.b.func);
-                self.b.ins().call(f, &[at, from, bytes]);
+                self.rt_call(RtFn::Memmove, &[at, from, bytes]);
                 let n1 = self.b.ins().iadd_imm_s(n, -1);
                 self.store_len(n1, b, w);
                 return Ok(());
@@ -276,12 +251,8 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let e = self.layout(&elem)?;
                 let tmp = self.slot(&e);
                 self.copy(tmp, x, stride);
-                let f = self
-                    .c
-                    .module
-                    .declare_func_in_func(self.c.rt.func(RtFn::Memmove), self.b.func);
                 let sz = stride_v(self);
-                self.b.ins().call(f, &[x, y, sz]);
+                self.rt_call(RtFn::Memmove, &[x, y, sz]);
                 self.copy(y, tmp, stride);
                 Val::Unit
             }

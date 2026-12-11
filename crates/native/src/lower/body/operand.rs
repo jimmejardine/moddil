@@ -203,22 +203,13 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         let join = self.b.create_block();
         self.b.ins().brif(done, join, &[], claim, &[]);
         self.b.switch_to_block(claim);
-        let begin = self
-            .c
-            .module
-            .declare_func_in_func(self.c.rt.func(RtFn::StaticBegin), self.b.func);
-        let call = self.b.ins().call(begin, &[base]);
-        let mine = self.b.inst_results(call)[0];
+        let mine = self.rt_call(RtFn::StaticBegin, &[base]).expect("whether");
         self.b.ins().brif(mine, compute, &[], join, &[]);
         self.b.switch_to_block(compute);
         let at = PlaceRef::at(value, ret.clone());
         let span = self.span;
         self.emit_call(Run::Direct(id, ret), Vec::new(), Some(&at), span)?;
-        let end = self
-            .c
-            .module
-            .declare_func_in_func(self.c.rt.func(RtFn::StaticEnd), self.b.func);
-        self.b.ins().call(end, &[base]);
+        self.rt_call(RtFn::StaticEnd, &[base]);
         self.b.ins().jump(join, &[]);
         self.b.seal_block(claim);
         self.b.seal_block(compute);

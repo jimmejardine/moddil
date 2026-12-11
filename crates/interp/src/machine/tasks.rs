@@ -2,7 +2,7 @@
 //! by the [`Scheduler`](crate::sched::Scheduler); suspending and resuming tasks; and unwinding
 //! one that is cancelled or traps in an isolated scope (`task.cancel.1`, `task.isolate.1`).
 
-use moddil_mir::{OsOp, RuntimeOp, TaskOp, TrapClass};
+use moddil_mir::{GpuOp, OsOp, RuntimeOp, TaskOp, TrapClass};
 use moddil_sema::{Container, Item, Ty};
 use moddil_syntax::TextRange;
 
@@ -69,46 +69,12 @@ enum Attempt {
     Escaped,
 }
 
-/// What the machine does itself for a built-in function of the prelude.
-#[derive(Clone, Copy)]
-pub(super) enum Native {
-    /// A function of the `core` mod's `gpu` module (`gpu.1`).
-    Gpu(GpuOp),
-    /// One of the runtime's operations.
-    Runtime(RuntimeOp),
-}
-
-/// A function of the `core` mod's `gpu` module that the machine answers.
-#[derive(Clone, Copy)]
-pub(super) enum GpuOp {
-    Source,
-    Bytes,
-    Dispatch,
-    Frame,
-    Show,
-}
-
 impl Machine<'_> {
-    /// What the machine does itself for function `f` of the prelude, if it is such a one.
-    pub(super) fn task_native(&self, f: u32) -> Option<Native> {
-        let items = self.dispatch.items();
-        let sig = &items.fns[f as usize];
-        if !sig.intrinsic {
-            return None;
-        }
-        // The `core` mod's `gpu` module (`gpu.1`): no GPU here.
-        if items.modules[sig.module as usize].path == ["gpu"] {
-            return Some(Native::Gpu(match sig.name.as_str() {
-                "source" => GpuOp::Source,
-                "bytes" => GpuOp::Bytes,
-                "dispatch" => GpuOp::Dispatch,
-                "frame" => GpuOp::Frame,
-                "show" => GpuOp::Show,
-                _ => return None,
-            }));
-        }
-        // The `os` module, the allocators, and the tasks, scopes and channels.
-        moddil_mir::runtime_op(items, f).map(Native::Runtime)
+    /// The runtime's operation that the machine does itself for function `f` of the prelude,
+    /// if it stands for one: of the `os` and `gpu` modules, the allocators, and the tasks,
+    /// scopes and channels.
+    pub(super) fn task_native(&self, f: u32) -> Option<RuntimeOp> {
+        moddil_mir::runtime_op(self.dispatch.items(), f)
     }
 
     /// A destructor the scheduler runs: of a `Task` (given up without a `join`), a `Sender` or
@@ -149,7 +115,7 @@ impl Machine<'_> {
     /// says, now or once the task resumes.
     pub(super) fn task_call(
         &mut self,
-        op: Native,
+        op: RuntimeOp,
         args: &[Ty],
         values: &[Value],
         ret: Ret,
@@ -157,23 +123,23 @@ impl Machine<'_> {
     ) -> Option<Stop> {
         let me = self.stack.current();
         let op = match op {
-            Native::Gpu(op) => {
+            RuntimeOp::Gpu(op) => {
                 let v = self.gpu_call(op, values);
                 return self.deliver(ret, Ok(v));
             }
-            Native::Runtime(RuntimeOp::Os(op)) => {
+            RuntimeOp::Os(op) => {
                 let v = self.os_call(op, values);
                 return self.deliver(ret, Ok(v));
             }
-            Native::Runtime(RuntimeOp::Alloc(op)) => {
+            RuntimeOp::Alloc(op) => {
                 let v = self.alloc_op(op, values);
                 return self.deliver(ret, Ok(v));
             }
-            Native::Runtime(RuntimeOp::Catch(op)) => {
+            RuntimeOp::Catch(op) => {
                 let v = self.catch_op(op, values);
                 return self.deliver(ret, Ok(v));
             }
-            Native::Runtime(RuntimeOp::Task(op)) => op,
+            RuntimeOp::Task(op) => op,
         };
         let pending = match op {
             TaskOp::TaskId => return self.deliver(ret, Ok(Value::Int(me as i64))),
@@ -539,6 +505,7 @@ impl Machine<'_> {
                 self.stack.static_ref(EMPTY).expect("just set")
             }
             GpuOp::Dispatch => Value::Int(0),
+            GpuOp::Trap => unreachable!("no kernel ran, so none trapped"),
             GpuOp::Show => Value::Unit,
             GpuOp::Frame => {
                 if let Value::Ref(p, _) = &values[0] {

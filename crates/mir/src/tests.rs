@@ -55,6 +55,7 @@ fn each_runtime_operation_is_a_built_in_function_of_the_prelude() {
         .filter_map(|f| runtime_op(items, f))
         .collect();
     let all = (OsOp::DECLARED.iter().map(|d| RuntimeOp::Os(d.0)))
+        .chain(GpuOp::DECLARED.iter().map(|d| RuntimeOp::Gpu(d.0)))
         .chain(AllocOp::DECLARED.iter().map(|d| RuntimeOp::Alloc(d.0)))
         .chain(CatchOp::DECLARED.iter().map(|d| RuntimeOp::Catch(d.0)))
         .chain(TaskOp::DECLARED.iter().map(|d| RuntimeOp::Task(d.0)));

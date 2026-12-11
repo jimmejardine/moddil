@@ -43,7 +43,9 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             {
                 let (p, n) = self.text(a)?;
                 let (q, m) = self.text(b)?;
-                let c = self.rt_call(self.c.rt.func(RtFn::StrCmp), &[p, n, q, m]);
+                let c = self
+                    .rt_call(RtFn::StrCmp, &[p, n, q, m])
+                    .expect("an ordering");
                 let cc = match op {
                     BinOp::Eq => IntCC::Equal,
                     BinOp::Ne => IntCC::NotEqual,
@@ -140,13 +142,11 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 BinOp::Div => ins.fdiv(x, y),
                 BinOp::Rem => {
                     let f = if *ty == Ty::Num(Num::F32) {
-                        self.c.rt.func(RtFn::Fmodf)
+                        RtFn::Fmodf
                     } else {
-                        self.c.rt.func(RtFn::Fmod)
+                        RtFn::Fmod
                     };
-                    let f = self.c.module.declare_func_in_func(f, self.b.func);
-                    let call = self.b.ins().call(f, &[x, y]);
-                    self.b.inst_results(call)[0]
+                    self.rt_call(f, &[x, y]).expect("a float")
                 }
                 BinOp::Eq => ins.fcmp(FloatCC::Equal, x, y),
                 BinOp::Ne => ins.fcmp(FloatCC::NotEqual, x, y),
@@ -220,21 +220,11 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         let (yl, yh) = self.b.ins().isplit(y);
         let op = self.b.ins().iconst(types::I32, code);
         let args = [op, xl, xh, yl, yh];
-        let f = self
-            .c
-            .module
-            .declare_func_in_func(self.c.rt.func(RtFn::I128Lo), self.b.func);
-        let call = self.b.ins().call(f, &args);
-        let lo = self.b.inst_results(call)[0];
+        let lo = self.rt_call(RtFn::I128Lo, &args).expect("a half");
         if !both {
             return lo;
         }
-        let f = self
-            .c
-            .module
-            .declare_func_in_func(self.c.rt.func(RtFn::I128Hi), self.b.func);
-        let call = self.b.ins().call(f, &args);
-        let hi = self.b.inst_results(call)[0];
+        let hi = self.rt_call(RtFn::I128Hi, &args).expect("a half");
         self.b.ins().iconcat(lo, hi)
     }
 
@@ -346,13 +336,13 @@ impl<M: Module> Lower<'_, '_, '_, M> {
     fn half_to_f64(&mut self, code: i64, v: ir::Value) -> ir::Value {
         let k = self.b.ins().iconst(types::I32, code);
         let bits = self.b.ins().uextend(types::I32, v);
-        self.rt_call(self.c.rt.func(RtFn::HalfToF64), &[k, bits])
+        self.rt_call(RtFn::HalfToF64, &[k, bits]).expect("a float")
     }
 
     /// The bits of the 16-bit float (of runtime code `code`) nearest the `f64` `v`.
     fn half_from_f64(&mut self, code: i64, v: ir::Value) -> ir::Value {
         let k = self.b.ins().iconst(types::I32, code);
-        let bits = self.rt_call(self.c.rt.func(RtFn::HalfFromF64), &[k, v]);
+        let bits = self.rt_call(RtFn::HalfFromF64, &[k, v]).expect("its bits");
         self.b.ins().ireduce(types::I16, bits)
     }
 
@@ -473,7 +463,9 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             niche: None,
         };
         let out = self.slot(&l);
-        let ok = self.rt_call(self.c.rt.func(RtFn::Convert), &[how, fc, lo, hi, tc, out]);
+        let ok = self
+            .rt_call(RtFn::Convert, &[how, fc, lo, hi, tc, out])
+            .expect("whether");
         let lo = self.b.ins().load(types::I64, flags, out, 0);
         let hi = self.b.ins().load(types::I64, flags, out, 8);
         let v = self.number_of_words(lo, hi, &to)?;
@@ -569,11 +561,11 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 };
                 let k = self.b.ins().iconst(types::I32, k as i64);
                 let rt = if n == Num::F32 {
-                    self.c.rt.func(RtFn::FloatFnF32)
+                    RtFn::FloatFnF32
                 } else {
-                    self.c.rt.func(RtFn::FloatFn)
+                    RtFn::FloatFn
                 };
-                Val::Scalar(self.rt_call(rt, &[k, x, y]))
+                Val::Scalar(self.rt_call(rt, &[k, x, y]).expect("a float"))
             }
         })
     }

@@ -29,7 +29,7 @@ use moddil_rt::RtFn;
 use moddil_sema::{Item, Ty};
 use moddil_syntax::TextRange;
 
-use super::abi::{Pass, pass_of, stack_slot, store_pass};
+use super::abi::{Pass, entry_block, pass_of, stack_slot, store_pass, zero};
 use super::{Compiler, Site};
 use crate::layout::{Layout, Shape};
 
@@ -164,39 +164,14 @@ impl<M: Module> Compiler<'_, M> {
         ret: &Ty,
     ) -> Result<(), String> {
         let body = self.mir(item)?.clone();
-        let file = body.src.file().unwrap_or(0);
-        // Its traps are reported where untracked code called it.
-        let tracked = body.track_caller || !body.src.is_file();
-        let tys = body
-            .locals
-            .iter()
-            .map(|l| self.concrete(&l.ty, targs))
-            .collect();
         let closure = matches!(item, Item::Closure(..));
         let bounded = matches!(item, Item::Fn(f) if self.items.fns[f as usize].bounded);
         let safe_points = self.rt.preempt().is_some() && !bounded;
         let mut ctx = self.module.make_context();
         ctx.func.signature = self.signature(params, ret, closure)?;
         let mut fctx = FunctionBuilderContext::new();
-        let mut lw = Lower {
-            c: self,
-            body: &body,
-            targs,
-            tys,
-            file,
-            tracked,
-            closure,
-            safe_points,
-            span: TextRange::default(),
-            b: FunctionBuilder::new(&mut ctx.func, &mut fctx),
-            locs: Vec::new(),
-            blocks: Vec::new(),
-            flags: HashMap::new(),
-            err_ptr: None,
-            point: (0, 0),
-            defs: HashMap::new(),
-            through_slot: Default::default(),
-        };
+        let b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
+        let mut lw = Lower::new(self, &body, targs, b, closure, safe_points);
         lw.function()?;
         let config = lw.c.module.target_config();
         lw.b.finalize(config);
@@ -237,6 +212,45 @@ impl<M: Module> Compiler<'_, M> {
             self.places.push((file, offset));
         }
         ir::SourceLoc::new(id + 1)
+    }
+}
+
+impl<'a, 'c, 'db, M: Module> Lower<'a, 'c, 'db, M> {
+    /// `body`, with type arguments `targs`, to be lowered into `b`, nothing of it lowered yet:
+    /// a closure's body if `closure`, its loops checking for preemption if `safe_points`.
+    fn new(
+        c: &'a mut Compiler<'db, M>,
+        body: &'a Body,
+        targs: &'a [Ty],
+        b: FunctionBuilder<'c>,
+        closure: bool,
+        safe_points: bool,
+    ) -> Self {
+        let tys = body
+            .locals
+            .iter()
+            .map(|l| c.concrete(&l.ty, targs))
+            .collect();
+        Lower {
+            c,
+            body,
+            targs,
+            tys,
+            file: body.src.file().unwrap_or(0),
+            // Its traps are reported where untracked code called it.
+            tracked: body.track_caller || !body.src.is_file(),
+            closure,
+            safe_points,
+            span: TextRange::default(),
+            b,
+            locs: Vec::new(),
+            blocks: Vec::new(),
+            flags: HashMap::new(),
+            err_ptr: None,
+            point: (0, 0),
+            defs: HashMap::new(),
+            through_slot: Default::default(),
+        }
     }
 }
 
@@ -321,10 +335,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
     }
 
     fn function(&mut self) -> Result<(), String> {
-        let entry = self.b.create_block();
-        self.b.append_block_params_for_function_params(entry);
-        self.b.switch_to_block(entry);
-        let params = self.b.block_params(entry).to_vec();
+        let params = entry_block(&mut self.b);
         let borrowed = self.borrowed();
         let vectors = self.vector_locals(&borrowed);
         let mut k = 0;
@@ -369,7 +380,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                         k += 1;
                         params[k - 1]
                     } else {
-                        self.zero(*t)
+                        zero(&mut self.b, *t)
                     };
                     self.b.def_var(var, v);
                     Loc::Var(var)
@@ -500,16 +511,12 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         self.blocks[b].ok_or_else(|| "unwinding".to_string())
     }
 
-    fn zero(&mut self, t: ir::Type) -> ir::Value {
-        match t {
-            types::F32 => self.b.ins().f32const(0.0),
-            types::F64 => self.b.ins().f64const(0.0),
-            types::I128 => {
-                let z = self.b.ins().iconst(types::I64, 0);
-                self.b.ins().uextend(types::I128, z)
-            }
-            t => self.b.ins().iconst(t, 0),
-        }
+    /// Calls the runtime's function `f` with `args`: its result, if it gives one.
+    fn rt_call(&mut self, f: RtFn, args: &[ir::Value]) -> Option<ir::Value> {
+        let f = self.c.rt.func(f);
+        let f = self.c.module.declare_func_in_func(f, self.b.func);
+        let call = self.b.ins().call(f, args);
+        self.b.inst_results(call).first().copied()
     }
 
     // ----- statements ------------------------------------------------------------------------
@@ -529,18 +536,16 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let room = self.error_room(&set)?;
                 let size = self.b.ins().iconst(types::I64, i64::from(room));
                 let align = self.b.ins().iconst(types::I64, 16);
-                let data = self.rt_call(self.c.rt.func(RtFn::Alloc), &[size, align]);
+                let data = self
+                    .rt_call(RtFn::Alloc, &[size, align])
+                    .expect("an address");
                 self.write_error(data, v, &ty)?;
                 let glue = self.drop_fn(&set)?;
                 let t = self.c.error_vtables(&set)?;
                 let gv = self.c.module.declare_data_in_func(t, self.b.func);
                 let ptr = self.ptr();
                 let table = self.b.ins().symbol_value(ptr, gv);
-                let f = self
-                    .c
-                    .module
-                    .declare_func_in_func(self.c.rt.func(RtFn::Suppressed), self.b.func);
-                self.b.ins().call(f, &[data, size, align, glue, table]);
+                self.rt_call(RtFn::Suppressed, &[data, size, align, glue, table]);
             }
             Statement::Trace { step, range, note } => {
                 let site = self.site(Site::Trace(self.file, *range, None));
@@ -559,11 +564,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                         )
                     }
                 };
-                let f = self
-                    .c
-                    .module
-                    .declare_func_in_func(self.c.rt.func(RtFn::Trace), self.b.func);
-                self.b.ins().call(f, &[site, start, np, nn]);
+                self.rt_call(RtFn::Trace, &[site, start, np, nn]);
             }
             Statement::Assert {
                 cond,
@@ -646,11 +647,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
 
     /// Hands the value at `addr` to the run's observer, for `site`.
     fn observe_call(&mut self, site: ir::Value, addr: ir::Value) {
-        let f = self
-            .c
-            .module
-            .declare_func_in_func(self.c.rt.func(RtFn::Observe), self.b.func);
-        self.b.ins().call(f, &[site, addr]);
+        self.rt_call(RtFn::Observe, &[site, addr]);
     }
 
     // ----- terminators -----------------------------------------------------------------------
@@ -677,11 +674,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         self.b.set_cold_block(slow);
         self.b.ins().brif(set, slow, &[], on, &[]);
         self.b.switch_to_block(slow);
-        let f = self
-            .c
-            .module
-            .declare_func_in_func(self.c.rt.func(RtFn::SafePoint), self.b.func);
-        self.b.ins().call(f, &[]);
+        self.rt_call(RtFn::SafePoint, &[]);
         self.b.ins().jump(on, &[]);
         self.b.seal_block(slow);
         self.b.switch_to_block(on);
@@ -738,11 +731,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let to = self.err_ptr.ok_or("an error with nowhere to go")?;
                 self.write_error(to, v, &ty)?;
                 let site = self.site(Site::Fail(self.file, span));
-                let f = self
-                    .c
-                    .module
-                    .declare_func_in_func(self.c.rt.func(RtFn::FailAt), self.b.func);
-                self.b.ins().call(f, &[site]);
+                self.rt_call(RtFn::FailAt, &[site]);
                 self.return_status(2)?;
             }
             // Unwinding goes on in the caller.
@@ -752,9 +741,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             Terminator::Escape { slot, value } => {
                 // Under the escape lock, written only if still `None`: of a scope's tasks, the
                 // first to `escape` wins (`expr.escape.3`).
-                let lock = (self.c.module)
-                    .declare_func_in_func(self.c.rt.func(RtFn::EscapeLock), self.b.func);
-                self.b.ins().call(lock, &[]);
+                self.rt_call(RtFn::EscapeLock, &[]);
                 let target = self.place(slot)?;
                 let d = self.discriminant(&target)?;
                 let none = self.b.ins().icmp_imm_u(IntCC::Equal, d, 0);
@@ -765,9 +752,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 self.assign(slot, &Rvalue::Use(value.clone()))?;
                 self.b.ins().jump(after, &[]);
                 self.b.switch_to_block(after);
-                let unlock = (self.c.module)
-                    .declare_func_in_func(self.c.rt.func(RtFn::EscapeUnlock), self.b.func);
-                self.b.ins().call(unlock, &[]);
+                self.rt_call(RtFn::EscapeUnlock, &[]);
                 self.unwind()?;
             }
         }

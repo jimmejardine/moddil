@@ -11,6 +11,7 @@ use cranelift_module::{DataDescription, Linkage, Module};
 use moddil_mir::TrapClass;
 use moddil_sema::{Db, Item, Program, Ty};
 
+use super::abi::entry_block;
 use super::build::build;
 use super::{Compiled, Compiler, Site, Threads};
 use crate::layout::{Shape, Tag};
@@ -222,10 +223,7 @@ impl<M: Module> Compiler<'_, M> {
             .map_err(|e| e.to_string())?;
         let l = self.layouts.of(&exit)?;
         self.define_fn(id, sig, |_, b| {
-            let block = b.create_block();
-            b.append_block_params_for_function_params(block);
-            b.switch_to_block(block);
-            let out = b.block_params(block)[0];
+            let out = entry_block(b)[0];
             let code = if *ret == Ty::Unit || shown {
                 b.ins().iconst(types::I32, 0)
             } else {

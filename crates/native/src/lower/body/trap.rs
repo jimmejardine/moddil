@@ -9,7 +9,7 @@ use moddil_syntax::TextRange;
 
 use super::Lower;
 use crate::lower::Site;
-use crate::lower::abi::Pass;
+use crate::lower::abi::{Pass, zero};
 
 impl<M: Module> Lower<'_, '_, '_, M> {
     // ----- sites and traps -------------------------------------------------------------------
@@ -36,13 +36,11 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         let site = self.site(Site::Trap(class, file, range));
         // A broken precondition is the caller's, wherever it is checked.
         let rt = if self.tracked || class == TrapClass::Precondition {
-            self.c.rt.func(RtFn::TrapTracked)
+            RtFn::TrapTracked
         } else {
-            self.c.rt.func(RtFn::Trap)
+            RtFn::Trap
         };
-        let f = self.c.module.declare_func_in_func(rt, self.b.func);
-        let call = self.b.ins().call(f, &[site]);
-        let status = self.b.inst_results(call)[0];
+        let status = self.rt_call(rt, &[site]).expect("a status");
         self.not_returned(status)
     }
 
@@ -92,10 +90,10 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         let mut rets = vec![s];
         let ret = self.tys[0].clone();
         match self.c.pass(&ret)? {
-            Pass::Scalar(t) => rets.push(self.zero(t)),
+            Pass::Scalar(t) => rets.push(zero(&mut self.b, t)),
             Pass::Words(ts) => {
                 for t in ts {
-                    rets.push(self.zero(t));
+                    rets.push(zero(&mut self.b, t));
                 }
             }
             Pass::Nothing | Pass::Indirect => {}

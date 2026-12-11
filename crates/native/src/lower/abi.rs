@@ -63,6 +63,14 @@ pub(super) fn scratch(b: &mut FunctionBuilder<'_>, size: u32, ptr: ir::Type) -> 
     stack_slot(b, size, 8, ptr)
 }
 
+/// The first block of the function `b` builds, begun: its parameters.
+pub(super) fn entry_block(b: &mut FunctionBuilder<'_>) -> Vec<ir::Value> {
+    let block = b.create_block();
+    b.append_block_params_for_function_params(block);
+    b.switch_to_block(block);
+    b.block_params(block).to_vec()
+}
+
 /// Copies `size` bytes from `src` to `dest`, reading none past them.
 pub(super) fn copy_bytes(b: &mut FunctionBuilder<'_>, dest: ir::Value, src: ir::Value, size: u32) {
     let flags = ir::MemFlagsData::trusted();
@@ -153,6 +161,26 @@ pub(super) fn store_pass(
     }
 }
 
+/// Calls Moddil function `f` with `vals`, its result (which crosses as `pass` says) to be at
+/// `out` and an error at `err`: its status. A result it gives in registers is stored at `out`.
+pub(super) fn call_into(
+    b: &mut FunctionBuilder<'_>,
+    f: ir::FuncRef,
+    mut vals: Vec<ir::Value>,
+    pass: &Pass,
+    out: ir::Value,
+    err: ir::Value,
+) -> ir::Value {
+    if *pass == Pass::Indirect {
+        vals.push(out);
+    }
+    vals.push(err);
+    let call = b.ins().call(f, &vals);
+    let results = b.inst_results(call).to_vec();
+    store_pass(b, pass, &results[1..], out);
+    results[0]
+}
+
 /// Number type `n` on a target whose pointers are `word`s: `usize` and `isize` as the
 /// integers of that width (`num.types.2`), for the runtime's conversions and text.
 pub(crate) fn word_num(n: Num, word: ir::Type) -> Num {
@@ -239,12 +267,14 @@ pub(crate) fn pass_of(l: &Layout) -> Pass {
 
 /// A zero of type `t`.
 pub(super) fn zero(b: &mut FunctionBuilder, t: ir::Type) -> ir::Value {
-    if t == types::F32 {
-        b.ins().f32const(0.0)
-    } else if t == types::F64 {
-        b.ins().f64const(0.0)
-    } else {
-        b.ins().iconst(t, 0)
+    match t {
+        types::F32 => b.ins().f32const(0.0),
+        types::F64 => b.ins().f64const(0.0),
+        types::I128 => {
+            let z = b.ins().iconst(types::I64, 0);
+            b.ins().uextend(types::I128, z)
+        }
+        t => b.ins().iconst(t, 0),
     }
 }
 
@@ -289,5 +319,14 @@ impl<M: Module> Compiler<'_, M> {
         // Where an error goes, last (null for a call that cannot fail).
         sig.params.push(AbiParam::new(ptr));
         Ok(sig)
+    }
+
+    /// The signature, in the platform's C convention, of a function the host or the runtime
+    /// calls with `params` for a status.
+    pub(super) fn status_sig(&mut self, params: &[ir::Type]) -> Signature {
+        let mut sig = self.module.make_signature();
+        sig.params.extend(params.iter().copied().map(AbiParam::new));
+        sig.returns.push(AbiParam::new(types::I8));
+        sig
     }
 }
