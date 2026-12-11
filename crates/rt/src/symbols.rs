@@ -1,0 +1,332 @@
+//! The runtime's functions that compiled code calls, as one table ([`RtFn`]): each one's
+//! symbol, its parameters and result as a code generator declares them, and its address. The
+//! JIT binds the symbols ([`symbols`]); a built program and a WASM module link against them.
+
+use crate::allocs::{
+    alloc_pop, alloc_push, alloc_top, logger_pop, logger_push, logger_top, range_add, range_own,
+    range_owner, range_remove,
+};
+use crate::baton::DropFn;
+use crate::hash::hash_seed;
+use crate::host::{convert, log, text, trapped};
+use crate::run::{
+    TaskSpec, callback_trapped, channel, clone_sender, detach, drop_receiver, drop_sender,
+    executor_new, executor_of_task, export_begin, export_trapped, gpu_dispatch, gpu_frame,
+    gpu_show, install_runtime, join, join_now, os_arg_copy, os_arg_count, os_arg_len, os_channel,
+    os_close, os_connect, os_dir_list, os_file_close, os_file_open, os_file_path, os_file_read,
+    os_file_rename, os_file_write, os_listen, os_random, os_send, os_take, os_task_tree_copy,
+    os_task_tree_len, os_wall_clock, os_web_crypto, os_write_stderr, parallel, park, recv,
+    recv_now, safe_point, scope_open, scope_run, select, send, send_now, spawn, stop,
+    stop_requested, task_id, timer, unpark, yield_now,
+};
+use crate::{
+    alloc, catch_begin, catch_end, char_at_byte, char_is, enter, escape_lock, escape_unlock,
+    fail_at, float_bits, float_fn, float_fn_f32, fmod, fmodf, free, half_bits, half_from_f64,
+    half_to_f64, i128_hi, i128_lo, is_between, leave, memmove, note_at, note_count, observe,
+    realloc, static_begin, static_end, str_cmp, suppressed, suppressed_at, suppressed_count, trace,
+    trap, trap_tracked,
+};
+
+/// How a value crosses a call of the runtime, in the platform's C convention.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Abi {
+    /// A byte: a status, a flag.
+    I8,
+    /// 32 bits: a site, a code, a `char`.
+    I32,
+    /// 64 bits: a number, a length, a handle.
+    I64,
+    /// A 32-bit float.
+    F32,
+    /// A 64-bit float.
+    F64,
+    /// An address, or a function's (in a WASM module, its slot in the table): a word.
+    Ptr,
+}
+
+/// A type of a runtime function's signature: how its values cross the call.
+trait Crosses {
+    const ABI: Abi;
+}
+
+macro_rules! crosses {
+    ($($abi:ident: $($t:ty),*;)*) => {
+        $($(impl Crosses for $t {
+            const ABI: Abi = Abi::$abi;
+        })*)*
+    };
+}
+
+crosses! {
+    I8: u8, i8;
+    I32: u32, i32;
+    I64: u64, i64;
+    F32: f32;
+    F64: f64;
+    Ptr: Option<DropFn>;
+}
+
+impl<T> Crosses for *const T {
+    const ABI: Abi = Abi::Ptr;
+}
+
+impl<T> Crosses for *mut T {
+    const ABI: Abi = Abi::Ptr;
+}
+
+/// The table: each function's name in [`RtFn`], the function, and its signature, which is
+/// checked against the function's own. Its symbol is its name after `moddil_rt_`, as its
+/// `export_name` says.
+macro_rules! runtime_fns {
+    ($($(#[$doc:meta])* $variant:ident = $f:ident($($p:ty),*) $(-> $r:ty)?;)*) => {
+        /// A function of the runtime that compiled code calls.
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+        pub enum RtFn {
+            $(
+                #[doc = concat!("The runtime's `", stringify!($f), "`.")]
+                $(#[$doc])*
+                $variant,
+            )*
+        }
+
+        impl RtFn {
+            /// Every one, in the order of their numbers (`RtFn as usize`).
+            pub const ALL: &'static [RtFn] = &[$(RtFn::$variant,)*];
+
+            /// The name it is exported as.
+            pub fn symbol(self) -> &'static str {
+                match self {
+                    $(RtFn::$variant => concat!("moddil_rt_", stringify!($f)),)*
+                }
+            }
+
+            /// How each of its parameters crosses the call.
+            pub fn params(self) -> &'static [Abi] {
+                match self {
+                    $(RtFn::$variant => &[$(<$p as Crosses>::ABI,)*],)*
+                }
+            }
+
+            /// How its result crosses the call, if it has one.
+            pub fn result(self) -> Option<Abi> {
+                match self {
+                    $(RtFn::$variant => runtime_fns!(@result $($r)?),)*
+                }
+            }
+
+            /// Where it is.
+            pub fn address(self) -> *const u8 {
+                match self {
+                    $(RtFn::$variant => {
+                        let f: unsafe extern "C" fn($($p),*) $(-> $r)? = $f;
+                        f as *const u8
+                    })*
+                }
+            }
+        }
+    };
+    (@result) => { None };
+    (@result $r:ty) => { Some(<$r as Crosses>::ABI) };
+}
+
+runtime_fns! {
+    // Checks, calls and what a run records.
+    Trap = trap(u32) -> u8;
+    TrapTracked = trap_tracked(u32) -> u8;
+    Enter = enter(u32, u8) -> u8;
+    Leave = leave();
+    Observe = observe(u32, *const u8);
+    FailAt = fail_at(u32);
+    Trace = trace(u32, u8, *const u8, u64);
+    Suppressed = suppressed(*mut u8, u64, u64, Option<DropFn>, *const usize);
+    CatchBegin = catch_begin();
+    CatchEnd = catch_end();
+    SuppressedCount = suppressed_count(*const u8) -> u64;
+    SuppressedAt = suppressed_at(u64, *mut usize);
+    NoteCount = note_count(*const u8) -> u64;
+    NoteAt = note_at(u64, *mut usize);
+    EscapeLock = escape_lock();
+    EscapeUnlock = escape_unlock();
+    StaticBegin = static_begin(*mut u8) -> u8;
+    StaticEnd = static_end(*mut u8);
+    /// A Moddil function C calls begins (`ffi.export.3`, `type.fnptr.1`).
+    ExportBegin = export_begin();
+    ExportTrapped = export_trapped();
+    CallbackTrapped = callback_trapped();
+    /// A part of the trap an isolated scope failed with, as text.
+    Trapped = trapped(u32, *mut u64) -> *const u8;
+
+    // Numbers and text.
+    Fmod = fmod(f64, f64) -> f64;
+    Fmodf = fmodf(f32, f32) -> f32;
+    I128Lo = i128_lo(u32, u64, u64, u64, u64) -> u64;
+    I128Hi = i128_hi(u32, u64, u64, u64, u64) -> u64;
+    FloatFn = float_fn(u32, f64, f64) -> f64;
+    FloatFnF32 = float_fn_f32(u32, f32, f32) -> f32;
+    FloatBits = float_bits(*const u8, u64, u8) -> u64;
+    HalfBits = half_bits(*const u8, u64, u8) -> u32;
+    HalfToF64 = half_to_f64(u32, u32) -> f64;
+    HalfFromF64 = half_from_f64(u32, f64) -> u32;
+    Convert = convert(u32, u32, u64, u64, u32, *mut u64) -> u8;
+    Text = text(u32, u64, u64, *const u8, u64, *mut u64) -> *const u8;
+    CharAtByte = char_at_byte(*const u8, u64, i64) -> u32;
+    IsBetween = is_between(*const u8, u64, i64, i64) -> u8;
+    StrCmp = str_cmp(*const u8, u64, *const u8, u64) -> i8;
+    CharIs = char_is(u32, u32) -> u8;
+    Log = log(u32, *const u8, u64);
+
+    // Memory, and the allocators and loggers in scope.
+    Alloc = alloc(u64, u64) -> *mut u8;
+    Free = free(*mut u8, u64, u64);
+    Realloc = realloc(*mut u8, u64, u64, u64) -> *mut u8;
+    Memmove = memmove(*mut u8, *const u8, u64);
+    AllocPush = alloc_push(u64, u64);
+    AllocPop = alloc_pop();
+    AllocTop = alloc_top(*mut usize);
+    RangeAdd = range_add(u64, u64, u64, u64);
+    RangeRemove = range_remove(u64);
+    RangeOwner = range_owner(u64, *mut usize);
+    RangeOwn = range_own(u64, u64, u64);
+    LoggerPush = logger_push(u64, u64);
+    LoggerPop = logger_pop();
+    LoggerTop = logger_top(*mut usize);
+
+    // The runtime a program installs, and its executors.
+    InstallRuntime = install_runtime(i64, i64);
+    Parallel = parallel() -> u8;
+    HashSeed = hash_seed() -> i64;
+    ExecutorOfTask = executor_of_task() -> i64;
+    ExecutorNew = executor_new(i64, i64, i64, i64, i64, u8, i64) -> i64;
+    /// The running task gives way, if it is asked to ([`RtData::Preempt`]).
+    SafePoint = safe_point();
+
+    // Tasks, scopes and channels.
+    TaskId = task_id() -> i64;
+    ScopeOpen = scope_open(u8, i64) -> u64;
+    ScopeRun = scope_run(u64, *const TaskSpec, *mut u8, *mut u8, u32, u8) -> u8;
+    Spawn = spawn(u64, *const TaskSpec, i64) -> u64;
+    Stop = stop(u64);
+    StopRequested = stop_requested(u32, u8) -> u8;
+    Join = join(u64, *mut u8, *mut u8, u32, u8) -> u8;
+    JoinNow = join_now(u64, *mut u8, *mut u8) -> u8;
+    Detach = detach(u64) -> u8;
+    YieldNow = yield_now(u32, u8) -> u8;
+    Park = park(*const i64, i64, u32, u8) -> u8;
+    Unpark = unpark(*const i64, i64) -> i64;
+    Channel = channel(u64) -> u64;
+    Timer = timer(i64) -> u64;
+    CloneSender = clone_sender(u64);
+    DropSender = drop_sender(u64);
+    DropReceiver = drop_receiver(u64, Option<DropFn>) -> u8;
+    Send = send(u64, *const u8, u64, Option<DropFn>, u32, u8) -> u8;
+    SendNow = send_now(u64, *const u8, u64, Option<DropFn>, u32, u8) -> u8;
+    Recv = recv(u64, *mut u8, u32, u8) -> u8;
+    RecvNow = recv_now(u64, *mut u8) -> u8;
+    Select = select(u64, *const u64, u32, u8) -> i64;
+
+    // The `core` mod's `os` module.
+    OsArgCount = os_arg_count() -> u64;
+    OsArgLen = os_arg_len(u64) -> u64;
+    OsArgCopy = os_arg_copy(u64, *mut u8, u64);
+    OsTaskTreeLen = os_task_tree_len() -> u64;
+    OsTaskTreeCopy = os_task_tree_copy(*mut u8, u64);
+    OsWriteStderr = os_write_stderr(*const u8, u64);
+    OsRandom = os_random() -> u64;
+    OsWallClock = os_wall_clock() -> u64;
+    OsListen = os_listen(u64) -> u64;
+    OsConnect = os_connect(*const u8, u64, u64) -> u64;
+    /// A channel the OS feeds: a listener's connections, a connection's arrivals, the signals.
+    OsChannel = os_channel(u64, u64) -> u64;
+    OsTake = os_take(u64, *mut u8, u64) -> u64;
+    OsSend = os_send(u64, *const u8, u64) -> u8;
+    OsWebCrypto = os_web_crypto(
+        u64, *const u8, u64, *const u8, u64, *const u8, u64, *mut u8, u64
+    ) -> u64;
+    OsClose = os_close(u64);
+    OsFileOpen = os_file_open(*const u8, u64, u64) -> u64;
+    OsFileRead = os_file_read(u64, *mut u8, u64) -> u64;
+    OsFileWrite = os_file_write(u64, *const u8, u64) -> u64;
+    OsFileClose = os_file_close(u64) -> u64;
+    /// What is asked of a path: its file's size, that it goes, a directory there.
+    OsFilePath = os_file_path(u64, *const u8, u64) -> u64;
+    OsFileRename = os_file_rename(*const u8, u64, *const u8, u64) -> u64;
+    OsDirList = os_dir_list(*const u8, u64, *mut u8, u64) -> u64;
+
+    // The `core` mod's `gpu` module.
+    GpuDispatch = gpu_dispatch(
+        *const u8, u64, *const u8, u64, u64, u64, u64, u64, *mut u32, u64, u64
+    ) -> u64;
+    GpuFrame = gpu_frame(*mut i64);
+    GpuShow = gpu_show(*const u32, u64, u64, u64);
+}
+
+/// A word of the runtime that compiled code reads where it may run on several threads.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum RtData {
+    /// The running task's number.
+    Task,
+    /// Set when the running task is to give way ([`RtFn::SafePoint`]).
+    Preempt,
+}
+
+impl RtData {
+    /// Both.
+    pub const ALL: &'static [RtData] = &[RtData::Task, RtData::Preempt];
+
+    /// The name it is exported as.
+    pub fn symbol(self) -> &'static str {
+        match self {
+            RtData::Task => "moddil_rt_task",
+            RtData::Preempt => "moddil_rt_preempt",
+        }
+    }
+
+    /// Where it is.
+    pub fn address(self) -> *const u8 {
+        match self {
+            RtData::Task => (&raw const crate::run::RUNNING).cast(),
+            RtData::Preempt => (&raw const crate::run::PREEMPT).cast(),
+        }
+    }
+}
+
+/// What a JIT binds: every function and word compiled code names, by the name it is exported
+/// as, and `moddil_trapped`, which C calls after one of a library's exports (`ffi.export.3`).
+pub fn symbols() -> Vec<(&'static str, *const u8)> {
+    let fns = RtFn::ALL.iter().map(|f| (f.symbol(), f.address()));
+    let data = RtData::ALL.iter().map(|d| (d.symbol(), d.address()));
+    fns.chain(data)
+        .chain([("moddil_trapped", crate::run::trapped as *const u8)])
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::symbols;
+
+    /// The names the crate's sources export functions and words as.
+    fn exported() -> BTreeSet<String> {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut names = BTreeSet::new();
+        for file in std::fs::read_dir(src).expect("the crate's sources") {
+            let text = std::fs::read_to_string(file.expect("a file").path()).expect("its text");
+            for after in text.split("export_name = \"").skip(1) {
+                let end = after.find('"').expect("the name's end");
+                names.insert(after[..end].to_string());
+            }
+        }
+        names
+    }
+
+    /// The table names what the functions are exported as, each once: a WASM module and a built
+    /// program link against the exports, a JIT binds the table.
+    #[test]
+    fn the_table_names_the_exports() {
+        let bound: Vec<&str> = symbols().into_iter().map(|(name, _)| name).collect();
+        let table: BTreeSet<String> = bound.iter().map(|n| n.to_string()).collect();
+        assert_eq!(table.len(), bound.len(), "a symbol bound twice");
+        assert_eq!(table, exported());
+    }
+}

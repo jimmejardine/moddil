@@ -26,3 +26,8 @@ the host takes it once a run ends.
     suspends in the host's `switch` until its turn comes again.
 - **Site tables** ([`src/sites.rs`](src/sites.rs)): the text of a trap for a program run without
   the compiler, shared by `moddil-rt-main` and `moddil-rt-wasm`.
+- **The table of what compiled code calls** ([`src/symbols.rs`](src/symbols.rs)): `RtFn` names
+  each function once, with its symbol (`moddil_rt_*`), its signature, checked against the
+  function's own, and its address. `moddil-native` imports and calls the functions by it, the
+  JIT binds `symbols()`, and `moddil-wasm` says by it which ones the host gives and which need
+  JSPI. A function added here is added to the table; a test holds the table to the exports.

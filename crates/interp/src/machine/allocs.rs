@@ -7,6 +7,7 @@
 //! buffer's allocation is `8` bytes an element, aligned to `8` (compiled code asks for its
 //! elements' real sizes).
 
+use moddil_mir::AllocOp;
 use moddil_sema::{Container, Item, Ty};
 
 use super::Machine;
@@ -14,68 +15,67 @@ use crate::stack::{Frame, Ret};
 use crate::value::{Pointer, Value};
 
 impl Machine<'_> {
-    /// The scheduler's allocator operation `name` on `values`, or `None` if `name` is not one.
-    pub(super) fn alloc_op(&mut self, name: &str, values: &[Value]) -> Option<Value> {
+    /// The allocator operation `op` on `values`.
+    pub(super) fn alloc_op(&mut self, op: AllocOp, values: &[Value]) -> Value {
         let me = self.stack.current();
-        Some(match name {
-            "alloc_push" => {
+        match op {
+            AllocOp::Push => {
                 self.allocs
                     .entry(me)
                     .or_default()
                     .push(Some(values[0].clone()));
                 Value::Unit
             }
-            "alloc_push_none" => {
+            AllocOp::PushNone => {
                 self.allocs.entry(me).or_default().push(None);
                 Value::Unit
             }
-            "alloc_pop" => {
+            AllocOp::Pop => {
                 if let Some(v) = self.allocs.get_mut(&me) {
                     v.pop();
                 }
                 Value::Unit
             }
-            "alloc_top" => {
+            AllocOp::Top => {
                 let top = self.alloc_top(me);
                 self.natives.option_of(top)
             }
             // The interpreter keeps each buffer's allocator in its value, so it needs no table
             // of the ranges allocators own (`alloc.claim.1`): an address is in none.
-            "range_add" | "range_remove" | "range_own" => Value::Unit,
-            "range_owner" => self.natives.option_of(None),
+            AllocOp::RangeAdd | AllocOp::RangeRemove | AllocOp::RangeOwn => Value::Unit,
+            AllocOp::RangeOwner => self.natives.option_of(None),
             // The loggers in scope (`obs.log.2`).
-            "logger_push" => {
+            AllocOp::LoggerPush => {
                 self.loggers.entry(me).or_default().push(values[0].clone());
                 Value::Unit
             }
-            "logger_pop" => {
+            AllocOp::LoggerPop => {
                 if let Some(v) = self.loggers.get_mut(&me) {
                     v.pop();
                 }
                 Value::Unit
             }
-            "logger_top" => {
+            AllocOp::LoggerTop => {
                 let top = self.loggers.get(&me).and_then(|v| v.last()).cloned();
                 self.natives.option_of(top)
             }
-            "raw_alloc" => Value::Foreign(crate::cmem::raw_alloc(
+            AllocOp::RawAlloc => Value::Foreign(crate::cmem::raw_alloc(
                 values[0].as_int(),
                 values[1].as_int(),
             )),
-            "raw_free" => {
+            AllocOp::RawFree => {
                 if let Value::Foreign(p) = values[0] {
                     crate::cmem::raw_free(p, values[1].as_int(), values[2].as_int());
                 }
                 Value::Unit
             }
-            "raw_move" => {
+            AllocOp::RawMove => {
                 if let (Value::Foreign(d), Value::Foreign(s)) = (&values[0], &values[1]) {
                     crate::cmem::raw_move(*d, *s, values[2].as_int());
                 }
                 Value::Unit
             }
-            _ => return None,
-        })
+        }
     }
 
     /// The innermost allocator task `t` has installed, unless it is the default.

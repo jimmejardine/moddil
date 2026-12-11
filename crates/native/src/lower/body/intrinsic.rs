@@ -5,11 +5,11 @@ use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use cranelift_module::Module;
 use moddil_mir::{Operand, Place, TrapClass};
+use moddil_rt::RtFn;
 use moddil_sema::{Num, Src, Ty};
 use moddil_syntax::TextRange;
 
 use super::call::Run;
-use super::task::task_op;
 use super::{Lower, PlaceRef, Val};
 use crate::layout::Shape;
 
@@ -30,8 +30,8 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         catch: &Option<(Place, moddil_mir::BlockId)>,
     ) -> Result<(), String> {
         let items = self.c.items;
-        if let Some(op) = task_op(items, f) {
-            return self.task(op, targs, args, d, range, catch);
+        if let Some(op) = moddil_mir::runtime_op(items, f) {
+            return self.runtime_op(op, targs, args, d, range, catch);
         }
         let sig = &items.fns[f as usize];
         if sig.src == Src::Prelude && items.modules[sig.module as usize].path == ["gpu"] {
@@ -254,7 +254,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         let f = self
             .c
             .module
-            .declare_func_in_func(self.c.rt.log, self.b.func);
+            .declare_func_in_func(self.c.rt.func(RtFn::Log), self.b.func);
         self.b.ins().call(f, &[level, p, n]);
         self.drop_value(msg, &msg_ty)?;
         Ok(Val::Unit)

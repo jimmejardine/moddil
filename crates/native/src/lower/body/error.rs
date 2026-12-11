@@ -4,6 +4,7 @@ use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use cranelift_module::Module;
 use moddil_mir::Place;
+use moddil_rt::RtFn;
 use moddil_sema::Ty;
 
 use super::{Lower, PlaceRef, Val};
@@ -33,7 +34,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let f = self
                     .c
                     .module
-                    .declare_func_in_func(self.c.rt.memmove, self.b.func);
+                    .declare_func_in_func(self.c.rt.func(RtFn::Memmove), self.b.func);
                 self.b.ins().call(f, &[to, a, n]);
             }
             return Ok(());

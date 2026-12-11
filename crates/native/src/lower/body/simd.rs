@@ -8,6 +8,7 @@ use cranelift_module::Module;
 use std::collections::{HashMap, HashSet};
 
 use moddil_mir::{BinOp, Operand, Place, Rvalue, Statement, Terminator, TrapClass};
+use moddil_rt::RtFn;
 use moddil_sema::{Num, Src, Ty};
 use moddil_syntax::TextRange;
 
@@ -208,9 +209,9 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         };
         let k = self.b.ins().iconst(types::I32, k as i64);
         let rt = if n == Num::F32 {
-            self.c.rt.float_fn_f32
+            self.c.rt.func(RtFn::FloatFnF32)
         } else {
-            self.c.rt.float_fn
+            self.c.rt.func(RtFn::FloatFn)
         };
         Ok(self.rt_call(rt, &[k, x, y]))
     }

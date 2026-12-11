@@ -2,7 +2,8 @@
 //! stack for memory, the dispatcher for types and calls, and the natives for built-in functions.
 
 use moddil_mir::{
-    AggregateKind, Body, Local, Place, Projection, Rvalue, Statement, Terminator, TrapClass,
+    AggregateKind, Body, CatchOp, Local, Place, Projection, Rvalue, Statement, Terminator,
+    TrapClass,
 };
 use moddil_sema::{Callee, ConstValue, Db, Item, Owner, Program, Ty};
 use moddil_syntax::TextRange;
@@ -315,12 +316,12 @@ impl<'a> Machine<'a> {
         self.drop_suppressed(gone);
     }
 
-    /// The `catch` arms' intrinsic `name` (`err.suppressed.1`), if it is one.
-    pub(crate) fn catch_op(&mut self, name: &str, values: &[Value]) -> Option<Value> {
+    /// The `catch` arms' operation `op` (`err.suppressed.1`).
+    pub(crate) fn catch_op(&mut self, op: CatchOp, values: &[Value]) -> Value {
         let me = self.stack.current();
-        Some(match name {
+        match op {
             // The arm takes the error's suppressed errors.
-            "catch_begin" => {
+            CatchOp::Begin => {
                 let (traces, frames) = self.frames();
                 let notes: Vec<String> = traces
                     .last()
@@ -334,7 +335,7 @@ impl<'a> Machine<'a> {
                 self.caught_notes.entry(me).or_default().push(notes);
                 Value::Unit
             }
-            "catch_end" => {
+            CatchOp::End => {
                 let gone = self
                     .caught
                     .get_mut(&me)
@@ -344,7 +345,7 @@ impl<'a> Machine<'a> {
                 self.drop_suppressed(gone);
                 Value::Unit
             }
-            "note_count" => {
+            CatchOp::NoteCount => {
                 let of = match &values[0] {
                     Value::Ref(p, _) | Value::Dyn(p, ..) => Some(p),
                     _ => None,
@@ -364,12 +365,12 @@ impl<'a> Machine<'a> {
                 };
                 Value::Int(n as i64)
             }
-            "note_at" => {
+            CatchOp::NoteAt => {
                 let i = values[0].as_int() as usize;
                 let n = &self.caught_notes[&me].last().expect("a `catch` arm")[i];
                 Value::Str(n.as_str().into())
             }
-            "suppressed_count" => {
+            CatchOp::SuppressedCount => {
                 let frames = self.caught.get(&me);
                 // A suppressed error itself has none.
                 let of = match &values[0] {
@@ -386,13 +387,12 @@ impl<'a> Machine<'a> {
                 };
                 Value::Int(n as i64)
             }
-            "suppressed_at" => {
+            CatchOp::SuppressedAt => {
                 let i = values[0].as_int() as usize;
                 let s = &self.caught[&me].last().expect("a `catch` arm")[i];
                 Value::Dyn(s.ptr.clone(), false, Box::new(s.ty.clone()))
             }
-            _ => return None,
-        })
+        }
     }
 
     /// Steps until the run (or the callback C made, `ffi.native.2`) ends, or the fuel runs out.
@@ -688,9 +688,9 @@ impl<'a> Machine<'a> {
     ) -> Option<Stop> {
         // The prelude's tasks, scopes and channels (`task.scope.1`), which the scheduler runs.
         if let Callee::Fn { func, args } = callee
-            && let Some(name) = self.task_native(*func)
+            && let Some(op) = self.task_native(*func)
         {
-            return self.task_call(name, args, &values, ret, range);
+            return self.task_call(op, args, &values, ret, range);
         }
         let result = match plan(callee, values, &self.stack, &mut self.dispatch) {
             CallPlan::Closure {
@@ -741,8 +741,8 @@ impl<'a> Machine<'a> {
                     t.at = Some((values[1].as_int(), values[2].as_int()));
                     return Some(Stop::Trap(t));
                 }
-                if let Some(name) = self.task_native(f) {
-                    return self.task_call(name, &[], &values, ret, range);
+                if let Some(op) = self.task_native(f) {
+                    return self.task_call(op, &[], &values, ret, range);
                 }
                 // A value dropped where it is (`core.ptr.1`): its destructors run, then the
                 // call returns.

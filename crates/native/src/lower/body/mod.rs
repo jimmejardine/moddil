@@ -25,6 +25,7 @@ use cranelift_codegen::ir::{self, InstBuilder, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_module::{FuncId, Module};
 use moddil_mir::{Body, Local, Operand, Place, Projection, Rvalue, Statement, Terminator};
+use moddil_rt::RtFn;
 use moddil_sema::{Item, Ty};
 use moddil_syntax::TextRange;
 
@@ -173,7 +174,7 @@ impl<M: Module> Compiler<'_, M> {
             .collect();
         let closure = matches!(item, Item::Closure(..));
         let bounded = matches!(item, Item::Fn(f) if self.items.fns[f as usize].bounded);
-        let safe_points = self.rt.preempt.is_some() && !bounded;
+        let safe_points = self.rt.preempt().is_some() && !bounded;
         let mut ctx = self.module.make_context();
         ctx.func.signature = self.signature(params, ret, closure)?;
         let mut fctx = FunctionBuilderContext::new();
@@ -528,7 +529,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let room = self.error_room(&set)?;
                 let size = self.b.ins().iconst(types::I64, i64::from(room));
                 let align = self.b.ins().iconst(types::I64, 16);
-                let data = self.rt_call(self.c.rt.alloc, &[size, align]);
+                let data = self.rt_call(self.c.rt.func(RtFn::Alloc), &[size, align]);
                 self.write_error(data, v, &ty)?;
                 let glue = self.drop_fn(&set)?;
                 let t = self.c.error_vtables(&set)?;
@@ -538,7 +539,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let f = self
                     .c
                     .module
-                    .declare_func_in_func(self.c.rt.suppressed, self.b.func);
+                    .declare_func_in_func(self.c.rt.func(RtFn::Suppressed), self.b.func);
                 self.b.ins().call(f, &[data, size, align, glue, table]);
             }
             Statement::Trace { step, range, note } => {
@@ -561,7 +562,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let f = self
                     .c
                     .module
-                    .declare_func_in_func(self.c.rt.trace, self.b.func);
+                    .declare_func_in_func(self.c.rt.func(RtFn::Trace), self.b.func);
                 self.b.ins().call(f, &[site, start, np, nn]);
             }
             Statement::Assert {
@@ -648,7 +649,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         let f = self
             .c
             .module
-            .declare_func_in_func(self.c.rt.observe, self.b.func);
+            .declare_func_in_func(self.c.rt.func(RtFn::Observe), self.b.func);
         self.b.ins().call(f, &[site, addr]);
     }
 
@@ -658,7 +659,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
     /// this one), a check of the preemption word, calling the runtime to give way when it is set
     /// (`runtime.md`: a long CPU loop never yields).
     fn safe_point(&mut self, targets: &[usize]) -> Result<(), String> {
-        let Some((word, give_way)) = self.c.rt.preempt else {
+        let Some(word) = self.c.rt.preempt() else {
             return Ok(());
         };
         if !self.safe_points || targets.iter().all(|&t| t > self.point.0) {
@@ -676,7 +677,10 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         self.b.set_cold_block(slow);
         self.b.ins().brif(set, slow, &[], on, &[]);
         self.b.switch_to_block(slow);
-        let f = self.c.module.declare_func_in_func(give_way, self.b.func);
+        let f = self
+            .c
+            .module
+            .declare_func_in_func(self.c.rt.func(RtFn::SafePoint), self.b.func);
         self.b.ins().call(f, &[]);
         self.b.ins().jump(on, &[]);
         self.b.seal_block(slow);
@@ -737,7 +741,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let f = self
                     .c
                     .module
-                    .declare_func_in_func(self.c.rt.fail_at, self.b.func);
+                    .declare_func_in_func(self.c.rt.func(RtFn::FailAt), self.b.func);
                 self.b.ins().call(f, &[site]);
                 self.return_status(2)?;
             }
@@ -748,7 +752,8 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             Terminator::Escape { slot, value } => {
                 // Under the escape lock, written only if still `None`: of a scope's tasks, the
                 // first to `escape` wins (`expr.escape.3`).
-                let lock = (self.c.module).declare_func_in_func(self.c.rt.escape_lock, self.b.func);
+                let lock = (self.c.module)
+                    .declare_func_in_func(self.c.rt.func(RtFn::EscapeLock), self.b.func);
                 self.b.ins().call(lock, &[]);
                 let target = self.place(slot)?;
                 let d = self.discriminant(&target)?;
@@ -760,8 +765,8 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 self.assign(slot, &Rvalue::Use(value.clone()))?;
                 self.b.ins().jump(after, &[]);
                 self.b.switch_to_block(after);
-                let unlock =
-                    (self.c.module).declare_func_in_func(self.c.rt.escape_unlock, self.b.func);
+                let unlock = (self.c.module)
+                    .declare_func_in_func(self.c.rt.func(RtFn::EscapeUnlock), self.b.func);
                 self.b.ins().call(unlock, &[]);
                 self.unwind()?;
             }

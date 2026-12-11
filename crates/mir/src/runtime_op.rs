@@ -1,97 +1,170 @@
-//! The names of the runtime's operations: which one each built-in function of the prelude
-//! stands for, so that the runtimes written in Rust (the MIR interpreter's and `moddil-rt`'s)
-//! and the back ends that call them agree.
+//! The runtime's operations: which one each built-in function of the prelude stands for, so
+//! that the MIR interpreter, which does them itself, and the back ends, which call `moddil-rt`
+//! for them, agree on what there is.
 
-use moddil_sema::{Src, Ty};
+use moddil_sema::{Container, Src, Ty};
 
-/// The runtime's operation a built-in function of the prelude stands for, as the runtimes
-/// written in Rust name it (the MIR interpreter's tasks and `moddil-rt`'s): the `core` mod's `os`
-/// module (`os.1`), and the tasks, scopes and channels (`task.sched.1`).
-pub fn runtime_op(items: &moddil_sema::ItemTree, f: u32) -> Option<&'static str> {
+/// A group of operations: each one's name, and the built-in function of the prelude that
+/// stands for it, a free function or (`in`) a method of a type.
+macro_rules! ops {
+    (
+        $(#[$doc:meta])*
+        $ty:ident { $($v:ident = $name:literal $(in $owner:literal)?,)* }
+    ) => {
+        $(#[$doc])*
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+        pub enum $ty {
+            $(
+                #[doc = concat!("The prelude's `", $($owner, "::",)? $name, "`.")]
+                $v,
+            )*
+        }
+
+        impl $ty {
+            /// Every one, with the type whose method stands for it (none for a free function)
+            /// and the function's name.
+            pub const DECLARED: &'static [($ty, &'static str, &'static str)] =
+                &[$(($ty::$v, ops!(@owner $($owner)?), $name),)*];
+
+            /// The one that method `name` of the type named `owner` (a free function if `""`)
+            /// stands for.
+            fn declared_as(owner: &str, name: &str) -> Option<$ty> {
+                match (owner, name) {
+                    $((ops!(@owner $($owner)?), $name) => Some($ty::$v),)*
+                    _ => None,
+                }
+            }
+        }
+    };
+    (@owner) => { "" };
+    (@owner $owner:literal) => { $owner };
+}
+
+ops! {
+    /// An operation of the `core` mod's `os` module (`os.1`).
+    OsOp {
+        ArgCount = "arg_count",
+        ArgLen = "arg_len",
+        ArgCopy = "arg_copy",
+        WriteStderr = "write_stderr",
+        TaskTreeLen = "task_tree_len",
+        TaskTreeCopy = "task_tree_copy",
+        Random = "random",
+        WallClock = "wall_clock",
+        Listen = "listen",
+        Incoming = "incoming",
+        Connect = "connect",
+        Arrivals = "arrivals",
+        Take = "take",
+        Send = "send",
+        WebCrypto = "web_crypto",
+        Close = "close",
+        Signals = "signals",
+        FileOpen = "file_open",
+        FileRead = "file_read",
+        FileWrite = "file_write",
+        FileClose = "file_close",
+        FileSize = "file_size",
+        FileRemove = "file_remove",
+        FileRename = "file_rename",
+        DirCreate = "dir_create",
+        DirList = "dir_list",
+    }
+}
+
+ops! {
+    /// An operation on the allocators (`alloc.with.1`) and the loggers (`obs.log.2`) in scope,
+    /// on the ranges allocators own (`alloc.claim.1`), or on memory itself.
+    AllocOp {
+        Push = "__alloc_push",
+        PushNone = "__alloc_push_none",
+        Pop = "__alloc_pop",
+        Top = "__alloc_top",
+        RangeAdd = "__range_add",
+        RangeRemove = "__range_remove",
+        RangeOwner = "__range_owner",
+        RangeOwn = "__range_own",
+        LoggerPush = "__logger_push",
+        LoggerPop = "__logger_pop",
+        LoggerTop = "__logger_top",
+        RawAlloc = "__raw_alloc",
+        RawFree = "__raw_free",
+        RawMove = "__raw_move",
+    }
+}
+
+ops! {
+    /// An operation of a `catch` arm: on the errors suppressed with the one it catches, and on
+    /// that one's notes (`err.suppressed.1`).
+    CatchOp {
+        Begin = "__catch_begin",
+        End = "__catch_end",
+        SuppressedCount = "__suppressed_count",
+        SuppressedAt = "__suppressed_at",
+        NoteCount = "__note_count",
+        NoteAt = "__note_at",
+    }
+}
+
+ops! {
+    /// An operation of the scheduler: on the runtime a program installs and its executors, and
+    /// on tasks, scopes and channels (`task.sched.1`).
+    TaskOp {
+        InstallRuntime = "__install_runtime",
+        Parallel = "__parallel",
+        HashSeed = "__hash_seed",
+        ExecutorOfTask = "__executor_of_task",
+        ExecutorNew = "__executor_new",
+        TaskId = "__task_id",
+        YieldNow = "yield_now",
+        StopRequested = "stop_requested",
+        Park = "__park",
+        Unpark = "__unpark",
+        ScopeOpen = "__scope_open",
+        ScopeRun = "__scope_run",
+        Spawn = "spawn" in "Scope",
+        Stop = "stop" in "Scope",
+        Join = "join" in "Task",
+        Channel = "channel",
+        Timer = "__timer",
+        Send = "send" in "Sender",
+        Clone = "clone" in "Sender",
+        Recv = "recv" in "Receiver",
+        Select = "__select",
+    }
+}
+
+/// An operation of the runtime that a built-in function of the prelude stands for.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum RuntimeOp {
+    /// Of the `os` module.
+    Os(OsOp),
+    /// On allocators, loggers and memory.
+    Alloc(AllocOp),
+    /// Of a `catch` arm.
+    Catch(CatchOp),
+    /// Of the scheduler.
+    Task(TaskOp),
+}
+
+/// The runtime's operation that built-in function `f` of the prelude stands for, if it is one.
+pub fn runtime_op(items: &moddil_sema::ItemTree, f: u32) -> Option<RuntimeOp> {
     let sig = &items.fns[f as usize];
     if sig.src != Src::Prelude || !sig.intrinsic {
         return None;
     }
+    let name = sig.name.as_str();
     if items.modules[sig.module as usize].path == ["os"] {
-        return Some(match sig.name.as_str() {
-            "arg_count" => "os_arg_count",
-            "arg_len" => "os_arg_len",
-            "arg_copy" => "os_arg_copy",
-            "write_stderr" => "os_write_stderr",
-            "task_tree_len" => "os_task_tree_len",
-            "task_tree_copy" => "os_task_tree_copy",
-            "random" => "os_random",
-            "wall_clock" => "os_wall_clock",
-            "listen" => "os_listen",
-            "incoming" => "os_incoming",
-            "connect" => "os_connect",
-            "arrivals" => "os_arrivals",
-            "take" => "os_take",
-            "send" => "os_send",
-            "web_crypto" => "os_web_crypto",
-            "close" => "os_close",
-            "signals" => "os_signals",
-            "file_open" => "os_file_open",
-            "file_read" => "os_file_read",
-            "file_write" => "os_file_write",
-            "file_close" => "os_file_close",
-            "file_size" => "os_file_size",
-            "file_remove" => "os_file_remove",
-            "file_rename" => "os_file_rename",
-            "dir_create" => "os_dir_create",
-            "dir_list" => "os_dir_list",
-            _ => return None,
-        });
+        return OsOp::declared_as("", name).map(RuntimeOp::Os);
     }
     let owner = match sig.container {
-        moddil_sema::Container::Impl(k) => match &items.impls[k as usize].self_ty {
+        Container::Impl(k) => match &items.impls[k as usize].self_ty {
             Ty::Adt(a, ..) => items.adts[*a as usize].name.as_str(),
             _ => return None,
         },
         _ => "",
     };
-    Some(match (owner, sig.name.as_str()) {
-        ("", "yield_now") => "yield_now",
-        ("", "__task_id") => "task_id",
-        ("", "__park") => "park",
-        ("", "__install_runtime") => "install_runtime",
-        ("", "__parallel") => "parallel",
-        ("", "__hash_seed") => "hash_seed",
-        ("", "__alloc_push") => "alloc_push",
-        ("", "__alloc_pop") => "alloc_pop",
-        ("", "__alloc_push_none") => "alloc_push_none",
-        ("", "__alloc_top") => "alloc_top",
-        ("", "__range_add") => "range_add",
-        ("", "__range_remove") => "range_remove",
-        ("", "__range_owner") => "range_owner",
-        ("", "__range_own") => "range_own",
-        ("", "__logger_push") => "logger_push",
-        ("", "__catch_begin") => "catch_begin",
-        ("", "__catch_end") => "catch_end",
-        ("", "__suppressed_count") => "suppressed_count",
-        ("", "__suppressed_at") => "suppressed_at",
-        ("", "__note_count") => "note_count",
-        ("", "__note_at") => "note_at",
-        ("", "__logger_pop") => "logger_pop",
-        ("", "__logger_top") => "logger_top",
-        ("", "__raw_alloc") => "raw_alloc",
-        ("", "__raw_free") => "raw_free",
-        ("", "__raw_move") => "raw_move",
-        ("", "__executor_of_task") => "executor_of_task",
-        ("", "__executor_new") => "executor_new",
-        ("", "__unpark") => "unpark",
-        ("", "stop_requested") => "stop_requested",
-        ("", "__scope_open") => "__scope_open",
-        ("", "__scope_run") => "__scope_run",
-        ("", "channel") => "channel",
-        ("", "__timer") => "timer",
-        ("", "__select") => "__select",
-        ("Scope", "spawn") => "spawn",
-        ("Scope", "stop") => "stop",
-        ("Task", "join") => "join",
-        ("Sender", "send") => "send",
-        ("Sender", "clone") => "clone",
-        ("Receiver", "recv") => "recv",
-        _ => return None,
-    })
+    None.or_else(|| AllocOp::declared_as(owner, name).map(RuntimeOp::Alloc))
+        .or_else(|| CatchOp::declared_as(owner, name).map(RuntimeOp::Catch))
+        .or_else(|| TaskOp::declared_as(owner, name).map(RuntimeOp::Task))
 }

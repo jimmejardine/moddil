@@ -4,6 +4,7 @@ use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use cranelift_module::{DataDescription, Module};
 use moddil_mir::{Const, Operand};
+use moddil_rt::RtFn;
 use moddil_sema::{Callee, Num, Ty};
 
 use super::call::Run;
@@ -205,7 +206,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         let begin = self
             .c
             .module
-            .declare_func_in_func(self.c.rt.static_begin, self.b.func);
+            .declare_func_in_func(self.c.rt.func(RtFn::StaticBegin), self.b.func);
         let call = self.b.ins().call(begin, &[base]);
         let mine = self.b.inst_results(call)[0];
         self.b.ins().brif(mine, compute, &[], join, &[]);
@@ -216,7 +217,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         let end = self
             .c
             .module
-            .declare_func_in_func(self.c.rt.static_end, self.b.func);
+            .declare_func_in_func(self.c.rt.func(RtFn::StaticEnd), self.b.func);
         self.b.ins().call(end, &[base]);
         self.b.ins().jump(join, &[]);
         self.b.seal_block(claim);

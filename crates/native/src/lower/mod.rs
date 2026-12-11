@@ -28,6 +28,7 @@ mod declare;
 mod entry;
 mod frozen;
 mod header;
+mod rt;
 mod vtable;
 
 use std::collections::HashMap;
@@ -44,6 +45,7 @@ pub(crate) use abi::{clif_type, word_num};
 pub(crate) use build::build;
 pub(crate) use compile::{compile, compile_library, compile_object, files_of, isa};
 pub(crate) use header::header;
+use rt::Rt;
 
 /// What a site is.
 #[derive(Clone, Debug)]
@@ -84,138 +86,6 @@ pub const ERROR_VALUE: u32 = 8;
 
 /// How many words a vtable starts with before its methods.
 pub(crate) const VTABLE_HEADER: usize = 4;
-
-/// The runtime functions the code calls.
-struct Rt {
-    trap: FuncId,
-    trap_tracked: FuncId,
-    observe: FuncId,
-    enter: FuncId,
-    leave: FuncId,
-    fmod: FuncId,
-    fmodf: FuncId,
-    /// An `i128` division, remainder or overflow check, which Cranelift cannot compile for
-    /// every target: the low and high words of its result (`moddil_rt::num::wide`).
-    i128_lo: FuncId,
-    i128_hi: FuncId,
-    float_fn: FuncId,
-    float_fn_f32: FuncId,
-    char_at_byte: FuncId,
-    float_bits: FuncId,
-    /// The 16-bit floats' parsing, and their values as `f64`s and back (`moddil_rt::half`).
-    half_bits: FuncId,
-    half_to_f64: FuncId,
-    half_from_f64: FuncId,
-    is_between: FuncId,
-    str_cmp: FuncId,
-    char_is: FuncId,
-    alloc: FuncId,
-    free: FuncId,
-    realloc: FuncId,
-    memmove: FuncId,
-    fail_at: FuncId,
-    trace: FuncId,
-    suppressed: FuncId,
-    escape_lock: FuncId,
-    escape_unlock: FuncId,
-    static_begin: FuncId,
-    static_end: FuncId,
-    convert: FuncId,
-    text: FuncId,
-    log: FuncId,
-    trapped: FuncId,
-    task: HashMap<&'static str, FuncId>,
-    /// The running task's number, which code that may run on several threads reads with one
-    /// load (`moddil_rt::RUNNING`); a one-thread build calls `task_id` instead.
-    running: Option<DataId>,
-    /// In code that may run on several threads, the word set when the running task is to give
-    /// way (`moddil_rt::PREEMPT`), and the call that does.
-    preempt: Option<(DataId, FuncId)>,
-}
-
-/// The runtime's task functions: each one's name, parameters and result.
-const TASK_FNS: &[(&str, &[char], Option<char>)] = &[
-    ("scope_open", &['b', 'w'], Some('w')),
-    ("spawn", &['w', 'p', 'w'], Some('w')),
-    ("executor_of_task", &[], Some('w')),
-    (
-        "executor_new",
-        &['w', 'w', 'w', 'w', 'w', 'b', 'w'],
-        Some('w'),
-    ),
-    ("scope_run", &['w', 'p', 'p', 'p', 's', 'b'], Some('b')),
-    ("stop", &['w'], None),
-    ("join", &['w', 'p', 'p', 's', 'b'], Some('b')),
-    ("detach", &['w'], Some('b')),
-    ("yield_now", &['s', 'b'], Some('b')),
-    ("task_id", &[], Some('w')),
-    ("install_runtime", &['w', 'w'], None),
-    ("parallel", &[], Some('b')),
-    ("hash_seed", &[], Some('w')),
-    ("alloc_push", &['w', 'w'], None),
-    ("alloc_pop", &[], None),
-    ("alloc_top", &['p'], None),
-    ("range_add", &['w', 'w', 'w', 'w'], None),
-    ("range_remove", &['w'], None),
-    ("range_owner", &['w', 'p'], None),
-    ("range_own", &['w', 'w', 'w'], None),
-    ("logger_push", &['w', 'w'], None),
-    ("logger_pop", &[], None),
-    ("logger_top", &['p'], None),
-    ("catch_begin", &[], None),
-    ("catch_end", &[], None),
-    ("suppressed_count", &['p'], Some('w')),
-    ("suppressed_at", &['w', 'p'], None),
-    ("note_count", &['p'], Some('w')),
-    ("note_at", &['w', 'p'], None),
-    ("park", &['p', 'w', 's', 'b'], Some('b')),
-    ("unpark", &['p', 'w'], Some('w')),
-    ("stop_requested", &['s', 'b'], Some('b')),
-    ("channel", &['w'], Some('w')),
-    ("timer", &['w'], Some('w')),
-    ("os_arg_count", &[], Some('w')),
-    ("os_arg_len", &['w'], Some('w')),
-    ("os_arg_copy", &['w', 'p', 'w'], None),
-    ("os_task_tree_len", &[], Some('w')),
-    ("os_task_tree_copy", &['p', 'w'], None),
-    ("os_write_stderr", &['p', 'w'], None),
-    ("os_random", &[], Some('w')),
-    ("os_wall_clock", &[], Some('w')),
-    ("os_listen", &['w'], Some('w')),
-    ("os_connect", &['p', 'w', 'w'], Some('w')),
-    ("os_channel", &['w', 'w'], Some('w')),
-    ("os_take", &['w', 'p', 'w'], Some('w')),
-    ("os_send", &['w', 'p', 'w'], Some('b')),
-    (
-        "os_web_crypto",
-        &['w', 'p', 'w', 'p', 'w', 'p', 'w', 'p', 'w'],
-        Some('w'),
-    ),
-    ("os_close", &['w'], None),
-    ("os_file_open", &['p', 'w', 'w'], Some('w')),
-    ("os_file_read", &['w', 'p', 'w'], Some('w')),
-    ("os_file_write", &['w', 'p', 'w'], Some('w')),
-    ("os_file_close", &['w'], Some('w')),
-    ("os_file_path", &['w', 'p', 'w'], Some('w')),
-    ("os_file_rename", &['p', 'w', 'p', 'w'], Some('w')),
-    ("os_dir_list", &['p', 'w', 'p', 'w'], Some('w')),
-    (
-        "gpu_dispatch",
-        &['p', 'w', 'p', 'w', 'w', 'w', 'w', 'w', 'p', 'w', 'w'],
-        Some('w'),
-    ),
-    ("gpu_frame", &['p'], None),
-    ("gpu_show", &['p', 'w', 'w', 'w'], None),
-    ("clone_sender", &['w'], None),
-    ("drop_sender", &['w'], None),
-    ("drop_receiver", &['w', 'p'], Some('b')),
-    ("send", &['w', 'p', 'w', 'p', 's', 'b'], Some('b')),
-    ("recv", &['w', 'p', 's', 'b'], Some('b')),
-    ("select", &['w', 'p', 's', 'b'], Some('w')),
-    ("recv_now", &['w', 'p'], Some('b')),
-    ("send_now", &['w', 'p', 'w', 'p', 's', 'b'], Some('b')),
-    ("join_now", &['w', 'p', 'p'], Some('b')),
-];
 
 /// A function instance: a function (or a closure's body) and its (concrete) type arguments.
 type Instance = (Item, Vec<Ty>);

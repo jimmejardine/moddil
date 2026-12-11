@@ -47,6 +47,24 @@ fn dump_for(text: &str, target: Option<moddil_syntax::target::Target>) -> String
 /// A program's diagnostics leave the prelude's bodies out (`moddil_sema::reported_owners`): they
 /// are the same in every program, and are checked here. The functions listed do not pass yet
 /// (`specs/roadmap.md`, P101); nothing is to be added to them.
+/// The functions [`runtime_op`]'s tables name are the prelude's: each operation is one that a
+/// built-in function of the prelude stands for.
+#[test]
+fn each_runtime_operation_is_a_built_in_function_of_the_prelude() {
+    let db = Database::default();
+    let program = Program::single(&db, "t.moddil".to_string(), String::new());
+    let items = moddil_sema::item_tree(&db, program);
+    let found: std::collections::HashSet<RuntimeOp> = (0..items.fns.len() as u32)
+        .filter_map(|f| runtime_op(items, f))
+        .collect();
+    let all = (OsOp::DECLARED.iter().map(|d| RuntimeOp::Os(d.0)))
+        .chain(AllocOp::DECLARED.iter().map(|d| RuntimeOp::Alloc(d.0)))
+        .chain(CatchOp::DECLARED.iter().map(|d| RuntimeOp::Catch(d.0)))
+        .chain(TaskOp::DECLARED.iter().map(|d| RuntimeOp::Task(d.0)));
+    let missing: Vec<RuntimeOp> = all.filter(|op| !found.contains(op)).collect();
+    assert!(missing.is_empty(), "not in the prelude: {missing:?}");
+}
+
 #[test]
 fn the_prelude_passes_the_ownership_checks() {
     const KNOWN: &[(&str, &str)] = &[

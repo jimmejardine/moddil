@@ -6,6 +6,7 @@ use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use cranelift_module::{FuncId, Module};
 use moddil_mir::{Operand, Place, TrapClass};
+use moddil_rt::RtFn;
 use moddil_sema::{Callee, Ty};
 use moddil_syntax::TextRange;
 
@@ -369,7 +370,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         let enter = self
             .c
             .module
-            .declare_func_in_func(self.c.rt.enter, self.b.func);
+            .declare_func_in_func(self.c.rt.func(RtFn::Enter), self.b.func);
         let e = self.b.ins().call(enter, &[site, tracked]);
         let deep = self.b.inst_results(e)[0];
         let call_block = self.b.create_block();
@@ -393,7 +394,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         let leave = self
             .c
             .module
-            .declare_func_in_func(self.c.rt.leave, self.b.func);
+            .declare_func_in_func(self.c.rt.func(RtFn::Leave), self.b.func);
         self.b.ins().call(leave, &[]);
         let ok = self.b.create_block();
         let trapped = self.b.create_block();

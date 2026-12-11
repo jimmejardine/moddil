@@ -4,6 +4,7 @@ use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use cranelift_module::Module;
 use moddil_mir::TrapClass;
+use moddil_rt::RtFn;
 use moddil_syntax::TextRange;
 
 use super::Lower;
@@ -35,9 +36,9 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         let site = self.site(Site::Trap(class, file, range));
         // A broken precondition is the caller's, wherever it is checked.
         let rt = if self.tracked || class == TrapClass::Precondition {
-            self.c.rt.trap_tracked
+            self.c.rt.func(RtFn::TrapTracked)
         } else {
-            self.c.rt.trap
+            self.c.rt.func(RtFn::Trap)
         };
         let f = self.c.module.declare_func_in_func(rt, self.b.func);
         let call = self.b.ins().call(f, &[site]);

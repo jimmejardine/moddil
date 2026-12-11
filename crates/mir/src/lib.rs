@@ -31,7 +31,7 @@ pub use moddil_rt::half;
 pub use moddil_rt::num::{float_f32, float_f64};
 pub use ownership::{borrowck, diagnostics, has_errors};
 pub use reach::{reached_c, reaches_c};
-pub use runtime_op::runtime_op;
+pub use runtime_op::{AllocOp, CatchOp, OsOp, RuntimeOp, TaskOp, runtime_op};
 pub use trap::TrapClass;
 
 /// A local: `_0` is the return value, `_1` to `_n` the arguments, then named locals and

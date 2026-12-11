@@ -4,6 +4,7 @@ use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use cranelift_module::Module;
 use moddil_mir::{Operand, TrapClass};
+use moddil_rt::RtFn;
 use moddil_sema::Ty;
 use moddil_syntax::TextRange;
 
@@ -18,7 +19,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             let p = self.prelude_call("__heap_alloc", &[size, align])?;
             return p.ok_or_else(|| "`__heap_alloc` without a result".to_string());
         }
-        Ok(self.rt_call(self.c.rt.alloc, &[size, align]))
+        Ok(self.rt_call(self.c.rt.func(RtFn::Alloc), &[size, align]))
     }
 
     /// Frees a `Buf`'s storage, to the allocator it came from (`alloc.keep.1`).
@@ -35,7 +36,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         let f = self
             .c
             .module
-            .declare_func_in_func(self.c.rt.free, self.b.func);
+            .declare_func_in_func(self.c.rt.func(RtFn::Free), self.b.func);
         self.b.ins().call(f, &[p, size, align]);
         Ok(())
     }
@@ -52,7 +53,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             let q = self.prelude_call("__heap_realloc", &[p, old, new, align])?;
             return q.ok_or_else(|| "`__heap_realloc` without a result".to_string());
         }
-        Ok(self.rt_call(self.c.rt.realloc, &[p, old, new, align]))
+        Ok(self.rt_call(self.c.rt.func(RtFn::Realloc), &[p, old, new, align]))
     }
 
     /// A `Buf`'s built-in function (`text.string.inline.1`'s storage): its address, length and
@@ -110,7 +111,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let f = self
                     .c
                     .module
-                    .declare_func_in_func(self.c.rt.memmove, self.b.func);
+                    .declare_func_in_func(self.c.rt.func(RtFn::Memmove), self.b.func);
                 self.b.ins().call(f, &[p, src, bytes]);
             }
             self.b.ins().store(flags, p, a, 0);
@@ -137,7 +138,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             let f = self
                 .c
                 .module
-                .declare_func_in_func(self.c.rt.memmove, self.b.func);
+                .declare_func_in_func(self.c.rt.func(RtFn::Memmove), self.b.func);
             self.b.ins().call(f, &[a, p, bytes]);
             let size = self.b.ins().imul_imm_s(cap, i64::from(stride));
             let al = self.b.ins().iconst(types::I64, i64::from(align));
@@ -203,7 +204,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     let f = self
                         .c
                         .module
-                        .declare_func_in_func(self.c.rt.memmove, self.b.func);
+                        .declare_func_in_func(self.c.rt.func(RtFn::Memmove), self.b.func);
                     self.b.ins().call(f, &[to, from, bytes]);
                     (i, &args[2])
                 };
@@ -257,7 +258,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let f = self
                     .c
                     .module
-                    .declare_func_in_func(self.c.rt.memmove, self.b.func);
+                    .declare_func_in_func(self.c.rt.func(RtFn::Memmove), self.b.func);
                 self.b.ins().call(f, &[at, from, bytes]);
                 let n1 = self.b.ins().iadd_imm_s(n, -1);
                 self.store_len(n1, b, w);
@@ -278,7 +279,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let f = self
                     .c
                     .module
-                    .declare_func_in_func(self.c.rt.memmove, self.b.func);
+                    .declare_func_in_func(self.c.rt.func(RtFn::Memmove), self.b.func);
                 let sz = stride_v(self);
                 self.b.ins().call(f, &[x, y, sz]);
                 self.copy(y, tmp, stride);

@@ -5,20 +5,15 @@ use std::sync::Arc;
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use cranelift_module::Module;
-use moddil_mir::{Const, Operand, Place, Rvalue, TrapClass};
-use moddil_sema::{ItemTree, Ty};
+use moddil_mir::{AllocOp, CatchOp, Const, Operand, Place, RuntimeOp, Rvalue, TaskOp, TrapClass};
+use moddil_rt::RtFn;
+use moddil_sema::Ty;
 use moddil_syntax::TextRange;
 
 use super::call::Run;
 use super::{Lower, PlaceRef, Val};
 use crate::layout::{Layout, Shape};
 use crate::lower::{ERROR_VALUE, Site};
-
-/// The scheduler's operation that built-in function `f` of the prelude is, if it is one (as
-/// the interpreter's `task_native`).
-pub(super) fn task_op(items: &ItemTree, f: u32) -> Option<&'static str> {
-    moddil_mir::runtime_op(items, f)
-}
 
 /// The error a task operation's failure is, written into the buffer before its error edge
 /// takes it: the runtime's own (already there), `Closed`, or (if the flag holds) `Trapped`.
@@ -32,9 +27,9 @@ enum Before {
 impl<M: Module> Lower<'_, '_, '_, M> {
     // ----- tasks -----------------------------------------------------------------------------
 
-    /// Calls the runtime's task function `name` with `args`: its result, if it has one.
-    pub(super) fn task_call(&mut self, name: &str, args: &[ir::Value]) -> Option<ir::Value> {
-        let f = self.c.rt.task[name];
+    /// Calls the runtime's function `f` with `args`: its result, if it has one.
+    pub(super) fn task_call(&mut self, f: RtFn, args: &[ir::Value]) -> Option<ir::Value> {
+        let f = self.c.rt.func(f);
         let f = self.c.module.declare_func_in_func(f, self.b.func);
         let call = self.b.ins().call(f, args);
         self.b.inst_results(call).first().copied()
@@ -144,7 +139,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         let flags = ir::MemFlagsData::trusted();
         let size = self.b.ins().iconst(types::I64, i64::from(l.size));
         let align = self.b.ins().iconst(types::I64, i64::from(l.align.max(1)));
-        let captures = self.rt_call(self.c.rt.alloc, &[size, align]);
+        let captures = self.rt_call(self.c.rt.func(RtFn::Alloc), &[size, align]);
         if let Val::Mem(a) = self.operand(f)? {
             self.copy(captures, a, l.size);
         }
@@ -262,7 +257,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 niche: None,
             });
             let which = self.b.ins().iconst(types::I32, which as i64);
-            let p = self.rt_call(self.c.rt.trapped, &[which, len]);
+            let p = self.rt_call(self.c.rt.func(RtFn::Trapped), &[which, len]);
             let n = self.b.ins().load(types::I64, flags, len, 0);
             let w = self.wide(p, n);
             let at = self.offset(buf, ERROR_VALUE + off);
@@ -286,17 +281,19 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             .load(types::I64, ir::MemFlagsData::trusted(), addr, 0);
         match self.c.items.adts[*a as usize].name.as_str() {
             "Task" => {
-                let st = self.task_call("detach", &[id]).expect("a status");
+                let st = self.task_call(RtFn::Detach, &[id]).expect("a status");
                 self.passed_on(st)?;
             }
             "Sender" => {
-                self.task_call("drop_sender", &[id]);
+                self.task_call(RtFn::DropSender, &[id]);
             }
             // What the channel holds is dropped (`task.channel.2`).
             "Receiver" => {
                 let t = args.first().cloned().ok_or("a receiver without its type")?;
                 let d = self.drop_fn(&t)?;
-                let st = self.task_call("drop_receiver", &[id, d]).expect("a status");
+                let st = self
+                    .task_call(RtFn::DropReceiver, &[id, d])
+                    .expect("a status");
                 self.passed_on(st)?;
             }
             _ => return Err(format!("the built-in destructor of `{ty}`")),
@@ -304,10 +301,152 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         Ok(())
     }
 
-    /// The scheduler's operation `op` (`task.scope.1`), its result written to `d`.
-    pub(super) fn task(
+    /// The runtime's operation `op`, its result written to `d`.
+    pub(super) fn runtime_op(
         &mut self,
-        op: &str,
+        op: RuntimeOp,
+        targs: &[Ty],
+        args: &[Operand],
+        d: &PlaceRef,
+        range: TextRange,
+        catch: &Option<(Place, moddil_mir::BlockId)>,
+    ) -> Result<(), String> {
+        match op {
+            RuntimeOp::Os(op) => self.os(op, args, d),
+            RuntimeOp::Alloc(op) => self.alloc_op(op, args, d),
+            RuntimeOp::Catch(op) => self.catch_op(op, args, d),
+            RuntimeOp::Task(op) => self.task(op, targs, args, d, range, catch),
+        }
+    }
+
+    /// The two words of the `&dyn Alloc` or `&dyn Logger` that `o` is, as numbers: its data
+    /// and its vtable.
+    fn dyn_words(&mut self, o: &Operand) -> Result<[ir::Value; 2], String> {
+        let Val::Mem(w) = self.operand(o)? else {
+            return Err("an allocator not as a `&dyn Alloc`".to_string());
+        };
+        let wb = self.wb();
+        let data = self.load_word(w, 0);
+        let vt = self.load_word(w, wb);
+        Ok([self.int_of(data), self.int_of(vt)])
+    }
+
+    /// The operation `op` on the allocators (`alloc.with.1`) and loggers (`obs.log.2`) in
+    /// scope, on the ranges allocators own (`alloc.claim.1`), or on memory, its result written
+    /// to `d`.
+    fn alloc_op(&mut self, op: AllocOp, args: &[Operand], d: &PlaceRef) -> Result<(), String> {
+        match op {
+            AllocOp::Push | AllocOp::LoggerPush => {
+                let f = match op {
+                    AllocOp::Push => RtFn::AllocPush,
+                    _ => RtFn::LoggerPush,
+                };
+                let [data, vt] = self.dyn_words(&args[0])?;
+                self.task_call(f, &[data, vt]);
+            }
+            AllocOp::PushNone => {
+                let zero = self.b.ins().iconst(types::I64, 0);
+                self.task_call(RtFn::AllocPush, &[zero, zero]);
+            }
+            AllocOp::Pop => {
+                self.task_call(RtFn::AllocPop, &[]);
+            }
+            AllocOp::LoggerPop => {
+                self.task_call(RtFn::LoggerPop, &[]);
+            }
+            AllocOp::Top | AllocOp::LoggerTop => {
+                let f = match op {
+                    AllocOp::Top => RtFn::AllocTop,
+                    _ => RtFn::LoggerTop,
+                };
+                let a = self.addr_of(d)?;
+                self.task_call(f, &[a]);
+            }
+            AllocOp::RangeAdd => {
+                let p = self.range_start(&args[0])?;
+                let len = self.value(&args[1])?;
+                let [data, vt] = self.dyn_words(&args[2])?;
+                self.task_call(RtFn::RangeAdd, &[p, len, data, vt]);
+            }
+            AllocOp::RangeRemove => {
+                let p = self.range_start(&args[0])?;
+                self.task_call(RtFn::RangeRemove, &[p]);
+            }
+            AllocOp::RangeOwner => {
+                let p = self.range_start(&args[0])?;
+                let a = self.addr_of(d)?;
+                self.task_call(RtFn::RangeOwner, &[p, a]);
+            }
+            AllocOp::RangeOwn => {
+                let p = self.range_start(&args[0])?;
+                let [data, vt] = self.dyn_words(&args[1])?;
+                self.task_call(RtFn::RangeOwn, &[p, data, vt]);
+            }
+            AllocOp::RawAlloc => {
+                let size = self.value(&args[0])?;
+                let align = self.value(&args[1])?;
+                let p = self.rt_call(self.c.rt.func(RtFn::Alloc), &[size, align]);
+                return self.write(d, Val::Scalar(p));
+            }
+            AllocOp::RawFree => {
+                let p = self.value(&args[0])?;
+                let size = self.value(&args[1])?;
+                let align = self.value(&args[2])?;
+                self.task_call(RtFn::Free, &[p, size, align]);
+            }
+            AllocOp::RawMove => {
+                let dst = self.value(&args[0])?;
+                let src = self.value(&args[1])?;
+                let n = self.value(&args[2])?;
+                self.task_call(RtFn::Memmove, &[dst, src, n]);
+            }
+        }
+        Ok(())
+    }
+
+    /// The address a range of an allocator's starts at, `o`, as a number.
+    fn range_start(&mut self, o: &Operand) -> Result<ir::Value, String> {
+        let p = self.value(o)?;
+        Ok(self.int_of(p))
+    }
+
+    /// A `catch` arm's operation `op` (`err.suppressed.1`), its result written to `d`.
+    fn catch_op(&mut self, op: CatchOp, args: &[Operand], d: &PlaceRef) -> Result<(), String> {
+        match op {
+            CatchOp::Begin => {
+                self.task_call(RtFn::CatchBegin, &[]);
+                Ok(())
+            }
+            CatchOp::End => {
+                self.task_call(RtFn::CatchEnd, &[]);
+                Ok(())
+            }
+            CatchOp::SuppressedCount | CatchOp::NoteCount => {
+                let f = match op {
+                    CatchOp::SuppressedCount => RtFn::SuppressedCount,
+                    _ => RtFn::NoteCount,
+                };
+                let of = self.value(&args[0])?;
+                let n = self.task_call(f, &[of]).expect("a count");
+                self.write(d, Val::Scalar(n))
+            }
+            CatchOp::SuppressedAt | CatchOp::NoteAt => {
+                let f = match op {
+                    CatchOp::SuppressedAt => RtFn::SuppressedAt,
+                    _ => RtFn::NoteAt,
+                };
+                let i = self.value(&args[0])?;
+                let a = self.addr_of(d)?;
+                self.task_call(f, &[i, a]);
+                Ok(())
+            }
+        }
+    }
+
+    /// The scheduler's operation `op` (`task.scope.1`), its result written to `d`.
+    fn task(
+        &mut self,
+        op: TaskOp,
         targs: &[Ty],
         args: &[Operand],
         d: &PlaceRef,
@@ -316,158 +455,57 @@ impl<M: Module> Lower<'_, '_, '_, M> {
     ) -> Result<(), String> {
         let flags = ir::MemFlagsData::trusted();
         let ptr = self.ptr();
-        if op.starts_with("os_") {
-            return self.os(op, args, d);
-        }
         match op {
-            "install_runtime" => {
+            TaskOp::InstallRuntime => {
                 let seed = self.value(&args[0])?;
                 let workers = self.value(&args[1])?;
-                self.task_call("install_runtime", &[seed, workers]);
+                self.task_call(RtFn::InstallRuntime, &[seed, workers]);
                 Ok(())
             }
-            "parallel" => {
-                let p = self.task_call(op, &[]).expect("whether");
+            TaskOp::Parallel => {
+                let p = self.task_call(RtFn::Parallel, &[]).expect("whether");
                 self.write(d, Val::Scalar(p))
             }
-            "hash_seed" => {
-                let s = self.task_call(op, &[]).expect("a seed");
+            TaskOp::HashSeed => {
+                let s = self.task_call(RtFn::HashSeed, &[]).expect("a seed");
                 self.write(d, Val::Scalar(s))
             }
-            // The allocator in scope (`alloc.with.1`): a `&dyn Alloc` is two words.
-            // The loggers in scope (`obs.log.2`) as the allocators: a `&dyn Logger` is two words.
-            "alloc_push" | "logger_push" => {
-                let Val::Mem(w) = self.operand(&args[0])? else {
-                    return Err("an allocator not as a `&dyn Alloc`".to_string());
-                };
-                let wb = self.wb();
-                let data = self.load_word(w, 0);
-                let data = self.int_of(data);
-                let vt = self.load_word(w, wb);
-                let vt = self.int_of(vt);
-                self.task_call(op, &[data, vt]);
-                Ok(())
-            }
-            // The `catch` arms' suppressed errors (`err.suppressed.1`) too.
-            "alloc_pop" | "logger_pop" | "catch_begin" | "catch_end" => {
-                self.task_call(op, &[]);
-                Ok(())
-            }
-            "alloc_push_none" => {
-                let zero = self.b.ins().iconst(types::I64, 0);
-                self.task_call("alloc_push", &[zero, zero]);
-                Ok(())
-            }
-            "alloc_top" | "logger_top" => {
-                let a = self.addr_of(d)?;
-                self.task_call(op, &[a]);
-                Ok(())
-            }
-            // The ranges allocators own (`alloc.claim.1`): an address, a length, and a
-            // `&dyn Alloc`'s two words.
-            "range_add" | "range_remove" | "range_owner" | "range_own" => {
-                let p = self.value(&args[0])?;
-                let p = self.int_of(p);
-                let owner = |this: &mut Self, o: &Operand| -> Result<[ir::Value; 2], String> {
-                    let Val::Mem(w) = this.operand(o)? else {
-                        return Err("an allocator not as a `&dyn Alloc`".to_string());
-                    };
-                    let wb = this.wb();
-                    let data = this.load_word(w, 0);
-                    let vt = this.load_word(w, wb);
-                    Ok([this.int_of(data), this.int_of(vt)])
-                };
-                match op {
-                    "range_add" => {
-                        let len = self.value(&args[1])?;
-                        let [data, vt] = owner(self, &args[2])?;
-                        self.task_call(op, &[p, len, data, vt]);
-                    }
-                    "range_remove" => {
-                        self.task_call(op, &[p]);
-                    }
-                    "range_owner" => {
-                        let a = self.addr_of(d)?;
-                        self.task_call(op, &[p, a]);
-                    }
-                    _ => {
-                        let [data, vt] = owner(self, &args[1])?;
-                        self.task_call(op, &[p, data, vt]);
-                    }
-                }
-                Ok(())
-            }
-            "suppressed_count" | "note_count" => {
-                let of = self.value(&args[0])?;
-                let n = self.task_call(op, &[of]).expect("a count");
-                self.write(d, Val::Scalar(n))
-            }
-            "suppressed_at" | "note_at" => {
-                let i = self.value(&args[0])?;
-                let a = self.addr_of(d)?;
-                self.task_call(op, &[i, a]);
-                Ok(())
-            }
-            "raw_alloc" => {
-                let size = self.value(&args[0])?;
-                let align = self.value(&args[1])?;
-                let p = self.rt_call(self.c.rt.alloc, &[size, align]);
-                self.write(d, Val::Scalar(p))
-            }
-            "raw_free" => {
-                let p = self.value(&args[0])?;
-                let size = self.value(&args[1])?;
-                let align = self.value(&args[2])?;
-                let f = self
-                    .c
-                    .module
-                    .declare_func_in_func(self.c.rt.free, self.b.func);
-                self.b.ins().call(f, &[p, size, align]);
-                Ok(())
-            }
-            "raw_move" => {
-                let dst = self.value(&args[0])?;
-                let src = self.value(&args[1])?;
-                let n = self.value(&args[2])?;
-                let f = self
-                    .c
-                    .module
-                    .declare_func_in_func(self.c.rt.memmove, self.b.func);
-                self.b.ins().call(f, &[dst, src, n]);
-                Ok(())
-            }
-            "task_id" => {
-                let t = match self.c.rt.running {
+            TaskOp::TaskId => {
+                let t = match self.c.rt.running() {
                     Some(data) => {
                         let gv = self.c.module.declare_data_in_func(data, self.b.func);
                         let at = self.b.ins().symbol_value(ptr, gv);
                         self.b.ins().atomic_load(types::I64, flags, at)
                     }
-                    None => self.task_call("task_id", &[]).expect("a task's number"),
+                    None => self.task_call(RtFn::TaskId, &[]).expect("a task's number"),
                 };
                 self.write(d, Val::Scalar(t))
             }
-            "executor_of_task" => {
-                let e = self.task_call(op, &[]).expect("an executor");
+            TaskOp::ExecutorOfTask => {
+                let e = self
+                    .task_call(RtFn::ExecutorOfTask, &[])
+                    .expect("an executor");
                 self.write(d, Val::Scalar(e))
             }
-            "executor_new" => {
+            TaskOp::ExecutorNew => {
                 let vals = args
                     .iter()
                     .map(|a| self.value(a))
                     .collect::<Result<Vec<_>, _>>()?;
-                let e = self.task_call(op, &vals).expect("an executor");
+                let e = self
+                    .task_call(RtFn::ExecutorNew, &vals)
+                    .expect("an executor");
                 self.write(d, Val::Scalar(e))
             }
-            "__scope_open" => {
+            TaskOp::ScopeOpen => {
                 let isolated = self.value(&args[0])?;
                 let on = self.value(&args[1])?;
                 let s = self
-                    .task_call("scope_open", &[isolated, on])
+                    .task_call(RtFn::ScopeOpen, &[isolated, on])
                     .expect("a scope");
                 self.write(d, Val::Scalar(s))
             }
-            "__scope_run" => {
+            TaskOp::ScopeRun => {
                 let sty = self.operand_ty(&args[0])?;
                 let scope = self.operand(&args[0])?;
                 let Val::Scalar(sp) = scope else {
@@ -479,7 +517,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let buf = self.error_buffer(catch)?;
                 let (site, tracked) = self.task_site(range);
                 let st = self
-                    .task_call("scope_run", &[id, spec, out, buf, site, tracked])
+                    .task_call(RtFn::ScopeRun, &[id, spec, out, buf, site, tracked])
                     .expect("a status");
                 // 4: an isolated scope that trapped fails with `Trapped`.
                 let trapped = self.b.create_block();
@@ -500,7 +538,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 self.task_status(st2, catch, buf, Before::Trapped(built))?;
                 self.result_into(d, out)
             }
-            "spawn" => {
+            TaskOp::Spawn => {
                 let sty = self.operand_ty(&args[0])?;
                 let scope = self.operand(&args[0])?;
                 let id = self.handle_id(scope, &sty)?;
@@ -512,19 +550,21 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     Val::Mem(a) => self.b.ins().load(types::I64, flags, a, 0),
                     _ => return Err("an executor not as a number".to_string()),
                 };
-                let t = self.task_call("spawn", &[id, spec, on]).expect("a task");
+                let t = self
+                    .task_call(RtFn::Spawn, &[id, spec, on])
+                    .expect("a task");
                 let a = self.addr_of(d)?;
                 self.b.ins().store(flags, t, a, 0);
                 Ok(())
             }
-            "stop" => {
+            TaskOp::Stop => {
                 let sty = self.operand_ty(&args[0])?;
                 let scope = self.operand(&args[0])?;
                 let id = self.handle_id(scope, &sty)?;
-                self.task_call("stop", &[id]);
+                self.task_call(RtFn::Stop, &[id]);
                 Ok(())
             }
-            "join" => {
+            TaskOp::Join => {
                 let tty = self.operand_ty(&args[0])?;
                 let task = self.operand(&args[0])?;
                 let id = self.handle_id(task, &tty)?;
@@ -532,48 +572,52 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let buf = self.error_buffer(catch)?;
                 let (site, tracked) = self.task_site(range);
                 let st = self
-                    .task_call("join", &[id, out, buf, site, tracked])
+                    .task_call(RtFn::Join, &[id, out, buf, site, tracked])
                     .expect("a status");
                 self.task_status(st, catch, buf, Before::Nothing)?;
                 self.result_into(d, out)
             }
-            "yield_now" | "stop_requested" => {
+            TaskOp::YieldNow | TaskOp::StopRequested => {
+                let f = match op {
+                    TaskOp::YieldNow => RtFn::YieldNow,
+                    _ => RtFn::StopRequested,
+                };
                 let (site, tracked) = self.task_site(range);
-                let st = self.task_call(op, &[site, tracked]).expect("a status");
+                let st = self.task_call(f, &[site, tracked]).expect("a status");
                 let null = self.b.ins().iconst(ptr, 0);
                 self.task_status(st, catch, null, Before::Nothing)
             }
             // A sync cell's wait (`task.park.1`).
-            "park" => {
+            TaskOp::Park => {
                 let p = self.value(&args[0])?;
                 let expected = self.value(&args[1])?;
                 let (site, tracked) = self.task_site(range);
                 let st = self
-                    .task_call("park", &[p, expected, site, tracked])
+                    .task_call(RtFn::Park, &[p, expected, site, tracked])
                     .expect("a status");
                 let null = self.b.ins().iconst(ptr, 0);
                 self.task_status(st, catch, null, Before::Nothing)
             }
-            "unpark" => {
+            TaskOp::Unpark => {
                 let p = self.value(&args[0])?;
                 let n = self.value(&args[1])?;
-                let woken = self.task_call("unpark", &[p, n]).expect("a count");
+                let woken = self.task_call(RtFn::Unpark, &[p, n]).expect("a count");
                 self.write(d, Val::Scalar(woken))
             }
             // A timer's channel (`task.timer.1`): its id is the `Receiver`'s.
-            "timer" => {
+            TaskOp::Timer => {
                 let n = self.value(&args[0])?;
-                let c = self.task_call("timer", &[n]).expect("a channel");
+                let c = self.task_call(RtFn::Timer, &[n]).expect("a channel");
                 let a = self.addr_of(d)?;
                 self.b.ins().store(flags, c, a, 0);
                 Ok(())
             }
-            "channel" => {
+            TaskOp::Channel => {
                 let n = self.value(&args[0])?;
                 let zero = self.b.ins().iconst(types::I64, 0);
                 let ok = self.b.ins().icmp(IntCC::SignedGreaterThanOrEqual, n, zero);
                 self.check(ok, TrapClass::CapacityExceeded, range)?;
-                let c = self.task_call("channel", &[n]).expect("a channel");
+                let c = self.task_call(RtFn::Channel, &[n]).expect("a channel");
                 let a = self.addr_of(d)?;
                 let l = self.layout(&d.ty)?;
                 if let Shape::Fields(fs) = &l.shape {
@@ -583,16 +627,16 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 }
                 Ok(())
             }
-            "clone" => {
+            TaskOp::Clone => {
                 let sty = self.operand_ty(&args[0])?;
                 let sender = self.operand(&args[0])?;
                 let id = self.handle_id(sender, &sty)?;
-                self.task_call("clone_sender", &[id]);
+                self.task_call(RtFn::CloneSender, &[id]);
                 let a = self.addr_of(d)?;
                 self.b.ins().store(flags, id, a, 0);
                 Ok(())
             }
-            "send" => {
+            TaskOp::Send => {
                 let sty = self.operand_ty(&args[0])?;
                 let sender = self.operand(&args[0])?;
                 let id = self.handle_id(sender, &sty)?;
@@ -607,21 +651,21 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let buf = self.error_buffer(catch)?;
                 let (site, tracked) = self.task_site(range);
                 let st = self
-                    .task_call("send", &[id, tmp, n, drop, site, tracked])
+                    .task_call(RtFn::Send, &[id, tmp, n, drop, site, tracked])
                     .expect("a status");
                 self.task_status(st, catch, buf, Before::Closed)
             }
-            "recv" => {
+            TaskOp::Recv => {
                 let rty = self.operand_ty(&args[0])?;
                 let receiver = self.operand(&args[0])?;
                 let id = self.handle_id(receiver, &rty)?;
                 let (site, tracked) = self.task_site(range);
                 self.receive(d, |lw, out| {
-                    lw.task_call("recv", &[id, out, site, tracked])
+                    lw.task_call(RtFn::Recv, &[id, out, site, tracked])
                         .expect("a status")
                 })
             }
-            _ => self.select(args, d, range),
+            TaskOp::Select => self.select(args, d, range),
         }
     }
 
@@ -768,7 +812,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         let count = self.b.ins().iconst(types::I64, i64::from(n));
         let (site, tracked) = self.task_site(range);
         let chosen = self
-            .task_call("select", &[count, ops, site, tracked])
+            .task_call(RtFn::Select, &[count, ops, site, tracked])
             .expect("an index");
         // -1: a trap; -3: unwind.
         let ok = self.b.create_block();
@@ -799,7 +843,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             match a.kind {
                 0 => {
                     self.receive(&result, |lw, out| {
-                        lw.task_call("recv_now", &[id, out]).expect("a status")
+                        lw.task_call(RtFn::RecvNow, &[id, out]).expect("a status")
                     })?;
                     self.set_init(&a.result);
                 }
@@ -813,7 +857,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     let drop = self.drop_fn(&pr.ty)?;
                     let (site, tracked) = self.task_site(range);
                     let st = self
-                        .task_call("send_now", &[id, at, size, drop, site, tracked])
+                        .task_call(RtFn::SendNow, &[id, at, size, drop, site, tracked])
                         .expect("a status");
                     self.set_flag(&p, false);
                     // 2: closed; 1 or 3: a trap, or unwinding, while it waited for its
@@ -853,7 +897,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                         niche: None,
                     });
                     let st = self
-                        .task_call("join_now", &[id, out, buf])
+                        .task_call(RtFn::JoinNow, &[id, out, buf])
                         .expect("a status");
                     let done = self.b.create_block();
                     let not = self.b.create_block();

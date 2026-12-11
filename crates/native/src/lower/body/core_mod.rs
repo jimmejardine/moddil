@@ -3,7 +3,8 @@
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use cranelift_module::Module;
-use moddil_mir::{Operand, TrapClass};
+use moddil_mir::{Operand, OsOp, TrapClass};
+use moddil_rt::RtFn;
 use moddil_sema::{Src, Ty};
 
 use super::call::Run;
@@ -189,7 +190,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let mode = self.value(&args[7])?;
                 let r = self
                     .task_call(
-                        "gpu_dispatch",
+                        RtFn::GpuDispatch,
                         &[
                             sp,
                             sn,
@@ -249,12 +250,12 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                 let (p, n) = self.text(&args[0])?;
                 let width = self.value(&args[1])?;
                 let height = self.value(&args[2])?;
-                self.task_call("gpu_show", &[p, n, width, height]);
+                self.task_call(RtFn::GpuShow, &[p, n, width, height]);
                 Ok(())
             }
             "frame" => {
                 let (p, _) = self.text(&args[0])?;
-                self.task_call("gpu_frame", &[p]);
+                self.task_call(RtFn::GpuFrame, &[p]);
                 Ok(())
             }
             _ => Err(format!("the built-in function `gpu::{name}`")),
@@ -262,117 +263,144 @@ impl<M: Module> Lower<'_, '_, '_, M> {
     }
 
     /// A call of the `core` mod's `os` module, `op`, into `d` (`os.1`): the runtime's function
-    /// of the same name, with each `&str` and `&[u8]` as its address and length.
-    pub(super) fn os(&mut self, op: &str, args: &[Operand], d: &PlaceRef) -> Result<(), String> {
+    /// for it, with each `&str` and `&[u8]` as its address and length.
+    pub(super) fn os(&mut self, op: OsOp, args: &[Operand], d: &PlaceRef) -> Result<(), String> {
         let flags = ir::MemFlagsData::trusted();
+        let f = os_fn(op);
         // A channel the OS feeds: its id is the `Receiver`'s.
         let channel = |this: &mut Self, kind: i64, id: ir::Value| -> Result<(), String> {
             let k = this.b.ins().iconst(types::I64, kind);
-            let c = this.task_call("os_channel", &[k, id]).expect("a channel");
+            let c = this.task_call(f, &[k, id]).expect("a channel");
             let a = this.addr_of(d)?;
             this.b.ins().store(flags, c, a, 0);
             Ok(())
         };
         match op {
-            "os_arg_count" | "os_random" | "os_wall_clock" | "os_task_tree_len" => {
-                let r = self.task_call(op, &[]).expect("a number");
+            OsOp::ArgCount | OsOp::Random | OsOp::WallClock | OsOp::TaskTreeLen => {
+                let r = self.task_call(f, &[]).expect("a number");
                 self.write(d, Val::Scalar(r))
             }
-            "os_arg_len" | "os_listen" | "os_file_close" => {
+            OsOp::ArgLen | OsOp::Listen | OsOp::FileClose => {
                 let x = self.value(&args[0])?;
-                let r = self.task_call(op, &[x]).expect("a number");
+                let r = self.task_call(f, &[x]).expect("a number");
                 self.write(d, Val::Scalar(r))
             }
-            "os_arg_copy" => {
+            OsOp::ArgCopy => {
                 let i = self.value(&args[0])?;
                 let (p, n) = self.text(&args[1])?;
-                self.task_call(op, &[i, p, n]);
+                self.task_call(f, &[i, p, n]);
                 Ok(())
             }
-            "os_write_stderr" | "os_task_tree_copy" => {
+            OsOp::WriteStderr | OsOp::TaskTreeCopy => {
                 let (p, n) = self.text(&args[0])?;
-                self.task_call(op, &[p, n]);
+                self.task_call(f, &[p, n]);
                 Ok(())
             }
-            "os_connect" => {
+            OsOp::Connect => {
                 let (p, n) = self.text(&args[0])?;
                 let port = self.value(&args[1])?;
-                let r = self.task_call(op, &[p, n, port]).expect("a handle");
+                let r = self.task_call(f, &[p, n, port]).expect("a handle");
                 self.write(d, Val::Scalar(r))
             }
-            "os_take" => {
+            OsOp::Take => {
                 let conn = self.value(&args[0])?;
                 let (p, n) = self.text(&args[1])?;
-                let r = self.task_call(op, &[conn, p, n]).expect("a count");
+                let r = self.task_call(f, &[conn, p, n]).expect("a count");
                 self.write(d, Val::Scalar(r))
             }
-            "os_send" => {
+            OsOp::Send => {
                 let conn = self.value(&args[0])?;
                 let (p, n) = self.text(&args[1])?;
-                let r = self.task_call(op, &[conn, p, n]).expect("a flag");
+                let r = self.task_call(f, &[conn, p, n]).expect("a flag");
                 self.write(d, Val::Scalar(r))
             }
-            "os_web_crypto" => {
+            OsOp::WebCrypto => {
                 let code = self.value(&args[0])?;
                 let (ap, an) = self.text(&args[1])?;
                 let (bp, bn) = self.text(&args[2])?;
                 let (cp, cn) = self.text(&args[3])?;
                 let (op_, on) = self.text(&args[4])?;
                 let r = self
-                    .task_call(op, &[code, ap, an, bp, bn, cp, cn, op_, on])
+                    .task_call(f, &[code, ap, an, bp, bn, cp, cn, op_, on])
                     .expect("a count");
                 self.write(d, Val::Scalar(r))
             }
-            "os_close" => {
+            OsOp::Close => {
                 let x = self.value(&args[0])?;
-                self.task_call(op, &[x]);
+                self.task_call(f, &[x]);
                 Ok(())
             }
             // The file system (`os.file.1`).
-            "os_file_open" => {
+            OsOp::FileOpen => {
                 let (p, n) = self.text(&args[0])?;
                 let mode = self.value(&args[1])?;
-                let r = self.task_call(op, &[p, n, mode]).expect("a number");
+                let r = self.task_call(f, &[p, n, mode]).expect("a number");
                 self.write(d, Val::Scalar(r))
             }
-            "os_file_read" | "os_file_write" => {
+            OsOp::FileRead | OsOp::FileWrite => {
                 let file = self.value(&args[0])?;
                 let (p, n) = self.text(&args[1])?;
-                let r = self.task_call(op, &[file, p, n]).expect("a number");
+                let r = self.task_call(f, &[file, p, n]).expect("a number");
                 self.write(d, Val::Scalar(r))
             }
-            "os_file_size" | "os_file_remove" | "os_dir_create" => {
+            OsOp::FileSize | OsOp::FileRemove | OsOp::DirCreate => {
                 let what = match op {
-                    "os_file_size" => 0,
-                    "os_file_remove" => 1,
+                    OsOp::FileSize => 0,
+                    OsOp::FileRemove => 1,
                     _ => 2,
                 };
                 let what = self.b.ins().iconst(types::I64, what);
                 let (p, n) = self.text(&args[0])?;
-                let r = self
-                    .task_call("os_file_path", &[what, p, n])
-                    .expect("a number");
+                let r = self.task_call(f, &[what, p, n]).expect("a number");
                 self.write(d, Val::Scalar(r))
             }
-            "os_file_rename" | "os_dir_list" => {
+            OsOp::FileRename | OsOp::DirList => {
                 let (p, n) = self.text(&args[0])?;
                 let (q, m) = self.text(&args[1])?;
-                let r = self.task_call(op, &[p, n, q, m]).expect("a number");
+                let r = self.task_call(f, &[p, n, q, m]).expect("a number");
                 self.write(d, Val::Scalar(r))
             }
-            "os_incoming" => {
+            OsOp::Incoming => {
                 let x = self.value(&args[0])?;
                 channel(self, 0, x)
             }
-            "os_arrivals" => {
+            OsOp::Arrivals => {
                 let x = self.value(&args[0])?;
                 channel(self, 1, x)
             }
-            "os_signals" => {
+            OsOp::Signals => {
                 let zero = self.b.ins().iconst(types::I64, 0);
                 channel(self, 2, zero)
             }
-            _ => Err(format!("the `os` function `{op}`")),
         }
+    }
+}
+
+/// The runtime's function for `op`: its own, or one it shares (a channel the OS feeds, what is
+/// asked of a path).
+fn os_fn(op: OsOp) -> RtFn {
+    match op {
+        OsOp::ArgCount => RtFn::OsArgCount,
+        OsOp::ArgLen => RtFn::OsArgLen,
+        OsOp::ArgCopy => RtFn::OsArgCopy,
+        OsOp::WriteStderr => RtFn::OsWriteStderr,
+        OsOp::TaskTreeLen => RtFn::OsTaskTreeLen,
+        OsOp::TaskTreeCopy => RtFn::OsTaskTreeCopy,
+        OsOp::Random => RtFn::OsRandom,
+        OsOp::WallClock => RtFn::OsWallClock,
+        OsOp::Listen => RtFn::OsListen,
+        OsOp::Connect => RtFn::OsConnect,
+        OsOp::Incoming | OsOp::Arrivals | OsOp::Signals => RtFn::OsChannel,
+        OsOp::Take => RtFn::OsTake,
+        OsOp::Send => RtFn::OsSend,
+        OsOp::WebCrypto => RtFn::OsWebCrypto,
+        OsOp::Close => RtFn::OsClose,
+        OsOp::FileOpen => RtFn::OsFileOpen,
+        OsOp::FileRead => RtFn::OsFileRead,
+        OsOp::FileWrite => RtFn::OsFileWrite,
+        OsOp::FileClose => RtFn::OsFileClose,
+        OsOp::FileSize | OsOp::FileRemove | OsOp::DirCreate => RtFn::OsFilePath,
+        OsOp::FileRename => RtFn::OsFileRename,
+        OsOp::DirList => RtFn::OsDirList,
     }
 }

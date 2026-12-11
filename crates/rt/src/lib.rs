@@ -34,6 +34,7 @@ mod sched;
 pub mod sites;
 #[cfg(not(target_arch = "wasm32"))]
 mod sleepers;
+mod symbols;
 mod turns;
 
 #[cfg(target_arch = "wasm32")]
@@ -52,6 +53,7 @@ pub use run::{
     os_file_open, os_file_path, os_file_read, os_file_rename, os_file_write, os_listen, os_random,
     os_send, os_take, os_wall_clock, os_web_crypto, os_write_stderr, trapped,
 };
+pub use symbols::{Abi, RtData, RtFn, symbols};
 
 /// How many calls deep a run may go, the frame it starts in included: as the MIR interpreter's
 /// limit (`moddil_interp::MAX_DEPTH`).
@@ -184,7 +186,6 @@ pub unsafe extern "C" fn trace(site: u32, step: u8, note: *const u8, n: u64) {
 /// # Safety
 ///
 /// `data` is memory [`alloc`] gave, holding the error; `table` is such a table, or null.
-#[cfg(not(target_arch = "wasm32"))]
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_suppressed")]
 pub unsafe extern "C" fn suppressed(
@@ -195,25 +196,6 @@ pub unsafe extern "C" fn suppressed(
     table: *const usize,
 ) {
     run::suppress(run::Kept::new(data, size, align, glue, table));
-}
-
-/// As native code's, its drop glue a slot of the program's table (0 for none).
-///
-/// # Safety
-///
-/// As native code's.
-#[cfg(target_arch = "wasm32")]
-#[allow(unsafe_code)]
-#[unsafe(export_name = "moddil_rt_suppressed")]
-pub unsafe extern "C" fn suppressed(data: *mut u8, size: u64, align: u64, glue: u32, table: u32) {
-    let glue = baton::drop_of(glue);
-    run::suppress(run::Kept::new(
-        data,
-        size,
-        align,
-        glue,
-        table as usize as *const usize,
-    ));
 }
 
 /// `__catch_begin`: a `catch` arm begins, taking the suppressed errors of the error it catches
@@ -640,142 +622,6 @@ pub unsafe extern "C" fn memmove(dst: *mut u8, src: *const u8, n: u64) {
     unsafe {
         std::ptr::copy(src, dst, n as usize);
     }
-}
-
-/// Every function native code calls, by the name it is exported as: what a JIT binds, and what
-/// a built program links against.
-pub fn symbols() -> Vec<(&'static str, *const u8)> {
-    vec![
-        ("moddil_rt_trap", trap as *const u8),
-        // A Moddil function given C as a function pointer starts and traps as an export does
-        // (`type.fnptr.1`).
-        ("moddil_rt_export_begin", export_begin as *const u8),
-        ("moddil_rt_export_trapped", export_trapped as *const u8),
-        ("moddil_rt_callback_trapped", callback_trapped as *const u8),
-        ("moddil_trapped", trapped as *const u8),
-        ("moddil_rt_trap_tracked", trap_tracked as *const u8),
-        ("moddil_rt_fail_at", fail_at as *const u8),
-        ("moddil_rt_trace", trace as *const u8),
-        ("moddil_rt_suppressed", suppressed as *const u8),
-        ("moddil_rt_catch_begin", catch_begin as *const u8),
-        ("moddil_rt_catch_end", catch_end as *const u8),
-        ("moddil_rt_suppressed_count", suppressed_count as *const u8),
-        ("moddil_rt_suppressed_at", suppressed_at as *const u8),
-        ("moddil_rt_note_count", note_count as *const u8),
-        ("moddil_rt_note_at", note_at as *const u8),
-        ("moddil_rt_escape_lock", escape_lock as *const u8),
-        ("moddil_rt_escape_unlock", escape_unlock as *const u8),
-        ("moddil_rt_observe", observe as *const u8),
-        ("moddil_rt_enter", enter as *const u8),
-        ("moddil_rt_leave", leave as *const u8),
-        ("moddil_rt_fmod", fmod as *const u8),
-        ("moddil_rt_fmodf", fmodf as *const u8),
-        ("moddil_rt_i128_lo", i128_lo as *const u8),
-        ("moddil_rt_i128_hi", i128_hi as *const u8),
-        ("moddil_rt_float_fn", float_fn as *const u8),
-        ("moddil_rt_float_fn_f32", float_fn_f32 as *const u8),
-        ("moddil_rt_char_at_byte", char_at_byte as *const u8),
-        ("moddil_rt_float_bits", float_bits as *const u8),
-        ("moddil_rt_half_bits", half_bits as *const u8),
-        ("moddil_rt_half_to_f64", half_to_f64 as *const u8),
-        ("moddil_rt_half_from_f64", half_from_f64 as *const u8),
-        ("moddil_rt_is_between", is_between as *const u8),
-        ("moddil_rt_str_cmp", str_cmp as *const u8),
-        ("moddil_rt_char_is", char_is as *const u8),
-        ("moddil_rt_alloc", alloc as *const u8),
-        ("moddil_rt_free", free as *const u8),
-        ("moddil_rt_realloc", realloc as *const u8),
-        ("moddil_rt_memmove", memmove as *const u8),
-        ("moddil_rt_static_begin", static_begin as *const u8),
-        ("moddil_rt_static_end", static_end as *const u8),
-        ("moddil_rt_convert", host::convert as *const u8),
-        ("moddil_rt_text", host::text as *const u8),
-        ("moddil_rt_log", host::log as *const u8),
-        ("moddil_rt_trapped", host::trapped as *const u8),
-        ("moddil_rt_scope_open", scope_open as *const u8),
-        ("moddil_rt_spawn", spawn as *const u8),
-        ("moddil_rt_scope_run", scope_run as *const u8),
-        ("moddil_rt_stop", stop as *const u8),
-        ("moddil_rt_join", join as *const u8),
-        ("moddil_rt_detach", detach as *const u8),
-        ("moddil_rt_yield_now", yield_now as *const u8),
-        ("moddil_rt_task_id", task_id as *const u8),
-        (
-            "moddil_rt_install_runtime",
-            run::install_runtime as *const u8,
-        ),
-        (
-            "moddil_rt_executor_of_task",
-            run::executor_of_task as *const u8,
-        ),
-        ("moddil_rt_executor_new", run::executor_new as *const u8),
-        ("moddil_rt_parallel", run::parallel as *const u8),
-        ("moddil_rt_hash_seed", hash::hash_seed as *const u8),
-        ("moddil_rt_alloc_push", allocs::alloc_push as *const u8),
-        ("moddil_rt_alloc_pop", allocs::alloc_pop as *const u8),
-        ("moddil_rt_alloc_top", allocs::alloc_top as *const u8),
-        ("moddil_rt_range_add", allocs::range_add as *const u8),
-        ("moddil_rt_range_remove", allocs::range_remove as *const u8),
-        ("moddil_rt_range_owner", allocs::range_owner as *const u8),
-        ("moddil_rt_range_own", allocs::range_own as *const u8),
-        ("moddil_rt_logger_push", allocs::logger_push as *const u8),
-        ("moddil_rt_logger_pop", allocs::logger_pop as *const u8),
-        ("moddil_rt_logger_top", allocs::logger_top as *const u8),
-        ("moddil_rt_park", park as *const u8),
-        ("moddil_rt_safe_point", run::safe_point as *const u8),
-        (
-            "moddil_rt_preempt",
-            std::ptr::addr_of!(run::PREEMPT).cast::<u8>(),
-        ),
-        ("moddil_rt_unpark", unpark as *const u8),
-        (
-            "moddil_rt_task",
-            std::ptr::addr_of!(run::RUNNING).cast::<u8>(),
-        ),
-        ("moddil_rt_stop_requested", stop_requested as *const u8),
-        ("moddil_rt_channel", channel as *const u8),
-        ("moddil_rt_timer", timer as *const u8),
-        ("moddil_rt_os_arg_count", os_arg_count as *const u8),
-        ("moddil_rt_os_arg_len", os_arg_len as *const u8),
-        ("moddil_rt_os_arg_copy", os_arg_copy as *const u8),
-        (
-            "moddil_rt_os_task_tree_len",
-            run::os_task_tree_len as *const u8,
-        ),
-        (
-            "moddil_rt_os_task_tree_copy",
-            run::os_task_tree_copy as *const u8,
-        ),
-        ("moddil_rt_os_write_stderr", os_write_stderr as *const u8),
-        ("moddil_rt_os_random", os_random as *const u8),
-        ("moddil_rt_os_wall_clock", os_wall_clock as *const u8),
-        ("moddil_rt_gpu_dispatch", gpu_dispatch as *const u8),
-        ("moddil_rt_gpu_frame", gpu_frame as *const u8),
-        ("moddil_rt_gpu_show", gpu_show as *const u8),
-        ("moddil_rt_os_listen", os_listen as *const u8),
-        ("moddil_rt_os_connect", os_connect as *const u8),
-        ("moddil_rt_os_channel", os_channel as *const u8),
-        ("moddil_rt_os_take", os_take as *const u8),
-        ("moddil_rt_os_send", os_send as *const u8),
-        ("moddil_rt_os_web_crypto", os_web_crypto as *const u8),
-        ("moddil_rt_os_close", os_close as *const u8),
-        ("moddil_rt_os_file_open", os_file_open as *const u8),
-        ("moddil_rt_os_file_read", os_file_read as *const u8),
-        ("moddil_rt_os_file_write", os_file_write as *const u8),
-        ("moddil_rt_os_file_close", os_file_close as *const u8),
-        ("moddil_rt_os_file_path", os_file_path as *const u8),
-        ("moddil_rt_os_file_rename", os_file_rename as *const u8),
-        ("moddil_rt_os_dir_list", os_dir_list as *const u8),
-        ("moddil_rt_clone_sender", clone_sender as *const u8),
-        ("moddil_rt_drop_sender", drop_sender as *const u8),
-        ("moddil_rt_drop_receiver", drop_receiver as *const u8),
-        ("moddil_rt_send", send as *const u8),
-        ("moddil_rt_recv", recv as *const u8),
-        ("moddil_rt_select", select as *const u8),
-        ("moddil_rt_recv_now", recv_now as *const u8),
-        ("moddil_rt_send_now", send_now as *const u8),
-        ("moddil_rt_join_now", join_now as *const u8),
-    ]
 }
 
 /// Takes what this thread's runs have recorded since the last time, leaving it as a new run's.

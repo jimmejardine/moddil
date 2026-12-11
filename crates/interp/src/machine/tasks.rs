@@ -2,7 +2,7 @@
 //! by the [`Scheduler`](crate::sched::Scheduler); suspending and resuming tasks; and unwinding
 //! one that is cancelled or traps in an isolated scope (`task.cancel.1`, `task.isolate.1`).
 
-use moddil_mir::TrapClass;
+use moddil_mir::{OsOp, RuntimeOp, TaskOp, TrapClass};
 use moddil_sema::{Container, Item, Ty};
 use moddil_syntax::TextRange;
 
@@ -69,9 +69,28 @@ enum Attempt {
     Escaped,
 }
 
+/// What the machine does itself for a built-in function of the prelude.
+#[derive(Clone, Copy)]
+pub(super) enum Native {
+    /// A function of the `core` mod's `gpu` module (`gpu.1`).
+    Gpu(GpuOp),
+    /// One of the runtime's operations.
+    Runtime(RuntimeOp),
+}
+
+/// A function of the `core` mod's `gpu` module that the machine answers.
+#[derive(Clone, Copy)]
+pub(super) enum GpuOp {
+    Source,
+    Bytes,
+    Dispatch,
+    Frame,
+    Show,
+}
+
 impl Machine<'_> {
-    /// The scheduler's operation that function `f` of the prelude is, if it is one.
-    pub(super) fn task_native(&self, f: u32) -> Option<&'static str> {
+    /// What the machine does itself for function `f` of the prelude, if it is such a one.
+    pub(super) fn task_native(&self, f: u32) -> Option<Native> {
         let items = self.dispatch.items();
         let sig = &items.fns[f as usize];
         if !sig.intrinsic {
@@ -79,17 +98,17 @@ impl Machine<'_> {
         }
         // The `core` mod's `gpu` module (`gpu.1`): no GPU here.
         if items.modules[sig.module as usize].path == ["gpu"] {
-            return Some(match sig.name.as_str() {
-                "source" => "gpu_source",
-                "bytes" => "gpu_bytes",
-                "dispatch" => "gpu_dispatch",
-                "frame" => "gpu_frame",
-                "show" => "gpu_show",
+            return Some(Native::Gpu(match sig.name.as_str() {
+                "source" => GpuOp::Source,
+                "bytes" => GpuOp::Bytes,
+                "dispatch" => GpuOp::Dispatch,
+                "frame" => GpuOp::Frame,
+                "show" => GpuOp::Show,
                 _ => return None,
-            });
+            }));
         }
-        // The `os` module and the tasks, scopes and channels: as native code names them.
-        moddil_mir::runtime_op(items, f)
+        // The `os` module, the allocators, and the tasks, scopes and channels.
+        moddil_mir::runtime_op(items, f).map(Native::Runtime)
     }
 
     /// A destructor the scheduler runs: of a `Task` (given up without a `join`), a `Sender` or
@@ -126,35 +145,48 @@ impl Machine<'_> {
         }
     }
 
-    /// A call of one of the scheduler's operations, `name`, with type arguments `args`, on
-    /// `values`; its result goes where `ret` says, now or once the task resumes.
+    /// A call of `op`, with type arguments `args`, on `values`; its result goes where `ret`
+    /// says, now or once the task resumes.
     pub(super) fn task_call(
         &mut self,
-        name: &str,
+        op: Native,
         args: &[Ty],
         values: &[Value],
         ret: Ret,
         range: TextRange,
     ) -> Option<Stop> {
         let me = self.stack.current();
-        if let Some(v) = self.alloc_op(name, values) {
-            return self.deliver(ret, Ok(v));
-        }
-        if let Some(v) = self.catch_op(name, values) {
-            return self.deliver(ret, Ok(v));
-        }
-        let pending = match name {
-            "task_id" => return self.deliver(ret, Ok(Value::Int(me as i64))),
+        let op = match op {
+            Native::Gpu(op) => {
+                let v = self.gpu_call(op, values);
+                return self.deliver(ret, Ok(v));
+            }
+            Native::Runtime(RuntimeOp::Os(op)) => {
+                let v = self.os_call(op, values);
+                return self.deliver(ret, Ok(v));
+            }
+            Native::Runtime(RuntimeOp::Alloc(op)) => {
+                let v = self.alloc_op(op, values);
+                return self.deliver(ret, Ok(v));
+            }
+            Native::Runtime(RuntimeOp::Catch(op)) => {
+                let v = self.catch_op(op, values);
+                return self.deliver(ret, Ok(v));
+            }
+            Native::Runtime(RuntimeOp::Task(op)) => op,
+        };
+        let pending = match op {
+            TaskOp::TaskId => return self.deliver(ret, Ok(Value::Int(me as i64))),
             // The interpreter runs one task at a time: a parallel runtime's tasks run in one of
             // the orders they may (`task.runtime.1`).
-            "parallel" => return self.deliver(ret, Ok(Value::Bool(false))),
-            "hash_seed" => {
+            TaskOp::Parallel => return self.deliver(ret, Ok(Value::Bool(false))),
+            TaskOp::HashSeed => {
                 let s = *self
                     .hash_seed
                     .get_or_insert_with(|| moddil_os::random() as u64 & !(1 << 63));
                 return self.deliver(ret, Ok(Value::Int(s as i64)));
             }
-            "install_runtime" => {
+            TaskOp::InstallRuntime => {
                 self.sched.set_seed(values[0].as_int() as u64);
                 // The deterministic runtime's seed is its hash seed too (`coll.hash.2`).
                 if values[1].as_int() == 0 {
@@ -162,11 +194,11 @@ impl Machine<'_> {
                 }
                 return self.deliver(ret, Ok(Value::Unit));
             }
-            "executor_of_task" => {
+            TaskOp::ExecutorOfTask => {
                 let e = self.sched.executor(me);
                 return self.deliver(ret, Ok(Value::Int(e)));
             }
-            "executor_new" => {
+            TaskOp::ExecutorNew => {
                 let w = |i: usize| values[i].as_int();
                 let e = self.sched.new_executor(crate::sched::Executor {
                     kind: w(0),
@@ -178,7 +210,7 @@ impl Machine<'_> {
                 });
                 return self.deliver(ret, Ok(Value::Int(e)));
             }
-            "__scope_open" => {
+            TaskOp::ScopeOpen => {
                 let on = values[1].as_int();
                 let s = self
                     .sched
@@ -186,7 +218,7 @@ impl Machine<'_> {
                 return self.deliver(ret, Ok(Value::Int(s as i64)));
             }
             // The body runs at once, as the scope's first task (`task.scope.1`).
-            "__scope_run" => {
+            TaskOp::ScopeRun => {
                 let s = id_of(&self.stack.deref(&values[0]));
                 let t = self.start_task(&args[0], &values[1], vec![values[0].clone()]);
                 let n = self.sched.spawn(s, true, None);
@@ -197,7 +229,7 @@ impl Machine<'_> {
                 self.stack.switch(t);
                 return None;
             }
-            "spawn" => {
+            TaskOp::Spawn => {
                 let s = id_of(&self.stack.deref(&values[0]));
                 let t = self.start_task(&args[0], &values[1], Vec::new());
                 let n = self.sched.spawn(s, false, None);
@@ -210,11 +242,11 @@ impl Machine<'_> {
                 let task = self.natives.handle("Task", t);
                 return self.deliver(ret, Ok(task));
             }
-            "stop" => {
+            TaskOp::Stop => {
                 self.sched.stop(id_of(&self.stack.deref(&values[0])));
                 return self.deliver(ret, Ok(Value::Unit));
             }
-            "channel" => {
+            TaskOp::Channel => {
                 let n = values[0].as_int();
                 if n < 0 {
                     let t = self.trap(TrapClass::CapacityExceeded, Some(range), Vec::new());
@@ -227,27 +259,19 @@ impl Machine<'_> {
                 ]);
                 return self.deliver(ret, Ok(pair));
             }
-            name if name.starts_with("gpu_") => {
-                let v = self.gpu_call(name, values);
-                return self.deliver(ret, Ok(v));
-            }
-            name if name.starts_with("os_") => {
-                let v = self.os_call(name, values);
-                return self.deliver(ret, Ok(v));
-            }
-            "timer" => {
+            TaskOp::Timer => {
                 let c = self.sched.timer(values[0].as_int());
                 let rx = self.natives.handle("Receiver", c);
                 return self.deliver(ret, Ok(rx));
             }
-            "clone" => {
+            TaskOp::Clone => {
                 let c = id_of(&self.stack.deref(&values[0]));
                 self.sched.clone_sender(c);
                 let sender = self.natives.handle("Sender", c);
                 return self.deliver(ret, Ok(sender));
             }
-            "join" => Pending::Join(id_of(&values[0])),
-            "yield_now" => {
+            TaskOp::Join => Pending::Join(id_of(&values[0])),
+            TaskOp::YieldNow => {
                 if self.sched.cancelled(me) {
                     return self.unwind_here();
                 }
@@ -255,24 +279,24 @@ impl Machine<'_> {
                 self.pending.insert(me, (Pending::Yielded, ret));
                 return self.switch_next();
             }
-            "send" => {
+            TaskOp::Send => {
                 let t = args.first().map_or(Ty::Unit, |t| self.concrete(t));
                 Pending::Send(id_of(&self.stack.deref(&values[0])), values[1].clone(), t)
             }
-            "recv" => Pending::Recv(id_of(&self.stack.deref(&values[0]))),
-            "stop_requested" => Pending::Stop,
-            "park" => Pending::Park {
+            TaskOp::Recv => Pending::Recv(id_of(&self.stack.deref(&values[0]))),
+            TaskOp::StopRequested => Pending::Stop,
+            TaskOp::Park => Pending::Park {
                 at: values[0].clone(),
                 key: park_key(&values[0]),
                 expected: values[1].as_int(),
                 parked: false,
             },
-            "unpark" => {
+            TaskOp::Unpark => {
                 let n = usize::try_from(values[1].as_int()).unwrap_or(0);
                 let woken = self.sched.unpark(park_key(&values[0]), n);
                 return self.deliver(ret, Ok(Value::Int(woken as i64)));
             }
-            _ => {
+            TaskOp::Select => {
                 // An arm on a `#[selectable]` function waits for the runtimes (`task.select.3`).
                 let Value::Tuple(arms) = &values[0] else {
                     unreachable!("a `select`'s arms")
@@ -290,9 +314,9 @@ impl Machine<'_> {
         self.attempt(pending, ret)
     }
 
-    /// A call of the `core` mod's `os` module, `name` (`os.1`): through the run's OS, which only
+    /// A call of the `core` mod's `os` module, `op` (`os.1`): through the run's OS, which only
     /// a run of `main` has; under a test there is none.
-    fn os_call(&mut self, name: &str, values: &[Value]) -> Value {
+    fn os_call(&mut self, op: OsOp, values: &[Value]) -> Value {
         use crate::sched::OsSource;
         let int = |v: &Value| v.as_int();
         let id = |v: &Value| usize::try_from(v.as_int()).unwrap_or(usize::MAX);
@@ -309,12 +333,12 @@ impl Machine<'_> {
                 _ => Vec::new(),
             }
         };
-        match name {
-            "os_arg_count" => {
+        match op {
+            OsOp::ArgCount => {
                 let n = self.sched.os().map_or(0, |os| os.args().len());
                 Value::Int(n as i64)
             }
-            "os_arg_len" => {
+            OsOp::ArgLen => {
                 let i = id(&values[0]);
                 let n = self
                     .sched
@@ -323,20 +347,20 @@ impl Machine<'_> {
                     .unwrap_or(0);
                 Value::Int(n as i64)
             }
-            "os_task_tree_len" => {
+            OsOp::TaskTreeLen => {
                 let tree = self.sched.task_tree();
                 let n = tree.len();
                 self.tree = Some(tree);
                 Value::Int(n as i64)
             }
-            "os_task_tree_copy" => {
+            OsOp::TaskTreeCopy => {
                 let tree = self.tree.take().unwrap_or_default();
                 if let Value::Ref(p, _) = &values[0] {
                     self.store_bytes(p, tree.bytes().map(byte).collect());
                 }
                 Value::Unit
             }
-            "os_arg_copy" => {
+            OsOp::ArgCopy => {
                 let i = id(&values[0]);
                 let arg = self
                     .sched
@@ -348,23 +372,23 @@ impl Machine<'_> {
                 }
                 Value::Unit
             }
-            "os_write_stderr" => {
+            OsOp::WriteStderr => {
                 if let Value::Str(s) = self.stack.deref(&values[0]) {
                     moddil_os::write_stderr(&s);
                 }
                 Value::Unit
             }
             // Under a test, a number from a fixed sequence, so a run replays.
-            "os_random" => match self.sched.os() {
+            OsOp::Random => match self.sched.os() {
                 Some(_) => Value::Int(moddil_os::random().max(1)),
                 None => Value::Int(4),
             },
             // Under a test, the epoch, so a run replays.
-            "os_wall_clock" => match self.sched.os() {
+            OsOp::WallClock => match self.sched.os() {
                 Some(_) => Value::Int(moddil_os::wall_clock()),
                 None => Value::Int(0),
             },
-            "os_listen" => {
+            OsOp::Listen => {
                 let port = u16::try_from(int(&values[0])).unwrap_or(0);
                 let h = self
                     .sched
@@ -373,7 +397,7 @@ impl Machine<'_> {
                     .map_or(-1, |h| h as i64);
                 Value::Int(h)
             }
-            "os_connect" => {
+            OsOp::Connect => {
                 let host = match self.stack.deref(&values[0]) {
                     Value::Str(s) => s.to_string(),
                     _ => String::new(),
@@ -386,17 +410,17 @@ impl Machine<'_> {
                     .map_or(-1, |h| h as i64);
                 Value::Int(h)
             }
-            "os_incoming" | "os_arrivals" | "os_signals" => {
-                let kind = match name {
-                    "os_incoming" => OsSource::Incoming,
-                    "os_arrivals" => OsSource::Arrivals,
+            OsOp::Incoming | OsOp::Arrivals | OsOp::Signals => {
+                let kind = match op {
+                    OsOp::Incoming => OsSource::Incoming,
+                    OsOp::Arrivals => OsSource::Arrivals,
                     _ => OsSource::Signals,
                 };
                 let which = values.first().map_or(0, id);
                 let c = self.sched.os_channel(kind, which);
                 self.natives.handle("Receiver", c)
             }
-            "os_take" => {
+            OsOp::Take => {
                 let conn = id(&values[0]);
                 let Value::Ref(p, _) = &values[1] else {
                     return Value::Int(0);
@@ -407,8 +431,8 @@ impl Machine<'_> {
                 Value::Int(n as i64)
             }
             // No Web Crypto here (`os.web.1`): the code that runs here uses aws-lc.
-            "os_web_crypto" => Value::Int(-2),
-            "os_send" => {
+            OsOp::WebCrypto => Value::Int(-2),
+            OsOp::Send => {
                 let conn = id(&values[0]);
                 let data = match &values[1] {
                     Value::Ref(p, _) => bytes(&self.stack.load(p)),
@@ -420,7 +444,7 @@ impl Machine<'_> {
                     .is_some_and(|os| os.write(conn, &data).is_ok());
                 Value::Bool(ok)
             }
-            "os_close" => {
+            OsOp::Close => {
                 let h = id(&values[0]);
                 if let Some(os) = self.sched.os() {
                     os.close(h);
@@ -428,7 +452,7 @@ impl Machine<'_> {
                 Value::Unit
             }
             // The file system (`os.file.1`); none under a test.
-            "os_file_open" | "os_file_size" | "os_file_remove" | "os_dir_create" => {
+            OsOp::FileOpen | OsOp::FileSize | OsOp::FileRemove | OsOp::DirCreate => {
                 let path = match self.stack.deref(&values[0]) {
                     Value::Str(s) => s.to_string(),
                     _ => String::new(),
@@ -436,16 +460,16 @@ impl Machine<'_> {
                 let mode = values.get(1).map_or(0, int);
                 let r = match self.sched.os() {
                     None => moddil_os::files::NO_FS,
-                    Some(os) => match name {
-                        "os_file_open" => os.files().open(&path, mode),
-                        "os_file_size" => moddil_os::files::size(&path),
-                        "os_file_remove" => moddil_os::files::remove(&path),
+                    Some(os) => match op {
+                        OsOp::FileOpen => os.files().open(&path, mode),
+                        OsOp::FileSize => moddil_os::files::size(&path),
+                        OsOp::FileRemove => moddil_os::files::remove(&path),
                         _ => moddil_os::files::create_dir(&path),
                     },
                 };
                 Value::Int(r)
             }
-            "os_file_rename" => {
+            OsOp::FileRename => {
                 let text = |v: &Value| match self.stack.deref(v) {
                     Value::Str(s) => s.to_string(),
                     _ => String::new(),
@@ -457,12 +481,12 @@ impl Machine<'_> {
                 };
                 Value::Int(r)
             }
-            "os_file_read" | "os_dir_list" => {
+            OsOp::FileRead | OsOp::DirList => {
                 let Value::Ref(p, _) = &values[1] else {
                     return Value::Int(moddil_os::files::OTHER);
                 };
                 let mut buf = bytes(&self.stack.load(p));
-                let reading = name == "os_file_read";
+                let reading = op == OsOp::FileRead;
                 let path = match (reading, self.stack.deref(&values[0])) {
                     (false, Value::Str(s)) => s.to_string(),
                     _ => String::new(),
@@ -478,7 +502,7 @@ impl Machine<'_> {
                 }
                 Value::Int(r)
             }
-            "os_file_write" => {
+            OsOp::FileWrite => {
                 let file = int(&values[0]);
                 let data = match &values[1] {
                     Value::Ref(p, _) => bytes(&self.stack.load(p)),
@@ -490,7 +514,7 @@ impl Machine<'_> {
                 };
                 Value::Int(r)
             }
-            "os_file_close" => {
+            OsOp::FileClose => {
                 let file = int(&values[0]);
                 let r = match self.sched.os() {
                     None => moddil_os::files::NO_FS,
@@ -498,33 +522,31 @@ impl Machine<'_> {
                 };
                 Value::Int(r)
             }
-            _ => unreachable!("an `os` function: {name}"),
         }
     }
 
-    /// A call of the `core` mod's `gpu` module, `name` (`gpu.1`): the interpreter has no GPU, so
+    /// A call of the `core` mod's `gpu` module, `op` (`gpu.1`): the interpreter has no GPU, so
     /// a kernel has no WGSL, values no bytes, nothing is dispatched, and a frame asks to stop.
-    fn gpu_call(&mut self, name: &str, values: &[Value]) -> Value {
+    fn gpu_call(&mut self, op: GpuOp, values: &[Value]) -> Value {
         // A slot for the empty slice the calls give, as statics are kept.
         const EMPTY: u32 = u32::MAX - 1;
-        match name {
-            "gpu_source" => Value::Str("".into()),
-            "gpu_bytes" => {
+        match op {
+            GpuOp::Source => Value::Str("".into()),
+            GpuOp::Bytes => {
                 if self.stack.static_ref(EMPTY).is_none() {
                     self.stack.set_static(EMPTY, Value::Array(Vec::new()));
                 }
                 self.stack.static_ref(EMPTY).expect("just set")
             }
-            "gpu_dispatch" => Value::Int(0),
-            "gpu_show" => Value::Unit,
-            "gpu_frame" => {
+            GpuOp::Dispatch => Value::Int(0),
+            GpuOp::Show => Value::Unit,
+            GpuOp::Frame => {
                 if let Value::Ref(p, _) = &values[0] {
                     let words = (0..8).map(|i| Value::Int(i64::from(i == 7))).collect();
                     self.stack.store(p, Value::Array(words));
                 }
                 Value::Unit
             }
-            _ => unreachable!("a `gpu` function: {name}"),
         }
     }
 

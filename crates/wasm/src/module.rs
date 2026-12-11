@@ -22,6 +22,7 @@ use cranelift_module::{
     DataDescription, DataId, FuncId, Init, Linkage, ModuleDeclarations, ModuleReloc,
     ModuleRelocTarget, ModuleResult,
 };
+use moddil_rt::RtFn;
 use target_lexicon::PointerWidth;
 use wasm_encoder::{
     CodeSection, ConstExpr, DataSection, ElementSection, Elements, EntityType, ExportKind,
@@ -40,36 +41,41 @@ pub const RECORD_WORDS: u32 = 10_016;
 
 /// The runtime's functions the host gives instead: an observation goes to the host, and so does
 /// the log, which the host writes.
-const HOST: [&str; 2] = ["moddil_rt_observe", "moddil_rt_log"];
+const HOST: [RtFn; 2] = [RtFn::Observe, RtFn::Log];
 
 /// The runtime's functions for tasks and their isolated scopes: a module that calls them runs
 /// only where the host has JSPI.
-const TASKS: [&str; 23] = [
-    "moddil_rt_scope_open",
-    "moddil_rt_spawn",
-    "moddil_rt_scope_run",
-    "moddil_rt_stop",
-    "moddil_rt_join",
-    "moddil_rt_detach",
-    "moddil_rt_yield_now",
-    "moddil_rt_park",
-    "moddil_rt_unpark",
-    "moddil_rt_stop_requested",
-    "moddil_rt_channel",
-    "moddil_rt_timer",
-    "moddil_rt_clone_sender",
-    "moddil_rt_drop_sender",
-    "moddil_rt_drop_receiver",
-    "moddil_rt_send",
-    "moddil_rt_recv",
-    "moddil_rt_select",
-    "moddil_rt_recv_now",
-    "moddil_rt_send_now",
-    "moddil_rt_join_now",
-    "moddil_rt_trapped",
+const TASKS: [RtFn; 23] = [
+    RtFn::ScopeOpen,
+    RtFn::Spawn,
+    RtFn::ScopeRun,
+    RtFn::Stop,
+    RtFn::Join,
+    RtFn::Detach,
+    RtFn::YieldNow,
+    RtFn::Park,
+    RtFn::Unpark,
+    RtFn::StopRequested,
+    RtFn::Channel,
+    RtFn::Timer,
+    RtFn::CloneSender,
+    RtFn::DropSender,
+    RtFn::DropReceiver,
+    RtFn::Send,
+    RtFn::Recv,
+    RtFn::Select,
+    RtFn::RecvNow,
+    RtFn::SendNow,
+    RtFn::JoinNow,
+    RtFn::Trapped,
     // Web Crypto's promises (`os.web.1`) suspend the call that awaits them.
-    "moddil_rt_os_web_crypto",
+    RtFn::OsWebCrypto,
 ];
+
+/// Whether `name` is the symbol of one of `fns`.
+fn names(fns: &[RtFn], name: &str) -> bool {
+    fns.iter().any(|f| f.symbol() == name)
+}
 
 /// Where the program's scratch memory is: what the host passes entries and reads back.
 #[derive(Clone, Copy, Debug)]
@@ -131,7 +137,7 @@ impl Env for Answers<'_> {
             return Ok(Callee::AsDeclared);
         }
         let name = d.linkage_name(f);
-        if HOST.contains(&&*name) {
+        if names(&HOST, &name) {
             return Ok(Callee::AsDeclared);
         }
         let (ps, rs) = self
@@ -235,10 +241,7 @@ impl WasmModule {
         // The host's, then the runtime's.
         for host in [true, false] {
             for (id, sig, linkage, name) in &funcs {
-                if *linkage != Linkage::Import
-                    || !used.contains(id)
-                    || HOST.contains(&name.as_str()) != host
-                {
+                if *linkage != Linkage::Import || !used.contains(id) || names(&HOST, name) != host {
                     continue;
                 }
                 let (ps, rs) = if host {
@@ -287,7 +290,7 @@ impl WasmModule {
             defined.push((*id, *linkage, name.clone(), body));
         }
         let tasks = funcs.iter().any(|(id, _, linkage, name)| {
-            *linkage == Linkage::Import && used.contains(id) && TASKS.contains(&name.as_str())
+            *linkage == Linkage::Import && used.contains(id) && names(&TASKS, name)
         });
         // Imports the code names but does not call (their addresses) are not imported.
         for f in &used {
@@ -614,5 +617,28 @@ impl cranelift_module::Module for WasmModule {
     fn define_data(&mut self, data_id: DataId, data: &DataDescription) -> ModuleResult<()> {
         self.data.insert(data_id, data.clone());
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use moddil_rt::RtFn;
+
+    use super::{HOST, names};
+
+    /// What a program imports under a symbol of the runtime's table is there: the host's glue
+    /// gives the host's functions, and the runtime module exports the rest.
+    #[test]
+    fn each_runtime_function_is_given() {
+        let glue = include_str!("core.mjs");
+        let runtime = crate::runtime::runtime().expect("the runtime module");
+        for f in RtFn::ALL {
+            let name = f.symbol();
+            if names(&HOST, name) {
+                assert!(glue.contains(&format!("{name}: ")), "the glue's `{name}`");
+            } else {
+                assert!(runtime.funcs.contains_key(name), "the runtime's `{name}`");
+            }
+        }
     }
 }

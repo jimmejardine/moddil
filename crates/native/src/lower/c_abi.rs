@@ -7,6 +7,7 @@ use cranelift_codegen::ir::{self, InstBuilder, Signature, types};
 use cranelift_module::{FuncId, Linkage, Module};
 use moddil_ffi::CType;
 use moddil_ffi::abi::{CLayout, Part, Scalar as CScalar};
+use moddil_rt::RtFn;
 use moddil_sema::Ty;
 
 use super::Compiler;
@@ -151,19 +152,11 @@ impl<M: Module> Compiler<'_, M> {
             .module
             .declare_function(name, linkage, &sig)
             .map_err(|e| format!("Cranelift: {e:?}"))?;
-        let import = |m: &mut M, n: &str| -> Result<FuncId, String> {
-            let s = m.make_signature();
-            m.declare_function(n, Linkage::Import, &s)
-                .map_err(|e| e.to_string())
-        };
-        let begin = import(&mut self.module, "moddil_rt_export_begin")?;
-        let trapped = import(
-            &mut self.module,
-            match on_trap {
-                OnTrap::End => "moddil_rt_callback_trapped",
-                _ => "moddil_rt_export_trapped",
-            },
-        )?;
+        let begin = self.rt.func(RtFn::ExportBegin);
+        let trapped = self.rt.func(match on_trap {
+            OnTrap::End => RtFn::CallbackTrapped,
+            _ => RtFn::ExportTrapped,
+        });
         let ptr = self.module.target_config().pointer_type();
         // How each struct crosses, worked out before the builder borrows the context.
         let mut cparams = Vec::new();
