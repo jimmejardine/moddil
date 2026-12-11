@@ -10,7 +10,7 @@
 //! as it is, and what the compiler names of the prelude is named from the prelude's module
 //! ([`of_prelude`]), which nothing the module declares shadows.
 
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{PRELUDE_ROOT, SyntaxKind as K, SyntaxNode, TextRange};
@@ -230,39 +230,56 @@ fn odd_widths(items: &[(u32, SyntaxNode)]) -> Vec<Num> {
     found.into_iter().collect()
 }
 
-/// The associated types (`type Output = t;`) of derive function `node`'s template, for type
-/// `ty`: each written as it is, with the function's parameter replaced by `ty`, then a space.
-/// The template's methods are collected from the template itself.
-fn template_assoc_types(node: &SyntaxNode, ty: &str) -> String {
-    let var = ast::FnItem::cast(node.clone())
-        .and_then(|f| f.params())
-        .and_then(|l| l.params().next())
-        .and_then(|p| p.pat())
-        .map(|p| p.syntax().text().trim().to_string())
-        .unwrap_or_default();
-    let Some(template) = node
-        .child(K::BLOCK)
-        .and_then(|b| b.descendants_of(|k| k == K::IMPL_ITEM).into_iter().next())
-    else {
-        return String::new();
-    };
-    let mut out = String::new();
-    for m in template
-        .child(K::IMPL_BODY)
-        .into_iter()
-        .flat_map(|b| b.children().collect::<Vec<_>>())
-        .filter(|m| m.kind() == K::ASSOC_TYPE)
-    {
-        for t in m.tokens() {
-            if t.kind() == K::IDENT && t.text() == var {
-                out.push_str(ty);
-            } else {
-                out.push_str(t.text());
+/// A derive function's template, as its impls are written from it: read once from the
+/// function, whatever the number of types it is derived for.
+struct Template {
+    /// The trait its `-> Impl<Tr>` names.
+    trait_: String,
+    /// The template's associated types (`type Output = t;`), each followed by a space: their
+    /// tokens, `None` where the function's parameter stands for the type.
+    assoc: Vec<Option<String>>,
+}
+
+impl Template {
+    /// The template of derive function `node`, if its result names a trait.
+    fn of(node: &SyntaxNode) -> Option<Template> {
+        let trait_ = impl_trait(node)?;
+        let var = ast::FnItem::cast(node.clone())
+            .and_then(|f| f.params())
+            .and_then(|l| l.params().next())
+            .and_then(|p| p.pat())
+            .map(|p| p.syntax().text().trim().to_string())
+            .unwrap_or_default();
+        let mut assoc = Vec::new();
+        let template = node
+            .child(K::BLOCK)
+            .and_then(|b| b.descendants_of(|k| k == K::IMPL_ITEM).into_iter().next());
+        for m in template
+            .and_then(|t| t.child(K::IMPL_BODY))
+            .into_iter()
+            .flat_map(|b| b.children().collect::<Vec<_>>())
+            .filter(|m| m.kind() == K::ASSOC_TYPE)
+        {
+            for t in m.tokens() {
+                let stands = t.kind() == K::IDENT && t.text() == var;
+                assoc.push((!stands).then(|| t.text().to_string()));
             }
+            assoc.push(Some(" ".to_string()));
         }
-        out.push(' ');
+        Some(Template { trait_, assoc })
     }
-    out
+
+    /// The impl of the trait the template makes for type `ty`, with the impl's generic
+    /// parameters `params`: empty but for its associated types, the function's parameter
+    /// replaced by `ty`, its methods being the template's, collected from the template itself.
+    fn impl_for(&self, params: &str, ty: &str) -> String {
+        let assoc: String = self
+            .assoc
+            .iter()
+            .map(|piece| piece.as_deref().unwrap_or(ty))
+            .collect();
+        format!("impl{params} {} for {ty} {{ {assoc}}}", self.trait_)
+    }
 }
 
 /// The trait a derive function's `-> Impl<Tr>` names.
@@ -346,20 +363,20 @@ static PRELUDE: LazyLock<Prelude> = LazyLock::new(|| {
         // (`comptime.derive.for.1`). Elsewhere it is reported where it is collected.
         if node.kind() == K::FN_ITEM
             && let Some((attr, entries)) = derive_for_attr(&node)
-            && let Some(trait_) = impl_trait(&node)
+            && let Some(template) = Template::of(&node)
         {
+            let template = Arc::new(template);
             for entry in entries {
                 if matches!(entry.as_str(), "odd_ints" | "odd_signed") {
                     prelude.odd.push(OddTemplate {
-                        node: node.clone(),
+                        template: template.clone(),
                         attr,
-                        trait_: trait_.clone(),
                         signed: entry == "odd_signed",
                     });
                     continue;
                 }
-                for (params, ty) in for_types(&entry, &trait_) {
-                    let item = template_impl(&node, &trait_, &params, &ty);
+                for (params, ty) in for_types(&entry, &template.trait_) {
+                    let item = template.impl_for(&params, &ty);
                     prelude.expansion.push(&item, Src::Prelude, attr);
                 }
             }
@@ -381,22 +398,12 @@ struct Prelude {
 /// (`num.types.3`): its impls are made only for those a program names, so with the program's
 /// derived items.
 struct OddTemplate {
-    /// The derive function.
-    node: SyntaxNode,
+    /// The derive function's template.
+    template: Arc<Template>,
     /// Its `#[derive_for(…)]`.
     attr: TextRange,
-    /// The trait its template implements.
-    trait_: String,
     /// Whether it lists only the signed ones (`odd_signed`).
     signed: bool,
-}
-
-/// The impl of `trait_` that derive function `node`'s template makes for type `ty`, with the
-/// impl's generic parameters `params`: empty but for its associated types, its methods being
-/// the template's.
-fn template_impl(node: &SyntaxNode, trait_: &str, params: &str, ty: &str) -> String {
-    let assoc = template_assoc_types(node, ty);
-    format!("impl{params} {trait_} for {ty} {{ {assoc}}}")
 }
 
 /// The derived source of a program: the prelude's ([`prelude`]), then the impls its files'
@@ -425,7 +432,7 @@ pub(crate) fn expand(items: &[(u32, SyntaxNode)], paths: &[Vec<String>]) -> Expa
     // (`comptime.derive.for.1`).
     for t in &PRELUDE.odd {
         for n in odd.iter().filter(|n| !t.signed || n.is_signed()) {
-            let item = template_impl(&t.node, &t.trait_, "", n.name());
+            let item = t.template.impl_for("", n.name());
             out.push(&item, Src::Prelude, t.attr);
         }
     }

@@ -58,7 +58,7 @@ pub struct ItemTree {
     /// The traits.
     pub traits: Vec<TraitDef>,
     /// The impls.
-    pub impls: Vec<ImplDef>,
+    pub impls: Impls,
     /// The program's tests, in the order of its files.
     pub tests: Vec<TestSig>,
     /// The modules: the prelude's first ([`PRELUDE_MODULE`]), then each mod's.
@@ -854,6 +854,78 @@ pub struct ImplDef {
     pub origin: Option<TextRange>,
     /// The module it is declared in (for a derived impl, its type's).
     pub module: u32,
+}
+
+/// The impls of a tree, in the order they were collected (a slice of them, as it is read), and
+/// which of them are of each trait. An impl is added with [`Impls::push`], and is of the same
+/// trait ever after.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Impls {
+    defs: Vec<ImplDef>,
+    /// The impls of each trait, by the trait's index, in order.
+    by_trait: Vec<Vec<u32>>,
+    /// The inherent impls, in order.
+    inherent: Vec<u32>,
+}
+
+impl Impls {
+    /// Adds `def`, the last of the impls.
+    pub(crate) fn push(&mut self, def: ImplDef) {
+        let index = self.defs.len() as u32;
+        match &def.trait_ref {
+            Some(t) => {
+                let t = t.trait_ as usize;
+                if self.by_trait.len() <= t {
+                    self.by_trait.resize_with(t + 1, Vec::new);
+                }
+                self.by_trait[t].push(index);
+            }
+            None => self.inherent.push(index),
+        }
+        self.defs.push(def);
+    }
+
+    /// The impls of trait `t`, in order.
+    pub fn of_trait(&self, t: u32) -> &[u32] {
+        self.by_trait.get(t as usize).map_or(&[], Vec::as_slice)
+    }
+
+    /// The inherent impls, in order.
+    pub fn inherent(&self) -> &[u32] {
+        &self.inherent
+    }
+}
+
+impl std::ops::Deref for Impls {
+    type Target = [ImplDef];
+
+    fn deref(&self) -> &[ImplDef] {
+        &self.defs
+    }
+}
+
+impl std::ops::DerefMut for Impls {
+    fn deref_mut(&mut self) -> &mut [ImplDef] {
+        &mut self.defs
+    }
+}
+
+impl<'a> IntoIterator for &'a Impls {
+    type Item = &'a ImplDef;
+    type IntoIter = std::slice::Iter<'a, ImplDef>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.defs.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut Impls {
+    type Item = &'a mut ImplDef;
+    type IntoIter = std::slice::IterMut<'a, ImplDef>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.defs.iter_mut()
+    }
 }
 
 /// A test.

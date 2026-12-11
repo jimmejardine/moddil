@@ -58,7 +58,7 @@ pub use diag::{CODES, Code, Diagnostic, Severity};
 pub use explain::{Explained, explain};
 pub use items::{
     AdtDef, Container, ContractFns, ContractPart, Control, Def, EXIT_CODES, EffectSig, Entry,
-    FieldDef, FnSig, GenericParam, Generics, ImplDef, Import, ItemTree, ModDef, ModuleDef,
+    FieldDef, FnSig, GenericParam, Generics, ImplDef, Impls, Import, ItemTree, ModDef, ModuleDef,
     PRELUDE_MOD, PRELUDE_MODULE, ParamSig, Pred, SPAWN, SUSPEND, SelfKind, Shape, Src, TestSig,
     TraitDef, VariantDef, Vis,
 };

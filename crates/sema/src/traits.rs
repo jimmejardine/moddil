@@ -440,12 +440,9 @@ impl<'a> Solver<'a> {
         });
         let open = open.into_inner();
         let mut found = None;
-        for i in 0..self.tree.impls.len() {
-            let imp = &self.tree.impls[i];
+        for &i in self.tree.impls.of_trait(tr) {
+            let imp = &self.tree.impls[i as usize];
             let Some(itr) = &imp.trait_ref else { continue };
-            if itr.trait_ != tr {
-                continue;
-            }
             let saved = self.table.clone();
             let args = self.fresh_n(imp.generics.params.len());
             let self_ty = imp.self_ty.subst(&args);
@@ -467,7 +464,7 @@ impl<'a> Solver<'a> {
                     && !args
                         .iter()
                         .any(|a| a.any(&|t| matches!(t, Ty::Infer(v) if !open.contains(v))));
-                found = Some((i as u32, args, kept));
+                found = Some((i, args, kept));
             }
             self.table = saved;
         }
@@ -685,12 +682,10 @@ impl<'a> Solver<'a> {
     /// comes before its base's.
     fn own_impl(&mut self, ty: &Ty, trait_ref: &TraitRef) -> Option<Answer> {
         let Ty::Refined(k, ..) = ty else { return None };
-        for i in 0..self.tree.impls.len() {
-            let imp = &self.tree.impls[i];
+        for &i in self.tree.impls.of_trait(trait_ref.trait_) {
+            let imp = &self.tree.impls[i as usize];
             let Some(itr) = &imp.trait_ref else { continue };
-            if itr.trait_ != trait_ref.trait_
-                || !matches!(&imp.self_ty, Ty::Refined(j, ..) if j == k)
-            {
+            if !matches!(&imp.self_ty, Ty::Refined(j, ..) if j == k) {
                 continue;
             }
             let saved = self.table.clone();
@@ -714,7 +709,7 @@ impl<'a> Solver<'a> {
             }
             if ok {
                 let args: Vec<Ty> = args.iter().map(|a| self.table.resolve(a)).collect();
-                return Some(Answer::Yes(Source::Impl(i as u32, args)));
+                return Some(Answer::Yes(Source::Impl(i, args)));
             }
             self.table = saved;
         }
@@ -985,12 +980,9 @@ impl<'a> Solver<'a> {
         // Impls: try each, and keep the one that applies.
         let mut found: Option<(u32, Table, Vec<Ty>)> = None;
         let mut maybe = false;
-        for i in 0..self.tree.impls.len() {
-            let imp = &self.tree.impls[i];
+        for &i in self.tree.impls.of_trait(tr) {
+            let imp = &self.tree.impls[i as usize];
             let Some(itr) = &imp.trait_ref else { continue };
-            if itr.trait_ != tr {
-                continue;
-            }
             let saved = self.table.clone();
             let args = self.fresh_n(imp.generics.params.len());
             let self_ty = imp.self_ty.subst(&args);
@@ -1045,7 +1037,7 @@ impl<'a> Solver<'a> {
                 if found.is_some() {
                     maybe = true;
                 }
-                found = Some((i as u32, self.table.clone(), args));
+                found = Some((i, self.table.clone(), args));
             } else if ok {
                 maybe = true;
             }
@@ -1331,11 +1323,8 @@ impl<'a> Solver<'a> {
     }
 
     fn inherent(&mut self, x: &Ty, name: &str, adjust: Adjust) -> Option<Pick> {
-        for i in 0..self.tree.impls.len() {
-            let imp = &self.tree.impls[i];
-            if imp.trait_ref.is_some() {
-                continue;
-            }
+        for &i in self.tree.impls.inherent() {
+            let imp = &self.tree.impls[i as usize];
             // A method, rather than a function of the same name (`item.impl.same-name.1`).
             let named = |f: &&u32| self.tree.fns[**f as usize].name == name;
             let Some(&f) = imp
@@ -1459,9 +1448,10 @@ impl ItemTree {
         let Some(drop) = self.lang("Drop") else {
             return false;
         };
-        self.impls.iter().any(|i| {
-            i.trait_ref.as_ref().is_some_and(|t| t.trait_ == drop) && i.self_ty.adt() == Some(adt)
-        })
+        self.impls
+            .of_trait(drop)
+            .iter()
+            .any(|&i| self.impls[i as usize].self_ty.adt() == Some(adt))
     }
 
     /// The trait whose method dropping a value of struct or enum `adt` runs, if it has one: its
@@ -1473,10 +1463,11 @@ impl ItemTree {
         }
         let abandon = self.lang("Abandon")?;
         let linear = self.adts.get(adt as usize).is_some_and(|a| a.linear);
-        let has = self.impls.iter().any(|i| {
-            i.trait_ref.as_ref().is_some_and(|t| t.trait_ == abandon)
-                && i.self_ty.adt() == Some(adt)
-        });
+        let has = self
+            .impls
+            .of_trait(abandon)
+            .iter()
+            .any(|&i| self.impls[i as usize].self_ty.adt() == Some(adt));
         (linear && has).then(|| self.lang_ref("Abandon")).flatten()
     }
 
