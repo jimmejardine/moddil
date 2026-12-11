@@ -745,9 +745,6 @@ fn moddil_files(dir: &Path, top: bool, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// This crate's version.
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-
 #[cfg(test)]
 mod tests;
 

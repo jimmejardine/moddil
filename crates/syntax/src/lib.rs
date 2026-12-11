@@ -70,6 +70,3 @@ pub fn parse(text: &str) -> Parse {
     errors.sort_by_key(|e| e.range.start);
     Parse { green, errors }
 }
-
-/// This crate's version.
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");

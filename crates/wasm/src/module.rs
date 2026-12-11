@@ -35,7 +35,7 @@ use crate::runtime::{Runtime, runtime};
 /// The shadow stack's size.
 pub const STACK_SIZE: u32 = 16 << 20;
 /// How many words of the run's record the host can read (its trap's call stack is at most as
-/// deep as the interpreters' limit).
+/// deep as the interpreter's limit).
 pub const RECORD_WORDS: u32 = 10_016;
 
 /// The runtime's functions the host gives instead: an observation goes to the host, and so does

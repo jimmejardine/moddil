@@ -10,14 +10,14 @@ pub(crate) struct HostData<'a> {
 }
 
 /// The text of the `Trapped` for trap `t`: its class (`which` 0) or where it was, as
-/// `file:line:column` (1), the trap reported where the interpreters report it.
+/// `file:line:column` (1), the trap reported where the interpreter reports it.
 pub(crate) fn trap_text(t: &moddil_rt::Trapped, which: u32) -> String {
     let host = moddil_rt::host() as *const HostData<'_>;
     // SAFETY: the run's host data lives while its code runs.
     let Some(h) = (unsafe { host.as_ref() }) else {
         return String::new();
     };
-    match crate::jit::reported(h.sites, t) {
+    match crate::backend::reported(h.sites, t) {
         crate::Native::Trap(class, file, range, _) => {
             if which == 0 {
                 class.to_string()

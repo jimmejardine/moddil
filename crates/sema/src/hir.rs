@@ -512,11 +512,6 @@ impl Spec {
             && self.precision_arg.is_none()
     }
 
-    /// Whether it has a width, written or named.
-    pub fn has_width(&self) -> bool {
-        self.width.is_some() || self.width_arg.is_some()
-    }
-
     /// Whether it has a precision, written or named.
     pub fn has_precision(&self) -> bool {
         self.precision.is_some() || self.precision_arg.is_some()

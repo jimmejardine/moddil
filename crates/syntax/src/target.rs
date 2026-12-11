@@ -60,7 +60,7 @@ impl Target {
         }
     }
 
-    /// The machine this runs on: what native code and the interpreters run as.
+    /// The machine this runs on: what native code and the interpreter run as.
     pub fn host() -> Target {
         let os = if cfg!(windows) {
             Os::Windows

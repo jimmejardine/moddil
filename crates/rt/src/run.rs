@@ -4,7 +4,7 @@
 //! core under the parallel one. A task that suspends gives up its turn, the turns free go to the
 //! ready tasks as the scheduler says, and it waits for its own again ([`crate::baton`]: a thread
 //! per task natively, a JSPI call per task on `wasm32`). With one turn, one task runs at a time,
-//! in the interpreters' order. A trap outside an isolated scope aborts the run: each task waiting
+//! in the interpreter's order. A trap outside an isolated scope aborts the run: each task waiting
 //! is woken to return a trapped status, running no more of its code, and each running stops at
 //! its next safe point.
 //!
@@ -314,7 +314,6 @@ pub(crate) fn abandon_statics() {
     use std::sync::atomic::AtomicU8;
     let computing = COMPUTING.with(|c| std::mem::take(&mut *c.borrow_mut()));
     for p in computing.into_iter().rev() {
-        #[allow(unsafe_code)]
         // SAFETY: `static_begin` was given this state byte, in the static data of a `const`,
         // which lives as long as the program; it is read and written only atomically.
         unsafe { AtomicU8::from_ptr(p as *mut u8) }.store(0, Ordering::Release);
@@ -817,7 +816,6 @@ fn spec_of(spec: &TaskSpec) -> Start {
 }
 
 /// `__scope_open`: a scope for the running task's `scope` call.
-#[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_scope_open")]
 pub extern "C" fn scope_open(isolated: u8, on: i64) -> u64 {
     let me = me();
@@ -859,7 +857,6 @@ pub(crate) extern "C" fn executor_new(
 /// # Safety
 ///
 /// `spec` points to a task to start.
-#[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_spawn")]
 pub unsafe extern "C" fn spawn(scope: u64, spec: *const TaskSpec, on: i64) -> u64 {
     // SAFETY: as the caller says.
@@ -887,7 +884,6 @@ pub unsafe extern "C" fn spawn(scope: u64, spec: *const TaskSpec, on: i64) -> u6
 /// # Safety
 ///
 /// `spec` points to a task to start; `out` and `err` have room for its result and error.
-#[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_scope_run")]
 pub unsafe extern "C" fn scope_run(
     scope: u64,
@@ -988,14 +984,12 @@ pub unsafe extern "C" fn scope_run(
 }
 
 /// `Scope::stop`.
-#[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_stop")]
 pub extern "C" fn stop(scope: u64) {
     with(|s| s.sched.stop(scope as usize));
 }
 
 /// `Task::join`: its value at `out` (0), its error at `err` (2), or 3 to unwind.
-#[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_join")]
 pub extern "C" fn join(t: u64, out: *mut u8, err: *mut u8, site: u32, tracked: u8) -> u8 {
     let mut trace = None;
@@ -1032,7 +1026,6 @@ pub extern "C" fn join(t: u64, out: *mut u8, err: *mut u8, site: u32, tracked: u
 }
 
 /// A `Task` dropped without a `join`: 0, or the status of a trap dropping its value.
-#[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_detach")]
 pub extern "C" fn detach(t: u64) -> u8 {
     let dropped = with(|s| s.sched.detach(t as usize));
@@ -1085,7 +1078,6 @@ pub extern "C" fn task_id() -> i64 {
 
 /// `__park`: waits for an `unpark` of `p` if `p` holds `expected` (`task.park.1`): 0, or the
 /// status of a cancellation or deadlock.
-#[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_park")]
 pub extern "C" fn park(p: *const i64, expected: i64, site: u32, tracked: u8) -> u8 {
     let mut parked = false;
@@ -1112,7 +1104,6 @@ pub extern "C" fn unpark(p: *const i64, n: i64) -> i64 {
 }
 
 /// `yield_now`.
-#[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_yield_now")]
 pub extern "C" fn yield_now(site: u32, tracked: u8) -> u8 {
     let mut yielded = false;
@@ -1131,7 +1122,6 @@ pub extern "C" fn yield_now(site: u32, tracked: u8) -> u8 {
 }
 
 /// `stop_requested`.
-#[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_stop_requested")]
 pub extern "C" fn stop_requested(site: u32, tracked: u8) -> u8 {
     waiting(site, tracked != 0, |s, me| {
@@ -1148,14 +1138,12 @@ pub extern "C" fn stop_requested(site: u32, tracked: u8) -> u8 {
 }
 
 /// `channel`: a channel holding up to `capacity` values.
-#[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_channel")]
 pub extern "C" fn channel(capacity: u64) -> u64 {
     with(|s| s.sched.channel(capacity as usize) as u64)
 }
 
 /// `__timer`: a timer's channel, whose one value arrives `nanos` from now (`task.timer.1`).
-#[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_timer")]
 pub extern "C" fn timer(nanos: i64) -> u64 {
     with(|s| s.sched.timer(nanos) as u64)
@@ -1203,7 +1191,6 @@ pub(crate) extern "C" fn os_task_tree_len() -> u64 {
 /// # Safety
 ///
 /// `out` points to `n` writable bytes.
-#[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_os_task_tree_copy")]
 pub(crate) unsafe extern "C" fn os_task_tree_copy(out: *mut u8, n: u64) {
     let me = me();
@@ -1224,7 +1211,6 @@ pub extern "C" fn os_arg_len(i: u64) -> u64 {
 /// # Safety
 ///
 /// `out` points to `n` writable bytes.
-#[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_os_arg_copy")]
 pub unsafe extern "C" fn os_arg_copy(i: u64, out: *mut u8, n: u64) {
     let arg = with_os(|os| os.map(|os| os.arg(i as usize)).unwrap_or_default());
@@ -1238,7 +1224,6 @@ pub unsafe extern "C" fn os_arg_copy(i: u64, out: *mut u8, n: u64) {
 /// # Safety
 ///
 /// `p` points to `n` bytes of UTF-8.
-#[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_os_write_stderr")]
 pub unsafe extern "C" fn os_write_stderr(p: *const u8, n: u64) {
     // SAFETY: the caller gives `n` bytes of text at `p`.
@@ -1319,7 +1304,6 @@ pub unsafe extern "C" fn gpu_dispatch(
 /// # Safety
 ///
 /// `p` points to `n` words.
-#[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_gpu_show")]
 pub unsafe extern "C" fn gpu_show(p: *const u32, n: u64, width: u64, height: u64) {
     if !with_os(|os| os.is_some()) {
@@ -1377,7 +1361,6 @@ pub extern "C" fn callback_trapped() {
 /// # Safety
 ///
 /// `out` points to 8 writable words.
-#[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_gpu_frame")]
 pub unsafe extern "C" fn gpu_frame(out: *mut i64) {
     let mut words = [0, 0, 0, 0, 0, 0, 0, 1];
@@ -1401,7 +1384,6 @@ pub extern "C" fn os_listen(port: u64) -> u64 {
 /// # Safety
 ///
 /// `p` points to `n` bytes of UTF-8.
-#[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_os_connect")]
 pub unsafe extern "C" fn os_connect(p: *const u8, n: u64, port: u64) -> u64 {
     // SAFETY: the caller gives `n` bytes of text at `p`.
@@ -1436,7 +1418,6 @@ pub extern "C" fn os_channel(kind: u64, id: u64) -> u64 {
 /// # Safety
 ///
 /// `out` points to `n` writable bytes.
-#[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_os_take")]
 pub unsafe extern "C" fn os_take(conn: u64, out: *mut u8, n: u64) -> u64 {
     // SAFETY: the caller gives `n` bytes at `out`.
@@ -1449,7 +1430,6 @@ pub unsafe extern "C" fn os_take(conn: u64, out: *mut u8, n: u64) -> u64 {
 /// # Safety
 ///
 /// `p` points to `n` bytes.
-#[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_os_send")]
 pub unsafe extern "C" fn os_send(conn: u64, p: *const u8, n: u64) -> u8 {
     // SAFETY: the caller gives `n` bytes at `p`.
@@ -1500,7 +1480,6 @@ const NO_FS: i64 = -6;
 /// # Safety
 ///
 /// `p` points to `n` bytes of UTF-8.
-#[allow(unsafe_code)]
 unsafe fn text_at(p: *const u8, n: u64) -> String {
     // SAFETY: as the caller says.
     unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(p, n as usize)) }.to_string()
@@ -1511,7 +1490,6 @@ unsafe fn text_at(p: *const u8, n: u64) -> String {
 /// # Safety
 ///
 /// `p` points to `n` bytes of UTF-8.
-#[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_os_file_open")]
 pub unsafe extern "C" fn os_file_open(p: *const u8, n: u64, mode: u64) -> u64 {
     // SAFETY: as the caller says.
@@ -1524,7 +1502,6 @@ pub unsafe extern "C" fn os_file_open(p: *const u8, n: u64, mode: u64) -> u64 {
 /// # Safety
 ///
 /// `out` points to `n` bytes.
-#[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_os_file_read")]
 pub unsafe extern "C" fn os_file_read(id: u64, out: *mut u8, n: u64) -> u64 {
     // SAFETY: as the caller says.
@@ -1537,7 +1514,6 @@ pub unsafe extern "C" fn os_file_read(id: u64, out: *mut u8, n: u64) -> u64 {
 /// # Safety
 ///
 /// `p` points to `n` bytes.
-#[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_os_file_write")]
 pub unsafe extern "C" fn os_file_write(id: u64, p: *const u8, n: u64) -> u64 {
     // SAFETY: as the caller says.
@@ -1557,7 +1533,6 @@ pub extern "C" fn os_file_close(id: u64) -> u64 {
 /// # Safety
 ///
 /// `p` points to `n` bytes of UTF-8.
-#[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_os_file_path")]
 pub unsafe extern "C" fn os_file_path(what: u64, p: *const u8, n: u64) -> u64 {
     // SAFETY: as the caller says.
@@ -1576,7 +1551,6 @@ pub unsafe extern "C" fn os_file_path(what: u64, p: *const u8, n: u64) -> u64 {
 /// # Safety
 ///
 /// `p` and `q` point to `n` and `m` bytes of UTF-8.
-#[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_os_file_rename")]
 pub unsafe extern "C" fn os_file_rename(p: *const u8, n: u64, q: *const u8, m: u64) -> u64 {
     // SAFETY: as the caller says.
@@ -1590,7 +1564,6 @@ pub unsafe extern "C" fn os_file_rename(p: *const u8, n: u64, q: *const u8, m: u
 /// # Safety
 ///
 /// `p` points to `n` bytes of UTF-8, and `out` to `cap` bytes.
-#[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_os_dir_list")]
 pub unsafe extern "C" fn os_dir_list(p: *const u8, n: u64, out: *mut u8, cap: u64) -> u64 {
     // SAFETY: as the caller says.
@@ -1617,7 +1590,6 @@ pub extern "C" fn clone_sender(c: u64) {
 }
 
 /// A `Sender` dropped.
-#[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_drop_sender")]
 pub extern "C" fn drop_sender(c: u64) {
     with(|s| s.sched.drop_sender(c as usize));
@@ -1625,7 +1597,6 @@ pub extern "C" fn drop_sender(c: u64) {
 
 /// The receiver of channel `c` is gone: what it holds is dropped with `drop`. 0, or the status
 /// of a destructor's trap.
-#[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_drop_receiver")]
 pub extern "C" fn drop_receiver(c: u64, drop: Option<DropFn>) -> u8 {
     let left = with(|s| s.sched.drop_receiver(c as usize));
@@ -1637,7 +1608,6 @@ pub extern "C" fn drop_receiver(c: u64, drop: Option<DropFn>) -> u8 {
 
 /// `Sender::send` of the `n` bytes at `v`: 0, or 2 if the receiver is gone (the value then
 /// dropped with `drop`), or 3 to unwind.
-#[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_send")]
 pub extern "C" fn send(
     c: u64,
@@ -1691,7 +1661,6 @@ pub extern "C" fn send(
 
 /// `Receiver::recv`: 0 and the value at `out`, 5 for `None` (no senders left), or 3 to
 /// unwind.
-#[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_recv")]
 pub extern "C" fn recv(c: u64, out: *mut u8, site: u32, tracked: u8) -> u8 {
     let c = c as usize;
@@ -1720,7 +1689,6 @@ pub extern "C" fn recv(c: u64, out: *mut u8, site: u32, tracked: u8) -> u8 {
 /// # Safety
 ///
 /// `ops` points to `n` pairs of words.
-#[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_select")]
 pub unsafe extern "C" fn select(n: u64, ops: *const u64, site: u32, tracked: u8) -> i64 {
     // SAFETY: as the caller says.
@@ -1759,7 +1727,6 @@ pub unsafe extern "C" fn select(n: u64, ops: *const u64, site: u32, tracked: u8)
 }
 
 /// A `select` arm's receive, which is ready: as [`recv`].
-#[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_recv_now")]
 pub extern "C" fn recv_now(c: u64, out: *mut u8) -> u8 {
     with(|s| match s.sched.pop(c as usize) {
@@ -1774,7 +1741,6 @@ pub extern "C" fn recv_now(c: u64, out: *mut u8) -> u8 {
 /// A `select` arm's send, which is ready: 0, or 2 if the receiver is gone (the value dropped).
 /// On a rendezvous channel the arm is done once the value is received (`task.select.1`): it
 /// waits for that, giving 2 if the receiver goes first, or 1 or 3 to trap or unwind.
-#[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_send_now")]
 pub extern "C" fn send_now(
     c: u64,
@@ -1818,7 +1784,6 @@ pub extern "C" fn send_now(
 }
 
 /// A `select` arm's join, which is ready: as [`join`].
-#[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_join_now")]
 pub extern "C" fn join_now(t: u64, out: *mut u8, err: *mut u8) -> u8 {
     let me = me();

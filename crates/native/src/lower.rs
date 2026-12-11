@@ -1049,7 +1049,7 @@ pub(crate) fn build<'db, M: Module>(
             Item::Fn(f) => {
                 let (id, params, ret) = c.declare_fn(f, &[])?;
                 // `main`'s root capabilities (`main.root.1`): each a struct of a stub mod, made with
-                // its handle zero, as the interpreters make it.
+                // its handle zero, as the interpreter makes it.
                 let roots = params
                     .iter()
                     .all(|p| matches!(p, Ty::Adt(a, ..) if c.items.adts[*a as usize].root));
@@ -3028,7 +3028,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
     }
 
     /// `v`, of type `from`, as a `to`: a borrow of an array where a borrow of a slice is wanted
-    /// becomes one, with the array's length (the interpreters treat the two alike).
+    /// becomes one, with the array's length (the interpreter treats the two alike).
     fn fit(&mut self, v: Val, from: &Ty, to: &Ty) -> Val {
         if let (Val::Scalar(p), Ty::Ref(_, a), Ty::Ref(_, b)) = (v, from, to)
             && let (Ty::Array(_, n), Ty::Slice(_)) = (&**a, &**b)
@@ -4324,7 +4324,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         self.b.ins().iconcat(lo, hi)
     }
 
-    /// Whether `x op y` overflows, or shifts by an amount out of range (as the interpreters'
+    /// Whether `x op y` overflows, or shifts by an amount out of range (as the interpreter's
     /// `overflows`).
     fn overflows(
         &mut self,

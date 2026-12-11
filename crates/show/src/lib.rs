@@ -1,4 +1,4 @@
-//! Showing values as the interpreters write them (`Point { x: 1, y: 2 }`, `Some(3)`, `&[1, 2]`),
+//! Showing values as the interpreter writes them (`Point { x: 1, y: 2 }`, `Some(3)`, `&[1, 2]`),
 //! from their bytes and a description of their type: [`Types`], a table of [`Node`]s, each a
 //! type's layout as showing needs it, its parts by their index in the table (so a type can hold
 //! itself through a pointer).
@@ -181,7 +181,7 @@ impl Types {
         if self.word == 0 { 8 } else { self.word }
     }
 
-    /// The value of type `ty` (an index into the table) at `p`, as the interpreters write it.
+    /// The value of type `ty` (an index into the table) at `p`, as the interpreter writes it.
     pub fn render(&self, mem: &dyn Memory, ty: u32, p: u64) -> String {
         let Some(node) = self.nodes.get(ty as usize) else {
             return "<?>".to_string();
@@ -199,7 +199,7 @@ impl Types {
             Node::Num { code, bytes } => moddil_rt::num::text(*code, mem.bits(p, *bytes)),
             Node::Ref { mutable, to } => {
                 let shown = match to {
-                    // Text is shown as itself, in quotes, as the interpreters show it.
+                    // Text is shown as itself, in quotes, as the interpreter shows it.
                     Pointee::Str => {
                         let q = word(p);
                         let n = word(p + w) as usize;

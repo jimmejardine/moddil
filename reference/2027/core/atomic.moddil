@@ -2,7 +2,7 @@
 // value behind a raw pointer, each with a memory ordering. Compiled code makes `load`, `store`,
 // `swap` and `cas` single atomic instructions for a value of a number type, `bool`, `char` or a
 // pointer, every one sequentially consistent (as strong as any ordering asks); the bodies here
-// are what the interpreters and a one-thread build run, where one task runs at a time and a plain
+// are what the interpreter and a one-thread build run, where one task runs at a time and a plain
 // read or write is already atomic.
 
 // How an atomic operation is ordered against the others.

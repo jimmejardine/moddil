@@ -44,11 +44,6 @@ fn dump_for(text: &str, target: Option<moddil_syntax::target::Target>) -> String
         .join("\n")
 }
 
-#[test]
-fn version_has_three_parts() {
-    assert_eq!(VERSION.split('.').count(), 3);
-}
-
 /// A program's diagnostics leave the prelude's bodies out (`moddil_sema::reported_owners`): they
 /// are the same in every program, and are checked here. The functions listed do not pass yet
 /// (`specs/roadmap.md`, P101); nothing is to be added to them.

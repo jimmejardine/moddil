@@ -16,8 +16,5 @@ pub use compile::{Compiled, compile, compile_main};
 pub use package::{Package, RUNTIME_FILE, package};
 pub use run::{Observed, TestRuns, Wasm, host_available, run_main, run_tests};
 
-/// This crate's version.
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-
 #[cfg(test)]
 mod tests;

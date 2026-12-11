@@ -252,8 +252,5 @@ pub fn header(db: &dyn Db, program: Program, exports: &[u32], name: &str) -> Str
     lower::header(db, program, exports, name)
 }
 
-/// This crate's version.
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-
 #[cfg(test)]
 mod tests;

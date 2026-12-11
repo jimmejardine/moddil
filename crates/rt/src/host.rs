@@ -1,4 +1,4 @@
-//! What native code needs that is easier written in Rust and shared with the interpreters: the
+//! What native code needs that is easier written in Rust and shared with the interpreter: the
 //! number conversions ([`crate::num`]), the text of a value, the log, and the text of a
 //! `Trapped`.
 //!
@@ -100,7 +100,7 @@ pub extern "C" fn text(
 /// The log's levels, by number.
 pub const LEVELS: [&str; 4] = ["debug", "info", "warn", "error"];
 
-/// Writes an event of the ambient log (`obs.log.1`) to standard error, as the interpreters do:
+/// Writes an event of the ambient log (`obs.log.1`) to standard error, as the interpreter does:
 /// its level and the text at `p` (`n` bytes).
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_log")]

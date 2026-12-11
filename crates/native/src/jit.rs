@@ -3,8 +3,6 @@
 
 #![allow(unsafe_code)]
 
-use moddil_mir::TrapClass;
-
 use moddil_syntax::TextRange;
 
 use crate::lower::{Compiled, Site};
@@ -183,7 +181,13 @@ impl Compiled<'_> {
                             .suppressed
                             .iter()
                             .map(|&(adt, at)| {
-                                show_error(items, &mut seen.show, &RawMemory, adt, at)
+                                crate::backend::show_error(
+                                    items,
+                                    &mut seen.show,
+                                    &RawMemory,
+                                    adt,
+                                    at,
+                                )
                             })
                             .collect();
                         moddil_rt::release();
@@ -210,14 +214,14 @@ impl Compiled<'_> {
                     *file,
                     *range,
                     t,
-                    trace_steps(&self.sites, &record.trace),
+                    crate::backend::trace_steps(&self.sites, &record.trace),
                     shown_suppressed,
                 )),
                 _ => Err(Native::Unsupported("an error without a site".to_string())),
             },
             _ => match record.trap {
                 // A failed `assert`'s parts, if it is reported where it is (not in its caller).
-                Some(t) => Err(match reported(&self.sites, &t) {
+                Some(t) => Err(match crate::backend::reported(&self.sites, &t) {
                     Native::Trap(class, file, range, _)
                         if t.reported_at(|_| false) == t.site && !t.tracked =>
                     {
@@ -237,62 +241,5 @@ impl Drop for Compiled<'_> {
         // SAFETY: the module is taken once, here, and nothing runs its code after this: a run
         // borrows `self` until all its tasks have ended.
         unsafe { std::mem::ManuallyDrop::take(&mut self.module).free_memory() };
-    }
-}
-
-/// The error of type `adt` (its id) whose value is at `at` in `mem`, shown as Moddil source: a
-/// suppressed error's (`err.suppressed.1`).
-pub(crate) fn show_error(
-    items: &moddil_sema::ItemTree,
-    show: &mut Show<'_>,
-    mem: &dyn Memory,
-    adt: u32,
-    at: usize,
-) -> String {
-    let Some(def) = items.adts.get(adt as usize) else {
-        return "an error".to_string();
-    };
-    let n = def.generics.params.len();
-    let ty = def.ty_with(adt, vec![moddil_sema::Ty::Error; n]);
-    show.render(mem, &ty, at as u64)
-}
-
-/// The steps of an error's trace (`err.trace.1`), from the sites the runtime recorded.
-pub(crate) fn trace_steps(
-    sites: &[Site],
-    trace: &[(u32, Option<String>)],
-) -> Vec<crate::TraceStep> {
-    trace
-        .iter()
-        .filter_map(|(s, text)| match sites.get(*s as usize) {
-            Some(Site::Trace(file, range, note)) => {
-                Some((*file, *range, text.clone().or_else(|| note.clone())))
-            }
-            _ => None,
-        })
-        .collect()
-}
-
-/// A trap as the interpreters report it: where it happened, or, in tracked code, at the
-/// innermost call untracked code made. A deadlock no site says the place of is reported at the
-/// start of the first file.
-pub(crate) fn reported(sites: &[Site], t: &moddil_rt::Trapped) -> Native {
-    {
-        let Some(site) = sites.get(t.site as usize) else {
-            return Native::Trap(TrapClass::Deadlock, 0, TextRange::default(), Vec::new());
-        };
-        let (class, file, range) = match site {
-            Site::Trap(class, file, range) => (*class, *file, *range),
-            Site::Call(file, range, _) => (TrapClass::StackOverflow, *file, *range),
-            Site::Observe(..) | Site::Fail(..) | Site::Trace(..) | Site::Part(..) => {
-                return Native::Unsupported("a trap at an observation".to_string());
-            }
-        };
-        let at = t.reported_at(|s| matches!(sites.get(s as usize), Some(Site::Call(_, _, false))));
-        let (file, range) = match sites.get(at as usize) {
-            Some(Site::Call(file, range, false)) if at != t.site => (*file, *range),
-            _ => (file, range),
-        };
-        Native::Trap(class, file, range, Vec::new())
     }
 }

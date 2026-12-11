@@ -8,7 +8,7 @@
 //! - A test's `// =>` expression calls [`observe`] with its value's address, which hands it to
 //!   the observer the host installed ([`set_observer`]) while the value is still there to read.
 //! - Each call goes through [`enter`] and [`leave`], which keep the stack of call sites: so
-//!   recursion without end traps as the interpreters' does, rather than overflowing the native
+//!   recursion without end traps as the interpreter's does, rather than overflowing the native
 //!   stack, and a trap in tracked code can be reported where untracked code called it.
 //! - Text and float functions the code needs and Cranelift has no instruction for.
 //!
@@ -70,7 +70,7 @@ pub struct Trapped {
 }
 
 impl Trapped {
-    /// The site to report the trap at, as the interpreters do: its own, or, in tracked code
+    /// The site to report the trap at, as the interpreter does: its own, or, in tracked code
     /// (`#[track_caller]`, the prelude's or derived code), the innermost call untracked code
     /// made, where `untracked_call` says which sites those are.
     pub fn reported_at(&self, untracked_call: impl Fn(u32) -> bool) -> u32 {
@@ -374,7 +374,7 @@ pub extern "C" fn leave() {
     });
 }
 
-/// `a % b` on `f64`s, as IEEE 754 and the interpreters compute it.
+/// `a % b` on `f64`s, as IEEE 754 and the interpreter computes it.
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_fmod")]
 pub extern "C" fn fmod(a: f64, b: f64) -> f64 {
@@ -410,7 +410,7 @@ pub extern "C" fn float_fn(which: u32, x: f64, y: f64) -> f64 {
     num::float_f64(name, x, y).unwrap_or(f64::NAN)
 }
 
-/// The same on `f32`s, by `libm`'s `f32` functions, as the interpreters compute them.
+/// The same on `f32`s, by `libm`'s `f32` functions, as the interpreter computes them.
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_float_fn_f32")]
 pub extern "C" fn float_fn_f32(which: u32, x: f32, y: f32) -> f32 {
@@ -807,9 +807,6 @@ pub fn release() {
     let gone = run::REPORTED.with(|r| std::mem::take(&mut *r.borrow_mut()));
     drop(gone);
 }
-
-/// This crate's version.
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[cfg(test)]
 mod tests {

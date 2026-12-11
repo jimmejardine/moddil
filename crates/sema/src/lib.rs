@@ -352,8 +352,5 @@ pub fn installs_alloc(db: &dyn Db, program: Program) -> bool {
     })
 }
 
-/// This crate's version.
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-
 #[cfg(test)]
 mod tests;

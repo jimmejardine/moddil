@@ -25,11 +25,6 @@ fn err(text: &str, expected: &[(&str, u32)]) {
 }
 
 #[test]
-fn version_has_three_parts() {
-    assert_eq!(VERSION.split('.').count(), 3);
-}
-
-#[test]
 fn well_typed_programs_1() {
     ok("fn main() {}");
     ok("fn add(a: int, b: int) -> int { a + b }");

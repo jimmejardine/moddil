@@ -19,9 +19,6 @@ mod treesitter;
 
 use std::fmt;
 
-/// This crate's version.
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-
 /// The lookahead Moddil's grammar is designed for.
 pub const DEFAULT_K: usize = 3;
 
@@ -277,11 +274,6 @@ mod tests {
             failures.len(),
             failures[0]
         );
-    }
-
-    #[test]
-    fn version_has_three_parts() {
-        assert_eq!(VERSION.split('.').count(), 3);
     }
 
     #[test]

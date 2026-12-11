@@ -1033,17 +1033,9 @@ fn run_tests(
     report
 }
 
-/// This crate's version.
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn version_has_three_parts() {
-        assert_eq!(VERSION.split('.').count(), 3);
-    }
 
     #[test]
     fn reads_expectations() {

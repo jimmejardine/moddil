@@ -1,5 +1,5 @@
 //! The number conversions (`num.convert.1`) and how numbers are written, on bits: both
-//! interpreters' (through `moddil_mir::convert` and `moddil_mir::num_text`) and native code's.
+//! interpreter's (through `moddil_mir::convert` and `moddil_mir::num_text`) and native code's.
 //!
 //! A number type is a code: 0 for `int` (an `i64`, its bits in the low 64), then [`NUMS`]' from
 //! 1.
@@ -309,19 +309,6 @@ pub fn float_bits(f32: bool, text: &str) -> u64 {
         text.parse::<f32>().map_or(0, |x| u64::from(x.to_bits()))
     } else {
         text.parse::<f64>().map_or(0, f64::to_bits)
-    }
-}
-
-/// The bits of the float of type code `code` that the decimal number `text` is nearest to,
-/// correctly rounded (`text.fromstr.1`), as [`float_bits`] gives an `f32`'s or `f64`'s.
-pub fn float_bits_of(code: u32, text: &str) -> u128 {
-    match N::of(code) {
-        Some(n) if n.half().is_some() => u128::from(crate::half::from_decimal(
-            n.half().expect("a 16-bit float"),
-            text,
-        )),
-        Some(n) => u128::from(float_bits(n.is_f32(), text)),
-        None => 0,
     }
 }
 

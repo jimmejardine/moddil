@@ -4,10 +4,13 @@
 
 use cranelift_codegen::isa::OwnedTargetIsa;
 use cranelift_module::Module;
+use moddil_mir::TrapClass;
 use moddil_sema::{Db, Item, ItemTree, Program, Ty};
+use moddil_syntax::TextRange;
 
 use crate::Native;
 pub use crate::lower::{ERROR_VALUE, Entry, Site};
+use crate::show::{Memory, Show};
 
 /// What [`lower`] gives: the module, holding the code, and what running it needs.
 pub struct Lowered<'db, M> {
@@ -99,25 +102,56 @@ pub fn isa() -> Result<OwnedTargetIsa, String> {
     crate::lower::isa(false)
 }
 
-/// A trap as the interpreters report it ([`Native::Trap`]): where it happened, or, in tracked
-/// code, at the innermost call untracked code made.
-pub fn reported(sites: &[Site], trapped: &moddil_rt::Trapped) -> Native {
-    crate::jit::reported(sites, trapped)
-}
-
 /// The error of type `adt` (its id) whose value is at `at` in `mem`, shown as Moddil source: a
 /// suppressed error's (`err.suppressed.1`).
 pub fn show_error(
     items: &ItemTree,
-    show: &mut crate::show::Show<'_>,
-    mem: &dyn crate::show::Memory,
+    show: &mut Show<'_>,
+    mem: &dyn Memory,
     adt: u32,
     at: usize,
 ) -> String {
-    crate::jit::show_error(items, show, mem, adt, at)
+    let Some(def) = items.adts.get(adt as usize) else {
+        return "an error".to_string();
+    };
+    let n = def.generics.params.len();
+    let ty = def.ty_with(adt, vec![Ty::Error; n]);
+    show.render(mem, &ty, at as u64)
 }
 
 /// The steps of an error's trace (`err.trace.1`), from the sites the runtime recorded.
 pub fn trace_steps(sites: &[Site], trace: &[(u32, Option<String>)]) -> Vec<crate::TraceStep> {
-    crate::jit::trace_steps(sites, trace)
+    trace
+        .iter()
+        .filter_map(|(s, text)| match sites.get(*s as usize) {
+            Some(Site::Trace(file, range, note)) => {
+                Some((*file, *range, text.clone().or_else(|| note.clone())))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A trap as the interpreter reports it: where it happened, or, in tracked code, at the
+/// innermost call untracked code made. A deadlock no site says the place of is reported at the
+/// start of the first file.
+pub fn reported(sites: &[Site], t: &moddil_rt::Trapped) -> Native {
+    {
+        let Some(site) = sites.get(t.site as usize) else {
+            return Native::Trap(TrapClass::Deadlock, 0, TextRange::default(), Vec::new());
+        };
+        let (class, file, range) = match site {
+            Site::Trap(class, file, range) => (*class, *file, *range),
+            Site::Call(file, range, _) => (TrapClass::StackOverflow, *file, *range),
+            Site::Observe(..) | Site::Fail(..) | Site::Trace(..) | Site::Part(..) => {
+                return Native::Unsupported("a trap at an observation".to_string());
+            }
+        };
+        let at = t.reported_at(|s| matches!(sites.get(s as usize), Some(Site::Call(_, _, false))));
+        let (file, range) = match sites.get(at as usize) {
+            Some(Site::Call(file, range, false)) if at != t.site => (*file, *range),
+            _ => (file, range),
+        };
+        Native::Trap(class, file, range, Vec::new())
+    }
 }

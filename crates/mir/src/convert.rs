@@ -1,5 +1,5 @@
 //! The number conversions (`num.convert.1`) and how numbers are written: `moddil-rt`'s, which
-//! native code calls too, so that the interpreters and compiled code agree.
+//! native code calls too, so that the interpreter and compiled code agree.
 //!
 //! A type is `None` for `int` (an `i64`, its bits in the low 64) or `Some` number type.
 

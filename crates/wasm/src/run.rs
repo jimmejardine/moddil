@@ -1,6 +1,6 @@
 //! Running a compiled module in Node ([`host.cjs`](host.cjs)), as the JIT runner runs native
 //! code: each entry's result or error shown, its result dropped, its allocations counted, its
-//! trap reported where the interpreters report it, and the values it observes shown while it
+//! trap reported where the interpreter reports it, and the values it observes shown while it
 //! waits. Values are read from the module's memory over the pipe, a page at a time.
 
 use std::cell::RefCell;
@@ -523,7 +523,7 @@ fn record(host: &mut Host) -> Result<Record, Wasm> {
     Ok((trap, failed, trace, suppressed))
 }
 
-/// The trap as the interpreters report it, with a failed `assert`'s parts if it is reported
+/// The trap as the interpreter reports it, with a failed `assert`'s parts if it is reported
 /// where it happened.
 fn trap_of(
     sites: &[Site],

@@ -98,7 +98,7 @@ impl Runtime {
     }
 
     // The parallel runtime, its tasks running at once, up to `workers` (one a core if -1): what
-    // `moddil/runtime`'s `parallel` gives. The interpreters and WASM run its tasks one at a time.
+    // `moddil/runtime`'s `parallel` gives. The interpreter and WASM run its tasks one at a time.
     fn __parallel(workers: int) -> Runtime {
         Runtime { seed: 0, workers }
     }

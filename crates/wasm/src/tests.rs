@@ -43,11 +43,6 @@ fn check_trap(text: &str, want: TrapClass) {
 }
 
 #[test]
-fn version_has_three_parts() {
-    assert_eq!(VERSION.split('.').count(), 3);
-}
-
-#[test]
 fn scalars_and_calls() {
     check(
         "fn fib(n: int) -> int { if n < 2 { n } else { fib(n - 1) + fib(n - 2) } }  fn main() -> int { fib(20) }",
@@ -309,7 +304,7 @@ fn cancellation_unwinds_and_isolation_catches_traps() {
 }
 
 #[test]
-fn recursion_in_a_task_traps_at_the_interpreters_depth() {
+fn recursion_in_a_task_traps_at_the_interpreter_s_depth() {
     match run("fn down(n: int) -> int { down(n + 1) }
                fn main() -> int { scope(|s| s.spawn(|| down(0)).join()) }")
     {

@@ -176,24 +176,6 @@ pub fn run_main(
 /// The steps compile-time evaluation may take (`comptime.md`: Evaluation model).
 pub const FUEL: u64 = 10_000_000;
 
-/// Evaluates const item `index` of `program` (a function with no parameters), as compiling does:
-/// with [`FUEL`] steps at most.
-///
-/// # Errors
-///
-/// The trap, if it traps or runs out of fuel.
-pub fn eval_const(db: &dyn Db, program: Program, index: u32) -> Result<Value, Stop> {
-    machine::run(
-        db,
-        program,
-        Item::Fn(index),
-        &[],
-        &mut |_, _, _| {},
-        Some(fuel_of(db, program, Item::Fn(index))),
-        None,
-    )
-}
-
 /// Evaluates const item `index` of `program` as compiling does (`comptime.static.1`), with
 /// [`FUEL`] steps at most, and freezes its value: what it is, and what its pointers point to.
 ///
@@ -863,9 +845,6 @@ pub fn run_test_hashed(
     )
     .map(|_| ())
 }
-
-/// This crate's version.
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[cfg(test)]
 mod tests;

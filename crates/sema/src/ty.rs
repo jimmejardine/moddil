@@ -414,7 +414,7 @@ impl Num {
     }
 
     /// Its width in bits: a pointer's is 64 here, its width on the native targets and in the
-    /// interpreters; the WASM backend makes it 32 (`num.types.2`).
+    /// interpreter; the WASM backend makes it 32 (`num.types.2`).
     pub fn bits(self) -> u32 {
         match self {
             Num::I8 | Num::U8 => 8,
@@ -841,12 +841,6 @@ impl Ty {
             Ty::Ref(_, t) => t,
             t => t,
         }
-    }
-
-    /// Whether the type is or contains a borrow anywhere, including in type arguments. A closure
-    /// borrows what it captures, so it counts as one.
-    pub fn has_ref_inside(&self) -> bool {
-        self.any(&|t| matches!(t, Ty::Ref(..) | Ty::Closure(_) | Ty::Anon(_)))
     }
 
     /// Whether the type is or contains a borrow (a closure counts as one).

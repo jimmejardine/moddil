@@ -83,11 +83,6 @@ impl SyntaxKind {
         KEYWORDS.iter().any(|&(_, k)| k == self)
     }
 
-    /// A token kind, as opposed to a node kind.
-    pub fn is_token(self) -> bool {
-        self.0 < TOKEN_COUNT
-    }
-
     /// The fixed text of a punctuation or keyword token, if it has one.
     pub fn text(self) -> Option<&'static str> {
         TOKEN_TEXT

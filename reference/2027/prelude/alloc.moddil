@@ -139,8 +139,8 @@ fn __resize_by(a: &dyn Alloc, p: *mut u8, old: int, new: int, align: int) -> boo
 }
 
 // `r`'s allocation made `size` bytes by the same allocator (`alloc.keep.1`): where it is, if
-// the allocator can (`alloc.resize.1`), or else replaced by a new one. The interpreters keep
-// values, not bytes: they call it to count, and copy nothing.
+// the allocator can (`alloc.resize.1`), or else replaced by a new one. The interpreter keeps
+// values, not bytes: it calls it to count, and copies nothing.
 fn __realloc_by(r: (&dyn Alloc, *mut u8, int, int), size: int) -> *mut u8 {
     let (a, p, old, align) = r;
     if __resize_by(a, p, old, size, align) {

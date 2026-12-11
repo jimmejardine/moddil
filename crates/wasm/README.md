@@ -57,14 +57,14 @@ which translates each function to core WebAssembly with our own emitter, on `was
   - Each task has its own program and runtime shadow stacks (4 MiB and 256 KiB, pooled),
     swapped on each switch.
   - JSPI's stacks are made growable, set inside the host, so recursion reaches the
-    interpreters' limit in a task too.
+    interpreter's limit in a task too.
   - Where Node lacks JSPI, a module with tasks is reported as having no host; one without
     them runs as plain calls.
 
 ## Rules
 
 - **Checked by the conformance suite:** a fourth runner, `Wasm`, runs every file this backend
-  compiles and needs its results to equal the interpreters'. `MODDIL_WASM_WHY=1` says what
+  compiles and needs its results to equal the interpreter's. `MODDIL_WASM_WHY=1` says what
   keeps each other file from running. Without Node, the runner and the tests that run modules
   skip, saying so.
 - **Every module validates:** the tests check emitted modules with `wasmparser` before they run.

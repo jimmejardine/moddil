@@ -1,4 +1,4 @@
-//! Showing values as the interpreters write them (`Point { x: 1, y: 2 }`, `Some(3)`, `&[1, 2]`),
+//! Showing values as the interpreter writes them (`Point { x: 1, y: 2 }`, `Some(3)`, `&[1, 2]`),
 //! from their bytes and their types: each type described from its layout as a
 //! [`moddil_show::Types`] table, which renders the values (and which a built program holds, to
 //! show `main`'s result with). What holds the bytes is a [`Memory`]: native code's own, while
@@ -63,7 +63,7 @@ impl<'a> Show<'a> {
         }
     }
 
-    /// The value of type `ty` at `p`, as the interpreters write it.
+    /// The value of type `ty` at `p`, as the interpreter writes it.
     pub fn render(&mut self, mem: &dyn Memory, ty: &Ty, p: u64) -> String {
         let t = self.describe(ty);
         self.types.render(mem, t, p)
@@ -127,7 +127,7 @@ impl<'a> Show<'a> {
             }
             Ty::Ref(m, inner) => {
                 let to = match &**inner {
-                    // Text is shown as itself, in quotes, as the interpreters show it.
+                    // Text is shown as itself, in quotes, as the interpreter shows it.
                     Ty::Str => Pointee::Str,
                     Ty::Slice(elem) => Pointee::Slice {
                         elem: self.describe(elem),

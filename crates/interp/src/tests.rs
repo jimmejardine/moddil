@@ -39,11 +39,6 @@ fn trap(text: &str) -> TrapClass {
 }
 
 #[test]
-fn version_has_three_parts() {
-    assert_eq!(VERSION.split('.').count(), 3);
-}
-
-#[test]
 fn arithmetic() {
     assert_eq!(value("fn main() -> int { 1 + 2 * 3 - 4 }"), Value::Int(3));
     assert_eq!(value("fn main() -> int { -7 / 2 }"), Value::Int(-3));

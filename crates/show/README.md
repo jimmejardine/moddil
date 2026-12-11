@@ -1,6 +1,6 @@
 # moddil-show
 
-Values shown as the interpreters write them (`Point { x: 1, y: 2 }`, `Some(3)`, `"text"`), from
+Values shown as the interpreter writes them (`Point { x: 1, y: 2 }`, `Some(3)`, `"text"`), from
 their bytes and a description of their types: `Types`, a table of `Node`s, each a type's layout
 as showing needs it, its parts by index (so a type can hold itself through a pointer).
 

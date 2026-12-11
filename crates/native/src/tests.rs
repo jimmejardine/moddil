@@ -34,11 +34,6 @@ fn trap_line(text: &str) -> usize {
 }
 
 #[test]
-fn version_has_three_parts() {
-    assert_eq!(VERSION.split('.').count(), 3);
-}
-
-#[test]
 fn arithmetic() {
     assert_eq!(value("fn main() -> int { 1 + 2 * 3 - 4 }"), "3");
     assert_eq!(value("fn main() -> int { let a = -7; a / 2 }"), "-3");

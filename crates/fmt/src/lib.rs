@@ -106,6 +106,3 @@ fn significant(root: &SyntaxNode) -> Vec<(K, String)> {
     }
     out
 }
-
-/// This crate's version.
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");

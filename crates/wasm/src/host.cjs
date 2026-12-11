@@ -25,7 +25,7 @@ const { Worker, isMainThread, parentPort, workerData } = require('worker_threads
 
 if (isMainThread) {
   // A task's stack (JSPI's, each promising call's) as deep as a run's calls may go: fixed at
-  // about 1 MB, it would overflow before the interpreters' limit. Growable, it grows up to the
+  // about 1 MB, it would overflow before the interpreter's limit. Growable, it grows up to the
   // stack size (in KiB), within the worker's. Set before the worker's isolate exists, and only
   // with JSPI: a Node without it does not know the flag, and says so on standard error.
   const v8 = require('v8');

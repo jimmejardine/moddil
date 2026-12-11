@@ -18,4 +18,4 @@ so both are the same code.
   Cranelift's atomic instructions; the modules of [`backend`](src/backend.rs), which WASM uses, run
   one thread (`Threads::One`) and read and write plainly.
 - The conformance suite runs every file it can natively, and its results must equal the
-  interpreters'.
+  interpreter's.

@@ -99,7 +99,7 @@ async function load(file) {{
  */
 export async function run({{ error = (s) => console.error(s) }} = {{}}) {{
   if (inNode) {{
-    // JSPI's stacks grow, so recursion reaches the interpreters' limit (as the test host); a
+    // JSPI's stacks grow, so recursion reaches the interpreter's limit (as the test host); a
     // Node without JSPI does not know the flag.
     const v8 = await import('node:v8');
     if (typeof WebAssembly.Suspending === 'function') {{

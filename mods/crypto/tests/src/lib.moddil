@@ -5,7 +5,6 @@
 use crypto::hex;
 use crypto::portable::{Blake3, Sha256, blake3, sha256, sha512};
 
-/// The bytes of `s`.
 /// `n` bytes, the `i`th `i % 251`.
 fn pattern(n: int) -> Vec<u8> {
     let mut v: Vec<u8> = Vec::with_capacity(n);

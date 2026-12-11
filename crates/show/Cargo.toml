@@ -1,6 +1,6 @@
 [package]
 name = "moddil-show"
-description = "Values shown as the interpreters write them, from a description of their types"
+description = "Values shown as the interpreter writes them, from a description of their types"
 readme = "README.md"
 version.workspace = true
 edition.workspace = true
