@@ -1,0 +1,27 @@
+// covers: item.impl.coherence.1
+
+// The prelude implements these, by its own derives and for the tuples: a program's impl of the
+// same trait for the same type is the one reported.
+impl Debug for (int, bool) {  //~ E0406
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        out.write_str("pair");
+    }
+}
+
+impl Clone for Option<int> {  //~ E0406
+    fn clone(&self) -> Option<int> {
+        None
+    }
+}
+
+impl PartialEq for Ordering {  //~ E0406
+    fn eq(&self, other: &Ordering) -> bool {
+        true
+    }
+}
+
+impl<T: Clone, E: Clone> Clone for Result<T, E> {  //~ E0406
+    fn clone(&self) -> Result<T, E> {
+        loop {}
+    }
+}

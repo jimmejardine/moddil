@@ -337,29 +337,41 @@ pub(crate) fn overlap(tree: &ItemTree, from: &Counts) -> Vec<Found> {
             if !overlaps {
                 continue;
             }
+            // The other impl is shown where it is in the reported one's source: one of the
+            // prelude's, or of another file, has no place there.
+            let shown = |d: Diagnostic, other: TextRange, what: &str| {
+                if a.src == b.src {
+                    d.with_label(other, what)
+                } else {
+                    d
+                }
+            };
             match &b.trait_ref {
                 Some(t) => found.push((
                     b.src,
                     b.origin,
-                    Diagnostic::error(
-                        Code::E0406,
-                        b.range,
-                        if units {
-                            format!(
-                                "`{t}` is already implemented for `{}`: units are erased, so \
-                                 a quantity type shares its impls with its number type's, \
-                                 whatever the unit",
-                                a.self_ty
-                            )
-                        } else {
-                            format!(
-                                "`{t}` is already implemented for `{}`: a type has at most one \
-                                 impl of a trait",
-                                b.self_ty
-                            )
-                        },
-                    )
-                    .with_label(a.range, "the other impl"),
+                    shown(
+                        Diagnostic::error(
+                            Code::E0406,
+                            b.range,
+                            if units {
+                                format!(
+                                    "`{t}` is already implemented for `{}`: units are erased, \
+                                     so a quantity type shares its impls with its number \
+                                     type's, whatever the unit",
+                                    a.self_ty
+                                )
+                            } else {
+                                format!(
+                                    "`{t}` is already implemented for `{}`: a type has at most \
+                                     one impl of a trait",
+                                    b.self_ty
+                                )
+                            },
+                        ),
+                        a.range,
+                        "the other impl",
+                    ),
                 )),
                 None => {
                     for &m in &b.methods {
@@ -372,12 +384,15 @@ pub(crate) fn overlap(tree: &ItemTree, from: &Counts) -> Vec<Found> {
                             found.push((
                                 b.src,
                                 b.origin,
-                                Diagnostic::error(
-                                    Code::E0103,
-                                    tree.fns[m as usize].name_range,
-                                    format!("`{}` already has a method called `{name}`", b.self_ty),
-                                )
-                                .with_label(
+                                shown(
+                                    Diagnostic::error(
+                                        Code::E0103,
+                                        tree.fns[m as usize].name_range,
+                                        format!(
+                                            "`{}` already has a method called `{name}`",
+                                            b.self_ty
+                                        ),
+                                    ),
                                     tree.fns[first as usize].name_range,
                                     "first defined here",
                                 ),
@@ -391,10 +406,11 @@ pub(crate) fn overlap(tree: &ItemTree, from: &Counts) -> Vec<Found> {
     found
 }
 
-/// Two impls, the second being the one reported when they overlap: the later one, derived code
-/// coming after what the files write, whichever is collected first.
+/// Two impls, the second being the one reported when they overlap: the later one, a derive
+/// written in a file coming after what the files write, whichever is collected first. An impl
+/// derived for the prelude has no place in a file, so the program's is the one reported.
 fn reported_last<'a>(earlier: &'a ImplDef, later: &'a ImplDef) -> (&'a ImplDef, &'a ImplDef) {
-    if earlier.src == Src::Derived && later.src.is_file() {
+    if earlier.src == Src::Derived && earlier.origin.is_some() && later.src.is_file() {
         (later, earlier)
     } else {
         (earlier, later)
