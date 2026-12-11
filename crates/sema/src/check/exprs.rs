@@ -195,90 +195,8 @@ impl Checker<'_> {
                 let ts: Vec<Ty> = ts.iter().map(|t| self.norm(t)).collect();
                 Ty::tuple(ts)
             }
-            &ExprKind::Ref { mutable, expr } => {
-                let t = self.infer(expr);
-                if mutable {
-                    self.check_mutable(expr, "borrowed as `&mut`");
-                    if self.packed_field(expr) {
-                        self.report(
-                            Code::E0231,
-                            range,
-                            "a packed struct's field is some of its bits, which a `&mut` cannot \
-                             point to: assign the field instead",
-                        );
-                    }
-                }
-                match self.norm(&t) {
-                    // A shared borrow may point to a borrow (`borrow.type.1`); a `&mut` may
-                    // not, so that nothing writes a borrow that lives less in its place.
-                    Ty::Ref(..) if mutable => {
-                        self.report(
-                            Code::E0309,
-                            range,
-                            "a `&mut` cannot point to a borrow, only a shared `&` can: to borrow \
-                             what it points to, write `&mut *r`",
-                        );
-                        Ty::Error
-                    }
-                    Ty::Error => Ty::Error,
-                    t => Ty::reference(mutable, t),
-                }
-            }
-            &ExprKind::Deref(x) => {
-                let t = self.infer(x);
-                self.solver.table.default_literal(&t);
-                // A refinement of a borrow is dereferenced as its base (`refine.view.1`).
-                let t = match self.norm(&t) {
-                    r @ Ty::Refined(..) if matches!(self.items.base(&r), Ty::Ref(..)) => {
-                        self.items.base(&r)
-                    }
-                    t => t,
-                };
-                match t {
-                    Ty::Ref(_, t) => (*t).clone(),
-                    // A raw pointer, only in an `unsafe` block (`expr.unsafe.1`).
-                    Ty::Ptr(_, t) => {
-                        if !self.body.unsafe_derefs.contains(&e) {
-                            self.report(
-                                Code::E0218,
-                                range,
-                                "a raw pointer is dereferenced only in an `unsafe(\"why\") { … }` \
-                                 block",
-                            );
-                        }
-                        (*t).clone()
-                    }
-                    Ty::Error => Ty::Error,
-                    Ty::Infer(_) => self.unknown(range, "to dereference it"),
-                    // Through `Deref` (`type.box.1`); `DerefMut` where it is changed.
-                    t @ Ty::Adt(..)
-                        if self.op_trait("Deref", "deref").is_some_and(|(tr, _)| {
-                            self.solver.implements(&t, &tr) != crate::traits::Answer::No
-                        }) =>
-                    {
-                        match self.operator(e, range, "*", &t, ("Deref", "deref")) {
-                            Some(t) => {
-                                if let Some(c) = self.out.calls.remove(&e) {
-                                    self.out.index_calls.insert(e, c);
-                                }
-                                t
-                            }
-                            None => Ty::Error,
-                        }
-                    }
-                    t => {
-                        let t = self.show(&t);
-                        self.report(
-                            Code::E0205,
-                            range,
-                            format!(
-                                "`*` is not defined for `{t}`: only a borrow can be dereferenced"
-                            ),
-                        );
-                        Ty::Error
-                    }
-                }
-            }
+            &ExprKind::Ref { mutable, expr } => self.borrow_expr(range, mutable, expr),
+            &ExprKind::Deref(x) => self.deref_expr(e, x),
             ExprKind::Adt {
                 adt,
                 variant,
@@ -286,19 +204,8 @@ impl Checker<'_> {
                 args,
             } => {
                 let (adt, variant) = (*adt, *variant);
-                let fields = fields.clone();
-                let args: Vec<Ty> = args.iter().map(|a| self.instantiate(a)).collect();
-                let ty = self.items.adts[adt as usize].ty_with(adt, args);
-                let types = self.items.field_types(&ty, variant);
-                for (i, value) in fields {
-                    let t = self.open_assoc(&types[i as usize], self.range(value));
-                    self.check(value, &t);
-                    if !self.items.adts[adt as usize].is_enum && !self.body.made_roots.contains(&e)
-                    {
-                        self.field_visible(adt, i, self.range(value));
-                    }
-                }
-                ty
+                let (fields, args) = (fields.clone(), args.clone());
+                self.adt_expr(e, adt, variant, &fields, &args)
             }
             ExprKind::Field {
                 base,
@@ -405,27 +312,7 @@ impl Checker<'_> {
                 self.check(value, &ret);
                 Ty::Never
             }
-            &ExprKind::Return(value) => {
-                let ret = self.ret.clone();
-                match value {
-                    Some(v) => {
-                        self.check(v, &ret);
-                    }
-                    None if !self.coerce(&Ty::Unit, &ret) => {
-                        let mut d = Diagnostic::error(
-                            Code::E0201,
-                            range,
-                            format!("expected a value of type `{ret}` after `return`"),
-                        );
-                        if let Some(r) = self.ret_range {
-                            d = d.with_label(r, "the return type");
-                        }
-                        self.out.diagnostics.push(d);
-                    }
-                    None => {}
-                }
-                Ty::Never
-            }
+            &ExprKind::Return(value) => self.return_expr(range, value),
             &ExprKind::Unary(op, x) => self.unary(e, op, x),
             &ExprKind::Binary(op, l, r) => {
                 let lt = self.infer(l);
@@ -441,109 +328,244 @@ impl Checker<'_> {
                 let (first, rest) = (*first, rest.clone());
                 self.compare(e, first, &rest)
             }
-            &ExprKind::Assign { target, op, value } => {
-                // Assigning to a function is already reported.
-                let lt = match self.body.exprs[target].kind {
-                    ExprKind::Fn { .. } | ExprKind::AssocFn { .. } | ExprKind::TraitFn { .. } => {
-                        Ty::Error
-                    }
-                    _ => self.infer(target),
-                };
-                // A local declared without a value is given one by `=` (`stmt.let.uninit.1`).
-                let late = op.is_none()
-                    && matches!(self.body.exprs[target].kind, ExprKind::Local(l) if self.late.contains(&l));
-                // `r += 1` through a borrow is refused below, for its missing `*`.
-                let through = op.is_some() && matches!(self.norm(&lt), Ty::Ref(..));
-                if !late && !through {
-                    self.check_mutable(target, "assigned to");
-                }
-                match op {
-                    None => {
-                        self.check(value, &lt);
-                    }
-                    Some(op) => {
-                        let lt = self.norm(&lt);
-                        match lt {
-                            Ty::Int | Ty::Num(_) | Ty::Bool | Ty::Error | Ty::Never => {
-                                self.binary(e, range, op, &lt, None, value);
-                            }
-                            // A quantity keeps its unit: what is added is converted to it
-                            // (`unit.op.add.1`).
-                            Ty::Quantity(..) => {
-                                let t = self.binary(e, range, op, &lt, None, value);
-                                if t != Ty::Error && !self.coerce(&t, &lt) {
-                                    let (want, got) = (self.show(&lt), self.show(&t));
-                                    self.report(
-                                        Code::E0224,
-                                        range,
-                                        format!(
-                                            "`{}=` gives a `{got}`, which cannot be stored in a \
-                                             `{want}`",
-                                            op.symbol()
-                                        ),
-                                    );
-                                }
-                            }
-                            // Through its operator trait (`expr.assign.compound.2`): `x = x + y`.
-                            Ty::Adt(..)
-                                if matches!(
-                                    op,
-                                    crate::hir::BinaryOp::Add
-                                        | crate::hir::BinaryOp::Sub
-                                        | crate::hir::BinaryOp::Mul
-                                        | crate::hir::BinaryOp::Div
-                                        | crate::hir::BinaryOp::Rem
-                                ) =>
-                            {
-                                let t = self.binary(e, range, op, &lt, None, value);
-                                if t != Ty::Error && !self.coerce(&t, &lt) {
-                                    let (want, got) = (self.show(&lt), self.show(&t));
-                                    self.report(
-                                        Code::E0201,
-                                        range,
-                                        format!(
-                                            "`{}=` gives a `{got}`, which cannot be stored in a \
-                                             `{want}`",
-                                            op.symbol()
-                                        ),
-                                    );
-                                }
-                            }
-                            Ty::Infer(_) if self.solver.table.lit_kind(&lt).is_some() => {
-                                self.binary(e, range, op, &lt, None, value);
-                            }
-                            // A write through a borrow is written with `*` (`borrow.deref.2`).
-                            Ty::Ref(..) => {
-                                self.infer(value);
-                                self.report(
-                                    Code::E0205,
-                                    range,
-                                    format!(
-                                        "`{}=` writes through a borrow only with `*`: `*r {}= …`",
-                                        op.symbol(),
-                                        op.symbol()
-                                    ),
-                                );
-                            }
-                            _ => {
-                                self.infer(value);
-                                let lt = self.show(&lt);
-                                self.report(
-                                    Code::E0205,
-                                    range,
-                                    format!(
-                                        "`{}=` is defined only for `int` and `bool`, not `{lt}`: \
-                                         write `x = x {} y`",
-                                        op.symbol(),
-                                        op.symbol()
-                                    ),
-                                );
-                            }
-                        }
-                    }
-                }
-                Ty::Unit
+            &ExprKind::Assign { target, op, value } => self.assign(e, target, op, value),
+        }
+    }
+
+    /// `&x` or `&mut x`: a borrow of `expr`, which a `&mut` must be able to change.
+    fn borrow_expr(&mut self, range: TextRange, mutable: bool, expr: ExprId) -> Ty {
+        let t = self.infer(expr);
+        if mutable {
+            self.check_mutable(expr, "borrowed as `&mut`");
+            if self.packed_field(expr) {
+                self.report(
+                    Code::E0231,
+                    range,
+                    "a packed struct's field is some of its bits, which a `&mut` cannot \
+                     point to: assign the field instead",
+                );
             }
+        }
+        match self.norm(&t) {
+            // A shared borrow may point to a borrow (`borrow.type.1`); a `&mut` may
+            // not, so that nothing writes a borrow that lives less in its place.
+            Ty::Ref(..) if mutable => {
+                self.report(
+                    Code::E0309,
+                    range,
+                    "a `&mut` cannot point to a borrow, only a shared `&` can: to borrow \
+                     what it points to, write `&mut *r`",
+                );
+                Ty::Error
+            }
+            Ty::Error => Ty::Error,
+            t => Ty::reference(mutable, t),
+        }
+    }
+
+    /// `*x`: what a borrow or, in `unsafe`, a raw pointer points to, or what `Deref` gives.
+    fn deref_expr(&mut self, e: ExprId, x: ExprId) -> Ty {
+        let range = self.range(e);
+        let t = self.infer(x);
+        self.solver.table.default_literal(&t);
+        // A refinement of a borrow is dereferenced as its base (`refine.view.1`).
+        let t = match self.norm(&t) {
+            r @ Ty::Refined(..) if matches!(self.items.base(&r), Ty::Ref(..)) => {
+                self.items.base(&r)
+            }
+            t => t,
+        };
+        match t {
+            Ty::Ref(_, t) => (*t).clone(),
+            // A raw pointer, only in an `unsafe` block (`expr.unsafe.1`).
+            Ty::Ptr(_, t) => {
+                if !self.body.unsafe_derefs.contains(&e) {
+                    self.report(
+                        Code::E0218,
+                        range,
+                        "a raw pointer is dereferenced only in an `unsafe(\"why\") { … }` \
+                         block",
+                    );
+                }
+                (*t).clone()
+            }
+            Ty::Error => Ty::Error,
+            Ty::Infer(_) => self.unknown(range, "to dereference it"),
+            // Through `Deref` (`type.box.1`); `DerefMut` where it is changed.
+            t @ Ty::Adt(..)
+                if self.op_trait("Deref", "deref").is_some_and(|(tr, _)| {
+                    self.solver.implements(&t, &tr) != crate::traits::Answer::No
+                }) =>
+            {
+                match self.operator(e, range, "*", &t, ("Deref", "deref")) {
+                    Some(t) => {
+                        if let Some(c) = self.out.calls.remove(&e) {
+                            self.out.index_calls.insert(e, c);
+                        }
+                        t
+                    }
+                    None => Ty::Error,
+                }
+            }
+            t => {
+                let t = self.show(&t);
+                self.report(
+                    Code::E0205,
+                    range,
+                    format!("`*` is not defined for `{t}`: only a borrow can be dereferenced"),
+                );
+                Ty::Error
+            }
+        }
+    }
+
+    /// A struct or variant built from its fields' values (`fields`, by index): each of its
+    /// field's type, and visible here.
+    fn adt_expr(
+        &mut self,
+        e: ExprId,
+        adt: u32,
+        variant: u32,
+        fields: &[(u32, ExprId)],
+        args: &[Ty],
+    ) -> Ty {
+        let args: Vec<Ty> = args.iter().map(|a| self.instantiate(a)).collect();
+        let ty = self.items.adts[adt as usize].ty_with(adt, args);
+        let types = self.items.field_types(&ty, variant);
+        for &(i, value) in fields {
+            let t = self.open_assoc(&types[i as usize], self.range(value));
+            self.check(value, &t);
+            if !self.items.adts[adt as usize].is_enum && !self.body.made_roots.contains(&e) {
+                self.field_visible(adt, i, self.range(value));
+            }
+        }
+        ty
+    }
+
+    /// `return` or `return v`: `v`, or `()`, is the result of the function or closure.
+    fn return_expr(&mut self, range: TextRange, value: Option<ExprId>) -> Ty {
+        let ret = self.ret.clone();
+        match value {
+            Some(v) => {
+                self.check(v, &ret);
+            }
+            None if !self.coerce(&Ty::Unit, &ret) => {
+                let mut d = Diagnostic::error(
+                    Code::E0201,
+                    range,
+                    format!("expected a value of type `{ret}` after `return`"),
+                );
+                if let Some(r) = self.ret_range {
+                    d = d.with_label(r, "the return type");
+                }
+                self.out.diagnostics.push(d);
+            }
+            None => {}
+        }
+        Ty::Never
+    }
+
+    /// `target = value`, or `target op= value` (`expr.assign.compound.1`).
+    fn assign(
+        &mut self,
+        e: ExprId,
+        target: ExprId,
+        op: Option<crate::hir::BinaryOp>,
+        value: ExprId,
+    ) -> Ty {
+        // Assigning to a function is already reported.
+        let lt = match self.body.exprs[target].kind {
+            ExprKind::Fn { .. } | ExprKind::AssocFn { .. } | ExprKind::TraitFn { .. } => Ty::Error,
+            _ => self.infer(target),
+        };
+        // A local declared without a value is given one by `=` (`stmt.let.uninit.1`).
+        let late = op.is_none()
+            && matches!(self.body.exprs[target].kind, ExprKind::Local(l) if self.late.contains(&l));
+        // `r += 1` through a borrow is refused below, for its missing `*`.
+        let through = op.is_some() && matches!(self.norm(&lt), Ty::Ref(..));
+        if !late && !through {
+            self.check_mutable(target, "assigned to");
+        }
+        match op {
+            None => {
+                self.check(value, &lt);
+            }
+            Some(op) => self.compound_assign(e, op, &lt, value),
+        }
+        Ty::Unit
+    }
+
+    /// `target op= value`, `target` of type `lt`: defined for the numbers and `bool`, and for a
+    /// quantity or a type with the operator's trait when what the operator gives can be stored
+    /// back.
+    fn compound_assign(&mut self, e: ExprId, op: crate::hir::BinaryOp, lt: &Ty, value: ExprId) {
+        use crate::hir::BinaryOp as Op;
+        let range = self.range(e);
+        let lt = self.norm(lt);
+        match lt {
+            Ty::Int | Ty::Num(_) | Ty::Bool | Ty::Error | Ty::Never => {
+                self.binary(e, range, op, &lt, None, value);
+            }
+            // A quantity keeps its unit: what is added is converted to it (`unit.op.add.1`).
+            Ty::Quantity(..) => self.stored_back(e, op, &lt, value, Code::E0224),
+            // Through its operator trait (`expr.assign.compound.2`): `x = x + y`.
+            Ty::Adt(..) if matches!(op, Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Rem) => {
+                self.stored_back(e, op, &lt, value, Code::E0201);
+            }
+            Ty::Infer(_) if self.solver.table.lit_kind(&lt).is_some() => {
+                self.binary(e, range, op, &lt, None, value);
+            }
+            // A write through a borrow is written with `*` (`borrow.deref.2`).
+            Ty::Ref(..) => {
+                self.infer(value);
+                self.report(
+                    Code::E0205,
+                    range,
+                    format!(
+                        "`{}=` writes through a borrow only with `*`: `*r {}= …`",
+                        op.symbol(),
+                        op.symbol()
+                    ),
+                );
+            }
+            _ => {
+                self.infer(value);
+                let lt = self.show(&lt);
+                self.report(
+                    Code::E0205,
+                    range,
+                    format!(
+                        "`{}=` is defined only for `int` and `bool`, not `{lt}`: write `x = x {} y`",
+                        op.symbol(),
+                        op.symbol()
+                    ),
+                );
+            }
+        }
+    }
+
+    /// `target op= value` as `target = target op value`: what the operator gives is stored in
+    /// `target`, of type `lt` (`code` if it cannot be).
+    fn stored_back(
+        &mut self,
+        e: ExprId,
+        op: crate::hir::BinaryOp,
+        lt: &Ty,
+        value: ExprId,
+        code: Code,
+    ) {
+        let range = self.range(e);
+        let t = self.binary(e, range, op, lt, None, value);
+        if t != Ty::Error && !self.coerce(&t, lt) {
+            let (want, got) = (self.show(lt), self.show(&t));
+            self.report(
+                code,
+                range,
+                format!(
+                    "`{}=` gives a `{got}`, which cannot be stored in a `{want}`",
+                    op.symbol()
+                ),
+            );
         }
     }
 

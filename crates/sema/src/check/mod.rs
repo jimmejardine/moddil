@@ -521,24 +521,50 @@ fn known_consts(db: &dyn Db, program: crate::Program, items: &ItemTree) -> HashM
     }
 }
 
+/// The types of `owner`'s body and the problems in it, every function's effects and errors
+/// being `fx`.
 pub(crate) fn check_body<'db>(db: &'db dyn Db, owner: Owner<'db>, fx: &Effects) -> Inference {
     let lowered = body(db, owner);
     let items = crate::typed_item_tree(db, owner.program(db));
     let body = &lowered.body;
-    let (ret, ret_range, is_test, preds) = match owner.item(db) {
-        Item::Fn(i) => {
-            let sig = &items.fns[i as usize];
-            (
-                sig.ret.clone(),
-                sig.ret_range,
-                false,
-                sig.generics.preds.as_slice(),
-            )
+    let item = owner.item(db);
+    let known_bools = known_consts(db, owner.program(db), items);
+    let mut cx = Checker::new(items, body, fx, item, known_bools);
+    let hidden = match item {
+        Item::Fn(i) if matches!(&cx.fn_ret, Ty::Opaque(o) if o.func == i) => {
+            Some(cx.opaque_result(i))
         }
-        Item::Test(_) | Item::Closure(..) => (Ty::Unit, None, true, &[][..]),
+        _ => None,
     };
-    // Where the body's errors go (`err.set.1`, `err.entry.1`).
-    let fail_cx = match owner.item(db) {
+    if let Some(slot) = body.escape {
+        cx.escape_slot(slot);
+    }
+    if let Item::Fn(i) = item {
+        cx.params(db, owner, i);
+    }
+    cx.contracts();
+    if let Some(root) = body.root {
+        cx.result(root);
+    }
+    if let Some(parts) = body.select {
+        cx.selectable_parts(parts);
+    }
+    cx.finish();
+    if let Item::Fn(i) = item {
+        cx.kernel_effects(i);
+    }
+    if let Some(parts) = body.select {
+        cx.selectable_captures(parts);
+    }
+    if let Some(h) = hidden {
+        cx.hidden_result(&h);
+    }
+    cx.out
+}
+
+/// Where the errors of `owner`'s body go (`err.set.1`, `err.entry.1`), its result being `ret`.
+fn fail_cx(items: &ItemTree, fx: &Effects, owner: Item, ret: &Ty) -> FailCx {
+    match owner {
         Item::Test(_) | Item::Closure(..) => FailCx::Test,
         Item::Fn(i) if items.trait_of(i) == items.lang("Drop") && items.lang("Drop").is_some() => {
             FailCx::Never("a destructor")
@@ -551,7 +577,7 @@ pub(crate) fn check_body<'db>(db: &'db dyn Db, owner: Owner<'db>, fx: &Effects) 
         Item::Fn(i) => FailCx::Fn {
             // With its closure parameters' errors (`expr.closure.fails.1`).
             allowed: fx.fns[i as usize].fails.members(),
-            option: matches!(&ret, Ty::Adt(a, ..) if Some(*a) == items.lang("Option")),
+            option: matches!(ret, Ty::Adt(a, ..) if Some(*a) == items.lang("Option")),
             infer: inferred(items, i),
             taken: items.fns[i as usize]
                 .generics
@@ -563,136 +589,142 @@ pub(crate) fn check_body<'db>(db: &'db dyn Db, owner: Owner<'db>, fx: &Effects) 
                 })
                 .collect(),
         },
-    };
-    // How its needs are met (`eff.need.1`).
-    let (mode, own) = match owner.item(db) {
-        Item::Test(_) | Item::Closure(..) => (Mode::Entry("a test"), Vec::new()),
-        Item::Fn(i) => {
-            let mode = if inferred(items, i) {
-                Mode::Inferred
-            } else if items.is_main(i) {
-                Mode::Entry("`main`")
-            } else if items.trait_of(i).is_some() {
-                Mode::Method
-            } else {
-                Mode::Written
-            };
-            (mode, fx.fns[i as usize].needs.clone())
+    }
+}
+
+/// How the needs of `owner`'s body are met (`eff.need.1`).
+fn mode(items: &ItemTree, owner: Item) -> Mode {
+    match owner {
+        Item::Test(_) | Item::Closure(..) => Mode::Entry("a test"),
+        Item::Fn(i) if inferred(items, i) => Mode::Inferred,
+        Item::Fn(i) if items.is_main(i) => Mode::Entry("`main`"),
+        Item::Fn(i) if items.trait_of(i).is_some() => Mode::Method,
+        Item::Fn(_) => Mode::Written,
+    }
+}
+
+impl<'a> Checker<'a> {
+    /// A checker of `body`, the body of `owner`, every function's effects and errors being
+    /// `fx`.
+    fn new(
+        items: &'a ItemTree,
+        body: &'a Body,
+        fx: &'a Effects,
+        owner: Item,
+        known_bools: HashMap<u32, bool>,
+    ) -> Checker<'a> {
+        let sig = match owner {
+            Item::Fn(i) => Some((&items.fns[i as usize], &fx.fns[i as usize])),
+            Item::Test(_) | Item::Closure(..) => None,
+        };
+        let ret = sig.map_or(Ty::Unit, |(s, _)| s.ret.clone());
+        Checker {
+            known_bools,
+            body,
+            items,
+            solver: Solver::new(items, sig.map_or(&[][..], |(s, _)| &s.generics.preds)),
+            ret: ret.clone(),
+            fn_ret: ret.clone(),
+            ret_range: sig.and_then(|(s, _)| s.ret_range),
+            loops: Vec::new(),
+            obligations: Obligations::default(),
+            deferred: DeferredChecks::default(),
+            late: HashSet::new(),
+            fail_cx: vec![fail_cx(items, fx, owner, &ret)],
+            marked: None,
+            call_fails: None,
+            fx,
+            mode: mode(items, owner),
+            own: sig.map_or_else(Vec::new, |(_, f)| f.needs.clone()),
+            installs: Vec::new(),
+            needs: Vec::new(),
+            control_uses: Vec::new(),
+            checking_closures: Vec::new(),
+            closure_control: HashMap::new(),
+            own_control: sig.map_or(0, |(_, f)| f.control),
+            owner,
+            owner_args: sig.map_or_else(Vec::new, |(s, _)| s.generics.identity()),
+            closures: Vec::new(),
+            runtime_installs: Vec::new(),
+            closure_calls: Vec::new(),
+            stored: Vec::new(),
+            boxed_hint: None,
+            stored_ctx: Vec::new(),
+            bound_control: Vec::new(),
+            opaque_hint: None,
+            spawns: Vec::new(),
+            result_closures: HashSet::new(),
+            self_opaque: None,
+            kind_reqs: Vec::new(),
+            copy_reqs: Vec::new(),
+            assoc_eqs: Vec::new(),
+            dim_reqs: Vec::new(),
+            hint: None,
+            refined_results: HashMap::new(),
+            sig_hint: None,
+            anon_fails: Vec::new(),
+            stored_anons: HashSet::new(),
+            literals: Vec::new(),
+            unit_pending: Vec::new(),
+            sum_target: None,
+            out: Inference {
+                expr_types: vec![Ty::Error; body.exprs.len()],
+                pat_types: vec![Ty::Error; body.pats.len()],
+                local_types: vec![Ty::Error; body.locals.len()],
+                ..Inference::default()
+            },
         }
-    };
-    let known_bools = known_consts(db, owner.program(db), items);
-    let mut cx = Checker {
-        known_bools,
-        body,
-        items,
-        solver: Solver::new(items, preds),
-        ret: ret.clone(),
-        fn_ret: ret.clone(),
-        ret_range,
-        loops: Vec::new(),
-        obligations: Obligations::default(),
-        deferred: DeferredChecks::default(),
-        late: HashSet::new(),
-        fail_cx: vec![fail_cx],
-        marked: None,
-        call_fails: None,
-        fx,
-        mode,
-        own,
-        installs: Vec::new(),
-        needs: Vec::new(),
-        control_uses: Vec::new(),
-        checking_closures: Vec::new(),
-        closure_control: HashMap::new(),
-        own_control: match owner.item(db) {
-            Item::Fn(i) => fx.fns[i as usize].control,
-            Item::Test(_) | Item::Closure(..) => 0,
-        },
-        owner: owner.item(db),
-        owner_args: match owner.item(db) {
-            Item::Fn(i) => items.fns[i as usize].generics.identity(),
-            Item::Test(_) | Item::Closure(..) => Vec::new(),
-        },
-        closures: Vec::new(),
-        runtime_installs: Vec::new(),
-        closure_calls: Vec::new(),
-        stored: Vec::new(),
-        boxed_hint: None,
-        stored_ctx: Vec::new(),
-        bound_control: Vec::new(),
-        opaque_hint: None,
-        spawns: Vec::new(),
-        result_closures: HashSet::new(),
-        self_opaque: None,
-        kind_reqs: Vec::new(),
-        copy_reqs: Vec::new(),
-        assoc_eqs: Vec::new(),
-        dim_reqs: Vec::new(),
-        hint: None,
-        refined_results: HashMap::new(),
-        sig_hint: None,
-        anon_fails: Vec::new(),
-        stored_anons: HashSet::new(),
-        literals: Vec::new(),
-        unit_pending: Vec::new(),
-        sum_target: None,
-        out: Inference {
-            expr_types: vec![Ty::Error; body.exprs.len()],
-            pat_types: vec![Ty::Error; body.pats.len()],
-            local_types: vec![Ty::Error; body.locals.len()],
-            ..Inference::default()
-        },
-    };
-    // A result type `impl Trait` (`type.impl.ret.1`): the body gives a type of its own choice
-    // that meets the bounds.
-    let mut ret = ret;
-    let hidden = match (owner.item(db), &ret) {
-        (Item::Fn(i), Ty::Opaque(o)) if o.func == i => {
-            let h = cx.fresh();
-            let range = ret_range.unwrap_or_default();
-            for p in items.fns[i as usize].opaque.clone() {
-                for (k, fixed) in &p.assoc {
-                    let name = items.traits[p.trait_ref.trait_ as usize].assoc[*k as usize]
-                        .0
-                        .clone();
-                    let a = Ty::Assoc(std::sync::Arc::new(crate::ty::AssocTy {
-                        self_ty: h.clone(),
-                        trait_ref: p.trait_ref.clone(),
-                        index: *k,
-                        name: name.as_str().into(),
-                    }));
-                    cx.assoc_eqs.push((a, fixed.clone(), range));
-                }
-                cx.require(h.clone(), p.trait_ref.clone(), range);
+    }
+
+    /// For function `i`, whose result type is its own `impl Trait` (`type.impl.ret.1`): the
+    /// variable standing for the type its body gives, a type of the body's choice that meets
+    /// the bounds. It is the result the body is checked against.
+    fn opaque_result(&mut self, i: u32) -> Ty {
+        let items = self.items;
+        let h = self.fresh();
+        let range = self.ret_range.unwrap_or_default();
+        for p in items.fns[i as usize].opaque.clone() {
+            for (k, fixed) in &p.assoc {
+                let name = items.traits[p.trait_ref.trait_ as usize].assoc[*k as usize]
+                    .0
+                    .clone();
+                let a = Ty::Assoc(std::sync::Arc::new(crate::ty::AssocTy {
+                    self_ty: h.clone(),
+                    trait_ref: p.trait_ref.clone(),
+                    index: *k,
+                    name: name.as_str().into(),
+                }));
+                self.assoc_eqs.push((a, fixed.clone(), range));
             }
-            if let Some(d) = items.fns[i as usize].opaque_fn.clone() {
-                cx.opaque_hint = Some((h.clone(), d));
-            }
-            cx.ret = h.clone();
-            cx.fn_ret = h.clone();
-            cx.self_opaque = Some((i, h.clone()));
-            ret = h.clone();
-            Some(h)
+            self.require(h.clone(), p.trait_ref.clone(), range);
         }
-        _ => None,
-    };
-    // The escape slot (`expr.escape.1`): `Option` of the function's result. Only a function's
-    // closures leave it with `escape`.
-    if let Some(slot) = body.escape {
+        if let Some(d) = items.fns[i as usize].opaque_fn.clone() {
+            self.opaque_hint = Some((h.clone(), d));
+        }
+        self.ret = h.clone();
+        self.fn_ret = h.clone();
+        self.self_opaque = Some((i, h.clone()));
+        h
+    }
+
+    /// The escape slot (`expr.escape.1`): `Option` of the function's result. Only a function's
+    /// closures leave it with `escape`.
+    fn escape_slot(&mut self, slot: LocalId) {
+        let items = self.items;
         let some = items.lang("Option").map_or(Ty::Error, |a| {
-            items.adts[a as usize].ty_with(a, vec![cx.fn_ret.clone()])
+            items.adts[a as usize].ty_with(a, vec![self.fn_ret.clone()])
         });
-        cx.out.local_types[index(slot)] = some;
-        let leaves = match owner.item(db) {
+        self.out.local_types[index(slot)] = some;
+        let leaves = match self.owner {
             Item::Fn(i) => !items.fns[i as usize].const_item && !items.fns[i as usize].default_arg,
             _ => false,
         };
         if !leaves {
-            let at = body.exprs.iter().find_map(|(_, x)| match x.kind {
+            let at = self.body.exprs.iter().find_map(|(_, x)| match x.kind {
                 ExprKind::Escape { .. } => Some(x.range),
                 _ => None,
             });
-            cx.report(
+            self.report(
                 Code::E0803,
                 at.unwrap_or_default(),
                 "`escape` leaves the enclosing function from a closure, and a test or a const \
@@ -700,108 +732,137 @@ pub(crate) fn check_body<'db>(db: &'db dyn Db, owner: Owner<'db>, fx: &Effects) 
             );
         }
     }
-    if let Item::Fn(i) = owner.item(db) {
-        for (&local, p) in body.params.iter().zip(&items.fns[i as usize].params) {
-            cx.out.local_types[index(local)] = p.ty.clone();
+
+    /// The parameters of function `i`, the body's owner `owner`: each local's type, the
+    /// patterns that destructure them, and the locals its effects are named by.
+    fn params<'db>(&mut self, db: &'db dyn Db, owner: Owner<'db>, i: u32) {
+        let (items, body) = (self.items, self.body);
+        let sig = &items.fns[i as usize];
+        for (&local, p) in body.params.iter().zip(&sig.params) {
+            self.out.local_types[index(local)] = p.ty.clone();
         }
         // A trait's method's `ensures` function sees the olds it is given as they are: the
         // tuple its olds function gives (`contract.trait.1`).
-        if let Some((_, crate::items::ContractPart::Ensures)) = items.fns[i as usize].contract {
-            for (&local, p) in body.params.iter().zip(&items.fns[i as usize].params) {
+        if let Some((_, crate::items::ContractPart::Ensures)) = sig.contract {
+            for (&local, p) in body.params.iter().zip(&sig.params) {
                 if let Ty::Opaque(o) = &p.ty {
                     let olds = Owner::new(db, owner.program(db), Item::Fn(o.func));
                     let hidden = infer(db, olds).hidden().cloned().unwrap_or(Ty::Error);
-                    cx.out.local_types[index(local)] = hidden;
+                    self.out.local_types[index(local)] = hidden;
                 }
             }
         }
         for &(local, pat) in &body.param_pats {
-            let t = cx.out.local_types[index(local)].clone();
-            cx.check_pat(pat, &t, None);
-            cx.deferred.push(Deferred::Irrefutable(pat, "a parameter"));
+            let t = self.out.local_types[index(local)].clone();
+            self.check_pat(pat, &t, None);
+            self.deferred
+                .push(Deferred::Irrefutable(pat, "a parameter"));
         }
-        cx.effect_locals(i);
+        self.effect_locals(i);
     }
-    // Contracts (`contract.1`): each a `bool`; `old(e)` is `e`'s value, of a `Copy` type, and
-    // `result` the value returned.
-    for &e in &body.requires {
-        cx.check(e, &Ty::Bool);
+
+    /// Contracts (`contract.1`): each a `bool`; `old(e)` is `e`'s value, of a `Copy` type, and
+    /// `result` the value returned.
+    fn contracts(&mut self) {
+        let body = self.body;
+        for &e in &body.requires {
+            self.check(e, &Ty::Bool);
+        }
+        for &(local, e) in &body.olds {
+            let t = self.infer(e);
+            self.out.local_types[index(local)] = t;
+        }
+        if let Some(r) = body.result {
+            self.out.local_types[index(r)] = self.fn_ret.clone();
+        }
+        for &e in &body.ensures {
+            self.check(e, &Ty::Bool);
+        }
     }
-    for &(local, e) in &body.olds {
-        let t = cx.infer(e);
-        cx.out.local_types[index(local)] = t;
-    }
-    if let Some(r) = body.result {
-        cx.out.local_types[index(r)] = ret.clone();
-    }
-    for &e in &body.ensures {
-        cx.check(e, &Ty::Bool);
-    }
-    if let Some(root) = body.root {
+
+    /// The body's value, `root`: a function's is its result. A test's is observed, not
+    /// returned, so it may have any type.
+    fn result(&mut self, root: ExprId) {
+        let body = self.body;
+        let ret = self.fn_ret.clone();
+        let is_test = !matches!(self.owner, Item::Fn(_));
+        let returned = || {
+            body.exprs.iter().filter_map(|(_, x)| match x.kind {
+                ExprKind::Return(Some(v)) => Some(v),
+                _ => None,
+            })
+        };
         // A literal the function's refined result may be is taken as one (`refine.lit.1`), and
         // one its result's `FromDecimalLiteral` makes is made by it (`num.lit.3`).
         let made = |t: &Ty| matches!(t, Ty::Refined(..) | Ty::Adt(..) | Ty::Param(..));
         if !is_test && (made(&ret) || matches!(&ret, Ty::Quantity(b, _) if made(b))) {
-            cx.result_literals(root, &ret);
-            for (_, x) in body.exprs.iter() {
-                if let ExprKind::Return(Some(v)) = x.kind {
-                    cx.result_literals(v, &ret);
-                }
+            self.result_literals(root, &ret);
+            for v in returned() {
+                self.result_literals(v, &ret);
             }
         }
         // The closures it gives as an `impl Fn…` result (`expr.closure.result.1`).
-        if cx.opaque_hint.is_some() {
+        if self.opaque_hint.is_some() {
             let mut found = Vec::new();
             result_closure(body, root, &mut found);
-            for (_, x) in body.exprs.iter() {
-                if let ExprKind::Return(Some(v)) = x.kind {
-                    result_closure(body, v, &mut found);
-                }
+            for v in returned() {
+                result_closure(body, v, &mut found);
             }
-            cx.result_closures.extend(found);
+            self.result_closures.extend(found);
         }
-        let t = cx.infer(root);
-        // A test's final value is observed, not returned, so it may have any type. A function
-        // named where the result is a function pointer is its address (`type.fnptr.1`): a
-        // const's (`const OP: fn(int) -> int = double;`).
+        let t = self.infer(root);
+        // A function named where the result is a function pointer is its address
+        // (`type.fnptr.1`): a const's (`const OP: fn(int) -> int = double;`).
         if !is_test
-            && !cx.fn_pointer(root, &ret)
-            && !cx.unsize(root, &t, &ret)
-            && !cx.unit_coercion(root, &t, &ret)
-            && !cx.coerce(&t, &ret)
+            && !self.fn_pointer(root, &ret)
+            && !self.unsize(root, &t, &ret)
+            && !self.unit_coercion(root, &t, &ret)
+            && !self.coerce(&t, &ret)
         {
-            let at = match &body.exprs[root].kind {
-                ExprKind::Block {
-                    tail: Some(tail), ..
-                } => body.exprs[*tail].range,
-                _ => body.exprs[root].range,
-            };
-            let t = cx.show(&t);
-            // Of another dimension (`unit.conv.3`).
-            let units = matches!(t, Ty::Quantity(..)) || matches!(ret, Ty::Quantity(..));
-            let code = if units && cx.solver.can_unify(&t.split_unit().0, &ret.split_unit().0) {
-                Code::E0224
-            } else {
-                Code::E0201
-            };
-            let mut d = Diagnostic::error(
-                code,
-                at,
-                format!("expected `{ret}` because of the return type, found `{t}`"),
-            );
-            if let Some(r) = ret_range {
-                d = d.with_label(r, "the return type");
-            }
-            cx.out.diagnostics.push(d);
+            self.result_mismatch(root, &t, &ret);
         }
     }
-    // A selectable function's parts (`task.select.4`): the receiver, and the rest, which takes
-    // what was received, an `Option` of what the receiver carries.
-    if let Some(parts) = body.select {
-        let chan = cx.infer(parts.chan);
+
+    /// Reports that the body's value `root`, a `t`, is not the result type `ret`.
+    fn result_mismatch(&mut self, root: ExprId, t: &Ty, ret: &Ty) {
+        let body = self.body;
+        let at = match &body.exprs[root].kind {
+            ExprKind::Block {
+                tail: Some(tail), ..
+            } => body.exprs[*tail].range,
+            _ => body.exprs[root].range,
+        };
+        let t = self.show(t);
+        // Of another dimension (`unit.conv.3`).
+        let units = matches!(t, Ty::Quantity(..)) || matches!(ret, Ty::Quantity(..));
+        let code = if units
+            && self
+                .solver
+                .can_unify(&t.split_unit().0, &ret.split_unit().0)
+        {
+            Code::E0224
+        } else {
+            Code::E0201
+        };
+        let mut d = Diagnostic::error(
+            code,
+            at,
+            format!("expected `{ret}` because of the return type, found `{t}`"),
+        );
+        if let Some(r) = self.ret_range {
+            d = d.with_label(r, "the return type");
+        }
+        self.out.diagnostics.push(d);
+    }
+
+    /// A selectable function's parts (`task.select.4`): the receiver, and the rest, which takes
+    /// what was received, an `Option` of what the receiver carries.
+    fn selectable_parts(&mut self, parts: crate::hir::SelectParts) {
+        let items = self.items;
+        let chan = self.infer(parts.chan);
         let received = match &chan {
-            Ty::Closure(c) => match cx.norm(&c.ret) {
-                Ty::Ref(_, r) => match cx.norm(&r) {
+            Ty::Closure(c) => match self.norm(&c.ret) {
+                Ty::Ref(_, r) => match self.norm(&r) {
                     Ty::Adt(a, _, args)
                         if items.adts[a as usize].src == crate::items::Src::Prelude
                             && items.adts[a as usize].name == "Receiver" =>
@@ -818,7 +879,7 @@ pub(crate) fn check_body<'db>(db: &'db dyn Db, owner: Owner<'db>, fx: &Effects) 
         };
         match received {
             Some(t) => {
-                let mut params: Vec<Ty> = match owner.item(db) {
+                let mut params: Vec<Ty> = match self.owner {
                     Item::Fn(i) => items.fns[i as usize]
                         .params
                         .iter()
@@ -827,43 +888,46 @@ pub(crate) fn check_body<'db>(db: &'db dyn Db, owner: Owner<'db>, fx: &Effects) 
                     _ => Vec::new(),
                 };
                 params.push(t);
-                cx.sig_hint = Some((params, Some(ret.clone())));
-                cx.infer(parts.done);
+                self.sig_hint = Some((params, Some(self.fn_ret.clone())));
+                self.infer(parts.done);
             }
-            None => cx.report(
+            None => self.report(
                 Code::E0217,
-                body.exprs[parts.chan].range,
+                self.body.exprs[parts.chan].range,
                 "a `#[selectable]` function receives first from a channel: \
                  `self.incoming.recv()`, `incoming` a `Receiver`",
             ),
         }
     }
-    cx.finish();
-    // A kernel's body keeps to the kernel effect set: no handlers, errors or suspension
-    // (`gpu.kernel.1`).
-    if let Item::Fn(i) = owner.item(db)
-        && items.fns[i as usize].kernel
-        && (!cx.out.escaping_needs.is_empty()
-            || !cx.out.escaping_errors.is_empty()
-            || cx.out.escaping_control != 0)
-    {
-        cx.out.diagnostics.push(Diagnostic::error(
-            Code::E0221,
-            items.fns[i as usize].name_range,
-            "a `#[kernel]`'s body needs no handlers, cannot fail, and does not suspend or spawn \
-             (the kernel effect set)",
-        ));
+
+    /// A kernel's body keeps to the kernel effect set: no handlers, errors or suspension
+    /// (`gpu.kernel.1`). Function `i` is the body's.
+    fn kernel_effects(&mut self, i: u32) {
+        let sig = &self.items.fns[i as usize];
+        if sig.kernel
+            && (!self.out.escaping_needs.is_empty()
+                || !self.out.escaping_errors.is_empty()
+                || self.out.escaping_control != 0)
+        {
+            self.out.diagnostics.push(Diagnostic::error(
+                Code::E0221,
+                sig.name_range,
+                "a `#[kernel]`'s body needs no handlers, cannot fail, and does not suspend or spawn \
+                 (the kernel effect set)",
+            ));
+        }
     }
-    // A selectable function's parts run in its caller's frame, so they capture nothing: not
-    // the function's handlers either (`task.select.4`).
-    if let Some(parts) = body.select {
+
+    /// A selectable function's parts run in its caller's frame, so they capture nothing: not
+    /// the function's handlers either (`task.select.4`).
+    fn selectable_captures(&mut self, parts: crate::hir::SelectParts) {
         for e in [parts.chan, parts.done] {
-            if let Ty::Closure(c) = &cx.out.expr_types[index(e)]
+            if let Ty::Closure(c) = &self.out.expr_types[index(e)]
                 && !c.captures.is_empty()
             {
-                cx.out.diagnostics.push(Diagnostic::error(
+                self.out.diagnostics.push(Diagnostic::error(
                     Code::E0217,
-                    body.exprs[e].range,
+                    self.body.exprs[e].range,
                     "what a `#[selectable]` function does with what it received runs where it \
                      is selected, so it uses no handler: it may only fail",
                 ));
@@ -871,25 +935,26 @@ pub(crate) fn check_body<'db>(db: &'db dyn Db, owner: Owner<'db>, fx: &Effects) 
             }
         }
     }
-    if let Some(h) = hidden {
-        let t = finish::erase(&cx.solver.deep(&h));
+
+    /// Records the type the body gave for its `impl Trait` result, the variable `h`
+    /// ([`Checker::opaque_result`]), now that the body is checked.
+    fn hidden_result(&mut self, h: &Ty) {
+        let t = finish::erase(&self.solver.deep(h));
         // A closure it gives, as closure analysis completed it (with what it captures). What a
         // returned closure borrows is the borrow checker's to report (E0310), so the check
         // below looks at the type as inferred.
-        let done = completed_closures(&t, &cx.out.expr_types, cx.owner);
-        let at = ret_range.unwrap_or_default();
-        if (t.has_infer() || t == Ty::Error) && cx.out.diagnostics.is_empty() {
-            cx.out.diagnostics.push(Diagnostic::error(
+        let done = completed_closures(&t, &self.out.expr_types, self.owner);
+        if (t.has_infer() || t == Ty::Error) && self.out.diagnostics.is_empty() {
+            self.out.diagnostics.push(Diagnostic::error(
                 Code::E0405,
-                at,
+                self.ret_range.unwrap_or_default(),
                 "the type this function gives cannot be inferred: annotate it",
             ));
         }
         // A hidden type that holds a borrow (a closure or function value that captured the
         // function's handlers, `type.impl.ret.2`) is the borrow checker's to check.
-        cx.out.hidden = Some(done);
+        self.out.hidden = Some(done);
     }
-    cx.out
 }
 
 /// `t` with each closure of `owner`'s body as the body's types record it: completed, with what

@@ -11,7 +11,7 @@ use crate::collect::{expr_at, node_at, source};
 use crate::hir::{
     Body, Expr, ExprId, ExprKind, FmtPiece, Local, LocalId, Pat, PatId, PatKind, Stmt,
 };
-use crate::items::{Container, Def, Src};
+use crate::items::{Container, Def, FnSig, Src};
 use crate::resolve::{Scope, generic_args, resolve_type};
 use crate::{Code, Db, Diagnostic, Item, ItemTree, Owner, Ty};
 
@@ -65,346 +65,11 @@ pub fn body<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Lowered {
         .map(|e| moddil_syntax::parse(&e.source).syntax());
     let root = example_root.unwrap_or(root);
     let text = example.as_ref().map_or(text, |e| e.source.as_str());
-    let mut cx = Lowerer {
-        text,
-        items,
-        out: Lowered::default(),
-        fuel: None,
-        names: Names::default(),
-        closure: None,
-        olds: None,
-        types: Scope {
-            holes: true,
-            module,
-            prelude_first: src == Src::Derived,
-            ..Scope::new(items)
-        },
-        template: None,
-        reflected: Vec::new(),
-        known: Vec::new(),
-        unsafe_depth: 0,
-        received: None,
-        anon_depth: 0,
-        olds_from: None,
-    };
-    // A test run for listed types (`test.for.2`): its type parameter names this instance's type.
-    if let Item::Test(i) = owner.item(db)
-        && let Some((name, ty)) = &items.tests[i as usize].instance
-    {
-        cx.types.template = Some((name.as_str(), ty));
-    }
-    let block = match owner.item(db) {
-        Item::Fn(i) => {
-            let sig = &items.fns[i as usize];
-            let node = node_at(&root, K::FN_ITEM, sig.node).and_then(ast::FnItem::cast);
-            cx.types.params = &sig.generics.params;
-            cx.types.preds = &sig.generics.preds;
-            cx.template = sig.template.as_ref();
-            cx.types.template = sig.template.as_ref().map(|t| (t.var.as_str(), &t.ty));
-            match sig.container {
-                Container::Impl(k) => {
-                    let imp = &items.impls[k as usize];
-                    cx.types.self_ty = Some(imp.self_ty.clone());
-                    cx.types.impl_assoc = imp.trait_ref.clone().map(|t| (t, imp.assoc.clone()));
-                }
-                Container::Trait(t) => {
-                    cx.types.self_ty = Some(Ty::Param(0, "Self".into()));
-                    cx.types.trait_ctx = Some(t);
-                }
-                Container::Free => {}
-            }
-            let param_nodes: Vec<ast::Param> = node
-                .as_ref()
-                .and_then(ast::FnItem::params)
-                .map(|l| l.params().collect())
-                .unwrap_or_default();
-            // `self` has no `PARAM` node.
-            let skip = usize::from(sig.self_kind.is_some());
-            let mut binds = Binds::default();
-            for (k, p) in sig.params.iter().enumerate() {
-                let local = cx.out.body.locals.alloc(Local {
-                    name: p.name.clone().unwrap_or_else(|| "_".to_string()),
-                    mutable: p.mutable,
-                    range: p.range,
-                    closure: None,
-                });
-                cx.out.body.params.push(local);
-                if let Some(name) = &p.name {
-                    cx.names.bind(name.clone(), local);
-                } else if p.destructures
-                    && let Some(pat) = param_nodes
-                        .iter()
-                        .filter_map(ast::Param::pat)
-                        .find(|pat| pat.syntax().text_range() == p.range)
-                        .or_else(|| {
-                            k.checked_sub(skip)
-                                .and_then(|k| param_nodes.get(k))
-                                .and_then(ast::Param::pat)
-                        })
-                {
-                    let id = cx.pat(&pat, &mut binds);
-                    cx.out.body.param_pats.push((local, id));
-                }
-            }
-            cx.names.bind_all(binds.into_names());
-            for (k, e) in sig.effects.iter().enumerate() {
-                if let Some(name) = &e.name {
-                    let local = cx.out.body.locals.alloc(Local {
-                        name: name.clone(),
-                        mutable: false,
-                        range: e.range,
-                        closure: None,
-                    });
-                    cx.out.body.effect_locals.push((local, k));
-                    cx.names.bind(name.clone(), local);
-                }
-            }
-            // A refinement's functions (`refine.new.1`): `holds` is `(p, self)`, and `new` is
-            // `{ let (ok, v) = holds(self); if ok { v as X } else { fail RefinementError { … } } }`.
-            // A trait's method's contracts (`contract.trait.1`), in its hidden functions.
-            if let (Some((_, part)), Some(f)) = (sig.contract, &node) {
-                cx.trait_contracts(f.syntax(), part);
-                return cx.out;
-            }
-            // A part of a `#[selectable]` impl method, for a `select` through a bound
-            // (`task.select.5`).
-            if let (Some((_, rest)), Some(f)) = (sig.select_part, &node) {
-                cx.select_part(f, rest);
-                return cx.out;
-            }
-            if let Some((t, is_new)) = sig.refine {
-                let range = sig.name_range;
-                let this = cx.out.body.params[0];
-                let id = if is_new {
-                    let def = &items.types[t as usize];
-                    let r = def.refinement.as_ref().expect("a refinement");
-                    // With `new`'s type parameters, which are the refinement's.
-                    let holds = cx.alloc(
-                        ExprKind::Fn {
-                            func: r.holds,
-                            args: def.identity(),
-                        },
-                        range,
-                    );
-                    let arg = cx.alloc(ExprKind::Local(this), range);
-                    let call = cx.alloc(
-                        ExprKind::Call {
-                            callee: holds,
-                            args: vec![arg],
-                        },
-                        range,
-                    );
-                    let hidden = |cx: &mut Lowerer<'_>, name: &str| {
-                        cx.out.body.locals.alloc(Local {
-                            name: name.to_string(),
-                            mutable: false,
-                            range,
-                            closure: None,
-                        })
-                    };
-                    let ok = hidden(&mut cx, "{ok}");
-                    let value = hidden(&mut cx, "{value}");
-                    let ok_pat = cx.alloc_pat(
-                        PatKind::Bind {
-                            local: ok,
-                            sub: None,
-                        },
-                        range,
-                    );
-                    let value_pat = cx.alloc_pat(
-                        PatKind::Bind {
-                            local: value,
-                            sub: None,
-                        },
-                        range,
-                    );
-                    let pair = cx.alloc_pat(
-                        PatKind::Tuple {
-                            pats: vec![ok_pat, value_pat],
-                            rest: None,
-                        },
-                        range,
-                    );
-                    let cond = cx.alloc(ExprKind::Local(ok), range);
-                    let v = cx.alloc(ExprKind::Local(value), range);
-                    let then = cx.alloc(ExprKind::Refine(v, t), range);
-                    let name =
-                        cx.alloc(ExprKind::Fmt(vec![FmtPiece::Lit(def.name.clone())]), range);
-                    let clause =
-                        cx.alloc(ExprKind::Fmt(vec![FmtPiece::Lit(r.clause.clone())]), range);
-                    let shown_v = cx.alloc(ExprKind::Local(value), range);
-                    let shown = cx.alloc(
-                        ExprKind::Fmt(vec![FmtPiece::Hole(
-                            shown_v,
-                            crate::hir::Spec {
-                                debug: true,
-                                ..crate::hir::Spec::default()
-                            },
-                        )]),
-                        range,
-                    );
-                    let else_ = match items.lang("RefinementError") {
-                        Some(adt) => {
-                            let err = cx.alloc(
-                                ExprKind::Adt {
-                                    adt,
-                                    variant: 0,
-                                    fields: vec![(0, name), (1, clause), (2, shown)],
-                                    args: Vec::new(),
-                                },
-                                range,
-                            );
-                            cx.alloc(ExprKind::Fail(err), range)
-                        }
-                        None => cx.missing(range),
-                    };
-                    let test = cx.alloc(
-                        ExprKind::If {
-                            cond,
-                            then,
-                            else_: Some(else_),
-                        },
-                        range,
-                    );
-                    cx.alloc(
-                        ExprKind::Block {
-                            stmts: vec![Stmt::Let {
-                                pat: pair,
-                                ty: None,
-                                init: Some(call),
-                                else_: None,
-                            }],
-                            tail: Some(test),
-                            observe_tail: false,
-                        },
-                        range,
-                    )
-                } else {
-                    let pred = node_at(&root, K::TYPE_ITEM, sig.node)
-                        .and_then(|n| n.children().find_map(ast::Expr::cast));
-                    let pred = match pred {
-                        Some(e) => cx.expr(&e),
-                        None => cx.missing(range),
-                    };
-                    // `holds_ref` is `p` of what `self`, a borrow, points to (`refine.pat.2`).
-                    if sig.name == "holds_ref" {
-                        pred
-                    } else {
-                        let back = cx.alloc(ExprKind::Local(this), range);
-                        cx.alloc(ExprKind::Tuple(vec![pred, back]), range)
-                    }
-                };
-                cx.out.body.root = Some(id);
-                return cx.out;
-            }
-            // A const item's body is its initialiser.
-            if sig.const_item {
-                let init = if sig.default_arg {
-                    expr_at(&root, sig.node)
-                } else {
-                    node_at(&root, K::CONST_ITEM, sig.node)
-                        .and_then(|n| n.children().find_map(ast::Expr::cast))
-                };
-                if let Some(e) = init {
-                    let id = cx.expr(&e);
-                    cx.out.body.root = Some(id);
-                    // `#[fuel(n)] const …` (`comptime.eval.2`).
-                    let item = node_at(&root, K::CONST_ITEM, sig.node);
-                    if let Some(n) = item.as_ref().and_then(|i| cx.fuel_attr(i)) {
-                        cx.out.body.fuel.insert(id, n);
-                    }
-                }
-                return cx.out;
-            }
-            // Contracts (`contract.1`), a trait's method's default body's too.
-            if let Some(f) = &node {
-                cx.contracts(f.syntax(), &sig.ret);
-            }
-            // Wrappers (`attr.around.1`), on a free function or an inherent impl's method
-            // (`attr.around.method.1`) that is not `const`, with plain parameters.
-            if let Some(f) = &node
-                && crate::wrap::key(cx.items, sig).is_some()
-                && !sig.is_const
-                && sig.src.is_file()
-                && crate::wrap::params(f.syntax()).is_some()
-            {
-                let attrs = crate::wrap::around_attrs(f.syntax());
-                if !attrs.is_empty() {
-                    let id = cx.wrapped(sig, &attrs, f.body().as_ref());
-                    cx.out.body.root = Some(id);
-                    return cx.out;
-                }
-            }
-            node.and_then(|f| f.body())
-        }
-        Item::Closure(..) => None,
-        Item::Test(i) => node_at(&root, K::TEST_ITEM, items.tests[i as usize].node)
-            .and_then(ast::TestItem::cast)
-            .and_then(|t| t.body()),
-    };
-    // The root capabilities a test takes (`test.cap.1`): each bound to one made as `main`'s are,
-    // its handle zero, before its block.
-    let mut caps = Vec::new();
-    if let Item::Test(i) = owner.item(db) {
-        for (name, ty, range) in &items.tests[i as usize].caps {
-            let Ty::Adt(adt, ..) = ty else {
-                continue;
-            };
-            let local = cx.out.body.locals.alloc(Local {
-                name: name.clone(),
-                mutable: false,
-                range: *range,
-                closure: None,
-            });
-            cx.names.bind(name.clone(), local);
-            caps.push((local, *adt, *range));
-        }
-    }
-    if let Some(block) = block {
-        let mut id = cx.block(&block);
-        if !caps.is_empty() {
-            let mut stmts = Vec::new();
-            for (local, adt, range) in caps {
-                let n = items.adts[adt as usize].variants[0].fields.len() as u32;
-                let fields = (0..n)
-                    .map(|k| (k, cx.alloc(ExprKind::Int(ast::IntValue::from(0)), range)))
-                    .collect();
-                let init = cx.alloc(
-                    ExprKind::Adt {
-                        adt,
-                        variant: 0,
-                        fields,
-                        args: Vec::new(),
-                    },
-                    range,
-                );
-                cx.out.body.made_roots.insert(init);
-                let pat = cx.alloc_pat(PatKind::Bind { local, sub: None }, range);
-                stmts.push(Stmt::Let {
-                    pat,
-                    ty: None,
-                    init: Some(init),
-                    else_: None,
-                });
-            }
-            let range = cx.out.body.exprs[id].range;
-            id = cx.alloc(
-                ExprKind::Block {
-                    stmts,
-                    tail: Some(id),
-                    observe_tail: false,
-                },
-                range,
-            );
-        }
-        cx.out.body.root = Some(id);
-        // A selectable function's parts (`task.select.4`).
-        if let Item::Fn(i) = owner.item(db)
-            && items.fns[i as usize].selectable
-            && items.fns[i as usize].control & crate::items::SUSPEND != 0
-        {
-            cx.selectable_parts(&items.fns[i as usize], &block);
-        }
+    let mut cx = Lowerer::new(items, text, src, module);
+    match owner.item(db) {
+        Item::Fn(i) => cx.function(&items.fns[i as usize], &root),
+        Item::Test(i) => cx.test(&items.tests[i as usize], &root),
+        Item::Closure(..) => {}
     }
     cx.out
 }
@@ -472,6 +137,392 @@ struct Lowerer<'a> {
     /// In a trait's method's `ensures` function (`contract.trait.1`): its olds parameter, and
     /// how many `old(e)` have been read from it so far, in order.
     olds_from: Option<(LocalId, usize)>,
+}
+
+impl<'a> Lowerer<'a> {
+    /// A lowerer of a body in module `module` of source `src`, whose text is `text`.
+    fn new(items: &'a ItemTree, text: &'a str, src: Src, module: u32) -> Lowerer<'a> {
+        Lowerer {
+            text,
+            items,
+            out: Lowered::default(),
+            fuel: None,
+            names: Names::default(),
+            closure: None,
+            olds: None,
+            types: Scope {
+                holes: true,
+                module,
+                prelude_first: src == Src::Derived,
+                ..Scope::new(items)
+            },
+            template: None,
+            reflected: Vec::new(),
+            known: Vec::new(),
+            unsafe_depth: 0,
+            received: None,
+            anon_depth: 0,
+            olds_from: None,
+        }
+    }
+
+    /// The body of the function with signature `sig`, whose source's root is `root`: its
+    /// block, or what the compiler writes for a function that has none of its own.
+    fn function(&mut self, sig: &'a FnSig, root: &SyntaxNode) {
+        let node = node_at(root, K::FN_ITEM, sig.node).and_then(ast::FnItem::cast);
+        self.signature_scope(sig);
+        self.params(sig, node.as_ref());
+        // A trait's method's contracts (`contract.trait.1`), in its hidden functions.
+        if let (Some((_, part)), Some(f)) = (sig.contract, &node) {
+            self.trait_contracts(f.syntax(), part);
+            return;
+        }
+        // A part of a `#[selectable]` impl method, for a `select` through a bound
+        // (`task.select.5`).
+        if let (Some((_, rest)), Some(f)) = (sig.select_part, &node) {
+            self.select_part(f, rest);
+            return;
+        }
+        if let Some((t, is_new)) = sig.refine {
+            let id = if is_new {
+                self.refinement_new(sig, t)
+            } else {
+                self.refinement_holds(sig, root)
+            };
+            self.out.body.root = Some(id);
+            return;
+        }
+        if sig.const_item {
+            self.const_init(sig, root);
+            return;
+        }
+        // Contracts (`contract.1`), a trait's method's default body's too.
+        if let Some(f) = &node {
+            self.contracts(f.syntax(), &sig.ret);
+        }
+        // Wrappers (`attr.around.1`), on a free function or an inherent impl's method
+        // (`attr.around.method.1`) that is not `const`, with plain parameters.
+        if let Some(f) = &node
+            && crate::wrap::key(self.items, sig).is_some()
+            && !sig.is_const
+            && sig.src.is_file()
+            && crate::wrap::params(f.syntax()).is_some()
+        {
+            let attrs = crate::wrap::around_attrs(f.syntax());
+            if !attrs.is_empty() {
+                let id = self.wrapped(sig, &attrs, f.body().as_ref());
+                self.out.body.root = Some(id);
+                return;
+            }
+        }
+        let Some(block) = node.and_then(|f| f.body()) else {
+            return;
+        };
+        let id = self.block(&block);
+        self.out.body.root = Some(id);
+        // A selectable function's parts (`task.select.4`).
+        if sig.selectable && sig.control & crate::items::SUSPEND != 0 {
+            self.selectable_parts(sig, &block);
+        }
+    }
+
+    /// What the names in types mean in the body of the function with signature `sig`: its type
+    /// parameters and bounds, its template's parameter, and `Self`.
+    fn signature_scope(&mut self, sig: &'a FnSig) {
+        let items = self.items;
+        self.types.params = &sig.generics.params;
+        self.types.preds = &sig.generics.preds;
+        self.template = sig.template.as_ref();
+        self.types.template = sig.template.as_ref().map(|t| (t.var.as_str(), &t.ty));
+        match sig.container {
+            Container::Impl(k) => {
+                let imp = &items.impls[k as usize];
+                self.types.self_ty = Some(imp.self_ty.clone());
+                self.types.impl_assoc = imp.trait_ref.clone().map(|t| (t, imp.assoc.clone()));
+            }
+            Container::Trait(t) => {
+                self.types.self_ty = Some(Ty::Param(0, "Self".into()));
+                self.types.trait_ctx = Some(t);
+            }
+            Container::Free => {}
+        }
+    }
+
+    /// A local for each parameter of `sig`, bound to its name or matched with its pattern
+    /// (found in the function's `node`), and one for each effect `sig` names.
+    fn params(&mut self, sig: &FnSig, node: Option<&ast::FnItem>) {
+        let param_nodes: Vec<ast::Param> = node
+            .and_then(ast::FnItem::params)
+            .map(|l| l.params().collect())
+            .unwrap_or_default();
+        // `self` has no `PARAM` node.
+        let skip = usize::from(sig.self_kind.is_some());
+        let mut binds = Binds::default();
+        for (k, p) in sig.params.iter().enumerate() {
+            let local = self.out.body.locals.alloc(Local {
+                name: p.name.clone().unwrap_or_else(|| "_".to_string()),
+                mutable: p.mutable,
+                range: p.range,
+                closure: None,
+            });
+            self.out.body.params.push(local);
+            if let Some(name) = &p.name {
+                self.names.bind(name.clone(), local);
+            } else if p.destructures
+                && let Some(pat) = param_nodes
+                    .iter()
+                    .filter_map(ast::Param::pat)
+                    .find(|pat| pat.syntax().text_range() == p.range)
+                    .or_else(|| {
+                        k.checked_sub(skip)
+                            .and_then(|k| param_nodes.get(k))
+                            .and_then(ast::Param::pat)
+                    })
+            {
+                let id = self.pat(&pat, &mut binds);
+                self.out.body.param_pats.push((local, id));
+            }
+        }
+        self.names.bind_all(binds.into_names());
+        for (k, e) in sig.effects.iter().enumerate() {
+            if let Some(name) = &e.name {
+                let local = self.hidden_local(name, e.range);
+                self.out.body.effect_locals.push((local, k));
+                self.names.bind(name.clone(), local);
+            }
+        }
+    }
+
+    /// A local called `name` that is not `mut`, declared at `range`.
+    fn hidden_local(&mut self, name: &str, range: TextRange) -> LocalId {
+        self.out.body.locals.alloc(Local {
+            name: name.to_string(),
+            mutable: false,
+            range,
+            closure: None,
+        })
+    }
+
+    /// The body of refinement `t`'s `new` (`refine.new.1`), whose signature is `sig`:
+    /// `{ let (ok, v) = holds(self); if ok { v as X } else { fail RefinementError { … } } }`.
+    fn refinement_new(&mut self, sig: &FnSig, t: u32) -> ExprId {
+        let items = self.items;
+        let range = sig.name_range;
+        let this = self.out.body.params[0];
+        let def = &items.types[t as usize];
+        let r = def.refinement.as_ref().expect("a refinement");
+        // With `new`'s type parameters, which are the refinement's.
+        let holds = self.alloc(
+            ExprKind::Fn {
+                func: r.holds,
+                args: def.identity(),
+            },
+            range,
+        );
+        let arg = self.alloc(ExprKind::Local(this), range);
+        let call = self.alloc(
+            ExprKind::Call {
+                callee: holds,
+                args: vec![arg],
+            },
+            range,
+        );
+        let ok = self.hidden_local("{ok}", range);
+        let value = self.hidden_local("{value}", range);
+        let ok_pat = self.alloc_pat(
+            PatKind::Bind {
+                local: ok,
+                sub: None,
+            },
+            range,
+        );
+        let value_pat = self.alloc_pat(
+            PatKind::Bind {
+                local: value,
+                sub: None,
+            },
+            range,
+        );
+        let pair = self.alloc_pat(
+            PatKind::Tuple {
+                pats: vec![ok_pat, value_pat],
+                rest: None,
+            },
+            range,
+        );
+        let cond = self.alloc(ExprKind::Local(ok), range);
+        let v = self.alloc(ExprKind::Local(value), range);
+        let then = self.alloc(ExprKind::Refine(v, t), range);
+        let else_ = self.refinement_error(def, value, range);
+        let test = self.alloc(
+            ExprKind::If {
+                cond,
+                then,
+                else_: Some(else_),
+            },
+            range,
+        );
+        self.alloc(
+            ExprKind::Block {
+                stmts: vec![Stmt::Let {
+                    pat: pair,
+                    ty: None,
+                    init: Some(call),
+                    else_: None,
+                }],
+                tail: Some(test),
+                observe_tail: false,
+            },
+            range,
+        )
+    }
+
+    /// `fail RefinementError { … }` for the value in local `value`, which refinement `def`
+    /// does not hold for: the refinement's name, its clause and the value, shown by `Debug`.
+    fn refinement_error(
+        &mut self,
+        def: &crate::items::TypeDef,
+        value: LocalId,
+        range: TextRange,
+    ) -> ExprId {
+        let r = def.refinement.as_ref().expect("a refinement");
+        let name = self.alloc(ExprKind::Fmt(vec![FmtPiece::Lit(def.name.clone())]), range);
+        let clause = self.alloc(ExprKind::Fmt(vec![FmtPiece::Lit(r.clause.clone())]), range);
+        let shown_v = self.alloc(ExprKind::Local(value), range);
+        let shown = self.alloc(
+            ExprKind::Fmt(vec![FmtPiece::Hole(
+                shown_v,
+                crate::hir::Spec {
+                    debug: true,
+                    ..crate::hir::Spec::default()
+                },
+            )]),
+            range,
+        );
+        let Some(adt) = self.items.lang("RefinementError") else {
+            return self.missing(range);
+        };
+        let err = self.alloc(
+            ExprKind::Adt {
+                adt,
+                variant: 0,
+                fields: vec![(0, name), (1, clause), (2, shown)],
+                args: Vec::new(),
+            },
+            range,
+        );
+        self.alloc(ExprKind::Fail(err), range)
+    }
+
+    /// The body of a refinement's `holds` (`refine.new.1`), whose signature is `sig`:
+    /// `(p, self)`, `p` the refinement's predicate, read from its `type` item under `root`.
+    fn refinement_holds(&mut self, sig: &FnSig, root: &SyntaxNode) -> ExprId {
+        let range = sig.name_range;
+        let this = self.out.body.params[0];
+        let pred = node_at(root, K::TYPE_ITEM, sig.node)
+            .and_then(|n| n.children().find_map(ast::Expr::cast));
+        let pred = match pred {
+            Some(e) => self.expr(&e),
+            None => self.missing(range),
+        };
+        // `holds_ref` is `p` of what `self`, a borrow, points to (`refine.pat.2`).
+        if sig.name == "holds_ref" {
+            pred
+        } else {
+            let back = self.alloc(ExprKind::Local(this), range);
+            self.alloc(ExprKind::Tuple(vec![pred, back]), range)
+        }
+    }
+
+    /// A const item's body, which is its initialiser: `sig` is the item's, or a default
+    /// argument's, whose expression is where the signature says.
+    fn const_init(&mut self, sig: &FnSig, root: &SyntaxNode) {
+        let init = if sig.default_arg {
+            expr_at(root, sig.node)
+        } else {
+            node_at(root, K::CONST_ITEM, sig.node)
+                .and_then(|n| n.children().find_map(ast::Expr::cast))
+        };
+        if let Some(e) = init {
+            let id = self.expr(&e);
+            self.out.body.root = Some(id);
+            // `#[fuel(n)] const …` (`comptime.eval.2`).
+            let item = node_at(root, K::CONST_ITEM, sig.node);
+            if let Some(n) = item.as_ref().and_then(|i| self.fuel_attr(i)) {
+                self.out.body.fuel.insert(id, n);
+            }
+        }
+    }
+
+    /// The body of `test`, whose source's root is `root`: its block, after the root
+    /// capabilities it takes.
+    fn test(&mut self, test: &'a crate::items::TestSig, root: &SyntaxNode) {
+        // A test run for listed types (`test.for.2`): its type parameter names this instance's
+        // type.
+        if let Some((name, ty)) = &test.instance {
+            self.types.template = Some((name.as_str(), ty));
+        }
+        let block = node_at(root, K::TEST_ITEM, test.node)
+            .and_then(ast::TestItem::cast)
+            .and_then(|t| t.body());
+        // The root capabilities it takes (`test.cap.1`): each bound to one made as `main`'s
+        // are, its handle zero, before its block.
+        let mut caps = Vec::new();
+        for (name, ty, range) in &test.caps {
+            let Ty::Adt(adt, ..) = ty else {
+                continue;
+            };
+            let local = self.hidden_local(name, *range);
+            self.names.bind(name.clone(), local);
+            caps.push((local, *adt, *range));
+        }
+        let Some(block) = block else {
+            return;
+        };
+        let mut id = self.block(&block);
+        if !caps.is_empty() {
+            let stmts = caps
+                .into_iter()
+                .map(|(local, adt, range)| self.root_capability(local, adt, range))
+                .collect();
+            let range = self.out.body.exprs[id].range;
+            id = self.alloc(
+                ExprKind::Block {
+                    stmts,
+                    tail: Some(id),
+                    observe_tail: false,
+                },
+                range,
+            );
+        }
+        self.out.body.root = Some(id);
+    }
+
+    /// `let local = Cap { 0, … };`: a root capability of type `adt`, its handle zero
+    /// (`test.cap.1`).
+    fn root_capability(&mut self, local: LocalId, adt: u32, range: TextRange) -> Stmt {
+        let n = self.items.adts[adt as usize].variants[0].fields.len() as u32;
+        let fields = (0..n)
+            .map(|k| (k, self.alloc(ExprKind::Int(ast::IntValue::from(0)), range)))
+            .collect();
+        let init = self.alloc(
+            ExprKind::Adt {
+                adt,
+                variant: 0,
+                fields,
+                args: Vec::new(),
+            },
+            range,
+        );
+        self.out.body.made_roots.insert(init);
+        let pat = self.alloc_pat(PatKind::Bind { local, sub: None }, range);
+        Stmt::Let {
+            pat,
+            ty: None,
+            init: Some(init),
+            else_: None,
+        }
+    }
 }
 
 impl Lowerer<'_> {
