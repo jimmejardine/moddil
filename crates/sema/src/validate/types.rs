@@ -293,9 +293,9 @@ pub(crate) fn derived_fields(tree: &ItemTree, from: &Counts) -> Vec<Diagnostic> 
             continue;
         };
         let def = &tree.adts[a as usize];
-        let name = tr.name.as_ref();
+        let is = |name: &str| tree.lang(name) == Some(tr.trait_);
         // A struct's invariants are its own code, checked where they are written.
-        if matches!(name, "Copy" | "Eq" | "__Invariant" | "Packed") || (name == "Clone" && def.copy)
+        if ["Copy", "Eq", "__Invariant", "Packed"].into_iter().any(is) || (is("Clone") && def.copy)
         {
             continue;
         }
@@ -303,7 +303,7 @@ pub(crate) fn derived_fields(tree: &ItemTree, from: &Counts) -> Vec<Diagnostic> 
         // and that is checked where it is (`comptime.template.1`). The prelude's derives
         // (`attr.derive.1`) ask each field for the trait, and are checked here, at the derive.
         if tree.traits[tr.trait_ as usize].derive_by.is_some()
-            && !crate::derive::DERIVABLE.contains(&name)
+            && !crate::derive::DERIVABLE.iter().any(|name| is(name))
         {
             continue;
         }

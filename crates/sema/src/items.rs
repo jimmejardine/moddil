@@ -949,6 +949,7 @@ const LANG: &[&str] = &[
     "Eq",
     "PartialOrd",
     "Ord",
+    "Hash",
     "Add",
     "Sub",
     "Mul",

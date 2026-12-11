@@ -1600,19 +1600,26 @@ impl Collector<'_> {
 }
 
 impl Collector<'_> {
-    /// Whether `name`, named in the current module, is a trait of a stub mod, whose derive
-    /// declares an impl of it (`mod.stub.1`).
-    pub(super) fn stub_trait(&self, name: &str) -> bool {
-        match self.tree.path(self.module, &[name]) {
-            Ok((Def::Trait(t), 1)) => {
-                let m = self.tree.traits[t as usize].module;
-                self.tree
-                    .mods
-                    .get(self.tree.mod_of(m) as usize)
-                    .is_some_and(|d| d.stub)
-            }
-            _ => false,
+    /// The trait `path` (`Encode`, `mod::codec::Encode`) names in the current module, as a
+    /// `#[derive(…)]` there names one.
+    pub(super) fn trait_named(&self, path: &str) -> Option<u32> {
+        let segs: Vec<&str> = path.split("::").collect();
+        match self.tree.path(self.module, &segs) {
+            Ok((Def::Trait(t), n)) if n == segs.len() => Some(t),
+            _ => None,
         }
+    }
+
+    /// Whether `path`, named in the current module, is a trait of a stub mod, whose derive
+    /// declares an impl of it (`mod.stub.1`).
+    pub(super) fn stub_trait(&self, path: &str) -> bool {
+        self.trait_named(path).is_some_and(|t| {
+            let m = self.tree.traits[t as usize].module;
+            self.tree
+                .mods
+                .get(self.tree.mod_of(m) as usize)
+                .is_some_and(|d| d.stub)
+        })
     }
 
     /// Each opaque result type (`type.impl.ret.1`) of the functions from `first` on names its

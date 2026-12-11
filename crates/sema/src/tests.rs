@@ -935,3 +935,39 @@ test \"t\" { assert(1 == 1); }",
         }
     }
 }
+
+/// `explain` names the derive function of the trait an impl is of, whatever else has the
+/// trait's name: here the module's own `Clone`, derived by its path.
+#[test]
+fn explain_names_the_template_of_the_trait_derived() {
+    let text = "#[derive_by(copy_of)]
+trait Clone { fn copy(&self) -> int; }
+const fn copy_of(t: type) -> Impl<Clone> {
+    impl Clone for t { fn copy(&self) -> int { 1 } }
+}
+#[derive(self::Clone)]
+struct P { x: int }
+#[derive(Clone)]
+struct Q { x: int }
+";
+    let db = Database::default();
+    let program = Program::single(&db, "test.moddil".to_string(), text.to_string());
+    assert_eq!(diagnostics(&db, program), &[]);
+    let templates: Vec<(String, Option<String>)> = explain(&db, program)
+        .into_iter()
+        .map(|e| (e.text, e.template))
+        .collect();
+    assert_eq!(
+        templates,
+        [
+            (
+                "impl self::Clone for P { }".to_string(),
+                Some("copy_of".to_string())
+            ),
+            (
+                "impl __prelude::Clone for Q { }".to_string(),
+                Some("derive_clone".to_string())
+            ),
+        ]
+    );
+}

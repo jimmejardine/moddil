@@ -49,7 +49,8 @@ the derived impl of a generic type bounds each type parameter by the trait
 **attr.derive-by.1** `#[derive_by(f)]` before a trait names its derive function `f`, declared in
 the same module ([Compile-time evaluation](comptime.md)), E1006 otherwise. `#[derive(Tr)]` on a
 struct, for such a trait `Tr`, instantiates `f`'s template for the struct (**comptime.template.1**),
-whichever mod the struct is in: the impl asks of the fields only what the template's code does,
+whichever mod the struct is in, and names the trait as any other code there does, by its name or by a
+path (`#[derive(codec::Encode)]`): the impl asks of the fields only what the template's code does,
 so the rule above, that every field implement the trait, does not apply to it. It does apply to
 the traits of **attr.derive.1**, whose templates are the prelude's.
 

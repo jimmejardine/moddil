@@ -63,18 +63,15 @@ fn template_impl(node: &SyntaxNode) -> Option<SyntaxNode> {
 }
 
 impl Collector<'_> {
-    /// The derive function of the trait named `name` here, if its `#[derive_by]` names one
+    /// The derive function of the trait `path` names here, if its `#[derive_by]` names one
     /// (resolved, or still to be).
-    pub(super) fn derive_fn(&self, name: &str) -> Option<u32> {
-        match self.tree.path(self.module, &[name]) {
-            Ok((Def::Trait(t), 1)) => self
-                .tree
-                .traits
-                .get(t as usize)
-                .and_then(|d| d.derive_by)
-                .or_else(|| self.derive_by_names.get(&t).map(|_| u32::MAX)),
-            _ => None,
-        }
+    pub(super) fn derive_fn(&self, path: &str) -> Option<u32> {
+        let t = self.trait_named(path)?;
+        self.tree
+            .traits
+            .get(t as usize)
+            .and_then(|d| d.derive_by)
+            .or_else(|| self.derive_by_names.get(&t).map(|_| u32::MAX))
     }
 
     /// Trait `i`'s `#[derive_by(f)]` (`attr.derive-by.1`): `f` is a derive function of this

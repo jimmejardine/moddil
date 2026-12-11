@@ -55,13 +55,13 @@ pub(crate) fn of_prelude(name: &str) -> String {
     format!("{PRELUDE_ROOT}::{name}")
 }
 
-/// The trait `#[derive(name)]` names, as derived source names it: the prelude's for a built-in
-/// derive (`attr.derive.1`), and otherwise the trait `name` is where the attribute is.
-fn trait_of_derive(name: &str) -> String {
-    if DERIVABLE.contains(&name) {
-        of_prelude(name)
+/// The trait `#[derive(path)]` names, as derived source names it: the prelude's for a built-in
+/// derive (`attr.derive.1`), and otherwise the trait `path` names where the attribute is.
+fn trait_of_derive(path: &str) -> String {
+    if DERIVABLE.contains(&path) {
+        of_prelude(path)
     } else {
-        name.to_string()
+        path.to_string()
     }
 }
 
@@ -85,22 +85,25 @@ struct Variant {
     unit: bool,
 }
 
-/// The derive names of each `derive(…)` attribute on `node`, with the attribute's range.
+/// The traits each `derive(…)` attribute on `node` names, with the attribute's range: each by
+/// its path as written, without spaces (`Clone`, `mod::codec::Encode`).
 pub(crate) fn derive_attrs(node: &SyntaxNode) -> Vec<(TextRange, Vec<String>)> {
     ast::attrs(node)
         .into_iter()
         .filter(|a| a.is("derive"))
         .map(|a| {
-            let names = a
+            let tokens: Vec<_> = a
                 .input()
-                .map(|i| {
-                    i.child_tokens()
-                        .filter(|t| t.kind() == K::IDENT)
-                        .map(|t| t.text().to_string())
-                        .collect()
-                })
+                .map(|i| i.child_tokens().filter(|t| !t.kind().is_trivia()).collect())
                 .unwrap_or_default();
-            (a.syntax().text_range(), names)
+            // The input is `(`, the paths with commas between them, and `)`.
+            let inner = tokens.get(1..tokens.len().max(2) - 1).unwrap_or_default();
+            let paths = inner
+                .split(|t| t.kind() == K::COMMA)
+                .map(|path| path.iter().map(|t| t.text()).collect::<String>())
+                .filter(|path| !path.is_empty())
+                .collect();
+            (a.syntax().text_range(), paths)
         })
         .collect()
 }

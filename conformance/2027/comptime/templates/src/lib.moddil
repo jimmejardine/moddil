@@ -11,3 +11,13 @@ pub struct Account {
 test "a derive from another module reads private fields, with its own names" {
     Account { id: 7, balance: 40 }.encode()  // => "<id:7><balance:40>"
 }
+
+// A derive names its trait by a path, as any other name is written.
+#[derive(mod::codec::Encode, Clone)]
+pub struct Ledger {
+    pub entries: int,
+}
+
+test "a derive names a trait by its path" {
+    Ledger { entries: 3 }.clone().encode()  // => "<entries:3>"
+}

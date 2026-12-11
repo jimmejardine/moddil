@@ -37,7 +37,7 @@ pub fn explain(db: &dyn Db, program: Program) -> Vec<Explained> {
         };
         let root = crate::collect::parse(db, crate::collect::file_source(db, program, f)).syntax();
         let text = expansion.text[range.start as usize..range.end as usize].to_string();
-        let template = template_of(tree, &text);
+        let template = template_of(tree, &text, *range);
         out.push(Explained {
             file: f,
             origin: whole_attr(&root, *origin),
@@ -108,38 +108,19 @@ fn whole_attr(root: &SyntaxNode, range: TextRange) -> TextRange {
         .map_or(range, |p| p.text_range())
 }
 
-/// For a derived impl with no members written, `impl Tr for T {}`, the derive function of `Tr`
-/// whose template gives them.
-fn template_of(tree: &crate::ItemTree, text: &str) -> Option<String> {
-    let body = text
-        .trim_end()
-        .strip_suffix('}')?
-        .trim_end()
-        .strip_suffix('{')?;
-    let rest = body.trim().strip_prefix("impl")?;
-    // Past the impl's own generic parameters.
-    let rest = match rest.strip_prefix('<') {
-        Some(r) => {
-            let mut depth = 1;
-            let end = r.char_indices().find(|&(_, c)| {
-                depth += match c {
-                    '<' => 1,
-                    '>' => -1,
-                    _ => 0,
-                };
-                depth == 0
-            })?;
-            &r[end.0 + 1..]
-        }
-        None => rest,
-    };
-    let tr = rest.split(" for ").next()?.trim();
-    let tr = tr.split('<').next()?.rsplit("::").next()?;
-    let f = tree
-        .traits
-        .iter()
-        .find(|t| t.name == tr && t.derive_by.is_some())?
-        .derive_by?;
+/// For a derived impl with no members written, `impl Tr for T {}`, the text `text` at `range`
+/// of the derived source, the derive function of the trait it implements whose template gives
+/// them.
+fn template_of(tree: &crate::ItemTree, text: &str, range: TextRange) -> Option<String> {
+    let header = text.trim_end().strip_suffix('}')?.trim_end();
+    if !header.ends_with('{') {
+        return None;
+    }
+    let derived = tree.impls.iter().find(|i| {
+        i.src == Src::Derived && range.start <= i.range.start && i.range.end <= range.end
+    })?;
+    let tr = derived.trait_ref.as_ref()?.trait_;
+    let f = tree.traits[tr as usize].derive_by?;
     Some(tree.fns[f as usize].name.clone())
 }
 
