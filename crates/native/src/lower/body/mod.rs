@@ -17,7 +17,7 @@ mod task;
 mod text;
 mod trap;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use cranelift_codegen::ir::condcodes::IntCC;
@@ -140,7 +140,7 @@ struct Lower<'a, 'c, 'db, M: Module> {
     blocks: Vec<Option<ir::Block>>,
     /// The drop flags: for each local that may need dropping, and each part of one that is
     /// moved out of, whether it holds a value.
-    flags: HashMap<Place, Variable>,
+    flags: BTreeMap<Place, Variable>,
     /// Where an error this body raises goes.
     err_ptr: Option<ir::Value>,
     /// The block and statement being lowered (the statement past the last: the terminator),
@@ -245,7 +245,7 @@ impl<'a, 'c, 'db, M: Module> Lower<'a, 'c, 'db, M> {
             b,
             locs: Vec::new(),
             blocks: Vec::new(),
-            flags: HashMap::new(),
+            flags: BTreeMap::new(),
             err_ptr: None,
             point: (0, 0),
             defs: HashMap::new(),

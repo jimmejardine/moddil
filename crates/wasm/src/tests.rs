@@ -479,3 +479,45 @@ fn simd_lanes_are_v128_vectors() {
     assert!(adds >= 2, "the lanes added as vectors: {adds} `f32x4.add`s");
     check(text, "24.0");
 }
+
+/// Conformance files whose functions have drop flags for parts moved out of, loops over maps
+/// and tasks: what the lowering once wrote in the order of a hash map.
+const SAME_EVERY_TIME: [&str; 6] = [
+    "assert/moves",
+    "borrows/operators",
+    "collections/maps",
+    "concurrency/cancel",
+    "ownership/drop",
+    "wrappers/methods",
+];
+
+/// Each of [`SAME_EVERY_TIME`]'s tests compiled into a module, from nothing: its digest.
+fn digests() -> Vec<u64> {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let suite = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance/2027");
+    SAME_EVERY_TIME
+        .iter()
+        .map(|name| {
+            let text = std::fs::read_to_string(suite.join(format!("{name}.moddil")))
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            let db = Database::default();
+            let file = program(&db, &text);
+            let tests = moddil_sema::item_tree(&db, file).tests.len() as u32;
+            let items: Vec<Item> = (0..tests).map(Item::Test).collect();
+            let compiled = compile(&db, file, &items).expect("compiled to WASM");
+            let mut h = DefaultHasher::new();
+            compiled.bytes.hash(&mut h);
+            h.finish()
+        })
+        .collect()
+}
+
+/// A program compiles to the same bytes every time: each hash map has a seed of its own, so
+/// an order taken from one differs from compile to compile.
+#[test]
+fn a_program_compiles_to_the_same_module_every_time() {
+    let first = digests();
+    for _ in 0..3 {
+        assert_eq!(digests(), first, "compiled again, of {SAME_EVERY_TIME:?}");
+    }
+}

@@ -173,7 +173,7 @@ pub struct BasicBlock {
 }
 
 /// A place: a local, or a part of one reached through projections (`_1.0`, `(_2 as Circle).0`).
-#[derive(Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Place {
     /// The local.
     pub local: Local,
@@ -182,7 +182,7 @@ pub struct Place {
 }
 
 /// One step into a value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Projection {
     /// Field `n` of a tuple, struct or (after a downcast) variant.
     Field(u32),
