@@ -13,3 +13,18 @@ test "a fractional literal is checked as the value it is" {
     let n: f32 = next();
     n == 1.00000011920928955078125  // => true
 }
+
+// The `f32` next above 2^60.
+type Above = f32 where self == 1152921642045800448.0;
+
+// An integer literal is the `f32` nearest to it, rounded once too. This one is just above
+// halfway between 2^60 and the `f32` above it, so it is the higher; rounded to an `f64` first it
+// would be the lower.
+fn above() -> Above {
+    1152921573326323713
+}
+
+test "an integer literal is checked as the float it is" {
+    let n: f32 = above();
+    n.to_bits()  // => 1568669697
+}

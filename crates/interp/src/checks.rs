@@ -488,18 +488,15 @@ fn instance_name(items: &moddil_sema::ItemTree, item: Item, targs: &[Ty]) -> Str
 }
 
 /// The value of a literal expression of a body, as a value of type `base` (a refinement's
-/// base): an integer as an `int` or a sized integer, a fractional number as a float.
+/// base): a number is the constant of the type that the program has for it
+/// ([`moddil_mir::int_const`], [`moddil_mir::float_bits`]), so the check sees the value the
+/// program computes with.
 fn literal_value(body: &moddil_sema::hir::Body, e: ExprId, base: &Ty) -> Option<Value> {
-    use moddil_sema::Num;
+    use moddil_mir::Const;
     use moddil_sema::hir::UnaryOp;
-    let float = |x: f64| match base {
-        Ty::Num(Num::F32) => Some(Value::Num(Num::F32, u128::from((x as f32).to_bits()))),
-        Ty::Num(Num::F64) => Some(Value::Num(Num::F64, u128::from(x.to_bits()))),
-        _ => None,
-    };
     Some(match &body.exprs[e].kind {
-        ExprKind::Int(v) => match base {
-            Ty::Num(n) if n.is_float() => float(v.to_i128()? as f64)?,
+        ExprKind::Int(v) => match moddil_mir::int_const(base, *v) {
+            Const::Num(n, bits) => Value::Num(n, bits),
             _ => Value::Int(i64::try_from(v.to_i128()?).ok()?),
         },
         ExprKind::Float(text) => match base {
@@ -513,6 +510,8 @@ fn literal_value(body: &moddil_sema::hir::Body, e: ExprId, base: &Ty) -> Option<
             Value::Int(v) => Value::Int(v.checked_neg()?),
             // A float's sign is its highest bit.
             Value::Num(n, b) if n.is_float() => Value::Num(n, b ^ (1 << (n.bits() - 1))),
+            // A sized integer's negation, in its bits.
+            Value::Num(n, b) => Value::Num(n, b.wrapping_neg() & (u128::MAX >> (128 - n.bits()))),
             _ => return None,
         },
         _ => return None,

@@ -257,12 +257,6 @@ impl IntValue {
         }
     }
 
-    /// The nearest `f64` (its magnitude rounded once).
-    pub fn as_f64(self) -> f64 {
-        let m = self.mag as f64;
-        if self.neg { -m } else { m }
-    }
-
     /// One less (`i128::MIN`'s predecessor is past what a literal holds, so it stays).
     pub fn pred(self) -> IntValue {
         match (self.neg, self.mag) {

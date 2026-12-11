@@ -648,13 +648,9 @@ impl Terminator {
 }
 
 /// The constant of number type `t` (`int` or a [`Ty::Num`]) for the exact integer `v`, which the
-/// checker has made sure fits; a float gets the nearest value.
+/// checker has made sure fits; a float gets the nearest value, rounded once, from its digits.
 pub fn int_const(t: &Ty, v: moddil_syntax::ast::IntValue) -> Const {
-    use moddil_sema::Num;
     match t {
-        Ty::Num(Num::F32) => Const::Num(Num::F32, u128::from((v.as_f64() as f32).to_bits())),
-        Ty::Num(Num::F64) => Const::Num(Num::F64, u128::from(v.as_f64().to_bits())),
-        // A 16-bit float: the integer rounded once, from its digits.
         Ty::Num(n) if n.is_float() => float_const(t, &v.to_string()),
         Ty::Num(n) => {
             let mask = if n.bits() == 128 {

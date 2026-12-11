@@ -22,3 +22,31 @@ fn wants_two(x: (int where self >= 2)) -> int {
 fn too_small() -> int {
     wants_two(1)  //~ E1101
 }
+
+// A literal of a refinement of a sized integer is checked as a value of that type.
+type Digit = u8 where self < 10;
+
+fn digit() -> Digit {
+    7
+}
+
+fn eleven() -> Digit {
+    11  //~ E1101
+}
+
+type Below = i8 where self < 0;
+
+fn below() -> Below {
+    -128
+}
+
+fn above() -> Below {
+    3  //~ E1101
+}
+
+// Past what an `int` holds.
+type Top = u64 where self > 9223372036854775807;
+
+fn top() -> Top {
+    18446744073709551615
+}

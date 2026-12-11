@@ -66,3 +66,17 @@ test "arithmetic on literals is exact, then typed" {
     let z: f64 = 0.1 + 0.2;
     z  // => 0.3
 }
+
+// An integer literal is the float nearest to it, rounded once. This one is just above halfway
+// between two `f32`s, so it is the higher; rounded to an `f64` first it would be halfway, and
+// then the lower.
+test "an integer literal of a float type is rounded once" {
+    let above: f32 = 1152921573326323713;
+    above.to_bits()  // => 1568669697
+    ;
+    let halfway: f32 = 1152921573326323712;
+    halfway.to_bits()  // => 1568669696
+    ;
+    let exact: f64 = 9007199254740993;
+    exact.to_bits()  // => 4845873199050653696
+}
