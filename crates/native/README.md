@@ -14,6 +14,11 @@ so both are the same code.
   failed check calls `moddil-rt` to record where, and returns "trapped", which each caller passes
   on, so a trap in a test never takes the process down.
 - **`unsafe`** is confined to `jit.rs`, which calls the finished code.
+- **Where the JIT's memory is** does not matter to its code: the OS may put a function more than
+  2 GiB from a datum, from another function or from the runtime, further than an instruction's
+  displacement reaches. On x86-64 the JIT's code is position independent, as an object's is: it
+  takes a symbol's address from a GOT entry beside its function (a `lea` where the symbol is in
+  reach), and a call out of reach goes through a veneer.
 - **Threads**: the JIT and `moddil build` lower the `core` mod's atomics (`core.atomic.1`) to
   Cranelift's atomic instructions; the modules of [`backend`](src/backend.rs), which WASM uses, run
   one thread (`Threads::One`) and read and write plainly.

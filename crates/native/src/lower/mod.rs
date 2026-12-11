@@ -43,6 +43,8 @@ use crate::layout::Layouts;
 
 pub(crate) use abi::{clif_type, word_num};
 pub(crate) use build::build;
+#[cfg(test)]
+pub(crate) use compile::compile_in;
 pub(crate) use compile::{compile, compile_library, compile_object, files_of, isa};
 pub(crate) use header::header;
 use rt::Rt;

@@ -6,7 +6,7 @@
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, AbiParam, InstBuilder, types};
 use cranelift_codegen::settings::{self, Configurable};
-use cranelift_jit::{JITBuilder, JITModule};
+use cranelift_jit::{JITBuilder, JITMemoryProvider, JITModule};
 use cranelift_module::{DataDescription, Linkage, Module};
 use moddil_mir::TrapClass;
 use moddil_sema::{Db, Item, Program, Ty};
@@ -16,7 +16,8 @@ use super::build::build;
 use super::{Compiled, Compiler, Site, Threads};
 use crate::layout::{Shape, Tag};
 
-/// The host's target, with the flags the code needs: `pic` for an object to link.
+/// The host's target, with the flags the code needs: `pic` for code that reaches a symbol
+/// through the GOT, as an object to link does, and code run in process on x86-64 ([`compile`]).
 pub(crate) fn isa(pic: bool) -> Result<cranelift_codegen::isa::OwnedTargetIsa, String> {
     let mut flags = settings::builder();
     flags.set("opt_level", "speed").map_err(|e| e.to_string())?;
@@ -49,7 +50,28 @@ pub(crate) fn compile<'db>(
     entries: &[Item],
     threads: Threads,
 ) -> Result<Compiled<'db>, String> {
-    let mut builder = JITBuilder::with_isa(isa(false)?, cranelift_module::default_libcall_names());
+    let memory = Box::new(cranelift_jit::SystemMemoryProvider::new());
+    compile_in(db, program, entries, threads, memory)
+}
+
+/// As [`compile`], the module's code and data in `memory`, which may put each function and each
+/// datum anywhere in the address space, and so further from each other and from the runtime
+/// than an instruction's 32-bit displacement reaches. On x86-64 the code is position
+/// independent for that: it takes a symbol's address from an entry of its function's own GOT
+/// (a `lea` instead, where the JIT finds the symbol in reach) and calls a function out of reach
+/// through a veneer after its own code, so nothing in it depends on where `memory` puts things.
+pub(crate) fn compile_in<'db>(
+    db: &'db dyn Db,
+    program: Program,
+    entries: &[Item],
+    threads: Threads,
+    memory: Box<dyn JITMemoryProvider + Send>,
+) -> Result<Compiled<'db>, String> {
+    let mut builder = JITBuilder::with_isa(
+        isa(cfg!(target_arch = "x86_64"))?,
+        cranelift_module::default_libcall_names(),
+    );
+    builder.memory_provider(memory);
     // The runtime's functions, by the names the code calls them by.
     for (name, at) in moddil_rt::symbols() {
         builder.symbol(name, at);
