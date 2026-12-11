@@ -92,7 +92,7 @@ and gets a test. Run when asked, not on every CI run.
 - Snapshot-style expected output (`testing.md`).
 
 **P26. A line-by-line review of the checkers and the native lowering** (`crates/sema` `check/`,
-`crates/native` `lower.rs`; L)
+`crates/native` `lower/`; L)
 - The codebase review of November 2026 scanned these (repeated code, function lengths, markers,
   panics on input) but did not read their bodies, about 30,000 lines. Read them crate by crate
   for duplication, dead paths and limits missing from this list; fix what is small, and add the
@@ -114,7 +114,7 @@ runners; M each)
 
 **P34. Traps unwind only in isolated scopes** (`crates/native`, `crates/wasm`, `crates/rt`; L)
 - Today every internal call returns a status that its caller checks and passes on
-  (`crates/native/src/lower.rs`), so every call pays a branch. `mir.md` decides instead:
+  (`crates/native/src/lower/body/call.rs`), so every call pays a branch. `mir.md` decides instead:
   - ordinary code has no landing pads, and a trap there ends the process;
   - inside `scope(…, isolate: true)`, a trap unwinds through tables, with exnref on WASM,
     running drops and `abandon`.
@@ -405,6 +405,47 @@ leaves wrong, each with a test that forces it:
 - the object (and on Linux the `.debug` file) is named by `with_extension` on the output, so
   building `foo.bar` writes and then deletes `foo.obj`, whatever that was;
 - `ar`'s script is written to its standard input while its output is piped and unread.
+
+**P104. The prelude checked once, not once a program** (`crates/sema` `collect/`, the queries
+keyed on `Program`; L, a decision first). Every program's item tree holds the prelude's items,
+so each program a process checks collects and resolves the prelude's 8,000 lines again: about
+190 ms of an empty program's check in a development build, which is most of what a conformance
+file or a CLI test costs (the prelude's parse is shared already, and its bodies are checked
+only by `the_prelude_passes_the_ownership_checks`). Sharing it needs the prelude's items to
+have ids that do not depend on the program: a tree of their own that a program's tree extends.
+
+**P105. One WASM host for a run of files** (`crates/wasm/src/run.rs`, `host.cjs`; M). Every
+`Host::start` writes the runtime's four files and starts a Node that compiles `runtime.wasm`
+again: a conformance file costs about 415 ms as WebAssembly and 250 ms natively. The host
+takes a `load` command for the next module, the runtime compiled once, and the suite keeps a
+host a worker.
+
+**P106. What the tidy of the crates left** (each its own M; no decision needed):
+- the runtime operations' names are strings matched in four places (`mir/src/runtime_op.rs`,
+  `native/src/lower/mod.rs` `Rt` and `TASK_FNS`, `interp/src/machine/tasks.rs`, `rt/src/lib.rs`'s
+  symbol table): one typed table in `moddil-rt` that the four read;
+- `interp`'s public `run_test`, `run_test_seeded` and `run_test_hashed`, and `native`'s
+  `run_test_with` and `run_main_with`, take an options struct each, as `machine::run` takes `Run`;
+- the test files of ten crates each write the repository's root, a fresh directory, the walk
+  over `.moddil` files, "a database, a program and no diagnostics" and the probe for Node: a
+  dev-only crate holds them;
+- in `native/src/lower/`: the C-convention wrappers (`trampoline`, `drop_result`, `c_drop`,
+  `task_tramp`, `anon_thunk`, `c_wrapper`) each build a signature and store a result by `Pass`;
+  `body_of` and `glue_body` each write out `Lower`'s twenty fields; `abi::zero` and
+  `Lower::zero`; the three `heap_*` functions' one shape;
+- in `interp`: `machine::run_frozen` builds the `Machine` as `run` does; `checks.rs` walks the
+  instances twice and words a `Stop` as E1004, E1008 or E1010 three times (and only
+  `check_instances` reports instances over the cap); a generic const computed at run time
+  takes its hash seed from the OS where its neighbour takes 0;
+- number text to float bits is written in `mir::float_const`, `mir::convert` and
+  `interp::checks::literal_value`; `place_ty` (`mir/src/lib.rs`) and `type_upto`
+  (`mir/src/ownership.rs`) both type a place, with tests first for the cases each lacks;
+- `crates/gpu/src/lib.rs` (one file) by concern, as `native/src/lower/` is;
+- the long functions: `mir::build::eval_kind`, `wasm::clif::inst`, `sema::check::infer_inner`
+  and `check_body`, `sema::lower::body`, `py::glue::write`, `core.mjs`'s `instantiate`;
+- in the mods: the tests' `hex`, `bytes` and `check` helpers copied across `mods/crypto` and
+  `mods/aws-lc`, the three `number(text)` parsers, and `Sha256` and `Sha512`'s `update` and
+  `finalize`.
 
 ## Known limits, with no package yet
 - ThreadSanitizer cannot follow tasks yet: on coroutines' stacks it crashes in

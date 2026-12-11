@@ -11,9 +11,9 @@ use moddil_mir::{BinOp, Operand, Place, Rvalue, Statement, Terminator, TrapClass
 use moddil_sema::{Num, Src, Ty};
 use moddil_syntax::TextRange;
 
-use super::{Lower, PlaceRef, Val, clif_type, is_float, rvalue_operands, signed};
+use super::{Lower, PlaceRef, Val, rvalue_operands};
+use crate::lower::abi::{clif_type, is_float, signed};
 
-#[path = "simd_vector.rs"]
 mod vector;
 
 /// A `Simd`'s lane type and lane count, from the call's type arguments.

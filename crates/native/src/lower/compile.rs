@@ -1,0 +1,321 @@
+//! The ways a program is compiled: into memory to run in process ([`compile`]), into an object
+//! file with `main` ([`compile_object`]) and into one of its `#[export]` functions
+//! ([`compile_library`]); the target they compile for, and what only a built program has: its
+//! exit code and the tables a trap is reported from.
+
+use cranelift_codegen::ir::condcodes::IntCC;
+use cranelift_codegen::ir::{self, AbiParam, InstBuilder, types};
+use cranelift_codegen::settings::{self, Configurable};
+use cranelift_jit::{JITBuilder, JITModule};
+use cranelift_module::{DataDescription, Linkage, Module};
+use moddil_mir::TrapClass;
+use moddil_sema::{Db, Item, Program, Ty};
+
+use super::build::build;
+use super::{Compiled, Compiler, Site, Threads};
+use crate::layout::{Shape, Tag};
+
+/// The host's target, with the flags the code needs: `pic` for an object to link.
+pub(crate) fn isa(pic: bool) -> Result<cranelift_codegen::isa::OwnedTargetIsa, String> {
+    let mut flags = settings::builder();
+    flags.set("opt_level", "speed").map_err(|e| e.to_string())?;
+    // `i128` and `u128` are passed and returned as two registers.
+    flags
+        .set("enable_llvm_abi_extensions", "true")
+        .map_err(|e| e.to_string())?;
+    if pic {
+        flags.set("is_pic", "true").map_err(|e| e.to_string())?;
+    }
+    // A frame larger than a page touches each page in order, so it cannot step over the guard
+    // page below a stack (a large array local, `[u8; 65536]`).
+    flags
+        .set("enable_probestack", "true")
+        .map_err(|e| e.to_string())?;
+    flags
+        .set("probestack_strategy", "inline")
+        .map_err(|e| e.to_string())?;
+    cranelift_native::builder()
+        .map_err(|e| e.to_string())?
+        .finish(settings::Flags::new(flags))
+        .map_err(|e| e.to_string())
+}
+
+/// Compiles what `entries` (tests, or functions without parameters) reach into one module, to
+/// run in process.
+pub(crate) fn compile<'db>(
+    db: &'db dyn Db,
+    program: Program,
+    entries: &[Item],
+    threads: Threads,
+) -> Result<Compiled<'db>, String> {
+    let mut builder = JITBuilder::with_isa(isa(false)?, cranelift_module::default_libcall_names());
+    // The runtime's functions, by the names the code calls them by.
+    for (name, at) in moddil_rt::symbols() {
+        builder.symbol(name, at);
+    }
+    // C functions (`ffi.extern.1`): in the C libraries loaded for the run, then the C runtime.
+    builder.symbol_lookup_fn(Box::new(moddil_ffi::lookup));
+    let b = build(
+        db,
+        program,
+        entries,
+        JITModule::new(builder),
+        false,
+        threads,
+    )?;
+    let mut module = b.c.module;
+    module.finalize_definitions().map_err(|e| e.to_string())?;
+    Ok(Compiled {
+        module: std::mem::ManuallyDrop::new(module),
+        entries: b.entries,
+        sites: b.c.sites,
+        items: b.c.items,
+        dyn_types: b.c.dyn_types,
+        files: files_of(db, program),
+    })
+}
+
+/// Compiles `main` (function `item`) into an object file to link with `moddil-rt-main`. It
+/// exports `moddil_entry` and `moddil_drop_result` (as the JIT's), `moddil_exit_code` (the
+/// process's exit code for `main`'s result), and the tables a trap is reported from:
+/// `moddil_site_count`, `moddil_sites` (eight words a site: its kind, whether it is tracked, its
+/// class's and its file's text in `moddil_strings`, and its line and column). With `lines`, its
+/// functions' line tables too ([`crate::dwarf`]).
+pub(crate) fn compile_object(
+    db: &dyn Db,
+    program: Program,
+    item: Item,
+    lines: bool,
+    threads: Threads,
+) -> Result<Vec<u8>, String> {
+    let builder = cranelift_object::ObjectBuilder::new(
+        isa(true)?,
+        "moddil",
+        cranelift_module::default_libcall_names(),
+    )
+    .map_err(|e| e.to_string())?;
+    let b = build(
+        db,
+        program,
+        &[item],
+        cranelift_object::ObjectModule::new(builder),
+        lines,
+        threads,
+    )?;
+    let mut c = b.c;
+    let files = files_of(db, program);
+    c.exit_code(&b.entries[0].ret)?;
+    c.site_tables(&files)?;
+    let fns = c.lines.take().unwrap_or_default();
+    let places = std::mem::take(&mut c.places);
+    let mut product = c.module.finish();
+    let symbols = product.functions.clone();
+    crate::dwarf::write(
+        &mut product.object,
+        &fns,
+        |f| symbols[f].expect("a function compiled").0,
+        &places,
+        &files,
+    )?;
+    product.emit().map_err(|e| e.to_string())
+}
+
+/// Compiles the `#[export]` functions `exports` (`ffi.export.1`) into an object: each one's code,
+/// and a wrapper under its own name in the platform's C convention, which starts the runtime
+/// (once), calls it, and ends the process if it traps. With the tables traps are reported from.
+pub(crate) fn compile_library(
+    db: &dyn Db,
+    program: Program,
+    exports: &[u32],
+) -> Result<Vec<u8>, String> {
+    let builder = cranelift_object::ObjectBuilder::new(
+        isa(true)?,
+        "moddil",
+        cranelift_module::default_libcall_names(),
+    )
+    .map_err(|e| e.to_string())?;
+    let b = build(
+        db,
+        program,
+        &[],
+        cranelift_object::ObjectModule::new(builder),
+        false,
+        Threads::Many,
+    )?;
+    let mut c = b.c;
+    let mut targets = Vec::new();
+    for &f in exports {
+        let (id, params, ret) = c.declare_fn(f, &[])?;
+        targets.push((f, id, params, ret));
+    }
+    loop {
+        if let Some(inst) = c.queue.pop() {
+            let (id, params, ret) = c.fns[&inst].clone();
+            c.body_of(inst.0, &inst.1, id, &params, &ret)?;
+        } else if let Some(ty) = c.glue_queue.pop() {
+            c.glue_body(&ty)?;
+        } else {
+            break;
+        }
+    }
+    for (f, id, params, ret) in targets {
+        c.export_wrapper(f, id, &params, &ret)?;
+    }
+    let files = files_of(db, program);
+    c.site_tables(&files)?;
+    c.module.finish().emit().map_err(|e| e.to_string())
+}
+
+/// The program's files: each one's path and text.
+pub(crate) fn files_of(db: &dyn Db, program: Program) -> Vec<(String, String)> {
+    program
+        .files(db)
+        .iter()
+        .map(|f| (f.source.path(db).to_string(), f.source.text(db).to_string()))
+        .collect()
+}
+
+impl<M: Module> Compiler<'_, M> {
+    /// `moddil_exit_code(out) -> i32`, for a built program: `main`'s result at `out` as the
+    /// process's exit code (`main.exit.1`): 0 for `()`, an `ExitCode`'s `sysexits.h` number, or
+    /// `Other(n)`'s `n`, and 0 for any other result, which the program prints as `moddil run`
+    /// does: the data `moddil_result_size` (its size) and `moddil_result_types` (the length of
+    /// a `moddil_show::Types` table, the result's index in it, and the table; a length of 0 for
+    /// `()` and `ExitCode`, which are not printed).
+    pub(crate) fn exit_code(&mut self, ret: &Ty) -> Result<(), String> {
+        let exit = self.prelude_ty("ExitCode")?;
+        let shown = *ret != Ty::Unit && ret.adt() != exit.adt();
+        let size = self.layouts.of(ret).map_or(0, |l| u64::from(l.size));
+        let mut types = Vec::new();
+        if shown {
+            let (table, root) =
+                crate::show::Show::new(self.items, &self.dyn_types, self.layouts.word()).table(ret);
+            let bytes = table.encode();
+            types.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+            types.extend_from_slice(&u64::from(root).to_le_bytes());
+            types.extend_from_slice(&bytes);
+        } else {
+            types.extend_from_slice(&0u64.to_le_bytes());
+        }
+        for (name, bytes) in [
+            ("moddil_result_size", size.to_le_bytes().to_vec()),
+            ("moddil_result_types", types),
+        ] {
+            let id = self
+                .module
+                .declare_data(name, Linkage::Export, false, false)
+                .map_err(|e| e.to_string())?;
+            let mut desc = DataDescription::new();
+            desc.define(bytes.into_boxed_slice());
+            desc.set_align(8);
+            self.module
+                .define_data(id, &desc)
+                .map_err(|e| e.to_string())?;
+        }
+        let ptr = self.module.target_config().pointer_type();
+        let mut sig = self.module.make_signature();
+        sig.params.push(AbiParam::new(ptr));
+        sig.returns.push(AbiParam::new(types::I32));
+        let id = self
+            .module
+            .declare_function("moddil_exit_code", Linkage::Export, &sig)
+            .map_err(|e| e.to_string())?;
+        let l = self.layouts.of(&exit)?;
+        self.define_fn(id, sig, |_, b| {
+            let block = b.create_block();
+            b.append_block_params_for_function_params(block);
+            b.switch_to_block(block);
+            let out = b.block_params(block)[0];
+            let code = if *ret == Ty::Unit || shown {
+                b.ins().iconst(types::I32, 0)
+            } else {
+                let Shape::Enum {
+                    tag: Tag::Direct { offset, ty },
+                    variants,
+                } = &l.shape
+                else {
+                    return Err("the prelude's `ExitCode`".to_string());
+                };
+                let flags = ir::MemFlagsData::trusted();
+                let t = b.ins().load(*ty, flags, out, *offset as i32);
+                let d = if *ty == types::I32 {
+                    t
+                } else {
+                    b.ins().uextend(types::I32, t)
+                };
+                // The code each variant names; `Other(n)` its `n`.
+                let other = variants.len() - 1;
+                let at = variants[other].first().map_or(0, |f| f.0);
+                let n = b.ins().load(types::I64, flags, out, at as i32);
+                let mut code = b.ins().ireduce(types::I32, n);
+                for (k, c) in moddil_sema::EXIT_CODES.iter().enumerate() {
+                    let is = b.ins().icmp_imm_s(IntCC::Equal, d, k as i64);
+                    let v = b.ins().iconst(types::I32, i64::from(*c));
+                    code = b.ins().select(is, v, code);
+                }
+                code
+            };
+            b.ins().return_(&[code]);
+            Ok(())
+        })
+    }
+
+    /// The tables a built program reports a trap from (see [`compile_object`]).
+    pub(crate) fn site_tables(&mut self, files: &[(String, String)]) -> Result<(), String> {
+        let mut strings: Vec<u8> = Vec::new();
+        let mut intern = |s: &str| -> (u32, u32) {
+            let at = strings.len() as u32;
+            strings.extend_from_slice(s.as_bytes());
+            (at, s.len() as u32)
+        };
+        let mut table: Vec<u8> = Vec::new();
+        for site in &self.sites {
+            let (kind, tracked, class, file, range) = match site {
+                Site::Trap(class, file, range) => (0u32, false, class.to_string(), *file, *range),
+                Site::Call(file, range, tracked) => (
+                    1,
+                    *tracked,
+                    TrapClass::StackOverflow.to_string(),
+                    *file,
+                    *range,
+                ),
+                Site::Observe(file, range, _) => (2, false, String::new(), *file, *range),
+                Site::Part(range, ..) => (2, false, String::new(), 0, *range),
+                Site::Fail(file, range) => (3, false, String::new(), *file, *range),
+                // A trace's step: its note where a trap's class is.
+                Site::Trace(file, range, note) => {
+                    (4, false, note.clone().unwrap_or_default(), *file, *range)
+                }
+            };
+            let (path, text) = files
+                .get(file as usize)
+                .map_or(("", ""), |(p, t)| (p.as_str(), t.as_str()));
+            let (line, col) = moddil_syntax::line_col(text, range.start);
+            let (co, cl) = intern(&class);
+            let (po, pl) = intern(path);
+            for w in [kind, u32::from(tracked), co, cl, po, pl, line, col] {
+                table.extend_from_slice(&w.to_le_bytes());
+            }
+        }
+        let count = (self.sites.len() as u64).to_le_bytes().to_vec();
+        for (name, bytes) in [
+            ("moddil_site_count", count),
+            ("moddil_sites", table),
+            ("moddil_strings", strings),
+        ] {
+            let id = self
+                .module
+                .declare_data(name, Linkage::Export, false, false)
+                .map_err(|e| e.to_string())?;
+            let mut desc = DataDescription::new();
+            let mut bytes = bytes;
+            bytes.push(0);
+            desc.define(bytes.into_boxed_slice());
+            desc.set_align(8);
+            self.module
+                .define_data(id, &desc)
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+}

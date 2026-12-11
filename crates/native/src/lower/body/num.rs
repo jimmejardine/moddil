@@ -1,0 +1,591 @@
+//! Numbers: scalar rvalues, the operators and their overflow checks, `i128` and 16-bit float
+//! arithmetic through the runtime, widening, conversions, and the numbers' built-in functions.
+
+use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
+use cranelift_codegen::ir::{self, InstBuilder, types};
+use cranelift_module::Module;
+use moddil_mir::{BinOp, Operand, Rvalue, UnOp};
+use moddil_sema::{Num, Ty};
+
+use super::intrinsic::unsupported;
+use super::{Lower, PlaceRef, Val};
+use crate::layout::{Layout, Shape};
+use crate::lower::abi::{clif_type, half_code, is_float, odd_width, signed, word_num};
+
+impl<M: Module> Lower<'_, '_, '_, M> {
+    pub(super) fn scalar_rvalue(&mut self, r: &Rvalue) -> Result<Option<ir::Value>, String> {
+        Ok(Some(match r {
+            Rvalue::Unary(op, a) => {
+                let ty = self.number_ty(a)?;
+                let v = self.value(a)?;
+                match (op, &ty) {
+                    // A 16-bit float's sign is its top bit.
+                    (UnOp::Neg, t) if half_code(t).is_some() => {
+                        self.b.ins().bxor_imm_s(v, i64::from(i16::MIN))
+                    }
+                    (UnOp::Neg, t) if is_float(t) => self.b.ins().fneg(v),
+                    (UnOp::Neg, _) => self.b.ins().ineg(v),
+                    (UnOp::Not, Ty::Bool) => self.b.ins().bxor_imm_u(v, 1),
+                    (UnOp::Not, t) => {
+                        let t = t.clone();
+                        let r = self.b.ins().bnot(v);
+                        self.canonical(&t, r)
+                    }
+                }
+            }
+            // `()` equals itself.
+            Rvalue::Binary(op, a, _) if self.operand_ty(a)? == Ty::Unit => {
+                let eq = matches!(op, BinOp::Eq | BinOp::Le | BinOp::Ge);
+                self.b.ins().iconst(types::I8, i64::from(eq))
+            }
+            Rvalue::Binary(op, a, b) if matches!(self.operand_ty(a)?, Ty::Ref(_, ref t) if **t == Ty::Str) =>
+            {
+                let (p, n) = self.text(a)?;
+                let (q, m) = self.text(b)?;
+                let c = self.rt_call(self.c.rt.str_cmp, &[p, n, q, m]);
+                let cc = match op {
+                    BinOp::Eq => IntCC::Equal,
+                    BinOp::Ne => IntCC::NotEqual,
+                    BinOp::Lt => IntCC::SignedLessThan,
+                    BinOp::Le => IntCC::SignedLessThanOrEqual,
+                    BinOp::Gt => IntCC::SignedGreaterThan,
+                    BinOp::Ge => IntCC::SignedGreaterThanOrEqual,
+                    op => return Err(format!("`{op:?}` on text")),
+                };
+                self.b.ins().icmp_imm_s(cc, c, 0)
+            }
+            Rvalue::Binary(op, a, b) => {
+                let ty = self.number_ty(a)?;
+                let (x, y) = (self.value(a)?, self.value(b)?);
+                let r = self.binary(*op, &ty, x, y)?;
+                // Wrapped at an odd width (`num.wrap.1`).
+                if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Shl) {
+                    self.canonical(&ty, r)
+                } else {
+                    r
+                }
+            }
+            Rvalue::Overflows(op, a, b) => {
+                let ty = self.number_ty(a)?;
+                let (x, y) = (self.value(a)?, self.value(b)?);
+                self.overflows(*op, &ty, x, y)?
+            }
+            Rvalue::NegOverflows(a) => {
+                let ty = self.number_ty(a)?;
+                let v = self.value(a)?;
+                if signed(&ty) {
+                    let min = self.min(&ty)?;
+                    self.b.ins().icmp(IntCC::Equal, v, min)
+                } else {
+                    self.b.ins().iconst(types::I8, 0)
+                }
+            }
+            Rvalue::Widen(a, to) => {
+                let from = self.operand_ty(a)?;
+                let v = self.value(a)?;
+                let to = self.c.concrete(to, self.targs);
+                self.widen(&from, &to, v)?
+            }
+            _ => return Err(format!("this operation (`{r}`)")),
+        }))
+    }
+
+    /// The least value of signed integer type `ty`.
+    pub(super) fn min(&mut self, ty: &Ty) -> Result<ir::Value, String> {
+        let t = clif_type(ty, self.ptr())?.expect("an integer");
+        if let Ty::Num(n) = ty
+            && n.is_odd()
+        {
+            return Ok(self.bits_const(t, n.int_range().0 as u128));
+        }
+        Ok(if t == types::I128 {
+            let lo = self.b.ins().iconst(types::I64, 0);
+            let hi = self.b.ins().iconst(types::I64, i64::MIN);
+            self.b.ins().iconcat(lo, hi)
+        } else {
+            let w = t.bits();
+            self.b.ins().iconst(t, (1i64 << (w - 1)).wrapping_neg())
+        })
+    }
+
+    pub(super) fn binary(
+        &mut self,
+        op: BinOp,
+        ty: &Ty,
+        x: ir::Value,
+        y: ir::Value,
+    ) -> Result<ir::Value, String> {
+        // A 16-bit float's, on the `f64`s it is, rounded back once.
+        if let Some(code) = half_code(ty) {
+            let (a, b) = (self.half_to_f64(code, x), self.half_to_f64(code, y));
+            let r = self.binary(op, &Ty::Num(Num::F64), a, b)?;
+            return Ok(
+                if matches!(
+                    op,
+                    BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem
+                ) {
+                    self.half_from_f64(code, r)
+                } else {
+                    r
+                },
+            );
+        }
+        let ins = self.b.ins();
+        if is_float(ty) {
+            return Ok(match op {
+                BinOp::Add => ins.fadd(x, y),
+                BinOp::Sub => ins.fsub(x, y),
+                BinOp::Mul => ins.fmul(x, y),
+                BinOp::Div => ins.fdiv(x, y),
+                BinOp::Rem => {
+                    let f = if *ty == Ty::Num(Num::F32) {
+                        self.c.rt.fmodf
+                    } else {
+                        self.c.rt.fmod
+                    };
+                    let f = self.c.module.declare_func_in_func(f, self.b.func);
+                    let call = self.b.ins().call(f, &[x, y]);
+                    self.b.inst_results(call)[0]
+                }
+                BinOp::Eq => ins.fcmp(FloatCC::Equal, x, y),
+                BinOp::Ne => ins.fcmp(FloatCC::NotEqual, x, y),
+                BinOp::Lt => ins.fcmp(FloatCC::LessThan, x, y),
+                BinOp::Le => ins.fcmp(FloatCC::LessThanOrEqual, x, y),
+                BinOp::Gt => ins.fcmp(FloatCC::GreaterThan, x, y),
+                BinOp::Ge => ins.fcmp(FloatCC::GreaterThanOrEqual, x, y),
+                op => return Err(format!("`{op:?}` on floats")),
+            });
+        }
+        let s = signed(ty);
+        if matches!(op, BinOp::Div | BinOp::Rem) && clif_type(ty, self.ptr())? == Some(types::I128)
+        {
+            let code = match (op, s) {
+                (BinOp::Div, true) => 0,
+                (BinOp::Div, false) => 1,
+                (_, true) => 2,
+                (_, false) => 3,
+            };
+            return Ok(self.i128_op(code, x, y, true));
+        }
+        let ins = self.b.ins();
+        let cmp = |s: bool, a: IntCC, b: IntCC| if s { a } else { b };
+        Ok(match op {
+            BinOp::Add => ins.iadd(x, y),
+            BinOp::Sub => ins.isub(x, y),
+            BinOp::Mul => ins.imul(x, y),
+            BinOp::Div if s => ins.sdiv(x, y),
+            BinOp::Div => ins.udiv(x, y),
+            BinOp::Rem if s => ins.srem(x, y),
+            BinOp::Rem => ins.urem(x, y),
+            BinOp::BitAnd => ins.band(x, y),
+            BinOp::BitOr => ins.bor(x, y),
+            BinOp::BitXor => ins.bxor(x, y),
+            BinOp::Shl => ins.ishl(x, y),
+            BinOp::Shr if s => ins.sshr(x, y),
+            BinOp::Shr => ins.ushr(x, y),
+            BinOp::Eq => ins.icmp(IntCC::Equal, x, y),
+            BinOp::Ne => ins.icmp(IntCC::NotEqual, x, y),
+            BinOp::Lt => ins.icmp(cmp(s, IntCC::SignedLessThan, IntCC::UnsignedLessThan), x, y),
+            BinOp::Le => ins.icmp(
+                cmp(
+                    s,
+                    IntCC::SignedLessThanOrEqual,
+                    IntCC::UnsignedLessThanOrEqual,
+                ),
+                x,
+                y,
+            ),
+            BinOp::Gt => ins.icmp(
+                cmp(s, IntCC::SignedGreaterThan, IntCC::UnsignedGreaterThan),
+                x,
+                y,
+            ),
+            BinOp::Ge => ins.icmp(
+                cmp(
+                    s,
+                    IntCC::SignedGreaterThanOrEqual,
+                    IntCC::UnsignedGreaterThanOrEqual,
+                ),
+                x,
+                y,
+            ),
+        })
+    }
+
+    /// The runtime's `i128` operation `code` on `x` and `y` (`moddil_rt::num::wide`): its
+    /// result as an `i128` if `both`, or just its low word.
+    fn i128_op(&mut self, code: i64, x: ir::Value, y: ir::Value, both: bool) -> ir::Value {
+        let (xl, xh) = self.b.ins().isplit(x);
+        let (yl, yh) = self.b.ins().isplit(y);
+        let op = self.b.ins().iconst(types::I32, code);
+        let args = [op, xl, xh, yl, yh];
+        let f = self
+            .c
+            .module
+            .declare_func_in_func(self.c.rt.i128_lo, self.b.func);
+        let call = self.b.ins().call(f, &args);
+        let lo = self.b.inst_results(call)[0];
+        if !both {
+            return lo;
+        }
+        let f = self
+            .c
+            .module
+            .declare_func_in_func(self.c.rt.i128_hi, self.b.func);
+        let call = self.b.ins().call(f, &args);
+        let hi = self.b.inst_results(call)[0];
+        self.b.ins().iconcat(lo, hi)
+    }
+
+    /// Whether `x op y` overflows, or shifts by an amount out of range (as the interpreter's
+    /// `overflows`).
+    pub(super) fn overflows(
+        &mut self,
+        op: BinOp,
+        ty: &Ty,
+        x: ir::Value,
+        y: ir::Value,
+    ) -> Result<ir::Value, String> {
+        if is_float(ty) || half_code(ty).is_some() {
+            return Ok(self.b.ins().iconst(types::I8, 0));
+        }
+        // An odd width (`num.types.3`): its storage's overflow, or a result past its range.
+        if let Ty::Num(n) = ty
+            && n.is_odd()
+            && matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul)
+        {
+            let n = *n;
+            let store = Ty::Num(n.storage().unwrap_or(Num::I128));
+            let store = if n.storage().is_none() {
+                Ty::Int
+            } else {
+                store
+            };
+            let wide = self.overflows(op, &store, x, y)?;
+            let r = self.binary(op, &store, x, y)?;
+            let t = clif_type(ty, self.ptr())?.expect("an integer");
+            let (lo, hi) = n.int_range();
+            let (lo, hi) = (
+                self.bits_const(t, lo as u128),
+                self.bits_const(t, hi as u128),
+            );
+            let s = signed(ty);
+            let below = if s {
+                self.b.ins().icmp(IntCC::SignedLessThan, r, lo)
+            } else {
+                self.b.ins().iconst(types::I8, 0)
+            };
+            let above = self.b.ins().icmp(
+                if s {
+                    IntCC::SignedGreaterThan
+                } else {
+                    IntCC::UnsignedGreaterThan
+                },
+                r,
+                hi,
+            );
+            let out = self.b.ins().bor(below, above);
+            return Ok(self.b.ins().bor(wide, out));
+        }
+        let s = signed(ty);
+        if op == BinOp::Mul && clif_type(ty, self.ptr())? == Some(types::I128) {
+            let flag = self.i128_op(if s { 4 } else { 5 }, x, y, false);
+            return Ok(self.b.ins().icmp_imm_u(IntCC::NotEqual, flag, 0));
+        }
+        Ok(match op {
+            BinOp::Add if s => self.b.ins().sadd_overflow(x, y).1,
+            BinOp::Add => self.b.ins().uadd_overflow(x, y).1,
+            BinOp::Sub if s => self.b.ins().ssub_overflow(x, y).1,
+            BinOp::Sub => self.b.ins().usub_overflow(x, y).1,
+            BinOp::Mul if s => self.b.ins().smul_overflow(x, y).1,
+            BinOp::Mul => self.b.ins().umul_overflow(x, y).1,
+            BinOp::Div => {
+                // By zero, or the least value by -1.
+                let zero = self.b.ins().icmp_imm_s(IntCC::Equal, y, 0);
+                if s {
+                    let min = self.min(ty)?;
+                    let is_min = self.b.ins().icmp(IntCC::Equal, x, min);
+                    let minus_one = self.b.ins().icmp_imm_s(IntCC::Equal, y, -1);
+                    let both = self.b.ins().band(is_min, minus_one);
+                    self.b.ins().bor(zero, both)
+                } else {
+                    zero
+                }
+            }
+            BinOp::Shl | BinOp::Shr => {
+                let t = clif_type(ty, self.ptr())?.ok_or("a shift of `()`")?;
+                // An odd width's own width, not its storage's.
+                let w = i64::from(odd_width(ty).unwrap_or(t.bits()));
+                // Out of range: negative, or the width or more (one unsigned comparison).
+                let out = self
+                    .b
+                    .ins()
+                    .icmp_imm_s(IntCC::UnsignedGreaterThanOrEqual, y, w);
+                if op == BinOp::Shr {
+                    out
+                } else {
+                    // `<<` overflows when shifting back does not give the value (bits, or the
+                    // sign, are lost).
+                    let shifted = self.b.ins().ishl(x, y);
+                    let shifted = self.canonical(ty, shifted);
+                    let back = if s {
+                        self.b.ins().sshr(shifted, y)
+                    } else {
+                        self.b.ins().ushr(shifted, y)
+                    };
+                    let lost = self.b.ins().icmp(IntCC::NotEqual, back, x);
+                    self.b.ins().bor(out, lost)
+                }
+            }
+            _ => self.b.ins().iconst(types::I8, 0),
+        })
+    }
+
+    /// The `f64` the 16-bit float `v` (of runtime code `code`) is, exactly.
+    fn half_to_f64(&mut self, code: i64, v: ir::Value) -> ir::Value {
+        let k = self.b.ins().iconst(types::I32, code);
+        let bits = self.b.ins().uextend(types::I32, v);
+        self.rt_call(self.c.rt.half_to_f64, &[k, bits])
+    }
+
+    /// The bits of the 16-bit float (of runtime code `code`) nearest the `f64` `v`.
+    fn half_from_f64(&mut self, code: i64, v: ir::Value) -> ir::Value {
+        let k = self.b.ins().iconst(types::I32, code);
+        let bits = self.rt_call(self.c.rt.half_from_f64, &[k, v]);
+        self.b.ins().ireduce(types::I16, bits)
+    }
+
+    /// `v` of type `from` as the wider `to` (`num.widen.1`).
+    fn widen(&mut self, from: &Ty, to: &Ty, v: ir::Value) -> Result<ir::Value, String> {
+        // A 16-bit float widens through the `f64` it is; a small integer to one, through the
+        // `f64` it is too (both exact).
+        if let Some(code) = half_code(from) {
+            let x = self.half_to_f64(code, v);
+            return Ok(if *to == Ty::Num(Num::F32) {
+                self.b.ins().fdemote(types::F32, x)
+            } else {
+                x
+            });
+        }
+        if let Some(code) = half_code(to) {
+            let x = if signed(from) {
+                self.b.ins().fcvt_from_sint(types::F64, v)
+            } else {
+                self.b.ins().fcvt_from_uint(types::F64, v)
+            };
+            return Ok(self.half_from_f64(code, x));
+        }
+        let (f, t) = (
+            clif_type(from, self.ptr())?.expect("a number"),
+            clif_type(to, self.ptr())?.expect("a number"),
+        );
+        if f == t && is_float(from) == is_float(to) {
+            return Ok(v);
+        }
+        Ok(match (is_float(from), is_float(to)) {
+            (true, true) => self.b.ins().fpromote(t, v),
+            (false, true) if signed(from) => self.b.ins().fcvt_from_sint(t, v),
+            (false, true) => self.b.ins().fcvt_from_uint(t, v),
+            (false, false) if signed(from) => self.b.ins().sextend(t, v),
+            (false, false) => self.b.ins().uextend(t, v),
+            (true, false) => return Err("a float as an integer".to_string()),
+        })
+    }
+
+    /// Splits scalar `v` of number type `ty` (`int` or a `Num`) into two words of bits.
+    pub(super) fn number_words(&mut self, v: ir::Value, ty: &Ty) -> (ir::Value, ir::Value) {
+        let flags = ir::MemFlagsData::new();
+        let zero = self.b.ins().iconst(types::I64, 0);
+        match self.b.func.dfg.value_type(v) {
+            types::I128 => {
+                let (lo, hi) = self.b.ins().isplit(v);
+                (lo, hi)
+            }
+            types::I64 => (v, zero),
+            types::F64 => (self.b.ins().bitcast(types::I64, flags, v), zero),
+            types::F32 => {
+                let i = self.b.ins().bitcast(types::I32, flags, v);
+                (self.b.ins().uextend(types::I64, i), zero)
+            }
+            _ => {
+                let _ = ty;
+                (self.b.ins().uextend(types::I64, v), zero)
+            }
+        }
+    }
+
+    /// The scalar of number type `ty` with the bits in words `lo` and `hi`.
+    fn number_of_words(
+        &mut self,
+        lo: ir::Value,
+        hi: ir::Value,
+        ty: &Ty,
+    ) -> Result<ir::Value, String> {
+        let t = clif_type(ty, self.ptr())?.ok_or("a number")?;
+        let flags = ir::MemFlagsData::new();
+        Ok(match t {
+            types::I128 => self.b.ins().iconcat(lo, hi),
+            types::I64 => lo,
+            types::F64 => self.b.ins().bitcast(types::F64, flags, lo),
+            types::F32 => {
+                let i = self.b.ins().ireduce(types::I32, lo);
+                self.b.ins().bitcast(types::F32, flags, i)
+            }
+            t => self.b.ins().ireduce(t, lo),
+        })
+        .map(|v| self.canonical(ty, v))
+    }
+
+    /// The code `host` knows a number type by.
+    pub(super) fn num_code(&self, ty: &Ty) -> Option<u32> {
+        match ty {
+            Ty::Int => Some(moddil_mir::num_code(None)),
+            Ty::Num(n) => Some(moddil_mir::num_code(Some(word_num(*n, self.ptr())))),
+            _ => None,
+        }
+    }
+
+    /// A number converted (`num.convert.1`), by `moddil_mir::convert` in the host.
+    pub(super) fn convert(
+        &mut self,
+        name: &str,
+        targs: &[Ty],
+        args: &[Operand],
+        d: &PlaceRef,
+    ) -> Result<Val, String> {
+        let flags = ir::MemFlagsData::trusted();
+        let from = self.operand_ty(&args[0])?;
+        let to = targs.last().cloned().ok_or("the type converted to")?;
+        let (Some(fc), Some(tc)) = (self.num_code(&from), self.num_code(&to)) else {
+            return unsupported(name);
+        };
+        let x = self.value(&args[0])?;
+        let (lo, hi) = self.number_words(x, &from);
+        let how = moddil_rt::num::CONVERSIONS.iter().position(|h| *h == name);
+        let how = self.b.ins().iconst(types::I32, how.unwrap_or(0) as i64);
+        let fc = self.b.ins().iconst(types::I32, i64::from(fc));
+        let tc = self.b.ins().iconst(types::I32, i64::from(tc));
+        let l = Layout {
+            size: 16,
+            align: 8,
+            shape: Shape::Wide,
+            niche: None,
+        };
+        let out = self.slot(&l);
+        let ok = self.rt_call(self.c.rt.convert, &[how, fc, lo, hi, tc, out]);
+        let lo = self.b.ins().load(types::I64, flags, out, 0);
+        let hi = self.b.ins().load(types::I64, flags, out, 8);
+        let v = self.number_of_words(lo, hi, &to)?;
+        Ok(if name != "checked_to" {
+            Val::Scalar(v)
+        } else {
+            // An `Option`: `Some` of it, or `None`.
+            let l = self.layout(&d.ty)?;
+            let Shape::Enum { tag, variants } = &l.shape else {
+                return unsupported(name);
+            };
+            let (tag, payload) = (tag.clone(), variants[1][0].0);
+            let a = self.addr_of(d)?;
+            let some = self.b.create_block();
+            let none = self.b.create_block();
+            let join = self.b.create_block();
+            self.b.ins().brif(ok, some, &[], none, &[]);
+            self.b.switch_to_block(none);
+            self.set_variant(a, &tag, 0);
+            self.b.ins().jump(join, &[]);
+            self.b.switch_to_block(some);
+            let at = self.offset(a, payload);
+            self.b.ins().store(flags, v, at, 0);
+            self.set_variant(a, &tag, 1);
+            self.b.ins().jump(join, &[]);
+            self.b.switch_to_block(join);
+            Val::Unit
+        })
+    }
+
+    /// A 16-bit float's intrinsics: its bits (`num.float.bits.1`), which it is, and the value
+    /// nearest an `f64` (`__nearest`); its other functions are the prelude's, on `f64`s.
+    pub(super) fn half_intrinsic(
+        &mut self,
+        ty: &Ty,
+        name: &str,
+        args: &[Operand],
+    ) -> Result<Val, String> {
+        let x = self.value(&args[0])?;
+        Ok(match name {
+            "to_bits" | "from_bits" => Val::Scalar(x),
+            "__nearest" => {
+                let code = half_code(ty).expect("a 16-bit float");
+                Val::Scalar(self.half_from_f64(code, x))
+            }
+            _ => return unsupported(name),
+        })
+    }
+
+    /// A float function (`num.float.fn.1`).
+    pub(super) fn float_intrinsic(
+        &mut self,
+        n: Num,
+        name: &str,
+        args: &[Operand],
+    ) -> Result<Val, String> {
+        let x = self.value(&args[0])?;
+        Ok(match name {
+            "is_nan" => Val::Scalar(self.b.ins().fcmp(FloatCC::Unordered, x, x)),
+            // Exact, or correctly rounded, so the instruction gives the bits libm's does
+            // (`num.float.fn.1`).
+            "floor" => Val::Scalar(self.b.ins().floor(x)),
+            "ceil" => Val::Scalar(self.b.ins().ceil(x)),
+            "trunc" => Val::Scalar(self.b.ins().trunc(x)),
+            "abs" => Val::Scalar(self.b.ins().fabs(x)),
+            "sqrt" => Val::Scalar(self.b.ins().sqrt(x)),
+            // The bits, either way (`num.float.bits.1`).
+            "to_bits" | "from_bits" => {
+                let to = match (n, name) {
+                    (Num::F32, "to_bits") => types::I32,
+                    (_, "to_bits") => types::I64,
+                    (Num::F32, _) => types::F32,
+                    _ => types::F64,
+                };
+                Val::Scalar(self.b.ins().bitcast(to, ir::MemFlagsData::new(), x))
+            }
+            "is_finite" => {
+                let a = self.b.ins().fabs(x);
+                let inf = if n == Num::F32 {
+                    self.b.ins().f32const(f32::INFINITY)
+                } else {
+                    self.b.ins().f64const(f64::INFINITY)
+                };
+                Val::Scalar(self.b.ins().fcmp(FloatCC::LessThan, a, inf))
+            }
+            _ => {
+                let Some(k) = moddil_rt::FLOAT_FNS.iter().position(|f| *f == name) else {
+                    return unsupported(name);
+                };
+                let y = match args.get(1) {
+                    Some(a) => self.value(a)?,
+                    None => x,
+                };
+                let k = self.b.ins().iconst(types::I32, k as i64);
+                let rt = if n == Num::F32 {
+                    self.c.rt.float_fn_f32
+                } else {
+                    self.c.rt.float_fn
+                };
+                Val::Scalar(self.rt_call(rt, &[k, x, y]))
+            }
+        })
+    }
+
+    /// A built-in of `int`: rotation.
+    pub(super) fn int_intrinsic(&mut self, name: &str, args: &[Operand]) -> Result<Val, String> {
+        Ok(match name {
+            "rotate_left" => {
+                let (x, y) = (self.value(&args[0])?, self.value(&args[1])?);
+                let k = self.b.ins().band_imm_s(y, 63);
+                Val::Scalar(self.b.ins().rotl(x, k))
+            }
+            _ => return unsupported(name),
+        })
+    }
+}

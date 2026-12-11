@@ -13,7 +13,8 @@ use moddil_mir::{BinOp, Operand, TrapClass};
 use moddil_sema::Ty;
 use moddil_syntax::TextRange;
 
-use super::super::{Loc, Lower, PlaceRef, is_float, signed};
+use super::super::{Loc, Lower, PlaceRef};
+use crate::lower::abi::{is_float, signed};
 
 /// The 128-bit vector of lanes of type `lt`.
 pub(in super::super) fn vector_of(lt: ir::Type) -> Option<ir::Type> {

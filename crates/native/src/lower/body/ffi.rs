@@ -1,0 +1,254 @@
+//! Calls of C: a C function, a C function pointer, and the `core` mod's `ffi` module.
+
+use cranelift_codegen::ir::condcodes::IntCC;
+use cranelift_codegen::ir::{self, InstBuilder, types};
+use cranelift_module::Module;
+use moddil_ffi::CType;
+use moddil_mir::Operand;
+use moddil_sema::Ty;
+
+use super::{Lower, PlaceRef, Val};
+use crate::layout::Shape;
+use crate::lower::abi::{clif_type, copy_bytes, scratch, signed};
+
+impl<M: Module> Lower<'_, '_, '_, M> {
+    /// A call of C function `f` (`ffi.extern.1`) with `args`, its result into `d`. An 8- or
+    /// 16-bit integer crosses widened to 32 bits, as C's callers pass them.
+    pub(super) fn foreign(&mut self, f: u32, args: &[Operand], d: &PlaceRef) -> Result<(), String> {
+        let id = self.c.foreign_fn(f)?;
+        let sig = &self.c.items.fns[f as usize];
+        let (params, ret): (Vec<Ty>, Ty) = (
+            sig.params.iter().map(|p| p.ty.clone()).collect(),
+            sig.ret.clone(),
+        );
+        let on = moddil_ffi::abi::target();
+        let flags = ir::MemFlagsData::trusted();
+        let cret = self.c.c_type(&ret)?;
+        let mut vals = Vec::new();
+        // Room for a struct result; given as the hidden pointer if C writes it there.
+        let rslot = match &cret {
+            CType::Struct(l) => {
+                let ptr = self.ptr();
+                let r = scratch(&mut self.b, l.padded() + 8, ptr);
+                if moddil_ffi::abi::ret(on, l) == moddil_ffi::abi::Ret::Indirect {
+                    vals.push(r);
+                }
+                Some(r)
+            }
+            _ => None,
+        };
+        for (a, ty) in args.iter().zip(&params) {
+            if let CType::Struct(l) = self.c.c_type(ty)? {
+                // A copy, padded, which the parts are read from or C is given.
+                let Val::Mem(at) = self.operand(a)? else {
+                    return Err("a struct not in memory".to_string());
+                };
+                let ptr = self.ptr();
+                let copy = scratch(&mut self.b, l.padded() + 8, ptr);
+                copy_bytes(&mut self.b, copy, at, l.size);
+                match moddil_ffi::abi::arg(on, &l) {
+                    moddil_ffi::abi::Arg::Parts(parts) => {
+                        for (off, t) in parts {
+                            vals.push(self.b.ins().load(t, flags, copy, off as i32));
+                        }
+                    }
+                    moddil_ffi::abi::Arg::Pointer | moddil_ffi::abi::Arg::Stack => vals.push(copy),
+                }
+                continue;
+            }
+            let v = self.value(a)?;
+            let small =
+                matches!(clif_type(ty, self.ptr())?, Some(t) if t == types::I8 || t == types::I16);
+            vals.push(match (small, signed(ty)) {
+                (true, true) => self.b.ins().sextend(types::I32, v),
+                (true, false) => self.b.ins().uextend(types::I32, v),
+                (false, _) => v,
+            });
+        }
+        let fref = self.c.module.declare_func_in_func(id, self.b.func);
+        let call = self.b.ins().call(fref, &vals);
+        let results = self.b.inst_results(call).to_vec();
+        if let (CType::Struct(l), Some(r)) = (&cret, rslot) {
+            if let moddil_ffi::abi::Ret::Parts(parts) = moddil_ffi::abi::ret(on, l) {
+                for ((off, _), v) in parts.iter().zip(&results) {
+                    self.b.ins().store(flags, *v, r, *off as i32);
+                }
+            }
+            let at = self.addr_of(d)?;
+            copy_bytes(&mut self.b, at, r, l.size);
+            return Ok(());
+        }
+        if let Some(&r) = results.first() {
+            let r = match clif_type(&ret, self.ptr())? {
+                Some(t) if t == types::I8 || t == types::I16 => self.b.ins().ireduce(t, r),
+                _ => r,
+            };
+            self.write(d, Val::Scalar(r))?;
+        }
+        Ok(())
+    }
+
+    /// A call of a C function pointer (`type.fnptr.1`), `args` its value and its arguments'
+    /// tuple, into `d`: C's signature for `params` and `ret`, small integers widened as C's
+    /// callers do (`foreign`'s).
+    pub(super) fn fn_ptr_call(
+        &mut self,
+        params: &[Ty],
+        ret: &Ty,
+        args: &[Operand],
+        d: &PlaceRef,
+    ) -> Result<(), String> {
+        let flags = ir::MemFlagsData::trusted();
+        let f = self.value(&args[0])?;
+        // The arguments: the tuple's fields, or its one scalar.
+        let mut vals = Vec::new();
+        if !params.is_empty() {
+            let tuple = Ty::tuple(params.to_vec());
+            let l = self.layout(&tuple)?;
+            match (self.operand(&args[1])?, &l.shape) {
+                (Val::Scalar(v), _) => vals.push(v),
+                (Val::Mem(at), Shape::Fields(fs)) => {
+                    for (off, t) in fs.clone() {
+                        let ct =
+                            clif_type(&t, self.ptr())?.ok_or("a `()` argument of a `fn` value")?;
+                        vals.push(self.b.ins().load(ct, flags, at, off as i32));
+                    }
+                }
+                _ => return Err("the arguments of a `fn` value".to_string()),
+            }
+        }
+        for (v, ty) in vals.iter_mut().zip(params) {
+            let small =
+                matches!(clif_type(ty, self.ptr())?, Some(t) if t == types::I8 || t == types::I16);
+            if small {
+                *v = if signed(ty) {
+                    self.b.ins().sextend(types::I32, *v)
+                } else {
+                    self.b.ins().uextend(types::I32, *v)
+                };
+            }
+        }
+        let sig = self.c.c_sig(params, ret)?;
+        let sref = self.b.import_signature(sig);
+        let call = self.b.ins().call_indirect(sref, f, &vals);
+        if let Some(&r) = self.b.inst_results(call).first() {
+            let r = match clif_type(ret, self.ptr())? {
+                Some(t) if t == types::I8 || t == types::I16 => self.b.ins().ireduce(t, r),
+                _ => r,
+            };
+            self.write(d, Val::Scalar(r))?;
+        }
+        Ok(())
+    }
+
+    /// A call of the `core` mod's `ffi` module, `name`, into `d` (`ffi.core.1`): a borrow made
+    /// of a pointer and a length, a borrow's pointer, and a box to its raw pointer and back. A
+    /// box is its `Buf`: its memory's address, its length and its capacity (both 1).
+    pub(super) fn ffi(
+        &mut self,
+        name: &str,
+        targs: &[Ty],
+        args: &[Operand],
+        d: &PlaceRef,
+    ) -> Result<(), String> {
+        let flags = ir::MemFlagsData::trusted();
+        match name {
+            // The memory `into_raw` gave, freed as the box's would be, its value already gone:
+            // for a struct whose last field is a `dyn`, its size and alignment from the vtable
+            // (`rc.dyn.1`).
+            "free_raw" => {
+                let t = targs
+                    .first()
+                    .cloned()
+                    .ok_or("`free_raw` without its type")?;
+                if self.c.layouts.unsized_adt(&t) {
+                    let Val::Mem(w) = self.operand(&args[0])? else {
+                        return Err("a wide pointer not in memory".to_string());
+                    };
+                    let wb = self.wb();
+                    let p = self.load_word(w, 0);
+                    let vt = self.load_word(w, wb);
+                    let l = self.layout(&t)?;
+                    let (hs, ha) = (i64::from(l.size), i64::from(l.align));
+                    let va = self.load_len(vt, 3 * wb);
+                    let vs = self.load_len(vt, 2 * wb);
+                    // align_up(x, a) = (x + a - 1) & -a
+                    let up = |lw: &mut Self, x: ir::Value, a: ir::Value| {
+                        let x = lw.b.ins().iadd(x, a);
+                        let x = lw.b.ins().iadd_imm_s(x, -1);
+                        let m = lw.b.ins().ineg(a);
+                        lw.b.ins().band(x, m)
+                    };
+                    let hs = self.b.ins().iconst(types::I64, hs);
+                    let off = up(self, hs, va);
+                    let end = self.b.ins().iadd(off, vs);
+                    let ha = self.b.ins().iconst(types::I64, ha);
+                    let bigger = self.b.ins().icmp(IntCC::UnsignedGreaterThan, va, ha);
+                    let align = self.b.ins().select(bigger, va, ha);
+                    let size = up(self, end, align);
+                    return self.heap_free(p, size, align);
+                }
+                let p = self.value(&args[0])?;
+                let l = self.layout(&t)?;
+                let size = self.b.ins().iconst(types::I64, i64::from(l.size));
+                let align = self.b.ins().iconst(types::I64, i64::from(l.align.max(1)));
+                self.heap_free(p, size, align)
+            }
+            "slice" | "slice_mut" | "text" => {
+                let p = self.value(&args[0])?;
+                let n = self.value(&args[1])?;
+                let w = self.wide(p, n);
+                self.write(d, Val::Mem(w))
+            }
+            "ptr_of" | "text_ptr" => {
+                let (p, _) = self.text(&args[0])?;
+                self.write(d, Val::Scalar(p))
+            }
+            "into_raw" => {
+                let Val::Mem(b) = self.operand(&args[0])? else {
+                    return Err("a box not in memory".to_string());
+                };
+                let p = self.load_word(b, 0);
+                self.write(d, Val::Scalar(p))
+            }
+            "from_raw" => {
+                let p = self.value(&args[0])?;
+                let a = self.addr_of(d)?;
+                let w = self.wb();
+                let one = self.b.ins().iconst(types::I64, 1);
+                self.b.ins().store(flags, p, a, 0);
+                self.store_len(one, a, w);
+                self.store_len(one, a, 2 * w);
+                Ok(())
+            }
+            "c_len" => {
+                // The bytes before the first NUL.
+                let p = self.value(&args[0])?;
+                let head = self.b.create_block();
+                let more = self.b.create_block();
+                let done = self.b.create_block();
+                let ptr = self.ptr();
+                self.b.append_block_param(head, ptr);
+                self.b.append_block_param(done, ptr);
+                let zero = self.b.ins().iconst(ptr, 0);
+                self.b.ins().jump(head, &[zero.into()]);
+                self.b.switch_to_block(head);
+                let i = self.b.block_params(head)[0];
+                let at = self.b.ins().iadd(p, i);
+                let byte = self.b.ins().load(types::I8, flags, at, 0);
+                self.b.ins().brif(byte, more, &[], done, &[i.into()]);
+                self.b.switch_to_block(more);
+                let next = self.b.ins().iadd_imm_s(i, 1);
+                self.b.ins().jump(head, &[next.into()]);
+                self.b.seal_block(head);
+                self.b.seal_block(more);
+                self.b.switch_to_block(done);
+                self.b.seal_block(done);
+                let n = self.b.block_params(done)[0];
+                let n = self.int_of(n);
+                self.write(d, Val::Scalar(n))
+            }
+            _ => Err(format!("the built-in function `ffi::{name}`")),
+        }
+    }
+}
