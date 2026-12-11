@@ -70,21 +70,15 @@ pub enum Site {
     Part(TextRange, Option<Ty>, bool),
 }
 
-/// A program compiled for one entry point, ready to run.
+/// A program compiled for its entry points, ready to run. Its code is freed when it is dropped.
 pub(crate) struct Compiled<'db> {
-    pub(crate) module: JITModule,
-    /// The entry trampoline: `fn(out: *mut u8) -> i8`, which writes the result at `out`.
-    pub(crate) entry: FuncId,
-    /// `fn(out: *mut u8) -> i8`: drops the result at `out`, once the host has shown it.
-    pub(crate) drop_result: FuncId,
-    /// The entry's result type.
-    pub(crate) ret: Ty,
+    pub(crate) module: std::mem::ManuallyDrop<JITModule>,
+    /// The entry points, in the order they were asked for.
+    pub(crate) entries: Vec<Entry>,
     pub(crate) sites: Vec<Site>,
     pub(crate) items: &'db ItemTree,
     /// The types `dyn` borrows point to, by the number their vtables start with.
     pub(crate) dyn_types: Vec<Ty>,
-    /// The types of the errors the entry can fail with.
-    pub(crate) errors: Vec<Ty>,
     /// The program's files: each one's path and text.
     pub(crate) files: Vec<(String, String)>,
 }
@@ -535,11 +529,12 @@ pub(crate) fn isa(pic: bool) -> Result<cranelift_codegen::isa::OwnedTargetIsa, S
         .map_err(|e| e.to_string())
 }
 
-/// Compiles what `item` (a test, or a function without parameters) reaches, to run in process.
+/// Compiles what `entries` (tests, or functions without parameters) reach into one module, to
+/// run in process.
 pub(crate) fn compile<'db>(
     db: &'db dyn Db,
     program: Program,
-    item: Item,
+    entries: &[Item],
     threads: Threads,
 ) -> Result<Compiled<'db>, String> {
     let mut builder = JITBuilder::with_isa(isa(false)?, cranelift_module::default_libcall_names());
@@ -549,26 +544,22 @@ pub(crate) fn compile<'db>(
     }
     // C functions (`ffi.extern.1`): in the C libraries loaded for the run, then the C runtime.
     builder.symbol_lookup_fn(Box::new(moddil_ffi::lookup));
-    let mut b = build(
+    let b = build(
         db,
         program,
-        &[item],
+        entries,
         JITModule::new(builder),
         false,
         threads,
     )?;
     let mut module = b.c.module;
     module.finalize_definitions().map_err(|e| e.to_string())?;
-    let e = b.entries.remove(0);
     Ok(Compiled {
-        module,
-        entry: e.entry,
-        drop_result: e.drop_result,
-        ret: e.ret,
+        module: std::mem::ManuallyDrop::new(module),
+        entries: b.entries,
         sites: b.c.sites,
         items: b.c.items,
         dyn_types: b.c.dyn_types,
-        errors: e.errors,
         files: files_of(db, program),
     })
 }
@@ -1421,6 +1412,8 @@ impl<M: Module> Compiler<'_, M> {
             bytes.extend(&0u64.to_le_bytes()[..w as usize]);
         }
         let mut desc = DataDescription::new();
+        // Words, read as such.
+        desc.set_align(u64::from(w));
         desc.define(bytes.into_boxed_slice());
         for (k, m) in members.iter().enumerate() {
             let vt = self.vtable(m, &tr)?;
@@ -1446,6 +1439,8 @@ impl<M: Module> Compiler<'_, M> {
             .map_err(|e| e.to_string())?;
         self.vtables.insert(key, id);
         let mut desc = DataDescription::new();
+        // Words, read as such.
+        desc.set_align(u64::from(self.layouts.word_bytes()));
         let n = self.dyn_types.len() as u64;
         self.dyn_types.push(ty.clone());
         let l = self.layouts.of(ty)?;

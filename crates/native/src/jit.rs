@@ -76,33 +76,24 @@ fn observe(cx: *mut (), site: u32, addr: *const u8) {
 }
 
 impl Compiled<'_> {
-    /// Runs the entry point, on a thread of its own with a large stack: the values it observed,
+    /// Runs entry point `k`, on a thread of its own with a large stack: the values it observed,
     /// and its result as Moddil source, or the trap.
     /// With it, if the result is an `ExitCode`, the process's exit code for it (`main.exit.1`).
     /// For a run of `main`, `os` holds the program's arguments: the run has the OS (`os.1`).
-    /// `options` say how its tasks run (`task.runtime.1`).
+    /// `options` say how its tasks run (`task.runtime.1`). Each run begins afresh
+    /// (`moddil_rt::begin_run`), so an entry runs any number of times, under many seeds.
     pub(crate) fn run(
-        self,
-        os: Option<Vec<String>>,
-        options: crate::Options,
-    ) -> (Vec<Observed>, Result<String, Native>, Option<u8>) {
-        let ran = self.run_again(os, options);
-        self.free();
-        ran
-    }
-
-    /// As [`Compiled::run`], keeping the code to run again: each run begins afresh
-    /// (`moddil_rt::begin_run`), so a test compiled once runs under many seeds.
-    pub(crate) fn run_again(
         &self,
+        k: usize,
         os: Option<Vec<String>>,
         options: crate::Options,
     ) -> (Vec<Observed>, Result<String, Native>, Option<u8>) {
-        let ptr = self.module.get_finalized_function(self.entry) as usize;
-        let drop_ptr = self.module.get_finalized_function(self.drop_result) as usize;
-        let (sites, items, ret) = (&self.sites, self.items, &self.ret);
+        let entry = &self.entries[k];
+        let ptr = self.module.get_finalized_function(entry.entry) as usize;
+        let drop_ptr = self.module.get_finalized_function(entry.drop_result) as usize;
+        let (sites, items, ret) = (&self.sites, self.items, &entry.ret);
         let dyn_types = &self.dyn_types;
-        let errors = &self.errors;
+        let errors = &entry.errors;
         let host = crate::host::HostData {
             sites: &self.sites,
             files: &self.files,
@@ -239,11 +230,13 @@ impl Compiled<'_> {
         };
         (observed, result, exit)
     }
+}
 
-    /// Frees the compiled code.
-    pub(crate) fn free(self) {
-        // SAFETY: nothing runs the module's code after this: `self` is gone.
-        unsafe { self.module.free_memory() };
+impl Drop for Compiled<'_> {
+    fn drop(&mut self) {
+        // SAFETY: the module is taken once, here, and nothing runs its code after this: a run
+        // borrows `self` until all its tasks have ended.
+        unsafe { std::mem::ManuallyDrop::take(&mut self.module).free_memory() };
     }
 }
 

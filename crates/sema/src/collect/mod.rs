@@ -52,18 +52,17 @@ pub fn parse(db: &dyn Db, file: SourceFile) -> Parse {
     moddil_syntax::parse(file.text(db))
 }
 
-/// The prelude parsed (the same for every program).
-#[salsa::tracked(returns(ref))]
-pub(crate) fn prelude_parse(db: &dyn Db, program: Program) -> Parse {
-    let _ = program;
-    let _ = db;
-    moddil_syntax::parse(PRELUDE)
+/// The prelude parsed: the same for every program, so parsed once a process.
+pub(crate) fn prelude_parse() -> &'static Parse {
+    static PARSED: std::sync::LazyLock<Parse> =
+        std::sync::LazyLock::new(|| moddil_syntax::parse(PRELUDE));
+    &PARSED
 }
 
 /// The impls the derives of the prelude and the program's files expand to, and their parse.
 #[salsa::tracked(returns(ref))]
 pub(crate) fn derived_base(db: &dyn Db, program: Program) -> (Expansion, Parse) {
-    let prelude = prelude_parse(db, program).syntax();
+    let prelude = prelude_parse().syntax();
     let mut items: Vec<(Src, &str, SyntaxNode)> = prelude
         .children()
         .map(|n| (Src::Prelude, PRELUDE, n))
@@ -125,7 +124,7 @@ pub(crate) fn file_source(db: &dyn Db, program: Program, f: u32) -> SourceFile {
 /// The root and text of one of a program's sources.
 pub(crate) fn source(db: &dyn Db, program: Program, src: Src) -> (SyntaxNode, &str) {
     match src {
-        Src::Prelude => (prelude_parse(db, program).syntax(), PRELUDE),
+        Src::Prelude => (prelude_parse().syntax(), PRELUDE),
         Src::File(f) => {
             let file = file_source(db, program, f);
             (parse(db, file).syntax(), file.text(db).as_str())
@@ -254,7 +253,7 @@ pub(crate) fn item_tree_base(db: &dyn Db, program: Program) -> ItemTree {
 
 /// The tree of `program`'s items, with the derived items `expansion` (parsed as `dparse`).
 fn collect(db: &dyn Db, program: Program, expansion: &Expansion, dparse: &Parse) -> ItemTree {
-    let mut sources = vec![(Src::Prelude, prelude_parse(db, program).syntax())];
+    let mut sources = vec![(Src::Prelude, prelude_parse().syntax())];
     for (f, file) in program.files(db).iter().enumerate() {
         sources.push((Src::File(f as u32), parse(db, file.source).syntax()));
     }

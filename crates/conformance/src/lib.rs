@@ -225,8 +225,8 @@ impl Implementation for MirInterpreter {
     }
 }
 
-/// The native backend (M1): the front end, then each test compiled by Cranelift and run in
-/// process. A file whose tests reach code it does not compile yet is skipped.
+/// The native backend (M1): the front end, then a file's tests compiled by Cranelift into one
+/// module and run in process. A file whose tests reach code it does not compile yet is skipped.
 pub struct Native;
 
 /// Native code under the parallel runtime (`task.runtime.1`): its tasks run at once.
@@ -315,9 +315,21 @@ fn run_native(
         return None;
     }
     let items = moddil_sema::item_tree(&db, program);
+    let indices: Vec<u32> = (0..items.tests.len() as u32).collect();
+    let tests = match moddil_native::Tests::compile(&db, program, &indices, options.threads) {
+        Ok(tests) => tests,
+        Err(why) => {
+            // `MODDIL_NATIVE_WHY=1` says what keeps each file from running natively.
+            if std::env::var_os("MODDIL_NATIVE_WHY").is_some() {
+                let name = project.files.first().map_or("", |f| f.display.as_str());
+                eprintln!("native skips {name}: {why:?}");
+            }
+            return None;
+        }
+    };
     let mut outcome = Outcome::default();
-    for i in 0..items.tests.len() as u32 {
-        let (observed, result) = moddil_native::run_test_with(&db, program, i, options);
+    for k in 0..indices.len() {
+        let (observed, result) = tests.run(k, options);
         outcome.observed.extend(
             observed
                 .into_iter()
@@ -345,13 +357,12 @@ fn run_native(
                     format!("native code leaked {n} allocations"),
                 ));
             }
+            // Not a file it cannot compile: a run that ended as none should.
             Err(moddil_native::Native::Unsupported(why)) => {
-                // `MODDIL_NATIVE_WHY=1` says what keeps each file from running natively.
-                if std::env::var_os("MODDIL_NATIVE_WHY").is_some() {
-                    let name = project.files.first().map_or("", |f| f.display.as_str());
-                    eprintln!("native skips {name}: {why}");
-                }
-                return None;
+                outcome.observed.push((
+                    line_of(project, 0, 0),
+                    format!("the native run stopped: {why}"),
+                ));
             }
         }
     }

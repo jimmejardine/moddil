@@ -1,9 +1,10 @@
 //! `moddil-native`: the native backend, MIR to Cranelift IR, run in process by Cranelift's JIT
 //! (M1, slice C0).
 //!
-//! [`run_test`] and [`run_main`] compile what a test or `main` reaches, lazily, and run it. Code
-//! outside the subset compiled so far gives [`Native::Unsupported`], so a caller can say so or
-//! fall back to an interpreter.
+//! [`run_test`] and [`run_main`] compile what a test or `main` reaches, lazily, and run it;
+//! [`Tests`] is several tests compiled together, each run as often as asked. Code outside the
+//! subset compiled so far gives [`Native::Unsupported`], so a caller can say so or fall back to
+//! an interpreter.
 
 pub mod backend;
 mod dwarf;
@@ -79,12 +80,6 @@ pub fn run_test(db: &dyn Db, program: Program, index: u32) -> (Vec<Observed>, Re
     run_test_with(db, program, index, Options::default())
 }
 
-/// The OS a test runs with: none, unless it takes root capabilities (`test.cap.1`).
-fn test_os(db: &dyn Db, program: Program, index: u32) -> Option<Vec<String>> {
-    let tests = &moddil_sema::item_tree(db, program).tests;
-    (!tests[index as usize].caps.is_empty()).then(Vec::new)
-}
-
 /// As [`run_test`], with `options`.
 pub fn run_test_with(
     db: &dyn Db,
@@ -92,12 +87,9 @@ pub fn run_test_with(
     index: u32,
     options: Options,
 ) -> (Vec<Observed>, Result<(), Native>) {
-    match lower::compile(db, program, Item::Test(index), options.threads) {
-        Err(why) => (Vec::new(), Err(Native::Unsupported(why))),
-        Ok(compiled) => {
-            let (observed, result, _) = compiled.run(test_os(db, program, index), options);
-            (observed, result.map(|_| ()))
-        }
+    match Tests::compile(db, program, &[index], options.threads) {
+        Err(why) => (Vec::new(), Err(why)),
+        Ok(tests) => tests.run(0, options),
     }
 }
 
@@ -110,23 +102,54 @@ pub fn run_test_runs(
     runs: &[Options],
 ) -> Vec<(Vec<Observed>, Result<(), Native>)> {
     let threads = runs.first().copied().unwrap_or_default().threads;
-    match lower::compile(db, program, Item::Test(index), threads) {
+    match Tests::compile(db, program, &[index], threads) {
         Err(why) => runs
             .iter()
-            .map(|_| (Vec::new(), Err(Native::Unsupported(why.clone()))))
+            .map(|_| (Vec::new(), Err(why.clone())))
             .collect(),
-        Ok(compiled) => {
-            let out = runs
-                .iter()
-                .map(|options| {
-                    let (observed, result, _) =
-                        compiled.run_again(test_os(db, program, index), *options);
-                    (observed, result.map(|_| ()))
-                })
-                .collect();
-            compiled.free();
-            out
-        }
+        Ok(tests) => runs.iter().map(|options| tests.run(0, *options)).collect(),
+    }
+}
+
+/// Tests of a program compiled together, into one module: what they share (the prelude's
+/// functions, mostly) is compiled once, and each runs as often as asked, a run beginning afresh.
+/// For a file's tests, and for a test under many seeds (`task.runtime.1`).
+pub struct Tests<'db> {
+    compiled: lower::Compiled<'db>,
+    /// For each test, whether it runs with the OS: it takes root capabilities (`test.cap.1`).
+    os: Vec<bool>,
+}
+
+impl<'db> Tests<'db> {
+    /// Compiles tests `indices` of `program`, for code that runs on `threads` threads (the
+    /// runs' [`Options::threads`]).
+    ///
+    /// # Errors
+    ///
+    /// [`Native::Unsupported`] if one reaches code not compiled natively yet.
+    pub fn compile(
+        db: &'db dyn Db,
+        program: Program,
+        indices: &[u32],
+        threads: Threads,
+    ) -> Result<Tests<'db>, Native> {
+        let entries: Vec<Item> = indices.iter().map(|&i| Item::Test(i)).collect();
+        let compiled =
+            lower::compile(db, program, &entries, threads).map_err(Native::Unsupported)?;
+        let tests = &moddil_sema::item_tree(db, program).tests;
+        let os = indices
+            .iter()
+            .map(|&i| !tests[i as usize].caps.is_empty())
+            .collect();
+        Ok(Tests { compiled, os })
+    }
+
+    /// Runs the `k`th of the tests compiled, with `options`: its observed values (those before
+    /// a trap are given with it), and how it ended.
+    pub fn run(&self, k: usize, options: Options) -> (Vec<Observed>, Result<(), Native>) {
+        let os = self.os[k].then(Vec::new);
+        let (observed, result, _) = self.compiled.run(k, os, options);
+        (observed, result.map(|_| ()))
     }
 }
 
@@ -167,9 +190,9 @@ pub fn run_main_with(
     args: Vec<String>,
     options: Options,
 ) -> Result<(String, Option<u8>), Native> {
-    let compiled = lower::compile(db, program, Item::Fn(index), options.threads)
+    let compiled = lower::compile(db, program, &[Item::Fn(index)], options.threads)
         .map_err(Native::Unsupported)?;
-    let (_, result, exit) = compiled.run(Some(args), options);
+    let (_, result, exit) = compiled.run(0, Some(args), options);
     result.map(|shown| (shown, exit))
 }
 
