@@ -314,6 +314,51 @@ fn a_kept_host_runs_each_program_as_a_new_one_does() {
     }
 }
 
+/// The host started for the tests after one the engine stopped has the run's hash seed, as the
+/// first had: a hash is what it is alone under that seed, not under one the new host's runtime
+/// draws.
+#[test]
+fn a_host_started_after_a_crash_has_the_run_s_hash_seed() {
+    if !host_available() {
+        return;
+    }
+    let db = Database::default();
+    // A frame the shadow stack has no room for: the engine stops the run.
+    let file = program(
+        &db,
+        "use core::collections::hash_of;
+        fn big() -> u8 { let a: [u8; 20000000] = [0; 20000000]; a[3] }
+        test \"hashes\" {
+            hash_of(&1)                             // => its hash
+        }
+        test \"is stopped by the engine\" {
+            big();
+        }
+        test \"hashes after it\" {
+            hash_of(&1)                             // => its hash
+        }\n",
+    );
+    let hashes = |tests: &[u32], seed: u64| -> Vec<Option<String>> {
+        let runs = Hosts::new().run_tests(&db, file, tests, seed).expect("ran");
+        runs.into_iter()
+            .map(|(observed, end)| match end {
+                Ok(()) => Some(observed[0].2.clone()),
+                Err(Wasm::Crash(_)) => None,
+                Err(other) => panic!("expected a crash, got {other:?}"),
+            })
+            .collect()
+    };
+    for seed in [7, 8] {
+        let alone = hashes(&[0], seed);
+        assert_eq!(
+            hashes(&[0, 1, 2], seed),
+            [alone[0].clone(), None, alone[0].clone()],
+            "under hash seed {seed}"
+        );
+    }
+    assert_ne!(hashes(&[0], 7), hashes(&[0], 8));
+}
+
 /// As [`check`], for code with tasks: skipped where Node has no JSPI.
 fn check_tasks(text: &str, want: &str) {
     match run(text) {

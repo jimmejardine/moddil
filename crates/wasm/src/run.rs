@@ -257,9 +257,10 @@ impl Host {
         Ok(h)
     }
 
-    /// Loads `c`, in place of the program it had: instantiated afresh, in a memory of its own.
+    /// Loads `c`, in place of the program it had: instantiated afresh, in a memory of its own,
+    /// its maps' order from `hash_seed` (`coll.hash.2`), or from a seed its runtime draws.
     /// [`Wasm::NoHost`], with the host as it was, if its Node cannot run `c`.
-    fn load(&mut self, c: &Compiled<'_>) -> Result<(), Wasm> {
+    fn load(&mut self, c: &Compiled<'_>, hash_seed: Option<u64>) -> Result<(), Wasm> {
         if c.layout.tasks && !self.jspi {
             return Err(Wasm::NoHost(
                 "tasks need JSPI, which this Node lacks (Node 26 has it)".to_string(),
@@ -283,6 +284,10 @@ impl Host {
         .map(|n| n.to_string())
         .join(",");
         self.ask(&format!("load {layout} {}", hex(&c.bytes)))?;
+        // The seed is the instance's, so each load starts without one.
+        if let Some(seed) = hash_seed {
+            self.ask(&format!("hashseed {seed}"))?;
+        }
         Ok(())
     }
 
@@ -600,29 +605,29 @@ impl Hosts {
         Hosts::default()
     }
 
-    /// A new host running `c`.
-    fn start(&self, c: &Compiled<'_>) -> Result<Host, Wasm> {
+    /// A new host running `c` with `hash_seed`, as [`Host::load`] loads it.
+    fn start(&self, c: &Compiled<'_>, hash_seed: Option<u64>) -> Result<Host, Wasm> {
         let files = self
             .files
             .get_or_init(|| Files::write().map_err(|e| e.to_string()))
             .as_ref()
             .map_err(|e| Wasm::NoHost(e.clone()))?;
         let mut host = Host::start(files)?;
-        host.load(c)?;
+        host.load(c, hash_seed)?;
         Ok(host)
     }
 
-    /// A host running `c`: one kept from the programs before, if there is one.
-    fn take(&self, c: &Compiled<'_>) -> Result<Host, Wasm> {
+    /// A host running `c` with `hash_seed`: one kept from the programs before, if there is one.
+    fn take(&self, c: &Compiled<'_>, hash_seed: Option<u64>) -> Result<Host, Wasm> {
         let kept = self
             .idle
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .pop();
         let Some(mut host) = kept else {
-            return self.start(c);
+            return self.start(c, hash_seed);
         };
-        match host.load(c) {
+        match host.load(c, hash_seed) {
             Ok(()) => Ok(host),
             Err(e) => {
                 // Its Node cannot run `c`, which leaves it fit for another program.
@@ -666,14 +671,17 @@ impl Hosts {
             .map(|t| !all[*t as usize].caps.is_empty())
             .collect();
         let own = os.contains(&true);
-        let mut host = if own { self.start(&c)? } else { self.take(&c)? };
-        host.ask(&format!("hashseed {hash_seed}"))?;
-        let mut host = Some(host);
+        let seed = Some(hash_seed);
+        let mut host = Some(if own {
+            self.start(&c, seed)?
+        } else {
+            self.take(&c, seed)?
+        });
         let mut out = Vec::new();
         for (k, &os) in os.iter().enumerate() {
             let h = match &mut host {
                 Some(h) => h,
-                None => host.insert(self.start(&c)?),
+                None => host.insert(self.start(&c, seed)?),
             };
             let (observed, result) = if os {
                 run_command(&c, h, k, &format!("main {k} []"))
@@ -708,7 +716,7 @@ impl Hosts {
         args: &[String],
     ) -> Result<(String, Option<u8>), Wasm> {
         let c = compile(db, program, &[Item::Fn(index)]).map_err(Wasm::Unsupported)?;
-        let mut host = self.start(&c)?;
+        let mut host = self.start(&c, None)?;
         // A `stop` line on this process's standard input is an interrupt for the run (`os.1`).
         let stdin = Arc::clone(&host.stdin);
         std::thread::spawn(move || {
