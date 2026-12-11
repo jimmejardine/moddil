@@ -132,11 +132,7 @@ impl Collector<'_> {
             {
                 for c in v.children() {
                     // `#[default]` marks the variant `#[derive(Default)]` gives.
-                    let is_default = c
-                        .child(K::ATTR)
-                        .and_then(|a| a.child(K::PATH))
-                        .and_then(ast::Path::cast)
-                        .is_some_and(|p| p.segments() == ["default"]);
+                    let is_default = ast::Attr::first_in(&c).is_some_and(|a| a.is("default"));
                     if c.kind() == K::OUTER_ATTR && !is_default && !crate::is_doc(&c) {
                         ds.push(Diagnostic::unsupported(c.text_range(), "an attribute"));
                     }
@@ -175,15 +171,10 @@ impl Collector<'_> {
             .children()
             .filter(|c| c.kind() == K::OUTER_ATTR && !crate::is_doc(c))
         {
-            let path = attr
-                .child(K::ATTR)
-                .and_then(|a| a.child(K::PATH))
-                .and_then(ast::Path::cast)
-                .map(|p| p.segments())
-                .unwrap_or_default();
-            let input = attr
-                .child(K::ATTR)
-                .and_then(|a| a.child(K::ATTR_INPUT))
+            let first = ast::Attr::first_in(&attr);
+            let path = first.as_ref().map(|a| a.path()).unwrap_or_default();
+            let input = first
+                .and_then(|a| a.input())
                 .map(|t| t.text().replace(char::is_whitespace, ""));
             if path == ["root_capability"] && stub && node.kind() == K::STRUCT_ITEM {
                 self.tree.adts[i].root = true;
@@ -236,10 +227,8 @@ impl Collector<'_> {
                     .flat_map(|l| l.children().collect::<Vec<_>>())
                     .filter(|v| {
                         v.children()
-                            .filter_map(|c| c.child(K::ATTR))
-                            .filter_map(|a| a.child(K::PATH))
-                            .filter_map(ast::Path::cast)
-                            .any(|p| p.segments() == ["default"])
+                            .filter_map(|c| ast::Attr::first_in(&c))
+                            .any(|a| a.is("default"))
                     })
                     .collect();
                 let unit = |v: &SyntaxNode| {
@@ -300,13 +289,10 @@ pub(super) fn variant_def(
                 if c.kind() != K::OUTER_ATTR || crate::is_doc(&c) {
                     continue;
                 }
-                let attr = c.child(K::ATTR);
+                let attr = ast::Attr::first_in(&c);
                 let named = |n: &str| {
                     attr.as_ref()
-                        .and_then(|a| a.child(K::PATH))
-                        .and_then(ast::Path::cast)
-                        .is_some_and(|p| p.segments() == [n])
-                        && attr.as_ref().and_then(|a| a.child(K::ATTR_INPUT)).is_none()
+                        .is_some_and(|a| a.is(n) && a.input().is_none())
                 };
                 if named("default") {
                     default = true;

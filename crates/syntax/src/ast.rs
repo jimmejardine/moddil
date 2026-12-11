@@ -92,6 +92,10 @@ node!(
     Path = PATH
 );
 node!(
+    /// One attribute of a `#[…]` or `#![…]`: `repr(C)`.
+    Attr = ATTR
+);
+node!(
     /// `test "name" { … }`.
     TestItem = TEST_ITEM
 );
@@ -421,6 +425,37 @@ impl Path {
             .map(|n| n.text().trim().to_string())
             .collect()
     }
+}
+
+impl Attr {
+    /// The first attribute of `holder`, an `OUTER_ATTR` or `INNER_ATTR`: `a` of `#[a, b]`,
+    /// none of a doc comment.
+    pub fn first_in(holder: &SyntaxNode) -> Option<Attr> {
+        child(holder)
+    }
+    /// The path's segments, in order: `["derive"]` for `derive(Copy)`. Empty if it has none.
+    pub fn path(&self) -> Vec<String> {
+        child::<Path>(&self.0)
+            .map(|p| p.segments())
+            .unwrap_or_default()
+    }
+    /// Whether its path is the one segment `name`.
+    pub fn is(&self, name: &str) -> bool {
+        self.path() == [name]
+    }
+    /// Its input, an `ATTR_INPUT`: `(C)` of `repr(C)`, `= "x"` of `doc = "x"`.
+    pub fn input(&self) -> Option<SyntaxNode> {
+        self.0.child(SyntaxKind::ATTR_INPUT)
+    }
+}
+
+/// The attributes written on `node`, in order: each one of each `#[…]` among its children.
+/// A doc comment has none.
+pub fn attrs(node: &SyntaxNode) -> Vec<Attr> {
+    node.children()
+        .filter(|c| c.kind() == SyntaxKind::OUTER_ATTR)
+        .flat_map(|a| children::<Attr>(&a).collect::<Vec<_>>())
+        .collect()
 }
 
 macro_rules! family {

@@ -12,18 +12,10 @@ use moddil_syntax::{SyntaxKind as K, SyntaxNode};
 
 /// The `#[around(…)]` attributes on `node`, in the order written: each `ATTR` node.
 pub(crate) fn around_attrs(node: &SyntaxNode) -> Vec<SyntaxNode> {
-    node.children()
-        .filter(|c| c.kind() == K::OUTER_ATTR)
-        .flat_map(|a| {
-            a.children()
-                .filter(|c| c.kind() == K::ATTR)
-                .collect::<Vec<_>>()
-        })
-        .filter(|a| {
-            a.child(K::PATH)
-                .and_then(ast::Path::cast)
-                .is_some_and(|p| p.segments() == ["around"])
-        })
+    ast::attrs(node)
+        .into_iter()
+        .filter(|a| a.is("around"))
+        .map(|a| a.syntax().clone())
         .collect()
 }
 
@@ -261,15 +253,9 @@ fn squeezed(s: &str) -> String {
 /// `around(trace::log)`), and the effects its `with` clause lists, each as written (`Net`,
 /// `suspend`, `fail(E)`): what its `FnInfo` gives (`attr.around.info.1`).
 pub(crate) fn attrs_and_effects(node: &SyntaxNode) -> (Vec<String>, Vec<String>) {
-    let attrs = node
-        .children()
-        .filter(|c| c.kind() == K::OUTER_ATTR)
-        .flat_map(|a| {
-            a.children()
-                .filter(|c| c.kind() == K::ATTR)
-                .collect::<Vec<_>>()
-        })
-        .map(|a| squeezed(&a.text().to_string()))
+    let attrs = ast::attrs(node)
+        .iter()
+        .map(|a| squeezed(&a.syntax().text().to_string()))
         .collect();
     let effects = node
         .child(K::EFFECT_CLAUSE)

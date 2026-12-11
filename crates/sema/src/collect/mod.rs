@@ -627,7 +627,9 @@ impl Collector<'_> {
                     ),
                     K::INNER_ATTR if crate::is_doc(&node) => {}
                     // `#![component(server)]`: the module is a component (`dist.component.1`).
-                    K::INNER_ATTR if attr_path(&node) == ["component"] => {
+                    K::INNER_ATTR
+                        if ast::Attr::first_in(&node).is_some_and(|a| a.is("component")) =>
+                    {
                         self.component_attr(*src, module, &node);
                     }
                     K::INNER_ATTR => self.reporter.report(
@@ -1112,21 +1114,11 @@ impl Collector<'_> {
     }
 }
 
-/// The path of attribute node `attr` (an `OUTER_ATTR` or `INNER_ATTR`): `component` for
-/// `#![component(server)]`.
-fn attr_path(attr: &SyntaxNode) -> Vec<String> {
-    attr.child(K::ATTR)
-        .and_then(|a| a.child(K::PATH))
-        .and_then(ast::Path::cast)
-        .map(|p| p.segments())
-        .unwrap_or_default()
-}
-
-/// The names an attribute's input lists: `server, worker` for `#[placement(server, worker)]`,
-/// each with where it is.
+/// The names the input of attribute node `attr` (an `OUTER_ATTR` or `INNER_ATTR`) lists:
+/// `server, worker` for `#[placement(server, worker)]`, each with where it is.
 fn attr_names(attr: &SyntaxNode) -> Vec<(String, TextRange)> {
-    attr.child(K::ATTR)
-        .and_then(|a| a.child(K::ATTR_INPUT))
+    ast::Attr::first_in(attr)
+        .and_then(|a| a.input())
         .map(|i| {
             i.descendants()
                 .into_iter()
@@ -1176,10 +1168,9 @@ impl Collector<'_> {
     fn placement_attr(&mut self, src: Src, node: &SyntaxNode) -> Vec<crate::items::Placement> {
         let mut out = Vec::new();
         let mut ds = Vec::new();
-        for attr in node
-            .children()
-            .filter(|c| c.kind() == K::OUTER_ATTR && attr_path(c) == ["placement"])
-        {
+        for attr in node.children().filter(|c| {
+            c.kind() == K::OUTER_ATTR && ast::Attr::first_in(c).is_some_and(|a| a.is("placement"))
+        }) {
             for (name, range) in attr_names(&attr) {
                 match crate::items::Placement::named(&name) {
                     Some(p) if !out.contains(&p) => out.push(p),

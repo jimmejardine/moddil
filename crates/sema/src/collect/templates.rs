@@ -26,19 +26,11 @@ pub(super) fn is_deriver(node: &SyntaxNode) -> bool {
 /// The name `#[derive_by(f)]` on trait `node` gives, and where it is.
 pub(super) fn derive_by_attr(node: &SyntaxNode) -> Option<(String, TextRange)> {
     for attr in node.children().filter(|c| c.kind() == K::OUTER_ATTR) {
-        let Some(a) = attr.child(K::ATTR) else {
+        let Some(a) = ast::Attr::first_in(&attr).filter(|a| a.is("derive_by")) else {
             continue;
         };
-        let path = a
-            .child(K::PATH)
-            .and_then(ast::Path::cast)
-            .map(|p| p.segments())
-            .unwrap_or_default();
-        if path != ["derive_by"] {
-            continue;
-        }
         let name = a
-            .child(K::ATTR_INPUT)
+            .input()
             .and_then(|i| i.child_tokens().find(|t| t.kind() == K::IDENT))
             .map(|t| t.text().to_string())
             .unwrap_or_default();
@@ -99,11 +91,8 @@ impl Collector<'_> {
             .children()
             .filter(|c| c.kind() == K::OUTER_ATTR && !crate::is_doc(c))
         {
-            let is_derive_by = attr
-                .child(K::ATTR)
-                .and_then(|a| a.child(K::PATH))
-                .and_then(ast::Path::cast)
-                .is_some_and(|p| p.segments() == ["derive_by"] || p.segments() == ["placement"]);
+            let is_derive_by =
+                ast::Attr::first_in(&attr).is_some_and(|a| a.is("derive_by") || a.is("placement"));
             // `#[placement(…)]` is read with the trait (`dist.placement.1`).
             if !is_derive_by {
                 ds.push(Diagnostic::unsupported(attr.text_range(), "this attribute"));

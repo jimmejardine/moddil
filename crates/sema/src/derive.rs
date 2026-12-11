@@ -65,19 +65,11 @@ struct Variant {
 pub(crate) fn derive_attrs(node: &SyntaxNode) -> Vec<(TextRange, Vec<String>)> {
     let mut out = Vec::new();
     for attr in node.children().filter(|c| c.kind() == K::OUTER_ATTR) {
-        let Some(a) = attr.child(K::ATTR) else {
+        let Some(a) = ast::Attr::first_in(&attr).filter(|a| a.is("derive")) else {
             continue;
         };
-        let path = a
-            .child(K::PATH)
-            .and_then(ast::Path::cast)
-            .map(|p| p.segments())
-            .unwrap_or_default();
-        if path != ["derive"] {
-            continue;
-        }
         let names = a
-            .child(K::ATTR_INPUT)
+            .input()
             .map(|i| {
                 i.child_tokens()
                     .filter(|t| t.kind() == K::IDENT)
@@ -94,21 +86,10 @@ pub(crate) fn derive_attrs(node: &SyntaxNode) -> Vec<(TextRange, Vec<String>)> {
 /// the attribute's range.
 pub(crate) fn derive_for_attr(node: &SyntaxNode) -> Option<(TextRange, Vec<String>)> {
     for attr in node.children().filter(|c| c.kind() == K::OUTER_ATTR) {
-        let Some(a) = attr.child(K::ATTR) else {
+        let Some(a) = ast::Attr::first_in(&attr).filter(|a| a.is("derive_for")) else {
             continue;
         };
-        let path = a
-            .child(K::PATH)
-            .and_then(ast::Path::cast)
-            .map(|p| p.segments())
-            .unwrap_or_default();
-        if path != ["derive_for"] {
-            continue;
-        }
-        let input = a
-            .child(K::ATTR_INPUT)
-            .map(|i| i.text().to_string())
-            .unwrap_or_default();
+        let input = a.input().map(|i| i.text().to_string()).unwrap_or_default();
         let input = input.trim();
         let inner = input
             .strip_prefix('(')
@@ -297,12 +278,8 @@ fn name_of(node: &SyntaxNode) -> String {
 pub(crate) fn is_default(node: &SyntaxNode) -> bool {
     node.children()
         .filter(|c| c.kind() == K::OUTER_ATTR)
-        .filter_map(|a| a.child(K::ATTR))
-        .any(|a| {
-            a.child(K::PATH)
-                .and_then(ast::Path::cast)
-                .is_some_and(|p| p.segments() == ["default"])
-        })
+        .filter_map(|c| ast::Attr::first_in(&c))
+        .any(|a| a.is("default"))
 }
 
 impl Variant {

@@ -651,13 +651,9 @@ fn fn_attrs(node: &SyntaxNode, src: Src, ds: &mut Vec<Diagnostic>) -> FnAttrs {
         .children()
         .filter(|c| c.kind() == K::OUTER_ATTR && !crate::is_doc(c))
     {
-        let path = attr
-            .child(K::ATTR)
-            .and_then(|a| a.child(K::PATH))
-            .and_then(ast::Path::cast)
-            .map(|p| p.segments())
-            .unwrap_or_default();
-        let input = attr.child(K::ATTR).and_then(|a| a.child(K::ATTR_INPUT));
+        let first = ast::Attr::first_in(&attr);
+        let path = first.as_ref().map(|a| a.path()).unwrap_or_default();
+        let input = first.and_then(|a| a.input());
         if path == ["track_caller"] && input.is_none() {
             a.track_caller = true;
         } else if path == ["bounded"] && input.is_none() {

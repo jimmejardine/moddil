@@ -386,6 +386,14 @@ through a tuple), and `Rc::share` and `Weak::upgrade` (E0303, a `core::atomic::O
 after it moved: the enum is not `Copy`). Each is either the function's to mend or the checker's
 to accept; the list ends empty.
 
+**P102. Every attribute of a list** (`crates/sema` `collect/`, `derive.rs`; M). `#[a, b]` is one
+`OUTER_ATTR` holding two attributes, and only `#[around]` reads them all: everywhere else the
+first is read (`ast::Attr::first_in`) and the rest ignored without a diagnostic, so
+`#[derive(Clone), repr(C)]` drops `repr(C)` and `#[track_caller, bounded]` sets only
+`track_caller`. Each reader takes `ast::attrs`, with a conformance file of lists for the
+attributes there are (`derive`, `repr`, `default`, `track_caller`, `derive_by`, `derive_for`,
+`placement`, `component`); `crates/syntax/src/components.rs` reads attributes by hand still.
+
 ## Known limits, with no package yet
 - ThreadSanitizer cannot follow tasks yet: on coroutines' stacks it crashes in
   `__tsan_func_entry`, with or without its fiber calls (`__tsan_switch_to_fiber`, tried and left
