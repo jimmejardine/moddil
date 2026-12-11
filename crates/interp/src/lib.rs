@@ -313,7 +313,7 @@ pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
         out.extend(moddil_sema::in_file(items, Item::Fn(i as u32), &[d]));
     }
     // Each `const { }` block computed when compiling (`comptime.block.2`): as a const's.
-    for owner in moddil_sema::owners(db, program) {
+    for owner in moddil_sema::reported_owners(db, program) {
         let base = owner.item(db);
         let body = &moddil_sema::body(db, owner).body;
         if !body
@@ -387,7 +387,7 @@ pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
     // generic refinement whose arguments are type parameters, for each instance of the code it
     // is in (`refine.generic.1`).
     let mut generic = Vec::new();
-    for owner in moddil_sema::owners(db, program) {
+    for owner in moddil_sema::reported_owners(db, program) {
         let item = owner.item(db);
         let types = moddil_sema::infer(db, owner);
         if types.refined_literals().is_empty() {
@@ -495,7 +495,7 @@ fn check_decimals(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
     let items = moddil_sema::item_tree(db, program);
     let mut out = Vec::new();
     let mut generic = Vec::new();
-    for owner in moddil_sema::owners(db, program) {
+    for owner in moddil_sema::reported_owners(db, program) {
         let item = owner.item(db);
         let types = moddil_sema::infer(db, owner);
         for (e, ty, units, scale) in types.decimal_literals() {
@@ -639,15 +639,17 @@ fn check_generic_values(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
         .iter()
         .enumerate()
         .any(|(i, f)| f.const_item && f.has_body && !items.is_frozen_const(i as u32));
-    let blocks = moddil_sema::owners(db, program).into_iter().any(|o| {
-        let base = o.item(db);
-        !items.freezes_blocks(base)
-            && moddil_sema::body(db, o)
-                .body
-                .exprs
-                .iter()
-                .any(|(_, x)| matches!(x.kind, moddil_sema::hir::ExprKind::ConstBlock(_)))
-    });
+    let blocks = moddil_sema::reported_owners(db, program)
+        .into_iter()
+        .any(|o| {
+            let base = o.item(db);
+            !items.freezes_blocks(base)
+                && moddil_sema::body(db, o)
+                    .body
+                    .exprs
+                    .iter()
+                    .any(|(_, x)| matches!(x.kind, moddil_sema::hir::ExprKind::ConstBlock(_)))
+        });
     if !consts && !blocks {
         return Vec::new();
     }

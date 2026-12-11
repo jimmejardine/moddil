@@ -40,7 +40,7 @@ pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
     let mut out = moddil_sema::diagnostics(db, program).clone();
     if !moddil_sema::has_errors(db, program) {
         let items = moddil_sema::item_tree(db, program);
-        for owner in moddil_sema::owners(db, program) {
+        for owner in moddil_sema::reported_owners(db, program) {
             out.extend(moddil_sema::in_file(
                 items,
                 owner.item(db),

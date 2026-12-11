@@ -95,7 +95,7 @@ pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
         out.extend(check::placement::diagnostics(db, program));
         out.extend(check::contracts::diagnostics(db, program));
         out.extend(check::linear::diagnostics(db, program));
-        for owner in owners(db, program) {
+        for owner in reported_owners(db, program) {
             let ds = body(db, owner)
                 .diagnostics
                 .iter()
@@ -317,6 +317,22 @@ pub fn owners(db: &dyn Db, program: Program) -> Vec<Owner<'_>> {
     fns.chain(tests)
         .map(|item| Owner::new(db, program, item))
         .collect()
+}
+
+/// The owners whose diagnostics the program is shown ([`in_file`]): its files' and its derives'.
+/// The prelude's bodies are the same in every program and are checked once, by the compiler's
+/// own tests, so a program's diagnostics do not check them again.
+pub fn reported_owners(db: &dyn Db, program: Program) -> Vec<Owner<'_>> {
+    let items = item_tree(db, program);
+    let mut all = owners(db, program);
+    all.retain(|o| match o.item(db) {
+        Item::Fn(i) => {
+            let sig = &items.fns[i as usize];
+            sig.src.is_file() || (sig.src == Src::Derived && sig.origin.is_some())
+        }
+        _ => true,
+    });
+    all
 }
 
 /// Whether the program installs an allocator anywhere (`with Alloc = …`, `alloc.with.1`): if it

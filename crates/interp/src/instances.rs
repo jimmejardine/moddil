@@ -28,7 +28,7 @@ pub(crate) fn instances(db: &dyn Db, program: Program) -> Option<Vec<(Item, Vec<
             q.push_back(x);
         }
     };
-    for owner in moddil_sema::owners(db, program) {
+    for owner in moddil_sema::reported_owners(db, program) {
         let item = owner.item(db);
         let generic = match item {
             Item::Fn(f) => !items.fns[f as usize].generics.params.is_empty(),

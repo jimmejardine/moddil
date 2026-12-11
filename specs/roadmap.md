@@ -377,6 +377,15 @@ statements and around items (chunks of code on or off), and as a type outside a 
 - per-target types (`if const target.arch == … { u32 } else { u64 }` as a type), whose users
   must then be checked once for each target.
 
+**P101. The prelude's ownership errors** (prelude `text`, `iter`, `pointers`, `crates/mir`; M).
+A program's diagnostics do not check the prelude's bodies (they are the same in every program);
+`the_prelude_passes_the_ownership_checks` (`crates/mir/src/tests.rs`) checks them once, and
+lists four functions that do not pass: `String::push_byte` (E0305, a borrow of the heap buffer
+held across the match), the slices' `split_at_mut` (E0308, the intrinsic's two borrows returned
+through a tuple), and `Rc::share` and `Weak::upgrade` (E0303, a `core::atomic::Ordering` used
+after it moved: the enum is not `Copy`). Each is either the function's to mend or the checker's
+to accept; the list ends empty.
+
 ## Known limits, with no package yet
 - ThreadSanitizer cannot follow tasks yet: on coroutines' stacks it crashes in
   `__tsan_func_entry`, with or without its fiber calls (`__tsan_switch_to_fiber`, tried and left
@@ -387,7 +396,7 @@ statements and around items (chunks of code on or off), and as a type outside a 
   draining or lingering on close did not change it.
 - The float functions other than `sqrt` are `libm`'s, not yet correctly rounded.
 - `String`'s inline size is 23 on every target (11 on 32-bit targets comes with them), and
-  strings are byte by byte in Moddil, so slower in the interpreters.
+  strings are byte by byte in Moddil, so slower in the interpreter.
 - `crypto::portable`'s hashes are not constant-time; `crypto`'s own are aws-lc's.
 - A trap in a Moddil function called through a `fn` value ends the process natively (it runs
   through its C-ABI wrapper), while the MIR interpreter traps as for any call.

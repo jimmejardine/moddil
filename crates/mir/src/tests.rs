@@ -49,6 +49,38 @@ fn version_has_three_parts() {
     assert_eq!(VERSION.split('.').count(), 3);
 }
 
+/// A program's diagnostics leave the prelude's bodies out (`moddil_sema::reported_owners`): they
+/// are the same in every program, and are checked here. The functions listed do not pass yet
+/// (`specs/roadmap.md`, P101); nothing is to be added to them.
+#[test]
+fn the_prelude_passes_the_ownership_checks() {
+    const KNOWN: &[(&str, &str)] = &[
+        ("push_byte", "E0305"),
+        ("share", "E0303"),
+        ("split_at_mut", "E0308"),
+        ("upgrade", "E0303"),
+    ];
+    let db = Database::default();
+    let program = Program::single(&db, "t.moddil".to_string(), String::new());
+    let items = moddil_sema::item_tree(&db, program);
+    let mut found = Vec::new();
+    for owner in moddil_sema::owners(&db, program) {
+        let Item::Fn(i) = owner.item(&db) else {
+            continue;
+        };
+        let ds = borrowck(&db, owner)
+            .iter()
+            .chain(sized::dyn_args(&db, owner))
+            .chain(linear::unconsumed(&db, owner))
+            .chain(linear::generic_drops(&db, owner));
+        let name = items.fns[i as usize].name.as_str();
+        found.extend(ds.map(|d| (name, d.code.as_str())));
+    }
+    found.sort_unstable();
+    found.dedup();
+    assert_eq!(found, KNOWN);
+}
+
 #[test]
 fn no_mir_for_files_with_errors() {
     let db = Database::default();
