@@ -1,0 +1,5 @@
+# What the tests of `moddil.com/crypto` and `moddil.com/aws-lc` check published test vectors
+# with: both depend on it.
+[mod]
+name = "crypto_vectors"
+edition = "2027"

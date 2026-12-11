@@ -4,55 +4,14 @@
 // Ed25519; and SHA-2 against the portable one's. What Web Crypto lacks (SHA-3,
 // ChaCha20-Poly1305) is checked where it is had, and refused as WASM.
 
-use crypto::{AesGcm, ChaCha20Poly1305, CryptoError, Ed25519SigningKey, Ed25519VerifyingKey, Sha256, Sha384, Sha3_256, Sha512, X25519PrivateKey, X25519PublicKey, hex, hkdf_sha256, hmac_sha256, hmac_sha512, random_bytes, random_key, sha256, sha384, sha3_256, sha3_512, sha512, verify_hmac_sha256};
-
-/// The bytes hex `s` spells.
-fn unhex(s: &str) -> Vec<u8> {
-    let mut out: Vec<u8> = Vec::new();
-    let mut i = 0;
-    while i + 1 < s.len() {
-        out.push((nibble(s.byte_at(i)) * 16 + nibble(s.byte_at(i + 1))).truncate::<u8>());
-        i += 2;
-    }
-    out
-}
-
-fn nibble(c: u8) -> int {
-    let c: int = c;
-    if c <= 57 { c - 48 } else { c - 87 }
-}
-
-/// The bytes of `s`.
-fn bytes(s: &str) -> Vec<u8> {
-    let mut v = Vec::new();
-    for b in s.as_bytes().iter() {
-        v.push(*b);
-    }
-    v
-}
-
-fn check(got: Vec<u8>, want: &str) {
-    let h = hex(got.as_slice());
-    let h: &str = &h;
-    assert(h == want);
-}
+use crypto::{AesGcm, ChaCha20Poly1305, CryptoError, Ed25519SigningKey, Ed25519VerifyingKey, Sha256, Sha384, Sha3_256, Sha512, X25519PrivateKey, X25519PublicKey, hkdf_sha256, hmac_sha256, hmac_sha512, random_bytes, random_key, sha256, sha384, sha3_256, sha3_512, sha512, verify_hmac_sha256};
+use vectors::{bytes, check, pattern, unhex};
 
 /// A copy of `b`.
 fn owned(b: &[u8]) -> Vec<u8> {
     let mut v: Vec<u8> = Vec::new();
     for x in b {
         v.push(*x);
-    }
-    v
-}
-
-/// `n` bytes, the `i`th `i % 251`.
-fn pattern(n: int) -> Vec<u8> {
-    let mut v: Vec<u8> = Vec::with_capacity(n);
-    let mut i = 0;
-    while i < n {
-        v.push((i % 251).truncate::<u8>());
-        i += 1;
     }
     v
 }

@@ -379,18 +379,7 @@ impl<K: Hash + Eq, V> Default for PersistentMap<K, V> {
 
 impl<K: Hash + Eq + Debug, V: Debug> Debug for PersistentMap<K, V> {
     fn fmt(&self, out: &mut dyn TextWrite) {
-        out.write_char('{');
-        let mut first = true;
-        for (k, v) in self.iter() {
-            if !first {
-                out.write_str(", ");
-            }
-            first = false;
-            Debug::fmt(k, out);
-            out.write_str(": ");
-            Debug::fmt(v, out);
-        }
-        out.write_char('}');
+        mod::debug_entries(self.iter(), out);
     }
 }
 
@@ -497,15 +486,6 @@ impl<T: Hash + Eq> Default for PersistentSet<T> {
 
 impl<T: Hash + Eq + Debug> Debug for PersistentSet<T> {
     fn fmt(&self, out: &mut dyn TextWrite) {
-        out.write_char('{');
-        let mut first = true;
-        for x in self.iter() {
-            if !first {
-                out.write_str(", ");
-            }
-            first = false;
-            Debug::fmt(x, out);
-        }
-        out.write_char('}');
+        mod::debug_values(self.iter(), out);
     }
 }

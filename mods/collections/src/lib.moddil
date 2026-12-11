@@ -19,6 +19,36 @@ pub use mod::persistent_tree::{PersistentTreeIter, PersistentTreeMap, Persistent
 pub use mod::persistent_vec::{PersistentVec, PersistentVecIter};
 pub use mod::tree::{TreeIter, TreeMap, TreeSet, TreeSetIter};
 
+/// Writes `{k: v, …}` for a map's `entries`, in their order: its `Debug`.
+pub(mod) fn debug_entries<K: Debug, V: Debug, I: Iterator<Item = (&K, &V)>>(entries: I, out: &mut dyn TextWrite) {
+    out.write_char('{');
+    let mut first = true;
+    for (k, v) in entries {
+        if !first {
+            out.write_str(", ");
+        }
+        first = false;
+        Debug::fmt(k, out);
+        out.write_str(": ");
+        Debug::fmt(v, out);
+    }
+    out.write_char('}');
+}
+
+/// Writes `{x, …}` for a set's `values`, in their order: its `Debug`.
+pub(mod) fn debug_values<T: Debug, I: Iterator<Item = &T>>(values: I, out: &mut dyn TextWrite) {
+    out.write_char('{');
+    let mut first = true;
+    for x in values {
+        if !first {
+            out.write_str(", ");
+        }
+        first = false;
+        Debug::fmt(x, out);
+    }
+    out.write_char('}');
+}
+
 /// A map from keys to values, in no particular order.
 pub struct Map<K, V> {
     inner: HashMap<K, V>,

@@ -4,24 +4,7 @@
 
 use crypto::hex;
 use crypto::portable::{Blake3, Sha256, blake3, sha256, sha512};
-
-/// `n` bytes, the `i`th `i % 251`.
-fn pattern(n: int) -> Vec<u8> {
-    let mut v: Vec<u8> = Vec::with_capacity(n);
-    let mut i = 0;
-    while i < n {
-        v.push((i % 251).truncate::<u8>());
-        i += 1;
-    }
-    v
-}
-
-/// Checks that `digest` is `want` in hex; a failure shows both.
-fn check(digest: Vec<u8>, want: &str) {
-    let h = hex(digest.as_slice());
-    let h: &str = &h;
-    assert(h == want);
-}
+use vectors::{check, pattern};
 
 const TWO_BLOCKS: &str = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
 const FOUR_BLOCKS: &str = "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu";

@@ -3,53 +3,7 @@
 // and opens, and refuses a changed message.
 
 use aws_lc::{Aead, AeadKey, AwsLcError, Digest, constant_time_eq, digest, hkdf, hmac, random};
-
-/// `bytes` in lowercase hex.
-fn hex(bytes: &[u8]) -> String {
-    let mut out = String::new();
-    for b in bytes {
-        out.push(digit(*b >> 4));
-        out.push(digit(*b & 15));
-    }
-    out
-}
-
-fn digit(n: u8) -> char {
-    let n: int = n;
-    let code = if n < 10 { 48 + n } else { 87 + n };
-    char::from_code(code) ?! "a hex digit is a character"
-}
-
-/// The bytes hex `s` spells.
-fn unhex(s: &str) -> Vec<u8> {
-    let mut out: Vec<u8> = Vec::new();
-    let mut i = 0;
-    while i + 1 < s.len() {
-        out.push((nibble(s.byte_at(i)) * 16 + nibble(s.byte_at(i + 1))).truncate::<u8>());
-        i += 2;
-    }
-    out
-}
-
-fn nibble(c: u8) -> int {
-    let c: int = c;
-    if c <= 57 { c - 48 } else { c - 87 }
-}
-
-/// The bytes of `s`.
-fn bytes(s: &str) -> Vec<u8> {
-    let mut v = Vec::new();
-    for b in s.as_bytes().iter() {
-        v.push(*b);
-    }
-    v
-}
-
-fn check(got: Vec<u8>, want: &str) {
-    let h = hex(got.as_slice());
-    let h: &str = &h;
-    assert(h == want);
-}
+use vectors::{bytes, check, unhex};
 
 test "SHA-2 and SHA-3 of abc" {
     let abc = bytes("abc");

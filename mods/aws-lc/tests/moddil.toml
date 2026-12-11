@@ -4,3 +4,4 @@ edition = "2027"
 
 [dependencies]
 aws_lc = { path = ".." }
+vectors = { path = "../../crypto/vectors" }

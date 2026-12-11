@@ -307,29 +307,13 @@ fn peers(args: &[String]) -> Vec<(String, String)> {
     out
 }
 
-/// The whole number `text` is in decimal digits, if it is one.
+/// The non-negative number `text` is, if it is one: decimal digits alone, without the sign
+/// `int::from_str` reads.
 fn number(text: &str) -> Option<int> {
-    if text.is_empty() {
+    if text.starts_with("-") || text.starts_with("+") {
         return None;
     }
-    let mut n = 0;
-    for c in text.chars() {
-        let d = match c {
-            '0' => 0,
-            '1' => 1,
-            '2' => 2,
-            '3' => 3,
-            '4' => 4,
-            '5' => 5,
-            '6' => 6,
-            '7' => 7,
-            '8' => 8,
-            '9' => 9,
-            _   => return None,
-        };
-        n = n * 10 + d;
-    }
-    Some(n)
+    int::from_str(text)
 }
 
 /// The value after flag `name` in `args`, if it is given.

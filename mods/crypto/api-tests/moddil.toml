@@ -4,3 +4,4 @@ edition = "2027"
 
 [dependencies]
 crypto = { path = ".." }
+vectors = { path = "../vectors" }

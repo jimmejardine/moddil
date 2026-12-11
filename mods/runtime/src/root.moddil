@@ -82,7 +82,7 @@ impl Args {
             Some(t) => t,
             None    => return fallback,
         };
-        let n = match number(&text) {
+        let n = match int::from_str(&text) {
             Some(n) => n,
             None    => fail(ArgError { name: name.to_string(), why: fmt"`{text}` is not a number" }),
         };
@@ -90,35 +90,6 @@ impl Args {
             e => fail(ArgError { name: name.to_string(), why: fmt"{n} breaks `{e.clause}`" }),
         }
     }
-}
-
-/// The whole number `text` is, if it is one.
-fn number(text: &str) -> Option<int> {
-    let (neg, digits) = match text.split_once("-") {
-        Some(("", rest)) => (true, rest),
-        _                => (false, text),
-    };
-    if digits.len() == 0 {
-        return None;
-    }
-    let mut n = 0;
-    for c in digits.chars() {
-        let d = match c {
-            '0' => 0,
-            '1' => 1,
-            '2' => 2,
-            '3' => 3,
-            '4' => 4,
-            '5' => 5,
-            '6' => 6,
-            '7' => 7,
-            '8' => 8,
-            '9' => 9,
-            _   => return None,
-        };
-        n = n * 10 + d;
-    }
-    Some(if neg { -n } else { n })
 }
 
 /// The environment's variables.

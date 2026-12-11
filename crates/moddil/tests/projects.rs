@@ -129,6 +129,7 @@ projects! {
     collections => "mods/collections/tests",
     crypto => "mods/crypto/tests",
     crypto_api => "mods/crypto/api-tests",
+    crypto_vectors => "mods/crypto/vectors",
     decimal => "mods/decimal/tests",
     gpu => "mods/gpu/tests",
     net => "mods/net/tests",

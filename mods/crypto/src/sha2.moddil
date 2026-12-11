@@ -23,21 +23,32 @@ fn rotr64(x: u64, n: u64) -> u64 {
     (x >> n) | ((x & ((1 << n) - 1)) << (64 - n))
 }
 
-/// SHA-256, fed in parts: `update` as often as wanted, then `finalize`.
-pub struct Sha256 {
-    h: [u32; 8],
-    block: [u8; 64],
+/// A SHA-2 word: `u32`, of SHA-256's 64-byte blocks, or `u64`, of SHA-512's 128-byte ones. A
+/// block is sixteen words, and the hash value eight.
+trait Word: Copy {
+    /// Mixes `block`, sixteen words each with its most significant byte first, into `h`.
+    fn compress(h: &mut [Self; 8], block: &[u8]);
+
+    /// Adds the word's bytes to `out`, the most significant first.
+    fn write(self, out: &mut Vec<u8>);
+}
+
+/// A SHA-2 hash being fed, of words `W` in blocks of `B` bytes.
+pub struct State<W, const B: int> {
+    h: [W; 8],
+    block: [u8; B],
     block_len: int,
     /// The bytes fed so far.
     total: u64,
 }
 
-impl Sha256 {
-    pub fn new() -> Sha256 {
-        Sha256 { h: H256, block: [0; 64], block_len: 0, total: 0 }
+impl<W: Word, const B: int> State<W, B> {
+    /// One with nothing fed, from the hash's first value.
+    fn new(h: [W; 8]) -> State<W, B> {
+        State { h, block: [0; B], block_len: 0, total: 0 }
     }
 
-    pub fn update(&mut self, data: &[u8]) {
+    fn update(&mut self, data: &[u8]) {
         let mut i = 0;
         while i < data.len() {
             self.push(data[i]);
@@ -46,12 +57,17 @@ impl Sha256 {
         self.total +%= data.len().wrap::<u64>();
     }
 
-    /// The 32-byte digest.
-    pub fn finalize(self) -> Vec<u8> {
+    /// The digest: the hash value's words.
+    fn finalize(self) -> Vec<u8> {
         let mut s = self;
         let bits = s.total *% 8;
         s.push(0x80);
-        while s.block_len != 56 {
+        // The length in bits ends the last block, in two words' room: all but its low 64 bits
+        // are zero for any input this can be fed.
+        while s.block_len != B - B / 8 {
+            s.push(0);
+        }
+        while s.block_len != B - 8 {
             s.push(0);
         }
         let mut shift: u64 = 56;
@@ -62,12 +78,9 @@ impl Sha256 {
             }
             shift -= 8;
         }
-        let mut out: Vec<u8> = Vec::with_capacity(32);
+        let mut out: Vec<u8> = Vec::with_capacity(B / 2);
         for word in s.h {
-            out.push((word >> 24).truncate::<u8>());
-            out.push((word >> 16).truncate::<u8>());
-            out.push((word >> 8).truncate::<u8>());
-            out.push(word.truncate::<u8>());
+            word.write(&mut out);
         }
         out
     }
@@ -75,20 +88,22 @@ impl Sha256 {
     fn push(&mut self, b: u8) {
         self.block[self.block_len] = b;
         self.block_len += 1;
-        if self.block_len == 64 {
-            self.compress();
+        if self.block_len == B {
+            W::compress(&mut self.h, &self.block[..]);
             self.block_len = 0;
         }
     }
+}
 
-    fn compress(&mut self) {
+impl Word for u32 {
+    fn compress(h: &mut [u32; 8], block: &[u8]) {
         let mut w: [u32; 64] = [0; 64];
         let mut t = 0;
         while t < 16 {
-            let a: u32 = self.block[4 * t];
-            let b: u32 = self.block[4 * t + 1];
-            let c: u32 = self.block[4 * t + 2];
-            let d: u32 = self.block[4 * t + 3];
+            let a: u32 = block[4 * t];
+            let b: u32 = block[4 * t + 1];
+            let c: u32 = block[4 * t + 2];
+            let d: u32 = block[4 * t + 3];
             w[t] = (a << 24) | (b << 16) | (c << 8) | d;
             t += 1;
         }
@@ -100,7 +115,7 @@ impl Sha256 {
             w[t] = w[t - 16] +% s0 +% w[t - 7] +% s1;
             t += 1;
         }
-        let mut v = self.h;
+        let mut v = *h;
         t = 0;
         while t < 64 {
             let s1 = rotr32(v[4], 6) ^ rotr32(v[4], 11) ^ rotr32(v[4], 25);
@@ -121,94 +136,28 @@ impl Sha256 {
         }
         let mut i = 0;
         while i < 8 {
-            self.h[i] = self.h[i] +% v[i];
+            h[i] = h[i] +% v[i];
             i += 1;
         }
     }
+
+    fn write(self, out: &mut Vec<u8>) {
+        out.push((self >> 24).truncate::<u8>());
+        out.push((self >> 16).truncate::<u8>());
+        out.push((self >> 8).truncate::<u8>());
+        out.push(self.truncate::<u8>());
+    }
 }
 
-/// The SHA-256 digest of `data`.
-pub fn sha256(data: &[u8]) -> Vec<u8> {
-    let mut h = Sha256::new();
-    h.update(data);
-    h.finalize()
-}
-
-/// SHA-512, fed in parts: `update` as often as wanted, then `finalize`.
-pub struct Sha512 {
-    h: [u64; 8],
-    block: [u8; 128],
-    block_len: int,
-    total: u64,
-}
-
-impl Sha512 {
-    pub fn new() -> Sha512 {
-        Sha512 { h: H512, block: [0; 128], block_len: 0, total: 0 }
-    }
-
-    pub fn update(&mut self, data: &[u8]) {
-        let mut i = 0;
-        while i < data.len() {
-            self.push(data[i]);
-            i += 1;
-        }
-        self.total +%= data.len().wrap::<u64>();
-    }
-
-    /// The 64-byte digest.
-    pub fn finalize(self) -> Vec<u8> {
-        let mut s = self;
-        let bits = s.total *% 8;
-        s.push(0x80);
-        // The length is 128 bits; its high 64 are zero for any input this can be fed.
-        while s.block_len != 112 {
-            s.push(0);
-        }
-        let mut i = 0;
-        while i < 8 {
-            s.push(0);
-            i += 1;
-        }
-        let mut shift: u64 = 56;
-        loop {
-            s.push((bits >> shift).truncate::<u8>());
-            if shift == 0 {
-                break;
-            }
-            shift -= 8;
-        }
-        let mut out: Vec<u8> = Vec::with_capacity(64);
-        for word in s.h {
-            let mut shift: u64 = 56;
-            loop {
-                out.push((word >> shift).truncate::<u8>());
-                if shift == 0 {
-                    break;
-                }
-                shift -= 8;
-            }
-        }
-        out
-    }
-
-    fn push(&mut self, b: u8) {
-        self.block[self.block_len] = b;
-        self.block_len += 1;
-        if self.block_len == 128 {
-            self.compress();
-            self.block_len = 0;
-        }
-    }
-
-    fn compress(&mut self) {
+impl Word for u64 {
+    fn compress(h: &mut [u64; 8], block: &[u8]) {
         let mut w: [u64; 80] = [0; 80];
         let mut t = 0;
         while t < 16 {
             let mut word: u64 = 0;
             let mut i = 0;
             while i < 8 {
-                let b: u64 = self.block[8 * t + i];
+                let b: u64 = block[8 * t + i];
                 word = (word << 8) | b;
                 i += 1;
             }
@@ -223,7 +172,7 @@ impl Sha512 {
             w[t] = w[t - 16] +% s0 +% w[t - 7] +% s1;
             t += 1;
         }
-        let mut v = self.h;
+        let mut v = *h;
         t = 0;
         while t < 80 {
             let s1 = rotr64(v[4], 14) ^ rotr64(v[4], 18) ^ rotr64(v[4], 41);
@@ -244,9 +193,67 @@ impl Sha512 {
         }
         let mut i = 0;
         while i < 8 {
-            self.h[i] = self.h[i] +% v[i];
+            h[i] = h[i] +% v[i];
             i += 1;
         }
+    }
+
+    fn write(self, out: &mut Vec<u8>) {
+        let mut shift: u64 = 56;
+        loop {
+            out.push((self >> shift).truncate::<u8>());
+            if shift == 0 {
+                break;
+            }
+            shift -= 8;
+        }
+    }
+}
+
+/// SHA-256, fed in parts: `update` as often as wanted, then `finalize`.
+pub struct Sha256 {
+    state: State<u32, 64>,
+}
+
+impl Sha256 {
+    pub fn new() -> Sha256 {
+        Sha256 { state: State::new(H256) }
+    }
+
+    pub fn update(&mut self, data: &[u8]) {
+        self.state.update(data);
+    }
+
+    /// The 32-byte digest.
+    pub fn finalize(self) -> Vec<u8> {
+        self.state.finalize()
+    }
+}
+
+/// The SHA-256 digest of `data`.
+pub fn sha256(data: &[u8]) -> Vec<u8> {
+    let mut h = Sha256::new();
+    h.update(data);
+    h.finalize()
+}
+
+/// SHA-512, fed in parts: `update` as often as wanted, then `finalize`.
+pub struct Sha512 {
+    state: State<u64, 128>,
+}
+
+impl Sha512 {
+    pub fn new() -> Sha512 {
+        Sha512 { state: State::new(H512) }
+    }
+
+    pub fn update(&mut self, data: &[u8]) {
+        self.state.update(data);
+    }
+
+    /// The 64-byte digest.
+    pub fn finalize(self) -> Vec<u8> {
+        self.state.finalize()
     }
 }
 

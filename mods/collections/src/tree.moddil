@@ -424,18 +424,7 @@ impl<K: Ord, V> Default for TreeMap<K, V> {
 // `{k: v, …}`, in key order.
 impl<K: Ord + Debug, V: Debug> Debug for TreeMap<K, V> {
     fn fmt(&self, out: &mut dyn TextWrite) {
-        out.write_char('{');
-        let mut first = true;
-        for (k, v) in self.iter() {
-            if !first {
-                out.write_str(", ");
-            }
-            first = false;
-            Debug::fmt(k, out);
-            out.write_str(": ");
-            Debug::fmt(v, out);
-        }
-        out.write_char('}');
+        mod::debug_entries(self.iter(), out);
     }
 }
 
@@ -565,15 +554,6 @@ impl<T: Ord> Default for TreeSet<T> {
 
 impl<T: Ord + Debug> Debug for TreeSet<T> {
     fn fmt(&self, out: &mut dyn TextWrite) {
-        out.write_char('{');
-        let mut first = true;
-        for x in self.iter() {
-            if !first {
-                out.write_str(", ");
-            }
-            first = false;
-            Debug::fmt(x, out);
-        }
-        out.write_char('}');
+        mod::debug_values(self.iter(), out);
     }
 }
