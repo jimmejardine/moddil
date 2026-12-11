@@ -30,9 +30,10 @@ parse.tree();       // the typed AST (`ast::SourceFile`)
   grammar's lexer would, and splits them where the grammar says: `>>`, `>=` and `>>=` closing generic
   arguments, and `&&` as two `&` wherever a `&` begins an expression, type, pattern or effect.
 - **Tree** (`src/tree.rs`): our own lossless tree. Immutable **green** nodes (kind, length,
-  children, with tokens interned) and **red** cursors (`SyntaxNode`, `SyntaxToken`) that know their
-  parent and offset. Comments directly above an item, field, arm or `let` (no blank line between)
-  belong to it.
+  children and where each starts, with tokens interned) and **red** cursors (`SyntaxNode`,
+  `SyntaxToken`) that know their parent and offset. Green trees are equal when they hold the
+  same; red nodes are equal when they are the same node of the same tree. Comments directly above an
+  item, field, arm or `let` (no blank line between) belong to it.
 - **Parser** (`src/parser.rs`, `src/grammar/`): recursive descent, one function per grammar rule,
   never more than three tokens of lookahead. The grammar's flags (`ns`, `stmt`, `cond`) are a value
   passed down the expression functions. Greedy optionals (`a??`) are taken when taking them is

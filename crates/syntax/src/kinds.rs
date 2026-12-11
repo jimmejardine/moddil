@@ -131,8 +131,11 @@ impl SyntaxKind {
         }
     }
 
+    /// The keyword `text` is, if it is one.
     pub(crate) fn keyword(text: &str) -> Option<SyntaxKind> {
-        KEYWORDS.iter().find(|&&(t, _)| t == text).map(|&(_, k)| k)
+        // `KEYWORDS` is in the order of its texts' bytes.
+        let found = KEYWORDS.binary_search_by(|&(t, _)| t.cmp(text)).ok()?;
+        Some(KEYWORDS[found].1)
     }
 
     /// The punctuation token the lexer reads at the start of `text`: its length and kind.
@@ -177,6 +180,19 @@ mod tests {
         assert_eq!(SyntaxKind::lexed_punct("x"), None);
         assert_eq!(SyntaxKind::lexed_punct("\u{e9}"), None);
         assert_eq!(SyntaxKind::lexed_punct(""), None);
+    }
+
+    #[test]
+    fn a_word_is_found_among_the_keywords() {
+        assert!(KEYWORDS.is_sorted_by(|a, b| a.0 < b.0));
+        for &(text, kind) in KEYWORDS {
+            assert_eq!(SyntaxKind::keyword(text), Some(kind), "{text}");
+            assert_eq!(SyntaxKind::keyword(&format!("{text}x")), None);
+            assert_eq!(SyntaxKind::keyword(&text[..text.len() - 1]), None);
+        }
+        for word in ["", "a", "selfish", "zz", "Fn", "_"] {
+            assert_eq!(SyntaxKind::keyword(word), None, "{word}");
+        }
     }
 
     #[test]

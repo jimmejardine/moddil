@@ -414,8 +414,7 @@ impl Path {
     /// The segments' names, in order: `["a", "b"]` for `a::b`.
     pub fn segments(&self) -> Vec<String> {
         self.0
-            .children()
-            .filter(|n| n.kind() == SyntaxKind::PATH_SEGMENT)
+            .children_of(|k| k == SyntaxKind::PATH_SEGMENT)
             .map(|n| n.text().trim().to_string())
             .collect()
     }
@@ -452,10 +451,11 @@ pub fn inner_attrs(node: &SyntaxNode) -> Vec<Attr> {
 
 /// Each attribute of each child of `node` of kind `holder`, an `OUTER_ATTR` or `INNER_ATTR`.
 fn attrs_held(node: &SyntaxNode, holder: SyntaxKind) -> Vec<Attr> {
-    node.children()
-        .filter(|c| c.kind() == holder)
-        .flat_map(|a| children::<Attr>(&a).collect::<Vec<_>>())
-        .collect()
+    let mut attrs = Vec::new();
+    for held in node.children_of(|k| k == holder) {
+        attrs.extend(children::<Attr>(&held));
+    }
+    attrs
 }
 
 macro_rules! family {

@@ -4,10 +4,14 @@
 //! through `Arc`, with identical tokens interned. **Red** nodes (`SyntaxNode`, `SyntaxToken`) are
 //! cursors over a green tree that know their parent and their offset in the text. The text of the
 //! root is exactly the source text.
+//!
+//! Green trees are compared by what they hold: two that hold the same are equal. Red nodes are
+//! compared by where they are: two are equal when they are the same node of the same tree, and
+//! nodes of two trees differ whatever they hold.
 
 use std::collections::HashMap;
 use std::fmt;
-use std::hash::{BuildHasherDefault, Hasher};
+use std::hash::{BuildHasherDefault, Hash, Hasher};
 use std::sync::Arc;
 
 use crate::{SyntaxKind, TextRange};
@@ -17,7 +21,14 @@ use crate::{SyntaxKind, TextRange};
 pub struct GreenNode {
     kind: SyntaxKind,
     text_len: u32,
-    children: Arc<[GreenElement]>,
+    children: Arc<[GreenChild]>,
+}
+
+/// A child of a green node, and where its text starts in the node's.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct GreenChild {
+    offset: u32,
+    element: GreenElement,
 }
 
 /// An immutable token: its kind and its text.
@@ -51,8 +62,13 @@ impl GreenNode {
     }
 
     /// The node's children, tokens included.
-    pub fn children(&self) -> &[GreenElement] {
-        &self.children
+    pub fn children(&self) -> impl ExactSizeIterator<Item = &GreenElement> {
+        self.children.iter().map(|c| &c.element)
+    }
+
+    /// Whether this is the very node `other` is, not only one equal to it.
+    fn is(&self, other: &GreenNode) -> bool {
+        Arc::ptr_eq(&self.children, &other.children)
     }
 
     /// A node of this one's kind with this one's children, then `next`'s: the tree of this
@@ -64,8 +80,11 @@ impl GreenNode {
             children: self
                 .children
                 .iter()
-                .chain(next.children.iter())
                 .cloned()
+                .chain(next.children.iter().map(|c| GreenChild {
+                    offset: self.text_len + c.offset,
+                    element: c.element.clone(),
+                }))
                 .collect(),
         }
     }
@@ -158,11 +177,16 @@ impl GreenBuilder {
     /// Closes the open node.
     pub fn finish_node(&mut self) {
         let (kind, first) = self.open.pop().expect("an open node");
-        let text_len = self.children[first..]
-            .iter()
-            .map(GreenElement::text_len)
-            .sum();
-        let children = self.children.drain(first..).collect();
+        let mut text_len = 0;
+        let children = self
+            .children
+            .drain(first..)
+            .map(|element| {
+                let offset = text_len;
+                text_len += element.text_len();
+                GreenChild { offset, element }
+            })
+            .collect();
         self.children.push(GreenElement::Node(GreenNode {
             kind,
             text_len,
@@ -185,22 +209,75 @@ impl GreenBuilder {
 }
 
 /// A node in a syntax tree, with its position and parent.
-#[derive(Clone, PartialEq, Eq, Hash)]
+#[derive(Clone)]
 pub struct SyntaxNode(Arc<NodeData>);
 
-#[derive(PartialEq, Eq, Hash)]
 struct NodeData {
     green: GreenNode,
     parent: Option<SyntaxNode>,
-    offset: u32,
+    place: Place,
 }
 
 /// A token in a syntax tree, with its position and parent.
-#[derive(Clone, PartialEq, Eq, Hash)]
+#[derive(Clone)]
 pub struct SyntaxToken {
     green: GreenToken,
     parent: SyntaxNode,
+    place: Place,
+}
+
+/// Where a node or token is: which of its parent's children, and where its text starts in the
+/// source.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Place {
+    index: u32,
     offset: u32,
+}
+
+impl Place {
+    const ROOT: Place = Place {
+        index: 0,
+        offset: 0,
+    };
+}
+
+/// The same node of the same tree: the same child of the same parent, up to roots that are one
+/// green tree.
+impl PartialEq for SyntaxNode {
+    fn eq(&self, other: &SyntaxNode) -> bool {
+        if Arc::ptr_eq(&self.0, &other.0) {
+            return true;
+        }
+        self.0.place == other.0.place
+            && match (&self.0.parent, &other.0.parent) {
+                (Some(a), Some(b)) => a == b,
+                (None, None) => self.0.green.is(&other.0.green),
+                _ => false,
+            }
+    }
+}
+
+impl Eq for SyntaxNode {}
+
+impl Hash for SyntaxNode {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0.place.hash(state);
+    }
+}
+
+/// The same token of the same tree.
+impl PartialEq for SyntaxToken {
+    fn eq(&self, other: &SyntaxToken) -> bool {
+        self.place == other.place && self.parent == other.parent
+    }
+}
+
+impl Eq for SyntaxToken {}
+
+impl Hash for SyntaxToken {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.place.hash(state);
+    }
 }
 
 /// A node or a token.
@@ -218,7 +295,7 @@ impl SyntaxNode {
         SyntaxNode(Arc::new(NodeData {
             green,
             parent: None,
-            offset: 0,
+            place: Place::ROOT,
         }))
     }
 
@@ -234,7 +311,8 @@ impl SyntaxNode {
 
     /// Where the node's text is in the source.
     pub fn text_range(&self) -> TextRange {
-        TextRange::new(self.0.offset, self.0.offset + self.0.green.text_len())
+        let start = self.0.place.offset;
+        TextRange::new(start, start + self.0.green.text_len())
     }
 
     /// The node's text, trivia included.
@@ -262,31 +340,35 @@ impl SyntaxNode {
         std::iter::successors(Some(self.clone()), SyntaxNode::parent)
     }
 
-    /// The green children with the offset of each in the source.
-    fn green_children(&self) -> impl Iterator<Item = (u32, &GreenElement)> + '_ {
-        let mut offset = self.0.offset;
-        self.0.green.children().iter().map(move |c| {
-            let at = offset;
-            offset += c.text_len();
-            (at, c)
-        })
+    /// The place of this node's child `index`, the green child `child`.
+    fn place_of(&self, index: usize, child: &GreenChild) -> Place {
+        Place {
+            index: index as u32,
+            offset: self.0.place.offset + child.offset,
+        }
     }
 
-    /// The child node `green` at `offset`.
-    fn child_node(&self, green: &GreenNode, offset: u32) -> SyntaxNode {
+    /// The green children with the place of each.
+    fn green_children(&self) -> impl Iterator<Item = (Place, &GreenElement)> + '_ {
+        let children = self.0.green.children.iter().enumerate();
+        children.map(|(i, c)| (self.place_of(i, c), &c.element))
+    }
+
+    /// The child node `green` at `place`.
+    fn child_node(&self, green: &GreenNode, place: Place) -> SyntaxNode {
         SyntaxNode(Arc::new(NodeData {
             green: green.clone(),
             parent: Some(self.clone()),
-            offset,
+            place,
         }))
     }
 
-    /// The child token `green` at `offset`.
-    fn child_token(&self, green: &GreenToken, offset: u32) -> SyntaxToken {
+    /// The child token `green` at `place`.
+    fn child_token(&self, green: &GreenToken, place: Place) -> SyntaxToken {
         SyntaxToken {
             green: green.clone(),
             parent: self.clone(),
-            offset,
+            place,
         }
     }
 
@@ -322,20 +404,29 @@ impl SyntaxNode {
         })
     }
 
-    /// The first child node whose text holds all of `range`, if one does. Only that child is
-    /// made a node, so finding it costs little even among thousands.
+    /// The first child node whose text holds all of `range`, if one does. It is found by
+    /// halving the children, and only it is made a node, so it costs little even among
+    /// thousands.
     pub fn child_covering(&self, range: TextRange) -> Option<SyntaxNode> {
-        for (offset, c) in self.green_children() {
-            if offset > range.start {
-                break;
-            }
-            if let GreenElement::Node(n) = c
-                && range.end <= offset + n.text_len()
-            {
-                return Some(self.child_node(n, offset));
-            }
+        let green = &self.0.green;
+        let end = range.end.checked_sub(self.0.place.offset)?;
+        if end > green.text_len {
+            return None;
         }
-        None
+        // A child ends where the next starts, so the ends are in order: the children before
+        // the first that ends at or after the range's end cannot hold it, and neither can
+        // those that start after its start.
+        let after_first = green.children.get(1..).unwrap_or_default();
+        let first = after_first.partition_point(|next| next.offset < end);
+        green.children[first..]
+            .iter()
+            .enumerate()
+            .map(|(k, c)| (self.place_of(first + k, c), &c.element))
+            .take_while(|(place, _)| place.offset <= range.start)
+            .find_map(|(place, c)| match c {
+                GreenElement::Node(n) => Some(self.child_node(n, place)),
+                GreenElement::Token(_) => None,
+            })
     }
 
     /// The node and every node inside it, in preorder.
@@ -350,10 +441,9 @@ impl SyntaxNode {
         /// A node on the way down to the one being visited.
         struct Open<'a> {
             green: &'a GreenNode,
-            offset: u32,
-            /// Its next child to visit, and where that child's text starts.
+            place: Place,
+            /// Its next child to visit.
             next: usize,
-            next_offset: u32,
             /// The node, once one inside it (or it) was wanted.
             node: Option<SyntaxNode>,
         }
@@ -363,27 +453,27 @@ impl SyntaxNode {
         }
         let mut path = vec![Open {
             green: &self.0.green,
-            offset: self.0.offset,
+            place: self.0.place,
             next: 0,
-            next_offset: self.0.offset,
             node: Some(self.clone()),
         }];
         while let Some(open) = path.last_mut() {
-            let Some(child) = open.green.children().get(open.next) else {
+            let Some(child) = open.green.children.get(open.next) else {
                 path.pop();
                 continue;
             };
-            let offset = open.next_offset;
+            let place = Place {
+                index: open.next as u32,
+                offset: open.place.offset + child.offset,
+            };
             open.next += 1;
-            open.next_offset += child.text_len();
-            let GreenElement::Node(green) = child else {
+            let GreenElement::Node(green) = &child.element else {
                 continue;
             };
             path.push(Open {
                 green,
-                offset,
+                place,
                 next: 0,
-                next_offset: offset,
                 node: None,
             });
             if wanted(green.kind()) {
@@ -398,7 +488,7 @@ impl SyntaxNode {
                         .node
                         .as_ref()
                         .expect("made before its children");
-                    inside[0].node = Some(parent.child_node(inside[0].green, inside[0].offset));
+                    inside[0].node = Some(parent.child_node(inside[0].green, inside[0].place));
                 }
                 out.extend(path.last().and_then(|o| o.node.clone()));
             }
@@ -448,7 +538,8 @@ impl SyntaxToken {
 
     /// Where the token is in the source.
     pub fn text_range(&self) -> TextRange {
-        TextRange::new(self.offset, self.offset + self.green.text().len() as u32)
+        let start = self.place.offset;
+        TextRange::new(start, start + self.green.text().len() as u32)
     }
 
     /// The node containing the token.
@@ -535,6 +626,74 @@ mod tests {
         assert_eq!(found[0].0, K::SOURCE_FILE);
         assert_eq!(found[1].0, K::FN_ITEM);
         assert_eq!(found.last().map(|(k, _)| *k), Some(K::PATH_SEGMENT));
+    }
+
+    #[test]
+    fn the_child_covering_a_range_is_the_first_that_holds_it() {
+        let text = "fn f(a: int) -> int { g(a, 1) + 2 }\n\nstruct S { x: int }\nfn g() {}\n";
+        let root = crate::parse(text).syntax();
+        let len = text.len() as u32;
+        for node in root.descendants() {
+            for start in 0..=len {
+                for end in start..=len + 1 {
+                    let range = crate::TextRange::new(start, end);
+                    let first = node.children().find(|c| {
+                        let held = c.text_range();
+                        held.start <= start && end <= held.end
+                    });
+                    assert_eq!(node.child_covering(range), first, "{range:?} in {node:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_node_is_equal_to_itself_however_it_is_reached() {
+        let parse = crate::parse("fn f(a: int) -> int { g(a, 1) + 2 }\nstruct S { x: int }\n");
+        let (root, again) = (parse.syntax(), parse.clone().syntax());
+        let hash = |n: &super::SyntaxNode| {
+            use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+            BuildHasherDefault::<DefaultHasher>::default().hash_one(n)
+        };
+        let (nodes, same) = (root.descendants(), again.descendants());
+        for (i, a) in nodes.iter().enumerate() {
+            for (j, b) in same.iter().enumerate() {
+                assert_eq!(a == b, i == j, "{a:?}{b:?}");
+            }
+            assert_eq!(hash(a), hash(&same[i]));
+            let up = a.children().next().and_then(|c| c.parent());
+            assert!(up.is_none_or(|p| p == *a));
+        }
+        let (tokens, same) = (root.tokens(), again.tokens());
+        for (i, a) in tokens.iter().enumerate() {
+            for (j, b) in same.iter().enumerate() {
+                assert_eq!(a == b, i == j, "{a:?} {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_nodes_of_two_parses_differ() {
+        let text = "fn f() {}\nfn g() {}\n";
+        let (one, other) = (crate::parse(text), crate::parse(text));
+        assert!(one == other);
+        for (a, b) in one
+            .syntax()
+            .descendants()
+            .iter()
+            .zip(&other.syntax().descendants())
+        {
+            assert!(a != b, "{a:?}");
+        }
+        // The first's items are the joined tree's too, each a node of the tree it is reached in.
+        let joined = one.followed_by(&other);
+        let first = one.syntax().children().next().expect("an item");
+        let in_joined = joined.syntax().children().next().expect("an item");
+        assert_eq!(first.text_range(), in_joined.text_range());
+        assert!(first != in_joined);
+        let items: Vec<_> = joined.syntax().children().map(|n| n.text_range()).collect();
+        let at = |start, end| crate::TextRange::new(start, end);
+        assert_eq!(items, [at(0, 9), at(10, 19), at(20, 29), at(30, 39)]);
     }
 
     #[test]

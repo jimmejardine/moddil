@@ -152,98 +152,98 @@ impl SyntaxKind {
     pub const MINUS_GT: SyntaxKind = SyntaxKind(73);
     /// '=>'
     pub const EQ_GT: SyntaxKind = SyntaxKind(74);
-    /// 'always'
-    pub const ALWAYS_KW: SyntaxKind = SyntaxKind(75);
-    /// 'as'
-    pub const AS_KW: SyntaxKind = SyntaxKind(76);
-    /// 'bench'
-    pub const BENCH_KW: SyntaxKind = SyntaxKind(77);
-    /// 'break'
-    pub const BREAK_KW: SyntaxKind = SyntaxKind(78);
-    /// 'catch'
-    pub const CATCH_KW: SyntaxKind = SyntaxKind(79);
-    /// 'const'
-    pub const CONST_KW: SyntaxKind = SyntaxKind(80);
-    /// 'continue'
-    pub const CONTINUE_KW: SyntaxKind = SyntaxKind(81);
-    /// 'default'
-    pub const DEFAULT_KW: SyntaxKind = SyntaxKind(82);
-    /// 'defer'
-    pub const DEFER_KW: SyntaxKind = SyntaxKind(83);
-    /// 'dimension'
-    pub const DIMENSION_KW: SyntaxKind = SyntaxKind(84);
-    /// 'dyn'
-    pub const DYN_KW: SyntaxKind = SyntaxKind(85);
-    /// 'else'
-    pub const ELSE_KW: SyntaxKind = SyntaxKind(86);
-    /// 'ensures'
-    pub const ENSURES_KW: SyntaxKind = SyntaxKind(87);
-    /// 'enum'
-    pub const ENUM_KW: SyntaxKind = SyntaxKind(88);
-    /// 'errdefer'
-    pub const ERRDEFER_KW: SyntaxKind = SyntaxKind(89);
-    /// 'escape'
-    pub const ESCAPE_KW: SyntaxKind = SyntaxKind(90);
-    /// 'extern'
-    pub const EXTERN_KW: SyntaxKind = SyntaxKind(91);
-    /// 'fail'
-    pub const FAIL_KW: SyntaxKind = SyntaxKind(92);
-    /// 'false'
-    pub const FALSE_KW: SyntaxKind = SyntaxKind(93);
-    /// 'fn'
-    pub const FN_KW: SyntaxKind = SyntaxKind(94);
-    /// 'for'
-    pub const FOR_KW: SyntaxKind = SyntaxKind(95);
-    /// 'from'
-    pub const FROM_KW: SyntaxKind = SyntaxKind(96);
-    /// 'gen'
-    pub const GEN_KW: SyntaxKind = SyntaxKind(97);
-    /// 'group'
-    pub const GROUP_KW: SyntaxKind = SyntaxKind(98);
-    /// 'if'
-    pub const IF_KW: SyntaxKind = SyntaxKind(99);
-    /// 'impl'
-    pub const IMPL_KW: SyntaxKind = SyntaxKind(100);
-    /// 'in'
-    pub const IN_KW: SyntaxKind = SyntaxKind(101);
-    /// 'inline'
-    pub const INLINE_KW: SyntaxKind = SyntaxKind(102);
-    /// 'invariant'
-    pub const INVARIANT_KW: SyntaxKind = SyntaxKind(103);
-    /// 'let'
-    pub const LET_KW: SyntaxKind = SyntaxKind(104);
-    /// 'linear'
-    pub const LINEAR_KW: SyntaxKind = SyntaxKind(105);
-    /// 'loop'
-    pub const LOOP_KW: SyntaxKind = SyntaxKind(106);
-    /// 'match'
-    pub const MATCH_KW: SyntaxKind = SyntaxKind(107);
-    /// 'mod'
-    pub const MOD_KW: SyntaxKind = SyntaxKind(108);
-    /// 'mut'
-    pub const MUT_KW: SyntaxKind = SyntaxKind(109);
-    /// 'nondet'
-    pub const NONDET_KW: SyntaxKind = SyntaxKind(110);
-    /// 'note'
-    pub const NOTE_KW: SyntaxKind = SyntaxKind(111);
-    /// 'property'
-    pub const PROPERTY_KW: SyntaxKind = SyntaxKind(112);
-    /// 'pub'
-    pub const PUB_KW: SyntaxKind = SyntaxKind(113);
-    /// 'ref'
-    pub const REF_KW: SyntaxKind = SyntaxKind(114);
-    /// 'requires'
-    pub const REQUIRES_KW: SyntaxKind = SyntaxKind(115);
-    /// 'resume'
-    pub const RESUME_KW: SyntaxKind = SyntaxKind(116);
-    /// 'return'
-    pub const RETURN_KW: SyntaxKind = SyntaxKind(117);
-    /// 'select'
-    pub const SELECT_KW: SyntaxKind = SyntaxKind(118);
-    /// 'self'
-    pub const SELF_KW: SyntaxKind = SyntaxKind(119);
     /// 'Self'
-    pub const SELF_TYPE_KW: SyntaxKind = SyntaxKind(120);
+    pub const SELF_TYPE_KW: SyntaxKind = SyntaxKind(75);
+    /// 'always'
+    pub const ALWAYS_KW: SyntaxKind = SyntaxKind(76);
+    /// 'as'
+    pub const AS_KW: SyntaxKind = SyntaxKind(77);
+    /// 'bench'
+    pub const BENCH_KW: SyntaxKind = SyntaxKind(78);
+    /// 'break'
+    pub const BREAK_KW: SyntaxKind = SyntaxKind(79);
+    /// 'catch'
+    pub const CATCH_KW: SyntaxKind = SyntaxKind(80);
+    /// 'const'
+    pub const CONST_KW: SyntaxKind = SyntaxKind(81);
+    /// 'continue'
+    pub const CONTINUE_KW: SyntaxKind = SyntaxKind(82);
+    /// 'default'
+    pub const DEFAULT_KW: SyntaxKind = SyntaxKind(83);
+    /// 'defer'
+    pub const DEFER_KW: SyntaxKind = SyntaxKind(84);
+    /// 'dimension'
+    pub const DIMENSION_KW: SyntaxKind = SyntaxKind(85);
+    /// 'dyn'
+    pub const DYN_KW: SyntaxKind = SyntaxKind(86);
+    /// 'else'
+    pub const ELSE_KW: SyntaxKind = SyntaxKind(87);
+    /// 'ensures'
+    pub const ENSURES_KW: SyntaxKind = SyntaxKind(88);
+    /// 'enum'
+    pub const ENUM_KW: SyntaxKind = SyntaxKind(89);
+    /// 'errdefer'
+    pub const ERRDEFER_KW: SyntaxKind = SyntaxKind(90);
+    /// 'escape'
+    pub const ESCAPE_KW: SyntaxKind = SyntaxKind(91);
+    /// 'extern'
+    pub const EXTERN_KW: SyntaxKind = SyntaxKind(92);
+    /// 'fail'
+    pub const FAIL_KW: SyntaxKind = SyntaxKind(93);
+    /// 'false'
+    pub const FALSE_KW: SyntaxKind = SyntaxKind(94);
+    /// 'fn'
+    pub const FN_KW: SyntaxKind = SyntaxKind(95);
+    /// 'for'
+    pub const FOR_KW: SyntaxKind = SyntaxKind(96);
+    /// 'from'
+    pub const FROM_KW: SyntaxKind = SyntaxKind(97);
+    /// 'gen'
+    pub const GEN_KW: SyntaxKind = SyntaxKind(98);
+    /// 'group'
+    pub const GROUP_KW: SyntaxKind = SyntaxKind(99);
+    /// 'if'
+    pub const IF_KW: SyntaxKind = SyntaxKind(100);
+    /// 'impl'
+    pub const IMPL_KW: SyntaxKind = SyntaxKind(101);
+    /// 'in'
+    pub const IN_KW: SyntaxKind = SyntaxKind(102);
+    /// 'inline'
+    pub const INLINE_KW: SyntaxKind = SyntaxKind(103);
+    /// 'invariant'
+    pub const INVARIANT_KW: SyntaxKind = SyntaxKind(104);
+    /// 'let'
+    pub const LET_KW: SyntaxKind = SyntaxKind(105);
+    /// 'linear'
+    pub const LINEAR_KW: SyntaxKind = SyntaxKind(106);
+    /// 'loop'
+    pub const LOOP_KW: SyntaxKind = SyntaxKind(107);
+    /// 'match'
+    pub const MATCH_KW: SyntaxKind = SyntaxKind(108);
+    /// 'mod'
+    pub const MOD_KW: SyntaxKind = SyntaxKind(109);
+    /// 'mut'
+    pub const MUT_KW: SyntaxKind = SyntaxKind(110);
+    /// 'nondet'
+    pub const NONDET_KW: SyntaxKind = SyntaxKind(111);
+    /// 'note'
+    pub const NOTE_KW: SyntaxKind = SyntaxKind(112);
+    /// 'property'
+    pub const PROPERTY_KW: SyntaxKind = SyntaxKind(113);
+    /// 'pub'
+    pub const PUB_KW: SyntaxKind = SyntaxKind(114);
+    /// 'ref'
+    pub const REF_KW: SyntaxKind = SyntaxKind(115);
+    /// 'requires'
+    pub const REQUIRES_KW: SyntaxKind = SyntaxKind(116);
+    /// 'resume'
+    pub const RESUME_KW: SyntaxKind = SyntaxKind(117);
+    /// 'return'
+    pub const RETURN_KW: SyntaxKind = SyntaxKind(118);
+    /// 'select'
+    pub const SELECT_KW: SyntaxKind = SyntaxKind(119);
+    /// 'self'
+    pub const SELF_KW: SyntaxKind = SyntaxKind(120);
     /// 'spawn'
     pub const SPAWN_KW: SyntaxKind = SyntaxKind(121);
     /// 'static'
@@ -364,6 +364,7 @@ pub(crate) const TOKEN_NAMES: [&str; 140] = [
     "COLON_COLON",
     "MINUS_GT",
     "EQ_GT",
+    "SELF_TYPE_KW",
     "ALWAYS_KW",
     "AS_KW",
     "BENCH_KW",
@@ -409,7 +410,6 @@ pub(crate) const TOKEN_NAMES: [&str; 140] = [
     "RETURN_KW",
     "SELECT_KW",
     "SELF_KW",
-    "SELF_TYPE_KW",
     "SPAWN_KW",
     "STATIC_KW",
     "STRUCT_KW",
@@ -508,6 +508,7 @@ pub(crate) const TOKEN_TEXT: [&str; 140] = [
     "::",
     "->",
     "=>",
+    "Self",
     "always",
     "as",
     "bench",
@@ -553,7 +554,6 @@ pub(crate) const TOKEN_TEXT: [&str; 140] = [
     "return",
     "select",
     "self",
-    "Self",
     "spawn",
     "static",
     "struct",
@@ -575,8 +575,9 @@ pub(crate) const TOKEN_TEXT: [&str; 140] = [
     "_",
 ];
 
-/// Keywords, which an identifier's text may not be.
+/// Keywords, which an identifier's text may not be, in the order of their bytes.
 pub(crate) const KEYWORDS: &[(&str, SyntaxKind)] = &[
+    ("Self", SyntaxKind::SELF_TYPE_KW),
     ("always", SyntaxKind::ALWAYS_KW),
     ("as", SyntaxKind::AS_KW),
     ("bench", SyntaxKind::BENCH_KW),
@@ -622,7 +623,6 @@ pub(crate) const KEYWORDS: &[(&str, SyntaxKind)] = &[
     ("return", SyntaxKind::RETURN_KW),
     ("select", SyntaxKind::SELECT_KW),
     ("self", SyntaxKind::SELF_KW),
-    ("Self", SyntaxKind::SELF_TYPE_KW),
     ("spawn", SyntaxKind::SPAWN_KW),
     ("static", SyntaxKind::STATIC_KW),
     ("struct", SyntaxKind::STRUCT_KW),
@@ -768,6 +768,7 @@ macro_rules! T {
     ["::"] => { $crate::SyntaxKind::COLON_COLON };
     ["->"] => { $crate::SyntaxKind::MINUS_GT };
     ["=>"] => { $crate::SyntaxKind::EQ_GT };
+    [Self] => { $crate::SyntaxKind::SELF_TYPE_KW };
     [always] => { $crate::SyntaxKind::ALWAYS_KW };
     [as] => { $crate::SyntaxKind::AS_KW };
     [bench] => { $crate::SyntaxKind::BENCH_KW };
@@ -813,7 +814,6 @@ macro_rules! T {
     [return] => { $crate::SyntaxKind::RETURN_KW };
     [select] => { $crate::SyntaxKind::SELECT_KW };
     [self] => { $crate::SyntaxKind::SELF_KW };
-    [Self] => { $crate::SyntaxKind::SELF_TYPE_KW };
     [spawn] => { $crate::SyntaxKind::SPAWN_KW };
     [static] => { $crate::SyntaxKind::STATIC_KW };
     [struct] => { $crate::SyntaxKind::STRUCT_KW };

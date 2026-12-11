@@ -66,7 +66,7 @@ fn terms<'a>(alt: &'a Alt, out: &mut BTreeSet<&'a str>) {
 
 /// Emits `kinds.rs`, included into `moddil-syntax`'s `SyntaxKind`.
 pub(crate) fn emit(grammar: &Grammar) -> String {
-    let keywords: Vec<&str> = grammar
+    let mut keywords: Vec<&str> = grammar
         .rules
         .iter()
         .find(|r| r.name == "KEYWORD")
@@ -75,6 +75,8 @@ pub(crate) fn emit(grammar: &Grammar) -> String {
             _ => None,
         })
         .expect("a KEYWORD list");
+    // In the order of their bytes, which the lexer relies on to find a word among them.
+    keywords.sort_unstable();
     let punct: Vec<&str> = grammar
         .rules
         .iter()
@@ -214,7 +216,9 @@ pub(crate) fn emit(grammar: &Grammar) -> String {
             .map(|k| k.0.clone())
             .expect("a kind")
     };
-    out.push_str("/// Keywords, which an identifier's text may not be.\n");
+    out.push_str(
+        "/// Keywords, which an identifier's text may not be, in the order of their bytes.\n",
+    );
     out.push_str("pub(crate) const KEYWORDS: &[(&str, SyntaxKind)] = &[\n");
     for k in &keywords {
         let _ = writeln!(out, "    ({}, SyntaxKind::{}),", rust_str(k), kind_of(k));
