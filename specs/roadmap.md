@@ -377,60 +377,50 @@ statements and around items (chunks of code on or off), and as a type outside a 
 - per-target types (`if const target.arch == … { u32 } else { u64 }` as a type), whose users
   must then be checked once for each target.
 
-**P101. The prelude's ownership errors** (prelude `text`, `iter`, `pointers`, `crates/mir`; M).
-A program's diagnostics do not check the prelude's bodies (they are the same in every program);
-`the_prelude_passes_the_ownership_checks` (`crates/mir/src/tests.rs`) checks them once, and
-lists four functions that do not pass: `String::push_byte` (E0305, a borrow of the heap buffer
-held across the match), the slices' `split_at_mut` (E0308, the intrinsic's two borrows returned
-through a tuple), and `Rc::share` and `Weak::upgrade` (E0303, a `core::atomic::Ordering` used
-after it moved: the enum is not `Copy`). Each is either the function's to mend or the checker's
-to accept; the list ends empty.
-
 **P103. The linker's untested corners** (`crates/moddil/src/link.rs`, `tests/cli.rs`; S).
 `ar`'s script does not quote its paths, so a path with a space or a `+` breaks a static library
 on Linux; and the CLI's release test skips whenever the error names `rust-lld`, which hides a
 failing `rustc` too.
 
-**P104. The prelude checked once, not once a program** (`crates/sema` `collect/`, the queries
-keyed on `Program`; L, a decision first). Every program's item tree holds the prelude's items,
-so each program a process checks collects and resolves the prelude's 8,000 lines again: about
-190 ms of an empty program's check in a development build, which is most of what a conformance
-file or a CLI test costs (the prelude's parse is shared already, and its bodies are checked
-only by `the_prelude_passes_the_ownership_checks`). Sharing it needs the prelude's items to
-have ids that do not depend on the program: a tree of their own that a program's tree extends.
+**P104. The prelude's base, once a machine** (`crates/sema` `collect/`, `crates/syntax`; L, a
+decision first). A process parses the prelude and collects its items once (`Base`), which a
+process that checks one program still pays whole: each `moddil` command and each of the CLI's
+tests. Sharing it across processes needs a form of the base that can be stored and loaded
+(and a place to keep it), or a collector fast enough not to need one. A program's tree is a
+clone of the base (about 3 ms): sharing its parts instead means the tree's fields are read
+through accessors.
 
-**P105. One WASM host for a run of files** (`crates/wasm/src/run.rs`, `host.cjs`; M). Every
-`Host::start` writes the runtime's four files and starts a Node that compiles `runtime.wasm`
-again: a conformance file costs about 415 ms as WebAssembly and 250 ms natively. The host
-takes a `load` command for the next module, the runtime compiled once, and the suite keeps a
-host a worker.
+**P105. Zero-size allocations have no address of their own** (`reference/2027/alloc.md`, the
+prelude's `alloc`, `crates/rt`; M, a decision first). An empty buffer asks its allocator for
+0 bytes and `System` answers the same dangling address each time, while the record of which
+allocator owns an allocation is keyed by address: two empty `Vec`s under one counting
+allocator, the inner dropped, then a push to the outer, count `(2, 1)` natively and as
+WebAssembly where the interpreter counts `(3, 3)`, against `alloc.keep.1`. Either an empty
+buffer asks for at least a byte, or it asks for nothing and its first growth takes the
+allocator in scope, or allocators give distinct addresses for size 0; the reference says which.
 
-**P106. What the tidy of the crates left** (each its own M; no decision needed):
-- the runtime operations' names are strings matched in four places (`mir/src/runtime_op.rs`,
-  `native/src/lower/mod.rs` `Rt` and `TASK_FNS`, `interp/src/machine/tasks.rs`, `rt/src/lib.rs`'s
-  symbol table): one typed table in `moddil-rt` that the four read;
-- `interp`'s public `run_test`, `run_test_seeded` and `run_test_hashed`, and `native`'s
-  `run_test_with` and `run_main_with`, take an options struct each, as `machine::run` takes `Run`;
-- the test files of ten crates each write the repository's root, a fresh directory, the walk
-  over `.moddil` files, "a database, a program and no diagnostics" and the probe for Node: a
-  dev-only crate holds them;
-- in `native/src/lower/`: the C-convention wrappers (`trampoline`, `drop_result`, `c_drop`,
-  `task_tramp`, `anon_thunk`, `c_wrapper`) each build a signature and store a result by `Pass`;
-  `body_of` and `glue_body` each write out `Lower`'s twenty fields; `abi::zero` and
-  `Lower::zero`; the three `heap_*` functions' one shape;
-- in `interp`: `machine::run_frozen` builds the `Machine` as `run` does; `checks.rs` walks the
-  instances twice and words a `Stop` as E1004, E1008 or E1010 three times (and only
-  `check_instances` reports instances over the cap); a generic const computed at run time
-  takes its hash seed from the OS where its neighbour takes 0;
-- number text to float bits is written in `mir::float_const`, `mir::convert` and
-  `interp::checks::literal_value`; `place_ty` (`mir/src/lib.rs`) and `type_upto`
-  (`mir/src/ownership.rs`) both type a place, with tests first for the cases each lacks;
-- `crates/gpu/src/lib.rs` (one file) by concern, as `native/src/lower/` is;
-- the long functions: `mir::build::eval_kind`, `wasm::clif::inst`, `sema::check::infer_inner`
-  and `check_body`, `sema::lower::body`, `py::glue::write`, `core.mjs`'s `instantiate`;
-- in the mods: the tests' `hex`, `bytes` and `check` helpers copied across `mods/crypto` and
-  `mods/aws-lc`, the three `number(text)` parsers, and `Sha256` and `Sha512`'s `update` and
-  `finalize`.
+**P106. What the tidy of the crates left** (each its own S or M):
+- a linear value in an array cannot be consumed: a pattern that takes the element apart is
+  E0315, and an unconsumed `[Txn; 2]` parameter's E0318 is at line 1, column 1 (`mir/src/linear.rs`
+  `dropped`); for a `let [Name { text: a }, Name { text: b }] = names;` E0315 and E0303 span
+  the whole function (a decision first: how an element is taken);
+- on AArch64 the JIT takes a symbol's address with `adrp`, which `cranelift-jit` resolves
+  within 4 GiB or panics; x86-64 is position independent and cannot (`native/src/jit.rs`): one
+  reserved arena for a module's memory, tested on a macOS host;
+- `crates/gpu/src/function/place.rs` types a place over its own type table, a third copy of
+  `Body::prefix_ty`'s walk;
+- "a database, a program and no diagnostics" is written in the unit tests of sema, mir, interp,
+  native and wasm: a crate holding it would link sema twice into its own tests;
+- a WebAssembly run has no time limit: a program that hangs hangs the runner
+  (`crates/wasm/src/run.rs`);
+- in the mods: `net::http` and `remote` each wrap `int::from_str` to refuse a sign (the prelude
+  has no parse of digits only); `crypto::hex` has its own digit loop; `HashMap`'s and
+  `HashSet`'s `Debug` in `core::collections` cannot use `collections`' `debug_entries`; a
+  blanket `impl<M: Map<K, V> + Default> FromArrayLiteral<(K, V)> for M` is refused (E0406), so
+  each map writes its own; the generic SHA-2 state made `mods/crypto/tests` slower in the
+  interpreter (2.5 s to 3.9 s);
+- `__prelude::` (the path generated code names the prelude by) can be written in a program,
+  as `__Invariant` can: nothing reserves the names that start `__`.
 
 ## Known limits, with no package yet
 - ThreadSanitizer cannot follow tasks yet: on coroutines' stacks it crashes in
