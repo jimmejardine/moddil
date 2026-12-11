@@ -17,7 +17,7 @@
 
 use std::collections::HashMap;
 
-use naga::{Block, Expression, Handle, Statement as S};
+use naga::{Block, Expression, Handle, Statement as S, SwitchValue};
 
 /// Where a block goes after its statements.
 #[derive(Clone, Copy, Debug)]
@@ -376,4 +376,34 @@ impl Emitter<'_> {
             None => true,
         }
     }
+}
+
+/// Whether control never runs past the end of `stmts`: its last statement returns or ends the
+/// invocation, is an `if` whose branches both do, a switch whose cases (with a default) all do,
+/// or a loop with no `break` of its own.
+pub(crate) fn ends(stmts: &[S]) -> bool {
+    match stmts.last() {
+        Some(S::Return { .. } | S::Kill) => true,
+        Some(S::Block(b)) => ends(b),
+        Some(S::If { accept, reject, .. }) => ends(accept) && ends(reject),
+        Some(S::Switch { cases, .. }) => {
+            cases.iter().any(|c| c.value == SwitchValue::Default)
+                && cases.iter().all(|c| c.fall_through || ends(&c.body))
+        }
+        Some(S::Loop {
+            body, continuing, ..
+        }) => !breaks(body) && !breaks(continuing),
+        _ => false,
+    }
+}
+
+/// Whether `stmts` holds a `break` of the loop it is in: not one inside a loop or switch of its
+/// own, which that one takes.
+fn breaks(stmts: &[S]) -> bool {
+    stmts.iter().any(|s| match s {
+        S::Break => true,
+        S::Block(b) => breaks(b),
+        S::If { accept, reject, .. } => breaks(accept) || breaks(reject),
+        _ => false,
+    })
 }

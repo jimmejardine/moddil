@@ -1,0 +1,296 @@
+//! One function instance, from its MIR: its locals as variables, each block's statements, and
+//! its control flow, structured where its shape fits ([`crate::structure`]) and otherwise a loop
+//! over a switch on the block to run next.
+//!
+//! - [`caps`]: which array each slice is part of.
+//! - [`place`]: places, and the operands read from them.
+//! - [`rvalue`]: what an assignment computes.
+//! - [`int`]: `int`, as `core::gpu::WideInt` and its functions.
+//! - [`num`]: the sized numbers' overflow checks and conversions.
+//! - [`call`]: calls, of the kernel's functions and of what WGSL has built in.
+//! - [`tile`]: the tile's `set` and `each`.
+//! - [`trap`]: checks, and stopping when one failed.
+
+mod call;
+mod caps;
+mod int;
+mod num;
+mod place;
+mod rvalue;
+mod tile;
+mod trap;
+
+use moddil_mir::{Body, Statement, Terminator};
+use moddil_sema::{Solver, Ty};
+use naga::{
+    Block, Expression, Function, Handle, Literal, LocalVariable, Scalar, Statement as S,
+    SwitchCase, SwitchValue, Type,
+};
+
+use crate::Lowering;
+use crate::structure::{self, Exit};
+use crate::write::Writer;
+
+/// `body`, with type arguments `targs` and its slice arguments' capacities `arg_caps` (by
+/// argument), as a naga function; what it calls is lowered too.
+pub(crate) fn lower(
+    l: &mut Lowering<'_>,
+    body: &Body,
+    targs: &[Ty],
+    arg_caps: &[Option<u32>],
+) -> Result<Function, String> {
+    // Until its statements: an error is the kernel's, not a statement's.
+    l.at = None;
+    let mut f = FnLowering {
+        l,
+        body,
+        targs: targs.to_vec(),
+        w: Writer::new(sanitize(&body.name)),
+        vars: Vec::new(),
+        caps: Vec::new(),
+    };
+    f.caps = f.find_caps(arg_caps);
+    f.declare_locals()?;
+    let mut stmts = f.take_arguments()?;
+    let (blocks, exits) = f.blocks()?;
+    stmts.extend(f.control_flow(blocks, &exits));
+    // A function giving a value ends with a return where its end can be reached: its own
+    // load, as the others are out of scope here. Where every path has returned already, one
+    // would be unreachable code, which a browser's WGSL compiler warns of.
+    if !structure::ends(&stmts) {
+        stmts.extend(f.fresh_return());
+    }
+    Ok(f.w.finish(stmts))
+}
+
+/// One function's body being lowered.
+struct FnLowering<'l, 'a, 'b> {
+    l: &'l mut Lowering<'a>,
+    body: &'b Body,
+    targs: Vec<Ty>,
+    w: Writer,
+    /// Each MIR local's variable, if it has a value.
+    vars: Vec<Option<Handle<LocalVariable>>>,
+    /// For each local that is (or borrows) an array or slice, the array's capacity.
+    caps: Vec<Option<u32>>,
+}
+
+impl FnLowering<'_, '_, '_> {
+    fn concrete(&self, t: &Ty) -> Ty {
+        Solver::new(self.l.items, &[]).deep(&t.subst(&self.targs))
+    }
+
+    fn local_ty(&self, i: usize) -> Ty {
+        self.concrete(&self.body.locals[i].ty)
+    }
+
+    /// The naga type of local `i`'s value: a slice's from its capacity.
+    fn local_naga_ty(&mut self, i: usize) -> Result<Option<Handle<Type>>, String> {
+        let t = self.local_ty(i);
+        if let Some(elem) = self.l.types.slice_elem(&t) {
+            let cap = self.caps[i].ok_or_else(|| {
+                format!("a slice of `{elem}` in a kernel whose array is not the kernel's")
+            })?;
+            return Ok(Some(self.l.types.slice(&elem, cap)?));
+        }
+        self.l.types.ty(&t)
+    }
+
+    /// The function's result (local 0's type), and a variable for each local with a value.
+    fn declare_locals(&mut self) -> Result<(), String> {
+        if let Some(ty) = self.local_naga_ty(0)? {
+            self.w.result(ty);
+        }
+        for i in 0..self.body.locals.len() {
+            let var = self
+                .local_naga_ty(i)?
+                .map(|ty| self.w.local(format!("l{i}"), ty));
+            self.vars.push(var);
+        }
+        Ok(())
+    }
+
+    /// The function's arguments (the locals after the result's), each stored into its local's
+    /// variable: the statements that do.
+    fn take_arguments(&mut self) -> Result<Vec<S>, String> {
+        for i in 1..=self.body.arg_count {
+            if let Some(ty) = self.local_naga_ty(i)? {
+                let k = self.w.argument(format!("a{i}"), ty, None);
+                let a = self.w.add(Expression::FunctionArgument(k));
+                let p = self.var(i);
+                self.w.store(p, a);
+            }
+        }
+        Ok(self.w.take())
+    }
+
+    /// Each block's statements, and where it goes after them.
+    fn blocks(&mut self) -> Result<(Vec<Vec<S>>, Vec<Exit>), String> {
+        let body = self.body;
+        let mut stmts = Vec::new();
+        let mut exits = Vec::new();
+        for block in &body.blocks {
+            for (s, span) in block.statements.iter().zip(&block.spans) {
+                self.l.at = Some((body.src, *span));
+                self.statement(s)?;
+            }
+            self.l.at = Some((body.src, block.terminator_span));
+            exits.push(self.exit(&block.terminator)?);
+            stmts.push(self.w.take());
+        }
+        Ok((stmts, exits))
+    }
+
+    /// The blocks `stmts` (with their exits) in order of control: structured, or, for a shape
+    /// that does not fit, the dispatcher.
+    fn control_flow(&mut self, stmts: Vec<Vec<S>>, exits: &[Exit]) -> Vec<S> {
+        let structured = structure::structure(&stmts, exits, &mut || self.fresh_return());
+        structured.unwrap_or_else(|| self.dispatcher(stmts, exits))
+    }
+
+    /// The blocks `stmts` (with their exits) as the cases of a switch in a loop, the variable
+    /// `bb` saying which runs next: correct for any control flow.
+    fn dispatcher(&mut self, stmts: Vec<Vec<S>>, exits: &[Exit]) -> Vec<S> {
+        let i32t = self.l.types.scalar(Scalar::I32);
+        let bb = self.w.local("bb".to_string(), i32t);
+        let mut out = vec![self.goto(bb, 0)];
+        let mut cases = Vec::new();
+        for (n, (mut s, exit)) in stmts.into_iter().zip(exits).enumerate() {
+            match *exit {
+                Exit::Goto(t) => s.push(self.goto(bb, t)),
+                Exit::Branch(condition, t, e) => s.push(S::If {
+                    condition,
+                    accept: Block::from_vec(vec![self.goto(bb, t)]),
+                    reject: Block::from_vec(vec![self.goto(bb, e)]),
+                }),
+                Exit::Return(value) | Exit::Abort(value) => s.push(S::Return { value }),
+            }
+            cases.push(SwitchCase {
+                value: SwitchValue::I32(n as i32),
+                body: Block::from_vec(s),
+                fall_through: false,
+            });
+        }
+        // The loop's body: the function's value (for a block that is not there) and the block
+        // to run are read, then the switch.
+        let value = self.var_value(0);
+        cases.push(SwitchCase {
+            value: SwitchValue::Default,
+            body: Block::from_vec(vec![S::Return { value }]),
+            fall_through: false,
+        });
+        let pbb = self.w.add(Expression::LocalVariable(bb));
+        let selector = self.w.load(pbb);
+        let mut loop_body = self.w.take();
+        loop_body.push(S::Switch { selector, cases });
+        out.push(S::Loop {
+            body: Block::from_vec(loop_body),
+            continuing: Block::new(),
+            break_if: None,
+        });
+        out
+    }
+
+    /// Goes to block `b` next, in the dispatcher whose variable is `bb`.
+    fn goto(&mut self, bb: Handle<LocalVariable>, b: usize) -> S {
+        let value = self.w.lit(Literal::I32(b as i32));
+        let pointer = self.w.add(Expression::LocalVariable(bb));
+        S::Store { pointer, value }
+    }
+
+    /// A pointer to local `i`'s variable.
+    fn var(&mut self, i: usize) -> Handle<Expression> {
+        let v = self.vars[i].expect("a local with a value");
+        self.w.add(Expression::LocalVariable(v))
+    }
+
+    /// Local `i`'s value, if it has one, read in the statements being written.
+    fn var_value(&mut self, i: usize) -> Option<Handle<Expression>> {
+        let v = self.vars[i]?;
+        let p = self.w.add(Expression::LocalVariable(v));
+        Some(self.w.load(p))
+    }
+
+    /// Returns the function's value, read where the `return` is.
+    fn return_value(&mut self) {
+        let value = self.var_value(0);
+        self.w.push(S::Return { value });
+    }
+
+    /// A `return` of the function's value, as statements of their own.
+    fn fresh_return(&mut self) -> Vec<S> {
+        let outer = self.w.take();
+        self.return_value();
+        self.w.resume(outer)
+    }
+
+    /// `if condition { … }`, the block's statements what `then` writes.
+    fn when(&mut self, condition: Handle<Expression>, then: impl FnOnce(&mut Self)) {
+        let outer = self.w.take();
+        then(self);
+        let accept = self.w.resume(outer);
+        self.w.when(condition, accept);
+    }
+
+    fn statement(&mut self, s: &Statement) -> Result<(), String> {
+        match s {
+            Statement::Assert {
+                cond,
+                expected,
+                trap,
+                range,
+                ..
+            } => self.assert(cond, *expected, *trap, *range),
+            Statement::Assign(place, rv) => {
+                let Some((ptr, ty)) = self.place(place)? else {
+                    return Ok(());
+                };
+                if let Some(v) = self.rvalue(rv, &ty)? {
+                    self.w.store(ptr, v);
+                }
+                Ok(())
+            }
+            // `Read`, `StorageDead`, `Observe`.
+            _ => Ok(()),
+        }
+    }
+
+    /// Where a block with terminator `t` goes; a call's statements are written first.
+    fn exit(&mut self, t: &Terminator) -> Result<Exit, String> {
+        Ok(match t {
+            Terminator::Goto(b) | Terminator::Drop { target: b, .. } => Exit::Goto(b.index()),
+            Terminator::SwitchBool { cond, then, else_ } => {
+                let c = self.operand(cond)?.ok_or("a condition")?;
+                Exit::Branch(c, then.index(), else_.index())
+            }
+            Terminator::Return => Exit::Return(self.var_value(0)),
+            Terminator::Trap(class, _) => self.abort(*class),
+            Terminator::Unreachable
+            | Terminator::Resume
+            | Terminator::Escape { .. }
+            | Terminator::Fail(_) => self.abort(moddil_mir::TrapClass::Unreachable),
+            Terminator::Call {
+                callee,
+                args,
+                dest,
+                target,
+                ..
+            } => {
+                self.call(callee, args, dest)?;
+                Exit::Goto(target.index())
+            }
+        })
+    }
+}
+
+/// `name` as a WGSL identifier.
+fn sanitize(name: &str) -> String {
+    let mut out: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    if out.starts_with(|c: char| c.is_ascii_digit()) || out.is_empty() {
+        out.insert(0, 'f');
+    }
+    out
+}
