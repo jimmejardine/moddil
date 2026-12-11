@@ -394,17 +394,10 @@ first is read (`ast::Attr::first_in`) and the rest ignored without a diagnostic,
 attributes there are (`derive`, `repr`, `default`, `track_caller`, `derive_by`, `derive_for`,
 `placement`, `component`); `crates/syntax/src/components.rs` reads attributes by hand still.
 
-**P103. The linker's failure paths** (`crates/moddil/src/link.rs`; M). What a failed or odd link
-leaves wrong, each with a test that forces it:
-- the program's object stays on disk when the linker or archiver is not found or does not start
-  (`link_shared`, `archive_library`): a guard removes it;
-- `archive_library` deletes the library that is there before it knows there is an archiver;
-- `rust_tools` ignores `rustc --print sysroot`'s exit status, so a failing `rustc` is reported
-  as `rust-lld` missing, and it takes the host for `*-unknown-linux-gnu` or MSVC, so a musl
-  host never finds `rust-lld`;
-- the object (and on Linux the `.debug` file) is named by `with_extension` on the output, so
-  building `foo.bar` writes and then deletes `foo.obj`, whatever that was;
-- `ar`'s script is written to its standard input while its output is piped and unread.
+**P103. The linker's untested corners** (`crates/moddil/src/link.rs`, `tests/cli.rs`; S).
+`ar`'s script does not quote its paths, so a path with a space or a `+` breaks a static library
+on Linux; and the CLI's release test skips whenever the error names `rust-lld`, which hides a
+failing `rustc` too.
 
 **P104. The prelude checked once, not once a program** (`crates/sema` `collect/`, the queries
 keyed on `Program`; L, a decision first). Every program's item tree holds the prelude's items,
