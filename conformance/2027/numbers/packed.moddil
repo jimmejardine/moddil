@@ -57,6 +57,11 @@ test "a borrow of a field borrows a copy of it" {
     level_of(&f.level)  // => 7
 }
 
+test "a borrow of a field of an element borrows a copy of it" {
+    let fs = [Flags { kind: 5, level: -2, on: true }, Flags { kind: 1, level: 3, on: false }];
+    level_of(&fs[1].level)  // => 3
+}
+
 test "128 bits" {
     let w = Wide { lo: 18446744073709551615, hi: -2 };
     w.to_bits()  // => 340282366920938463444927863358058659839

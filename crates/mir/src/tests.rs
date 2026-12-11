@@ -361,6 +361,96 @@ fn destructors() {
     );
 }
 
+/// The type of each place function `name` of `text` borrows, as written, in the order its
+/// borrows are built: with [`Body::place_ty`], and so with [`Body::prefix_ty`] for the whole
+/// of it.
+fn borrowed_types(text: &str, name: &str) -> Vec<String> {
+    let db = Database::default();
+    let file = Program::single(&db, "t.moddil".to_string(), text.to_string());
+    let diagnostics = moddil_sema::diagnostics(&db, file);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let items = moddil_sema::item_tree(&db, file);
+    let f = items
+        .fns
+        .iter()
+        .position(|f| f.src == Src::File(0) && f.name == name)
+        .expect("the function");
+    let body = mir(&db, Owner::new(&db, file, Item::Fn(f as u32)));
+    let body = body.as_ref().expect("no errors");
+    body.blocks
+        .iter()
+        .flat_map(|b| &b.statements)
+        .filter_map(|s| match s {
+            Statement::Assign(_, Rvalue::Ref(_, place)) => Some(place),
+            _ => None,
+        })
+        .map(|place| body.place_ty(items, place).to_string())
+        .collect()
+}
+
+/// An element and a part of an array or slice have types, as fields and what borrows point to
+/// do, and so do the places reached through them.
+#[test]
+fn a_place_through_an_element_or_a_part_has_a_type() {
+    let text = "struct P { x: int, on: bool }\n\
+                fn f(ps: &[P], a: [(int, P); 3]) {\n\
+                let e = &ps[0];\n\
+                let on = &ps[1].on;\n\
+                let part = &ps[1..];\n\
+                let x = &a[2].1.x;\n\
+                let rest = &a[..2];\n\
+                }";
+    assert_eq!(
+        borrowed_types(text, "f"),
+        ["P", "bool", "[P]", "int", "[(int, P)]"]
+    );
+}
+
+/// What a refined borrow points to is what its base points to (`refine.base.1`), and so are
+/// the places reached through it.
+#[test]
+fn a_place_through_a_refined_borrow_has_a_type() {
+    let text = "type Rising = &(&int, bool) where (*self).1;\n\
+                fn f(r: Rising) {\n\
+                let pair = &*r;\n\
+                let on = &(*r).1;\n\
+                let n = &*(*r).0;\n\
+                }";
+    assert_eq!(borrowed_types(text, "f"), ["(&int, bool)", "bool", "int"]);
+}
+
+/// What is read through a refined borrow holds the borrows its base holds (`refine.view.1`).
+#[test]
+fn borrows_through_a_refined_borrow() {
+    rejected(
+        "type Rising = &(&int, int) where *(*self).0 < (*self).1;\n\
+         fn f() -> int {\n\
+         let r: &int;\n\
+         {\n\
+         let x = 1;\n\
+         let pair = (&x, 5);\n\
+         let rising = Rising::new(&pair) ?! \"rising\";\n\
+         r = (*rising).0;\n\
+         }\n\
+         *r\n\
+         }",
+        &[("E0308", 6), ("E0308", 7)],
+    );
+}
+
+/// A pattern that takes apart a linear element of an array moves out of the element, as one
+/// that takes apart any other element does (`expr.index.move.1`).
+#[test]
+fn a_linear_element_is_not_taken_apart() {
+    let text = "linear struct Txn { id: int }\n\
+                impl Abandon for Txn { fn abandon(self) { let Txn { id } = self; } }\n\
+                fn f(txns: [Txn; 2]) -> int {\n\
+                let [Txn { id: a }, Txn { id: b }] = txns;\n\
+                a + b\n\
+                }";
+    assert!(ownership(text).contains(&("E0315".to_string(), 4)));
+}
+
 #[test]
 fn errors() {
     insta::assert_snapshot!(dump(

@@ -53,13 +53,7 @@ pub(crate) fn copy_packed_borrows(items: &ItemTree, body: &mut Body) {
     let through_packed = |body: &Body, place: &Place| {
         (0..place.projection.len()).any(|k| {
             matches!(place.projection[k], Projection::Field(_))
-                && items.is_packed(&body.place_ty(
-                    items,
-                    &Place {
-                        local: place.local,
-                        projection: place.projection[..k].to_vec(),
-                    },
-                ))
+                && items.is_packed(&body.prefix_ty(items, place, k))
         })
     };
     for b in 0..body.blocks.len() {

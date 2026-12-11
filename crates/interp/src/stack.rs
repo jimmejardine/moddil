@@ -224,11 +224,7 @@ impl<'a> Stack<'a> {
     /// The place a pointer C gave, `addr`, points to: `place`'s projections up to `k` are the
     /// pointer, whose type says what is there.
     fn c_place(&self, place: &Place, k: usize, addr: u64) -> Pointer {
-        let prefix = Place {
-            local: place.local,
-            projection: place.projection[..k].to_vec(),
-        };
-        let ty = self.body().place_ty(self.items, &prefix);
+        let ty = self.body().prefix_ty(self.items, place, k);
         let ty = Solver::new(self.items, &[]).deep(&ty.subst(self.type_args()));
         let (Ty::Ptr(_, inner) | Ty::Ref(_, inner)) = ty else {
             unreachable!("dereferencing a `{ty}`")

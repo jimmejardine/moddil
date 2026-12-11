@@ -256,15 +256,23 @@ impl Place {
 impl Body {
     /// The type of `place` in this body (in terms of its type parameters).
     pub fn place_ty(&self, items: &moddil_sema::ItemTree, place: &Place) -> Ty {
+        self.prefix_ty(items, place, place.projection.len())
+    }
+
+    /// The type of the part of `place` before its projection `upto`: what that projection is
+    /// applied to.
+    pub fn prefix_ty(&self, items: &moddil_sema::ItemTree, place: &Place, upto: usize) -> Ty {
         let mut ty = self.locals[place.local.index()].ty.clone();
         let mut variant = 0;
-        for proj in &place.projection {
+        for proj in &place.projection[..upto] {
             // A refined value's parts are its base's (`refine.base.1`).
             if matches!(ty, Ty::Refined(..)) && !matches!(proj, Projection::Downcast(_)) {
                 ty = items.base(&ty);
             }
             ty = match (proj, &ty) {
-                (Projection::Deref, Ty::Ref(_, t) | Ty::Ptr(_, t)) => (**t).clone(),
+                (Projection::Deref, Ty::Ref(_, t) | Ty::Ptr(_, t))
+                | (Projection::Index(_), Ty::Array(t, _) | Ty::Slice(t)) => (**t).clone(),
+                (Projection::Subslice(..), Ty::Array(t, _) | Ty::Slice(t)) => Ty::Slice(t.clone()),
                 (Projection::Downcast(v), t) => {
                     variant = *v;
                     t.clone()

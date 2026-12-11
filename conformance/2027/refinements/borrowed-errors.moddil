@@ -6,3 +6,17 @@ fn local() -> Short {
     let s = "abc".to_string();
     Short::new(s.as_str()) ?! "short"  //~ E0308
 }
+
+type Rising = &(&int, int) where *(*self).0 < (*self).1;
+
+// What is read through a refined borrow holds the borrows its base holds.
+fn through() -> int {
+    let r: &int;
+    {
+        let x = 1;
+        let pair = (&x, 5);                           //~ E0308
+        let rising = Rising::new(&pair) ?! "rising";  //~ E0308
+        r = (*rising).0;
+    }
+    *r
+}

@@ -1,0 +1,25 @@
+// covers: own.drop.1
+
+// Dropping the value whose `id` is 1 traps, so a test that traps dropped it.
+struct Noted {
+    id: int,
+}
+impl Drop for Noted {
+    fn drop(self) {
+        assert(self.id != 1);  //~ trap
+    }
+}
+
+struct Holder {
+    noted: Noted,
+}
+
+test "the old value of an element assigned is dropped" {
+    let mut a = [Noted { id: 1 }, Noted { id: 2 }];
+    a[0] = Noted { id: 3 };
+}
+
+test "the old value of an element's field assigned is dropped" {
+    let mut a = [Holder { noted: Noted { id: 2 } }, Holder { noted: Noted { id: 1 } }];
+    a[1].noted = Noted { id: 3 };
+}

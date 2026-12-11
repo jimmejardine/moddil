@@ -407,31 +407,6 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// The type of the part of `p` before its projection `upto`.
-    fn type_upto(&self, p: &Place, upto: usize) -> Ty {
-        let mut ty = self.body.locals[p.local.index()].ty.clone();
-        let mut variant = 0;
-        for proj in &p.projection[..upto] {
-            ty = match (proj, &ty) {
-                (Projection::Deref, Ty::Ref(_, t) | Ty::Ptr(_, t))
-                | (Projection::Index(_), Ty::Array(t, _) | Ty::Slice(t)) => (**t).clone(),
-                (Projection::Subslice(..), Ty::Array(t, _) | Ty::Slice(t)) => Ty::Slice(t.clone()),
-                (Projection::Downcast(v), t) => {
-                    variant = *v;
-                    t.clone()
-                }
-                (Projection::Field(i), Ty::Tuple(ts)) => ts[*i as usize].clone(),
-                (Projection::Field(i), t @ Ty::Adt(..)) => {
-                    let f = self.items.field_types(t, variant);
-                    variant = 0;
-                    f.get(*i as usize).cloned().unwrap_or(Ty::Error)
-                }
-                _ => Ty::Error,
-            };
-        }
-        ty
-    }
-
     /// Moving out a field of a value whose type has a destructor (E0314): the destructor would
     /// then see a value with a part missing.
     fn move_out_of_drop(&mut self, span: TextRange, p: &Place) {
@@ -439,7 +414,7 @@ impl<'a> Checker<'a> {
             if !matches!(proj, Projection::Field(_)) {
                 continue;
             }
-            let base = self.type_upto(p, k);
+            let base = self.body.prefix_ty(self.items, p, k);
             if let Some(a) = base.adt()
                 && self.items.has_drop_impl(a)
                 && !(self.destructor && p.local == Local(1) && k == 0)
@@ -725,7 +700,7 @@ impl<'a> Checker<'a> {
         match o {
             Operand::Copy(p) | Operand::Move(p)
                 if p.projection.is_empty()
-                    || self.items.is_view(&self.type_upto(p, p.projection.len())) =>
+                    || self.items.is_view(&self.body.place_ty(self.items, p)) =>
             {
                 h[p.local.index()].clone()
             }
@@ -824,8 +799,7 @@ impl<'a> Checker<'a> {
                         // A reborrow keeps the borrow it goes through alive, and so does a
                         // borrow of a place that holds borrows (`&r`, `borrow.type.1`): what
                         // it points to is reached through them.
-                        if p.is_indirect()
-                            || self.items.is_view(&self.type_upto(p, p.projection.len()))
+                        if p.is_indirect() || self.items.is_view(&self.body.place_ty(self.items, p))
                         {
                             flowing.extend(h[p.local.index()].iter().copied());
                         }
@@ -885,7 +859,7 @@ impl<'a> Checker<'a> {
         if given.is_empty() {
             return;
         }
-        let ty = self.type_upto(place, place.projection.len());
+        let ty = self.body.place_ty(self.items, place);
         let taints = match borrow {
             None | Some(true) => self.items.may_own_heap(&ty),
             Some(false) => self.items.has_interior(&ty),

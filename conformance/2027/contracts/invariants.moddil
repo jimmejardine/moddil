@@ -92,6 +92,12 @@ test "a field of a field that breaks it" {
     r.label
 }
 
+test "a field of an element that breaks it" {
+    let mut spans = [Span { lo: 1, hi: 3 }, Span { lo: 2, hi: 4 }];
+    spans[1].lo = 9;  //~ trap
+    spans[0].len()
+}
+
 test "a field given by &mut that breaks it" {
     let mut s = Span { lo: 1, hi: 3 };
     raise(&mut s.lo, 5);  //~ trap
