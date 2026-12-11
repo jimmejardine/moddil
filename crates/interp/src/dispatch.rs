@@ -85,27 +85,10 @@ impl<'a> Dispatch<'a> {
                 if let Some(w) = self.witnesses.get(&key) {
                     return w.clone();
                 }
-                let items = self.items;
-                let sig = &items.fns[*func as usize];
-                let t = items.trait_of(*func).expect("a trait's method");
-                let def = &items.traits[t as usize];
-                let n = def.generics.params.len();
-                let trait_ref = moddil_sema::TraitRef {
-                    trait_: t,
-                    name: def.name.as_str().into(),
-                    args: args[1..n].to_vec().into(),
+                let found = match &args[0] {
+                    Ty::Anon(_) => Some((*func, args.clone())),
+                    self_ty => self.items.impl_call(*func, self_ty, &args),
                 };
-                if let Ty::Anon(_) = &args[0] {
-                    let found = Some((*func, args.clone()));
-                    self.witnesses.insert(key, found.clone());
-                    return found;
-                }
-                let found = Solver::new(items, &[])
-                    .impl_method(*func, &args[0], &trait_ref)
-                    .map(|(f, mut parent)| {
-                        parent.extend(args[sig.generics.parent as usize..].iter().cloned());
-                        (f, parent)
-                    });
                 self.witnesses.insert(key, found.clone());
                 found
             }

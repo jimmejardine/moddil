@@ -276,20 +276,10 @@ fn impl_result(db: &dyn Db, program: Program, func: u32, args: &[Ty]) -> Option<
     if self_ty.has_param() || self_ty.has_infer() {
         return None;
     }
-    let sig = &items.fns[func as usize];
-    let Container::Trait(t) = sig.container else {
+    let Container::Trait(_) = items.fns[func as usize].container else {
         return None;
     };
-    let def = &items.traits[t as usize];
-    let n = def.generics.params.len();
-    let trait_ref = TraitRef {
-        trait_: t,
-        name: def.name.as_str().into(),
-        args: args.get(1..n).unwrap_or_default().to_vec().into(),
-    };
-    let (f, mut full) = Solver::new(items, &[]).impl_method(func, self_ty, &trait_ref)?;
-    // The method's own type arguments follow its parent's.
-    full.extend(args.iter().skip(n).cloned());
+    let (f, full) = items.impl_call(func, self_ty, args)?;
     if f == func {
         // The trait's default body: its own hidden type.
         let owner = Owner::new(db, program, Item::Fn(func));

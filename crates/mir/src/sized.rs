@@ -6,9 +6,7 @@
 
 use std::collections::HashMap;
 
-use moddil_sema::{
-    Callee, Code, Db, Diagnostic, Item, ItemTree, Owner, Program, Solver, TraitRef, Ty,
-};
+use moddil_sema::{Callee, Code, Db, Diagnostic, Item, ItemTree, Owner, Program, Ty};
 
 use crate::{Terminator, mir};
 
@@ -78,15 +76,7 @@ impl Sized<'_> {
                 if matches!(args.first(), Some(Ty::Dyn(..) | Ty::Param(..)) | None) {
                     return None;
                 }
-                let t = self.items.trait_of(*func)?;
-                let def = &self.items.traits[t as usize];
-                let n = def.generics.params.len();
-                let trait_ref = TraitRef {
-                    trait_: t,
-                    name: def.name.as_str().into(),
-                    args: args.get(1..n).unwrap_or_default().to_vec().into(),
-                };
-                Solver::new(self.items, &[]).impl_method(*func, &args[0], &trait_ref)
+                self.items.impl_call(*func, &args[0], args)
             }
         }
     }

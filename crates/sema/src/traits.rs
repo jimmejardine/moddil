@@ -1486,6 +1486,30 @@ impl ItemTree {
         (linear && has).then(|| self.lang_ref("Abandon")).flatten()
     }
 
+    /// The trait a call of its method `func` is of, with the trait's arguments as the call's
+    /// type arguments `args` give them (`Self`, the trait's, then the method's own).
+    pub fn trait_ref_of(&self, func: u32, args: &[Ty]) -> Option<TraitRef> {
+        let t = self.trait_of(func)?;
+        let def = &self.traits[t as usize];
+        Some(TraitRef {
+            trait_: t,
+            name: def.name.as_str().into(),
+            args: args.get(1..def.generics.params.len())?.to_vec().into(),
+        })
+    }
+
+    /// The function a call of trait method `func` runs when `Self` is `self_ty`, and its type
+    /// arguments: the method of the impl for `self_ty` (or the trait's default) with its
+    /// parent's arguments, then the method's own, which the call's `args` (`Self`, the trait's,
+    /// then the method's own) end with. `None` if no impl is found for `self_ty`.
+    pub fn impl_call(&self, func: u32, self_ty: &Ty, args: &[Ty]) -> Option<(u32, Vec<Ty>)> {
+        let trait_ref = self.trait_ref_of(func, args)?;
+        let (f, mut all) = Solver::new(self, &[]).impl_method(func, self_ty, &trait_ref)?;
+        let own = self.fns[func as usize].generics.parent as usize;
+        all.extend(args.get(own..)?.iter().cloned());
+        Some((f, all))
+    }
+
     /// Whether `func` is a method of a trait, or of an impl of one: the trait.
     pub fn trait_of(&self, func: u32) -> Option<u32> {
         match self.fns[func as usize].container {

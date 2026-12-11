@@ -4842,20 +4842,11 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                         items.lang(n).is_some() && items.lang(n) == items.trait_of(*func)
                     }) =>
                 {
-                    let items = self.c.items;
-                    let sig = &items.fns[*func as usize];
-                    let t = items.trait_of(*func).ok_or("a trait's method")?;
-                    let n = items.traits[t as usize].generics.params.len();
-                    let tr = TraitRef {
-                        trait_: t,
-                        name: items.traits[t as usize].name.as_str().into(),
-                        args: cargs[1..n].to_vec().into(),
-                    };
-                    let inner = (**inner).clone();
-                    let (f, mut parent) = Solver::new(items, &[])
-                        .impl_method(*func, &inner, &tr)
+                    let (f, parent) = self
+                        .c
+                        .items
+                        .impl_call(*func, inner, &cargs)
                         .ok_or("a comparison of what a borrow points to")?;
-                    parent.extend(cargs[sig.generics.parent as usize..].iter().cloned());
                     // Each argument, `&&T`, read once: a `&T`.
                     let args: Vec<Operand> = args
                         .iter()
@@ -4864,7 +4855,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                             c => c.clone(),
                         })
                         .collect();
-                    if items.fns[f as usize].intrinsic {
+                    if self.c.items.fns[f as usize].intrinsic {
                         self.intrinsic(f, &parent, &args, &d, range, &catch)?;
                         self.set_init(dest);
                         let b = self.block(target.index())?;
@@ -4876,17 +4867,8 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                     (Run::Direct(id, ret), vals)
                 }
                 self_ty => {
-                    let items = self.c.items;
-                    let sig = &items.fns[*func as usize];
-                    let t = items.trait_of(*func).ok_or("a trait's method")?;
-                    let n = items.traits[t as usize].generics.params.len();
-                    let tr = TraitRef {
-                        trait_: t,
-                        name: items.traits[t as usize].name.as_str().into(),
-                        args: cargs[1..n].to_vec().into(),
-                    };
-                    let found = Solver::new(items, &[]).impl_method(*func, self_ty, &tr);
-                    let Some((f, mut parent)) = found else {
+                    let found = self.c.items.impl_call(*func, self_ty, &cargs);
+                    let Some((f, parent)) = found else {
                         // The built-in `Clone` of a borrow or tuple: a copy.
                         let Val::Scalar(p) = self.operand(&args[0])? else {
                             return Err("`clone` of a value without bytes".to_string());
@@ -4899,8 +4881,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
                         self.b.ins().jump(b, &[]);
                         return Ok(());
                     };
-                    parent.extend(cargs[sig.generics.parent as usize..].iter().cloned());
-                    if items.fns[f as usize].intrinsic {
+                    if self.c.items.fns[f as usize].intrinsic {
                         self.intrinsic(f, &parent, args, &d, range, &catch)?;
                         self.set_init(dest);
                         let b = self.block(target.index())?;
@@ -5233,22 +5214,11 @@ impl<M: Module> Lower<'_, '_, '_, M> {
             .collect();
         match callee {
             Callee::Fn { func, .. } => Ok((*func, args)),
-            Callee::Trait { func, .. } => {
-                let items = self.c.items;
-                let sig = &items.fns[*func as usize];
-                let t = items.trait_of(*func).ok_or("a trait's const")?;
-                let n = items.traits[t as usize].generics.params.len();
-                let tr = TraitRef {
-                    trait_: t,
-                    name: items.traits[t as usize].name.as_str().into(),
-                    args: args[1..n].to_vec().into(),
-                };
-                let (f, mut parent) = Solver::new(items, &[])
-                    .impl_method(*func, &args[0], &tr)
-                    .ok_or("a trait's const for a type without it")?;
-                parent.extend(args[sig.generics.parent as usize..].iter().cloned());
-                Ok((f, parent))
-            }
+            Callee::Trait { func, .. } => self
+                .c
+                .items
+                .impl_call(*func, &args[0], &args)
+                .ok_or_else(|| "a trait's const for a type without it".to_string()),
         }
     }
 
@@ -5361,14 +5331,6 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         catch: &Option<(Place, moddil_mir::BlockId)>,
     ) -> Result<(), String> {
         let items = self.c.items;
-        let t = items.trait_of(func).ok_or("a trait's method")?;
-        let n = items.traits[t as usize].generics.params.len();
-        let tr = TraitRef {
-            trait_: t,
-            name: items.traits[t as usize].name.as_str().into(),
-            args: cargs[1..n].to_vec().into(),
-        };
-        let sig = &items.fns[func as usize];
         let recv_ty = self.operand_ty(&args[0])?;
         let base = match self.operand(&args[0])? {
             Val::Scalar(p) | Val::Mem(p) => p,
@@ -5382,10 +5344,9 @@ impl<M: Module> Lower<'_, '_, '_, M> {
         let join = self.b.create_block();
         for m in ms {
             let Some(adt) = m.adt() else { continue };
-            let Some((f, mut parent)) = Solver::new(items, &[]).impl_method(func, m, &tr) else {
+            let Some((f, parent)) = items.impl_call(func, m, cargs) else {
                 continue;
             };
-            parent.extend(cargs[sig.generics.parent as usize..].iter().cloned());
             let yes = self.b.create_block();
             let no = self.b.create_block();
             let is = self.b.ins().icmp_imm_s(IntCC::Equal, id, i64::from(adt));

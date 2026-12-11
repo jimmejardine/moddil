@@ -252,23 +252,17 @@ fn wrong_values(
             }
         };
         let line = moddil_syntax::line_col(text, at).0;
-        let seen: Vec<&String> = observed
+        let seen: Vec<&str> = observed
             .iter()
             .filter(|(f, r, _)| *f == t.file && moddil_syntax::line_col(text, r.end).0 == line)
-            .map(|(_, _, v)| v)
+            .map(|(_, _, v)| v.as_str())
             .collect();
-        let value = match expected.wasm32 {
-            Some(w) if runner.wasm32 => w,
-            _ => expected.value,
-        };
-        if seen.is_empty() {
-            wrong.push((range, format!("expected {value}, but the line never ran")));
-        }
-        for v in seen {
-            if !expected.accepts(v, runner) {
-                wrong.push((range, format!("expected {value}, found {v}")));
-            }
-        }
+        wrong.extend(
+            expected
+                .wrong(&seen, runner)
+                .into_iter()
+                .map(|why| (range, why)),
+        );
     }
     wrong
 }

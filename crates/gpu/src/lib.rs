@@ -2181,23 +2181,10 @@ impl<'l, 'a> FnLowering<'l, 'a> {
         let (f, fargs) = match callee {
             Callee::Fn { func, .. } => (*func, cargs.clone()),
             Callee::Trait { func, .. } => {
-                let t = items.trait_of(*func).ok_or("a trait's method")?;
-                let n = items.traits[t as usize].generics.params.len();
-                let tr = TraitRef {
-                    trait_: t,
-                    name: items.traits[t as usize].name.as_str().into(),
-                    args: cargs[1..n].to_vec().into(),
-                };
-                let self_ty = cargs[0].clone();
-                let (f, mut parent) = Solver::new(items, &[])
-                    .impl_method(*func, &self_ty, &tr)
-                    .ok_or_else(|| format!("a trait call on `{self_ty}` in a kernel"))?;
-                parent.extend(
-                    cargs[items.fns[*func as usize].generics.parent as usize..]
-                        .iter()
-                        .cloned(),
-                );
-                (f, parent)
+                let self_ty = &cargs[0];
+                items
+                    .impl_call(*func, self_ty, &cargs)
+                    .ok_or_else(|| format!("a trait call on `{self_ty}` in a kernel"))?
             }
         };
         let sig = &items.fns[f as usize];

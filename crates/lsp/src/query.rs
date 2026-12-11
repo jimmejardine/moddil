@@ -4,7 +4,7 @@
 use moddil_sema::hir::{ExprId, ExprKind, PatKind, Stmt};
 use moddil_sema::{
     Callee, Container, Db, Def, Inference, Item, ItemTree, Lowered, Owner, Program, SPAWN, SUSPEND,
-    SelfKind, Solver, Src, TraitRef, Ty,
+    SelfKind, Src, Ty,
 };
 use moddil_syntax::{SyntaxKind, TextRange};
 
@@ -124,16 +124,9 @@ impl<'db> Query<'db> {
         match c {
             Callee::Fn { func, .. } => *func,
             Callee::Trait { func, args } => {
-                let items = self.items;
-                let found = items.trait_of(*func).and_then(|t| {
-                    let n = items.traits[t as usize].generics.params.len();
-                    let tr = TraitRef {
-                        trait_: t,
-                        name: items.traits[t as usize].name.as_str().into(),
-                        args: args.get(1..n)?.to_vec().into(),
-                    };
-                    Solver::new(items, &[]).impl_method(*func, args.first()?, &tr)
-                });
+                let found = args
+                    .first()
+                    .and_then(|self_ty| self.items.impl_call(*func, self_ty, args));
                 found.map_or(*func, |(f, _)| f)
             }
         }

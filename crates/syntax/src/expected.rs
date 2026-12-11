@@ -34,10 +34,7 @@ impl Expected<'_> {
     /// Whether `seen` is what it says for `runner`: the value (wasm32's on wasm32), or, under
     /// the parallel runtime, one of the others it may be.
     pub fn accepts(&self, seen: &str, runner: Runner) -> bool {
-        let value = match self.wasm32 {
-            Some(w) if runner.wasm32 => w,
-            _ => self.value,
-        };
+        let value = self.value_on(runner);
         // `// => fail(E)`: the line fails with an error shown as `E` (`item.test.fail.1`),
         // which the line's value shows as `Err(E)`.
         if let Some(e) = value
@@ -48,6 +45,27 @@ impl Expected<'_> {
         }
         let one = |v: &str| seen == v || self.any_order && parts(seen) == parts(v);
         seen == value || runner.parallel && (one(value) || self.also.iter().any(|&a| one(a)))
+    }
+
+    /// The value it says for `runner`: wasm32's on wasm32.
+    fn value_on(&self, runner: Runner) -> &str {
+        match self.wasm32 {
+            Some(w) if runner.wasm32 => w,
+            _ => self.value,
+        }
+    }
+
+    /// What is wrong with the values its line had, `seen`, for `runner`: that it never ran,
+    /// or each value that is not what it says.
+    pub fn wrong(&self, seen: &[&str], runner: Runner) -> Vec<String> {
+        let value = self.value_on(runner);
+        if seen.is_empty() {
+            return vec![format!("expected {value}, but the line never ran")];
+        }
+        seen.iter()
+            .filter(|v| !self.accepts(v, runner))
+            .map(|v| format!("expected {value}, found {v}"))
+            .collect()
     }
 
     /// For `// => fail(E)`, the error as shown: `E`.

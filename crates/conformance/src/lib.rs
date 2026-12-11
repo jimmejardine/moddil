@@ -610,16 +610,13 @@ pub fn compare_in(expected: &Expectations, outcome: &Outcome, runner: Runner) ->
         return problems;
     }
     for (line, value) in &expected.values {
-        let seen: Vec<&String> = outcome
+        let seen: Vec<&str> = outcome
             .observed
             .iter()
             .filter(|(l, _)| l == line)
-            .map(|(_, v)| v)
+            .map(|(_, v)| v.as_str())
             .collect();
         let shown = show(line);
-        if seen.is_empty() {
-            problems.push(format!("{shown}: expected {value}, but the line never ran"));
-        }
         let x = moddil_syntax::Expected {
             value,
             also: expected
@@ -630,14 +627,8 @@ pub fn compare_in(expected: &Expectations, outcome: &Outcome, runner: Runner) ->
             any_order: expected.any_order.contains(line),
             wasm32: expected.wasm32.get(line).map(String::as_str),
         };
-        let value = match &x.wasm32 {
-            Some(w) if runner.wasm32 => w,
-            _ => value.as_str(),
-        };
-        for v in seen {
-            if !x.accepts(v, runner) {
-                problems.push(format!("{shown}: expected {value}, found {v}"));
-            }
+        for why in x.wrong(&seen, runner) {
+            problems.push(format!("{shown}: {why}"));
         }
     }
     for line in outcome.traps.difference(&expected.traps) {
