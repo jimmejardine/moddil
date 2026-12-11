@@ -161,6 +161,18 @@ pub unsafe extern "C" fn record(out: *mut u32, cap: u32) -> u32 {
     n as u32
 }
 
+/// The shadow stack has no room for the frame of the function that calls this: the status that
+/// function returns, of the stack overflow recorded as a trap at the call that ran it
+/// ([`moddil_rt::no_room`]). With no such call (an entry's own frame, or a task's first), the
+/// engine stops the run.
+#[unsafe(export_name = "moddil_wasm_no_room")]
+pub extern "C" fn no_room() -> u32 {
+    match moddil_rt::no_room() {
+        Some(status) => u32::from(status),
+        None => std::process::abort(),
+    }
+}
+
 /// `i128` operation `op` on `a` and `b` (each as its low and high words): its result at `out`
 /// (two words), and, for the overflow checks, whether it overflowed.
 ///

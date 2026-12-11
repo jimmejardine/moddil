@@ -17,7 +17,10 @@ which translates each function to core WebAssembly with our own emitter, on `was
   - `i128` is two `i64`s, with what WASM has no instructions for done by the runtime;
   - pointers, `usize` and `isize` are `i32`s (`num.types.2`): the lowering lays memory out for
     wasm32's 32-bit words, so a borrow is 4 bytes, a `&str` or a slice 8 and a `Buf` 12.
-- **Stack slots** are a frame on a shadow stack, which grows down.
+- **Stack slots** are a frame on a shadow stack, which grows down. A function's first
+  instructions check that the stack has room for its frame: if not, it returns a stack overflow
+  the runtime records as a trap at the call that ran it (`moddil_wasm_no_room`). With no such
+  call (an entry's own frame, a task's first), the engine stops the run.
 - **Control flow** is structured from the dominator tree ([`cfg.rs`](src/cfg.rs), after Ramsey's
   "Beyond Relooper"): a `loop` for each loop header, a `block` for each merge node, and each
   branch either the code it goes to or a `br` to the label that leads there. A branch's
@@ -65,7 +68,7 @@ which translates each function to core WebAssembly with our own emitter, on `was
   - Each entry of a module with tasks, and each task, is a promising call.
   - A task handing over the turn suspends in the host's `switch` until its turn comes again.
   - Each task has its own program and runtime shadow stacks (4 MiB and 256 KiB, pooled),
-    swapped on each switch.
+    swapped on each switch, with the program stack's limit (`sp_limit`).
   - JSPI's stacks are made growable, set inside the host, so recursion reaches the
     interpreter's limit in a task too.
   - Where Node lacks JSPI, a module with tasks is reported as having no host; one without

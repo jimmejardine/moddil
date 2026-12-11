@@ -27,8 +27,8 @@ mod simd;
 
 /// The shadow stack's pointer (mutable).
 pub(crate) const SP: u32 = 0;
-/// The lowest address the shadow stack may reach.
-pub(crate) const STACK_BASE: u32 = 1;
+/// The lowest address the shadow stack may reach (mutable: each task's stack has its own).
+pub(crate) const SP_LIMIT: u32 = 1;
 /// Where the runtime's `i128` operations put their results (two words).
 pub(crate) const I128_OUT: u32 = 2;
 
@@ -278,18 +278,20 @@ impl Translator<'_> {
         }
         self.frame = self.frame.div_ceil(16) * 16;
         if self.frame > 0 {
+            // The room left is compared with the frame, not the new pointer with the limit:
+            // a frame larger than the stack would take the pointer below zero.
+            self.e(I::GlobalGet(SP));
+            self.e(I::GlobalGet(SP_LIMIT));
+            self.e(I::I32Sub);
+            self.e(I::I32Const(self.frame as i32));
+            self.e(I::I32LtU);
+            self.e(I::If(BlockType::Empty));
+            self.no_room()?;
+            self.e(I::End);
             self.e(I::GlobalGet(SP));
             self.e(I::I32Const(self.frame as i32));
             self.e(I::I32Sub);
             self.e(I::LocalTee(self.fp));
-            // The shadow stack is full: the run stops (the calls are counted, so this is a
-            // frame larger than the stack has room for).
-            self.e(I::GlobalGet(STACK_BASE));
-            self.e(I::I32LtU);
-            self.e(I::If(BlockType::Empty));
-            self.e(I::Unreachable);
-            self.e(I::End);
-            self.e(I::LocalGet(self.fp));
             self.e(I::GlobalSet(SP));
         }
         let mut succs = Vec::new();
@@ -298,6 +300,32 @@ impl Translator<'_> {
         }
         cfg::structure(&succs, self)?;
         self.e(I::Unreachable);
+        Ok(())
+    }
+
+    /// The shadow stack has no room for the frame (the calls are counted, so it is a frame
+    /// larger than the stack has left). A function that returns a status, as each of Moddil code
+    /// does, returns the stack overflow's, which the runtime records as a trap at the call
+    /// that ran it; in any other, the engine stops the run.
+    fn no_room(&mut self) -> Result<(), String> {
+        let returns = &self.func.signature.returns;
+        if returns.first().map(|r| r.value_type) != Some(types::I8) {
+            self.e(I::Unreachable);
+            return Ok(());
+        }
+        self.code.push(Op::CallRuntime("moddil_wasm_no_room"));
+        for r in &returns[1..] {
+            for v in vals(r.value_type)? {
+                self.e(match v {
+                    ValType::I32 => I::I32Const(0),
+                    ValType::I64 => I::I64Const(0),
+                    ValType::F32 => I::F32Const(0.0.into()),
+                    ValType::F64 => I::F64Const(0.0.into()),
+                    _ => I::V128Const(0),
+                });
+            }
+        }
+        self.e(I::Return);
         Ok(())
     }
 

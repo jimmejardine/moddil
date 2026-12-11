@@ -356,6 +356,15 @@ pub extern "C" fn leave() {
     });
 }
 
+/// The frame of the call the running task made last has no room on its stack: the status of the
+/// stack overflow recorded as a trap at that call, as [`enter`] records a call too deep (so it
+/// is reported there if untracked code made the call, and else at the innermost call untracked
+/// code made). `None` if the task has made no call: there is nowhere to report it.
+pub fn no_room() -> Option<u8> {
+    let site = run::STACK.with(|r| r.borrow().last().copied())?;
+    Some(run::record_trap(site, true))
+}
+
 /// `a % b` on `f64`s, as IEEE 754 and the interpreter computes it.
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_fmod")]

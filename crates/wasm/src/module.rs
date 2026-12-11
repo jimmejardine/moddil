@@ -404,7 +404,7 @@ impl WasmModule {
         m.section(&imports);
         m.section(&fs);
         let mut gs = GlobalSection::new();
-        for (init, mutable) in [(stack_top, true), (stack_base, false), (i128_out, false)] {
+        for (init, mutable) in [(stack_top, true), (stack_base, true), (i128_out, false)] {
             gs.global(
                 GlobalType {
                     val_type: ValType::I32,
@@ -422,6 +422,7 @@ impl WasmModule {
             }
         }
         es.export("sp", ExportKind::Global, clif::SP);
+        es.export("sp_limit", ExportKind::Global, clif::SP_LIMIT);
         m.section(&es);
         let mut els = ElementSection::new();
         let all: Vec<u32> = (0..n).collect();

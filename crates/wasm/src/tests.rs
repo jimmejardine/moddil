@@ -323,16 +323,19 @@ fn a_host_started_after_a_crash_has_the_run_s_hash_seed() {
         return;
     }
     let db = Database::default();
-    // A frame the shadow stack has no room for: the engine stops the run.
+    // More memory than there is: the engine stops the run.
     let file = program(
         &db,
         "use core::collections::hash_of;
-        fn big() -> u8 { let a: [u8; 20000000] = [0; 20000000]; a[3] }
         test \"hashes\" {
             hash_of(&1)                             // => its hash
         }
         test \"is stopped by the engine\" {
-            big();
+            let mut kept = Vec::new();
+            loop {
+                let v: Vec<u8> = Vec::with_capacity(1000000000);
+                kept.push(v);
+            }
         }
         test \"hashes after it\" {
             hash_of(&1)                             // => its hash
@@ -442,6 +445,31 @@ fn recursion_in_a_task_traps_at_the_interpreter_s_depth() {
     match run("fn down(n: int) -> int { down(n + 1) }
                fn main() -> int { scope(|s| s.spawn(|| down(0)).join()) }")
     {
+        Some(Err(Wasm::NoHost(why))) => eprintln!("skipped: {why}"),
+        Some(Err(Wasm::Trap(class, ..))) => assert_eq!(class, TrapClass::StackOverflow),
+        Some(other) => panic!("expected a stack overflow, got {other:?}"),
+        None => {}
+    }
+}
+
+/// A frame the shadow stack has no room left for is a stack overflow at the call that would have
+/// run it, on the run's own stack and on a task's, which is smaller; one that fits runs.
+#[test]
+fn a_frame_larger_than_the_stack_is_a_stack_overflow() {
+    check(
+        "fn big() -> u8 { let a: [u8; 4000000] = [7; 4000000]; a[3999999] }
+         fn main() -> u8 { big() }",
+        "7",
+    );
+    check_trap(
+        "fn big() -> u8 { let a: [u8; 20000000] = [0; 20000000]; a[3] }
+         fn main() -> u8 { big() }",
+        TrapClass::StackOverflow,
+    );
+    match run(
+        "fn big() -> u8 { let a: [u8; 5000000] = [0; 5000000]; a[3] }
+               fn main() -> u8 { scope(|s| s.spawn(|| big()).join()) }",
+    ) {
         Some(Err(Wasm::NoHost(why))) => eprintln!("skipped: {why}"),
         Some(Err(Wasm::Trap(class, ..))) => assert_eq!(class, TrapClass::StackOverflow),
         Some(other) => panic!("expected a stack overflow, got {other:?}"),

@@ -88,11 +88,13 @@ function entries(ctx) {
   const { layout: L, memory, rt, prog, os } = ctx;
   // The stacks and the data, as each run finds them.
   const sp = prog.sp.value;
+  const limit = prog.sp_limit.value;
   const rsp = rt.__stack_pointer.value;
   const data = ctx.bytes(L.dataFrom, L.dataTo - L.dataFrom);
   // A run starts afresh: the stacks, the data, the runtime's state.
   const begin = () => {
     prog.sp.value = sp;
+    prog.sp_limit.value = limit;
     rt.__stack_pointer.value = rsp;
     new Uint8Array(memory.buffer).set(data, L.dataFrom);
     rt.moddil_wasm_begin();
@@ -170,8 +172,8 @@ function reportImports(ctx, observe, log) {
 // ---- Tasks ----------------------------------------------------------------------------------
 //
 // The tasks of the run going on (`ctx.tasks.all`): each one's turn (a resolver, while it waits),
-// its stacks' pointers (while it waits), and its call (a promise, once started). A task's stacks
-// are a region taken by growing memory, and pooled when it ends.
+// its stacks' pointers and its program stack's limit (while it waits), and its call (a promise,
+// once started). A task's stacks are a region taken by growing memory, and pooled when it ends.
 
 function taskImports(ctx) {
   return {
@@ -218,10 +220,11 @@ function go(ctx, t) {
       return;
     }
     const base = stackRegion(ctx);
-    const task = { turn: null, sp: 0, rsp: 0, call: null };
+    const task = { turn: null, sp: 0, limit: 0, rsp: 0, call: null };
     T.all.set(t, task);
     T.current = t;
     ctx.prog.sp.value = base + PSTACK;
+    ctx.prog.sp_limit.value = base;
     ctx.rt.__stack_pointer.value = base + PSTACK + RSTACK;
     task.call = T.start(t).then(
       () => T.pool.push(base),
@@ -241,6 +244,7 @@ async function switchTo(ctx, next) {
   const me = T.current;
   const e = T.all.get(me);
   e.sp = prog.sp.value;
+  e.limit = prog.sp_limit.value;
   e.rsp = rt.__stack_pointer.value;
   const turn = new Promise((r) => {
     e.turn = r;
@@ -249,6 +253,7 @@ async function switchTo(ctx, next) {
   const r = await turn;
   T.current = me;
   prog.sp.value = e.sp;
+  prog.sp_limit.value = e.limit;
   rt.__stack_pointer.value = e.rsp;
   return T.aborted ? 1 : r;
 }
@@ -257,7 +262,7 @@ async function switchTo(ctx, next) {
 // suspended to be woken and to end.
 async function call(ctx, f, args, alwaysPromising = false) {
   const T = ctx.tasks;
-  T.all = new Map([[0, { turn: null, sp: 0, rsp: 0, call: null }]]);
+  T.all = new Map([[0, { turn: null, sp: 0, limit: 0, rsp: 0, call: null }]]);
   T.current = 0;
   T.aborted = false;
   T.crashed = null;
