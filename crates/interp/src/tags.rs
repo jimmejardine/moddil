@@ -14,7 +14,7 @@
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use moddil_sema::{
     Database, Evaluator, Item, LengthRequest, ModInfo, Program, ProgramFile, SourceFile, Src,
@@ -22,6 +22,7 @@ use moddil_sema::{
 };
 use salsa::Setter;
 
+use crate::machine::Run;
 use crate::{FUEL, Stop};
 
 /// The function the extra module defines.
@@ -31,12 +32,6 @@ const PROBE_MODULE: &str = "__tag_fields";
 /// The bytes the probe's `compile_error` names, which no tag's text has: its message is the
 /// fields.
 const PROBE_AT: (i64, i64) = (-1, -2);
-
-/// A database for compiling programs whose tags give their literals fields: it evaluates them
-/// while collecting (`comptime.tag.fields.2`).
-pub fn database() -> Database {
-    Database::with_evaluator(Arc::new(TagEvaluator::default()))
-}
 
 /// Evaluates tags for their literals' fields, keeping the programs it builds to.
 #[derive(Default)]
@@ -161,8 +156,10 @@ impl TagEvaluator {
                 Item::Fn(f as u32),
                 std::slice::from_ref(&text),
                 &mut |_, _, _| {},
-                Some(FUEL),
-                None,
+                Run {
+                    fuel: Some(FUEL),
+                    ..Run::default()
+                },
             )
         };
         let run = if request.own {

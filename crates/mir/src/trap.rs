@@ -1,0 +1,70 @@
+//! Why a program traps: the classes every check that can trap names (a [`Statement::Assert`]
+//! or a [`Terminator::Trap`]), and how each is named in messages.
+//!
+//! [`Statement::Assert`]: crate::Statement::Assert
+//! [`Terminator::Trap`]: crate::Terminator::Trap
+
+use std::fmt;
+
+/// Why a program traps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TrapClass {
+    /// Integer overflow: arithmetic, negation or a shift.
+    Overflow,
+    /// Integer division or remainder by zero.
+    DivisionByZero,
+    /// Calls nested too deeply.
+    StackOverflow,
+    /// A failed `assert`.
+    Assertion,
+    /// An index out of bounds.
+    IndexOutOfBounds,
+    /// More elements pushed into a `Buf` than its capacity.
+    CapacityExceeded,
+    /// Compile-time evaluation that ran out of its steps.
+    OutOfFuel,
+    /// Every task waits, and nothing can wake one (`task.sched.1`).
+    Deadlock,
+    /// A `requires` that does not hold: the caller's bug, reported at the call.
+    Precondition,
+    /// An `ensures` that does not hold: the function's bug.
+    Postcondition,
+    /// A struct's `invariant` that does not hold, after a literal made it or a method taking
+    /// `&mut self` changed it (`contract.invariant.1`).
+    Invariant,
+    /// An error that `?!` said cannot happen.
+    Unexpected,
+    /// `unreachable("reason")` reached: a broken invariant (`expr.unreachable.1`).
+    Unreachable,
+    /// What waits for a runtime: a `select` on an operation other than the prelude's
+    /// (`task.select.3`).
+    Unimplemented,
+}
+
+impl TrapClass {
+    /// How the trap is named in messages and conformance tests: `overflow`.
+    pub fn name(self) -> &'static str {
+        match self {
+            TrapClass::Overflow => "overflow",
+            TrapClass::DivisionByZero => "division by zero",
+            TrapClass::StackOverflow => "stack overflow",
+            TrapClass::Assertion => "assertion failed",
+            TrapClass::IndexOutOfBounds => "index out of bounds",
+            TrapClass::CapacityExceeded => "capacity exceeded",
+            TrapClass::OutOfFuel => "out of fuel",
+            TrapClass::Deadlock => "deadlock",
+            TrapClass::Precondition => "precondition broken",
+            TrapClass::Postcondition => "postcondition broken",
+            TrapClass::Invariant => "invariant broken",
+            TrapClass::Unexpected => "unexpected error",
+            TrapClass::Unreachable => "unreachable",
+            TrapClass::Unimplemented => "not implemented yet",
+        }
+    }
+}
+
+impl fmt::Display for TrapClass {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}

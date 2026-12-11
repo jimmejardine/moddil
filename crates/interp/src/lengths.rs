@@ -100,7 +100,17 @@ fn round(request: &LengthRequest, out: &mut [Option<Result<i64, String>>]) -> bo
         // A body it reaches with errors (one needing a length not yet known) cannot run.
         let run = std::panic::catch_unwind(AssertUnwindSafe(|| {
             crate::machine::with_sound_bodies(|| {
-                crate::machine::run(db, program, item, &[], &mut |_, _, _| {}, Some(fuel), None)
+                crate::machine::run(
+                    db,
+                    program,
+                    item,
+                    &[],
+                    &mut |_, _, _| {},
+                    crate::machine::Run {
+                        fuel: Some(fuel),
+                        ..Default::default()
+                    },
+                )
             })
         }));
         out[k] = Some(match run {

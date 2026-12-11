@@ -88,62 +88,51 @@ fn body<'db>(db: &'db dyn Db, owner: Owner<'db>) -> &'db Body {
         .expect("the interpreter only runs files without errors")
 }
 
-/// Runs `item` of `program` with `args`, until it returns, fails or traps.
+/// How a run goes, beyond what it runs. The default is a test's or a const's: no type arguments,
+/// no limit of steps, no OS, tasks first in, first out, and hash seed 0.
+pub(crate) struct Run {
+    /// The type arguments of what runs, for a generic item: a generic refinement's `holds`
+    /// checking a literal (`refine.lit.1`).
+    pub(crate) type_args: Vec<Ty>,
+    /// For compile-time evaluation: the steps it may take.
+    pub(crate) fuel: Option<u64>,
+    /// For a run with the OS, as `main`'s (`os.1`): the program's arguments.
+    pub(crate) os: Option<Vec<String>>,
+    /// The seed that picks the order its tasks run in (`task.runtime.1`): with 0, first in,
+    /// first out.
+    pub(crate) seed: u64,
+    /// The hash seed that orders its maps (`coll.hash.2`): drawn from the OS if `None`.
+    pub(crate) hash_seed: Option<u64>,
+}
+
+impl Default for Run {
+    fn default() -> Self {
+        Self {
+            type_args: Vec::new(),
+            fuel: None,
+            os: None,
+            seed: 0,
+            hash_seed: Some(0),
+        }
+    }
+}
+
+/// Runs `item` of `program` with `args`, as `how` says, until it returns, fails or traps.
 pub(crate) fn run(
     db: &dyn Db,
     program: Program,
     item: Item,
     args: &[Value],
     observer: Observer<'_>,
-    fuel: Option<u64>,
-    os: Option<Vec<String>>,
+    how: Run,
 ) -> Result<Value, Stop> {
-    // A run of `main` draws its hash seed from the OS; a test's or a const's has 0.
-    let hash_seed = if os.is_some() { None } else { Some(0) };
-    run_seeded(db, program, item, args, observer, fuel, os, 0, hash_seed)
-}
-
-/// As [`run`], its tasks run in the order seed `seed` picks (`task.runtime.1`), and its maps in
-/// the order hash seed `hash_seed` does (`coll.hash.2`): drawn from the OS if `None`.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn run_seeded(
-    db: &dyn Db,
-    program: Program,
-    item: Item,
-    args: &[Value],
-    observer: Observer<'_>,
-    fuel: Option<u64>,
-    os: Option<Vec<String>>,
-    seed: u64,
-    hash_seed: Option<u64>,
-) -> Result<Value, Stop> {
-    run_typed(
-        db,
-        program,
-        (item, Vec::new()),
-        args,
-        observer,
+    let Run {
+        type_args,
         fuel,
         os,
         seed,
         hash_seed,
-    )
-}
-
-/// As [`run_seeded`], for a generic function with its type arguments: a generic refinement's
-/// `holds` checking a literal (`refine.lit.1`).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn run_typed(
-    db: &dyn Db,
-    program: Program,
-    (item, type_args): (Item, Vec<Ty>),
-    args: &[Value],
-    observer: Observer<'_>,
-    fuel: Option<u64>,
-    os: Option<Vec<String>>,
-    seed: u64,
-    hash_seed: Option<u64>,
-) -> Result<Value, Stop> {
+    } = how;
     let items = moddil_sema::item_tree(db, program);
     let first = Frame::new(
         body(db, Owner::new(db, program, item)),
@@ -870,8 +859,7 @@ impl<'a> Machine<'a> {
                     Item::Fn(*f),
                     &[],
                     &mut |_, _, _| {},
-                    None,
-                    None,
+                    Run::default(),
                 )
                 .unwrap_or_else(|_| unreachable!("a const evaluated when compiling"));
                 self.stack.set_static(*f, v);
@@ -1076,16 +1064,17 @@ impl<'a> Machine<'a> {
 /// The value of const item `f` for the instance of type arguments `targs`, computed at run
 /// time: one checked when compiling, so it does not fail.
 fn machine_run_typed(db: &dyn Db, program: Program, f: u32, targs: Vec<Ty>) -> Value {
-    run_typed(
+    run(
         db,
         program,
-        (Item::Fn(f), targs),
+        Item::Fn(f),
         &[],
         &mut |_, _, _| {},
-        None,
-        None,
-        0,
-        None,
+        Run {
+            type_args: targs,
+            hash_seed: None,
+            ..Run::default()
+        },
     )
     .unwrap_or_else(|_| unreachable!("a const evaluated when compiling"))
 }
