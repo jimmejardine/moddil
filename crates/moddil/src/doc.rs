@@ -4,14 +4,36 @@
 //! comment, examples and all. A module's own `//!` comment comes first.
 
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 use moddil_project::Project;
 use moddil_syntax::{SyntaxKind as K, SyntaxNode};
 
+/// `moddil doc`: the pages of the mod at `path`, written into `output` (by default, `target/doc`
+/// beside the mod), and each page's path printed.
+pub(crate) fn run(
+    project: &Project,
+    path: &Path,
+    output: Option<&Path>,
+) -> Result<ExitCode, String> {
+    let base = if path.is_dir() {
+        path.to_path_buf()
+    } else {
+        path.parent().map_or_else(PathBuf::new, Path::to_path_buf)
+    };
+    let out = output.map_or_else(|| base.join("target").join("doc"), Path::to_path_buf);
+    let written = write(project, &out)
+        .map_err(|e| format!("writing the pages into {}: {e}", out.display()))?;
+    for p in written {
+        println!("{}", p.display());
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 /// Writes the pages of `project`'s root mod into `out`: `out/<mod>/<module path>.md`, the root
 /// module's `index.md`. The paths written, in order.
-pub(crate) fn write(project: &Project, out: &Path) -> std::io::Result<Vec<std::path::PathBuf>> {
+fn write(project: &Project, out: &Path) -> std::io::Result<Vec<PathBuf>> {
     let name = project
         .mods
         .first()

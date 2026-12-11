@@ -370,6 +370,25 @@ fn a_main_reads_and_writes_files_through_fs_root() {
     }
 }
 
+/// A test that crashes native code fails alone: the tests run with it are run again, and the
+/// crash is reported as the one test's.
+#[test]
+fn a_crash_in_a_native_test_fails_that_test_only() {
+    let project = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/crash");
+    let out = moddil(&["test"], &project);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    for line in [
+        "test \"one passes\" ... ok",
+        "test \"one reads through a null pointer\" ... crashed (a bug in the native backend)",
+        "test \"another passes\" ... ok",
+        "test \"one fails\" ... trapped",
+        "2 passed, 2 failed",
+    ] {
+        assert!(stdout.contains(line), "{line}: {stdout}");
+    }
+}
+
 /// A test that takes a root capability runs with the real file system, on every runner, and
 /// says so (`test.cap.1`).
 #[test]

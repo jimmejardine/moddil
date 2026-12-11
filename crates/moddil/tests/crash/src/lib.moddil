@@ -1,0 +1,21 @@
+//! A test that crashes the process it runs in, among tests that do not.
+
+test "one passes" {
+    assert(1 + 1 == 2);
+}
+
+test "one reads through a null pointer" {
+    let p: *const int = core::ptr::null();
+    let v = unsafe("it does not point to an int: the read is what the test is for") {
+        *p
+    };
+    assert(v == 0);
+}
+
+test "another passes" {
+    assert(2 + 2 == 4);
+}
+
+test "one fails" {
+    assert(2 + 2 == 5);
+}
