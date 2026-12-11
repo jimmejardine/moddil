@@ -3,7 +3,7 @@
 //! own, kept with its other state as it moves between threads ([`crate::run::TaskLocals`]), so
 //! it takes no lock; a spawned task starts with its spawner's innermost one (`alloc.task.1`).
 
-use crate::run::{ALLOCS, LOGGERS};
+use crate::run::{ALLOCS, LOGGERS, ctx};
 
 /// `__alloc_push`: `with Alloc = a` installs `a`, whose `&dyn Alloc` is `data` and `vtable`.
 #[allow(unsafe_code)]
@@ -107,14 +107,52 @@ pub(crate) fn begin_logger(top: [u64; 2]) {
 /// The address ranges allocators own (`alloc.claim.1`): each range's start, with its end and its
 /// allocator's `&dyn Alloc` (data and vtable words). An allocator that claims its blocks has a
 /// range for each; one that does not has one for each allocation it makes. An address in no
-/// range is the default allocator's. Shared by every task, as allocations cross between them.
-static RANGES: std::sync::Mutex<std::collections::BTreeMap<u64, (u64, u64, u64)>> =
-    std::sync::Mutex::new(std::collections::BTreeMap::new());
+/// range is the default allocator's. A run has its own ([`crate::run::Ctx`]), shared by its
+/// tasks, as allocations cross between them, under a lock of its own: the runs of a process know
+/// nothing of each other's allocators, whatever addresses they hold.
+#[derive(Default)]
+pub(crate) struct Ranges(std::sync::Mutex<std::collections::BTreeMap<u64, Range>>);
 
-fn ranges() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<u64, (u64, u64, u64)>> {
-    RANGES
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+/// A range's end, and its allocator's data and vtable words.
+type Range = (u64, [u64; 2]);
+
+impl Ranges {
+    fn lock(&self) -> std::sync::MutexGuard<'_, std::collections::BTreeMap<u64, Range>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The `len` bytes at `start` are `owner`'s.
+    fn add(&self, start: u64, len: u64, owner: [u64; 2]) {
+        self.lock().insert(start, (start + len.max(1), owner));
+    }
+
+    /// The range starting at `start` is no longer owned.
+    fn remove(&self, start: u64) {
+        self.lock().remove(&start);
+    }
+
+    /// The allocator that owns address `p`, if one does.
+    fn owner(&self, p: u64) -> Option<[u64; 2]> {
+        Self::of(&self.lock(), p).map(|(_, (_, owner))| owner)
+    }
+
+    /// The range `p` is in is `owner`'s from now on.
+    fn own(&self, p: u64, owner: [u64; 2]) {
+        let mut r = self.lock();
+        if let Some((start, (end, _))) = Self::of(&r, p) {
+            r.insert(start, (end, owner));
+        }
+    }
+
+    /// The range `p` is in: its start, and its entry.
+    fn of(r: &std::collections::BTreeMap<u64, Range>, p: u64) -> Option<(u64, Range)> {
+        r.range(..=p)
+            .next_back()
+            .filter(|(_, (end, _))| p < *end)
+            .map(|(s, e)| (*s, *e))
+    }
 }
 
 /// `__range_add`: the `len` bytes at `start` are owned by the allocator whose `&dyn Alloc` is
@@ -122,25 +160,14 @@ fn ranges() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<u64, (u
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_range_add")]
 pub(crate) extern "C" fn range_add(start: u64, len: u64, data: u64, vtable: u64) {
-    ranges().insert(start, (start + len.max(1), data, vtable));
+    ctx().ranges.add(start, len, [data, vtable]);
 }
 
 /// `__range_remove`: the range starting at `start` is no longer owned.
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_range_remove")]
 pub(crate) extern "C" fn range_remove(start: u64) {
-    ranges().remove(&start);
-}
-
-/// The range `p` is in: its start, and its entry.
-fn range_of(
-    r: &std::collections::BTreeMap<u64, (u64, u64, u64)>,
-    p: u64,
-) -> Option<(u64, (u64, u64, u64))> {
-    r.range(..=p)
-        .next_back()
-        .filter(|(_, (end, ..))| p < *end)
-        .map(|(s, e)| (*s, *e))
+    ctx().ranges.remove(start);
 }
 
 /// `__range_owner`: the allocator that owns address `p`, as an `Option<&dyn Alloc>` at `out`
@@ -152,7 +179,7 @@ fn range_of(
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_range_owner")]
 pub(crate) unsafe extern "C" fn range_owner(p: u64, out: *mut usize) {
-    let owner = range_of(&ranges(), p).map_or([0, 0], |(_, (_, d, v))| [d, v]);
+    let owner = ctx().ranges.owner(p).unwrap_or([0, 0]);
     // SAFETY: as the caller says; the words were addresses, so they fit.
     unsafe {
         *out = owner[0] as usize;
@@ -166,8 +193,40 @@ pub(crate) unsafe extern "C" fn range_owner(p: u64, out: *mut usize) {
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_range_own")]
 pub(crate) extern "C" fn range_own(p: u64, data: u64, vtable: u64) {
-    let mut r = ranges();
-    if let Some((start, (end, ..))) = range_of(&r, p) {
-        r.insert(start, (end, data, vtable));
+    ctx().ranges.own(p, [data, vtable]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{range_add, range_owner, range_remove};
+
+    fn owner(p: u64) -> [usize; 2] {
+        let mut out = [0; 2];
+        // SAFETY: `out` has room for two words.
+        #[allow(unsafe_code)]
+        unsafe {
+            range_owner(p, out.as_mut_ptr());
+        }
+        out
+    }
+
+    /// Two runs of one process that hold the same address (the dangling one of an allocation of
+    /// no bytes, say) each find their own allocator there, whatever the other does with it.
+    #[test]
+    fn a_run_s_ranges_are_its_own() {
+        crate::begin_run();
+        range_add(8, 0, 1, 2);
+        std::thread::spawn(|| {
+            crate::begin_run();
+            assert_eq!(owner(8), [0, 0]);
+            range_add(8, 0, 3, 4);
+            assert_eq!(owner(8), [3, 4]);
+            range_remove(8);
+        })
+        .join()
+        .expect("the other run");
+        assert_eq!(owner(8), [1, 2]);
+        range_remove(8);
+        assert_eq!(owner(8), [0, 0]);
     }
 }

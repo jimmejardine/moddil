@@ -24,8 +24,8 @@ use crate::{Observer, Trapped};
 
 /// What a run's tasks share to be scheduled, under the run's lock: the scheduler (its tasks,
 /// scopes, channels and timers), the turns and the baton. What does not take part in scheduling
-/// has a lock of its own: the [`Report`], the OS ([`Ctx::os`]); and a task's stack of allocators
-/// is its own ([`TaskLocals`]).
+/// has a lock of its own: the [`Report`], the OS ([`Ctx::os`]), the ranges allocators own
+/// ([`Ctx::ranges`]); and a task's stack of allocators is its own ([`TaskLocals`]).
 pub(crate) struct State {
     pub(crate) trap: Option<Trapped>,
     pub(crate) sched: Scheduler,
@@ -76,6 +76,8 @@ pub(crate) struct Ctx {
     /// How many allocations are not yet freed, not counting those of `const` items' values:
     /// counted without the state's lock, by whichever thread allocates.
     pub(crate) live: AtomicI64,
+    /// The address ranges its allocators own (`alloc.claim.1`).
+    pub(crate) ranges: crate::allocs::Ranges,
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) turn: Condvar,
 }
@@ -345,6 +347,7 @@ fn new_ctx() -> Arc<Ctx> {
         os: std::sync::OnceLock::new(),
         turn: Condvar::new(),
         live: AtomicI64::new(0),
+        ranges: crate::allocs::Ranges::default(),
     })
 }
 
