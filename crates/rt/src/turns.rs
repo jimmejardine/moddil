@@ -17,6 +17,9 @@ pub(crate) struct Turns {
     running: Vec<usize>,
     /// Those given their turns since the baton last passed them on.
     fresh: Vec<usize>,
+    /// How many tasks are in a blocking call, holding no turn: while any is, the run is not
+    /// idle, as it may end what the others wait for.
+    calls: usize,
 }
 
 impl Turns {
@@ -26,6 +29,7 @@ impl Turns {
             slots: 1,
             running: vec![0],
             fresh: Vec::new(),
+            calls: 0,
         }
     }
 
@@ -50,14 +54,27 @@ impl Turns {
         self.running.first().copied()
     }
 
-    /// Whether no task runs.
+    /// Whether no task runs, nor is in a blocking call.
     pub(crate) fn idle(&self) -> bool {
-        self.running.is_empty()
+        self.running.is_empty() && self.calls == 0
     }
 
     /// Task `t` gives up its turn.
     pub(crate) fn give_up(&mut self, t: usize) {
         self.running.retain(|&r| r != t);
+    }
+
+    /// Task `t` begins a blocking call: it gives up its turn for its length.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub(crate) fn call(&mut self, t: usize) {
+        self.give_up(t);
+        self.calls += 1;
+    }
+
+    /// A blocking call has returned: its task is to wait for a turn.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub(crate) fn called(&mut self) {
+        self.calls -= 1;
     }
 
     /// Task `t` takes a turn: a scope's body, given its owner's.
@@ -78,7 +95,7 @@ impl Turns {
     pub(crate) fn hand_out(&mut self, sched: &mut Scheduler) -> bool {
         let mut given = false;
         while self.running.len() < self.slots {
-            let next = if self.running.is_empty() {
+            let next = if self.idle() {
                 sched.next_ready()
             } else {
                 sched.pop_ready()

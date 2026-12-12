@@ -10,6 +10,14 @@ Only C's ABI is declared (another string is E0222), and a C function has no body
 mod whose manifest lists the `ffi` capability declares them (E0232, **mod.caps.2**), and a call of
 one is allowed only inside an `unsafe` block (E0218): nothing checks what C does.
 
+**ffi.blocking.1** `#[blocking]` before a C function in an `extern "C"` block says its calls may
+block the thread they run on (a read of a file, a wait, a lock of C's): under the parallel
+runtime (**task.runtime.1**) the task calling it gives up its turn for the call's length and
+makes it on a thread of the runtime's for such calls, started as one is needed, so that its
+executor's threads run other tasks meanwhile; it then waits for a turn again, on its own
+executor. A task on an `affine` executor makes the call where it is, keeping its turn. Where tasks
+run one at a time, the call is made as any other. On anything else it is E0222.
+
 **ffi.types.1** A C function's, and an `#[export]` function's, parameters and result have **C's
 types** (E0222 otherwise): the sized numbers but the 128-bit ones and `f16` and `bf16` (`i8` as `int8_t`, … `f64` as
 `double`), `usize` and `isize` (`size_t` and `ptrdiff_t`), `int` (`int64_t`), `bool` (C's `bool`), and raw pointers (`*const T` as `const T *`,

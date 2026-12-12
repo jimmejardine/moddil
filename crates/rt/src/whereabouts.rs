@@ -62,6 +62,13 @@ impl Whereabouts {
         true
     }
 
+    /// The task has suspended on its worker to be queued on another executor, for a blocking
+    /// call, which its worker does: it holds no turn, so none is given it before the call has
+    /// returned (but in an aborted run, whose tasks go on only to end).
+    pub(crate) fn moved(&self) {
+        self.0.store(QUEUED, Ordering::Release);
+    }
+
     /// The task runs on without suspending, keeping its turn: a turn given it meanwhile is
     /// the one it has.
     pub(crate) fn runs_on(&self) {

@@ -63,6 +63,8 @@ mod workers {
         Wait,
         /// The run is over and the task runs no more of its code: its coroutine is left.
         Abandon,
+        /// It begins a blocking call, to make on a worker of these queues' executor.
+        Blocking(Arc<Queues>),
     }
 
     /// A task's coroutine, and what it keeps of its thread's state while it is not running.
@@ -348,6 +350,12 @@ mod workers {
                 CoroutineResult::Return(()) => spare(task.co.into_stack()),
                 // Left, not dropped: its stack holds frames that must not be unwound.
                 CoroutineResult::Yield(Pause::Abandon) => std::mem::forget(task),
+                CoroutineResult::Yield(Pause::Blocking(q)) => {
+                    // SAFETY: not yet filed: this worker alone touches the coroutine.
+                    unsafe { *slot.coro.get() = Coro::Suspended(task) };
+                    slot.at.moved();
+                    q.push(Arc::into_raw(slot.clone()) as usize);
+                }
                 CoroutineResult::Yield(Pause::Wait) => {
                     // SAFETY: not yet filed: this worker alone touches the coroutine.
                     unsafe { *slot.coro.get() = Coro::Suspended(task) };
@@ -464,6 +472,72 @@ mod workers {
         c.turn.notify_all();
     }
 
+    /// The executor of the run's blocking calls: its number, which no executor of the program's
+    /// has, and how many threads it may start (tokio's default).
+    const CALLS: i64 = i64::MIN;
+    const CALL_THREADS: usize = 512;
+
+    /// Task `me` begins a blocking call (`#[blocking]`, `ffi.blocking.1`): it gives up its turn,
+    /// and, on a worker, moves to a thread of the run's executor for blocking calls, started if
+    /// it needs one, so that its own executor's worker runs other tasks meanwhile. One on an
+    /// affine executor stays where it is, with its turn; the run's own task stays on its thread.
+    /// 0, or 1 if the run is aborted.
+    pub(crate) fn begin_call(c: &Arc<Ctx>, mut s: MutexGuard<'_, State>, me: usize) -> u8 {
+        if s.aborted {
+            return 1;
+        }
+        let affine = s
+            .sched
+            .executor_spec(s.sched.executor(me))
+            .is_some_and(|e| e.kind == 3);
+        if affine {
+            return 0;
+        }
+        s.turns.call(me);
+        let st = &mut *s;
+        st.turns.hand_out(&mut st.sched);
+        pass_on(c, st);
+        if !on_worker() {
+            return 0;
+        }
+        let over = s.baton.over.clone();
+        let q = s
+            .baton
+            .groups
+            .entry(CALLS)
+            .or_insert_with(|| {
+                let c = c.clone();
+                crate::executors::start_growing(CALLS, CALL_THREADS, &over, move |q| work(&c, q))
+            })
+            .queues
+            .clone();
+        drop(s);
+        pause(Pause::Blocking(q));
+        u8::from(resumed(c).is_err())
+    }
+
+    /// Task `me`'s blocking call has returned: it waits for a turn, which, on a worker, moves it
+    /// back to its own executor's. 0, or 1 if the run is aborted.
+    pub(crate) fn end_call(c: &Arc<Ctx>, mut s: MutexGuard<'_, State>, me: usize) -> u8 {
+        if s.turns.has(me) {
+            // On an affine executor: it kept its turn.
+            return 0;
+        }
+        s.turns.called();
+        s.sched.requeue(me);
+        let st = &mut *s;
+        st.turns.hand_out(&mut st.sched);
+        if !on_worker() {
+            return u8::from(wait_turn(c, s).is_err());
+        }
+        pass_on(c, &mut s);
+        drop(s);
+        // Given its turn already, or not yet: either way it is queued on its own executor once
+        // it has suspended here.
+        pause(Pause::Wait);
+        u8::from(resumed(c).is_err())
+    }
+
     /// At a safe point of an aborted run: a task on a worker runs no more of its code. The
     /// run's own task, on the thread that began the run, goes on to its next call of the
     /// runtime, which gives it the trapped status.
@@ -481,6 +555,7 @@ mod workers {
         for (_, g) in s.baton.groups.drain() {
             g.queues.wake_all();
             workers.extend(g.workers);
+            workers.extend(g.queues.grown());
         }
         workers
     }
@@ -599,6 +674,15 @@ mod jspi {
 
     /// At a safe point of an aborted run (WASM has none: its code checks for none).
     pub(crate) fn abandon() {}
+
+    /// WASM's one thread has no blocking calls to move: its runtime is never parallel.
+    pub(crate) fn begin_call(_: &Arc<Ctx>, _: MutexGuard<'_, State>, _: usize) -> u8 {
+        0
+    }
+
+    pub(crate) fn end_call(_: &Arc<Ctx>, _: MutexGuard<'_, State>, _: usize) -> u8 {
+        0
+    }
 
     /// WASM's one thread runs a task until it suspends.
     pub(crate) fn slice_over() -> bool {

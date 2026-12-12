@@ -434,3 +434,58 @@ fn a_trap_stops_a_spinning_task_in_parallel() {
         start.elapsed()
     );
 }
+
+/// Tasks in blocking C calls (`ffi.blocking.1`) give up their turns and leave their workers:
+/// four tasks each sleeping 300 ms in C, on a parallel runtime of two workers, sleep at once
+/// rather than two at a time.
+#[test]
+fn blocking_calls_leave_the_workers_free_in_parallel() {
+    let naps: String = (0..4)
+        .map(|k| {
+            format!(
+                "        s.spawn(|| {{\n            nap(300);\n            \
+                 tx.send({k}) ?! \"the receiver is here\";\n        }});\n"
+            )
+        })
+        .collect();
+    let text = format!(
+        "extern \"C\" {{\n    #[blocking]\n    fn Sleep(ms: u32);\n    #[blocking]\n    \
+         fn usleep(us: u32) -> i32;\n}}\n\nfn nap(ms: u32) {{\n    \
+         if const target.os == Os::Windows {{\n        unsafe(\"a C sleep\") {{\n            \
+         Sleep(ms);\n        }}\n    }} else {{\n        unsafe(\"a C sleep\") {{\n            \
+         usleep(ms * 1000);\n        }}\n    }}\n}}\n\ntest \"naps at once\" {{\n    \
+         let (tx, rx) = channel::<int>(4);\n    scope(|s| {{\n{naps}    }});\n    let mut sum = 0;\n    \
+         for _ in 0..4 {{\n        sum += rx.recv() ?! \"sent\";\n    }}\n    sum  // => 6\n}}\n"
+    );
+    let text = text.as_str();
+    let mut p = project(text);
+    p.mods[0].unsafe_ok = true;
+    p.mods[0].ffi_ok = true;
+    let db = moddil_interp::database();
+    let program = Program::of_project(&db, &p);
+    let diagnostics = moddil_interp::diagnostics(&db, program);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}\n{text}");
+    let options = moddil_native::Options {
+        parallel: true,
+        workers: Some(2),
+        ..Default::default()
+    };
+    // Each call compiles: one run's time taken from three's.
+    let timed = |n: usize| {
+        let start = std::time::Instant::now();
+        let runs = moddil_native::run_test_runs(&db, program, 0, &vec![options; n]);
+        for (k, (observed, r)) in runs.iter().enumerate() {
+            assert!(r.is_ok(), "run {k}: {r:?}");
+            let values: Vec<&str> = observed.iter().map(|(_, _, v)| v.as_str()).collect();
+            assert_eq!(values, ["6"], "run {k}");
+        }
+        start.elapsed()
+    };
+    let one = timed(1);
+    let each = timed(3).saturating_sub(one) / 2;
+    // Two naps at a time would take 0.6 s; four, 0.3 s.
+    assert!(
+        each < std::time::Duration::from_millis(500),
+        "four naps on two workers took {each:?}"
+    );
+}

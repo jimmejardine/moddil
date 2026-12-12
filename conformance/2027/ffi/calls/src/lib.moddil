@@ -1,5 +1,5 @@
 // covers: ffi.extern.1, ffi.types.1, ffi.repr.1, ffi.export.1, ffi.c.1, ffi.export.2, ffi.python.2
-// covers: ffi.types.2, ffi.core.2, ffi.native.2, type.fnptr.1, core.ptr.2
+// covers: ffi.types.2, ffi.core.2, ffi.native.2, type.fnptr.1, core.ptr.2, ffi.blocking.1
 // native
 
 extern "C" {
@@ -14,6 +14,10 @@ extern "C" {
     fn lldiv(numer: int, denom: int) -> LongDiv;
     fn getenv(name: *const u8) -> *const u8;
     fn strerror(code: i32) -> *const u8;
+    // C's `atoi` does not block; marked so, its calls go as any other's where tasks run one at
+    // a time, and on a thread of the parallel runtime's for blocking calls where they do not.
+    #[blocking]
+    fn atoi(s: *const u8) -> i32;
 }
 
 /// C's `div_t`: 8 bytes, given back in a register.
@@ -101,6 +105,25 @@ test "C strings, both ways" {
         why.len() > 0  // => true
         ;
     }
+}
+
+/// `text` as a number, by C's `atoi`, a `#[blocking]` C function.
+fn parsed(text: &str) -> i32 {
+    let s = core::ffi::c_string(text);
+    unsafe("a NUL-terminated string") {
+        atoi(core::ffi::ptr_of(s.as_slice()))
+    }
+}
+
+test "a #[blocking] C function's calls, from tasks" {
+    let (tx, rx) = channel::<i32>(2);
+    scope(|s| {
+        s.spawn(|| tx.send(parsed("40")) ?! "the receiver is here");
+        s.spawn(|| tx.send(parsed("2")) ?! "the receiver is here");
+    });
+    let a = rx.recv() ?! "sent";
+    let b = rx.recv() ?! "sent";
+    a + b  // => 42
 }
 
 /// C's layout: `a` at 0, then seven bytes of padding, then `b` at 8.

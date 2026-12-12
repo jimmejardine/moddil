@@ -63,7 +63,8 @@ derived code. The attribute takes no arguments.
 tasks in parallel does not preempt them, as it may other loops at their back-edges, so a hot
 path pays no check ([`specs/runtime.md`](../../specs/runtime.md)). What the function does is
 unchanged. The attribute takes no arguments. Besides these two, a function may have the wrappers
-below; other attributes on functions are not supported yet (I0001).
+below, and a C function `#[blocking]` (**ffi.blocking.1**); other attributes on functions are not
+supported yet (I0001).
 
 ## Wrappers
 

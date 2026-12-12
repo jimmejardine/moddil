@@ -50,6 +50,7 @@ impl Deferred {
     }
 
     /// Whether any value waits in a queue.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn waiting(&self) -> bool {
         self.waiting.load(Ordering::Acquire) != 0
     }

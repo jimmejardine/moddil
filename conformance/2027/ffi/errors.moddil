@@ -1,4 +1,5 @@
 // covers: mod.caps.2, ffi.extern.1, ffi.native.1, ffi.core.1, ffi.python.1, type.fnptr.1, ffi.export.3
+// covers: ffi.blocking.1
 
 // A single file has no capabilities, so it declares no C functions: that needs `ffi`.
 extern "C" {
@@ -8,6 +9,10 @@ extern "C" {
 // Only C's ABI is declared.
 extern "Rust" {  //~ E0222
 }
+
+// `#[blocking]` is for C functions: a Moddil function that blocks suspends instead.
+#[blocking]  //~ E0222
+fn waits() {}
 
 // `core::ffi` needs the `ffi` capability too.
 fn pointer() -> *const u8 {

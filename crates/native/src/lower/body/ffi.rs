@@ -11,13 +11,17 @@ use super::{Lower, PlaceRef, Val};
 use crate::backend::Target;
 use crate::layout::Shape;
 use crate::lower::abi::{clif_type, copy_bytes, scratch, signed};
+use moddil_rt::RtFn;
 
 impl<M: Target> Lower<'_, '_, '_, M> {
     /// A call of C function `f` (`ffi.extern.1`) with `args`, its result into `d`. An 8- or
-    /// 16-bit integer crosses widened to 32 bits, as C's callers pass them.
+    /// 16-bit integer crosses widened to 32 bits, as C's callers pass them. A `#[blocking]` one's
+    /// is between the runtime's `CallBegin` and `CallEnd` in a build for many threads, where the
+    /// parallel runtime may run it (`ffi.blocking.1`).
     pub(super) fn foreign(&mut self, f: u32, args: &[Operand], d: &PlaceRef) -> Result<(), String> {
         let id = self.c.foreign_fn(f)?;
         let sig = &self.c.items.fns[f as usize];
+        let blocking = sig.blocking && self.c.rt.preempt().is_some();
         let (params, ret): (Vec<Ty>, Ty) = (
             sig.params.iter().map(|p| p.ty.clone()).collect(),
             sig.ret.clone(),
@@ -66,9 +70,17 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 (false, _) => v,
             });
         }
+        if blocking {
+            let status = self.rt_call(RtFn::CallBegin, &[]).expect("a status");
+            self.passed_on(status)?;
+        }
         let fref = self.c.module.declare_func_in_func(id, self.b.func);
         let call = self.b.ins().call(fref, &vals);
         let results = self.b.inst_results(call).to_vec();
+        if blocking {
+            let status = self.rt_call(RtFn::CallEnd, &[]).expect("a status");
+            self.passed_on(status)?;
+        }
         if let (CType::Struct(l), Some(r)) = (&cret, rslot) {
             if let moddil_ffi::abi::Ret::Parts(parts) = moddil_ffi::abi::ret(on, l) {
                 for ((off, _), v) in parts.iter().zip(&results) {

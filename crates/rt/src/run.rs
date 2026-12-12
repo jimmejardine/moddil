@@ -470,6 +470,31 @@ pub(crate) extern "C" fn safe_point() {
     drop(baton::wait_turn(&c, s));
 }
 
+/// Before a call of a `#[blocking]` C function (`ffi.blocking.1`): under the parallel runtime,
+/// the running task gives up its turn for the call's length, and moves to a thread of the run's
+/// own for such calls. 0, or 1 if the run is aborted.
+#[unsafe(export_name = "moddil_rt_call_begin")]
+pub(crate) extern "C" fn call_begin() -> u8 {
+    if parallel() == 0 {
+        return 0;
+    }
+    let c = ctx();
+    let s = c.lock();
+    baton::begin_call(&c, s, me())
+}
+
+/// After the call: the task waits for a turn again, on its own executor. 0, or 1 if the run is
+/// aborted.
+#[unsafe(export_name = "moddil_rt_call_end")]
+pub(crate) extern "C" fn call_end() -> u8 {
+    if parallel() == 0 {
+        return 0;
+    }
+    let c = ctx();
+    let s = c.lock();
+    baton::end_call(&c, s, me())
+}
+
 /// How many runs are ending after a trap: while any is, the preemption word stays set, so that
 /// each of their running tasks stops at its next safe point.
 static ABORTING: AtomicUsize = AtomicUsize::new(0);
@@ -1143,6 +1168,7 @@ pub extern "C" fn drop_in(owner: i64, v: *mut u8, n: u64, drop: Option<DropFn>) 
 
 /// Drops what other tasks queued to the running task, which has just resumed: 0, or 1 once a
 /// trap in a destructor has ended the run.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn drain(c: &Ctx) -> u8 {
     if c.deferred.drain(me()) == 0 {
         return 0;

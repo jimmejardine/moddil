@@ -117,10 +117,11 @@ P41's tests). In stages, each a commit with P41's suite green:
    0.3-0.7 µs under `sim`.
 5. (Each executor's own workers are built, `crates/rt/src/executors.rs`: pinned to its cores,
    with the OS's priority, idle pools lending theirs; `[[exe]] cores` sets the default
-   executor's under `moddil run` and `test`.) Still: `[[exe]] cores` in a built executable,
-   which takes nothing from the manifest yet; `blocking` C functions
-   (a `#[blocking]` on an `extern` function) running on the `blocking` executor, which starts
-   all its threads now rather than growing on demand; priority inheritance (a task parked at a
+   executor's under `moddil run` and `test`; a `#[blocking]` C function's calls move to the
+   run's executor for blocking calls, whose threads start as they are needed.) Still: `[[exe]]
+   cores` in a built executable, which takes nothing from the manifest yet; a `blocking(&cpus)`
+   executor the program makes, for tasks spawned onto it, still starts all its threads at once;
+   priority inheritance (a task parked at a
    sync cell lending its executor's priority to the task holding it, which the cell would have
    to record).
 6. (A reactor a run, on `mio`, is built: `crates/os` waits in epoll, kqueue or IOCP, and under

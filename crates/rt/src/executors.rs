@@ -5,11 +5,13 @@
 //! idle pool's threads run another pool's tasks. A pinned executor's workers are each pinned to
 //! one of its cores (`core_affinity`), never lend, and may poll for work rather than sleep; each
 //! executor's workers have the OS's priority for its own (`thread-priority`). An executor that
-//! names a NUMA node and no cores has that node's ([`crate::numa`]).
+//! names a NUMA node and no cores has that node's ([`crate::numa`]). The run's executor for
+//! blocking calls ([`start_growing`]) starts its workers as its tasks need them.
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock, Weak};
+use std::thread::JoinHandle;
 
 use crossbeam_deque::{Injector, Steal, Stealer, Worker};
 use moddil_sched::Executor;
@@ -37,6 +39,22 @@ pub(crate) struct Queues {
     lenders: Arc<RwLock<Vec<Arc<Queues>>>>,
     /// Whether the run has ended, and its workers with it.
     over: Arc<AtomicBool>,
+    /// For an executor whose workers start as they are needed: how.
+    grow: Option<Grow>,
+}
+
+/// What a worker runs, with its executor's queues.
+type Work = Arc<dyn Fn(&Arc<Queues>) + Send + Sync>;
+
+/// How an executor starts a worker when a task is queued and none is asleep, up to `max`.
+struct Grow {
+    max: usize,
+    /// What a worker runs.
+    work: Work,
+    /// The executor's own queues, for its new workers.
+    me: Weak<Queues>,
+    /// The workers started, for the run's end to wait for.
+    started: Mutex<Vec<JoinHandle<()>>>,
 }
 
 thread_local! {
@@ -64,7 +82,9 @@ impl Queues {
         if !push_local(self.id, t) {
             self.shared.push(t);
         }
-        if !self.wake_one() && self.lends {
+        if !self.wake_one() && self.grow.is_some() {
+            self.start_one();
+        } else if self.lends {
             for q in self
                 .lenders
                 .read()
@@ -82,6 +102,11 @@ impl Queues {
     fn take(&self, local: &Worker<usize>, own: bool) -> Steal<usize> {
         if own && let Some(t) = local.pop() {
             return Steal::Success(t);
+        }
+        // A worker for blocking calls takes one task: those it took with it would wait for its
+        // call to return.
+        if self.grow.is_some() {
+            return self.shared.steal();
         }
         let mut s = self.shared.steal_batch_and_pop(local);
         for w in &self.stealers {
@@ -124,6 +149,42 @@ impl Queues {
     /// Wakes one of its workers asleep: whether one was.
     fn wake_one(&self) -> bool {
         self.asleep.wake_one()
+    }
+
+    /// Starts a worker of an executor that grows, if it has fewer than its most: one that has
+    /// started may be about to look for a task, so the task queued may find one more worker
+    /// than it needed, which sleeps.
+    fn start_one(&self) {
+        let Some(g) = &self.grow else { return };
+        let mut started = g
+            .started
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(q) = g.me.upgrade() else { return };
+        if started.len() >= g.max || self.over.load(Ordering::Acquire) {
+            return;
+        }
+        let (id, work) = (self.id, g.work.clone());
+        let w = std::thread::Builder::new()
+            .name("moddil-blocking".to_string())
+            .spawn(move || {
+                LOCAL.with(|l| *l.borrow_mut() = Some((id, Worker::new_fifo())));
+                work(&q);
+            })
+            .expect("a worker thread");
+        started.push(w);
+    }
+
+    /// The workers it started as they were needed, for the run's end to wait for.
+    pub(crate) fn grown(&self) -> Vec<JoinHandle<()>> {
+        self.grow.as_ref().map_or_else(Vec::new, |g| {
+            std::mem::take(
+                &mut *g
+                    .started
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            )
+        })
     }
 
     /// Wakes every worker asleep: the run has ended.
@@ -172,7 +233,7 @@ impl Queues {
 /// An executor's workers and queues, for a run.
 pub(crate) struct Group {
     pub(crate) queues: Arc<Queues>,
-    pub(crate) workers: Vec<std::thread::JoinHandle<()>>,
+    pub(crate) workers: Vec<JoinHandle<()>>,
 }
 
 /// How many workers executor `e` has: one a core it names, or `n` for the default one (no
@@ -220,6 +281,7 @@ pub(crate) fn start(
         lends,
         lenders: lenders.clone(),
         over: over.clone(),
+        grow: None,
     });
     if lends {
         lenders
@@ -253,6 +315,38 @@ pub(crate) fn start(
         workers.push(w);
     }
     Group { queues, workers }
+}
+
+/// Starts executor `id`, for blocking calls: no worker yet, one started as a task is queued and
+/// none is asleep, up to `max`, each running `work` with the queues. They take only from its
+/// shared queue: a task in a blocking call holds its worker until the call returns.
+pub(crate) fn start_growing(
+    id: i64,
+    max: usize,
+    over: &Arc<AtomicBool>,
+    work: impl Fn(&Arc<Queues>) + Send + Sync + 'static,
+) -> Group {
+    let work: Work = Arc::new(work);
+    let queues = Arc::new_cyclic(|me| Queues {
+        id,
+        shared: Injector::new(),
+        stealers: Vec::new(),
+        asleep: Sleepers::default(),
+        busy_poll: false,
+        lends: false,
+        lenders: Arc::default(),
+        over: over.clone(),
+        grow: Some(Grow {
+            max,
+            work,
+            me: me.clone(),
+            started: Mutex::default(),
+        }),
+    });
+    Group {
+        queues,
+        workers: Vec::new(),
+    }
 }
 
 /// Gives this thread the OS's priority for executor priority `p` (0 low to 3 real-time): what

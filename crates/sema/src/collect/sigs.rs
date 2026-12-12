@@ -116,6 +116,15 @@ impl Collector<'_> {
                 control: 0,
             },
         };
+        if let Some(at) = attrs.blocking_at
+            && !foreign
+        {
+            ds.push(Diagnostic::error(
+                Code::E0222,
+                at,
+                "`#[blocking]` is for a C function, in an `extern \"C\"` block",
+            ));
+        }
         if let Some(at) = attrs.kernel_at {
             // `core::gpu::Tile`, by its struct (`gpu.tile.1`): not anything named `Tile`.
             let tile_adt = self
@@ -180,6 +189,7 @@ impl Collector<'_> {
             select_part: None,
             kernel: attrs.kernel_at.is_some(),
             foreign,
+            blocking: foreign && attrs.blocking_at.is_some(),
             export: attrs.export,
             export_status: attrs.export_status,
             export_on_trap: attrs.on_trap,
@@ -634,6 +644,8 @@ struct FnAttrs {
     selectable_at: Option<TextRange>,
     /// Where `#[kernel]` is written (`gpu.kernel.1`).
     kernel_at: Option<TextRange>,
+    /// Where `#[blocking]` is written (`ffi.blocking.1`).
+    blocking_at: Option<TextRange>,
     /// `#[export]` or `#[export(status)]`, for C.
     export: bool,
     export_status: bool,
@@ -662,6 +674,8 @@ fn fn_attrs(node: &SyntaxNode, src: Src, ds: &mut Vec<Diagnostic>) -> FnAttrs {
             a.selectable_at = Some(at);
         } else if path == ["kernel"] && input.is_none() {
             a.kernel_at = Some(at);
+        } else if path == ["blocking"] && input.is_none() {
+            a.blocking_at = Some(at);
         } else if path == ["export"] && src.is_file() {
             let how = input
                 .as_ref()
