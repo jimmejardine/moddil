@@ -63,7 +63,9 @@ pub fn arrivals(conn: int) -> Receiver<int>;
 #[intrinsic]
 pub fn take(conn: int, out: &mut [u8]) -> int;
 
-// Sends `bytes` on connection `conn`: whether it could.
+// Sends `bytes` on connection `conn`, without waiting for it to take them: what it cannot take
+// yet goes later, in order, and before the connection closes or the run ends. Whether it could:
+// false once the connection is closed or has failed.
 #[intrinsic]
 pub fn send(conn: int, bytes: &[u8]) -> bool;
 

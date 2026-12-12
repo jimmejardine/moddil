@@ -7,6 +7,11 @@
 //! timer at most: in the OS's own wait for readiness (`mio`: epoll, kqueue, IOCP), which a signal
 //! wakes. Handles are numbers, so nothing here knows a program's values; bytes are copied into
 //! and out of the program's buffers.
+//!
+//! A write never waits for its socket: what the socket cannot take yet waits in the connection,
+//! which is then watched for room, and each poll writes on what has room, as a reactor's does
+//! while tasks run. A connection closed with bytes still to write is closed once they are, and
+//! the OS dropped at the run's end writes what is left, for [`FLUSH_AT_END`] at most.
 
 use std::collections::VecDeque;
 use std::io::{ErrorKind, Read, Write};
@@ -47,9 +52,70 @@ struct Conn {
     stream: TcpStream,
     /// What arrived and was not taken yet.
     buf: VecDeque<u8>,
+    /// What was written and the socket has not taken yet, in order.
+    out: VecDeque<u8>,
+    /// Whether the socket is watched for room as well as for bytes: while `out` is not empty.
+    for_room: bool,
+    /// Why the socket took no more, once it has failed: the next write's error.
+    failed: Option<String>,
+    /// Closed by the program with bytes still to write: closed once they are.
+    closing: bool,
     /// Whether the program waits for its bytes.
     watched: bool,
     ended: bool,
+}
+
+/// How long the OS dropped at a run's end waits, at most, for its connections to take what was
+/// written to them.
+pub const FLUSH_AT_END: Duration = Duration::from_secs(10);
+
+impl Conn {
+    /// Writes what waits in `out` until the socket has no room: false if it failed.
+    fn flush(&mut self) -> bool {
+        while !self.out.is_empty() {
+            let (front, _) = self.out.as_slices();
+            match self.stream.write(front) {
+                Ok(0) => return self.fail("the connection takes no more".to_string()),
+                Ok(n) => {
+                    self.out.drain(..n);
+                }
+                Err(e) if e.kind() == ErrorKind::WouldBlock => return true,
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(e) => return self.fail(e.to_string()),
+            }
+        }
+        true
+    }
+
+    fn fail(&mut self, why: String) -> bool {
+        self.out.clear();
+        self.failed = Some(why);
+        false
+    }
+
+    /// Watches the socket for room while bytes wait to be written, and not once none do.
+    fn watch_room(&mut self, registry: &mio::Registry, id: usize) {
+        let want = !self.out.is_empty();
+        if want != self.for_room {
+            let interest = if want {
+                Interest::READABLE | Interest::WRITABLE
+            } else {
+                Interest::READABLE
+            };
+            if registry
+                .reregister(&mut self.stream, Token(id), interest)
+                .is_ok()
+            {
+                self.for_room = want;
+            }
+        }
+    }
+
+    /// Shuts the socket and leaves the registry.
+    fn shut(&mut self, registry: &mio::Registry) {
+        let _ = self.stream.shutdown(std::net::Shutdown::Both);
+        let _ = registry.deregister(&mut self.stream);
+    }
 }
 
 /// What wakes a wait for readiness: a signal came.
@@ -176,6 +242,10 @@ impl Os {
         Ok(self.add(Handle::Conn(Conn {
             stream,
             buf: VecDeque::new(),
+            out: VecDeque::new(),
+            for_room: false,
+            failed: None,
+            closing: false,
             watched: false,
             ended: false,
         })))
@@ -236,34 +306,40 @@ impl Os {
         n
     }
 
-    /// Sends `bytes` on connection `conn`, all of them.
+    /// Sends `bytes` on connection `conn`, all of them, without waiting: what its socket cannot
+    /// take yet waits in the connection, after what waited before, for a poll to write.
     ///
     /// # Errors
-    /// Why they cannot be sent.
+    /// Why they cannot be sent: the connection is closed, or an earlier write failed.
     pub fn write(&mut self, conn: usize, bytes: &[u8]) -> Result<(), String> {
         let Some(Handle::Conn(c)) = self.handles.get_mut(conn) else {
             return Err("not a connection".to_string());
         };
-        // The socket does not block: what it cannot take yet, it is given again.
-        let mut rest = bytes;
-        while !rest.is_empty() {
-            match c.stream.write(rest) {
-                Ok(0) => return Err("the connection takes no more".to_string()),
-                Ok(n) => rest = &rest[n..],
-                Err(e) if e.kind() == ErrorKind::WouldBlock => std::thread::yield_now(),
-                Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                Err(e) => return Err(e.to_string()),
-            }
+        if c.closing {
+            return Err("the connection is closed".to_string());
         }
-        c.stream.flush().map_err(|e| e.to_string())
+        if let Some(why) = &c.failed {
+            return Err(why.clone());
+        }
+        c.out.extend(bytes);
+        if !c.flush() {
+            return Err(c.failed.clone().unwrap_or_default());
+        }
+        c.watch_room(&self.registry, conn);
+        Ok(())
     }
 
-    /// Closes listener or connection `id`.
+    /// Closes listener or connection `id`; a connection with bytes still to write, once a poll
+    /// has written them.
     pub fn close(&mut self, id: usize) {
         match self.handles.get_mut(id) {
             Some(Handle::Conn(c)) => {
-                let _ = c.stream.shutdown(std::net::Shutdown::Both);
-                let _ = self.registry.deregister(&mut c.stream);
+                c.watched = false;
+                if c.flush() && !c.out.is_empty() {
+                    c.closing = true;
+                    return;
+                }
+                c.shut(&self.registry);
             }
             Some(Handle::Listener { socket, .. }) => {
                 let _ = self.registry.deregister(socket);
@@ -273,6 +349,27 @@ impl Os {
         if let Some(h) = self.handles.get_mut(id) {
             *h = Handle::Closed;
         }
+    }
+
+    /// Writes what waits in the connections, as far as their sockets have room; closes those
+    /// closed meanwhile that have none left. Whether any still has bytes to write.
+    fn flush(&mut self) -> bool {
+        let mut left = false;
+        for (id, h) in self.handles.iter_mut().enumerate() {
+            let Handle::Conn(c) = h else { continue };
+            if c.out.is_empty() {
+                continue;
+            }
+            c.flush();
+            if c.closing && c.out.is_empty() {
+                c.shut(&self.registry);
+                *h = Handle::Closed;
+                continue;
+            }
+            c.watch_room(&self.registry, id);
+            left |= !c.out.is_empty();
+        }
+        left
     }
 
     /// Whether anything watched could still bring an event.
@@ -300,6 +397,7 @@ impl Os {
     }
 
     fn events(&mut self) -> Vec<Event> {
+        self.flush();
         let mut out = Vec::new();
         if let Some(rx) = &self.signals {
             while let Ok(s) = rx.try_recv() {
@@ -357,6 +455,17 @@ impl Os {
     }
 }
 
+impl Drop for Os {
+    /// Writes what waits in the connections, for [`FLUSH_AT_END`] at most: a program that sent
+    /// bytes and ended has them sent.
+    fn drop(&mut self) {
+        let end = std::time::Instant::now() + FLUSH_AT_END;
+        while self.flush() && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
 /// The system's real time, in nanoseconds since 1970-01-01T00:00:00 UTC; before it, negative.
 pub fn wall_clock() -> i64 {
     match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
@@ -391,4 +500,95 @@ pub fn write_stderr(text: &str) {
     let mut e = std::io::stderr();
     let _ = e.write_all(text.as_bytes());
     let _ = e.flush();
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Read;
+    use std::net::TcpListener;
+    use std::time::{Duration, Instant};
+
+    use super::Os;
+
+    /// More than a socket's buffers take, so a write cannot all go at once.
+    const BIG: usize = 32 << 20;
+
+    fn bytes() -> Vec<u8> {
+        (0..BIG).map(|i| (i * 7 % 251) as u8).collect()
+    }
+
+    /// An OS with a connection to a peer of the test's own, which reads nothing yet.
+    fn connected() -> (Os, usize, std::net::TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut os = Os::new(Vec::new());
+        let conn = os.connect("127.0.0.1", port).unwrap();
+        let (peer, _) = listener.accept().unwrap();
+        (os, conn, peer)
+    }
+
+    /// The peer reads to the connection's end, on a thread of its own.
+    fn read_all(mut peer: std::net::TcpStream) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut got = Vec::new();
+            peer.read_to_end(&mut got).unwrap();
+            got
+        })
+    }
+
+    /// Chunk `k` of a stream: 1 MiB, each chunk's bytes its own.
+    fn chunk(k: usize) -> Vec<u8> {
+        (0..1 << 20).map(|i| ((i + k * 13) % 251) as u8).collect()
+    }
+
+    #[test]
+    fn a_write_the_socket_cannot_take_waits_for_polls_to_write_it() {
+        let (mut os, conn, peer) = connected();
+        // Written until the socket has no room, with the peer reading nothing.
+        let began = Instant::now();
+        let mut chunks = 0;
+        while !os.flush() {
+            assert!(chunks < 1024, "the socket took 1 GiB");
+            os.write(conn, &chunk(chunks)).unwrap();
+            chunks += 1;
+        }
+        os.write(conn, b"end").unwrap();
+        assert!(
+            began.elapsed() < Duration::from_secs(5),
+            "the writes waited for the peer"
+        );
+        let reader = read_all(peer);
+        while os.flush() {
+            os.poll(Some(Duration::from_millis(10)));
+        }
+        os.close(conn);
+        let got = reader.join().unwrap();
+        assert_eq!(got.len(), (chunks << 20) + 3);
+        for (k, part) in got.chunks(1 << 20).take(chunks).enumerate() {
+            assert!(part == chunk(k), "chunk {k} arrived changed");
+        }
+        assert_eq!(&got[chunks << 20..], b"end");
+    }
+
+    #[test]
+    fn a_connection_closed_with_bytes_left_sends_them_first() {
+        let (mut os, conn, peer) = connected();
+        os.write(conn, &bytes()).unwrap();
+        os.close(conn);
+        assert!(os.write(conn, b"more").is_err());
+        let reader = read_all(peer);
+        while os.flush() {
+            os.poll(Some(Duration::from_millis(10)));
+        }
+        assert_eq!(reader.join().unwrap().len(), BIG);
+    }
+
+    #[test]
+    fn the_os_dropped_sends_what_is_left() {
+        let (mut os, conn, peer) = connected();
+        os.write(conn, &bytes()).unwrap();
+        let reader = read_all(peer);
+        drop(os);
+        assert_eq!(reader.join().unwrap().len(), BIG);
+    }
 }

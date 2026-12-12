@@ -14,7 +14,9 @@ task tree as text (`task_tree_len`, `task_tree_copy`: a line for each task not e
 waits for). Handles are
 numbers, and what the OS brings arrives on channels, so `select` waits on it: a listener's
 connections on `incoming`, how many bytes a connection has received on `arrivals`, which `take`
-then copies into a buffer, and once it ends, `arrivals` has no sender. A run of `main` has the OS,
+then copies into a buffer, and once it ends, `arrivals` has no sender. `send` never waits for
+the connection: what it cannot take yet goes later, in order, before a `close` takes effect and
+before the run ends. A run of `main` has the OS,
 and its time is the wall clock's (**task.timer.1**): when no task is ready, the run waits for the
 OS until the next timer.
 
