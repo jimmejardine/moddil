@@ -377,10 +377,10 @@ statements and around items (chunks of code on or off), and as a type outside a 
 - per-target types (`if const target.arch == … { u32 } else { u64 }` as a type), whose users
   must then be checked once for each target.
 
-**P103. The linker's untested corners** (`crates/moddil/src/link.rs`, `tests/cli.rs`; S).
-`ar`'s script does not quote its paths, so a path with a space or a `+` breaks a static library
-on Linux; and the CLI's release test skips whenever the error names `rust-lld`, which hides a
-failing `rustc` too.
+**P103. A time limit for a test** (`crates/moddil` `test.rs`, the three runners; M). No
+runner has one: a test that hangs hangs `moddil test` natively, in the interpreter and as
+WebAssembly alike (deadlocks are found; a loop is not). A `--timeout` that each runner keeps
+the same way, a test over it reported as such, and the rest still run.
 
 **P104. The prelude's base, once a machine** (`crates/sema` `collect/`, `crates/syntax`; L, a
 decision first). A process parses the prelude and collects its items once (`Base`), which a
@@ -390,51 +390,32 @@ tests. Sharing it across processes needs a form of the base that can be stored a
 clone of the base (about 3 ms): sharing its parts instead means the tree's fields are read
 through accessors.
 
-**P105. Zero-size allocations have no address of their own** (`reference/2027/alloc.md`, the
-prelude's `alloc`, `crates/rt`; M, a decision first). An empty buffer asks its allocator for
-0 bytes and `System` answers the same dangling address each time, while the record of which
-allocator owns an allocation is keyed by address: two empty `Vec`s under one counting
-allocator, the inner dropped, then a push to the outer, count `(2, 1)` natively and as
-WebAssembly where the interpreter counts `(3, 3)`, against `alloc.keep.1`. Either an empty
-buffer asks for at least a byte, or it asks for nothing and its first growth takes the
-allocator in scope, or allocators give distinct addresses for size 0; the reference says which.
+**P105. Two impls on a bare type parameter always overlap** (`crates/sema/src/validate/impls.rs`
+`overlap`; M). Each bound is tried alone against an unbound variable and only a "no" rules an
+overlap out, so `impl<T: Wet + Default> Made for T` and `impl<T: Dry + Default> Made for T` are
+E0406 even when no type is both `Wet` and `Dry` (or, as here, nothing is `Dry`), where
+`item.impl.coherence.1` says an impl applies only where its bounds hold. Either the check
+proves a pair of bounds disjoint or the rule says a blanket impl excludes every other.
 
 **P106. What the tidy of the crates left** (each its own S or M):
-- a linear value in an array cannot be consumed: a pattern that takes the element apart is
-  E0315, and an unconsumed `[Txn; 2]` parameter's E0318 is at line 1, column 1 (`mir/src/linear.rs`
-  `dropped`); for a `let [Name { text: a }, Name { text: b }] = names;` E0315 and E0303 span
-  the whole function (a decision first: how an element is taken);
-- on AArch64 the JIT takes a symbol's address with `adrp`, which `cranelift-jit` resolves
-  within 4 GiB or panics; x86-64 is position independent and cannot (`native/src/jit.rs`): one
-  reserved arena for a module's memory, tested on a macOS host;
-- `crates/gpu/src/function/place.rs` types a place over its own type table, a third copy of
-  `Body::prefix_ty`'s walk;
+- the AArch64 arena (`crates/native/src/arena.rs`) has not run on an AArch64 host, nor on Linux
+  or macOS at all; and `moddil-ffi`'s own JIT module keeps its memory for the process's life;
 - "a database, a program and no diagnostics" is written in the unit tests of sema, mir, interp,
   native and wasm: a crate holding it would link sema twice into its own tests;
-- a WebAssembly run has no time limit: a program that hangs hangs the runner
-  (`crates/wasm/src/run.rs`);
-- in the mods: `net::http` and `remote` each wrap `int::from_str` to refuse a sign (the prelude
-  has no parse of digits only); `crypto::hex` has its own digit loop; `HashMap`'s and
-  `HashSet`'s `Debug` in `core::collections` cannot use `collections`' `debug_entries`; a
-  blanket `impl<M: Map<K, V> + Default> FromArrayLiteral<(K, V)> for M` is refused (E0406), so
-  each map writes its own; the generic SHA-2 state made `mods/crypto/tests` slower in the
-  interpreter (2.5 s to 3.9 s);
-- `__prelude::` and `__deps::` (the paths generated code names the prelude and a dependency
-  by) can be written in a program, as `__Invariant` can: nothing reserves the names that start
-  `__`; and a mod with a dependency of its own named `core` has no path to the built-in `core`;
-- as WebAssembly, a frame the stack has no room for stops the engine when it is an entry's own
-  or a task's first (there is no call to report it at), and a C-convention function that
-  returns a `u8` would return the overflow's status as its value (`crates/wasm/src/clif.rs`:
-  "returns a status" is read off the first return's type);
-- a diagnostic in a tagged literal's hidden items is reported in the mod's first file, not the
-  literal's (`collect/tags.rs`);
-- `ItemTree::lang` finds a well-known item of the prelude by a string, checked only in debug
-  builds: typed keys, once the base's ids can be constants;
-- speed, each a decision: the Windows process heap is about a quarter of a cold check (another
-  global allocator for `moddil`); a WebAssembly test's values are read out of the module's
-  memory by the host's pages (`moddil-show` in the runtime would make every run one exchange,
-  and the shipped runtime larger); `Scope` and `FnSig` hold an impl's generics by value, cloned
-  for each method.
+- a program can still name the prelude's `__` items (`__Invariant` as a bound, `__raw_free`,
+  `__park` outside `unsafe`): `names.reserved.1` covers declaring only, because the mods'
+  runtimes call `__park`, `__unpark`, `Executor::__new` and `Runtime::__parallel` (names of
+  their own or a gate first); E0114 does not see names in doc examples, shorthand field
+  patterns or labels;
+- native cannot compile a zero-length array (`lower/body/place.rs`, "the address of a value
+  kept in a register"), so it skips `arrays/repeat-clone`; E0318 for a linear temporary or a
+  local at the end of its scope is still at the function's line;
+- `moddil fmt` would lay out `reference/2027/core/collections.moddil` otherwise, and the `fmt`
+  step does not check `reference/2027/core/`;
+- a mod's function may leave its errors to be inferred where the prelude's must declare them
+  (`with fail`): one rule for both;
+- speed: `mimalloc` as `moddil`'s allocator makes `moddil test` 19–28% faster and a cold check
+  8–19%, with no change to the whole test step (a decision: one C dependency).
 
 ## Known limits, with no package yet
 - ThreadSanitizer cannot follow tasks yet: on coroutines' stacks it crashes in
