@@ -160,17 +160,17 @@ impl<'a> Types<'a> {
         }
     }
 
-    /// Field `k` of a value of type `t` (of its variant `variant`, if a place has said which):
-    /// which member of the naga struct it is, and its type. An enum's members are its tag, then
-    /// every variant's fields.
-    pub(crate) fn field(&self, t: &Ty, variant: Option<u32>, k: u32) -> Option<(u32, Ty)> {
+    /// Which member of the naga struct field `k` of a value of type `t` is (of its variant
+    /// `variant`, if a place has said which): an enum's members are its tag, then every
+    /// variant's fields.
+    pub(crate) fn member(&self, t: &Ty, variant: Option<u32>, k: u32) -> Option<u32> {
         let plain = self.plain(t);
         match (variant, self.variants(&plain)) {
             (Some(v), Some(vs)) => {
                 let before: usize = vs[..v as usize].iter().map(Vec::len).sum();
-                Some((1 + before as u32 + k, vs[v as usize][k as usize].clone()))
+                Some(1 + before as u32 + k)
             }
-            _ => self.fields(&plain).map(|fs| (k, fs[k as usize].clone())),
+            _ => self.fields(&plain).map(|_| k),
         }
     }
 

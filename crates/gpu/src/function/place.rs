@@ -9,41 +9,15 @@ use super::FnLowering;
 use crate::types::{SLICE_DATA, SLICE_LEN, SLICE_START};
 
 impl FnLowering<'_, '_, '_> {
-    /// The type `t` of a place, after projection `proj` (`variant` the downcast before).
-    pub(super) fn step_ty(&self, t: Ty, proj: &Projection, variant: &mut Option<u32>) -> Ty {
-        match proj {
-            Projection::Deref => match t {
-                Ty::Ref(_, inner) => (*inner).clone(),
-                t => t,
-            },
-            Projection::Downcast(v) => {
-                *variant = Some(*v);
-                t
-            }
-            Projection::Field(k) => self
-                .l
-                .types
-                .field(&t, variant.take(), *k)
-                .map_or(Ty::Error, |(_, ft)| ft),
-            Projection::Index(_) => match self.l.types.plain(&t) {
-                Ty::Array(e, _) | Ty::Slice(e) => (*e).clone(),
-                _ => Ty::Error,
-            },
-            Projection::Subslice(..) => match self.l.types.plain(&t) {
-                Ty::Array(e, _) | Ty::Slice(e) => Ty::Slice(e),
-                _ => Ty::Error,
-            },
-        }
+    /// The type of the part of `place` before its projection `upto`, as the MIR types it
+    /// ([`moddil_mir::Body::prefix_ty`]), with this instance's type arguments.
+    pub(super) fn prefix_ty(&self, place: &Place, upto: usize) -> Ty {
+        self.concrete(&self.body.prefix_ty(self.l.items, place, upto))
     }
 
     /// The type of `place`.
     fn place_ty(&self, place: &Place) -> Ty {
-        let mut t = self.local_ty(place.local.index());
-        let mut variant = None;
-        for proj in &place.projection {
-            t = self.step_ty(t, proj, &mut variant);
-        }
-        t
+        self.prefix_ty(place, place.projection.len())
     }
 
     /// The type of `op`.
@@ -69,58 +43,52 @@ impl FnLowering<'_, '_, '_> {
             return Ok(None);
         }
         let mut p = self.var(i);
-        let mut t = self.local_ty(i);
+        // The variant a downcast says the next field is of.
         let mut variant = None;
-        for proj in &place.projection {
+        for (k, proj) in place.projection.iter().enumerate() {
             match proj {
-                Projection::Deref | Projection::Downcast(_) => {
-                    t = self.step_ty(t, proj, &mut variant);
-                }
-                Projection::Field(k) => {
-                    let (index, ft) = self
+                Projection::Deref => {}
+                Projection::Downcast(v) => variant = Some(*v),
+                Projection::Field(f) => {
+                    let t = self.prefix_ty(place, k);
+                    let index = self
                         .l
                         .types
-                        .field(&t, variant.take(), *k)
+                        .member(&t, variant.take(), *f)
                         .ok_or_else(|| format!("a field of `{}`", self.l.types.plain(&t)))?;
                     p = self.w.member(p, index);
-                    t = ft;
                 }
-                Projection::Index(l) => (p, t) = self.element(p, &t, *l)?,
+                Projection::Index(l) => p = self.element(p, &self.prefix_ty(place, k), *l)?,
                 Projection::Subslice(..) => {
                     return Err("a part of an array, other than borrowed, in a kernel".to_string());
                 }
             }
         }
-        Ok(Some((p, t)))
+        Ok(Some((p, self.place_ty(place))))
     }
 
     /// A pointer to the element at index `index` (a local) of the array or slice of type `t`
-    /// that `p` points to, and its type: of the array, or of the slice's array, past where the
-    /// slice starts.
+    /// that `p` points to: of the array, or of the slice's array, past where the slice starts.
     fn element(
         &mut self,
         p: Handle<Expression>,
         t: &Ty,
         index: Local,
-    ) -> Result<(Handle<Expression>, Ty), String> {
+    ) -> Result<Handle<Expression>, String> {
         let ip = self.var(index.index());
         let wide = self.w.load(ip);
         let index = self.w.wide_i32(wide);
         match self.l.types.plain(t) {
-            Ty::Array(e, _) => {
-                let p = self.w.emit(Expression::Access { base: p, index });
-                Ok((p, (*e).clone()))
-            }
-            Ty::Slice(e) => {
+            Ty::Array(..) => Ok(self.w.emit(Expression::Access { base: p, index })),
+            Ty::Slice(_) => {
                 let data = self.w.member(p, SLICE_DATA);
                 let sp = self.w.member(p, SLICE_START);
                 let start = self.w.load(sp);
                 let at = self.w.bin(BinaryOperator::Add, start, index);
-                let p = self.w.emit(Expression::Access {
+                Ok(self.w.emit(Expression::Access {
                     base: data,
                     index: at,
-                });
-                Ok((p, (*e).clone()))
+                }))
             }
             other => Err(format!("indexing a `{other}` in a kernel")),
         }

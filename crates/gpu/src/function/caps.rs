@@ -53,22 +53,21 @@ impl FnLowering<'_, '_, '_> {
         self.place_cap(p, &self.caps)
     }
 
-    /// As [`Self::cap_of`], given the capacities `caps` of the locals found so far.
+    /// As [`Self::cap_of`], given the capacities `caps` of the locals found so far: the place's
+    /// local's, or the length of the last array the place goes into, by a field or an index.
     fn place_cap(&self, p: &Place, caps: &[Option<u32>]) -> Option<u32> {
-        let i = p.local.index();
-        let mut t = self.local_ty(i);
-        let mut cap = caps[i].or_else(|| array_len(&self.l.types.plain(&t)));
-        let mut variant = None;
-        for proj in &p.projection {
-            t = self.step_ty(t, proj, &mut variant);
-            match proj {
-                Projection::Field(_) | Projection::Index(_) => {
-                    cap = array_len(&self.l.types.plain(&t));
-                }
-                Projection::Deref | Projection::Downcast(_) | Projection::Subslice(..) => {}
+        let types = &self.l.types;
+        let inner = p
+            .projection
+            .iter()
+            .rposition(|proj| matches!(proj, Projection::Field(_) | Projection::Index(_)));
+        match inner {
+            Some(k) => array_len(&types.plain(&self.prefix_ty(p, k + 1))),
+            None => {
+                let i = p.local.index();
+                caps[i].or_else(|| array_len(&types.plain(&self.local_ty(i))))
             }
         }
-        cap
     }
 }
 
