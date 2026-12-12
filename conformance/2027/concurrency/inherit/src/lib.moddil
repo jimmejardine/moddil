@@ -1,0 +1,34 @@
+// covers: task.park.2, task.executor.1
+
+use runtime::cpus::{Cpus, Priority, pool};
+use sync::Mutex;
+
+// A low task takes the lock; a high one then waits for it, while a task of the default
+// executor's normal priority is ready too. The low task, lent the high one's priority, runs first
+// and lets the lock go, the high one next, and the normal one last: not the normal one first,
+// with the high one waiting for both.
+test "a task holding a lock a more urgent task waits for runs before less urgent ones" {
+    let cpus = Cpus::simulated();
+    let low = pool(&cpus, cores: 0..1, priority: Priority::Low);
+    let high = pool(&cpus, cores: 1..2, priority: Priority::High);
+    let m = Mutex::new(0);
+    let (held, is_held) = channel::<int>(1);
+    let (tx, rx) = channel::<int>(4);
+    scope(|s| {
+        s.spawn(|| {
+            let g = m.lock();
+            held.send(0) ?! "the receiver is here";
+            yield_now();
+            tx.send(1) ?! "the receiver is here";
+            drop(g);
+        }, on: low);
+        is_held.recv();
+        s.spawn(|| {
+            let g = m.lock();
+            tx.send(3) ?! "the receiver is here";
+            drop(g);
+        }, on: high);
+        s.spawn(|| tx.send(2) ?! "the receiver is here");
+    });
+    (rx.recv(), rx.recv(), rx.recv())  // => (Some(1), Some(3), Some(2)) (in parallel, in any order)
+}

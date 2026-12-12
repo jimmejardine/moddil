@@ -43,6 +43,8 @@ pub(super) enum Pending {
         at: Value,
         key: u64,
         expected: i64,
+        /// The task holding the cell, as the parking task read it (`task.park.2`).
+        holder: i64,
         parked: bool,
     },
 }
@@ -265,6 +267,7 @@ impl Machine<'_> {
                 at: values[0].clone(),
                 key: park_key(&values[0]),
                 expected: values[1].as_int(),
+                holder: values[2].as_int(),
                 parked: false,
             },
             TaskOp::Unpark => {
@@ -563,7 +566,12 @@ impl Machine<'_> {
             Attempt::Done(outcome) => self.deliver(ret, outcome),
             Attempt::Wait(p, w) => {
                 let me = self.stack.current();
-                self.sched.block(me, w);
+                match (&p, &w) {
+                    (Pending::Park { holder, .. }, Wait::Park(cell)) => {
+                        self.sched.park_held(me, *cell, *holder);
+                    }
+                    _ => self.sched.block(me, w),
+                }
                 self.pending.insert(me, (p, ret));
                 self.switch_next()
             }
@@ -606,6 +614,7 @@ impl Machine<'_> {
                 at,
                 key,
                 expected,
+                holder,
                 parked,
             } => {
                 if parked || self.stack.deref(&at).as_int() != expected {
@@ -615,6 +624,7 @@ impl Machine<'_> {
                     at,
                     key,
                     expected,
+                    holder,
                     parked: true,
                 };
                 Attempt::Wait(p, Wait::Park(key))

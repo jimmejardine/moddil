@@ -11,7 +11,9 @@ const EVERY: int = 1000000000000;
 
 /// A value behind a lock.
 pub struct Mutex<T> {
-    /// 0 when free, 1 when held, 2 when held and a task may be parked waiting for it.
+    /// 0 when free; when held, the holder's task number and one, times 4, plus 1, or plus 2 if a
+    /// task may be parked waiting for it: a task parking on it lends the holder its urgency while
+    /// it waits (`task.park.2`).
     state: UnsafeCell<int>,
     value: UnsafeCell<T>,
 }
@@ -25,10 +27,24 @@ impl<T> Mutex<T> {
     /// `DerefMut`, so its methods are called on the guard (`expr.method.deref.1`).
     pub fn lock(&self) -> Guard<T> with suspend {
         let p = self.state.get();
-        if atomic::compare_exchange(p, 0, 1, Ordering::Acquire, Ordering::Relaxed).is_err() {
-            // Taken: marked as waited for, and parked on until it is free.
-            while atomic::swap(p, 2, Ordering::Acquire) != 0 {
-                __park(p, 2);
+        let mine = (__task_id() + 1) * 4;
+        if atomic::compare_exchange(p, 0, mine + 1, Ordering::Acquire, Ordering::Relaxed).is_err() {
+            // Held: marked as waited for, and parked on until it is free.
+            loop {
+                let v = atomic::load(p, Ordering::Relaxed);
+                if v == 0 {
+                    // Free: taken, still marked as waited for, as others may be parked.
+                    if atomic::compare_exchange(p, 0, mine + 2, Ordering::Acquire, Ordering::Relaxed).is_ok() {
+                        break;
+                    }
+                } else if v % 4 == 1 {
+                    // Marked as waited for, unless it has changed meanwhile: looked at again.
+                    if atomic::compare_exchange(p, v, v + 1, Ordering::Relaxed, Ordering::Relaxed).is_err() {
+                        continue;
+                    }
+                } else {
+                    __park(p, v, v / 4 - 1);
+                }
             }
         }
         Guard { mutex: self }
@@ -74,7 +90,7 @@ impl<T> DerefMut for Guard<T> {
 impl<T> Drop for Guard<T> {
     fn drop(self) {
         let p = self.mutex.state.get();
-        if atomic::swap(p, 0, Ordering::Release) == 2 {
+        if atomic::swap(p, 0, Ordering::Release) % 4 == 2 {
             __unpark(p, 1);
         }
     }
@@ -102,7 +118,7 @@ impl<T> RwLock<T> {
                     break;
                 }
             } else {
-                __park(p, n);
+                __park(p, n, -1);
             }
         }
         ReadGuard { lock: self }
@@ -114,7 +130,7 @@ impl<T> RwLock<T> {
         loop {
             match atomic::compare_exchange(p, 0, -1, Ordering::Acquire, Ordering::Relaxed) {
                 Ok(_)  => break,
-                Err(n) => __park(p, n),
+                Err(n) => __park(p, n, -1),
             }
         }
         WriteGuard { lock: self }
@@ -197,7 +213,7 @@ impl Condvar {
         let seen = atomic::load(p, Ordering::Relaxed);
         let mutex = guard.mutex;
         drop(guard);
-        __park(p, seen);
+        __park(p, seen, -1);
         mutex.lock()
     }
 
@@ -236,7 +252,7 @@ impl Once {
             __unpark(p, EVERY);
         } else {
             while atomic::load(p, Ordering::Acquire) != 2 {
-                __park(p, 1);
+                __park(p, 1, -1);
             }
         }
     }

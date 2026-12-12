@@ -215,7 +215,7 @@ runtime_fns! {
     JoinNow = join_now(u64, *mut u8, *mut u8) -> u8;
     Detach = detach(u64) -> u8;
     YieldNow = yield_now(u32, u8) -> u8;
-    Park = park(*const i64, i64, u32, u8) -> u8;
+    Park = park(*const i64, i64, i64, u32, u8) -> u8;
     Unpark = unpark(*const i64, i64) -> i64;
     Channel = channel(u64) -> u64;
     Timer = timer(i64) -> u64;

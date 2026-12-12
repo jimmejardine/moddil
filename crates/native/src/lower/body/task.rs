@@ -616,9 +616,10 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             TaskOp::Park => {
                 let p = self.value(&args[0])?;
                 let expected = self.value(&args[1])?;
+                let holder = self.value(&args[2])?;
                 let (site, tracked) = self.task_site(range);
                 let st = self
-                    .rt_call(RtFn::Park, &[p, expected, site, tracked])
+                    .rt_call(RtFn::Park, &[p, expected, holder, site, tracked])
                     .expect("a status");
                 let null = self.b.ins().iconst(ptr, 0);
                 self.task_status(st, catch, null, Before::Nothing)

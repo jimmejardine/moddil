@@ -126,13 +126,20 @@ the tasks of its own scope have opened has ended, so the innermost scopes stop f
 cancels nothing: the code that asks for it chooses what to do, typically to stop taking new work
 and let the work in hand finish.
 
-**task.park.1** `__park(p, expected)`, which needs `suspend`, waits if the `int` that `p` points
+**task.park.1** `__park(p, expected, holder)`, which needs `suspend`, waits if the `int` that `p` points
 to holds `expected`, and gives back at once if not: the word is read and the task parked as one
 step. A parked task waits until `__unpark(p, n)` makes ready up to `n` of the tasks parked on the
 same place, in the order they parked (it gives how many), or until it is cancelled, when it
 unwinds (**task.cancel.1**). Tasks parked with nothing else ready are a deadlock
 (**task.sched.1**). They are what sync cells wait with ([`mods/sync`](../../mods/sync)): a task
 that finds a `Mutex` held parks on it, and the task that lets it go unparks one.
+
+**task.park.2** `holder` is the task holding the cell, as the parking task knows it (its
+`__task_id`, or -1 for none). While a task is parked at a cell, its holder is as urgent as the
+most urgent task parked there, if that is more than its executor's priority (**task.executor.1**),
+and so on along a chain of holders: of the ready tasks the runtime picks it before less urgent
+ones, so a less urgent task holding what an urgent one waits for runs first (priority
+inheritance). A `Mutex` keeps the task that holds it in the word it parks on.
 
 **task.runtime.1** How a program's tasks run is its **runtime**, a handler `main` installs:
 `with Runtime = Runtime::seeded(n) { … }` runs them under the deterministic runtime, one at a

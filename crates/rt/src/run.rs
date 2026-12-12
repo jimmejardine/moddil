@@ -1177,10 +1177,11 @@ pub(crate) fn drain(c: &Ctx) -> u8 {
     1
 }
 
-/// `__park`: waits for an `unpark` of `p` if `p` holds `expected` (`task.park.1`): 0, or the
-/// status of a cancellation or deadlock.
+/// `__park`: waits for an `unpark` of `p` if `p` holds `expected` (`task.park.1`), lending its
+/// urgency to task `holder` meanwhile (`task.park.2`): 0, or the status of a cancellation or
+/// deadlock.
 #[unsafe(export_name = "moddil_rt_park")]
-pub extern "C" fn park(p: *const i64, expected: i64, site: u32, tracked: u8) -> u8 {
+pub extern "C" fn park(p: *const i64, expected: i64, holder: i64, site: u32, tracked: u8) -> u8 {
     let mut parked = false;
     waiting(site, tracked != 0, |s, me| {
         if s.sched.cancelled(me) {
@@ -1193,7 +1194,7 @@ pub extern "C" fn park(p: *const i64, expected: i64, site: u32, tracked: u8) -> 
             return Some(0);
         }
         parked = true;
-        s.sched.block(me, Wait::Park(p as u64));
+        s.sched.park_held(me, p as u64, holder);
         None
     })
 }

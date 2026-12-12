@@ -118,9 +118,11 @@ fn __runtime_install(rt: &Runtime) {
 fn __install_runtime(seed: int, workers: int);
 
 // Waits, if the word at `p` holds `expected`, until a task unparks `p` (`task.park.1`): what a
-// sync cell waits with. A cancelled task unwinds from it.
+// sync cell waits with. A cancelled task unwinds from it. `holder` is the task holding the cell,
+// as far as the waiting task knows (-1 for none), which is as urgent as the most urgent task
+// parked there while one is (`task.park.2`).
 #[intrinsic]
-fn __park(p: *const int, expected: int) with suspend;
+fn __park(p: *const int, expected: int, holder: int) with suspend;
 
 // Makes ready up to `n` of the tasks parked on `p`, in the order they parked: how many.
 #[intrinsic]

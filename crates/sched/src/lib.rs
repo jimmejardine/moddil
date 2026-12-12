@@ -247,6 +247,9 @@ pub struct Scheduler<V, T, D, H> {
     waiters: HashMap<Key, BTreeSet<u64>>,
     /// The next wait's place.
     next_wait: u64,
+    /// The task holding each sync cell a task is parked at, as the parking task said: while one
+    /// is, the holder is as urgent as the most urgent of them (priority inheritance).
+    holders: HashMap<u64, usize>,
     ended: usize,
     /// The run's virtual time, in nanoseconds (`task.timer.1`).
     now: i64,
@@ -294,6 +297,7 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
             blocked: BTreeMap::new(),
             waiters: HashMap::new(),
             next_wait: 0,
+            holders: HashMap::new(),
             ended: 0,
             now: 0,
             timers: Vec::new(),
@@ -773,6 +777,43 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
         }
     }
 
+    /// Task `t` parks at sync cell `cell`, which task `holder` holds, as `t` read it: until no
+    /// task is parked there, `holder` is as urgent as the most urgent of those that are
+    /// (`task.park.2`). A holder that is no task (one that has ended, or none named) is none.
+    pub fn park_held(&mut self, t: usize, cell: u64, holder: i64) {
+        self.block(t, Wait::Park(cell));
+        // With the default executor alone, every task is as urgent as every other.
+        if self.executors.is_empty() {
+            return;
+        }
+        match usize::try_from(holder) {
+            Ok(h) if h != t && h < self.tasks.len() && self.tasks[h].ended.is_none() => {
+                self.holders.insert(cell, h);
+            }
+            _ => {}
+        }
+    }
+
+    /// How urgent task `t` is: its executor's priority (`task.executor.1`), or, holding a sync
+    /// cell a more urgent task is parked at, that task's (`task.park.2`), through a chain of
+    /// such holders up to `depth`.
+    fn urgency(&self, t: usize, depth: u32) -> i64 {
+        let own = match self.tasks[t].executor {
+            0 => 1,
+            e => self.executors[e as usize - 1].priority,
+        };
+        if depth == 0 || self.holders.is_empty() {
+            return own;
+        }
+        self.holders
+            .iter()
+            .filter(|&(_, &h)| h == t)
+            .flat_map(|(cell, _)| self.waiters.get(&Key::Park(*cell)).into_iter().flatten())
+            .filter_map(|seq| self.blocked.get(seq))
+            .map(|&w| self.urgency(w, depth - 1))
+            .fold(own, i64::max)
+    }
+
     /// Suspends task `t` until `w` happens.
     pub fn block(&mut self, t: usize, w: Wait) {
         self.forget_wait(t);
@@ -805,6 +846,9 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
                 set.remove(&seq);
                 if set.is_empty() {
                     self.waiters.remove(&k);
+                    if let Key::Park(cell) = k {
+                        self.holders.remove(&cell);
+                    }
                 }
             }
         }
@@ -948,11 +992,9 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     /// The next of the ready tasks to run, if any, with no time passing: what a runtime with
     /// tasks still running takes (`task.runtime.1`).
     pub fn pop_ready(&mut self) -> Option<usize> {
-        // Those of the most urgent executor's priority (`task.executor.1`), in order.
-        let priority = |t: usize| match self.tasks[t].executor {
-            0 => 1,
-            e => self.executors[e as usize - 1].priority,
-        };
+        // Those of the most urgent executor's priority (`task.executor.1`), or lent it by a task
+        // parked at a cell they hold (`task.park.2`), in order.
+        let priority = |t: usize| self.urgency(t, 8);
         let best = self.ready.iter().map(|&t| priority(t)).max()?;
         let first: Vec<usize> = (0..self.ready.len())
             .filter(|&i| priority(self.ready[i]) == best)
