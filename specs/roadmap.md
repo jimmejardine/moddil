@@ -103,10 +103,11 @@ half, then P38's stages, with P41's benchmarks as each lands (`runtime.md`).
 P41's tests). In stages, each a commit with P41's suite green:
 1. (Tasks at once, as coroutines on a worker for each turn, and biased counting with each task's
    merge queue, are built: `crates/rt/src/turns.rs`, `baton.rs`, `deferred.rs`.) Under the
-   parallel runtime the running task's number is a call (`moddil_rt_task_id`, a thread-local),
-   which every `Rc` operation makes: it comes from the task's stack instead (stacks reserved
-   aligned, the task's context at the base). The run's own task runs on the thread that began
-   the run, not as a coroutine, so it cannot be stopped at a safe point of an aborted run.
+   parallel runtime the running task's number is a call (`moddil_rt_task_id`, a thread-local,
+   1.6 ns), two to an `Rc`'s share and drop (55-70 ns). From the task's stack (stacks reserved
+   aligned, the task's context at the base) it would be a mask and a load, but C calls Moddil
+   functions on stacks of its own (`fn` pointers, `#[export]`), where the mask finds no context:
+   each C entry would first have to move to a task's stack, or say on a word that it has not.
 3. (A queue a worker, `crossbeam-deque`, with stealing, workers asleep woken one at a time, a
    task given its turn on a worker queued on that worker, and workers that file and resume tasks
    without the run's lock, are built.) The run's one lock, which holds the scheduler and the

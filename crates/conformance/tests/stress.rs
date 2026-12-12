@@ -399,3 +399,37 @@ fn spinning_tasks_give_way_in_parallel() {
         "the spinners took {took:?} to give way five times"
     );
 }
+
+/// A task traps while its scope's body spins, never waiting, under the parallel runtime: the run
+/// ends with the trap, the body left at a safe point (`task.runtime.1`).
+#[test]
+fn a_trap_stops_a_spinning_task_in_parallel() {
+    // The task works a while first, so that the body is spinning when it traps.
+    let text = "test \"a trap while the run spins\" {\n    scope(|s| {\n        s.spawn(|| {\n            \
+                let mut j = 0;\n            while j < 20000000 {\n                j += 1;\n            \
+                }\n            let zero = 0;\n            j / zero\n        });\n        let mut i = 0;\n        \
+                while i >= 0 {\n            i += 1;\n        }\n    });\n    1\n}\n";
+    let db = moddil_interp::database();
+    let program = Program::of_project(&db, &project(text));
+    let diagnostics = moddil_interp::diagnostics(&db, program);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}\n{text}");
+    let options = moddil_native::Options {
+        parallel: true,
+        ..Default::default()
+    };
+    let start = std::time::Instant::now();
+    for (k, (_, r)) in moddil_native::run_test_runs(&db, program, 0, &[options; 3])
+        .into_iter()
+        .enumerate()
+    {
+        assert!(
+            matches!(r, Err(moddil_native::Native::Trap(..))),
+            "run {k}: {r:?}"
+        );
+    }
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(60),
+        "the spinning body stopped after {:?}",
+        start.elapsed()
+    );
+}
