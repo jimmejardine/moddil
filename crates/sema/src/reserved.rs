@@ -1,6 +1,6 @@
 //! Reserved names (`names.reserved.1`): a name that starts with `__` is the compiler's and the
 //! prelude's to declare, and the roots the code the compiler writes starts its paths at
-//! ([`moddil_syntax::PRELUDE_ROOT`], [`moddil_syntax::DEPS_ROOT`]) are its own to write.
+//! ([`moddil_syntax::is_reserved_root`]) are its own to write.
 //!
 //! The check is on a program's files as they are parsed, so it is by where a name is written:
 //! the prelude and the code the compiler writes are other sources, and never come here.

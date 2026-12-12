@@ -6,7 +6,7 @@
 //! tag of the literal's own mod runs in that mod as it is before its literals have fields.
 
 use moddil_syntax::ast::{self, AstNode};
-use moddil_syntax::{DEPS_ROOT, PRELUDE_ROOT as P, SyntaxKind as K, SyntaxNode, TextRange};
+use moddil_syntax::{CORE_ROOT, PRELUDE_ROOT as P, SyntaxKind as K, SyntaxNode, TextRange};
 
 use super::{item_tree_base, parse};
 use crate::db::{Program, TagAnswer, TagRequest};
@@ -360,12 +360,12 @@ fn items(range: TextRange, fields: &[(String, bool, String)]) -> Vec<String> {
     let read = fields_name(range);
     let every_has = format!("{P}::unreachable(\"a field every reading has\")");
     // Each field's type as the items name it: the prelude's `String` from the prelude's module,
-    // `core`'s `Match` from the mod's dependency, a type of the tag's module by its path, and a
+    // `core`'s `Match` from the built-in `core` mod, a type of the tag's module by its path, and a
     // number by its name, which is no item's.
     let types: Vec<String> = fields
         .iter()
         .map(|(_, _, ty)| match ty.as_str() {
-            "Match" => format!("{DEPS_ROOT}::core::text::Match"),
+            "Match" => format!("{CORE_ROOT}::text::Match"),
             "String" => format!("{P}::String"),
             ty => ty.to_string(),
         })

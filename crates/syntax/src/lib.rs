@@ -40,6 +40,11 @@ pub const PRELUDE_ROOT: &str = "__prelude";
 /// names the items of other mods, whatever the module it is written into declares.
 pub const DEPS_ROOT: &str = "__deps";
 
+/// The first segment of a path that starts at the built-in `core` mod (`__core::text::Match`):
+/// how the code the compiler writes names its items, whatever the mod it is written in calls
+/// its own dependencies.
+pub const CORE_ROOT: &str = "__core";
+
 /// Whether `name` is reserved to the compiler and the prelude (`names.reserved.1`): only they
 /// declare a name that starts with `__`.
 pub fn is_reserved(name: &str) -> bool {
@@ -48,7 +53,7 @@ pub fn is_reserved(name: &str) -> bool {
 
 /// Whether `name` is the first segment of the paths only the code the compiler writes has.
 pub fn is_reserved_root(name: &str) -> bool {
-    [PRELUDE_ROOT, DEPS_ROOT].contains(&name)
+    [PRELUDE_ROOT, DEPS_ROOT, CORE_ROOT].contains(&name)
 }
 
 /// The result of parsing: the tree, and the errors found on the way.

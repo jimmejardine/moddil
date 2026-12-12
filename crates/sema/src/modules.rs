@@ -9,10 +9,11 @@
 //!
 //! The code the compiler writes is in the module of what it is written for, whose names may
 //! shadow the prelude's and the dependencies': it names the prelude's items from
-//! [`PRELUDE_ROOT`], the prelude's module, and another mod's from [`DEPS_ROOT`] and the name its
-//! mod depends on that one by, so what it names is theirs whatever the module declares.
+//! [`PRELUDE_ROOT`], the prelude's module, the built-in `core` mod's from [`CORE_ROOT`], and
+//! another mod's from [`DEPS_ROOT`] and the name its mod depends on that one by, so what it names
+//! is theirs whatever the module declares and whatever its mod calls its dependencies.
 
-use moddil_syntax::{DEPS_ROOT, PRELUDE_ROOT};
+use moddil_syntax::{CORE_ROOT, DEPS_ROOT, PRELUDE_ROOT};
 
 use crate::items::{Def, ItemTree, PRELUDE_MODULE, Vis};
 
@@ -200,6 +201,7 @@ impl ItemTree {
             "mod" => (self.mods.get(self.mod_of(from) as usize).map(|m| m.root), 1),
             "self" => (Some(from), 1),
             PRELUDE_ROOT => (Some(PRELUDE_MODULE), 1),
+            CORE_ROOT => (self.core_mod().map(|c| self.mods[c as usize].root), 1),
             DEPS_ROOT => match segs.get(1) {
                 Some(name) => (self.dependency(from, name), 2),
                 None => (None, 1),

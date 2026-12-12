@@ -1,0 +1,7 @@
+[mod]
+name = "tags_own_core"
+edition = "2027"
+
+[dependencies]
+regex = { path = "../../../../mods/regex" }
+core = { path = "core" }

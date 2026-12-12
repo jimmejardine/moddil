@@ -1,0 +1,13 @@
+// covers: comptime.tag.fields.3
+// A literal's hidden items name the built-in `core` mod's `Match`, whatever the literal's mod
+// calls its own dependencies.
+
+use regex::re;
+
+test "a literal with a `Match` field, in a mod with a dependency of its own named `core`" {
+    let word = re"(?<at:Match>[a-z]+)";
+    let w = word.read("12abc") ?! "a word";
+    w.at.end - w.at.start  // => 3
+    ;
+    core::twice(w.at.start)  // => 4
+}

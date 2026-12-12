@@ -34,3 +34,7 @@ fn rooted() -> __prelude::Option<int> {  //~ E0114
 fn dependency(m: &__deps::core::text::Match) -> int {  //~ E0114
     m.start
 }
+
+fn built_in(m: &__core::text::Match) -> int {  //~ E0114
+    m.end
+}
