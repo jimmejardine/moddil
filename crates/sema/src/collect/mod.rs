@@ -19,7 +19,7 @@ use crate::db::Program;
 use crate::derive::{self, Expansion};
 use crate::items::{
     Container, Def, Entry, FnSig, GenericParam, Generics, Import, ItemTree, ModDef, ModuleDef,
-    PRELUDE_MOD, PRELUDE_MODULE, Src, Vis,
+    Origin, PRELUDE_MOD, PRELUDE_MODULE, Src, Vis,
 };
 use crate::resolve::{Scope, resolve_type};
 use crate::validate;
@@ -1038,7 +1038,7 @@ impl Collector<'_> {
     fn params(
         &mut self,
         src: Src,
-        origin: Option<TextRange>,
+        origin: Option<Origin>,
         node: Option<SyntaxNode>,
         parent: &[GenericParam],
     ) -> (Vec<GenericParam>, Vec<(usize, SyntaxNode)>) {

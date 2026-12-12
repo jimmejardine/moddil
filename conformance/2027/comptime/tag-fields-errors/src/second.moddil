@@ -1,0 +1,39 @@
+// covers: comptime.tag.fields.3
+// A problem in a literal's hidden items is reported at the literal, in the file it is in.
+
+// A type of the tag's module that no `FromStr` reads.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Kelvin {
+    pub degrees: int,
+}
+
+struct Heat {}
+
+impl TagFields for Heat {
+    fn field_names(&self) -> Vec<(String, bool)> {
+        let mut out = Vec::new();
+        out.push(("at".to_string(), true));
+        out
+    }
+
+    fn field_values(&self, text: &str) -> Option<Vec<Option<String>>> {
+        let mut out = Vec::new();
+        out.push(Some(text.to_string()));
+        Some(out)
+    }
+
+    fn field_types(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        out.push("Kelvin".to_string());
+        out
+    }
+}
+
+#[tag]
+const fn heat(text: &str) -> Heat {
+    Heat {}
+}
+
+fn unread() -> bool {
+    heat"at".read("3").is_some()  //~ E0402
+}

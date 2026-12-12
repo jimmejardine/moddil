@@ -15,7 +15,7 @@ use crate::{Code, Diagnostic, Ty};
 /// implements the trait's supertraits. Destructors may only be written for the impl's own
 /// struct or enum, for all its type arguments.
 pub(crate) fn check_impls(tree: &ItemTree, from: &Counts) -> Vec<Found> {
-    let mut found: Vec<(Src, Option<TextRange>, Diagnostic)> = Vec::new();
+    let mut found: Vec<Found> = Vec::new();
     let drop = tree.lang("Drop");
     let abandon = tree.lang("Abandon");
     for imp in &tree.impls[from.impls..] {

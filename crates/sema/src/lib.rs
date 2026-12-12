@@ -60,8 +60,8 @@ pub use explain::{Explained, explain};
 pub use items::{
     AdtDef, Container, ContractFns, ContractPart, Control, Def, EXIT_CODES, EffectSig, Entry,
     FieldDef, FnSig, GenericParam, Generics, ImplDef, Impls, Import, ItemTree, ModDef, ModuleDef,
-    PRELUDE_MOD, PRELUDE_MODULE, ParamSig, Pred, SPAWN, SUSPEND, SelfKind, Shape, Src, TestSig,
-    TraitDef, VariantDef, Vis,
+    Origin, PRELUDE_MOD, PRELUDE_MODULE, ParamSig, Pred, SPAWN, SUSPEND, SelfKind, Shape, Src,
+    TestSig, TraitDef, VariantDef, Vis,
 };
 pub use lower::{Lowered, body};
 pub use modules::{Member, PathError};
@@ -69,8 +69,6 @@ pub use traits::{Adjust, Answer, Lit, Pick, Solver, Source, Table, elaborate};
 pub use ty::{
     AnonTy, AssocTy, ClosureKind, ClosureTy, ConstValue, LenSum, Num, OpaqueTy, TraitRef, Ty,
 };
-
-use moddil_syntax::TextRange;
 
 /// The prelude's source (`reference/2027/prelude/`), followed by the `core` mod's.
 pub const PRELUDE: &str = collect::PRELUDE;
@@ -151,15 +149,16 @@ pub fn in_file<'a>(
         }
         Item::Test(t) => (Src::File(items.tests[t as usize].file), None, None),
     };
-    // Derived code is shown in the file of its type.
-    let derived_file = adt.and_then(|a| items.adts[a as usize].src.file());
     // A derive already reported as wrong, or for a type that is, would only report noise.
-    let reported = |at: TextRange| {
-        let name = adt.map(|a| items.adts[a as usize].name_range);
+    let reported = |at: Origin| {
+        let name = adt
+            .map(|a| &items.adts[a as usize])
+            .filter(|a| a.src == Src::File(at.file))
+            .map(|a| a.name_range);
         items.diagnostics.iter().any(|d| {
             d.severity == Severity::Error
-                && Some(d.file) == derived_file
-                && (d.range == at || Some(d.range) == name)
+                && d.file == at.file
+                && (d.range == at.range || Some(d.range) == name)
         })
     };
     match (src, origin) {
@@ -168,9 +167,9 @@ pub fn in_file<'a>(
         (Src::Derived, Some(at)) => ds
             .into_iter()
             .map(|d| Diagnostic {
-                range: at,
+                range: at.range,
                 labels: Vec::new(),
-                file: derived_file.unwrap_or(0),
+                file: at.file,
                 ..d.clone()
             })
             .collect(),

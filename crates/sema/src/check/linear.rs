@@ -79,10 +79,7 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
         }
         let (file, range) = match (imp.src, imp.origin) {
             (Src::File(f), _) => (f, imp.range),
-            (_, Some(at)) => match imp.self_ty.adt().map(|a| items.adts[a as usize].src) {
-                Some(Src::File(f)) => (f, at),
-                _ => continue,
-            },
+            (_, Some(at)) => (at.file, at.range),
             _ => continue,
         };
         let why = if name == "Drop" {

@@ -374,8 +374,8 @@ pub struct FnSig {
     pub ret_from: Vec<u32>,
     /// Whether it has a body (a trait's required methods do not).
     pub has_body: bool,
-    /// For a derived method: the `derive` attribute it comes from, in the file.
-    pub origin: Option<TextRange>,
+    /// For a derived method: what it comes from.
+    pub origin: Option<Origin>,
     /// The errors it can fail with (`with fail(A | B)`), as an error set: `!` if it cannot fail.
     pub fails: Ty,
     /// Where its `with fail(…)` is written, if it is.
@@ -850,8 +850,8 @@ pub struct ImplDef {
     pub assoc: Vec<Option<Ty>>,
     /// The methods, by index among the functions.
     pub methods: Vec<u32>,
-    /// For a derived impl: the `derive` attribute it comes from, in the file.
-    pub origin: Option<TextRange>,
+    /// For a derived impl: what it comes from.
+    pub origin: Option<Origin>,
     /// The module it is declared in (for a derived impl, its type's).
     pub module: u32,
 }
@@ -926,6 +926,16 @@ impl<'a> IntoIterator for &'a mut Impls {
     fn into_iter(self) -> Self::IntoIter {
         self.defs.iter_mut()
     }
+}
+
+/// What in a program's files derived code comes from: a `derive` attribute, a wrapped function,
+/// a tagged literal. Its problems are reported there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Origin {
+    /// The file it is in.
+    pub file: u32,
+    /// Where it is.
+    pub range: TextRange,
 }
 
 /// A test.

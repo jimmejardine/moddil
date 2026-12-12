@@ -8,7 +8,7 @@ use moddil_syntax::TextRange;
 
 use crate::Diagnostic;
 use crate::derive::Expansion;
-use crate::items::Src;
+use crate::items::{Origin, Src};
 
 pub(super) struct Reporter<'a> {
     expansion: &'a Expansion,
@@ -25,17 +25,17 @@ impl<'a> Reporter<'a> {
         }
     }
 
-    /// Reports `ds`, found in source `src` (at `origin`, for a derived item: the `derive`
-    /// attribute, in the file the derived code comes from).
-    pub(super) fn report(&mut self, src: Src, origin: Option<TextRange>, ds: Vec<Diagnostic>) {
+    /// Reports `ds`, found in source `src` (at `origin`, for a derived item: what the derived
+    /// code comes from).
+    pub(super) fn report(&mut self, src: Src, origin: Option<Origin>, ds: Vec<Diagnostic>) {
         for mut d in ds {
             match src {
                 Src::File(f) => self.shown.push(d.in_file(f)),
-                Src::Derived => match origin.and_then(|o| self.origin_file(o).map(|f| (o, f))) {
-                    Some((o, f)) => {
-                        d.range = o;
+                Src::Derived => match origin {
+                    Some(o) => {
+                        d.range = o.range;
                         d.labels.clear();
-                        self.shown.push(d.in_file(f));
+                        self.shown.push(d.in_file(o.file));
                     }
                     None => self.hidden.push(d),
                 },
@@ -49,16 +49,16 @@ impl<'a> Reporter<'a> {
         self.shown.push(d.in_file(file));
     }
 
-    /// For an item in the derived source: the `derive` attribute in the file it comes from.
-    pub(super) fn origin(&self, src: Src, range: TextRange) -> Option<TextRange> {
+    /// For an item in the derived source: what in a file it comes from.
+    pub(super) fn origin(&self, src: Src, range: TextRange) -> Option<Origin> {
         if src != Src::Derived {
             return None;
         }
-        self.expansion
-            .origins
-            .iter()
-            .find(|(r, _, _)| r.start <= range.start && range.end <= r.end)
-            .and_then(|&(_, s, attr)| s.is_file().then_some(attr))
+        let (s, range) = self.origin_src(range)?;
+        Some(Origin {
+            file: s.file()?,
+            range,
+        })
     }
 
     /// Whether the derived item at `range` is a component's code (`dist.remote.1`).
@@ -84,15 +84,6 @@ impl<'a> Reporter<'a> {
             .iter()
             .find(|(r, _, _)| r.start <= range.start && range.end <= r.end)
             .map(|&(_, s, attr)| (s, attr))
-    }
-
-    /// The file of the `derive` attribute at `attr`.
-    fn origin_file(&self, attr: TextRange) -> Option<u32> {
-        self.expansion
-            .origins
-            .iter()
-            .find(|(_, _, a)| *a == attr)
-            .and_then(|&(_, s, _)| s.file())
     }
 
     /// The problems reported: those shown, and those hidden.

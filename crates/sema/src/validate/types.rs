@@ -1,7 +1,5 @@
 //! Checks on the structs and enums: recursive types, `Copy` types and derived impls.
 
-use moddil_syntax::TextRange;
-
 use super::Found;
 use crate::items::{COPY_CAP, Counts, ItemTree, Src};
 use crate::traits::{Answer, Solver};
@@ -202,7 +200,7 @@ pub(crate) fn copy_types(tree: &ItemTree, from: &Counts) -> Vec<Found> {
     let Some(copy) = tree.lang("Copy") else {
         return Vec::new();
     };
-    let mut found: Vec<(Src, Option<TextRange>, Diagnostic)> = Vec::new();
+    let mut found: Vec<Found> = Vec::new();
     for imp in &tree.impls[from.impls..] {
         if imp.trait_ref.as_ref().map(|t| t.trait_) != Some(copy) {
             continue;
@@ -315,7 +313,7 @@ pub(crate) fn derived_fields(tree: &ItemTree, from: &Counts) -> Vec<Diagnostic> 
             found.push(
                 Diagnostic::error(
                     Code::E0402,
-                    origin,
+                    origin.range,
                     format!(
                         "`{}` cannot derive `{tr}`: its field of type `{t}` does not implement it",
                         def.name

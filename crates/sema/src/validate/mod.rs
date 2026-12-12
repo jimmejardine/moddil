@@ -6,10 +6,8 @@
 //! - [`entry`]: entry points, which cannot fail (R3);
 //! - [`effects`]: the effects signatures list, and `dyn` types in them.
 
-use moddil_syntax::TextRange;
-
 use crate::Diagnostic;
-use crate::items::Src;
+use crate::items::{Origin, Src};
 
 mod effects;
 mod entry;
@@ -25,6 +23,5 @@ pub(crate) use types::{
     bounded_types, copy_types, derived_fields, odd_width_fields, packed_structs, recursive_types,
 };
 
-/// A problem found, with the source it is in and, for a derived item, the `derive` attribute
-/// it comes from.
-pub(crate) type Found = (Src, Option<TextRange>, Diagnostic);
+/// A problem found, with the source it is in and, for a derived item, what it comes from.
+pub(crate) type Found = (Src, Option<Origin>, Diagnostic);

@@ -7,7 +7,7 @@
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
-use crate::items::{Container, Def, FnSig, Generics, ParamSig, Src, Template};
+use crate::items::{Container, Def, FnSig, Generics, Origin, ParamSig, Src, Template};
 use crate::ty::TraitRef;
 use crate::{Code, Diagnostic, Ty};
 
@@ -193,7 +193,7 @@ impl Collector<'_> {
         generics: &Generics,
         trait_ref: Option<&TraitRef>,
         assoc: &[Option<Ty>],
-        origin: Option<TextRange>,
+        origin: Option<Origin>,
         for_types: bool,
     ) {
         let Some((src, module, node)) = self.derivers.get(&f).cloned() else {
@@ -210,7 +210,7 @@ impl Collector<'_> {
             _ if for_types => None,
             _ => {
                 let d = Diagnostic::unsupported(
-                    origin.unwrap_or_default(),
+                    origin.map(|o| o.range).unwrap_or_default(),
                     "deriving with a template for anything but a struct",
                 );
                 self.reporter.report(Src::Derived, origin, vec![d]);
