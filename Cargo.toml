@@ -19,7 +19,7 @@ missing_docs = "warn"
 unreachable_pub = "warn"
 unused_qualifications = "warn"
 # The runtime's builds for `loom` and `shuttle` (`ci.py loom`).
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(moddil_loom)", "cfg(moddil_shuttle)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(moddil_loom)", "cfg(moddil_shuttle)", "cfg(moddil_tsan)"] }
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

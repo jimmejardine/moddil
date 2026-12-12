@@ -39,6 +39,8 @@ the host takes it once a run ends.
   every order their threads may run in, or in many random ones: the workers' sleeping, a task's
   whereabouts, the reactor's stop, and the prelude's `Rc` counting, written again in Rust
   ([`src/rc_model.rs`](src/rc_model.rs)), which a change to the prelude's counting changes too.
+  Under ThreadSanitizer (`--cfg moddil_tsan`, `ci.py tsan`) the baton tells it of each switch
+  between a worker's stack and a task's, as a fiber of its own.
 - **Site tables** ([`src/sites.rs`](src/sites.rs)): the text of a trap for a program run without
   the compiler, shared by `moddil-rt-main` and `moddil-rt-wasm`.
 - **The table of what compiled code calls** ([`src/symbols.rs`](src/symbols.rs)): `RtFn` names

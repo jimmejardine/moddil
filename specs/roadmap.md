@@ -157,8 +157,10 @@ before and after (rc-heavy code, locks, tight loops): recorded, not gated.
 - Logic (the conformance suite, every mod's tests and the stress suite run natively under
   `parallel`, `item.test.value.2` marking what may differ; the workers' sleeping, a task's
   whereabouts, the reactor's stop and the `Rc` counting under `loom` and `shuttle`, `ci.py loom`;
-  the runtime's and scheduler's tests under ThreadSanitizer, `ci.py tsan`; `select` in the
-  stress suite; are built): ThreadSanitizer over tasks (see Known limits); the executors' queues
+  the runtime's and scheduler's tests and the stress suite's parallel runs under
+  ThreadSanitizer, `ci.py tsan`; `select` in the stress suite; are built): ThreadSanitizer over
+  compiled code (Cranelift emits no calls to it, so it sees the runtime's accesses alone); the
+  executors' queues
   under `loom` (`crossbeam-deque` uses `std`'s atomics whatever the `cfg`: a model needs a deque
   of its own, or the queues' protocol over a plain one); a model of `Rc`'s `try_unwrap`.
 - Performance (`crates/native/benches/runtime`, `ci.py bench`: spawning, a switch, channels,
@@ -414,10 +416,6 @@ and gets a test. Run when asked, not on every CI run.
 - Failures shrunk to a small program, which joins the conformance suite.
 
 ## Known limits, with no package yet
-- ThreadSanitizer cannot follow tasks yet: on coroutines' stacks it crashes in
-  `__tsan_func_entry`, with or without its fiber calls (`__tsan_switch_to_fiber`, tried and left
-  out), so `ci.py tsan` runs only the runtime's and scheduler's own tests, which switch no
-  stacks.
 - On Linux, the CLI's test of the tour serving natively has its connection reset about one run
   in five (`cli.rs`, `the_tour_serves_natively`), before and after the OS layer moved to `mio`;
   draining or lingering on close did not change it.

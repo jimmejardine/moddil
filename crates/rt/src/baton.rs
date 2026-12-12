@@ -69,6 +69,80 @@ mod workers {
     struct Task {
         co: Coroutine<(), Pause, (), DefaultStack>,
         locals: TaskLocals,
+        fiber: fiber::Fiber,
+    }
+
+    /// A task's fiber under ThreadSanitizer (`--cfg moddil_tsan`, `ci.py tsan`): what it tells
+    /// the sanitizer of the switches between a worker's stack and a task's, which it cannot see
+    /// for itself. A switch is told just before it is made: to the task's fiber before its worker
+    /// resumes it, to the worker's before the task suspends or ends. The sanitizer keeps no
+    /// calls' stack across such switches (`ci.py tsan` builds without its function entries and
+    /// exits), so a report gives each access's function alone. Built otherwise, nothing.
+    #[cfg(moddil_tsan)]
+    mod fiber {
+        use std::cell::Cell;
+        use std::ffi::c_void;
+
+        unsafe extern "C" {
+            fn __tsan_get_current_fiber() -> *mut c_void;
+            fn __tsan_create_fiber(flags: u32) -> *mut c_void;
+            fn __tsan_destroy_fiber(fiber: *mut c_void);
+            fn __tsan_switch_to_fiber(fiber: *mut c_void, flags: u32);
+        }
+
+        thread_local! {
+            /// On a worker running a task, the worker's own fiber.
+            static WORKER: Cell<*mut c_void> = const { Cell::new(std::ptr::null_mut()) };
+        }
+
+        pub(super) struct Fiber(*mut c_void);
+
+        impl Fiber {
+            pub(super) fn new() -> Fiber {
+                // SAFETY: the sanitizer's own call; 0, no flags.
+                Fiber(unsafe { __tsan_create_fiber(0) })
+            }
+
+            /// The worker is about to resume the task: its accesses are the task's from now on,
+            /// after the worker's (0: the switch orders them).
+            pub(super) fn enter(&self) {
+                // SAFETY: the sanitizer's own calls, with a fiber it made.
+                unsafe {
+                    WORKER.with(|w| w.set(__tsan_get_current_fiber()));
+                    __tsan_switch_to_fiber(self.0, 0);
+                }
+            }
+        }
+
+        /// The running task is about to suspend or end: the accesses are its worker's again.
+        pub(super) fn leave() {
+            // SAFETY: the worker's fiber, which `enter` recorded on this thread.
+            unsafe { __tsan_switch_to_fiber(WORKER.with(Cell::get), 0) };
+        }
+
+        impl Drop for Fiber {
+            fn drop(&mut self) {
+                // SAFETY: made by `new`; not the running fiber, as its task has ended.
+                unsafe { __tsan_destroy_fiber(self.0) };
+            }
+        }
+    }
+
+    #[cfg(not(moddil_tsan))]
+    mod fiber {
+        pub(super) struct Fiber;
+
+        impl Fiber {
+            pub(super) fn new() -> Fiber {
+                Fiber
+            }
+
+            #[inline(always)]
+            pub(super) fn enter(&self) {}
+        }
+
+        #[inline(always)]
+        pub(super) fn leave() {}
     }
 
     /// What a task's slot holds of it.
@@ -250,10 +324,12 @@ mod workers {
                     let co = Coroutine::with_stack(stack(), move |y: &Yielder<(), Pause>, ()| {
                         set_yielder(y);
                         run_task(&c, t, spec);
+                        fiber::leave();
                     });
                     Task {
                         co,
                         locals: TaskLocals::default(),
+                        fiber: fiber::Fiber::new(),
                     }
                 }
                 Coro::Suspended(task) => task,
@@ -264,6 +340,7 @@ mod workers {
             RESUMED.with(|r| r.set(Some(std::time::Instant::now())));
             LOOKED.with(|l| l.set(usize::MAX));
             crate::run::restore_locals(std::mem::take(&mut task.locals));
+            task.fiber.enter();
             let r = task.co.resume(());
             set_yielder(std::ptr::null());
             task.locals = crate::run::save_locals();
@@ -288,6 +365,7 @@ mod workers {
     /// functions of their own, as the compiler may keep a thread local's address within one.
     fn pause(why: Pause) {
         let y = yielder();
+        fiber::leave();
         // SAFETY: the yielder is the running coroutine's, which lives while it runs.
         unsafe { (*y).suspend(why) };
         set_yielder(y);

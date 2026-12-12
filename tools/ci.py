@@ -13,7 +13,8 @@ Steps: fmt, clippy, deny, test, tour, examples, links, grammars. Compatible with
 
 Four more run only when named: `loom`, the runtime's protocols between threads (each module's
 `model` tests) checked under `loom` (every order) and `shuttle` (random orders); `tsan`, the
-runtime's and scheduler's tests under ThreadSanitizer, on Linux with a nightly toolchain
+runtime's and scheduler's tests and the stress suite's parallel runs (tasks on the workers)
+under ThreadSanitizer, on Linux with a nightly toolchain
 (`ci.py --wsl tsan`); `bench`, the runtime's benchmarks, what each operation costs under each
 runtime, failing one past its ceiling in crates/native/benches/runtime/budgets.toml; and
 `scaling`, the benchmarks whose work spreads over the workers under the parallel runtime with
@@ -383,11 +384,20 @@ def step_tsan():
                    "--profile minimal --component rust-src; rustup target add "
                    "wasm32-unknown-unknown --toolchain nightly")
     # The sanitizer for the host's code only: the WASM runtime the build script makes has none.
-    # Coroutines' stacks it does not follow yet, so the runs of tasks are left out.
-    return run("cargo", "+nightly", "test", "-q", "-Zbuild-std", "--target",
-               "x86_64-unknown-linux-gnu", "-p", "moddil-rt", "-p", "moddil-sched", "--lib",
-               "--target-dir", str(ROOT / "target" / "tsan"),
-               env={"CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS": "-Zsanitizer=thread"})
+    # The runtime tells it of the switches between tasks' stacks (`moddil_tsan`); it keeps no
+    # calls' stack across them, so it is built without its function entries and exits, and a
+    # report gives each access's function alone. Compiled Moddil code it does not see.
+    target = Path(os.environ.get("CARGO_TARGET_DIR", str(ROOT / "target"))) / "tsan"
+    env = {"CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS":
+           "-Zsanitizer=thread -Cllvm-args=-tsan-instrument-func-entry-exit=0 --cfg moddil_tsan",
+           "TSAN_OPTIONS": "halt_on_error=1"}
+    common = ["cargo", "+nightly", "test", "-q", "-Zbuild-std", "--target",
+              "x86_64-unknown-linux-gnu", "--target-dir", str(target)]
+    own = run(*common, "-p", "moddil-rt", "-p", "moddil-sched", "--lib", env=env)
+    # Tasks on the parallel runtime's workers: the stress suite's trees and spinning tasks.
+    tasks = run(*common, "-p", "moddil-conformance", "--test", "stress", "in_parallel",
+                env=dict(env, MODDIL_STRESS_TREES="6", MODDIL_STRESS_SEEDS="150"))
+    return own and tasks
 
 
 def budgets():
