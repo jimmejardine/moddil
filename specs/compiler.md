@@ -168,7 +168,7 @@ before any backend, the Miri-style `unsafe` checker
   must give the same results. That catches lowering and code-generation bugs. Bugs in checking
   and MIR building, which every runner shares, are caught by the conformance suite and by
   metamorphic testing: rewriting a program into equivalent forms must not change its result
-  ([`roadmap.md`](roadmap.md), P2).
+  ([`roadmap.md`](roadmap.md), P108).
 - **No reference interpreter.** One was built beside the compiler and removed. It checked no types
   of its own, so it shared the front end's judgement of what a program is, and it ran only tests
   whose results the suite already pins. An independent implementation written from the reference

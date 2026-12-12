@@ -172,7 +172,7 @@ Run generated programs (Csmith, YARPGen style) through the MIR interpreter, Cran
 WASM backends; any disagreement is a compiler bug. Since all of them share the front end,
 metamorphic testing covers it: a program rewritten into an equivalent form (a call inlined,
 names changed, an `if` negated with its branches swapped) must give the same result
-([`roadmap.md`](roadmap.md), P2).
+([`roadmap.md`](roadmap.md), P108).
 
 ## State of the art not to miss (design now, build later)
 

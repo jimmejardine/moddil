@@ -24,31 +24,6 @@ each area's document ([index](README.md)); what was built is in the git history,
 Python teams and backend teams come before the browser
 ([`adoption.md`: First audiences](adoption.md#first-audiences)).
 
-**P1. Mutation testing of `sema` and MIR building** (`tools/`, `crates/sema`, `crates/mir`, the
-conformance runner; L, then triage per file): break one rule at a time (a check removed, a
-comparison flipped, a branch taken the other way, as `cargo-mutants` does) and run the
-conformance suite as the only oracle; a mutant no test fails is a rule the suite does not pin,
-and gets a test. Run when asked, not on every CI run.
-- Scale: `sema` and `mir` are about 46k lines, about 8,000 mutants (1,200 functions, 2,400
-  comparisons and `&&`/`||`, 600 `!`, 3,500 match arms).
-- Cost: a mutant takes about 60–75 s: 40–60 s to rebuild `sema` and the crates after it, and
-  10–15 s for the suite on the MIR interpreter alone (38 s on all five runners). A full pass is
-  about 150 hours on one job, or 40–50 hours with 3–4 jobs (each with its own ~7 GB target
-  directory). So it runs a file at a time: a 1,500-line file is about 250 mutants, 1.5–5 hours.
-- To build: `cargo-mutants` (`ci.py` says how to install it); `ci.py mutants [FILE...]`; a way to
-  run the suite on the MIR interpreter only; exclusions for `Debug`, `Display` and diagnostic
-  text. Then triage, file by file, with each survivor given a test or marked equivalent.
-
-**P2. A program fuzzer** (`crates/fuzz`, new; L), in Csmith and YARPGen's style
-([`correctness.md`: Differential testing of the compiler](correctness.md#differential-testing-of-the-compiler)):
-- Generated valid programs run on the MIR interpreter, native code and WASM (and LLVM, P43),
-  which must give the same results; a trap the MIR interpreter's checker reports is a bug.
-- Metamorphic rewrites, for the front end every runner shares: a call inlined, names changed,
-  expressions wrapped in blocks, an `if` negated with its branches swapped, independent `let`s
-  reordered; each must give the program's result.
-- Any input, valid or not, must never make the compiler panic.
-- Failures shrunk to a small program, which joins the conformance suite.
-
 **P11. Compile-time evaluation** (`crates/sema`, the MIR interpreter as evaluator; XL)
 - Const parameters of structs and of enums with fields (`specs/types.md`), and of a const
   item's value as the argument (`Format<UTF8>`): `Ty::Value` holding fields, built by each
@@ -416,6 +391,31 @@ proves a pair of bounds disjoint or the rule says a blanket impl excludes every 
   (`with fail`): one rule for both;
 - speed: `mimalloc` as `moddil`'s allocator makes `moddil test` 19–28% faster and a cold check
   8–19%, with no change to the whole test step (a decision: one C dependency).
+
+**P107. Mutation testing of `sema` and MIR building** (`tools/`, `crates/sema`, `crates/mir`, the
+conformance runner; L, then triage per file): break one rule at a time (a check removed, a
+comparison flipped, a branch taken the other way, as `cargo-mutants` does) and run the
+conformance suite as the only oracle; a mutant no test fails is a rule the suite does not pin,
+and gets a test. Run when asked, not on every CI run.
+- Scale: `sema` and `mir` are about 46k lines, about 8,000 mutants (1,200 functions, 2,400
+  comparisons and `&&`/`||`, 600 `!`, 3,500 match arms).
+- Cost: a mutant takes about 60–75 s: 40–60 s to rebuild `sema` and the crates after it, and
+  10–15 s for the suite on the MIR interpreter alone (38 s on all five runners). A full pass is
+  about 150 hours on one job, or 40–50 hours with 3–4 jobs (each with its own ~7 GB target
+  directory). So it runs a file at a time: a 1,500-line file is about 250 mutants, 1.5–5 hours.
+- To build: `cargo-mutants` (`ci.py` says how to install it); `ci.py mutants [FILE...]`; a way to
+  run the suite on the MIR interpreter only; exclusions for `Debug`, `Display` and diagnostic
+  text. Then triage, file by file, with each survivor given a test or marked equivalent.
+
+**P108. A program fuzzer** (`crates/fuzz`, new; L), in Csmith and YARPGen's style
+([`correctness.md`: Differential testing of the compiler](correctness.md#differential-testing-of-the-compiler)):
+- Generated valid programs run on the MIR interpreter, native code and WASM (and LLVM, P43),
+  which must give the same results; a trap the MIR interpreter's checker reports is a bug.
+- Metamorphic rewrites, for the front end every runner shares: a call inlined, names changed,
+  expressions wrapped in blocks, an `if` negated with its branches swapped, independent `let`s
+  reordered; each must give the program's result.
+- Any input, valid or not, must never make the compiler panic.
+- Failures shrunk to a small program, which joins the conformance suite.
 
 ## Known limits, with no package yet
 - ThreadSanitizer cannot follow tasks yet: on coroutines' stacks it crashes in

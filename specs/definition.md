@@ -175,7 +175,7 @@ fn leak() -> int { counter.tick() }   //~ E0601
 - **Translation validation** (Alive2-style) for the optimisations Moddil writes itself.
 - **Metamorphic testing** of the front end: a program rewritten into an equivalent form must give
   the same result. **Mutation testing** finds rules no conformance test fails without
-  ([`roadmap.md`](roadmap.md), P1 and P2).
+  ([`roadmap.md`](roadmap.md), P107 and P108).
 - The core model validates the suite's core tests, which in turn check every runner.
 
 ### Open implementations, protected name
