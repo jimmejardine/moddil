@@ -6,7 +6,7 @@ use std::sync::Arc;
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use moddil_mir::{AllocOp, CatchOp, Const, Operand, Place, RuntimeOp, Rvalue, TaskOp, TrapClass};
-use moddil_rt::RtFn;
+use moddil_rt::{NO_TASK, RtFn};
 use moddil_sema::Ty;
 use moddil_syntax::TextRange;
 
@@ -471,14 +471,44 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             }
             TaskOp::TaskId => {
                 let t = match self.c.rt.running() {
+                    // The word, unless it holds no task's number (under the parallel runtime,
+                    // whose tasks run at once): then the call, which gives the thread's.
                     Some(data) => {
                         let gv = self.c.module.declare_data_in_func(data, self.b.func);
                         let at = self.b.ins().symbol_value(ptr, gv);
-                        self.b.ins().atomic_load(types::I64, flags, at)
+                        let word = self.b.ins().atomic_load(types::I64, flags, at);
+                        let call = self.b.create_block();
+                        let done = self.b.create_block();
+                        self.b.append_block_param(done, types::I64);
+                        let none = self.b.ins().icmp_imm_s(IntCC::Equal, word, NO_TASK);
+                        self.b.ins().brif(none, call, &[], done, &[word.into()]);
+                        self.b.switch_to_block(call);
+                        self.b.seal_block(call);
+                        let t = self.rt_call(RtFn::TaskId, &[]).expect("a task's number");
+                        self.b.ins().jump(done, &[t.into()]);
+                        self.b.switch_to_block(done);
+                        self.b.seal_block(done);
+                        self.b.block_params(done)[0]
                     }
                     None => self.rt_call(RtFn::TaskId, &[]).expect("a task's number"),
                 };
                 self.write(d, Val::Scalar(t))
+            }
+            // A value dropped in another task (`__drop_in`): passed to the runtime as a send's is.
+            TaskOp::DropIn => {
+                let owner = self.value(&args[0])?;
+                let t = targs.first().cloned().ok_or("a value without its type")?;
+                let l = self.layout(&t)?;
+                let v = self.operand(&args[1])?;
+                let tmp = self.slot(&l);
+                let at = PlaceRef::at(tmp, t.clone());
+                self.write(&at, v)?;
+                let n = self.b.ins().iconst(types::I64, i64::from(l.size));
+                let drop = self.drop_fn(&t)?;
+                let st = self
+                    .rt_call(RtFn::DropIn, &[owner, tmp, n, drop])
+                    .expect("a status");
+                self.passed_on(st)
             }
             TaskOp::ExecutorOfTask => {
                 let e = self

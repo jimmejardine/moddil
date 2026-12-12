@@ -128,6 +128,7 @@ ops! {
         ExecutorOfTask = "__executor_of_task",
         ExecutorNew = "__executor_new",
         TaskId = "__task_id",
+        DropIn = "__drop_in",
         YieldNow = "yield_now",
         StopRequested = "stop_requested",
         Park = "__park",

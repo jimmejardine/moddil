@@ -266,14 +266,21 @@ mod workers {
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
             }
             running(me);
-            return u8::from(s.aborted);
+            if s.aborted {
+                return 1;
+            }
+            drop(s);
+            return crate::run::drain(c);
         }
         if s.turns.has(me) || s.aborted {
             return u8::from(s.aborted);
         }
         drop(s);
         pause(Pause::Wait);
-        u8::from(c.lock().aborted)
+        if c.lock().aborted {
+            return 1;
+        }
+        crate::run::drain(c)
     }
 
     /// Hands the tasks given turns to the workers (the run's own task waits on its thread), and

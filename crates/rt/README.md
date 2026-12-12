@@ -24,6 +24,10 @@ the host takes it once a run ends.
     runtime reads its thread's locals afresh after a switch;
   - built for `wasm32` ([`moddil-rt-wasm`](../rt-wasm/README.md)), a JSPI call per task, which
     suspends in the host's `switch` until its turn comes again.
+- **Values dropped in another task** ([`src/deferred.rs`](src/deferred.rs), `__drop_in`): what an
+  `Rc` hands the task its counts are biased to. Under the parallel runtime each task has a queue
+  from its start to its end, drained when the task resumes and when it ends. Otherwise the value
+  is dropped at once.
 - **Site tables** ([`src/sites.rs`](src/sites.rs)): the text of a trap for a program run without
   the compiler, shared by `moddil-rt-main` and `moddil-rt-wasm`.
 - **The table of what compiled code calls** ([`src/symbols.rs`](src/symbols.rs)): `RtFn` names

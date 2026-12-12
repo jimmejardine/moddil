@@ -120,10 +120,11 @@ at most ([`memory.md`: Biased reference counting](memory.md#biased-reference-cou
 Scheduling is a core **effect**; runtimes are mods that provide handlers ([R2](requirements.md#firm-requirements),
 [`stdlib.md`: The core / mod boundary](stdlib.md#the-core--mod-boundary)). The memory model adds obligations for runtime handlers:
 
-- **Biased-RC merge queue:** objects whose last shared reference was dropped elsewhere are queued
-  to their owner. The owner is a **task** ([`memory.md`: Biased reference
-  counting](memory.md#biased-reference-counting)), and the runtime drains a task's queue when it
-  resumes the task and at task exit.
+- **Biased-RC merge queue:** an object whose shared count another task takes below zero, while
+  references are left, is queued to its owner. The owner is a **task** ([`memory.md`: Biased
+  reference counting](memory.md#biased-reference-counting)), and the runtime drains a task's
+  queue when it resumes the task and at task exit. A task that has exited takes no more objects:
+  the queuing task merges the counts in place.
 - **Task migration:** because the bias is per task, a task moved by work stealing keeps its fast
   path; migration costs nothing.
 - **Single-threaded targets** (browser WASM without cross-origin isolation, [R1](requirements.md#firm-requirements)): every rc

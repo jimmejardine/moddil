@@ -101,14 +101,12 @@ half, then P38's stages, with P41's benchmarks as each lands (`runtime.md`).
 
 **P38. The parallel runtime** (`crates/rt`, `crates/sched`, `crates/native`; L, after P40, with
 P41's tests). In stages, each a commit with P41's suite green:
-1. (Tasks at once, as coroutines on a worker for each turn, are built: `crates/rt/src/turns.rs`
-   and `baton.rs`.) Under the parallel runtime an `Rc` is counted atomically by every task, as
-   no task is its owner. Biased counting comes back with the running task's number from its
-   stack (stacks reserved aligned, the task's context at the base), and the merge queue
-   (`memory.md`): a non-owner that takes the shared count below 0 queues the allocation to its
-   owner task, which the runtime drains when it resumes the task and at its end. The run's own
-   task runs on the thread that began the run, not as a coroutine, so it cannot be stopped at a
-   safe point of an aborted run.
+1. (Tasks at once, as coroutines on a worker for each turn, and biased counting with each task's
+   merge queue, are built: `crates/rt/src/turns.rs`, `baton.rs`, `deferred.rs`.) Under the
+   parallel runtime the running task's number is a call (`moddil_rt_task_id`, a thread-local),
+   which every `Rc` operation makes: it comes from the task's stack instead (stacks reserved
+   aligned, the task's context at the base). The run's own task runs on the thread that began
+   the run, not as a coroutine, so it cannot be stopped at a safe point of an aborted run.
 3. (A queue a worker, `crossbeam-deque`, with stealing, workers asleep woken one at a time, and
    a task given its turn on a worker queued on that worker, are built.) The scheduler's state
    per worker: the turns, the tasks and the channels are still under the run's one lock, which
@@ -146,8 +144,6 @@ WASM stays single-threaded; Web Workers come later.
 `crates/native`, `crates/mir`; L, before P38 runs two tasks at once). Each item a commit, the
 single-threaded behaviour unchanged. Each commit's message gives single-threaded benchmarks
 before and after (rc-heavy code, locks, tight loops): recorded, not gated.
-- `Rc`'s counts when two tasks run at once: the last owner is found by reading the owner's
-  count, which holds while one task runs at a time (a unique transfer rebiases, `rc.task.2`).
 - The scheduler's state per worker: the run's lock now holds only the scheduler, the turns and
   the baton (the report, the OS and the allocators in scope have their own), but every block
   and wake still takes it about five times (`waiting`, `suspend`, the worker's filing and

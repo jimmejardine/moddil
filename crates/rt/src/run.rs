@@ -80,6 +80,8 @@ pub(crate) struct Ctx {
     pub(crate) ranges: crate::allocs::Ranges,
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) turn: Condvar,
+    /// The values each task is to drop when it next resumes (`__drop_in`).
+    pub(crate) deferred: crate::deferred::Deferred,
 }
 
 impl Ctx {
@@ -348,6 +350,7 @@ fn new_ctx() -> Arc<Ctx> {
         turn: Condvar::new(),
         live: AtomicI64::new(0),
         ranges: crate::allocs::Ranges::default(),
+        deferred: crate::deferred::Deferred::default(),
     })
 }
 
@@ -512,7 +515,7 @@ fn start_preempting() {
 static PARALLEL: AtomicBool = AtomicBool::new(false);
 
 /// What [`RUNNING`] holds under the parallel runtime: no task's number.
-const NO_TASK: i64 = -2;
+pub const NO_TASK: i64 = -2;
 
 /// Records that task `t` is running now: under the deterministic runtime, the one task that is.
 pub(crate) fn running(t: usize) {
@@ -534,7 +537,9 @@ fn abort(c: &Ctx, s: &mut State) {
 
 /// Starts a new run on this thread, as its first task; what earlier runs left is forgotten.
 pub fn begin_run() {
-    CTX.with(|c| *c.borrow_mut() = Some(new_ctx()));
+    let c = new_ctx();
+    c.deferred.open(0);
+    CTX.with(|x| *x.borrow_mut() = Some(c));
     restore_locals(TaskLocals::default());
     TASK.with(|t| t.set(0));
     running(0);
@@ -543,6 +548,9 @@ pub fn begin_run() {
 /// Ends this thread's run: its workers stop, and it waits for them (a task stopped at a safe
 /// point of an aborted run has given its worker back).
 pub fn end_run() {
+    // The run's own task ends with it: what was queued to it is dropped. (A trap in a
+    // destructor there has nothing left to end.)
+    ctx().deferred.close(me());
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(r) = with(|s| s.reactor.take()) {
         r.stop();
@@ -668,7 +676,7 @@ fn put(v: &[u8], to: *mut u8) {
 }
 
 /// `n` bytes from `p`.
-fn bytes(p: *const u8, n: u64) -> Vec<u8> {
+pub(crate) fn bytes(p: *const u8, n: u64) -> Vec<u8> {
     if n == 0 {
         return Vec::new();
     }
@@ -754,7 +762,13 @@ pub(crate) fn run_task(c: &Arc<Ctx>, t: usize, spec: Start) {
     let mut err = vec![0u128; (spec.err as usize).div_ceil(16).max(1)];
     crate::allocs::begin(spec.alloc);
     crate::allocs::begin_logger(spec.logger);
-    let status = baton::call_code(&spec, out.as_mut_ptr().cast(), err.as_mut_ptr().cast());
+    c.deferred.open(t);
+    let mut status = baton::call_code(&spec, out.as_mut_ptr().cast(), err.as_mut_ptr().cast());
+    // What other tasks queued to it is dropped as it ends: a trap there ends the run.
+    let dropped = c.deferred.close(t);
+    if dropped != 0 && status != 1 {
+        status = 1;
+    }
     // SAFETY: the captures are the task's, given by `alloc`; it has ended.
     unsafe { crate::free(spec.captures as *mut u8, spec.size, spec.align) };
     // Its error's trace goes on with the error (`err.trace.1`).
@@ -1077,6 +1091,33 @@ pub fn set_seed(seed: u64) {
 #[unsafe(export_name = "moddil_rt_task_id")]
 pub extern "C" fn task_id() -> i64 {
     me() as i64
+}
+
+/// `__drop_in`: drops the value of `n` bytes at `v`, with glue `drop`, in task `owner`: when
+/// `owner` next resumes or ends, if it may be running at once with this task (under the
+/// parallel runtime, another task that has not ended); else now. 0, or the status of a trap in
+/// its destructor.
+#[unsafe(export_name = "moddil_rt_drop_in")]
+pub extern "C" fn drop_in(owner: i64, v: *mut u8, n: u64, drop: Option<DropFn>) -> u8 {
+    let Some(d) = drop else { return 0 };
+    if PARALLEL.load(Ordering::Relaxed)
+        && let Ok(owner) = usize::try_from(owner)
+        && owner != me()
+        && ctx().deferred.queue(owner, v, n, d)
+    {
+        return 0;
+    }
+    baton::call_drop(d, v) as u8
+}
+
+/// Drops what other tasks queued to the running task, which has just resumed: 0, or 1 once a
+/// trap in a destructor has ended the run.
+pub(crate) fn drain(c: &Ctx) -> u8 {
+    if c.deferred.drain(me()) == 0 {
+        return 0;
+    }
+    abort(c, &mut c.lock());
+    1
 }
 
 /// `__park`: waits for an `unpark` of `p` if `p` holds `expected` (`task.park.1`): 0, or the

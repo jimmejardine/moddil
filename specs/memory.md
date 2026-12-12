@@ -226,9 +226,15 @@ free-threaded build), biased to the owner **task**:
   count** (~16 bytes vs ~8 for a plain atomic count).
 - In the owner task: compare the task id, then plain inc/dec (~1 cycle, predictable branch).
 - In other tasks: atomic inc/dec of the shared count.
-- When the owner count reaches zero the counts merge. If another task drops the last shared
-  reference while the owner still holds some, the object is queued to the owner, which frees it
-  when its queue is drained.
+- When the owner count reaches zero the counts merge, in one atomic step on the shared count's
+  word, which also holds a *merged* and a *queued* flag. From then on the shared count alone
+  decides, and the task that takes it to zero drops the value.
+- Only the owner writes its count. A task that drops a reference and so leaves none, by either
+  count, can rely on the owner's count staying as it read it, so it merges the counts itself and
+  drops the value at once. A task that takes the shared count below zero and leaves some
+  references cannot rely on that, so it queues the object to the owner, which merges the counts
+  when its queue is drained. Whoever later drops the last reference still drops the value at once.
+  Only the allocation then waits for the queue.
 
 **Bias to the owner task, not the owner thread.** *Why:* tasks migrate between worker threads
 ([`runtime.md`: Tasks, threads and executors](runtime.md#tasks-threads-and-executors)), and with a
@@ -241,9 +247,14 @@ thread id in the header a migrated task would lose the fast path.
    task id, which the runtime keeps in a register or thread-local slot: as cheap as a thread-id
    check. Non-owners only ever touch the atomic shared count, so the merge protocol is the one in
    the paper.
-2. **Merge queue per task.** An object whose last shared reference is dropped by a non-owner while
-   the owner still holds some is queued to the owner *task*. The runtime drains the queue when it
-   resumes the task, and always at task exit (when the owner count must reach zero anyway).
+2. **Merge queue per task.** An object whose shared count a non-owner takes below zero, while
+   references are left, is queued to the owner *task* (`__drop_in`). The runtime drains the queue
+   when it resumes the task, and always at task exit. Once the owner has exited, a queuing task
+   merges the counts in place, as the owner's count can no longer change. Under the deterministic
+   runtime one task runs at a time, so every object is merged in place.
+   The value itself is dropped by whichever task drops its last reference, under every runtime. The
+   queue only merges the counts and frees the allocation, so when a destructor runs never depends
+   on when a queue is drained.
 3. **Rebias on unique transfer.** When a uniquely held rc (owner count 1, shared count 0) moves to
    another task (a channel send, a move into a child), ownership passes to the receiver for free, so
    pipelines handing objects from stage to stage stay on the fast path.

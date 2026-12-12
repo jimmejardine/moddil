@@ -140,3 +140,68 @@ test "an rc with a weak handle moved to a task keeps its counts right" {
         *count.get()
     }  // => 1
 }
+
+test "an owner let go of in another task first leaves the value to the last" {
+    let count = UnsafeCell::new(0);
+    let a = Noisy { drops: count.get() }.to_rc();
+    let b = a.share();
+    scope(|s| {
+        s.spawn(|| drop(b));
+    });
+    Rc::strong_count(&a)  // => 1
+    ;
+    unsafe("count outlives the rcs") {
+        *count.get()
+    }  // => 0
+    ;
+    drop(a);
+    unsafe("count outlives the rcs") {
+        *count.get()
+    }  // => 1
+}
+
+test "the last owner let go of in another task drops the value there" {
+    let count = UnsafeCell::new(0);
+    let a = Noisy { drops: count.get() }.to_rc();
+    let b = a.share();
+    let w = a.weak();
+    drop(a);
+    let n = scope(|s| {
+        let t = s.spawn(|| {
+            let c = b.share();
+            drop(b);
+            drop(c);
+            unsafe("count outlives the rcs") {
+                *count.get()
+            }
+        });
+        t.join()
+    });
+    n  // => 1
+    ;
+    w.upgrade().is_none()  // => true
+}
+
+test "an rc made in a task that has ended is dropped with its last owner" {
+    let count = UnsafeCell::new(0);
+    let drops = count.get();
+    let (a, b) = scope(|s| {
+        let t = s.spawn(|| {
+            let a = Noisy { drops }.to_rc();
+            let b = a.share();
+            (a, b)
+        });
+        t.join()
+    });
+    drop(a);
+    Rc::strong_count(&b)  // => 1
+    ;
+    unsafe("count outlives the rcs") {
+        *count.get()
+    }  // => 0
+    ;
+    drop(b);
+    unsafe("count outlives the rcs") {
+        *count.get()
+    }  // => 1
+}

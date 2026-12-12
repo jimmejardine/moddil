@@ -143,6 +143,18 @@ impl Machine<'_> {
         };
         let pending = match op {
             TaskOp::TaskId => return self.deliver(ret, Ok(Value::Int(me as i64))),
+            // The interpreter runs one task at a time: a value to drop in another is dropped
+            // now, as it would be there.
+            TaskOp::DropIn => {
+                let t = args.first().map_or(Ty::Unit, |t| self.concrete(t));
+                let calls = self.dispatch.drop_glue(values[1].clone(), &t, true);
+                let Ret::To(dest, target, _) = ret else {
+                    unreachable!("a call of `__drop_in` returns to its caller")
+                };
+                self.stack.store(&dest, Value::Unit);
+                self.stack.start_drops(calls, target);
+                return None;
+            }
             // The interpreter runs one task at a time: a parallel runtime's tasks run in one of
             // the orders they may (`task.runtime.1`).
             TaskOp::Parallel => return self.deliver(ret, Ok(Value::Bool(false))),

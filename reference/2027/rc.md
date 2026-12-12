@@ -38,7 +38,8 @@ cycle are never dropped: nothing collects them.
 when its last owner is, in whichever task that is. The counts are biased to the task that made
 the allocation ([`specs/memory.md`: Biased reference
 counting](../../specs/memory.md#biased-reference-counting)): that task counts plainly, and the
-others atomically.
+others atomically. Under every runtime, the value is dropped by the task that drops its last
+owner, before that task goes on.
 
 **rc.task.2** An `Rc` moved to another task while it is its value's only owner, with no `Weak`
 handle (sent on a channel, moved into a child task), takes the bias with it: the first time that

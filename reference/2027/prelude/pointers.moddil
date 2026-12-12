@@ -65,23 +65,27 @@ impl<T> DerefMut for Box<T> {
 // one.
 //
 // The counts are biased to the task that made the allocation (`specs/memory.md`: Biased
-// reference counting): that task counts its owners with plain arithmetic, and every other task
-// with atomic arithmetic on a count of its own. The owners are the two counts together. Under the
-// deterministic runtime one task runs at a time (`task.sched.1`), so any task may read the
-// owner's count. Under the parallel runtime no task is any allocation's owner (`__task_id` is not
-// the number of a task an `Rc` was made in), so every count is the atomic one, and the owner's
-// stays as it was.
+// reference counting): that task, the owner, counts the owners it shares with plain arithmetic,
+// and every other task with atomic arithmetic on a count of its own, the shared one. The owners
+// are the two counts together. Only the owner changes its count. A task that lets go of an owner
+// and leaves none, by either count, merges the counts (one atomic step: from then on they are the
+// shared one alone) and drops the value. One that takes the shared count below 0 and leaves some
+// (letting go of an owner the owner counted, which it was given) cannot know the owner's count
+// stays as it read it: it hands the allocation to the owner (`__drop_in`), which merges the
+// counts when it next resumes, and the last owner to go after that finds it so. The shared
+// count's word holds the count times 4, plus whether the allocation is queued to the owner
+// (`RC_QUEUED`; the owner then lets go of the allocation) and whether the counts are merged
+// (`RC_MERGED`).
 //
 // An `Rc` moved to another task alone (sent on a channel, moved into a child task) takes its
 // bias with it: the first time that task shares it, if it is the allocation's only owner and no
 // weak handle could make another, the task becomes the owner and counts plainly from then on
 // (`rc.task.2`).
 
-// The allocation: the task it is biased to, the owners that task counts, the owners the other
-// tasks count (atomically; below 0 while that task counts owners the others have let go), the
-// weak count (atomically; the owners together hold one), whether the value is still there, and
-// the value, last: in an `Rc<dyn Trait>`'s, a value of any size, which the vtable gives
-// (`rc.dyn.1`).
+// The allocation: the task it is biased to (-1 once its counts are merged), the owners that task
+// counts, the owners the other tasks count with the two flags, the weak count (atomically; the
+// owners together hold one), whether the value is still there, and the value, last: in an
+// `Rc<dyn Trait>`'s, a value of any size, which the vtable gives (`rc.dyn.1`).
 struct RcBox<T> {
     owner: int,
     count: int,
@@ -99,6 +103,10 @@ struct Weak<T> {
     p: *mut RcBox<T>,
 }
 
+// The shared count's flags, below the count (times 4).
+const RC_QUEUED: int = 1;
+const RC_MERGED: int = 2;
+
 // `.to_rc()`, on any value.
 trait ToRc {
     fn to_rc(self) -> Rc<Self>;
@@ -106,20 +114,75 @@ trait ToRc {
 
 impl<T> ToRc for T {
     fn to_rc(self) -> Rc<T> {
-        // Under the parallel runtime, no task's: `__task_id` there is no task's number, and -1
-        // is not it either, so no task takes the owner's count.
+        // Made where no task runs: no task's, its counts merged from the start.
         let t = __task_id();
-        let owner = if t < 0 { -1 } else { t };
-        let b = Box::new(RcBox { owner, count: 1, shared: 0, weak: 1, alive: true, value: self });
+        let b = if t < 0 { Box::new(RcBox { owner: -1, count: 0, shared: 4 + RC_MERGED, weak: 1, alive: true, value: self }) } else { Box::new(RcBox { owner: t, count: 1, shared: 0, weak: 1, alive: true, value: self }) };
         Rc { p: core::ffi::into_raw(b) }
     }
 }
 
-// How many owners the allocation at `p` has: both counts.
+// How many owners the allocation at `p` has: both counts (the owner's read as it is now, from
+// another task).
 fn rc_owners<T>(p: *mut RcBox<T>) -> int {
-    unsafe("p is live; its owner's count changes only while one task runs at a time") {
-        (*p).count + core::atomic::load(&(*p).shared, core::atomic::Ordering::Acquire)
+    unsafe("p is live") {
+        let v = core::atomic::load(&(*p).shared, core::atomic::Ordering::Acquire);
+        if v & RC_MERGED != 0 { v >> 2 } else { core::atomic::load(&(*p).count, core::atomic::Ordering::Relaxed) + (v >> 2) }
     }
+}
+
+// What the owner does to the allocation at `p` handed it (or what any task does once the owner
+// has ended): merges the counts, unless a task has, and lets go of the allocation, its value
+// first, if that leaves no owner.
+struct RcMerge<T> {
+    p: *mut RcBox<T>,
+}
+
+impl<T> Drop for RcMerge<T> {
+    fn drop(self) {
+        let p = self.p;
+        let ordering = core::atomic::Ordering::AcqRel;
+        let none = unsafe("p is live: queued, it is let go of only here") {
+            loop {
+                let v = core::atomic::load(&(*p).shared, core::atomic::Ordering::Acquire);
+                // The task that merged the counts added the owner's.
+                let merged = if v & RC_MERGED != 0 { v - RC_QUEUED } else { (v - (v & 3)) + (*p).count * 4 + RC_MERGED };
+                if core::atomic::compare_exchange(&mut (*p).shared, v, merged, ordering, ordering).is_ok() {
+                    break merged >> 2 == 0;
+                }
+            }
+        };
+        unsafe("p is live") {
+            (*p).count = 0;
+            core::atomic::store(&mut (*p).owner, -1, core::atomic::Ordering::Relaxed);
+        }
+        if none {
+            rc_dispose(p);
+        }
+    }
+}
+
+// The last owner has gone: drops the value, unless it was taken already.
+fn rc_drop_value<T>(p: *mut RcBox<T>) {
+    unsafe("the last owner: nothing borrows the value") {
+        if (*p).alive {
+            (*p).alive = false;
+            core::ptr::drop_in_place(&mut (*p).value);
+        }
+    };
+}
+
+// The last owner has gone: drops the value, and lets go of the owners' weak count, unless the
+// allocation is queued to its owner (`queued`), which then does.
+fn rc_dispose_unless<T>(p: *mut RcBox<T>, queued: bool) {
+    rc_drop_value(p);
+    if !queued {
+        rc_release(p);
+    }
+}
+
+// The last owner has gone: drops the value, and lets go of the owners' weak count.
+fn rc_dispose<T>(p: *mut RcBox<T>) {
+    rc_dispose_unless(p, false);
 }
 
 impl<T> Rc<T> {
@@ -132,16 +195,19 @@ impl<T> Rc<T> {
         unsafe("p is a live allocation: this owner keeps it") {
             if core::atomic::load(&(*p).owner, relaxed) == me {
                 (*p).count += 1;
-            } else if me >= 0 && (*p).count + core::atomic::load(&(*p).shared, relaxed) == 1 && core::atomic::load(&(*p).weak, core::atomic::Ordering::Acquire) == 1 {
-                // This task holds the only owner and no weak handle could make another, so
-                // nothing else reads or changes the counts: they are moved over to it, and it
-                // counts plainly from now on (`rc.task.2`). (Under the parallel runtime no task
-                // is an owner.)
-                core::atomic::store(&mut (*p).shared, 0, relaxed);
-                (*p).count = 2;
-                core::atomic::store(&mut (*p).owner, me, core::atomic::Ordering::Release);
             } else {
-                core::atomic::fetch_add(&mut (*p).shared, 1, relaxed);
+                let v = core::atomic::load(&(*p).shared, relaxed);
+                // This task holds the only owner (the owner's count, or the merged one) and no
+                // weak handle could make another, so nothing else reads or changes the counts:
+                // they are moved over to it, and it counts plainly from now on (`rc.task.2`).
+                let alone = v == 4 + RC_MERGED || v == 0 && core::atomic::load(&(*p).count, relaxed) == 1;
+                if me >= 0 && alone && core::atomic::load(&(*p).weak, core::atomic::Ordering::Acquire) == 1 {
+                    core::atomic::store(&mut (*p).shared, 0, relaxed);
+                    (*p).count = 2;
+                    core::atomic::store(&mut (*p).owner, me, core::atomic::Ordering::Release);
+                } else {
+                    core::atomic::fetch_add(&mut (*p).shared, 4, relaxed);
+                }
             }
         }
         Rc { p }
@@ -175,15 +241,49 @@ impl<T> Rc<T> {
     // The value, if `rc` is its only owner (`rc.unwrap.1`); otherwise `rc` back. Its weak
     // handles see it gone.
     fn try_unwrap(rc: Rc<T>) -> Result<T, Rc<T>> {
-        if Rc::strong_count(&rc) != 1 {
-            return Err(rc);
-        }
-        let value = unsafe("p is a live allocation: rc, its only owner, keeps it") {
-            (*rc.p).alive = false;
-            core::ptr::read(&(*rc.p).value)
+        let p = rc.p;
+        // The counts merged, then the one owner taken from them in one step, so that no weak
+        // handle makes another meanwhile.
+        let queued = unsafe("p is a live allocation: rc, an owner, keeps it") {
+            let relaxed = core::atomic::Ordering::Relaxed;
+            let ordering = core::atomic::Ordering::AcqRel;
+            let v = core::atomic::load(&(*p).shared, core::atomic::Ordering::Acquire);
+            if core::atomic::load(&(*p).owner, relaxed) == __task_id() {
+                if (*p).count + (v >> 2) != 1 {
+                    return Err(rc);
+                }
+                let c = (*p).count;
+                (*p).count = 0;
+                core::atomic::store(&mut (*p).owner, -1, relaxed);
+                core::atomic::fetch_add(&mut (*p).shared, c * 4 + RC_MERGED, ordering);
+            } else if v & RC_MERGED == 0 {
+                // The owner's count holds this owner alone: the owner has no other, so it changes
+                // nothing.
+                if v != 0 || core::atomic::load(&(*p).count, relaxed) != 1 {
+                    return Err(rc);
+                }
+                if core::atomic::compare_exchange(&mut (*p).shared, 0, 4 + RC_MERGED, ordering, ordering).is_err() {
+                    return Err(rc);
+                }
+                (*p).count = 0;
+                core::atomic::store(&mut (*p).owner, -1, relaxed);
+            }
+            let v = core::atomic::load(&(*p).shared, core::atomic::Ordering::Acquire);
+            if v >> 2 != 1 || core::atomic::compare_exchange(&mut (*p).shared, v, v - 4, ordering, ordering).is_err() {
+                return Err(rc);
+            }
+            v & RC_QUEUED != 0
         };
-        // The last owner goes, its value already taken: only the allocation is let go.
-        drop(rc);
+        let value = unsafe("p is a live allocation, and rc was its only owner") {
+            (*p).alive = false;
+            core::ptr::read(&(*p).value)
+        };
+        // Its owner is taken already: `rc` goes without being dropped.
+        core::ffi::free_raw(core::ffi::into_raw(Box::new(rc)));
+        // Queued to the owner, the allocation is let go of there.
+        if !queued {
+            rc_release(p);
+        }
         Ok(value)
     }
 }
@@ -201,25 +301,69 @@ impl<T> Deref for Rc<T> {
 impl<T> Drop for Rc<T> {
     fn drop(self) {
         let p = self.p;
-        let last = unsafe("p is a live allocation: this owner keeps it") {
-            if core::atomic::load(&(*p).owner, core::atomic::Ordering::Relaxed) == __task_id() {
+        let relaxed = core::atomic::Ordering::Relaxed;
+        let ordering = core::atomic::Ordering::AcqRel;
+        // Whether this was the last owner, and whether the allocation is queued to its owner.
+        let (last, queued) = unsafe("p is a live allocation: this owner keeps it") {
+            if core::atomic::load(&(*p).owner, relaxed) == __task_id() {
                 (*p).count -= 1;
-                (*p).count + core::atomic::load(&(*p).shared, core::atomic::Ordering::Acquire) == 0
+                let c = (*p).count;
+                if c == 0 {
+                    // The owner's last: the counts merge, and the others' decide from now on.
+                    core::atomic::store(&mut (*p).owner, -1, relaxed);
+                    let v = core::atomic::fetch_add(&mut (*p).shared, RC_MERGED, ordering);
+                    (v >> 2 == 0, v & RC_QUEUED != 0)
+                } else {
+                    // Others' owners the owner counted may all have gone (queued to it): then
+                    // this was the last.
+                    loop {
+                        let v = core::atomic::load(&(*p).shared, core::atomic::Ordering::Acquire);
+                        if c + (v >> 2) != 0 {
+                            return;
+                        }
+                        if core::atomic::compare_exchange(&mut (*p).shared, v, (v & RC_QUEUED) + RC_MERGED, ordering, ordering).is_ok() {
+                            (*p).count = 0;
+                            core::atomic::store(&mut (*p).owner, -1, relaxed);
+                            break (true, v & RC_QUEUED != 0);
+                        }
+                    }
+                }
             } else {
-                // What this decrement left, from its own atomic step: of tasks dropping owners at
-                // once, one sees the last go.
-                let was = core::atomic::fetch_add(&mut (*p).shared, -1, core::atomic::Ordering::AcqRel);
-                (*p).count + was - 1 == 0
+                loop {
+                    let v = core::atomic::load(&(*p).shared, core::atomic::Ordering::Acquire);
+                    let n = v - 4;
+                    if v & RC_MERGED != 0 {
+                        // Of tasks letting go at once, one sees the last go.
+                        if core::atomic::compare_exchange(&mut (*p).shared, v, n, ordering, ordering).is_ok() {
+                            break (n >> 2 == 0, n & RC_QUEUED != 0);
+                        }
+                    } else if n >> 2 >= 0 {
+                        if core::atomic::compare_exchange(&mut (*p).shared, v, n, ordering, ordering).is_ok() {
+                            return;
+                        }
+                    } else if core::atomic::load(&(*p).count, relaxed) + (n >> 2) == 0 {
+                        // No owner is left, by either count: none can change the owner's, so this
+                        // task merges them, as the last.
+                        if core::atomic::compare_exchange(&mut (*p).shared, v, (v & RC_QUEUED) + RC_MERGED, ordering, ordering).is_ok() {
+                            (*p).count = 0;
+                            core::atomic::store(&mut (*p).owner, -1, relaxed);
+                            break (true, v & RC_QUEUED != 0);
+                        }
+                    } else if v & RC_QUEUED != 0 {
+                        if core::atomic::compare_exchange(&mut (*p).shared, v, n, ordering, ordering).is_ok() {
+                            return;
+                        }
+                    } else if core::atomic::compare_exchange(&mut (*p).shared, v, n + RC_QUEUED, ordering, ordering).is_ok() {
+                        // Below 0, and owners left: an owner the owner counted. Queued to it, which
+                        // merges the counts.
+                        __drop_in(core::atomic::load(&(*p).owner, relaxed), RcMerge { p });
+                        return;
+                    }
+                }
             }
         };
         if last {
-            unsafe("the last owner: nothing borrows the value") {
-                if (*p).alive {
-                    (*p).alive = false;
-                    core::ptr::drop_in_place(&mut (*p).value);
-                }
-            };
-            rc_release(p);
+            rc_dispose_unless(p, queued);
         }
     }
 }
@@ -258,22 +402,18 @@ impl<T> Weak<T> {
     fn upgrade(&self) -> Option<Rc<T>> {
         let p = self.p;
         unsafe("p is a live allocation: this handle keeps it") {
-            if core::atomic::load(&(*p).owner, core::atomic::Ordering::Relaxed) == __task_id() {
-                if rc_owners(p) == 0 {
-                    return None;
-                }
-                (*p).count += 1;
-                return Some(Rc { p });
-            }
-            // Another owner, counted only while there is one: a step that finds the count
+            let relaxed = core::atomic::Ordering::Relaxed;
+            // Another owner, counted (by any task, the owner too: another task deciding there are
+            // none reads the owner's count) only while there is one: a step that finds the count
             // changed by another task's tries again.
             loop {
-                let n = core::atomic::load(&(*p).shared, core::atomic::Ordering::Acquire);
-                if (*p).count + n <= 0 {
+                let v = core::atomic::load(&(*p).shared, core::atomic::Ordering::Acquire);
+                let owners = if v & RC_MERGED != 0 { v >> 2 } else { core::atomic::load(&(*p).count, relaxed) + (v >> 2) };
+                if owners <= 0 {
                     return None;
                 }
                 let ordering = core::atomic::Ordering::AcqRel;
-                if core::atomic::compare_exchange(&mut (*p).shared, n, n + 1, ordering, ordering).is_ok() {
+                if core::atomic::compare_exchange(&mut (*p).shared, v, v + 4, ordering, ordering).is_ok() {
                     return Some(Rc { p });
                 }
             }

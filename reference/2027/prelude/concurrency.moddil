@@ -131,6 +131,12 @@ fn __unpark(p: *const int, n: int) -> int;
 #[intrinsic]
 fn __task_id() -> int;
 
+// Drops `v` in task `owner`: when it next resumes, or at its end, if it may be running at once
+// with this one (under the parallel runtime); else now. How an `Rc` dropped in a task its counts
+// are not biased to has them merged by the task they are (`rc.task.1`).
+#[intrinsic]
+fn __drop_in<V>(owner: int, v: V);
+
 // Waits until the running task's scope, or one around it, has been asked to stop, once the
 // scopes inside its scope have ended (`task.stop.1`).
 #[intrinsic]

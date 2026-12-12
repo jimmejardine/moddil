@@ -10,7 +10,7 @@ use crate::baton::DropFn;
 use crate::hash::hash_seed;
 use crate::host::{convert, log, text, trapped};
 use crate::run::{
-    TaskSpec, callback_trapped, channel, clone_sender, detach, drop_receiver, drop_sender,
+    TaskSpec, callback_trapped, channel, clone_sender, detach, drop_in, drop_receiver, drop_sender,
     executor_new, executor_of_task, export_begin, export_trapped, gpu_dispatch, gpu_frame,
     gpu_show, install_runtime, join, join_now, os_arg_copy, os_arg_count, os_arg_len, os_channel,
     os_close, os_connect, os_dir_list, os_file_close, os_file_open, os_file_path, os_file_read,
@@ -202,6 +202,7 @@ runtime_fns! {
 
     // Tasks, scopes and channels.
     TaskId = task_id() -> i64;
+    DropIn = drop_in(i64, *mut u8, u64, Option<DropFn>) -> u8;
     ScopeOpen = scope_open(u8, i64) -> u64;
     ScopeRun = scope_run(u64, *const TaskSpec, *mut u8, *mut u8, u32, u8) -> u8;
     Spawn = spawn(u64, *const TaskSpec, i64) -> u64;
