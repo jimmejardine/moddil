@@ -11,10 +11,13 @@ step, and the same script runs locally, so the two cannot drift.
 
 Steps: fmt, clippy, deny, test, tour, examples, links, grammars. Compatible with Python 3.8 (WSL's Ubuntu 20.04).
 
-Three more run only when named: `loom`, the parallel runtime's sleeping workers checked under
-`loom` (every order) and `shuttle` (random orders); `tsan`, the runtime's and scheduler's tests
-under ThreadSanitizer, on Linux with a nightly toolchain (`ci.py --wsl tsan`); and `bench`, the
-runtime's benchmarks, what each operation costs under each runtime (not gated).
+Four more run only when named: `loom`, the runtime's protocols between threads (each module's
+`model` tests) checked under `loom` (every order) and `shuttle` (random orders); `tsan`, the
+runtime's and scheduler's tests under ThreadSanitizer, on Linux with a nightly toolchain
+(`ci.py --wsl tsan`); `bench`, the runtime's benchmarks, what each operation costs under each
+runtime, failing one past its ceiling in crates/native/benches/runtime/budgets.toml; and
+`scaling`, the benchmarks whose work spreads over the workers under the parallel runtime with
+2, 4, 8 ... workers up to one a core, written to target/bench-scaling.csv.
 
 `quick` is not one of them: it checks what the uncommitted changes (`git status`) affect. It
 runs `cargo fmt`, the layout check on the changed `.moddil` files, the tests of each changed
@@ -387,8 +390,48 @@ def step_tsan():
                env={"CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS": "-Zsanitizer=thread"})
 
 
+def budgets():
+    """The ceilings of `budgets.toml`: each benchmark's (sim, parallel), in ns an operation."""
+    path = ROOT / "crates" / "native" / "benches" / "runtime" / "budgets.toml"
+    out = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        m = re.match(r'^"(.+)" = \[([0-9.]+), ([0-9.]+)\]$', line.strip())
+        if m:
+            out[m.group(1)] = (float(m.group(2)), float(m.group(3)))
+    return out
+
+
 def step_bench():
-    return run("cargo", "bench", "-q", "-p", "moddil-native", "--bench", "runtime")
+    csv = ROOT / "target" / "bench.csv"
+    if not run("cargo", "bench", "-q", "-p", "moddil-native", "--bench", "runtime", "--",
+               "--csv=" + str(csv)):
+        return False
+    ceilings = budgets()
+    ok = True
+    for line in csv.read_text(encoding="utf-8").splitlines()[1:]:
+        if not line:
+            continue
+        name, sim, parallel = line.rsplit(",", 2)
+        if name not in ceilings:
+            print("bench: `{}` has no ceiling in budgets.toml".format(name))
+            ok = False
+            continue
+        for runtime, got, ceiling in zip(("sim", "parallel"), (float(sim), float(parallel)),
+                                         ceilings[name]):
+            if got > ceiling:
+                print("bench: `{}` under {} cost {} ns, past its ceiling of {}".format(
+                    name, runtime, got, ceiling))
+                ok = False
+    return ok
+
+
+def step_scaling():
+    csv = ROOT / "target" / "bench-scaling.csv"
+    ok = run("cargo", "bench", "-q", "-p", "moddil-native", "--bench", "runtime", "--",
+             "--scaling", "--csv=" + str(csv))
+    if ok:
+        print("scaling: written to {}".format(csv))
+    return ok
 
 
 STEPS = {
@@ -404,11 +447,12 @@ STEPS = {
     "loom": step_loom,
     "tsan": step_tsan,
     "bench": step_bench,
+    "scaling": step_scaling,
 }
 
-# The steps run when none are named: all but `quick`, a subset for working, and `loom`, `tsan`
-# and `bench`, run when asked.
-DEFAULT = [name for name in STEPS if name not in ("quick", "loom", "tsan", "bench")]
+# The steps run when none are named: all but `quick`, a subset for working, and `loom`, `tsan`,
+# `bench` and `scaling`, run when asked.
+DEFAULT = [name for name in STEPS if name not in ("quick", "loom", "tsan", "bench", "scaling")]
 
 
 def check_toolchain():

@@ -117,7 +117,7 @@ impl Compiled<'_> {
                         moddil_rt::set_seed(options.seed);
                         moddil_rt::set_hash_seed(hash_seed);
                         if options.parallel {
-                            moddil_rt::set_workers(None);
+                            moddil_rt::set_workers(options.workers);
                         }
                         moddil_rt::set_host(std::ptr::from_ref(host) as usize);
                         moddil_rt::set_trap_text(crate::host::trap_text);

@@ -1,0 +1,17 @@
+# The ceilings `ci.py bench` holds the runtime's benchmarks to: what an operation may cost, in
+# ns, under the deterministic runtime and the parallel one. About three times what they cost on
+# a 32-core machine (late 2026), so that a busy or smaller machine passes and a step backwards
+# fails. A benchmark on every core is held under the parallel runtime to what it may cost on one
+# core: a machine with few cores runs it no faster than that.
+#
+# "benchmark" = [sim, parallel]
+"spawn and join" = [13000, 31000]
+"a task switch" = [3500, 4500]
+"a channel's send and receive" = [1000, 3000]
+"an uncontended lock" = [450, 450]
+"a contended lock" = [350, 1700]
+"an rc's share and drop" = [180, 220]
+"an rc shared across tasks" = [250, 550]
+"a loop's iteration on every core" = [4.5, 4.5]
+"a box's allocation and free" = [320, 400]
+"an allocation on every core" = [360, 360]

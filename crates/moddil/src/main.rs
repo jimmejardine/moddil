@@ -265,6 +265,7 @@ fn options(
         seed: 0,
         threads,
         parallel,
+        workers: None,
         hash_seed: None,
     })
 }

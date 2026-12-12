@@ -162,8 +162,9 @@ before and after (rc-heavy code, locks, tight loops): recorded, not gated.
   under `loom` (`crossbeam-deque` uses `std`'s atomics whatever the `cfg`: a model needs a deque
   of its own, or the queues' protocol over a plain one); a model of `Rc`'s `try_unwrap`.
 - Performance (`crates/native/benches/runtime`, `ci.py bench`: spawning, a switch, channels,
-  locks, `Rc`s, a loop on every core, under each runtime, are built): budgets that fail CI, and
-  scaling curves from 1 to 128 cores on a large machine.
+  locks, `Rc`s, a loop on every core, under each runtime, held to ceilings in CI; `ci.py
+  scaling`'s curves up to one worker a core; are built): the curves to 128 cores on a large
+  machine, with benchmarks of a task a worker (they spawn 32 tasks).
 
 **P42. The Hashiverse CLI/native client**, phase A, through the C ABI
 ([`examples/hashiverse.md`](examples/hashiverse.md); XL).
