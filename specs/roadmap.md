@@ -388,9 +388,7 @@ proves a pair of bounds disjoint or the rule says a blanket impl excludes every 
 - `moddil fmt` would lay out `reference/2027/core/collections.moddil` otherwise, and the `fmt`
   step does not check `reference/2027/core/`;
 - a mod's function may leave its errors to be inferred where the prelude's must declare them
-  (`with fail`): one rule for both;
-- speed: `mimalloc` as `moddil`'s allocator makes `moddil test` 19–28% faster and a cold check
-  8–19%, with no change to the whole test step (a decision: one C dependency).
+  (`with fail`): one rule for both.
 
 **P107. Mutation testing of `sema` and MIR building** (`tools/`, `crates/sema`, `crates/mir`, the
 conformance runner; L, then triage per file): break one rule at a time (a check removed, a
