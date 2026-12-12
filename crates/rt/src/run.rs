@@ -459,7 +459,7 @@ pub(crate) extern "C" fn safe_point() {
     s.turns.give_up(me);
     let st = &mut *s;
     st.turns.hand_out(&mut st.sched);
-    baton::wait_turn(&c, s);
+    drop(baton::wait_turn(&c, s));
 }
 
 /// How many runs are ending after a trap: while any is, the preemption word stays set, so that
@@ -620,38 +620,45 @@ pub(crate) fn record_trap(site: u32, tracked: bool) -> u8 {
 /// Gives up the running task's turn, the turns free going to the ready tasks, and waits for its
 /// own again: 0, or 1 if the run is aborted, or, with no task running or ready, the status of a
 /// deadlock trap at `site`.
-fn suspend(c: &Ctx, mut s: MutexGuard<'_, State>, site: u32, tracked: bool) -> u8 {
+fn suspend<'a>(
+    c: &'a Ctx,
+    mut s: MutexGuard<'a, State>,
+    site: u32,
+    tracked: bool,
+) -> Result<MutexGuard<'a, State>, u8> {
     let me = me();
     s.turns.give_up(me);
     let st = &mut *s;
     st.turns.hand_out(&mut st.sched);
     if st.turns.idle() && !st.sched.awaits_reactor() {
         drop(s);
-        return record_trap(site, tracked);
+        return Err(record_trap(site, tracked));
     }
     baton::wait_turn(c, s)
 }
 
 /// Runs `op` until it gives a status: it is tried, and while it says to wait (`None`, having
-/// recorded what it waits for), the task suspends and it is tried again.
+/// recorded what it waits for), the task suspends and it is tried again, under the lock it
+/// resumes with. What it makes ready gets a turn if one is free.
 fn waiting(site: u32, tracked: bool, mut op: impl FnMut(&mut State, usize) -> Option<u8>) -> u8 {
     let c = ctx();
     let me = me();
+    let mut s = c.lock();
     loop {
-        let mut s = c
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if s.aborted {
             return 1;
         }
         if let Some(status) = op(&mut s, me) {
+            let st = &mut *s;
+            if st.turns.can_hand_out(&st.sched) && st.turns.hand_out(&mut st.sched) {
+                baton::pass_on(&c, st);
+            }
             return status;
         }
-        let r = suspend(&c, s, site, tracked);
-        if r != 0 {
-            return r;
-        }
+        s = match suspend(&c, s, site, tracked) {
+            Ok(s) => s,
+            Err(status) => return status,
+        };
     }
 }
 
@@ -790,6 +797,7 @@ pub(crate) fn run_task(c: &Arc<Ctx>, t: usize, spec: Start) {
             return;
         }
     };
+    baton::ended(&mut s, t);
     let dropped = s.sched.end(t, outcome);
     if !dropped.is_empty() {
         drop(s);
@@ -926,7 +934,7 @@ pub unsafe extern "C" fn scope_run(
         // The body runs at once, in its owner's turn.
         s.turns.give_up(me);
         s.turns.take(t);
-        if baton::wait_turn(&c, s) != 0 {
+        if baton::wait_turn(&c, s).is_err() {
             return 1;
         }
     }

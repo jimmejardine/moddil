@@ -27,10 +27,10 @@ pub use workers::{DropFn, TaskFn};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod workers {
-    use std::cell::Cell;
-    use std::collections::{HashMap, HashSet};
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, MutexGuard, RwLock};
+    use std::cell::{Cell, UnsafeCell};
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+    use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
 
     use corosensei::stack::DefaultStack;
     use corosensei::{Coroutine, CoroutineResult, Yielder};
@@ -42,7 +42,7 @@ mod workers {
     /// How much stack a task reserves: committed as it is used, with a guard page below.
     const TASK_STACK: usize = 256 * 1024 * 1024;
 
-    /// How many stacks of ended tasks a run keeps for tasks to come.
+    /// How many stacks of ended tasks the process keeps for tasks to come.
     const SPARE_STACKS: usize = 64;
 
     /// The run's own task, which runs on the thread that began the run, not on a worker.
@@ -70,25 +70,111 @@ mod workers {
         locals: TaskLocals,
     }
 
-    // SAFETY: a coroutine runs on one worker at a time, which the baton's lock hands it to;
-    // nothing on its stack refers to a thread's locals across a suspension (the runtime reads
-    // them afresh, and compiled code keeps none).
-    unsafe impl Send for Task {}
+    /// What a task's slot holds of it.
+    enum Coro {
+        /// Not yet started: what starts it.
+        Start(Start),
+        /// Suspended.
+        Suspended(Task),
+        /// Running on a worker, which has it, or ended.
+        Gone,
+    }
 
-    /// What the baton keeps for a run: its tasks' coroutines, and its executors' workers.
+    /// A task's slot: its coroutine, and where it is, which changes atomically, so that a worker
+    /// files and resumes a task without the run's lock.
+    ///
+    /// - [`IDLE`]: suspended or not started, without a turn queued.
+    /// - [`QUEUED`]: given a turn, in its executor's queues, once: the worker that takes it from
+    ///   there makes it [`RUNNING`].
+    /// - [`RUNNING`]: on a worker, which alone touches its coroutine.
+    /// - [`AGAIN`]: running, and given a turn again before it suspended: its worker queues it
+    ///   once it has.
+    pub(crate) struct Slot {
+        t: usize,
+        state: AtomicU8,
+        started: AtomicBool,
+        coro: UnsafeCell<Coro>,
+        queues: OnceLock<Arc<Queues>>,
+    }
+
+    const IDLE: u8 = 0;
+    const QUEUED: u8 = 1;
+    const RUNNING: u8 = 2;
+    const AGAIN: u8 = 3;
+
+    // SAFETY: the coroutine is touched only by the worker that made the slot `RUNNING`, or by
+    // the run's lock's holder while it is `IDLE` (to start it); nothing on its stack refers to a
+    // thread's locals across a suspension (the runtime reads them afresh, and compiled code keeps
+    // none).
+    unsafe impl Send for Slot {}
+    // SAFETY: as for `Send`.
+    unsafe impl Sync for Slot {}
+
+    impl Slot {
+        /// Queues the slot on its executor's queues, as one of the entries the queues hold.
+        fn push(self: &Arc<Slot>) {
+            let q = self.queues.get().expect("a queued task's executor");
+            q.push(Arc::into_raw(self.clone()) as usize);
+        }
+
+        /// Gives the task a turn: queued if it waits, marked to be queued again once it
+        /// suspends if it runs.
+        fn give_turn(self: &Arc<Slot>) {
+            loop {
+                match self.state.load(Ordering::Acquire) {
+                    IDLE => {
+                        if self
+                            .state
+                            .compare_exchange(IDLE, QUEUED, Ordering::AcqRel, Ordering::Acquire)
+                            .is_ok()
+                        {
+                            self.push();
+                            return;
+                        }
+                    }
+                    RUNNING => {
+                        if self
+                            .state
+                            .compare_exchange(RUNNING, AGAIN, Ordering::AcqRel, Ordering::Acquire)
+                            .is_ok()
+                        {
+                            return;
+                        }
+                    }
+                    _ => return,
+                }
+            }
+        }
+    }
+
+    /// The stacks of tasks that have ended, for tasks to come: reserving one costs far more than
+    /// running a short task.
+    static STACKS: Mutex<Vec<DefaultStack>> = Mutex::new(Vec::new());
+
+    /// A stack for a task: a spare one, or one reserved.
+    fn stack() -> DefaultStack {
+        let spare = STACKS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pop();
+        spare.unwrap_or_else(|| DefaultStack::new(TASK_STACK).expect("a task's stack"))
+    }
+
+    /// Keeps the stack of a task that has ended, if fewer than [`SPARE_STACKS`] are kept.
+    fn spare(stack: DefaultStack) {
+        let mut stacks = STACKS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if stacks.len() < SPARE_STACKS {
+            stacks.push(stack);
+        }
+    }
+
+    /// What the baton keeps for a run: its tasks' slots, and its executors' workers.
     #[derive(Default)]
     pub(crate) struct Baton {
-        /// The tasks not yet started.
-        starts: HashMap<usize, Start>,
-        /// The tasks suspended.
-        tasks: HashMap<usize, Task>,
-        /// The tasks with a turn queued for a worker to run.
-        queued: HashSet<usize>,
-        /// The tasks a worker runs now.
-        busy: HashSet<usize>,
-        /// The stacks of tasks that have ended, for tasks to come: reserving one costs far more
-        /// than running a short task.
-        stacks: Vec<DefaultStack>,
+        /// The tasks not yet ended, but the run's own.
+        slots: HashMap<usize, Arc<Slot>>,
         /// Each executor's workers, once a task runs on it: under the deterministic runtime,
         /// the default one's alone, with one worker.
         groups: HashMap<i64, Group>,
@@ -124,7 +210,19 @@ mod workers {
 
     /// Keeps task `t`, to start when it gets a turn.
     pub(crate) fn start(s: &mut State, _: &Arc<Ctx>, t: usize, spec: Start) {
-        s.baton.starts.insert(t, spec);
+        let slot = Slot {
+            t,
+            state: AtomicU8::new(IDLE),
+            started: AtomicBool::new(false),
+            coro: UnsafeCell::new(Coro::Start(spec)),
+            queues: OnceLock::new(),
+        };
+        s.baton.slots.insert(t, Arc::new(slot));
+    }
+
+    /// Task `t` has ended: its slot goes (its worker keeps it until it has filed the end).
+    pub(crate) fn ended(s: &mut State, t: usize) {
+        s.baton.slots.remove(&t);
     }
 
     /// The queues of executor `e` (task `t`'s, under the parallel runtime; the default one's
@@ -167,35 +265,32 @@ mod workers {
         q
     }
 
-    /// A worker: runs the tasks given turns until the run ends.
+    /// A worker: runs the tasks given turns until the run ends. It takes the run's lock for
+    /// none of it: a task's slot says where the task is.
     fn work(c: &Arc<Ctx>, q: &Queues) {
         loop {
-            let Some(t) = q.next() else { return };
-            let mut task = {
-                let mut s = c.lock();
-                s.baton.queued.remove(&t);
-                if let Some(spec) = s.baton.starts.remove(&t) {
+            let Some(raw) = q.next() else { return };
+            // SAFETY: the queues hold slots as `Arc::into_raw` gave them, each taken once.
+            let slot = unsafe { Arc::from_raw(raw as *const Slot) };
+            slot.state.store(RUNNING, Ordering::Release);
+            let t = slot.t;
+            // SAFETY: `RUNNING`: this worker alone touches the coroutine.
+            let coro = std::mem::replace(unsafe { &mut *slot.coro.get() }, Coro::Gone);
+            let mut task = match coro {
+                Coro::Start(spec) => {
+                    slot.started.store(true, Ordering::Release);
                     let c = c.clone();
-                    let stack = match s.baton.stacks.pop() {
-                        Some(stack) => stack,
-                        None => DefaultStack::new(TASK_STACK).expect("a task's stack"),
-                    };
-                    let co = Coroutine::with_stack(stack, move |y: &Yielder<(), Pause>, ()| {
+                    let co = Coroutine::with_stack(stack(), move |y: &Yielder<(), Pause>, ()| {
                         set_yielder(y);
                         run_task(&c, t, spec);
                     });
-                    s.baton.busy.insert(t);
                     Task {
                         co,
                         locals: TaskLocals::default(),
                     }
-                } else if let Some(task) = s.baton.tasks.remove(&t) {
-                    s.baton.busy.insert(t);
-                    task
-                } else {
-                    // Running elsewhere, about to suspend: that worker queues it again.
-                    continue;
                 }
+                Coro::Suspended(task) => task,
+                Coro::Gone => unreachable!("a task queued once it has ended"),
             };
             enter_task(c, t);
             running(t);
@@ -205,22 +300,21 @@ mod workers {
             let r = task.co.resume(());
             set_yielder(std::ptr::null());
             task.locals = crate::run::save_locals();
-            let mut s = c.lock();
-            s.baton.busy.remove(&t);
             match r {
-                CoroutineResult::Return(()) => {
-                    if s.baton.stacks.len() < SPARE_STACKS {
-                        s.baton.stacks.push(task.co.into_stack());
-                    }
-                }
+                CoroutineResult::Return(()) => spare(task.co.into_stack()),
                 // Left, not dropped: its stack holds frames that must not be unwound.
                 CoroutineResult::Yield(Pause::Abandon) => std::mem::forget(task),
                 CoroutineResult::Yield(Pause::Wait) => {
+                    // SAFETY: `RUNNING` or `AGAIN`: this worker alone touches the coroutine.
+                    unsafe { *slot.coro.get() = Coro::Suspended(task) };
                     // Given a turn again while it suspended, or to unwind an aborted run.
-                    let again = s.turns.has(t) || s.aborted;
-                    s.baton.tasks.insert(t, task);
-                    if again && s.baton.queued.insert(t) {
-                        queues_of(&mut s, t).push(t);
+                    if slot
+                        .state
+                        .compare_exchange(RUNNING, IDLE, Ordering::AcqRel, Ordering::Acquire)
+                        .is_err()
+                    {
+                        slot.state.store(QUEUED, Ordering::Release);
+                        slot.push();
                     }
                 }
             }
@@ -254,8 +348,12 @@ mod workers {
         !yielder().is_null()
     }
 
-    /// Wakes the tasks given turns, and waits for this one's: 0, or 1 if the run is aborted.
-    pub(crate) fn wait_turn(c: &Ctx, mut s: MutexGuard<'_, State>) -> u8 {
+    /// Wakes the tasks given turns, and waits for this one's: the run's state, locked again
+    /// once it has its turn, or 1 if the run is aborted.
+    pub(crate) fn wait_turn<'a>(
+        c: &'a Ctx,
+        mut s: MutexGuard<'a, State>,
+    ) -> Result<MutexGuard<'a, State>, u8> {
         let me = me();
         pass_on(c, &mut s);
         if !on_worker() {
@@ -267,36 +365,65 @@ mod workers {
             }
             running(me);
             if s.aborted {
-                return 1;
+                return Err(1);
+            }
+            if !c.deferred.waiting() {
+                return Ok(s);
             }
             drop(s);
-            return crate::run::drain(c);
+            return resumed(c);
         }
         if s.turns.has(me) || s.aborted {
-            return u8::from(s.aborted);
+            // It runs on: a turn given it again is not one to queue it for.
+            if let Some(slot) = s.baton.slots.get(&me) {
+                let _ = slot.state.compare_exchange(
+                    AGAIN,
+                    RUNNING,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                );
+            }
+            return if s.aborted { Err(1) } else { Ok(s) };
         }
         drop(s);
         pause(Pause::Wait);
-        if c.lock().aborted {
-            return 1;
+        resumed(c)
+    }
+
+    /// The running task has its turn again: what other tasks queued to it is dropped, and the
+    /// run's state is locked again.
+    fn resumed(c: &Ctx) -> Result<MutexGuard<'_, State>, u8> {
+        if crate::run::drain(c) != 0 {
+            return Err(1);
         }
-        crate::run::drain(c)
+        let s = c.lock();
+        if s.aborted { Err(1) } else { Ok(s) }
     }
 
     /// Hands the tasks given turns to the workers (the run's own task waits on its thread), and
     /// wakes whoever goes on; in an aborted run, every task waiting, to unwind.
     pub(crate) fn pass_on(c: &Ctx, s: &mut State) {
-        let b = &mut s.baton;
+        let fresh = s.turns.take_fresh();
         let mut go: Vec<usize> = if s.aborted {
-            b.tasks.keys().copied().collect()
+            s.baton
+                .slots
+                .iter()
+                .filter(|(_, slot)| slot.started.load(Ordering::Acquire))
+                .map(|(&t, _)| t)
+                .collect()
         } else {
-            s.turns.holders().filter(|&t| t != HOST).collect()
+            fresh.into_iter().filter(|&t| t != HOST).collect()
         };
         go.sort_unstable();
         for t in go {
-            if !s.baton.busy.contains(&t) && s.baton.queued.insert(t) {
-                queues_of(s, t).push(t);
+            let Some(slot) = s.baton.slots.get(&t).cloned() else {
+                continue;
+            };
+            if slot.queues.get().is_none() {
+                let q = queues_of(s, t);
+                let _ = slot.queues.set(q);
             }
+            slot.give_turn();
         }
         // The run's own task waits on its thread.
         c.turn.notify_all();
@@ -314,6 +441,7 @@ mod workers {
     /// Ends the run's workers: the threads to wait for.
     pub(crate) fn end_run(s: &mut State) -> Vec<std::thread::JoinHandle<()>> {
         s.baton.over.store(true, Ordering::Release);
+        s.baton.slots.clear();
         let mut workers = Vec::new();
         for (_, g) in s.baton.groups.drain() {
             g.queues.wake_all();
@@ -392,11 +520,15 @@ mod jspi {
 
     /// Goes on with the task holding the one turn, and waits for this one's: 0, or 1 if the
     /// run is aborted.
-    pub(crate) fn wait_turn(c: &Ctx, mut s: MutexGuard<'_, State>) -> u8 {
+    pub(crate) fn wait_turn<'a>(
+        c: &'a Ctx,
+        mut s: MutexGuard<'a, State>,
+    ) -> Result<MutexGuard<'a, State>, u8> {
         let me = me();
+        s.turns.take_fresh();
         let next = s.turns.first().unwrap_or(me);
         if next == me {
-            return u8::from(s.aborted);
+            return if s.aborted { Err(1) } else { Ok(s) };
         }
         s.baton.locals.insert(me, crate::run::save_locals());
         drop(s);
@@ -405,12 +537,16 @@ mod jspi {
         enter_task(&ctx(), me);
         let mut s = c.lock();
         crate::run::restore_locals(s.baton.locals.remove(&me).unwrap_or_default());
-        u8::from(r != 0 || s.aborted)
+        if r != 0 || s.aborted { Err(1) } else { Ok(s) }
     }
+
+    /// Task `t` has ended.
+    pub(crate) fn ended(_: &mut State, _: usize) {}
 
     /// Asks the host to go on with whoever the state says: the task holding the turn, or, in
     /// an aborted run, every one waiting.
     pub(crate) fn pass_on(_: &Ctx, s: &mut State) {
+        s.turns.take_fresh();
         // SAFETY: the host's functions take a task's number, or nothing.
         unsafe {
             if s.aborted {

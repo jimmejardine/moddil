@@ -16,7 +16,7 @@
 //!   nothing given back;
 //! - `H`, the OS of a run of `main` ([`Host`]).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::time::Duration;
 
 /// A value of a task or a channel.
@@ -111,6 +111,32 @@ pub enum Wait {
     Park(u64),
 }
 
+/// What a change of which wakes some of the tasks waiting: a channel, or a parked place's key.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Key {
+    Channel(usize),
+    Park(u64),
+}
+
+impl Wait {
+    /// The channels and places whose changes may end this wait. A wait for a task, a scope or a
+    /// stop has none: what ends it (a task's end, a cancellation, a stop) looks at every wait.
+    fn keys(&self) -> Vec<Key> {
+        match self {
+            Wait::Send(c) | Wait::Recv(c) | Wait::Taken(c, _) => vec![Key::Channel(*c)],
+            Wait::Park(k) => vec![Key::Park(*k)],
+            Wait::Select(ops) => ops
+                .iter()
+                .filter_map(|o| match o {
+                    Op::Recv(c) | Op::Send(c) => Some(Key::Channel(*c)),
+                    Op::Join(_) | Op::Stop => None,
+                })
+                .collect(),
+            Wait::Join(_) | Wait::Scope(_) | Wait::Stop => Vec::new(),
+        }
+    }
+}
+
 /// An operation a `select` arm waits on (`task.select.1`).
 #[derive(Clone, Debug)]
 pub enum Op {
@@ -151,6 +177,8 @@ struct TaskState<V, D> {
     executor: i64,
     /// When it began to wait, on the run's clock.
     since: i64,
+    /// Its place among the tasks waiting, while it waits: later waits have greater ones.
+    seq: u64,
     /// What drops its value, if nobody takes it.
     drop: Option<D>,
     /// What drops its error, if it is suppressed (`err.suppressed.1`).
@@ -212,8 +240,13 @@ pub struct Scheduler<V, T, D, H> {
     scopes: Vec<ScopeState<V, T, D>>,
     channels: Vec<Channel<V>>,
     ready: VecDeque<usize>,
-    /// The suspended tasks, in the order they began to wait.
-    blocked: Vec<usize>,
+    /// The suspended tasks, by their places in the order they began to wait.
+    blocked: BTreeMap<u64, usize>,
+    /// The places of the tasks waiting on each channel or parked place: what a change to one may
+    /// wake, so a change wakes only those, in the order they began to wait.
+    waiters: HashMap<Key, BTreeSet<u64>>,
+    /// The next wait's place.
+    next_wait: u64,
     ended: usize,
     /// The run's virtual time, in nanoseconds (`task.timer.1`).
     now: i64,
@@ -258,7 +291,9 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
             scopes: Vec::new(),
             channels: Vec::new(),
             ready: VecDeque::new(),
-            blocked: Vec::new(),
+            blocked: BTreeMap::new(),
+            waiters: HashMap::new(),
+            next_wait: 0,
             ended: 0,
             now: 0,
             timers: Vec::new(),
@@ -672,7 +707,7 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     /// A sender of channel `c` is gone.
     pub fn drop_sender(&mut self, c: usize) {
         self.channels[c].senders -= 1;
-        self.wake();
+        self.wake_on(Key::Channel(c));
     }
 
     /// The receiver is gone: what the channel holds is given back, for its destructors to run
@@ -681,7 +716,7 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
         let ch = &mut self.channels[c];
         ch.receiver = false;
         let left: Vec<V> = ch.values.drain(..).collect();
-        self.wake();
+        self.wake_on(Key::Channel(c));
         left
     }
 
@@ -703,7 +738,7 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
         ch.values.push_back(v);
         ch.sent += 1;
         let r = (ch.sent, ch.capacity == 0);
-        self.wake();
+        self.wake_on(Key::Channel(c));
         r
     }
 
@@ -724,7 +759,7 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
         let ch = &mut self.channels[c];
         let v = ch.values.pop_front()?;
         ch.received += 1;
-        self.wake();
+        self.wake_on(Key::Channel(c));
         Some(v)
     }
 
@@ -740,9 +775,39 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
 
     /// Suspends task `t` until `w` happens.
     pub fn block(&mut self, t: usize, w: Wait) {
+        self.forget_wait(t);
+        let seq = self.next_wait;
+        self.next_wait += 1;
+        for k in w.keys() {
+            self.waiters.entry(k).or_default().insert(seq);
+        }
         self.tasks[t].waiting = Some(w);
         self.tasks[t].since = self.clock();
-        self.blocked.push(t);
+        self.tasks[t].seq = seq;
+        self.blocked.insert(seq, t);
+    }
+
+    /// Task `t`, waiting, waits no more: it is ready.
+    fn unblock(&mut self, t: usize) {
+        self.forget_wait(t);
+        self.ready.push_back(t);
+    }
+
+    /// What task `t` waits for, if anything, is forgotten.
+    fn forget_wait(&mut self, t: usize) {
+        let Some(w) = self.tasks[t].waiting.take() else {
+            return;
+        };
+        let seq = self.tasks[t].seq;
+        self.blocked.remove(&seq);
+        for k in w.keys() {
+            if let Some(set) = self.waiters.get_mut(&k) {
+                set.remove(&seq);
+                if set.is_empty() {
+                    self.waiters.remove(&k);
+                }
+            }
+        }
     }
 
     /// The task tree (`observability.md`: Task-aware stacks and the task tree): a line for each
@@ -791,21 +856,15 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     /// Makes ready up to `n` of the tasks parked on `key`, in the order they parked
     /// (`task.park.1`): how many.
     pub fn unpark(&mut self, key: u64, n: usize) -> usize {
-        let mut woken = 0;
-        let tasks = &mut self.tasks;
-        let ready = &mut self.ready;
-        self.blocked.retain(|&t| {
-            let parked = matches!(tasks[t].waiting, Some(Wait::Park(k)) if k == key);
-            if parked && woken < n {
-                woken += 1;
-                tasks[t].waiting = None;
-                ready.push_back(t);
-                false
-            } else {
-                true
-            }
-        });
-        woken
+        let parked: Vec<u64> = match self.waiters.get(&Key::Park(key)) {
+            Some(set) => set.iter().take(n).copied().collect(),
+            None => return 0,
+        };
+        for seq in &parked {
+            let t = self.blocked[seq];
+            self.unblock(t);
+        }
+        parked.len()
     }
 
     /// Queues task `t` again, after those already ready (`yield_now`).
@@ -915,8 +974,24 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     /// Makes ready, in the order they began to wait, the suspended tasks whose wait is over, or
     /// which are cancelled where cancellation is seen (anywhere but a scope's end).
     fn wake(&mut self) {
-        let mut still = Vec::new();
-        for t in std::mem::take(&mut self.blocked) {
+        let waiting: Vec<usize> = self.blocked.values().copied().collect();
+        self.wake_these(waiting);
+    }
+
+    /// Makes ready, in the order they began to wait, the tasks waiting on channel or place `k`
+    /// whose wait has ended: a change to `k` ends no other.
+    fn wake_on(&mut self, k: Key) {
+        let Some(set) = self.waiters.get(&k) else {
+            return;
+        };
+        let waiting: Vec<usize> = set.iter().map(|seq| self.blocked[seq]).collect();
+        self.wake_these(waiting);
+    }
+
+    /// Makes ready those of `waiting`, waiting tasks in the order they began to, whose wait has
+    /// ended.
+    fn wake_these(&mut self, waiting: Vec<usize>) {
+        for t in waiting {
             let done = match self.tasks[t].waiting.as_ref().expect("a waiting task") {
                 Wait::Scope(s) => self.scope_done(*s),
                 w => {
@@ -934,13 +1009,9 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
                 }
             };
             if done {
-                self.tasks[t].waiting = None;
-                self.ready.push_back(t);
-            } else {
-                still.push(t);
+                self.unblock(t);
             }
         }
-        self.blocked = still;
     }
 }
 
@@ -956,6 +1027,7 @@ impl<V, D> TaskState<V, D> {
             waiting: None,
             executor: 0,
             since: 0,
+            seq: 0,
             drop,
             err_drop: None,
         }

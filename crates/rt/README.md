@@ -21,7 +21,11 @@ the host takes it once a run ends.
     committed as it is used, resumed by a worker thread (one a turn) once it has a turn: each executor has its workers and queues ([`src/executors.rs`](src/executors.rs)): a worker takes from its own queue, then its executor's shared one, then steals, then, in a pool, from the other pools, and sleeps when there is nothing; a pinned executor's workers are pinned to its cores; under the deterministic runtime there is the default executor's one worker; the
     run's own task runs on the thread that began the run, waiting on a condition variable. What
     a task keeps of its thread's locals (its call sites, its `const` depth) goes with it, and the
-    runtime reads its thread's locals afresh after a switch;
+    runtime reads its thread's locals afresh after a switch. Each task has a slot, whose state
+    (waiting, queued, running, or given a turn again while it runs) changes atomically, so a
+    worker files and resumes a task without the run's lock; the queues hold the slots themselves.
+    A task that waits takes the run's lock where it begins to wait and where it resumes, which
+    it does with the lock held, to try its operation again;
   - built for `wasm32` ([`moddil-rt-wasm`](../rt-wasm/README.md)), a JSPI call per task, which
     suspends in the host's `switch` until its turn comes again.
 - **Values dropped in another task** ([`src/deferred.rs`](src/deferred.rs), `__drop_in`): what an

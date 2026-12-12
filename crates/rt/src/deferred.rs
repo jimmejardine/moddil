@@ -49,6 +49,11 @@ impl Deferred {
         true
     }
 
+    /// Whether any value waits in a queue.
+    pub(crate) fn waiting(&self) -> bool {
+        self.waiting.load(Ordering::Acquire) != 0
+    }
+
     /// Drops the values queued to task `t`, which runs now (on this thread), until none is left:
     /// 0, or the status of a trap in one's destructor (the rest are left).
     pub(crate) fn drain(&self, t: usize) -> u8 {

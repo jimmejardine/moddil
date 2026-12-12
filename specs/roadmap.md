@@ -107,10 +107,13 @@ P41's tests). In stages, each a commit with P41's suite green:
    which every `Rc` operation makes: it comes from the task's stack instead (stacks reserved
    aligned, the task's context at the base). The run's own task runs on the thread that began
    the run, not as a coroutine, so it cannot be stopped at a safe point of an aborted run.
-3. (A queue a worker, `crossbeam-deque`, with stealing, workers asleep woken one at a time, and
-   a task given its turn on a worker queued on that worker, are built.) The scheduler's state
-   per worker: the turns, the tasks and the channels are still under the run's one lock, which
-   every turn's change takes (a ping-pong of tasks, about 0.8 µs a switch).
+3. (A queue a worker, `crossbeam-deque`, with stealing, workers asleep woken one at a time, a
+   task given its turn on a worker queued on that worker, and workers that file and resume tasks
+   without the run's lock, are built.) The run's one lock, which holds the scheduler and the
+   turns, is taken twice a block and wake (where the task waits, and where it resumes) and once
+   by the task that wakes it. A task given a turn wakes a sleeping worker each time, with no
+   spinning first: a channel's send and receive under `parallel` costs about 1 µs against
+   0.3-0.7 µs under `sim`.
 4. (Preemption is built: a thread sets the safe-point word for the last 200 µs of each 10 ms
    slice, and a task on a worker past its slice gives its turn to a ready one.) `pinned`
    executors' code leaving the checks out. Eight CPU-bound tasks take 1.22 s under `parallel`
@@ -148,12 +151,6 @@ before and after (rc-heavy code, locks, tight loops): recorded, not gated.
   it was given when it first shares it and finds one owner, which holds only while one task runs
   at a time, since the one owner may be a running task's, lent to it. Under `parallel` the bias
   stays. The move itself (a send, a capture by a child task) would have to hand the bias over.
-- The scheduler's state per worker: the run's lock now holds only the scheduler, the turns and
-  the baton (the report, the OS and the allocators in scope have their own), but every block
-  and wake still takes it about five times (`waiting`, `suspend`, the worker's filing and
-  resuming, the `aborted` check), and turns are handed out centrally. (A per-thread cache of
-  small blocks in front of the system's allocator was measured and bought nothing: the system
-  allocator is thread-safe and did not contend, `ci.py bench allocation`.)
 
 **P41. Testing the parallel runtime** (`crates/rt` tests and benches, `tools/ci.py`,
 `conformance`; L, its logic half before P38's first stage).
@@ -165,8 +162,7 @@ before and after (rc-heavy code, locks, tight loops): recorded, not gated.
   the turns and the reactor, not only the sleeping.
 - Performance (`crates/native/benches/runtime`, `ci.py bench`: spawning, a switch, channels,
   locks, `Rc`s, a loop on every core, under each runtime, are built): budgets that fail CI, and
-  scaling curves from 1 to 128 cores on a large machine. A spawn costs about 2.5 µs (`sim`) to
-  6.4 µs (`parallel`) and a switch about 0.8 µs: both still the run's one lock.
+  scaling curves from 1 to 128 cores on a large machine.
 
 **P42. The Hashiverse CLI/native client**, phase A, through the C ABI
 ([`examples/hashiverse.md`](examples/hashiverse.md); XL).

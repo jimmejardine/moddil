@@ -15,6 +15,8 @@ pub(crate) struct Turns {
     slots: usize,
     /// Those that do, in the order they were given their turns.
     running: Vec<usize>,
+    /// Those given their turns since the baton last passed them on.
+    fresh: Vec<usize>,
 }
 
 impl Turns {
@@ -23,6 +25,7 @@ impl Turns {
         Turns {
             slots: 1,
             running: vec![0],
+            fresh: Vec::new(),
         }
     }
 
@@ -34,12 +37,6 @@ impl Turns {
     /// How many tasks may run at once.
     pub(crate) fn slots(&self) -> usize {
         self.slots
-    }
-
-    /// The tasks with a turn.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-    pub(crate) fn holders(&self) -> impl Iterator<Item = usize> + '_ {
-        self.running.iter().copied()
     }
 
     /// Whether task `t` has a turn.
@@ -67,7 +64,13 @@ impl Turns {
     pub(crate) fn take(&mut self, t: usize) {
         if !self.has(t) {
             self.running.push(t);
+            self.fresh.push(t);
         }
+    }
+
+    /// The tasks given their turns since this was last asked, for the baton to pass on.
+    pub(crate) fn take_fresh(&mut self) -> Vec<usize> {
+        std::mem::take(&mut self.fresh)
     }
 
     /// Gives the turns free to the ready tasks; with none running, lets time move until one is
@@ -82,6 +85,7 @@ impl Turns {
             };
             let Some(t) = next else { break };
             self.running.push(t);
+            self.fresh.push(t);
             given = true;
         }
         given
