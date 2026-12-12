@@ -115,10 +115,6 @@ P41's tests). In stages, each a commit with P41's suite green:
    by the task that wakes it. A task given a turn wakes a sleeping worker each time, with no
    spinning first: a channel's send and receive under `parallel` costs about 1 µs against
    0.3-0.7 µs under `sim`.
-4. (Preemption is built: a thread sets the safe-point word for the last 200 µs of each 10 ms
-   slice, and a task on a worker past its slice gives its turn to a ready one.) `pinned`
-   executors' code leaving the checks out. Eight CPU-bound tasks take 1.22 s under `parallel`
-   with coroutines, against 1.04 s with a thread each (stage 1): what costs it is still to find.
 5. (Each executor's own workers are built, `crates/rt/src/executors.rs`: pinned to its cores,
    with the OS's priority, idle pools lending theirs.) Still: the manifest's core count
    (`[[exe]] cores`, which needs integers in the manifest's TOML subset); `blocking` C functions
