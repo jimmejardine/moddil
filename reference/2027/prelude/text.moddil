@@ -1099,6 +1099,19 @@ const fn int_from_str(t: type) -> Impl<FromStr> {
     }
 }
 
+// A number read from its decimal digits alone (`text.fromstr.2`): as `from_str` reads it, but
+// `None` for a text with a sign, as a length or a port has none.
+trait FromDigits: FromStr {
+    fn from_digits(s: &str) -> Option<Self> {
+        if s.len() > 0 && (s.byte_at(0) == 45 || s.byte_at(0) == 43) { None } else { Self::from_str(s) }
+    }
+}
+
+#[derive_for(int, i8, i16, i32, i128, u8, u16, u32, u64, u128, isize, usize)]
+const fn int_from_digits(t: type) -> Impl<FromDigits> {
+    impl FromDigits for t {}
+}
+
 // Whether `s` is a decimal number: an optional `-` or `+`, digits with an optional `.` among or
 // after them (a digit at least), and an optional exponent, `e` or `E`, an optional sign and
 // digits. No `inf` or `NaN`.

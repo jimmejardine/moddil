@@ -108,6 +108,38 @@ impl<T: Debug, E: Debug> Debug for Result<T, E> {
     }
 }
 
+// `{k: v, …}` for a map's `entries`, in their order: what a map's `Debug` writes
+// (`expr.fmt.debug.3`).
+fn debug_map<K: Debug, V: Debug, I: Iterator<Item = (&K, &V)>>(entries: I, out: &mut dyn TextWrite) with fail(I::Fails) {
+    out.write_char('{');
+    let mut first = true;
+    for (k, v) in entries {
+        if !first {
+            out.write_str(", ");
+        }
+        first = false;
+        Debug::fmt(k, out);
+        out.write_str(": ");
+        Debug::fmt(v, out);
+    }
+    out.write_char('}');
+}
+
+// `{x, …}` for a set's `values`, in their order: what a set's `Debug` writes
+// (`expr.fmt.debug.3`).
+fn debug_set<T: Debug, I: Iterator<Item = &T>>(values: I, out: &mut dyn TextWrite) with fail(I::Fails) {
+    out.write_char('{');
+    let mut first = true;
+    for x in values {
+        if !first {
+            out.write_str(", ");
+        }
+        first = false;
+        Debug::fmt(x, out);
+    }
+    out.write_char('}');
+}
+
 #[derive_for(tuples(2..=12))]
 const fn tuple_debug(t: type) -> Impl<Debug> {
     impl Debug for t {

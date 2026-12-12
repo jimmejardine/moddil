@@ -415,7 +415,7 @@ impl<K: Ord, V> Default for PersistentTreeMap<K, V> {
 // `{k: v, …}`, in key order.
 impl<K: Ord + Debug, V: Debug> Debug for PersistentTreeMap<K, V> {
     fn fmt(&self, out: &mut dyn TextWrite) {
-        mod::debug_entries(self.iter(), out);
+        debug_map(self.iter(), out);
     }
 }
 
@@ -541,6 +541,6 @@ impl<T: Ord> Default for PersistentTreeSet<T> {
 
 impl<T: Ord + Debug> Debug for PersistentTreeSet<T> {
     fn fmt(&self, out: &mut dyn TextWrite) {
-        mod::debug_values(self.iter(), out);
+        debug_set(self.iter(), out);
     }
 }

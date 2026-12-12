@@ -208,28 +208,6 @@ impl<K: Hash + Eq, V> core::collections::Map<K, V> for OrderedMap<K, V> {
     }
 }
 
-// `[(k, v), …]`, in that order; later pairs win, as with `insert`.
-impl<K: Hash + Eq, V> FromArrayLiteral<(K, V)> for OrderedMap<K, V> {
-    fn from_array<const N: int>(items: [(K, V); N]) -> OrderedMap<K, V> {
-        let mut m = OrderedMap::new();
-        for (k, v) in items {
-            m.insert(k, v);
-        }
-        m
-    }
-
-    fn from_repeat(x: (K, V), n: int) -> OrderedMap<K, V>
-        where (K, V): Clone
-    {
-        let mut m = OrderedMap::new();
-        if n > 0 {
-            let (k, v) = x;
-            m.insert(k, v);
-        }
-        m
-    }
-}
-
 impl<K: Hash + Eq, V> Default for OrderedMap<K, V> {
     fn default() -> OrderedMap<K, V> {
         OrderedMap::new()
@@ -239,7 +217,7 @@ impl<K: Hash + Eq, V> Default for OrderedMap<K, V> {
 // `{k: v, …}`, in insertion order.
 impl<K: Hash + Eq + Debug, V: Debug> Debug for OrderedMap<K, V> {
     fn fmt(&self, out: &mut dyn TextWrite) {
-        mod::debug_entries(self.iter(), out);
+        debug_map(self.iter(), out);
     }
 }
 
@@ -332,6 +310,6 @@ impl<T: Hash + Eq> Default for OrderedSet<T> {
 
 impl<T: Hash + Eq + Debug> Debug for OrderedSet<T> {
     fn fmt(&self, out: &mut dyn TextWrite) {
-        mod::debug_values(self.iter(), out);
+        debug_set(self.iter(), out);
     }
 }

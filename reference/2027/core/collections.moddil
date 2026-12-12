@@ -190,7 +190,9 @@ impl<K: Hash + Eq, V> HashMap<K, V> {
         }
         None
     }
+}
 
+impl<K, V> HashMap<K, V> {
     pub fn iter(&self) -> MapIter<K, V> {
         MapIter { buckets: self.buckets.as_slice(), bucket: 0, at: 0 }
     }
@@ -246,20 +248,20 @@ impl<K: Hash + Eq, V> Map<K, V> for HashMap<K, V> {
     }
 }
 
-// `[(k, v), …]`: later pairs win, as with `insert`.
-impl<K: Hash + Eq, V> FromArrayLiteral<(K, V)> for HashMap<K, V> {
-    fn from_array<const N: int>(items: [(K, V); N]) -> HashMap<K, V> {
-        let mut m = HashMap::new();
+// `[(k, v), …]` makes any map with a default: later pairs win, as with `insert`.
+impl<K, V, M: Map<K, V> + Default> FromArrayLiteral<(K, V)> for M {
+    fn from_array<const N: int>(items: [(K, V); N]) -> M {
+        let mut m = M::default();
         for (k, v) in items {
             m.insert(k, v);
         }
         m
     }
 
-    fn from_repeat(x: (K, V), n: int) -> HashMap<K, V>
+    fn from_repeat(x: (K, V), n: int) -> M
         where (K, V): Clone
     {
-        let mut m = HashMap::new();
+        let mut m = M::default();
         if n > 0 {
             let (k, v) = x;
             m.insert(k, v);
@@ -298,7 +300,9 @@ impl<T: Hash + Eq> HashSet<T> {
     pub fn remove(&mut self, x: &T) -> bool {
         self.map.remove(x).is_some()
     }
+}
 
+impl<T> HashSet<T> {
     pub fn iter(&self) -> SetIter<T> {
         SetIter { inner: self.map.iter() }
     }
@@ -368,37 +372,13 @@ impl<T: Hash + Eq> FromArrayLiteral<T> for HashSet<T> {
 // `{k: v, …}`, in the map's order.
 impl<K: Debug, V: Debug> Debug for HashMap<K, V> {
     fn fmt(&self, out: &mut dyn TextWrite) {
-        out.write_char('{');
-        let mut first = true;
-        for bucket in self.buckets.as_slice() {
-            for e in bucket.as_slice() {
-                if !first {
-                    out.write_str(", ");
-                }
-                first = false;
-                Debug::fmt(&e.0, out);
-                out.write_str(": ");
-                Debug::fmt(&e.1, out);
-            }
-        }
-        out.write_char('}');
+        debug_map(self.iter(), out);
     }
 }
 
 impl<T: Debug> Debug for HashSet<T> {
     fn fmt(&self, out: &mut dyn TextWrite) {
-        out.write_char('{');
-        let mut first = true;
-        for bucket in self.map.buckets.as_slice() {
-            for e in bucket.as_slice() {
-                if !first {
-                    out.write_str(", ");
-                }
-                first = false;
-                Debug::fmt(&e.0, out);
-            }
-        }
-        out.write_char('}');
+        debug_set(self.iter(), out);
     }
 }
 

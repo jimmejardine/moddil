@@ -393,28 +393,6 @@ impl<K: Ord, V> core::collections::Map<K, V> for TreeMap<K, V> {
     }
 }
 
-// `[(k, v), …]`: later pairs win, as with `insert`.
-impl<K: Ord, V> FromArrayLiteral<(K, V)> for TreeMap<K, V> {
-    fn from_array<const N: int>(items: [(K, V); N]) -> TreeMap<K, V> {
-        let mut m = TreeMap::new();
-        for (k, v) in items {
-            m.insert(k, v);
-        }
-        m
-    }
-
-    fn from_repeat(x: (K, V), n: int) -> TreeMap<K, V>
-        where (K, V): Clone
-    {
-        let mut m = TreeMap::new();
-        if n > 0 {
-            let (k, v) = x;
-            m.insert(k, v);
-        }
-        m
-    }
-}
-
 impl<K: Ord, V> Default for TreeMap<K, V> {
     fn default() -> TreeMap<K, V> {
         TreeMap::new()
@@ -424,7 +402,7 @@ impl<K: Ord, V> Default for TreeMap<K, V> {
 // `{k: v, …}`, in key order.
 impl<K: Ord + Debug, V: Debug> Debug for TreeMap<K, V> {
     fn fmt(&self, out: &mut dyn TextWrite) {
-        mod::debug_entries(self.iter(), out);
+        debug_map(self.iter(), out);
     }
 }
 
@@ -554,6 +532,6 @@ impl<T: Ord> Default for TreeSet<T> {
 
 impl<T: Ord + Debug> Debug for TreeSet<T> {
     fn fmt(&self, out: &mut dyn TextWrite) {
-        mod::debug_values(self.iter(), out);
+        debug_set(self.iter(), out);
     }
 }

@@ -118,6 +118,12 @@ value of the type, correctly rounded, and `None` for one too large for the type,
 `NaN`; a `bool` from `true` or `false`; a `char` from one character; and a `String` from the text as
 it is. A tagged literal's typed fields are read with it (**comptime.tag.fields.3**).
 
+**text.fromstr.2** The prelude's trait `FromDigits`, `fn from_digits(s: &str) -> Option<Self>`,
+which the integer types implement, reads an integer from its decimal digits alone: as `from_str`
+reads it, but `None` for a text with a sign (`u16::from_digits("8080")` is `Some(8080)`;
+`int::from_digits("+1")` and `int::from_digits("-0")` are `None`). A length or a port, which is
+never written with a sign, is read with it.
+
 **core.text.1** The `core` mod's `text` module ([source](core/text.moddil)) has `Match`, where
 something is in a text: its `start` and `end` bytes, given to `Match::new(start, end)`, with
 `len()`, `is_empty()`, and `text(t)`, the text it is in `t`. Its fields are private; it is
@@ -165,6 +171,12 @@ is written across lines this way: `Point {
     x: 1,
     y: 2,
 }`.
+
+**expr.fmt.debug.3** The prelude's `debug_map(entries, out)` writes `{k: v, …}` for an iterator
+of a map's entries, `(&K, &V)` pairs, and `debug_set(values, out)` writes `{x, …}` for an iterator
+of a set's members, `&T`: each key, value and member by its `Debug`, in the iterator's order, and
+`{}` for none; what the iterator fails with (**iter.fails.1**), each fails with. The core mod's
+maps and sets write their `Debug` with them, as a map or a set a program writes does.
 
 **expr.fmt.2** The type of each hole, or what a borrow in it points to, implements `Display`
 (E0402); for `{e:?}`, `Debug`. A hole holds one expression (E0902).

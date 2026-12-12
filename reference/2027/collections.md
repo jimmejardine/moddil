@@ -111,7 +111,10 @@ names a dependency so): `use core::collections::HashMap;`.
 one, later pairs winning (**expr.array.from.1**).
 
 **coll.map.2** The traits `Map<K, V>` and `Set<T>` let code take any map or set; `HashMap` and
-`HashSet` implement them.
+`HashSet` implement them. A literal of pairs makes any type that implements `Map<K, V>` and
+`Default`, by the one impl of `FromArrayLiteral<(K, V)>` the `core` mod writes for them all: its
+default, with each pair inserted in order, so later pairs win; such a type writes no impl of its
+own (**item.impl.coherence.1**).
 
 **coll.set.1** `HashSet<T>` is a set of values: `insert` (saying whether the value was new),
 `contains`, `remove`, `len`, `is_empty` and `iter` are its methods.

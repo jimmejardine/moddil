@@ -356,7 +356,7 @@ fn read_message(conn: &Conn, patience: Option<Duration>) -> Option<Message> with
             }
             let m = Message { start, headers, body: String::new() };
             let want = match m.header("content-length") {
-                Some(n) => number(&n)?,
+                Some(n) => int::from_digits(&n)?,
                 None    => 0,
             };
             if got.len() - end >= want {
@@ -372,15 +372,6 @@ fn read_message(conn: &Conn, patience: Option<Duration>) -> Option<Message> with
             got.push(b);
         }
     }
-}
-
-/// The non-negative number `text` is, if it is one: decimal digits alone, without the sign
-/// `int::from_str` reads.
-fn number(text: &str) -> Option<int> {
-    if text.starts_with("-") || text.starts_with("+") {
-        return None;
-    }
-    int::from_str(text)
 }
 
 /// Serves one connection with `app`: one request, then its response.
@@ -453,7 +444,7 @@ pub fn post_within(url: String, body: &str, retries: int, patience: Duration) ->
         None     => (rest, "/"),
     };
     let (host, port) = match authority.split_once(":") {
-        Some((h, p)) => match number(p) {
+        Some((h, p)) => match int::from_digits(p) {
             Some(p) => (h, p),
             None    => fail(HttpError::new("a port that is not a number")),
         },

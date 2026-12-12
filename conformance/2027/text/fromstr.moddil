@@ -1,4 +1,4 @@
-// covers: text.fromstr.1, core.text.1
+// covers: text.fromstr.1, text.fromstr.2, core.text.1
 
 fn int_of(s: &str) -> Option<int> {
     int::from_str(s)
@@ -46,6 +46,32 @@ test "a wide integer is read in its whole range" {
     u128::from_str("-0")  // => Some(0)
     ;
     u128::from_str("-1")  // => None
+}
+
+test "an integer is read from its digits alone" {
+    int::from_digits("42")  // => Some(42)
+    ;
+    int::from_digits("007")  // => Some(7)
+    ;
+    int::from_digits("-7")  // => None
+    ;
+    int::from_digits("+3")  // => None
+    ;
+    int::from_digits("-0")  // => None
+    ;
+    int::from_digits("")  // => None
+    ;
+    int::from_digits("4 2")  // => None
+    ;
+    int::from_digits("9223372036854775808")  // => None
+    ;
+    u16::from_digits("65535")  // => Some(65535)
+    ;
+    u16::from_digits("65536")  // => None
+    ;
+    u128::from_digits("340282366920938463463374607431768211455")  // => Some(340282366920938463463374607431768211455)
+    ;
+    i8::from_digits("+1")  // => None
 }
 
 test "a float is read from a decimal number, to the nearest value" {

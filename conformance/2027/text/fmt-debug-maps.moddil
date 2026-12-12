@@ -1,0 +1,71 @@
+// covers: expr.fmt.debug.3
+
+use core::collections::{HashMap, HashSet};
+
+// A map of one's own: its pairs, in the order they came.
+struct Pairs {
+    items: Vec<(int, char)>,
+}
+
+view PairsIter {
+    items: &[(int, char)],
+    at: int,
+}
+
+impl Iterator for PairsIter {
+    type Item = (&int, &char);
+    fn next(&mut self) -> Option<(&int, &char)> {
+        if self.at == self.items.len() {
+            return None;
+        }
+        let item = &self.items[self.at];
+        self.at += 1;
+        Some((&item.0, &item.1))
+    }
+}
+
+impl Debug for Pairs {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        debug_map(PairsIter { items: self.items.as_slice(), at: 0 }, out);
+    }
+}
+
+// A set of one's own: its members, in the order they came.
+struct Members {
+    items: Vec<char>,
+}
+
+impl Debug for Members {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        debug_set(self.items.iter(), out);
+    }
+}
+
+test "a map's entries are written as `{k: v}`" {
+    let p = Pairs { items: [(2, 'b'), (1, 'a')] };
+    fmt"{p:?}"  // => "{2: 'b', 1: 'a'}"
+    ;
+    let none = Pairs { items: Vec::new() };
+    fmt"{none:?}"  // => "{}"
+    ;
+    fmt"{p:#?}"  // => "{\n    2: 'b',\n    1: 'a',\n}"
+}
+
+test "a set's members are written as `{x}`" {
+    let m = Members { items: ['b', 'a'] };
+    fmt"{m:?}"  // => "{'b', 'a'}"
+    ;
+    let none = Members { items: Vec::new() };
+    fmt"{none:?}"  // => "{}"
+}
+
+test "the core mod's maps and sets are written so" {
+    let m: HashMap<int, &str> = [(1, "one")];
+    fmt"{m:?}"  // => "{1: \"one\"}"
+    ;
+    let s: HashSet<int> = [7];
+    fmt"{s:?}"  // => "{7}"
+    ;
+    let empty: HashSet<int> = [];
+    fmt"{empty:?}"  // => "{}"
+}

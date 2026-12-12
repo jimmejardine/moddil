@@ -40,6 +40,55 @@ impl Hash for Even {
     }
 }
 
+// A map of one's own: its pairs, in the order they came.
+struct Pairs {
+    items: Vec<(int, int)>,
+}
+
+impl Map<int, int> for Pairs {
+    fn len(&self) -> int {
+        self.items.len()
+    }
+
+    fn get(&self, k: &int) -> Option<&int> {
+        for item in self.items.as_slice() {
+            if item.0 == *k {
+                return Some(&item.1);
+            }
+        }
+        None
+    }
+
+    fn insert(&mut self, k: int, v: int) -> Option<int> {
+        let mut i = 0;
+        while i < self.items.len() {
+            if self.items[i].0 == k {
+                return Some(replace(&mut self.items[i].1, v));
+            }
+            i += 1;
+        }
+        self.items.push((k, v));
+        None
+    }
+
+    fn remove(&mut self, k: &int) -> Option<int> {
+        let mut i = 0;
+        while i < self.items.len() {
+            if self.items[i].0 == *k {
+                return Some(self.items.remove(i).1);
+            }
+            i += 1;
+        }
+        None
+    }
+}
+
+impl Default for Pairs {
+    fn default() -> Pairs {
+        Pairs { items: Vec::new() }
+    }
+}
+
 test "inserting and finding" {
     let mut m = HashMap::new();
     m.is_empty()  // => true
@@ -127,6 +176,21 @@ test "literals" {
     ;
     let s: HashSet<int> = [3, 1, 3];
     s.len()  // => 2
+}
+
+test "a literal makes any map with a default" {
+    let p: Pairs = [(1, 10), (2, 20), (1, 11)];
+    size(&p)  // => 2
+    ;
+    p.get(&1)  // => Some(&11)
+    ;
+    p.items  // => [(1, 11), (2, 20)]
+    ;
+    let one: Pairs = [(5, 50); 3];
+    one.items  // => [(5, 50)]
+    ;
+    let none: Pairs = [(5, 50); 0];
+    none.items  // => []
 }
 
 /// The order a set of 1 to 4 iterates in, as digits.

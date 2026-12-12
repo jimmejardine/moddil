@@ -217,7 +217,7 @@ view Endpoint<F> {
 impl<F: Fn(&dyn Remote, &str, &str, &str) -> String with fail(RemoteError)> Handler for Endpoint<F> {
     fn handle(&self, req: &Request) -> Response with suspend {
         let (path, deadline) = match req.path().split_once("?deadline=") {
-            Some((p, ms)) => (p, number(ms).unwrap_or(0)),
+            Some((p, ms)) => (p, int::from_digits(ms).unwrap_or(0)),
             None          => (req.path(), 0),
         };
         try { self.deadlines.send(deadline)? } catch {
@@ -307,15 +307,6 @@ fn peers(args: &[String]) -> Vec<(String, String)> {
     out
 }
 
-/// The non-negative number `text` is, if it is one: decimal digits alone, without the sign
-/// `int::from_str` reads.
-fn number(text: &str) -> Option<int> {
-    if text.starts_with("-") || text.starts_with("+") {
-        return None;
-    }
-    int::from_str(text)
-}
-
 /// The value after flag `name` in `args`, if it is given.
 fn flag(args: &[String], name: &str) -> Option<String> {
     let mut i = 0;
@@ -338,7 +329,7 @@ pub fn serving(args: &[String]) -> Option<Port> with fail(RemoteError) {
     for (name, at) in peers(args) {
         if name == component {
             let n = match at.split_once(":") {
-                Some((_, p)) => match number(p) {
+                Some((_, p)) => match int::from_digits(p) {
                     Some(n) => n,
                     None    => fail(RemoteError::Incompatible(fmt"`{at}` has no port")),
                 },
@@ -374,7 +365,7 @@ pub enum How<F, N> {
 pub fn link<F: Fn(&dyn Remote, &str, &str, &str) -> String with fail(RemoteError), N: Net>(args: &[String], net: N, serve: F) -> Link<F, N> {
     let policies = policies(args);
     if let Some(seed) = flag(args, "--moddil-sim") {
-        return Link { how: How::Simulated(Simulated::new(number(&seed).unwrap_or(0), serve)), policies };
+        return Link { how: How::Simulated(Simulated::new(int::from_digits(&seed).unwrap_or(0), serve)), policies };
     }
     let peers = peers(args);
     let how = if peers.is_empty() { How::Here(Local::new(serve)) } else { How::Over(Http::new(net, peers)) };
@@ -414,8 +405,8 @@ pub fn policies(args: &[String]) -> Vec<(String, Policy)> {
             };
             if let Some((name, policy)) = entry.split_once("=") {
                 let (ms, tries) = match policy.split_once(":") {
-                    Some((d, r)) => (number(d).unwrap_or(0), number(r).unwrap_or(0)),
-                    None         => (number(policy).unwrap_or(0), 0),
+                    Some((d, r)) => (int::from_digits(d).unwrap_or(0), int::from_digits(r).unwrap_or(0)),
+                    None         => (int::from_digits(policy).unwrap_or(0), 0),
                 };
                 let deadline = if ms > 0 { Some(Duration::millis(ms)) } else { None };
                 out.push((name.to_string(), Policy { deadline, retries: tries }));
