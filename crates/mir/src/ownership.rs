@@ -24,6 +24,7 @@
 //!   already is not an error (a drop flag decides at run time). A value whose type has a
 //!   destructor cannot be partly moved out of (E0314), except by its own destructor.
 
+use moddil_sema::Lang;
 use std::collections::{BTreeSet, HashSet};
 
 use moddil_sema::{
@@ -123,7 +124,7 @@ pub fn borrowck<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Vec<Diagnostic> {
         Item::Closure(..) => vec![0, 1],
     };
     // A destructor may move the fields out of its `self`.
-    let drop = items.lang("Drop");
+    let drop = items.lang(Lang::Drop);
     let destructor = match owner.item(db) {
         Item::Fn(i) => match items.fns[i as usize].container {
             Container::Impl(k) => {

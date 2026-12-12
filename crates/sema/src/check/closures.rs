@@ -7,6 +7,7 @@
 //! are found from how its body uses the enclosing locals, and so whether it is `Fn`, `FnMut` or
 //! only `FnOnce`.
 
+use crate::items::Lang;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -64,11 +65,11 @@ impl Checker<'_> {
     /// The closure traits, by index: `FnOnce`, `FnMut` and `Fn`.
     pub(super) fn closure_trait(&self, t: u32) -> Option<ClosureKind> {
         let lang = |n| self.items.lang(n);
-        if lang("Fn") == Some(t) {
+        if lang(Lang::Fn) == Some(t) {
             Some(ClosureKind::Fn)
-        } else if lang("FnMut") == Some(t) {
+        } else if lang(Lang::FnMut) == Some(t) {
             Some(ClosureKind::FnMut)
-        } else if lang("FnOnce") == Some(t) {
+        } else if lang(Lang::FnOnce) == Some(t) {
             Some(ClosureKind::FnOnce)
         } else {
             None
@@ -77,7 +78,10 @@ impl Checker<'_> {
 
     /// `<ty as FnOnce<args>>::name`: a closure's `Output` (index 0) or `Fails` (index 1).
     pub(super) fn closure_assoc(&self, ty: &Ty, args: &Ty, index: u32) -> Ty {
-        let once = self.items.lang("FnOnce").expect("the prelude's `FnOnce`");
+        let once = self
+            .items
+            .lang(Lang::FnOnce)
+            .expect("the prelude's `FnOnce`");
         Ty::Assoc(Arc::new(AssocTy {
             self_ty: ty.clone(),
             trait_ref: TraitRef {
@@ -113,9 +117,9 @@ impl Checker<'_> {
         }
         let mut params = Vec::new();
         if let Some(args) = self.obligations.closure_args(&mut self.solver, &h, |t| {
-            self.items.lang("Fn") == Some(t)
-                || self.items.lang("FnMut") == Some(t)
-                || self.items.lang("FnOnce") == Some(t)
+            self.items.lang(Lang::Fn) == Some(t)
+                || self.items.lang(Lang::FnMut) == Some(t)
+                || self.items.lang(Lang::FnOnce) == Some(t)
         }) {
             params = match self.norm(&args) {
                 Ty::Tuple(ts) => ts.to_vec(),
@@ -201,7 +205,7 @@ impl Checker<'_> {
             None => hint_ret.unwrap_or_else(|| self.fresh()),
         };
         let option =
-            matches!(self.norm(&rt), Ty::Adt(a, ..) if Some(a) == self.items.lang("Option"));
+            matches!(self.norm(&rt), Ty::Adt(a, ..) if Some(a) == self.items.lang(Lang::Option));
         let saved_ret = std::mem::replace(&mut self.ret, rt.clone());
         let saved_range = self.ret_range.take();
         let saved_loops = std::mem::take(&mut self.loops);
@@ -305,7 +309,7 @@ impl Checker<'_> {
         let mut t = self.norm(&t);
         // A stored closure is called through its box (`expr.closure.stored.1`).
         if let Ty::Adt(b, _, xs) = &t
-            && Some(*b) == self.items.lang("Box")
+            && Some(*b) == self.items.lang(Lang::Box)
             && let d @ Ty::Dyn(..) = self.norm(&xs[0])
         {
             t = d;
@@ -553,7 +557,7 @@ impl Checker<'_> {
     /// A task may not outlive the handlers it uses (`task.with.1`): one spawned into a scope
     /// whose closure is outside a `with` that installs a handler the task uses is E0610.
     fn check_spawns(&mut self) {
-        let alloc = self.items.lang("Alloc");
+        let alloc = self.items.lang(Lang::Alloc);
         // The `with Alloc` blocks: a task started in one allocates from its allocator
         // (`alloc.task.1`).
         let allocs: Vec<moddil_syntax::TextRange> = self
@@ -750,12 +754,12 @@ impl Checker<'_> {
                     .min()
                     .unwrap_or(ClosureKind::FnOnce),
             };
-            let name = match kind {
-                ClosureKind::Fn => "Fn",
-                ClosureKind::FnMut => "FnMut",
-                ClosureKind::FnOnce => "FnOnce",
+            let key = match kind {
+                ClosureKind::Fn => Lang::Fn,
+                ClosureKind::FnMut => Lang::FnMut,
+                ClosureKind::FnOnce => Lang::FnOnce,
             };
-            let Some(tr) = self.items.lang(name) else {
+            let Some(tr) = self.items.lang(key) else {
                 continue;
             };
             let func = self.items.traits[tr as usize].methods[0];

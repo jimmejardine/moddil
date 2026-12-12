@@ -1,5 +1,6 @@
 //! Signatures: functions (free, trait and impl methods) and tests.
 
+use crate::items::Lang;
 use std::collections::HashMap;
 
 use moddil_syntax::ast::{self, AstNode};
@@ -242,7 +243,7 @@ impl Collector<'_> {
                 opaque = crate::resolve::bounds(t.syntax(), &ty, scope, ds);
                 // A closure it returns may be called after it has returned, so its type fixes
                 // its errors, as a stored closure's does (`expr.closure.result.1`).
-                let once = self.tree.lang("FnOnce");
+                let once = self.tree.lang(Lang::FnOnce);
                 if opaque.iter().any(|p| Some(p.trait_ref.trait_) == once) {
                     for p in &mut opaque {
                         if Some(p.trait_ref.trait_) == once && !p.assoc.iter().any(|(k, _)| *k == 1)
@@ -1097,7 +1098,7 @@ fn effect_clause(
         }
         // The allocator in scope is ambient: no signature names it (`alloc.ambient.1`).
         if let Ty::Dyn(tr, _) = &ty
-            && Some(tr.trait_) == scope.tree.lang("Alloc")
+            && Some(tr.trait_) == scope.tree.lang(Lang::Alloc)
         {
             ds.push(Diagnostic::error(
                 Code::E0612,

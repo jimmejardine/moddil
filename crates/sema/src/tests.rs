@@ -972,3 +972,19 @@ struct Q { x: int }
         ]
     );
 }
+
+/// Each well-known item is in the prelude, under the name its key gives.
+#[test]
+fn every_lang_key_names_an_item_of_the_prelude() {
+    let prelude = collect::prelude();
+    for &key in Lang::ALL {
+        let i = prelude.lang(key).expect("an item of the prelude") as usize;
+        let names = [
+            prelude.traits.get(i).map(|t| t.name.as_str()),
+            prelude.adts.get(i).map(|a| a.name.as_str()),
+            prelude.dimensions.get(i).map(|d| d.name.as_str()),
+            prelude.units.get(i).map(|u| u.name.as_str()),
+        ];
+        assert!(names.contains(&Some(key.name())), "{key:?}");
+    }
+}

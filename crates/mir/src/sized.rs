@@ -4,6 +4,7 @@
 //! too. A call that gives an unsized type where that does not hold is E0605. The language has no
 //! `Sized` to write: this is found from the bodies.
 
+use moddil_sema::Lang;
 use std::collections::HashMap;
 
 use moddil_sema::{Callee, Code, Db, Diagnostic, Item, ItemTree, Owner, Program, Ty};
@@ -180,9 +181,9 @@ impl Sized<'_> {
             Ty::Param(i, _) => *i != k,
             Ty::Ref(_, inner) | Ty::Ptr(_, inner) | Ty::Buf(inner) => self.place_ok(inner, k),
             Ty::Adt(a, _, args)
-                if ["Box", "Rc", "Weak"]
+                if [Lang::Box, Lang::Rc, Lang::Weak]
                     .iter()
-                    .any(|n| self.items.lang(n) == Some(*a)) =>
+                    .any(|&n| self.items.lang(n) == Some(*a)) =>
             {
                 args.iter().all(|x| self.place_ok(x, k))
             }

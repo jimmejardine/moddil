@@ -6,6 +6,7 @@
 //! its arguments, as a tuple. Inside it, a captured local is a place in the first: through the
 //! borrow, or the value itself.
 
+use moddil_sema::Lang;
 use moddil_sema::hir::{ExprId, ExprKind};
 use moddil_sema::{Callee, Capture, CaptureMode, Evidence, SelfKind, Ty};
 
@@ -83,9 +84,9 @@ impl Builder<'_> {
             return None;
         };
         let t = self.items.trait_of(*func)?;
-        let closure = ["Fn", "FnMut", "FnOnce"]
+        let closure = [Lang::Fn, Lang::FnMut, Lang::FnOnce]
             .iter()
-            .any(|n| self.items.lang(n) == Some(t));
+            .any(|&n| self.items.lang(n) == Some(t));
         let named = matches!(
             self.hir.exprs[callee].kind,
             ExprKind::Fn { .. } | ExprKind::AssocFn { .. } | ExprKind::TraitFn { .. }
@@ -110,7 +111,7 @@ impl Builder<'_> {
                 let mut ty = self.ty(callee);
                 // A stored closure is called through its box (`expr.closure.stored.1`).
                 if let Ty::Adt(b, _, xs) = &ty
-                    && Some(*b) == self.items.lang("Box")
+                    && Some(*b) == self.items.lang(Lang::Box)
                 {
                     let inner = xs[0].clone();
                     place = self.through_box(place, ty.clone(), inner.clone(), m, self.range(e));

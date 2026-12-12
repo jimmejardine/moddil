@@ -2,6 +2,7 @@
 //! value to consume, or `Drop`, whose destructor would end it without consuming it (E0319). Its
 //! coercion to `dyn` is checked where coercions are.
 
+use crate::items::Lang;
 use crate::items::Src;
 use crate::{Code, Db, Diagnostic, Program, Solver};
 
@@ -9,7 +10,7 @@ use crate::{Code, Db, Diagnostic, Program, Solver};
 /// `derive` that made it.
 pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
     let items = crate::item_tree(db, program);
-    let abandon = items.lang("Abandon");
+    let abandon = items.lang(Lang::Abandon);
     if !items.adts.iter().any(|a| a.linear)
         && !items
             .impls
@@ -68,9 +69,9 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
         let Some(tr) = &imp.trait_ref else {
             continue;
         };
-        let Some(name) = ["Copy", "Clone", "Drop"]
+        let Some(key) = [Lang::Copy, Lang::Clone, Lang::Drop]
             .into_iter()
-            .find(|n| items.lang(n) == Some(tr.trait_))
+            .find(|&k| items.lang(k) == Some(tr.trait_))
         else {
             continue;
         };
@@ -82,7 +83,8 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
             (_, Some(at)) => (at.file, at.range),
             _ => continue,
         };
-        let why = if name == "Drop" {
+        let name = key.name();
+        let why = if key == Lang::Drop {
             "its values are consumed by its own operations, never dropped; what runs when a \
              trap abandons one is its `abandon`"
         } else {

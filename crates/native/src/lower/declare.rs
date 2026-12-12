@@ -2,6 +2,7 @@
 //! instance (queued to be compiled), a text's data; and what it asks of an item: its MIR, the
 //! errors it raises, a type made concrete, a prelude type by name.
 
+use moddil_sema::Lang;
 use std::sync::Arc;
 
 use cranelift_module::{DataDescription, DataId, FuncId};
@@ -125,10 +126,11 @@ impl<M: Target> Compiler<'_, M> {
     }
 
     /// The prelude's struct or enum `name`, as a type without arguments.
-    pub(super) fn prelude_ty(&self, name: &str) -> Result<Ty, String> {
+    pub(super) fn prelude_ty(&self, key: Lang) -> Result<Ty, String> {
+        let name = key.name();
         let a = self
             .items
-            .lang(name)
+            .lang(key)
             .ok_or_else(|| format!("the prelude's `{name}`"))?;
         Ok(Ty::Adt(a, name.into(), Arc::from([])))
     }

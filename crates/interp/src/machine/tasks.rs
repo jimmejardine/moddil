@@ -3,6 +3,7 @@
 //! one that is cancelled or traps in an isolated scope (`task.cancel.1`, `task.isolate.1`).
 
 use moddil_mir::{GpuOp, OsOp, RuntimeOp, TaskOp, TrapClass};
+use moddil_sema::Lang;
 use moddil_sema::{Container, Item, Ty};
 use moddil_syntax::TextRange;
 
@@ -89,8 +90,8 @@ impl Machine<'_> {
             return;
         };
         let id = id_of(v);
-        let is = |name: &str| items.lang(name) == Some(*a);
-        let (task, sender, receiver) = (is("Task"), is("Sender"), is("Receiver"));
+        let is = |key: Lang| items.lang(key) == Some(*a);
+        let (task, sender, receiver) = (is(Lang::Task), is(Lang::Sender), is(Lang::Receiver));
         if task {
             // The interpreter drops values itself, so the scheduler gives none back.
             self.sched.detach(id);
@@ -202,7 +203,7 @@ impl Machine<'_> {
                     other => unreachable!("an executor: {other:?}"),
                 };
                 self.sched.place(t, on, me);
-                let task = self.natives.handle("Task", t);
+                let task = self.natives.handle(Lang::Task, t);
                 return self.deliver(ret, Ok(task));
             }
             TaskOp::Stop => {
@@ -217,20 +218,20 @@ impl Machine<'_> {
                 }
                 let c = self.sched.channel(n as usize);
                 let pair = Value::Tuple(vec![
-                    self.natives.handle("Sender", c),
-                    self.natives.handle("Receiver", c),
+                    self.natives.handle(Lang::Sender, c),
+                    self.natives.handle(Lang::Receiver, c),
                 ]);
                 return self.deliver(ret, Ok(pair));
             }
             TaskOp::Timer => {
                 let c = self.sched.timer(values[0].as_int());
-                let rx = self.natives.handle("Receiver", c);
+                let rx = self.natives.handle(Lang::Receiver, c);
                 return self.deliver(ret, Ok(rx));
             }
             TaskOp::Clone => {
                 let c = id_of(&self.stack.deref(&values[0]));
                 self.sched.clone_sender(c);
-                let sender = self.natives.handle("Sender", c);
+                let sender = self.natives.handle(Lang::Sender, c);
                 return self.deliver(ret, Ok(sender));
             }
             TaskOp::Join => Pending::Join(id_of(&values[0])),
@@ -381,7 +382,7 @@ impl Machine<'_> {
                 };
                 let which = values.first().map_or(0, id);
                 let c = self.sched.os_channel(kind, which);
-                self.natives.handle("Receiver", c)
+                self.natives.handle(Lang::Receiver, c)
             }
             OsOp::Take => {
                 let conn = id(&values[0]);
@@ -646,7 +647,7 @@ impl Machine<'_> {
             }
             Pending::Send(c, v, t) => {
                 if !self.sched.receiver_alive(c) {
-                    return Attempt::Done(Err(self.natives.unit_struct("Closed")));
+                    return Attempt::Done(Err(self.natives.unit_struct(Lang::Closed)));
                 }
                 if !self.sched.can_send(c) {
                     return Attempt::Wait(Pending::Send(c, v, t), Wait::Send(c));
@@ -663,7 +664,7 @@ impl Machine<'_> {
                 if self.sched.receiver_alive(c) {
                     Attempt::Done(Ok(Value::Unit))
                 } else {
-                    Attempt::Done(Err(self.natives.unit_struct("Closed")))
+                    Attempt::Done(Err(self.natives.unit_struct(Lang::Closed)))
                 }
             }
             Pending::Recv(c) => {
@@ -688,7 +689,7 @@ impl Machine<'_> {
                 }
                 if !self.sched.receiver_alive(c) {
                     self.stack
-                        .store(&op.error, self.natives.unit_struct("Closed"));
+                        .store(&op.error, self.natives.unit_struct(Lang::Closed));
                     self.stack.store(&op.failed, Value::Bool(true));
                 }
                 Attempt::Done(Ok(Value::Int(index as i64)))
@@ -847,7 +848,7 @@ impl Machine<'_> {
                     }
                     Ok(Value::Unit)
                 } else {
-                    Err(self.natives.unit_struct("Closed"))
+                    Err(self.natives.unit_struct(Lang::Closed))
                 }
             }
             Op::Join(t) => match self.sched.take(t) {

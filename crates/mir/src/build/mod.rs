@@ -7,6 +7,7 @@
 //! The lowering itself is split by topic: [`places`] (places and operands), [`exprs`]
 //! (expressions and statements), [`patterns`] and [`arith`] (operators and comparisons).
 
+use moddil_sema::Lang;
 use std::collections::{HashMap, HashSet};
 
 use moddil_sema::hir::{self, ExprId};
@@ -203,7 +204,7 @@ fn build<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Body> {
     let glue_only = match owner.item(db) {
         Item::Fn(i) => match items.fns[i as usize].container {
             Container::Impl(k) => {
-                let drop = items.lang("Drop");
+                let drop = items.lang(Lang::Drop);
                 drop.is_some()
                     && items.impls[k as usize].trait_ref.as_ref().map(|t| t.trait_) == drop
             }
@@ -257,7 +258,7 @@ fn build<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Body> {
     // with the scopes: unwinding reads it last.
     if let Some(slot) = hir.escape {
         let l = b.local(slot);
-        b.wrap(l, "Option", 0, Vec::new());
+        b.wrap(l, Lang::Option, 0, Vec::new());
         b.cfg.set_escape(l);
     }
     if let Some(root) = hir.root {
@@ -734,7 +735,7 @@ impl Builder<'_> {
     /// If `ty` is a struct with invariants, traps unless they hold of the value at `place`
     /// (`contract.invariant.1`): its derived `__Invariant::__holds`.
     pub(super) fn invariant(&mut self, place: Place, ty: &Ty, range: TextRange) {
-        let Some(tr) = self.items.lang_ref("__Invariant") else {
+        let Some(tr) = self.items.lang_ref(Lang::Invariant) else {
             return;
         };
         if !matches!(ty, Ty::Adt(..))
@@ -776,7 +777,7 @@ impl Builder<'_> {
         if self.is_copy(ty) {
             return None;
         }
-        let tr = self.items.lang_ref("Clone")?;
+        let tr = self.items.lang_ref(Lang::Clone)?;
         if self.solver.implements(ty, &tr) == moddil_sema::Answer::No {
             return None;
         }
@@ -791,7 +792,7 @@ impl Builder<'_> {
     /// that is `Clone` but not `Copy`, its clone, so `e` itself is left as it is.
     fn keep_old(&mut self, dest: Local, e: ExprId) {
         let t = self.ty(e);
-        let clone = self.items.lang("Clone").and_then(|tr| {
+        let clone = self.items.lang(Lang::Clone).and_then(|tr| {
             self.items.traits[tr as usize]
                 .methods
                 .iter()

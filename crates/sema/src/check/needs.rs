@@ -7,6 +7,7 @@
 //! starting from what they write, until what they need stops growing. A `pub` function, a trait's
 //! method and an entry point write theirs out, and a need they do not list is an error.
 
+use crate::items::Lang;
 use std::collections::HashMap;
 
 use moddil_syntax::TextRange;
@@ -113,7 +114,7 @@ pub(crate) fn show_effect(t: &Ty) -> String {
 /// are its only if it lists them.
 fn with_closure_fails(items: &ItemTree, f: &crate::FnSig) -> Ty {
     let mut members = f.fails.members();
-    let once = items.lang("FnOnce");
+    let once = items.lang(Lang::FnOnce);
     let taken = |ty: &Ty| {
         f.generics.preds.iter().any(
             |q| matches!(&q.ty, Ty::Assoc(a) if a.name.as_ref() == "Fails" && a.self_ty == *ty),
@@ -289,7 +290,7 @@ impl Checker<'_> {
             let t = self.infer(h.value);
             self.handler_fits(h, &t);
             effects.push(h.effect.clone());
-            if matches!(&h.effect, Ty::Adt(a, ..) if Some(*a) == self.items.lang("Runtime")) {
+            if matches!(&h.effect, Ty::Adt(a, ..) if Some(*a) == self.items.lang(Lang::Runtime)) {
                 self.runtime_installs
                     .push((h.range, !self.installs.is_empty()));
             }
@@ -407,11 +408,11 @@ impl Checker<'_> {
                     // A trait's handler from outside an allocator's block could keep what the
                     // block allocates, past the block (`alloc.handler.1`), unless its trait
                     // promises it keeps nothing (`alloc.handler.2`).
-                    let alloc = self.items.lang("Alloc");
+                    let alloc = self.items.lang(Lang::Alloc);
                     let inside_alloc = n.installs[at + 1..]
                         .iter()
                         .any(|(_, _, x)| matches!(x, Ty::Dyn(tr, _) if Some(tr.trait_) == alloc));
-                    let keeps_nothing = match (&t, self.items.lang("KeepsNothing")) {
+                    let keeps_nothing = match (&t, self.items.lang(Lang::KeepsNothing)) {
                         (Ty::Dyn(tr, _), Some(k)) => {
                             self.items.supertraits_of(tr.trait_).contains(&k)
                         }
@@ -501,9 +502,9 @@ impl Checker<'_> {
         // `Weak<T>` as `Rc<dyn Trait>` or `Weak<dyn Trait>` (`rc.dyn.1`).
         if let (Ty::Adt(a, _, xs), Ty::Adt(b, _, ys)) = (&f, &x)
             && a == b
-            && ["Box", "Rc", "Weak"]
+            && [Lang::Box, Lang::Rc, Lang::Weak]
                 .iter()
-                .any(|n| Some(*a) == self.items.lang(n))
+                .any(|&n| Some(*a) == self.items.lang(n))
             && let Ty::Dyn(tr, fixed) = self.norm(&ys[0])
         {
             let inner = self.norm(&xs[0]);
@@ -645,9 +646,9 @@ impl Checker<'_> {
             return false;
         }
         let (tr, method) = if m2 {
-            ("DerefMut", "deref_mut")
+            (Lang::DerefMut, "deref_mut")
         } else {
-            ("Deref", "deref")
+            (Lang::Deref, "deref")
         };
         let Some((trait_ref, func)) = self.op_trait(tr, method) else {
             return false;

@@ -69,6 +69,9 @@ pub struct ItemTree {
     pub diagnostics: Vec<Diagnostic>,
     /// Problems found in the prelude and its derived impls, which a correct prelude has none of.
     pub hidden: Vec<Diagnostic>,
+    /// The index of each well-known item of the prelude, by its [`Lang`] key: there once the
+    /// prelude is collected ([`ItemTree::index_lang`]).
+    lang: Option<std::sync::Arc<[u32]>>,
 }
 
 /// How many items of each kind a tree holds: the items collected after it was so are those
@@ -1007,81 +1010,106 @@ impl AdtDef {
     }
 }
 
-/// The traits, types and functions of the prelude the language itself refers to.
-const LANG: &[&str] = &[
-    "__Invariant",
-    "KeepsNothing",
-    "Owned",
-    "Packed",
-    "Abandon",
-    "Alloc",
-    "Logger",
-    "Error",
-    "Angle",
-    "rad",
-    "RadixText",
-    "Runtime",
-    "Option",
-    "Receiver",
-    "Result",
-    "Ordering",
-    "Clone",
-    "Copy",
-    "PartialEq",
-    "Eq",
-    "PartialOrd",
-    "Ord",
-    "Hash",
-    "Add",
-    "Sub",
-    "Mul",
-    "Div",
-    "Rem",
-    "Neg",
-    "Not",
-    "Drop",
-    "FnOnce",
-    "FnMut",
-    "Fn",
-    "Display",
-    "TextWrite",
-    "Iterator",
-    "IntoIterator",
-    "Range",
-    "RangeInclusive",
-    "RangeFrom",
-    "Index",
-    "IndexMut",
-    "Deref",
-    "TagFields",
-    "DerefMut",
-    "Box",
-    "Rc",
-    "Weak",
-    "StrPos",
-    "FromArrayLiteral",
-    "FromDecimalLiteral",
-    "Debug",
-    "Default",
-    "RefinementError",
-    "Refined",
-    "Trapped",
-    "String",
-    "StringRepr",
-    "Vec",
-    "ExitCode",
-    "Log",
-    "Simd",
-    "Mask",
-    "Secret",
-    "Wrapping",
-    "Round",
-    "UnitParseError",
-    "Scope",
-    "Task",
-    "Sender",
-    "Closed",
-];
+macro_rules! lang {
+    ($($key:ident = $name:literal,)*) => {
+        /// A well-known item of the prelude: a trait, type, dimension or unit the language
+        /// itself refers to ([`ItemTree::lang`]).
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum Lang {
+            $(
+                #[doc = concat!("The prelude's `", $name, "`.")]
+                $key,
+            )*
+        }
+
+        impl Lang {
+            /// Every key.
+            pub const ALL: &[Lang] = &[$(Lang::$key,)*];
+
+            /// The item's name in the prelude.
+            pub fn name(self) -> &'static str {
+                match self {
+                    $(Lang::$key => $name,)*
+                }
+            }
+        }
+    };
+}
+
+lang! {
+    Invariant = "__Invariant",
+    KeepsNothing = "KeepsNothing",
+    Owned = "Owned",
+    Packed = "Packed",
+    Abandon = "Abandon",
+    Alloc = "Alloc",
+    Logger = "Logger",
+    Error = "Error",
+    Angle = "Angle",
+    Rad = "rad",
+    RadixText = "RadixText",
+    Runtime = "Runtime",
+    Option = "Option",
+    Receiver = "Receiver",
+    Result = "Result",
+    Ordering = "Ordering",
+    Clone = "Clone",
+    Copy = "Copy",
+    PartialEq = "PartialEq",
+    Eq = "Eq",
+    PartialOrd = "PartialOrd",
+    Ord = "Ord",
+    Hash = "Hash",
+    Add = "Add",
+    Sub = "Sub",
+    Mul = "Mul",
+    Div = "Div",
+    Rem = "Rem",
+    Neg = "Neg",
+    Not = "Not",
+    Drop = "Drop",
+    FnOnce = "FnOnce",
+    FnMut = "FnMut",
+    Fn = "Fn",
+    Display = "Display",
+    TextWrite = "TextWrite",
+    Iterator = "Iterator",
+    IntoIterator = "IntoIterator",
+    Range = "Range",
+    RangeInclusive = "RangeInclusive",
+    RangeFrom = "RangeFrom",
+    Index = "Index",
+    IndexMut = "IndexMut",
+    Deref = "Deref",
+    TagFields = "TagFields",
+    DerefMut = "DerefMut",
+    Box = "Box",
+    Rc = "Rc",
+    Weak = "Weak",
+    StrPos = "StrPos",
+    FromArrayLiteral = "FromArrayLiteral",
+    FromDecimalLiteral = "FromDecimalLiteral",
+    Debug = "Debug",
+    Default = "Default",
+    RefinementError = "RefinementError",
+    Refined = "Refined",
+    Trapped = "Trapped",
+    String = "String",
+    StringRepr = "StringRepr",
+    Vec = "Vec",
+    ExitCode = "ExitCode",
+    Log = "Log",
+    Simd = "Simd",
+    Mask = "Mask",
+    Secret = "Secret",
+    Wrapping = "Wrapping",
+    Round = "Round",
+    UnitParseError = "UnitParseError",
+    Scope = "Scope",
+    Task = "Task",
+    Sender = "Sender",
+    Closed = "Closed",
+}
 
 /// The process's exit code for each variant of the prelude's `ExitCode` that names one
 /// (`main.exit.1`), in the order they are declared: `Ok` is 0, then `sysexits.h`'s, `Usage` (64)
@@ -1112,7 +1140,7 @@ impl ItemTree {
             Ty::Adt(a, _, args) => {
                 let def = &self.adts[*a as usize];
                 // The prelude's `Runtime` is installed, as context data is (`task.runtime.1`).
-                if def.src == Src::Prelude && Some(*a) != self.lang("Runtime") {
+                if def.src == Src::Prelude && Some(*a) != self.lang(Lang::Runtime) {
                     Some(format!(
                         "`{}` is the prelude's: context data is a type of this program, so wrap \
                          it in one",
@@ -1138,9 +1166,9 @@ impl ItemTree {
     /// if `shared`), has type parameters of its own, or names `Self` other than as `self`.
     pub fn not_dyn(&self, t: u32, shared: bool) -> Option<String> {
         // A stored closure's type fixes `FnOnce`'s associated types (`type.box.dyn.1`).
-        if ["Fn", "FnMut", "FnOnce"]
+        if [Lang::Fn, Lang::FnMut, Lang::FnOnce]
             .iter()
-            .any(|n| self.lang(n) == Some(t))
+            .any(|&n| self.lang(n) == Some(t))
         {
             return None;
         }
@@ -1250,22 +1278,39 @@ impl ItemTree {
         self.fns[m as usize].defaults.get(k).copied().flatten()
     }
 
-    /// The prelude item the language refers to by `name` (`"Copy"`, `"Option"`): a trait's or
-    /// a struct's or enum's index. It is the prelude's module that is asked, so no item of a
-    /// program is one, whatever its name: a type is the prelude's `Option` if it is
-    /// `lang("Option")`.
-    pub fn lang(&self, name: &str) -> Option<u32> {
-        debug_assert!(LANG.contains(&name), "not a language item: {name}");
+    /// The prelude item the language refers to by `key`: a trait's or a struct's or enum's
+    /// index (a dimension's, a unit's). It is the prelude's own, so no item of a program is one,
+    /// whatever its name: a type is the prelude's `Option` if it is `lang(Lang::Option)`.
+    pub fn lang(&self, key: Lang) -> Option<u32> {
+        match &self.lang {
+            Some(ids) => Some(ids[key as usize]),
+            None => self.lang_named(key),
+        }
+    }
+
+    /// [`ItemTree::lang`] from the prelude's module's names: while the prelude itself is
+    /// collected, when an item may not be there yet.
+    fn lang_named(&self, key: Lang) -> Option<u32> {
         match self
             .modules
             .get(PRELUDE_MODULE as usize)?
             .items
-            .get(name)?
+            .get(key.name())?
             .def
         {
             Def::Trait(t) | Def::Adt(t) | Def::Dimension(t) | Def::Unit(t) => Some(t),
             _ => None,
         }
+    }
+
+    /// Finds each well-known item once, for [`ItemTree::lang`] to read: for the prelude's own
+    /// tree, collected, which every program's starts as.
+    pub(crate) fn index_lang(&mut self) {
+        let ids = Lang::ALL.iter().map(|&key| {
+            self.lang_named(key)
+                .unwrap_or_else(|| panic!("the prelude has no `{}`", key.name()))
+        });
+        self.lang = Some(ids.collect());
     }
 
     /// Whether function `f` is a const item computed once, when compiling, and frozen into
@@ -1329,7 +1374,7 @@ impl ItemTree {
 
     /// Whether struct or enum `adt` is the prelude's `ExitCode` (`main.exit.1`).
     pub fn is_exit_code(&self, adt: u32) -> bool {
-        self.lang("ExitCode") == Some(adt)
+        self.lang(Lang::ExitCode) == Some(adt)
     }
 
     /// The built-in `core` mod: the last of the mods, whatever a program names its own.
@@ -1371,11 +1416,11 @@ impl ItemTree {
     }
 
     /// The prelude trait `name`, as a trait with no arguments.
-    pub fn lang_ref(&self, name: &str) -> Option<TraitRef> {
-        let t = self.lang(name)?;
+    pub fn lang_ref(&self, key: Lang) -> Option<TraitRef> {
+        let t = self.lang(key)?;
         Some(TraitRef {
             trait_: t,
-            name: name.into(),
+            name: key.name().into(),
             args: std::sync::Arc::from([]),
         })
     }
@@ -1419,9 +1464,9 @@ impl ItemTree {
             Ty::Dyn(..) | Ty::Param(..) | Ty::Opaque(_) | Ty::Assoc(_) => true,
             Ty::Adt(a, ..) => {
                 self.core_item("cell", "UnsafeCell") == Some(Def::Adt(*a))
-                    || ["Sender", "Receiver", "Scope"]
+                    || [Lang::Sender, Lang::Receiver, Lang::Scope]
                         .into_iter()
-                        .any(|name| self.lang(name) == Some(*a))
+                        .any(|key| self.lang(key) == Some(*a))
             }
             _ => false,
         })
@@ -1466,7 +1511,7 @@ impl ItemTree {
 
     /// The prelude's `String` (`text.string.1`), written in Moddil.
     pub fn string_ty(&self) -> Ty {
-        match self.lang("String") {
+        match self.lang(Lang::String) {
             Some(a) => Ty::Adt(a, "String".into(), std::sync::Arc::from([])),
             None => Ty::Error,
         }
@@ -1486,7 +1531,7 @@ impl ItemTree {
         let Ty::Adt(a, _, args) = ty else {
             return None;
         };
-        (self.lang("Mask") == Some(*a))
+        (self.lang(Lang::Mask) == Some(*a))
             .then(|| args.first().cloned())
             .flatten()
     }
@@ -1496,7 +1541,7 @@ impl ItemTree {
         let Ty::Adt(a, _, args) = ty else {
             return None;
         };
-        (self.lang("Simd") == Some(*a))
+        (self.lang(Lang::Simd) == Some(*a))
             .then(|| args.first().cloned())
             .flatten()
     }

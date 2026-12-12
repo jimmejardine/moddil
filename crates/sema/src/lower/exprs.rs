@@ -1,5 +1,6 @@
 //! Expressions: each kind of syntax tree expression as HIR.
 
+use crate::items::Lang;
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, SyntaxToken, TextRange};
 
@@ -838,7 +839,7 @@ impl Lowerer<'_> {
                 None => return self.missing(range),
             }
         }
-        let lang = |cx: &Self, tr: &str, method: &str| -> Option<(u32, u32)> {
+        let lang = |cx: &Self, tr: Lang, method: &str| -> Option<(u32, u32)> {
             let t = cx.items.lang(tr)?;
             let f = cx.items.traits[t as usize]
                 .methods
@@ -848,9 +849,9 @@ impl Lowerer<'_> {
             Some((t, f))
         };
         let (Some((into_t, into_f)), Some((iter_t, next_f)), Some(option)) = (
-            lang(self, "IntoIterator", "into_iter"),
-            lang(self, "Iterator", "next"),
-            self.items.lang("Option"),
+            lang(self, Lang::IntoIterator, "into_iter"),
+            lang(self, Lang::Iterator, "next"),
+            self.items.lang(Lang::Option),
         ) else {
             return self.unsupported(range, "`for` without the prelude's iterators");
         };
@@ -1003,9 +1004,9 @@ impl Lowerer<'_> {
             .first()
             .is_some_and(|p| p.syntax().text_range().start == range.start);
         let (name, ends) = match (starts, parts.len(), inclusive) {
-            (true, 2, false) => ("Range", true),
-            (true, 2, true) => ("RangeInclusive", true),
-            (true, 1, false) => ("RangeFrom", false),
+            (true, 2, false) => (Lang::Range, true),
+            (true, 2, true) => (Lang::RangeInclusive, true),
+            (true, 1, false) => (Lang::RangeFrom, false),
             _ => return self.unsupported(range, "this kind of range"),
         };
         let Some(adt) = self.items.lang(name) else {

@@ -3,6 +3,7 @@
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use moddil_mir::{AggregateKind, Operand, Place, Rvalue};
+use moddil_sema::Lang;
 use moddil_sema::{ConstValue, Ty};
 
 use super::{Loc, Lower, PlaceRef, Val};
@@ -235,7 +236,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             // (`rc.dyn.1`).
             Rvalue::Unsize(o, from)
                 if matches!(self.c.concrete(from, self.targs),
-                    Ty::Adt(b, ..) if ["Rc", "Weak"].iter().any(|n| Some(b) == self.c.items.lang(n))) =>
+                    Ty::Adt(b, ..) if [Lang::Rc, Lang::Weak].iter().any(|&n| Some(b) == self.c.items.lang(n))) =>
             {
                 let from = self.c.concrete(from, self.targs);
                 let Ty::Adt(_, _, args) = &from else {
@@ -267,7 +268,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             }
             Rvalue::Unsize(o, from)
                 if matches!(self.c.concrete(from, self.targs),
-                    Ty::Adt(b, ..) if Some(b) == self.c.items.lang("Box")) =>
+                    Ty::Adt(b, ..) if Some(b) == self.c.items.lang(Lang::Box)) =>
             {
                 // `Box<T>` as `Box<dyn Trait>`: its `Buf` takes the vtable of `T`.
                 let from = self.c.concrete(from, self.targs);

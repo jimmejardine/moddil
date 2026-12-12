@@ -15,21 +15,26 @@ use std::sync::{Arc, LazyLock};
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{PRELUDE_ROOT, SyntaxKind as K, SyntaxNode, TextRange};
 
-use crate::items::Src;
+use crate::items::{Lang, Src};
 use crate::ty::Num;
 
 /// The traits that can be derived.
-pub(crate) const DERIVABLE: &[&str] = &[
-    "Copy",
-    "Clone",
-    "PartialEq",
-    "Eq",
-    "PartialOrd",
-    "Ord",
-    "Hash",
-    "Debug",
-    "Default",
+pub(crate) const DERIVABLE: &[Lang] = &[
+    Lang::Copy,
+    Lang::Clone,
+    Lang::PartialEq,
+    Lang::Eq,
+    Lang::PartialOrd,
+    Lang::Ord,
+    Lang::Hash,
+    Lang::Debug,
+    Lang::Default,
 ];
+
+/// Whether `name` is a trait the compiler derives itself (`attr.derive.1`).
+pub(crate) fn derivable(name: &str) -> bool {
+    DERIVABLE.iter().any(|key| key.name() == name)
+}
 
 /// The derived source: the impls derived for structs and enums and the other items the compiler
 /// writes for a program, as Moddil source, with where each one comes from. The prelude's come
@@ -58,7 +63,7 @@ pub(crate) fn of_prelude(name: &str) -> String {
 /// The trait `#[derive(path)]` names, as derived source names it: the prelude's for a built-in
 /// derive (`attr.derive.1`), and otherwise the trait `path` names where the attribute is.
 fn trait_of_derive(path: &str) -> String {
-    if DERIVABLE.contains(&path) {
+    if derivable(path) {
         of_prelude(path)
     } else {
         path.to_string()

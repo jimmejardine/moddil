@@ -1,6 +1,7 @@
 //! Vtables: a type's for a trait (its methods and supertraits in order), an error set's, and
 //! the thunks an anonymous impl's methods are called through.
 
+use moddil_sema::Lang;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -85,7 +86,10 @@ impl<M: Target> Compiler<'_, M> {
     /// id and its vtable's address, a word each.
     pub(super) fn error_vtables(&mut self, errors: &Ty) -> Result<DataId, String> {
         let members = errors.members();
-        let error = self.items.lang("Error").ok_or("the prelude's `Error`")?;
+        let error = self
+            .items
+            .lang(Lang::Error)
+            .ok_or("the prelude's `Error`")?;
         let tr = TraitRef {
             trait_: error,
             name: "Error".into(),

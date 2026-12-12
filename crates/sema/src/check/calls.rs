@@ -1,5 +1,6 @@
 //! Calls: what a callee names, its signature instantiated, and its arguments checked.
 
+use crate::items::Lang;
 use moddil_syntax::TextRange;
 
 use crate::hir::{ExprId, ExprKind};
@@ -242,7 +243,7 @@ impl Checker<'_> {
 
     /// Reports E0412 if `func` is a destructor, which is run by dropping, not by calling.
     pub(super) fn not_drop(&mut self, func: u32, range: TextRange) {
-        let drop = self.items.lang("Drop");
+        let drop = self.items.lang(Lang::Drop);
         if drop.is_some() && self.items.trait_of(func) == drop {
             self.report(
                 Code::E0412,
@@ -621,9 +622,9 @@ impl Checker<'_> {
             && pick
                 .trait_ref
                 .as_ref()
-                .is_some_and(|t| self.items.lang("Clone") == Some(t.trait_))
+                .is_some_and(|t| self.items.lang(Lang::Clone) == Some(t.trait_))
             && let Some(a) = self.norm(r.strip_ref()).adt()
-            && [self.items.lang("Rc"), self.items.lang("Weak")].contains(&Some(a))
+            && [self.items.lang(Lang::Rc), self.items.lang(Lang::Weak)].contains(&Some(a))
         {
             let ty = self.items.adts[a as usize].name.clone();
             self.report(
@@ -651,9 +652,9 @@ impl Checker<'_> {
         if let Some((base, _)) = through {
             let mutable = pick.adjust.autoref == Some(true);
             let (tr, method) = if mutable {
-                ("DerefMut", "deref_mut")
+                (Lang::DerefMut, "deref_mut")
             } else {
-                ("Deref", "deref")
+                (Lang::Deref, "deref")
             };
             if let Some((trait_ref, func)) = self.op_trait(tr, method) {
                 if mutable && self.solver.implements(&base, &trait_ref) == Answer::No {
@@ -704,7 +705,7 @@ impl Checker<'_> {
         if self.items.fns[pick.func as usize].name == "spawn"
             && let Container::Impl(k) = self.items.fns[pick.func as usize].container
             && let Some(a) = self.items.impls[k as usize].self_ty.adt()
-            && self.items.lang("Scope") == Some(a)
+            && self.items.lang(Lang::Scope) == Some(a)
             && let Some(&f) = args.first()
         {
             self.spawns.push((e, receiver, f));
@@ -728,7 +729,7 @@ impl Checker<'_> {
         if !matches!(base, Ty::Adt(..)) {
             return None;
         }
-        let (trait_ref, _) = self.op_trait("Deref", "deref")?;
+        let (trait_ref, _) = self.op_trait(Lang::Deref, "deref")?;
         if self.solver.implements(&base, &trait_ref) == Answer::No {
             return None;
         }
@@ -868,7 +869,7 @@ fn secret_in(items: &crate::items::ItemTree, t: &Ty, seen: &mut Vec<u32>) -> boo
     match t {
         Ty::Adt(a, _, args) => {
             let adt = &items.adts[*a as usize];
-            if items.lang("Secret") == Some(*a) {
+            if items.lang(Lang::Secret) == Some(*a) {
                 return true;
             }
             if args.iter().any(|x| secret_in(items, x, seen)) {

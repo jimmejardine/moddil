@@ -5,6 +5,7 @@
 //! (MIR building, the interpreter's witness tables), which ask about types with type parameters
 //! or concrete types only.
 
+use crate::items::Lang;
 use std::sync::Arc;
 
 use crate::Ty;
@@ -14,17 +15,17 @@ use crate::units::{Ratio, UnitAtom, UnitTy};
 
 /// The prelude's traits a quantity has whenever its base does (`unit.trait.1`): those that keep
 /// a value's unit.
-const UNIT_TRANSPARENT: &[&str] = &[
-    "Copy",
-    "Clone",
-    "PartialEq",
-    "Eq",
-    "PartialOrd",
-    "Ord",
-    "Hash",
-    "Debug",
-    "Display",
-    "Default",
+const UNIT_TRANSPARENT: &[Lang] = &[
+    Lang::Copy,
+    Lang::Clone,
+    Lang::PartialEq,
+    Lang::Eq,
+    Lang::PartialOrd,
+    Lang::Ord,
+    Lang::Hash,
+    Lang::Debug,
+    Lang::Display,
+    Lang::Default,
 ];
 
 /// Inference variables and what they are bound to.
@@ -362,13 +363,13 @@ impl<'a> Solver<'a> {
         }
         // A refinement's `Base` is its base (`refine.trait.1`).
         if let Ty::Refined(..) = &self_ty
-            && self.tree.lang("Refined") == Some(trait_ref.trait_)
+            && self.tree.lang(Lang::Refined) == Some(trait_ref.trait_)
         {
             return self.tree.base(&self_ty);
         }
         // A closure's `Output` and `Fails` are its result and errors.
         if let Ty::Closure(c) = &self_ty
-            && self.tree.lang("FnOnce") == Some(trait_ref.trait_)
+            && self.tree.lang(Lang::FnOnce) == Some(trait_ref.trait_)
         {
             return match a.name.as_ref() {
                 "Output" => self.norm(&c.ret),
@@ -377,7 +378,7 @@ impl<'a> Solver<'a> {
         }
         // A stored closure's are what its type fixes (`type.box.dyn.1`).
         if let Ty::Dyn(_, fixed) = &self_ty
-            && self.tree.lang("FnOnce") == Some(trait_ref.trait_)
+            && self.tree.lang(Lang::FnOnce) == Some(trait_ref.trait_)
             && let Some((_, t)) = fixed.iter().find(|(k, _)| *k == a.index)
         {
             let t = t.clone();
@@ -662,8 +663,8 @@ impl<'a> Solver<'a> {
         (0..n).map(|_| self.table.fresh()).collect()
     }
 
-    fn is_lang(&self, trait_: u32, name: &str) -> bool {
-        self.tree.lang(name) == Some(trait_)
+    fn is_lang(&self, trait_: u32, key: Lang) -> bool {
+        self.tree.lang(key) == Some(trait_)
     }
 
     /// Whether `ty` implements `trait_ref`, and how. If exactly one impl applies, the variables
@@ -725,7 +726,7 @@ impl<'a> Solver<'a> {
             // `S { v: 3 }` before the literal's type is settled.
             Ty::Infer(_)
                 if self.table.lit_kind(&ty).is_some()
-                    && (self.is_lang(tr, "Copy") || self.is_lang(tr, "Clone")) =>
+                    && (self.is_lang(tr, Lang::Copy) || self.is_lang(tr, Lang::Clone)) =>
             {
                 return Answer::Yes(Source::Builtin);
             }
@@ -733,7 +734,7 @@ impl<'a> Solver<'a> {
             Ty::Error | Ty::Never => return Answer::Yes(Source::Builtin),
             // Refinements implement `Refined`, and nothing else does (`refine.trait.1`).
             // (A type parameter does if a bound says so, as below.)
-            _ if self.is_lang(tr, "Refined")
+            _ if self.is_lang(tr, Lang::Refined)
                 && !matches!(ty, Ty::Param(..) | Ty::Assoc(_) | Ty::Opaque(_)) =>
             {
                 return if matches!(ty, Ty::Refined(..)) {
@@ -745,7 +746,7 @@ impl<'a> Solver<'a> {
             // A quantity has the traits of its base that do not change a value's unit
             // (`unit.trait.1`): copied, compared, hashed and shown as its base is.
             // Other traits come from impls on quantity types (`unit.impl.1`), as any type's.
-            Ty::Quantity(b, u) if UNIT_TRANSPARENT.iter().any(|name| self.is_lang(tr, name)) => {
+            Ty::Quantity(b, u) if UNIT_TRANSPARENT.iter().any(|&key| self.is_lang(tr, key)) => {
                 let mut args = Vec::new();
                 for a in trait_ref.args.iter() {
                     match self.norm(a) {
@@ -779,7 +780,9 @@ impl<'a> Solver<'a> {
         // A closure implements the closure traits for its parameters' types; whether it may be
         // called through `FnMut` or `Fn` is checked once its captures are known.
         if let Ty::Closure(c) = &ty
-            && (self.is_lang(tr, "FnOnce") || self.is_lang(tr, "FnMut") || self.is_lang(tr, "Fn"))
+            && (self.is_lang(tr, Lang::FnOnce)
+                || self.is_lang(tr, Lang::FnMut)
+                || self.is_lang(tr, Lang::Fn))
         {
             let args = Ty::tuple(c.params.to_vec());
             return match trait_ref.args.first() {
@@ -832,9 +835,9 @@ impl<'a> Solver<'a> {
         }
         // A borrow compares as what it points to (`trait.borrow.eq.1`): `Some(&1) == Some(&1)`.
         // Comparing two borrows themselves is refused where it is written (`*a == *b`).
-        if ["PartialEq", "Eq", "PartialOrd", "Ord"]
+        if [Lang::PartialEq, Lang::Eq, Lang::PartialOrd, Lang::Ord]
             .iter()
-            .any(|n| self.is_lang(tr, n))
+            .any(|&n| self.is_lang(tr, n))
             && let Ty::Ref(_, inner) = &ty
         {
             let inner = (**inner).clone();
@@ -845,11 +848,12 @@ impl<'a> Solver<'a> {
         }
         // A type holds no borrow if none is anywhere in it (`alloc.owned.1`): a type parameter
         // does only if a bound says so, as below.
-        if self.is_lang(tr, "Owned") && !matches!(ty, Ty::Param(..) | Ty::Assoc(_) | Ty::Opaque(_))
+        if self.is_lang(tr, Lang::Owned)
+            && !matches!(ty, Ty::Param(..) | Ty::Assoc(_) | Ty::Opaque(_))
         {
             return self.owned(&ty, 0);
         }
-        if self.is_lang(tr, "Copy") || self.is_lang(tr, "Clone") {
+        if self.is_lang(tr, Lang::Copy) || self.is_lang(tr, Lang::Clone) {
             match &ty {
                 Ty::Ref(false, _) | Ty::Ptr(..) | Ty::FnPtr(..) => {
                     return Answer::Yes(Source::Builtin);
@@ -860,7 +864,7 @@ impl<'a> Solver<'a> {
                 // `Clone` (`type.tuple.traits.1`).
                 Ty::Tuple(ts) => {
                     let mut all = Answer::Yes(Source::Builtin);
-                    let Some(copy) = self.tree.lang_ref("Copy") else {
+                    let Some(copy) = self.tree.lang_ref(Lang::Copy) else {
                         return Answer::No;
                     };
                     for t in ts.iter() {
@@ -873,14 +877,14 @@ impl<'a> Solver<'a> {
                             Answer::Maybe => all = Answer::Maybe,
                         }
                     }
-                    if all != Answer::No || self.is_lang(tr, "Copy") {
+                    if all != Answer::No || self.is_lang(tr, Lang::Copy) {
                         return all;
                     }
                 }
                 // So is an array of `Copy` elements, within the size cap. Otherwise it is
                 // `Clone` by the prelude's impl, if its elements are (`type.array.1`).
                 Ty::Array(t, _) => {
-                    let Some(copy) = self.tree.lang_ref("Copy") else {
+                    let Some(copy) = self.tree.lang_ref(Lang::Copy) else {
                         return Answer::No;
                     };
                     let t = (**t).clone();
@@ -893,7 +897,7 @@ impl<'a> Solver<'a> {
                             return Answer::Yes(Source::Builtin);
                         }
                         Answer::Maybe => return Answer::Maybe,
-                        _ if self.is_lang(tr, "Copy") => return Answer::No,
+                        _ if self.is_lang(tr, Lang::Copy) => return Answer::No,
                         _ => {}
                     }
                 }
@@ -902,7 +906,7 @@ impl<'a> Solver<'a> {
                 // body is checked its captures are not known yet, and none are listed: what it
                 // is asked then is asked again once they are.
                 Ty::Closure(c) => {
-                    let Some(copy) = self.tree.lang_ref("Copy") else {
+                    let Some(copy) = self.tree.lang_ref(Lang::Copy) else {
                         return Answer::No;
                     };
                     if c.kind != crate::ty::ClosureKind::Fn {
@@ -1028,7 +1032,7 @@ impl<'a> Solver<'a> {
                     }
                 }
             }
-            if ok && self.is_lang(tr, "Copy") && !ty.has_infer() && !ty.has_param() {
+            if ok && self.is_lang(tr, Lang::Copy) && !ty.has_infer() && !ty.has_param() {
                 // A generic type is `Copy` only for arguments that keep it within the cap.
                 ok = self.tree.size_of(&ty).0 <= COPY_CAP;
             }
@@ -1062,7 +1066,7 @@ impl<'a> Solver<'a> {
         if depth > 16 {
             return Answer::Yes(Source::Builtin);
         }
-        let Some(owned) = self.tree.lang_ref("Owned") else {
+        let Some(owned) = self.tree.lang_ref(Lang::Owned) else {
             return Answer::No;
         };
         let all = |this: &mut Self, ts: Vec<Ty>| {
@@ -1124,7 +1128,7 @@ impl<'a> Solver<'a> {
 
     /// Whether values of `ty` are copied rather than moved.
     pub fn is_copy(&mut self, ty: &Ty) -> bool {
-        let Some(copy) = self.tree.lang_ref("Copy") else {
+        let Some(copy) = self.tree.lang_ref(Lang::Copy) else {
             return false;
         };
         matches!(self.implements(ty, &copy), Answer::Yes(_))
@@ -1414,7 +1418,7 @@ impl<'a> Solver<'a> {
         let name = self.tree.fns[func as usize].name.clone();
         // A refinement's `refine` is its `new` (`refine.trait.1`).
         if let Ty::Refined(k, _, args) = self.deep(self_ty)
-            && self.is_lang(trait_ref.trait_, "Refined")
+            && self.is_lang(trait_ref.trait_, Lang::Refined)
         {
             return self.tree.types[k as usize]
                 .refinement
@@ -1445,7 +1449,7 @@ impl<'a> Solver<'a> {
 impl ItemTree {
     /// Whether struct or enum `adt` has a hand-written destructor.
     pub fn has_drop_impl(&self, adt: u32) -> bool {
-        let Some(drop) = self.lang("Drop") else {
+        let Some(drop) = self.lang(Lang::Drop) else {
             return false;
         };
         self.impls
@@ -1459,16 +1463,18 @@ impl ItemTree {
     /// (`lin.abandon.1`).
     pub fn destructor_trait(&self, adt: u32) -> Option<TraitRef> {
         if self.has_drop_impl(adt) {
-            return self.lang_ref("Drop");
+            return self.lang_ref(Lang::Drop);
         }
-        let abandon = self.lang("Abandon")?;
+        let abandon = self.lang(Lang::Abandon)?;
         let linear = self.adts.get(adt as usize).is_some_and(|a| a.linear);
         let has = self
             .impls
             .of_trait(abandon)
             .iter()
             .any(|&i| self.impls[i as usize].self_ty.adt() == Some(adt));
-        (linear && has).then(|| self.lang_ref("Abandon")).flatten()
+        (linear && has)
+            .then(|| self.lang_ref(Lang::Abandon))
+            .flatten()
     }
 
     /// The trait a call of its method `func` is of, with the trait's arguments as the call's

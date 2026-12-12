@@ -8,6 +8,7 @@
 //! run by [`finish`]: the trait bounds found, the deferred checks (exhaustiveness,
 //! irrefutability, copying out of a borrow), and the pass that resolves every recorded type.
 
+use crate::items::Lang;
 use moddil_syntax::ast::IntValue;
 use std::collections::{HashMap, HashSet};
 
@@ -566,18 +567,21 @@ pub(crate) fn check_body<'db>(db: &'db dyn Db, owner: Owner<'db>, fx: &Effects) 
 fn fail_cx(items: &ItemTree, fx: &Effects, owner: Item, ret: &Ty) -> FailCx {
     match owner {
         Item::Test(_) | Item::Closure(..) => FailCx::Test,
-        Item::Fn(i) if items.trait_of(i) == items.lang("Drop") && items.lang("Drop").is_some() => {
+        Item::Fn(i)
+            if items.trait_of(i) == items.lang(Lang::Drop) && items.lang(Lang::Drop).is_some() =>
+        {
             FailCx::Never("a destructor")
         }
         Item::Fn(i)
-            if items.trait_of(i) == items.lang("Abandon") && items.lang("Abandon").is_some() =>
+            if items.trait_of(i) == items.lang(Lang::Abandon)
+                && items.lang(Lang::Abandon).is_some() =>
         {
             FailCx::Never("an `abandon`")
         }
         Item::Fn(i) => FailCx::Fn {
             // With its closure parameters' errors (`expr.closure.fails.1`).
             allowed: fx.fns[i as usize].fails.members(),
-            option: matches!(ret, Ty::Adt(a, ..) if Some(*a) == items.lang("Option")),
+            option: matches!(ret, Ty::Adt(a, ..) if Some(*a) == items.lang(Lang::Option)),
             infer: inferred(items, i),
             taken: items.fns[i as usize]
                 .generics
@@ -711,7 +715,7 @@ impl<'a> Checker<'a> {
     /// closures leave it with `escape`.
     fn escape_slot(&mut self, slot: LocalId) {
         let items = self.items;
-        let some = items.lang("Option").map_or(Ty::Error, |a| {
+        let some = items.lang(Lang::Option).map_or(Ty::Error, |a| {
             items.adts[a as usize].ty_with(a, vec![self.fn_ret.clone()])
         });
         self.out.local_types[index(slot)] = some;
@@ -863,8 +867,8 @@ impl<'a> Checker<'a> {
         let received = match &chan {
             Ty::Closure(c) => match self.norm(&c.ret) {
                 Ty::Ref(_, r) => match self.norm(&r) {
-                    Ty::Adt(a, _, args) if items.lang("Receiver") == Some(a) => items
-                        .lang("Option")
+                    Ty::Adt(a, _, args) if items.lang(Lang::Receiver) == Some(a) => items
+                        .lang(Lang::Option)
                         .map(|o| items.adts[o as usize].ty_with(o, args.to_vec())),
                     _ => None,
                 },
@@ -1258,7 +1262,7 @@ impl Checker<'_> {
             && let [arg] = args.as_slice()
             && matches!(self.body.exprs[*arg].kind, ExprKind::Closure { .. })
             && let Ty::Adt(b, _, xs) = self.norm(expected)
-            && Some(b) == self.items.lang("Box")
+            && Some(b) == self.items.lang(Lang::Box)
             && let d @ Ty::Dyn(..) = self.norm(&xs[0])
         {
             self.boxed_hint = Some((*arg, d));
@@ -1498,8 +1502,8 @@ impl Checker<'_> {
         ) {
             self.kind_reqs.push((ty.clone(), trait_ref.trait_, range));
         }
-        if self.items.lang("Copy") == Some(trait_ref.trait_)
-            || self.items.lang("Clone") == Some(trait_ref.trait_)
+        if self.items.lang(Lang::Copy) == Some(trait_ref.trait_)
+            || self.items.lang(Lang::Clone) == Some(trait_ref.trait_)
         {
             self.copy_reqs.push((ty.clone(), trait_ref.trait_, range));
         }

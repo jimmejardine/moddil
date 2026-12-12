@@ -5,6 +5,7 @@
 //! program of the tag's mod and its dependencies, collected without any literal's fields: so a
 //! tag of the literal's own mod runs in that mod as it is before its literals have fields.
 
+use crate::items::Lang;
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{CORE_ROOT, PRELUDE_ROOT as P, SyntaxKind as K, SyntaxNode, TextRange};
 
@@ -59,7 +60,7 @@ pub(crate) fn tag_items(db: &dyn Db, program: Program) -> TagItems {
         return out;
     };
     let tree = item_tree_base(db, program);
-    let Some(fields_trait) = tree.lang_ref("TagFields") else {
+    let Some(fields_trait) = tree.lang_ref(Lang::TagFields) else {
         return out;
     };
     let mods = program.mods(db);

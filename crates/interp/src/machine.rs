@@ -5,6 +5,7 @@ use moddil_mir::{
     AggregateKind, Body, CatchOp, Local, Place, Projection, Rvalue, Statement, Terminator,
     TrapClass,
 };
+use moddil_sema::Lang;
 use moddil_sema::{Callee, ConstValue, Db, Item, Owner, Program, Ty};
 use moddil_syntax::TextRange;
 
@@ -969,7 +970,7 @@ impl<'a> Machine<'a> {
                 self.stack.take(a)
             }
             // `Box<T>` as `Box<dyn Trait>`: its value keeps its type (`type.box.dyn.1`).
-            Rvalue::Unsize(a, from) if matches!(self.concrete(from), Ty::Adt(b, ..) if Some(b) == self.dispatch.items().lang("Box")) =>
+            Rvalue::Unsize(a, from) if matches!(self.concrete(from), Ty::Adt(b, ..) if Some(b) == self.dispatch.items().lang(Lang::Box)) =>
             {
                 let Ty::Adt(_, _, args) = self.concrete(from) else {
                     unreachable!()
@@ -1002,7 +1003,7 @@ impl<'a> Machine<'a> {
             // its type where it is, as a box's does, for every owner.
             Rvalue::Unsize(a, from)
                 if matches!(self.concrete(from), Ty::Adt(b, ..)
-                    if ["Rc", "Weak"].iter().any(|n| Some(b) == self.dispatch.items().lang(n))) =>
+                    if [Lang::Rc, Lang::Weak].iter().any(|&n| Some(b) == self.dispatch.items().lang(n))) =>
             {
                 let Ty::Adt(_, _, args) = self.concrete(from) else {
                     unreachable!()

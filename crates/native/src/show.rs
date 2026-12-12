@@ -4,6 +4,7 @@
 //! show `main`'s result with). What holds the bytes is a [`Memory`]: native code's own, while
 //! the values are alive, or a snapshot of a WASM module's.
 
+use moddil_sema::Lang;
 use std::collections::HashMap;
 
 use cranelift_codegen::ir;
@@ -178,8 +179,8 @@ impl<'a> Show<'a> {
             },
             // A `String` is shown as its text, in quotes; a `Vec` as the literal that makes one.
             Ty::Adt(a, ..)
-                if let vec = items.lang("Vec") == Some(*a)
-                    && (vec || items.lang("String") == Some(*a)) =>
+                if let vec = items.lang(Lang::Vec) == Some(*a)
+                    && (vec || items.lang(Lang::String) == Some(*a)) =>
             {
                 let Shape::Fields(fs) = &l.shape else {
                     return Node::Opaque(ty.to_string());

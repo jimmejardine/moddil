@@ -2,6 +2,7 @@
 //! arithmetic and comparisons, and the conversions between units of one dimension, recorded on
 //! the expressions whose values are converted and computed once the units are known.
 
+use crate::items::Lang;
 use moddil_syntax::TextRange;
 
 use super::Checker;
@@ -195,11 +196,11 @@ impl Checker<'_> {
         let builtin =
             matches!(lb, Ty::Int | Ty::Num(_)) || self.solver.table.lit_kind(&lb).is_some();
         let names = match op {
-            BinaryOp::Add => ("Add", "add"),
-            BinaryOp::Sub => ("Sub", "sub"),
-            BinaryOp::Mul => ("Mul", "mul"),
-            BinaryOp::Div => ("Div", "div"),
-            BinaryOp::Rem => ("Rem", "rem"),
+            BinaryOp::Add => (Lang::Add, "add"),
+            BinaryOp::Sub => (Lang::Sub, "sub"),
+            BinaryOp::Mul => (Lang::Mul, "mul"),
+            BinaryOp::Div => (Lang::Div, "div"),
+            BinaryOp::Rem => (Lang::Rem, "rem"),
             _ => {
                 self.report(
                     Code::E0227,
@@ -692,7 +693,8 @@ impl Checker<'_> {
             // An angle-bearing quantity's number per radian (`unit.angle.2`).
             "per_radian" => {
                 self.no_args(args);
-                let (Some(angle), Some(rad)) = (self.items.lang("Angle"), self.items.lang("rad"))
+                let (Some(angle), Some(rad)) =
+                    (self.items.lang(Lang::Angle), self.items.lang(Lang::Rad))
                 else {
                     return Some(Ty::Error);
                 };
@@ -790,7 +792,7 @@ impl Checker<'_> {
             MethodUnit::Angle => {
                 let rad = self
                     .items
-                    .lang("rad")
+                    .lang(Lang::Rad)
                     .map(|r| UnitTy::atom(UnitAtom::Named(r, "rad".into())));
                 match rad {
                     Some(rad) if self.items.converts(&u, &rad) && !through => {
@@ -870,7 +872,7 @@ impl Checker<'_> {
 
     /// The prelude's `Round`, as a type.
     fn round_ty(&self) -> Ty {
-        self.prelude_adt("Round", Vec::new())
+        self.prelude_adt(Lang::Round, Vec::new())
     }
 
     /// Infers `args`, which a call takes none of (E0202 if there are some).
@@ -913,7 +915,7 @@ impl Checker<'_> {
 
 impl Checker<'_> {
     /// The prelude's struct or enum `name`, with type arguments `args`.
-    fn prelude_adt(&self, name: &str, args: Vec<Ty>) -> Ty {
+    fn prelude_adt(&self, name: Lang, args: Vec<Ty>) -> Ty {
         match self.items.lang(name) {
             Some(a) => self.items.adts[a as usize].ty_with(a, args),
             None => Ty::Error,
@@ -950,13 +952,16 @@ impl Checker<'_> {
         };
         let (b, to) = q.split_unit();
         let to = self.solver.resolve_units(&to);
-        let decimal = self.items.lang_ref("FromDecimalLiteral").is_some_and(|tr| {
-            matches!(b, Ty::Adt(..))
-                && matches!(
-                    self.solver.implements(&b, &tr),
-                    crate::traits::Answer::Yes(_)
-                )
-        });
+        let decimal = self
+            .items
+            .lang_ref(Lang::FromDecimalLiteral)
+            .is_some_and(|tr| {
+                matches!(b, Ty::Adt(..))
+                    && matches!(
+                        self.solver.implements(&b, &tr),
+                        crate::traits::Answer::Yes(_)
+                    )
+            });
         let how = match &b {
             Ty::Int => ParseAs::Int(None),
             Ty::Num(crate::Num::F64) => ParseAs::Float(None),
@@ -1002,9 +1007,9 @@ impl Checker<'_> {
                 table.push_str(&l);
             }
         }
-        let err = self.prelude_adt("UnitParseError", Vec::new());
+        let err = self.prelude_adt(Lang::UnitParseError, Vec::new());
         self.out.unit_parses.insert(e, (table, how));
-        Some(self.prelude_adt("Result", vec![q, err]))
+        Some(self.prelude_adt(Lang::Result, vec![q, err]))
     }
 }
 

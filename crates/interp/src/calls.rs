@@ -2,6 +2,7 @@
 //! body that runs and the arguments it gets, looking through `dyn` borrows, anonymous impls and
 //! closures.
 
+use moddil_sema::Lang;
 use moddil_sema::{Callee, Item, Ty};
 
 use crate::dispatch::{Dispatch, Target};
@@ -119,9 +120,9 @@ pub(crate) fn plan(
             if matches!(concrete(dispatch, &args[0]), Ty::Ref(..)) && {
                 let items = dispatch.items();
                 let t = items.trait_of(func);
-                ["PartialEq", "Eq", "PartialOrd", "Ord"]
+                [Lang::PartialEq, Lang::Eq, Lang::PartialOrd, Lang::Ord]
                     .iter()
-                    .any(|n| t.is_some() && items.lang(n) == t)
+                    .any(|&n| t.is_some() && items.lang(n) == t)
             } =>
         {
             let Ty::Ref(_, inner) = concrete(dispatch, &args[0]) else {
@@ -151,7 +152,7 @@ pub(crate) fn plan(
             }
             // A call of the closure, not another trait's method of it (`Clone::clone`).
             t @ Ty::Closure(_)
-                if ["Fn", "FnMut", "FnOnce"].iter().any(|n| {
+                if [Lang::Fn, Lang::FnMut, Lang::FnOnce].iter().any(|&n| {
                     let items = dispatch.items();
                     items.lang(n).is_some() && items.trait_of(*func) == items.lang(n)
                 }) =>
@@ -191,7 +192,7 @@ pub(crate) fn plan(
             };
             assert_eq!(
                 items.trait_of(*func),
-                items.lang("Clone"),
+                items.lang(Lang::Clone),
                 "no impl runs `{}`",
                 items.fns[*func as usize].name
             );

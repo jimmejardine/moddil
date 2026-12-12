@@ -7,6 +7,7 @@ mod simd;
 mod text;
 
 use moddil_mir::TrapClass;
+use moddil_sema::Lang;
 use moddil_sema::{Container, Def, ItemTree, Num, Ty};
 
 use crate::stack::Stack;
@@ -37,7 +38,7 @@ struct Prelude {
 
 impl<'a> Natives<'a> {
     pub(crate) fn new(items: &'a ItemTree) -> Self {
-        let adt = |name: &str| items.lang(name).expect("a prelude type");
+        let adt = |key: Lang| items.lang(key).expect("a prelude type");
         let variant = |adt: u32, name: &str| {
             items.adts[adt as usize]
                 .variants
@@ -45,7 +46,7 @@ impl<'a> Natives<'a> {
                 .position(|v| v.name == name)
                 .expect("a variant") as u32
         };
-        let (option, ordering) = (adt("Option"), adt("Ordering"));
+        let (option, ordering) = (adt(Lang::Option), adt(Lang::Ordering));
         Natives {
             items,
             prelude: Prelude {
@@ -56,8 +57,8 @@ impl<'a> Natives<'a> {
                 less: variant(ordering, "Less"),
                 equal: variant(ordering, "Equal"),
                 greater: variant(ordering, "Greater"),
-                simd: adt("Simd"),
-                mask: adt("Mask"),
+                simd: adt(Lang::Simd),
+                mask: adt(Lang::Mask),
                 compile_error: items.prelude_fn("compile_error"),
                 drop_in_place: match items.core_item("ptr", "drop_in_place") {
                     Some(Def::Fn(f)) => Some(f),
@@ -181,7 +182,7 @@ impl<'a> Natives<'a> {
             // A box's value, kept on the heap behind a raw pointer, and taken back
             // (`ffi.core.1`).
             (Ty::Unit, "into_raw") => match &args[0] {
-                Value::Adt { adt, fields, .. } if *adt == self.prelude_adt("Box") => {
+                Value::Adt { adt, fields, .. } if *adt == self.prelude_adt(Lang::Box) => {
                     match &fields[..] {
                         [Value::Buf(_, xs)] if xs.len() == 1 => stack.alloc(xs[0].clone()),
                         other => unreachable!("a box's buffer: {other:?}"),
@@ -192,7 +193,7 @@ impl<'a> Natives<'a> {
             (Ty::Unit, "from_raw") => {
                 let v = stack.free(&pointer(&args[0]));
                 Value::Adt {
-                    adt: self.prelude_adt("Box"),
+                    adt: self.prelude_adt(Lang::Box),
                     variant: 0,
                     fields: vec![Value::Buf(crate::value::Cap::new(1), vec![v])],
                 }
@@ -257,7 +258,7 @@ impl<'a> Natives<'a> {
             ),
             // The ambient log (`obs.log.1`).
             (Ty::Adt(a, ..), "stderr_debug" | "stderr_info" | "stderr_warn" | "stderr_error")
-                if self.items.lang("Log") == Some(*a) =>
+                if self.items.lang(Lang::Log) == Some(*a) =>
             {
                 let msg = crate::value::string_text(self.items, &args[1])
                     .unwrap_or_else(|| format!("{:?}", args[1]));
@@ -269,7 +270,7 @@ impl<'a> Natives<'a> {
     }
 
     /// A handle of the prelude's: a `Task`, `Sender` or `Receiver` for index `i`.
-    pub(crate) fn handle(&self, name: &str, i: usize) -> Value {
+    pub(crate) fn handle(&self, name: Lang, i: usize) -> Value {
         Value::Adt {
             adt: self.prelude_adt(name),
             variant: 0,
@@ -278,7 +279,7 @@ impl<'a> Natives<'a> {
     }
 
     /// A value of the prelude's struct `name`, which has no fields (`Closed`).
-    pub(crate) fn unit_struct(&self, name: &str) -> Value {
+    pub(crate) fn unit_struct(&self, name: Lang) -> Value {
         Value::Adt {
             adt: self.prelude_adt(name),
             variant: 0,
@@ -289,7 +290,7 @@ impl<'a> Natives<'a> {
     /// The prelude's `Trapped { class, at }`.
     pub(crate) fn trapped(&self, class: &str, at: &str) -> Value {
         Value::Adt {
-            adt: self.prelude_adt("Trapped"),
+            adt: self.prelude_adt(Lang::Trapped),
             variant: 0,
             fields: vec![
                 crate::value::make_string(self.items, class),
@@ -303,8 +304,8 @@ impl<'a> Natives<'a> {
         self.option(v)
     }
 
-    fn prelude_adt(&self, name: &str) -> u32 {
-        self.items.lang(name).expect("a prelude type")
+    fn prelude_adt(&self, key: Lang) -> u32 {
+        self.items.lang(key).expect("a prelude type")
     }
 
     /// A value of the prelude's `Option`.

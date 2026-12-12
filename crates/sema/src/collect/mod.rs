@@ -10,6 +10,7 @@
 //! of it, to which the program's own items are added. So the prelude's items come first among
 //! each kind of item, with the same indexes in every program.
 
+use crate::items::Lang;
 use std::collections::HashMap;
 
 use moddil_syntax::ast::{self, AstNode};
@@ -89,8 +90,10 @@ fn base() -> &'static Base {
             Source::whole(Src::Prelude, prelude_parse().syntax()),
             Source::whole(Src::Derived, derived.syntax()),
         ]);
+        let mut tree = c.tree;
+        tree.index_lang();
         Base {
-            tree: c.tree,
+            tree,
             derived,
             core_modules: c.core_modules,
             derivers: c.derivers,
@@ -886,7 +889,7 @@ impl Collector<'_> {
             self.reporter.push_in(d.file, d);
         }
         // A refinement's base is `Debug`, for `RefinementError` (`refine.new.1`).
-        if let Some(debug) = self.tree.lang_ref("Debug") {
+        if let Some(debug) = self.tree.lang_ref(Lang::Debug) {
             let mut found = Vec::new();
             for t in &self.tree.types[from.types..] {
                 // A generic one's is checked where `new` is called (`refine.generic.1`).
@@ -1532,7 +1535,7 @@ impl Collector<'_> {
         };
         let mut new_generics = generics.clone();
         if ty.has_param()
-            && let Some(debug) = self.tree.lang_ref("Debug")
+            && let Some(debug) = self.tree.lang_ref(Lang::Debug)
         {
             new_generics.preds.push(crate::items::Pred {
                 ty: ty.clone(),
@@ -1549,9 +1552,12 @@ impl Collector<'_> {
             ty: ty.clone(),
             destructures: false,
         };
-        let error = self.tree.lang("RefinementError").map_or(Ty::Error, |a| {
-            self.tree.adts[a as usize].ty_with(a, Vec::new())
-        });
+        let error = self
+            .tree
+            .lang(Lang::RefinementError)
+            .map_or(Ty::Error, |a| {
+                self.tree.adts[a as usize].ty_with(a, Vec::new())
+            });
         let sig = |name: &str, ret: Ty, fails: Ty, is_new: bool| FnSig {
             name_range,
             node: node.text_range(),

@@ -11,6 +11,7 @@
 //!   C-contiguous buffer of the right format crosses without a copy).
 //! - **`.pyi` stubs**, the module's types for editors and type checkers.
 
+use moddil_sema::Lang;
 use std::fmt::Write as _;
 
 use moddil_sema::{Container, ItemTree, Num, SelfKind, Ty, Vis};
@@ -97,7 +98,7 @@ fn elem(t: &Ty) -> Option<Elem> {
 }
 
 /// The prelude's struct `name`, with its type arguments, if `t` is one.
-fn prelude_adt<'t>(items: &ItemTree, t: &'t Ty, name: &str) -> Option<&'t [Ty]> {
+fn prelude_adt<'t>(items: &ItemTree, t: &'t Ty, name: Lang) -> Option<&'t [Ty]> {
     match t {
         Ty::Adt(a, _, args) if items.lang(name) == Some(*a) => Some(args),
         _ => None,
@@ -119,12 +120,12 @@ fn classify(items: &ItemTree, t: &Ty, result: bool) -> Option<PyTy> {
             Ty::Adt(a, ..) if items.adts[*a as usize].py_export => PyTy::Struct(*a, Some(*m)),
             _ => return None,
         },
-        t if prelude_adt(items, t, "String").is_some() => PyTy::String,
-        t if prelude_adt(items, t, "Vec").is_some() => {
-            PyTy::Vec(elem(prelude_adt(items, t, "Vec")?.first()?)?)
+        t if prelude_adt(items, t, Lang::String).is_some() => PyTy::String,
+        t if prelude_adt(items, t, Lang::Vec).is_some() => {
+            PyTy::Vec(elem(prelude_adt(items, t, Lang::Vec)?.first()?)?)
         }
-        t if result && prelude_adt(items, t, "Option").is_some() => {
-            let inner = classify(items, prelude_adt(items, t, "Option")?.first()?, true)?;
+        t if result && prelude_adt(items, t, Lang::Option).is_some() => {
+            let inner = classify(items, prelude_adt(items, t, Lang::Option)?.first()?, true)?;
             if matches!(inner, PyTy::Option(_) | PyTy::Unit) {
                 return None;
             }

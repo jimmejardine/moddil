@@ -4,6 +4,7 @@
 //! scope) and a [`Scope`] (what the names in types refer to). The lowering is split by topic:
 //! [`paths`] (what a value path names), [`exprs`] and [`patterns`].
 
+use crate::items::Lang;
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
@@ -399,7 +400,7 @@ impl<'a> Lowerer<'a> {
             )]),
             range,
         );
-        let Some(adt) = self.items.lang("RefinementError") else {
+        let Some(adt) = self.items.lang(Lang::RefinementError) else {
             return self.missing(range);
         };
         let err = self.alloc(

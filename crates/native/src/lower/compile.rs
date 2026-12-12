@@ -9,6 +9,7 @@ use cranelift_codegen::settings::{self, Configurable};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{DataDescription, Linkage};
 use moddil_mir::TrapClass;
+use moddil_sema::Lang;
 use moddil_sema::{Db, Item, Program, Ty};
 
 use super::abi::entry_block;
@@ -206,7 +207,7 @@ impl<M: Target> Compiler<'_, M> {
     /// a `moddil_show::Types` table, the result's index in it, and the table; a length of 0 for
     /// `()` and `ExitCode`, which are not printed).
     pub(crate) fn exit_code(&mut self, ret: &Ty) -> Result<(), String> {
-        let exit = self.prelude_ty("ExitCode")?;
+        let exit = self.prelude_ty(Lang::ExitCode)?;
         let shown = *ret != Ty::Unit && ret.adt() != exit.adt();
         let size = self.layouts.of(ret).map_or(0, |l| u64::from(l.size));
         let mut types = Vec::new();

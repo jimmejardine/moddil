@@ -1,6 +1,7 @@
 //! Checks on the structs and enums: recursive types, `Copy` types and derived impls.
 
 use super::Found;
+use crate::items::Lang;
 use crate::items::{COPY_CAP, Counts, ItemTree, Src};
 use crate::traits::{Answer, Solver};
 use crate::{Code, Diagnostic, Ty};
@@ -197,7 +198,7 @@ pub(crate) fn packed_structs(tree: &ItemTree, from: &Counts) -> Vec<Found> {
 }
 
 pub(crate) fn copy_types(tree: &ItemTree, from: &Counts) -> Vec<Found> {
-    let Some(copy) = tree.lang("Copy") else {
+    let Some(copy) = tree.lang(Lang::Copy) else {
         return Vec::new();
     };
     let mut found: Vec<Found> = Vec::new();
@@ -291,9 +292,12 @@ pub(crate) fn derived_fields(tree: &ItemTree, from: &Counts) -> Vec<Diagnostic> 
             continue;
         };
         let def = &tree.adts[a as usize];
-        let is = |name: &str| tree.lang(name) == Some(tr.trait_);
+        let is = |key: Lang| tree.lang(key) == Some(tr.trait_);
         // A struct's invariants are its own code, checked where they are written.
-        if ["Copy", "Eq", "__Invariant", "Packed"].into_iter().any(is) || (is("Clone") && def.copy)
+        if [Lang::Copy, Lang::Eq, Lang::Invariant, Lang::Packed]
+            .into_iter()
+            .any(is)
+            || (is(Lang::Clone) && def.copy)
         {
             continue;
         }
@@ -301,7 +305,7 @@ pub(crate) fn derived_fields(tree: &ItemTree, from: &Counts) -> Vec<Diagnostic> 
         // and that is checked where it is (`comptime.template.1`). The prelude's derives
         // (`attr.derive.1`) ask each field for the trait, and are checked here, at the derive.
         if tree.traits[tr.trait_ as usize].derive_by.is_some()
-            && !crate::derive::DERIVABLE.iter().any(|name| is(name))
+            && !crate::derive::DERIVABLE.iter().any(|&key| is(key))
         {
             continue;
         }

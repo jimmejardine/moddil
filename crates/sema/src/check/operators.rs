@@ -10,10 +10,11 @@ use crate::{Code, Ty};
 
 use super::Checker;
 use crate::Callee;
+use crate::items::Lang;
 
 impl Checker<'_> {
     /// The prelude trait for an operator, and its method.
-    pub(super) fn op_trait(&self, name: &str, method: &str) -> Option<(TraitRef, u32)> {
+    pub(super) fn op_trait(&self, name: Lang, method: &str) -> Option<(TraitRef, u32)> {
         let tr = self.items.lang_ref(name)?;
         let def = &self.items.traits[tr.trait_ as usize];
         let m = def
@@ -100,7 +101,7 @@ impl Checker<'_> {
         range: TextRange,
         symbol: &str,
         operand: &Ty,
-        names: (&str, &str),
+        names: (Lang, &str),
     ) -> Option<Ty> {
         self.operator_with(e, range, symbol, operand, None, names)
     }
@@ -114,7 +115,7 @@ impl Checker<'_> {
         symbol: &str,
         operand: &Ty,
         rhs: Option<&Ty>,
-        (tr, method): (&str, &str),
+        (tr, method): (Lang, &str),
     ) -> Option<Ty> {
         let (mut trait_ref, func) = self.op_trait(tr, method)?;
         let generic = self.items.traits[trait_ref.trait_ as usize]
@@ -130,7 +131,10 @@ impl Checker<'_> {
             self.report(
                 Code::E0205,
                 range,
-                format!("`{symbol}` is not defined for `{t}`: it does not implement `{tr}`"),
+                format!(
+                    "`{symbol}` is not defined for `{t}`: it does not implement `{}`",
+                    tr.name()
+                ),
             );
             return Some(Ty::Error);
         }
@@ -175,7 +179,7 @@ impl Checker<'_> {
             return match self.norm(&b) {
                 Ty::Int | Ty::Num(_) => Ty::quantity(b, u),
                 Ty::Infer(_) if self.solver.table.lit_kind(&b).is_some() => Ty::quantity(b, u),
-                bt => match self.operator(e, range, "-", &bt, ("Neg", "neg")) {
+                bt => match self.operator(e, range, "-", &bt, (Lang::Neg, "neg")) {
                     Some(Ty::Error) | None => Ty::Error,
                     Some(t) => Ty::quantity(t, u),
                 },
@@ -210,9 +214,9 @@ impl Checker<'_> {
             }
             _ => {
                 let names = if op == UnaryOp::Neg {
-                    ("Neg", "neg")
+                    (Lang::Neg, "neg")
                 } else {
-                    ("Not", "not")
+                    (Lang::Not, "not")
                 };
                 self.operator(e, range, sym, &t, names).unwrap_or(Ty::Error)
             }
@@ -252,11 +256,11 @@ impl Checker<'_> {
             return lt;
         }
         let names = match op {
-            BinaryOp::Add => Some(("Add", "add")),
-            BinaryOp::Sub => Some(("Sub", "sub")),
-            BinaryOp::Mul => Some(("Mul", "mul")),
-            BinaryOp::Div => Some(("Div", "div")),
-            BinaryOp::Rem => Some(("Rem", "rem")),
+            BinaryOp::Add => Some((Lang::Add, "add")),
+            BinaryOp::Sub => Some((Lang::Sub, "sub")),
+            BinaryOp::Mul => Some((Lang::Mul, "mul")),
+            BinaryOp::Div => Some((Lang::Div, "div")),
+            BinaryOp::Rem => Some((Lang::Rem, "rem")),
             _ => None,
         };
         let lit = self.solver.table.lit_kind(&lt).is_some();
@@ -407,12 +411,12 @@ impl Checker<'_> {
                 ),
                 _ => {
                     let (tr, method) = match op {
-                        CompareOp::Eq => ("PartialEq", "eq"),
-                        CompareOp::Ne => ("PartialEq", "ne"),
-                        CompareOp::Lt => ("PartialOrd", "lt"),
-                        CompareOp::Le => ("PartialOrd", "le"),
-                        CompareOp::Gt => ("PartialOrd", "gt"),
-                        CompareOp::Ge => ("PartialOrd", "ge"),
+                        CompareOp::Eq => (Lang::PartialEq, "eq"),
+                        CompareOp::Ne => (Lang::PartialEq, "ne"),
+                        CompareOp::Lt => (Lang::PartialOrd, "lt"),
+                        CompareOp::Le => (Lang::PartialOrd, "le"),
+                        CompareOp::Gt => (Lang::PartialOrd, "gt"),
+                        CompareOp::Ge => (Lang::PartialOrd, "ge"),
                     };
                     if let Some((trait_ref, func)) = self.op_trait(tr, method) {
                         if self.solver.implements(&j, &trait_ref) == Answer::No {
@@ -421,8 +425,9 @@ impl Checker<'_> {
                                 Code::E0205,
                                 range,
                                 format!(
-                                    "`{}` is not defined for `{js}`: it does not implement `{tr}`",
-                                    op.symbol()
+                                    "`{}` is not defined for `{js}`: it does not implement `{}`",
+                                    op.symbol(),
+                                    tr.name()
                                 ),
                             );
                         } else {

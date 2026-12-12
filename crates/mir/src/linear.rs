@@ -7,6 +7,7 @@
 //! cancelling there runs, with what is held at the call: those blocks must consume what it holds
 //! (`lin.cancel.1`). A trap's cleanup runs the same chain, and abandons what is left instead.
 
+use moddil_sema::Lang;
 use std::collections::{BTreeSet, HashMap};
 
 use moddil_sema::{
@@ -698,7 +699,7 @@ impl Drops<'_> {
 
     fn adt_decide(&mut self, a: u32, k: u32) -> bool {
         // Its destructor, generic over the impl's parameters.
-        let drop_trait = self.items.lang("Drop");
+        let drop_trait = self.items.lang(Lang::Drop);
         let found = self.items.impls.iter().find_map(|imp| {
             let is_drop = imp.trait_ref.as_ref().map(|t| t.trait_) == drop_trait;
             match &imp.self_ty {

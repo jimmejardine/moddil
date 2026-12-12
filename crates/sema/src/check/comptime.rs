@@ -3,6 +3,7 @@
 //! effect and no error.
 
 use crate::hir::ExprKind;
+use crate::items::Lang;
 use crate::{Callee, Code, Db, Diagnostic, Item, Program, Ty};
 
 /// The contracts of `owner`'s body are pure: no assignment, and no call of a function with an
@@ -63,7 +64,7 @@ fn contracts(
         }
     }
     let mut solver = crate::traits::Solver::new(items, &[]);
-    let clone = items.lang_ref("Clone");
+    let clone = items.lang_ref(Lang::Clone);
     for &(local, e) in &body.olds {
         let t = types.local(local);
         let cloned = clone
@@ -98,7 +99,7 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
                     && items.impls[k as usize]
                         .trait_ref
                         .as_ref()
-                        .is_some_and(|t| items.lang("__Invariant") == Some(t.trait_))
+                        .is_some_and(|t| items.lang(Lang::Invariant) == Some(t.trait_))
                 {
                     out.extend(crate::in_file(
                         items,

@@ -1,6 +1,7 @@
 //! Places and operands: what an expression denotes, and how its value is used (copied,
 //! moved or reborrowed), keeping each operand's value if a later operand assigns.
 
+use moddil_sema::Lang;
 use moddil_sema::Ty;
 use moddil_sema::hir::{ExprId, ExprKind, FmtPiece, Stmt};
 
@@ -160,9 +161,9 @@ impl Builder<'_> {
         range: moddil_syntax::TextRange,
     ) -> Place {
         let (tr, name) = if mutable {
-            ("DerefMut", "deref_mut")
+            (Lang::DerefMut, "deref_mut")
         } else {
-            ("Deref", "deref")
+            (Lang::Deref, "deref")
         };
         let t = self.items.lang(tr).expect("the prelude's `Deref`");
         let func = self.items.traits[t as usize]

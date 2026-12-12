@@ -10,6 +10,7 @@
 //! method reached through a bound (`task.select.5`) does the same with the trait's hidden
 //! methods for the two parts, which each impl fills in from its own method.
 
+use moddil_sema::Lang;
 use moddil_sema::hir::{ExprId, ExprKind, SelectArm};
 use moddil_sema::{Callee, Container, Ty};
 
@@ -405,7 +406,7 @@ impl Builder<'_> {
             self.on_error
                 .insert(c, super::errors::OnError::Propagate(None));
         }
-        let fn_call = self.trait_method("Fn", "call");
+        let fn_call = self.trait_method(Lang::Fn, "call");
         self.call_into(
             call,
             Callee::Trait {
@@ -422,7 +423,7 @@ impl Builder<'_> {
     }
 
     /// Method `name` of the prelude's trait `tr`.
-    fn trait_method(&self, tr: &str, name: &str) -> u32 {
+    fn trait_method(&self, tr: Lang, name: &str) -> u32 {
         let t = self.items.lang(tr).expect("a prelude trait");
         self.items
             .fns

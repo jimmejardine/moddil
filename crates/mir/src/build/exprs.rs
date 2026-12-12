@@ -1,5 +1,6 @@
 //! Expressions and statements: each HIR expression kind as blocks and statements.
 
+use moddil_sema::Lang;
 use moddil_sema::hir::{
     Align, Arm, BinaryOp, ExprId, ExprKind, FmtPiece, Halt, Handler, LocalId, LogicOp, PatKind,
     Radix, Spec, Stmt, UnaryOp,
@@ -371,7 +372,7 @@ impl Builder<'_> {
             ExprKind::Try { body, catch: None } => {
                 let option = matches!(
                     self.ty(e),
-                    Ty::Adt(a, ..) if Some(a) == self.items.lang("Option")
+                    Ty::Adt(a, ..) if Some(a) == self.items.lang(Lang::Option)
                 );
                 self.try_block(dest, body, option);
             }
@@ -724,7 +725,7 @@ impl Builder<'_> {
         let v = self.temp(inner);
         self.eval_into(v, value);
         let some = self.temp(slot_ty);
-        self.wrap(some, "Option", 1, vec![Operand::Move(Place::local(v))]);
+        self.wrap(some, Lang::Option, 1, vec![Operand::Move(Place::local(v))]);
         let slot = self.local_place(slot);
         self.cfg.terminate(Terminator::Escape {
             slot,
@@ -1236,7 +1237,7 @@ impl Builder<'_> {
             };
             self.cfg.assign(installed, value);
             // A runtime takes over before the body runs (`task.runtime.1`).
-            if matches!(&h.effect, Ty::Adt(a, ..) if Some(*a) == self.items.lang("Runtime")) {
+            if matches!(&h.effect, Ty::Adt(a, ..) if Some(*a) == self.items.lang(Lang::Runtime)) {
                 let unit = self.temp(Ty::Unit);
                 let callee = Callee::Fn {
                     func: self.prelude_fn("__runtime_install"),
@@ -1247,7 +1248,8 @@ impl Builder<'_> {
             }
             // An allocator, in scope for the block (`alloc.with.1`): pushed now, and popped
             // however the block is left.
-            if matches!(&h.effect, Ty::Dyn(tr, _) if Some(tr.trait_) == self.items.lang("Alloc")) {
+            if matches!(&h.effect, Ty::Dyn(tr, _) if Some(tr.trait_) == self.items.lang(Lang::Alloc))
+            {
                 let unit = self.temp(Ty::Unit);
                 let callee = Callee::Fn {
                     func: self.prelude_fn("__alloc_push"),
@@ -1261,7 +1263,8 @@ impl Builder<'_> {
             }
             // A logger, taking the log's events in the block (`obs.log.2`): pushed now, and
             // popped however the block is left.
-            if matches!(&h.effect, Ty::Dyn(tr, _) if Some(tr.trait_) == self.items.lang("Logger")) {
+            if matches!(&h.effect, Ty::Dyn(tr, _) if Some(tr.trait_) == self.items.lang(Lang::Logger))
+            {
                 let unit = self.temp(Ty::Unit);
                 let callee = Callee::Fn {
                     func: self.prelude_fn("__logger_push"),
@@ -1381,7 +1384,7 @@ impl Builder<'_> {
             return None;
         };
         let sig = &self.items.fns[self.types.callee(e)?.func() as usize];
-        let tw = self.items.lang("TextWrite")?;
+        let tw = self.items.lang(Lang::TextWrite)?;
         let of_text_write = match sig.container {
             Container::Trait(t) => t == tw,
             Container::Impl(k) => self.items.impls[k as usize]
@@ -1402,7 +1405,7 @@ impl Builder<'_> {
         };
         let tw = self
             .items
-            .lang_ref("TextWrite")
+            .lang_ref(Lang::TextWrite)
             .expect("the prelude's `TextWrite`");
         let r = self.temp(Ty::reference(true, inner.clone()));
         self.cfg.assign(r, Rvalue::Ref(true, place));
@@ -1425,7 +1428,7 @@ impl Builder<'_> {
                 self.cfg.assign(borrow, Rvalue::Ref(true, Place::local(s)));
                 let tw = self
                     .items
-                    .lang_ref("TextWrite")
+                    .lang_ref(Lang::TextWrite)
                     .expect("the prelude's `TextWrite`");
                 let out = self.temp(Ty::reference(true, Ty::dyn_of(tw)));
                 self.cfg.assign(
@@ -1437,7 +1440,7 @@ impl Builder<'_> {
             Sink::Dyn(d) => {
                 let tw = self
                     .items
-                    .lang_ref("TextWrite")
+                    .lang_ref(Lang::TextWrite)
                     .expect("the prelude's `TextWrite`");
                 let out = self.temp(Ty::reference(true, Ty::dyn_of(tw)));
                 self.cfg
@@ -1455,7 +1458,7 @@ impl Builder<'_> {
             Sink::Dyn(_) => {
                 let tw = self
                     .items
-                    .lang_ref("TextWrite")
+                    .lang_ref(Lang::TextWrite)
                     .expect("the prelude's `TextWrite`");
                 let func = self.items.traits[tw.trait_ as usize]
                     .methods
@@ -1511,7 +1514,7 @@ impl Builder<'_> {
             _ => None,
         };
         let radix = spec.radix.and_then(|r| {
-            let tr = self.items.lang("RadixText")?;
+            let tr = self.items.lang(Lang::RadixText)?;
             let func = self.items.traits[tr as usize]
                 .methods
                 .iter()
@@ -1709,7 +1712,7 @@ impl Builder<'_> {
     fn dyn_sink(&mut self, local: Local, ty: &Ty) -> Local {
         let tw = self
             .items
-            .lang_ref("TextWrite")
+            .lang_ref(Lang::TextWrite)
             .expect("the prelude's `TextWrite`");
         let r = self.temp(Ty::reference(true, ty.clone()));
         self.cfg.assign(r, Rvalue::Ref(true, Place::local(local)));

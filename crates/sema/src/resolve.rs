@@ -3,6 +3,7 @@
 //!
 //! Collecting signatures and lowering bodies both use it.
 
+use crate::items::Lang;
 use std::sync::Arc;
 
 use moddil_syntax::ast::{self, AstNode};
@@ -875,9 +876,9 @@ fn behind_borrow(node: &SyntaxNode) -> bool {
 /// Whether struct or enum `adt` is the prelude's `Box`, `Rc` or `Weak`, whose argument may be a
 /// `dyn` type (`type.box.dyn.1`, `rc.dyn.1`).
 fn holds_dyn(tree: &ItemTree, adt: u32) -> bool {
-    ["Box", "Rc", "Weak"]
+    [Lang::Box, Lang::Rc, Lang::Weak]
         .into_iter()
-        .any(|name| tree.lang(name) == Some(adt))
+        .any(|key| tree.lang(key) == Some(adt))
 }
 
 /// The type arguments and associated-type bindings (`Item = int`) of a `GENERIC_ARGS` node.
@@ -1102,7 +1103,7 @@ pub(crate) fn adt_args(
             if arity(&format!("`{}`", def.name), want, types.len(), range, diags) {
                 let mut types = types;
                 const_args(&def.generics.params, &mut types, range, diags);
-                if [scope.tree.lang("Simd"), scope.tree.lang("Mask")].contains(&Some(adt))
+                if [scope.tree.lang(Lang::Simd), scope.tree.lang(Lang::Mask)].contains(&Some(adt))
                     && !simd_args(&types, range, diags)
                 {
                     return vec![Ty::Error; want];
@@ -1716,9 +1717,9 @@ fn closure_bound(
     let closure_trait = |name| tree.lang(name);
     let Some(t) = found.filter(|t| {
         [
-            closure_trait("Fn"),
-            closure_trait("FnMut"),
-            closure_trait("FnOnce"),
+            closure_trait(Lang::Fn),
+            closure_trait(Lang::FnMut),
+            closure_trait(Lang::FnOnce),
         ]
         .contains(&Some(*t))
     }) else {
@@ -1749,7 +1750,7 @@ fn closure_bound(
         name: tree.traits[t as usize].name.as_str().into(),
         args: args.clone(),
     };
-    let once = closure_trait("FnOnce").expect("the prelude's `FnOnce`");
+    let once = closure_trait(Lang::FnOnce).expect("the prelude's `FnOnce`");
     // The control effects the bound lists (`expr.closure.control.1`).
     let control = effects.map_or(0, |e| bound_effects(e, scope, &mut Vec::new()).control);
     vec![

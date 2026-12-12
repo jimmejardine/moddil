@@ -1,5 +1,6 @@
 //! Traits and impls: trait headers, their methods and associated types, and each impl.
 
+use crate::items::Lang;
 use std::collections::HashMap;
 
 use moddil_syntax::ast::{self, AstNode};
@@ -642,7 +643,7 @@ impl Collector<'_> {
         }
         // A packed struct's bits (`num.packed.1`): the integer as wide as its fields.
         if let Some(t) = &trait_ref
-            && self.tree.lang("Packed") == Some(t.trait_)
+            && self.tree.lang(Lang::Packed) == Some(t.trait_)
             && self.tree.is_packed(&self_ty)
             && let Some(slot) = assoc.get_mut(0)
         {

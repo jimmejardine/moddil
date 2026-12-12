@@ -3,7 +3,7 @@
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
-use crate::derive::{self, DERIVABLE};
+use crate::derive;
 use crate::items::{AdtDef, Def, FieldDef, Generics, Shape, Src, VariantDef, Vis};
 use crate::resolve::{Scope, preds_of, resolve_type};
 use crate::{Code, Diagnostic, Ty};
@@ -213,10 +213,7 @@ impl Collector<'_> {
         }
         for (range, names) in derive::derive_attrs(node) {
             for n in &names {
-                if !DERIVABLE.contains(&n.as_str())
-                    && !self.stub_trait(n)
-                    && self.derive_fn(n).is_none()
-                {
+                if !derive::derivable(n) && !self.stub_trait(n) && self.derive_fn(n).is_none() {
                     ds.push(Diagnostic::unsupported(range, &format!("deriving `{n}`")));
                 }
             }

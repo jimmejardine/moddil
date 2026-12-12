@@ -1,5 +1,6 @@
 //! Tasks, scopes, channels and `select`: the scheduler's operations, through the runtime.
 
+use moddil_sema::Lang;
 use std::sync::Arc;
 
 use cranelift_codegen::ir::condcodes::IntCC;
@@ -219,14 +220,14 @@ impl<M: Target> Lower<'_, '_, '_, M> {
 
     /// Writes the prelude's `Closed`, tagged, at `buf`.
     fn write_closed(&mut self, buf: ir::Value) -> Result<(), String> {
-        let closed = self.c.prelude_ty("Closed")?;
+        let closed = self.c.prelude_ty(Lang::Closed)?;
         self.write_error(buf, Val::Unit, &closed)
     }
 
     /// Writes, tagged at `buf`, the prelude's `Trapped` for the trap an isolated scope failed
     /// with: its class and where it was, as `file:line:column`.
     fn write_trapped(&mut self, buf: ir::Value) -> Result<(), String> {
-        let trapped = self.c.prelude_ty("Trapped")?;
+        let trapped = self.c.prelude_ty(Lang::Trapped)?;
         let l = self.layout(&trapped)?;
         let Shape::Fields(fs) = &l.shape else {
             return Err("the prelude's `Trapped`".to_string());
@@ -276,13 +277,13 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             .ins()
             .load(types::I64, ir::MemFlagsData::trusted(), addr, 0);
         let items = self.c.items;
-        let is = |name: &str| items.lang(name) == Some(*a);
-        if is("Task") {
+        let is = |key: Lang| items.lang(key) == Some(*a);
+        if is(Lang::Task) {
             let st = self.rt_call(RtFn::Detach, &[id]).expect("a status");
             self.passed_on(st)?;
-        } else if is("Sender") {
+        } else if is(Lang::Sender) {
             self.rt_call(RtFn::DropSender, &[id]);
-        } else if is("Receiver") {
+        } else if is(Lang::Receiver) {
             // What the channel holds is dropped (`task.channel.2`).
             let t = args.first().cloned().ok_or("a receiver without its type")?;
             let d = self.drop_fn(&t)?;

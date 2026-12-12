@@ -4,6 +4,7 @@
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
+use moddil_sema::Lang;
 use std::collections::{HashMap, HashSet};
 
 use moddil_mir::{BinOp, Operand, Place, Rvalue, Statement, Terminator, TrapClass};
@@ -40,7 +41,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let Ty::Adt(a, _, args) = ty else {
             return None;
         };
-        if self.c.items.lang("Simd") != Some(*a) {
+        if self.c.items.lang(Lang::Simd) != Some(*a) {
             return None;
         }
         let (t, n) = lane_type(args).ok()?;

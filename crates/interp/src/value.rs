@@ -1,5 +1,6 @@
 //! Values, and the pointers borrows hold.
 
+use moddil_sema::Lang;
 use moddil_sema::{ItemTree, Shape, Ty};
 
 /// A value.
@@ -147,12 +148,12 @@ impl Value {
                 format!("[{}]", xs.join(", "))
             }
             // A `String` is shown as its text, in quotes.
-            Value::Adt { adt, .. } if items.lang("String") == Some(*adt) => {
+            Value::Adt { adt, .. } if items.lang(Lang::String) == Some(*adt) => {
                 format!("{:?}", string_text(items, self).unwrap_or_default())
             }
             // A `Vec` is shown as the literal that makes one.
             Value::Adt { adt, fields, .. }
-                if items.lang("Vec") == Some(*adt) && fields.len() == 1 =>
+                if items.lang(Lang::Vec) == Some(*adt) && fields.len() == 1 =>
             {
                 fields[0].render(items)
             }
@@ -196,8 +197,8 @@ impl Value {
 }
 
 /// The prelude's struct or enum `name`.
-fn prelude_adt(items: &ItemTree, name: &str) -> u32 {
-    items.lang(name).expect("a prelude type")
+fn prelude_adt(items: &ItemTree, key: Lang) -> u32 {
+    items.lang(key).expect("a prelude type")
 }
 
 /// The text of a prelude `String` value (`text.string.inline.1`): its bytes, inline or on the
@@ -206,7 +207,7 @@ pub(crate) fn string_text(items: &ItemTree, v: &Value) -> Option<String> {
     let Value::Adt { adt, fields, .. } = v else {
         return None;
     };
-    if *adt != prelude_adt(items, "String") {
+    if *adt != prelude_adt(items, Lang::String) {
         return None;
     }
     let Some(Value::Adt {
@@ -239,13 +240,13 @@ pub(crate) fn make_string(items: &ItemTree, text: &str) -> Value {
         let mut xs: Vec<Value> = bytes.iter().map(|&b| byte(b)).collect();
         xs.resize(23, byte(0));
         Value::Adt {
-            adt: prelude_adt(items, "StringRepr"),
+            adt: prelude_adt(items, Lang::StringRepr),
             variant: 0,
             fields: vec![Value::Array(xs), byte(bytes.len() as u8)],
         }
     } else {
         Value::Adt {
-            adt: prelude_adt(items, "StringRepr"),
+            adt: prelude_adt(items, Lang::StringRepr),
             variant: 1,
             fields: vec![Value::Buf(
                 Cap::new(bytes.len()),
@@ -254,7 +255,7 @@ pub(crate) fn make_string(items: &ItemTree, text: &str) -> Value {
         }
     };
     Value::Adt {
-        adt: prelude_adt(items, "String"),
+        adt: prelude_adt(items, Lang::String),
         variant: 0,
         fields: vec![repr],
     }

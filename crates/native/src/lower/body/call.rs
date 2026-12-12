@@ -7,6 +7,7 @@ use cranelift_codegen::ir::{self, InstBuilder, types};
 use cranelift_module::FuncId;
 use moddil_mir::{Operand, Place, TrapClass};
 use moddil_rt::RtFn;
+use moddil_sema::Lang;
 use moddil_sema::{Callee, Ty};
 use moddil_syntax::TextRange;
 
@@ -151,9 +152,9 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     // A closure's body takes its needs in its arguments' tuple, so a call
                     // through a `dyn Fn…` gives it the tuple, not the needs the trait's method
                     // is given after it (`expr.closure.stored.1`).
-                    let closure = ["Fn", "FnMut", "FnOnce"]
+                    let closure = [Lang::Fn, Lang::FnMut, Lang::FnOnce]
                         .iter()
-                        .any(|n| self.c.items.lang(n) == Some(tr.trait_));
+                        .any(|&n| self.c.items.lang(n) == Some(tr.trait_));
                     let rest = if closure {
                         &args[1..args.len().min(2)]
                     } else {
@@ -170,7 +171,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 // A closure called: its body, with its captures (by pointer) and its arguments.
                 // (Another trait's method of it, `Clone::clone`, is the built-in one below.)
                 Ty::Closure(c)
-                    if ["Fn", "FnMut", "FnOnce"].iter().any(|n| {
+                    if [Lang::Fn, Lang::FnMut, Lang::FnOnce].iter().any(|&n| {
                         self.c.items.lang(n).is_some()
                             && self.c.items.trait_of(*func) == self.c.items.lang(n)
                     }) =>
@@ -239,10 +240,12 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 // A borrow compares as what it points to (`trait.borrow.eq.1`): the method of the
                 // type it borrows, each argument (a borrow of a borrow) read once.
                 Ty::Ref(_, inner)
-                    if ["PartialEq", "Eq", "PartialOrd", "Ord"].iter().any(|n| {
-                        let items = self.c.items;
-                        items.lang(n).is_some() && items.lang(n) == items.trait_of(*func)
-                    }) =>
+                    if [Lang::PartialEq, Lang::Eq, Lang::PartialOrd, Lang::Ord]
+                        .iter()
+                        .any(|&n| {
+                            let items = self.c.items;
+                            items.lang(n).is_some() && items.lang(n) == items.trait_of(*func)
+                        }) =>
                 {
                     let (f, parent) = self
                         .c

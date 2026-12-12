@@ -59,9 +59,9 @@ pub use diag::{CODES, Code, Diagnostic, Severity};
 pub use explain::{Explained, explain};
 pub use items::{
     AdtDef, Container, ContractFns, ContractPart, Control, Def, EXIT_CODES, EffectSig, Entry,
-    FieldDef, FnSig, GenericParam, Generics, ImplDef, Impls, Import, ItemTree, ModDef, ModuleDef,
-    Origin, PRELUDE_MOD, PRELUDE_MODULE, ParamSig, Pred, SPAWN, SUSPEND, SelfKind, Shape, Src,
-    TestSig, TraitDef, VariantDef, Vis,
+    FieldDef, FnSig, GenericParam, Generics, ImplDef, Impls, Import, ItemTree, Lang, ModDef,
+    ModuleDef, Origin, PRELUDE_MOD, PRELUDE_MODULE, ParamSig, Pred, SPAWN, SUSPEND, SelfKind,
+    Shape, Src, TestSig, TraitDef, VariantDef, Vis,
 };
 pub use lower::{Lowered, body};
 pub use modules::{Member, PathError};
@@ -348,7 +348,7 @@ pub fn installs_alloc(db: &dyn Db, program: Program) -> bool {
 
 /// Whether the body of `owner` installs an allocator.
 fn installs_alloc_in(db: &dyn Db, owner: Owner<'_>) -> bool {
-    let Some(alloc) = item_tree(db, owner.program(db)).lang("Alloc") else {
+    let Some(alloc) = item_tree(db, owner.program(db)).lang(Lang::Alloc) else {
         return false;
     };
     body(db, owner).body.exprs.iter().any(|(_, x)| {

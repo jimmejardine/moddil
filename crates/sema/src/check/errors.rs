@@ -4,6 +4,7 @@
 //! can fail (a `defer` block, a destructor). `fail`, `?`, `?!`, `try` and `catch` are checked
 //! here, and so is each call of a function that can fail.
 
+use crate::items::Lang;
 use moddil_syntax::TextRange;
 
 use crate::hir::{Arm, ExprId, ExprKind, PatId, PatKind};
@@ -206,7 +207,7 @@ impl Checker<'_> {
         let mut fails = self.solver.deep(&fails);
         // Only an isolated scope's call can fail with `Trapped` (`task.isolate.1`).
         if self.not_isolated(e, func) {
-            let trapped = self.items.lang("Trapped");
+            let trapped = self.items.lang(Lang::Trapped);
             let kept: Vec<Ty> = fails
                 .members()
                 .into_iter()
@@ -287,7 +288,7 @@ impl Checker<'_> {
         }
         let range = self.range(x);
         match self.norm(&t) {
-            Ty::Adt(a, _, args) if Some(a) == self.items.lang("Result") => {
+            Ty::Adt(a, _, args) if Some(a) == self.items.lang(Lang::Result) => {
                 self.out.propagated.insert(e, Propagated::Result);
                 let err = self.norm(&args[1]);
                 if let Ty::Infer(_) = err {
@@ -296,7 +297,7 @@ impl Checker<'_> {
                 }
                 (args[0].clone(), Some(err.members()))
             }
-            Ty::Adt(a, _, args) if Some(a) == self.items.lang("Option") => {
+            Ty::Adt(a, _, args) if Some(a) == self.items.lang(Lang::Option) => {
                 self.out.propagated.insert(e, Propagated::Option);
                 (args[0].clone(), None)
             }
@@ -417,7 +418,7 @@ impl Checker<'_> {
 
     /// Whether `t` is a `Result`.
     pub(super) fn is_result(&mut self, t: &Ty) -> bool {
-        matches!(self.norm(t), Ty::Adt(a, ..) if Some(a) == self.items.lang("Result"))
+        matches!(self.norm(t), Ty::Adt(a, ..) if Some(a) == self.items.lang(Lang::Result))
     }
 
     /// Checks `body` with errors going to `cx`.
@@ -440,9 +441,9 @@ impl Checker<'_> {
         };
         let Some(arms) = catch else {
             let wrap = if option == Some(true) {
-                "Option"
+                Lang::Option
             } else {
-                "Result"
+                Lang::Result
             };
             let Some(adt) = self.items.lang(wrap) else {
                 return Ty::Error;

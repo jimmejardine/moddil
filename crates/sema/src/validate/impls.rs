@@ -1,5 +1,6 @@
 //! Checks on the impls: each against its trait, and impls that could apply to the same type.
 
+use crate::items::Lang;
 use std::collections::HashMap;
 
 use moddil_syntax::TextRange;
@@ -16,8 +17,8 @@ use crate::{Code, Diagnostic, Ty};
 /// struct or enum, for all its type arguments.
 pub(crate) fn check_impls(tree: &ItemTree, from: &Counts) -> Vec<Found> {
     let mut found: Vec<Found> = Vec::new();
-    let drop = tree.lang("Drop");
-    let abandon = tree.lang("Abandon");
+    let drop = tree.lang(Lang::Drop);
+    let abandon = tree.lang(Lang::Abandon);
     for imp in &tree.impls[from.impls..] {
         let push = |found: &mut Vec<_>, d: Diagnostic| found.push((imp.src, imp.origin, d));
         // A refinement's own methods and impls are written beside it (`refine.own.1`): in the
@@ -48,7 +49,7 @@ pub(crate) fn check_impls(tree: &ItemTree, from: &Counts) -> Vec<Found> {
             }
         }
         if let Some(tr) = &imp.trait_ref
-            && tree.lang("Refined") == Some(tr.trait_)
+            && tree.lang(Lang::Refined) == Some(tr.trait_)
             && imp.src != Src::Prelude
         {
             push(
@@ -64,7 +65,7 @@ pub(crate) fn check_impls(tree: &ItemTree, from: &Counts) -> Vec<Found> {
         // A handler's promise to keep nothing past a call is not checked: implementing it is
         // unsafe code (`alloc.handler.2`).
         if let Some(tr) = &imp.trait_ref
-            && tree.lang("KeepsNothing") == Some(tr.trait_)
+            && tree.lang(Lang::KeepsNothing) == Some(tr.trait_)
             && imp.src != Src::Prelude
             && !tree
                 .mods
@@ -85,7 +86,7 @@ pub(crate) fn check_impls(tree: &ItemTree, from: &Counts) -> Vec<Found> {
         // An allocator gives memory compiled code writes to: implementing one is unsafe code
         // (`alloc.trait.1`).
         if let Some(tr) = &imp.trait_ref
-            && tree.lang("Alloc") == Some(tr.trait_)
+            && tree.lang(Lang::Alloc) == Some(tr.trait_)
             && imp.src != Src::Prelude
             && !tree
                 .mods

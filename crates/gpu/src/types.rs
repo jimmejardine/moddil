@@ -4,6 +4,7 @@
 //! asked for: a scalar, a struct of its fields, an enum as a struct of its tag and every
 //! variant's fields, an array, and a slice as its array, where it starts and its length.
 
+use moddil_sema::Lang;
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 
@@ -207,7 +208,8 @@ impl<'a> Types<'a> {
             }
             // `Simd` is the CPU's; a kernel's own lanes are its threads (`simd.type.1`).
             Ty::Adt(a, ..)
-                if [self.items.lang("Simd"), self.items.lang("Mask")].contains(&Some(*a)) =>
+                if [self.items.lang(Lang::Simd), self.items.lang(Lang::Mask)]
+                    .contains(&Some(*a)) =>
             {
                 return Err(format!("a `{t}` in a kernel: `Simd` is for the CPU"));
             }

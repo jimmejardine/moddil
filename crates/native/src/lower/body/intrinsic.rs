@@ -5,6 +5,7 @@ use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use moddil_mir::{Operand, Place, TrapClass};
 use moddil_rt::RtFn;
+use moddil_sema::Lang;
 use moddil_sema::{Num, Ty};
 use moddil_syntax::TextRange;
 
@@ -65,8 +66,8 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         }
         // `Simd` and `Mask` (`simd.*`).
         if let Ty::Adt(a, ..) = &self_ty
-            && let mask = items.lang("Mask") == Some(*a)
-            && (mask || items.lang("Simd") == Some(*a))
+            && let mask = items.lang(Lang::Mask) == Some(*a)
+            && (mask || items.lang(Lang::Simd) == Some(*a))
         {
             return self.simd(name, mask, targs, args, d, range);
         }
@@ -88,7 +89,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             (Ty::Int, _) => self.int_intrinsic(name, args)?,
             (Ty::Unit, _) => self.mem_intrinsic(name, targs, args, d)?,
             (Ty::Adt(a, ..), "stderr_debug" | "stderr_info" | "stderr_warn" | "stderr_error")
-                if items.lang("Log") == Some(*a) =>
+                if items.lang(Lang::Log) == Some(*a) =>
             {
                 self.log(&name["stderr_".len()..], args, range)?
             }

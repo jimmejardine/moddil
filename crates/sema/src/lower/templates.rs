@@ -5,6 +5,7 @@
 //! `if const c { … } else { … }` is the branch `c` chooses, `c` being such reflection. What
 //! comes out is ordinary HIR, checked like hand-written code.
 
+use crate::items::Lang;
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
@@ -998,7 +999,7 @@ impl Lowerer<'_> {
                         // Whether its type is the prelude's `Option`, and whether it is marked
                         // `#[default]` (`comptime.template.field.3`).
                         "is_option" => Some(
-                            matches!(ty, Ty::Adt(a, ..) if Some(a) == self.items.lang("Option")),
+                            matches!(ty, Ty::Adt(a, ..) if Some(a) == self.items.lang(Lang::Option)),
                         ),
                         "is_default" => Some(self.field_def(k).is_some_and(|f| f.default)),
                         // `f.implements(Trait)`: whether the field's type, as declared, does

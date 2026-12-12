@@ -8,6 +8,7 @@
 //! `take`'s result. Each impl's `take` fills them in from its own body, split as a selectable
 //! function's is, and defines the associated type as what its receiver carries.
 
+use crate::items::Lang;
 use std::sync::Arc;
 
 use moddil_syntax::ast::{self, AstNode};
@@ -108,7 +109,8 @@ impl Collector<'_> {
     /// Adds method `f`'s (whose signature is `sig`) two hidden parts, for a receiver carrying
     /// `item`: its receiver and its rest, by index among the functions.
     fn push_parts(&mut self, f: u32, sig: &FnSig, item: &Ty) -> (u32, u32) {
-        let (Some(rx), Some(opt)) = (self.tree.lang("Receiver"), self.tree.lang("Option")) else {
+        let (Some(rx), Some(opt)) = (self.tree.lang(Lang::Receiver), self.tree.lang(Lang::Option))
+        else {
             return (f, f);
         };
         let part = |name: &str, rest: bool| FnSig {
@@ -200,7 +202,9 @@ impl Collector<'_> {
     fn received_item(&self, t: &Ty) -> Option<Ty> {
         match t {
             Ty::Ref(_, inner) => self.received_item(inner),
-            Ty::Adt(a, _, args) if Some(*a) == self.tree.lang("Receiver") => args.first().cloned(),
+            Ty::Adt(a, _, args) if Some(*a) == self.tree.lang(Lang::Receiver) => {
+                args.first().cloned()
+            }
             _ => None,
         }
     }
