@@ -84,6 +84,8 @@ pub(crate) struct Ctx {
     pub(crate) deferred: crate::deferred::Deferred,
     /// Whether the run's tasks run in parallel.
     pub(crate) parallel: AtomicBool,
+    /// How many workers the parallel runtime has, if the run says (`[[exe]] cores`).
+    cores: AtomicUsize,
 }
 
 impl Ctx {
@@ -354,6 +356,7 @@ fn new_ctx() -> Arc<Ctx> {
         ranges: crate::allocs::Ranges::default(),
         deferred: crate::deferred::Deferred::default(),
         parallel: AtomicBool::new(false),
+        cores: AtomicUsize::new(0),
     })
 }
 
@@ -1077,11 +1080,20 @@ pub(crate) extern "C" fn install_runtime(seed: i64, workers: i64) {
     }
 }
 
-/// Runs the run's tasks in parallel from now on, up to `workers` at once (by default, one a
-/// core): the parallel runtime (`task.runtime.1`). The running task's number is then not one
-/// word of the process: compiled code, finding no task's number there, asks for its thread's.
+/// Gives the run's parallel runtime `n` workers, if it starts one (`[[exe]] cores`), rather than
+/// one a core.
+pub fn set_cores(n: usize) {
+    ctx().cores.store(n, Ordering::Relaxed);
+}
+
+/// Runs the run's tasks in parallel from now on, up to `workers` at once (by default, as many as
+/// [`set_cores`] said, or one a core): the parallel runtime (`task.runtime.1`). The running
+/// task's number is then not one word of the process: compiled code, finding no task's number
+/// there, asks for its thread's.
 pub fn set_workers(workers: Option<usize>) {
-    let n = workers.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, usize::from));
+    let n = workers
+        .or_else(|| Some(ctx().cores.load(Ordering::Relaxed)).filter(|&n| n > 0))
+        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, usize::from));
     ANY_PARALLEL.store(true, Ordering::Relaxed);
     RUNNING.store(NO_TASK, Ordering::Relaxed);
     ctx().parallel.store(true, Ordering::Relaxed);

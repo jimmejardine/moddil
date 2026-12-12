@@ -17,16 +17,19 @@
 //! ```
 //!
 //! The subset: `#` comments, `[table]` and `[[array]]` headers, and `key = value` lines whose
-//! value is a string in double quotes, `true` or `false`, an inline table of strings on one
-//! line, or an array of strings on one line. Anything else is a problem at its line.
+//! value is a string in double quotes, `true` or `false`, a whole number (digits, with a sign
+//! and `_`s between them if wanted), an inline table of strings on one line, or an array of
+//! strings on one line. Anything else is a problem at its line.
 
 use std::ops::Range;
 
-/// A value: a string, a boolean, an inline table of strings, or an array of strings.
+/// A value: a string, a boolean, a whole number, an inline table of strings, or an array of
+/// strings.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Value {
     Str(String),
     Bool(bool),
+    Int(i64),
     Table(Vec<(String, String)>),
     Array(Vec<String>),
 }
@@ -169,7 +172,26 @@ fn parse_value(v: &str) -> Result<Value, String> {
         "false" => return Ok(Value::Bool(false)),
         _ => {}
     }
+    if v.starts_with(|c: char| c.is_ascii_digit() || c == '+' || c == '-') {
+        return parse_int(v).map(Value::Int);
+    }
     parse_string(v).map(Value::Str)
+}
+
+/// A whole number as TOML writes it: digits, a sign if wanted, `_`s each between two digits.
+fn parse_int(v: &str) -> Result<i64, String> {
+    let digits = v.strip_prefix(['+', '-']).unwrap_or(v);
+    let ok = !digits.is_empty()
+        && digits
+            .split('_')
+            .all(|g| !g.is_empty() && g.bytes().all(|b| b.is_ascii_digit()))
+        && (digits.len() == 1 || !digits.starts_with('0'));
+    if !ok {
+        return Err(format!("`{v}` is not a whole number"));
+    }
+    v.replace('_', "")
+        .parse()
+        .map_err(|_| format!("`{v}` is too large"))
 }
 
 #[cfg(test)]
@@ -196,7 +218,12 @@ mod tests {
             Value::Array(vec!["unsafe".into(), "net".into()])
         );
         assert!(parse("[mod\n").is_err());
-        assert!(parse("name = 3\n").is_err());
+        let int = |v: &str| parse(&format!("n = {v}\n")).map(|t| t[0].pairs[0].value.clone());
+        assert_eq!(int("3"), Ok(Value::Int(3)));
+        assert_eq!(int("-1_000"), Ok(Value::Int(-1000)));
+        for bad in ["03", "1__0", "_1", "1_", "+", "1x", "99999999999999999999"] {
+            assert!(int(bad).is_err(), "{bad}");
+        }
         assert!(parse("[mod]\n[mod]\n").is_err());
     }
 }

@@ -204,8 +204,8 @@ dependencies = { "github.com/acme/args" = "1.2" }
 ### The manifest
 
 **The manifest is `moddil.toml`, in the mod's root directory, written in a subset of TOML**: `#`
-comments, `[table]` and `[[table]]` headers, and lines whose value is a string or an inline table of
-strings. *Why:* it is read without a TOML library and is easy to edit by tools. What it holds so
+comments, `[table]` and `[[table]]` headers, and lines whose value is a string, `true` or `false`, a
+whole number, an inline table of strings or an array of strings. *Why:* it is read without a TOML library and is easy to edit by tools. What it holds so
 far:
 
 ```toml
@@ -219,6 +219,8 @@ root = "src/lib.moddil"            # the default, if the file exists
 [[exe]]
 name = "matcher-server"
 main = "src/bin/server.moddil"     # a module of the mod's tree
+runtime = "parallel"               # its tasks' runtime under `moddil run` and `test` (or "sim")
+cores = 8                          # the parallel runtime's workers (one a core, if not given)
 
 [dependencies]
 shapes = { path = "../shapes" }    # a local mod, by the name the code uses for it

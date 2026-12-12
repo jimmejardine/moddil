@@ -107,6 +107,39 @@ fn a_mod_may_give_its_version() {
     let _ = fs::remove_dir_all(&bad);
 }
 
+#[test]
+fn an_executable_may_give_its_cores() {
+    let exe = |name: &str, cores: &str| {
+        tree(
+            name,
+            &[
+                (
+                    "moddil.toml",
+                    &format!(
+                        "[mod]\nname = \"a\"\n\n[[exe]]\nmain = \"src/main.moddil\"\ncores = {cores}\n"
+                    ),
+                ),
+                ("src/main.moddil", "fn main() {}\n"),
+            ],
+        )
+    };
+    let dir = exe("cores", "6");
+    let p = load(&dir).expect("a project");
+    assert_eq!(p.mods[0].cores, Some(6));
+    let _ = fs::remove_dir_all(&dir);
+    for (i, bad) in ["0", "\"6\"", "-2"].iter().enumerate() {
+        let dir = exe(&format!("bad-cores-{i}"), bad);
+        let problems = load(&dir).expect_err(bad);
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.code == "E0704" && p.message.contains("1 or more")),
+            "{bad}: {problems:?}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
 /// A manifest with `[[c]]` parts (`ffi.c.1`), its other files, and what `load` makes of it.
 fn c_manifest(
     name: &str,

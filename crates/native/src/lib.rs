@@ -65,7 +65,8 @@ pub struct Options {
     /// Whether its tasks run under the parallel runtime, one a core (`task.runtime.1`), when its
     /// `main` installs no runtime.
     pub parallel: bool,
-    /// How many workers the parallel runtime has: by default, one a core.
+    /// How many workers the parallel runtime has, whether these options or `main` start it
+    /// (`[[exe]] cores`): by default, one a core.
     pub workers: Option<usize>,
     /// The run's hash seed (`coll.hash.2`). If `None`, a run of `main` draws one from the OS
     /// and a test's is 0.

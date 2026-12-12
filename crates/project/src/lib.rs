@@ -86,6 +86,8 @@ pub struct Mod {
     pub runtime: Option<String>,
     /// What their `[[exe]] threads` says: `one` for a one-thread build, or `many`, if it says.
     pub threads: Option<String>,
+    /// How many cores their `[[exe]] cores` gives the parallel runtime, if it says.
+    pub cores: Option<usize>,
     /// Its components' recorded contracts (`dist.contract.1`): each `contracts/<component>.json`
     /// beside its manifest, by the component's name (`shop.api` for `shop::api`), with its text.
     pub contracts: Vec<(String, String)>,
@@ -186,6 +188,7 @@ pub fn load(path: &Path) -> Result<Project, Vec<Problem>> {
                 version: None,
                 runtime: None,
                 threads: None,
+                cores: None,
                 contracts: Vec::new(),
             }],
         }),
@@ -304,6 +307,7 @@ impl Loader {
             version: None,
             runtime: None,
             threads: None,
+            cores: None,
             contracts: Vec::new(),
         });
         let m = Manifest {
@@ -336,7 +340,7 @@ impl Loader {
                     Value::Table(kv) => {
                         kv.iter().find(|(k, _)| k == "path").map(|(_, v)| v.clone())
                     }
-                    Value::Str(_) | Value::Bool(_) | Value::Array(_) => None,
+                    Value::Str(_) | Value::Bool(_) | Value::Int(_) | Value::Array(_) => None,
                 };
                 let Some(path) = path else {
                     self.problem(
@@ -566,12 +570,27 @@ impl Loader {
         }
     }
 
-    /// `[[exe]] main`: each executable's main file; and its `runtime` and `threads`, kept as mod
-    /// `index`'s.
+    /// `[[exe]] main`: each executable's main file; and its `runtime`, `threads` and `cores`,
+    /// kept as mod `index`'s.
     fn exes(&mut self, m: &Manifest, dir: &Path, index: u32) -> Vec<PathBuf> {
         let mut out = Vec::new();
         for t in m.tables.iter().filter(|t| t.name == "exe") {
             for p in &t.pairs {
+                if p.key == "cores" {
+                    match p.value {
+                        Value::Int(n) if n >= 1 => {
+                            self.project.mods[index as usize].cores = usize::try_from(n).ok();
+                        }
+                        _ => self.problem(
+                            "E0704",
+                            m.path,
+                            m.text,
+                            p.range.clone(),
+                            "`cores` is a whole number, 1 or more".to_string(),
+                        ),
+                    }
+                    continue;
+                }
                 let (allowed, why): (&[&str], _) = match p.key.as_str() {
                     "runtime" => (&["sim", "parallel"], "`runtime` is \"sim\" or \"parallel\""),
                     "threads" => (&["one", "many"], "`threads` is \"one\" or \"many\""),

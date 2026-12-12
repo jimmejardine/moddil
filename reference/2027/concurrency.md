@@ -142,7 +142,8 @@ The runtime is installed by `main`'s outermost `with`, once and outside its clos
 task runs; anywhere else is an error (E0611). `moddil test --seed n` runs the tests with seed `n`,
 and `--seeds n` with each seed up to `n`, naming one a test fails with. `with Runtime =
 runtime::cpus::parallel(&cpus)` (or, natively, `--runtime parallel`) runs them under the
-**parallel runtime**: as many at once as the machine has cores, so the order they run in, and
+**parallel runtime**: as many at once as the machine has cores (or as the executable's
+`[[exe]] cores` in the manifest says, under `moddil run` and `test`), so the order they run in, and
 what depends on it, may differ from run to run, and the tasks share only what sync cells hold.
 The interpreter and WASM run its tasks one at a time, in an order it may also take.
 

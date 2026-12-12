@@ -1091,6 +1091,7 @@ mod tests {
                 version: None,
                 runtime: None,
                 threads: None,
+                cores: None,
                 contracts: Vec::new(),
             }],
         };

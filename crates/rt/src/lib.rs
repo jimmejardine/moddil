@@ -50,8 +50,8 @@ pub use hash::set_hash_seed;
 pub use run::{
     NO_TASK, TaskSpec, begin_run, channel, clone_sender, detach, drop_in, drop_receiver,
     drop_sender, end_run, host, join, join_now, keep_text, last_trapped, park, recv, recv_now,
-    scope_open, scope_run, select, send, send_now, set_host, set_os, set_seed, set_trap_text,
-    set_workers, spawn, stop, stop_requested, task_id, timer, unpark, yield_now,
+    scope_open, scope_run, select, send, send_now, set_cores, set_host, set_os, set_seed,
+    set_trap_text, set_workers, spawn, stop, stop_requested, task_id, timer, unpark, yield_now,
 };
 pub use run::{
     callback_trapped, export_begin, export_trapped, gpu_dispatch, gpu_frame, gpu_show, os_arg_copy,
@@ -724,6 +724,19 @@ mod tests {
         end_run();
         begin_run();
         assert_eq!(run::parallel(), 0);
+        end_run();
+    }
+
+    #[test]
+    fn a_run_may_give_its_cores() {
+        begin_run();
+        set_cores(3);
+        set_workers(None);
+        assert_eq!(run::with(|s| s.turns.slots()), 3);
+        end_run();
+        begin_run();
+        set_workers(Some(5));
+        assert_eq!(run::with(|s| s.turns.slots()), 5);
         end_run();
     }
 
