@@ -1,5 +1,6 @@
 //! The stress suite of the runtimes' logic (P41): random trees of tasks (scopes, spawns, joins,
-//! channels, `yield_now`, `Rc`s shared across tasks, and isolated scopes a task traps in) whose
+//! channels, `select`s, `yield_now`, `Rc`s shared across tasks, and isolated scopes a task traps
+//! in) whose
 //! value does not depend on the order the tasks run in. Each is run under many seeds of the
 //! deterministic runtime (`task.runtime.1`) on the MIR interpreter and natively: every seed must
 //! give the value the tree was made to give, with no trap and, natively, no leak.
@@ -84,7 +85,7 @@ fn task(rng: &mut Rng, depth: u32, at: &mut u32) -> Block {
     let mut code = String::new();
     let mut value = 0;
     for _ in 0..1 + rng.below(3) {
-        match rng.below(6) {
+        match rng.below(7) {
             0 => code.push_str("    yield_now();\n"),
             1 => {
                 // An `Rc` the test made, shared in this task, kept across a wait, dropped here.
@@ -105,6 +106,29 @@ fn task(rng: &mut Rng, depth: u32, at: &mut u32) -> Block {
                      true)?\n    };\n    if failed.is_err() {\n        acc += 1;\n    }\n",
                 );
                 value += 1;
+            }
+            4 => {
+                // A `select` racing two channels' receives, whichever is ready first, then one on
+                // a task's join: each value is taken once, in either order.
+                let (a, b, c) = (
+                    1 + rng.below(9) as i64,
+                    1 + rng.below(9) as i64,
+                    1 + rng.below(9) as i64,
+                );
+                code.push_str(&format!(
+                    "    let (sa, ra) = channel::<int>(1);\n    let (sb, rb) = channel::<int>(1);\n    \
+                     acc += scope(|s| {{\n        let t = s.spawn(|| {{\n            yield_now();\n            \
+                     {c}\n        }});\n        s.spawn(|| {{\n            yield_now();\n            \
+                     sa.send({a}) ?! \"the receiver is here\";\n        }});\n        \
+                     s.spawn(|| sb.send({b}) ?! \"the receiver is here\");\n        let mut got = 0;\n        \
+                     let mut n = 0;\n        while n < 2 {{\n            select {{\n                \
+                     v = ra.recv() => {{\n                    got += v.unwrap_or(0);\n                    \
+                     n += 1;\n                }},\n                w = rb.recv() => {{\n                    \
+                     got += w.unwrap_or(0);\n                    n += 1;\n                }},\n            \
+                     }}\n        }}\n        select {{\n            x = t.join() => got + x,\n        }}\n    \
+                     }});\n"
+                ));
+                value += a + b + c;
             }
             _ => {
                 let k = 1 + rng.below(9) as i64;
@@ -284,6 +308,13 @@ fn seeded(seeds: impl Iterator<Item = u64>) -> Vec<moddil_native::Options> {
 fn every_order_of_a_task_tree_gives_its_value() {
     let seeds = count("MODDIL_STRESS_SEEDS", 300);
     let (file, texts, values) = trees(count("MODDIL_STRESS_TREES", 12));
+    // The default trees have each kind of step.
+    for kind in ["yield_now", ".share()", "isolate: true", "select {", ".join()", ".recv()"] {
+        assert!(
+            count("MODDIL_STRESS_TREES", 12) < 12 || file.contains(kind),
+            "no tree has a `{kind}`"
+        );
+    }
     let (db, program) = checked(&file);
     for (i, (text, &want)) in texts.iter().zip(&values).enumerate() {
         let index = u32::try_from(i).expect("a few trees");
@@ -302,8 +333,6 @@ fn every_order_of_a_task_tree_gives_its_value() {
 
 /// The same trees under the parallel runtime (`task.runtime.1`), natively: their tasks run at
 /// once, in whatever order the machine gives, and each run must still give the tree's value.
-/// (The process then counts `Rc`s atomically for every run, the other test's too: correct, if
-/// slower.)
 #[test]
 fn a_task_tree_gives_its_value_in_parallel() {
     let runs = count("MODDIL_STRESS_SEEDS", 300).div_ceil(15);

@@ -157,9 +157,8 @@ before and after (rc-heavy code, locks, tight loops): recorded, not gated.
 - Logic (the conformance suite, every mod's tests and the stress suite run natively under
   `parallel`, `item.test.value.2` marking what may differ; the workers' sleeping under `loom` and
   `shuttle`, `ci.py loom`; the runtime's and scheduler's tests under ThreadSanitizer, `ci.py
-  tsan`; are built): `select` in the stress suite; ThreadSanitizer over tasks (see Known
-  limits); `loom` over the deques,
-  the turns and the reactor, not only the sleeping.
+  tsan`; `select` in the stress suite; are built): ThreadSanitizer over tasks (see Known
+  limits); `loom` over the deques, the turns and the reactor, not only the sleeping.
 - Performance (`crates/native/benches/runtime`, `ci.py bench`: spawning, a switch, channels,
   locks, `Rc`s, a loop on every core, under each runtime, are built): budgets that fail CI, and
   scaling curves from 1 to 128 cores on a large machine.
