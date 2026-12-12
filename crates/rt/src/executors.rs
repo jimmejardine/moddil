@@ -82,7 +82,12 @@ impl Queues {
         if !push_local(self.id, t) {
             self.shared.push(t);
         }
-        if !self.wake_one() && self.grow.is_some() {
+        // None of its own asleep: one started, if it grows, or else one of an idle executor
+        // that lends its workers woken.
+        if self.wake_one() {
+            return;
+        }
+        if self.grow.is_some() {
             self.start_one();
         } else if self.lends {
             for q in self
