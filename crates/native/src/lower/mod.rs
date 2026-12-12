@@ -34,11 +34,12 @@ mod vtable;
 use std::collections::HashMap;
 
 use cranelift_jit::JITModule;
-use cranelift_module::{DataId, FuncId, Module};
+use cranelift_module::{DataId, FuncId};
 use moddil_mir::TrapClass;
 use moddil_sema::{Db, Item, ItemTree, Program, TraitRef, Ty};
 use moddil_syntax::TextRange;
 
+use crate::backend::Target;
 use crate::layout::Layouts;
 
 pub(crate) use abi::{clif_type, word_num};
@@ -94,7 +95,7 @@ pub(crate) const VTABLE_HEADER: usize = 4;
 /// A function instance: a function (or a closure's body) and its (concrete) type arguments.
 type Instance = (Item, Vec<Ty>);
 
-pub(crate) struct Compiler<'db, M: Module> {
+pub(crate) struct Compiler<'db, M: Target> {
     db: &'db dyn Db,
     program: Program,
     /// What it compiles for (`comptime.target.1`): which `if const` branches it compiles.
@@ -174,7 +175,7 @@ pub struct Entry {
 }
 
 /// What [`build`] gives: the compiler, with its module holding the code, and the entries.
-pub(crate) struct Built<'db, M: Module> {
+pub(crate) struct Built<'db, M: Target> {
     pub(crate) c: Compiler<'db, M>,
     pub(crate) entries: Vec<Entry>,
 }

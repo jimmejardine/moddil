@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use cranelift_codegen::ir::{self, InstBuilder, Signature, types};
-use cranelift_module::{FuncId, Linkage, Module};
+use cranelift_module::{FuncId, Linkage};
 use moddil_ffi::CType;
 use moddil_ffi::abi::{CLayout, Part, Scalar as CScalar};
 use moddil_rt::RtFn;
@@ -14,6 +14,7 @@ use super::Compiler;
 use super::abi::{
     Pass, clif_type, copy_bytes, entry_block, load_pass, scratch, signed, store_pass, zero,
 };
+use crate::backend::{Returns, Target};
 use crate::layout::Shape;
 
 /// What a C-ABI wrapper does when the Moddil function it calls traps.
@@ -28,7 +29,7 @@ enum OnTrap {
     Give(Option<i128>),
 }
 
-impl<M: Module> Compiler<'_, M> {
+impl<M: Target> Compiler<'_, M> {
     /// `ty` as C takes or gives it (`ffi.types.1`, `ffi.types.2`).
     pub(super) fn c_type(&mut self, ty: &Ty) -> Result<CType, String> {
         if matches!(ty, Ty::Adt(..)) {
@@ -169,7 +170,7 @@ impl<M: Module> Compiler<'_, M> {
         }
         let cret = self.c_type(ret)?;
         let ret_pass = self.pass(ret)?;
-        self.define_fn(id, sig, |this, b| {
+        self.define_fn(id, sig, Returns::Value, |this, b| {
             let mut args = entry_block(b);
             let flags = ir::MemFlagsData::trusted();
             // A struct result given through a hidden pointer: the first parameter.

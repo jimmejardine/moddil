@@ -3,17 +3,17 @@
 
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{self, InstBuilder, types};
-use cranelift_module::Module;
 use moddil_mir::{BinOp, Operand, Rvalue, UnOp};
 use moddil_rt::RtFn;
 use moddil_sema::{Num, Ty};
 
 use super::intrinsic::unsupported;
 use super::{Lower, PlaceRef, Val};
+use crate::backend::Target;
 use crate::layout::{Layout, Shape};
 use crate::lower::abi::{clif_type, half_code, is_float, odd_width, signed, word_num};
 
-impl<M: Module> Lower<'_, '_, '_, M> {
+impl<M: Target> Lower<'_, '_, '_, M> {
     pub(super) fn scalar_rvalue(&mut self, r: &Rvalue) -> Result<Option<ir::Value>, String> {
         Ok(Some(match r {
             Rvalue::Unary(op, a) => {

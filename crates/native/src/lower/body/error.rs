@@ -2,16 +2,16 @@
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
-use cranelift_module::Module;
 use moddil_mir::Place;
 use moddil_rt::RtFn;
 use moddil_sema::Ty;
 
 use super::{Lower, PlaceRef, Val};
+use crate::backend::Target;
 use crate::layout::{Layout, Shape};
 use crate::lower::ERROR_VALUE;
 
-impl<M: Module> Lower<'_, '_, '_, M> {
+impl<M: Target> Lower<'_, '_, '_, M> {
     // ----- errors ----------------------------------------------------------------------------
 
     /// How many bytes an error of type `ty` (a set, or one type) takes in the error channel.

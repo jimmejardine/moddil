@@ -3,7 +3,6 @@
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
-use cranelift_module::Module;
 use moddil_mir::{Operand, Place, TrapClass};
 use moddil_rt::RtFn;
 use moddil_sema::{Num, Ty};
@@ -11,6 +10,7 @@ use moddil_syntax::TextRange;
 
 use super::call::Run;
 use super::{Lower, PlaceRef, Val};
+use crate::backend::Target;
 use crate::layout::Shape;
 
 /// A built-in function native code does not compile yet.
@@ -18,7 +18,7 @@ pub(super) fn unsupported<T>(name: &str) -> Result<T, String> {
     Err(format!("the built-in function `{name}`"))
 }
 
-impl<M: Module> Lower<'_, '_, '_, M> {
+impl<M: Target> Lower<'_, '_, '_, M> {
     /// One of the prelude's built-in functions, inline: its result written to `d`.
     pub(super) fn intrinsic(
         &mut self,

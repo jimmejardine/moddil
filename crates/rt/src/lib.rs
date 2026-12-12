@@ -72,6 +72,12 @@ pub struct Trapped {
 }
 
 impl Trapped {
+    /// The site of a deadlock no site says the place of: every task waits, and none of them at
+    /// a call of the program's.
+    pub const NOWHERE: u32 = u32::MAX;
+    /// The site of a stack overflow no call ran the frame of ([`no_room`]).
+    pub const NO_ROOM: u32 = u32::MAX - 1;
+
     /// The site to report the trap at, as the interpreter does: its own, or, in tracked code
     /// (`#[track_caller]`, the prelude's or derived code), the innermost call untracked code
     /// made, where `untracked_call` says which sites those are.
@@ -359,10 +365,13 @@ pub extern "C" fn leave() {
 /// The frame of the call the running task made last has no room on its stack: the status of the
 /// stack overflow recorded as a trap at that call, as [`enter`] records a call too deep (so it
 /// is reported there if untracked code made the call, and else at the innermost call untracked
-/// code made). `None` if the task has made no call: there is nowhere to report it.
-pub fn no_room() -> Option<u8> {
-    let site = run::STACK.with(|r| r.borrow().last().copied())?;
-    Some(run::record_trap(site, true))
+/// code made). If the task has made no call (the frame is an entry's own, or the task's
+/// first), the stack overflow has no place: [`Trapped::NO_ROOM`].
+pub fn no_room() -> u8 {
+    match run::STACK.with(|r| r.borrow().last().copied()) {
+        Some(site) => run::record_trap(site, true),
+        None => run::record_trap(Trapped::NO_ROOM, false),
+    }
 }
 
 /// `a % b` on `f64`s, as IEEE 754 and the interpreter computes it.

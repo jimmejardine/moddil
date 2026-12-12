@@ -2,13 +2,13 @@
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
-use cranelift_module::Module;
 use moddil_mir::{Operand, TrapClass};
 use moddil_rt::RtFn;
 use moddil_sema::Ty;
 use moddil_syntax::TextRange;
 
 use super::{Lower, PlaceRef, Val};
+use crate::backend::Target;
 use crate::layout::{Layout, Shape};
 
 /// What is done to a `Buf`'s storage.
@@ -19,7 +19,7 @@ pub(super) enum Heap {
     Free,
 }
 
-impl<M: Module> Lower<'_, '_, '_, M> {
+impl<M: Target> Lower<'_, '_, '_, M> {
     /// A `Buf`'s storage made (`args`: its size and alignment), grown or shrunk (the storage,
     /// its size, the new size and its alignment) or freed (the storage, its size and
     /// alignment): new storage's address. New storage is the allocator in scope's

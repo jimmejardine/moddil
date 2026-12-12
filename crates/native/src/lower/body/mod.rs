@@ -23,7 +23,7 @@ use std::sync::Arc;
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
-use cranelift_module::{FuncId, Module};
+use cranelift_module::FuncId;
 use moddil_mir::{Body, Local, Operand, Place, Projection, Rvalue, Statement, Terminator};
 use moddil_rt::RtFn;
 use moddil_sema::{Item, Ty};
@@ -31,6 +31,7 @@ use moddil_syntax::TextRange;
 
 use super::abi::{Pass, entry_block, pass_of, stack_slot, store_pass, zero};
 use super::{Compiler, Site};
+use crate::backend::{Returns, Target};
 use crate::layout::{Layout, Shape};
 
 /// Each operand of `r`.
@@ -117,7 +118,7 @@ enum Val {
 }
 
 /// One body being lowered.
-struct Lower<'a, 'c, 'db, M: Module> {
+struct Lower<'a, 'c, 'db, M: Target> {
     c: &'a mut Compiler<'db, M>,
     body: &'a Body,
     /// Its type arguments.
@@ -153,7 +154,7 @@ struct Lower<'a, 'c, 'db, M: Module> {
     through_slot: std::cell::RefCell<HashSet<usize>>,
 }
 
-impl<M: Module> Compiler<'_, M> {
+impl<M: Target> Compiler<'_, M> {
     /// Compiles `item`'s body, with type arguments `targs`, as function `id`.
     pub(super) fn body_of(
         &mut self,
@@ -175,7 +176,7 @@ impl<M: Module> Compiler<'_, M> {
         lw.function()?;
         let config = lw.c.module.target_config();
         lw.b.finalize(config);
-        self.define(id, &mut ctx)?;
+        self.define(id, &mut ctx, Returns::Status)?;
         if let (Some(lines), Some(code)) = (&mut self.lines, ctx.compiled_code()) {
             let base = ctx.func.params.base_srcloc();
             let runs = code
@@ -213,7 +214,7 @@ impl<M: Module> Compiler<'_, M> {
     }
 }
 
-impl<'a, 'c, 'db, M: Module> Lower<'a, 'c, 'db, M> {
+impl<'a, 'c, 'db, M: Target> Lower<'a, 'c, 'db, M> {
     /// `body`, with type arguments `targs`, to be lowered into `b`, nothing of it lowered yet:
     /// a closure's body if `closure`, its loops checking for preemption if `safe_points`.
     fn new(
@@ -252,7 +253,7 @@ impl<'a, 'c, 'db, M: Module> Lower<'a, 'c, 'db, M> {
     }
 }
 
-impl<M: Module> Lower<'_, '_, '_, M> {
+impl<M: Target> Lower<'_, '_, '_, M> {
     fn ptr(&self) -> ir::Type {
         self.c.layouts.word()
     }

@@ -3,7 +3,7 @@
 //! function to WebAssembly, so both backends run the same code.
 
 use cranelift_codegen::isa::OwnedTargetIsa;
-use cranelift_module::Module;
+use cranelift_module::{FuncId, Module, ModuleResult};
 use moddil_mir::TrapClass;
 use moddil_sema::{Db, Item, ItemTree, Program, Ty};
 use moddil_syntax::TextRange;
@@ -11,6 +11,44 @@ use moddil_syntax::TextRange;
 use crate::Native;
 pub use crate::lower::{ERROR_VALUE, Entry, Site};
 use crate::show::{Memory, Show};
+
+/// What a function the lowering defines returns first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Returns {
+    /// A status, before its result's values: 0, or that it trapped, failed or unwinds. Each
+    /// function of Moddil code does, and each the host or the runtime calls for one (an entry's
+    /// trampoline, a task's code, drop glue).
+    Status,
+    /// What its signature says and no more: a function in C's convention, whose first result,
+    /// if it has one, is its value.
+    Value,
+}
+
+/// A module the lowering builds into: Cranelift's, told of each function it defines what its
+/// IR does not say.
+pub trait Target: Module {
+    /// Defines function `id` as `ctx` has it built, as [`Module::define_function`] does, given
+    /// what the function `returns` first. A module that compiles the IR as it is has no use
+    /// for that; one that adds exits of its own to a function (WASM's, where the shadow stack
+    /// has no room for a frame) gives them the status only where one is returned.
+    ///
+    /// # Errors
+    ///
+    /// As [`Module::define_function`]'s.
+    #[allow(clippy::result_large_err)] // Cranelift's own error, as its `Module` gives it.
+    fn define(
+        &mut self,
+        id: FuncId,
+        ctx: &mut cranelift_codegen::Context,
+        returns: Returns,
+    ) -> ModuleResult<()> {
+        let _ = returns;
+        self.define_function(id, ctx)
+    }
+}
+
+impl Target for cranelift_jit::JITModule {}
+impl Target for cranelift_object::ObjectModule {}
 
 /// What [`lower`] gives: the module, holding the code, and what running it needs.
 pub struct Lowered<'db, M> {
@@ -37,7 +75,7 @@ pub struct Lowered<'db, M> {
 /// # Errors
 ///
 /// What the program reaches that is not lowered yet.
-pub fn lower<'db, M: Module>(
+pub fn lower<'db, M: Target>(
     db: &'db dyn Db,
     program: Program,
     items: &[Item],
@@ -52,7 +90,7 @@ pub fn lower<'db, M: Module>(
 /// # Errors
 ///
 /// As [`lower`], and if `main` gives something other than `()` or `ExitCode`.
-pub fn lower_main<M: Module>(
+pub fn lower_main<M: Target>(
     db: &dyn Db,
     program: Program,
     main: u32,
@@ -61,7 +99,7 @@ pub fn lower_main<M: Module>(
     lower_with(db, program, &[Item::Fn(main)], module, true)
 }
 
-fn lower_with<'db, M: Module>(
+fn lower_with<'db, M: Target>(
     db: &'db dyn Db,
     program: Program,
     items: &[Item],
@@ -134,11 +172,15 @@ pub fn trace_steps(sites: &[Site], trace: &[(u32, Option<String>)]) -> Vec<crate
 
 /// A trap as the interpreter reports it: where it happened, or, in tracked code, at the
 /// innermost call untracked code made. A deadlock no site says the place of is reported at the
-/// start of the first file.
+/// start of the first file, as is a stack overflow no call ran the frame of.
 pub fn reported(sites: &[Site], t: &moddil_rt::Trapped) -> Native {
     {
         let Some(site) = sites.get(t.site as usize) else {
-            return Native::Trap(TrapClass::Deadlock, 0, TextRange::default(), Vec::new());
+            let class = match t.site {
+                moddil_rt::Trapped::NO_ROOM => TrapClass::StackOverflow,
+                _ => TrapClass::Deadlock,
+            };
+            return Native::Trap(class, 0, TextRange::default(), Vec::new());
         };
         let (class, file, range) = match site {
             Site::Trap(class, file, range) => (*class, *file, *range),

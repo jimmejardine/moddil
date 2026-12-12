@@ -5,10 +5,10 @@ use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, AbiParam, InstBuilder, Signature, types};
 use cranelift_codegen::isa::CallConv;
 use cranelift_frontend::FunctionBuilder;
-use cranelift_module::Module;
 use moddil_sema::{Num, Ty};
 
 use super::Compiler;
+use crate::backend::Target;
 use crate::layout::{Layout, Shape};
 
 /// The Cranelift type of a scalar `ty` on a target whose pointers are `word`s: `None` for `()`,
@@ -278,7 +278,7 @@ pub(super) fn zero(b: &mut FunctionBuilder, t: ir::Type) -> ir::Value {
     }
 }
 
-impl<M: Module> Compiler<'_, M> {
+impl<M: Target> Compiler<'_, M> {
     pub(super) fn pass(&mut self, ty: &Ty) -> Result<Pass, String> {
         let l = self.layouts.of(ty)?;
         Ok(pass_of(&l))

@@ -4,13 +4,14 @@
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
-use cranelift_module::{FuncId, Module};
+use cranelift_module::FuncId;
 use moddil_mir::{Operand, Place, TrapClass};
 use moddil_rt::RtFn;
 use moddil_sema::{Callee, Ty};
 use moddil_syntax::TextRange;
 
 use super::{Lower, PlaceRef, Val};
+use crate::backend::Target;
 use crate::layout::{Layout, Shape};
 use crate::lower::abi::{Pass, store_pass};
 use crate::lower::{ERROR_VALUE, Site, Threads, VTABLE_HEADER};
@@ -22,7 +23,7 @@ pub(super) enum Run {
     Indirect(ir::Value, Vec<Ty>, Ty),
 }
 
-impl<M: Module> Lower<'_, '_, '_, M> {
+impl<M: Target> Lower<'_, '_, '_, M> {
     /// The arguments' values, as a function with these parameter types takes them.
     fn arguments(&mut self, args: &[Operand], params: &[Ty]) -> Result<Vec<ir::Value>, String> {
         let mut vals = Vec::new();

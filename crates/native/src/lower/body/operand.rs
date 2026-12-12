@@ -2,17 +2,18 @@
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
-use cranelift_module::{DataDescription, Module};
+use cranelift_module::DataDescription;
 use moddil_mir::{Const, Operand};
 use moddil_rt::RtFn;
 use moddil_sema::{Callee, Num, Ty};
 
 use super::call::Run;
 use super::{Lower, PlaceRef, Val};
+use crate::backend::Target;
 use crate::lower::Threads;
 use crate::lower::abi::{clif_type, odd_width, signed};
 
-impl<M: Module> Lower<'_, '_, '_, M> {
+impl<M: Target> Lower<'_, '_, '_, M> {
     // ----- operands --------------------------------------------------------------------------
 
     /// The type of `o` as arithmetic and comparisons see it: a refined type as its base, so a

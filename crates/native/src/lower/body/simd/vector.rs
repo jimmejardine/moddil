@@ -8,12 +8,12 @@
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use cranelift_frontend::Variable;
-use cranelift_module::Module;
 use moddil_mir::{BinOp, Operand, TrapClass};
 use moddil_sema::Ty;
 use moddil_syntax::TextRange;
 
 use super::super::{Loc, Lower, PlaceRef};
+use crate::backend::Target;
 use crate::lower::abi::{is_float, signed};
 
 /// The 128-bit vector of lanes of type `lt`.
@@ -46,7 +46,7 @@ enum Lanes {
     Vars(Vec<Variable>),
 }
 
-impl<M: Module> Lower<'_, '_, '_, M> {
+impl<M: Target> Lower<'_, '_, '_, M> {
     /// Where operand `o`'s lanes are.
     fn lanes_in(&mut self, o: &Operand) -> Result<Lanes, String> {
         if let Operand::Copy(p) | Operand::Move(p) = o
@@ -116,7 +116,7 @@ impl<M: Module> Lower<'_, '_, '_, M> {
     }
 }
 
-impl<M: Module> Lower<'_, '_, '_, M> {
+impl<M: Target> Lower<'_, '_, '_, M> {
     /// Whether any lane of integer vector `ov` (of `vt`) is negative: its sign bit set.
     fn any_negative(&mut self, vt: ir::Type, ov: ir::Value) -> ir::Value {
         let zero = self.b.ins().iconst(vt.lane_type(), 0);

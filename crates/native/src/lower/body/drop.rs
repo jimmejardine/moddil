@@ -4,18 +4,19 @@
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
-use cranelift_module::{FuncId, Module};
+use cranelift_module::FuncId;
 use moddil_mir::{Body, Local, LocalDecl, Operand, Place, Statement, Terminator};
 use moddil_sema::{Solver, Src, Ty};
 
 use super::buf::Heap;
 use super::call::Run;
 use super::{Loc, Lower, PlaceRef, rvalue_operands};
+use crate::backend::{Returns, Target};
 use crate::layout::Shape;
 use crate::lower::abi::entry_block;
 use crate::lower::{Compiler, ERROR_VALUE};
 
-impl<M: Module> Compiler<'_, M> {
+impl<M: Target> Compiler<'_, M> {
     /// `ty`'s drop glue, `fn(*mut T) -> i8`: declared (and queued) the first time it is needed.
     pub(in crate::lower) fn glue(&mut self, ty: &Ty) -> Result<FuncId, String> {
         if let Some(f) = self.glues.get(ty) {
@@ -66,13 +67,13 @@ impl<M: Module> Compiler<'_, M> {
         lw.b.seal_all_blocks();
         let config = lw.c.module.target_config();
         lw.b.finalize(config);
-        self.define(id, &mut ctx)?;
+        self.define(id, &mut ctx, Returns::Status)?;
         self.module.clear_context(&mut ctx);
         Ok(())
     }
 }
 
-impl<M: Module> Lower<'_, '_, '_, M> {
+impl<M: Target> Lower<'_, '_, '_, M> {
     // ----- drops -----------------------------------------------------------------------------
 
     pub(super) fn needs_drop(&self, ty: &Ty) -> bool {

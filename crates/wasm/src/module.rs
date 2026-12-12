@@ -22,6 +22,7 @@ use cranelift_module::{
     DataDescription, DataId, FuncId, Init, Linkage, ModuleDeclarations, ModuleReloc,
     ModuleRelocTarget, ModuleResult,
 };
+use moddil_native::backend::{Returns, Target};
 use moddil_rt::RtFn;
 use target_lexicon::PointerWidth;
 use wasm_encoder::{
@@ -568,11 +569,43 @@ impl cranelift_module::Module for WasmModule {
         self.decls.declare_anonymous_data(writable, tls)
     }
 
+    /// A function nothing says the returns of ([`Target::define`] does): as one that returns
+    /// no status.
     fn define_function_with_control_plane(
         &mut self,
         func: FuncId,
         ctx: &mut cranelift_codegen::Context,
         _: &mut ControlPlane,
+    ) -> ModuleResult<()> {
+        self.define(func, ctx, Returns::Value)
+    }
+
+    fn define_function_bytes(
+        &mut self,
+        _: FuncId,
+        _: u64,
+        _: &[u8],
+        _: &[ModuleReloc],
+    ) -> ModuleResult<()> {
+        self.problem
+            .get_or_insert_with(|| "a function as machine code".to_string());
+        Ok(())
+    }
+
+    fn define_data(&mut self, data_id: DataId, data: &DataDescription) -> ModuleResult<()> {
+        self.data.insert(data_id, data.clone());
+        Ok(())
+    }
+}
+
+impl Target for WasmModule {
+    /// Translates the function as it is defined: its exit where the shadow stack has no room
+    /// for its frame gives the stack overflow's status if it `returns` one.
+    fn define(
+        &mut self,
+        func: FuncId,
+        ctx: &mut cranelift_codegen::Context,
+        returns: Returns,
     ) -> ModuleResult<()> {
         if self.problem.is_some() {
             return Ok(());
@@ -595,29 +628,12 @@ impl cranelift_module::Module for WasmModule {
             self.problem = Some(format!("the lowering's IR does not verify: {e}"));
             return Ok(());
         }
-        match clif::translate(&ctx.func, &mut answers) {
+        match clif::translate(&ctx.func, returns, &mut answers) {
             Ok(body) => {
                 self.bodies.insert(func, body);
             }
             Err(e) => self.problem = Some(e),
         }
-        Ok(())
-    }
-
-    fn define_function_bytes(
-        &mut self,
-        _: FuncId,
-        _: u64,
-        _: &[u8],
-        _: &[ModuleReloc],
-    ) -> ModuleResult<()> {
-        self.problem
-            .get_or_insert_with(|| "a function as machine code".to_string());
-        Ok(())
-    }
-
-    fn define_data(&mut self, data_id: DataId, data: &DataDescription) -> ModuleResult<()> {
-        self.data.insert(data_id, data.clone());
         Ok(())
     }
 }

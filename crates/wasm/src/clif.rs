@@ -18,6 +18,7 @@ use cranelift_codegen::ir::{
     types,
 };
 use cranelift_module::{DataId, FuncId};
+use moddil_native::backend::Returns;
 use wasm_encoder::{BlockType, Instruction as I, MemArg, ValType};
 
 use crate::cfg::{self, Exit};
@@ -117,11 +118,16 @@ fn mem(offset: u64, align: u32) -> MemArg {
     }
 }
 
-/// Translates `func` into a body.
-pub(crate) fn translate(func: &Function, env: &mut dyn Env) -> Result<Body, String> {
+/// Translates `func`, whose first result is what `returns` says, into a body.
+pub(crate) fn translate(
+    func: &Function,
+    returns: Returns,
+    env: &mut dyn Env,
+) -> Result<Body, String> {
     let (params, results) = signature(&func.signature)?;
     let mut t = Translator {
         func,
+        returns,
         env,
         nparams: params.len() as u32,
         locals: Vec::new(),
@@ -144,6 +150,8 @@ pub(crate) fn translate(func: &Function, env: &mut dyn Env) -> Result<Body, Stri
 
 struct Translator<'a> {
     func: &'a Function,
+    /// What the function returns first, as the lowering says.
+    returns: Returns,
     env: &'a mut dyn Env,
     nparams: u32,
     locals: Vec<ValType>,
@@ -306,15 +314,18 @@ impl Translator<'_> {
     /// The shadow stack has no room for the frame (the calls are counted, so it is a frame
     /// larger than the stack has left). A function that returns a status, as each of Moddil code
     /// does, returns the stack overflow's, which the runtime records as a trap at the call
-    /// that ran it; in any other, the engine stops the run.
+    /// that ran it (at no place, for an entry's own frame or a task's first); in one that
+    /// returns none (C's convention: its first result is its value), the engine stops the run.
     fn no_room(&mut self) -> Result<(), String> {
-        let returns = &self.func.signature.returns;
-        if returns.first().map(|r| r.value_type) != Some(types::I8) {
-            self.e(I::Unreachable);
-            return Ok(());
-        }
+        let results = match self.returns {
+            Returns::Status => &self.func.signature.returns[1..],
+            Returns::Value => {
+                self.e(I::Unreachable);
+                return Ok(());
+            }
+        };
         self.code.push(Op::CallRuntime("moddil_wasm_no_room"));
-        for r in &returns[1..] {
+        for r in results {
             for v in vals(r.value_type)? {
                 self.e(match v {
                     ValType::I32 => I::I32Const(0),

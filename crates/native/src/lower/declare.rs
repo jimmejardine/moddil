@@ -4,13 +4,14 @@
 
 use std::sync::Arc;
 
-use cranelift_module::{DataDescription, DataId, FuncId, Module};
+use cranelift_module::{DataDescription, DataId, FuncId};
 use moddil_mir::{Body, Operand, Terminator};
 use moddil_sema::{ClosureTy, Item, Owner, Solver, Ty};
 
 use super::Compiler;
+use crate::backend::Target;
 
-impl<M: Module> Compiler<'_, M> {
+impl<M: Target> Compiler<'_, M> {
     /// The types of the errors `item`'s body raises with `fail`.
     pub(super) fn errors_of(&self, item: Item) -> Result<Vec<Ty>, String> {
         let body = self.mir(item)?;

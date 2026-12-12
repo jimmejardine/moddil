@@ -4,7 +4,6 @@ use std::sync::Arc;
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
-use cranelift_module::Module;
 use moddil_mir::{AllocOp, CatchOp, Const, Operand, Place, RuntimeOp, Rvalue, TaskOp, TrapClass};
 use moddil_rt::RtFn;
 use moddil_sema::Ty;
@@ -12,6 +11,7 @@ use moddil_syntax::TextRange;
 
 use super::call::Run;
 use super::{Lower, PlaceRef, Val};
+use crate::backend::Target;
 use crate::layout::{Layout, Shape};
 use crate::lower::{ERROR_VALUE, Site};
 
@@ -24,7 +24,7 @@ enum Before {
     Trapped(ir::Value),
 }
 
-impl<M: Module> Lower<'_, '_, '_, M> {
+impl<M: Target> Lower<'_, '_, '_, M> {
     // ----- tasks -----------------------------------------------------------------------------
 
     /// The site a suspending operation deadlocks at, and whether its code is tracked.

@@ -2,7 +2,6 @@
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
-use cranelift_module::Module;
 use moddil_mir::{Operand, TrapClass};
 use moddil_rt::RtFn;
 use moddil_sema::{Num, Ty};
@@ -10,9 +9,10 @@ use moddil_syntax::TextRange;
 
 use super::intrinsic::unsupported;
 use super::{Lower, PlaceRef, Val};
+use crate::backend::Target;
 use crate::layout::{Layout, Shape, Tag};
 
-impl<M: Module> Lower<'_, '_, '_, M> {
+impl<M: Target> Lower<'_, '_, '_, M> {
     /// A text's address and length, from a borrow of it (or a borrow of such a borrow).
     pub(super) fn text(&mut self, o: &Operand) -> Result<(ir::Value, ir::Value), String> {
         let ty = self.operand_ty(o)?;

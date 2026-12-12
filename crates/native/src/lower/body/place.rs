@@ -3,16 +3,16 @@
 use std::sync::Arc;
 
 use cranelift_codegen::ir::{self, InstBuilder, types};
-use cranelift_module::Module;
 use moddil_mir::{Local, Place, Projection};
 use moddil_sema::Ty;
 
 use super::{Loc, Lower, PlaceRef, Val};
+use crate::backend::Target;
 use crate::layout::{Layout, Shape};
 use crate::lower::ERROR_VALUE;
 use crate::lower::abi::{clif_type, copy_bytes, signed};
 
-impl<M: Module> Lower<'_, '_, '_, M> {
+impl<M: Target> Lower<'_, '_, '_, M> {
     /// The value of type `ty` at `at`, taken out: a scalar loaded, or a copy in a slot of its
     /// own (the memory it was in is about to change).
     pub(super) fn take_at(&mut self, at: ir::Value, ty: &Ty) -> Result<Val, String> {

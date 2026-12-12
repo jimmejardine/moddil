@@ -43,7 +43,11 @@ impl Tables {
     /// A trap's class and where it is reported, as `file:line:column`.
     pub fn trap_text(&self, t: &Trapped) -> (String, String) {
         let Some(own) = self.site(t.site) else {
-            return ("deadlock".to_string(), String::new());
+            let class = match t.site {
+                Trapped::NO_ROOM => "stack overflow",
+                _ => "deadlock",
+            };
+            return (class.to_string(), String::new());
         };
         let at = t.reported_at(|s| self.site(s).is_some_and(|w| w[0] == 1 && w[1] == 0));
         let w = self.site(at).unwrap_or(own);

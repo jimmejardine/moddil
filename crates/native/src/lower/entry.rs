@@ -5,11 +5,12 @@
 use std::sync::Arc;
 
 use cranelift_codegen::ir::{self, InstBuilder, Signature, types};
-use cranelift_module::{FuncId, Linkage, Module};
+use cranelift_module::{FuncId, Linkage};
 use moddil_sema::{ClosureTy, Solver, Ty};
 
 use super::Compiler;
 use super::abi::{Pass, call_into, entry_block, scratch, zero};
+use crate::backend::{Returns, Target};
 
 /// The name an entry's function `base` is exported as: as it is for the first entry, and with
 /// the entry's number after it for the others.
@@ -21,7 +22,7 @@ fn entry_name(base: &str, k: usize) -> String {
     }
 }
 
-impl<M: Module> Compiler<'_, M> {
+impl<M: Target> Compiler<'_, M> {
     /// `fn(out: *mut u8, err: *mut u8) -> i8`, in the platform's C convention: calls `target`,
     /// storing its result's bytes at `out`, or its error at `err`.
     pub(super) fn trampoline(
@@ -38,7 +39,7 @@ impl<M: Module> Compiler<'_, M> {
             .declare_function(&entry_name("moddil_entry", k), Linkage::Export, &sig)
             .map_err(|e| e.to_string())?;
         let pass = self.pass(ret)?;
-        self.define_fn(id, sig, |this, b| {
+        self.define_fn(id, sig, Returns::Status, |this, b| {
             let ps = entry_block(b);
             let (out, err) = (ps[0], ps[1]);
             let f = this.module.declare_func_in_func(target, b.func);
@@ -100,7 +101,7 @@ impl<M: Module> Compiler<'_, M> {
         let (body, params, ret) = self.declare_closure(c)?;
         let arg_pass = self.pass(&params[1])?;
         let pass = self.pass(&ret)?;
-        self.define_fn(id, sig, |this, b| {
+        self.define_fn(id, sig, Returns::Status, |this, b| {
             let ps = entry_block(b);
             let (captures, arg, out, err) = (ps[0], ps[1], ps[2], ps[3]);
             let mut vals = vec![captures];
@@ -149,7 +150,7 @@ impl<M: Module> Compiler<'_, M> {
         glue: Option<FuncId>,
     ) -> Result<(), String> {
         let ptr = self.module.target_config().pointer_type();
-        self.define_fn(id, sig, |this, b| {
+        self.define_fn(id, sig, Returns::Status, |this, b| {
             let at = entry_block(b)[0];
             let status = match glue {
                 Some(g) => {

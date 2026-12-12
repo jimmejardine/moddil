@@ -4,11 +4,12 @@
 
 use std::collections::HashMap;
 
-use cranelift_module::{DataDescription, DataId, FuncId, Module};
+use cranelift_module::{DataDescription, DataId, FuncId};
 use moddil_interp::{Frozen, FrozenValue};
 use moddil_sema::{Item, Ty};
 
 use super::Compiler;
+use crate::backend::Target;
 use crate::layout::{Shape, Tag};
 
 /// The data being written for one const: its pointees' data, by index, made once each.
@@ -33,7 +34,7 @@ impl Bytes {
     }
 }
 
-impl<M: Module> Compiler<'_, M> {
+impl<M: Target> Compiler<'_, M> {
     /// The data holding const item `f`'s value, of type `ty`, frozen when compiling; `None` if
     /// it is not frozen (a generic const), and the error if its value is not one static data
     /// can hold.

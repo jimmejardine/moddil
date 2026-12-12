@@ -2,16 +2,16 @@
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
-use cranelift_module::Module;
 use moddil_mir::TrapClass;
 use moddil_rt::RtFn;
 use moddil_syntax::TextRange;
 
 use super::Lower;
+use crate::backend::Target;
 use crate::lower::Site;
 use crate::lower::abi::{Pass, zero};
 
-impl<M: Module> Lower<'_, '_, '_, M> {
+impl<M: Target> Lower<'_, '_, '_, M> {
     // ----- sites and traps -------------------------------------------------------------------
 
     /// A new site, and its number as a constant.

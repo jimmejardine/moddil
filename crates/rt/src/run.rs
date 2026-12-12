@@ -793,7 +793,7 @@ pub(crate) fn run_task(c: &Arc<Ctx>, t: usize, spec: Start) {
         // Every other task waits: a deadlock, where nothing says.
         if s.trap.is_none() {
             s.trap = Some(Trapped {
-                site: u32::MAX,
+                site: Trapped::NOWHERE,
                 tracked: false,
                 stack: Vec::new(),
             });

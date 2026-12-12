@@ -7,7 +7,7 @@ use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, AbiParam, InstBuilder, types};
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_jit::{JITBuilder, JITModule};
-use cranelift_module::{DataDescription, Linkage, Module};
+use cranelift_module::{DataDescription, Linkage};
 use moddil_mir::TrapClass;
 use moddil_sema::{Db, Item, Program, Ty};
 
@@ -15,6 +15,7 @@ use super::abi::entry_block;
 use super::build::build;
 use super::{Compiled, Compiler, Site, Threads};
 use crate::arena::Arena;
+use crate::backend::{Returns, Target};
 use crate::layout::{Shape, Tag};
 
 /// The host's target, with the flags the code needs: `pic` for code that reaches a symbol
@@ -197,7 +198,7 @@ pub(crate) fn files_of(db: &dyn Db, program: Program) -> Vec<(String, String)> {
         .collect()
 }
 
-impl<M: Module> Compiler<'_, M> {
+impl<M: Target> Compiler<'_, M> {
     /// `moddil_exit_code(out) -> i32`, for a built program: `main`'s result at `out` as the
     /// process's exit code (`main.exit.1`): 0 for `()`, an `ExitCode`'s `sysexits.h` number, or
     /// `Other(n)`'s `n`, and 0 for any other result, which the program prints as `moddil run`
@@ -243,7 +244,7 @@ impl<M: Module> Compiler<'_, M> {
             .declare_function("moddil_exit_code", Linkage::Export, &sig)
             .map_err(|e| e.to_string())?;
         let l = self.layouts.of(&exit)?;
-        self.define_fn(id, sig, |_, b| {
+        self.define_fn(id, sig, Returns::Value, |_, b| {
             let out = entry_block(b)[0];
             let code = if *ret == Ty::Unit || shown {
                 b.ins().iconst(types::I32, 0)

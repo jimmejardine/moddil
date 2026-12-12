@@ -2,17 +2,17 @@
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
-use cranelift_module::Module;
 use moddil_mir::{GpuOp, Operand, OsOp, TrapClass};
 use moddil_rt::RtFn;
 use moddil_sema::{Src, Ty};
 
 use super::call::Run;
 use super::{Lower, PlaceRef, Val};
+use crate::backend::Target;
 use crate::layout::Shape;
 use crate::lower::abi::clif_type;
 
-impl<M: Module> Lower<'_, '_, '_, M> {
+impl<M: Target> Lower<'_, '_, '_, M> {
     /// A call of the `core` mod's `atomic` module's `load`, `store`, `swap` or `cas`, as one
     /// atomic instruction (`core.atomic.1`), into `d`: whether it is one, for a value of a number
     /// type (not a float), `bool`, `char` or a pointer. Cranelift's atomics are all sequentially

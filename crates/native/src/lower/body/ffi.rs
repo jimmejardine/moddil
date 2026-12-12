@@ -2,17 +2,17 @@
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
-use cranelift_module::Module;
 use moddil_ffi::CType;
 use moddil_mir::Operand;
 use moddil_sema::Ty;
 
 use super::buf::Heap;
 use super::{Lower, PlaceRef, Val};
+use crate::backend::Target;
 use crate::layout::Shape;
 use crate::lower::abi::{clif_type, copy_bytes, scratch, signed};
 
-impl<M: Module> Lower<'_, '_, '_, M> {
+impl<M: Target> Lower<'_, '_, '_, M> {
     /// A call of C function `f` (`ffi.extern.1`) with `args`, its result into `d`. An 8- or
     /// 16-bit integer crosses widened to 32 bits, as C's callers pass them.
     pub(super) fn foreign(&mut self, f: u32, args: &[Operand], d: &PlaceRef) -> Result<(), String> {

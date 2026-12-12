@@ -477,6 +477,78 @@ fn a_frame_larger_than_the_stack_is_a_stack_overflow() {
     }
 }
 
+/// A frame with no call to report it at, an entry's own or a task's first, is a stack overflow
+/// too, at no place: the engine is not stopped.
+#[test]
+fn a_first_frame_larger_than_the_stack_is_a_stack_overflow() {
+    for text in [
+        "fn main() -> u8 { let a: [u8; 20000000] = [0; 20000000]; a[3] }",
+        "fn main() -> u8 {
+             scope(|s| s.spawn(|| { let a: [u8; 5000000] = [0; 5000000]; a[3] }).join())
+         }",
+    ] {
+        match run(text) {
+            Some(Err(Wasm::NoHost(why))) => eprintln!("skipped: {why}"),
+            Some(Err(Wasm::Trap(class, file, range, _))) => {
+                assert_eq!(class, TrapClass::StackOverflow, "{text}");
+                assert_eq!(
+                    (file, range),
+                    (0, moddil_syntax::TextRange::default()),
+                    "{text}"
+                );
+            }
+            Some(other) => panic!("expected a stack overflow, got {other:?}: {text}"),
+            None => {}
+        }
+    }
+}
+
+/// Whether a function returns a status is what the lowering says of it, not its first result's
+/// type: one in C's convention that returns a byte has no status to give where its frame has
+/// no room, and the engine stops there; one that returns a status asks the runtime for the
+/// stack overflow's.
+#[test]
+fn only_a_function_said_to_return_a_status_returns_the_overflow_s() {
+    use cranelift_codegen::cursor::{Cursor, FuncCursor};
+    use cranelift_codegen::ir::{self, InstBuilder, types};
+    use moddil_native::backend::Returns;
+    use wasm_encoder::ValType;
+
+    use crate::clif::{Callee, Env, Op};
+
+    struct NoCalls;
+    impl Env for NoCalls {
+        fn callee(&mut self, _: cranelift_module::FuncId) -> Result<Callee, String> {
+            Err("a call".to_string())
+        }
+        fn type_index(&mut self, _: &[ValType], _: &[ValType]) -> u32 {
+            0
+        }
+    }
+    // `fn() -> i8`, with a frame.
+    let mut sig = ir::Signature::new(cranelift_codegen::isa::CallConv::SystemV);
+    sig.returns.push(ir::AbiParam::new(types::I8));
+    let mut func = ir::Function::with_name_signature(ir::UserFuncName::default(), sig);
+    func.create_sized_stack_slot(ir::StackSlotData::new(
+        ir::StackSlotKind::ExplicitSlot,
+        64,
+        0,
+    ));
+    let block = func.dfg.make_block();
+    func.layout.append_block(block);
+    let mut cur = FuncCursor::new(&mut func).at_bottom(block);
+    let seven = cur.ins().iconst(types::I8, 7);
+    cur.ins().return_(&[seven]);
+    let asks = |returns| {
+        let body = clif::translate(&func, returns, &mut NoCalls).expect("translated");
+        body.code
+            .iter()
+            .any(|op| matches!(op, Op::CallRuntime("moddil_wasm_no_room")))
+    };
+    assert!(asks(Returns::Status));
+    assert!(!asks(Returns::Value));
+}
+
 /// `Simd`'s lowering gives 128-bit vectors (`simd.*`): the CLIF's `f32x4` adds, and so the
 /// module's `f32x4.add`, with the value the lanes give one by one.
 #[test]

@@ -6,15 +6,16 @@ use std::collections::HashMap;
 
 use cranelift_codegen::ir::{Signature, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
-use cranelift_module::{FuncId, Module, ModuleError};
+use cranelift_module::{FuncId, ModuleError};
 use moddil_sema::{Db, Item, Program, Ty};
 
 use super::{Built, Compiler, Entry, Rt, Threads};
+use crate::backend::{Returns, Target};
 use crate::layout::Layouts;
 
 /// Compiles what `entries` reach into `module`, each an entry point (a test, or a function
 /// whose parameters are root capabilities).
-pub(crate) fn build<'db, M: Module>(
+pub(crate) fn build<'db, M: Target>(
     db: &'db dyn Db,
     program: Program,
     entries: &[Item],
@@ -107,12 +108,15 @@ pub(crate) fn build<'db, M: Module>(
     Ok(Built { c, entries })
 }
 
-impl<M: Module> Compiler<'_, M> {
-    /// Builds function `id`, of signature `sig`, with `build`, and defines it in the module.
+impl<M: Target> Compiler<'_, M> {
+    /// Builds function `id`, of signature `sig`, with `build`, and defines it in the module:
+    /// `returns` is `Status` for a signature [`Compiler::signature`] or
+    /// [`Compiler::status_sig`] made, whose first result is one.
     pub(super) fn define_fn<T>(
         &mut self,
         id: FuncId,
         sig: Signature,
+        returns: Returns,
         build: impl FnOnce(&mut Self, &mut FunctionBuilder<'_>) -> Result<T, String>,
     ) -> Result<T, String> {
         let mut ctx = self.module.make_context();
@@ -122,17 +126,19 @@ impl<M: Module> Compiler<'_, M> {
         let out = build(self, &mut b)?;
         b.seal_all_blocks();
         b.finalize(self.module.target_config());
-        self.define(id, &mut ctx)?;
+        self.define(id, &mut ctx, returns)?;
         Ok(out)
     }
 
-    /// Defines function `id` in the module as `ctx` has it built.
+    /// Defines function `id` in the module as `ctx` has it built, given what it `returns`
+    /// first.
     pub(super) fn define(
         &mut self,
         id: FuncId,
         ctx: &mut cranelift_codegen::Context,
+        returns: Returns,
     ) -> Result<(), String> {
-        self.module.define_function(id, ctx).map_err(|e| match e {
+        self.module.define(id, ctx, returns).map_err(|e| match e {
             // The module's memory has no room for it, and says how much it had.
             ModuleError::Allocation { err } => err.to_string(),
             e => format!("Cranelift: {e:?}"),

@@ -5,14 +5,15 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use cranelift_codegen::ir::InstBuilder;
-use cranelift_module::{DataDescription, DataId, FuncId, Module};
+use cranelift_module::{DataDescription, DataId, FuncId};
 use moddil_sema::{Item, ItemTree, Solver, TraitRef, Ty};
 
 use super::abi::{Pass, copy_bytes, entry_block, load_pass, pass_of, stack_slot, store_pass};
 use super::{Compiler, VTABLE_HEADER};
+use crate::backend::{Returns, Target};
 use crate::layout::Shape;
 
-impl<M: Module> Compiler<'_, M> {
+impl<M: Target> Compiler<'_, M> {
     /// The methods of `tr` and its supertraits, in vtable order, each with the trait (with
     /// `Self` as `self_ty`) it is declared in: each supertrait's first, depth first, then the
     /// trait's own. So the vtable of a trait starts with the methods of its first supertrait;
@@ -253,7 +254,7 @@ impl<M: Module> Compiler<'_, M> {
             .iter()
             .map(|t| self.layouts.of(t).map(|l| l.size))
             .collect::<Result<_, _>>()?;
-        self.define_fn(id, sig, |this, b| {
+        self.define_fn(id, sig, Returns::Status, |this, b| {
             let ps = entry_block(b);
             // Its captures are the impl's value (`expr.anon-impl.2`).
             let captures = ps[0];

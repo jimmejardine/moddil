@@ -4,7 +4,6 @@
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
-use cranelift_module::Module;
 use std::collections::{HashMap, HashSet};
 
 use moddil_mir::{BinOp, Operand, Place, Rvalue, Statement, Terminator, TrapClass};
@@ -13,6 +12,7 @@ use moddil_sema::{Num, Ty};
 use moddil_syntax::TextRange;
 
 use super::{Lower, PlaceRef, Val, rvalue_operands};
+use crate::backend::Target;
 use crate::lower::abi::{clif_type, is_float, signed};
 
 mod vector;
@@ -34,7 +34,7 @@ fn lane_type(targs: &[Ty]) -> Result<(Ty, usize), String> {
     Ok((t, n))
 }
 
-impl<M: Module> Lower<'_, '_, '_, M> {
+impl<M: Target> Lower<'_, '_, '_, M> {
     /// For a `Simd` whose lanes fill 128-bit vectors exactly: the vector type, and how many.
     fn vector_shape(&self, ty: &Ty) -> Option<(ir::Type, usize)> {
         let Ty::Adt(a, _, args) = ty else {

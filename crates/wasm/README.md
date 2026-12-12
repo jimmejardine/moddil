@@ -19,8 +19,10 @@ which translates each function to core WebAssembly with our own emitter, on `was
     wasm32's 32-bit words, so a borrow is 4 bytes, a `&str` or a slice 8 and a `Buf` 12.
 - **Stack slots** are a frame on a shadow stack, which grows down. A function's first
   instructions check that the stack has room for its frame: if not, it returns a stack overflow
-  the runtime records as a trap at the call that ran it (`moddil_wasm_no_room`). With no such
-  call (an entry's own frame, a task's first), the engine stops the run.
+  the runtime records as a trap at the call that ran it (`moddil_wasm_no_room`), or, with no
+  such call (an entry's own frame, a task's first), at the start of the first file. The
+  lowering says of each function whether it returns a status (`backend::Returns`); one in C's
+  convention returns none, and the engine stops the run there.
 - **Control flow** is structured from the dominator tree ([`cfg.rs`](src/cfg.rs), after Ramsey's
   "Beyond Relooper"): a `loop` for each loop header, a `block` for each merge node, and each
   branch either the code it goes to or a `br` to the label that leads there. A branch's

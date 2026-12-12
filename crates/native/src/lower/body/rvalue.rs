@@ -2,15 +2,15 @@
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
-use cranelift_module::Module;
 use moddil_mir::{AggregateKind, Operand, Place, Rvalue};
 use moddil_sema::{ConstValue, Ty};
 
 use super::{Loc, Lower, PlaceRef, Val};
+use crate::backend::Target;
 use crate::layout::{Shape, Tag};
 use crate::lower::VTABLE_HEADER;
 
-impl<M: Module> Lower<'_, '_, '_, M> {
+impl<M: Target> Lower<'_, '_, '_, M> {
     pub(super) fn assign(&mut self, place: &Place, r: &Rvalue) -> Result<(), String> {
         self.assign_value(place, r)?;
         self.set_init(place);
