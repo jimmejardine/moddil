@@ -144,6 +144,10 @@ WASM stays single-threaded; Web Workers come later.
 `crates/native`, `crates/mir`; L, before P38 runs two tasks at once). Each item a commit, the
 single-threaded behaviour unchanged. Each commit's message gives single-threaded benchmarks
 before and after (rc-heavy code, locks, tight loops): recorded, not gated.
+- Rebiasing under the parallel runtime (`rc.task.2`): today a task takes the bias of an `Rc`
+  it was given when it first shares it and finds one owner, which holds only while one task runs
+  at a time, since the one owner may be a running task's, lent to it. Under `parallel` the bias
+  stays. The move itself (a send, a capture by a child task) would have to hand the bias over.
 - The scheduler's state per worker: the run's lock now holds only the scheduler, the turns and
   the baton (the report, the OS and the allocators in scope have their own), but every block
   and wake still takes it about five times (`waiting`, `suspend`, the worker's filing and

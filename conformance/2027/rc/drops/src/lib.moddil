@@ -205,3 +205,37 @@ test "an rc made in a task that has ended is dropped with its last owner" {
         *count.get()
     }  // => 1
 }
+
+test "an rc lent to tasks running at once is shared and let go of in each" {
+    let count = UnsafeCell::new(0);
+    let a = Noisy { drops: count.get() }.to_rc();
+    let n = scope(|s| {
+        let mut ts = Vec::new();
+        for _ in 0..4 {
+            ts.push(s.spawn(|| {
+                let mut i = 0;
+                while i < 2000 {
+                    let b = a.share();
+                    let c = b.share();
+                    drop(b);
+                    drop(c);
+                    i += 1;
+                }
+                i
+            }));
+        }
+        let mut n = 0;
+        for t in ts {
+            n += t.join();
+        }
+        n
+    });
+    n  // => 8000
+    ;
+    Rc::strong_count(&a)  // => 1
+    ;
+    drop(a);
+    unsafe("count outlives the rcs") {
+        *count.get()
+    }  // => 1
+}

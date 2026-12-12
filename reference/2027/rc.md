@@ -43,8 +43,9 @@ owner, before that task goes on.
 
 **rc.task.2** An `Rc` moved to another task while it is its value's only owner, with no `Weak`
 handle (sent on a channel, moved into a child task), takes the bias with it: the first time that
-task shares it, it becomes the task the counts are biased to. What the program sees is the same;
-only what counting costs changes.
+task shares it, it becomes the task the counts are biased to. Under the parallel runtime the bias
+stays where it is: a task sharing an `Rc` another task lends it could not tell it from one it
+owns. What the program sees is the same; only what counting costs changes.
 
 **rc.dyn.1** `Rc<dyn Trait>` shares a value of some type that implements `Trait`, known only
 through it, and `Weak<dyn Trait>` is a weak handle to one: an `Rc<T>` can be used where an

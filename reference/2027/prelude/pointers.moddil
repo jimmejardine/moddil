@@ -80,7 +80,8 @@ impl<T> DerefMut for Box<T> {
 // An `Rc` moved to another task alone (sent on a channel, moved into a child task) takes its
 // bias with it: the first time that task shares it, if it is the allocation's only owner and no
 // weak handle could make another, the task becomes the owner and counts plainly from then on
-// (`rc.task.2`).
+// (`rc.task.2`). That is so only while one task runs at a time: under the parallel runtime the
+// owner it finds may be a running task's, lent to it.
 
 // The allocation: the task it is biased to (-1 once its counts are merged), the owners that task
 // counts, the owners the other tasks count with the two flags, the weak count (atomically; the
@@ -197,11 +198,13 @@ impl<T> Rc<T> {
                 (*p).count += 1;
             } else {
                 let v = core::atomic::load(&(*p).shared, relaxed);
-                // This task holds the only owner (the owner's count, or the merged one) and no
-                // weak handle could make another, so nothing else reads or changes the counts:
-                // they are moved over to it, and it counts plainly from now on (`rc.task.2`).
+                // The value has one owner (the owner's count, or the merged one) and no weak
+                // handle could make another. With one task running at a time, that owner is this
+                // task's (another's is borrowed only while that task waits), so nothing else reads
+                // or changes the counts: they are moved over to it, and it counts plainly from now
+                // on (`rc.task.2`). With tasks running at once, it may be another's, borrowed.
                 let alone = v == 4 + RC_MERGED || v == 0 && core::atomic::load(&(*p).count, relaxed) == 1;
-                if me >= 0 && alone && core::atomic::load(&(*p).weak, core::atomic::Ordering::Acquire) == 1 {
+                if me >= 0 && alone && core::atomic::load(&(*p).weak, core::atomic::Ordering::Acquire) == 1 && !__parallel() {
                     core::atomic::store(&mut (*p).shared, 0, relaxed);
                     (*p).count = 2;
                     core::atomic::store(&mut (*p).owner, me, core::atomic::Ordering::Release);
