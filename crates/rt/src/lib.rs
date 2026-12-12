@@ -28,6 +28,8 @@ pub mod num;
 #[cfg(not(target_arch = "wasm32"))]
 mod numa;
 mod os;
+#[cfg(all(test, any(moddil_loom, moddil_shuttle)))]
+mod rc_model;
 #[cfg(not(target_arch = "wasm32"))]
 mod reactor;
 mod run;
@@ -36,7 +38,10 @@ pub mod sites;
 #[cfg(not(target_arch = "wasm32"))]
 mod sleepers;
 mod symbols;
+mod sync;
 mod turns;
+#[cfg(not(target_arch = "wasm32"))]
+mod whereabouts;
 
 #[cfg(target_arch = "wasm32")]
 pub use baton::task;

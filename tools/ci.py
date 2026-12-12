@@ -366,7 +366,7 @@ def step_loom():
     # Each its own build, as the `cfg` changes what the runtime is built from.
     ok = True
     for tool in ["loom", "shuttle"]:
-        ok = run("cargo", "test", "-q", "-p", "moddil-rt", "--lib", "sleepers",
+        ok = run("cargo", "test", "-q", "-p", "moddil-rt", "--lib", "model",
                  "--target-dir", str(ROOT / "target" / tool),
                  env={"RUSTFLAGS": "--cfg moddil_" + tool, "RUST_MIN_STACK": "16777216"}) and ok
     return ok

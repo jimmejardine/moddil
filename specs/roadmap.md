@@ -155,10 +155,12 @@ before and after (rc-heavy code, locks, tight loops): recorded, not gated.
 **P41. Testing the parallel runtime** (`crates/rt` tests and benches, `tools/ci.py`,
 `conformance`; L, its logic half before P38's first stage).
 - Logic (the conformance suite, every mod's tests and the stress suite run natively under
-  `parallel`, `item.test.value.2` marking what may differ; the workers' sleeping under `loom` and
-  `shuttle`, `ci.py loom`; the runtime's and scheduler's tests under ThreadSanitizer, `ci.py
-  tsan`; `select` in the stress suite; are built): ThreadSanitizer over tasks (see Known
-  limits); `loom` over the deques, the turns and the reactor, not only the sleeping.
+  `parallel`, `item.test.value.2` marking what may differ; the workers' sleeping, a task's
+  whereabouts, the reactor's stop and the `Rc` counting under `loom` and `shuttle`, `ci.py loom`;
+  the runtime's and scheduler's tests under ThreadSanitizer, `ci.py tsan`; `select` in the
+  stress suite; are built): ThreadSanitizer over tasks (see Known limits); the executors' queues
+  under `loom` (`crossbeam-deque` uses `std`'s atomics whatever the `cfg`: a model needs a deque
+  of its own, or the queues' protocol over a plain one); a model of `Rc`'s `try_unwrap`.
 - Performance (`crates/native/benches/runtime`, `ci.py bench`: spawning, a switch, channels,
   locks, `Rc`s, a loop on every core, under each runtime, are built): budgets that fail CI, and
   scaling curves from 1 to 128 cores on a large machine.

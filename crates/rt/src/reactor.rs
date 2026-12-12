@@ -6,16 +6,42 @@
 //! set_reactor`]). Under the deterministic runtime a task that has nothing to run waits in the
 //! OS's wait itself, as before.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use crate::run::{Ctx, State};
+use std::sync::Arc;
+
+use crate::sync::AtomicBool;
 
 /// A run's reactor: its thread, what wakes it, and whether the run has ended.
 pub(crate) struct Reactor {
     thread: std::thread::JoinHandle<()>,
     wake: moddil_os::Wake,
     over: Arc<AtomicBool>,
+}
+
+/// The reactor's loop, until `over` is set: what to wait for (`until`, with the run's lock),
+/// the wait (`wait`, without it, until a wake, an event or that time), and what came (`tick`,
+/// with the lock again). A stop sets `over`, then wakes the wait, which a wake before it has
+/// begun ends at once.
+fn serve(
+    over: &AtomicBool,
+    mut until: impl FnMut() -> Option<Duration>,
+    mut wait: impl FnMut(Option<Duration>),
+    mut tick: impl FnMut(),
+) {
+    loop {
+        let at = until();
+        if over.load(Ordering::Acquire) {
+            return;
+        }
+        wait(at);
+        if over.load(Ordering::Acquire) {
+            return;
+        }
+        tick();
+    }
 }
 
 impl Reactor {
@@ -39,22 +65,19 @@ impl Reactor {
             .name("moddil-reactor".to_string())
             .spawn(move || {
                 crate::run::adopt(&c);
-                loop {
-                    let wait = c.lock().sched.until_timer();
-                    if done.load(Ordering::Acquire) {
-                        return;
-                    }
-                    waiter.wait(wait);
-                    if done.load(Ordering::Acquire) {
-                        return;
-                    }
-                    let mut s = c.lock();
-                    let st = &mut *s;
-                    st.sched.tick();
-                    if st.turns.hand_out(&mut st.sched) {
-                        crate::baton::pass_on(&c, st);
-                    }
-                }
+                serve(
+                    &done,
+                    || c.lock().sched.until_timer(),
+                    |at| waiter.wait(at),
+                    || {
+                        let mut s = c.lock();
+                        let st = &mut *s;
+                        st.sched.tick();
+                        if st.turns.hand_out(&mut st.sched) {
+                            crate::baton::pass_on(&c, st);
+                        }
+                    },
+                );
             })
             .expect("the reactor's thread");
         s.reactor = Some(Reactor { thread, wake, over });
@@ -71,5 +94,54 @@ impl Reactor {
         self.over.store(true, Ordering::Release);
         self.wake.wake();
         let _ = self.thread.join();
+    }
+}
+
+/// The stop under `loom` or `shuttle`: a reactor whose wait a wake ends, as the OS's does
+/// (`mio`'s waker: a wake before the wait ends it at once), stopped while it serves. It must
+/// return, whenever the stop comes.
+#[cfg(all(test, any(moddil_loom, moddil_shuttle)))]
+mod model {
+    use std::sync::atomic::Ordering;
+
+    use super::serve;
+    use crate::sync::{Arc, AtomicBool, Mutex, thread};
+
+    /// A wake that lasts until a wait takes it.
+    #[derive(Default)]
+    struct Waker {
+        woken: Mutex<bool>,
+        waiter: Mutex<Option<thread::Thread>>,
+    }
+
+    impl Waker {
+        fn wait(&self) {
+            *self.waiter.lock().unwrap() = Some(thread::current());
+            while !std::mem::take(&mut *self.woken.lock().unwrap()) {
+                thread::park();
+            }
+        }
+
+        fn wake(&self) {
+            *self.woken.lock().unwrap() = true;
+            if let Some(t) = self.waiter.lock().unwrap().as_ref() {
+                t.unpark();
+            }
+        }
+    }
+
+    fn a_stop_ends_the_reactor() {
+        let over = Arc::new(AtomicBool::new(false));
+        let waker = Arc::new(Waker::default());
+        let (o, w) = (over.clone(), waker.clone());
+        let reactor = thread::spawn(move || serve(&o, || None, |_| w.wait(), || {}));
+        over.store(true, Ordering::Release);
+        waker.wake();
+        reactor.join().unwrap();
+    }
+
+    #[test]
+    fn a_stop_ends_the_reactor_whenever_it_comes() {
+        crate::sync::check(3, a_stop_ends_the_reactor);
     }
 }

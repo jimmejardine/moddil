@@ -3,16 +3,9 @@
 //! a task queued after the worker last looked either is found by that look or wakes it: none
 //! waits with a worker asleep.
 //!
-//! Its locks and its threads' parking are `std`'s, or, built with `--cfg moddil_loom` or
-//! `--cfg moddil_shuttle`, `loom`'s or `shuttle`'s, which check the protocol in every order its
-//! threads may run in, or in many random ones (`ci.py loom`).
+//! Its locks and its threads' parking are [`crate::sync`]'s, which `ci.py loom` checks.
 
-#[cfg(moddil_loom)]
-use loom::{sync::Mutex, thread};
-#[cfg(moddil_shuttle)]
-use shuttle::{sync::Mutex, thread};
-#[cfg(not(any(moddil_loom, moddil_shuttle)))]
-use std::{sync::Mutex, thread};
+use crate::sync::{Mutex, thread};
 
 /// The workers asleep.
 #[derive(Default)]
@@ -62,15 +55,11 @@ impl Sleepers {
 /// sleeping when it finds none. A lost wake-up would leave a worker asleep with a task queued,
 /// which they report as a deadlock.
 #[cfg(all(test, any(moddil_loom, moddil_shuttle)))]
-mod tests {
+mod model {
     use std::collections::VecDeque;
 
-    #[cfg(moddil_loom)]
-    use loom::{sync::Arc, sync::Mutex, thread};
-    #[cfg(moddil_shuttle)]
-    use shuttle::{sync::Arc, sync::Mutex, thread};
-
     use super::Sleepers;
+    use crate::sync::{Arc, Mutex, thread};
 
     /// Two workers take two tasks, queued by a third thread, each queued then a worker woken.
     fn two_workers_take_two_tasks() {
@@ -98,17 +87,8 @@ mod tests {
         assert_eq!(got, [0, 1]);
     }
 
-    #[cfg(moddil_loom)]
     #[test]
-    fn no_task_waits_with_a_worker_asleep_in_any_order() {
-        let mut model = loom::model::Builder::new();
-        model.preemption_bound = Some(3);
-        model.check(two_workers_take_two_tasks);
-    }
-
-    #[cfg(moddil_shuttle)]
-    #[test]
-    fn no_task_waits_with_a_worker_asleep_in_random_orders() {
-        shuttle::check_random(two_workers_take_two_tasks, 10_000);
+    fn no_task_waits_with_a_worker_asleep() {
+        crate::sync::check(3, two_workers_take_two_tasks);
     }
 }

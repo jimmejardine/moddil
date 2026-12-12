@@ -29,13 +29,14 @@ pub use workers::{DropFn, TaskFn};
 mod workers {
     use std::cell::{Cell, UnsafeCell};
     use std::collections::HashMap;
-    use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
 
     use corosensei::stack::DefaultStack;
     use corosensei::{Coroutine, CoroutineResult, Yielder};
 
     use crate::executors::{Group, Queues};
+    use crate::whereabouts::Whereabouts;
 
     use crate::run::{Ctx, Start, State, TaskLocals, enter_task, me, run_task, running};
 
@@ -80,32 +81,19 @@ mod workers {
         Gone,
     }
 
-    /// A task's slot: its coroutine, and where it is, which changes atomically, so that a worker
-    /// files and resumes a task without the run's lock.
-    ///
-    /// - [`IDLE`]: suspended or not started, without a turn queued.
-    /// - [`QUEUED`]: given a turn, in its executor's queues, once: the worker that takes it from
-    ///   there makes it [`RUNNING`].
-    /// - [`RUNNING`]: on a worker, which alone touches its coroutine.
-    /// - [`AGAIN`]: running, and given a turn again before it suspended: its worker queues it
-    ///   once it has.
+    /// A task's slot: its coroutine, and where it is ([`Whereabouts`]), so that a worker files
+    /// and resumes a task without the run's lock.
     pub(crate) struct Slot {
         t: usize,
-        state: AtomicU8,
+        at: Whereabouts,
         started: AtomicBool,
         coro: UnsafeCell<Coro>,
         queues: OnceLock<Arc<Queues>>,
     }
 
-    const IDLE: u8 = 0;
-    const QUEUED: u8 = 1;
-    const RUNNING: u8 = 2;
-    const AGAIN: u8 = 3;
-
-    // SAFETY: the coroutine is touched only by the worker that made the slot `RUNNING`, or by
-    // the run's lock's holder while it is `IDLE` (to start it); nothing on its stack refers to a
-    // thread's locals across a suspension (the runtime reads them afresh, and compiled code keeps
-    // none).
+    // SAFETY: the coroutine is touched only by the worker running the task, which took it from
+    // the queues; nothing on its stack refers to a thread's locals across a suspension (the
+    // runtime reads them afresh, and compiled code keeps none).
     unsafe impl Send for Slot {}
     // SAFETY: as for `Send`.
     unsafe impl Sync for Slot {}
@@ -120,29 +108,8 @@ mod workers {
         /// Gives the task a turn: queued if it waits, marked to be queued again once it
         /// suspends if it runs.
         fn give_turn(self: &Arc<Slot>) {
-            loop {
-                match self.state.load(Ordering::Acquire) {
-                    IDLE => {
-                        if self
-                            .state
-                            .compare_exchange(IDLE, QUEUED, Ordering::AcqRel, Ordering::Acquire)
-                            .is_ok()
-                        {
-                            self.push();
-                            return;
-                        }
-                    }
-                    RUNNING => {
-                        if self
-                            .state
-                            .compare_exchange(RUNNING, AGAIN, Ordering::AcqRel, Ordering::Acquire)
-                            .is_ok()
-                        {
-                            return;
-                        }
-                    }
-                    _ => return,
-                }
+            if self.at.give_turn() {
+                self.push();
             }
         }
     }
@@ -212,7 +179,7 @@ mod workers {
     pub(crate) fn start(s: &mut State, _: &Arc<Ctx>, t: usize, spec: Start) {
         let slot = Slot {
             t,
-            state: AtomicU8::new(IDLE),
+            at: Whereabouts::new(),
             started: AtomicBool::new(false),
             coro: UnsafeCell::new(Coro::Start(spec)),
             queues: OnceLock::new(),
@@ -272,9 +239,9 @@ mod workers {
             let Some(raw) = q.next() else { return };
             // SAFETY: the queues hold slots as `Arc::into_raw` gave them, each taken once.
             let slot = unsafe { Arc::from_raw(raw as *const Slot) };
-            slot.state.store(RUNNING, Ordering::Release);
+            slot.at.taken();
             let t = slot.t;
-            // SAFETY: `RUNNING`: this worker alone touches the coroutine.
+            // SAFETY: taken from the queues: this worker alone touches the coroutine.
             let coro = std::mem::replace(unsafe { &mut *slot.coro.get() }, Coro::Gone);
             let mut task = match coro {
                 Coro::Start(spec) => {
@@ -305,15 +272,10 @@ mod workers {
                 // Left, not dropped: its stack holds frames that must not be unwound.
                 CoroutineResult::Yield(Pause::Abandon) => std::mem::forget(task),
                 CoroutineResult::Yield(Pause::Wait) => {
-                    // SAFETY: `RUNNING` or `AGAIN`: this worker alone touches the coroutine.
+                    // SAFETY: not yet filed: this worker alone touches the coroutine.
                     unsafe { *slot.coro.get() = Coro::Suspended(task) };
                     // Given a turn again while it suspended, or to unwind an aborted run.
-                    if slot
-                        .state
-                        .compare_exchange(RUNNING, IDLE, Ordering::AcqRel, Ordering::Acquire)
-                        .is_err()
-                    {
-                        slot.state.store(QUEUED, Ordering::Release);
+                    if slot.at.suspended() {
                         slot.push();
                     }
                 }
@@ -376,12 +338,7 @@ mod workers {
         if s.turns.has(me) || s.aborted {
             // It runs on: a turn given it again is not one to queue it for.
             if let Some(slot) = s.baton.slots.get(&me) {
-                let _ = slot.state.compare_exchange(
-                    AGAIN,
-                    RUNNING,
-                    Ordering::AcqRel,
-                    Ordering::Acquire,
-                );
+                slot.at.runs_on();
             }
             return if s.aborted { Err(1) } else { Ok(s) };
         }
