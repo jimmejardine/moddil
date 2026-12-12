@@ -13,5 +13,6 @@
 "an rc's share and drop" = [180, 220]
 "an rc shared across tasks" = [250, 550]
 "a loop's iteration on every core" = [4.5, 4.5]
+"a timer's setting and firing" = [1900, 1900]
 "a box's allocation and free" = [320, 400]
 "an allocation on every core" = [360, 360]

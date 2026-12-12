@@ -12,7 +12,7 @@ test "spawn and join, 10000" {
             let mut k = 0;
             let mut sum = 0;
             while k < 100 {
-                sum += s.spawn (|| 1).join();
+                sum += s.spawn(|| 1).join();
                 k += 1;
             }
             sum
@@ -26,7 +26,7 @@ test "a task switch, 200000" {
     let (tx, rx) = channel::<int>(0);
     let (back, reply) = channel::<int>(0);
     scope(|s| {
-        s.spawn (|| {
+        s.spawn(|| {
             let mut i = 0;
             while i < 50000 {
                 tx.send(i) ?! "open";
@@ -34,7 +34,7 @@ test "a task switch, 200000" {
                 i += 1;
             }
         });
-        s.spawn (|| {
+        s.spawn(|| {
             let mut i = 0;
             while i < 50000 {
                 rx.recv();
@@ -49,14 +49,14 @@ test "a task switch, 200000" {
 test "a channel's send and receive, 100000" {
     let (tx, rx) = channel::<int>(64);
     let total = scope(|s| {
-        s.spawn (|| {
+        s.spawn(|| {
             let mut i = 0;
             while i < 100000 {
                 tx.send(i) ?! "open";
                 i += 1;
             }
         });
-        let t = s.spawn (|| {
+        let t = s.spawn(|| {
             let mut n = 0;
             let mut i = 0;
             while i < 100000 {
@@ -84,7 +84,7 @@ test "a contended lock, 400000" {
     let m = Mutex::new(0);
     scope(|s| {
         for _ in 0..4 {
-            s.spawn (|| {
+            s.spawn(|| {
                 let mut i = 0;
                 while i < 100000 {
                     *m.lock() += 1;
@@ -114,7 +114,7 @@ test "an rc shared across tasks, 400000" {
     let (tx, rx) = channel::<int>(4);
     let total = scope(|s| {
         for _ in 0..4 {
-            s.spawn (|| {
+            s.spawn(|| {
                 let mut n = 0;
                 let mut i = 0;
                 while i < 100000 {
@@ -139,7 +139,7 @@ test "a loop's iteration on every core, 320000000" {
     let (tx, rx) = channel::<int>(32);
     scope(|s| {
         for _ in 0..32 {
-            s.spawn (|| {
+            s.spawn(|| {
                 let mut i = 0;
                 let mut n = 0;
                 while i < 10000000 {
@@ -155,6 +155,24 @@ test "a loop's iteration on every core, 320000000" {
         sum += rx.recv() ?! "sent";
     }
     sum  // => 959999808
+}
+
+// Timers set at times out of order, then received: what setting one and firing it cost, among
+// many set.
+test "a timer's setting and firing, 20000" {
+    let mut timers = Vec::new();
+    let mut i = 0;
+    while i < 20000 {
+        timers.push(timer(Duration::from_nanos(i * 7919 % 20000 + 1)));
+        i += 1;
+    }
+    let mut n = 0;
+    for t in timers.iter() {
+        if t.recv().is_some() {
+            n += 1;
+        }
+    }
+    n  // => 20000
 }
 
 test "a box's allocation and free, 1000000" {

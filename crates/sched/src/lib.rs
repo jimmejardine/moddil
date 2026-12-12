@@ -16,7 +16,8 @@
 //!   nothing given back;
 //! - `H`, the OS of a run of `main` ([`Host`]).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, VecDeque};
 use std::time::Duration;
 
 /// A value of a task or a channel.
@@ -253,8 +254,11 @@ pub struct Scheduler<V, T, D, H> {
     ended: usize,
     /// The run's virtual time, in nanoseconds (`task.timer.1`).
     now: i64,
-    /// The timers not yet fired: when each fires, in the order made, and its channel.
-    timers: Vec<(i64, usize)>,
+    /// The timers not yet fired, earliest first, those due at once in the order made: when each
+    /// fires, its number, and its channel.
+    timers: BinaryHeap<Reverse<(i64, u64, usize)>>,
+    /// The next timer's number.
+    next_timer: u64,
     /// For a run of `main`: the OS, whose events feed channels, and whose clock the run's time
     /// then is (`os.1`).
     os: Option<H>,
@@ -300,7 +304,8 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
             holders: HashMap::new(),
             ended: 0,
             now: 0,
-            timers: Vec::new(),
+            timers: BinaryHeap::new(),
+            next_timer: 0,
             os: None,
             incoming: HashMap::new(),
             arrivals: HashMap::new(),
@@ -324,8 +329,9 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     /// A timer's channel, whose one value arrives `nanos` from now (`task.timer.1`).
     pub fn timer(&mut self, nanos: i64) -> usize {
         let c = self.channel(1);
-        self.timers
-            .push((self.clock().saturating_add(nanos.max(0)), c));
+        let at = self.clock().saturating_add(nanos.max(0));
+        self.timers.push(Reverse((at, self.next_timer, c)));
+        self.next_timer += 1;
         c
     }
 
@@ -389,9 +395,11 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
         }
     }
 
-    /// Fires timer `i`.
-    fn fire(&mut self, i: usize) {
-        let (at, c) = self.timers.remove(i);
+    /// Fires the earliest timer.
+    fn fire(&mut self) {
+        let Some(Reverse((at, _, c))) = self.timers.pop() else {
+            return;
+        };
         self.now = at;
         if self.channels[c].receiver {
             self.push(c, V::unit());
@@ -399,13 +407,9 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
         self.drop_sender(c);
     }
 
-    /// The earliest timer: its index and when it fires.
-    fn earliest(&self) -> Option<(usize, i64)> {
-        self.timers
-            .iter()
-            .enumerate()
-            .min_by_key(|(_, (at, _))| *at)
-            .map(|(i, (at, _))| (i, *at))
+    /// When the earliest timer fires.
+    fn earliest(&self) -> Option<i64> {
+        self.timers.peek().map(|Reverse((at, _, _))| *at)
     }
 
     /// Opens a scope for task `owner`'s `scope` call, and gives its index.
@@ -925,13 +929,13 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
         } else if self.os.is_some() {
             while self.ready.is_empty() {
                 let now = self.clock();
-                if let Some((i, at)) = self.earliest()
+                if let Some(at) = self.earliest()
                     && at <= now
                 {
-                    self.fire(i);
+                    self.fire();
                     continue;
                 }
-                let until = self.earliest().map(|(_, at)| at);
+                let until = self.earliest();
                 let os = self.os.as_mut().expect("the OS");
                 if until.is_none() && !os.waiting() {
                     break;
@@ -941,10 +945,8 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
                 self.deliver_os(events);
             }
         } else {
-            while self.ready.is_empty()
-                && let Some((i, _)) = self.earliest()
-            {
-                self.fire(i);
+            while self.ready.is_empty() && self.earliest().is_some() {
+                self.fire();
             }
         }
         self.pop_ready()
@@ -960,10 +962,10 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     /// Delivers the OS's events that have come, and fires the timers due, waiting for nothing.
     pub fn tick(&mut self) {
         let now = self.clock();
-        while let Some((i, at)) = self.earliest()
+        while let Some(at) = self.earliest()
             && at <= now
         {
-            self.fire(i);
+            self.fire();
         }
         if let Some(os) = self.os.as_mut() {
             let events = os.poll(Some(Duration::ZERO));
@@ -975,7 +977,7 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     pub fn until_timer(&self) -> Option<Duration> {
         let now = self.clock();
         self.earliest()
-            .map(|(_, at)| Duration::from_nanos((at - now).max(0) as u64))
+            .map(|at| Duration::from_nanos((at - now).max(0) as u64))
     }
 
     /// Whether, with no task ready, the reactor may still make one so: the OS has something

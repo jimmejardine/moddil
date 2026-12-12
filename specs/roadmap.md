@@ -126,8 +126,8 @@ P41's tests). In stages, each a commit with P41's suite green:
    inheritance for an `RwLock`, whose word names no writer.
 6. (A reactor a run, on `mio`, is built: `crates/os` waits in epoll, kqueue or IOCP, and under
    the parallel runtime `crates/rt/src/reactor.rs` brings the events in while tasks run.) Still:
-   one reactor a worker rather than a run; a timer wheel rather than the scheduler's list; a
-   write that waits for the socket in the reactor rather than trying again; io_uring.
+   one reactor a worker rather than a run; a write that waits for the socket in the reactor
+   rather than trying again; io_uring.
 7. (NUMA nodes' cores, from Linux's sysfs and Windows' `GetLogicalProcessorInformationEx`, and an
    executor made for a node placed on its cores, are built: `crates/rt/src/numa.rs`; tested on
    one node only.) Still: node-local allocator arenas.
