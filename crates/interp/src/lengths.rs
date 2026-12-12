@@ -11,6 +11,7 @@
 use std::panic::AssertUnwindSafe;
 
 use moddil_sema::{Item, LengthRequest, Src};
+use salsa::Setter;
 
 use crate::value::Value;
 use crate::{Stop, TrapClass};
@@ -59,7 +60,9 @@ fn round(request: &LengthRequest, out: &mut [Option<Result<i64, String>>]) -> bo
         }
         last_start = Some((f, s));
     }
-    // The others, each as a const item at the end of its file.
+    // The others, each as a const item at the end of its file: added to the program built, as
+    // the compiler's own.
+    let mut probe = crate::tags::build(&files, &request.mods);
     let mut ranges = Vec::new();
     for (k, &(f, s, e)) in request.calls.iter().enumerate() {
         if matches!(out[k], Some(Ok(_))) {
@@ -72,7 +75,12 @@ fn round(request: &LengthRequest, out: &mut [Option<Result<i64, String>>]) -> bo
         text.push_str(&format!("const {}: int = {call};", name(k)));
         ranges.push((k, f, start, text.len() as u32));
     }
-    let probe = crate::tags::build(&files, &request.mods);
+    for (f, file) in files.iter().enumerate() {
+        let source = probe.program.files(&probe.db)[f].source;
+        if *source.text(&probe.db) != file.1 {
+            source.set_text(&mut probe.db).to(file.1.clone());
+        }
+    }
     let (db, program) = (&probe.db, probe.program);
     let errors = moddil_mir::diagnostics(db, program);
     let tree = moddil_sema::item_tree(db, program);

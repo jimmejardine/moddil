@@ -105,7 +105,8 @@ struct ModSection {
 /// A problem reading a project: a manifest that is wrong, or a file that cannot be read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Problem {
-    /// The code: `E0704` (an invalid manifest), `E0705` (a dependency cycle) or `E0232` (C code
+    /// The code: `E0704` (an invalid manifest), `E0705` (a dependency cycle), `E0114` (a
+    /// dependency or a module with a reserved name, `names.reserved.1`) or `E0232` (C code
     /// without the `ffi` capability, `mod.caps.2`).
     pub code: &'static str,
     /// The file it is in, as shown in messages.
@@ -355,6 +356,19 @@ impl Loader {
                         &text,
                         p.range.clone(),
                         format!("`{}` is not a name a path can start with", p.key),
+                    );
+                    continue;
+                }
+                if moddil_syntax::is_reserved(&p.key) {
+                    self.problem(
+                        "E0114",
+                        &manifest,
+                        &text,
+                        p.range.clone(),
+                        format!(
+                            "`{}` is a reserved name: a dependency's name does not start with `__`",
+                            p.key
+                        ),
                     );
                     continue;
                 }
@@ -658,6 +672,16 @@ impl Loader {
                     &text,
                     0..0,
                     format!("`{bad}` is not a name, so this file cannot be a module"),
+                );
+                continue;
+            }
+            if let Some(bad) = module.iter().find(|p| moddil_syntax::is_reserved(p)) {
+                self.problem(
+                    "E0114",
+                    &path,
+                    &text,
+                    0..0,
+                    format!("`{bad}` is a reserved name: a module's name does not start with `__`"),
                 );
                 continue;
             }

@@ -21,6 +21,15 @@ function and a test may share a name.
 in a module have the same name (E0103). An item with the name of one of the prelude's shadows it
 in the module ([Modules](modules.md)).
 
+**names.reserved.1** A name that starts with `__` is reserved to the compiler and the prelude:
+only they declare one. A program that declares one is an error (E0114): an item, a variant, a
+field, a method, a parameter, a type or const parameter, a local, an effect's name in a
+signature, a module (its file or directory) or a dependency. A program may name one the prelude
+declares, such as `__park` (**task.park.1**): they are what the mods the language's libraries are
+made of are built on. `__prelude` and `__deps`, which start the paths of the code the compiler
+writes (at the prelude's module, and at the dependencies of the mod it is written in), are not a
+program's to write (E0114).
+
 **names.type.1** A type name must name a type (E0102). The built-in types are `int` and `bool`
 ([Types](types.md)); the structs and enums the module can name and the prelude's are types too
 (written with a path through modules if need be: `mod::shapes::Point`), as are the type

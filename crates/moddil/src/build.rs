@@ -250,6 +250,7 @@ pub(crate) fn wheel(
         mod_: shim_mod,
         module: Vec::new(),
         exe: false,
+        compiler_from: Some(0),
     });
     let mut mods: Vec<ModInfo> = program.mods(db).clone();
     mods.push(ModInfo {

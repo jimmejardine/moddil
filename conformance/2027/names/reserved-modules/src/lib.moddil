@@ -1,0 +1,5 @@
+// covers: names.reserved.1
+
+pub fn a() -> int {
+    1
+}

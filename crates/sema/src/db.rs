@@ -44,6 +44,10 @@ pub struct ProgramFile {
     pub module: Vec<String>,
     /// Whether it is an executable's main module (`[[exe]] main` in the manifest).
     pub exe: bool,
+    /// Where the text the compiler wrote starts, if it wrote any of the file: shims, or what it
+    /// adds to a program to evaluate a tag or a length in it. The names there are the
+    /// compiler's own (`names.reserved.1`).
+    pub compiler_from: Option<u32>,
 }
 
 /// A mod of a program.
@@ -87,6 +91,7 @@ impl Program {
                 mod_: 0,
                 module: Vec::new(),
                 exe: false,
+                compiler_from: None,
             }],
             vec![ModInfo {
                 name: String::new(),
@@ -110,6 +115,7 @@ impl Program {
                 mod_: f.mod_,
                 module: f.module.clone(),
                 exe: f.exe,
+                compiler_from: None,
             })
             .collect();
         let mods = project

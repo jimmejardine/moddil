@@ -36,6 +36,7 @@ mod items;
 mod lower;
 mod modules;
 mod reflect;
+mod reserved;
 mod resolve;
 mod traits;
 mod ty;
@@ -88,6 +89,12 @@ pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
         );
     }
     if out.is_empty() {
+        for (f, file) in program.files(db).iter().enumerate() {
+            let own = file.compiler_from.unwrap_or(u32::MAX);
+            let found = reserved::reserved_names(db, file.source).iter();
+            let found = found.filter(|d| d.range.start < own);
+            out.extend(found.map(|d| d.clone().in_file(f as u32)));
+        }
         let items = item_tree(db, program);
         out.extend(items.diagnostics.iter().cloned());
         out.extend(effects(db, program).diagnostics.iter().cloned());

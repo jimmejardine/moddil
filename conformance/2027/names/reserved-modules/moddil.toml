@@ -1,0 +1,6 @@
+[mod]
+name = "reserved_modules"
+edition = "2027"
+
+[dependencies]
+__dep = { path = "dep" }                        #~ E0114

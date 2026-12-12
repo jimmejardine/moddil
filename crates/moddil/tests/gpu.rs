@@ -16,6 +16,7 @@ fn program(db: &Database, path: &Path) -> Program {
             mod_: f.mod_,
             module: f.module.clone(),
             exe: f.exe,
+            compiler_from: None,
         })
         .collect();
     let mods = project

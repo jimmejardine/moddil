@@ -40,6 +40,17 @@ pub const PRELUDE_ROOT: &str = "__prelude";
 /// names the items of other mods, whatever the module it is written into declares.
 pub const DEPS_ROOT: &str = "__deps";
 
+/// Whether `name` is reserved to the compiler and the prelude (`names.reserved.1`): only they
+/// declare a name that starts with `__`.
+pub fn is_reserved(name: &str) -> bool {
+    name.starts_with("__")
+}
+
+/// Whether `name` is the first segment of the paths only the code the compiler writes has.
+pub fn is_reserved_root(name: &str) -> bool {
+    [PRELUDE_ROOT, DEPS_ROOT].contains(&name)
+}
+
 /// The result of parsing: the tree, and the errors found on the way.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Parse {

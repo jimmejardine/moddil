@@ -87,6 +87,9 @@ codes! {
     E0112 = "built-in used as a value",
     /// A doc comment's link to code (`[[Account::open]]`) that names nothing.
     E0113 = "unresolved doc link",
+    /// A name that starts with `__` declared in a program, or one of the roots of the paths the
+    /// compiler writes named in one.
+    E0114 = "reserved name",
     /// A type other than the one expected.
     E0201 = "mismatched types",
     /// A call with the wrong number of arguments.

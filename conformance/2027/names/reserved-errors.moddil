@@ -1,0 +1,36 @@
+// covers: names.reserved.1
+
+struct __Hidden {  //~ E0114
+    __field: int,  //~ E0114
+}
+
+enum Shape {
+    __Dot,  //~ E0114
+    Circle(int),
+}
+
+trait __Marker {  //~ E0114
+    fn __method(&self) -> int;  //~ E0114
+}
+
+const __LIMIT: int = 3;  //~ E0114
+
+fn __free<__T>(__param: __T) -> __T {  //~ E0114 E0114 E0114
+    let __local = __param;  //~ E0114
+    __local
+}
+
+fn bound(pair: (int, int)) -> int {
+    let (__a, mut __b) = pair;  //~ E0114 E0114
+    __b += __a;
+    __b
+}
+
+// The roots of the paths the compiler writes.
+fn rooted() -> __prelude::Option<int> {  //~ E0114
+    __prelude::Some(1)  //~ E0114
+}
+
+fn dependency(m: &__deps::core::text::Match) -> int {  //~ E0114
+    m.start
+}

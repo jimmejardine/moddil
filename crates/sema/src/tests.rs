@@ -714,6 +714,7 @@ fn program_codes(
             mod_: *m,
             module: path.iter().map(|s| (*s).to_string()).collect(),
             exe: false,
+            compiler_from: None,
         })
         .collect();
     let pmods = mods

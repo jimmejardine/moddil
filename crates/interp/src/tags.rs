@@ -185,7 +185,8 @@ impl TagEvaluator {
     }
 }
 
-/// The program of `files` and `mods`, and an empty file for the extra module, in mod 0.
+/// The program of `files` and `mods`, and an empty file for the extra module, in mod 0. What
+/// is added to a file's text afterwards is the compiler's.
 pub(crate) fn build(files: &[(String, String, u32, Vec<String>)], mods: &[ModInfo]) -> Probe {
     let db = Database::default();
     let mut list: Vec<ProgramFile> = files
@@ -195,6 +196,7 @@ pub(crate) fn build(files: &[(String, String, u32, Vec<String>)], mods: &[ModInf
             mod_: *mod_,
             module: module.clone(),
             exe: false,
+            compiler_from: Some(text.len() as u32),
         })
         .collect();
     let file = SourceFile::new(&db, format!("<{PROBE_MODULE}>"), String::new());
@@ -203,6 +205,7 @@ pub(crate) fn build(files: &[(String, String, u32, Vec<String>)], mods: &[ModInf
         mod_: 0,
         module: vec![PROBE_MODULE.to_string()],
         exe: false,
+        compiler_from: Some(0),
     });
     let program = Program::new(&db, list, mods.to_vec());
     Probe { db, program, file }
