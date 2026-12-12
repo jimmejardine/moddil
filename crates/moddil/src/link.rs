@@ -7,8 +7,9 @@
 //!   `name.debug`, which the executable names (`.gnu_debuglink`); on macOS, `dsymutil` gathers
 //!   them into `name.dSYM` where it is installed.
 //!
-//! The program's object file is on disk while its link runs, and no longer ([`Object`]); nothing
-//! else beside the output is written but what the build makes.
+//! The program's object file is on disk while its link runs, and no longer ([`Object`]), as is
+//! the directory `ar` makes a static library in ([`Staging`]); nothing else beside the output is
+//! written but what the build makes.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -128,9 +129,9 @@ pub(crate) fn link_extension(
 
 /// Merges `object` (a library's, `moddil build --lib --static`) with the runtime and the mods' C
 /// code into the static library `name.lib` (Windows) or `libname.a` in `dir`, with `lib.exe`,
-/// macOS's `libtool`, or an `ar` script; the archiver replaces the library that is there. Its
-/// path, and the arguments a C program's link needs beside it: the system libraries the runtime
-/// and the C code use.
+/// macOS's `libtool`, or `ar`; the archiver replaces the library that is there. Its path, and
+/// the arguments a C program's link needs beside it: the system libraries the runtime and the C
+/// code use.
 pub(crate) fn archive_library(
     object: &[u8],
     dir: &Path,
@@ -139,15 +140,18 @@ pub(crate) fn archive_library(
 ) -> Result<(PathBuf, Vec<String>), String> {
     let lib = library()?;
     let out = dir.join(static_library_name(name));
-    let obj = Object::beside(&out, object)?;
     let inputs: Vec<&Path> = std::iter::once(lib.as_path())
         .chain(
             c.iter()
                 .flat_map(|b| b.static_libs.iter().map(PathBuf::as_path)),
         )
         .collect();
-    let (cmd, script) = archiver(&out, obj.path(), &inputs)?;
-    captured(cmd, script.as_bytes(), "the archiver")?;
+    if cfg!(windows) || cfg!(target_os = "macos") {
+        let obj = Object::beside(&out, object)?;
+        captured(archiver(&out, obj.path(), &inputs)?, &[], "the archiver")?;
+    } else {
+        ar(object, &out, &inputs)?;
+    }
     let mut args = system_lib_args();
     for b in c {
         args.extend(b.libs.iter().map(|l| lib_arg(l)));
@@ -155,31 +159,107 @@ pub(crate) fn archive_library(
     Ok((out, args))
 }
 
-/// The platform's archiver's command over `obj` and the static libraries `inputs`, into `out`,
-/// and what it reads from its standard input: nothing, but for `ar`, its script.
-fn archiver(out: &Path, obj: &Path, inputs: &[&Path]) -> Result<(Command, String), String> {
+/// The command of the archiver that takes its inputs as arguments, over `obj` and the static
+/// libraries `inputs`, into `out`: `lib.exe` on Windows, `libtool` elsewhere (macOS's).
+fn archiver(out: &Path, obj: &Path, inputs: &[&Path]) -> Result<Command, String> {
     let mut cmd;
-    let mut script = String::new();
     if cfg!(windows) {
         cmd = msvc_tool("lib.exe", "lib.exe")?.to_command();
         cmd.arg("/NOLOGO")
             .arg(format!("/OUT:{}", out.display()))
             .arg(obj)
             .args(inputs);
-    } else if cfg!(target_os = "macos") {
+    } else {
         cmd = Command::new("libtool");
         cmd.arg("-static").arg("-o").arg(out).arg(obj).args(inputs);
-    } else {
-        // GNU `ar`'s MRI script: the object, and each archive's members.
-        cmd = tool("AR", "ar");
-        cmd.arg("-M");
-        script = format!("create {}\naddmod {}\n", out.display(), obj.display());
-        for i in inputs {
-            script.push_str(&format!("addlib {}\n", i.display()));
-        }
-        script.push_str("save\nend\n");
     }
-    Ok((cmd, script))
+    Ok(cmd)
+}
+
+/// Merges `object` and the static libraries `inputs` into `out` with `ar` (GNU's, or LLVM's).
+/// It adds an archive's members only by an MRI script, whose paths are bare words: a space ends
+/// one, older ones end at a `+` too, and nothing quotes either. So the archive is made in a
+/// [`Staging`] directory, where every file has a name a script can hold, and moved to `out`.
+fn ar(object: &[u8], out: &Path, inputs: &[&Path]) -> Result<(), String> {
+    let staging = Staging::beside(out)?;
+    let dir = staging.path();
+    let wrote = |at: PathBuf, r: std::io::Result<()>| {
+        r.map_err(|e| format!("writing {}: {e}", at.display()))
+    };
+    let at = dir.join(STAGED_OBJECT);
+    wrote(at.clone(), std::fs::write(&at, object))?;
+    for (k, input) in inputs.iter().enumerate() {
+        let at = dir.join(staged_input(k));
+        let to = std::path::absolute(input);
+        wrote(at.clone(), to.and_then(|to| link_to(&to, &at)))?;
+    }
+    let mut cmd = tool("AR", "ar");
+    cmd.arg("-M").current_dir(dir);
+    captured(cmd, ar_script(inputs.len()).as_bytes(), "the archiver")?;
+    wrote(
+        out.to_path_buf(),
+        std::fs::rename(dir.join(STAGED_ARCHIVE), out),
+    )
+}
+
+/// The object file's name in a [`Staging`] directory, and so its member's in the archive.
+const STAGED_OBJECT: &str = "moddil.o";
+
+/// The archive's name in a [`Staging`] directory.
+const STAGED_ARCHIVE: &str = "out.a";
+
+/// The name of the link to static library `k` of the inputs in a [`Staging`] directory.
+fn staged_input(k: usize) -> String {
+    format!("{k}.a")
+}
+
+/// `ar`'s MRI script, run in a [`Staging`] directory: the object, and each member of the `inputs`
+/// static libraries, into the archive.
+fn ar_script(inputs: usize) -> String {
+    let mut script = format!("create {STAGED_ARCHIVE}\naddmod {STAGED_OBJECT}\n");
+    for k in 0..inputs {
+        script.push_str(&format!("addlib {}\n", staged_input(k)));
+    }
+    script.push_str("save\nend\n");
+    script
+}
+
+/// Makes `at` a link to the file `to`.
+fn link_to(to: &Path, at: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    return std::os::unix::fs::symlink(to, at);
+    #[cfg(windows)]
+    return std::os::windows::fs::symlink_file(to, at);
+}
+
+/// A directory of `ar`'s, on disk while it runs: removed with what is in it when dropped,
+/// however the archiver ends.
+struct Staging(PathBuf);
+
+impl Staging {
+    /// Makes the directory beside `out`, the archive, as a new one: `out`'s name and the first
+    /// `.N.ar` nothing there has, so it is never a directory of the user's.
+    fn beside(out: &Path) -> Result<Self, String> {
+        let mut n = 0u32;
+        loop {
+            let at = out.with_added_extension(format!("{n}.ar"));
+            match std::fs::create_dir(&at) {
+                Ok(()) => return Ok(Self(at)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+                Err(e) => return Err(format!("writing {}: {e}", at.display())),
+            }
+        }
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Staging {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// A shared library's link ([`link_shared`]).
@@ -540,6 +620,24 @@ fn linker(obj: &Path, lib: &Path, out: &Path) -> Result<Command, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `ar`'s script names only the staged files, by names with nothing a script ends a path
+    /// at: where the library is built, and where its inputs are, is not in it.
+    #[test]
+    fn ars_script_names_only_staged_files() {
+        let script = ar_script(2);
+        assert_eq!(
+            script,
+            "create out.a\naddmod moddil.o\naddlib 0.a\naddlib 1.a\nsave\nend\n"
+        );
+        for line in script.lines() {
+            let path = line.split_once(' ').map_or("", |(_, path)| path);
+            assert!(
+                path.chars().all(|c| c.is_ascii_alphanumeric() || c == '.'),
+                "{line}"
+            );
+        }
+    }
 
     /// A tool that prints as it reads, more of both than a pipe holds, is run to its end:
     /// writing all its input before reading any of its output would wait for ever.

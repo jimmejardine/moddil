@@ -449,7 +449,7 @@ fn a_release_build_runs_and_splits_its_line_tables() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     if stderr.contains("the runtime library")
         || stderr.contains("link.exe")
-        || stderr.contains("rust-lld")
+        || stderr.contains("rust-lld is not in")
     {
         eprintln!("skipped: {stderr}");
         return;

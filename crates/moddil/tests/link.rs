@@ -103,6 +103,12 @@ fn skipped(stderr: &str) -> bool {
     skip
 }
 
+/// Whether the release build that printed `stderr` could not be tried: the Rust toolchain has no
+/// `rust-lld`. Not a `rustc` that failed, which names `rust-lld` too.
+fn no_rust_lld(stderr: &str) -> bool {
+    stderr.contains("rust-lld is not in")
+}
+
 /// A link whose tool does not start leaves the directory as it was: no object file, and the
 /// files that were there, the last build's library among them, as they were.
 #[test]
@@ -204,7 +210,7 @@ fn a_link_leaves_the_files_beside_its_output() {
         if skipped(&stderr) {
             return;
         }
-        if kind == "release" && (stderr.contains("link.exe") || stderr.contains("rust-lld")) {
+        if kind == "release" && (stderr.contains("link.exe") || no_rust_lld(&stderr)) {
             eprintln!("skipped: {stderr}");
             continue;
         }
@@ -231,6 +237,31 @@ fn a_link_leaves_the_files_beside_its_output() {
             );
         }
     }
+}
+
+/// A static library is built where the path holds a space and a `+`, which `ar`'s script cannot
+/// name: the library alone is left beside its header and what its link needs.
+#[test]
+fn a_static_library_is_built_at_a_path_with_a_space_and_a_plus() {
+    runtime::ensure();
+    let dir = fresh("a static+library");
+    let out = dir.join("out +");
+    let built = Command::new(env!("CARGO_BIN_EXE_moddil"))
+        .args(["build", "--lib", "--static"])
+        .arg(library(&dir))
+        .arg("-o")
+        .arg(&out)
+        .output()
+        .expect("moddil runs");
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    if skipped(&stderr) {
+        return;
+    }
+    assert!(built.status.success(), "{stderr}");
+    let archive = if cfg!(windows) { "odd.lib" } else { "libodd.a" };
+    let mut expected = [archive, "odd.h", "odd.link"];
+    expected.sort_unstable();
+    assert_eq!(names(&out), expected);
 }
 
 /// A release build of `app.moddil` in `dir`, with `rustc` as the `RUSTC` in the environment:
