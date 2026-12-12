@@ -712,6 +712,17 @@ mod tests {
     }
 
     #[test]
+    fn a_run_after_a_parallel_one_is_not_parallel() {
+        begin_run();
+        set_workers(Some(2));
+        assert_eq!(run::parallel(), 1);
+        end_run();
+        begin_run();
+        assert_eq!(run::parallel(), 0);
+        end_run();
+    }
+
+    #[test]
     fn counts_frames() {
         take();
         for _ in 1..MAX_DEPTH {

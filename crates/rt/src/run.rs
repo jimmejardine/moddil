@@ -82,6 +82,8 @@ pub(crate) struct Ctx {
     pub(crate) turn: Condvar,
     /// The values each task is to drop when it next resumes (`__drop_in`).
     pub(crate) deferred: crate::deferred::Deferred,
+    /// Whether the run's tasks run in parallel.
+    pub(crate) parallel: AtomicBool,
 }
 
 impl Ctx {
@@ -351,6 +353,7 @@ fn new_ctx() -> Arc<Ctx> {
         live: AtomicI64::new(0),
         ranges: crate::allocs::Ranges::default(),
         deferred: crate::deferred::Deferred::default(),
+        parallel: AtomicBool::new(false),
     })
 }
 
@@ -450,8 +453,10 @@ pub(crate) extern "C" fn safe_point() {
         baton::abandon();
         return;
     }
-    // A task that has had its slice gives its turn to a ready one, and queues behind it.
-    if !over || !s.sched.has_ready() {
+    // A task that has had its slice gives its turn to a ready one, and queues behind it: under
+    // the parallel runtime alone. The word is the process's, and the deterministic runtime's
+    // tasks give way only where they suspend, whatever other runs set it for.
+    if !over || s.turns.slots() == 1 || !s.sched.has_ready() {
         return;
     }
     let me = me();
@@ -511,15 +516,17 @@ fn start_preempting() {
     });
 }
 
-/// Whether the parallel runtime runs this process's tasks.
-static PARALLEL: AtomicBool = AtomicBool::new(false);
+/// Whether the parallel runtime has run tasks of this process: from then on [`RUNNING`], the
+/// process's one word, holds no task's number. Whether a run's tasks run in parallel is the
+/// run's own ([`Ctx`]'s `parallel`).
+static ANY_PARALLEL: AtomicBool = AtomicBool::new(false);
 
 /// What [`RUNNING`] holds under the parallel runtime: no task's number.
 pub const NO_TASK: i64 = -2;
 
 /// Records that task `t` is running now: under the deterministic runtime, the one task that is.
 pub(crate) fn running(t: usize) {
-    if !PARALLEL.load(Ordering::Relaxed) {
+    if !ANY_PARALLEL.load(Ordering::Relaxed) {
         RUNNING.store(t as i64, Ordering::Relaxed);
     }
 }
@@ -1072,12 +1079,12 @@ pub(crate) extern "C" fn install_runtime(seed: i64, workers: i64) {
 
 /// Runs the run's tasks in parallel from now on, up to `workers` at once (by default, one a
 /// core): the parallel runtime (`task.runtime.1`). The running task's number is then not one
-/// word of the process: compiled code, finding no task's number there, counts every `Rc`
-/// atomically.
+/// word of the process: compiled code, finding no task's number there, asks for its thread's.
 pub fn set_workers(workers: Option<usize>) {
     let n = workers.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, usize::from));
-    PARALLEL.store(true, Ordering::Relaxed);
+    ANY_PARALLEL.store(true, Ordering::Relaxed);
     RUNNING.store(NO_TASK, Ordering::Relaxed);
+    ctx().parallel.store(true, Ordering::Relaxed);
     with(|s| s.turns.set_slots(n.max(2)));
     start_preempting();
     start_reactor();
@@ -1086,7 +1093,11 @@ pub fn set_workers(workers: Option<usize>) {
 /// Whether the run's tasks run in parallel (`__parallel`).
 #[unsafe(export_name = "moddil_rt_parallel")]
 pub(crate) extern "C" fn parallel() -> u8 {
-    u8::from(PARALLEL.load(Ordering::Relaxed))
+    u8::from(CTX.with(|c| {
+        c.borrow()
+            .as_ref()
+            .is_some_and(|c| c.parallel.load(Ordering::Relaxed))
+    }))
 }
 
 /// Runs the tasks of the run on this thread in the order seed `seed` picks (`moddil test
@@ -1108,7 +1119,7 @@ pub extern "C" fn task_id() -> i64 {
 #[unsafe(export_name = "moddil_rt_drop_in")]
 pub extern "C" fn drop_in(owner: i64, v: *mut u8, n: u64, drop: Option<DropFn>) -> u8 {
     let Some(d) = drop else { return 0 };
-    if PARALLEL.load(Ordering::Relaxed)
+    if parallel() != 0
         && let Ok(owner) = usize::try_from(owner)
         && owner != me()
         && ctx().deferred.queue(owner, v, n, d)
