@@ -103,15 +103,16 @@ pub(crate) fn compile_in<'db>(
 /// exports `moddil_entry` and `moddil_drop_result` (as the JIT's), `moddil_exit_code` (the
 /// process's exit code for `main`'s result), and the tables a trap is reported from:
 /// `moddil_site_count`, `moddil_sites` (eight words a site: its kind, whether it is tracked, its
-/// class's and its file's text in `moddil_strings`, and its line and column). With `lines`, its
-/// functions' line tables too ([`crate::dwarf`]).
+/// class's and its file's text in `moddil_strings`, and its line and column). In a release build,
+/// its functions' line tables too ([`crate::dwarf`]); and `moddil_run_options`, two words: whether
+/// its tasks run under the parallel runtime, and how many workers it has (0 for one a core).
 pub(crate) fn compile_object(
     db: &dyn Db,
     program: Program,
     item: Item,
-    lines: bool,
-    threads: Threads,
+    how: crate::Build,
 ) -> Result<Vec<u8>, String> {
+    let (lines, threads) = (how.release, how.threads);
     let builder = cranelift_object::ObjectBuilder::new(
         isa(true)?,
         "moddil",
@@ -130,6 +131,7 @@ pub(crate) fn compile_object(
     let files = files_of(db, program);
     c.exit_code(&b.entries[0].ret)?;
     c.site_tables(&files)?;
+    c.run_options(how.parallel, how.workers)?;
     let fns = c.lines.take().unwrap_or_default();
     let places = std::mem::take(&mut c.places);
     let mut product = c.module.finish();
@@ -319,11 +321,28 @@ impl<M: Target> Compiler<'_, M> {
             }
         }
         let count = (self.sites.len() as u64).to_le_bytes().to_vec();
-        for (name, bytes) in [
+        self.export_bytes([
             ("moddil_site_count", count),
             ("moddil_sites", table),
             ("moddil_strings", strings),
-        ] {
+        ])
+    }
+
+    /// `moddil_run_options`: whether a built `main`'s tasks run under the parallel runtime, and
+    /// its workers (0 for one a core).
+    pub(crate) fn run_options(
+        &mut self,
+        parallel: bool,
+        workers: Option<usize>,
+    ) -> Result<(), String> {
+        let mut words = u64::from(parallel).to_le_bytes().to_vec();
+        words.extend_from_slice(&(workers.unwrap_or(0) as u64).to_le_bytes());
+        self.export_bytes([("moddil_run_options", words)])
+    }
+
+    /// Exports each of `data`'s bytes under its name, aligned to 8, with a 0 after.
+    fn export_bytes<const N: usize>(&mut self, data: [(&str, Vec<u8>); N]) -> Result<(), String> {
+        for (name, bytes) in data {
             let id = self
                 .module
                 .declare_data(name, Linkage::Export, false, false)

@@ -202,12 +202,17 @@ pub(crate) fn executable(
     path: &Path,
     output: Option<&Path>,
     release: bool,
-    threads: moddil_native::Threads,
+    options: &moddil_native::Options,
     c: &[moddil_ffi::Built],
 ) -> Result<(), String> {
     let (db, program, name) = (&checked.db, checked.program, &checked.name);
     let main = checked.main_fn()?;
-    let how = moddil_native::Build { release, threads };
+    let how = moddil_native::Build {
+        release,
+        threads: options.threads,
+        parallel: options.parallel,
+        workers: options.workers,
+    };
     let built = moddil_native::build_object(db, program, main, how);
     let object = native_object(name, built)?;
     let out = output.map_or_else(

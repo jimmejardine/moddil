@@ -818,6 +818,52 @@ fn the_manifest_chooses_the_runtime_and_threads() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("E0704"));
 }
 
+/// A built executable runs on the runtime its manifest's `[[exe]]` says, with its `cores`.
+#[test]
+fn a_built_program_runs_on_the_manifests_runtime() {
+    runtime::ensure();
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-built-exe");
+    std::fs::create_dir_all(dir.join("src")).expect("a directory");
+    std::fs::write(
+        dir.join("src/main.moddil"),
+        "fn main() -> bool { __parallel() }\n",
+    )
+    .expect("written");
+    let exe = dir
+        .join("main")
+        .with_extension(std::env::consts::EXE_EXTENSION);
+    let build = |exe_lines: &str| {
+        let text = format!(
+            "[mod]\nname = \"exe\"\nedition = \"2027\"\n\n[[exe]]\nmain = \"src/main.moddil\"\n{exe_lines}\n"
+        );
+        std::fs::write(dir.join("moddil.toml"), text).expect("written");
+        Command::new(env!("CARGO_BIN_EXE_moddil"))
+            .arg("build")
+            .arg(&dir)
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .expect("moddil runs")
+    };
+    let ran = |built: Output| {
+        let stderr = String::from_utf8_lossy(&built.stderr);
+        if stderr.contains("the runtime library") || stderr.contains("link.exe") {
+            eprintln!("skipped: {stderr}");
+            return None;
+        }
+        assert!(built.status.success(), "{stderr}");
+        let out = Command::new(&exe).output().expect("the built program runs");
+        Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    };
+    let Some(parallel) = ran(build("runtime = \"parallel\"\ncores = 3")) else {
+        return;
+    };
+    assert_eq!(parallel, "true");
+    assert_eq!(ran(build("cores = 3")).as_deref(), Some("false"));
+    let refused = build("runtime = \"parallel\"\nthreads = \"one\"");
+    assert!(!refused.status.success());
+}
+
 #[test]
 fn doc_writes_a_page_for_each_module() {
     let path = file(

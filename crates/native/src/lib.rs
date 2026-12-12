@@ -81,6 +81,11 @@ pub struct Build {
     pub release: bool,
     /// How many threads its code may run on.
     pub threads: Threads,
+    /// Whether its tasks run under the parallel runtime when its `main` installs none
+    /// (`[[exe]] runtime`).
+    pub parallel: bool,
+    /// How many workers the parallel runtime has (`[[exe]] cores`): by default, one a core.
+    pub workers: Option<usize>,
 }
 
 /// Runs test `index` of `program` natively, with `options`: its observed values, and how it
@@ -196,8 +201,7 @@ pub fn build_object(
     index: u32,
     how: Build,
 ) -> Result<Vec<u8>, Native> {
-    lower::compile_object(db, program, Item::Fn(index), how.release, how.threads)
-        .map_err(Native::Unsupported)
+    lower::compile_object(db, program, Item::Fn(index), how).map_err(Native::Unsupported)
 }
 
 /// Compiles the `#[export]` functions `exports` of `program` (`ffi.export.1`) into an object

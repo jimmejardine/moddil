@@ -343,7 +343,14 @@ fn command(command: Command) -> Result<ExitCode, String> {
             threads,
         } => {
             let checked = Checked::new(&file)?;
-            let threads = options(None, threads, &checked)?.threads;
+            // The manifest's `runtime` and `cores` too: what the executable runs on.
+            let options = options(None, threads, &checked)?;
+            if options.parallel && options.threads == Threads::One && !wasm {
+                return Err(
+                    "the parallel runtime runs native code built for many threads: not with                      `--threads one`"
+                        .to_string(),
+                );
+            }
             let output = output.as_deref();
             if wasm {
                 checked.runs_as_wasm()?;
@@ -355,7 +362,7 @@ fn command(command: Command) -> Result<ExitCode, String> {
                 } else if wheel {
                     build::wheel(&checked, output, &c)?;
                 } else {
-                    build::executable(&checked, &file, output, release, threads, &c)?;
+                    build::executable(&checked, &file, output, release, &options, &c)?;
                 }
             }
             Ok(ExitCode::SUCCESS)

@@ -219,7 +219,7 @@ root = "src/lib.moddil"            # the default, if the file exists
 [[exe]]
 name = "matcher-server"
 main = "src/bin/server.moddil"     # a module of the mod's tree
-runtime = "parallel"               # its tasks' runtime under `moddil run` and `test` (or "sim")
+runtime = "parallel"               # its tasks' runtime, run, tested or built (or "sim")
 cores = 8                          # the parallel runtime's workers (one a core, if not given)
 
 [dependencies]

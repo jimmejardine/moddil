@@ -117,9 +117,9 @@ P41's tests). In stages, each a commit with P41's suite green:
    0.3-0.7 µs under `sim`.
 5. (Each executor's own workers are built, `crates/rt/src/executors.rs`: pinned to its cores,
    with the OS's priority, idle pools lending theirs; `[[exe]] cores` sets the default
-   executor's under `moddil run` and `test`; a `#[blocking]` C function's calls move to the
-   run's executor for blocking calls, whose threads start as they are needed.) Still: `[[exe]]
-   cores` in a built executable, which takes nothing from the manifest yet; a `blocking(&cpus)`
+   executor's, run, tested or built; a `#[blocking]` C function's calls move to the
+   run's executor for blocking calls, whose threads start as they are needed.) Still: a
+   `blocking(&cpus)`
    executor the program makes, for tasks spawned onto it, still starts all its threads at once;
    the OS priority a `Mutex`'s holder runs at, which stays its executor's while a more urgent
    task is parked on it (the scheduler's pick of the next task is lent it already); and

@@ -23,6 +23,9 @@ unsafe extern "C" {
     static moddil_strings: [u8; 0];
     /// The size of `main`'s result.
     static moddil_result_size: u64;
+    /// Whether `main`'s tasks run under the parallel runtime, and its workers (0 for one a
+    /// core): the manifest's `[[exe]] runtime` and `cores`.
+    static moddil_run_options: [u64; 2];
     /// How to show `main`'s result, if it is shown: a table's length (0 if it is not shown),
     /// the result's index in it, then the table (`moddil_show::Types`).
     static moddil_result_types: [u64; 1];
@@ -95,6 +98,15 @@ pub extern "C" fn main(_argc: i32, _argv: *const *const u8) -> i32 {
     moddil_rt::begin_run();
     // The OS, with the program's arguments after its name (`os.1`).
     moddil_rt::set_os(std::env::args().skip(1).collect());
+    // SAFETY: the object defines the options.
+    let [parallel, workers] = unsafe { moddil_run_options };
+    let workers = usize::try_from(workers).ok().filter(|&n| n > 0);
+    if let Some(n) = workers {
+        moddil_rt::set_cores(n);
+    }
+    if parallel != 0 {
+        moddil_rt::set_workers(workers);
+    }
     moddil_rt::set_trap_text(trapped);
     // Room for `main`'s result, aligned for any field, and for an error (`main` cannot fail).
     // SAFETY: the object defines the result's size.
