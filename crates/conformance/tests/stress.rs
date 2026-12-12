@@ -309,7 +309,14 @@ fn every_order_of_a_task_tree_gives_its_value() {
     let seeds = count("MODDIL_STRESS_SEEDS", 300);
     let (file, texts, values) = trees(count("MODDIL_STRESS_TREES", 12));
     // The default trees have each kind of step.
-    for kind in ["yield_now", ".share()", "isolate: true", "select {", ".join()", ".recv()"] {
+    for kind in [
+        "yield_now",
+        ".share()",
+        "isolate: true",
+        "select {",
+        ".join()",
+        ".recv()",
+    ] {
         assert!(
             count("MODDIL_STRESS_TREES", 12) < 12 || file.contains(kind),
             "no tree has a `{kind}`"
