@@ -2,12 +2,12 @@
 //! step for step, under `loom` or `shuttle` (`ci.py loom`): the protocol between an allocation's
 //! owner task, which counts plainly, and the others, which count atomically and hand it the
 //! allocation when they take the shared count below 0 (`__drop_in`, [`crate::deferred`]). In
-//! every order the tasks may run in, the value must be dropped once and the allocation freed once.
-//! A change to the prelude's counting is made here too.
+//! every order the tasks may run in, the value must be dropped, or taken by `try_unwrap`, once,
+//! and the allocation freed once. A change to the prelude's counting is made here too.
 //!
 //! The model is of the parallel runtime: tasks run at once, so no task rebiases when it shares
-//! (`rc.task.2`), only when it is moved an owner (`__rc_claim`). The owner's count is a plain field in Moddil; here a relaxed atomic, which `loom` reads in
-//! every order the machine may.
+//! (`rc.task.2`), only when it is moved an owner (`__rc_claim`). The owner's count is a plain
+//! field in Moddil; here a relaxed atomic, which `loom` reads in every order the machine may.
 
 use std::collections::HashMap;
 use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed};
@@ -24,7 +24,7 @@ struct RcBox {
     shared: AtomicI64,
     weak: AtomicI64,
     alive: AtomicBool,
-    /// How many times its value was dropped, and its allocation freed.
+    /// How many times its value was dropped or taken, and its allocation freed.
     dropped: AtomicUsize,
     freed: AtomicUsize,
 }
@@ -226,6 +226,52 @@ impl World {
         }
     }
 
+    /// `Rc::try_unwrap` of an owner, in task `me`: whether it took the value. If it did not, the
+    /// owner is still the caller's.
+    fn try_unwrap(&self, me: i64) -> bool {
+        let b = &self.b;
+        self.live();
+        let v = b.shared.load(Acquire);
+        if b.owner.load(Relaxed) == me {
+            let c = b.count.load(Relaxed);
+            if c + (v >> 2) != 1 {
+                return false;
+            }
+            b.count.store(0, Relaxed);
+            b.owner.store(-1, Relaxed);
+            b.shared.fetch_add(c * 4 + MERGED, AcqRel);
+        } else if v & MERGED == 0 {
+            if v != 0 || b.count.load(Relaxed) != 1 {
+                return false;
+            }
+            if b.shared
+                .compare_exchange(0, 4 + MERGED, AcqRel, AcqRel)
+                .is_err()
+            {
+                return false;
+            }
+            b.count.store(0, Relaxed);
+            b.owner.store(-1, Relaxed);
+        }
+        let v = b.shared.load(Acquire);
+        if v >> 2 != 1 || b.shared.compare_exchange(v, v - 4, AcqRel, AcqRel).is_err() {
+            return false;
+        }
+        assert!(b.alive.swap(false, AcqRel), "the value taken once dropped");
+        b.dropped.fetch_add(1, AcqRel);
+        if v & QUEUED == 0 {
+            self.release();
+        }
+        true
+    }
+
+    /// `Rc::try_unwrap` of an owner in task `me`, which drops the owner if it gives it back.
+    fn unwrap_or_drop(&self, me: i64) {
+        if !self.try_unwrap(me) {
+            self.drop_owner(me);
+        }
+    }
+
     /// `rc_dispose_unless`.
     fn dispose_unless(&self, queued: bool) {
         let b = &self.b;
@@ -379,6 +425,111 @@ mod model {
         t1.join().unwrap();
         t2.join().unwrap();
         w.check();
+    }
+
+    /// Task 0 makes the value and moves an owner to task 1, which unwraps it while task 0 shares
+    /// its own and lets go of both: task 1 takes the value only once task 0 has no owner left.
+    fn an_unwrap_races_the_owners_share_and_drops() {
+        let w = World::new(2, 0, 2);
+        let w1 = w.clone();
+        let t1 = thread::spawn(move || {
+            w1.unwrap_or_drop(1);
+            w1.end(1);
+        });
+        w.share(0);
+        w.drop_owner(0);
+        w.drop_owner(0);
+        w.end(0);
+        t1.join().unwrap();
+        w.check();
+    }
+
+    /// Task 0, the owner, unwraps its own while task 1, moved the other, shares that and lets go
+    /// of both (queuing a merge to task 0, or merging).
+    fn the_owner_unwraps_while_another_shares_and_drops() {
+        let w = World::new(2, 0, 2);
+        let w1 = w.clone();
+        let t1 = thread::spawn(move || {
+            w1.share(1);
+            w1.drop_owner(1);
+            w1.drop_owner(1);
+            w1.end(1);
+        });
+        w.unwrap_or_drop(0);
+        w.drain(0);
+        w.end(0);
+        t1.join().unwrap();
+        w.check();
+    }
+
+    /// Task 0 moves an owner to each of tasks 1 and 2: task 2 shares its own and lets go of both
+    /// while task 1 unwraps.
+    fn an_unwrap_races_another_tasks_share() {
+        let w = World::new(2, 0, 3);
+        let (w1, w2) = (w.clone(), w.clone());
+        let t1 = thread::spawn(move || {
+            w1.unwrap_or_drop(1);
+            w1.end(1);
+        });
+        let t2 = thread::spawn(move || {
+            w2.share(2);
+            w2.drop_owner(2);
+            w2.drop_owner(2);
+            w2.end(2);
+        });
+        w.end(0);
+        t1.join().unwrap();
+        t2.join().unwrap();
+        w.check();
+    }
+
+    /// Task 0 moves its only owner to task 1, which unwraps it while a weak handle in task 2
+    /// upgrades: one of them has the owner, never both.
+    fn an_unwrap_races_an_upgrade() {
+        let w = World::new(1, 1, 3);
+        let (w1, w2) = (w.clone(), w.clone());
+        let t1 = thread::spawn(move || {
+            w1.unwrap_or_drop(1);
+            w1.end(1);
+        });
+        let t2 = thread::spawn(move || {
+            if w2.upgrade() {
+                w2.drop_owner(2);
+            }
+            w2.release();
+            w2.end(2);
+        });
+        w.end(0);
+        t1.join().unwrap();
+        t2.join().unwrap();
+        w.check();
+    }
+
+    /// An owner that is the only one, by either count, is unwrapped: by the task the counts are
+    /// biased to, and by another.
+    #[test]
+    fn the_only_owner_is_unwrapped() {
+        crate::sync::check(1, || {
+            let w = World::new(1, 0, 1);
+            assert!(w.try_unwrap(0));
+            w.end(0);
+            w.check();
+        });
+        crate::sync::check(1, || {
+            let w = World::new(1, 0, 2);
+            assert!(w.try_unwrap(1));
+            w.end(0);
+            w.end(1);
+            w.check();
+        });
+    }
+
+    #[test]
+    fn an_unwrap_takes_the_value_once() {
+        crate::sync::check(3, an_unwrap_races_the_owners_share_and_drops);
+        crate::sync::check(3, the_owner_unwraps_while_another_shares_and_drops);
+        crate::sync::check(2, an_unwrap_races_another_tasks_share);
+        crate::sync::check(2, an_unwrap_races_an_upgrade);
     }
 
     #[test]
