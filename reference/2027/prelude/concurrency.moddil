@@ -38,6 +38,13 @@ impl Executor {
         Executor { id: __executor_of_task() }
     }
 
+    // How many of its tasks run at once: under the parallel runtime its threads (the default
+    // executor's one a core, or as many as the run was given), and one under the deterministic
+    // runtime (`task.executor.1`).
+    fn workers(&self) -> int {
+        __executor_workers(self.id)
+    }
+
     // A new executor: what `moddil/runtime`'s constructors make, of kind `kind` (0 a pool, 1
     // pinned, 2 for blocking calls, 3 affine) on cores `cores` of NUMA node `node` (-1 for any),
     // with priority `priority` (0 low to 3 real-time), busy-polling or not, for up to `threads`
@@ -49,6 +56,9 @@ impl Executor {
 
 #[intrinsic]
 fn __executor_of_task() -> int;
+
+#[intrinsic]
+fn __executor_workers(e: int) -> int;
 
 #[intrinsic]
 fn __executor_new(kind: int, first: int, end: int, node: int, priority: int, busy_poll: bool, threads: int) -> int;

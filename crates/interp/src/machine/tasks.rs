@@ -176,6 +176,8 @@ impl Machine<'_> {
                 let e = self.sched.executor(me);
                 return self.deliver(ret, Ok(Value::Int(e)));
             }
+            // One task at a time, on any executor.
+            TaskOp::ExecutorWorkers => return self.deliver(ret, Ok(Value::Int(1))),
             TaskOp::ExecutorNew => {
                 let w = |i: usize| values[i].as_int();
                 let e = self.sched.new_executor(crate::sched::Executor {

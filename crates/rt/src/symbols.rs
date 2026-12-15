@@ -11,13 +11,14 @@ use crate::hash::hash_seed;
 use crate::host::{convert, log, text, trapped};
 use crate::run::{
     TaskSpec, call_begin, call_end, callback_trapped, channel, clone_sender, detach, drop_in,
-    drop_receiver, drop_sender, executor_new, executor_of_task, export_begin, export_trapped,
-    gpu_dispatch, gpu_frame, gpu_show, install_runtime, join, join_now, os_arg_copy, os_arg_count,
-    os_arg_len, os_channel, os_close, os_connect, os_dir_list, os_file_close, os_file_open,
-    os_file_path, os_file_read, os_file_rename, os_file_write, os_listen, os_random, os_send,
-    os_take, os_task_tree_copy, os_task_tree_len, os_wall_clock, os_web_crypto, os_write_stderr,
-    parallel, park, recv, recv_now, safe_point, scope_open, scope_run, select, send, send_now,
-    spawn, stop, stop_requested, task_id, timer, unpark, yield_now,
+    drop_receiver, drop_sender, executor_new, executor_of_task, executor_workers, export_begin,
+    export_trapped, gpu_dispatch, gpu_frame, gpu_show, install_runtime, join, join_now,
+    os_arg_copy, os_arg_count, os_arg_len, os_channel, os_close, os_connect, os_dir_list,
+    os_file_close, os_file_open, os_file_path, os_file_read, os_file_rename, os_file_write,
+    os_listen, os_random, os_send, os_take, os_task_tree_copy, os_task_tree_len, os_wall_clock,
+    os_web_crypto, os_write_stderr, parallel, park, recv, recv_now, safe_point, scope_open,
+    scope_run, select, send, send_now, spawn, stop, stop_requested, task_id, timer, unpark,
+    yield_now,
 };
 use crate::{
     alloc, catch_begin, catch_end, char_at_byte, char_is, enter, escape_lock, escape_unlock,
@@ -197,6 +198,7 @@ runtime_fns! {
     HashSeed = hash_seed() -> i64;
     ExecutorOfTask = executor_of_task() -> i64;
     ExecutorNew = executor_new(i64, i64, i64, i64, i64, u8, i64) -> i64;
+    ExecutorWorkers = executor_workers(i64) -> i64;
     /// The running task gives way, if it is asked to ([`RtData::Preempt`]).
     SafePoint = safe_point();
     /// Around a `#[blocking]` C function's call (`ffi.blocking.1`).

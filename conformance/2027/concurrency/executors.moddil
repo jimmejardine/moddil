@@ -32,3 +32,9 @@ test "the ready tasks of a more urgent executor run first" {
     });
     (rx.recv(), rx.recv(), rx.recv())  // => (Some(3), Some(2), Some(1)) (in parallel, in any order)
 }
+
+test "an executor's workers are how many of its tasks run at once" {
+    let pool = Executor::__new(0, 0..4, -1, 1, false, 0);
+    let one = Executor::__new(3, 0..0, -1, 1, false, 1);
+    (Executor::current().workers() >= 1, pool.workers(), one.workers())  // => (true, 1, 1) (in parallel, also (true, 4, 1))
+}

@@ -516,6 +516,11 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     .expect("an executor");
                 self.write(d, Val::Scalar(e))
             }
+            TaskOp::ExecutorWorkers => {
+                let e = self.value(&args[0])?;
+                let n = self.rt_call(RtFn::ExecutorWorkers, &[e]).expect("a count");
+                self.write(d, Val::Scalar(n))
+            }
             TaskOp::ExecutorNew => {
                 let vals = args
                     .iter()

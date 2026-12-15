@@ -127,6 +127,7 @@ ops! {
         HashSeed = "__hash_seed",
         ExecutorOfTask = "__executor_of_task",
         ExecutorNew = "__executor_new",
+        ExecutorWorkers = "__executor_workers",
         TaskId = "__task_id",
         DropIn = "__drop_in",
         YieldNow = "yield_now",

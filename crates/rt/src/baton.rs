@@ -273,9 +273,7 @@ mod workers {
     /// under the deterministic runtime), its workers started the first time: their number added
     /// to the run's turns, for any but the default executor.
     fn queues_of(s: &mut State, t: usize) -> Arc<Queues> {
-        if s.baton.groups.is_empty() {
-            s.baton.base = s.turns.slots();
-        }
+        s.baton.base = base(s);
         let e = if s.baton.base > 1 {
             s.sched.executor(t)
         } else {
@@ -284,18 +282,7 @@ mod workers {
         if let Some(g) = s.baton.groups.get(&e) {
             return g.queues.clone();
         }
-        let spec = match e {
-            0 => None,
-            e => s.sched.executor_spec(e),
-        }
-        .unwrap_or(moddil_sched::Executor {
-            kind: 0,
-            cores: (0, 0),
-            node: -1,
-            priority: 1,
-            busy_poll: false,
-            threads: 0,
-        });
+        let spec = spec_of(s, e);
         let n = crate::executors::workers(&spec, s.baton.base);
         if e != 0 {
             s.turns.set_slots(s.turns.slots() + n);
@@ -307,6 +294,37 @@ mod workers {
         let q = g.queues.clone();
         s.baton.groups.insert(e, g);
         q
+    }
+
+    /// How many workers the default executor has: the run's turns when its first executor
+    /// starts.
+    fn base(s: &State) -> usize {
+        if s.baton.groups.is_empty() {
+            s.turns.slots()
+        } else {
+            s.baton.base
+        }
+    }
+
+    /// What executor `e` is: the default one, a pool on every core, if it is none made.
+    fn spec_of(s: &State, e: i64) -> moddil_sched::Executor {
+        s.sched.executor_spec(e).unwrap_or(moddil_sched::Executor {
+            kind: 0,
+            cores: (0, 0),
+            node: -1,
+            priority: 1,
+            busy_poll: false,
+            threads: 0,
+        })
+    }
+
+    /// How many of executor `e`'s tasks run at once: its workers under the parallel runtime, and
+    /// one under the deterministic runtime, whose tasks all run on the default executor's one.
+    pub(crate) fn workers_of(s: &State, e: i64) -> usize {
+        match base(s) {
+            0 | 1 => 1,
+            base => crate::executors::workers(&spec_of(s, e), base),
+        }
     }
 
     /// A worker: runs the tasks given turns until the run ends. It takes the run's lock for
@@ -659,6 +677,11 @@ mod jspi {
 
     /// Task `t` has ended.
     pub(crate) fn ended(_: &mut State, _: usize) {}
+
+    /// How many of executor `e`'s tasks run at once: one, as every task does here.
+    pub(crate) fn workers_of(_: &State, _: i64) -> usize {
+        1
+    }
 
     /// Asks the host to go on with whoever the state says: the task holding the turn, or, in
     /// an aborted run, every one waiting.

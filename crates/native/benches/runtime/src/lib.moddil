@@ -1,8 +1,16 @@
 //! The parallel runtime's benchmarks (P41): each test one, whose count of operations its name
 //! ends with; `cargo bench -p moddil-native --bench runtime` runs each under the deterministic
-//! and the parallel runtime and shows what an operation costs.
+//! and the parallel runtime and shows what an operation costs. Those "on every core" share their
+//! operations out over a task a worker (`Executor::workers`), however many the machine has.
 
 use sync::Mutex;
+
+// The next of the shares a benchmark's operations are split into, for the task that takes it.
+fn next_share(next: &Mutex<int>) -> int with suspend {
+    let mut taken = next.lock();
+    *taken += 1;
+    *taken - 1
+}
 
 test "spawn and join, 10000" {
     let mut n = 0;
@@ -167,13 +175,18 @@ test "an rc shared across tasks, 400000" {
 }
 
 test "a loop's iteration on every core, 320000000" {
-    let (tx, rx) = channel::<int>(32);
+    let total = 320000000;
+    let workers = Executor::current().workers();
+    let next = Mutex::new(0);
+    let (tx, rx) = channel::<int>(workers);
     scope(|s| {
-        for _ in 0..32 {
+        for _ in 0..workers {
             s.spawn(|| {
-                let mut i = 0;
+                let share = next_share(&next);
+                let mut i = total * share / workers;
+                let end = total * (share + 1) / workers;
                 let mut n = 0;
-                while i < 10000000 {
+                while i < end {
                     n += i % 7;
                     i += 1;
                 }
@@ -182,10 +195,10 @@ test "a loop's iteration on every core, 320000000" {
         }
     });
     let mut sum = 0;
-    for _ in 0..32 {
+    for _ in 0..workers {
         sum += rx.recv() ?! "sent";
     }
-    sum  // => 959999808
+    sum  // => 959999995
 }
 
 // Timers set at times out of order, then received: what setting one and firing it cost, among
@@ -218,13 +231,18 @@ test "a box's allocation and free, 1000000" {
 }
 
 test "an allocation on every core, 3200000" {
-    let (tx, rx) = channel::<int>(32);
+    let total = 3200000;
+    let workers = Executor::current().workers();
+    let next = Mutex::new(0);
+    let (tx, rx) = channel::<int>(workers);
     scope(|s| {
-        for _ in 0..32 {
+        for _ in 0..workers {
             s.spawn(|| {
-                let mut i = 0;
+                let share = next_share(&next);
+                let mut i = total * share / workers;
+                let end = total * (share + 1) / workers;
                 let mut n = 0;
-                while i < 100000 {
+                while i < end {
                     let b = Box::new(i);
                     n += *b % 7;
                     i += 1;
@@ -234,8 +252,8 @@ test "an allocation on every core, 3200000" {
         }
     });
     let mut sum = 0;
-    for _ in 0..32 {
+    for _ in 0..workers {
         sum += rx.recv() ?! "sent";
     }
-    sum  // => 9599840
+    sum  // => 9599997
 }

@@ -161,7 +161,9 @@ or `affine` ([`specs/runtime.md`: Starting a program](../../specs/runtime.md#sta
 `s.spawn(f, on: e)` runs its task on `e`, and `scope(body, on: e)` its body; without `on:`, a
 task runs on the executor of the task that spawns it, and a scope's body on the running task's.
 The run's first task is on executor 0, the default one. `Executor::current()` is the running
-task's. Under the deterministic runtime tasks run one at a time as any do (**task.sched.1**), and
+task's, and `e.workers()` how many of `e`'s tasks run at once: its threads under the parallel
+runtime (the default executor's one a core, or as many as the run was given), one under the
+deterministic runtime and wherever tasks run one at a time. Under the deterministic runtime tasks run one at a time as any do (**task.sched.1**), and
 of the ready tasks, those on the executors of the highest priority run first (the default one's
 is `Normal`); the rest of what an executor is takes effect under the parallel runtime.
 

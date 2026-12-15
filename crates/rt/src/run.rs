@@ -889,6 +889,12 @@ pub(crate) extern "C" fn executor_of_task() -> i64 {
     with(|s| s.sched.executor(me))
 }
 
+/// `__executor_workers`: how many of executor `e`'s tasks run at once (`task.executor.1`).
+#[unsafe(export_name = "moddil_rt_executor_workers")]
+pub(crate) extern "C" fn executor_workers(e: i64) -> i64 {
+    with(|s| baton::workers_of(s, e) as i64)
+}
+
 /// `__executor_new`: keeps a new executor, giving its number.
 #[unsafe(export_name = "moddil_rt_executor_new")]
 pub(crate) extern "C" fn executor_new(

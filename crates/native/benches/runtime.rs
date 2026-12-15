@@ -19,8 +19,9 @@ use moddil_sema::{Database, Program};
 /// How many runs each is timed over.
 const RUNS: usize = 3;
 
-/// What `--scaling` runs: the benchmarks whose work spreads over the workers (32 tasks each, so
-/// a curve past 32 workers needs more).
+/// What `--scaling` runs: the benchmarks whose work spreads over the workers. Those "on every
+/// core" spawn a task a worker, so their curves go as far as the machine's cores; the rc's and
+/// the lock's spawn 4, so theirs show what idle workers cost past 4.
 const SCALING: [&str; 4] = [
     "a loop's iteration on every core",
     "an allocation on every core",
