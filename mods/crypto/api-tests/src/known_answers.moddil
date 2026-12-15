@@ -1,0 +1,285 @@
+// The public-key API against Wycheproof's test vectors (`wycheproof.moddil`), and through them
+// NIST's known answers for ML-KEM's and ML-DSA's keys made from seeds. ECDSA in r‖s runs on every
+// target, WASM's Web Crypto too; DER signatures, RSA, ML-KEM and ML-DSA where aws-lc runs. Each
+// test gives the tcIds of the cases that disagree: none.
+
+use crypto::{Curve, EcdsaVerifyingKey, MlDsa65SigningKey, MlDsa65VerifyingKey, MlKem768DecapsulationKey, MlKem768EncapsulationKey, RsaVerifyingKey, Sha2};
+use mod::wycheproof::{ECDSA_P256, ECDSA_P256_DER, ECDSA_P384, ECDSA_P384_DER, ML_DSA_SIGN, ML_DSA_VERIFY, ML_KEM, ML_KEM_DECAPS, ML_KEM_ENCAPS, ML_KEM_KEYGEN, RSA_PKCS1, RSA_PSS};
+
+/// A field: where it starts and ends in its constant.
+type Span = (int, int);
+
+/// The groups of `data`, `/`-separated: each its records, `;`-separated, each its fields,
+/// `:`-separated.
+fn table(data: &str) -> Vec<Vec<Vec<Span>>> {
+    let mut groups: Vec<Vec<Vec<Span>>> = Vec::new();
+    let mut records: Vec<Vec<Span>> = Vec::new();
+    let mut fields: Vec<Span> = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i <= data.len() {
+        let c: int = if i == data.len() { 47 } else { data.byte_at(i) };
+        if c == 58 || c == 59 || c == 47 {
+            fields.push((start, i));
+            start = i + 1;
+            if c != 58 {
+                records.push(fields);
+                fields = Vec::new();
+            }
+            if c == 47 {
+                groups.push(records);
+                records = Vec::new();
+            }
+        }
+        i += 1;
+    }
+    groups
+}
+
+/// The bytes field `f` of `data` spells in hex.
+fn hex(data: &str, f: Span) -> Vec<u8> {
+    let (a, b) = f;
+    let mut out: Vec<u8> = Vec::with_capacity((b - a) / 2);
+    let mut i = a;
+    while i < b {
+        out.push((nibble(data.byte_at(i)) * 16 + nibble(data.byte_at(i + 1))).truncate::<u8>());
+        i += 2;
+    }
+    out
+}
+
+fn nibble(c: u8) -> int {
+    let c: int = c;
+    if c <= 57 { c - 48 } else { c - 87 }
+}
+
+/// The number field `f` of `data` spells in decimal: a case's tcId.
+fn number(data: &str, f: Span) -> int {
+    let (a, b) = f;
+    let mut n = 0;
+    let mut i = a;
+    while i < b {
+        let d: int = data.byte_at(i);
+        n = n * 10 + d - 48;
+        i += 1;
+    }
+    n
+}
+
+/// Whether a case whose result is field `f` of `data` (`v`, `i` or `a`) allows `got`, whether it
+/// passed: an acceptable case passes either way.
+fn agrees(data: &str, f: Span, got: bool) -> bool {
+    let (a, _) = f;
+    let r: int = data.byte_at(a);
+    r == 97 || (r == 118) == got
+}
+
+/// Adds to `failed` the tcIds of the ECDSA cases of `data` over `curve` that disagree, the
+/// signatures r‖s or, with `der`, DER.
+fn ecdsa(curve: Curve, data: &str, der: bool, failed: &mut Vec<int>) with suspend {
+    for g in table(data) {
+        let key = try { EcdsaVerifyingKey::from_bytes(curve, hex(data, g[0][0]).as_slice())? } catch {
+            _ => unreachable("Wycheproof's ECDSA keys are points of their curves"),
+        };
+        let mut r = 1;
+        while r < g.len() {
+            let f = &g[r];
+            let message = hex(data, f[1]);
+            let sig = hex(data, f[2]);
+            let got = if der { key.verify_der(message.as_slice(), sig.as_slice()) ?! "aws-lc checks DER" } else { key.verify(message.as_slice(), sig.as_slice()) };
+            if !agrees(data, f[3], got) {
+                failed.push(number(data, f[0]));
+            }
+            r += 1;
+        }
+    }
+}
+
+/// Adds to `failed` the tcIds of the RSA cases of `data` that disagree, checked by PSS or else
+/// PKCS #1 v1.5.
+fn rsa(data: &str, pss: bool, failed: &mut Vec<int>) {
+    for g in table(data) {
+        let key = try { RsaVerifyingKey::from_spki_der(hex(data, g[0][0]).as_slice())? } catch {
+            _ => unreachable("Wycheproof's RSA keys have 2048 bits"),
+        };
+        let mut r = 1;
+        while r < g.len() {
+            let f = &g[r];
+            let message = hex(data, f[1]);
+            let sig = hex(data, f[2]);
+            let got = if pss { key.verify_pss(Sha2::Sha256, message.as_slice(), sig.as_slice()) } else { key.verify_pkcs1(Sha2::Sha256, message.as_slice(), sig.as_slice()) };
+            if !agrees(data, f[3], got) {
+                failed.push(number(data, f[0]));
+            }
+            r += 1;
+        }
+    }
+}
+
+test "Wycheproof's ECDSA over P-256 and P-384, r‖s" {
+    let mut failed: Vec<int> = Vec::new();
+    ecdsa(Curve::P256, ECDSA_P256, false, &mut failed);
+    ecdsa(Curve::P384, ECDSA_P384, false, &mut failed);
+    failed  // => []
+}
+
+test "Wycheproof's ECDSA over P-256 and P-384, DER, where aws-lc runs" {
+    let mut failed: Vec<int> = Vec::new();
+    if const target.arch != Arch::Wasm32 {
+        ecdsa(Curve::P256, ECDSA_P256_DER, true, &mut failed);
+        ecdsa(Curve::P384, ECDSA_P384_DER, true, &mut failed);
+    }
+    failed  // => []
+}
+
+test "Wycheproof's RSA PKCS #1 v1.5 and PSS, 2048 bits, where aws-lc runs" {
+    let mut failed: Vec<int> = Vec::new();
+    if const target.arch != Arch::Wasm32 {
+        rsa(RSA_PKCS1, false, &mut failed);
+        rsa(RSA_PSS, true, &mut failed);
+    }
+    failed  // => []
+}
+
+/// The tcIds of the ML-KEM cases that disagree: keys from seeds, their encapsulation keys, and
+/// the secrets ciphertexts hold.
+fn ml_kem() -> Vec<int> {
+    let mut failed: Vec<int> = Vec::new();
+    let data = ML_KEM;
+    for g in table(data) {
+        let mut r = 1;
+        while r < g.len() {
+            let f = &g[r];
+            let ok = try {
+                let key = MlKem768DecapsulationKey::from_seed(&Secret::new(hex(data, f[1])))?;
+                let ek = hex(data, f[2]);
+                let secret = key.decapsulate(hex(data, f[3]).as_slice())?;
+                (ek.is_empty() || key.encapsulation_key().to_bytes() == ek) && secret.expose().clone() == hex(data, f[4])
+            } catch {
+                _ => false,
+            };
+            if !agrees(data, f[5], ok) {
+                failed.push(number(data, f[0]));
+            }
+            r += 1;
+        }
+    }
+    let data = ML_KEM_KEYGEN;
+    for g in table(data) {
+        let mut r = 1;
+        while r < g.len() {
+            let f = &g[r];
+            let ok = try {
+                let key = MlKem768DecapsulationKey::from_seed(&Secret::new(hex(data, f[1])))?;
+                key.encapsulation_key().to_bytes() == hex(data, f[2]) && key.to_bytes().expose().clone() == hex(data, f[3])
+            } catch {
+                _ => false,
+            };
+            if !agrees(data, f[4], ok) {
+                failed.push(number(data, f[0]));
+            }
+            r += 1;
+        }
+    }
+    let data = ML_KEM_ENCAPS;
+    for g in table(data) {
+        let mut r = 1;
+        while r < g.len() {
+            let f = &g[r];
+            let ok = try {
+                let (ciphertext, _) = MlKem768EncapsulationKey::from_bytes(hex(data, f[1]).as_slice())?.encapsulate();
+                ciphertext.len() == 1088
+            } catch {
+                _ => false,
+            };
+            if !agrees(data, f[2], ok) {
+                failed.push(number(data, f[0]));
+            }
+            r += 1;
+        }
+    }
+    let data = ML_KEM_DECAPS;
+    for g in table(data) {
+        let mut r = 1;
+        while r < g.len() {
+            let f = &g[r];
+            let ok = try {
+                let key = MlKem768DecapsulationKey::from_bytes(&Secret::new(hex(data, f[1])))?;
+                key.decapsulate(hex(data, f[2]).as_slice())?.expose().clone() == hex(data, f[3])
+            } catch {
+                _ => false,
+            };
+            if !agrees(data, f[4], ok) {
+                failed.push(number(data, f[0]));
+            }
+            r += 1;
+        }
+    }
+    failed
+}
+
+/// The tcIds of the ML-DSA cases that disagree, and the seeds (as tcId 0) whose keys do: keys from
+/// seeds and their public keys, and signatures checked.
+fn ml_dsa() -> Vec<int> {
+    let mut failed: Vec<int> = Vec::new();
+    let data = ML_DSA_VERIFY;
+    for g in table(data) {
+        let key = try { Some(MlDsa65VerifyingKey::from_bytes(hex(data, g[0][0]).as_slice())?) } catch {
+            _ => None,
+        };
+        let mut r = 1;
+        while r < g.len() {
+            let f = &g[r];
+            let got = match &key {
+                Some(k) => k.verify(hex(data, f[1]).as_slice(), hex(data, f[2]).as_slice()),
+                None    => false,
+            };
+            if !agrees(data, f[3], got) {
+                failed.push(number(data, f[0]));
+            }
+            r += 1;
+        }
+    }
+    let data = ML_DSA_SIGN;
+    for g in table(data) {
+        let public = hex(data, g[0][1]);
+        let key = try { Some(MlDsa65SigningKey::from_seed(&Secret::new(hex(data, g[0][0])))?) } catch {
+            _ => None,
+        };
+        // A seed of the wrong length has no key; any other makes the key given.
+        let made = match &key {
+            Some(k) => k.verifying_key().to_bytes() == public,
+            None    => public.is_empty(),
+        };
+        if !made {
+            failed.push(0);
+        }
+        let mut r = 1;
+        while r < g.len() {
+            let f = &g[r];
+            let message = hex(data, f[1]);
+            let got = match &key {
+                Some(k) => {
+                    let public = k.verifying_key();
+                    public.verify(message.as_slice(), hex(data, f[2]).as_slice()) && public.verify(message.as_slice(), k.sign(message.as_slice()).as_slice())
+                }
+                None => false,
+            };
+            if !agrees(data, f[3], got) {
+                failed.push(number(data, f[0]));
+            }
+            r += 1;
+        }
+    }
+    failed
+}
+
+test "Wycheproof's ML-KEM-768 and NIST's keys from seeds, where aws-lc runs" {
+    let failed = if const target.arch == Arch::Wasm32 { Vec::new() } else { ml_kem() };
+    failed  // => []
+}
+
+test "Wycheproof's ML-DSA-65 and NIST's keys from seeds, where aws-lc runs" {
+    let failed = if const target.arch == Arch::Wasm32 { Vec::new() } else { ml_dsa() };
+    failed  // => []
+}

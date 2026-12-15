@@ -1,0 +1,28 @@
+// covers: expr.for.1, own.drop.1
+
+// Dropping the value whose `id` is 1 traps, so a test that traps dropped it.
+struct Noted {
+    id: int,
+}
+impl Drop for Noted {
+    fn drop(self) {
+        assert(self.id != 1);  //~ trap
+    }
+}
+
+test "each item of an array is dropped" {
+    let mut seen = 0;
+    for n in [Noted { id: 1 }, Noted { id: 2 }] {
+        seen += n.id;
+    }
+}
+
+test "each item of a vector is dropped" {
+    let mut v: Vec<Noted> = Vec::new();
+    v.push(Noted { id: 1 });
+    v.push(Noted { id: 2 });
+    v.push(Noted { id: 3 });
+    for n in v {
+        assert(n.id > 0);
+    }
+}

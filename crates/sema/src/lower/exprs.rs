@@ -978,7 +978,17 @@ impl Lowerer<'_> {
             },
         ];
         let m = self.alloc(ExprKind::Match { scrutinee, arms }, range);
-        self.out.body.exprs[id].kind = ExprKind::Loop { body: m };
+        // Each iteration is a block of its own, as a `loop`'s body is, so the item bound in it is
+        // dropped at its end, not at the loop's.
+        let iteration = self.alloc(
+            ExprKind::Block {
+                stmts: Vec::new(),
+                tail: Some(m),
+                observe_tail: false,
+            },
+            range,
+        );
+        self.out.body.exprs[id].kind = ExprKind::Loop { body: iteration };
         self.alloc(
             ExprKind::Block {
                 stmts: vec![crate::hir::Stmt::Let {
