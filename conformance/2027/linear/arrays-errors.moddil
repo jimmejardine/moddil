@@ -27,13 +27,13 @@ fn forgotten(
 }
 
 // An element the pattern does not bind would be dropped.
-fn half(txns: [Txn; 2]) -> int {  //~ E0318
-    let [a, _] = txns;
+fn half(txns: [Txn; 2]) -> int {
+    let [a, _] = txns;  //~ E0318
     a.rollback()
 }
 
-fn rest(txns: [Txn; 3]) -> int {  //~ E0318
-    let [a, ..] = txns;
+fn rest(txns: [Txn; 3]) -> int {
+    let [a, ..] = txns;  //~ E0318
     a.rollback()
 }
 

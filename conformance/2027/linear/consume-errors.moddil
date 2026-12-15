@@ -29,19 +29,19 @@ fn begin(id: int) -> Txn {
 }
 
 // Never consumed.
-fn forgotten(id: int) -> int {  //~ E0318
+fn forgotten(id: int) -> int {
     let txn = begin(id);
     1
-}
+}  //~ E0318
 
 // Consumed on one path only.
-fn one_path(id: int, keep: bool) -> int with fail(DbError) {  //~ E0318
+fn one_path(id: int, keep: bool) -> int with fail(DbError) {
     let txn = begin(id);
     if keep {
         return txn.commit()?;
     }
     0
-}
+}  //~ E0318
 
 // An error leaves before it is consumed.
 fn early(id: int, other: int) -> int with fail(DbError) {
@@ -51,8 +51,8 @@ fn early(id: int, other: int) -> int with fail(DbError) {
 }
 
 // Made and discarded.
-fn discarded(id: int) {  //~ E0318
-    begin(id);
+fn discarded(id: int) {
+    begin(id);  //~ E0318
 }
 
 struct Pair {
@@ -61,10 +61,10 @@ struct Pair {
 }
 
 // One field consumed, the other left.
-fn half(id: int) -> int {  //~ E0318
+fn half(id: int) -> int {
     let p = Pair { a: begin(id), b: begin(id) };
     p.a.rollback()
-}
+}  //~ E0318
 
 // Waiting while it is held: cancelled there, the task would drop it.
 fn careless(id: int) -> int with suspend, fail(DbError) {
@@ -74,8 +74,8 @@ fn careless(id: int) -> int with suspend, fail(DbError) {
 }
 
 // A closure that captures one is linear too: called, it is consumed; not called, it is dropped.
-fn uncalled(id: int) -> int {  //~ E0318
+fn uncalled(id: int) -> int {
     let txn = begin(id);
     let undo = || txn.rollback();
     0
-}
+}  //~ E0318

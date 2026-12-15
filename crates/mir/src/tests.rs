@@ -462,7 +462,7 @@ fn an_array_pattern_takes_the_array_apart() {
     );
     rejected(
         &format!("{TXN}fn f(txns: [Txn; 2]) -> Txn {{\nlet [a, _] = txns;\na\n}}"),
-        &[("E0318", 3)],
+        &[("E0318", 4)],
     );
     // Through a borrow the elements stay where they are.
     rejected(

@@ -321,7 +321,7 @@ impl Builder<'_> {
                 stmts,
                 tail,
                 observe_tail,
-            } => self.block(dest, &stmts, tail, observe_tail),
+            } => self.block(dest, &stmts, tail, observe_tail, range),
             ExprKind::If { cond, then, else_ } => self.if_else(dest, cond, then, else_),
             ExprKind::Let { pat, init } => {
                 let place = self.scrutinee(init);
@@ -548,12 +548,31 @@ impl Builder<'_> {
     /// `{ stmts; tail }`: each statement, its temporaries dropped after it, then the tail's
     /// value (reported to a test first, if a `// =>` follows it), or `()`; then the block's
     /// scope is left.
-    fn block(&mut self, dest: Local, stmts: &[Stmt], tail: Option<ExprId>, observe_tail: bool) {
+    ///
+    /// A statement's temporaries are dropped at the statement, and the block's locals at its
+    /// end (its closing `}`), which is where a value left in one is reported (E0318).
+    fn block(
+        &mut self,
+        dest: Local,
+        stmts: &[Stmt],
+        tail: Option<ExprId>,
+        observe_tail: bool,
+        range: TextRange,
+    ) {
         self.scopes.open();
         for s in stmts {
             let mark = self.scopes.mark();
             self.stmt(s);
+            let at = match s {
+                Stmt::Expr { expr, .. } => Some(self.range(*expr)),
+                Stmt::Let { init: Some(e), .. } => Some(self.range(*e)),
+                _ => None,
+            };
+            let outer = at.map(|r| self.cfg.set_span(r));
             self.drop_temps(mark);
+            if let Some(outer) = outer {
+                self.cfg.set_span(outer);
+            }
         }
         match tail {
             Some(t) if observe_tail => {
@@ -572,7 +591,12 @@ impl Builder<'_> {
                 .assign(dest, Rvalue::Use(Operand::Const(Const::Unit))),
         }
         let depth = self.scopes.depth() - 1;
+        let end = (!range.is_empty())
+            .then(|| self.cfg.set_span(TextRange::new(range.end - 1, range.end)));
         self.leave_scopes(depth);
+        if let Some(outer) = end {
+            self.cfg.set_span(outer);
+        }
         self.scopes.close();
         self.cfg.node = self.scopes.node();
     }
