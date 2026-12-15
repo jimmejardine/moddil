@@ -368,8 +368,6 @@ proves a pair of bounds disjoint or the rule says a blanket impl excludes every 
 - native cannot compile a zero-length array (`lower/body/place.rs`, "the address of a value
   kept in a register"), so it skips `arrays/repeat-clone`; E0318 for a linear temporary or a
   local at the end of its scope is still at the function's line;
-- `moddil fmt` would lay out `reference/2027/core/collections.moddil` otherwise, and the `fmt`
-  step does not check `reference/2027/core/`;
 - a mod's function may leave its errors to be inferred where the prelude's must declare them
   (`with fail`): one rule for both.
 

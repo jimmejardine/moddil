@@ -104,7 +104,14 @@ def moddil(*args):
 
 # The repository's Moddil sources kept in `moddil fmt`'s layout. The grammar's corpus
 # (`reference/grammar/tests/`) is left as written: its cases are the grammar's, layout and all.
-MODDIL_SOURCES = ["reference/2027/prelude", "mods", "tour", "examples", "conformance"]
+MODDIL_SOURCES = [
+    "reference/2027/prelude",
+    "reference/2027/core",
+    "mods",
+    "tour",
+    "examples",
+    "conformance",
+]
 
 
 def moddil_layout(paths):
