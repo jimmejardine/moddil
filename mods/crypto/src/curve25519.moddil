@@ -4,8 +4,9 @@
 //! keys, PKCS #8 for private ones), which the mod reads and writes itself (`asn1`), the same on
 //! every target.
 
+use aws_lc::pem;
 use mod::asn1::{Rfc8410, from_pkcs8, from_spki, to_pkcs8, to_spki};
-use mod::{CryptoError, error, pem, random_bytes, web};
+use mod::{CryptoError, error, random_bytes, web};
 
 /// An X25519 private key: its 32 bytes.
 pub struct X25519PrivateKey {

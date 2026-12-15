@@ -20,13 +20,17 @@ BoringSSL), as a Moddil mod: the C library and safe functions over it.
   P-256 and P-384, RSA (of 2048 bits or more), ML-KEM-768 and ML-DSA-65. `RawPKey` makes them
   (`generate`, `generate_rsa` of 2048, 3072 or 4096 bits, `from_seed` for ML-KEM's and ML-DSA's
   seeds), reads and writes them raw (`from_public`, `from_private`, `public_bytes`, `private_bytes`,
-  `seed`), as DER and as PEM (SPKI for public keys, PKCS #8 for private ones, through a memory `BIO`
-  that copies), signs and verifies by a `Scheme` (ECDSA in DER, RSA's PKCS #1 v1.5 and PSS, ML-DSA,
-  also under a context and of an external μ: `sign_with_context`, `sign_mu`), and encapsulates and
-  decapsulates. `ecdsa_der` and `ecdsa_fixed` turn an ECDSA signature between DER and r‖s. A `PKey`
-  frees its key when dropped; a `RawPKey` is freed by its owner (`free`), so a type that also
-  compiles to WASM, where no C runs, can hold one.
-- **Where it runs:** natively and on the MIR interpreter. C does not run as WASM.
+  `seed`), as DER and as PEM (SPKI for public keys, PKCS #8 for private ones, version 1 or 2,
+  through a memory `BIO` that copies), signs and verifies by a `Scheme` (ECDSA in DER, RSA's PKCS #1
+  v1.5 and PSS, ML-DSA, also under a context and of an external μ: `sign_with_context`, `sign_mu`),
+  and encapsulates and decapsulates. `ecdsa_der` and `ecdsa_fixed` turn an ECDSA signature between
+  DER and r‖s. A `PKey` frees its key when dropped; a `RawPKey` is freed by its owner (`free`), so a
+  type that also compiles to WASM, where no C runs, can hold one.
+- **PEM** ([`pem.moddil`](src/pem.moddil), RFC 7468) is written in Moddil, not by aws-lc's C:
+  `pem::encode` and `pem::decode` run on every target, WASM included, where `moddil.com/crypto`
+  uses them.
+- **Where it runs:** natively and on the MIR interpreter (PEM everywhere). C does not run as
+  WASM.
 
 Its tests ([`tests/`](tests/src/lib.moddil)) check each function against published vectors, and
 each kind of key made, written and read back ([`pkey.moddil`](tests/src/pkey.moddil)).

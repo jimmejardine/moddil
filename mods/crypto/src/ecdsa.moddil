@@ -4,8 +4,8 @@
 //! or DER (X.509's and TLS's), which as WASM the mod turns to and from Web Crypto's r‖s itself
 //! (`asn1`), refusing what is not strict DER as aws-lc does.
 
-use aws_lc::{Curve, Digest, KeyKind, PKey, RawPKey, Scheme, ecdsa_der, ecdsa_fixed};
-use mod::{CryptoError, asn1, error, pem, web};
+use aws_lc::{Curve, Digest, KeyKind, PKey, RawPKey, Scheme, ecdsa_der, ecdsa_fixed, pem};
+use mod::{CryptoError, asn1, error, web};
 
 /// An ECDSA key that signs.
 pub struct EcdsaSigningKey {

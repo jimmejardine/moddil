@@ -3,8 +3,8 @@
 //! It frees the handle when dropped, as `Parts` does its hasher: the handle is a `RawPKey`, whose
 //! type has no destructor, so a WASM build reaches no C.
 
-use aws_lc::{KeyKind, RawPKey, Scheme};
-use mod::{CryptoError, error, pem};
+use aws_lc::{KeyKind, RawPKey, Scheme, pem};
+use mod::{CryptoError, error};
 
 /// An aws-lc key of one kind.
 pub struct Key {

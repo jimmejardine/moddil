@@ -95,6 +95,96 @@ test "an EC key as DER and PEM, and back" {
     }) == AwsLcError::WrongKind  // => true
 }
 
+/// PKCS #8 version 1 DER `v1` as version 2 (RFC 5958's `OneAsymmetricKey`) with its public key
+/// `public` (`[1]`), or with none.
+fn version_2(v1: &[u8], public: Option<&[u8]>) -> Vec<u8> {
+    let first: int = v1[1];
+    let header = if first < 128 { 2 } else { 2 + first - 128 };
+    let mut body: Vec<u8> = Vec::new();
+    for b in &v1[header..] {
+        body.push(*b);
+    }
+    // The version, `02 01 00`, is 1.
+    body[2] = 1;
+    match public {
+        Some(p) => {
+            body.push(129);
+            append_len(&mut body, p.len() + 1);
+            body.push(0);
+            for b in p {
+                body.push(*b);
+            }
+        }
+        None => {}
+    }
+    let mut out: Vec<u8> = Vec::new();
+    out.push(48);
+    append_len(&mut out, body.len());
+    for b in body {
+        out.push(b);
+    }
+    out
+}
+
+/// Appends DER length `n`.
+fn append_len(out: &mut Vec<u8>, n: int) {
+    if n < 128 {
+        out.push(n.truncate::<u8>());
+    } else if n < 256 {
+        out.push(129);
+        out.push(n.truncate::<u8>());
+    } else {
+        out.push(130);
+        out.push((n >> 8).truncate::<u8>());
+        out.push((n & 255).truncate::<u8>());
+    }
+}
+
+test "PKCS #8 version 2 is read, with a public key where aws-lc takes one" {
+    let ok = try {
+        // ML-DSA and ML-KEM, with their public keys, as DER and as PEM.
+        let dsa = PKey::new(RawPKey::generate(KeyKind::MlDsa65));
+        let der = version_2(dsa.to_pkcs8_der()?.as_slice(), Some(dsa.public_bytes().as_slice()));
+        let back = PKey::new(RawPKey::from_pkcs8_der(KeyKind::MlDsa65, der.as_slice())?);
+        assert(back.public_bytes() == dsa.public_bytes());
+        let text = aws_lc::pem::encode("PRIVATE KEY", der.as_slice());
+        let back = PKey::new(RawPKey::from_pkcs8_pem(KeyKind::MlDsa65, text.as_str())?);
+        assert(back.public_bytes() == dsa.public_bytes());
+        let kem = PKey::new(RawPKey::generate(KeyKind::MlKem768));
+        let der = version_2(kem.to_pkcs8_der()?.as_slice(), Some(kem.public_bytes().as_slice()));
+        let back = PKey::new(RawPKey::from_pkcs8_der(KeyKind::MlKem768, der.as_slice())?);
+        assert(back.public_bytes() == kem.public_bytes());
+        // ECDSA as version 2 with no public key: its point is inside its `ECPrivateKey`.
+        let ec = PKey::new(RawPKey::generate(P256));
+        let der = version_2(ec.to_pkcs8_der()?.as_slice(), None);
+        let back = PKey::new(RawPKey::from_pkcs8_der(P256, der.as_slice())?);
+        back.private_bytes()? == ec.private_bytes()?
+    } catch {
+        _ => false,
+    };
+    assert(ok);
+    // aws-lc refuses a public key beside an EC or RSA private key (RFC 5915 and RFC 8017 have
+    // none there), and bytes after the key.
+    let ec = PKey::new(RawPKey::generate(P256));
+    let v1 = ec.to_pkcs8_der() ?! "a private key is written";
+    let der = version_2(v1.as_slice(), Some(ec.public_bytes().as_slice()));
+    let with_point = refusal(try {
+        RawPKey::from_pkcs8_der(P256, der.as_slice())?;
+        None
+    } catch {
+        e => Some(e),
+    });
+    assert(with_point == AwsLcError::InvalidKey);
+    let mut longer = v1.clone();
+    longer.push(0);
+    refusal(try {
+        RawPKey::from_pkcs8_der(P256, longer.as_slice())?;
+        None
+    } catch {
+        e => Some(e),
+    }) == AwsLcError::InvalidKey  // => true
+}
+
 test "keys that are refused" {
     let point = unhex(POINT);
     let spki = PKey::new(RawPKey::generate(P256)).to_spki_der();

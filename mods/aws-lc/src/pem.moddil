@@ -1,12 +1,13 @@
 //! PEM, RFC 7468's textual encoding of DER: `-----BEGIN label-----`, the DER in base64 (RFC 4648,
-//! with `=` padding) in lines of 64 characters, and `-----END label-----`. Written here, not by
-//! aws-lc, so it reads and writes the same on every target, WASM included.
+//! with `=` padding) in lines of 64 characters, and `-----END label-----`. Written in Moddil, not
+//! by aws-lc's C, so it reads and writes the same on every target, WASM included, where
+//! `moddil.com/crypto` uses it.
 
 const ALPHABET: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 /// `der` as PEM labelled `label`, each line ended by `\n`. Its room is reserved first, so no copy
 /// of a private key is left behind by the text growing.
-pub(mod) fn encode(label: &str, der: &[u8]) -> String {
+pub fn encode(label: &str, der: &[u8]) -> String {
     let chars = (der.len() + 2) / 3 * 4;
     let lines = (chars + 63) / 64;
     let mut out = String::with_capacity(2 * label.len() + 30 + chars + lines);
@@ -47,7 +48,7 @@ pub(mod) fn encode(label: &str, der: &[u8]) -> String {
 /// The DER of the first PEM block labelled `label` in `text`; `None` if there is none, or its
 /// base64 is not canonical. Text before and after the block, and white space between its lines,
 /// is allowed (RFC 7468's lax parsing).
-pub(mod) fn decode(label: &str, text: &str) -> Option<Vec<u8>> {
+pub fn decode(label: &str, text: &str) -> Option<Vec<u8>> {
     let begin = find(text, "-----BEGIN ", label, 0)?;
     let end = find(text, "-----END ", label, begin)?;
     let start = begin + 16 + label.len();

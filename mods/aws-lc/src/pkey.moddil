@@ -4,10 +4,11 @@
 //! (ML-DSA's under a context too, or of an external μ); secrets are encapsulated. A key is a
 //! `PKey`, freed when dropped, or a `RawPKey`, which its owner frees.
 //!
-//! DER and PEM cross through a memory `BIO` that `BIO_write` fills: it copies, so aws-lc never
-//! keeps a pointer into a Moddil buffer (on the MIR interpreter one is C's only for the call).
+//! DER crosses through a memory `BIO` that `BIO_write` fills: it copies, so aws-lc never keeps a
+//! pointer into a Moddil buffer (on the MIR interpreter one is C's only for the call). PEM is
+//! `pem`'s, around the DER.
 
-use mod::{AwsLcError, Digest, EvpMd, count, md, size, zeros};
+use mod::{AwsLcError, Digest, EvpMd, count, md, pem, size, wipe, zeros};
 use mod::hash::EvpMdCtx;
 
 /// aws-lc's `EVP_PKEY`: a key, behind a pointer aws-lc gives.
@@ -34,8 +35,12 @@ struct Bio {}
 
 struct BioMethod {}
 
-/// aws-lc's `PKCS8_PRIV_KEY_INFO`: a parsed PKCS #8 private key.
-struct Pkcs8 {}
+/// aws-lc's `CBS`: bytes being parsed, which it advances past what it reads.
+#[repr(C)]
+struct Cbs {
+    data: *const u8,
+    len: usize,
+}
 
 extern "C" {
     fn EVP_PKEY_new() -> *mut EvpPkey;
@@ -113,14 +118,8 @@ extern "C" {
     fn BIO_mem_contents(bio: *const Bio, out: *mut *const u8, len: *mut usize) -> i32;
     fn d2i_PUBKEY_bio(bio: *mut Bio, out: *mut *mut EvpPkey) -> *mut EvpPkey;
     fn i2d_PUBKEY_bio(bio: *mut Bio, key: *mut EvpPkey) -> i32;
-    fn d2i_PKCS8_PRIV_KEY_INFO_bio(bio: *mut Bio, out: *mut *mut Pkcs8) -> *mut Pkcs8;
     fn i2d_PKCS8PrivateKeyInfo_bio(bio: *mut Bio, key: *mut EvpPkey) -> i32;
-    fn EVP_PKCS82PKEY(p8: *const Pkcs8) -> *mut EvpPkey;
-    fn PKCS8_PRIV_KEY_INFO_free(p8: *mut Pkcs8);
-    fn PEM_read_bio_PUBKEY(bio: *mut Bio, out: *mut *mut EvpPkey, cb: *const (), arg: *mut ()) -> *mut EvpPkey;
-    fn PEM_write_bio_PUBKEY(bio: *mut Bio, key: *mut EvpPkey) -> i32;
-    fn PEM_read_bio_PKCS8_PRIV_KEY_INFO(bio: *mut Bio, out: *mut *mut Pkcs8, cb: *const (), arg: *mut ()) -> *mut Pkcs8;
-    fn PEM_write_bio_PKCS8PrivateKey(bio: *mut Bio, key: *const EvpPkey, cipher: *const (), pass: *const u8, pass_len: i32, cb: *const (), arg: *mut ()) -> i32;
+    fn EVP_parse_private_key(cbs: *mut Cbs) -> *mut EvpPkey;
     fn OPENSSL_free(p: *mut u8);
     fn ERR_clear_error();
 }
@@ -438,43 +437,54 @@ impl RawPKey {
         of_kind(kind, key)?
     }
 
-    /// The private key of `kind` that PKCS #8 DER (RFC 5208's `PrivateKeyInfo`) `der` holds;
-    /// refused if it is not one, is of another kind, or is an RSA key under 2048 bits.
+    /// The private key of `kind` that PKCS #8 DER `der` holds (RFC 5208's `PrivateKeyInfo`, or RFC
+    /// 5958's `OneAsymmetricKey`, version 2, with its public key); refused if it is not one, is of
+    /// another kind, or is an RSA key under 2048 bits.
     pub fn from_pkcs8_der(kind: KeyKind, der: &[u8]) -> RawPKey with fail(AwsLcError) {
         let bio = bio_of(der);
-        let p8 = unsafe("bio holds der") {
-            d2i_PKCS8_PRIV_KEY_INFO_bio(bio, core::ptr::null_mut())
-        };
-        let rest = unsafe("bio is the one just read") {
-            BIO_pending(bio)
+        let mut p: *const u8 = core::ptr::null();
+        let mut n: usize = 0;
+        let key = unsafe("bio is a memory BIO holding der, in C's memory: the CBS points there") {
+            if BIO_mem_contents(bio, &mut p, &mut n) != 1 {
+                core::ptr::null_mut()
+            } else {
+                let mut cbs = Cbs { data: p, len: n };
+                let key = EVP_parse_private_key(&mut cbs);
+                // Bytes after the key are refused.
+                if !core::ptr::is_null(key) && cbs.len != 0 {
+                    EVP_PKEY_free(key);
+                    core::ptr::null_mut()
+                } else {
+                    key
+                }
+            }
         };
         free_bio(bio);
-        let key = from_pkcs8(p8);
-        if rest != 0 {
-            free_key(key);
-            fail(AwsLcError::InvalidKey);
+        of_kind(kind, key)?
+    }
+
+    /// The public key of `kind` that PEM `text` holds: SPKI, labelled `PUBLIC KEY` (RFC 7468).
+    pub fn from_spki_pem(kind: KeyKind, text: &str) -> RawPKey with fail(AwsLcError) {
+        match pem::decode("PUBLIC KEY", text) {
+            Some(der) => RawPKey::from_spki_der(kind, der.as_slice())?,
+            None      => fail(AwsLcError::InvalidKey),
         }
-        of_kind(kind, key)?
     }
 
-    /// The public key of `kind` that PEM `pem` holds: SPKI, labelled `PUBLIC KEY` (RFC 7468).
-    pub fn from_spki_pem(kind: KeyKind, pem: &str) -> RawPKey with fail(AwsLcError) {
-        let bio = bio_of(pem.as_bytes());
-        let key = unsafe("bio holds the text") {
-            PEM_read_bio_PUBKEY(bio, core::ptr::null_mut(), core::ptr::null(), core::ptr::null_mut())
+    /// The private key of `kind` that PEM `text` holds: PKCS #8, labelled `PRIVATE KEY`.
+    pub fn from_pkcs8_pem(kind: KeyKind, text: &str) -> RawPKey with fail(AwsLcError) {
+        let mut der = match pem::decode("PRIVATE KEY", text) {
+            Some(der) => der,
+            None      => fail(AwsLcError::InvalidKey),
         };
-        free_bio(bio);
-        of_kind(kind, key)?
-    }
-
-    /// The private key of `kind` that PEM `pem` holds: PKCS #8, labelled `PRIVATE KEY`.
-    pub fn from_pkcs8_pem(kind: KeyKind, pem: &str) -> RawPKey with fail(AwsLcError) {
-        let bio = bio_of(pem.as_bytes());
-        let p8 = unsafe("bio holds the text") {
-            PEM_read_bio_PKCS8_PRIV_KEY_INFO(bio, core::ptr::null_mut(), core::ptr::null(), core::ptr::null_mut())
+        let key = try { RawPKey::from_pkcs8_der(kind, der.as_slice())? } catch {
+            e => {
+                wipe(&mut der);
+                fail(e)
+            }
         };
-        free_bio(bio);
-        of_kind(kind, from_pkcs8(p8))?
+        wipe(&mut der);
+        key
     }
 
     /// What it is.
@@ -587,26 +597,16 @@ impl RawPKey {
 
     /// Its public key as PEM, SPKI labelled `PUBLIC KEY`.
     pub fn to_spki_pem(&self) -> String {
-        let bio = new_bio();
-        let ok = unsafe("bio is empty; the key is this handle's") {
-            PEM_write_bio_PUBKEY(bio, self.key)
-        };
-        assert(ok == 1);
-        text(contents(bio))
+        pem::encode("PUBLIC KEY", self.to_spki_der().as_slice())
     }
 
-    /// It as PEM, PKCS #8 labelled `PRIVATE KEY`; refused as `to_pkcs8_der` is.
+    /// It as PEM, PKCS #8 labelled `PRIVATE KEY`; refused as `to_pkcs8_der` is. The caller wipes
+    /// it.
     pub fn to_pkcs8_pem(&self) -> String with fail(AwsLcError) {
-        let bio = new_bio();
-        let ok = unsafe("bio is empty; the key is this handle's; no cipher, so no password") {
-            PEM_write_bio_PKCS8PrivateKey(bio, self.key, core::ptr::null(), core::ptr::null(), 0, core::ptr::null(), core::ptr::null_mut())
-        };
-        if ok != 1 {
-            free_bio(bio);
-            clear_errors();
-            fail(AwsLcError::WrongKind);
-        }
-        text(contents(bio))
+        let mut der = self.to_pkcs8_der()?;
+        let text = pem::encode("PRIVATE KEY", der.as_slice());
+        wipe(&mut der);
+        text
     }
 
     /// The signature of `message` by this private key, made as `scheme` says (ECDSA's in DER).
@@ -928,18 +928,6 @@ fn wrap_ec(ec: *mut EcKey) -> *mut EvpPkey {
     key
 }
 
-/// The key PKCS #8 structure `p8` holds, which is freed; null if either is.
-fn from_pkcs8(p8: *mut Pkcs8) -> *mut EvpPkey {
-    if core::ptr::is_null(p8) {
-        return core::ptr::null_mut();
-    }
-    unsafe("p8 is the structure just parsed; nothing uses it after") {
-        let key = EVP_PKCS82PKEY(p8);
-        PKCS8_PRIV_KEY_INFO_free(p8);
-        key
-    }
-}
-
 /// `key` as a handle of `kind`; refused if it is null (what aws-lc gives for what it refused).
 fn checked(kind: KeyKind, key: *mut EvpPkey) -> RawPKey with fail(AwsLcError) {
     if core::ptr::is_null(key) {
@@ -1060,11 +1048,6 @@ fn free_bio(bio: *mut Bio) {
     unsafe("BIO_free frees the BIO and its memory; nothing uses the pointer after") {
         BIO_free(bio);
     }
-}
-
-/// PEM's bytes as text: PEM is ASCII.
-fn text(bytes: Vec<u8>) -> String {
-    String::from_str(str::from_utf8(bytes.as_slice()) ?! "PEM is ASCII")
 }
 
 fn copy(bytes: &[u8]) -> Vec<u8> {
