@@ -1,10 +1,10 @@
 //! The operations of `Simd` that use 128-bit vector instructions (`simd.*`): loads and stores,
 //! `splat`, float `+ - * /`, `-`, `abs`, `sqrt`, `floor`, `ceil` and `trunc`, integer `+ -`
-//! (checked, or wrapping), `min` and `max`, comparisons and `blend`, and the first steps of
-//! `sum` and of a float `product`. Each gives the bits the lane-by-lane
-//! meaning gives: an integer lane's overflow is found in the vector and traps, and a reduction
-//! adds the same lanes together, in the same order. Lanes past the last whole 128 bits are
-//! done one by one.
+//! and `*` (checked, or wrapping; a checked `*` of 64-bit lanes is lane by lane), `min` and
+//! `max`, comparisons and `blend`, and the first steps of `sum` and `product`. Each gives the
+//! bits the lane-by-lane meaning gives: an integer lane's overflow is found in the vector and
+//! traps, and a reduction combines the same lanes, in the same order. Lanes past the last whole
+//! 128 bits are done one by one.
 
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{self, InstBuilder, types};
@@ -175,6 +175,85 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         };
         let ok = self.b.ins().icmp_imm_s(IntCC::Equal, any, 0);
         self.check(ok, TrapClass::Overflow, range)?;
+        Ok(r)
+    }
+
+    /// The halves of integer vector `x`, each lane widened to twice its bits: by its sign if
+    /// `signed`.
+    fn widened(&mut self, x: ir::Value, signed: bool) -> (ir::Value, ir::Value) {
+        if signed {
+            (self.b.ins().swiden_low(x), self.b.ins().swiden_high(x))
+        } else {
+            (self.b.ins().uwiden_low(x), self.b.ins().uwiden_high(x))
+        }
+    }
+
+    /// `a * b` of integer vectors of `vt`, trapping if a lane overflows unless `wrapping`: the
+    /// overflow is found in the products of the lanes widened to twice their bits (`vt`'s lanes
+    /// are 8, 16 or 32 bits then), and 8-bit lanes, which have no vector product, are multiplied
+    /// so.
+    #[allow(clippy::too_many_arguments)]
+    fn vector_mul(
+        &mut self,
+        t: &Ty,
+        vt: ir::Type,
+        a: ir::Value,
+        b: ir::Value,
+        wrapping: bool,
+        range: TextRange,
+    ) -> Result<ir::Value, String> {
+        let bits = vt.lane_bits();
+        let s = signed(t);
+        let wide = if bits == 8 || !wrapping {
+            let (al, ah) = self.widened(a, s);
+            let (bl, bh) = self.widened(b, s);
+            Some((self.b.ins().imul(al, bl), self.b.ins().imul(ah, bh)))
+        } else {
+            None
+        };
+        let r = match wide {
+            Some((lo, hi)) if bits == 8 => {
+                // Each product's low byte, narrowed without saturating.
+                let wt = self.b.func.dfg.value_type(lo);
+                let low = self.b.ins().iconst(wt.lane_type(), 0xff);
+                let low = self.b.ins().splat(wt, low);
+                let lo = self.b.ins().band(lo, low);
+                let hi = self.b.ins().band(hi, low);
+                self.b.ins().unarrow(lo, hi)
+            }
+            _ => self.b.ins().imul(a, b),
+        };
+        if let (Some((lo, hi)), false) = (wide, wrapping) {
+            // A product fits its lane when, offset by the lane's least (if signed), no bit
+            // above the lane's is set.
+            let wt = self.b.func.dfg.value_type(lo);
+            let lane = wt.lane_type();
+            let ones = if lane.bits() == 64 {
+                -1
+            } else {
+                (1i64 << lane.bits()) - 1
+            };
+            let above = self.b.ins().iconst(lane, ((-1i64) << bits) & ones);
+            let above = self.b.ins().splat(wt, above);
+            let mut any = None;
+            for p in [lo, hi] {
+                let p = if s {
+                    let half = self.b.ins().iconst(lane, 1i64 << (bits - 1));
+                    let half = self.b.ins().splat(wt, half);
+                    self.b.ins().iadd(p, half)
+                } else {
+                    p
+                };
+                let over = self.b.ins().band(p, above);
+                any = Some(match any {
+                    Some(o) => self.b.ins().bor(o, over),
+                    None => over,
+                });
+            }
+            let over = self.b.ins().vany_true(any.expect("two halves"));
+            let ok = self.b.ins().icmp_imm_s(IntCC::Equal, over, 0);
+            self.check(ok, TrapClass::Overflow, range)?;
+        }
         Ok(r)
     }
 
@@ -358,6 +437,9 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             "lane_sub" => Some((BinOp::Sub, false)),
             "wrapping_add" if !float => Some((BinOp::Add, true)),
             "wrapping_sub" if !float => Some((BinOp::Sub, true)),
+            "wrapping_mul" if !float => Some((BinOp::Mul, true)),
+            // A checked product of 64-bit lanes has no wider lanes to be found in.
+            "lane_mul" if lt.bits() < 64 => Some((BinOp::Mul, false)),
             _ => None,
         };
         let unary = float
@@ -367,7 +449,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             );
         let reduce = match name {
             "sum" => Some(BinOp::Add),
-            "product" if float => Some(BinOp::Mul),
+            "product" if float || lt.bits() < 64 => Some(BinOp::Mul),
             _ => None,
         };
         let compare = match name {
@@ -504,6 +586,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     next.push(match (op, float) {
                         (BinOp::Add, true) => self.b.ins().fadd(x, y),
                         (BinOp::Mul, true) => self.b.ins().fmul(x, y),
+                        (BinOp::Mul, false) => self.vector_mul(t, vt, x, y, false, range)?,
                         _ => self.vector_int(BinOp::Add, t, vt, x, y, false, range)?,
                     });
                 }
@@ -546,6 +629,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                         (BinOp::Sub, true) => self.b.ins().fsub(x, y),
                         (BinOp::Mul, true) => self.b.ins().fmul(x, y),
                         (BinOp::Div, true) => self.b.ins().fdiv(x, y),
+                        (BinOp::Mul, _) => self.vector_mul(t, vt, x, y, wrapping, range)?,
                         (op, _) => self.vector_int(op, t, vt, x, y, wrapping, range)?,
                     }
                 }

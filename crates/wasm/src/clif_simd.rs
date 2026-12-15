@@ -171,6 +171,41 @@ impl Translator<'_> {
                     t => return Err(format!("a narrowing of `{t}` lanes")),
                 });
             }
+            (Opcode::Unarrow, _) => {
+                self.get(args[0])?;
+                self.get(args[1])?;
+                self.e(match self.ty(args[0]).lane_type() {
+                    types::I16 => I::I8x16NarrowI16x8U,
+                    types::I32 => I::I16x8NarrowI32x4U,
+                    t => return Err(format!("a narrowing of `{t}` lanes")),
+                });
+            }
+            (Opcode::SwidenHigh | Opcode::UwidenLow | Opcode::UwidenHigh, _) => {
+                self.get(args[0])?;
+                let from = self.ty(args[0]).lane_type();
+                self.e(match (op, from) {
+                    (Opcode::SwidenHigh, types::I8) => I::I16x8ExtendHighI8x16S,
+                    (Opcode::SwidenHigh, types::I16) => I::I32x4ExtendHighI16x8S,
+                    (Opcode::SwidenHigh, types::I32) => I::I64x2ExtendHighI32x4S,
+                    (Opcode::UwidenLow, types::I8) => I::I16x8ExtendLowI8x16U,
+                    (Opcode::UwidenLow, types::I16) => I::I32x4ExtendLowI16x8U,
+                    (Opcode::UwidenLow, types::I32) => I::I64x2ExtendLowI32x4U,
+                    (Opcode::UwidenHigh, types::I8) => I::I16x8ExtendHighI8x16U,
+                    (Opcode::UwidenHigh, types::I16) => I::I32x4ExtendHighI16x8U,
+                    (Opcode::UwidenHigh, types::I32) => I::I64x2ExtendHighI32x4U,
+                    (_, t) => return Err(format!("a widening of `{t}` lanes")),
+                });
+            }
+            (Opcode::Imul, _) => {
+                self.get(args[0])?;
+                self.get(args[1])?;
+                self.e(match lane {
+                    types::I16 => I::I16x8Mul,
+                    types::I32 => I::I32x4Mul,
+                    types::I64 => I::I64x2Mul,
+                    t => return Err(format!("a product of `{t}` lanes")),
+                });
+            }
             (Opcode::SwidenLow, _) => {
                 self.get(args[0])?;
                 self.e(match self.ty(args[0]).lane_type() {

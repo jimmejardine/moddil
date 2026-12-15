@@ -1,0 +1,87 @@
+// covers: simd.ops.1, simd.ops.2, simd.reduce.1
+
+test "integer lanes multiply up to their edges" {
+    let a: Simd<i8, 16> = Simd::from_array([-64, 127, -1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, -11, 0, 1]);
+    let b: Simd<i8, 16> = Simd::from_array([2, 1, -127, 3, 4, 5, 6, 7, 8, 9, 10, 11, 11, 11, 99, -128]);
+    let p = (a * b).to_array();
+    [p[0], p[1], p[2], p[12], p[13], p[15]]  // => [-128, 127, 127, 121, -121, -128]
+    ;
+    let u: Simd<u8, 16> = Simd::splat(15);
+    (u * Simd::splat(17)).to_array()[9]  // => 255
+    ;
+    let s: Simd<i16, 8> = Simd::from_array([-256, 181, 2, 3, -4, 5, 6, 7]);
+    (s * Simd::from_array([128, 181, 2, 3, 4, 5, 6, 7])).to_array()  // => [-32768, 32761, 4, 9, -16, 25, 36, 49]
+    ;
+    let w: Simd<u16, 8> = Simd::splat(255);
+    (w * Simd::splat(257)).to_array()[7]  // => 65535
+    ;
+    let i: Simd<i32, 4> = Simd::from_array([-65536, 46340, -46340, 7]);
+    (i * Simd::from_array([32768, 46340, 46340, -7])).to_array()  // => [-2147483648, 2147395600, -2147395600, -49]
+    ;
+    let v: Simd<u32, 8> = Simd::splat(65535);
+    (v * Simd::splat(65537)).to_array()[5]  // => 4294967295
+    ;
+    let l: Simd<i64, 2> = Simd::from_array([3037000499, -2]);
+    (l * l).to_array()  // => [9223372030926249001, 4]
+}
+
+test "integer lanes wrap their products when asked" {
+    let a: Simd<u8, 16> = Simd::splat(16);
+    a.wrapping_mul(Simd::splat(17)).to_array()[0]  // => 16
+    ;
+    let b: Simd<i8, 16> = Simd::splat(-128);
+    b.wrapping_mul(Simd::splat(-1)).to_array()[15]  // => -128
+    ;
+    let c: Simd<i16, 8> = Simd::splat(300);
+    c.wrapping_mul(Simd::splat(300)).to_array()[3]  // => 24464
+    ;
+    let d: Simd<i32, 4> = Simd::splat(65536);
+    d.wrapping_mul(Simd::splat(65537)).to_array()[2]  // => 65536
+    ;
+    let e: Simd<u64, 2> = Simd::from_array([18446744073709551615, 4294967296]);
+    e.wrapping_mul(Simd::splat(4294967297)).to_array()  // => [18446744069414584319, 4294967296]
+}
+
+test "a product of integer lanes multiplies in the tree order" {
+    let a: Simd<i16, 16> = Simd::from_array([1, 2, 3, 4, 5, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2]);
+    a.product()  // => 240
+    ;
+    let b: Simd<u8, 32> = Simd::splat(1);
+    b.product()  // => 1
+}
+
+test "a product of integer lanes traps when one step overflows" {
+    let a: Simd<i16, 16> = Simd::splat(2);
+    a.product()  //~ trap
+    ;
+}
+
+test "a byte lane traps when its product overflows" {
+    let a: Simd<i8, 16> = Simd::splat(-128);
+    a * Simd::splat(-1)  //~ trap
+    ;
+}
+
+test "an unsigned byte lane traps past its greatest" {
+    let a: Simd<u8, 16> = Simd::splat(16);
+    a * Simd::splat(16)  //~ trap
+    ;
+}
+
+test "a 16-bit lane traps when its product overflows" {
+    let a: Simd<i16, 8> = Simd::from_array([1, 1, 1, 1, 1, 1, 1, 182]);
+    a * Simd::splat(181)  //~ trap
+    ;
+}
+
+test "an unsigned 32-bit lane traps past its greatest" {
+    let a: Simd<u32, 4> = Simd::from_array([1, 65536, 1, 1]);
+    a * Simd::splat(65536)  //~ trap
+    ;
+}
+
+test "a signed 32-bit lane traps below its least" {
+    let a: Simd<i32, 4> = Simd::from_array([1, 1, -65536, 1]);
+    a * Simd::splat(32769)  //~ trap
+    ;
+}
