@@ -1,8 +1,9 @@
 // The public-key API: ECDSA on every target (aws-lc's natively and on the MIR interpreter, Web
-// Crypto's as WASM), against RFC 6979's P-256 key and signature; RSA, ML-KEM and ML-DSA where
-// aws-lc runs, and refused as WASM. Each key written as DER and PEM and read back.
+// Crypto's as WASM), against RFC 6979's P-256 key and signature; Ed25519's and X25519's keys as DER
+// and PEM on every target, against RFC 8410's; RSA, ML-KEM and ML-DSA where aws-lc runs, and
+// refused as WASM. Each key written as DER and PEM and read back.
 
-use crypto::{CryptoError, Curve, EcdsaSigningKey, EcdsaVerifyingKey, MlDsa65SigningKey, MlDsa65VerifyingKey, MlKem768DecapsulationKey, MlKem768EncapsulationKey, RsaSigningKey, RsaVerifyingKey, Sha2};
+use crypto::{CryptoError, Curve, EcdsaSigningKey, EcdsaVerifyingKey, Ed25519SigningKey, Ed25519VerifyingKey, MlDsa65SigningKey, MlDsa65VerifyingKey, MlKem768DecapsulationKey, MlKem768EncapsulationKey, RsaSigningKey, RsaVerifyingKey, Sha2, X25519PrivateKey, X25519PublicKey};
 use vectors::{bytes, check, unhex};
 
 /// RFC 6979's P-256 key (A.2.5): its scalar and its point, and its SHA-256 signature of `sample`.
@@ -21,6 +22,36 @@ a0wDFFtdNJXU7VQR64eNrwX9evw+Ca2g8RJkIvWQl1oZaYFvSGmLy7obTZyuedRg
 1QIDAQAB
 -----END PUBLIC KEY-----
 ";
+
+/// RFC 8410's Ed25519 keys (section 10): the public key as SPKI, and the private key as PKCS #8,
+/// version 1 and version 2 (with an attribute, and the public key).
+const ED25519_SPKI: &str = "-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAGb9ECWmEzf6FQbrBZ9w7lshQhqowtrbLDFw4rXAxZuE=
+-----END PUBLIC KEY-----
+";
+const ED25519_PUBLIC: &str = "19bf44096984cdfe8541bac167dc3b96c85086aa30b6b6cb0c5c38ad703166e1";
+const ED25519_PKCS8: &str = "-----BEGIN PRIVATE KEY-----
+MC4CAQAwBQYDK2VwBCIEINTuctv5E1hK1bbY8fdp+K06/nwoy/HU++CXqI9EdVhC
+-----END PRIVATE KEY-----
+";
+const ED25519_PKCS8_V2: &str = "-----BEGIN PRIVATE KEY-----
+MHICAQEwBQYDK2VwBCIEINTuctv5E1hK1bbY8fdp+K06/nwoy/HU++CXqI9EdVhC
+oB8wHQYKKoZIhvcNAQkJFDEPDA1DdXJkbGUgQ2hhaXJzgSEAGb9ECWmEzf6FQbrB
+Z9w7lshQhqowtrbLDFw4rXAxZuE=
+-----END PRIVATE KEY-----
+";
+const ED25519_PKCS8_DER: &str = "302e020100300506032b657004220420d4ee72dbf913584ad5b6d8f1f769f8ad3afe7c28cbf1d4fbe097a88f44755842";
+const ED25519_PKCS8_V2_DER: &str = "3072020101300506032b657004220420d4ee72dbf913584ad5b6d8f1f769f8ad3afe7c28cbf1d4fbe097a88f44755842a01f301d060a2a864886f70d01090914310f0c0d437572646c652043686169727381210019bf44096984cdfe8541bac167dc3b96c85086aa30b6b6cb0c5c38ad703166e1";
+
+/// RFC 8410's keys that are refused (appendix A): one in BER, one 31 bytes long, one whose public
+/// key is tagged `[1]` explicitly; and the X25519 public key of RFC 8410's certificate (10.2),
+/// RFC 7748's Alice's (6.1), whose private key is `ALICE`, and that as PKCS #8.
+const ED25519_BER: &str = "3080020100308006032b6570000004220420d4ee72dbf913584ad5b6d8f1f769f8ad3afe7c28cbf1d4fbe097a88f447558420000";
+const ED25519_SHORT: &str = "3052020101300506032b6570042204202dc67de5186d9193021c0b104d9c6ef24bee2bd395ccb5ed5a2db5f37a2fc1f0a122032000c17e4d8bbff27c1fb618c23fce988703c7efa3cd590aacac12d3f1e3c90c8c";
+const X25519_EXPLICIT: &str = "3053020101300506032b656e04220420f8ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff3fa123032100847c0d2c375234f365e660955187a3735a0f7613d1609d3a6a4d8c53aeaa5a22";
+const X25519_SPKI: &str = "302a300506032b656e0321008520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a";
+const ALICE: &str = "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a";
+const ALICE_PKCS8: &str = "302e020100300506032b656e0422042077076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a";
 
 /// The error `r` holds; it is one.
 fn refusal(r: Option<CryptoError>) -> CryptoError {
@@ -144,6 +175,105 @@ test "ECDSA keys that are refused" {
     } catch {
         e => Some(e),
     }) == CryptoError::KeyLength  // => true
+}
+
+test "Ed25519 keys as SPKI and PKCS #8: RFC 8410's, and back" {
+    let ok = try {
+        let public = Ed25519VerifyingKey::from_spki_pem(ED25519_SPKI)?;
+        check(vectors_copy(public.as_bytes()), ED25519_PUBLIC);
+        assert(public.to_spki_pem() == String::from_str(ED25519_SPKI));
+        let key = Ed25519SigningKey::from_pkcs8_pem(&Secret::new(String::from_str(ED25519_PKCS8)))?;
+        assert(key.verifying_key() == public);
+        assert(key.to_pkcs8_pem().expose().clone() == String::from_str(ED25519_PKCS8));
+        check(key.to_pkcs8_der().expose().clone(), ED25519_PKCS8_DER);
+        // Version 2, with an attribute and the public key, is the same key.
+        let v2 = Ed25519SigningKey::from_pkcs8_pem(&Secret::new(String::from_str(ED25519_PKCS8_V2)))?;
+        assert(v2.to_pkcs8_der() == key.to_pkcs8_der());
+        // A new key, there and back as DER.
+        let fresh = Ed25519SigningKey::generate();
+        let back = Ed25519SigningKey::from_pkcs8_der(&fresh.to_pkcs8_der())?;
+        let message = bytes("hello");
+        let spki = Ed25519VerifyingKey::from_spki_der(fresh.verifying_key().to_spki_der().as_slice())?;
+        spki.verify(message.as_slice(), back.sign(message.as_slice()).as_slice())
+    } catch {
+        _ => false,
+    };
+    assert(ok);
+    // An X25519 key is not an Ed25519 one.
+    let x = refusal(try {
+        Ed25519VerifyingKey::from_spki_der(unhex(X25519_SPKI).as_slice())?;
+        None
+    } catch {
+        e => Some(e),
+    });
+    assert(x == CryptoError::WrongKind);
+    // A public key that is not the private key's.
+    let mut v2 = unhex(ED25519_PKCS8_V2_DER);
+    let last = v2.len() - 1;
+    v2[last] = v2[last] ^ 1;
+    let mismatch = refusal(try {
+        Ed25519SigningKey::from_pkcs8_der(&Secret::new(v2))?;
+        None
+    } catch {
+        e => Some(e),
+    });
+    assert(mismatch == CryptoError::InvalidKey);
+    for der in [unhex(ED25519_BER), unhex(ED25519_SHORT), unhex(X25519_EXPLICIT)] {
+        let e = refusal(try {
+            Ed25519SigningKey::from_pkcs8_der(&Secret::new(der.clone()))?;
+            None
+        } catch {
+            e => Some(e),
+        });
+        assert(e == CryptoError::InvalidKey || e == CryptoError::WrongKind);
+    }
+    // Version 1 has no public key; a byte after the key is refused.
+    let mut v1 = unhex(ED25519_PKCS8_V2_DER);
+    v1[4] = 0;
+    let mut longer = unhex(ED25519_PKCS8_DER);
+    longer.push(0);
+    for der in [v1, longer] {
+        let e = refusal(try {
+            Ed25519SigningKey::from_pkcs8_der(&Secret::new(der))?;
+            None
+        } catch {
+            e => Some(e),
+        });
+        assert(e == CryptoError::InvalidKey);
+    }
+}
+
+test "X25519 keys as SPKI and PKCS #8: RFC 8410's certificate's, RFC 7748's Alice's, and back" {
+    let ok = try {
+        let alice = X25519PrivateKey::from_bytes(Secret::new(unhex(ALICE)))?;
+        let public = alice.public_key();
+        check(public.to_spki_der(), X25519_SPKI);
+        assert(X25519PublicKey::from_spki_der(unhex(X25519_SPKI).as_slice())? == public);
+        let pem = public.to_spki_pem();
+        assert(X25519PublicKey::from_spki_pem(pem.as_str())? == public);
+        let der = alice.to_pkcs8_der();
+        check(der.expose().clone(), ALICE_PKCS8);
+        let back = X25519PrivateKey::from_pkcs8_pem(&alice.to_pkcs8_pem())?;
+        let bob = X25519PrivateKey::generate();
+        let shared = back.agree(&bob.public_key())?;
+        shared == bob.agree(&X25519PublicKey::from_spki_der(back.public_key().to_spki_der().as_slice())?)?
+    } catch {
+        _ => false,
+    };
+    assert(ok);
+    let ed = refusal(try {
+        X25519PrivateKey::from_pkcs8_pem(&Secret::new(String::from_str(ED25519_PKCS8)))?;
+        None
+    } catch {
+        e => Some(e),
+    });
+    assert(ed == CryptoError::WrongKind);
+    refusal(try {
+        X25519PublicKey::from_spki_der(unhex(X25519_EXPLICIT).as_slice())?;
+        None
+    } catch {
+        e => Some(e),
+    }) == CryptoError::InvalidKey  // => true
 }
 
 test "RSA verifies PKCS #1 v1.5 and PSS where aws-lc runs" {

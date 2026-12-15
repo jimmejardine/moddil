@@ -1,8 +1,11 @@
 //! X25519 key agreement (RFC 7748) and Ed25519 signatures (RFC 8032): private keys as `Secret`s,
 //! public keys as types of their own, so one is not taken for the other. aws-lc's natively; Web
-//! Crypto's as WASM (`os.web.1`).
+//! Crypto's as WASM (`os.web.1`). Keys are raw, or DER and PEM as RFC 8410 has them (SPKI for public
+//! keys, PKCS #8 for private ones), which the mod reads and writes itself (`asn1`), the same on
+//! every target.
 
-use mod::{CryptoError, error, random_bytes, web};
+use mod::asn1::{Rfc8410, from_pkcs8, from_spki, to_pkcs8, to_spki};
+use mod::{CryptoError, error, pem, random_bytes, web};
 
 /// An X25519 private key: its 32 bytes.
 pub struct X25519PrivateKey {
@@ -27,6 +30,42 @@ impl X25519PrivateKey {
             fail(CryptoError::KeyLength);
         }
         X25519PrivateKey { key: key }
+    }
+
+    /// The key in PKCS #8 DER `der` (RFC 8410; version 2's public key, if it has one, must be the
+    /// key's); refused if it is not one (`InvalidKey`), or is a key of another algorithm
+    /// (`WrongKind`).
+    pub fn from_pkcs8_der(der: &Secret<Vec<u8>>) -> X25519PrivateKey with suspend, fail(CryptoError) {
+        let (private, public) = from_pkcs8(Rfc8410::X25519, der.expose().as_slice())?;
+        let key = X25519PrivateKey { key: Secret::new(private) };
+        // Version 2's public key, if it has one, must be the key's.
+        let matches = match public {
+            Some(p) => key.public_key().bytes == p,
+            None    => true,
+        };
+        if !matches {
+            fail(CryptoError::InvalidKey);
+        }
+        key
+    }
+
+    /// The key in PEM `text` (PKCS #8, `PRIVATE KEY`).
+    pub fn from_pkcs8_pem(text: &Secret<String>) -> X25519PrivateKey with suspend, fail(CryptoError) {
+        match pem::decode("PRIVATE KEY", text.expose().as_str()) {
+            Some(der) => X25519PrivateKey::from_pkcs8_der(&Secret::new(der))?,
+            None      => fail(CryptoError::InvalidKey),
+        }
+    }
+
+    /// It as PKCS #8 DER (version 1, with no public key).
+    pub fn to_pkcs8_der(&self) -> Secret<Vec<u8>> {
+        Secret::new(to_pkcs8(Rfc8410::X25519, self.key.expose().as_slice()))
+    }
+
+    /// It as PEM (PKCS #8, `PRIVATE KEY`).
+    pub fn to_pkcs8_pem(&self) -> Secret<String> {
+        let der = self.to_pkcs8_der();
+        Secret::new(pem::encode("PRIVATE KEY", der.expose().as_slice()))
     }
 
     /// Its public value, to give the peer.
@@ -69,9 +108,33 @@ impl X25519PublicKey {
         X25519PublicKey { bytes: copy(bytes) }
     }
 
+    /// The public value in SPKI DER `der` (RFC 8410); refused if it is not one (`InvalidKey`), or
+    /// is a key of another algorithm (`WrongKind`).
+    pub fn from_spki_der(der: &[u8]) -> X25519PublicKey with fail(CryptoError) {
+        X25519PublicKey { bytes: from_spki(Rfc8410::X25519, der)? }
+    }
+
+    /// The public value in PEM `text` (SPKI, `PUBLIC KEY`).
+    pub fn from_spki_pem(text: &str) -> X25519PublicKey with fail(CryptoError) {
+        match pem::decode("PUBLIC KEY", text) {
+            Some(der) => X25519PublicKey::from_spki_der(der.as_slice())?,
+            None      => fail(CryptoError::InvalidKey),
+        }
+    }
+
     /// Its 32 bytes.
     pub fn as_bytes(&self) -> &[u8] {
         self.bytes.as_slice()
+    }
+
+    /// It as SPKI DER.
+    pub fn to_spki_der(&self) -> Vec<u8> {
+        to_spki(Rfc8410::X25519, self.bytes.as_slice())
+    }
+
+    /// It as PEM (SPKI, `PUBLIC KEY`).
+    pub fn to_spki_pem(&self) -> String {
+        pem::encode("PUBLIC KEY", self.to_spki_der().as_slice())
     }
 }
 
@@ -116,6 +179,42 @@ impl Ed25519SigningKey {
         Ed25519SigningKey { key: Secret::new(private) }
     }
 
+    /// The key in PKCS #8 DER `der` (RFC 8410; version 2's public key, if it has one, must be the
+    /// key's); refused if it is not one (`InvalidKey`), or is a key of another algorithm
+    /// (`WrongKind`).
+    pub fn from_pkcs8_der(der: &Secret<Vec<u8>>) -> Ed25519SigningKey with suspend, fail(CryptoError) {
+        let (seed, public) = from_pkcs8(Rfc8410::Ed25519, der.expose().as_slice())?;
+        let key = Ed25519SigningKey::from_seed(&Secret::new(seed))?;
+        // Version 2's public key, if it has one, must be the key's.
+        let matches = match public {
+            Some(p) => key.verifying_key().bytes == p,
+            None    => true,
+        };
+        if !matches {
+            fail(CryptoError::InvalidKey);
+        }
+        key
+    }
+
+    /// The key in PEM `text` (PKCS #8, `PRIVATE KEY`).
+    pub fn from_pkcs8_pem(text: &Secret<String>) -> Ed25519SigningKey with suspend, fail(CryptoError) {
+        match pem::decode("PRIVATE KEY", text.expose().as_str()) {
+            Some(der) => Ed25519SigningKey::from_pkcs8_der(&Secret::new(der))?,
+            None      => fail(CryptoError::InvalidKey),
+        }
+    }
+
+    /// It as PKCS #8 DER (version 1, with no public key): its 32-byte seed.
+    pub fn to_pkcs8_der(&self) -> Secret<Vec<u8>> {
+        Secret::new(to_pkcs8(Rfc8410::Ed25519, &self.key.expose().as_slice()[..32]))
+    }
+
+    /// It as PEM (PKCS #8, `PRIVATE KEY`).
+    pub fn to_pkcs8_pem(&self) -> Secret<String> {
+        let der = self.to_pkcs8_der();
+        Secret::new(pem::encode("PRIVATE KEY", der.expose().as_slice()))
+    }
+
     /// Its public key.
     pub fn verifying_key(&self) -> Ed25519VerifyingKey {
         let k = self.key.expose();
@@ -156,9 +255,33 @@ impl Ed25519VerifyingKey {
         Ed25519VerifyingKey { bytes: copy(bytes) }
     }
 
+    /// The public key in SPKI DER `der` (RFC 8410); refused if it is not one (`InvalidKey`), or is
+    /// a key of another algorithm (`WrongKind`).
+    pub fn from_spki_der(der: &[u8]) -> Ed25519VerifyingKey with fail(CryptoError) {
+        Ed25519VerifyingKey { bytes: from_spki(Rfc8410::Ed25519, der)? }
+    }
+
+    /// The public key in PEM `text` (SPKI, `PUBLIC KEY`).
+    pub fn from_spki_pem(text: &str) -> Ed25519VerifyingKey with fail(CryptoError) {
+        match pem::decode("PUBLIC KEY", text) {
+            Some(der) => Ed25519VerifyingKey::from_spki_der(der.as_slice())?,
+            None      => fail(CryptoError::InvalidKey),
+        }
+    }
+
     /// Its 32 bytes.
     pub fn as_bytes(&self) -> &[u8] {
         self.bytes.as_slice()
+    }
+
+    /// It as SPKI DER.
+    pub fn to_spki_der(&self) -> Vec<u8> {
+        to_spki(Rfc8410::Ed25519, self.bytes.as_slice())
+    }
+
+    /// It as PEM (SPKI, `PUBLIC KEY`).
+    pub fn to_spki_pem(&self) -> String {
+        pem::encode("PUBLIC KEY", self.to_spki_der().as_slice())
     }
 
     /// Whether `sig` is this key's signature of `message`.
