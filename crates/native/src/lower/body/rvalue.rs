@@ -20,13 +20,16 @@ impl<M: Target> Lower<'_, '_, '_, M> {
 
     fn assign_value(&mut self, place: &Place, r: &Rvalue) -> Result<(), String> {
         let dest = self.place(place)?;
-        // One `Simd` in vector variables copied to another: the variables (`simd.*`).
+        // One `Simd` in vector variables copied to another of the same vectors: the variables
+        // (`simd.*`). (`Mask`s kept for lanes of different widths go through memory.)
         if let (Some(i), Rvalue::Use(Operand::Copy(p) | Operand::Move(p))) = (dest.vecs, r)
             && p.projection.is_empty()
             && let (Loc::Vecs { vars: to, .. }, Loc::Vecs { vars: from, .. }) =
                 (&self.locs[i], &self.locs[p.local.index()])
+            && let (to, from) = (to.clone(), from.clone())
+            && self.var_type(to[0]) == self.var_type(from[0])
         {
-            for (t, f) in to.clone().into_iter().zip(from.clone()) {
+            for (t, f) in to.into_iter().zip(from) {
                 let x = self.b.use_var(f);
                 self.b.def_var(t, x);
             }

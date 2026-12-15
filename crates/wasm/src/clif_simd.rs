@@ -97,6 +97,20 @@ impl Translator<'_> {
                 self.get(args[0])?;
                 self.e(I::V128AnyTrue);
             }
+            (Opcode::VallTrue, _) => {
+                self.get(args[0])?;
+                self.e(match self.ty(args[0]).lane_type() {
+                    types::I8 => I::I8x16AllTrue,
+                    types::I16 => I::I16x8AllTrue,
+                    types::I32 => I::I32x4AllTrue,
+                    types::I64 => I::I64x2AllTrue,
+                    t => return Err(format!("whether all `{t}` lanes are set")),
+                });
+            }
+            (Opcode::Bnot, _) => {
+                self.get(args[0])?;
+                self.e(I::V128Not);
+            }
             (Opcode::Icmp, InstructionData::IntCompare { cond, .. }) => {
                 self.get(args[0])?;
                 self.get(args[1])?;

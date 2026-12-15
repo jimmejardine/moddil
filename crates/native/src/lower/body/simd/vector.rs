@@ -5,6 +5,10 @@
 //! gives the bits the lane-by-lane meaning gives: an integer lane's overflow is found in the
 //! vector and traps, and a reduction combines the same lanes, in the same order. Lanes past the
 //! last whole 128 bits are done one by one.
+//!
+//! A `Mask` local a comparison writes or a `blend` reads is kept in vector variables, a lane of
+//! all ones for each `true`, as wide as its `Simd`'s lanes: comparisons, `blend` and the
+//! mask's own operations use it as it is. It is a byte a lane only where it goes to memory.
 
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{self, InstBuilder, types};
@@ -113,6 +117,36 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let lt = vt.lane_type();
                 self.store_lane(v, *a, (i as u32 * lt.bytes()) as i32);
             }
+        }
+    }
+}
+
+impl<M: Target> Lower<'_, '_, '_, M> {
+    /// Local `i`'s vector variables, if it is a `Mask` kept in vectors of `vt`'s shape.
+    pub(in super::super) fn mask_local(&mut self, i: usize, vt: ir::Type) -> Option<Vec<Variable>> {
+        let Loc::Vecs {
+            vars, mask: true, ..
+        } = &self.locs[i]
+        else {
+            return None;
+        };
+        let vars = vars.clone();
+        (self.var_type(vars[0]) == vt.as_int()).then_some(vars)
+    }
+
+    /// The type of variable `v`'s values.
+    pub(in super::super) fn var_type(&mut self, v: Variable) -> ir::Type {
+        let x = self.b.use_var(v);
+        self.b.func.dfg.value_type(x)
+    }
+
+    /// Operand `o`'s vector variables, if it is a whole `Mask` kept in vectors of `vt`'s shape.
+    fn mask_vars(&mut self, o: &Operand, vt: ir::Type) -> Option<Vec<Variable>> {
+        match o {
+            Operand::Copy(p) | Operand::Move(p) if p.projection.is_empty() => {
+                self.mask_local(p.local.index(), vt)
+            }
+            _ => None,
         }
     }
 }
@@ -337,7 +371,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
 
     /// Lane mask `c` (an integer vector whose lanes are all ones or zero) as a mask's bytes,
     /// each 0 or 1, written at `dst + off`.
-    fn store_mask(&mut self, c: ir::Value, dst: ir::Value, off: i32) {
+    pub(in super::super) fn store_mask(&mut self, c: ir::Value, dst: ir::Value, off: i32) {
         let vt = self.b.func.dfg.value_type(c);
         match vt.lane_bits() {
             8 => {
@@ -375,7 +409,12 @@ impl<M: Target> Lower<'_, '_, '_, M> {
 
     /// A mask's bytes at `m + off`, one for each lane of `vt`, as an integer
     /// vector of `vt`'s shape whose lanes are all ones where the byte is 1.
-    fn vector_mask(&mut self, vt: ir::Type, m: ir::Value, off: i32) -> ir::Value {
+    pub(in super::super) fn vector_mask(
+        &mut self,
+        vt: ir::Type,
+        m: ir::Value,
+        off: i32,
+    ) -> ir::Value {
         let bytes = match vt.lane_bits() {
             8 => self.b.ins().load(types::I8X16, flags(), m, off),
             16 => {
@@ -531,6 +570,94 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         Ok(())
     }
 
+    /// A `Mask`'s `!`, `and`, `or`, `any`, `all` or `count`, if its masks are kept in vector
+    /// variables of one shape: whether they were.
+    pub(in super::super) fn mask_vectors(
+        &mut self,
+        name: &str,
+        args: &[Operand],
+        d: &PlaceRef,
+    ) -> Result<bool, String> {
+        let Some(Operand::Copy(p) | Operand::Move(p)) = args.first() else {
+            return Ok(false);
+        };
+        if !p.projection.is_empty() {
+            return Ok(false);
+        }
+        let Loc::Vecs {
+            vars, mask: true, ..
+        } = &self.locs[p.local.index()]
+        else {
+            return Ok(false);
+        };
+        let xs = vars.clone();
+        let vt = self.var_type(xs[0]);
+        let ys = match name {
+            "and" | "or" => match self.mask_vars(&args[1], vt) {
+                Some(ys) => Some(ys),
+                None => return Ok(false),
+            },
+            _ => None,
+        };
+        let per = vt.lane_count() as usize;
+        let mut acc: Option<ir::Value> = None;
+        let mut out = Vec::new();
+        for (j, x) in xs.iter().enumerate() {
+            let x = self.b.use_var(*x);
+            match name {
+                "mask_not" => out.push(self.b.ins().bnot(x)),
+                "and" | "or" => {
+                    let y = self.b.use_var(ys.as_ref().expect("two masks")[j]);
+                    out.push(if name == "and" {
+                        self.b.ins().band(x, y)
+                    } else {
+                        self.b.ins().bor(x, y)
+                    });
+                }
+                "any" | "all" => {
+                    acc = Some(match (acc, name) {
+                        (None, _) => x,
+                        (Some(a), "any") => self.b.ins().bor(a, x),
+                        (Some(a), _) => self.b.ins().band(a, x),
+                    });
+                }
+                _ => {
+                    let bits = self.b.ins().vhigh_bits(types::I64, x);
+                    let c = self.b.ins().popcnt(bits);
+                    acc = Some(match acc {
+                        Some(a) => self.b.ins().iadd(a, c),
+                        None => c,
+                    });
+                }
+            }
+        }
+        match name {
+            "any" => {
+                let v = self.b.ins().vany_true(acc.expect("a chunk"));
+                self.write(d, super::super::Val::Scalar(v))?;
+            }
+            "all" => {
+                let v = self.b.ins().vall_true(acc.expect("a chunk"));
+                self.write(d, super::super::Val::Scalar(v))?;
+            }
+            "count" => self.write(d, super::super::Val::Scalar(acc.expect("a chunk")))?,
+            _ => match d.vecs.and_then(|i| self.mask_local(i, vt)) {
+                Some(to) => {
+                    for (v, x) in to.into_iter().zip(out) {
+                        self.b.def_var(v, x);
+                    }
+                }
+                None => {
+                    let dst = self.addr_of(d)?;
+                    for (j, x) in out.into_iter().enumerate() {
+                        self.store_mask(x, dst, (j * per) as i32);
+                    }
+                }
+            },
+        }
+        Ok(true)
+    }
+
     /// `name` in vector instructions, if it is one of those that use them: whether it was.
     #[allow(clippy::too_many_arguments)]
     pub(in super::super) fn simd_vector(
@@ -632,26 +759,40 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         }
         if masked {
             let (m, a, b) = if name == "blend" {
-                (
-                    Some(self.simd_addr(&args[0])?),
-                    self.lanes_in(&args[1])?,
-                    self.lanes_in(&args[2])?,
-                )
+                // A mask in vector variables of `vt`'s shape is used as it is; any other is
+                // read as its bytes.
+                let m = match self.mask_vars(&args[0], vt) {
+                    Some(vars) => Lanes::Vars(vars),
+                    None => Lanes::Mem(self.simd_addr(&args[0])?),
+                };
+                (Some(m), self.lanes_in(&args[1])?, self.lanes_in(&args[2])?)
             } else {
                 (None, self.lanes_in(&args[0])?, self.lanes_in(&args[1])?)
+            };
+            // A comparison into a mask kept in vector variables of `vt`'s shape gives them.
+            let into = match d.vecs {
+                Some(i) if compare.is_some() => self.mask_local(i, vt),
+                _ => None,
             };
             let mut out = Vec::new();
             for j in 0..chunks {
                 let x = self.chunk(&a, vt, j);
                 let y = self.chunk(&b, vt, j);
-                match (compare, m) {
+                match (compare, &m) {
                     (Some(op), _) => {
                         let c = self.vector_cmp(op, t, vt, x, y);
-                        let dst = self.addr_of(d)?;
-                        self.store_mask(c, dst, (j * per) as i32);
+                        if let Some(vars) = &into {
+                            self.b.def_var(vars[j], c);
+                        } else {
+                            let dst = self.addr_of(d)?;
+                            self.store_mask(c, dst, (j * per) as i32);
+                        }
                     }
                     (None, Some(m)) => {
-                        let mask = self.vector_mask(vt, m, (j * per) as i32);
+                        let mask = match m {
+                            Lanes::Vars(vs) => self.b.use_var(vs[j]),
+                            Lanes::Mem(at) => self.vector_mask(vt, *at, (j * per) as i32),
+                        };
                         let mask = if vt.lane_type().is_float() {
                             self.b.ins().bitcast(vt, ir::MemFlagsData::new(), mask)
                         } else {
@@ -666,14 +807,14 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             for i in chunks * per..n {
                 let x = self.lane_at(&a, vt, i);
                 let y = self.lane_at(&b, vt, i);
-                match (compare, m) {
+                match (compare, &m) {
                     (Some(op), _) => {
                         let c = self.binary(op, t, x, y)?;
                         let dst = self.addr_of(d)?;
                         self.store_lane(c, dst, i as i32);
                     }
-                    (None, Some(m)) => {
-                        let c = self.load_lane(types::I8, m, i as i32);
+                    (None, Some(Lanes::Mem(m))) => {
+                        let c = self.load_lane(types::I8, *m, i as i32);
                         tail.push((i, self.b.ins().select(c, x, y)));
                     }
                     _ => unreachable!("a comparison or a blend"),

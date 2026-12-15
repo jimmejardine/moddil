@@ -261,8 +261,8 @@ each)
 - Hashiverse's durations and sizes (`500[ms]`, `64[MiB]`) as quantities.
 
 **P62. `Simd`** ([`performance.md`](performance.md); XL), beyond `reference/2027/simd.md`:
-- `Mask` values in vector registers, as lane masks of the width their `Simd` uses: today a
-  mask is a byte a lane in memory, which a comparison narrows to and `blend` widens from.
+- A `Mask` parameter or result in vector registers: one crosses a call as a byte a lane,
+  which the caller narrows to and the callee widens from.
 - Vector integer `/` and `%` (neither x64 nor WASM divides integer lanes: through `f64`
   lanes, exact for 32-bit integers), a checked `*` of 64-bit lanes, and lanes past the last
   whole 128 bits, all lane by lane today.

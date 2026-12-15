@@ -1,0 +1,86 @@
+// covers: simd.mask.1
+
+fn positive(a: Simd<f32, 8>) -> Mask<8> {
+    a.gt(Simd::splat(0.0))
+}
+
+fn chosen(m: Mask<8>, a: Simd<f32, 8>) -> f32 {
+    m.blend(a, Simd::splat(0.0)).sum()
+}
+
+test "masks combine lane by lane" {
+    let a: Simd<i32, 8> = Simd::from_array([-3, -2, -1, 0, 1, 2, 3, 4]);
+    let low = a.lt(Simd::splat(2));
+    let high = a.gt(Simd::splat(-2));
+    let mid = low.and(high);
+    mid.to_array()  // => [false, false, true, true, true, false, false, false]
+    ;
+    mid.count()  // => 3
+    ;
+    let out = !mid;
+    out.count()  // => 5
+    ;
+    low.or(high).all()  // => true
+    ;
+    low.and(!low).any()  // => false
+    ;
+    mid.blend(a, Simd::splat(9)).to_array()  // => [9, 9, -1, 0, 1, 9, 9, 9]
+    ;
+    out.blend(a, Simd::splat(9)).sum()  // => 31
+}
+
+test "masks of 64-bit lanes combine and select" {
+    let a: Simd<f64, 4> = Simd::from_array([1.0, -2.0, 3.0, -4.0]);
+    let neg = a.lt(Simd::splat(0.0));
+    let big = a.abs().gt(Simd::splat(2.5));
+    let both = neg.and(big);
+    both.count()  // => 1
+    ;
+    both.blend(Simd::splat(0.0), a).to_array()  // => [1.0, -2.0, 3.0, 0.0]
+    ;
+    let u: Simd<u64, 2> = Simd::from_array([1, 18446744073709551615]);
+    let m = u.ge(Simd::splat(2));
+    (m.any(), m.all(), (!m).count())  // => (true, false, 1)
+}
+
+test "masks of lanes of different widths meet" {
+    let bytes: Simd<u8, 16> = Simd::splat(5);
+    let words: Simd<i32, 16> = Simd::from_array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    let small = words.lt(Simd::splat(4));
+    let five = bytes.eq(Simd::splat(5));
+    let m = small.and(five);
+    m.count()  // => 4
+    ;
+    m.blend(words, Simd::splat(0)).sum()  // => 6
+    ;
+    m.blend(bytes, Simd::splat(1)).sum()  // => 32
+}
+
+test "masks pass to functions and come back" {
+    let a: Simd<f32, 8> = Simd::from_array([1.0, -2.0, 3.0, -4.0, 5.0, -6.0, 7.0, -8.0]);
+    let m = positive(a);
+    chosen(m, a)  // => 16.0
+    ;
+    let kept = m;
+    chosen(!kept, a)  // => -20.0
+    ;
+    let every: Mask<8> = Mask::splat(true);
+    every
+        .and(m)
+        .blend(a, -a)
+        .sum()  // => 36.0
+}
+
+test "a mask in a loop keeps its lanes" {
+    let a: Simd<i16, 8> = Simd::from_array([0, 1, 2, 3, 4, 5, 6, 7]);
+    let mut seen: Mask<8> = Mask::splat(false);
+    let mut i: i16 = 0;
+    while i < 8 {
+        let hit = a.eq(Simd::splat(i));
+        seen = seen.or(hit);
+        i += 2;
+    }
+    seen.to_array()  // => [true, false, true, false, true, false, true, false]
+    ;
+    seen.blend(a, Simd::splat(0)).sum()  // => 12
+}

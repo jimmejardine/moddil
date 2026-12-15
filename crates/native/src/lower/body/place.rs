@@ -349,14 +349,19 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         }
         // A `Simd` in vector variables, copied to memory of its own.
         if let Some(i) = r.vecs {
-            let Loc::Vecs { vars, .. } = &self.locs[i] else {
+            let Loc::Vecs { vars, mask, .. } = &self.locs[i] else {
                 unreachable!("a local in vector variables")
             };
-            let vars = vars.clone();
+            let (vars, mask) = (vars.clone(), *mask);
             let l = self.layout(&r.ty)?;
             let at = self.slot(&l);
             for (j, v) in vars.into_iter().enumerate() {
                 let x = self.b.use_var(v);
+                if mask {
+                    let per = self.b.func.dfg.value_type(x).lane_count();
+                    self.store_mask(x, at, (j as u32 * per) as i32);
+                    continue;
+                }
                 self.b.ins().store(
                     ir::MemFlagsData::new().with_notrap(),
                     x,
@@ -416,15 +421,20 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         Ok(())
     }
 
-    /// Local `i`'s vector variables loaded from the `Simd` at `src`.
+    /// Local `i`'s vector variables loaded from the `Simd` (or `Mask`) at `src`.
     pub(super) fn vecs_from(&mut self, i: usize, src: ir::Value) {
-        let Loc::Vecs { vars, .. } = &self.locs[i] else {
+        let Loc::Vecs { vars, mask, .. } = &self.locs[i] else {
             unreachable!("a local in vector variables")
         };
-        let vars = vars.clone();
+        let (vars, mask) = (vars.clone(), *mask);
         for (j, v) in vars.into_iter().enumerate() {
             let cur = self.b.use_var(v);
             let t = self.b.func.dfg.value_type(cur);
+            if mask {
+                let x = self.vector_mask(t, src, (j as u32 * t.lane_count()) as i32);
+                self.b.def_var(v, x);
+                continue;
+            }
             let x = self.b.ins().load(
                 t,
                 ir::MemFlagsData::new().with_notrap(),

@@ -50,20 +50,159 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         (n > 0 && n % per == 0).then_some((vt, n / per))
     }
 
-    /// The `Simd` locals kept in vector variables: those whose lanes fill whole vectors, that
-    /// are not the result, and that are only ever used whole: never borrowed,
-    /// projected into, dropped, or assigned but by a copy or a call.
+    /// A call to one of `Simd`'s or `Mask`'s built-in functions: its name, and the lane type
+    /// of the `Simd` it works on (`bool` for a `Mask`'s own).
+    fn simd_call(&self, callee: &moddil_sema::Callee) -> Option<(&str, Ty)> {
+        let moddil_sema::Callee::Fn { func, args } = callee else {
+            return None;
+        };
+        let items = self.c.items;
+        let sig = &items.fns[*func as usize];
+        let moddil_sema::Container::Impl(k) = sig.container else {
+            return None;
+        };
+        let Ty::Adt(a, ..) = &items.impls[k as usize].self_ty else {
+            return None;
+        };
+        if !sig.intrinsic
+            || (items.lang(Lang::Simd) != Some(*a) && items.lang(Lang::Mask) != Some(*a))
+        {
+            return None;
+        }
+        let args: Vec<Ty> = args
+            .iter()
+            .map(|t| self.c.concrete(t, self.targs))
+            .collect();
+        let (t, _) = lane_type(&args).ok()?;
+        Some((sig.name.as_str(), t))
+    }
+
+    /// The `Mask` locals whose lanes have one width: those a comparison of a `Simd` writes,
+    /// or a `blend` of one reads, all of `Simd`s whose lanes are as wide. Each, as the vector
+    /// of that width's lanes it is kept in, and how many (`simd.mask.1`).
+    fn mask_shapes(&self) -> HashMap<usize, (ir::Type, usize)> {
+        let mut width: HashMap<usize, Option<ir::Type>> = HashMap::new();
+        let see =
+            |width: &mut HashMap<usize, Option<ir::Type>>, local: usize, lane: Option<ir::Type>| {
+                let w = width.entry(local).or_insert(lane);
+                if *w != lane {
+                    *w = None;
+                }
+            };
+        // The masks a `Mask`'s `!`, `and` or `or` makes and reads: all of one width.
+        let mut joined: Vec<Vec<usize>> = Vec::new();
+        let is_mask = |i: usize| matches!(&self.tys[i], Ty::Adt(a, ..) if self.c.items.lang(Lang::Mask) == Some(*a));
+        for bb in &self.body.blocks {
+            // A mask copied whole to another: of one width.
+            for st in &bb.statements {
+                if let Statement::Assign(to, Rvalue::Use(Operand::Copy(from) | Operand::Move(from))) =
+                    st
+                    && to.projection.is_empty()
+                    && from.projection.is_empty()
+                    && is_mask(to.local.index())
+                {
+                    joined.push(vec![to.local.index(), from.local.index()]);
+                }
+            }
+            let Terminator::Call {
+                callee, args, dest, ..
+            } = &bb.terminator
+            else {
+                continue;
+            };
+            let Some((name, t)) = self.simd_call(callee) else {
+                continue;
+            };
+            let lane = clif_type(&t, self.ptr()).ok().flatten().map(|l| l.as_int());
+            match name {
+                "eq" | "ne" | "lt" | "le" | "gt" | "ge" if dest.projection.is_empty() => {
+                    see(&mut width, dest.local.index(), lane);
+                }
+                "blend" => {
+                    if let Some(Operand::Copy(p) | Operand::Move(p)) = args.first()
+                        && p.projection.is_empty()
+                    {
+                        see(&mut width, p.local.index(), lane);
+                    }
+                }
+                "not" | "and" | "or" if t == Ty::Bool && dest.projection.is_empty() => {
+                    let mut group = vec![dest.local.index()];
+                    for a in args {
+                        if let Operand::Copy(p) | Operand::Move(p) = a
+                            && p.projection.is_empty()
+                        {
+                            group.push(p.local.index());
+                        }
+                    }
+                    joined.push(group);
+                }
+                _ => {}
+            }
+        }
+        // A width known for one of a group is the others'.
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for group in &joined {
+                let known: Vec<Option<ir::Type>> =
+                    group.iter().filter_map(|l| width.get(l).copied()).collect();
+                let Some(&first) = known.first() else {
+                    continue;
+                };
+                let w = if known.iter().all(|k| *k == first) {
+                    first
+                } else {
+                    None
+                };
+                for l in group {
+                    if width.get(l) != Some(&w) {
+                        width.insert(*l, w);
+                        changed = true;
+                    }
+                }
+            }
+        }
+        let mut out = HashMap::new();
+        for (i, lane) in width {
+            let Ty::Adt(a, _, targs) = &self.tys[i] else {
+                continue;
+            };
+            if self.c.items.lang(Lang::Mask) != Some(*a) || i <= self.body.arg_count {
+                continue;
+            }
+            let (Some(vt), Ok((_, n))) = (lane.and_then(vector::vector_of), lane_type(targs))
+            else {
+                continue;
+            };
+            let per = vt.lane_count() as usize;
+            if n > 0 && n % per == 0 {
+                out.insert(i, (vt, n / per));
+            }
+        }
+        out
+    }
+
+    /// The `Simd` and `Mask` locals kept in vector variables: those whose lanes fill whole
+    /// vectors (a `Mask`'s as wide as the `Simd`s it is compared from or blends), that are not
+    /// the result, and that are only ever used whole: never borrowed, projected into, dropped,
+    /// or assigned but by a copy or a call. Each, with its vectors' type, how many, and whether
+    /// it is a `Mask`.
     pub(super) fn vector_locals(
         &self,
         borrowed: &HashSet<u32>,
-    ) -> HashMap<usize, (ir::Type, usize)> {
+    ) -> HashMap<usize, (ir::Type, usize, bool)> {
         let mut out = HashMap::new();
         for i in 1..self.tys.len() {
             if !borrowed.contains(&(i as u32))
                 && !(self.closure && i == 1)
-                && let Some(shape) = self.vector_shape(&self.tys[i])
+                && let Some((vt, chunks)) = self.vector_shape(&self.tys[i])
             {
-                out.insert(i, shape);
+                out.insert(i, (vt, chunks, false));
+            }
+        }
+        for (i, (vt, chunks)) in self.mask_shapes() {
+            if !borrowed.contains(&(i as u32)) && !(self.closure && i == 1) {
+                out.insert(i, (vt, chunks, true));
             }
         }
         if out.is_empty() {
@@ -364,6 +503,9 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             (name, _) => name,
         };
         if matches!(name, "mask_not" | "and" | "or" | "any" | "all" | "count") {
+            if self.mask_vectors(name, args, d)? {
+                return Ok(());
+            }
             return self.mask_words(name, n, args, d);
         }
         if self.simd_vector(name, &t, lt, n, args, d, range)? {

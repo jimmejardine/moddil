@@ -580,6 +580,47 @@ fn simd_lanes_are_v128_vectors() {
     check(text, "24.0");
 }
 
+#[test]
+fn a_mask_between_a_comparison_and_a_blend_stays_in_a_vector() {
+    let text = "fn main() -> i32 {
+        let a: Simd<i32, 8> = Simd::from_array([1, 2, 3, 4, 5, 6, 7, 8]);
+        let big = a.gt(Simd::splat(2));
+        let odd = a.eq(Simd::splat(5)).or(a.eq(Simd::splat(7)));
+        let m = big.and(!odd);
+        m.blend(a, Simd::splat(0)).sum() * 10 + m.blend(Simd::splat(1), Simd::splat(0)).sum()
+    }";
+    let db = Database::default();
+    let file = program(&db, text);
+    let items = moddil_sema::item_tree(&db, file);
+    let main = items.main_fn().expect("a main");
+    let compiled = compile(&db, file, &[Item::Fn(main)]).expect("compiled to WASM");
+    let (mut selects, mut moved) = (0, 0);
+    for payload in wasmparser::Parser::new(0).parse_all(&compiled.bytes) {
+        if let Ok(wasmparser::Payload::CodeSectionEntry(body)) = payload {
+            let mut ops = body.get_operators_reader().expect("a body");
+            while !ops.eof() {
+                match ops.read().expect("an operator") {
+                    wasmparser::Operator::V128Bitselect => selects += 1,
+                    wasmparser::Operator::I16x8NarrowI32x4S
+                    | wasmparser::Operator::I8x16NarrowI16x8S
+                    | wasmparser::Operator::I16x8ExtendLowI8x16S
+                    | wasmparser::Operator::I32x4ExtendLowI16x8S => moved += 1,
+                    _ => {}
+                }
+            }
+        }
+    }
+    assert!(
+        selects >= 2,
+        "the lanes blended as vectors: {selects} `v128.bitselect`s"
+    );
+    assert_eq!(
+        moved, 0,
+        "the mask kept as lanes, not narrowed to bytes and back"
+    );
+    check(text, "214");
+}
+
 /// Conformance files whose functions have drop flags for parts moved out of, loops over maps
 /// and tasks: what the lowering once wrote in the order of a hash map.
 const SAME_EVERY_TIME: [&str; 6] = [

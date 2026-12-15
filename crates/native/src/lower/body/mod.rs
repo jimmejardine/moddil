@@ -63,10 +63,13 @@ enum Loc {
     /// Memory, at this address.
     Mem(ir::Value),
     /// A `Simd` nothing borrows or projects into (`simd.*`): its 128-bit chunks in vector
-    /// variables, and a slot to write it through where a write needs an address.
+    /// variables, and a slot to write it through where a write needs an address. A `Mask`
+    /// kept so (`mask`) has a lane of all ones for each `true`, as wide as its `Simd`'s lanes;
+    /// in memory, it is a byte each.
     Vecs {
         vars: Vec<Variable>,
         slot: ir::Value,
+        mask: bool,
     },
 }
 
@@ -344,22 +347,22 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             let arg = (1..=self.body.arg_count).contains(&i);
             // A `Simd` kept in vector variables, a 128-bit chunk each (`simd.*`); a parameter's
             // loaded from where it is passed, below.
-            if let Some((vt, chunks)) = vectors.get(&i)
+            if let Some(&(vt, chunks, mask)) = vectors.get(&i)
                 && !arg
             {
                 let zero = self.b.ins().iconst(types::I64, 0);
                 let zero = self.b.ins().splat(types::I64X2, zero);
                 let little = ir::MemFlagsData::new().with_endianness(ir::Endianness::Little);
-                let zero = self.b.ins().bitcast(*vt, little, zero);
-                let vars = (0..*chunks)
+                let zero = self.b.ins().bitcast(vt, little, zero);
+                let vars = (0..chunks)
                     .map(|_| {
-                        let v = self.b.declare_var(*vt);
+                        let v = self.b.declare_var(vt);
                         self.b.def_var(v, zero);
                         v
                     })
                     .collect();
                 let slot = self.slot(&layout);
-                self.locs.push(Loc::Vecs { vars, slot });
+                self.locs.push(Loc::Vecs { vars, slot, mask });
                 continue;
             }
             let loc = match (&layout.shape, borrowed.contains(&(i as u32))) {
@@ -405,7 +408,8 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             };
             // A `Simd` parameter kept in vector variables: loaded once, here.
             let loc = match (loc, vectors.get(&i)) {
-                (Loc::Mem(at), Some((vt, chunks))) if !(self.closure && i == 1) => {
+                // (A `Mask` parameter is not kept so.)
+                (Loc::Mem(at), Some((vt, chunks, false))) if !(self.closure && i == 1) => {
                     let vars = (0..*chunks)
                         .map(|j| {
                             let v = self.b.declare_var(*vt);
@@ -416,7 +420,11 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                         })
                         .collect();
                     let slot = self.slot(&layout);
-                    Loc::Vecs { vars, slot }
+                    Loc::Vecs {
+                        vars,
+                        slot,
+                        mask: false,
+                    }
                 }
                 (loc, _) => loc,
             };
