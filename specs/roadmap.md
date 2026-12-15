@@ -9,10 +9,11 @@ each area's document ([index](README.md)); what was built is in the git history,
 - In vertical slices, each running end to end (grammar, checker, MIR, every runner) before the
   next, and landing with its reference paragraphs and conformance tests
   ([`definition.md`: Written with the compiler](definition.md#written-with-the-compiler)).
-- Each item below is numbered; the numbers are names, not an order. Sizes: **M** a few hours,
-  **L** a day or more, **XL** several L packages, built in stages. An M or L item is a package an
-  agent can finish in one go, in a small set of crates, needing no decision first, and ending
-  with conformance tests on every runner. Items are independent unless one says otherwise.
+- Each item below is numbered; the numbers are names, not an order. Sizes: **S** an hour or less,
+  **M** a few hours, **L** a day or more, **XL** several L packages, built in stages. An S, M or L
+  item is a package an agent can finish in one go, in a small set of crates, needing no decision
+  first, and ending with conformance tests on every runner. Items are independent unless one
+  says otherwise.
 - When an item is done, remove it; when part of one is, remove that part. A part left for later
   goes into its item, or becomes a new one.
 - Earlier work was built as milestones: M0 to M2 (the front end and both interpreters, the
