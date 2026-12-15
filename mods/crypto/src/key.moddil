@@ -12,9 +12,16 @@ pub struct Key {
 }
 
 impl Key {
-    /// A new random key of `kind`.
+    /// A new random key of `kind` (not RSA).
     pub(mod) fn generate(kind: KeyKind) -> Key with fail(CryptoError) {
         if const target.arch == Arch::Wasm32 { fail(CryptoError::Unsupported) } else { Key { raw: RawPKey::generate(kind) } }
+    }
+
+    /// A new random RSA key of `bits` bits: 2048, 3072 or 4096.
+    pub(mod) fn generate_rsa(bits: int) -> Key with fail(CryptoError)
+        requires bits == 2048 || bits == 3072 || bits == 4096
+    {
+        if const target.arch == Arch::Wasm32 { fail(CryptoError::Unsupported) } else { Key { raw: RawPKey::generate_rsa(bits) } }
     }
 
     /// The key of `kind` that `seed` makes.
@@ -103,7 +110,7 @@ impl Key {
 
     /// Its public half, as a key of its own.
     pub(mod) fn public(&self) -> Key {
-        Key::from_public(self.raw.kind(), self.public_bytes().as_slice()) ?! "a key's public half is a key"
+        Key::from_spki_der(self.raw.kind(), self.to_spki_der().as_slice()) ?! "a key's public half is a key"
     }
 
     /// Its raw public key.

@@ -2,7 +2,7 @@
 // Crypto's as WASM), against RFC 6979's P-256 key and signature; RSA, ML-KEM and ML-DSA where
 // aws-lc runs, and refused as WASM. Each key written as DER and PEM and read back.
 
-use crypto::{CryptoError, Curve, EcdsaSigningKey, EcdsaVerifyingKey, MlDsa65SigningKey, MlDsa65VerifyingKey, MlKem768DecapsulationKey, MlKem768EncapsulationKey, RsaVerifyingKey, Sha2};
+use crypto::{CryptoError, Curve, EcdsaSigningKey, EcdsaVerifyingKey, MlDsa65SigningKey, MlDsa65VerifyingKey, MlKem768DecapsulationKey, MlKem768EncapsulationKey, RsaSigningKey, RsaVerifyingKey, Sha2};
 use vectors::{bytes, check, unhex};
 
 /// RFC 6979's P-256 key (A.2.5): its scalar and its point, and its SHA-256 signature of `sample`.
@@ -167,6 +167,75 @@ test "RSA verifies PKCS #1 v1.5 and PSS where aws-lc runs" {
     let pem = key.to_spki_pem();
     let s: &str = &pem;
     assert(s == RSA_PEM);
+}
+
+test "RSA signs with PKCS #1 v1.5 and PSS where aws-lc runs, and its keys go as PKCS #8" {
+    let key = try { Some(RsaSigningKey::generate(2048)?) } catch {
+        e => {
+            assert(e == CryptoError::Unsupported);
+            None
+        }
+    };
+    if const target.arch == Arch::Wasm32 {
+        assert(key.is_none());
+        return;
+    }
+    let key = key ?! "a key is made";
+    assert(key.bits() == 2048);
+    let public = key.verifying_key();
+    let message = bytes("attack at dawn");
+    for hash in [Sha2::Sha256, Sha2::Sha384, Sha2::Sha512] {
+        let pkcs1 = key.sign_pkcs1(hash, message.as_slice());
+        assert(pkcs1.len() == 256 && pkcs1 == key.sign_pkcs1(hash, message.as_slice()));
+        assert(public.verify_pkcs1(hash, message.as_slice(), pkcs1.as_slice()));
+        assert(!public.verify_pss(hash, message.as_slice(), pkcs1.as_slice()));
+        let pss = key.sign_pss(hash, message.as_slice());
+        assert(pss.len() == 256 && pss != key.sign_pss(hash, message.as_slice()));
+        assert(public.verify_pss(hash, message.as_slice(), pss.as_slice()));
+        assert(!public.verify_pss(hash, bytes("attack at dusk").as_slice(), pss.as_slice()));
+    }
+    let same = try {
+        let pem = key.to_pkcs8_pem();
+        assert(pem.expose().as_str().starts_with("-----BEGIN PRIVATE KEY-----\n"));
+        let a = RsaSigningKey::from_pkcs8_der(&key.to_pkcs8_der())?;
+        let b = RsaSigningKey::from_pkcs8_pem(&pem)?;
+        let spki = RsaVerifyingKey::from_spki_pem(public.to_spki_pem().as_str())?;
+        let sig = a.sign_pkcs1(Sha2::Sha256, message.as_slice());
+        a.to_pkcs8_der() == key.to_pkcs8_der() && b.to_pkcs8_der() == key.to_pkcs8_der() && spki.verify_pkcs1(Sha2::Sha256, message.as_slice(), sig.as_slice())
+    } catch {
+        _ => false,
+    };
+    assert(same);
+    // Not an RSA key, or a public one where a private one is needed.
+    let wrong = refusal(try {
+        RsaSigningKey::from_pkcs8_der(&EcdsaSigningKey::generate(Curve::P256).to_pkcs8_der())?;
+        None
+    } catch {
+        e => Some(e),
+    });
+    assert(wrong == CryptoError::WrongKind);
+    let public_der = refusal(try {
+        RsaSigningKey::from_pkcs8_der(&Secret::new(public.to_spki_der()))?;
+        None
+    } catch {
+        e => Some(e),
+    });
+    assert(public_der == CryptoError::InvalidKey);
+    // Sizes it does not make.
+    let small = refusal(try {
+        RsaSigningKey::generate(1024)?;
+        None
+    } catch {
+        e => Some(e),
+    });
+    assert(small == CryptoError::WeakKey);
+    let odd = refusal(try {
+        RsaSigningKey::generate(2560)?;
+        None
+    } catch {
+        e => Some(e),
+    });
+    assert(odd == CryptoError::KeyLength);
 }
 
 test "ML-KEM-768: both sides share a secret where aws-lc runs" {

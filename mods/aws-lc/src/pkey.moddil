@@ -1,5 +1,5 @@
-//! Public-key cryptography over aws-lc's `EVP_PKEY`: ECDSA over P-256 and P-384, RSA's public
-//! keys (to verify), ML-KEM-768 (FIPS 203) and ML-DSA-65 (FIPS 204). Keys are made, read and
+//! Public-key cryptography over aws-lc's `EVP_PKEY`: ECDSA over P-256 and P-384, RSA (PKCS #1 v1.5
+//! and PSS), ML-KEM-768 (FIPS 203) and ML-DSA-65 (FIPS 204). Keys are made, read and
 //! written: raw, DER and PEM (SPKI for public keys, PKCS #8 for private ones); signatures are made
 //! and checked; secrets are encapsulated. A key is a `PKey`, freed when dropped, or a `RawPKey`,
 //! which its owner frees.
@@ -54,6 +54,7 @@ extern "C" {
     fn EVP_PKEY_CTX_set_ec_paramgen_curve_nid(ctx: *mut EvpPkeyCtx, nid: i32) -> i32;
     fn EVP_PKEY_CTX_kem_set_params(ctx: *mut EvpPkeyCtx, nid: i32) -> i32;
     fn EVP_PKEY_CTX_pqdsa_set_params(ctx: *mut EvpPkeyCtx, nid: i32) -> i32;
+    fn EVP_PKEY_CTX_set_rsa_keygen_bits(ctx: *mut EvpPkeyCtx, bits: i32) -> i32;
     fn EVP_PKEY_kem_new_raw_public_key(nid: i32, key: *const u8, len: usize) -> *mut EvpPkey;
     fn EVP_PKEY_kem_new_raw_key(nid: i32, public: *const u8, public_len: usize, secret: *const u8, secret_len: usize) -> *mut EvpPkey;
     fn EVP_PKEY_kem_check_key(key: *mut EvpPkey) -> i32;
@@ -168,7 +169,7 @@ impl Curve {
 pub enum KeyKind {
     /// An elliptic-curve key, which signs with ECDSA.
     Ec(Curve),
-    /// An RSA key of 2048 bits or more; only public ones are read, to verify.
+    /// An RSA key of 2048 bits or more.
     Rsa,
     /// An ML-KEM-768 key, which encapsulates secrets (FIPS 203).
     MlKem768,
@@ -301,7 +302,7 @@ impl RawPKey {
         RawPKey { kind: kind, key: core::ptr::null_mut() }
     }
 
-    /// A new random key of `kind` (not RSA: its keys are only read).
+    /// A new random key of `kind` (not RSA, whose keys `generate_rsa` makes, of a size given).
     pub fn generate(kind: KeyKind) -> RawPKey
         requires kind != KeyKind::Rsa
     {
@@ -309,18 +310,16 @@ impl RawPKey {
             KeyKind::Ec(c)    => (NID_EC, c.nid()),
             KeyKind::MlKem768 => (NID_KEM, NID_ML_KEM_768),
             KeyKind::MlDsa65  => (NID_PQDSA, NID_ML_DSA_65),
-            KeyKind::Rsa      => unreachable("RSA keys are not made here"),
+            KeyKind::Rsa      => unreachable("RSA keys are made by generate_rsa"),
         };
-        let ctx = keygen_ctx(id, nid);
-        let mut key: *mut EvpPkey = core::ptr::null_mut();
-        let ok = unsafe("ctx is set up for keygen; key receives the new key") {
-            EVP_PKEY_keygen(ctx, &mut key)
-        };
-        unsafe("nothing uses ctx after") {
-            EVP_PKEY_CTX_free(ctx);
-        }
-        assert(ok == 1);
-        RawPKey { kind: kind, key: key }
+        RawPKey { kind: kind, key: keygen(keygen_ctx(id, nid)) }
+    }
+
+    /// A new random RSA key whose modulus has `bits` bits, and whose public exponent is 65537.
+    pub fn generate_rsa(bits: int) -> RawPKey
+        requires bits == 2048 || bits == 3072 || bits == 4096
+    {
+        RawPKey { kind: KeyKind::Rsa, key: keygen(keygen_ctx(NID_RSA, bits.to::<i32>() ?! "2048, 3072 or 4096")) }
     }
 
     /// The ML-KEM-768 or ML-DSA-65 key `seed` makes (FIPS 203's d and z, 64 bytes; FIPS 204's
@@ -408,7 +407,7 @@ impl RawPKey {
             KeyKind::MlDsa65 => unsafe("the key is n long; aws-lc copies it") {
                 EVP_PKEY_pqdsa_new_raw_private_key(NID_ML_DSA_65, p, n)
             },
-            KeyKind::Rsa => unreachable("RSA private keys are not read"),
+            KeyKind::Rsa => unreachable("RSA private keys are read from PKCS #8"),
         };
         checked(kind, key)?
     }
@@ -432,10 +431,8 @@ impl RawPKey {
     }
 
     /// The private key of `kind` that PKCS #8 DER (RFC 5208's `PrivateKeyInfo`) `der` holds;
-    /// refused if it is not one or is of another kind. Not RSA: its private keys are not read.
-    pub fn from_pkcs8_der(kind: KeyKind, der: &[u8]) -> RawPKey with fail(AwsLcError)
-        requires kind != KeyKind::Rsa
-    {
+    /// refused if it is not one, is of another kind, or is an RSA key under 2048 bits.
+    pub fn from_pkcs8_der(kind: KeyKind, der: &[u8]) -> RawPKey with fail(AwsLcError) {
         let bio = bio_of(der);
         let p8 = unsafe("bio holds der") {
             d2i_PKCS8_PRIV_KEY_INFO_bio(bio, core::ptr::null_mut())
@@ -463,9 +460,7 @@ impl RawPKey {
     }
 
     /// The private key of `kind` that PEM `pem` holds: PKCS #8, labelled `PRIVATE KEY`.
-    pub fn from_pkcs8_pem(kind: KeyKind, pem: &str) -> RawPKey with fail(AwsLcError)
-        requires kind != KeyKind::Rsa
-    {
+    pub fn from_pkcs8_pem(kind: KeyKind, pem: &str) -> RawPKey with fail(AwsLcError) {
         let bio = bio_of(pem.as_bytes());
         let p8 = unsafe("bio holds the text") {
             PEM_read_bio_PKCS8_PRIV_KEY_INFO(bio, core::ptr::null_mut(), core::ptr::null(), core::ptr::null_mut())
@@ -774,7 +769,8 @@ pub fn ecdsa_der(curve: Curve, fixed: &[u8]) -> Vec<u8>
     der
 }
 
-/// A key-generation operation for key type `id` and curve or parameter set `nid`.
+/// A key-generation operation for key type `id` and curve or parameter set `nid` (for RSA, the
+/// modulus's bits).
 fn keygen_ctx(id: i32, nid: i32) -> *mut EvpPkeyCtx {
     let ctx = unsafe("EVP_PKEY_CTX_new_id gives a fresh operation") {
         EVP_PKEY_CTX_new_id(id, core::ptr::null())
@@ -782,11 +778,23 @@ fn keygen_ctx(id: i32, nid: i32) -> *mut EvpPkeyCtx {
     assert(!core::ptr::is_null(ctx));
     let ok = unsafe("ctx is the operation just made") {
         let init = EVP_PKEY_keygen_init(ctx);
-        let params = if id == NID_EC { EVP_PKEY_CTX_set_ec_paramgen_curve_nid(ctx, nid) } else if id == NID_KEM { EVP_PKEY_CTX_kem_set_params(ctx, nid) } else { EVP_PKEY_CTX_pqdsa_set_params(ctx, nid) };
+        let params = if id == NID_EC { EVP_PKEY_CTX_set_ec_paramgen_curve_nid(ctx, nid) } else if id == NID_RSA { EVP_PKEY_CTX_set_rsa_keygen_bits(ctx, nid) } else if id == NID_KEM { EVP_PKEY_CTX_kem_set_params(ctx, nid) } else { EVP_PKEY_CTX_pqdsa_set_params(ctx, nid) };
         init == 1 && params == 1
     };
     assert(ok);
     ctx
+}
+
+/// The new key `ctx`, a key-generation operation, makes; `ctx` is freed.
+fn keygen(ctx: *mut EvpPkeyCtx) -> *mut EvpPkey {
+    let mut key: *mut EvpPkey = core::ptr::null_mut();
+    let ok = unsafe("ctx is set up for keygen; key receives the new key; nothing uses ctx after") {
+        let ok = EVP_PKEY_keygen(ctx, &mut key);
+        EVP_PKEY_CTX_free(ctx);
+        ok
+    };
+    assert(ok == 1);
+    key
 }
 
 /// An EC key over `curve` whose private key is `scalar` and public key its multiple of the

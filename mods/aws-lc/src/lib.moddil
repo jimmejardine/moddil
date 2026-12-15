@@ -1,8 +1,8 @@
 //! aws-lc from Moddil: the C library its manifest fetches and builds (`ffi.c.1`), reached through
 //! `extern "C"` bindings, and safe functions over them that take and give slices and `Vec`s. Each
 //! names its algorithm by an enum, not by aws-lc's pointers; a key aws-lc holds is a handle that
-//! frees it when dropped. Public-key cryptography (ECDSA, RSA verification, ML-KEM, ML-DSA) is
-//! `PKey`'s, over aws-lc's `EVP_PKEY`. `moddil.com/crypto` builds its typed API on these.
+//! frees it when dropped. Public-key cryptography (ECDSA, RSA, ML-KEM, ML-DSA) is `PKey`'s, over
+//! aws-lc's `EVP_PKEY`. `moddil.com/crypto` builds its typed API on these.
 
 pub use mod::curve25519::{ed25519_from_seed, ed25519_keypair, ed25519_sign, ed25519_verify, x25519, x25519_keypair, x25519_public};
 pub use mod::hash::{Hasher, RawHasher};

@@ -1,7 +1,7 @@
 //! Cryptography (`stdlib.md`: Initial standard-mod catalogue): hashes (SHA-2, SHA-3, at once or
 //! in parts), HMAC, HKDF, the AEADs AES-GCM and ChaCha20-Poly1305, X25519 key agreement, Ed25519
-//! and ECDSA (P-256, P-384) signatures, and where aws-lc runs RSA signatures checked, ML-KEM-768
-//! and ML-DSA-65; keys raw, DER and PEM. Natively and on the MIR interpreter they are aws-lc's
+//! and ECDSA (P-256, P-384) signatures, and where aws-lc runs RSA signatures (PKCS #1 v1.5, PSS),
+//! ML-KEM-768 and ML-DSA-65; keys raw, DER and PEM. Natively and on the MIR interpreter they are aws-lc's
 //! (`moddil.com/aws-lc`), AWS's audited C library; as WASM, the host's Web Crypto, whose
 //! promises the calls wait for (`comptime.target.1`, `os.web.1`), and for SHA-3 and
 //! ChaCha20-Poly1305, which Web Crypto lacks, `portable`'s. Keys are `Secret`s (`secret.1`), wiped
@@ -13,7 +13,7 @@ pub use mod::curve25519::{Ed25519SigningKey, Ed25519VerifyingKey, X25519PrivateK
 pub use mod::ecdsa::{EcdsaSigningKey, EcdsaVerifyingKey};
 pub use mod::mldsa::{MlDsa65SigningKey, MlDsa65VerifyingKey};
 pub use mod::mlkem::{MlKem768DecapsulationKey, MlKem768EncapsulationKey};
-pub use mod::rsa::{RsaVerifyingKey, Sha2};
+pub use mod::rsa::{RsaSigningKey, RsaVerifyingKey, Sha2};
 
 use aws_lc::{Aead, AeadKey, AwsLcError, Digest, RawHasher};
 use mod::web;

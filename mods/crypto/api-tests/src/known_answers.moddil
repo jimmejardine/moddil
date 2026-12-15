@@ -3,8 +3,8 @@
 // target, WASM's Web Crypto too; DER signatures, RSA, ML-KEM and ML-DSA where aws-lc runs. Each
 // test gives the tcIds of the cases that disagree: none.
 
-use crypto::{Curve, EcdsaVerifyingKey, MlDsa65SigningKey, MlDsa65VerifyingKey, MlKem768DecapsulationKey, MlKem768EncapsulationKey, RsaVerifyingKey, Sha2};
-use mod::wycheproof::{ECDSA_P256, ECDSA_P256_DER, ECDSA_P384, ECDSA_P384_DER, ML_DSA_SIGN, ML_DSA_VERIFY, ML_KEM, ML_KEM_DECAPS, ML_KEM_ENCAPS, ML_KEM_KEYGEN, RSA_PKCS1, RSA_PSS};
+use crypto::{Curve, EcdsaVerifyingKey, MlDsa65SigningKey, MlDsa65VerifyingKey, MlKem768DecapsulationKey, MlKem768EncapsulationKey, RsaSigningKey, RsaVerifyingKey, Sha2};
+use mod::wycheproof::{ECDSA_P256, ECDSA_P256_DER, ECDSA_P384, ECDSA_P384_DER, ML_DSA_SIGN, ML_DSA_VERIFY, ML_KEM, ML_KEM_DECAPS, ML_KEM_ENCAPS, ML_KEM_KEYGEN, RSA_PKCS1, RSA_PSS, RSA_SIGN};
 
 /// A field: where it starts and ends in its constant.
 type Span = (int, int);
@@ -132,11 +132,44 @@ test "Wycheproof's ECDSA over P-256 and P-384, DER, where aws-lc runs" {
     failed  // => []
 }
 
+/// Adds to `failed` the tcIds of the RSA signing cases that disagree: each key read from PKCS #8
+/// signs each message with PKCS #1 v1.5, which is deterministic, giving the case's signature.
+fn rsa_sign(failed: &mut Vec<int>) {
+    let data = RSA_SIGN;
+    for g in table(data) {
+        let hash = match number(data, g[0][1]) {
+            256 => Sha2::Sha256,
+            384 => Sha2::Sha384,
+            _   => Sha2::Sha512,
+        };
+        let key = try { Some(RsaSigningKey::from_pkcs8_der(&Secret::new(hex(data, g[0][0])))?) } catch {
+            _ => None,
+        };
+        let mut r = 1;
+        while r < g.len() {
+            let f = &g[r];
+            let message = hex(data, f[1]);
+            let got = match &key {
+                Some(k) => {
+                    let sig = k.sign_pkcs1(hash, message.as_slice());
+                    sig == hex(data, f[2]) && k.verifying_key().verify_pkcs1(hash, message.as_slice(), sig.as_slice())
+                }
+                None => false,
+            };
+            if !agrees(data, f[3], got) {
+                failed.push(number(data, f[0]));
+            }
+            r += 1;
+        }
+    }
+}
+
 test "Wycheproof's RSA PKCS #1 v1.5 and PSS, 2048 bits, where aws-lc runs" {
     let mut failed: Vec<int> = Vec::new();
     if const target.arch != Arch::Wasm32 {
         rsa(RSA_PKCS1, false, &mut failed);
         rsa(RSA_PSS, true, &mut failed);
+        rsa_sign(&mut failed);
     }
     failed  // => []
 }

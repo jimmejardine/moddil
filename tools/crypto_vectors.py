@@ -1,7 +1,8 @@
 """Generates `mods/crypto/api-tests/src/wycheproof.moddil`, the known-answer cases the crypto
 mod's public-key API is checked against, from Project Wycheproof's test vectors at one pinned
 commit: ECDSA over P-256 and P-384 (r||s and DER signatures), RSA PKCS #1 v1.5 and PSS (2048
-bits, SHA-256), ML-KEM-768 and ML-DSA-65. Their FIPS 203 and NIST ACVP groups are NIST's
+bits, SHA-256) and PKCS #1 v1.5 signatures made (SHA-256, -384 and -512), ML-KEM-768 and
+ML-DSA-65. Their FIPS 203 and NIST ACVP groups are NIST's
 known answers: keys made from seeds.
 
 The files are downloaded from github.com/C2SP/wycheproof into `target/wycheproof/<commit>`, and
@@ -34,6 +35,7 @@ FILES = {
     'ecdsa_secp384r1_sha384_test.json': '8a5b3ae1760975143414811f13588c24d951d9d8c904195087ba327591dfe9cc',
     'rsa_signature_2048_sha256_test.json': '94a917b01ff50fb874cfc05bf29b4af44868d944a6558201cf18380da93fb393',
     'rsa_pss_2048_sha256_mgf1_32_test.json': '7f6efafc160f4816b96cbf1c12188a31051d7e3f001e27505d9edb5f2a0e325c',
+    'rsa_pkcs1_2048_sig_gen_test.json': '587b3d27d3429f2118cb02818da4d08eb3f36f50c747939eb550fae4337ccbf0',
     'mlkem_768_test.json': 'c59c067ae794c343df575dd90f6f7458f51881b11a22d6e9d8677c8d9ee21e90',
     'mlkem_768_keygen_seed_test.json': 'fde5abe284396f4cb3c4610b90d680f0b57782e94c3365c97aee59e24881ebe4',
     'mlkem_768_encaps_test.json': '9d4381f94c40853bba430245b94968b7390d9175aacd9f1ae4e250a71c78b713',
@@ -96,6 +98,18 @@ def signatures(doc, key):
     """ECDSA's and RSA's: each group its key, then each case its message and signature."""
     return '/'.join(';'.join([key(g)] + [case(t, 'msg', 'sig') for t in g['tests']])
                     for g in doc['testGroups'])
+
+
+def rsa_sign(doc):
+    """Each group its private key (PKCS #8) and its hash's bits, then each case its message and
+    the signature it makes, capped; groups of hashes the API does not sign with are left out."""
+    groups = []
+    for g in doc['testGroups']:
+        bits = {'SHA-256': '256', 'SHA-384': '384', 'SHA-512': '512'}.get(g['sha'])
+        if bits:
+            tests = capped(g['tests'])[:2]
+            groups.append(';'.join([g['privateKeyPkcs8'] + ':' + bits] + [case(t, 'msg', 'sig') for t in tests]))
+    return '/'.join(groups)
 
 
 def ml_kem(doc):
@@ -195,6 +209,7 @@ def generate(args):
         ('ECDSA_P384_DER', 'ecdsa_secp384r1_sha384_test.json', 'ECDSA P-384, SHA-384, DER', lambda d: signatures(d, point)),
         ('RSA_PKCS1', 'rsa_signature_2048_sha256_test.json', 'RSA PKCS #1 v1.5, SHA-256; keys as SPKI', lambda d: signatures(d, spki)),
         ('RSA_PSS', 'rsa_pss_2048_sha256_mgf1_32_test.json', 'RSA PSS, SHA-256, salt of 32', lambda d: signatures(d, spki)),
+        ('RSA_SIGN', 'rsa_pkcs1_2048_sig_gen_test.json', 'RSA PKCS #1 v1.5 signing: key, hash bits', rsa_sign),
         ('ML_KEM', 'mlkem_768_test.json', 'ML-KEM-768: seed, ek, ciphertext, secret', ml_kem),
         ('ML_KEM_KEYGEN', 'mlkem_768_keygen_seed_test.json', 'ML-KEM-768 keygen (FIPS 203): seed, ek, dk', ml_kem_keygen),
         ('ML_KEM_ENCAPS', 'mlkem_768_encaps_test.json', 'ML-KEM-768 encapsulation keys', ml_kem_encaps),
