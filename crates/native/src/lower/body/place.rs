@@ -47,7 +47,13 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             Loc::Mem(a) => r.addr = Some(*a),
             Loc::Vecs { .. } if p.projection.is_empty() => r.vecs = Some(p.local.index()),
             Loc::Vecs { .. } => return Err("a part of a `Simd` kept in registers".to_string()),
-            Loc::Nothing => {}
+            // A value of no bytes is at a dangling address, as aligned as its type: nothing
+            // is ever read or written there.
+            Loc::Nothing => {
+                let align = self.layout(&r.ty)?.align.max(1);
+                let ptr = self.ptr();
+                r.addr = Some(self.b.ins().iconst(ptr, align as i64));
+            }
         }
         for proj in &p.projection {
             match proj {

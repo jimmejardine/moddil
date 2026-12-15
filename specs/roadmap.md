@@ -365,9 +365,8 @@ proves a pair of bounds disjoint or the rule says a blanket impl excludes every 
   runtimes call `__park`, `__unpark`, `Executor::__new` and `Runtime::__parallel` (names of
   their own or a gate first); E0114 does not see names in doc examples, shorthand field
   patterns or labels;
-- native cannot compile a zero-length array (`lower/body/place.rs`, "the address of a value
-  kept in a register"), so it skips `arrays/repeat-clone`; E0318 for a linear temporary or a
-  local at the end of its scope is still at the function's line;
+- E0318 for a linear temporary or a local at the end of its scope is still at the function's
+  line;
 - a mod's function may leave its errors to be inferred where the prelude's must declare them
   (`with fail`): one rule for both.
 
