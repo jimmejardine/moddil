@@ -1,7 +1,7 @@
 // The public-key API against Wycheproof's test vectors (`wycheproof.moddil`), and through them
-// NIST's known answers for ML-KEM's and ML-DSA's keys made from seeds. ECDSA in r‖s runs on every
-// target, WASM's Web Crypto too; DER signatures, RSA, ML-KEM and ML-DSA where aws-lc runs. Each
-// test gives the tcIds of the cases that disagree: none.
+// NIST's known answers for ML-KEM's and ML-DSA's keys made from seeds. ECDSA, in r‖s and in DER,
+// runs on every target, WASM's Web Crypto too; RSA, ML-KEM and ML-DSA where aws-lc runs. Each test
+// gives the tcIds of the cases that disagree: none.
 
 use crypto::{Curve, EcdsaVerifyingKey, MlDsa65SigningKey, MlDsa65VerifyingKey, MlKem768DecapsulationKey, MlKem768EncapsulationKey, RsaSigningKey, RsaVerifyingKey, Sha2};
 use mod::wycheproof::{ECDSA_P256, ECDSA_P256_DER, ECDSA_P384, ECDSA_P384_DER, ML_DSA_SIGN, ML_DSA_SIGN_MU, ML_DSA_VERIFY, ML_KEM, ML_KEM_DECAPS, ML_KEM_ENCAPS, ML_KEM_KEYGEN, RSA_PKCS1, RSA_PSS, RSA_SIGN};
@@ -86,7 +86,7 @@ fn ecdsa(curve: Curve, data: &str, der: bool, failed: &mut Vec<int>) with suspen
             let f = &g[r];
             let message = hex(data, f[1]);
             let sig = hex(data, f[2]);
-            let got = if der { key.verify_der(message.as_slice(), sig.as_slice()) ?! "aws-lc checks DER" } else { key.verify(message.as_slice(), sig.as_slice()) };
+            let got = if der { key.verify_der(message.as_slice(), sig.as_slice()) } else { key.verify(message.as_slice(), sig.as_slice()) };
             if !agrees(data, f[3], got) {
                 failed.push(number(data, f[0]));
             }
@@ -123,12 +123,10 @@ test "Wycheproof's ECDSA over P-256 and P-384, r‖s" {
     failed  // => []
 }
 
-test "Wycheproof's ECDSA over P-256 and P-384, DER, where aws-lc runs" {
+test "Wycheproof's ECDSA over P-256 and P-384, DER" {
     let mut failed: Vec<int> = Vec::new();
-    if const target.arch != Arch::Wasm32 {
-        ecdsa(Curve::P256, ECDSA_P256_DER, true, &mut failed);
-        ecdsa(Curve::P384, ECDSA_P384_DER, true, &mut failed);
-    }
+    ecdsa(Curve::P256, ECDSA_P256_DER, true, &mut failed);
+    ecdsa(Curve::P384, ECDSA_P384_DER, true, &mut failed);
     failed  // => []
 }
 

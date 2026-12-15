@@ -1,5 +1,6 @@
 //! DER (X.690), strictly, for what the mod reads and writes itself, the same on every target:
-//! X25519's and Ed25519's keys as SPKI and PKCS #8 (RFC 8410). An element whose length is not in
+//! X25519's and Ed25519's keys as SPKI and PKCS #8 (RFC 8410), and ECDSA's signatures between DER
+//! (an `ECDSA-Sig-Value`, a SEQUENCE of two INTEGERs) and r‖s. An element whose length is not in
 //! its shortest form, or is indefinite (BER's), is refused, as aws-lc refuses it.
 
 use mod::CryptoError;
@@ -116,6 +117,34 @@ pub(mod) fn from_pkcs8(alg: Rfc8410, der: &[u8]) -> (Vec<u8>, Option<Vec<u8>>) w
     (copy(&der[at..at + 32]), public)
 }
 
+/// ECDSA signature `der` as r‖s, each `n` bytes big-endian (IEEE P1363's form, Web Crypto's);
+/// `None` if it is not strict DER, or an integer is negative or does not fit in `n` bytes.
+pub(mod) fn ecdsa_fixed(n: int, der: &[u8]) -> Option<Vec<u8>> {
+    let (start, end) = element(der, 0, der.len(), SEQUENCE)?;
+    if end != der.len() {
+        return None;
+    }
+    let mut out: Vec<u8> = Vec::with_capacity(2 * n);
+    let next = unsigned(der, start, end, n, &mut out)?;
+    if unsigned(der, next, end, n, &mut out)? != end {
+        return None;
+    }
+    Some(out)
+}
+
+/// ECDSA signature `fixed`, r‖s each `n` bytes big-endian, as DER.
+pub(mod) fn ecdsa_der(n: int, fixed: &[u8]) -> Vec<u8>
+    requires n > 0 && n <= 48 && fixed.len() == 2 * n
+{
+    let r = integer(&fixed[..n]);
+    let s = integer(&fixed[n..]);
+    let mut out: Vec<u8> = Vec::with_capacity(2 + r.len() + s.len());
+    header(&mut out, SEQUENCE, r.len() + s.len());
+    append(&mut out, r.as_slice());
+    append(&mut out, s.as_slice());
+    out
+}
+
 /// Where the contents of the element of tag `tag` at `at` start and end, within `der[..end]`;
 /// `None` if another tag is there, or its length is not DER's (definite, in its shortest form) or
 /// runs past `end`.
@@ -209,6 +238,51 @@ fn algorithm(out: &mut Vec<u8>, alg: Rfc8410) {
     out.push(byte(43));
     out.push(byte(101));
     out.push(alg.arc());
+}
+
+/// Appends the INTEGER at `at` in `der[..end]` as `n` bytes big-endian, and gives where it ends;
+/// `None` if it is negative, not in its shortest form, or does not fit.
+fn unsigned(der: &[u8], at: int, end: int, n: int, out: &mut Vec<u8>) -> Option<int> {
+    let (a, b) = element(der, at, end, INTEGER)?;
+    if a == b || der[a] >= 128 {
+        return None;
+    }
+    // A leading zero only where the next byte's top bit is set: a positive number's sign.
+    let mut start = a;
+    if der[a] == 0 && b - a > 1 {
+        if der[a + 1] < 128 {
+            return None;
+        }
+        start = a + 1;
+    }
+    if b - start > n {
+        return None;
+    }
+    let mut i = b - start;
+    while i < n {
+        out.push(byte(0));
+        i += 1;
+    }
+    append(out, &der[start..b]);
+    Some(b)
+}
+
+/// Unsigned big-endian `big` as a DER INTEGER: its leading zeros dropped, and one put back where
+/// the top bit would read as a sign.
+fn integer(big: &[u8]) -> Vec<u8> {
+    let mut start = 0;
+    while start + 1 < big.len() && big[start] == 0 {
+        start += 1;
+    }
+    let sign = big[start] >= 128;
+    let len = big.len() - start + if sign { 1 } else { 0 };
+    let mut out: Vec<u8> = Vec::with_capacity(2 + len);
+    header(&mut out, INTEGER, len);
+    if sign {
+        out.push(byte(0));
+    }
+    append(&mut out, &big[start..]);
+    out
 }
 
 /// Appends an element's tag, and its length `len` in the short form.

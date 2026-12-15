@@ -1,10 +1,11 @@
 //! ECDSA (FIPS 186-5) over P-256 with SHA-256 and P-384 with SHA-384: a private key is its scalar,
 //! kept as a `Secret`, and a public key its uncompressed point (SEC 1). aws-lc's natively; Web
-//! Crypto's as WASM (`os.web.1`). A signature is r‖s (IEEE P1363's form, Web Crypto's and JOSE's),
-//! or, natively, DER (X.509's and TLS's).
+//! Crypto's as WASM (`os.web.1`). A signature is r‖s (IEEE P1363's form, Web Crypto's and JOSE's)
+//! or DER (X.509's and TLS's), which as WASM the mod turns to and from Web Crypto's r‖s itself
+//! (`asn1`), refusing what is not strict DER as aws-lc does.
 
 use aws_lc::{Curve, Digest, KeyKind, PKey, RawPKey, Scheme, ecdsa_der, ecdsa_fixed};
-use mod::{CryptoError, error, pem, web};
+use mod::{CryptoError, asn1, error, pem, web};
 
 /// An ECDSA key that signs.
 pub struct EcdsaSigningKey {
@@ -119,16 +120,15 @@ impl EcdsaSigningKey {
         if const target.arch == Arch::Wasm32 {
             web::call(web::ECDSA_SIGN, d, self.point.as_slice(), message, 2 * self.curve.scalar_len()) ?! "a key signs any message"
         } else {
-            let der = self.sign_der(message) ?! "aws-lc signs natively";
+            let der = self.sign_der(message);
             ecdsa_fixed(self.curve, der.as_slice()) ?! "aws-lc's signature is DER"
         }
     }
 
-    /// Its signature of `message` in DER (an `ECDSA-Sig-Value`). Not as WASM: Web Crypto gives
-    /// only r‖s (`CryptoError::Unsupported`).
-    pub fn sign_der(&self, message: &[u8]) -> Vec<u8> with fail(CryptoError) {
+    /// Its signature of `message` in DER (an `ECDSA-Sig-Value`), randomized as `sign`'s is.
+    pub fn sign_der(&self, message: &[u8]) -> Vec<u8> with suspend {
         if const target.arch == Arch::Wasm32 {
-            fail(CryptoError::Unsupported)
+            asn1::ecdsa_der(self.curve.scalar_len(), self.sign(message).as_slice())
         } else {
             let key = PKey::new(RawPKey::from_private(KeyKind::Ec(self.curve), self.scalar.expose().as_slice()) ?! "the scalar is in range");
             key.sign(Scheme::Ecdsa(digest(self.curve)), message) ?! "a private key signs"
@@ -217,9 +217,16 @@ impl EcdsaVerifyingKey {
     }
 
     /// Whether `sig`, in DER, is this key's signature of `message`; a signature that is not
-    /// strict DER is not. Not as WASM (`CryptoError::Unsupported`).
-    pub fn verify_der(&self, message: &[u8], sig: &[u8]) -> bool with fail(CryptoError) {
-        if const target.arch == Arch::Wasm32 { fail(CryptoError::Unsupported) } else { self.check(message, sig) }
+    /// strict DER is not.
+    pub fn verify_der(&self, message: &[u8], sig: &[u8]) -> bool with suspend {
+        if const target.arch == Arch::Wasm32 {
+            match asn1::ecdsa_fixed(self.curve.scalar_len(), sig) {
+                Some(fixed) => self.verify(message, fixed.as_slice()),
+                None        => false,
+            }
+        } else {
+            self.check(message, sig)
+        }
     }
 
     /// Whether aws-lc takes DER `sig` as this key's signature of `message`.

@@ -77,7 +77,7 @@ test "ECDSA P-256: RFC 6979's key and its signature of `sample`" {
     back == public  // => true
 }
 
-test "ECDSA P-384: a new key signs, and DER signatures where aws-lc runs" {
+test "ECDSA P-384: a new key signs, in r‖s and in DER" {
     let key = EcdsaSigningKey::generate(Curve::P384);
     let public = key.verifying_key();
     assert(public.as_bytes().len() == 97 && key.to_scalar().expose().len() == 48);
@@ -87,19 +87,22 @@ test "ECDSA P-384: a new key signs, and DER signatures where aws-lc runs" {
     assert(public.verify(message.as_slice(), sig.as_slice()));
     let other = EcdsaSigningKey::generate(Curve::P384).verifying_key();
     assert(!other.verify(message.as_slice(), sig.as_slice()));
-    let der = try {
-        let der = key.sign_der(message.as_slice())?;
-        assert(public.verify_der(message.as_slice(), der.as_slice())?);
-        assert(!public.verify_der(message.as_slice(), sig.as_slice())?);
-        CryptoError::KeyLength
-    } catch {
-        e => e,
-    };
-    if const target.arch == Arch::Wasm32 {
-        assert(der == CryptoError::Unsupported);
-    } else {
-        assert(der == CryptoError::KeyLength);
+    let der = key.sign_der(message.as_slice());
+    assert(der[0] == 48 && der.len() <= 104);
+    assert(public.verify_der(message.as_slice(), der.as_slice()));
+    assert(!public.verify_der(message.as_slice(), sig.as_slice()));
+    assert(!other.verify_der(message.as_slice(), der.as_slice()));
+    // A byte more, or a length in BER's long form, is not DER.
+    let mut longer = der.clone();
+    longer.push(0);
+    assert(!public.verify_der(message.as_slice(), longer.as_slice()));
+    let mut ber: Vec<u8> = Vec::new();
+    ber.push(der[0]);
+    ber.push(129);
+    for b in &der[1..] {
+        ber.push(*b);
     }
+    assert(!public.verify_der(message.as_slice(), ber.as_slice()));
     // The same key from its scalar.
     let again = try { EcdsaSigningKey::from_scalar(Curve::P384, &key.to_scalar())? } catch {
         _ => EcdsaSigningKey::generate(Curve::P384),
