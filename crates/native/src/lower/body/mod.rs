@@ -11,6 +11,7 @@ mod intrinsic;
 mod num;
 mod operand;
 mod place;
+mod rebias;
 mod rvalue;
 mod simd;
 mod task;

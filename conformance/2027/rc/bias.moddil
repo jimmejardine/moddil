@@ -1,0 +1,83 @@
+// covers: rc.task.2
+
+struct Pair {
+    left: Rc<int>,
+    right: Rc<int>,
+}
+
+test "an rc received from a channel is biased to its receiver" {
+    let (tx, rx) = channel::<Rc<int>>(1);
+    let biased = scope(|s| {
+        let t = s.spawn(|| {
+            match rx.recv() {
+                Some(a) => {
+                    let b = a.share();
+                    __rc_biased(&b)
+                }
+                None => false,
+            }
+        });
+        tx.send(5.to_rc())?;
+        t.join()
+    })?;
+    biased  // => true
+}
+
+test "an rc moved into a child task is biased to it" {
+    let a = 5.to_rc();
+    let biased = scope(|s| {
+        let t = s.spawn(|| {
+            let a = a;
+            let b = a.share();
+            __rc_biased(&b) && *b == 5
+        });
+        t.join()
+    });
+    biased  // => true
+}
+
+test "an rc a joined task gives is biased to the task that joins it" {
+    let a = scope(|s| {
+        let t = s.spawn(|| 7.to_rc());
+        t.join()
+    });
+    let b = a.share();
+    __rc_biased(&b)  // => true
+}
+
+test "the rcs in a vector and in a struct's fields are each biased to their receiver" {
+    let (tx, rx) = channel::<(Vec<Rc<int>>, Pair)>(1);
+    let biased = scope(|s| {
+        let t = s.spawn(|| {
+            match rx.recv() {
+                Some((v, p)) => {
+                    let shares = (v[0].share(), v[1].share(), p.left.share(), p.right.share());
+                    __rc_biased(&shares.0) && __rc_biased(&shares.1) && __rc_biased(&shares.2) && __rc_biased(&shares.3)
+                }
+                None => false,
+            }
+        });
+        let mut v = Vec::new();
+        v.push(1.to_rc());
+        v.push(2.to_rc());
+        tx.send((v, Pair { left: 3.to_rc(), right: 4.to_rc() }))?;
+        t.join()
+    })?;
+    biased  // => true
+}
+
+test "an rc with a weak handle keeps its bias" {
+    let a = 5.to_rc();
+    let w = a.weak();
+    let biased = scope(|s| {
+        let t = s.spawn(|| {
+            let a = a;
+            let b = a.share();
+            __rc_biased(&b)
+        });
+        t.join()
+    });
+    biased  // => false
+    ;
+    w.upgrade().is_some()  // => false
+}

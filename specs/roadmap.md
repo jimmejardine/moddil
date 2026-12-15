@@ -97,10 +97,10 @@ runners; M each)
 - Add a benchmark that guards the cost of isolated scopes.
 - Keep traps at the C ABI as they are now (`ffi.export.3`).
 
-The parallel runtime is three packages, done in this order: what is left of P40 and P41's logic
-half, then P38's stages, with P41's benchmarks as each lands (`runtime.md`).
+The parallel runtime is two packages, done in this order: what is left of P41's logic half,
+then P38's stages, with P41's benchmarks as each lands (`runtime.md`).
 
-**P38. The parallel runtime** (`crates/rt`, `crates/sched`, `crates/native`; L, after P40, with
+**P38. The parallel runtime** (`crates/rt`, `crates/sched`, `crates/native`; L, with
 P41's tests). In stages, each a commit with P41's suite green:
 1. (Tasks at once, as coroutines on a worker for each turn, and biased counting with each task's
    merge queue, are built: `crates/rt/src/turns.rs`, `baton.rs`, `deferred.rs`.) Under the
@@ -143,15 +143,6 @@ WASM stays single-threaded; Web Workers come later.
 - The first step of `build-times.md`'s staging: an indirection table in native debug builds,
   `moddil run --watch`, swaps of changed bodies at suspension points. Its later steps follow as
   packages of their own.
-
-**P40. Hardening the language for threads** (prelude `pointers`, `mods/sync`, `crates/rt`,
-`crates/native`, `crates/mir`; L, before P38 runs two tasks at once). Each item a commit, the
-single-threaded behaviour unchanged. Each commit's message gives single-threaded benchmarks
-before and after (rc-heavy code, locks, tight loops): recorded, not gated.
-- Rebiasing under the parallel runtime (`rc.task.2`): today a task takes the bias of an `Rc`
-  it was given when it first shares it and finds one owner, which holds only while one task runs
-  at a time, since the one owner may be a running task's, lent to it. Under `parallel` the bias
-  stays. The move itself (a send, a capture by a child task) would have to hand the bias over.
 
 **P41. Testing the parallel runtime** (`crates/rt` tests and benches, `tools/ci.py`,
 `conformance`; L, its logic half before P38's first stage).

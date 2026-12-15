@@ -109,6 +109,37 @@ test "an rc's share and drop, 1000000" {
     n  // => 5000000
 }
 
+test "an rc sent to a task that shares it, 100000" {
+    let (tx, rx) = channel::<Rc<int>>(64);
+    let total = scope(|s| {
+        s.spawn(|| {
+            let mut i = 0;
+            while i < 100000 {
+                tx.send(1.to_rc()) ?! "open";
+                i += 1;
+            }
+        });
+        let t = s.spawn(|| {
+            let mut n = 0;
+            let mut i = 0;
+            while i < 100000 {
+                let a = rx.recv() ?! "sent";
+                let mut k = 0;
+                while k < 8 {
+                    let b = a.share();
+                    n += *b;
+                    drop(b);
+                    k += 1;
+                }
+                i += 1;
+            }
+            n
+        });
+        t.join()
+    });
+    total  // => 800000
+}
+
 test "an rc shared across tasks, 400000" {
     let a = 1.to_rc();
     let (tx, rx) = channel::<int>(4);

@@ -12,6 +12,7 @@
 "a contended lock" = [350, 1700]
 "an rc's share and drop" = [180, 220]
 "an rc shared across tasks" = [250, 550]
+"an rc sent to a task that shares it" = [9000, 25000]
 "a loop's iteration on every core" = [4.5, 4.5]
 "a timer's setting and firing" = [1900, 1900]
 "a box's allocation and free" = [320, 400]

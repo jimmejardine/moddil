@@ -97,13 +97,26 @@ impl<M: Target> Compiler<'_, M> {
             .module
             .declare_anonymous_function(&sig)
             .map_err(|e| e.to_string())?;
-        self.tramps.insert(key, id);
+        self.tramps.insert(key.clone(), id);
         let (body, params, ret) = self.declare_closure(c)?;
         let arg_pass = self.pass(&params[1])?;
         let pass = self.pass(&ret)?;
+        // A child task's captures, moved to it, take their `Rc`s' bias as it starts
+        // (`rc.task.2`).
+        let rebias = if self.holds_rc(&key)? {
+            Some(self.rebias_glue(&key)?)
+        } else {
+            None
+        };
         self.define_fn(id, sig, Returns::Status, |this, b| {
             let ps = entry_block(b);
             let (captures, arg, out, err) = (ps[0], ps[1], ps[2], ps[3]);
+            if let Some(g) = rebias {
+                let f = this.module.declare_func_in_func(g, b.func);
+                // It cannot fail: claiming a bias only stores.
+                let null = b.ins().iconst(ptr, 0);
+                b.ins().call(f, &[captures, null]);
+            }
             let mut vals = vec![captures];
             match arg_pass {
                 Pass::Nothing => {}

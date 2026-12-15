@@ -47,6 +47,9 @@ pub(crate) fn build<'db, M: Target>(
         dyn_types: Vec::new(),
         glues: HashMap::new(),
         glue_queue: Vec::new(),
+        rebias_glues: HashMap::new(),
+        rebias_queue: Vec::new(),
+        holds_rc: HashMap::new(),
         statics: HashMap::new(),
         blocks: HashMap::new(),
         tramps: HashMap::new(),
@@ -91,6 +94,8 @@ pub(crate) fn build<'db, M: Target>(
             c.body_of(inst.0, &inst.1, id, &params, &ret)?;
         } else if let Some(ty) = c.glue_queue.pop() {
             c.glue_body(&ty)?;
+        } else if let Some(ty) = c.rebias_queue.pop() {
+            c.rebias_body(&ty)?;
         } else {
             break;
         }

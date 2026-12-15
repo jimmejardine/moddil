@@ -259,8 +259,9 @@ thread id in the header a migrated task would lose the fast path.
    another task (a channel send, a move into a child), ownership passes to the receiver for free, so
    pipelines handing objects from stage to stage stay on the fast path. The receiver takes the bias
    the first time it shares the rc, when it finds one owner and no weak handle. Under the parallel
-   runtime that test cannot tell an rc the task owns from one a running task lends it, so the bias
-   stays where it is.
+   runtime that test cannot tell an rc the task owns from one a running task lends it, so the move
+   itself hands the bias over: native code walks what a task receives, starts with or joins (rebias
+   glue, compiled for each type that can hold an rc) and claims each rc it finds alone.
 4. **Fewer count operations in the first place:** children borrow rcs without touching counts;
    compile-time RC elision (Perceus-style) removes inc/dec pairs; rc contents are immutable, so the
    slow path is only an atomic increment or decrement, never a lock.

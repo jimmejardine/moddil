@@ -42,10 +42,15 @@ others atomically. Under every runtime, the value is dropped by the task that dr
 owner, before that task goes on.
 
 **rc.task.2** An `Rc` moved to another task while it is its value's only owner, with no `Weak`
-handle (sent on a channel, moved into a child task), takes the bias with it: the first time that
-task shares it, it becomes the task the counts are biased to. Under the parallel runtime the bias
-stays where it is: a task sharing an `Rc` another task lends it could not tell it from one it
-owns. What the program sees is the same; only what counting costs changes.
+handle (sent on a channel, moved into a child task, given back by a task joined), takes the bias
+with it: that task becomes the task the counts are biased to. One task at a time, that happens the
+first time the task shares it. Under the parallel runtime, where a task sharing an `Rc` another
+task lends it could not tell it from one it owns, it happens as the task is given the value: as it
+receives it, starts with it as a capture, or joins the task giving it. That is so for each `Rc`
+the value holds, in its fields, its variants' and its arrays', `Vec`s' and `Box`es' elements, but
+not those an `Rc` shares, nor behind a borrow, a raw pointer or a `dyn` value; and not for one
+whose counts another task's owner merged when it was let go of. What the program sees is the
+same; only what counting costs changes.
 
 **rc.dyn.1** `Rc<dyn Trait>` shares a value of some type that implements `Trait`, known only
 through it, and `Weak<dyn Trait>` is a weak handle to one: an `Rc<T>` can be used where an

@@ -81,7 +81,8 @@ impl<T> DerefMut for Box<T> {
 // bias with it: the first time that task shares it, if it is the allocation's only owner and no
 // weak handle could make another, the task becomes the owner and counts plainly from then on
 // (`rc.task.2`). That is so only while one task runs at a time: under the parallel runtime the
-// owner it finds may be a running task's, lent to it.
+// owner it finds may be a running task's, lent to it. There native code claims the bias where the
+// task is moved the `Rc` instead (`__rc_claim`).
 
 // The allocation: the task it is biased to (-1 once its counts are merged), the owners that task
 // counts, the owners the other tasks count with the two flags, the weak count (atomically; the
@@ -128,6 +129,35 @@ fn rc_owners<T>(p: *mut RcBox<T>) -> int {
     unsafe("p is live") {
         let v = core::atomic::load(&(*p).shared, core::atomic::Ordering::Acquire);
         if v & RC_MERGED != 0 { v >> 2 } else { core::atomic::load(&(*p).count, core::atomic::Ordering::Relaxed) + (v >> 2) }
+    }
+}
+
+// Makes the running task the one the counts of `rc`'s allocation are biased to, if `rc` is its
+// value's only owner, counted by the task they are biased to, and no weak handle could make
+// another (`rc.task.2`). What native runs on each `Rc` a task is moved, where no other task can
+// hold or borrow it: a value it receives, its captures as it starts, and the result of a task it
+// joins. That task has no owner left to count, and no merge is queued to it (the shared word is
+// 0), so nothing else writes the counts. Merged counts are left as they are: a merge queued
+// before they were may still be writing them.
+fn __rc_claim<T>(rc: &Rc<T>) {
+    let p = rc.p;
+    let me = __task_id();
+    let relaxed = core::atomic::Ordering::Relaxed;
+    unsafe("p is a live allocation: rc keeps it") {
+        if me >= 0 && core::atomic::load(&(*p).owner, relaxed) != me {
+            let alone = core::atomic::load(&(*p).shared, relaxed) == 0 && core::atomic::load(&(*p).count, relaxed) == 1;
+            if alone && core::atomic::load(&(*p).weak, core::atomic::Ordering::Acquire) == 1 {
+                core::atomic::store(&mut (*p).owner, me, core::atomic::Ordering::Release);
+            }
+        }
+    }
+}
+
+// Whether the counts of `rc`'s allocation are biased to the running task: what a test of where
+// the bias went asks (`rc.task.2`).
+fn __rc_biased<T>(rc: &Rc<T>) -> bool {
+    unsafe("p is a live allocation: rc keeps it") {
+        core::atomic::load(&(*rc.p).owner, core::atomic::Ordering::Relaxed) == __task_id()
     }
 }
 

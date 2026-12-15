@@ -563,6 +563,8 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 // Whether the error is to be built (it was a trap).
                 let built = self.b.ins().icmp_imm_s(IntCC::Equal, st, 4);
                 self.task_status(st2, catch, buf, Before::Trapped(built))?;
+                // A result moved from another task takes its `Rc`s' bias (`rc.task.2`).
+                self.rebias(out, &d.ty)?;
                 self.result_into(d, out)
             }
             TaskOp::Spawn => {
@@ -600,6 +602,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     .rt_call(RtFn::Join, &[id, out, buf, site, tracked])
                     .expect("a status");
                 self.task_status(st, catch, buf, Before::Nothing)?;
+                self.rebias(out, &d.ty)?;
                 self.result_into(d, out)
             }
             TaskOp::YieldNow | TaskOp::StopRequested => {
@@ -724,7 +727,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let Shape::Enum { tag, variants } = &l.shape else {
             return Err(format!("a receive into a `{}`", d.ty));
         };
-        let (tag, payload) = (tag.clone(), variants[1][0].0);
+        let (tag, payload, ty) = (tag.clone(), variants[1][0].0, variants[1][0].1.clone());
         let a = self.addr_of(d)?;
         let out = self.offset(a, payload);
         let st = get(self, out);
@@ -736,6 +739,8 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         self.b.ins().brif(st, not, &[], some, &[]);
         self.b.switch_to_block(some);
         self.set_variant(a, &tag, 1);
+        // A value received from another task takes its `Rc`s' bias (`rc.task.2`).
+        self.rebias(out, &ty)?;
         self.b.ins().jump(join, &[]);
         self.b.switch_to_block(not);
         let is = self.b.ins().icmp_imm_s(IntCC::Equal, st, 5);
@@ -940,6 +945,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     self.b.switch_to_block(other);
                     self.not_returned(st)?;
                     self.b.switch_to_block(done);
+                    self.rebias(out, &result.ty)?;
                     self.result_into(&result, out)?;
                     self.set_init(&a.result);
                     self.b.ins().jump(after, &[]);

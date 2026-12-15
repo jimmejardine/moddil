@@ -118,6 +118,12 @@ pub(crate) struct Compiler<'db, M: Target> {
     glues: HashMap<Ty, FuncId>,
     /// The drop glue declared and not yet compiled.
     glue_queue: Vec<Ty>,
+    /// Each type's rebias glue (`rc.task.2`): `fn(*mut T)`.
+    rebias_glues: HashMap<Ty, FuncId>,
+    /// The rebias glue declared and not yet compiled.
+    rebias_queue: Vec<Ty>,
+    /// Whether each type asked about can own an `Rc`.
+    holds_rc: HashMap<Ty, bool>,
     /// Each `const` item's slot: a flag (whether it is computed yet), then its value; or, for
     /// one computed when compiling, its value.
     statics: HashMap<(u32, Vec<Ty>), DataId>,

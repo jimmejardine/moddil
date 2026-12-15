@@ -5,8 +5,8 @@
 //! every order the tasks may run in, the value must be dropped once and the allocation freed once.
 //! A change to the prelude's counting is made here too.
 //!
-//! The model is of the parallel runtime: tasks run at once, so no task rebiases (`rc.task.2`).
-//! The owner's count is a plain field in Moddil; here a relaxed atomic, which `loom` reads in
+//! The model is of the parallel runtime: tasks run at once, so no task rebiases when it shares
+//! (`rc.task.2`), only when it is moved an owner (`__rc_claim`). The owner's count is a plain field in Moddil; here a relaxed atomic, which `loom` reads in
 //! every order the machine may.
 
 use std::collections::HashMap;
@@ -69,6 +69,20 @@ impl World {
             b.count.store(b.count.load(Relaxed) + 1, Relaxed);
         } else {
             b.shared.fetch_add(4, AcqRel);
+        }
+    }
+
+    /// `__rc_claim`, in task `me`, moved an owner: it becomes the owner if that is the only one,
+    /// counted by the owner's count, and no weak handle could make another.
+    fn claim(&self, me: i64) {
+        let b = &self.b;
+        self.live();
+        if b.owner.load(Relaxed) != me
+            && b.shared.load(Relaxed) == 0
+            && b.count.load(Relaxed) == 1
+            && b.weak.load(Acquire) == 1
+        {
+            b.owner.store(me, Relaxed);
         }
     }
 
@@ -327,11 +341,53 @@ mod model {
         w.check();
     }
 
+    /// Task 0 makes the value and moves its only owner to task 2, which claims it, shares it and
+    /// lets go of both, while task 0 ends.
+    fn a_moved_owner_is_claimed() {
+        let w = World::new(1, 0, 3);
+        let w2 = w.clone();
+        let t2 = thread::spawn(move || {
+            w2.claim(2);
+            w2.share(2);
+            w2.drop_owner(2);
+            w2.drop_owner(2);
+            w2.end(2);
+        });
+        w.end(0);
+        t2.join().unwrap();
+        w.check();
+    }
+
+    /// Task 0 moves one owner to task 1, which lets go of it (queuing a merge to task 0, or
+    /// merging), and then its other to task 2, which may claim it while that merge runs.
+    fn a_claim_races_a_merge() {
+        let w = World::new(2, 0, 3);
+        let w1 = w.clone();
+        let t1 = thread::spawn(move || {
+            w1.drop_owner(1);
+            w1.end(1);
+        });
+        let w2 = w.clone();
+        let t2 = thread::spawn(move || {
+            w2.claim(2);
+            w2.share(2);
+            w2.drop_owner(2);
+            w2.drop_owner(2);
+            w2.end(2);
+        });
+        w.end(0);
+        t1.join().unwrap();
+        t2.join().unwrap();
+        w.check();
+    }
+
     #[test]
     fn an_rc_is_dropped_and_freed_once() {
         crate::sync::check(3, owner_and_other_let_go_at_once);
         crate::sync::check(3, the_owner_drains_while_others_let_go);
         crate::sync::check(2, three_tasks_let_go);
         crate::sync::check(2, an_upgrade_races_the_last_owner);
+        crate::sync::check(3, a_moved_owner_is_claimed);
+        crate::sync::check(2, a_claim_races_a_merge);
     }
 }
