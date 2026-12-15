@@ -7,16 +7,22 @@
 //! executor's workers have the OS's priority for its own (`thread-priority`). An executor that
 //! names a NUMA node and no cores has that node's ([`crate::numa`]). The run's executor for
 //! blocking calls ([`start_growing`]) starts its workers as its tasks need them.
+//!
+//! What its workers share (the queues, the run's end, the lenders and the workers asleep) is
+//! [`crate::sync`]'s, so the `model` tests below check how tasks are queued, taken, stolen and
+//! lent, and how workers are woken, under `loom` and `shuttle` (`ci.py loom`), with
+//! `crossbeam-deque`'s deques swapped for locked ones ([`crate::sync::deque`]).
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, RwLock, Weak};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, Weak};
 use std::thread::JoinHandle;
 
-use crossbeam_deque::{Injector, Steal, Stealer, Worker};
 use moddil_sched::Executor;
 
 use crate::sleepers::Sleepers;
+use crate::sync::deque::{Injector, Steal, Stealer, Worker};
+use crate::sync::{AtomicBool, RwLock};
 
 /// What an executor is: 0 a pool, 1 pinned, 2 for blocking calls, 3 affine (`moddil/runtime`).
 const POOL: i64 = 0;
@@ -57,7 +63,7 @@ struct Grow {
     started: Mutex<Vec<JoinHandle<()>>>,
 }
 
-thread_local! {
+crate::sync::thread_local! {
     /// On a worker, its executor's number and its own queue.
     static LOCAL: RefCell<Option<(i64, Worker<usize>)>> = const { RefCell::new(None) };
 }
@@ -76,6 +82,43 @@ fn push_local(id: i64, t: usize) -> bool {
 }
 
 impl Queues {
+    /// The queues of executor `id`, with a queue for each of its workers, `n` of them, polling
+    /// for a task rather than sleeping if `busy_poll`; if it `lends`, joining the run's
+    /// `lenders`. With its workers' queues, for them to [`Queues::enter`].
+    fn new(
+        id: i64,
+        n: usize,
+        busy_poll: bool,
+        lends: bool,
+        lenders: &Arc<RwLock<Vec<Arc<Queues>>>>,
+        over: &Arc<AtomicBool>,
+    ) -> (Arc<Queues>, Vec<Worker<usize>>) {
+        let locals: Vec<Worker<usize>> = (0..n).map(|_| Worker::new_fifo()).collect();
+        let queues = Arc::new(Queues {
+            id,
+            shared: Injector::new(),
+            stealers: locals.iter().map(Worker::stealer).collect(),
+            asleep: Sleepers::default(),
+            busy_poll,
+            lends,
+            lenders: lenders.clone(),
+            over: over.clone(),
+            grow: None,
+        });
+        if lends {
+            lenders
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(queues.clone());
+        }
+        (queues, locals)
+    }
+
+    /// Makes this thread a worker of the executor, with its own queue `local`.
+    fn enter(&self, local: Worker<usize>) {
+        LOCAL.with(|l| *l.borrow_mut() = Some((self.id, local)));
+    }
+
     /// Queues task `t`: on this thread's worker's queue if it is one of this executor's, or on
     /// the shared one; and wakes a worker asleep, of this executor or one that lends to it.
     pub(crate) fn push(&self, t: usize) {
@@ -151,6 +194,19 @@ impl Queues {
         }
     }
 
+    /// Whether a task waits in its queues, or, if it lends, in a lender's.
+    fn queued(&self) -> bool {
+        let here = |q: &Queues| !q.shared.is_empty() || q.stealers.iter().any(|s| !s.is_empty());
+        here(self)
+            || self.lends
+                && self
+                    .lenders
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .iter()
+                    .any(|q| here(q))
+    }
+
     /// Wakes one of its workers asleep: whether one was.
     fn wake_one(&self) -> bool {
         self.asleep.wake_one()
@@ -169,11 +225,11 @@ impl Queues {
         if started.len() >= g.max || self.over.load(Ordering::Acquire) {
             return;
         }
-        let (id, work) = (self.id, g.work.clone());
+        let work = g.work.clone();
         let w = std::thread::Builder::new()
             .name("moddil-blocking".to_string())
             .spawn(move || {
-                LOCAL.with(|l| *l.borrow_mut() = Some((id, Worker::new_fifo())));
+                q.enter(Worker::new_fifo());
                 work(&q);
             })
             .expect("a worker thread");
@@ -221,13 +277,16 @@ impl Queues {
             }
             // Asleep: a task queued, or the run's end, after this looks again is seen by that
             // look, or wakes this worker.
-            let seen = self.asleep.sleep(|| {
-                if self.over.load(Ordering::Acquire) {
-                    Some(None)
-                } else {
-                    find().map(Some)
-                }
-            });
+            let seen = self.asleep.sleep(
+                || {
+                    if self.over.load(Ordering::Acquire) {
+                        Some(None)
+                    } else {
+                        find().map(Some)
+                    }
+                },
+                || self.queued(),
+            );
             if let Some(t) = seen {
                 return t;
             }
@@ -275,25 +334,14 @@ pub(crate) fn start(
     over: &Arc<AtomicBool>,
     work: impl Fn(&Arc<Queues>) + Clone + Send + 'static,
 ) -> Group {
-    let locals: Vec<Worker<usize>> = (0..n).map(|_| Worker::new_fifo()).collect();
-    let lends = matches!(e.kind, POOL);
-    let queues = Arc::new(Queues {
+    let (queues, locals) = Queues::new(
         id,
-        shared: Injector::new(),
-        stealers: locals.iter().map(Worker::stealer).collect(),
-        asleep: Sleepers::default(),
-        busy_poll: e.kind == PINNED && e.busy_poll,
-        lends,
-        lenders: lenders.clone(),
-        over: over.clone(),
-        grow: None,
-    });
-    if lends {
-        lenders
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(queues.clone());
-    }
+        n,
+        e.kind == PINNED && e.busy_poll,
+        matches!(e.kind, POOL),
+        lenders,
+        over,
+    );
     let ids = core_affinity::get_core_ids().unwrap_or_default();
     // A pinned or pool executor naming cores, or a NUMA node: one of them a worker.
     let named = matches!(e.kind, PINNED | POOL).then(|| cores(e)).flatten();
@@ -313,7 +361,7 @@ pub(crate) fn start(
                     core_affinity::set_for_current(core);
                 }
                 set_priority(priority);
-                LOCAL.with(|l| *l.borrow_mut() = Some((id, local)));
+                q.enter(local);
                 work(&q);
             })
             .expect("a worker thread");
@@ -365,4 +413,155 @@ fn set_priority(p: i64) {
         _ => return,
     };
     let _ = set_current_thread_priority(p);
+}
+
+/// The queues under `loom` or `shuttle`: workers taking, stealing, lending and sleeping while
+/// tasks are queued from outside and by the tasks they run, until the last task ends the run. A
+/// task lost would leave the workers asleep, which they report as a deadlock; each is taken once.
+#[cfg(all(test, any(moddil_loom, moddil_shuttle)))]
+mod model {
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+
+    use super::Queues;
+    use crate::sync::deque::Worker;
+    use crate::sync::{AtomicBool, AtomicUsize, RwLock, thread};
+
+    /// What task `t` does once a worker has taken it.
+    type Task = fn(&Run, usize);
+
+    /// The run: its executors' queues, its end, how many times each of its tasks was taken, and
+    /// how many have ended.
+    struct Run {
+        lenders: Arc<RwLock<Vec<Arc<Queues>>>>,
+        over: Arc<AtomicBool>,
+        taken: Vec<AtomicUsize>,
+        ended: AtomicUsize,
+        executors: RwLock<Vec<Arc<Queues>>>,
+    }
+
+    impl Run {
+        /// A run of `n` tasks.
+        fn new(n: usize) -> Arc<Run> {
+            Arc::new(Run {
+                lenders: Arc::default(),
+                over: Arc::default(),
+                taken: (0..n).map(|_| AtomicUsize::new(0)).collect(),
+                ended: AtomicUsize::new(0),
+                executors: RwLock::default(),
+            })
+        }
+
+        /// The queues of the run's next executor, with `n` workers, lending them if `lends`;
+        /// with its workers' own queues.
+        fn executor(&self, n: usize, lends: bool) -> (Arc<Queues>, Vec<Worker<usize>>) {
+            let mut executors = self.executors.write().unwrap();
+            let id = executors.len() as i64;
+            let (q, locals) = Queues::new(id, n, false, lends, &self.lenders, &self.over);
+            executors.push(q.clone());
+            (q, locals)
+        }
+
+        /// Queues task `t` on executor `e`, as a task given a turn is.
+        fn push(&self, e: usize, t: usize) {
+            let q = self.executors.read().unwrap()[e].clone();
+            q.push(t);
+        }
+
+        /// Starts a worker of `q` with its own queue `local`, running the tasks it takes, each
+        /// doing what `task` says; the last to end ends the run, waking every worker asleep.
+        fn worker(
+            self: &Arc<Run>,
+            q: &Arc<Queues>,
+            local: Worker<usize>,
+            task: Task,
+        ) -> thread::JoinHandle<()> {
+            let (run, q) = (self.clone(), q.clone());
+            thread::spawn(move || {
+                q.enter(local);
+                while let Some(t) = q.next() {
+                    run.taken[t].fetch_add(1, Ordering::AcqRel);
+                    task(&run, t);
+                    if run.ended.fetch_add(1, Ordering::AcqRel) + 1 == run.taken.len() {
+                        run.over.store(true, Ordering::Release);
+                        for e in run.executors.read().unwrap().iter() {
+                            e.wake_all();
+                        }
+                    }
+                }
+            })
+        }
+
+        /// Once the workers have ended: each task taken once.
+        fn check(&self, workers: Vec<thread::JoinHandle<()>>) {
+            for w in workers {
+                w.join().unwrap();
+            }
+            // As the run's end does: each lender's queues hold the list of them.
+            self.lenders.write().unwrap().clear();
+            for n in &self.taken {
+                assert_eq!(n.load(Ordering::Acquire), 1, "a task taken once");
+            }
+        }
+    }
+
+    /// Two tasks queued from outside the workers, on the shared queue, for two workers.
+    fn tasks_queued_from_outside() {
+        let run = Run::new(2);
+        let (q, mut locals) = run.executor(2, false);
+        let workers = vec![
+            run.worker(&q, locals.remove(0), |_, _| {}),
+            run.worker(&q, locals.remove(0), |_, _| {}),
+        ];
+        run.push(0, 0);
+        run.push(0, 1);
+        run.check(workers);
+    }
+
+    /// A task queued from outside queues another, on its worker's own queue, which the other
+    /// worker may steal.
+    fn a_task_queued_by_a_worker_is_stolen() {
+        let run = Run::new(2);
+        let (q, mut locals) = run.executor(2, false);
+        let task: Task = |run, t| {
+            if t == 0 {
+                run.push(0, 1);
+            }
+        };
+        let workers = vec![
+            run.worker(&q, locals.remove(0), task),
+            run.worker(&q, locals.remove(0), task),
+        ];
+        run.push(0, 0);
+        run.check(workers);
+    }
+
+    /// Two pools of one worker each, lending them. A task on the first queues another there and
+    /// runs until it has been taken: if the first pool's worker runs it, the second pool's is
+    /// woken and takes the other.
+    fn a_busy_pools_task_is_taken_by_a_lender() {
+        let run = Run::new(2);
+        let ((a, mut la), (b, mut lb)) = (run.executor(1, true), run.executor(1, true));
+        let task: Task = |run, t| {
+            if t == 0 {
+                run.push(0, 1);
+                while run.taken[1].load(Ordering::Acquire) == 0 {
+                    thread::yield_now();
+                }
+            }
+        };
+        let workers = vec![
+            run.worker(&a, la.remove(0), task),
+            run.worker(&b, lb.remove(0), task),
+        ];
+        run.push(0, 0);
+        run.check(workers);
+    }
+
+    #[test]
+    fn each_task_queued_is_taken_once() {
+        crate::sync::check(3, tasks_queued_from_outside);
+        crate::sync::check(3, a_task_queued_by_a_worker_is_stolen);
+        crate::sync::check(2, a_busy_pools_task_is_taken_by_a_lender);
+    }
 }

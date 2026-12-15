@@ -29,13 +29,14 @@ pub use workers::{DropFn, TaskFn};
 mod workers {
     use std::cell::{Cell, UnsafeCell};
     use std::collections::HashMap;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
+    use std::sync::atomic::Ordering;
+    use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
     use corosensei::stack::DefaultStack;
     use corosensei::{Coroutine, CoroutineResult, Yielder};
 
     use crate::executors::{Group, Queues};
+    use crate::sync::{AtomicBool, RwLock};
     use crate::whereabouts::Whereabouts;
 
     use crate::run::{Ctx, Start, State, TaskLocals, enter_task, me, run_task, running};
@@ -551,6 +552,12 @@ mod workers {
     pub(crate) fn end_run(s: &mut State) -> Vec<std::thread::JoinHandle<()>> {
         s.baton.over.store(true, Ordering::Release);
         s.baton.slots.clear();
+        // Each lending executor's queues hold the list of them: emptied, they go.
+        s.baton
+            .lenders
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
         let mut workers = Vec::new();
         for (_, g) in s.baton.groups.drain() {
             g.queues.wake_all();

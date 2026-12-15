@@ -37,9 +37,10 @@ the host takes it once a run ends.
   threads are [`src/sync.rs`](src/sync.rs)'s, `std`'s or, built with `--cfg moddil_loom` or
   `--cfg moddil_shuttle`, `loom`'s or `shuttle`'s, which run each module's `model` tests in
   every order their threads may run in, or in many random ones: the workers' sleeping, a task's
-  whereabouts, the reactor's stop, and the prelude's `Rc` counting and `try_unwrap`, written
-  again in Rust ([`src/rc_model.rs`](src/rc_model.rs)), which a change to the prelude's counting
-  changes too.
+  whereabouts, the executors' queues (how tasks are queued, taken, stolen and lent, on deques
+  over a lock in place of `crossbeam-deque`'s, whose atomics the checkers cannot see), the
+  reactor's stop, and the prelude's `Rc` counting and `try_unwrap`, written again in Rust
+  ([`src/rc_model.rs`](src/rc_model.rs)), which a change to the prelude's counting changes too.
   Under ThreadSanitizer (`--cfg moddil_tsan`, `ci.py tsan`) the baton tells it of each switch
   between a worker's stack and a task's, as a fiber of its own, and `symbols()` binds the
   sanitizer's entry points that compiled code calls.
