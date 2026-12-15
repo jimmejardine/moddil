@@ -1,12 +1,13 @@
 # aws-lc
 
-[aws-lc](https://github.com/aws/aws-lc), AWS's cryptography library (a fork of BoringSSL,
-FIPS 140-3 validated), as a Moddil mod: the C library and safe functions over it.
+[aws-lc](https://github.com/aws/aws-lc), AWS's audited cryptography library (a fork of
+BoringSSL), as a Moddil mod: the C library and safe functions over it.
 `moddil.com/crypto` builds its typed API on these.
 
 - **The C library** is not in the repository. The manifest's `aws-lc` part (`[[c]]`) pins a release
-  archive by its SHA-256 and builds it with aws-lc's own `CMakeLists.txt`, without assembly
-  (`OPENSSL_NO_ASM`), so CMake and a C compiler are all it needs ([`ffi.c.1`](../../reference/2027/interop.md)).
+  archive by its SHA-256 and builds it with aws-lc's own `CMakeLists.txt`, with its assembly,
+  which the release carries generated: CMake, a C compiler and, on Windows, NASM are all it needs
+  ([`ffi.c.1`](../../reference/2027/interop.md)).
   It is fetched and built into moddil's cache the first time a program calls it, once per
   machine; a program that never calls it does not fetch it.
 - **The functions** take and give slices and `Vec`s, never aws-lc's pointers: `digest` (SHA-224
