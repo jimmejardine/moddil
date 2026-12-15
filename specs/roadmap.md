@@ -296,11 +296,6 @@ Cryptography comes from an audited C library, aws-lc, through the C ABI, not rew
 Moddil, so Moddil inherits its audits and security fixes; the prelude's `Secret` and the OS's
 CSPRNG (`Entropy`) make using it safe, and P75 is its first large consumer (Hashiverse needs it).
 
-**P109. `moddil/crypto`, further** (`mods/aws-lc`, `mods/crypto`; M). RSA signing and RSA private
-keys (PKCS #1 v1.5 and PSS), for interop; ML-DSA's context strings and external μ (FIPS 204),
-with Wycheproof's cases for them; Ed25519 and X25519 keys as DER and PEM (SPKI, PKCS #8); and
-DER ECDSA signatures as WASM, converted in Moddil to and from Web Crypto's `r‖s`.
-
 **P75. TLS** (`mods/net`, `mods/crypto`; L). TLS 1.3 from aws-lc's libssl over memory BIOs, so
 Moddil keeps doing the IO: a `TlsConn` wraps a `net::Conn`, its handshake and records suspending
 as Moddil tasks; certificates verified against the OS's roots; the hybrid post-quantum key
