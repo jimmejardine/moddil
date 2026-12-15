@@ -67,6 +67,19 @@ impl Translator<'_> {
                     t => return Err(format!("a lane of `{t}`")),
                 });
             }
+            (Opcode::Shuffle, InstructionData::Shuffle { imm, .. }) => {
+                self.get(args[0])?;
+                self.get(args[1])?;
+                let bytes = self
+                    .func
+                    .dfg
+                    .immediates
+                    .get(imm)
+                    .ok_or("a shuffle's lanes")?;
+                let mut lanes = [0u8; 16];
+                lanes.copy_from_slice(bytes.as_slice());
+                self.e(I::I8x16Shuffle(lanes));
+            }
             (Opcode::VhighBits, _) => {
                 self.get(args[0])?;
                 self.e(match self.ty(args[0]).lane_type() {

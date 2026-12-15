@@ -1,10 +1,10 @@
 //! The operations of `Simd` that use 128-bit vector instructions (`simd.*`): loads and stores,
 //! `splat`, float `+ - * /`, `-`, `abs`, `sqrt`, `floor`, `ceil` and `trunc`, integer `+ -`
 //! and `*` (checked, or wrapping; a checked `*` of 64-bit lanes is lane by lane), `min` and
-//! `max`, comparisons and `blend`, and the first steps of `sum` and `product`. Each gives the
-//! bits the lane-by-lane meaning gives: an integer lane's overflow is found in the vector and
-//! traps, and a reduction combines the same lanes, in the same order. Lanes past the last whole
-//! 128 bits are done one by one.
+//! `max`, comparisons and `blend`, shuffles, and the first steps of `sum` and `product`. Each
+//! gives the bits the lane-by-lane meaning gives: an integer lane's overflow is found in the
+//! vector and traps, and a reduction combines the same lanes, in the same order. Lanes past the
+//! last whole 128 bits are done one by one.
 
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{self, InstBuilder, types};
@@ -410,6 +410,127 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         self.b.ins().ineg(wide)
     }
 
+    /// Vectors `x` and `y` of `vt` shuffled: lane `k` of the result is lane `lanes[k]` of the
+    /// two, `y`'s numbered after `x`'s.
+    fn shuffled(&mut self, vt: ir::Type, x: ir::Value, y: ir::Value, lanes: &[usize]) -> ir::Value {
+        let size = vt.lane_bits() as usize / 8;
+        let bytes: Vec<u8> = lanes
+            .iter()
+            .flat_map(|l| (0..size).map(move |b| (l * size + b) as u8))
+            .collect();
+        let mask = self
+            .b
+            .func
+            .dfg
+            .immediates
+            .push(ir::ConstantData::from(bytes.as_slice()));
+        let x = self.b.ins().bitcast(types::I8X16, little(), x);
+        let y = self.b.ins().bitcast(types::I8X16, little(), y);
+        let v = self.b.ins().shuffle(x, y, mask);
+        self.b.ins().bitcast(vt, little(), v)
+    }
+
+    /// `reverse`, `rotate_left`, `rotate_right`, `interleave` or `deinterleave` of a `Simd`
+    /// of `chunks` whole vectors of `vt` (`simd.shuffle.1`).
+    fn vector_shuffle(
+        &mut self,
+        name: &str,
+        vt: ir::Type,
+        chunks: usize,
+        args: &[Operand],
+        d: &PlaceRef,
+    ) -> Result<(), String> {
+        let per = vt.lane_count() as usize;
+        let a = self.lanes_in(&args[0])?;
+        let xs: Vec<ir::Value> = (0..chunks).map(|j| self.chunk(&a, vt, j)).collect();
+        match name {
+            "reverse" => {
+                let back: Vec<usize> = (0..per).rev().collect();
+                let out: Vec<ir::Value> = (0..chunks)
+                    .map(|j| {
+                        let x = xs[chunks - 1 - j];
+                        self.shuffled(vt, x, x, &back)
+                    })
+                    .collect();
+                let dst = self.lanes_out(d)?;
+                for (j, v) in out.into_iter().enumerate() {
+                    self.put_chunk(&dst, j, v);
+                }
+            }
+            "rotate_left" | "rotate_right" => {
+                // The lanes twice over, in memory: the rotation is the `N` lanes from lane `r`.
+                let n = chunks * per;
+                let ptr = self.ptr();
+                let twice =
+                    crate::lower::abi::stack_slot(&mut self.b, (2 * chunks * 16) as u32, 16, ptr);
+                for (j, x) in xs.iter().enumerate() {
+                    self.b.ins().store(flags(), *x, twice, (j * 16) as i32);
+                    self.b
+                        .ins()
+                        .store(flags(), *x, twice, ((chunks + j) * 16) as i32);
+                }
+                let k = self.value(&args[1])?;
+                let len = self.b.ins().iconst(types::I64, n as i64);
+                // `k` modulo `N`, as a non-negative number of lanes to the left.
+                let r = self.b.ins().srem(k, len);
+                let neg = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, r, 0);
+                let up = self.b.ins().iadd(r, len);
+                let r = self.b.ins().select(neg, up, r);
+                let r = if name == "rotate_left" {
+                    r
+                } else {
+                    let back = self.b.ins().isub(len, r);
+                    self.b.ins().urem(back, len)
+                };
+                let off = self.b.ins().imul_imm_s(r, i64::from(vt.lane_bits() / 8));
+                let off = self.word_of(off);
+                let from = self.b.ins().iadd(twice, off);
+                let out: Vec<ir::Value> = (0..chunks)
+                    .map(|j| self.b.ins().load(vt, flags(), from, (j * 16) as i32))
+                    .collect();
+                let dst = self.lanes_out(d)?;
+                for (j, v) in out.into_iter().enumerate() {
+                    self.put_chunk(&dst, j, v);
+                }
+            }
+            _ => {
+                let b = self.lanes_in(&args[1])?;
+                let ys: Vec<ir::Value> = (0..chunks).map(|j| self.chunk(&b, vt, j)).collect();
+                let h = per / 2;
+                let mut out = Vec::with_capacity(2 * chunks);
+                if name == "interleave" {
+                    // `a₀ b₀ a₁ b₁ …`: each pair of chunks gives two, from its low lanes and
+                    // its high ones.
+                    let low: Vec<usize> = (0..per).map(|k| k / 2 + (k % 2) * per).collect();
+                    let high: Vec<usize> = low.iter().map(|l| l + h).collect();
+                    for j in 0..chunks {
+                        out.push(self.shuffled(vt, xs[j], ys[j], &low));
+                        out.push(self.shuffled(vt, xs[j], ys[j], &high));
+                    }
+                } else {
+                    // The even lanes of `a` then `b`, then the odd ones: each pair of
+                    // neighbouring chunks gives a chunk of each.
+                    let all: Vec<ir::Value> = xs.into_iter().chain(ys).collect();
+                    let even: Vec<usize> = (0..per).map(|k| 2 * k).collect();
+                    let odd: Vec<usize> = (0..per).map(|k| 2 * k + 1).collect();
+                    let mut odds = Vec::with_capacity(chunks);
+                    for m in 0..chunks {
+                        let (x, y) = (all[2 * m], all[2 * m + 1]);
+                        out.push(self.shuffled(vt, x, y, &even));
+                        odds.push(self.shuffled(vt, x, y, &odd));
+                    }
+                    out.extend(odds);
+                }
+                // A pair of two `Simd`s of one type: the second after the first.
+                let dst = self.addr_of(d)?;
+                for (j, v) in out.into_iter().enumerate() {
+                    self.b.ins().store(flags(), v, dst, (j * 16) as i32);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// `name` in vector instructions, if it is one of those that use them: whether it was.
     #[allow(clippy::too_many_arguments)]
     pub(in super::super) fn simd_vector(
@@ -461,6 +582,17 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             "ge" => Some(BinOp::Ge),
             _ => None,
         };
+        if matches!(
+            name,
+            "reverse" | "interleave" | "deinterleave" | "rotate_left" | "rotate_right"
+        ) {
+            // A shuffle moves whole lanes between whole chunks.
+            if chunks == 0 || !n.is_multiple_of(per) {
+                return Ok(false);
+            }
+            self.vector_shuffle(name, vt, chunks, args, d)?;
+            return Ok(true);
+        }
         let masked = compare.is_some() || name == "blend";
         let minmax = matches!(name, "min" | "max");
         if chunks == 0
