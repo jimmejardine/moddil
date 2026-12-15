@@ -291,23 +291,19 @@ CPU traces a reference orbit at the camera in `f64` (or wider), and the kernel t
 small difference from it in `f32`, as deep-zoom Mandelbrot viewers do; the power-8 step's
 difference formula is the new part. Then `MIN_DISTANCE` can fall by orders of magnitude.
 
-Cryptography comes from a validated C library through the C ABI, not rewritten in Moddil, so
-Moddil inherits its FIPS validation, audits and security fixes; P71 and P72 are the core, the
-prelude's `Secret` and the OS's CSPRNG (`Entropy`) make using it safe, P75 is its first large consumer (Hashiverse needs it).
+Cryptography comes from an audited C library, aws-lc, through the C ABI, not rewritten in
+Moddil, so Moddil inherits its audits and security fixes; the prelude's `Secret` and the OS's
+CSPRNG (`Entropy`) make using it safe, and P75 is its first large consumer (Hashiverse needs it).
 
-**P72. `moddil/crypto` over aws-lc** (`mods/aws-lc`, `mods/crypto`; L). In `moddil/aws-lc` and
-through `crypto`'s typed API, over aws-lc's `EVP_PKEY`: ECDSA (P-256, P-384), RSA (verifying, and
-for interop), ML-KEM-768 and ML-DSA-65, as owned handles freed by `Drop`, with their keys' encodings
-(raw, DER, PEM). Tested against Wycheproof's and NIST's
-vectors. Then aws-lc's assembly (NASM on Windows), then its FIPS build (which needs Go) with its own
-self-tests, each a step of this item. As WASM, where `crypto` uses Web Crypto: SHA-3 and
-ChaCha20-Poly1305, which Web Crypto lacks, from `crypto::portable` (written in Moddil); ECDSA
-there too once it is in; aws-lc itself in WASM waits for C on WASM (P57).
+**P109. `moddil/crypto`, further** (`mods/aws-lc`, `mods/crypto`; M). RSA signing and RSA private
+keys (PKCS #1 v1.5 and PSS), for interop; ML-DSA's context strings and external μ (FIPS 204),
+with Wycheproof's cases for them; Ed25519 and X25519 keys as DER and PEM (SPKI, PKCS #8); and
+DER ECDSA signatures as WASM, converted in Moddil to and from Web Crypto's `r‖s`.
 
 **P75. TLS** (`mods/net`, `mods/crypto`; L). TLS 1.3 from aws-lc's libssl over memory BIOs, so
 Moddil keeps doing the IO: a `TlsConn` wraps a `net::Conn`, its handshake and records suspending
 as Moddil tasks; certificates verified against the OS's roots; the hybrid post-quantum key
-exchange (X25519MLKEM768) by default; `https` in the `http` client and server. Needs P72.
+exchange (X25519MLKEM768) by default; `https` in the `http` client and server.
 
 **P76. The lockfile, further** (`crates/project`, `crates/moddil`; M): `moddil.lock` records each
 mod's capabilities, C code and tree hash, and `moddil audit` flags a new capability or C code
