@@ -97,8 +97,7 @@ runners; M each)
 - Add a benchmark that guards the cost of isolated scopes.
 - Keep traps at the C ABI as they are now (`ffi.export.3`).
 
-The parallel runtime is two packages, done in this order: what is left of P41's logic half,
-then P38's stages, with P41's benchmarks as each lands (`runtime.md`).
+The parallel runtime is P38's stages, with P41's benchmarks as each lands (`runtime.md`).
 
 **P38. The parallel runtime** (`crates/rt`, `crates/sched`, `crates/native`; L, with
 P41's tests). In stages, each a commit with P41's suite green:
@@ -144,21 +143,10 @@ WASM stays single-threaded; Web Workers come later.
   `moddil run --watch`, swaps of changed bodies at suspension points. Its later steps follow as
   packages of their own.
 
-**P41. Testing the parallel runtime** (`crates/rt`'s tests, `crates/native/benches/runtime`,
-`tools/ci.py`, `conformance`; L, its logic half before P38's first stage).
-- Logic (the conformance suite, every mod's tests and the stress suite run natively under
-  `parallel`, `item.test.value.2` marking what may differ; the workers' sleeping, a task's
-  whereabouts, the reactor's stop and the `Rc` counting under `loom` and `shuttle`, `ci.py loom`;
-  the runtime's and scheduler's tests and the stress suite's parallel runs under
-  ThreadSanitizer, `ci.py tsan`; `select` in the stress suite; are built): ThreadSanitizer over
-  compiled code (Cranelift emits no calls to it, so it sees the runtime's accesses alone); the
-  executors' queues
-  under `loom` (`crossbeam-deque` uses `std`'s atomics whatever the `cfg`: a model needs a deque
-  of its own, or the queues' protocol over a plain one); a model of `Rc`'s `try_unwrap`.
-- Performance (`crates/native/benches/runtime`, `ci.py bench`: spawning, a switch, channels,
-  locks, `Rc`s, a loop on every core, under each runtime, held to ceilings in CI; `ci.py
-  scaling`'s curves up to one worker a core; are built): the curves to 128 cores on a large
-  machine, with benchmarks of a task a worker (they spawn 32 tasks).
+**P41. Benchmarking the parallel runtime on a large machine** (`crates/native/benches/runtime`,
+`tools/ci.py`; M): `ci.py scaling`'s curves to 128 cores, beside the ceilings `ci.py bench` holds
+in CI. ("a contended lock" and "an rc shared across tasks" spawn 4 tasks, so past 4 workers
+their curves show only what idle workers cost.)
 
 **P42. The Hashiverse CLI/native client**, phase A, through the C ABI
 ([`examples/hashiverse.md`](examples/hashiverse.md); XL).

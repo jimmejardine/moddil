@@ -422,6 +422,7 @@ def budgets():
 
 def step_bench():
     csv = ROOT / "target" / "bench.csv"
+    csv.parent.mkdir(exist_ok=True)
     if not run("cargo", "bench", "-q", "-p", "moddil-native", "--bench", "runtime", "--",
                "--csv=" + str(csv)):
         return False
@@ -446,6 +447,7 @@ def step_bench():
 
 def step_scaling():
     csv = ROOT / "target" / "bench-scaling.csv"
+    csv.parent.mkdir(exist_ok=True)
     ok = run("cargo", "bench", "-q", "-p", "moddil-native", "--bench", "runtime", "--",
              "--scaling", "--csv=" + str(csv))
     if ok:
