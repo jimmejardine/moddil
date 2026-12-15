@@ -1,10 +1,13 @@
-// The portable hashes (`crypto::portable`), which run everywhere, WASM included, against
-// published test vectors: FIPS 180-4's examples for SHA-2, and the BLAKE3 reference's inputs of
-// `i % 251` at lengths around its block, chunk and tree boundaries.
+// The portable hashes and AEAD (`crypto::portable`), which run everywhere, WASM included,
+// against published test vectors: FIPS 180-4's examples for SHA-2, FIPS 202's for SHA-3, with
+// inputs of `i % 251` around each SHA-3's rate, the BLAKE3 reference's inputs of `i % 251` at
+// lengths around its block, chunk and tree boundaries, and RFC 8439's for ChaCha20, Poly1305 and
+// ChaCha20-Poly1305.
 
 use crypto::hex;
-use crypto::portable::{Blake3, Sha256, blake3, sha256, sha512};
-use vectors::{check, pattern};
+use crypto::CryptoError;
+use crypto::portable::{Blake3, ChaCha20Poly1305, Sha256, Sha3_256, Sha3_384, Sha3_512, blake3, chacha20, poly1305, sha256, sha3_256, sha3_384, sha3_512, sha512};
+use vectors::{bytes, check, pattern, unhex};
 
 const TWO_BLOCKS: &str = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
 const FOUR_BLOCKS: &str = "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu";
@@ -65,4 +68,168 @@ test "BLAKE3 fed in parts is BLAKE3 of the whole" {
     h.update(&data.as_slice()[1000..1024]);
     h.update(&data.as_slice()[1024..]);
     check(h.finalize(), "9b4052b38f1c5fc8b1f9ff7ac7b27cd242487b3d890d15c96a1c25b8aa0fb995");
+}
+
+/// `n` bytes of 0xa3: FIPS 202's 1600-bit message.
+fn a3(n: int) -> Vec<u8> {
+    let mut v: Vec<u8> = Vec::with_capacity(n);
+    let mut i = 0;
+    while i < n {
+        v.push(0xa3);
+        i += 1;
+    }
+    v
+}
+
+test "SHA3-256 matches FIPS 202" {
+    check(sha3_256("".as_bytes()), "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a");
+    check(sha3_256("abc".as_bytes()), "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532");
+    check(sha3_256(TWO_BLOCKS.as_bytes()), "41c0dba2a9d6240849100376a8235e2c82e1b9998a999e21db32dd97496d3376");
+    check(sha3_256(a3(200).as_slice()), "79f38adec5c20307a98ef76e8324afbfd46cfd81b22e3973c65fa1bd9de31787");
+}
+
+test "SHA3-384 matches FIPS 202" {
+    check(sha3_384("".as_bytes()), "0c63a75b845e4f7d01107d852e4c2485c51a50aaaa94fc61995e71bbee983a2ac3713831264adb47fb6bd1e058d5f004");
+    check(sha3_384("abc".as_bytes()), "ec01498288516fc926459f58e2c6ad8df9b473cb0fc08c2596da7cf0e49be4b298d88cea927ac7f539f1edf228376d25");
+    check(sha3_384(a3(200).as_slice()), "1881de2ca7e41ef95dc4732b8f5f002b189cc1e42b74168ed1732649ce1dbcdd76197a31fd55ee989f2d7050dd473e8f");
+}
+
+test "SHA3-512 matches FIPS 202" {
+    check(sha3_512("".as_bytes()), "a69f73cca23a9ac5c8b567dc185a756e97c982164fe25859e0d1dcc1475c80a615b2123af1f5f94c11e3e9402c3ac558f500199d95b6d3e301758586281dcd26");
+    check(sha3_512("abc".as_bytes()), "b751850b1a57168a5693cd924b6b096e08f621827444f70d884f5d0240d2712e10e116e9192af3c91a7ec57647e3934057340b4cf408d5a56592f8274eec53f0");
+    check(sha3_512(a3(200).as_slice()), "e76dfad22084a8b1467fcf2ffa58361bec7628edf5f3fdc0e4805dc48caeeca81b7c13c30adf52a3659584739a2df46be589c51ca1a4a8416df6545a1ce8ba00");
+}
+
+test "SHA-3 on either side of its rate" {
+    check(sha3_256(pattern(135).as_slice()), "fded8fd9d6551c601eeb3b7c6bc5e5cfd8aad1d015b7e9aaa9c9b9475231d5e2");
+    check(sha3_256(pattern(136).as_slice()), "cf3ccff92480a29160c2d38317c430e14749bfee1788106957dfe73f8c4930e5");
+    check(sha3_256(pattern(137).as_slice()), "ce9d7dc90913ee5d92745019479a5352c6d6279bef18ed07dc0a83ee8084daca");
+    check(sha3_384(pattern(103).as_slice()), "1f91ee551ad18f268876d1fc262f137fe196580216c5193819a95ec5222537d2a658dd129c3d8080e65ec7460f1f4704");
+    check(sha3_384(pattern(104).as_slice()), "5b8d0d5cf8b41be507be8fcbfcbdbac3a28eb368d430fed6780aaa78a93a8da4a6c50485949ca344f228be91a96005a3");
+    check(sha3_384(pattern(105).as_slice()), "4a2f0a8f2f1f4cc4605cc2537e0be28cf8b465c30f0a54b494a7128ec54ee4e85706b5e47a5697344d15cbf85680cd40");
+    check(sha3_512(pattern(71).as_slice()), "3ccc850d53a1287af7b4560b2ef0d43eb5d9a80d62a0e9cf1dbc040135921104d4395168e90bfc871773ebb34bca1bd67056e1cc7dc7a48ff7c3167d389f117c");
+    check(sha3_512(pattern(72).as_slice()), "5d63f2bbe971a983ac6847480106e4e1264ee3a0befd79954914e1d86e795b2e18238f12fc5e46cb9cc78efdec610a93647cc04e1c23d8caaa6a58c21dd26c07");
+    check(sha3_512(pattern(73).as_slice()), "921d9b7b2b0f3066a1646dbb058c979cb3925dec0f8c269faaa7f9648e73465ae55ec527257d5d5e1cfdbf5d6799bea1004b6186f5108c74e3b92fe924166558");
+}
+
+test "SHA-3 fed in parts is SHA-3 of the whole" {
+    let data = pattern(1000);
+    let d = data.as_slice();
+    let mut h256 = Sha3_256::new();
+    let mut h384 = Sha3_384::new();
+    let mut h512 = Sha3_512::new();
+    for (start, end) in [(0, 1), (1, 136), (136, 137), (137, 500), (500, 1000)] {
+        h256.update(&d[start..end]);
+        h384.update(&d[start..end]);
+        h512.update(&d[start..end]);
+    }
+    check(h256.finalize(), "48e66a01861d0eadaacdb7a6ae7db6b9ac79242ecced4154a9fbb33c4e3cc571");
+    assert(h384.finalize() == sha3_384(d));
+    assert(h512.finalize() == sha3_512(d));
+}
+
+/// RFC 8439's key of bytes 0 to 31.
+fn counting_key() -> Vec<u8> {
+    unhex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f")
+}
+
+const SUNSCREEN: &str = "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
+
+test "ChaCha20's block function, RFC 8439 §2.3.2" {
+    let zero: u8 = 0;
+    let zeros = Vec::from_repeat(zero, 64);
+    check(chacha20(counting_key().as_slice(), 1, unhex("000000090000004a00000000").as_slice(), zeros.as_slice()), "10f1e7e4d13b5915500fdd1fa32071c4c7d1f4c733c068030422aa9ac3d46c4ed2826446079faa0914c2d705d98b02a2b5129cd1de164eb9cbd083e8a2503c4e");
+}
+
+test "ChaCha20 encrypts and decrypts, RFC 8439 §2.4.2" {
+    let key = counting_key();
+    let nonce = unhex("000000000000004a00000000");
+    let sealed = chacha20(key.as_slice(), 1, nonce.as_slice(), SUNSCREEN.as_bytes());
+    check(sealed.clone(), "6e2e359a2568f98041ba0728dd0d6981e97e7aec1d4360c20a27afccfd9fae0bf91b65c5524733ab8f593dabcd62b3571639d624e65152ab8f530c359f0861d807ca0dbf500d6a6156a38e088a22b65e52bc514d16ccf806818ce91ab77937365af90bbf74a35be6b40b8eedf2785e42874d");
+    assert(chacha20(key.as_slice(), 1, nonce.as_slice(), sealed.as_slice()) == bytes(SUNSCREEN));
+}
+
+test "Poly1305, RFC 8439 §2.5.2" {
+    let key = unhex("85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b");
+    check(poly1305(key.as_slice(), "Cryptographic Forum Research Group".as_bytes()), "a8061dc1305136c6c22b8baf0c0127a9");
+}
+
+/// The tag of `message` under `r` then `s`, each 16 bytes in hex.
+fn tag(r: &str, s: &str, message: &str) -> Vec<u8> {
+    let mut key = unhex(r);
+    for b in unhex(s) {
+        key.push(b);
+    }
+    poly1305(key.as_slice(), unhex(message).as_slice())
+}
+
+test "Poly1305 reduces fully, RFC 8439 A.3's #5 to #11" {
+    let zero = "00000000000000000000000000000000";
+    let two = "02000000000000000000000000000000";
+    let one = "01000000000000000000000000000000";
+    let one_four = "01000000000000000400000000000000";
+    let ones = "ffffffffffffffffffffffffffffffff";
+    check(tag(two, zero, ones), "03000000000000000000000000000000");
+    check(tag(two, ones, two), "03000000000000000000000000000000");
+    check(tag(one, zero, "fffffffffffffffffffffffffffffffff0ffffffffffffffffffffffffffffff11000000000000000000000000000000"), "05000000000000000000000000000000");
+    check(tag(one, zero, "fffffffffffffffffffffffffffffffffbfefefefefefefefefefefefefefefe01010101010101010101010101010101"), "00000000000000000000000000000000");
+    check(tag(two, zero, "fdffffffffffffffffffffffffffffff"), "faffffffffffffffffffffffffffffff");
+    check(tag(one_four, zero, "e33594d7505e43b900000000000000003394d7505e4379cd01000000000000000000000000000000000000000000000001000000000000000000000000000000"), "14000000000000005500000000000000");
+    check(tag(one_four, zero, "e33594d7505e43b900000000000000003394d7505e4379cd010000000000000000000000000000000000000000000000"), "13000000000000000000000000000000");
+}
+
+/// RFC 8439 §2.8.2's key, nonce and associated data.
+fn aead_inputs() -> (Secret<Vec<u8>>, Vec<u8>, Vec<u8>) {
+    (Secret::new(unhex("808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f")), unhex("070000004041424344454647"), unhex("50515253c0c1c2c3c4c5c6c7"))
+}
+
+test "ChaCha20-Poly1305 seals and opens, RFC 8439 §2.8.2" {
+    let (key, nonce, ad) = aead_inputs();
+    let out = try {
+        let c = ChaCha20Poly1305::new(&key)?;
+        let sealed = c.seal(nonce.as_slice(), SUNSCREEN.as_bytes(), ad.as_slice())?;
+        check(sealed.clone(), "d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b61161ae10b594f09e26a7e902ecbd0600691");
+        c.open(nonce.as_slice(), sealed.as_slice(), ad.as_slice())?
+    } catch {
+        _ => Vec::new(),
+    };
+    assert(out == bytes(SUNSCREEN));
+}
+
+/// What `ChaCha20Poly1305` refuses: `0` if it does not.
+fn refusal(key: int, nonce: int, change: int, sealed_len: int) -> int {
+    let (good, _, ad) = aead_inputs();
+    let mut k = good.expose().clone();
+    k.truncate(key);
+    try {
+        let c = ChaCha20Poly1305::new(&Secret::new(k))?;
+        let seven: u8 = 7;
+        let n = Vec::from_repeat(seven, nonce);
+        let mut sealed = c.seal(n.as_slice(), "attack at dawn".as_bytes(), ad.as_slice())?;
+        if change >= 0 {
+            sealed[change] = sealed[change] ^ 1;
+        }
+        sealed.truncate(sealed_len);
+        c.open(n.as_slice(), sealed.as_slice(), ad.as_slice())?;
+        0
+    } catch {
+        CryptoError::KeyLength   => 1,
+        CryptoError::NonceLength => 2,
+        CryptoError::Unauthentic => 3,
+        _                        => 4,
+    }
+}
+
+test "ChaCha20-Poly1305 refuses a wrong key or nonce, and a changed or short text" {
+    refusal(32, 12, -1, 30)  // => 0
+    ;
+    refusal(31, 12, -1, 30)  // => 1
+    ;
+    refusal(32, 8, -1, 30)  // => 2
+    ;
+    refusal(32, 12, 0, 30)  // => 3
+    ;
+    refusal(32, 12, 29, 30)  // => 3
+    ;
+    refusal(32, 12, -1, 15)  // => 3
 }

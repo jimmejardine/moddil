@@ -2,10 +2,10 @@
 //! in parts), HMAC, HKDF, the AEADs AES-GCM and ChaCha20-Poly1305, X25519 key agreement and
 //! Ed25519 signatures. Natively and on the MIR interpreter they are aws-lc's
 //! (`moddil.com/aws-lc`), AWS's validated C library; as WASM, the host's Web Crypto, whose
-//! promises the calls wait for (`comptime.target.1`, `os.web.1`), which has no SHA-3 or
-//! ChaCha20-Poly1305. Keys are `Secret`s (`secret.1`), wiped when dropped; a tag is checked in
-//! constant time; what is refused is `fail(CryptoError)`. `portable` has hashes written in Moddil,
-//! which run everywhere, as WASM too.
+//! promises the calls wait for (`comptime.target.1`, `os.web.1`), and for SHA-3 and
+//! ChaCha20-Poly1305, which Web Crypto lacks, `portable`'s. Keys are `Secret`s (`secret.1`), wiped
+//! when dropped; a tag is checked in constant time; what is refused is `fail(CryptoError)`.
+//! `portable` has hashes and an AEAD written in Moddil, which run everywhere, as WASM too.
 
 pub use mod::curve25519::{Ed25519SigningKey, Ed25519VerifyingKey, X25519PrivateKey, X25519PublicKey};
 
@@ -25,7 +25,7 @@ pub enum CryptoError {
     OutputLength,
     /// A key that is refused: an X25519 peer value of small order.
     InvalidKey,
-    /// An algorithm the target does not have: ChaCha20-Poly1305 as WASM (not in Web Crypto).
+    /// An algorithm the target does not have.
     Unsupported,
 }
 
@@ -39,9 +39,19 @@ pub(mod) fn error(e: AwsLcError) -> CryptoError {
     }
 }
 
-/// The hash of `data` by `d`: aws-lc's, or Web Crypto's (`op`) as WASM.
+/// The hash of `data` by `d`: aws-lc's; as WASM, Web Crypto's (`op`), or for SHA-3, which Web
+/// Crypto lacks, `portable`'s.
 fn hash(d: Digest, op: int, data: &[u8]) -> Vec<u8> with suspend {
-    if const target.arch == Arch::Wasm32 { web::call(op, data, Vec::new().as_slice(), Vec::new().as_slice(), 64) ?! "Web Crypto hashes any bytes" } else { aws_lc::digest(d, data) }
+    if const target.arch == Arch::Wasm32 {
+        match d {
+            Digest::Sha3_256 => mod::portable::sha3_256(data),
+            Digest::Sha3_384 => mod::portable::sha3_384(data),
+            Digest::Sha3_512 => mod::portable::sha3_512(data),
+            _                => web::call(op, data, Vec::new().as_slice(), Vec::new().as_slice(), 64) ?! "Web Crypto hashes any bytes",
+        }
+    } else {
+        aws_lc::digest(d, data)
+    }
 }
 
 /// SHA-256 of `data` (FIPS 180-4).
@@ -59,18 +69,24 @@ pub fn sha512(data: &[u8]) -> Vec<u8> with suspend {
     hash(Digest::Sha512, web::SHA512, data)
 }
 
-/// SHA3-256 of `data` (FIPS 202). Not as WASM: Web Crypto has no SHA-3.
+/// SHA3-256 of `data` (FIPS 202).
 pub fn sha3_256(data: &[u8]) -> Vec<u8> {
-    if const target.arch == Arch::Wasm32 { unreachable("SHA-3 is not in Web Crypto") } else { aws_lc::digest(Digest::Sha3_256, data) }
+    if const target.arch == Arch::Wasm32 { mod::portable::sha3_256(data) } else { aws_lc::digest(Digest::Sha3_256, data) }
 }
 
-/// SHA3-512 of `data` (FIPS 202). Not as WASM: Web Crypto has no SHA-3.
+/// SHA3-384 of `data` (FIPS 202).
+pub fn sha3_384(data: &[u8]) -> Vec<u8> {
+    if const target.arch == Arch::Wasm32 { mod::portable::sha3_384(data) } else { aws_lc::digest(Digest::Sha3_384, data) }
+}
+
+/// SHA3-512 of `data` (FIPS 202).
 pub fn sha3_512(data: &[u8]) -> Vec<u8> {
-    if const target.arch == Arch::Wasm32 { unreachable("SHA-3 is not in Web Crypto") } else { aws_lc::digest(Digest::Sha3_512, data) }
+    if const target.arch == Arch::Wasm32 { mod::portable::sha3_512(data) } else { aws_lc::digest(Digest::Sha3_512, data) }
 }
 
 /// A hash fed in parts: natively aws-lc's state, as WASM the parts kept until `finish` (Web
-/// Crypto hashes only at once).
+/// Crypto hashes only at once). `op` is the hash's operation in Web Crypto, which has none for
+/// SHA-3.
 pub struct Parts {
     d: Digest,
     op: int,
@@ -177,7 +193,7 @@ impl Sha512 {
     }
 }
 
-/// SHA3-256 fed in parts. Not as WASM: Web Crypto has no SHA-3.
+/// SHA3-256 fed in parts.
 pub struct Sha3_256 {
     p: Parts,
 }
@@ -185,7 +201,53 @@ pub struct Sha3_256 {
 impl Sha3_256 {
     /// SHA3-256 of nothing yet.
     pub fn new() -> Sha3_256 {
-        if const target.arch == Arch::Wasm32 { unreachable("SHA-3 is not in Web Crypto") } else { Sha3_256 { p: Parts::new(Digest::Sha3_256, 0) } }
+        Sha3_256 { p: Parts::new(Digest::Sha3_256, 0) }
+    }
+
+    /// Feeds it `data`.
+    pub fn update(&mut self, data: &[u8]) {
+        self.p.update(data);
+    }
+
+    /// The hash of all it was fed.
+    pub fn finalize(self) -> Vec<u8> with suspend {
+        let mut p = self.p;
+        p.finish()
+    }
+}
+
+/// SHA3-384 fed in parts.
+pub struct Sha3_384 {
+    p: Parts,
+}
+
+impl Sha3_384 {
+    /// SHA3-384 of nothing yet.
+    pub fn new() -> Sha3_384 {
+        Sha3_384 { p: Parts::new(Digest::Sha3_384, 0) }
+    }
+
+    /// Feeds it `data`.
+    pub fn update(&mut self, data: &[u8]) {
+        self.p.update(data);
+    }
+
+    /// The hash of all it was fed.
+    pub fn finalize(self) -> Vec<u8> with suspend {
+        let mut p = self.p;
+        p.finish()
+    }
+}
+
+/// SHA3-512 fed in parts.
+pub struct Sha3_512 {
+    p: Parts,
+}
+
+impl Sha3_512 {
+    /// SHA3-512 of nothing yet.
+    pub fn new() -> Sha3_512 {
+        Sha3_512 { p: Parts::new(Digest::Sha3_512, 0) }
     }
 
     /// Feeds it `data`.
@@ -296,8 +358,8 @@ impl AesGcm {
     }
 }
 
-/// ChaCha20-Poly1305 (RFC 8439): a 32-byte key, a 12-byte nonce and a 16-byte tag. Not as WASM:
-/// Web Crypto has none (`CryptoError::Unsupported`).
+/// ChaCha20-Poly1305 (RFC 8439): a 32-byte key, a 12-byte nonce and a 16-byte tag. As WASM,
+/// `portable`'s: Web Crypto has none.
 pub struct ChaCha20Poly1305 {
     key: Secret<Vec<u8>>,
 }
@@ -305,9 +367,6 @@ pub struct ChaCha20Poly1305 {
 impl ChaCha20Poly1305 {
     /// The cipher under `key`, which is 32 bytes.
     pub fn new(key: &Secret<Vec<u8>>) -> ChaCha20Poly1305 with fail(CryptoError) {
-        if const target.arch == Arch::Wasm32 {
-            fail(CryptoError::Unsupported);
-        }
         if key.expose().len() != 32 {
             fail(CryptoError::KeyLength);
         }
@@ -318,7 +377,7 @@ impl ChaCha20Poly1305 {
     /// with this key again.
     pub fn seal(&self, nonce: &[u8], plain: &[u8], ad: &[u8]) -> Vec<u8> with fail(CryptoError) {
         if const target.arch == Arch::Wasm32 {
-            fail(CryptoError::Unsupported)
+            mod::chacha::seal(self.key.expose().as_slice(), nonce, plain, ad)?
         } else {
             try { AeadKey::new(Aead::ChaCha20Poly1305, self.key.expose().as_slice())?.seal(nonce, plain, ad)? } catch {
                 e => fail(error(e)),
@@ -329,7 +388,7 @@ impl ChaCha20Poly1305 {
     /// The text `sealed` holds, if its tag authenticates it with `nonce` and `ad`.
     pub fn open(&self, nonce: &[u8], sealed: &[u8], ad: &[u8]) -> Vec<u8> with fail(CryptoError) {
         if const target.arch == Arch::Wasm32 {
-            fail(CryptoError::Unsupported)
+            mod::chacha::open(self.key.expose().as_slice(), nonce, sealed, ad)?
         } else {
             try { AeadKey::new(Aead::ChaCha20Poly1305, self.key.expose().as_slice())?.open(nonce, sealed, ad)? } catch {
                 e => fail(error(e)),

@@ -1,4 +1,8 @@
-//! The hashes written in Moddil, which run everywhere: as WASM too, where aws-lc's C does not. They are not constant-time and have not been audited.
+//! The hashes and the AEAD written in Moddil, which run everywhere: as WASM too, where aws-lc's C
+//! does not, and where `crypto` takes SHA-3 and ChaCha20-Poly1305, which Web Crypto lacks, from
+//! here. They have not been audited, and are not constant-time but for an AEAD's tag check.
 
 pub use mod::blake::{Blake3, blake3};
+pub use mod::chacha::{ChaCha20Poly1305, chacha20, poly1305};
 pub use mod::sha2::{Sha256, Sha512, sha256, sha512};
+pub use mod::sha3::{Sha3_256, Sha3_384, Sha3_512, sha3_256, sha3_384, sha3_512};

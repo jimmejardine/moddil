@@ -1,0 +1,337 @@
+//! ChaCha20, Poly1305 and the AEAD of the two (RFC 8439). Poly1305 keeps its numbers in five
+//! limbs of 26 bits, whose products fit in 64, as poly1305-donna's 32-bit version does.
+
+use mod::CryptoError;
+
+/// "expand 32-byte k", the first row of ChaCha's state, as little-endian words.
+const SIGMA: [u32; 4] = [0x61707865, 0x3320646e, 0x79622d32, 0x6b206574];
+
+/// The bytes of a Poly1305 tag.
+const TAG_LEN: int = 16;
+
+/// A Poly1305 limb's 26 bits.
+const LIMB: u64 = 0x3ffffff;
+
+/// `x` rotated left by `n` bits, `0 < n < 32`. `<<` traps on lost bits, so they are masked off
+/// first.
+fn rotl(x: u32, n: u32) -> u32 {
+    ((x & ((1 << (32 - n)) - 1)) << n) | (x >> (32 - n))
+}
+
+/// The little-endian word at `b[i..i + 4]`.
+fn word(b: &[u8], i: int) -> u32 {
+    let w0: u32 = b[i];
+    let w1: u32 = b[i + 1];
+    let w2: u32 = b[i + 2];
+    let w3: u32 = b[i + 3];
+    w0 | (w1 << 8) | (w2 << 16) | (w3 << 24)
+}
+
+/// The quarter round, on the state's words `a`, `b`, `c` and `d`.
+fn quarter(s: &mut [u32; 16], a: int, b: int, c: int, d: int) {
+    s[a] = s[a] +% s[b];
+    s[d] = rotl(s[d] ^ s[a], 16);
+    s[c] = s[c] +% s[d];
+    s[b] = rotl(s[b] ^ s[c], 12);
+    s[a] = s[a] +% s[b];
+    s[d] = rotl(s[d] ^ s[a], 8);
+    s[c] = s[c] +% s[d];
+    s[b] = rotl(s[b] ^ s[c], 7);
+}
+
+/// ChaCha20's block function: the 64 bytes of key stream of block `counter`.
+fn block(key: &[u8], counter: u32, nonce: &[u8]) -> [u8; 64] {
+    let mut init: [u32; 16] = [0; 16];
+    let mut i = 0;
+    while i < 4 {
+        init[i] = SIGMA[i];
+        i += 1;
+    }
+    i = 0;
+    while i < 8 {
+        init[4 + i] = word(key, 4 * i);
+        i += 1;
+    }
+    init[12] = counter;
+    i = 0;
+    while i < 3 {
+        init[13 + i] = word(nonce, 4 * i);
+        i += 1;
+    }
+    let mut s = init;
+    let mut r = 0;
+    while r < 10 {
+        // The columns, then the diagonals.
+        quarter(&mut s, 0, 4, 8, 12);
+        quarter(&mut s, 1, 5, 9, 13);
+        quarter(&mut s, 2, 6, 10, 14);
+        quarter(&mut s, 3, 7, 11, 15);
+        quarter(&mut s, 0, 5, 10, 15);
+        quarter(&mut s, 1, 6, 11, 12);
+        quarter(&mut s, 2, 7, 8, 13);
+        quarter(&mut s, 3, 4, 9, 14);
+        r += 1;
+    }
+    let mut out: [u8; 64] = [0; 64];
+    i = 0;
+    while i < 16 {
+        let w = s[i] +% init[i];
+        out[4 * i] = w.truncate::<u8>();
+        out[4 * i + 1] = (w >> 8).truncate::<u8>();
+        out[4 * i + 2] = (w >> 16).truncate::<u8>();
+        out[4 * i + 3] = (w >> 24).truncate::<u8>();
+        i += 1;
+    }
+    out
+}
+
+/// `data` XORed with ChaCha20's key stream under the 32-byte `key` and 12-byte `nonce`, from
+/// block `counter` on: it encrypts, and decrypts what it encrypted. Unauthenticated: a changed
+/// text decrypts to a changed text. A key stream longer than 2³² blocks traps rather than repeat.
+pub fn chacha20(key: &[u8], counter: u32, nonce: &[u8], data: &[u8]) -> Vec<u8>
+    requires key.len() == 32 && nonce.len() == 12
+{
+    let mut out: Vec<u8> = Vec::with_capacity(data.len());
+    let mut counter = counter;
+    let mut stream = block(key, counter, nonce);
+    let mut at = 0;
+    for b in data {
+        // The next block is made only once a byte needs it.
+        if at == 64 {
+            counter += 1;
+            stream = block(key, counter, nonce);
+            at = 0;
+        }
+        out.push(*b ^ stream[at]);
+        at += 1;
+    }
+    out
+}
+
+/// The little-endian word at `b[i..i + 4]`, widened.
+fn word64(b: &[u8], i: int) -> u64 {
+    let w: u64 = word(b, i);
+    w
+}
+
+/// A Poly1305 tag being computed: the accumulator `h` and the key's `r`, in 26-bit limbs, the
+/// least significant first, and the key's `s`, added at the end, in 32-bit words.
+struct Poly1305 {
+    r: [u64; 5],
+    s: [u64; 4],
+    h: [u64; 5],
+    block: [u8; 16],
+    block_len: int,
+}
+
+impl Poly1305 {
+    /// One under the 32-byte one-time `key`: `r`, clamped, then `s`.
+    fn new(key: &[u8]) -> Poly1305 {
+        let r: [u64; 5] = [word64(key, 0) & LIMB, (word64(key, 3) >> 2) & 0x3ffff03, (word64(key, 6) >> 4) & 0x3ffc0ff, (word64(key, 9) >> 6) & 0x3f03fff, (word64(key, 12) >> 8) & 0x00fffff];
+        let s: [u64; 4] = [word64(key, 16), word64(key, 20), word64(key, 24), word64(key, 28)];
+        Poly1305 { r, s, h: [0; 5], block: [0; 16], block_len: 0 }
+    }
+
+    fn update(&mut self, data: &[u8]) {
+        for b in data {
+            self.block[self.block_len] = *b;
+            self.block_len += 1;
+            if self.block_len == 16 {
+                self.add_block(1 << 24);
+                self.block_len = 0;
+            }
+        }
+    }
+
+    /// Fills a part-filled block with zeros, as the AEAD pads its associated data and text.
+    fn pad(&mut self) {
+        if self.block_len != 0 {
+            while self.block_len < 16 {
+                self.block[self.block_len] = 0;
+                self.block_len += 1;
+            }
+            self.add_block(1 << 24);
+            self.block_len = 0;
+        }
+    }
+
+    /// `h` becomes `(h + block) × r` modulo 2¹³⁰ − 5, the block a number with `high` (its 129th
+    /// bit for a full block) added to its top limb. Each `×` is the limbs' products, those that
+    /// pass 2¹³⁰ folded back in times 5; the carries leave every limb within 27 bits.
+    fn add_block(&mut self, high: u64) {
+        let block = self.block;
+        let m = &block[..];
+        let h0 = self.h[0] + (word64(m, 0) & LIMB);
+        let h1 = self.h[1] + ((word64(m, 3) >> 2) & LIMB);
+        let h2 = self.h[2] + ((word64(m, 6) >> 4) & LIMB);
+        let h3 = self.h[3] + ((word64(m, 9) >> 6) & LIMB);
+        let h4 = self.h[4] + ((word64(m, 12) >> 8) | high);
+        let r = self.r;
+        let s1 = r[1] * 5;
+        let s2 = r[2] * 5;
+        let s3 = r[3] * 5;
+        let s4 = r[4] * 5;
+        let d0 = h0 * r[0] + h1 * s4 + h2 * s3 + h3 * s2 + h4 * s1;
+        let d1 = h0 * r[1] + h1 * r[0] + h2 * s4 + h3 * s3 + h4 * s2;
+        let d2 = h0 * r[2] + h1 * r[1] + h2 * r[0] + h3 * s4 + h4 * s3;
+        let d3 = h0 * r[3] + h1 * r[2] + h2 * r[1] + h3 * r[0] + h4 * s4;
+        let d4 = h0 * r[4] + h1 * r[3] + h2 * r[2] + h3 * r[1] + h4 * r[0];
+        let d1 = d1 + (d0 >> 26);
+        let d2 = d2 + (d1 >> 26);
+        let d3 = d3 + (d2 >> 26);
+        let d4 = d4 + (d3 >> 26);
+        let h0 = (d0 & LIMB) + (d4 >> 26) * 5;
+        self.h = [h0 & LIMB, (d1 & LIMB) + (h0 >> 26), d2 & LIMB, d3 & LIMB, d4 & LIMB];
+    }
+
+    /// The 16-byte tag: what is left of the message, `1` after it, then `h` reduced fully
+    /// modulo 2¹³⁰ − 5, plus `s`, modulo 2¹²⁸.
+    fn finalize(self) -> Vec<u8> {
+        let mut p = self;
+        if p.block_len != 0 {
+            p.block[p.block_len] = 1;
+            let mut i = p.block_len + 1;
+            while i < 16 {
+                p.block[i] = 0;
+                i += 1;
+            }
+            p.add_block(0);
+        }
+        // Every limb within 26 bits: h < 2¹³⁰ + a little.
+        let mut h = p.h;
+        let mut c = 0;
+        let mut i = 1;
+        while i < 5 {
+            h[i] = h[i] + c;
+            c = h[i] >> 26;
+            h[i] = h[i] & LIMB;
+            i += 1;
+        }
+        h[0] = h[0] + c * 5;
+        h[1] = h[1] + (h[0] >> 26);
+        h[0] = h[0] & LIMB;
+        // g = h + 5 − 2¹³⁰: h itself if that is negative, else g, chosen without a branch.
+        let mut g: [u64; 5] = [0; 5];
+        c = 5;
+        i = 0;
+        while i < 4 {
+            g[i] = h[i] + c;
+            c = g[i] >> 26;
+            g[i] = g[i] & LIMB;
+            i += 1;
+        }
+        g[4] = (h[4] + c) -% (1 << 26);
+        let keep_g = (g[4] >> 63) -% 1;
+        i = 0;
+        while i < 5 {
+            h[i] = (h[i] & !keep_g) | (g[i] & keep_g);
+            i += 1;
+        }
+        // The low 128 bits, as four 32-bit words, plus `s`.
+        let words: [u64; 4] = [(h[0] | (h[1] << 26)) & 0xffffffff, ((h[1] >> 6) | (h[2] << 20)) & 0xffffffff, ((h[2] >> 12) | (h[3] << 14)) & 0xffffffff, ((h[3] >> 18) | (h[4] << 8)) & 0xffffffff];
+        let mut out: Vec<u8> = Vec::with_capacity(TAG_LEN);
+        let mut f: u64 = 0;
+        i = 0;
+        while i < 4 {
+            f = words[i] + p.s[i] + (f >> 32);
+            out.push(f.truncate::<u8>());
+            out.push((f >> 8).truncate::<u8>());
+            out.push((f >> 16).truncate::<u8>());
+            out.push((f >> 24).truncate::<u8>());
+            i += 1;
+        }
+        out
+    }
+}
+
+/// The 16-byte Poly1305 tag of `message` under the 32-byte one-time `key` (RFC 8439 §2.5): a key
+/// tags one message only.
+pub fn poly1305(key: &[u8], message: &[u8]) -> Vec<u8>
+    requires key.len() == 32
+{
+    let mut p = Poly1305::new(key);
+    p.update(message);
+    p.finalize()
+}
+
+/// The AEAD's tag of `ad` and `text` (§2.8): Poly1305 under the first 32 bytes of block 0's key
+/// stream, over each padded to 16 bytes, then their lengths.
+fn tag(key: &[u8], nonce: &[u8], ad: &[u8], text: &[u8]) -> Vec<u8> {
+    let one_time = block(key, 0, nonce);
+    let mut p = Poly1305::new(&one_time[..32]);
+    p.update(ad);
+    p.pad();
+    p.update(text);
+    p.pad();
+    let mut lengths: [u8; 16] = [0; 16];
+    let ad_len = ad.len().wrap::<u64>();
+    let text_len = text.len().wrap::<u64>();
+    let mut i = 0;
+    while i < 8 {
+        let shift = (8 * i).wrap::<u64>();
+        lengths[i] = (ad_len >> shift).truncate::<u8>();
+        lengths[8 + i] = (text_len >> shift).truncate::<u8>();
+        i += 1;
+    }
+    p.update(&lengths[..]);
+    p.finalize()
+}
+
+/// `plain` encrypted under the 32-byte `key`, with its tag, authenticating `ad` too.
+pub(mod) fn seal(key: &[u8], nonce: &[u8], plain: &[u8], ad: &[u8]) -> Vec<u8> with fail(CryptoError)
+    requires key.len() == 32
+{
+    if nonce.len() != 12 {
+        fail(CryptoError::NonceLength);
+    }
+    let mut out = chacha20(key, 1, nonce, plain);
+    for b in tag(key, nonce, ad, out.as_slice()) {
+        out.push(b);
+    }
+    out
+}
+
+/// The text `sealed` holds under the 32-byte `key`, if its tag, compared in constant time,
+/// authenticates it with `nonce` and `ad`.
+pub(mod) fn open(key: &[u8], nonce: &[u8], sealed: &[u8], ad: &[u8]) -> Vec<u8> with fail(CryptoError)
+    requires key.len() == 32
+{
+    if nonce.len() != 12 {
+        fail(CryptoError::NonceLength);
+    }
+    if sealed.len() < TAG_LEN {
+        fail(CryptoError::Unauthentic);
+    }
+    let n = sealed.len() - TAG_LEN;
+    let text = &sealed[..n];
+    if !tag(key, nonce, ad, text).as_slice().ct_eq(&sealed[n..]) {
+        fail(CryptoError::Unauthentic);
+    }
+    chacha20(key, 1, nonce, text)
+}
+
+/// ChaCha20-Poly1305 (RFC 8439): a 32-byte key, a 12-byte nonce and a 16-byte tag.
+pub struct ChaCha20Poly1305 {
+    key: Secret<Vec<u8>>,
+}
+
+impl ChaCha20Poly1305 {
+    /// The cipher under `key`, which is 32 bytes.
+    pub fn new(key: &Secret<Vec<u8>>) -> ChaCha20Poly1305 with fail(CryptoError) {
+        if key.expose().len() != 32 {
+            fail(CryptoError::KeyLength);
+        }
+        ChaCha20Poly1305 { key: key.clone() }
+    }
+
+    /// `plain` encrypted, with its tag, authenticating `ad` too: `nonce` is 12 bytes, never used
+    /// with this key again.
+    pub fn seal(&self, nonce: &[u8], plain: &[u8], ad: &[u8]) -> Vec<u8> with fail(CryptoError) {
+        seal(self.key.expose().as_slice(), nonce, plain, ad)?
+    }
+
+    /// The text `sealed` holds, if its tag authenticates it with `nonce` and `ad`.
+    pub fn open(&self, nonce: &[u8], sealed: &[u8], ad: &[u8]) -> Vec<u8> with fail(CryptoError) {
+        open(self.key.expose().as_slice(), nonce, sealed, ad)?
+    }
+}
