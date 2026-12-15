@@ -1,0 +1,205 @@
+//! The keys only aws-lc has (RSA, ML-KEM, ML-DSA): a `Key` holds aws-lc's handle natively and is
+//! never made as WASM, where C does not run and making one is `CryptoError::Unsupported` (P57).
+//! It frees the handle when dropped, as `Parts` does its hasher: the handle is a `RawPKey`, whose
+//! type has no destructor, so a WASM build reaches no C.
+
+use aws_lc::{KeyKind, RawPKey, Scheme};
+use mod::{CryptoError, error, pem};
+
+/// An aws-lc key of one kind.
+pub struct Key {
+    raw: RawPKey,
+}
+
+impl Key {
+    /// A new random key of `kind`.
+    pub(mod) fn generate(kind: KeyKind) -> Key with fail(CryptoError) {
+        if const target.arch == Arch::Wasm32 { fail(CryptoError::Unsupported) } else { Key { raw: RawPKey::generate(kind) } }
+    }
+
+    /// The key of `kind` that `seed` makes.
+    pub(mod) fn from_seed(kind: KeyKind, seed: &Secret<Vec<u8>>) -> Key with fail(CryptoError) {
+        if const target.arch == Arch::Wasm32 {
+            fail(CryptoError::Unsupported)
+        } else {
+            let raw = try { RawPKey::from_seed(kind, seed.expose().as_slice())? } catch {
+                e => fail(error(e)),
+            };
+            Key { raw: raw }
+        }
+    }
+
+    /// The public key of `kind` whose raw encoding is `bytes`.
+    pub(mod) fn from_public(kind: KeyKind, bytes: &[u8]) -> Key with fail(CryptoError) {
+        if const target.arch == Arch::Wasm32 {
+            fail(CryptoError::Unsupported)
+        } else {
+            let raw = try { RawPKey::from_public(kind, bytes)? } catch {
+                e => fail(error(e)),
+            };
+            Key { raw: raw }
+        }
+    }
+
+    /// The private key of `kind` whose raw encoding is `bytes`.
+    pub(mod) fn from_private(kind: KeyKind, bytes: &Secret<Vec<u8>>) -> Key with fail(CryptoError) {
+        if const target.arch == Arch::Wasm32 {
+            fail(CryptoError::Unsupported)
+        } else {
+            let raw = try { RawPKey::from_private(kind, bytes.expose().as_slice())? } catch {
+                e => fail(error(e)),
+            };
+            Key { raw: raw }
+        }
+    }
+
+    /// The public key of `kind` in SPKI DER `der`.
+    pub(mod) fn from_spki_der(kind: KeyKind, der: &[u8]) -> Key with fail(CryptoError) {
+        if const target.arch == Arch::Wasm32 {
+            fail(CryptoError::Unsupported)
+        } else {
+            let raw = try { RawPKey::from_spki_der(kind, der)? } catch {
+                e => fail(error(e)),
+            };
+            Key { raw: raw }
+        }
+    }
+
+    /// The public key of `kind` in PEM `text` (`PUBLIC KEY`).
+    pub(mod) fn from_spki_pem(kind: KeyKind, text: &str) -> Key with fail(CryptoError) {
+        if const target.arch == Arch::Wasm32 {
+            fail(CryptoError::Unsupported)
+        } else {
+            match pem::decode("PUBLIC KEY", text) {
+                Some(der) => Key::from_spki_der(kind, der.as_slice())?,
+                None      => fail(CryptoError::InvalidKey),
+            }
+        }
+    }
+
+    /// The private key of `kind` in PKCS #8 DER `der`.
+    pub(mod) fn from_pkcs8_der(kind: KeyKind, der: &Secret<Vec<u8>>) -> Key with fail(CryptoError) {
+        if const target.arch == Arch::Wasm32 {
+            fail(CryptoError::Unsupported)
+        } else {
+            let raw = try { RawPKey::from_pkcs8_der(kind, der.expose().as_slice())? } catch {
+                e => fail(error(e)),
+            };
+            Key { raw: raw }
+        }
+    }
+
+    /// The private key of `kind` in PEM `text` (`PRIVATE KEY`).
+    pub(mod) fn from_pkcs8_pem(kind: KeyKind, text: &Secret<String>) -> Key with fail(CryptoError) {
+        if const target.arch == Arch::Wasm32 {
+            fail(CryptoError::Unsupported)
+        } else {
+            match pem::decode("PRIVATE KEY", text.expose().as_str()) {
+                Some(der) => Key::from_pkcs8_der(kind, &Secret::new(der))?,
+                None      => fail(CryptoError::InvalidKey),
+            }
+        }
+    }
+
+    /// Its public half, as a key of its own.
+    pub(mod) fn public(&self) -> Key {
+        Key::from_public(self.raw.kind(), self.public_bytes().as_slice()) ?! "a key's public half is a key"
+    }
+
+    /// Its raw public key.
+    pub(mod) fn public_bytes(&self) -> Vec<u8> {
+        if const target.arch == Arch::Wasm32 { unreachable("no key is made as WASM") } else { self.raw.public_bytes() }
+    }
+
+    /// Its raw private key.
+    pub(mod) fn private_bytes(&self) -> Secret<Vec<u8>> {
+        if const target.arch == Arch::Wasm32 { unreachable("no key is made as WASM") } else { Secret::new(self.raw.private_bytes() ?! "a private key has its raw form") }
+    }
+
+    /// The seed it was made from; refused for a key read without one.
+    pub(mod) fn seed(&self) -> Secret<Vec<u8>> with fail(CryptoError) {
+        if const target.arch == Arch::Wasm32 {
+            unreachable("no key is made as WASM")
+        } else {
+            let seed = try { self.raw.seed()? } catch {
+                e => fail(error(e)),
+            };
+            Secret::new(seed)
+        }
+    }
+
+    /// Its public key as SPKI DER.
+    pub(mod) fn to_spki_der(&self) -> Vec<u8> {
+        if const target.arch == Arch::Wasm32 { unreachable("no key is made as WASM") } else { self.raw.to_spki_der() }
+    }
+
+    /// Its public key as PEM.
+    pub(mod) fn to_spki_pem(&self) -> String {
+        pem::encode("PUBLIC KEY", self.to_spki_der().as_slice())
+    }
+
+    /// It as PKCS #8 DER; refused for a key aws-lc cannot write so (an ML-DSA key read without its
+    /// seed).
+    pub(mod) fn to_pkcs8_der(&self) -> Secret<Vec<u8>> with fail(CryptoError) {
+        if const target.arch == Arch::Wasm32 {
+            unreachable("no key is made as WASM")
+        } else {
+            let der = try { self.raw.to_pkcs8_der()? } catch {
+                e => fail(error(e)),
+            };
+            Secret::new(der)
+        }
+    }
+
+    /// It as PEM.
+    pub(mod) fn to_pkcs8_pem(&self) -> Secret<String> with fail(CryptoError) {
+        let der = self.to_pkcs8_der()?;
+        Secret::new(pem::encode("PRIVATE KEY", der.expose().as_slice()))
+    }
+
+    /// Its signature of `message`, made as `scheme` says.
+    pub(mod) fn sign(&self, scheme: Scheme, message: &[u8]) -> Vec<u8> {
+        if const target.arch == Arch::Wasm32 { unreachable("no key is made as WASM") } else { self.raw.sign(scheme, message) ?! "a private key signs" }
+    }
+
+    /// Whether `sig` is its signature of `message`, checked as `scheme` says.
+    pub(mod) fn verify(&self, scheme: Scheme, message: &[u8], sig: &[u8]) -> bool {
+        if const target.arch == Arch::Wasm32 { unreachable("no key is made as WASM") } else { self.raw.verify(scheme, message, sig) }
+    }
+
+    /// A new secret encapsulated to it: the ciphertext and the secret.
+    pub(mod) fn encapsulate(&self) -> (Vec<u8>, Secret<Vec<u8>>) {
+        if const target.arch == Arch::Wasm32 {
+            unreachable("no key is made as WASM")
+        } else {
+            let (ciphertext, secret) = self.raw.encapsulate();
+            (ciphertext, Secret::new(secret))
+        }
+    }
+
+    /// The secret `ciphertext` encapsulates to it.
+    pub(mod) fn decapsulate(&self, ciphertext: &[u8]) -> Secret<Vec<u8>> with fail(CryptoError) {
+        if const target.arch == Arch::Wasm32 {
+            unreachable("no key is made as WASM")
+        } else {
+            let secret = try { self.raw.decapsulate(ciphertext)? } catch {
+                e => fail(error(e)),
+            };
+            Secret::new(secret)
+        }
+    }
+
+    /// Its size in bits.
+    pub(mod) fn bits(&self) -> int {
+        if const target.arch == Arch::Wasm32 { unreachable("no key is made as WASM") } else { self.raw.bits() }
+    }
+}
+
+impl Drop for Key {
+    fn drop(self) {
+        let mut raw = self.raw;
+        if const target.arch != Arch::Wasm32 {
+            raw.free();
+        }
+    }
+}

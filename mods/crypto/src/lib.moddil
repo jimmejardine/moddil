@@ -1,13 +1,19 @@
 //! Cryptography (`stdlib.md`: Initial standard-mod catalogue): hashes (SHA-2, SHA-3, at once or
-//! in parts), HMAC, HKDF, the AEADs AES-GCM and ChaCha20-Poly1305, X25519 key agreement and
-//! Ed25519 signatures. Natively and on the MIR interpreter they are aws-lc's
+//! in parts), HMAC, HKDF, the AEADs AES-GCM and ChaCha20-Poly1305, X25519 key agreement, Ed25519
+//! and ECDSA (P-256, P-384) signatures, and where aws-lc runs RSA signatures checked, ML-KEM-768
+//! and ML-DSA-65; keys raw, DER and PEM. Natively and on the MIR interpreter they are aws-lc's
 //! (`moddil.com/aws-lc`), AWS's validated C library; as WASM, the host's Web Crypto, whose
 //! promises the calls wait for (`comptime.target.1`, `os.web.1`), and for SHA-3 and
 //! ChaCha20-Poly1305, which Web Crypto lacks, `portable`'s. Keys are `Secret`s (`secret.1`), wiped
 //! when dropped; a tag is checked in constant time; what is refused is `fail(CryptoError)`.
 //! `portable` has hashes and an AEAD written in Moddil, which run everywhere, as WASM too.
 
+pub use aws_lc::Curve;
 pub use mod::curve25519::{Ed25519SigningKey, Ed25519VerifyingKey, X25519PrivateKey, X25519PublicKey};
+pub use mod::ecdsa::{EcdsaSigningKey, EcdsaVerifyingKey};
+pub use mod::mldsa::{MlDsa65SigningKey, MlDsa65VerifyingKey};
+pub use mod::mlkem::{MlKem768DecapsulationKey, MlKem768EncapsulationKey};
+pub use mod::rsa::{RsaVerifyingKey, Sha2};
 
 use aws_lc::{Aead, AeadKey, AwsLcError, Digest, RawHasher};
 use mod::web;
@@ -23,19 +29,30 @@ pub enum CryptoError {
     Unauthentic,
     /// An output longer than the algorithm can give.
     OutputLength,
-    /// A key that is refused: an X25519 peer value of small order.
+    /// A key that is refused: one that does not parse, a scalar or point out of its range, or an
+    /// X25519 peer value of small order.
     InvalidKey,
+    /// A key of another algorithm or curve than the one asked for, or a public key where a
+    /// private one is needed.
+    WrongKind,
+    /// An RSA key under 2048 bits.
+    WeakKey,
+    /// A KEM ciphertext of a length the algorithm does not take.
+    CiphertextLength,
     /// An algorithm the target does not have.
     Unsupported,
 }
 
 pub(mod) fn error(e: AwsLcError) -> CryptoError {
     match e {
-        AwsLcError::KeyLength    => CryptoError::KeyLength,
-        AwsLcError::NonceLength  => CryptoError::NonceLength,
-        AwsLcError::Unauthentic  => CryptoError::Unauthentic,
-        AwsLcError::OutputLength => CryptoError::OutputLength,
-        AwsLcError::InvalidKey   => CryptoError::InvalidKey,
+        AwsLcError::KeyLength        => CryptoError::KeyLength,
+        AwsLcError::NonceLength      => CryptoError::NonceLength,
+        AwsLcError::Unauthentic      => CryptoError::Unauthentic,
+        AwsLcError::OutputLength     => CryptoError::OutputLength,
+        AwsLcError::InvalidKey       => CryptoError::InvalidKey,
+        AwsLcError::WrongKind        => CryptoError::WrongKind,
+        AwsLcError::WeakKey          => CryptoError::WeakKey,
+        AwsLcError::CiphertextLength => CryptoError::CiphertextLength,
     }
 }
 

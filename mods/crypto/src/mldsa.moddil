@@ -1,0 +1,111 @@
+//! ML-DSA-65 signatures (FIPS 204), thought to resist quantum computers: of the message itself,
+//! with an empty context, hedged (randomized) when signing. aws-lc's, natively and on the MIR
+//! interpreter; not as WASM (`CryptoError::Unsupported`).
+
+use aws_lc::{KeyKind, Scheme};
+use mod::{CryptoError, key::Key};
+
+/// An ML-DSA-65 key that signs.
+pub struct MlDsa65SigningKey {
+    key: Key,
+}
+
+/// An ML-DSA-65 public key, which checks signatures: 1952 bytes.
+pub struct MlDsa65VerifyingKey {
+    key: Key,
+}
+
+impl MlDsa65SigningKey {
+    /// A new random key.
+    pub fn generate() -> MlDsa65SigningKey with fail(CryptoError) {
+        MlDsa65SigningKey { key: Key::generate(KeyKind::MlDsa65)? }
+    }
+
+    /// The key 32-byte `seed` makes (FIPS 204's ξ): the same seed, the same key. The seed is the
+    /// key's shortest form, to keep.
+    pub fn from_seed(seed: &Secret<Vec<u8>>) -> MlDsa65SigningKey with fail(CryptoError) {
+        MlDsa65SigningKey { key: Key::from_seed(KeyKind::MlDsa65, seed)? }
+    }
+
+    /// The key whose expanded encoding is `bytes`, 4032 bytes.
+    pub fn from_bytes(bytes: &Secret<Vec<u8>>) -> MlDsa65SigningKey with fail(CryptoError) {
+        MlDsa65SigningKey { key: Key::from_private(KeyKind::MlDsa65, bytes)? }
+    }
+
+    /// The key in PKCS #8 DER `der`.
+    pub fn from_pkcs8_der(der: &Secret<Vec<u8>>) -> MlDsa65SigningKey with fail(CryptoError) {
+        MlDsa65SigningKey { key: Key::from_pkcs8_der(KeyKind::MlDsa65, der)? }
+    }
+
+    /// The key in PEM `text` (PKCS #8, `PRIVATE KEY`).
+    pub fn from_pkcs8_pem(text: &Secret<String>) -> MlDsa65SigningKey with fail(CryptoError) {
+        MlDsa65SigningKey { key: Key::from_pkcs8_pem(KeyKind::MlDsa65, text)? }
+    }
+
+    /// The seed it was made from; refused for a key read from its expanded encoding.
+    pub fn to_seed(&self) -> Secret<Vec<u8>> with fail(CryptoError) {
+        self.key.seed()?
+    }
+
+    /// Its expanded encoding, 4032 bytes.
+    pub fn to_bytes(&self) -> Secret<Vec<u8>> {
+        self.key.private_bytes()
+    }
+
+    /// It as PKCS #8 DER, which holds its seed; refused for a key read without one.
+    pub fn to_pkcs8_der(&self) -> Secret<Vec<u8>> with fail(CryptoError) {
+        self.key.to_pkcs8_der()?
+    }
+
+    /// It as PEM (PKCS #8, `PRIVATE KEY`); refused as `to_pkcs8_der` is.
+    pub fn to_pkcs8_pem(&self) -> Secret<String> with fail(CryptoError) {
+        self.key.to_pkcs8_pem()?
+    }
+
+    /// Its public key.
+    pub fn verifying_key(&self) -> MlDsa65VerifyingKey {
+        MlDsa65VerifyingKey { key: self.key.public() }
+    }
+
+    /// Its signature of `message`: 3309 bytes.
+    pub fn sign(&self, message: &[u8]) -> Vec<u8> {
+        self.key.sign(Scheme::MlDsa, message)
+    }
+}
+
+impl MlDsa65VerifyingKey {
+    /// The key whose encoding is `bytes`, 1952 bytes.
+    pub fn from_bytes(bytes: &[u8]) -> MlDsa65VerifyingKey with fail(CryptoError) {
+        MlDsa65VerifyingKey { key: Key::from_public(KeyKind::MlDsa65, bytes)? }
+    }
+
+    /// The key in SPKI DER `der`.
+    pub fn from_spki_der(der: &[u8]) -> MlDsa65VerifyingKey with fail(CryptoError) {
+        MlDsa65VerifyingKey { key: Key::from_spki_der(KeyKind::MlDsa65, der)? }
+    }
+
+    /// The key in PEM `text` (SPKI, `PUBLIC KEY`).
+    pub fn from_spki_pem(text: &str) -> MlDsa65VerifyingKey with fail(CryptoError) {
+        MlDsa65VerifyingKey { key: Key::from_spki_pem(KeyKind::MlDsa65, text)? }
+    }
+
+    /// Its encoding, 1952 bytes.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        self.key.public_bytes()
+    }
+
+    /// It as SPKI DER.
+    pub fn to_spki_der(&self) -> Vec<u8> {
+        self.key.to_spki_der()
+    }
+
+    /// It as PEM (SPKI, `PUBLIC KEY`).
+    pub fn to_spki_pem(&self) -> String {
+        self.key.to_spki_pem()
+    }
+
+    /// Whether `sig` is this key's signature of `message`.
+    pub fn verify(&self, message: &[u8], sig: &[u8]) -> bool {
+        self.key.verify(Scheme::MlDsa, message, sig)
+    }
+}

@@ -1,0 +1,116 @@
+//! ML-KEM-768 (FIPS 203), a key-encapsulation mechanism thought to resist quantum computers: the
+//! holder of an encapsulation key makes a secret and a ciphertext of it, which only the matching
+//! decapsulation key opens. aws-lc's, natively and on the MIR interpreter; not as WASM
+//! (`CryptoError::Unsupported`).
+
+use aws_lc::KeyKind;
+use mod::{CryptoError, key::Key};
+
+/// An ML-KEM-768 private key, which decapsulates.
+pub struct MlKem768DecapsulationKey {
+    key: Key,
+}
+
+/// An ML-KEM-768 public key, which encapsulates: 1184 bytes.
+pub struct MlKem768EncapsulationKey {
+    key: Key,
+}
+
+impl MlKem768DecapsulationKey {
+    /// A new random key.
+    pub fn generate() -> MlKem768DecapsulationKey with fail(CryptoError) {
+        MlKem768DecapsulationKey { key: Key::generate(KeyKind::MlKem768)? }
+    }
+
+    /// The key 64-byte `seed` makes (FIPS 203's d, then z): the same seed, the same key. The seed
+    /// is the key's shortest form, to keep.
+    pub fn from_seed(seed: &Secret<Vec<u8>>) -> MlKem768DecapsulationKey with fail(CryptoError) {
+        MlKem768DecapsulationKey { key: Key::from_seed(KeyKind::MlKem768, seed)? }
+    }
+
+    /// The key whose expanded encoding is `bytes`, 2400 bytes; refused if its public half's hash
+    /// inside it does not match.
+    pub fn from_bytes(bytes: &Secret<Vec<u8>>) -> MlKem768DecapsulationKey with fail(CryptoError) {
+        MlKem768DecapsulationKey { key: Key::from_private(KeyKind::MlKem768, bytes)? }
+    }
+
+    /// The key in PKCS #8 DER `der`.
+    pub fn from_pkcs8_der(der: &Secret<Vec<u8>>) -> MlKem768DecapsulationKey with fail(CryptoError) {
+        MlKem768DecapsulationKey { key: Key::from_pkcs8_der(KeyKind::MlKem768, der)? }
+    }
+
+    /// The key in PEM `text` (PKCS #8, `PRIVATE KEY`).
+    pub fn from_pkcs8_pem(text: &Secret<String>) -> MlKem768DecapsulationKey with fail(CryptoError) {
+        MlKem768DecapsulationKey { key: Key::from_pkcs8_pem(KeyKind::MlKem768, text)? }
+    }
+
+    /// The seed it was made from; refused for a key read from its expanded encoding.
+    pub fn to_seed(&self) -> Secret<Vec<u8>> with fail(CryptoError) {
+        self.key.seed()?
+    }
+
+    /// Its expanded encoding, 2400 bytes.
+    pub fn to_bytes(&self) -> Secret<Vec<u8>> {
+        self.key.private_bytes()
+    }
+
+    /// It as PKCS #8 DER.
+    pub fn to_pkcs8_der(&self) -> Secret<Vec<u8>> with fail(CryptoError) {
+        self.key.to_pkcs8_der()?
+    }
+
+    /// It as PEM (PKCS #8, `PRIVATE KEY`).
+    pub fn to_pkcs8_pem(&self) -> Secret<String> with fail(CryptoError) {
+        self.key.to_pkcs8_pem()?
+    }
+
+    /// Its public key, to give those who encapsulate to it.
+    pub fn encapsulation_key(&self) -> MlKem768EncapsulationKey {
+        MlKem768EncapsulationKey { key: self.key.public() }
+    }
+
+    /// The 32-byte secret `ciphertext` holds. A changed ciphertext gives another secret, not an
+    /// error (FIPS 203's implicit rejection); one not 1088 bytes long is refused.
+    pub fn decapsulate(&self, ciphertext: &[u8]) -> Secret<Vec<u8>> with fail(CryptoError) {
+        self.key.decapsulate(ciphertext)?
+    }
+}
+
+impl MlKem768EncapsulationKey {
+    /// The key whose encoding is `bytes`, 1184 bytes; refused if it is not one (a coefficient not
+    /// reduced modulo q).
+    pub fn from_bytes(bytes: &[u8]) -> MlKem768EncapsulationKey with fail(CryptoError) {
+        MlKem768EncapsulationKey { key: Key::from_public(KeyKind::MlKem768, bytes)? }
+    }
+
+    /// The key in SPKI DER `der`.
+    pub fn from_spki_der(der: &[u8]) -> MlKem768EncapsulationKey with fail(CryptoError) {
+        MlKem768EncapsulationKey { key: Key::from_spki_der(KeyKind::MlKem768, der)? }
+    }
+
+    /// The key in PEM `text` (SPKI, `PUBLIC KEY`).
+    pub fn from_spki_pem(text: &str) -> MlKem768EncapsulationKey with fail(CryptoError) {
+        MlKem768EncapsulationKey { key: Key::from_spki_pem(KeyKind::MlKem768, text)? }
+    }
+
+    /// Its encoding, 1184 bytes.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        self.key.public_bytes()
+    }
+
+    /// It as SPKI DER.
+    pub fn to_spki_der(&self) -> Vec<u8> {
+        self.key.to_spki_der()
+    }
+
+    /// It as PEM (SPKI, `PUBLIC KEY`).
+    pub fn to_spki_pem(&self) -> String {
+        self.key.to_spki_pem()
+    }
+
+    /// A new secret, encapsulated: the 1088-byte ciphertext, to send to the key's holder, and the
+    /// 32-byte shared secret, to derive keys from.
+    pub fn encapsulate(&self) -> (Vec<u8>, Secret<Vec<u8>>) {
+        self.key.encapsulate()
+    }
+}

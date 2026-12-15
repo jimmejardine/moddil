@@ -1,0 +1,69 @@
+//! RSA signatures, checked (RFC 8017): PKCS #1 v1.5 and PSS, over SHA-256, SHA-384 or SHA-512,
+//! with public keys of 2048 bits or more read from SPKI. For keys that others sign with; this
+//! mod makes none. aws-lc's, natively and on the MIR interpreter; not as WASM
+//! (`CryptoError::Unsupported`).
+
+use aws_lc::{Digest, KeyKind, Scheme};
+use mod::{CryptoError, key::Key};
+
+/// A hash of the SHA-2 family, as a signature scheme names it.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Sha2 {
+    Sha256,
+    Sha384,
+    Sha512,
+}
+
+impl Sha2 {
+    fn digest(self) -> Digest {
+        match self {
+            Sha2::Sha256 => Digest::Sha256,
+            Sha2::Sha384 => Digest::Sha384,
+            Sha2::Sha512 => Digest::Sha512,
+        }
+    }
+}
+
+/// An RSA public key, which checks signatures.
+pub struct RsaVerifyingKey {
+    key: Key,
+}
+
+impl RsaVerifyingKey {
+    /// The key in SPKI DER `der`; refused if it is not an RSA key, or has under 2048 bits.
+    pub fn from_spki_der(der: &[u8]) -> RsaVerifyingKey with fail(CryptoError) {
+        RsaVerifyingKey { key: Key::from_spki_der(KeyKind::Rsa, der)? }
+    }
+
+    /// The key in PEM `text` (SPKI, `PUBLIC KEY`).
+    pub fn from_spki_pem(text: &str) -> RsaVerifyingKey with fail(CryptoError) {
+        RsaVerifyingKey { key: Key::from_spki_pem(KeyKind::Rsa, text)? }
+    }
+
+    /// The bits of its modulus.
+    pub fn bits(&self) -> int {
+        self.key.bits()
+    }
+
+    /// It as SPKI DER.
+    pub fn to_spki_der(&self) -> Vec<u8> {
+        self.key.to_spki_der()
+    }
+
+    /// It as PEM (SPKI, `PUBLIC KEY`).
+    pub fn to_spki_pem(&self) -> String {
+        self.key.to_spki_pem()
+    }
+
+    /// Whether `sig` is this key's PKCS #1 v1.5 signature of `message` hashed by `hash`
+    /// (RSASSA-PKCS1-v1_5).
+    pub fn verify_pkcs1(&self, hash: Sha2, message: &[u8], sig: &[u8]) -> bool {
+        self.key.verify(Scheme::RsaPkcs1(hash.digest()), message, sig)
+    }
+
+    /// Whether `sig` is this key's PSS signature of `message` hashed by `hash` (RSASSA-PSS), with
+    /// MGF1 by the same hash and a salt as long as the hash.
+    pub fn verify_pss(&self, hash: Sha2, message: &[u8], sig: &[u8]) -> bool {
+        self.key.verify(Scheme::RsaPss(hash.digest()), message, sig)
+    }
+}

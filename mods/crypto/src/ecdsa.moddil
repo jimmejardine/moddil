@@ -1,0 +1,275 @@
+//! ECDSA (FIPS 186-5) over P-256 with SHA-256 and P-384 with SHA-384: a private key is its scalar,
+//! kept as a `Secret`, and a public key its uncompressed point (SEC 1). aws-lc's natively; Web
+//! Crypto's as WASM (`os.web.1`). A signature is r‖s (IEEE P1363's form, Web Crypto's and JOSE's),
+//! or, natively, DER (X.509's and TLS's).
+
+use aws_lc::{Curve, Digest, KeyKind, PKey, RawPKey, Scheme, ecdsa_der, ecdsa_fixed};
+use mod::{CryptoError, error, pem, web};
+
+/// An ECDSA key that signs.
+pub struct EcdsaSigningKey {
+    curve: Curve,
+    scalar: Secret<Vec<u8>>,
+    point: Vec<u8>,
+}
+
+/// An ECDSA public key, which checks signatures: a point of its curve.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EcdsaVerifyingKey {
+    curve: Curve,
+    point: Vec<u8>,
+}
+
+impl EcdsaSigningKey {
+    /// A new random key over `curve`.
+    pub fn generate(curve: Curve) -> EcdsaSigningKey with suspend {
+        let n = curve.scalar_len();
+        if const target.arch == Arch::Wasm32 {
+            let both = web::call(web::ECDSA_GENERATE, &[], &[], &[], n + curve.point_len()) ?! "Web Crypto makes P-256 and P-384 keys";
+            split(curve, both)
+        } else {
+            let key = PKey::new(RawPKey::generate(KeyKind::Ec(curve)));
+            of(curve, &key)
+        }
+    }
+
+    /// The key over `curve` whose scalar is `scalar`, big-endian, `curve.scalar_len()` bytes;
+    /// refused if it is zero or not less than the curve's order.
+    pub fn from_scalar(curve: Curve, scalar: &Secret<Vec<u8>>) -> EcdsaSigningKey with suspend, fail(CryptoError) {
+        let d = scalar.expose().as_slice();
+        if d.len() != curve.scalar_len() {
+            fail(CryptoError::KeyLength);
+        }
+        if const target.arch == Arch::Wasm32 {
+            let point = match web::call(web::ECDSA_PUBLIC, d, &[], &[], curve.point_len()) {
+                Some(p) => p,
+                None    => fail(CryptoError::InvalidKey),
+            };
+            EcdsaSigningKey { curve: curve, scalar: scalar.clone(), point: point }
+        } else {
+            let key = try { PKey::new(RawPKey::from_private(KeyKind::Ec(curve), d)?) } catch {
+                e => fail(error(e)),
+            };
+            of(curve, &key)
+        }
+    }
+
+    /// The key over `curve` in PKCS #8 DER `der` (RFC 5915's `ECPrivateKey` inside); refused if it
+    /// is not one, or is over another curve.
+    pub fn from_pkcs8_der(curve: Curve, der: &Secret<Vec<u8>>) -> EcdsaSigningKey with suspend, fail(CryptoError) {
+        let der = der.expose().as_slice();
+        if const target.arch == Arch::Wasm32 {
+            match web::call(web::ECDSA_FROM_PKCS8, der, &[], &[], curve.scalar_len() + curve.point_len()) {
+                Some(both) => split(curve, both),
+                None       => fail(CryptoError::InvalidKey),
+            }
+        } else {
+            let key = try { PKey::new(RawPKey::from_pkcs8_der(KeyKind::Ec(curve), der)?) } catch {
+                e => fail(error(e)),
+            };
+            of(curve, &key)
+        }
+    }
+
+    /// The key over `curve` in PEM `text` (PKCS #8, `PRIVATE KEY`).
+    pub fn from_pkcs8_pem(curve: Curve, text: &Secret<String>) -> EcdsaSigningKey with suspend, fail(CryptoError) {
+        match pem::decode("PRIVATE KEY", text.expose().as_str()) {
+            Some(der) => EcdsaSigningKey::from_pkcs8_der(curve, &Secret::new(der))?,
+            None      => fail(CryptoError::InvalidKey),
+        }
+    }
+
+    /// Its curve.
+    pub fn curve(&self) -> Curve {
+        self.curve
+    }
+
+    /// Its scalar, big-endian, `curve().scalar_len()` bytes.
+    pub fn to_scalar(&self) -> Secret<Vec<u8>> {
+        self.scalar.clone()
+    }
+
+    /// It as PKCS #8 DER.
+    pub fn to_pkcs8_der(&self) -> Secret<Vec<u8>> with suspend {
+        let d = self.scalar.expose().as_slice();
+        let der = if const target.arch == Arch::Wasm32 {
+            web::call(web::ECDSA_TO_PKCS8, d, self.point.as_slice(), &[], 256) ?! "Web Crypto writes a key it took"
+        } else {
+            let key = PKey::new(RawPKey::from_private(KeyKind::Ec(self.curve), d) ?! "the scalar is in range");
+            key.to_pkcs8_der() ?! "a private key is written"
+        };
+        Secret::new(der)
+    }
+
+    /// It as PEM (PKCS #8, `PRIVATE KEY`).
+    pub fn to_pkcs8_pem(&self) -> Secret<String> with suspend {
+        let der = self.to_pkcs8_der();
+        Secret::new(pem::encode("PRIVATE KEY", der.expose().as_slice()))
+    }
+
+    /// Its public key.
+    pub fn verifying_key(&self) -> EcdsaVerifyingKey {
+        EcdsaVerifyingKey { curve: self.curve, point: self.point.clone() }
+    }
+
+    /// Its signature of `message`: r‖s, each `curve().scalar_len()` bytes. aws-lc's and Web
+    /// Crypto's are randomized: two signatures of a message differ.
+    pub fn sign(&self, message: &[u8]) -> Vec<u8> with suspend {
+        let d = self.scalar.expose().as_slice();
+        if const target.arch == Arch::Wasm32 {
+            web::call(web::ECDSA_SIGN, d, self.point.as_slice(), message, 2 * self.curve.scalar_len()) ?! "a key signs any message"
+        } else {
+            let der = self.sign_der(message) ?! "aws-lc signs natively";
+            ecdsa_fixed(self.curve, der.as_slice()) ?! "aws-lc's signature is DER"
+        }
+    }
+
+    /// Its signature of `message` in DER (an `ECDSA-Sig-Value`). Not as WASM: Web Crypto gives
+    /// only r‖s (`CryptoError::Unsupported`).
+    pub fn sign_der(&self, message: &[u8]) -> Vec<u8> with fail(CryptoError) {
+        if const target.arch == Arch::Wasm32 {
+            fail(CryptoError::Unsupported)
+        } else {
+            let key = PKey::new(RawPKey::from_private(KeyKind::Ec(self.curve), self.scalar.expose().as_slice()) ?! "the scalar is in range");
+            key.sign(Scheme::Ecdsa(digest(self.curve)), message) ?! "a private key signs"
+        }
+    }
+}
+
+impl EcdsaVerifyingKey {
+    /// The public key over `curve` at uncompressed point `bytes` (`04`, then x and y); refused if
+    /// it is not a point of the curve.
+    pub fn from_bytes(curve: Curve, bytes: &[u8]) -> EcdsaVerifyingKey with suspend, fail(CryptoError) {
+        if bytes.len() != curve.point_len() {
+            fail(CryptoError::KeyLength);
+        }
+        if const target.arch == Arch::Wasm32 {
+            // Web Crypto takes only a point of the curve.
+            if web::call(web::ECDSA_TO_SPKI, bytes, &[], &[], 128) == None {
+                fail(CryptoError::InvalidKey);
+            }
+        } else {
+            try { PKey::new(RawPKey::from_public(KeyKind::Ec(curve), bytes)?) } catch {
+                e => fail(error(e)),
+            };
+        }
+        EcdsaVerifyingKey { curve: curve, point: copy(bytes) }
+    }
+
+    /// The public key over `curve` in SPKI DER `der`; refused if it is not one, or is over another
+    /// curve.
+    pub fn from_spki_der(curve: Curve, der: &[u8]) -> EcdsaVerifyingKey with suspend, fail(CryptoError) {
+        let point = if const target.arch == Arch::Wasm32 {
+            match web::call(web::ECDSA_FROM_SPKI, der, &[], &[], curve.point_len()) {
+                Some(p) => p,
+                None    => fail(CryptoError::InvalidKey),
+            }
+        } else {
+            let key = try { PKey::new(RawPKey::from_spki_der(KeyKind::Ec(curve), der)?) } catch {
+                e => fail(error(e)),
+            };
+            key.public_bytes()
+        };
+        EcdsaVerifyingKey { curve: curve, point: point }
+    }
+
+    /// The public key over `curve` in PEM `text` (SPKI, `PUBLIC KEY`).
+    pub fn from_spki_pem(curve: Curve, text: &str) -> EcdsaVerifyingKey with suspend, fail(CryptoError) {
+        match pem::decode("PUBLIC KEY", text) {
+            Some(der) => EcdsaVerifyingKey::from_spki_der(curve, der.as_slice())?,
+            None      => fail(CryptoError::InvalidKey),
+        }
+    }
+
+    /// Its curve.
+    pub fn curve(&self) -> Curve {
+        self.curve
+    }
+
+    /// Its uncompressed point: `04`, then x and y.
+    pub fn as_bytes(&self) -> &[u8] {
+        self.point.as_slice()
+    }
+
+    /// It as SPKI DER.
+    pub fn to_spki_der(&self) -> Vec<u8> with suspend {
+        if const target.arch == Arch::Wasm32 { web::call(web::ECDSA_TO_SPKI, self.point.as_slice(), &[], &[], 128) ?! "Web Crypto writes a key it took" } else { PKey::new(RawPKey::from_public(KeyKind::Ec(self.curve), self.point.as_slice()) ?! "the point is on the curve").to_spki_der() }
+    }
+
+    /// It as PEM (SPKI, `PUBLIC KEY`).
+    pub fn to_spki_pem(&self) -> String with suspend {
+        pem::encode("PUBLIC KEY", self.to_spki_der().as_slice())
+    }
+
+    /// Whether `sig`, r‖s, is this key's signature of `message`.
+    pub fn verify(&self, message: &[u8], sig: &[u8]) -> bool with suspend {
+        if sig.len() != 2 * self.curve.scalar_len() {
+            return false;
+        }
+        if const target.arch == Arch::Wasm32 {
+            match web::call(web::ECDSA_VERIFY, self.point.as_slice(), message, sig, 1) {
+                Some(r) => r.len() == 1 && r[0] == 1,
+                None    => false,
+            }
+        } else {
+            self.check(message, ecdsa_der(self.curve, sig).as_slice())
+        }
+    }
+
+    /// Whether `sig`, in DER, is this key's signature of `message`; a signature that is not
+    /// strict DER is not. Not as WASM (`CryptoError::Unsupported`).
+    pub fn verify_der(&self, message: &[u8], sig: &[u8]) -> bool with fail(CryptoError) {
+        if const target.arch == Arch::Wasm32 { fail(CryptoError::Unsupported) } else { self.check(message, sig) }
+    }
+
+    /// Whether aws-lc takes DER `sig` as this key's signature of `message`.
+    fn check(&self, message: &[u8], sig: &[u8]) -> bool {
+        if const target.arch == Arch::Wasm32 {
+            unreachable("aws-lc does not run as WASM")
+        } else {
+            let key = PKey::new(RawPKey::from_public(KeyKind::Ec(self.curve), self.point.as_slice()) ?! "the point is on the curve");
+            key.verify(Scheme::Ecdsa(digest(self.curve)), message, sig)
+        }
+    }
+}
+
+/// The hash ECDSA over `curve` signs: SHA-256 for P-256, SHA-384 for P-384.
+fn digest(curve: Curve) -> Digest {
+    match curve {
+        Curve::P256 => Digest::Sha256,
+        Curve::P384 => Digest::Sha384,
+    }
+}
+
+/// The signing key aws-lc's `key` is.
+fn of(curve: Curve, key: &PKey) -> EcdsaSigningKey {
+    let scalar = Secret::new(key.private_bytes() ?! "the key is private");
+    EcdsaSigningKey { curve: curve, scalar: scalar, point: key.public_bytes() }
+}
+
+/// The signing key whose scalar and point `both` holds, one after the other.
+fn split(curve: Curve, both: Vec<u8>) -> EcdsaSigningKey {
+    let n = curve.scalar_len();
+    let mut both = both;
+    let mut scalar: Vec<u8> = Vec::with_capacity(n);
+    let mut point: Vec<u8> = Vec::with_capacity(curve.point_len());
+    let mut i = 0;
+    while i < both.len() {
+        if i < n {
+            scalar.push(both[i]);
+        } else {
+            point.push(both[i]);
+        }
+        i += 1;
+    }
+    both.zeroize();
+    EcdsaSigningKey { curve: curve, scalar: Secret::new(scalar), point: point }
+}
+
+fn copy(bytes: &[u8]) -> Vec<u8> {
+    let mut v: Vec<u8> = Vec::with_capacity(bytes.len());
+    for b in bytes {
+        v.push(*b);
+    }
+    v
+}
