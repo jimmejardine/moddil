@@ -67,6 +67,19 @@ impl Translator<'_> {
                     t => return Err(format!("a lane of `{t}`")),
                 });
             }
+            (Opcode::VhighBits, _) => {
+                self.get(args[0])?;
+                self.e(match self.ty(args[0]).lane_type() {
+                    types::I8 => I::I8x16Bitmask,
+                    types::I16 => I::I16x8Bitmask,
+                    types::I32 => I::I32x4Bitmask,
+                    types::I64 => I::I64x2Bitmask,
+                    t => return Err(format!("the sign bits of `{t}` lanes")),
+                });
+                if self.ty(results[0]) == types::I64 {
+                    self.e(I::I64ExtendI32U);
+                }
+            }
             (Opcode::VanyTrue, _) => {
                 self.get(args[0])?;
                 self.e(I::V128AnyTrue);

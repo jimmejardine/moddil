@@ -263,9 +263,8 @@ each)
 **P62. `Simd`** ([`performance.md`](performance.md); XL), beyond `reference/2027/simd.md`:
 - `Mask` values in vector registers, as lane masks of the width their `Simd` uses: today a
   mask is a byte a lane in memory, which a comparison narrows to and `blend` widens from.
-- Vector comparisons and `blend` of 64-bit lanes (WASM has no narrowing of them); vector
-  integer `*`, `/` and `%`; float `min` and `max`; shuffles; and lanes past the last whole
-  128 bits, all lane by lane today.
+- Vector integer `*`, `/` and `%`; shuffles; and lanes past the last whole 128 bits, all lane
+  by lane today.
 - AVX2 and AVX-512 through P43's LLVM backend: Cranelift's x64 backend has no 256- or 512-bit
   registers. Without contracting `*` and `+` into FMA, so results stay the same bits.
 - `#[multiversion]` for binaries built ahead of time; relaxed SIMD under `nondet`; `Simd` in

@@ -1,6 +1,7 @@
 //! The operations of `Simd` that use 128-bit vector instructions (`simd.*`): loads and stores,
-//! `splat`, float `+ - * /`, `-`, `abs`, `sqrt`, `floor`, `ceil` and `trunc`, integer `+ -` (checked, or wrapping), and
-//! the first steps of `sum` and of a float `product`. Each gives the bits the lane-by-lane
+//! `splat`, float `+ - * /`, `-`, `abs`, `sqrt`, `floor`, `ceil` and `trunc`, integer `+ -`
+//! (checked, or wrapping), `min` and `max`, comparisons and `blend`, and the first steps of
+//! `sum` and of a float `product`. Each gives the bits the lane-by-lane
 //! meaning gives: an integer lane's overflow is found in the vector and traps, and a reduction
 //! adds the same lanes together, in the same order. Lanes past the last whole 128 bits are
 //! done one by one.
@@ -177,20 +178,17 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         Ok(r)
     }
 
-    /// Lanes `x op y` of vectors of `vt` compared, as a mask's bytes (each 0 or 1) written at
-    /// `dst + off`: `vt`'s lanes are 8, 16 or 32 bits.
-    #[allow(clippy::too_many_arguments)]
-    fn vector_compare(
+    /// Lanes `x op y` of vectors of `vt` compared: an integer vector of `vt`'s shape whose lanes
+    /// are all ones where the comparison holds.
+    fn vector_cmp(
         &mut self,
         op: BinOp,
         t: &Ty,
         vt: ir::Type,
         x: ir::Value,
         y: ir::Value,
-        dst: ir::Value,
-        off: i32,
-    ) {
-        let c = if is_float(t) {
+    ) -> ir::Value {
+        if is_float(t) {
             let cc = match op {
                 BinOp::Eq => FloatCC::Equal,
                 BinOp::Ne => FloatCC::NotEqual,
@@ -199,46 +197,104 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 BinOp::Gt => FloatCC::GreaterThan,
                 _ => FloatCC::GreaterThanOrEqual,
             };
-            self.b.ins().fcmp(cc, x, y)
-        } else {
-            let s = signed(t);
-            let cc = match op {
-                BinOp::Eq => IntCC::Equal,
-                BinOp::Ne => IntCC::NotEqual,
-                BinOp::Lt if s => IntCC::SignedLessThan,
-                BinOp::Le if s => IntCC::SignedLessThanOrEqual,
-                BinOp::Gt if s => IntCC::SignedGreaterThan,
-                BinOp::Ge if s => IntCC::SignedGreaterThanOrEqual,
-                BinOp::Lt => IntCC::UnsignedLessThan,
-                BinOp::Le => IntCC::UnsignedLessThanOrEqual,
-                BinOp::Gt => IntCC::UnsignedGreaterThan,
-                _ => IntCC::UnsignedGreaterThanOrEqual,
-            };
-            self.b.ins().icmp(cc, x, y)
+            return self.b.ins().fcmp(cc, x, y);
+        }
+        let mut s = signed(t);
+        let (mut x, mut y) = (x, y);
+        if !s && vt.lane_bits() == 64 && !matches!(op, BinOp::Eq | BinOp::Ne) {
+            // WASM orders 64-bit lanes only as signed numbers: unsigned ones are ordered as
+            // signed with their sign bits flipped.
+            let min = self.b.ins().iconst(types::I64, i64::MIN);
+            let min = self.b.ins().splat(vt, min);
+            x = self.b.ins().bxor(x, min);
+            y = self.b.ins().bxor(y, min);
+            s = true;
+        }
+        let cc = match op {
+            BinOp::Eq => IntCC::Equal,
+            BinOp::Ne => IntCC::NotEqual,
+            BinOp::Lt if s => IntCC::SignedLessThan,
+            BinOp::Le if s => IntCC::SignedLessThanOrEqual,
+            BinOp::Gt if s => IntCC::SignedGreaterThan,
+            BinOp::Ge if s => IntCC::SignedGreaterThanOrEqual,
+            BinOp::Lt => IntCC::UnsignedLessThan,
+            BinOp::Le => IntCC::UnsignedLessThanOrEqual,
+            BinOp::Gt => IntCC::UnsignedGreaterThan,
+            _ => IntCC::UnsignedGreaterThanOrEqual,
         };
-        // A true lane is all ones, -1: negated, 1.
-        let ones = self.b.ins().ineg(c);
+        self.b.ins().icmp(cc, x, y)
+    }
+
+    /// Lanes `x min y` (or `max`) of vectors of `vt`, as the scalar's: an integer's by
+    /// comparing, a float's as `fmin` and `fmax` choose (`y` is NaN or `x < y` gives `x`; `x` is
+    /// NaN or `x < y` gives `y`).
+    fn vector_minmax(
+        &mut self,
+        t: &Ty,
+        vt: ir::Type,
+        min: bool,
+        x: ir::Value,
+        y: ir::Value,
+    ) -> ir::Value {
+        let less = self.vector_cmp(BinOp::Lt, t, vt, x, y);
+        let (pick, a, b) = if !is_float(t) {
+            (less, x, y)
+        } else {
+            let nan = if min { y } else { x };
+            let nan = self.b.ins().fcmp(FloatCC::NotEqual, nan, nan);
+            (self.b.ins().bor(less, nan), x, y)
+        };
+        let pick = if is_float(t) {
+            self.b.ins().bitcast(vt, ir::MemFlagsData::new(), pick)
+        } else {
+            pick
+        };
+        if min {
+            self.b.ins().bitselect(pick, a, b)
+        } else {
+            self.b.ins().bitselect(pick, b, a)
+        }
+    }
+
+    /// Lane mask `c` (an integer vector whose lanes are all ones or zero) as a mask's bytes,
+    /// each 0 or 1, written at `dst + off`.
+    fn store_mask(&mut self, c: ir::Value, dst: ir::Value, off: i32) {
+        let vt = self.b.func.dfg.value_type(c);
         match vt.lane_bits() {
             8 => {
+                let ones = self.b.ins().ineg(c);
                 self.b.ins().store(flags(), ones, dst, off);
             }
             16 => {
+                let ones = self.b.ins().ineg(c);
                 let bytes = self.b.ins().snarrow(ones, ones);
                 let w = self.b.ins().bitcast(types::I64X2, little(), bytes);
                 let w = self.b.ins().extractlane(w, 0);
                 self.b.ins().store(flags(), w, dst, off);
             }
-            _ => {
+            32 => {
+                let ones = self.b.ins().ineg(c);
                 let halves = self.b.ins().snarrow(ones, ones);
                 let bytes = self.b.ins().snarrow(halves, halves);
                 let w = self.b.ins().bitcast(types::I32X4, little(), bytes);
                 let w = self.b.ins().extractlane(w, 0);
                 self.b.ins().store(flags(), w, dst, off);
             }
+            _ => {
+                // WASM cannot narrow 64-bit lanes: their sign bits, `0b_ba`, spread to the
+                // bytes `0b_a` and `0b_b`.
+                let bits = self.b.ins().vhigh_bits(types::I32, c);
+                let lo = self.b.ins().band_imm_u(bits, 1);
+                let hi = self.b.ins().band_imm_u(bits, 2);
+                let hi = self.b.ins().ishl_imm_u(hi, 7);
+                let w = self.b.ins().bor(lo, hi);
+                let w = self.b.ins().ireduce(types::I16, w);
+                self.b.ins().store(flags(), w, dst, off);
+            }
         }
     }
 
-    /// A mask's bytes at `m + off`, one for each lane of `vt` (8, 16 or 32 bits), as an integer
+    /// A mask's bytes at `m + off`, one for each lane of `vt`, as an integer
     /// vector of `vt`'s shape whose lanes are all ones where the byte is 1.
     fn vector_mask(&mut self, vt: ir::Type, m: ir::Value, off: i32) -> ir::Value {
         let bytes = match vt.lane_bits() {
@@ -246,6 +302,11 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             16 => {
                 let w = self.b.ins().load(types::I64, flags(), m, off);
                 let v = self.b.ins().splat(types::I64X2, w);
+                self.b.ins().bitcast(types::I8X16, little(), v)
+            }
+            64 => {
+                let w = self.b.ins().load(types::I16, flags(), m, off);
+                let v = self.b.ins().splat(types::I16X8, w);
                 self.b.ins().bitcast(types::I8X16, little(), v)
             }
             _ => {
@@ -257,9 +318,14 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let wide = match vt.lane_bits() {
             8 => bytes,
             16 => self.b.ins().swiden_low(bytes),
-            _ => {
+            32 => {
                 let h = self.b.ins().swiden_low(bytes);
                 self.b.ins().swiden_low(h)
+            }
+            _ => {
+                let h = self.b.ins().swiden_low(bytes);
+                let w = self.b.ins().swiden_low(h);
+                self.b.ins().swiden_low(w)
             }
         };
         self.b.ins().ineg(wide)
@@ -313,13 +379,42 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             "ge" => Some(BinOp::Ge),
             _ => None,
         };
-        // Comparisons and `blend` move between lanes and a mask's bytes, which WASM cannot
-        // narrow 64-bit lanes to: those stay lane by lane.
-        let masked = (compare.is_some() || name == "blend") && lt.bits() <= 32;
+        let masked = compare.is_some() || name == "blend";
+        let minmax = matches!(name, "min" | "max");
         if chunks == 0
-            || (binary.is_none() && !unary && reduce.is_none() && !masked && name != "splat")
+            || (binary.is_none()
+                && !unary
+                && reduce.is_none()
+                && !masked
+                && !minmax
+                && name != "splat")
         {
             return Ok(false);
+        }
+        if minmax {
+            let min = name == "min";
+            let a = self.lanes_in(&args[0])?;
+            let b = self.lanes_in(&args[1])?;
+            let mut out = Vec::new();
+            for j in 0..chunks {
+                let x = self.chunk(&a, vt, j);
+                let y = self.chunk(&b, vt, j);
+                out.push(self.vector_minmax(t, vt, min, x, y));
+            }
+            let mut tail = Vec::new();
+            for i in chunks * per..n {
+                let x = self.lane_at(&a, vt, i);
+                let y = self.lane_at(&b, vt, i);
+                tail.push((i, self.lane_minmax(t, min, x, y)?));
+            }
+            let dst = self.lanes_out(d)?;
+            for (j, v) in out.into_iter().enumerate() {
+                self.put_chunk(&dst, j, v);
+            }
+            for (i, v) in tail {
+                self.put_lane(&dst, vt, i, v);
+            }
+            return Ok(true);
         }
         if masked {
             let (m, a, b) = if name == "blend" {
@@ -337,8 +432,9 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let y = self.chunk(&b, vt, j);
                 match (compare, m) {
                     (Some(op), _) => {
+                        let c = self.vector_cmp(op, t, vt, x, y);
                         let dst = self.addr_of(d)?;
-                        self.vector_compare(op, t, vt, x, y, dst, (j * per) as i32);
+                        self.store_mask(c, dst, (j * per) as i32);
                     }
                     (None, Some(m)) => {
                         let mask = self.vector_mask(vt, m, (j * per) as i32);
