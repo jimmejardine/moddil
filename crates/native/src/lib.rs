@@ -24,6 +24,8 @@ pub fn interp_layout(items: &moddil_sema::ItemTree, ty: &moddil_sema::Ty) -> Opt
 }
 mod lower;
 pub mod show;
+#[cfg(moddil_tsan)]
+mod tsan;
 
 use moddil_mir::TrapClass;
 use moddil_sema::{Db, Item, Program};

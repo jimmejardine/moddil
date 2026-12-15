@@ -26,5 +26,11 @@ so both are the same code.
 - **Threads**: the JIT and `moddil build` lower the `core` mod's atomics (`core.atomic.1`) to
   Cranelift's atomic instructions; the modules of [`backend`](src/backend.rs), which WASM uses, run
   one thread (`Threads::One`) and read and write plainly.
+- **ThreadSanitizer** (`--cfg moddil_tsan`, `ci.py tsan`): the JIT's code tells the sanitizer
+  in the process of its accesses ([`src/tsan.rs`](src/tsan.rs)). Before each function is
+  compiled, each load and store calls `__tsan_readN` or `__tsan_writeN` with its address, unless
+  the address is one of the function's own stack slots (a frame is its task's alone) or one of
+  the runtime's words, which the runtime writes atomically; each atomic instruction becomes the
+  sanitizer's call that makes it. Built otherwise, nothing changes.
 - The conformance suite runs every file it can natively, and its results must equal the
   interpreter's.

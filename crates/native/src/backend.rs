@@ -47,7 +47,24 @@ pub trait Target: Module {
     }
 }
 
+#[cfg(not(moddil_tsan))]
 impl Target for cranelift_jit::JITModule {}
+
+/// Built for ThreadSanitizer (`--cfg moddil_tsan`), the JIT's code tells the sanitizer in the
+/// process of its accesses to memory (`src/tsan.rs`).
+#[cfg(moddil_tsan)]
+impl Target for cranelift_jit::JITModule {
+    fn define(
+        &mut self,
+        id: FuncId,
+        ctx: &mut cranelift_codegen::Context,
+        returns: Returns,
+    ) -> ModuleResult<()> {
+        let _ = returns;
+        crate::tsan::instrument(self, &mut ctx.func)?;
+        self.define_function(id, ctx)
+    }
+}
 impl Target for cranelift_object::ObjectModule {}
 
 /// What [`lower`] gives: the module, holding the code, and what running it needs.

@@ -296,12 +296,71 @@ impl RtData {
 
 /// What a JIT binds: every function and word compiled code names, by the name it is exported
 /// as, and `moddil_trapped`, which C calls after one of a library's exports (`ffi.export.3`).
+/// Built for ThreadSanitizer, the sanitizer's entry points too (`--cfg moddil_tsan`).
 pub fn symbols() -> Vec<(&'static str, *const u8)> {
     let fns = RtFn::ALL.iter().map(|f| (f.symbol(), f.address()));
     let data = RtData::ALL.iter().map(|d| (d.symbol(), d.address()));
-    fns.chain(data)
-        .chain([("moddil_trapped", crate::run::trapped as *const u8)])
-        .collect()
+    let all = fns
+        .chain(data)
+        .chain([("moddil_trapped", crate::run::trapped as *const u8)]);
+    #[cfg(moddil_tsan)]
+    let all = all.chain(tsan::symbols());
+    all.collect()
+}
+
+/// ThreadSanitizer's entry points that compiled code calls when the process is built for the
+/// sanitizer (`--cfg moddil_tsan`, `ci.py tsan`): `moddil-native` tells it of each read and
+/// write of memory outside the function's own stack slots, and makes each atomic instruction
+/// through it. The sanitizer's runtime, linked into the process, defines them.
+#[cfg(moddil_tsan)]
+#[allow(unsafe_code)] // The sanitizer's functions, declared.
+mod tsan {
+    macro_rules! entry_points {
+        ($($f:ident($($p:ty),*) $(-> $r:ty)?;)*) => {
+            unsafe extern "C" {
+                $(fn $f($(_: $p),*) $(-> $r)?;)*
+            }
+
+            /// Each one, by its name.
+            pub(super) fn symbols() -> Vec<(&'static str, *const u8)> {
+                vec![$({
+                    let f: unsafe extern "C" fn($($p),*) $(-> $r)? = $f;
+                    (stringify!($f), f as *const u8)
+                },)*]
+            }
+        };
+    }
+
+    // A plain access of 1 to 16 bytes, at its address; an atomic one of 8 to 64 bits, with its
+    // memory orders (`__tsan_memory_order`, a C `int`) after its operands.
+    entry_points! {
+        __tsan_read1(*const u8);
+        __tsan_read2(*const u8);
+        __tsan_read4(*const u8);
+        __tsan_read8(*const u8);
+        __tsan_read16(*const u8);
+        __tsan_write1(*mut u8);
+        __tsan_write2(*mut u8);
+        __tsan_write4(*mut u8);
+        __tsan_write8(*mut u8);
+        __tsan_write16(*mut u8);
+        __tsan_atomic8_load(*const u8, i32) -> u8;
+        __tsan_atomic16_load(*const u16, i32) -> u16;
+        __tsan_atomic32_load(*const u32, i32) -> u32;
+        __tsan_atomic64_load(*const u64, i32) -> u64;
+        __tsan_atomic8_store(*mut u8, u8, i32);
+        __tsan_atomic16_store(*mut u16, u16, i32);
+        __tsan_atomic32_store(*mut u32, u32, i32);
+        __tsan_atomic64_store(*mut u64, u64, i32);
+        __tsan_atomic8_exchange(*mut u8, u8, i32) -> u8;
+        __tsan_atomic16_exchange(*mut u16, u16, i32) -> u16;
+        __tsan_atomic32_exchange(*mut u32, u32, i32) -> u32;
+        __tsan_atomic64_exchange(*mut u64, u64, i32) -> u64;
+        __tsan_atomic8_compare_exchange_val(*mut u8, u8, u8, i32, i32) -> u8;
+        __tsan_atomic16_compare_exchange_val(*mut u16, u16, u16, i32, i32) -> u16;
+        __tsan_atomic32_compare_exchange_val(*mut u32, u32, u32, i32, i32) -> u32;
+        __tsan_atomic64_compare_exchange_val(*mut u64, u64, u64, i32, i32) -> u64;
+    }
 }
 
 #[cfg(test)]
@@ -328,7 +387,12 @@ mod tests {
     /// program link against the exports, a JIT binds the table.
     #[test]
     fn the_table_names_the_exports() {
-        let bound: Vec<&str> = symbols().into_iter().map(|(name, _)| name).collect();
+        // ThreadSanitizer's own entry points aside.
+        let bound: Vec<&str> = symbols()
+            .into_iter()
+            .map(|(name, _)| name)
+            .filter(|name| !name.starts_with("__tsan_"))
+            .collect();
         let table: BTreeSet<String> = bound.iter().map(|n| n.to_string()).collect();
         assert_eq!(table.len(), bound.len(), "a symbol bound twice");
         assert_eq!(table, exported());

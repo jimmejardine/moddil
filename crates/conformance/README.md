@@ -23,5 +23,7 @@ The markers and how they bind are in the [suite's README](../../conformance/READ
   value is fixed whatever order the tasks run in, each run under many seeds of the deterministic
   runtime (`task.runtime.1`), on the MIR interpreter and natively: every seed gives the value,
   with no trap and no leak. `MODDIL_STRESS_TREES` and `MODDIL_STRESS_SEEDS` set how many.
+  Built for ThreadSanitizer (`ci.py tsan`), one more test has two tasks race through a raw
+  pointer, and holds the sanitizer to reporting it in their compiled code.
 - Measures **reference coverage** from the paragraph IDs tests cite (`// covers: …`).
 - Skips tests marked *disputed*.

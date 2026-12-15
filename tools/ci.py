@@ -13,8 +13,8 @@ Steps: fmt, clippy, deny, test, tour, examples, links, grammars. Compatible with
 
 Four more run only when named: `loom`, the runtime's protocols between threads (each module's
 `model` tests) checked under `loom` (every order) and `shuttle` (random orders); `tsan`, the
-runtime's and scheduler's tests and the stress suite's parallel runs (tasks on the workers)
-under ThreadSanitizer, on Linux with a nightly toolchain
+runtime's and scheduler's tests and the stress suite's parallel runs (tasks on the workers, their
+compiled code instrumented too) under ThreadSanitizer, on Linux with a nightly toolchain
 (`ci.py --wsl tsan`); `bench`, the runtime's benchmarks, what each operation costs under each
 runtime, failing one past its ceiling in crates/native/benches/runtime/budgets.toml; and
 `scaling`, the benchmarks whose work spreads over the workers under the parallel runtime with
@@ -393,7 +393,9 @@ def step_tsan():
     # The sanitizer for the host's code only: the WASM runtime the build script makes has none.
     # The runtime tells it of the switches between tasks' stacks (`moddil_tsan`); it keeps no
     # calls' stack across them, so it is built without its function entries and exits, and a
-    # report gives each access's function alone. Compiled Moddil code it does not see.
+    # report gives each access's function alone. The JIT's code tells it of its accesses too
+    # (`moddil_tsan`: crates/native/src/tsan.rs), but has no symbols: a report gives its
+    # functions' addresses.
     target = Path(os.environ.get("CARGO_TARGET_DIR", str(ROOT / "target"))) / "tsan"
     env = {"CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS":
            "-Zsanitizer=thread -Cllvm-args=-tsan-instrument-func-entry-exit=0 --cfg moddil_tsan",

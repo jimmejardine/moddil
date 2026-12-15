@@ -13,6 +13,9 @@
 //! tenth as many seeds). A tree's interpreted runs go on a thread a core; its native runs share
 //! one compile (`moddil_native::run_test_runs`), one after another, as the runtime's state is
 //! the process's.
+//!
+//! Built for ThreadSanitizer (`ci.py tsan`), a last test holds the sanitizer to seeing compiled
+//! code's accesses: it must report a race two tasks make.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -488,4 +491,49 @@ fn blocking_calls_leave_the_workers_free_in_parallel() {
         each < std::time::Duration::from_millis(500),
         "four naps on two workers took {each:?}"
     );
+}
+
+/// Built for ThreadSanitizer (`ci.py tsan`), compiled code tells the sanitizer of its accesses:
+/// two tasks writing one word at once through a raw pointer, on two workers, are a race it
+/// reports. The run is the test's binary again, which the sanitizer ends with its report.
+#[cfg(moddil_tsan)]
+#[test]
+fn a_race_in_compiled_code_is_reported_in_parallel() {
+    const NAME: &str = "a_race_in_compiled_code_is_reported_in_parallel";
+    const CHILD: &str = "MODDIL_STRESS_RACE";
+    if std::env::var_os(CHILD).is_none() {
+        let out = std::process::Command::new(std::env::current_exe().expect("the test's binary"))
+            .args(["--exact", NAME, "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .expect("the test's binary runs");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success()
+                && err.contains("WARNING: ThreadSanitizer: data race")
+                && err.contains("Write of size 8"),
+            "{}\n{err}",
+            out.status
+        );
+        return;
+    }
+    let text = "use core::cell::UnsafeCell;\n\nfn scribble(p: *mut int) {\n    let mut i = 0;\n    \
+                while i < 100000 {\n        unsafe(\"racing the other task\") {\n            \
+                *p = i;\n        }\n        i += 1;\n    }\n}\n\n\
+                test \"two tasks write a word at once\" {\n    let word = UnsafeCell::new(0);\n    \
+                scope(|s| {\n        s.spawn(|| scribble(word.get()));\n        \
+                s.spawn(|| scribble(word.get()));\n    });\n    1  // => 1\n}\n";
+    let mut p = project(text);
+    p.mods[0].unsafe_ok = true;
+    let db = moddil_interp::database();
+    let program = Program::of_project(&db, &p);
+    let diagnostics = moddil_interp::diagnostics(&db, program);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}\n{text}");
+    let options = moddil_native::Options {
+        parallel: true,
+        workers: Some(2),
+        ..Default::default()
+    };
+    let runs = moddil_native::run_test_runs(&db, program, 0, &[options]);
+    assert!(runs[0].1.is_ok(), "{:?}", runs[0].1);
 }
