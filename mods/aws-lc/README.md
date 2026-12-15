@@ -21,10 +21,11 @@ BoringSSL), as a Moddil mod: the C library and safe functions over it.
   (`generate`, `generate_rsa` of 2048, 3072 or 4096 bits, `from_seed` for ML-KEM's and ML-DSA's
   seeds), reads and writes them raw (`from_public`, `from_private`, `public_bytes`, `private_bytes`,
   `seed`), as DER and as PEM (SPKI for public keys, PKCS #8 for private ones, through a memory `BIO`
-  that copies), signs and verifies by a `Scheme` (ECDSA in DER, RSA's PKCS #1 v1.5 and PSS, ML-DSA),
-  and encapsulates and decapsulates. `ecdsa_der` and `ecdsa_fixed` turn an ECDSA signature between
-  DER and r‖s. A `PKey` frees its key when dropped; a `RawPKey` is freed by its owner (`free`), so a
-  type that also compiles to WASM, where no C runs, can hold one.
+  that copies), signs and verifies by a `Scheme` (ECDSA in DER, RSA's PKCS #1 v1.5 and PSS, ML-DSA,
+  also under a context and of an external μ: `sign_with_context`, `sign_mu`), and encapsulates and
+  decapsulates. `ecdsa_der` and `ecdsa_fixed` turn an ECDSA signature between DER and r‖s. A `PKey`
+  frees its key when dropped; a `RawPKey` is freed by its owner (`free`), so a type that also
+  compiles to WASM, where no C runs, can hold one.
 - **Where it runs:** natively and on the MIR interpreter. C does not run as WASM.
 
 Its tests ([`tests/`](tests/src/lib.moddil)) check each function against published vectors, and

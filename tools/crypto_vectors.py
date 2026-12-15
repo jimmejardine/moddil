@@ -2,7 +2,7 @@
 mod's public-key API is checked against, from Project Wycheproof's test vectors at one pinned
 commit: ECDSA over P-256 and P-384 (r||s and DER signatures), RSA PKCS #1 v1.5 and PSS (2048
 bits, SHA-256) and PKCS #1 v1.5 signatures made (SHA-256, -384 and -512), ML-KEM-768 and
-ML-DSA-65. Their FIPS 203 and NIST ACVP groups are NIST's
+ML-DSA-65 (with contexts, and signing external mus). Their FIPS 203 and NIST ACVP groups are NIST's
 known answers: keys made from seeds.
 
 The files are downloaded from github.com/C2SP/wycheproof into `target/wycheproof/<commit>`, and
@@ -71,8 +71,10 @@ def load(src, name):
 
 
 def kind(t):
-    """What makes a case one of a kind: its result and its flags."""
-    return (t['result'], tuple(sorted(t.get('flags', []))))
+    """What makes a case one of a kind: its result, its flags, and for ML-DSA whether it gives a
+    message (or only its mu) and how long its context is: none, some, 255 bytes or more."""
+    ctx = len(t.get('ctx', '')) // 2
+    return (t['result'], tuple(sorted(t.get('flags', []))), 'msg' in t, min(ctx, 1) + (ctx >= 255))
 
 
 def capped(tests):
@@ -87,6 +89,16 @@ def capped(tests):
         seen.add(k)
         valid += t['result'] == 'valid'
         out.append(t)
+    return out
+
+
+def unseen(tests, seen):
+    """The cases of kinds not in `seen`, one of each; `seen` takes their kinds."""
+    out = []
+    for t in tests:
+        if kind(t) not in seen:
+            seen.add(kind(t))
+            out.append(t)
     return out
 
 
@@ -137,45 +149,40 @@ def ml_kem_decaps(doc):
 
 
 def ml_dsa_verify(doc):
-    """Each group its public key, then each case its message and signature; cases with a context,
-    which the API does not take, are left out."""
+    """Each group its public key, then each case its message, context and signature."""
     groups = []
     for g in doc['testGroups']:
-        tests = capped([t for t in g['tests'] if not t.get('ctx')])
+        tests = capped(g['tests'])
         if tests:
             groups.append((g['publicKey'], tests))
     kept = []
     seen = set()
     for pk, tests in groups:
-        tests = [t for t in tests if kind(t) not in seen]
-        seen.update(kind(t) for t in tests)
+        tests = unseen(tests, seen)
         if tests:
-            kept.append(';'.join([pk] + [case(t, 'msg', 'sig') for t in tests]))
+            kept.append(';'.join([pk] + [case(t, 'msg', 'ctx', 'sig') for t in tests]))
     return '/'.join(kept)
 
 
-def ml_dsa_sign(doc):
-    """Each group its seed and the public key it makes, then each case its message and signature.
-    Two of NIST's ACVP groups are kept for their keys alone (their signatures are of the internal
-    interface, which the API does not reach); so are cases signing a given mu, or with a context.
-    A seed of the wrong length has no key."""
+def ml_dsa_sign(doc, mu):
+    """Each group its seed and the public key it makes, then each case its message, context and
+    mu (its signature, deterministic, is not what the API makes, hedged, and the verify file has
+    the same), or with `mu`, the cases that give only a mu (FIPS 204's internal interface, NIST's
+    ACVP among them): their mu and signature. One case of each kind is kept, and the groups of the
+    cases kept; with the message cases, the groups whose seed is of the wrong length, which makes
+    no key."""
     out = []
     seen = set()
-    nist = 0
     for g in doc['testGroups']:
         seed = g['privateSeed']
-        if g['source']['name'].startswith('NIST'):
-            nist += 1
-            if nist <= 2:
-                out.append(seed + ':' + g['publicKey'])
-            continue
         if len(seed) != 64:
-            out.append(seed + ':')
+            if not mu:
+                out.append(seed + ':')
             continue
-        tests = [t for t in g['tests'] if not t.get('ctx') and 'mu' not in t and kind(t) not in seen]
-        seen.update(kind(t) for t in tests)
+        tests = unseen([t for t in g['tests'] if ('msg' not in t) == mu], seen)
+        fields = ('mu', 'sig') if mu else ('msg', 'ctx', 'mu')
         if tests:
-            out.append(';'.join([seed + ':' + g['publicKey']] + [case(t, 'msg', 'sig') for t in tests[:2]]))
+            out.append(';'.join([seed + ':' + g['publicKey']] + [case(t, *fields) for t in tests]))
     return '/'.join(out)
 
 
@@ -214,8 +221,9 @@ def generate(args):
         ('ML_KEM_KEYGEN', 'mlkem_768_keygen_seed_test.json', 'ML-KEM-768 keygen (FIPS 203): seed, ek, dk', ml_kem_keygen),
         ('ML_KEM_ENCAPS', 'mlkem_768_encaps_test.json', 'ML-KEM-768 encapsulation keys', ml_kem_encaps),
         ('ML_KEM_DECAPS', 'mlkem_768_semi_expanded_decaps_test.json', 'ML-KEM-768: dk, ciphertext, secret', ml_kem_decaps),
-        ('ML_DSA_VERIFY', 'mldsa_65_verify_test.json', 'ML-DSA-65: key, then message, signature', ml_dsa_verify),
-        ('ML_DSA_SIGN', 'mldsa_65_sign_seed_test.json', 'ML-DSA-65: seed and key, then message, signature', ml_dsa_sign),
+        ('ML_DSA_VERIFY', 'mldsa_65_verify_test.json', 'ML-DSA-65: key, then message, context, signature', ml_dsa_verify),
+        ('ML_DSA_SIGN', 'mldsa_65_sign_seed_test.json', 'ML-DSA-65: seed and key, then message, context, mu', lambda d: ml_dsa_sign(d, False)),
+        ('ML_DSA_SIGN_MU', 'mldsa_65_sign_seed_test.json', 'ML-DSA-65: seed and key, then mu, signature', lambda d: ml_dsa_sign(d, True)),
     ]
     lines = [
         f'//! Project Wycheproof\'s test vectors (github.com/C2SP/wycheproof, commit {COMMIT[:12]},',

@@ -259,6 +259,38 @@ test "ML-KEM-768: a public key whose coefficients are not reduced mod q is refus
     }) == AwsLcError::InvalidKey  // => true
 }
 
+test "ML-DSA-65: signatures under a context, and of an external μ" {
+    let key = PKey::new(RawPKey::generate(KeyKind::MlDsa65));
+    let public = PKey::new(RawPKey::from_spki_der(KeyKind::MlDsa65, key.to_spki_der().as_slice()) ?! "a key's SPKI is read");
+    let message = bytes("hello");
+    let context = bytes("context");
+    let ok = try {
+        let sig = key.sign_with_context(context.as_slice(), message.as_slice())?;
+        assert(public.verify_with_context(context.as_slice(), message.as_slice(), sig.as_slice()));
+        assert(!public.verify(Scheme::MlDsa, message.as_slice(), sig.as_slice()));
+        // An empty context is the default's.
+        let plain = key.sign_with_context(&[], message.as_slice())?;
+        assert(public.verify(Scheme::MlDsa, message.as_slice(), plain.as_slice()));
+        let mu: Vec<u8> = Vec::from_repeat(sig[0], 64);
+        let by_mu = key.sign_mu(mu.as_slice())?;
+        assert(public.verify_mu(mu.as_slice(), by_mu.as_slice()));
+        assert(!public.verify_mu(mu.as_slice(), sig.as_slice()));
+        public.sign_mu(mu.as_slice())?;
+        0
+    } catch {
+        e => if e == AwsLcError::WrongKind { 1 } else { 2 },
+    };
+    assert(ok == 1);
+    let long: Vec<u8> = Vec::from_repeat(message[0], 256);
+    assert(!public.verify_with_context(long.as_slice(), message.as_slice(), message.as_slice()));
+    refusal(try {
+        key.sign_with_context(long.as_slice(), message.as_slice())?;
+        None
+    } catch {
+        e => Some(e),
+    }) == AwsLcError::ContextLength  // => true
+}
+
 test "ML-DSA-65: a key from its seed signs, and its public key verifies" {
     let seed = unhex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
     let message = bytes("hello");

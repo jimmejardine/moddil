@@ -66,6 +66,8 @@ pub enum AwsLcError {
     WeakKey,
     /// A KEM ciphertext of a length the algorithm does not take.
     CiphertextLength,
+    /// An ML-DSA context longer than 255 bytes.
+    ContextLength,
 }
 
 /// A hash function aws-lc computes.

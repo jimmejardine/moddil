@@ -39,6 +39,8 @@ pub enum CryptoError {
     WeakKey,
     /// A KEM ciphertext of a length the algorithm does not take.
     CiphertextLength,
+    /// A signature context longer than the algorithm takes (ML-DSA's 255 bytes).
+    ContextLength,
     /// An algorithm the target does not have.
     Unsupported,
 }
@@ -53,6 +55,7 @@ pub(mod) fn error(e: AwsLcError) -> CryptoError {
         AwsLcError::WrongKind        => CryptoError::WrongKind,
         AwsLcError::WeakKey          => CryptoError::WeakKey,
         AwsLcError::CiphertextLength => CryptoError::CiphertextLength,
+        AwsLcError::ContextLength    => CryptoError::ContextLength,
     }
 }
 

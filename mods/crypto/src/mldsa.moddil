@@ -1,5 +1,6 @@
 //! ML-DSA-65 signatures (FIPS 204), thought to resist quantum computers: of the message itself,
-//! with an empty context, hedged (randomized) when signing. aws-lc's, natively and on the MIR
+//! with an empty context or one given, or of its external μ (the 64-byte representative FIPS 204
+//! signs, hashed elsewhere); hedged (randomized) when signing. aws-lc's, natively and on the MIR
 //! interpreter; not as WASM (`CryptoError::Unsupported`).
 
 use aws_lc::{KeyKind, Scheme};
@@ -71,6 +72,21 @@ impl MlDsa65SigningKey {
     pub fn sign(&self, message: &[u8]) -> Vec<u8> {
         self.key.sign(Scheme::MlDsa, message)
     }
+
+    /// Its signature of `message` under `context`, which binds the signature to a use (FIPS 204's
+    /// ctx): at most 255 bytes, refused if longer (`ContextLength`). An empty context is `sign`'s.
+    pub fn sign_with_context(&self, context: &[u8], message: &[u8]) -> Vec<u8> with fail(CryptoError) {
+        self.key.sign_with_context(context, message)?
+    }
+
+    /// Its signature of `mu`, the 64-byte representative of a message FIPS 204 signs (its external
+    /// μ: SHAKE256 over the hash of the public key, the context and the message), hashed elsewhere,
+    /// as by a client that keeps the message while this key signs. The signature is the message's.
+    pub fn sign_mu(&self, mu: &[u8]) -> Vec<u8>
+        requires mu.len() == 64
+    {
+        self.key.sign_mu(mu)
+    }
 }
 
 impl MlDsa65VerifyingKey {
@@ -107,5 +123,19 @@ impl MlDsa65VerifyingKey {
     /// Whether `sig` is this key's signature of `message`.
     pub fn verify(&self, message: &[u8], sig: &[u8]) -> bool {
         self.key.verify(Scheme::MlDsa, message, sig)
+    }
+
+    /// Whether `sig` is this key's signature of `message` under `context`; never for a context
+    /// longer than 255 bytes.
+    pub fn verify_with_context(&self, context: &[u8], message: &[u8], sig: &[u8]) -> bool {
+        self.key.verify_with_context(context, message, sig)
+    }
+
+    /// Whether `sig` is this key's signature of the message whose 64-byte representative is `mu`
+    /// (FIPS 204's external μ).
+    pub fn verify_mu(&self, mu: &[u8], sig: &[u8]) -> bool
+        requires mu.len() == 64
+    {
+        self.key.verify_mu(mu, sig)
     }
 }

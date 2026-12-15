@@ -4,7 +4,7 @@
 // test gives the tcIds of the cases that disagree: none.
 
 use crypto::{Curve, EcdsaVerifyingKey, MlDsa65SigningKey, MlDsa65VerifyingKey, MlKem768DecapsulationKey, MlKem768EncapsulationKey, RsaSigningKey, RsaVerifyingKey, Sha2};
-use mod::wycheproof::{ECDSA_P256, ECDSA_P256_DER, ECDSA_P384, ECDSA_P384_DER, ML_DSA_SIGN, ML_DSA_VERIFY, ML_KEM, ML_KEM_DECAPS, ML_KEM_ENCAPS, ML_KEM_KEYGEN, RSA_PKCS1, RSA_PSS, RSA_SIGN};
+use mod::wycheproof::{ECDSA_P256, ECDSA_P256_DER, ECDSA_P384, ECDSA_P384_DER, ML_DSA_SIGN, ML_DSA_SIGN_MU, ML_DSA_VERIFY, ML_KEM, ML_KEM_DECAPS, ML_KEM_ENCAPS, ML_KEM_KEYGEN, RSA_PKCS1, RSA_PSS, RSA_SIGN};
 
 /// A field: where it starts and ends in its constant.
 type Span = (int, int);
@@ -252,7 +252,8 @@ fn ml_kem() -> Vec<int> {
 }
 
 /// The tcIds of the ML-DSA cases that disagree, and the seeds (as tcId 0) whose keys do: keys from
-/// seeds and their public keys, and signatures checked.
+/// seeds and their public keys; signatures checked, of messages with and without contexts and of
+/// external mus; and signatures made of each, which the public keys take.
 fn ml_dsa() -> Vec<int> {
     let mut failed: Vec<int> = Vec::new();
     let data = ML_DSA_VERIFY;
@@ -263,48 +264,69 @@ fn ml_dsa() -> Vec<int> {
         let mut r = 1;
         while r < g.len() {
             let f = &g[r];
+            let message = hex(data, f[1]);
+            let context = hex(data, f[2]);
+            let sig = hex(data, f[3]);
             let got = match &key {
-                Some(k) => k.verify(hex(data, f[1]).as_slice(), hex(data, f[2]).as_slice()),
+                Some(k) => if context.is_empty() { k.verify(message.as_slice(), sig.as_slice()) } else { k.verify_with_context(context.as_slice(), message.as_slice(), sig.as_slice()) },
                 None    => false,
             };
-            if !agrees(data, f[3], got) {
+            if !agrees(data, f[4], got) {
                 failed.push(number(data, f[0]));
             }
             r += 1;
         }
     }
-    let data = ML_DSA_SIGN;
-    for g in table(data) {
-        let public = hex(data, g[0][1]);
-        let key = try { Some(MlDsa65SigningKey::from_seed(&Secret::new(hex(data, g[0][0])))?) } catch {
-            _ => None,
-        };
-        // A seed of the wrong length has no key; any other makes the key given.
-        let made = match &key {
-            Some(k) => k.verifying_key().to_bytes() == public,
-            None    => public.is_empty(),
-        };
-        if !made {
-            failed.push(0);
-        }
-        let mut r = 1;
-        while r < g.len() {
-            let f = &g[r];
-            let message = hex(data, f[1]);
-            let got = match &key {
-                Some(k) => {
-                    let public = k.verifying_key();
-                    public.verify(message.as_slice(), hex(data, f[2]).as_slice()) && public.verify(message.as_slice(), k.sign(message.as_slice()).as_slice())
-                }
-                None => false,
+    for (data, mu_only) in [(ML_DSA_SIGN, false), (ML_DSA_SIGN_MU, true)] {
+        for g in table(data) {
+            let public = hex(data, g[0][1]);
+            let key = try { Some(MlDsa65SigningKey::from_seed(&Secret::new(hex(data, g[0][0])))?) } catch {
+                _ => None,
             };
-            if !agrees(data, f[3], got) {
-                failed.push(number(data, f[0]));
+            // A seed of the wrong length has no key; any other makes the key given.
+            let made = match &key {
+                Some(k) => k.verifying_key().to_bytes() == public,
+                None    => public.is_empty(),
+            };
+            if !made {
+                failed.push(0);
             }
-            r += 1;
+            let mut r = 1;
+            while r < g.len() {
+                let f = &g[r];
+                let result = f[f.len() - 1];
+                let got = match &key {
+                    Some(k) => if mu_only { signs_mu(k, hex(data, f[1]).as_slice(), hex(data, f[2]).as_slice()) } else { signs(k, hex(data, f[1]).as_slice(), hex(data, f[2]).as_slice(), hex(data, f[3]).as_slice()) },
+                    None    => false,
+                };
+                if !agrees(data, result, got) {
+                    failed.push(number(data, f[0]));
+                }
+                r += 1;
+            }
         }
     }
     failed
+}
+
+/// Whether `key` makes a signature of `message` under `context` that its public key takes; and
+/// given the message's external μ `mu`, whether that key takes the signature as one of `mu`, and
+/// the signature `key` makes of `mu` as the message's.
+fn signs(key: &MlDsa65SigningKey, message: &[u8], context: &[u8], mu: &[u8]) -> bool {
+    let public = key.verifying_key();
+    let mine = try { key.sign_with_context(context, message)? } catch {
+        _ => return false,
+    };
+    let plain = !context.is_empty() || public.verify(message, key.sign(message).as_slice());
+    let by_mu = mu.is_empty() || (public.verify_mu(mu, mine.as_slice()) && public.verify_with_context(context, message, key.sign_mu(mu).as_slice()));
+    plain && by_mu && public.verify_with_context(context, message, mine.as_slice())
+}
+
+/// Whether `key`'s public key takes `sig` as the signature of external μ `mu`, and the signature
+/// `key` makes of it.
+fn signs_mu(key: &MlDsa65SigningKey, mu: &[u8], sig: &[u8]) -> bool {
+    let public = key.verifying_key();
+    public.verify_mu(mu, sig) && public.verify_mu(mu, key.sign_mu(mu).as_slice()) && !public.verify_mu(mu, &sig[1..])
 }
 
 test "Wycheproof's ML-KEM-768 and NIST's keys from seeds, where aws-lc runs" {

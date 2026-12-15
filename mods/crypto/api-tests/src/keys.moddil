@@ -315,6 +315,32 @@ test "ML-DSA-65 signs and verifies where aws-lc runs" {
         e => e == CryptoError::WrongKind,
     };
     assert(ok);
+    // A context binds a signature to it; one of 255 bytes is the longest.
+    let context = bytes("moddil example");
+    let longest: Vec<u8> = Vec::from_repeat(message[0], 255);
+    let ok = try {
+        let sig = key.sign_with_context(context.as_slice(), message.as_slice())?;
+        assert(public.verify_with_context(context.as_slice(), message.as_slice(), sig.as_slice()));
+        assert(!public.verify(message.as_slice(), sig.as_slice()));
+        assert(!public.verify_with_context(bytes("other").as_slice(), message.as_slice(), sig.as_slice()));
+        let long = key.sign_with_context(longest.as_slice(), message.as_slice())?;
+        assert(public.verify_with_context(longest.as_slice(), message.as_slice(), long.as_slice()));
+        let mut longer = longest.clone();
+        longer.push(0);
+        assert(!public.verify_with_context(longer.as_slice(), message.as_slice(), long.as_slice()));
+        key.sign_with_context(longer.as_slice(), message.as_slice())?;
+        false
+    } catch {
+        e => e == CryptoError::ContextLength,
+    };
+    assert(ok);
+    // A signature of a 64-byte μ checks as one of it.
+    let mu: Vec<u8> = Vec::from_repeat(message[1], 64);
+    let sig = key.sign_mu(mu.as_slice());
+    assert(sig.len() == 3309 && public.verify_mu(mu.as_slice(), sig.as_slice()));
+    let mut other = mu.clone();
+    other[0] = other[0] ^ 1;
+    assert(!public.verify_mu(other.as_slice(), sig.as_slice()));
 }
 
 /// A copy of `b`.

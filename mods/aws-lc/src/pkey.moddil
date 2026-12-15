@@ -1,8 +1,8 @@
 //! Public-key cryptography over aws-lc's `EVP_PKEY`: ECDSA over P-256 and P-384, RSA (PKCS #1 v1.5
-//! and PSS), ML-KEM-768 (FIPS 203) and ML-DSA-65 (FIPS 204). Keys are made, read and
-//! written: raw, DER and PEM (SPKI for public keys, PKCS #8 for private ones); signatures are made
-//! and checked; secrets are encapsulated. A key is a `PKey`, freed when dropped, or a `RawPKey`,
-//! which its owner frees.
+//! and PSS), ML-KEM-768 (FIPS 203) and ML-DSA-65 (FIPS 204). Keys are made, read and written: raw,
+//! DER and PEM (SPKI for public keys, PKCS #8 for private ones); signatures are made and checked
+//! (ML-DSA's under a context too, or of an external μ); secrets are encapsulated. A key is a
+//! `PKey`, freed when dropped, or a `RawPKey`, which its owner frees.
 //!
 //! DER and PEM cross through a memory `BIO` that `BIO_write` fills: it copies, so aws-lc never
 //! keeps a pointer into a Moddil buffer (on the MIR interpreter one is C's only for the call).
@@ -68,6 +68,11 @@ extern "C" {
     fn EVP_PKEY_assign_EC_KEY(key: *mut EvpPkey, ec: *mut EcKey) -> i32;
     fn EVP_PKEY_encapsulate(ctx: *mut EvpPkeyCtx, ciphertext: *mut u8, ciphertext_len: *mut usize, secret: *mut u8, secret_len: *mut usize) -> i32;
     fn EVP_PKEY_decapsulate(ctx: *mut EvpPkeyCtx, secret: *mut u8, secret_len: *mut usize, ciphertext: *const u8, ciphertext_len: usize) -> i32;
+    fn EVP_PKEY_sign_init(ctx: *mut EvpPkeyCtx) -> i32;
+    fn EVP_PKEY_sign(ctx: *mut EvpPkeyCtx, sig: *mut u8, sig_len: *mut usize, digest: *const u8, digest_len: usize) -> i32;
+    fn EVP_PKEY_verify_init(ctx: *mut EvpPkeyCtx) -> i32;
+    fn EVP_PKEY_verify(ctx: *mut EvpPkeyCtx, sig: *const u8, sig_len: usize, digest: *const u8, digest_len: usize) -> i32;
+    fn EVP_PKEY_CTX_set1_signature_context_string(ctx: *mut EvpPkeyCtx, context: *const u8, len: usize) -> i32;
     fn EVP_MD_CTX_new() -> *mut EvpMdCtx;
     fn EVP_MD_CTX_free(ctx: *mut EvpMdCtx);
     fn EVP_DigestSignInit(ctx: *mut EvpMdCtx, pctx: *mut *mut EvpPkeyCtx, md: *const EvpMd, engine: *const (), key: *mut EvpPkey) -> i32;
@@ -220,7 +225,8 @@ pub enum Scheme {
     /// RSA with PSS padding (RFC 8017, RSASSA-PSS): MGF1 by the same digest, a salt as long as
     /// the hash.
     RsaPss(Digest),
-    /// ML-DSA over the message itself, with an empty context.
+    /// ML-DSA over the message itself (FIPS 204's ML-DSA.Sign, not HashML-DSA), with an empty
+    /// context unless one is given (`sign_with_context`, `verify_with_context`).
     MlDsa,
 }
 
@@ -248,13 +254,15 @@ impl Scheme {
         }
     }
 
-    /// Sets up `pctx`, the signing or verifying operation, for RSA's padding.
-    fn set_up(self, pctx: *mut EvpPkeyCtx) {
-        let ok = unsafe("pctx is the operation EVP_Digest*Init just set up") {
+    /// Sets up `pctx`, the signing or verifying operation, for RSA's padding, or ML-DSA's
+    /// `context` (empty unless one is given; aws-lc copies it).
+    fn set_up(self, pctx: *mut EvpPkeyCtx, context: &[u8]) {
+        let ok = unsafe("pctx is the operation EVP_Digest*Init just set up; context is as long as given") {
             match self {
                 Scheme::RsaPkcs1(_) => EVP_PKEY_CTX_set_rsa_padding(pctx, RSA_PKCS1_PADDING) == 1,
                 Scheme::RsaPss(d)   => EVP_PKEY_CTX_set_rsa_padding(pctx, RSA_PKCS1_PSS_PADDING) == 1 && EVP_PKEY_CTX_set_rsa_pss_saltlen(pctx, RSA_PSS_SALTLEN_DIGEST) == 1 && EVP_PKEY_CTX_set_rsa_mgf1_md(pctx, md(d)) == 1,
-                _                   => true,
+                Scheme::MlDsa       => context.is_empty() || EVP_PKEY_CTX_set1_signature_context_string(pctx, core::ffi::ptr_of(context), size(context.len())) == 1,
+                Scheme::Ecdsa(_)    => true,
             }
         };
         assert(ok);
@@ -606,6 +614,72 @@ impl RawPKey {
     pub fn sign(&self, scheme: Scheme, message: &[u8]) -> Vec<u8> with fail(AwsLcError)
         requires scheme.fits(self.kind)
     {
+        self.digest_sign(scheme, &[], message)?
+    }
+
+    /// The ML-DSA signature of `message` by this private key under `context` (FIPS 204's ctx, which
+    /// binds a signature to a use): at most 255 bytes, refused if longer (`ContextLength`).
+    pub fn sign_with_context(&self, context: &[u8], message: &[u8]) -> Vec<u8> with fail(AwsLcError)
+        requires self.kind == KeyKind::MlDsa65
+    {
+        if context.len() > 255 {
+            fail(AwsLcError::ContextLength);
+        }
+        self.digest_sign(Scheme::MlDsa, context, message)?
+    }
+
+    /// The ML-DSA signature by this private key of `mu`, the 64-byte representative of a message
+    /// FIPS 204 signs (its external μ: SHAKE256 of the public key's hash, the context and the
+    /// message), made elsewhere. Refused for a public key.
+    pub fn sign_mu(&self, mu: &[u8]) -> Vec<u8> with fail(AwsLcError)
+        requires self.kind == KeyKind::MlDsa65 && mu.len() == 64
+    {
+        let ctx = self.pkey_ctx();
+        let max = unsafe("reads the key") {
+            EVP_PKEY_size(self.key)
+        };
+        let mut sig = zeros(max);
+        let mut n = size(max);
+        let ok = unsafe("ctx is this key's, and nothing uses it after; sig is n long, mu 64") {
+            let ok = EVP_PKEY_sign_init(ctx) == 1 && EVP_PKEY_sign(ctx, &mut sig[0], &mut n, core::ffi::ptr_of(mu), size(64)) == 1;
+            EVP_PKEY_CTX_free(ctx);
+            ok
+        };
+        if !ok {
+            clear_errors();
+            fail(AwsLcError::WrongKind);
+        }
+        sig.truncate(count(n));
+        sig
+    }
+
+    /// Whether `sig` is this ML-DSA key's signature of `message` under `context`; never for a
+    /// context longer than 255 bytes.
+    pub fn verify_with_context(&self, context: &[u8], message: &[u8], sig: &[u8]) -> bool
+        requires self.kind == KeyKind::MlDsa65
+    {
+        context.len() <= 255 && self.digest_verify(Scheme::MlDsa, context, message, sig)
+    }
+
+    /// Whether `sig` is this ML-DSA key's signature of the message whose 64-byte representative is
+    /// `mu` (FIPS 204's external μ).
+    pub fn verify_mu(&self, mu: &[u8], sig: &[u8]) -> bool
+        requires self.kind == KeyKind::MlDsa65 && mu.len() == 64
+    {
+        let ctx = self.pkey_ctx();
+        let ok = unsafe("ctx is this key's, and nothing uses it after; sig is as long as given, mu 64") {
+            let ok = EVP_PKEY_verify_init(ctx) == 1 && EVP_PKEY_verify(ctx, core::ffi::ptr_of(sig), size(sig.len()), core::ffi::ptr_of(mu), size(64)) == 1;
+            EVP_PKEY_CTX_free(ctx);
+            ok
+        };
+        if !ok {
+            clear_errors();
+        }
+        ok
+    }
+
+    /// The signature of `message` made as `scheme` says, under ML-DSA's `context`.
+    fn digest_sign(&self, scheme: Scheme, context: &[u8], message: &[u8]) -> Vec<u8> with fail(AwsLcError) {
         let ctx = md_ctx();
         let mut pctx: *mut EvpPkeyCtx = core::ptr::null_mut();
         let ok = unsafe("ctx is fresh; the key is this handle's") {
@@ -616,7 +690,7 @@ impl RawPKey {
             clear_errors();
             fail(AwsLcError::WrongKind);
         }
-        scheme.set_up(pctx);
+        scheme.set_up(pctx, context);
         let max = unsafe("reads the key") {
             EVP_PKEY_size(self.key)
         };
@@ -638,13 +712,19 @@ impl RawPKey {
     pub fn verify(&self, scheme: Scheme, message: &[u8], sig: &[u8]) -> bool
         requires scheme.fits(self.kind)
     {
+        self.digest_verify(scheme, &[], message, sig)
+    }
+
+    /// Whether `sig` is this key's signature of `message`, checked as `scheme` says, under ML-DSA's
+    /// `context`.
+    fn digest_verify(&self, scheme: Scheme, context: &[u8], message: &[u8], sig: &[u8]) -> bool {
         let ctx = md_ctx();
         let mut pctx: *mut EvpPkeyCtx = core::ptr::null_mut();
         let ok = unsafe("ctx is fresh; the key is this handle's") {
             EVP_DigestVerifyInit(ctx, &mut pctx, scheme.md(), core::ptr::null(), self.key)
         };
         assert(ok == 1);
-        scheme.set_up(pctx);
+        scheme.set_up(pctx, context);
         let ok = unsafe("sig and message are as long as given") {
             EVP_DigestVerify(ctx, core::ffi::ptr_of(sig), size(sig.len()), core::ffi::ptr_of(message), size(message.len()))
         };
