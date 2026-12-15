@@ -1,0 +1,263 @@
+// aws-lc's keys: ECDSA against RFC 6979's P-256 key and signature, RSA against Wycheproof's
+// 2048-bit key, ML-KEM and ML-DSA made from their seeds; each key written as raw, DER and PEM and
+// read back, and what is refused.
+
+use aws_lc::{AwsLcError, Curve, Digest, KeyKind, PKey, RawPKey, Scheme, ecdsa_der, ecdsa_fixed};
+use vectors::{bytes, check, hex, unhex};
+
+const P256: KeyKind = KeyKind::Ec(Curve::P256);
+
+/// RFC 6979's P-256 key (A.2.5): its scalar, and its point.
+const SCALAR: &str = "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721";
+const POINT: &str = "0460fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299";
+
+/// Wycheproof's 2048-bit RSA key (`rsa_signature_2048_sha256_test.json`) as SPKI DER.
+const RSA_SPKI: &str = "30820122300d06092a864886f70d01010105000382010f003082010a0282010100a2b451a07d0aa5f96e455671513550514a8a5b462ebef717094fa1fee82224e637f9746d3f7cafd31878d80325b6ef5a1700f65903b469429e89d6eac8845097b5ab393189db92512ed8a7711a1253facd20f79c15e8247f3d3e42e46e48c98e254a2fe9765313a03eff8f17e1a029397a1fa26a8dce26f490ed81299615d9814c22da610428e09c7d9658594266f5c021d0fceca08d945a12be82de4d1ece6b4c03145b5d3495d4ed5411eb878daf05fd7afc3e09ada0f1126422f590975a1969816f48698bcbba1b4d9cae79d460d8f9f85e7975005d9bc22c4e5ac0f7c1a45d12569a62807d3b9a02e5a530e773066f453d1f5b4c2e9cf7820283f742b9d50203010001";
+
+/// A 1024-bit RSA key as SPKI DER.
+const RSA_1024_SPKI: &str = "30819f300d06092a864886f70d010101050003818d0030818902818100c27031c4cb3f555fb05425083f2e0f6e9e91fc86e1212db533db03401c718dbf617debdb0e937e3589f39a3b760d8c406bcf9daca2822ac9ee9e47d2a1ed1063b30d8e6c0fb0b763d1f65120643c53adc07c469d40415a5066c57c14d6dad21deaded84767b98d1444f81c6899ce53683cb88625e7dd17b811611310ac6d4f930203010001";
+
+/// The error `f` failed with, if it did.
+fn refusal(r: Option<AwsLcError>) -> AwsLcError {
+    r ?! "it is refused"
+}
+
+test "ECDSA P-256: RFC 6979's key, and its signature of `sample`" {
+    let key = try { PKey::new(RawPKey::from_private(P256, unhex(SCALAR).as_slice())?) } catch {
+        _ => PKey::new(RawPKey::generate(P256)),
+    };
+    check(key.public_bytes(), POINT);
+    let rs = unhex("efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8");
+    let der = ecdsa_der(Curve::P256, rs.as_slice());
+    assert(key.verify(Scheme::Ecdsa(Digest::Sha256), bytes("sample").as_slice(), der.as_slice()));
+    assert(!key.verify(Scheme::Ecdsa(Digest::Sha256), bytes("sample!").as_slice(), der.as_slice()));
+    assert(ecdsa_fixed(Curve::P256, der.as_slice()) == Some(rs));
+    // The public key alone verifies too.
+    let public = try { PKey::new(RawPKey::from_public(P256, unhex(POINT).as_slice())?) } catch {
+        _ => PKey::new(RawPKey::generate(P256)),
+    };
+    public.verify(Scheme::Ecdsa(Digest::Sha256), bytes("sample").as_slice(), der.as_slice())  // => true
+}
+
+test "ECDSA P-384 signs and verifies, in DER and as r and s" {
+    let key = PKey::new(RawPKey::generate(KeyKind::Ec(Curve::P384)));
+    let message = bytes("attack at dawn");
+    let sig = try { key.sign(Scheme::Ecdsa(Digest::Sha384), message.as_slice())? } catch {
+        _ => Vec::new(),
+    };
+    assert(key.verify(Scheme::Ecdsa(Digest::Sha384), message.as_slice(), sig.as_slice()));
+    let fixed = ecdsa_fixed(Curve::P384, sig.as_slice()) ?! "aws-lc's signature is DER";
+    assert(fixed.len() == 96);
+    assert(ecdsa_der(Curve::P384, fixed.as_slice()) == sig);
+    assert(ecdsa_fixed(Curve::P384, bytes("not DER").as_slice()) == None);
+    // A public key cannot sign.
+    let public = try { PKey::new(RawPKey::from_public(KeyKind::Ec(Curve::P384), key.public_bytes().as_slice())?) } catch {
+        _ => PKey::new(RawPKey::generate(P256)),
+    };
+    refusal(try {
+        public.sign(Scheme::Ecdsa(Digest::Sha384), message.as_slice())?;
+        None
+    } catch {
+        e => Some(e),
+    }) == AwsLcError::WrongKind  // => true
+}
+
+test "an EC key as DER and PEM, and back" {
+    let key = PKey::new(RawPKey::generate(P256));
+    let point = key.public_bytes();
+    let back = try {
+        let der = key.to_pkcs8_der()?;
+        let pem = key.to_pkcs8_pem()?;
+        assert(pem.as_str().starts_with("-----BEGIN PRIVATE KEY-----\n"));
+        let a = PKey::new(RawPKey::from_pkcs8_der(P256, der.as_slice())?);
+        let b = PKey::new(RawPKey::from_pkcs8_pem(P256, pem.as_str())?);
+        assert(a.private_bytes()? == key.private_bytes()?);
+        assert(b.public_bytes() == point);
+        let spki = PKey::new(RawPKey::from_spki_der(P256, key.to_spki_der().as_slice())?);
+        let spem = key.to_spki_pem();
+        assert(spem.as_str().starts_with("-----BEGIN PUBLIC KEY-----\n"));
+        let c = PKey::new(RawPKey::from_spki_pem(P256, spem.as_str())?);
+        assert(c.public_bytes() == point);
+        spki.public_bytes()
+    } catch {
+        _ => Vec::new(),
+    };
+    assert(back == point);
+    // A public key has no private half to write.
+    let public = try { PKey::new(RawPKey::from_spki_der(P256, key.to_spki_der().as_slice())?) } catch {
+        _ => PKey::new(RawPKey::generate(P256)),
+    };
+    refusal(try {
+        public.to_pkcs8_der()?;
+        None
+    } catch {
+        e => Some(e),
+    }) == AwsLcError::WrongKind  // => true
+}
+
+test "keys that are refused" {
+    let point = unhex(POINT);
+    let spki = PKey::new(RawPKey::generate(P256)).to_spki_der();
+    let wrong_curve = refusal(try {
+        RawPKey::from_spki_der(KeyKind::Ec(Curve::P384), spki.as_slice())?;
+        None
+    } catch {
+        e => Some(e),
+    });
+    assert(wrong_curve == AwsLcError::WrongKind);
+    let mut longer = spki.clone();
+    longer.push(0);
+    let trailing = refusal(try {
+        RawPKey::from_spki_der(P256, longer.as_slice())?;
+        None
+    } catch {
+        e => Some(e),
+    });
+    assert(trailing == AwsLcError::InvalidKey);
+    // A point off the curve, a scalar of zero, and one of the wrong length.
+    let mut off = point.clone();
+    off[64] = off[64] ^ 1;
+    let off_curve = refusal(try {
+        RawPKey::from_public(P256, off.as_slice())?;
+        None
+    } catch {
+        e => Some(e),
+    });
+    assert(off_curve == AwsLcError::InvalidKey);
+    let zero = refusal(try {
+        RawPKey::from_private(P256, unhex("0000000000000000000000000000000000000000000000000000000000000000").as_slice())?;
+        None
+    } catch {
+        e => Some(e),
+    });
+    assert(zero == AwsLcError::InvalidKey);
+    let short = refusal(try {
+        RawPKey::from_private(P256, unhex("01").as_slice())?;
+        None
+    } catch {
+        e => Some(e),
+    });
+    assert(short == AwsLcError::KeyLength);
+    refusal(try {
+        RawPKey::from_spki_pem(P256, "not PEM")?;
+        None
+    } catch {
+        e => Some(e),
+    }) == AwsLcError::InvalidKey  // => true
+}
+
+test "RSA: Wycheproof's 2048-bit key verifies PKCS #1 v1.5 and PSS; 1024 bits are refused" {
+    let key = try { PKey::new(RawPKey::from_spki_der(KeyKind::Rsa, unhex(RSA_SPKI).as_slice())?) } catch {
+        _ => PKey::new(RawPKey::generate(P256)),
+    };
+    assert(key.bits() == 2048);
+    let pkcs1 = unhex("840f5dac53106dd1f9c57219224cf51289290c42f20466875ba8e830ac5690e541536fcc8ab03b731f82bf66d83f194e7e180b3963ec7a2f3f7904a7ce49aed47da4d4b79421eaf937d301b3e696169297b797c32c076a12be4de0b58e003c5123051a84a10c62f8dac2f42a8640008eb3c7cccd6760ff5b51b689763922582845f048fb8150e5a7a6ca2eccc7bdc85349ad5b26c52137a79fa3fe5c29ab5cd7615013219c1941b6708e9c3c23feff5febaf0c8ebca5750b54e3e6e99a3e876b396f27860b7f3ec4e9191703c6332d944f6f69751167680c79c4f6b57f1cc8755d24b6ec158ccdbacdb23107a33cb6b332516c13274d1f9dccc21dced869e486");
+    let pss = unhex("4f01e0c12b08625ecac89a69231906edf826380f37c959a96690d046316d68ffce9d5c471694fcebfc6b45534864689256e4fc81c78e583f675d0c94b449647451e81beff01a11a516d5e5ce3f1a910437cb8a3a5096b19fb15f4524a35b23d89cdba12cf5b71aac1047b28c562df7c5542c34ce23a182cf7e0e231934b17294799d44877a1d68ef1b8f073619b7618e6b7c22db20030d98cf591ffc3d4da5f58613ecd5ecfc3b40a1d02f40891ca43695cd4c088b05a8054c89c595a47e274816f35384226f74459ee63e25a1bfc03c360490552ec38343f8ace502f065303b00bc0ec320711b211fde92e57feb9013c3609342495ec0d7cabdec21e54acc38");
+    let empty: Vec<u8> = Vec::new();
+    assert(key.verify(Scheme::RsaPkcs1(Digest::Sha256), empty.as_slice(), pkcs1.as_slice()));
+    assert(!key.verify(Scheme::RsaPss(Digest::Sha256), empty.as_slice(), pkcs1.as_slice()));
+    assert(key.verify(Scheme::RsaPss(Digest::Sha256), empty.as_slice(), pss.as_slice()));
+    assert(!key.verify(Scheme::RsaPss(Digest::Sha256), bytes("x").as_slice(), pss.as_slice()));
+    check(key.to_spki_der(), RSA_SPKI);
+    let weak = refusal(try {
+        RawPKey::from_spki_der(KeyKind::Rsa, unhex(RSA_1024_SPKI).as_slice())?;
+        None
+    } catch {
+        e => Some(e),
+    });
+    assert(weak == AwsLcError::WeakKey);
+    refusal(try {
+        RawPKey::from_spki_der(P256, unhex(RSA_SPKI).as_slice())?;
+        None
+    } catch {
+        e => Some(e),
+    }) == AwsLcError::WrongKind  // => true
+}
+
+test "ML-KEM-768: a key from its seed encapsulates, and its private key decapsulates" {
+    let seed = unhex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f");
+    let out = try {
+        let key = PKey::new(RawPKey::from_seed(KeyKind::MlKem768, seed.as_slice())?);
+        let again = PKey::new(RawPKey::from_seed(KeyKind::MlKem768, seed.as_slice())?);
+        assert(key.public_bytes() == again.public_bytes());
+        assert(key.seed()? == seed);
+        let public = PKey::new(RawPKey::from_public(KeyKind::MlKem768, key.public_bytes().as_slice())?);
+        let (ciphertext, secret) = public.encapsulate();
+        assert(ciphertext.len() == 1088 && secret.len() == 32);
+        assert(key.decapsulate(ciphertext.as_slice())? == secret);
+        // The expanded private key, and PKCS #8, read back.
+        let raw = PKey::new(RawPKey::from_private(KeyKind::MlKem768, key.private_bytes()?.as_slice())?);
+        assert(raw.decapsulate(ciphertext.as_slice())? == secret);
+        assert(raw.public_bytes() == key.public_bytes());
+        let p8 = PKey::new(RawPKey::from_pkcs8_pem(KeyKind::MlKem768, key.to_pkcs8_pem()?.as_str())?);
+        assert(p8.decapsulate(ciphertext.as_slice())? == secret);
+        let spki = PKey::new(RawPKey::from_spki_der(KeyKind::MlKem768, key.to_spki_der().as_slice())?);
+        assert(spki.public_bytes() == key.public_bytes());
+        // A changed ciphertext gives another secret, not an error.
+        let mut changed = ciphertext.clone();
+        changed[0] = changed[0] ^ 1;
+        assert(key.decapsulate(changed.as_slice())? != secret);
+        key.decapsulate(unhex("00").as_slice())?;
+        0
+    } catch {
+        e => if e == AwsLcError::CiphertextLength { 1 } else { 2 },
+    };
+    out  // => 1
+}
+
+test "ML-KEM-768: a private key whose public half's hash is wrong is refused" {
+    let key = PKey::new(RawPKey::generate(KeyKind::MlKem768));
+    let mut dk = try { key.private_bytes()? } catch {
+        _ => Vec::new(),
+    };
+    // H(ek) is the 32 bytes after the public key.
+    dk[2336] = dk[2336] ^ 1;
+    refusal(try {
+        RawPKey::from_private(KeyKind::MlKem768, dk.as_slice())?;
+        None
+    } catch {
+        e => Some(e),
+    }) == AwsLcError::InvalidKey  // => true
+}
+
+test "ML-KEM-768: a public key whose coefficients are not reduced mod q is refused" {
+    // Every 12-bit coefficient 4095, past q = 3329.
+    let top: u8 = 255;
+    let ek: Vec<u8> = Vec::from_repeat(top, 1184);
+    refusal(try {
+        RawPKey::from_public(KeyKind::MlKem768, ek.as_slice())?;
+        None
+    } catch {
+        e => Some(e),
+    }) == AwsLcError::InvalidKey  // => true
+}
+
+test "ML-DSA-65: a key from its seed signs, and its public key verifies" {
+    let seed = unhex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
+    let message = bytes("hello");
+    let ok = try {
+        let key = PKey::new(RawPKey::from_seed(KeyKind::MlDsa65, seed.as_slice())?);
+        assert(key.seed()? == seed);
+        let sig = key.sign(Scheme::MlDsa, message.as_slice())?;
+        assert(sig.len() == 3309);
+        let public = PKey::new(RawPKey::from_public(KeyKind::MlDsa65, key.public_bytes().as_slice())?);
+        assert(public.verify(Scheme::MlDsa, message.as_slice(), sig.as_slice()));
+        assert(!public.verify(Scheme::MlDsa, bytes("hellO").as_slice(), sig.as_slice()));
+        let p8 = PKey::new(RawPKey::from_pkcs8_der(KeyKind::MlDsa65, key.to_pkcs8_der()?.as_slice())?);
+        assert(p8.public_bytes() == key.public_bytes());
+        let expanded = PKey::new(RawPKey::from_private(KeyKind::MlDsa65, key.private_bytes()?.as_slice())?);
+        assert(expanded.public_bytes() == key.public_bytes());
+        let sig2 = expanded.sign(Scheme::MlDsa, message.as_slice())?;
+        public.verify(Scheme::MlDsa, message.as_slice(), sig2.as_slice())
+    } catch {
+        _ => false,
+    };
+    assert(ok);
+    let spki = PKey::new(RawPKey::generate(KeyKind::MlDsa65)).to_spki_pem();
+    let back = try { PKey::new(RawPKey::from_spki_pem(KeyKind::MlDsa65, spki.as_str())?).kind() } catch {
+        _ => KeyKind::Rsa,
+    };
+    hex(PKey::new(RawPKey::from_seed(KeyKind::MlDsa65, seed.as_slice()) ?! "a seed of 32 bytes is a key").public_bytes().as_slice()).len()  // => 3904
+    ;
+    back == KeyKind::MlDsa65  // => true
+}

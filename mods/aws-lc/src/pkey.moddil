@@ -1,0 +1,995 @@
+//! Public-key cryptography over aws-lc's `EVP_PKEY`: ECDSA over P-256 and P-384, RSA's public
+//! keys (to verify), ML-KEM-768 (FIPS 203) and ML-DSA-65 (FIPS 204). Keys are made, read and
+//! written: raw, DER and PEM (SPKI for public keys, PKCS #8 for private ones); signatures are made
+//! and checked; secrets are encapsulated. A key is a `PKey`, freed when dropped, or a `RawPKey`,
+//! which its owner frees.
+//!
+//! DER and PEM cross through a memory `BIO` that `BIO_write` fills: it copies, so aws-lc never
+//! keeps a pointer into a Moddil buffer (on the MIR interpreter one is C's only for the call).
+
+use mod::{AwsLcError, Digest, EvpMd, count, md, size, zeros};
+use mod::hash::EvpMdCtx;
+
+/// aws-lc's `EVP_PKEY`: a key, behind a pointer aws-lc gives.
+pub struct EvpPkey {}
+
+/// aws-lc's `EVP_PKEY_CTX`: an operation on a key in progress.
+struct EvpPkeyCtx {}
+
+/// aws-lc's `EC_KEY`, `EC_GROUP` and `EC_POINT`: an elliptic-curve key, its curve and a point.
+struct EcKey {}
+
+struct EcGroup {}
+
+struct EcPoint {}
+
+/// aws-lc's `BIGNUM`: an integer of any size.
+struct Bignum {}
+
+/// aws-lc's `ECDSA_SIG`: a signature's two integers, r and s.
+struct EcdsaSig {}
+
+/// aws-lc's `BIO` and its `BIO_METHOD`: a stream, here one in memory.
+struct Bio {}
+
+struct BioMethod {}
+
+/// aws-lc's `PKCS8_PRIV_KEY_INFO`: a parsed PKCS #8 private key.
+struct Pkcs8 {}
+
+extern "C" {
+    fn EVP_PKEY_new() -> *mut EvpPkey;
+    fn EVP_PKEY_free(key: *mut EvpPkey);
+    fn EVP_PKEY_id(key: *const EvpPkey) -> i32;
+    fn EVP_PKEY_bits(key: *const EvpPkey) -> i32;
+    fn EVP_PKEY_size(key: *const EvpPkey) -> i32;
+    fn EVP_PKEY_kem_get_type(key: *const EvpPkey) -> i32;
+    fn EVP_PKEY_pqdsa_get_type(key: *const EvpPkey) -> i32;
+    fn EVP_PKEY_CTX_new(key: *mut EvpPkey, engine: *const ()) -> *mut EvpPkeyCtx;
+    fn EVP_PKEY_CTX_new_id(id: i32, engine: *const ()) -> *mut EvpPkeyCtx;
+    fn EVP_PKEY_CTX_free(ctx: *mut EvpPkeyCtx);
+    fn EVP_PKEY_keygen_init(ctx: *mut EvpPkeyCtx) -> i32;
+    fn EVP_PKEY_keygen(ctx: *mut EvpPkeyCtx, out: *mut *mut EvpPkey) -> i32;
+    fn EVP_PKEY_keygen_deterministic(ctx: *mut EvpPkeyCtx, out: *mut *mut EvpPkey, seed: *const u8, seed_len: *mut usize) -> i32;
+    fn EVP_PKEY_CTX_set_ec_paramgen_curve_nid(ctx: *mut EvpPkeyCtx, nid: i32) -> i32;
+    fn EVP_PKEY_CTX_kem_set_params(ctx: *mut EvpPkeyCtx, nid: i32) -> i32;
+    fn EVP_PKEY_CTX_pqdsa_set_params(ctx: *mut EvpPkeyCtx, nid: i32) -> i32;
+    fn EVP_PKEY_kem_new_raw_public_key(nid: i32, key: *const u8, len: usize) -> *mut EvpPkey;
+    fn EVP_PKEY_kem_new_raw_key(nid: i32, public: *const u8, public_len: usize, secret: *const u8, secret_len: usize) -> *mut EvpPkey;
+    fn EVP_PKEY_kem_check_key(key: *mut EvpPkey) -> i32;
+    fn EVP_PKEY_public_check(ctx: *mut EvpPkeyCtx) -> i32;
+    fn EVP_PKEY_pqdsa_new_raw_public_key(nid: i32, key: *const u8, len: usize) -> *mut EvpPkey;
+    fn EVP_PKEY_pqdsa_new_raw_private_key(nid: i32, key: *const u8, len: usize) -> *mut EvpPkey;
+    fn EVP_PKEY_get_raw_public_key(key: *const EvpPkey, out: *mut u8, len: *mut usize) -> i32;
+    fn EVP_PKEY_get_raw_private_key(key: *const EvpPkey, out: *mut u8, len: *mut usize) -> i32;
+    fn EVP_PKEY_get_private_seed(key: *const EvpPkey, out: *mut u8, len: *mut usize) -> i32;
+    fn EVP_PKEY_get0_EC_KEY(key: *const EvpPkey) -> *mut EcKey;
+    fn EVP_PKEY_assign_EC_KEY(key: *mut EvpPkey, ec: *mut EcKey) -> i32;
+    fn EVP_PKEY_encapsulate(ctx: *mut EvpPkeyCtx, ciphertext: *mut u8, ciphertext_len: *mut usize, secret: *mut u8, secret_len: *mut usize) -> i32;
+    fn EVP_PKEY_decapsulate(ctx: *mut EvpPkeyCtx, secret: *mut u8, secret_len: *mut usize, ciphertext: *const u8, ciphertext_len: usize) -> i32;
+    fn EVP_MD_CTX_new() -> *mut EvpMdCtx;
+    fn EVP_MD_CTX_free(ctx: *mut EvpMdCtx);
+    fn EVP_DigestSignInit(ctx: *mut EvpMdCtx, pctx: *mut *mut EvpPkeyCtx, md: *const EvpMd, engine: *const (), key: *mut EvpPkey) -> i32;
+    fn EVP_DigestSign(ctx: *mut EvpMdCtx, sig: *mut u8, sig_len: *mut usize, data: *const u8, len: usize) -> i32;
+    fn EVP_DigestVerifyInit(ctx: *mut EvpMdCtx, pctx: *mut *mut EvpPkeyCtx, md: *const EvpMd, engine: *const (), key: *mut EvpPkey) -> i32;
+    fn EVP_DigestVerify(ctx: *mut EvpMdCtx, sig: *const u8, sig_len: usize, data: *const u8, len: usize) -> i32;
+    fn EVP_PKEY_CTX_set_rsa_padding(ctx: *mut EvpPkeyCtx, padding: i32) -> i32;
+    fn EVP_PKEY_CTX_set_rsa_pss_saltlen(ctx: *mut EvpPkeyCtx, len: i32) -> i32;
+    fn EVP_PKEY_CTX_set_rsa_mgf1_md(ctx: *mut EvpPkeyCtx, md: *const EvpMd) -> i32;
+    fn EC_KEY_new_by_curve_name(nid: i32) -> *mut EcKey;
+    fn EC_KEY_free(ec: *mut EcKey);
+    fn EC_KEY_get0_group(ec: *const EcKey) -> *const EcGroup;
+    fn EC_KEY_get0_private_key(ec: *const EcKey) -> *const Bignum;
+    fn EC_KEY_set_private_key(ec: *mut EcKey, key: *const Bignum) -> i32;
+    fn EC_KEY_get0_public_key(ec: *const EcKey) -> *const EcPoint;
+    fn EC_KEY_set_public_key(ec: *mut EcKey, point: *const EcPoint) -> i32;
+    fn EC_GROUP_get_curve_name(curve: *const EcGroup) -> i32;
+    fn EC_POINT_new(curve: *const EcGroup) -> *mut EcPoint;
+    fn EC_POINT_free(point: *mut EcPoint);
+    fn EC_POINT_mul(curve: *const EcGroup, out: *mut EcPoint, n: *const Bignum, q: *const EcPoint, m: *const Bignum, ctx: *mut ()) -> i32;
+    fn EC_POINT_oct2point(curve: *const EcGroup, point: *mut EcPoint, buf: *const u8, len: usize, ctx: *mut ()) -> i32;
+    fn EC_POINT_point2oct(curve: *const EcGroup, point: *const EcPoint, form: i32, buf: *mut u8, len: usize, ctx: *mut ()) -> usize;
+    fn BN_bin2bn(bytes: *const u8, len: usize, out: *mut Bignum) -> *mut Bignum;
+    fn BN_bn2bin_padded(out: *mut u8, len: usize, n: *const Bignum) -> i32;
+    fn BN_free(n: *mut Bignum);
+    fn ECDSA_SIG_new() -> *mut EcdsaSig;
+    fn ECDSA_SIG_free(sig: *mut EcdsaSig);
+    fn ECDSA_SIG_get0_r(sig: *const EcdsaSig) -> *const Bignum;
+    fn ECDSA_SIG_get0_s(sig: *const EcdsaSig) -> *const Bignum;
+    fn ECDSA_SIG_set0(sig: *mut EcdsaSig, r: *mut Bignum, s: *mut Bignum) -> i32;
+    fn ECDSA_SIG_from_bytes(der: *const u8, len: usize) -> *mut EcdsaSig;
+    fn ECDSA_SIG_to_bytes(out: *mut *mut u8, out_len: *mut usize, sig: *const EcdsaSig) -> i32;
+    fn BIO_s_mem() -> *const BioMethod;
+    fn BIO_new(method: *const BioMethod) -> *mut Bio;
+    fn BIO_free(bio: *mut Bio) -> i32;
+    fn BIO_write(bio: *mut Bio, data: *const u8, len: i32) -> i32;
+    fn BIO_pending(bio: *const Bio) -> usize;
+    fn BIO_mem_contents(bio: *const Bio, out: *mut *const u8, len: *mut usize) -> i32;
+    fn d2i_PUBKEY_bio(bio: *mut Bio, out: *mut *mut EvpPkey) -> *mut EvpPkey;
+    fn i2d_PUBKEY_bio(bio: *mut Bio, key: *mut EvpPkey) -> i32;
+    fn d2i_PKCS8_PRIV_KEY_INFO_bio(bio: *mut Bio, out: *mut *mut Pkcs8) -> *mut Pkcs8;
+    fn i2d_PKCS8PrivateKeyInfo_bio(bio: *mut Bio, key: *mut EvpPkey) -> i32;
+    fn EVP_PKCS82PKEY(p8: *const Pkcs8) -> *mut EvpPkey;
+    fn PKCS8_PRIV_KEY_INFO_free(p8: *mut Pkcs8);
+    fn PEM_read_bio_PUBKEY(bio: *mut Bio, out: *mut *mut EvpPkey, cb: *const (), arg: *mut ()) -> *mut EvpPkey;
+    fn PEM_write_bio_PUBKEY(bio: *mut Bio, key: *mut EvpPkey) -> i32;
+    fn PEM_read_bio_PKCS8_PRIV_KEY_INFO(bio: *mut Bio, out: *mut *mut Pkcs8, cb: *const (), arg: *mut ()) -> *mut Pkcs8;
+    fn PEM_write_bio_PKCS8PrivateKey(bio: *mut Bio, key: *const EvpPkey, cipher: *const (), pass: *const u8, pass_len: i32, cb: *const (), arg: *mut ()) -> i32;
+    fn OPENSSL_free(p: *mut u8);
+    fn ERR_clear_error();
+}
+
+// aws-lc's numbers for key types, curves and parameter sets (`nid.h`), and RSA's paddings.
+const NID_RSA: i32 = 6;
+const NID_EC: i32 = 408;
+const NID_P256: i32 = 415;
+const NID_P384: i32 = 715;
+const NID_KEM: i32 = 970;
+const NID_ML_KEM_768: i32 = 989;
+const NID_PQDSA: i32 = 993;
+const NID_ML_DSA_65: i32 = 995;
+const RSA_PKCS1_PADDING: i32 = 1;
+const RSA_PKCS1_PSS_PADDING: i32 = 6;
+/// PSS's salt as long as the hash.
+const RSA_PSS_SALTLEN_DIGEST: i32 = -1;
+const POINT_CONVERSION_UNCOMPRESSED: i32 = 4;
+
+/// An elliptic curve of NIST's (FIPS 186-5) that ECDSA runs over.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Curve {
+    P256,
+    P384,
+}
+
+impl Curve {
+    /// The bytes of a scalar (a private key), and of each of a signature's r and s.
+    pub fn scalar_len(self) -> int {
+        match self {
+            Curve::P256 => 32,
+            Curve::P384 => 48,
+        }
+    }
+
+    /// The bytes of an uncompressed point (SEC 1): `04`, then x and y.
+    pub fn point_len(self) -> int {
+        1 + 2 * self.scalar_len()
+    }
+
+    fn nid(self) -> i32 {
+        match self {
+            Curve::P256 => NID_P256,
+            Curve::P384 => NID_P384,
+        }
+    }
+}
+
+/// What a key is: its algorithm, and its curve or parameter set.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum KeyKind {
+    /// An elliptic-curve key, which signs with ECDSA.
+    Ec(Curve),
+    /// An RSA key of 2048 bits or more; only public ones are read, to verify.
+    Rsa,
+    /// An ML-KEM-768 key, which encapsulates secrets (FIPS 203).
+    MlKem768,
+    /// An ML-DSA-65 key, which signs (FIPS 204).
+    MlDsa65,
+}
+
+impl KeyKind {
+    /// The bytes of its raw public key: the uncompressed point for EC; none for RSA.
+    pub fn public_len(self) -> int {
+        match self {
+            KeyKind::Ec(c)    => c.point_len(),
+            KeyKind::Rsa      => 0,
+            KeyKind::MlKem768 => 1184,
+            KeyKind::MlDsa65  => 1952,
+        }
+    }
+
+    /// The bytes of its raw private key: the scalar for EC, the expanded key for ML-KEM and
+    /// ML-DSA; none for RSA.
+    pub fn private_len(self) -> int {
+        match self {
+            KeyKind::Ec(c)    => c.scalar_len(),
+            KeyKind::Rsa      => 0,
+            KeyKind::MlKem768 => 2400,
+            KeyKind::MlDsa65  => 4032,
+        }
+    }
+
+    /// The bytes of the seed a key is made from: 64 for ML-KEM (d, then z), 32 for ML-DSA; none
+    /// for the others.
+    pub fn seed_len(self) -> int {
+        match self {
+            KeyKind::MlKem768 => 64,
+            KeyKind::MlDsa65  => 32,
+            _                 => 0,
+        }
+    }
+}
+
+/// How a signature is made and checked.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Scheme {
+    /// ECDSA over the hash by the digest; the signature is DER (`ECDSA-Sig-Value`).
+    Ecdsa(Digest),
+    /// RSA with PKCS #1 v1.5 padding over the hash (RFC 8017, RSASSA-PKCS1-v1_5).
+    RsaPkcs1(Digest),
+    /// RSA with PSS padding (RFC 8017, RSASSA-PSS): MGF1 by the same digest, a salt as long as
+    /// the hash.
+    RsaPss(Digest),
+    /// ML-DSA over the message itself, with an empty context.
+    MlDsa,
+}
+
+impl Scheme {
+    /// Whether a key of `kind` makes and checks signatures this way.
+    pub fn fits(self, kind: KeyKind) -> bool {
+        match self {
+            Scheme::Ecdsa(_) => match kind {
+                KeyKind::Ec(_) => true,
+                _              => false,
+            },
+            Scheme::RsaPkcs1(_) => kind == KeyKind::Rsa,
+            Scheme::RsaPss(_)   => kind == KeyKind::Rsa,
+            Scheme::MlDsa       => kind == KeyKind::MlDsa65,
+        }
+    }
+
+    /// The digest aws-lc hashes the message with first: none for ML-DSA.
+    fn md(self) -> *const EvpMd {
+        match self {
+            Scheme::Ecdsa(d)    => md(d),
+            Scheme::RsaPkcs1(d) => md(d),
+            Scheme::RsaPss(d)   => md(d),
+            Scheme::MlDsa       => core::ptr::null(),
+        }
+    }
+
+    /// Sets up `pctx`, the signing or verifying operation, for RSA's padding.
+    fn set_up(self, pctx: *mut EvpPkeyCtx) {
+        let ok = unsafe("pctx is the operation EVP_Digest*Init just set up") {
+            match self {
+                Scheme::RsaPkcs1(_) => EVP_PKEY_CTX_set_rsa_padding(pctx, RSA_PKCS1_PADDING) == 1,
+                Scheme::RsaPss(d)   => EVP_PKEY_CTX_set_rsa_padding(pctx, RSA_PKCS1_PSS_PADDING) == 1 && EVP_PKEY_CTX_set_rsa_pss_saltlen(pctx, RSA_PSS_SALTLEN_DIGEST) == 1 && EVP_PKEY_CTX_set_rsa_mgf1_md(pctx, md(d)) == 1,
+                _                   => true,
+            }
+        };
+        assert(ok);
+    }
+}
+
+/// A key aws-lc holds, owned: freed when dropped. Its operations are `RawPKey`'s, reached
+/// through it (`Deref`).
+pub struct PKey {
+    raw: RawPKey,
+}
+
+impl PKey {
+    /// Owns `raw`, freeing it when dropped.
+    pub fn new(raw: RawPKey) -> PKey {
+        PKey { raw: raw }
+    }
+}
+
+impl Deref for PKey {
+    type Output = RawPKey;
+    fn deref(&self) -> &RawPKey {
+        &self.raw
+    }
+}
+
+impl Drop for PKey {
+    fn drop(self) {
+        let mut raw = self.raw;
+        raw.free();
+    }
+}
+
+/// A key aws-lc holds, as a handle with no destructor: what code that runs elsewhere too keeps
+/// (`moddil.com/crypto` as WASM never makes one, and a type whose drop called C would reach C
+/// there). Its owner frees it with `free`; `PKey` is one that frees itself.
+pub struct RawPKey {
+    kind: KeyKind,
+    key: *mut EvpPkey,
+}
+
+impl RawPKey {
+    /// None: a handle to nothing, which `free` leaves alone.
+    pub fn none(kind: KeyKind) -> RawPKey {
+        RawPKey { kind: kind, key: core::ptr::null_mut() }
+    }
+
+    /// A new random key of `kind` (not RSA: its keys are only read).
+    pub fn generate(kind: KeyKind) -> RawPKey
+        requires kind != KeyKind::Rsa
+    {
+        let (id, nid) = match kind {
+            KeyKind::Ec(c)    => (NID_EC, c.nid()),
+            KeyKind::MlKem768 => (NID_KEM, NID_ML_KEM_768),
+            KeyKind::MlDsa65  => (NID_PQDSA, NID_ML_DSA_65),
+            KeyKind::Rsa      => unreachable("RSA keys are not made here"),
+        };
+        let ctx = keygen_ctx(id, nid);
+        let mut key: *mut EvpPkey = core::ptr::null_mut();
+        let ok = unsafe("ctx is set up for keygen; key receives the new key") {
+            EVP_PKEY_keygen(ctx, &mut key)
+        };
+        unsafe("nothing uses ctx after") {
+            EVP_PKEY_CTX_free(ctx);
+        }
+        assert(ok == 1);
+        RawPKey { kind: kind, key: key }
+    }
+
+    /// The ML-KEM-768 or ML-DSA-65 key `seed` makes (FIPS 203's d and z, 64 bytes; FIPS 204's
+    /// ξ, 32 bytes): the same seed always makes the same key.
+    pub fn from_seed(kind: KeyKind, seed: &[u8]) -> RawPKey with fail(AwsLcError)
+        requires kind == KeyKind::MlKem768 || kind == KeyKind::MlDsa65
+    {
+        if seed.len() != kind.seed_len() {
+            fail(AwsLcError::KeyLength);
+        }
+        let key = if kind == KeyKind::MlDsa65 {
+            unsafe("seed is as long as given; aws-lc copies it") {
+                EVP_PKEY_pqdsa_new_raw_private_key(NID_ML_DSA_65, core::ffi::ptr_of(seed), size(seed.len()))
+            }
+        } else {
+            let ctx = keygen_ctx(NID_KEM, NID_ML_KEM_768);
+            let mut key: *mut EvpPkey = core::ptr::null_mut();
+            let mut n = size(seed.len());
+            let ok = unsafe("ctx is set up for keygen; seed is n long") {
+                EVP_PKEY_keygen_deterministic(ctx, &mut key, core::ffi::ptr_of(seed), &mut n)
+            };
+            unsafe("nothing uses ctx after") {
+                EVP_PKEY_CTX_free(ctx);
+            }
+            assert(ok == 1);
+            key
+        };
+        assert(!core::ptr::is_null(key));
+        RawPKey { kind: kind, key: key }
+    }
+
+    /// The key whose raw public key is `bytes`: an uncompressed point for EC, FIPS 203's or
+    /// FIPS 204's encoding for ML-KEM and ML-DSA. Refused if it is not one.
+    pub fn from_public(kind: KeyKind, bytes: &[u8]) -> RawPKey with fail(AwsLcError)
+        requires kind != KeyKind::Rsa
+    {
+        if bytes.len() != kind.public_len() {
+            fail(AwsLcError::KeyLength);
+        }
+        let p = core::ffi::ptr_of(bytes);
+        let n = size(bytes.len());
+        let key = match kind {
+            KeyKind::Ec(c)    => ec_from_point(c, bytes),
+            KeyKind::MlKem768 => unsafe("the key is n long; aws-lc copies it") {
+                EVP_PKEY_kem_new_raw_public_key(NID_ML_KEM_768, p, n)
+            },
+            KeyKind::MlDsa65 => unsafe("the key is n long; aws-lc copies it") {
+                EVP_PKEY_pqdsa_new_raw_public_key(NID_ML_DSA_65, p, n)
+            },
+            KeyKind::Rsa => unreachable("RSA keys are read from SPKI"),
+        };
+        checked(kind, key)?
+    }
+
+    /// The key whose raw private key is `bytes`: the scalar for EC, FIPS 203's or FIPS 204's
+    /// expanded encoding for ML-KEM and ML-DSA. Refused if it is not one: an EC scalar of zero
+    /// or past the curve's order, an ML-KEM key whose hash of its public half does not match.
+    pub fn from_private(kind: KeyKind, bytes: &[u8]) -> RawPKey with fail(AwsLcError)
+        requires kind != KeyKind::Rsa
+    {
+        if bytes.len() != kind.private_len() {
+            fail(AwsLcError::KeyLength);
+        }
+        let p = core::ffi::ptr_of(bytes);
+        let n = size(bytes.len());
+        let key = match kind {
+            KeyKind::Ec(c)    => ec_from_scalar(c, bytes),
+            KeyKind::MlKem768 => {
+                // The public key is inside the private one (FIPS 203, ML-KEM.KeyGen_internal):
+                // after its 1152 bytes of s, 1184 bytes of it.
+                let public = &bytes[1152..2336];
+                let key = unsafe("both halves are as long as given; aws-lc copies them") {
+                    EVP_PKEY_kem_new_raw_key(NID_ML_KEM_768, core::ffi::ptr_of(public), size(public.len()), p, n)
+                };
+                let ok = !core::ptr::is_null(key) && unsafe("key is the one just made") {
+                    EVP_PKEY_kem_check_key(key)
+                } == 1;
+                if !ok {
+                    free_key(key);
+                    clear_errors();
+                    fail(AwsLcError::InvalidKey);
+                }
+                key
+            }
+            KeyKind::MlDsa65 => unsafe("the key is n long; aws-lc copies it") {
+                EVP_PKEY_pqdsa_new_raw_private_key(NID_ML_DSA_65, p, n)
+            },
+            KeyKind::Rsa => unreachable("RSA private keys are not read"),
+        };
+        checked(kind, key)?
+    }
+
+    /// The public key of `kind` that SPKI DER (RFC 5280's `SubjectPublicKeyInfo`) `der` holds;
+    /// refused if it is not one, is of another kind, or is an RSA key under 2048 bits.
+    pub fn from_spki_der(kind: KeyKind, der: &[u8]) -> RawPKey with fail(AwsLcError) {
+        let bio = bio_of(der);
+        let key = unsafe("bio holds der") {
+            d2i_PUBKEY_bio(bio, core::ptr::null_mut())
+        };
+        let rest = unsafe("bio is the one just read") {
+            BIO_pending(bio)
+        };
+        free_bio(bio);
+        if rest != 0 {
+            free_key(key);
+            fail(AwsLcError::InvalidKey);
+        }
+        of_kind(kind, key)?
+    }
+
+    /// The private key of `kind` that PKCS #8 DER (RFC 5208's `PrivateKeyInfo`) `der` holds;
+    /// refused if it is not one or is of another kind. Not RSA: its private keys are not read.
+    pub fn from_pkcs8_der(kind: KeyKind, der: &[u8]) -> RawPKey with fail(AwsLcError)
+        requires kind != KeyKind::Rsa
+    {
+        let bio = bio_of(der);
+        let p8 = unsafe("bio holds der") {
+            d2i_PKCS8_PRIV_KEY_INFO_bio(bio, core::ptr::null_mut())
+        };
+        let rest = unsafe("bio is the one just read") {
+            BIO_pending(bio)
+        };
+        free_bio(bio);
+        let key = from_pkcs8(p8);
+        if rest != 0 {
+            free_key(key);
+            fail(AwsLcError::InvalidKey);
+        }
+        of_kind(kind, key)?
+    }
+
+    /// The public key of `kind` that PEM `pem` holds: SPKI, labelled `PUBLIC KEY` (RFC 7468).
+    pub fn from_spki_pem(kind: KeyKind, pem: &str) -> RawPKey with fail(AwsLcError) {
+        let bio = bio_of(pem.as_bytes());
+        let key = unsafe("bio holds the text") {
+            PEM_read_bio_PUBKEY(bio, core::ptr::null_mut(), core::ptr::null(), core::ptr::null_mut())
+        };
+        free_bio(bio);
+        of_kind(kind, key)?
+    }
+
+    /// The private key of `kind` that PEM `pem` holds: PKCS #8, labelled `PRIVATE KEY`.
+    pub fn from_pkcs8_pem(kind: KeyKind, pem: &str) -> RawPKey with fail(AwsLcError)
+        requires kind != KeyKind::Rsa
+    {
+        let bio = bio_of(pem.as_bytes());
+        let p8 = unsafe("bio holds the text") {
+            PEM_read_bio_PKCS8_PRIV_KEY_INFO(bio, core::ptr::null_mut(), core::ptr::null(), core::ptr::null_mut())
+        };
+        free_bio(bio);
+        of_kind(kind, from_pkcs8(p8))?
+    }
+
+    /// What it is.
+    pub fn kind(&self) -> KeyKind {
+        self.kind
+    }
+
+    /// Its size in bits: the modulus's for RSA, the curve's for EC.
+    pub fn bits(&self) -> int {
+        unsafe("reads the key") {
+            EVP_PKEY_bits(self.key)
+        }
+    }
+
+    /// Its raw public key: the uncompressed point for EC, FIPS 203's or 204's encoding for ML-KEM
+    /// and ML-DSA.
+    pub fn public_bytes(&self) -> Vec<u8>
+        requires self.kind != KeyKind::Rsa
+    {
+        let n = self.kind.public_len();
+        let mut out = zeros(n);
+        match self.kind {
+            KeyKind::Ec(_) => {
+                let written = unsafe("out has room for the point; the key is EC") {
+                    let ec = EVP_PKEY_get0_EC_KEY(self.key);
+                    EC_POINT_point2oct(EC_KEY_get0_group(ec), EC_KEY_get0_public_key(ec), POINT_CONVERSION_UNCOMPRESSED, &mut out[0], size(n), core::ptr::null_mut())
+                };
+                assert(count(written) == n);
+            }
+            _ => {
+                let mut len = size(n);
+                let ok = unsafe("out is len long") {
+                    EVP_PKEY_get_raw_public_key(self.key, &mut out[0], &mut len)
+                };
+                assert(ok == 1 && count(len) == n);
+            }
+        }
+        out
+    }
+
+    /// Its raw private key, refused for a public key: the scalar for EC, the expanded key for
+    /// ML-KEM and ML-DSA. The caller wipes it.
+    pub fn private_bytes(&self) -> Vec<u8> with fail(AwsLcError)
+        requires self.kind != KeyKind::Rsa
+    {
+        let n = self.kind.private_len();
+        let mut out = zeros(n);
+        let ok = match self.kind {
+            KeyKind::Ec(_) => unsafe("out is n long; the key is EC") {
+                let d = EC_KEY_get0_private_key(EVP_PKEY_get0_EC_KEY(self.key));
+                !core::ptr::is_null(d) && BN_bn2bin_padded(&mut out[0], size(n), d) == 1
+            },
+            _ => {
+                let mut len = size(n);
+                let got = unsafe("out is len long") {
+                    EVP_PKEY_get_raw_private_key(self.key, &mut out[0], &mut len)
+                };
+                got == 1 && count(len) == n
+            }
+        };
+        if !ok {
+            clear_errors();
+            fail(AwsLcError::WrongKind);
+        }
+        out
+    }
+
+    /// The seed it was made from (`from_seed`, `generate`), refused for a key read without one.
+    /// The caller wipes it.
+    pub fn seed(&self) -> Vec<u8> with fail(AwsLcError)
+        requires self.kind == KeyKind::MlKem768 || self.kind == KeyKind::MlDsa65
+    {
+        let n = self.kind.seed_len();
+        let mut out = zeros(n);
+        let mut len = size(n);
+        let ok = unsafe("out is len long") {
+            EVP_PKEY_get_private_seed(self.key, &mut out[0], &mut len)
+        };
+        if ok != 1 || count(len) != n {
+            clear_errors();
+            fail(AwsLcError::WrongKind);
+        }
+        out
+    }
+
+    /// Its public key as SPKI DER.
+    pub fn to_spki_der(&self) -> Vec<u8> {
+        let bio = new_bio();
+        let ok = unsafe("bio is empty; the key is this handle's") {
+            i2d_PUBKEY_bio(bio, self.key)
+        };
+        assert(ok == 1);
+        contents(bio)
+    }
+
+    /// It as PKCS #8 DER, refused for a public key (and for an ML-DSA key read without its seed,
+    /// which aws-lc writes only as its seed). The caller wipes it.
+    pub fn to_pkcs8_der(&self) -> Vec<u8> with fail(AwsLcError) {
+        let bio = new_bio();
+        let ok = unsafe("bio is empty; the key is this handle's") {
+            i2d_PKCS8PrivateKeyInfo_bio(bio, self.key)
+        };
+        if ok != 1 {
+            free_bio(bio);
+            clear_errors();
+            fail(AwsLcError::WrongKind);
+        }
+        contents(bio)
+    }
+
+    /// Its public key as PEM, SPKI labelled `PUBLIC KEY`.
+    pub fn to_spki_pem(&self) -> String {
+        let bio = new_bio();
+        let ok = unsafe("bio is empty; the key is this handle's") {
+            PEM_write_bio_PUBKEY(bio, self.key)
+        };
+        assert(ok == 1);
+        text(contents(bio))
+    }
+
+    /// It as PEM, PKCS #8 labelled `PRIVATE KEY`; refused as `to_pkcs8_der` is.
+    pub fn to_pkcs8_pem(&self) -> String with fail(AwsLcError) {
+        let bio = new_bio();
+        let ok = unsafe("bio is empty; the key is this handle's; no cipher, so no password") {
+            PEM_write_bio_PKCS8PrivateKey(bio, self.key, core::ptr::null(), core::ptr::null(), 0, core::ptr::null(), core::ptr::null_mut())
+        };
+        if ok != 1 {
+            free_bio(bio);
+            clear_errors();
+            fail(AwsLcError::WrongKind);
+        }
+        text(contents(bio))
+    }
+
+    /// The signature of `message` by this private key, made as `scheme` says (ECDSA's in DER).
+    /// Refused for a public key.
+    pub fn sign(&self, scheme: Scheme, message: &[u8]) -> Vec<u8> with fail(AwsLcError)
+        requires scheme.fits(self.kind)
+    {
+        let ctx = md_ctx();
+        let mut pctx: *mut EvpPkeyCtx = core::ptr::null_mut();
+        let ok = unsafe("ctx is fresh; the key is this handle's") {
+            EVP_DigestSignInit(ctx, &mut pctx, scheme.md(), core::ptr::null(), self.key)
+        };
+        if ok != 1 {
+            free_md_ctx(ctx);
+            clear_errors();
+            fail(AwsLcError::WrongKind);
+        }
+        scheme.set_up(pctx);
+        let max = unsafe("reads the key") {
+            EVP_PKEY_size(self.key)
+        };
+        let mut sig = zeros(max);
+        let mut n = size(max);
+        let ok = unsafe("sig is n long; message is as long as given") {
+            EVP_DigestSign(ctx, &mut sig[0], &mut n, core::ffi::ptr_of(message), size(message.len()))
+        };
+        free_md_ctx(ctx);
+        if ok != 1 {
+            clear_errors();
+            fail(AwsLcError::WrongKind);
+        }
+        sig.truncate(count(n));
+        sig
+    }
+
+    /// Whether `sig` is this key's signature of `message`, checked as `scheme` says.
+    pub fn verify(&self, scheme: Scheme, message: &[u8], sig: &[u8]) -> bool
+        requires scheme.fits(self.kind)
+    {
+        let ctx = md_ctx();
+        let mut pctx: *mut EvpPkeyCtx = core::ptr::null_mut();
+        let ok = unsafe("ctx is fresh; the key is this handle's") {
+            EVP_DigestVerifyInit(ctx, &mut pctx, scheme.md(), core::ptr::null(), self.key)
+        };
+        assert(ok == 1);
+        scheme.set_up(pctx);
+        let ok = unsafe("sig and message are as long as given") {
+            EVP_DigestVerify(ctx, core::ffi::ptr_of(sig), size(sig.len()), core::ffi::ptr_of(message), size(message.len()))
+        };
+        free_md_ctx(ctx);
+        if ok != 1 {
+            clear_errors();
+        }
+        ok == 1
+    }
+
+    /// A new secret encapsulated to this ML-KEM key: the ciphertext, which its private key's
+    /// holder decapsulates, then the 32-byte shared secret. The caller wipes the secret.
+    pub fn encapsulate(&self) -> (Vec<u8>, Vec<u8>)
+        requires self.kind == KeyKind::MlKem768
+    {
+        let ctx = self.pkey_ctx();
+        let mut ciphertext = zeros(1088);
+        let mut secret = zeros(32);
+        let mut cn = size(1088);
+        let mut sn = size(32);
+        let ok = unsafe("ctx is this key's; the buffers are as long as their lengths say") {
+            EVP_PKEY_encapsulate(ctx, &mut ciphertext[0], &mut cn, &mut secret[0], &mut sn)
+        };
+        unsafe("nothing uses ctx after") {
+            EVP_PKEY_CTX_free(ctx);
+        }
+        assert(ok == 1);
+        (ciphertext, secret)
+    }
+
+    /// The 32-byte secret `ciphertext` encapsulates to this ML-KEM private key. A ciphertext that
+    /// was changed gives another secret (FIPS 203's implicit rejection); one of the wrong length
+    /// is refused, as is a public key. The caller wipes the secret.
+    pub fn decapsulate(&self, ciphertext: &[u8]) -> Vec<u8> with fail(AwsLcError)
+        requires self.kind == KeyKind::MlKem768
+    {
+        if ciphertext.len() != 1088 {
+            fail(AwsLcError::CiphertextLength);
+        }
+        let ctx = self.pkey_ctx();
+        let mut secret = zeros(32);
+        let mut n = size(32);
+        let ok = unsafe("ctx is this key's; secret is n long; the ciphertext as long as given") {
+            EVP_PKEY_decapsulate(ctx, &mut secret[0], &mut n, core::ffi::ptr_of(ciphertext), size(ciphertext.len()))
+        };
+        unsafe("nothing uses ctx after") {
+            EVP_PKEY_CTX_free(ctx);
+        }
+        if ok != 1 {
+            clear_errors();
+            fail(AwsLcError::WrongKind);
+        }
+        secret
+    }
+
+    /// Frees its key, if it has one; the handle is to nothing after.
+    pub fn free(&mut self) {
+        free_key(self.key);
+        self.key = core::ptr::null_mut();
+    }
+
+    fn pkey_ctx(&self) -> *mut EvpPkeyCtx {
+        let ctx = unsafe("the key is this handle's") {
+            EVP_PKEY_CTX_new(self.key, core::ptr::null())
+        };
+        assert(!core::ptr::is_null(ctx));
+        ctx
+    }
+}
+
+/// ECDSA signature `der` (an `ECDSA-Sig-Value`) over `curve` as r and then s, each
+/// `curve.scalar_len()` bytes (IEEE P1363's form, Web Crypto's and JOSE's); `None` if it is not
+/// strict DER or an integer is too long.
+pub fn ecdsa_fixed(curve: Curve, der: &[u8]) -> Option<Vec<u8>> {
+    let sig = unsafe("der is as long as given; aws-lc copies what it parses") {
+        ECDSA_SIG_from_bytes(core::ffi::ptr_of(der), size(der.len()))
+    };
+    if core::ptr::is_null(sig) {
+        clear_errors();
+        return None;
+    }
+    let n = curve.scalar_len();
+    let mut out = zeros(2 * n);
+    let ok = unsafe("out is 2n long; sig is the one just parsed") {
+        BN_bn2bin_padded(&mut out[0], size(n), ECDSA_SIG_get0_r(sig)) == 1 && BN_bn2bin_padded(&mut out[n], size(n), ECDSA_SIG_get0_s(sig)) == 1
+    };
+    unsafe("nothing uses sig after") {
+        ECDSA_SIG_free(sig);
+    }
+    if !ok {
+        clear_errors();
+        return None;
+    }
+    Some(out)
+}
+
+/// ECDSA signature `fixed` (r and then s, each `curve.scalar_len()` bytes) as DER.
+pub fn ecdsa_der(curve: Curve, fixed: &[u8]) -> Vec<u8>
+    requires fixed.len() == 2 * curve.scalar_len()
+{
+    let n = curve.scalar_len();
+    let sig = unsafe("fixed is 2n long; aws-lc copies each half into the integers it gives") {
+        let sig = ECDSA_SIG_new();
+        let r = BN_bin2bn(core::ffi::ptr_of(&fixed[..n]), size(n), core::ptr::null_mut());
+        let s = BN_bin2bn(core::ffi::ptr_of(&fixed[n..]), size(n), core::ptr::null_mut());
+        assert(!core::ptr::is_null(sig) && ECDSA_SIG_set0(sig, r, s) == 1);
+        sig
+    };
+    let mut p: *mut u8 = core::ptr::null_mut();
+    let mut len: usize = 0;
+    let ok = unsafe("aws-lc allocates the encoding at p") {
+        ECDSA_SIG_to_bytes(&mut p, &mut len, sig)
+    };
+    assert(ok == 1);
+    let der = copy(unsafe("p is the len bytes just written") {
+        core::ffi::slice(p, count(len))
+    });
+    unsafe("nothing uses p or sig after") {
+        OPENSSL_free(p);
+        ECDSA_SIG_free(sig);
+    }
+    der
+}
+
+/// A key-generation operation for key type `id` and curve or parameter set `nid`.
+fn keygen_ctx(id: i32, nid: i32) -> *mut EvpPkeyCtx {
+    let ctx = unsafe("EVP_PKEY_CTX_new_id gives a fresh operation") {
+        EVP_PKEY_CTX_new_id(id, core::ptr::null())
+    };
+    assert(!core::ptr::is_null(ctx));
+    let ok = unsafe("ctx is the operation just made") {
+        let init = EVP_PKEY_keygen_init(ctx);
+        let params = if id == NID_EC { EVP_PKEY_CTX_set_ec_paramgen_curve_nid(ctx, nid) } else if id == NID_KEM { EVP_PKEY_CTX_kem_set_params(ctx, nid) } else { EVP_PKEY_CTX_pqdsa_set_params(ctx, nid) };
+        init == 1 && params == 1
+    };
+    assert(ok);
+    ctx
+}
+
+/// An EC key over `curve` whose private key is `scalar` and public key its multiple of the
+/// base point; null if the scalar is zero or past the curve's order.
+fn ec_from_scalar(curve: Curve, scalar: &[u8]) -> *mut EvpPkey {
+    unsafe("each object is the one just made; aws-lc copies the scalar; the key takes ec") {
+        let ec = EC_KEY_new_by_curve_name(curve.nid());
+        let d = BN_bin2bn(core::ffi::ptr_of(scalar), size(scalar.len()), core::ptr::null_mut());
+        let set = EC_KEY_set_private_key(ec, d);
+        BN_free(d);
+        if set != 1 {
+            EC_KEY_free(ec);
+            return core::ptr::null_mut();
+        }
+        let grp = EC_KEY_get0_group(ec);
+        let point = EC_POINT_new(grp);
+        let ok = EC_POINT_mul(grp, point, EC_KEY_get0_private_key(ec), core::ptr::null(), core::ptr::null(), core::ptr::null_mut()) == 1 && EC_KEY_set_public_key(ec, point) == 1;
+        EC_POINT_free(point);
+        assert(ok);
+        wrap_ec(ec)
+    }
+}
+
+/// An EC public key over `curve` at uncompressed point `bytes`; null if it is not a point of the
+/// curve, or not uncompressed.
+fn ec_from_point(curve: Curve, bytes: &[u8]) -> *mut EvpPkey {
+    if bytes[0] != 4 {
+        return core::ptr::null_mut();
+    }
+    unsafe("each object is the one just made; aws-lc copies the point; the key takes ec") {
+        let ec = EC_KEY_new_by_curve_name(curve.nid());
+        let grp = EC_KEY_get0_group(ec);
+        let point = EC_POINT_new(grp);
+        let ok = EC_POINT_oct2point(grp, point, core::ffi::ptr_of(bytes), size(bytes.len()), core::ptr::null_mut()) == 1 && EC_KEY_set_public_key(ec, point) == 1;
+        EC_POINT_free(point);
+        if !ok {
+            EC_KEY_free(ec);
+            return core::ptr::null_mut();
+        }
+        wrap_ec(ec)
+    }
+}
+
+/// `ec` in an `EVP_PKEY`, which owns it.
+fn wrap_ec(ec: *mut EcKey) -> *mut EvpPkey {
+    let key = unsafe("EVP_PKEY_new gives a fresh key; it takes ec") {
+        let key = EVP_PKEY_new();
+        assert(EVP_PKEY_assign_EC_KEY(key, ec) == 1);
+        key
+    };
+    key
+}
+
+/// The key PKCS #8 structure `p8` holds, which is freed; null if either is.
+fn from_pkcs8(p8: *mut Pkcs8) -> *mut EvpPkey {
+    if core::ptr::is_null(p8) {
+        return core::ptr::null_mut();
+    }
+    unsafe("p8 is the structure just parsed; nothing uses it after") {
+        let key = EVP_PKCS82PKEY(p8);
+        PKCS8_PRIV_KEY_INFO_free(p8);
+        key
+    }
+}
+
+/// `key` as a handle of `kind`; refused if it is null (what aws-lc gives for what it refused).
+fn checked(kind: KeyKind, key: *mut EvpPkey) -> RawPKey with fail(AwsLcError) {
+    if core::ptr::is_null(key) {
+        clear_errors();
+        fail(AwsLcError::InvalidKey);
+    }
+    let mut raw = RawPKey { kind: kind, key: key };
+    // aws-lc takes an ML-KEM public key whose coefficients are not reduced mod q, which FIPS
+    // 203's encapsulation refuses (its modulus check): such a key is refused here instead.
+    if kind == KeyKind::MlKem768 {
+        let ctx = raw.pkey_ctx();
+        let ok = unsafe("ctx is this key's, and nothing uses it after") {
+            let ok = EVP_PKEY_public_check(ctx);
+            EVP_PKEY_CTX_free(ctx);
+            ok
+        };
+        if ok != 1 {
+            raw.free();
+            clear_errors();
+            fail(AwsLcError::InvalidKey);
+        }
+    }
+    raw
+}
+
+/// `key`, read from DER or PEM, as a handle of `kind`; refused if it is null, of another kind,
+/// or an RSA key under 2048 bits. It is freed if refused.
+fn of_kind(kind: KeyKind, key: *mut EvpPkey) -> RawPKey with fail(AwsLcError) {
+    let raw = checked(kind, key)?;
+    let is = unsafe("raw's key is the one aws-lc just read") {
+        let id = EVP_PKEY_id(raw.key);
+        if id == NID_EC {
+            let nid = EC_GROUP_get_curve_name(EC_KEY_get0_group(EVP_PKEY_get0_EC_KEY(raw.key)));
+            if nid == NID_P256 { Some(KeyKind::Ec(Curve::P256)) } else if nid == NID_P384 { Some(KeyKind::Ec(Curve::P384)) } else { None }
+        } else if id == NID_RSA {
+            Some(KeyKind::Rsa)
+        } else if id == NID_KEM && EVP_PKEY_kem_get_type(raw.key) == NID_ML_KEM_768 {
+            Some(KeyKind::MlKem768)
+        } else if id == NID_PQDSA && EVP_PKEY_pqdsa_get_type(raw.key) == NID_ML_DSA_65 {
+            Some(KeyKind::MlDsa65)
+        } else {
+            None
+        }
+    };
+    let mut raw = raw;
+    if is != Some(kind) {
+        raw.free();
+        clear_errors();
+        fail(AwsLcError::WrongKind);
+    }
+    if kind == KeyKind::Rsa && raw.bits() < 2048 {
+        raw.free();
+        fail(AwsLcError::WeakKey);
+    }
+    raw
+}
+
+fn free_key(key: *mut EvpPkey) {
+    if !core::ptr::is_null(key) {
+        unsafe("EVP_PKEY_free frees the key; nothing uses the pointer after") {
+            EVP_PKEY_free(key);
+        }
+    }
+}
+
+fn md_ctx() -> *mut EvpMdCtx {
+    let ctx = unsafe("EVP_MD_CTX_new gives a fresh state") {
+        EVP_MD_CTX_new()
+    };
+    assert(!core::ptr::is_null(ctx));
+    ctx
+}
+
+fn free_md_ctx(ctx: *mut EvpMdCtx) {
+    unsafe("EVP_MD_CTX_free frees the state and the operation it holds") {
+        EVP_MD_CTX_free(ctx);
+    }
+}
+
+/// An empty memory BIO.
+fn new_bio() -> *mut Bio {
+    let bio = unsafe("BIO_new gives a fresh BIO of the method given") {
+        BIO_new(BIO_s_mem())
+    };
+    assert(!core::ptr::is_null(bio));
+    bio
+}
+
+/// A memory BIO holding a copy of `bytes`.
+fn bio_of(bytes: &[u8]) -> *mut Bio {
+    let bio = new_bio();
+    if !bytes.is_empty() {
+        let n = bytes.len().to::<i32>() ?! "a key's encoding is shorter than 2 GiB";
+        let written = unsafe("bytes is n long; BIO_write copies them") {
+            BIO_write(bio, core::ffi::ptr_of(bytes), n)
+        };
+        assert(written == n);
+    }
+    bio
+}
+
+/// What `bio` holds, copied; it is freed.
+fn contents(bio: *mut Bio) -> Vec<u8> {
+    let mut p: *const u8 = core::ptr::null();
+    let mut n: usize = 0;
+    let ok = unsafe("bio is a memory BIO; p and n receive where its bytes are") {
+        BIO_mem_contents(bio, &mut p, &mut n)
+    };
+    assert(ok == 1 && n > 0);
+    let out = copy(unsafe("p is the n bytes bio holds") {
+        core::ffi::slice(p, count(n))
+    });
+    free_bio(bio);
+    out
+}
+
+fn free_bio(bio: *mut Bio) {
+    unsafe("BIO_free frees the BIO and its memory; nothing uses the pointer after") {
+        BIO_free(bio);
+    }
+}
+
+/// PEM's bytes as text: PEM is ASCII.
+fn text(bytes: Vec<u8>) -> String {
+    String::from_str(str::from_utf8(bytes.as_slice()) ?! "PEM is ASCII")
+}
+
+fn copy(bytes: &[u8]) -> Vec<u8> {
+    let mut v: Vec<u8> = Vec::with_capacity(bytes.len());
+    for b in bytes {
+        v.push(*b);
+    }
+    v
+}
+
+/// Empties aws-lc's queue of errors, after an operation it refused.
+fn clear_errors() {
+    unsafe("ERR_clear_error empties this thread's queue") {
+        ERR_clear_error();
+    }
+}

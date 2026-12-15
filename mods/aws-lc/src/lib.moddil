@@ -1,10 +1,12 @@
 //! aws-lc from Moddil: the C library its manifest fetches and builds (`ffi.c.1`), reached through
 //! `extern "C"` bindings, and safe functions over them that take and give slices and `Vec`s. Each
 //! names its algorithm by an enum, not by aws-lc's pointers; a key aws-lc holds is a handle that
-//! frees it when dropped. `moddil.com/crypto` builds its typed API on these.
+//! frees it when dropped. Public-key cryptography (ECDSA, RSA verification, ML-KEM, ML-DSA) is
+//! `PKey`'s, over aws-lc's `EVP_PKEY`. `moddil.com/crypto` builds its typed API on these.
 
 pub use mod::curve25519::{ed25519_from_seed, ed25519_keypair, ed25519_sign, ed25519_verify, x25519, x25519_keypair, x25519_public};
 pub use mod::hash::{Hasher, RawHasher};
+pub use mod::pkey::{Curve, KeyKind, PKey, RawPKey, Scheme, ecdsa_der, ecdsa_fixed};
 
 /// aws-lc's `EVP_MD`: a digest's description, only ever behind a pointer aws-lc gives.
 pub struct EvpMd {}
@@ -42,8 +44,8 @@ extern "C" {
     fn OPENSSL_cleanse(p: *mut u8, len: usize);
 }
 
-/// What aws-lc refused: an argument out of its range (a key or nonce of the wrong length), or,
-/// opening a sealed message, one that does not authenticate.
+/// What aws-lc refused: an argument out of its range (a key or nonce of the wrong length), a key
+/// it does not take, or, opening a sealed message, one that does not authenticate.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum AwsLcError {
     /// A key of a length the algorithm does not take.
@@ -54,8 +56,16 @@ pub enum AwsLcError {
     Unauthentic,
     /// An output longer than the algorithm can give (HKDF's 255 hashes).
     OutputLength,
-    /// A key aws-lc refuses: one that does not parse, or an X25519 peer value of small order.
+    /// A key aws-lc refuses: one that does not parse, an EC scalar out of range, a point not on
+    /// its curve, or an X25519 peer value of small order.
     InvalidKey,
+    /// A key of another kind than the one asked for (another algorithm or curve), or a public key
+    /// where a private one is needed.
+    WrongKind,
+    /// An RSA key under 2048 bits.
+    WeakKey,
+    /// A KEM ciphertext of a length the algorithm does not take.
+    CiphertextLength,
 }
 
 /// A hash function aws-lc computes.
