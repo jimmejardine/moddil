@@ -32,7 +32,7 @@ Python teams and backend teams come before the browser
 - Const arithmetic on parameters beyond `+`, `-` and an integer times one (`N * M`, `N / 2`,
   shifts), if a use needs it: kept as an expression, equal only when the same.
 
-**P19. Standard collections** (`mods/collections`, prelude `rc`, `core::collections`; L)
+**P19. Standard collections** (`mods/collections`, the prelude's `pointers`, `core::collections`; L)
 - Perceus-style reuse of a node no one else holds, as a pass on MIR (`mir.md`: Reference
   counting). It needs a MIR pass layer (a query over `mir`, which the runners then call),
   `Rc`'s operations visible to MIR (today `Rc` is prelude code that MIR sees as ordinary
@@ -62,15 +62,15 @@ Python teams and backend teams come before the browser
 
 **P23. Documentation tooling** (`crates/syntax`, `crates/sema`, `crates/moddil`; L)
 - `moddil doc`'s pages as the site's fragments (`web.md`: Astro includes them): today it writes
-  Markdown, a file a module, each public item's declaration and doc; linking a `[[path]]` to its
-  page, the generated sections `docs.md` lists (effects, error set, contracts, tests), and groups
-  and required overviews (`docs.md`).
+  Markdown, a file a module, each public item's declaration and doc, and on the root page the mod's
+  capabilities and C code parts; linking a `[[path]]` to its page, the generated sections `docs.md`
+  lists (effects, error set, contracts, tests), and groups and required overviews (`docs.md`).
 - Snapshot-style expected output (`testing.md`).
 
 **P26. A line-by-line review of the checkers and the native lowering** (`crates/sema` `check/`,
 `crates/native` `lower/`; L)
 - The codebase review of November 2026 scanned these (repeated code, function lengths, markers,
-  panics on input) but did not read their bodies, about 30,000 lines. Read them crate by crate
+  panics on input) but did not read their bodies, about 20,000 lines. Read them crate by crate
   for duplication, dead paths and limits missing from this list; fix what is small, and add the
   rest here as packages.
 
@@ -144,8 +144,8 @@ WASM stays single-threaded; Web Workers come later.
   `moddil run --watch`, swaps of changed bodies at suspension points. Its later steps follow as
   packages of their own.
 
-**P41. Testing the parallel runtime** (`crates/rt` tests and benches, `tools/ci.py`,
-`conformance`; L, its logic half before P38's first stage).
+**P41. Testing the parallel runtime** (`crates/rt`'s tests, `crates/native/benches/runtime`,
+`tools/ci.py`, `conformance`; L, its logic half before P38's first stage).
 - Logic (the conformance suite, every mod's tests and the stress suite run natively under
   `parallel`, `item.test.value.2` marking what may differ; the workers' sleeping, a task's
   whereabouts, the reactor's stop and the `Rc` counting under `loom` and `shuttle`, `ci.py loom`;
@@ -199,9 +199,9 @@ per-switch cost measured on the game client ([`compiler.md`](compiler.md); L).
 Astro (Starlight) for the site and, after P23, `moddil doc`'s API pages and checked code blocks
 ([`web.md`: Hosting](web.md#hosting); L).
 
-**P53. The semantic diff** (with each mod's capability changes, as `moddil audit` reports them
-against the lockfile, `mod.caps.2`) and per-definition content hashes, which give structured storage's
-benefits over plain text files ([`semantic-vcs.md`](semantic-vcs.md); L).
+**P53. The semantic diff** (with each mod's capability changes, which `moddil audit` already
+reports against the lockfile, `mod.caps.2`) and per-definition content hashes, which give
+structured storage's benefits over plain text files ([`semantic-vcs.md`](semantic-vcs.md); L).
 
 **P54. The generated Rust bridge** (a Moddil mod as a Rust crate, and Rust crates read from
 rustdoc's JSON) and **`moddil migrate rust`**
@@ -212,9 +212,9 @@ rustdoc's JSON) and **`moddil migrate rust`**
 reference's core rules are generated and against which the conformance suite's core tests are validated
 ([`definition.md`](definition.md); XL).
 
-**P56. Packaging** (XL): registry dependencies, a lockfile, targets and profiles, executables
-with dependencies of their own, `mod name;` with a generating attribute, and `String`, `Vec` and
-`core` as `moddil/core-*` mods.
+**P56. Packaging** (XL): registry dependencies (`moddil.lock` exists; P76 extends it), profiles,
+targets beyond `when."<pred>".dependencies`, executables with dependencies of their own, `mod name;`
+with a generating attribute, and `String`, `Vec` and `core` as `moddil/core-*` mods.
 
 **P57. Header import through libclang** (`#[c_import]`), with annotation overlays; C on WASM (L).
 
@@ -237,8 +237,10 @@ app (`crates/wasm`, `crates/moddil`, `mods/gpu`, `mods/web`, `examples/mandelbul
 - Then `web/` reshaped around `Flight`, the app built in CI, and a browser test of it beside
   `crates/moddil/tests/web.rs`'s.
 
-**P60. `moddil bench`**, with budgets that fail CI; the HFT hot path's latency is measured that
-way, not checked by the compiler ([`examples/hft-platform.md`](examples/hft-platform.md); L).
+**P60. `moddil bench`**, with budgets that fail CI, as `ci.py bench` already does for the runtime's
+own benchmarks (`crates/native/benches/runtime/budgets.toml`); the HFT hot path's latency is
+measured that way, not checked by the compiler
+([`examples/hft-platform.md`](examples/hft-platform.md); L).
 
 **P61. Units, what is left** ([`units.md`](units.md); `crates/sema`, the runners, `mods/units`; M
 each)
@@ -308,8 +310,8 @@ padding).
   or writing at an offset; metadata past the size (times, permissions, kind) and symbolic links.
 - `Narrowed` checks paths as text: confinement by the OS as well (`openat2`'s
   `RESOLVE_BENEATH`, `O_BENEATH`), so a symbolic link inside the directory cannot lead out.
-- File I/O as suspension points on io_uring and IOCP, as the network's are; a browser's file
-  system (OPFS) for WASM there, which has `NO_FS` today.
+- File I/O as suspension points on io_uring and IOCP, as the network's are through `mio` (epoll,
+  kqueue, IOCP); a browser's file system (OPFS) for WASM there, which has `NO_FS` today.
 - A `Writer` that is linear (`resources.md`), so one not closed is an error.
 
 **P98. Per-target code, further** (`crates/syntax`, `crates/mir`, `crates/interp`; M). A const's
@@ -356,8 +358,7 @@ E0406 even when no type is both `Wet` and `Dry` (or, as here, nothing is `Dry`),
 proves a pair of bounds disjoint or the rule says a blanket impl excludes every other.
 
 **P106. What the tidy of the crates left** (each its own S or M):
-- the AArch64 arena (`crates/native/src/arena.rs`) has not run on an AArch64 host, nor on Linux
-  or macOS at all; and `moddil-ffi`'s own JIT module keeps its memory for the process's life;
+- `moddil-ffi`'s own JIT module keeps its memory for the process's life;
 - "a database, a program and no diagnostics" is written in the unit tests of sema, mir, interp,
   native and wasm: a crate holding it would link sema twice into its own tests;
 - a program can still name the prelude's `__` items (`__Invariant` as a bound, `__raw_free`,
