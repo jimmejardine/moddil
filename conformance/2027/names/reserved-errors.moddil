@@ -38,3 +38,34 @@ fn dependency(m: &__deps::core::text::Match) -> int {  //~ E0114
 fn built_in(m: &__core::text::Match) -> int {  //~ E0114
     m.end
 }
+
+// The prelude's items with such names are named only by a mod with the `runtime` capability.
+fn at_once() -> bool {
+    __parallel()  //~ E0114
+}
+
+struct Shadow<T: __Invariant> {  //~ E0114
+    x: T,
+}
+
+// A label, and a field pattern's shorthand, declare a name too.
+fn labelled(p: Point) -> int {
+    let Point { __x } = p;  //~ E0114
+    '__outer: loop {        //~ E0114
+        break '__outer;
+    }
+    __x
+}
+
+struct Point {
+    __x: int,  //~ E0114
+}
+
+/// A doc example is code of the file.
+///
+/// # Example
+///
+/// ```
+/// let __hidden = 1;  //~ E0114
+/// ```
+fn documented() {}

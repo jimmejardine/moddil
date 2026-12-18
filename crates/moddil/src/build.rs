@@ -266,6 +266,7 @@ pub(crate) fn wheel(
         os_ok: false,
         // The shims are the glue C calls: foreign code (`mod.caps.2`).
         ffi_ok: true,
+        runtime_ok: true,
         contracts: Vec::new(),
     });
     let with_shims = Program::new(db, files, mods);

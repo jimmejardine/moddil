@@ -1,7 +1,7 @@
 [mod]
 name = "moddil.com/runtime"
 edition = "2027"
-capabilities = ["os"]
+capabilities = ["os", "runtime"]
 
 [dependencies]
 fs = { path = "../fs" }

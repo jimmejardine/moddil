@@ -1,17 +1,11 @@
 // covers: names.reserved.1
 
-// What the prelude declares with such a name can be named.
-fn at_once() -> bool {
-    __parallel()
-}
-
 // One `_` reserves nothing, nor do two inside a name.
 fn _spare(_x: int, a__b: int) -> int {
     let _ = _x;
     a__b
 }
 
-test "only declaring a name that starts with two underscores is reserved" {
-    let _ = at_once();
+test "only a name that starts with two underscores is reserved" {
     _spare(1, 2)  // => 2
 }

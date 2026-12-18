@@ -349,11 +349,6 @@ proves a pair of bounds disjoint or the rule says a blanket impl excludes every 
 - `moddil-ffi`'s own JIT module keeps its memory for the process's life;
 - "a database, a program and no diagnostics" is written in the unit tests of sema, mir, interp,
   native and wasm: a crate holding it would link sema twice into its own tests;
-- a program can still name the prelude's `__` items (`__Invariant` as a bound, `__raw_free`,
-  `__park` outside `unsafe`): `names.reserved.1` covers declaring only, because the mods'
-  runtimes call `__park`, `__unpark`, `Executor::__new` and `Runtime::__parallel` (names of
-  their own or a gate first); E0114 does not see names in doc examples, shorthand field
-  patterns or labels;
 - a mod's function may leave its errors to be inferred where the prelude's must declare them
   (`with fail`): one rule for both.
 

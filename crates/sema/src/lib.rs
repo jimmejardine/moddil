@@ -91,7 +91,13 @@ pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
     if out.is_empty() {
         for (f, file) in program.files(db).iter().enumerate() {
             let own = file.compiler_from.unwrap_or(u32::MAX);
-            let found = reserved::reserved_names(db, file.source).iter();
+            let found = reserved::reserved_names(db, file.source);
+            let runtime = program
+                .mods(db)
+                .get(file.mod_ as usize)
+                .is_some_and(|m| m.runtime_ok);
+            let named = found.named.iter().filter(|_| !runtime);
+            let found = found.always.iter().chain(named);
             let found = found.filter(|d| d.range.start < own);
             out.extend(found.map(|d| d.clone().in_file(f as u32)));
         }

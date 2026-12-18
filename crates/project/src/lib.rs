@@ -76,6 +76,9 @@ pub struct Mod {
     /// Whether its manifest declares the `ffi` capability, so it may use foreign code: declare C
     /// functions, name `core::ffi`, and have `[[c]]` parts (`mod.caps.2`).
     pub ffi_ok: bool,
+    /// Whether its manifest declares the `runtime` capability, so its code may name the
+    /// prelude's `__` items, which the language's runtimes are built on (`names.reserved.1`).
+    pub runtime_ok: bool,
     /// Its C code, its manifest's `[[c]]` parts (`ffi.c.1`), with paths resolved; none if it has
     /// no C.
     pub c: Vec<CPart>,
@@ -101,6 +104,7 @@ struct ModSection {
     unsafe_ok: bool,
     os_ok: bool,
     ffi_ok: bool,
+    runtime_ok: bool,
     version: Option<String>,
 }
 
@@ -184,6 +188,7 @@ pub fn load(path: &Path) -> Result<Project, Vec<Problem>> {
                 unsafe_ok: false,
                 os_ok: false,
                 ffi_ok: false,
+                runtime_ok: false,
                 c: Vec::new(),
                 version: None,
                 runtime: None,
@@ -303,6 +308,7 @@ impl Loader {
             unsafe_ok: false,
             os_ok: false,
             ffi_ok: false,
+            runtime_ok: false,
             c: Vec::new(),
             version: None,
             runtime: None,
@@ -322,6 +328,7 @@ impl Loader {
         this.unsafe_ok = section.unsafe_ok;
         this.os_ok = section.os_ok;
         this.ffi_ok = section.ffi_ok;
+        this.runtime_ok = section.runtime_ok;
         this.version = section.version;
         this.contracts = contracts(dir);
         let ffi_ok = self.project.mods[index as usize].ffi_ok;
@@ -435,12 +442,13 @@ impl Loader {
             match (p.key.as_str(), &p.value) {
                 ("name", Value::Str(s)) => out.name = s.clone(),
                 ("stub", Value::Bool(b)) => out.stub = *b,
-                // The capabilities the mod may use (`mod.caps.1`); `unsafe`, `os` and `ffi` are
-                // checked.
+                // The capabilities the mod may use (`mod.caps.1`); `unsafe`, `os`, `ffi` and
+                // `runtime` are checked.
                 ("capabilities", Value::Array(caps)) => {
                     out.unsafe_ok = caps.iter().any(|c| c == "unsafe");
                     out.os_ok = caps.iter().any(|c| c == "os");
                     out.ffi_ok = caps.iter().any(|c| c == "ffi");
+                    out.runtime_ok = caps.iter().any(|c| c == "runtime");
                 }
                 // Three numbers, as packages are versioned (`1.4.0`).
                 ("version", Value::Str(v))

@@ -66,6 +66,9 @@ pub struct ModInfo {
     /// Whether it may use foreign code: its manifest declares the `ffi` capability
     /// (`mod.caps.2`).
     pub ffi_ok: bool,
+    /// Whether it may name the prelude's `__` items: its manifest declares the `runtime`
+    /// capability (`names.reserved.1`).
+    pub runtime_ok: bool,
     /// Its components' recorded contracts (`dist.contract.1`): each component's name (`shop.api`)
     /// and its file's text.
     pub contracts: Vec<(String, String)>,
@@ -100,6 +103,7 @@ impl Program {
                 unsafe_ok: false,
                 os_ok: false,
                 ffi_ok: false,
+                runtime_ok: false,
                 contracts: Vec::new(),
             }],
         )
@@ -128,6 +132,7 @@ impl Program {
                 unsafe_ok: m.unsafe_ok,
                 os_ok: m.os_ok,
                 ffi_ok: m.ffi_ok,
+                runtime_ok: m.runtime_ok,
                 contracts: m.contracts.clone(),
             })
             .collect();

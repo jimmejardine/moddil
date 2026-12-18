@@ -1,0 +1,4 @@
+[mod]
+name = "reserved_runtime"
+edition = "2027"
+capabilities = ["runtime"]

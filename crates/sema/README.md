@@ -58,8 +58,9 @@ followed by `// =>` on its line is marked as **observed**, so the test harness s
 
 - **Names and modules:** the file tree is the module tree; visibility (`pub`, `pub(mod)`)
   ([`specs/modules.md`](../../specs/modules.md)). The names that start with `__` are the
-  compiler's and the prelude's: a program's files are checked for them as they are parsed
-  (`reserved.rs`, `names.reserved.1`), so the prelude and the derived source never are.
+  compiler's and the prelude's: a program's files (and their doc examples) are checked for them
+  as they are parsed (`reserved.rs`, `names.reserved.1`), so the prelude and the derived source
+  never are; a mod with the `runtime` capability may name the prelude's.
 - **Types:** traits, generics checked once at the definition, coherence and bridges, refinements
   ([`specs/types.md`](../../specs/types.md)).
 - **Effects and errors:** effect sets inferred inside a mod and explicit at `pub`, handlers, `fail`,

@@ -803,7 +803,7 @@ fn the_manifest_chooses_the_runtime_and_threads() {
     std::fs::write(dir.join("src/main.moddil"), "fn main() -> int { 1 }\n").expect("written");
     let manifest = |exe: &str| {
         let text = format!(
-            "[mod]\nname = \"exe\"\nedition = \"2027\"\n\n[[exe]]\nmain = \"src/main.moddil\"\n{exe}\n"
+            "[mod]\nname = \"exe\"\nedition = \"2027\"\ncapabilities = [\"runtime\"]\n\n[[exe]]\nmain = \"src/main.moddil\"\n{exe}\n"
         );
         std::fs::write(dir.join("moddil.toml"), text).expect("written");
     };
@@ -834,7 +834,7 @@ fn a_built_program_runs_on_the_manifests_runtime() {
         .with_extension(std::env::consts::EXE_EXTENSION);
     let build = |exe_lines: &str| {
         let text = format!(
-            "[mod]\nname = \"exe\"\nedition = \"2027\"\n\n[[exe]]\nmain = \"src/main.moddil\"\n{exe_lines}\n"
+            "[mod]\nname = \"exe\"\nedition = \"2027\"\ncapabilities = [\"runtime\"]\n\n[[exe]]\nmain = \"src/main.moddil\"\n{exe_lines}\n"
         );
         std::fs::write(dir.join("moddil.toml"), text).expect("written");
         Command::new(env!("CARGO_BIN_EXE_moddil"))

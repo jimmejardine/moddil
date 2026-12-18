@@ -1,0 +1,10 @@
+// covers: names.reserved.1
+
+// A mod with the `runtime` capability names what the prelude declares with such a name.
+fn at_once() -> bool {
+    __parallel()
+}
+
+test "a mod with the runtime capability names the prelude's reserved items" {
+    at_once() == at_once()  // => true
+}

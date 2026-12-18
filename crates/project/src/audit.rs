@@ -68,6 +68,9 @@ impl Mod {
         if self.os_ok {
             out.push("os");
         }
+        if self.runtime_ok {
+            out.push("runtime");
+        }
         if self.unsafe_ok {
             out.push("unsafe");
         }

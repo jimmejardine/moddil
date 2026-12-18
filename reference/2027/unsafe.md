@@ -16,8 +16,8 @@ dereferenced. The text says why what it does is sound; it is required, and an em
 error (E0219). An `unsafe` block does not make the function it is in unsafe to call.
 
 **mod.caps.1** A mod's manifest may list the capabilities it uses under `[mod]`:
-`capabilities = ["unsafe"]`. `unsafe`, `os` (**os.cap.1**) and `ffi` (**mod.caps.2**) are checked
-yet: an `unsafe` block in a mod that does not list `unsafe`, or in a single file, is an error
+`capabilities = ["unsafe"]`. `unsafe`, `os` (**os.cap.1**), `ffi` (**mod.caps.2**) and
+`runtime` (naming the prelude's `__` items, **names.reserved.1**) are checked yet: an `unsafe` block in a mod that does not list `unsafe`, or in a single file, is an error
 (E0219). The prelude and `core` may use them all.
 
 **mod.caps.2** A mod that uses **foreign code** lists the `ffi` capability, apart from `unsafe`:

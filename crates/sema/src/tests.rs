@@ -732,6 +732,7 @@ fn program_codes(
             unsafe_ok: false,
             os_ok: false,
             ffi_ok: false,
+            runtime_ok: false,
             contracts: Vec::new(),
         })
         .collect();

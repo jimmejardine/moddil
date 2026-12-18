@@ -29,6 +29,7 @@ fn program(db: &Database, path: &Path) -> Program {
             unsafe_ok: m.unsafe_ok,
             os_ok: m.os_ok,
             ffi_ok: m.ffi_ok,
+            runtime_ok: m.runtime_ok,
             contracts: m.contracts.clone(),
         })
         .collect();
