@@ -88,14 +88,13 @@ runners; M each)
     (`alloc.self.1`), not the one below it in the stack: popping and re-pushing breaks when the
     buffer's allocator is not the innermost one.
 
-**P34. Traps unwind only in isolated scopes** (`crates/native`, `crates/wasm`, `crates/rt`; L)
-- Today every internal call returns a status that its caller checks and passes on
-  (`crates/native/src/lower/body/call.rs`), so every call pays a branch. `mir.md` decides instead:
-  - ordinary code has no landing pads, and a trap there ends the process;
-  - inside `scope(…, isolate: true)`, a trap unwinds through tables, with exnref on WASM,
-    running drops and `abandon`.
-- Add a benchmark that guards the cost of isolated scopes.
-- Keep traps at the C ABI as they are now (`ffi.export.3`).
+**P34. Traps unwind through tables on WASM too** (`crates/wasm`, `crates/rt`; M). Native code
+throws and lands through exception tables (`try_call`, `crates/rt/src/unwind.rs`); WASM modules
+still return statuses 1 and 3 behind `Target::UNWINDS`: translate `try_call` and the throw to
+exnref (`try_table`, `throw`) and flip the switch.
+- Then: the status byte leaves the signatures of functions that cannot fail (it is returned and
+  checked for 2 only); and a call's `enter`/`leave` runtime calls, now most of what a call
+  costs, could give way to a stack-limit check.
 
 The parallel runtime is P38's stages, with P41's benchmarks as each lands (`runtime.md`).
 
@@ -301,13 +300,13 @@ padding).
 
 **P79. The file system, further** (`mods/fs`, `core::os`, `crates/os`, `crates/rt`; L), beyond
 `os.file.*` and `moddil/fs`:
-- `sync`, to have a file's data reach the device (closing leaves it to the OS); `seek` and reading
-  or writing at an offset; metadata past the size (times, permissions, kind) and symbolic links.
-- `Narrowed` checks paths as text: confinement by the OS as well (`openat2`'s
-  `RESOLVE_BENEATH`, `O_BENEATH`), so a symbolic link inside the directory cannot lead out.
 - File I/O as suspension points on io_uring and IOCP, as the network's are through `mio` (epoll,
   kqueue, IOCP); a browser's file system (OPFS) for WASM there, which has `NO_FS` today.
-- A `Writer` that is linear (`resources.md`), so one not closed is an error.
+- An open file's metadata (`File::metadata`), setting permissions and times, and hard links;
+  symbolic links in `MemFs`, which refuses them.
+- An abandoned `Writer` leaves its file open until the run ends; the roots `file_root` registers
+  are never let go; under Node, confinement checks the real path and then uses it, which a link
+  made in between can race.
 
 **P98. Per-target code, further** (`crates/syntax`, `crates/mir`, `crates/interp`; M). A const's
 value per target (it is the host's: a const block or item under `if const` evaluated once per
