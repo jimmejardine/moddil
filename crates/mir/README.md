@@ -40,12 +40,14 @@ combines it with the front end's.
   system.
 - **Phases:** *built* (from HIR) → *analysed* (ownership checked, drops elaborated) → *runtime* (checks
   explicit, handlers resolved, reference-counting operations, generics resolved) → *lowered* per
-  target (suspension, layouts, ABI).
+  target (suspension, layouts, ABI). Only *built* exists so far, checked for ownership: drops
+  are elaborated and generics resolved by each runner (roadmap P116).
 
 ## What it makes explicit
 
 - **Ownership:** moves, drops, linear consumption and second-class borrows are checked here.
-- **Suspension:** `Suspend` is an explicit terminator, so every suspension point is visible.
+- **Suspension:** a suspension point is a call of a runtime operation that suspends
+  (`runtime_op.rs`); the `Suspend` terminator of `specs/mir.md` is not built.
 - **Effects:** handlers are hidden parameters (evidence passing); known handlers become direct calls;
   `fail` is a second exit edge on calls.
 - **Checks:** overflow, bounds, refinements, `?!` and contracts are `Assert` statements with a trap

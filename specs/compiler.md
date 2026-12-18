@@ -282,6 +282,18 @@ moddil/
 | **C** | Third bootstrap path, odd platforms | Own (optional) | Not decided ([Open questions](#open-questions)) |
 | Native backends of our own | Faster compiles, full control | **Not now** | Go and Zig did this at great cost; revisited only if Cranelift + LLVM block the build-time goals |
 
+**LLVM is lowered from MIR**, in a lowering of its own beside Cranelift's, not from the
+Cranelift IR as WASM is:
+- the Cranelift IR has lost what LLVM optimises with: its addresses are integers, each aggregate
+  is a stack slot already split into words, a copy is a loop of loads and stores, a `Simd` is
+  cut into 128-bit parts, and a borrow is a pointer like any other, so nothing says what cannot
+  alias or be null;
+- a lowering from MIR builds each feature twice only while the MIR leaves a backend to work
+  Moddil out for itself. So the MIR first gives instances: bodies with concrete types, calls
+  resolved, drops elaborated and intrinsics named ([`mir.md`](mir.md); roadmap P116), which
+  Cranelift's lowering, the interpreter and LLVM's lowering all read. What is then built twice
+  is the choice of instructions.
+
 **Linkers:** `lld` or `mold` for native code; `wasm-ld` or a Moddil linker for WASM modules and
 components. **Cross-compilation ([Cross-compilation and deployment](targets.md)):** LLVM plus bundled libc/sysroots, as Zig does
 ([`targets.md`](targets.md)).
@@ -369,12 +381,6 @@ probes on Node v24.16.0 (V8 13.6).
 
 ## Open questions
 
-- **The LLVM route**, to be settled when the work starts. LLVM can be given either:
-  - LLVM IR translated from the Cranelift IR the native lowering already makes, as the WASM
-    emitter does: one lowering for every backend, about 1 to 2 weeks, but LLVM sees IR whose ABI
-    and stack slots are fixed, so it may optimise less well;
-  - or a second lowering straight from MIR, with the types and aliasing LLVM can use: the best
-    code, but about 3 to 6 weeks, and every later feature built twice.
 - **Whether to self-host at all.** Self-hosting waits until after v1, and the bootstrap above
   applies once it happens; whether the compiler is rewritten in Moddil after v1 is not settled.
 - **A C backend** for odd platforms ([Backends](#backends)): none is built while self-hosting

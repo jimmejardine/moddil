@@ -88,13 +88,13 @@ runners; M each)
     (`alloc.self.1`), not the one below it in the stack: popping and re-pushing breaks when the
     buffer's allocator is not the innermost one.
 
-**P34. Traps unwind through tables on WASM too** (`crates/wasm`, `crates/rt`; M). Native code
-throws and lands through exception tables (`try_call`, `crates/rt/src/unwind.rs`); WASM modules
-still return statuses 1 and 3 behind `Target::UNWINDS`: translate `try_call` and the throw to
-exnref (`try_table`, `throw`) and flip the switch.
-- Then: the status byte leaves the signatures of functions that cannot fail (it is returned and
-  checked for 2 only); and a call's `enter`/`leave` runtime calls, now most of what a call
-  costs, could give way to a stack-limit check.
+**P112. What a call costs** (`crates/native`, `crates/wasm`, `crates/rt`; M). Traps and
+unwinding leave frames through exception tables natively and exnref on WASM, so a call's status
+byte is 0 or 2 (failed) alone:
+- it leaves the signatures of functions that cannot fail;
+- a call's `enter`/`leave` runtime calls (the call-site stack a trap reports), now most of what
+  an ordinary call costs, could give way to a stack-limit check and sites found from return
+  addresses.
 
 The parallel runtime is P38's stages, with P41's benchmarks as each lands (`runtime.md`).
 
@@ -150,10 +150,93 @@ their curves show only what idle workers cost.)
 **P42. The Hashiverse CLI/native client**, phase A, through the C ABI
 ([`examples/hashiverse.md`](examples/hashiverse.md); XL).
 
-**P43. The LLVM release backend**, beside Cranelift for release builds (XL). Its route,
-translating the Cranelift IR or lowering from MIR, is open
-([`compiler.md`: Open questions](compiler.md#open-questions)); on one pinned LLVM major version,
-upgraded about once a year in one change ([`compiler.md`: Backends](compiler.md#backends)).
+The LLVM backend lowers from MIR, not from the Cranelift IR
+([`compiler.md`: Backends](compiler.md#backends)). What a backend must know about Moddil lives
+in the Cranelift lowering today, with copies in the MIR interpreter and the GPU backend; P113
+to P118 move it below the backends first, so that LLVM selects instructions and no more. In
+this order, P115 any time:
+
+**P113. Layouts and the ABI without Cranelift's types** (`crates/layout`, new; `crates/native`,
+`crates/ffi`, `crates/interp`, `crates/wasm`, `crates/show`; M). `native/src/layout.rs`, `Pass`
+(`lower/abi.rs`), the vtable's order and `moddil_ffi::abi` hold `cranelift_codegen::ir::Type`;
+the MIR interpreter gets layouts through a hook (`set_layout`), and sema has another
+(`ItemTree::size_of`, 8-byte tags, no niches). One crate with a scalar type of its own, which
+every runner reads; a backend's types at its edge.
+
+**P114. A target's description** (`crates/syntax`, `crates/native`, `crates/moddil`, `crates/ffi`;
+M). `moddil build` compiles for the CPU features of the machine it runs on
+(`cranelift_native::builder()`, `lower/compile.rs`), so a program built on a new machine can
+fail on an older one. `Target` is `{os, arch, debug}`; the C ABI, the linker and the runtime
+library are chosen by the compiler's own `cfg!`. One description (triple, a baseline CPU and its
+features with `native` on request, word size, C ABI, object format, linker) through the build,
+the lowering, linking and `ffi`. Cross builds need P98 too.
+
+**P115. A MIR validator** (`crates/mir`; M), run in tests and by the conformance runner: blocks,
+locals and cleanups in range; a cleanup block reached by unwinding alone; no `Ty::Error`,
+inference variable or opaque type after `revealed`; an error edge exactly when the callee can
+fail; and, on an instance (P116), no `Param` or `Assoc`. The text form shows cleanup blocks
+(`pretty.rs` hides them, so no snapshot covers an unwinding path).
+
+**P116. Instance MIR** (`crates/mir`, then `crates/native`, `crates/interp`, `crates/gpu`; XL, in
+steps, each with the conformance suite's results unchanged). A query gives a program's
+instances, each a body with concrete types, which every runner lowers or runs:
+- one collector of instances from roots, in a fixed order, in place of the lowering's queue
+  (`lower/declare.rs`), the interpreter's (`instances.rs`), the GPU's and `reach.rs`, and of
+  their three `concrete()`; each instance has a symbol name (its mod, item and type arguments;
+  functions are anonymous today), which debug info, profiles and LTO need; P111 comes with it;
+- each call resolved once (a direct instance, a `dyn` slot, a closure, an error set's member, a
+  `fn` pointer, C, an intrinsic, a built-in copy), in place of the ladders in
+  `lower/body/call.rs` and `interp/src/calls.rs`;
+- every intrinsic in an enum (`runtime_op.rs` has the OS's, the GPU's and the tasks'; the rest
+  are matched by name, about 130 arms in the lowering);
+- drop elaboration (`mir.md`): drop flags as locals and drop glue as bodies, in place of
+  `lower/body/drop.rs` and the interpreter's `Value::Empty`;
+- `select` as a terminator with its arms, and a body's error set on the body: the lowering
+  finds both by tracing temporaries;
+- a body's facts: whether it can fail, trap, suspend or unwind, and its locals whose address
+  is taken; a tree of scopes and each local's span, for debug info with variables;
+- vtables, frozen consts and the site tables as bytes and relocations a backend writes out
+  (they build Cranelift's `DataDescription` in seven places).
+
+**P117. How LLVM's code unwinds** (`crates/rt`; a decision, then M). The unwinder
+(`rt/src/unwind.rs`) reads Cranelift's call-site records and lands with the `tail` convention's
+payload registers and nothing but the stack and frame pointers restored; LLVM's API gives no
+such records and keeps values in callee-saved registers across an `invoke`. To decide by a
+spike on each OS: `invoke` and `landingpad` with the table read from the object's `.eh_frame`
+and LSDA (one unwinder, which works on a task's stack); a personality function and the
+system's unwinder (funclets with MSVC); or statuses returned in LLVM's code. `throw` and the
+catching shims go behind one interface in the runtime either way.
+
+**P118. Measuring compiled code** (`crates/native/benches`, `tools/ci.py`, `crates/conformance`;
+M). Nothing measures the code a backend makes: `budgets.toml` holds the runtime's primitives.
+- A suite of 10 to 20 programs (hashing, sorting, building strings, a `HashMap`, numeric loops,
+  the Mandelbulb's kernel on the CPU, fmsynth), with a column a backend, in `ci.py bench`.
+- A conformance file native code cannot compile is skipped without a word
+  (`conformance/src/lib.rs`, unless `MODDIL_NATIVE_WHY`): the skips become a list that is
+  checked, a runner each.
+
+**P43. The LLVM release backend**, beside Cranelift for release builds (XL), lowering from
+instance MIR (P116; it needs P112 to P118); on one pinned LLVM major version, upgraded about
+once a year in one change ([`compiler.md`: Backends](compiler.md#backends)).
+- `crates/llvm`, behind a feature of `moddil` that is off by default, with a pinned prebuilt
+  LLVM an OS that CI caches: building and checking the compiler without it stays as fast.
+- A release profile in place of `--release`'s flag: optimisation levels, unused code dropped
+  by the linker on ELF and Mach-O too, stripping; `--lib` and `--wheel` in release; a linker
+  that ships with `moddil` (a release link asks `rustc` for its `rust-lld`); the runtime
+  library built optimised whatever the compiler's own profile.
+- What a runtime function is (never returns, cold, pure, a result nothing aliases) beside its
+  signature in `runtime_fns!`, and `memmove`, `fmod` and `i128` as LLVM's own.
+- The symbols a program and the runtime share, named in one place, with a version `main`
+  checks (`MODDIL_RT_LIB` can name a stale runtime).
+- Instances lowered on several threads: nothing in the compiler is parallel, and LLVM's time
+  will be most of a release build's.
+- A conformance runner, and P108's differential half before it.
+
+**P119. The front end's costs that grow with the program** (`crates/sema`, `crates/mir`; M).
+`effects` checks each function whose effects are inferred at least three times
+(`check/needs.rs`: rounds over the whole program, then `infer` again); `known_consts` (every
+body) and `revealed` (every body and closure) scan all the program's functions. As queries a
+program, and the rounds a call graph's component.
 
 **P44. Python beyond the first bindings** (`crates/py`, `crates/moddil`; L)
 - `async` functions as `asyncio` awaitables, on Moddil's executor.
