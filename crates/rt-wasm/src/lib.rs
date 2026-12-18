@@ -5,8 +5,9 @@
 //! shares the program's: the program calls `moddil-rt`'s functions (exported as `moddil_rt_*`,
 //! as native code links them) with its own addresses. Its allocator takes memory only by growing
 //! it, above the program's data and stack. Besides those, it exports what the host needs to
-//! run entries and read what they recorded, start tasks and give the text of a `Trapped`, and
-//! the `i128` arithmetic WASM has no instructions for.
+//! run entries and read what they recorded, start tasks and give the text of a `Trapped`; what
+//! the code needs where its shadow stack has no room and where an exception lands; and the
+//! `i128` arithmetic WASM has no instructions for.
 
 #![allow(unsafe_code)]
 
@@ -168,6 +169,14 @@ pub unsafe extern "C" fn record(out: *mut u32, cap: u32) -> u32 {
 #[unsafe(export_name = "moddil_wasm_no_room")]
 pub extern "C" fn no_room() -> u32 {
     u32::from(moddil_rt::no_room())
+}
+
+/// An exception has landed in the frame whose shadow-stack frame is at `fp`, at a handler of a
+/// call it made ([`moddil_rt::unwind::landed`]): the calls of the frames it left, and that one,
+/// are over.
+#[unsafe(export_name = "moddil_wasm_landed")]
+pub extern "C" fn landed(fp: u32) {
+    moddil_rt::unwind::landed(fp as usize);
 }
 
 /// `i128` operation `op` on `a` and `b` (each as its low and high words): its result at `out`

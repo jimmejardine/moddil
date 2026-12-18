@@ -101,17 +101,13 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         self.blocks.get(target).copied().flatten()
     }
 
-    /// Ends this frame with `status`: [`ABORT`], a trap that ends the run, which runs no
-    /// cleanup; or [`UNWIND`], unwinding on in the caller. Where code unwinds by exceptions
-    /// ([`Target::UNWINDS`]), it throws one; elsewhere it returns the status, which the caller
-    /// passes on.
+    /// Ends this frame by throwing an exception of `status`: [`ABORT`], a trap that ends the
+    /// run, which runs no cleanup; or [`UNWIND`], unwinding on in the caller. (The runtime's
+    /// `throw`: natively it walks the frames; WASM's translation throws WASM's exception.)
     pub(super) fn give_up(&mut self, status: u8) -> Result<(), String> {
-        if !M::UNWINDS {
-            return self.return_status(i64::from(status));
-        }
         let s = self.b.ins().iconst(types::I8, i64::from(status));
         let ptr = self.ptr();
-        let fp = self.b.ins().get_frame_pointer(ptr);
+        let fp = crate::lower::unwind::frame_address::<M>(&mut self.b, ptr);
         self.rt_call(RtFn::Throw, &[s, fp]);
         // The runtime goes on at a handler, never here.
         self.b.ins().trap(ir::TrapCode::unwrap_user(1));

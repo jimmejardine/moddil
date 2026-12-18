@@ -18,8 +18,9 @@ so both are the same code.
   checks its status only for an error. The shims the host and the runtime call catch any
   exception and return its status, so a trap in a test never takes the process down. Each
   module's table of handlers is registered as the JIT finishes it, or written into the object
-  as `moddil_unwind_table`. The modules of [`backend`](src/backend.rs), which WASM uses, pass
-  the statuses on by return instead (`Target::UNWINDS`).
+  as `moddil_unwind_table`. WASM's module, built through [`backend`](src/backend.rs), writes no
+  table: it translates the runtime's `throw` and each `try_call` to WASM's exceptions, whose
+  handlers the engine finds (`Target::UNWIND_TABLES`).
 - **`unsafe`** is confined to `jit.rs`, which calls the finished code, and `arena.rs`, which
   maps its memory.
 - **The JIT's memory** is one arena a module ([`arena.rs`](src/arena.rs)): 1.5 GiB of address

@@ -10,16 +10,25 @@
 //!   and given back before each return.
 //! - **Calls** to the runtime's functions are adapted to their wasm32 signatures, where they
 //!   differ from the lowering's.
+//! - **Exceptions** are WASM's (exnref): the runtime's `throw` is a `throw` of tag [`ABORT_TAG`]
+//!   or [`UNWIND_TAG`], with the status, and a `try_call` is its call in a `try_table` that
+//!   catches the tags its handlers name. Where one lands, the frames left have not given their
+//!   shadow stack back: the landing frame's is restored, and the runtime told which calls are
+//!   over (`moddil_wasm_landed`), by the frame's address, which orders frames as frame pointers
+//!   do. A function with a handler so has a frame of its own.
+
+use std::borrow::Cow;
 
 use cranelift_codegen::entity::SecondaryMap;
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{
-    self, BlockArg, ExternalName, Function, GlobalValueData, InstructionData, Opcode, Type, Value,
-    types,
+    self, BlockArg, BlockCall, ExceptionTableItem, ExternalName, Function, GlobalValueData,
+    InstructionData, Opcode, Type, Value, ValueDef, types,
 };
 use cranelift_module::{DataId, FuncId};
 use moddil_native::backend::Returns;
-use wasm_encoder::{BlockType, Instruction as I, MemArg, ValType};
+use moddil_rt::unwind::{ABORT, UNWIND};
+use wasm_encoder::{BlockType, Catch, Instruction as I, MemArg, ValType};
 
 use crate::cfg::{self, Exit};
 
@@ -32,6 +41,12 @@ pub(crate) const SP: u32 = 0;
 pub(crate) const SP_LIMIT: u32 = 1;
 /// Where the runtime's `i128` operations put their results (two words).
 pub(crate) const I128_OUT: u32 = 2;
+
+/// The tag of an exception for a trap that ends the run ([`ABORT`]): only the shims the host
+/// and the runtime call catch it. Each tag carries the status, an `i32`.
+pub(crate) const ABORT_TAG: u32 = 0;
+/// The tag of an exception for unwinding ([`UNWIND`]), which each frame's cleanup catches.
+pub(crate) const UNWIND_TAG: u32 = 1;
 
 /// An instruction of a body, some resolved only once the module is laid out.
 #[derive(Clone, Debug)]
@@ -63,6 +78,8 @@ pub(crate) enum Callee {
     AsDeclared,
     /// With these wasm types, which the code's are adapted to: the runtime's.
     Adapted(&'static [ValType], &'static [ValType]),
+    /// Not called: the runtime's `throw`, whose exception the engine throws.
+    Throw,
 }
 
 /// What a translation asks of the module.
@@ -138,6 +155,8 @@ pub(crate) fn translate(
         fp: 0,
         frame: 0,
         slots: SecondaryMap::new(),
+        rets: Vec::new(),
+        exn: Vec::new(),
     };
     t.body()?;
     Ok(Body {
@@ -168,6 +187,10 @@ struct Translator<'a> {
     frame: u32,
     /// Each stack slot's offset in the frame.
     slots: SecondaryMap<ir::StackSlot, u32>,
+    /// Of each block that ends in a call with a handler (by number), the locals its call's
+    /// results are in, and the one its exception's status is in, once it has landed.
+    rets: Vec<Vec<(u32, Option<u32>)>>,
+    exn: Vec<Option<u32>>,
 }
 
 impl Translator<'_> {
@@ -268,6 +291,8 @@ impl Translator<'_> {
         for (k, b) in self.order.iter().enumerate() {
             self.index[*b] = k;
         }
+        self.rets = vec![Vec::new(); self.order.len()];
+        self.exn = vec![None; self.order.len()];
         // The parameters are the entry block's.
         let mut n = 0u32;
         for &p in self.func.dfg.block_params(entry) {
@@ -285,6 +310,19 @@ impl Translator<'_> {
             self.frame = at + data.size;
         }
         self.frame = self.frame.div_ceil(16) * 16;
+        // A frame an exception lands in is told from those it left by its address, below its
+        // caller's: so it has one of its own.
+        let catches = self.order.iter().any(|&b| {
+            self.func.layout.last_inst(b).is_some_and(|i| {
+                matches!(
+                    self.func.dfg.insts[i].opcode(),
+                    Opcode::TryCall | Opcode::TryCallIndirect
+                )
+            })
+        });
+        if catches {
+            self.frame = self.frame.max(16);
+        }
         if self.frame > 0 {
             // The room left is compared with the frame, not the new pointer with the limit:
             // a frame larger than the stack would take the pointer below zero.
@@ -312,13 +350,21 @@ impl Translator<'_> {
     }
 
     /// The shadow stack has no room for the frame (the calls are counted, so it is a frame
-    /// larger than the stack has left). A function that returns a status, as each of Moddil code
-    /// does, returns the stack overflow's, which the runtime records as a trap at the call
-    /// that ran it (at no place, for an entry's own frame or a task's first); in one that
-    /// returns none (C's convention: its first result is its value), the engine stops the run.
+    /// larger than the stack has left): a stack overflow, which the runtime records as a trap
+    /// at the call that ran the function (at no place, for an entry's own frame or a task's
+    /// first). A function of Moddil code throws it; a shim the host or the runtime calls
+    /// returns its status; in one that returns none (C's convention: its first result is its
+    /// value), the engine stops the run.
     fn no_room(&mut self) -> Result<(), String> {
         let results = match self.returns {
-            Returns::Status => &self.func.signature.returns[1..],
+            Returns::Status => {
+                self.code.push(Op::CallRuntime("moddil_wasm_no_room"));
+                let status = self.local(ValType::I32);
+                self.e(I::LocalSet(status));
+                self.throw_local(status);
+                return Ok(());
+            }
+            Returns::Caught => &self.func.signature.returns[1..],
             Returns::Value => {
                 self.e(I::Unreachable);
                 return Ok(());
@@ -354,8 +400,169 @@ impl Translator<'_> {
                 self.index[blocks[0].block(pool)],
                 self.index[blocks[1].block(pool)],
             ],
+            InstructionData::TryCall { exception, .. }
+            | InstructionData::TryCallIndirect { exception, .. } => {
+                let (normal, handler, _) = self.handlers(*exception)?;
+                vec![
+                    self.index[normal.block(pool)],
+                    self.index[handler.block(pool)],
+                ]
+            }
             _ => Vec::new(),
         })
+    }
+
+    /// Where a call with exception table `exception` goes on: where it returns to, where an
+    /// exception lands, and the tags of the exceptions that land there.
+    fn handlers(
+        &self,
+        exception: ir::ExceptionTable,
+    ) -> Result<(BlockCall, BlockCall, Vec<u32>), String> {
+        let pool = &self.func.dfg.value_lists;
+        let table = &self.func.dfg.exception_tables[exception];
+        let mut handler: Option<BlockCall> = None;
+        let mut tags = Vec::new();
+        for item in table.items() {
+            let (these, call) = match item {
+                ExceptionTableItem::Tag(tag, call) => match tag.as_u32() {
+                    t if t == u32::from(ABORT) => (vec![ABORT_TAG], call),
+                    t if t == u32::from(UNWIND) => (vec![UNWIND_TAG], call),
+                    t => return Err(format!("a handler for exception tag {t}")),
+                },
+                ExceptionTableItem::Default(call) => (vec![ABORT_TAG, UNWIND_TAG], call),
+                ExceptionTableItem::Context(_) => continue,
+            };
+            if handler.is_some_and(|h| h.block(pool) != call.block(pool)) {
+                return Err("a call whose exceptions land in more than one block".to_string());
+            }
+            handler = Some(call);
+            for t in these {
+                if !tags.contains(&t) {
+                    tags.push(t);
+                }
+            }
+        }
+        let handler = handler.ok_or("a call that catches nothing")?;
+        Ok((*table.normal_return(), handler, tags))
+    }
+
+    /// Throws an exception of the status in local `status` (an `i32`): with the tag for
+    /// unwinding if it is [`UNWIND`], else the tag for a trap that ends the run.
+    fn throw_local(&mut self, status: u32) {
+        self.e(I::LocalGet(status));
+        self.e(I::I32Const(i32::from(UNWIND)));
+        self.e(I::I32Eq);
+        self.e(I::If(BlockType::Empty));
+        self.e(I::LocalGet(status));
+        self.e(I::Throw(UNWIND_TAG));
+        self.e(I::End);
+        self.e(I::LocalGet(status));
+        self.e(I::Throw(ABORT_TAG));
+    }
+
+    /// The runtime's `throw` of status `status`: WASM's, with the status's tag, which is known
+    /// where the status is a constant, as the lowering makes it.
+    fn throw(&mut self, status: Value) -> Result<(), String> {
+        let dfg = &self.func.dfg;
+        let known = match dfg.value_def(dfg.resolve_aliases(status)) {
+            ValueDef::Result(i, 0) => match dfg.insts[i] {
+                InstructionData::UnaryImm {
+                    opcode: Opcode::Iconst,
+                    imm,
+                } => Some(imm.bits()),
+                _ => None,
+            },
+            _ => None,
+        };
+        match known {
+            Some(s) => {
+                self.e(I::I32Const(s as i32));
+                self.e(I::Throw(if s == i64::from(UNWIND) {
+                    UNWIND_TAG
+                } else {
+                    ABORT_TAG
+                }));
+            }
+            None => {
+                let (l, _) = self.slot_of(status)?;
+                self.throw_local(l);
+            }
+        }
+        Ok(())
+    }
+
+    /// Block `n`'s call with a handler, `last`: in a `try_table` catching the tags its handlers
+    /// name, inside a `block` (left open) that an exception leaves with its status; its results
+    /// in locals of its own, for the edge to where it returns to.
+    fn try_call(&mut self, n: usize, last: ir::Inst) -> Result<Exit, String> {
+        let func = self.func;
+        let dfg = &func.dfg;
+        let pool = &dfg.value_lists;
+        let (exception, direct) = match dfg.insts[last] {
+            InstructionData::TryCall {
+                exception,
+                func_ref,
+                ..
+            } => (exception, Some(func_ref)),
+            InstructionData::TryCallIndirect { exception, .. } => (exception, None),
+            _ => return Err("a call with a handler".to_string()),
+        };
+        let (normal, handler, tags) = self.handlers(exception)?;
+        let catches: Vec<Catch> = tags
+            .into_iter()
+            .map(|tag| Catch::One { tag, label: 0 })
+            .collect();
+        self.e(I::Block(BlockType::Result(ValType::I32)));
+        self.e(I::TryTable(BlockType::Empty, Cow::Owned(catches)));
+        let args = dfg.inst_args(last);
+        let sig = dfg.exception_tables[exception].signature();
+        match direct {
+            Some(func_ref) => {
+                let (_, index) = self.user_name(&dfg.ext_funcs[func_ref].name)?;
+                let f = FuncId::from_u32(index);
+                if !matches!(self.env.callee(f)?, Callee::AsDeclared) {
+                    return Err("a call with a handler of the runtime".to_string());
+                }
+                for &a in args {
+                    self.get(a)?;
+                }
+                self.code.push(Op::Call(f));
+            }
+            None => {
+                let (ps, rs) = signature(&dfg.signatures[sig])?;
+                let ty = self.env.type_index(&ps, &rs);
+                for &a in &args[1..] {
+                    self.get(a)?;
+                }
+                self.get(args[0])?;
+                if self.ty(args[0]) == types::I64 {
+                    self.e(I::I32WrapI64);
+                }
+                self.e(I::CallIndirect {
+                    type_index: ty,
+                    table_index: 0,
+                });
+            }
+        }
+        let mut rets = Vec::new();
+        for r in &dfg.signatures[sig].returns {
+            let vs = vals(r.value_type)?;
+            let lo = self.local(vs[0]);
+            let hi = (vs.len() == 2).then(|| self.local(vs[1]));
+            rets.push((lo, hi));
+        }
+        for &(lo, hi) in rets.iter().rev() {
+            if let Some(h) = hi {
+                self.e(I::LocalSet(h));
+            }
+            self.e(I::LocalSet(lo));
+        }
+        self.rets[n] = rets;
+        self.e(I::End);
+        Ok(Exit::Try(
+            self.index[normal.block(pool)],
+            self.index[handler.block(pool)],
+        ))
     }
 
     /// Gives the frame back.
@@ -597,6 +804,16 @@ impl Translator<'_> {
             }
             (Opcode::CallIndirect, InstructionData::CallIndirect { sig_ref, .. }) => {
                 self.call_indirect(sig_ref, args, results)?;
+            }
+            (Opcode::GetStackPointer, _) => {
+                // The frame's address on the shadow stack (or, with none, its caller's), which
+                // orders frames as frame pointers do.
+                self.e(if self.frame > 0 {
+                    I::LocalGet(self.fp)
+                } else {
+                    I::GlobalGet(SP)
+                });
+                self.set(results[0])?;
             }
             (Opcode::Trapz | Opcode::Trapnz, _) => {
                 self.cond(args[0])?;
@@ -968,6 +1185,7 @@ impl Translator<'_> {
         let (_, index) = self.user_name(&ext.name)?;
         let f = FuncId::from_u32(index);
         match self.env.callee(f)? {
+            Callee::Throw => self.throw(args[0])?,
             Callee::AsDeclared => {
                 for &a in args {
                     self.get(a)?;
@@ -1770,6 +1988,9 @@ impl cfg::Emit for Translator<'_> {
                 self.e(I::Unreachable);
                 Ok(Exit::Done)
             }
+            InstructionData::TryCall { .. } | InstructionData::TryCallIndirect { .. } => {
+                self.try_call(n, last)
+            }
             _ => {
                 let op = dfg.insts[last].opcode();
                 Err(format!("a block that ends in `{op}`"))
@@ -1786,13 +2007,33 @@ impl cfg::Emit for Translator<'_> {
         let call = match dfg.insts[last] {
             InstructionData::Jump { destination, .. } => destination,
             InstructionData::Brif { blocks, .. } => blocks[k],
+            InstructionData::TryCall { exception, .. }
+            | InstructionData::TryCallIndirect { exception, .. } => {
+                let (normal, handler, _) = self.handlers(exception)?;
+                if k == 0 { normal } else { handler }
+            }
             _ => return Ok(()),
         };
         // All read, then all written: an argument may be another parameter.
         for a in call.args(pool) {
             match a {
                 BlockArg::Value(v) => self.get(v)?,
-                _ => return Err("a block argument of an exception".to_string()),
+                BlockArg::TryCallRet(i) => {
+                    let (lo, hi) = *self.rets[from]
+                        .get(i as usize)
+                        .ok_or("a call's result it does not give")?;
+                    self.e(I::LocalGet(lo));
+                    if let Some(h) = hi {
+                        self.e(I::LocalGet(h));
+                    }
+                }
+                BlockArg::TryCallExn(0) => {
+                    let l = self.exn[from].ok_or("an exception's status before it landed")?;
+                    self.e(I::LocalGet(l));
+                }
+                BlockArg::TryCallExn(_) => {
+                    return Err("an exception's second payload".to_string());
+                }
             }
         }
         for &p in dfg.block_params(call.block(pool)).iter().rev() {
@@ -1818,5 +2059,38 @@ impl cfg::Emit for Translator<'_> {
     }
     fn br(&mut self, depth: u32) {
         self.e(I::Br(depth));
+    }
+
+    fn landing(&mut self, from: usize) -> Result<(), String> {
+        // Code reaches the block's end only by the exception, which leaves its status.
+        self.e(I::Unreachable);
+        self.e(I::End);
+        let b = self.order[from];
+        let func = self.func;
+        let last = func.layout.last_inst(b).ok_or("a landing of nothing")?;
+        let (InstructionData::TryCall { exception, .. }
+        | InstructionData::TryCallIndirect { exception, .. }) = func.dfg.insts[last]
+        else {
+            return Err("a landing of a block without a call".to_string());
+        };
+        let (_, handler, _) = self.handlers(exception)?;
+        let pool = &func.dfg.value_lists;
+        if handler
+            .args(pool)
+            .any(|a| matches!(a, BlockArg::TryCallExn(_)))
+        {
+            let l = self.local(ValType::I32);
+            self.e(I::LocalSet(l));
+            self.exn[from] = Some(l);
+        } else {
+            self.e(I::Drop);
+        }
+        // The frames left did not give their shadow stack back; and their calls, and this
+        // frame's, are over.
+        self.e(I::LocalGet(self.fp));
+        self.e(I::GlobalSet(SP));
+        self.e(I::LocalGet(self.fp));
+        self.code.push(Op::CallRuntime("moddil_wasm_landed"));
+        Ok(())
     }
 }

@@ -1,7 +1,7 @@
 //! The functions the host and the runtime call, in the platform's C convention: an entry
 //! point's trampoline and the drop of its result, a task's code, and a type's drop glue for the
-//! runtime. Each returns a status, catching any exception from the code it calls where code
-//! unwinds by them ([`Target::UNWINDS`]), so that unwinding never reaches the runtime's frames.
+//! runtime. Each returns a status, catching any exception from the code it calls, so that
+//! unwinding never reaches the runtime's frames.
 
 use std::sync::Arc;
 
@@ -41,7 +41,7 @@ impl<M: Target> Compiler<'_, M> {
             .declare_function(&entry_name("moddil_entry", k), Linkage::Export, &sig)
             .map_err(|e| e.to_string())?;
         let pass = self.pass(ret)?;
-        self.define_fn(id, sig, Returns::Status, |this, b| {
+        self.define_fn(id, sig, Returns::Caught, |this, b| {
             let ps = entry_block(b);
             let (out, err) = (ps[0], ps[1]);
             let f = this.module.declare_func_in_func(target, b.func);
@@ -64,7 +64,7 @@ impl<M: Target> Compiler<'_, M> {
                     }
                 }
             }
-            let status = call_into(b, f, vals, &pass, out, err, M::UNWINDS);
+            let status = call_into(b, f, vals, &pass, out, err);
             b.ins().return_(&[status]);
             Ok(id)
         })
@@ -110,7 +110,7 @@ impl<M: Target> Compiler<'_, M> {
         } else {
             None
         };
-        self.define_fn(id, sig, Returns::Status, |this, b| {
+        self.define_fn(id, sig, Returns::Caught, |this, b| {
             let ps = entry_block(b);
             let (captures, arg, out, err) = (ps[0], ps[1], ps[2], ps[3]);
             if let Some(g) = rebias {
@@ -132,7 +132,7 @@ impl<M: Target> Compiler<'_, M> {
                 _ => return Err("a task's argument".to_string()),
             }
             let f = this.module.declare_func_in_func(body, b.func);
-            let status = call_into(b, f, vals, &pass, out, err, M::UNWINDS);
+            let status = call_into(b, f, vals, &pass, out, err);
             b.ins().return_(&[status]);
             Ok(id)
         })
@@ -165,14 +165,14 @@ impl<M: Target> Compiler<'_, M> {
         glue: Option<FuncId>,
     ) -> Result<(), String> {
         let ptr = self.module.target_config().pointer_type();
-        self.define_fn(id, sig, Returns::Status, |this, b| {
+        self.define_fn(id, sig, Returns::Caught, |this, b| {
             let at = entry_block(b)[0];
             let status = match glue {
                 Some(g) => {
                     let f = this.module.declare_func_in_func(g, b.func);
                     // It cannot fail: no error has anywhere to go.
                     let null = b.ins().iconst(ptr, 0);
-                    call_caught(b, f, &[at, null], M::UNWINDS)[0]
+                    call_caught(b, f, &[at, null])[0]
                 }
                 None => b.ins().iconst(types::I8, 0),
             };

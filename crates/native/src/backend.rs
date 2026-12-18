@@ -15,11 +15,13 @@ use crate::show::{Memory, Show};
 /// What a function the lowering defines returns first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Returns {
-    /// A status, before its result's values: 0, or that it trapped, failed or unwinds (where
-    /// code unwinds by exceptions, [`Target::UNWINDS`], 0 or that it failed, but for the
-    /// functions the host or the runtime calls). Each function of Moddil code does, and each the
-    /// host or the runtime calls for one (an entry's trampoline, a task's code, drop glue).
+    /// A status, before its result's values: 0, or that it failed (a trap and unwinding are
+    /// thrown, as exceptions). Each function of Moddil code does.
     Status,
+    /// A status, before its result's values, from a function the host or the runtime calls for
+    /// one of Moddil code (an entry's trampoline, a task's code, drop glue): 0, or that it
+    /// trapped, failed or unwinds, as it catches any exception from the code it calls.
+    Caught,
     /// What its signature says and no more: a function in C's convention, whose first result,
     /// if it has one, is its value.
     Value,
@@ -28,11 +30,12 @@ pub enum Returns {
 /// A module the lowering builds into: Cranelift's, told of each function it defines what its
 /// IR does not say.
 pub trait Target: Module {
-    /// Whether its code unwinds by exceptions (native code: a trap ends the run, or an
-    /// isolated scope takes it, by a throw a table finds the handler of, and a call checks only
-    /// for an error), or passes a trap's and unwinding's statuses on by return, each caller
-    /// checking them (WASM's, which translates the IR).
-    const UNWINDS: bool = false;
+    /// Whether the handlers of the exceptions its code unwinds by (a trap that ends the run, and
+    /// unwinding) are found through a table the lowering writes (`moddil_unwind_table`, which
+    /// native code registers with the runtime, whose `throw` walks the frames by their frame
+    /// pointers), or by the engine (WASM's exception handling, which the translation of the
+    /// runtime's `throw` and of `try_call` uses).
+    const UNWIND_TABLES: bool = false;
 
     /// Defines function `id` as `ctx` has it built, as [`Module::define_function`] does, given
     /// what the function `returns` first. A module that compiles the IR as it is has no use
@@ -56,14 +59,14 @@ pub trait Target: Module {
 
 #[cfg(not(moddil_tsan))]
 impl Target for cranelift_jit::JITModule {
-    const UNWINDS: bool = true;
+    const UNWIND_TABLES: bool = true;
 }
 
 /// Built for ThreadSanitizer (`--cfg moddil_tsan`), the JIT's code tells the sanitizer in the
 /// process of its accesses to memory (`src/tsan.rs`).
 #[cfg(moddil_tsan)]
 impl Target for cranelift_jit::JITModule {
-    const UNWINDS: bool = true;
+    const UNWIND_TABLES: bool = true;
 
     fn define(
         &mut self,
@@ -77,7 +80,7 @@ impl Target for cranelift_jit::JITModule {
     }
 }
 impl Target for cranelift_object::ObjectModule {
-    const UNWINDS: bool = true;
+    const UNWIND_TABLES: bool = true;
 }
 
 /// What [`lower`] gives: the module, holding the code, and what running it needs.

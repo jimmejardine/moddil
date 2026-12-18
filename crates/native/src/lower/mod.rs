@@ -13,7 +13,7 @@
 //! to 16 bytes whose size splits into at most two 8-, 4-, 2- or 1-byte pieces), or indirectly: a
 //! pointer to a copy the caller makes for an argument, and a pointer to where the caller wants it
 //! for a result. A failed check calls `moddil-rt`'s `trap` with its site, then throws the trap
-//! ([`unwind`]); WASM's code returns it as status 1 or 3 instead, which each caller passes on.
+//! ([`unwind`]), natively through the runtime, on WASM as WASM's exception.
 //! Each call is wrapped in `moddil-rt`'s `enter` and `leave`, which count the frames.
 //!
 //! **Sites.** Each check that can fail and each `// =>` observation is numbered; the number is
@@ -154,8 +154,8 @@ pub(crate) struct Compiler<'db, M: Target> {
     /// made, grown and freed through the prelude's `__heap_*`, after a header naming its
     /// allocator; if not, through the runtime directly, as before.
     uses_alloc: bool,
-    /// Where code unwinds by exceptions ([`Target::UNWINDS`]): its call sites with handlers,
-    /// and their table.
+    /// Where code finds the handlers of exceptions through a table
+    /// ([`Target::UNWIND_TABLES`]): its call sites with handlers, and their table.
     unwinding: Option<unwind::Unwinding>,
 }
 

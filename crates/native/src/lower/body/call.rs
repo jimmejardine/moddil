@@ -370,16 +370,12 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             }
         };
         vals.push(err);
-        // Count the frame, so that recursion without end traps; where code unwinds by
-        // exceptions, with this frame's pointer, by which unwinding knows the call is over.
+        // Count the frame, so that recursion without end traps, with this frame's address, by
+        // which unwinding knows the call is over.
         let site = self.site(Site::Call(self.file, range, self.tracked));
         let tracked = self.b.ins().iconst(types::I8, i64::from(self.tracked));
         let ptr = self.ptr();
-        let frame = if M::UNWINDS {
-            self.b.ins().get_frame_pointer(ptr)
-        } else {
-            self.b.ins().iconst(ptr, 0)
-        };
+        let frame = unwind::frame_address::<M>(&mut self.b, ptr);
         let deep = self
             .rt_call(RtFn::Enter, &[site, tracked, frame])
             .expect("a status");
@@ -398,46 +394,26 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 unwind::Callee::Indirect(self.b.import_signature(sig), fp)
             }
         };
-        // Where code unwinds by exceptions, one from the call runs this point's cleanup, if it
-        // has any, or passes through; the status says only whether it failed.
-        let cleanup = if M::UNWINDS { self.cleanup() } else { None };
+        // An exception from the call runs this point's cleanup, if it has any, or passes
+        // through; the status says only whether it failed.
+        let cleanup = self.cleanup();
         let results = try_call(&mut self.b, callee, &vals, cleanup);
         self.rt_call(RtFn::Leave, &[]);
         let ok = self.b.create_block();
-        if M::UNWINDS {
-            match (catch, buffer) {
-                (Some((p, edge)), Some(buf)) => {
-                    // Status 2: the error, into its place, then the error edge.
-                    let failed = self.b.create_block();
-                    self.b.ins().brif(results[0], failed, &[], ok, &[]);
-                    self.b.switch_to_block(failed);
-                    self.read_error(buf, &p)?;
-                    self.set_init(&p);
-                    let e = self.block(edge.index())?;
-                    self.b.ins().jump(e, &[]);
-                }
-                _ => {
-                    self.b.ins().jump(ok, &[]);
-                }
-            }
-        } else {
-            let trapped = self.b.create_block();
-            self.b.ins().brif(results[0], trapped, &[], ok, &[]);
-            self.b.switch_to_block(trapped);
-            if let (Some((p, edge)), Some(buf)) = (catch, buffer) {
-                // Status 2: the error, into its place, then the error edge; else a trap.
+        match (catch, buffer) {
+            (Some((p, edge)), Some(buf)) => {
+                // Status 2: the error, into its place, then the error edge.
                 let failed = self.b.create_block();
-                let trap = self.b.create_block();
-                let is = self.b.ins().icmp_imm_s(IntCC::Equal, results[0], 2);
-                self.b.ins().brif(is, failed, &[], trap, &[]);
+                self.b.ins().brif(results[0], failed, &[], ok, &[]);
                 self.b.switch_to_block(failed);
                 self.read_error(buf, &p)?;
                 self.set_init(&p);
                 let e = self.block(edge.index())?;
                 self.b.ins().jump(e, &[]);
-                self.b.switch_to_block(trap);
             }
-            self.not_returned(results[0])?;
+            _ => {
+                self.b.ins().jump(ok, &[]);
+            }
         }
         self.b.switch_to_block(ok);
         let Some(d) = dest else {

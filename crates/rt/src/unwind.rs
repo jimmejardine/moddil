@@ -1,4 +1,4 @@
-//! Unwinding native code (`specs/compiler.md`: Traps in native code): a trap outside an
+//! Unwinding native code (`specs/compiler.md`: Traps in compiled code): a trap outside an
 //! isolated scope, and the unwinding of a cancelled task or of one that trapped in an isolated
 //! scope, leave compiled frames by an exception, found through tables, rather than by a status
 //! each caller checks.
@@ -14,7 +14,9 @@
 //!   task's code, drop glue for the runtime, an `#[export]`) is a shim whose call catches either,
 //!   and returns its status as before: so the walk never reaches a frame of Rust.
 //! - **The stack of call sites** ([`crate::run::STACK`]) records the frame pointer of each call
-//!   it holds: the calls of the frames left behind are taken off it where the walk lands.
+//!   it holds: the calls of the frames left behind are taken off it where the walk lands. On
+//!   WASM, whose engine unwinds by its own exceptions, the "frame pointer" is the frame's address
+//!   on the shadow stack, and the code says where it lands ([`landed`]).
 //! - **The tables** are each function's call sites with handlers, registered as a module's code
 //!   is ready: by the JIT when it finishes a module, and by a built program as it starts, from
 //!   the table its object holds ([`register_table`]).
@@ -197,6 +199,14 @@ pub unsafe extern "C" fn register_table(table: *const u8) {
         let (fns, sites) = unsafe { read(table) };
         add(at, fns, sites);
     }
+}
+
+/// Unwinding has landed in the frame whose frame pointer is `fp`: the calls of the frames it
+/// left, and the one that frame made, are over. Where the engine finds the handlers (WASM's
+/// exception handling, whose frames' pointers are on its shadow stack), the code says so as it
+/// lands; natively, [`throw`] does.
+pub fn landed(fp: usize) {
+    crate::run::left_frames(fp);
 }
 
 /// Where a walk lands: the handler, and the frame it is in.

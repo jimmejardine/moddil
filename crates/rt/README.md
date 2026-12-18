@@ -50,7 +50,9 @@ the host takes it once a run ends.
   JIT's modules and a built program's, and execution goes on at the first handler (a frame's
   cleanup, or a shim's catch), its stack and frame pointers restored, in inline assembly for
   x86-64 and AArch64. The stack of call sites records each call's frame pointer, so the calls
-  of the frames left are taken off it where the walk lands.
+  of the frames left are taken off it where the walk lands. On WASM the engine unwinds, by its
+  own exceptions; the frame pointer is the frame's address on the shadow stack, and the code
+  says where it lands (`unwind::landed`).
 - **Site tables** ([`src/sites.rs`](src/sites.rs)): the text of a trap for a program run without
   the compiler, shared by `moddil-rt-main` and `moddil-rt-wasm`.
 - **The table of what compiled code calls** ([`src/symbols.rs`](src/symbols.rs)): `RtFn` names

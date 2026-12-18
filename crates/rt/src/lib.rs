@@ -4,8 +4,8 @@
 //!
 //! - A failed check calls [`trap`] (or, in `#[track_caller]` and the prelude's code,
 //!   [`trap_tracked`]) with its site, which says whether the run ends (1) or the task unwinds
-//!   (3): natively the code then throws it ([`unwind`]); on WASM it returns it, and each caller
-//!   passes it on (`specs/compiler.md`: Traps in native code).
+//!   (3): the code then throws it, natively through [`unwind`], on WASM as WASM's exception
+//!   (`specs/compiler.md`: Traps in compiled code).
 //! - A test's `// =>` expression calls [`observe`] with its value's address, which hands it to
 //!   the observer the host installed ([`set_observer`]) while the value is still there to read.
 //! - Each call goes through [`enter`] and [`leave`], which keep the stack of call sites: so

@@ -28,7 +28,8 @@ use target_lexicon::PointerWidth;
 use wasm_encoder::{
     CodeSection, ConstExpr, DataSection, ElementSection, Elements, EntityType, ExportKind,
     ExportSection, Function, FunctionSection, GlobalSection, GlobalType, ImportSection,
-    Instruction as I, MemoryType, Module, RefType, TableType, TypeSection, ValType,
+    Instruction as I, MemoryType, Module, RefType, TableType, TagKind, TagSection, TagType,
+    TypeSection, ValType,
 };
 
 use crate::clif::{self, Body, Callee, Env, Op};
@@ -137,6 +138,9 @@ impl Env for Answers<'_> {
             return Ok(Callee::AsDeclared);
         }
         let name = d.linkage_name(f);
+        if name == RtFn::Throw.symbol() {
+            return Ok(Callee::Throw);
+        }
         if names(&HOST, &name) {
             return Ok(Callee::AsDeclared);
         }
@@ -396,6 +400,16 @@ impl WasmModule {
             site("moddil_sites"),
             site("moddil_strings"),
         );
+        // The exceptions' tags ([`clif::ABORT_TAG`] and [`clif::UNWIND_TAG`]), each carrying its
+        // status.
+        let tag_type = type_index(&mut self.types, &[ValType::I32], &[]);
+        let mut tags = TagSection::new();
+        for _ in [clif::ABORT_TAG, clif::UNWIND_TAG] {
+            tags.tag(TagType {
+                kind: TagKind::Exception,
+                func_type_idx: tag_type,
+            });
+        }
         let mut m = Module::new();
         let mut ts = TypeSection::new();
         for (ps, rs) in &self.types {
@@ -404,6 +418,7 @@ impl WasmModule {
         m.section(&ts);
         m.section(&imports);
         m.section(&fs);
+        m.section(&tags);
         let mut gs = GlobalSection::new();
         for (init, mutable) in [(stack_top, true), (stack_base, true), (i128_out, false)] {
             gs.global(

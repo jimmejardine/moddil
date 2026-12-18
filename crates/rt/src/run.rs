@@ -10,8 +10,9 @@
 //!
 //! The statuses these functions return to the code, and the code's shims to them: 0 returned,
 //! 1 trapped (the run ends), 2 failed (an error), 3 unwinding (cancelled, or a trap in an
-//! isolated scope). Natively the code throws 1 and 3 as exceptions between its own frames
-//! ([`crate::unwind`]); WASM's returns them, each caller passing them on.
+//! isolated scope). The code throws 1 and 3 as exceptions between its own frames: natively
+//! through [`crate::unwind`], on WASM as WASM's exceptions, which tell the runtime where they
+//! land ([`crate::unwind::landed`]).
 
 #![allow(unsafe_code)]
 

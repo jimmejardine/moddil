@@ -157,8 +157,8 @@ impl<M: Target> Compiler<'_, M> {
             .declare_function(name, linkage, &sig)
             .map_err(|e| format!("Cranelift: {e:?}"))?;
         let begin = self.rt.func(RtFn::ExportBegin);
-        // Where code unwinds by exceptions, the table of their handlers, which a library's
-        // first call registers.
+        // Where code finds the handlers of exceptions through a table, the table, which a
+        // library's first call registers.
         let table = self.unwinding.as_ref().map(|u| u.table());
         let register = self.rt.func(RtFn::RegisterTable);
         let trapped = self.rt.func(match on_trap {
@@ -235,7 +235,7 @@ impl<M: Target> Compiler<'_, M> {
             // Room for an error, which an export cannot give.
             vals.push(scratch(b, 64, ptr));
             let target = this.module.declare_func_in_func(target, b.func);
-            let results = call_caught(b, target, &vals, M::UNWINDS);
+            let results = call_caught(b, target, &vals);
             let ok = b.create_block();
             let bad = b.create_block();
             b.ins().brif(results[0], bad, &[], ok, &[]);

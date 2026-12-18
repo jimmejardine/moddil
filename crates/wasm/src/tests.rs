@@ -433,6 +433,137 @@ fn cancellation_unwinds_and_isolation_catches_traps() {
     );
 }
 
+/// A trap and unwinding are WASM's exceptions: the runtime's `throw` is a `throw` (never a call
+/// of the runtime), and a call at a point with cleanup is in a `try_table` that catches only
+/// unwinding, while the shims the host and the runtime call catch both tags.
+#[test]
+fn traps_and_unwinding_are_exceptions() {
+    let text = "fn deep(n: int, count: &mut int) -> int {
+        defer { *count += 1; }
+        if n == 0 { let v = Vec::from_array([1]); v[3] } else { deep(n - 1, count) + 1 }
+    }
+    fn main() -> int { let mut count = 0; deep(3, &mut count) }";
+    let db = Database::default();
+    let file = moddil_mir::checked(&db, text);
+    let items = moddil_sema::item_tree(&db, file);
+    let main = items.main_fn().expect("a main");
+    let compiled = compile(&db, file, &[Item::Fn(main)]).expect("compiled to WASM");
+    let (mut throws, mut unwind_only, mut both) = (0, 0, 0);
+    for payload in wasmparser::Parser::new(0).parse_all(&compiled.bytes) {
+        match payload.expect("a payload") {
+            wasmparser::Payload::ImportSection(r) => {
+                for i in r.into_imports() {
+                    let name = i.expect("an import").name;
+                    assert_ne!(
+                        name, "moddil_rt_throw",
+                        "the runtime's `throw` is not called"
+                    );
+                }
+            }
+            wasmparser::Payload::TagSection(r) => assert_eq!(r.count(), 2),
+            wasmparser::Payload::CodeSectionEntry(body) => {
+                let mut ops = body.get_operators_reader().expect("a body");
+                while !ops.eof() {
+                    match ops.read().expect("an operator") {
+                        wasmparser::Operator::Throw { .. } => throws += 1,
+                        wasmparser::Operator::TryTable { try_table } => {
+                            let tags: Vec<u32> = try_table
+                                .catches
+                                .iter()
+                                .map(|c| match c {
+                                    wasmparser::Catch::One { tag, .. } => *tag,
+                                    other => panic!("a catch of a tag, not {other:?}"),
+                                })
+                                .collect();
+                            match tags.as_slice() {
+                                [t] if *t == clif::UNWIND_TAG => unwind_only += 1,
+                                [_, _] => both += 1,
+                                other => panic!("tags {other:?}"),
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    assert!(throws > 0, "a trap throws");
+    assert!(unwind_only > 0, "a frame's cleanup catches unwinding");
+    assert!(both > 0, "the entry's trampoline catches either");
+    check_trap(text, TrapClass::IndexOutOfBounds);
+}
+
+/// Unwinding from a trap in an isolated scope runs each frame's cleanup, nested a frame inside
+/// another, and in one frame a point inside another; and the calls the frames it left made are
+/// over where it lands: an `escape` leaves many more frames, in all, than a run may go deep.
+#[test]
+fn unwinding_runs_each_frame_s_cleanup_and_ends_its_calls() {
+    check_tasks(
+        "fn deep(n: int, big: int, count: &mut int) -> int {
+            defer { *count += 1; }
+            if n == 0 { big * 2 } else { deep(n - 1, big, count) + 1 }
+        }
+        fn main() -> (bool, int) {
+            let mut count = 0;
+            let r = try { scope(|s| deep(50, 9223372036854775807, &mut count), isolate: true)? };
+            (r.is_err(), count)
+        }",
+        "(true, 51)",
+    );
+    check_tasks(
+        "fn twice(big: int, count: &mut int) -> int {
+            defer { *count += 1; }
+            let a = { defer { *count += 10; } big * 2 };
+            a
+        }
+        fn main() -> (bool, int) {
+            let mut count = 0;
+            let r = try { scope(|s| twice(9223372036854775807, &mut count), isolate: true)? };
+            (r.is_err(), count)
+        }",
+        "(true, 11)",
+    );
+    check(
+        "fn visit(v: &Vec<int>, f: impl Fn(int)) { for x in v { f(*x); } }
+        fn find(v: &Vec<int>) -> int { visit(v, |x| if x > 1 { escape x }); 0 }
+        fn main() -> int {
+            let v: Vec<int> = [1, 2, 3];
+            let mut n = 0;
+            let mut i = 0;
+            while i < 30000 { n += find(&v); i += 1; }
+            n
+        }",
+        "60000",
+    );
+}
+
+/// An exception thrown in a task after it suspended (JSPI) and was resumed unwinds its frames,
+/// as before it suspended: a trap after a `yield_now`, in an isolated scope, runs the task's
+/// cleanup and fails the scope.
+#[test]
+fn an_exception_after_a_suspension_unwinds_the_task() {
+    check_tasks(
+        "fn main() -> (bool, int) {
+            let mut count = 0;
+            let r = try {
+                scope(|s| {
+                    let t = s.spawn(|| {
+                        defer { count += 1; }
+                        yield_now();
+                        let v = Vec::from_array([1]);
+                        v[3]
+                    });
+                    yield_now();
+                    t.join()
+                }, isolate: true)?
+            };
+            (r.is_err(), count)
+        }",
+        "(true, 1)",
+    );
+}
+
 #[test]
 fn recursion_in_a_task_traps_at_the_interpreter_s_depth() {
     match run("fn down(n: int) -> int { down(n + 1) }

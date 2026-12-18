@@ -25,7 +25,7 @@ pub(crate) fn build<'db, M: Target>(
 ) -> Result<Built<'db, M>, String> {
     let ptr = module.target_config().pointer_type();
     let rt = Rt::import(&mut module, threads)?;
-    let unwinding = if M::UNWINDS {
+    let unwinding = if M::UNWIND_TABLES {
         Some(super::unwind::Unwinding::declare(&mut module)?)
     } else {
         None

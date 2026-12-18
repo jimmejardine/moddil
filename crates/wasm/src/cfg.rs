@@ -3,6 +3,11 @@
 //! each merge node (one reached by more than one forward edge) ending just before it, and each
 //! branch either the code it goes to, written in place, or a `br` to the `loop` or `block` that
 //! leads there. MIR built from structured source is reducible, which this needs.
+//!
+//! A call with a handler (Cranelift's `try_call`) ends a node with two successors: its code is
+//! the call in a `try_table` inside a `block` that an exception from the call branches out of.
+//! The block holds the code the call returns to, as an `if` holds a branch's; the code the
+//! exception lands at follows it.
 
 /// How a node's code ends, as the emitter reports it.
 pub(crate) enum Exit {
@@ -11,6 +16,10 @@ pub(crate) enum Exit {
     /// It goes on at the first node if the condition it has left on the stack is true, else at
     /// the second.
     Branch(usize, usize),
+    /// It has made a call inside a block it left open, which an exception from the call leaves
+    /// ([`Emit::landing`]): it goes on at the first node if the call returned, at the second
+    /// if it threw.
+    Try(usize, usize),
     /// It has left the function (returned, or trapped).
     Done,
 }
@@ -28,6 +37,10 @@ pub(crate) trait Emit {
     fn if_(&mut self);
     fn else_(&mut self);
     fn end(&mut self);
+    /// Ends the block node `from` left open for its call ([`Exit::Try`]), which no code leaves
+    /// by its end, and writes the code an exception from the call lands at, before the edge to
+    /// its handler.
+    fn landing(&mut self, from: usize) -> Result<(), String>;
     /// A branch to the label `depth` out.
     fn br(&mut self, depth: u32);
 }
@@ -36,6 +49,8 @@ pub(crate) trait Emit {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Frame {
     IfThenElse,
+    /// The block an exception from a call leaves.
+    Catching,
     LoopHeadedBy(usize),
     BlockFollowedBy(usize),
 }
@@ -214,6 +229,13 @@ fn node_within(
             e.end();
             Ok(())
         }
+        Exit::Try(t, h) => {
+            ctx.push(Frame::Catching);
+            do_branch(g, x, 0, t, ctx, e)?;
+            ctx.pop();
+            e.landing(x)?;
+            do_branch(g, x, 1, h, ctx, e)
+        }
         Exit::Done => Ok(()),
     }
 }
@@ -261,6 +283,7 @@ mod tests {
     enum Exit2 {
         Goto(usize),
         Branch(usize, usize),
+        Try(usize, usize),
         Done,
     }
 
@@ -270,6 +293,10 @@ mod tests {
             Ok(match self.ends[n] {
                 Goto(t) => Exit::Goto(t),
                 Branch(t, f) => Exit::Branch(t, f),
+                Try(t, h) => {
+                    self.out.push("try".into());
+                    Exit::Try(t, h)
+                }
                 Done => Exit::Done,
             })
         }
@@ -294,6 +321,10 @@ mod tests {
         fn br(&mut self, depth: u32) {
             self.out.push(format!("br{depth}"));
         }
+        fn landing(&mut self, _: usize) -> Result<(), String> {
+            self.out.push("landed".into());
+            Ok(())
+        }
     }
 
     fn shape(ends: &[Exit2]) -> String {
@@ -301,7 +332,7 @@ mod tests {
             .iter()
             .map(|e| match *e {
                 Goto(t) => vec![t],
-                Branch(t, f) => vec![t, f],
+                Branch(t, f) | Try(t, f) => vec![t, f],
                 Done => vec![],
             })
             .collect();
@@ -313,7 +344,7 @@ mod tests {
         t.out.join(" ")
     }
 
-    use Exit2::{Branch, Done, Goto};
+    use Exit2::{Branch, Done, Goto, Try};
 
     #[test]
     fn a_straight_line_is_written_in_order() {
@@ -357,6 +388,21 @@ mod tests {
                 "n0 loop n1 loop block n2 if n3 if br3 else br2 end else n4 if br4 else br2 ",
                 "end end end n5 end end"
             )
+        );
+    }
+
+    #[test]
+    fn a_call_s_handler_follows_the_block_its_exception_leaves() {
+        // 0 calls: back at 1, or landing at 2; both go on at 3.
+        assert_eq!(
+            shape(&[Try(1, 2), Goto(3), Goto(3), Done]),
+            "block n0 try n1 br1 landed n2 br0 end n3"
+        );
+        // Nested: 0's call returns to 1, whose call returns to 3 or lands at 2 (also 0's
+        // handler, so a merge node).
+        assert_eq!(
+            shape(&[Try(1, 2), Try(3, 2), Done, Done]),
+            "block n0 try n1 try n3 landed br1 landed br0 end n2"
         );
     }
 

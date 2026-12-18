@@ -1,13 +1,13 @@
-//! Unwinding by exceptions, where code does ([`Target::UNWINDS`]: natively; WASM's code passes
-//! statuses on): the calls that catch one, and the table the runtime finds their handlers in
-//! ([`moddil_rt::unwind`]).
+//! Unwinding by exceptions: the calls that catch one, and, natively, the
+//! table the runtime finds their handlers in ([`moddil_rt::unwind`]; WASM's engine finds them
+//! itself, [`Target::UNWIND_TABLES`]).
 //!
 //! - A call at a point with cleanup code is a `try_call` whose handler for
 //!   [`moddil_rt::unwind::UNWIND`] is that cleanup ([`try_call`]); a call at a point without is a
 //!   plain call, which an exception passes through.
 //! - A shim the host or the runtime calls catches any exception from the code it calls and
 //!   returns its status, the exception's payload ([`call_caught`]).
-//! - Each function's call sites with handlers are recorded as it is compiled
+//! - Natively, each function's call sites with handlers are recorded as it is compiled
 //!   ([`Unwinding::record`]), and written last as data, `moddil_unwind_table`, with each
 //!   function's address ([`Unwinding::define`]): the JIT registers it once the module is
 //!   finished, and a built program as it starts.
@@ -21,7 +21,6 @@ use cranelift_frontend::FunctionBuilder;
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
 use moddil_rt::unwind::{NONE, UNWIND};
 
-#[cfg(doc)]
 use crate::backend::Target;
 
 /// Each function's call sites with handlers, and the data the table is written to.
@@ -108,6 +107,17 @@ impl Unwinding {
     }
 }
 
+/// The calling frame's address, by which unwinding tells it from the frames it leaves: its frame
+/// pointer, where the runtime walks the frames by theirs ([`Target::UNWIND_TABLES`]); on WASM,
+/// whose frames are on a shadow stack, its stack pointer there, which is the frame's address.
+pub(super) fn frame_address<M: Target>(b: &mut FunctionBuilder<'_>, ptr: ir::Type) -> ir::Value {
+    if M::UNWIND_TABLES {
+        b.ins().get_frame_pointer(ptr)
+    } else {
+        b.ins().get_stack_pointer(ptr)
+    }
+}
+
 /// The tag of an exception of status `status` ([`UNWIND`], or [`moddil_rt::unwind::ABORT`]).
 fn tag(status: u8) -> ExceptionTag {
     ExceptionTag::from_u32(u32::from(status))
@@ -184,18 +194,13 @@ fn call_with(
 }
 
 /// For a shim the host or the runtime calls: calls Moddil function `f` with `vals`, catching
-/// any exception, if code unwinds by them (`unwinds`). Its results, the status first: an
-/// exception's status (its payload) and zeros after a throw.
+/// any exception. Its results, the status first: an exception's status (its payload) and zeros
+/// after a throw.
 pub(super) fn call_caught(
     b: &mut FunctionBuilder<'_>,
     f: ir::FuncRef,
     vals: &[ir::Value],
-    unwinds: bool,
 ) -> Vec<ir::Value> {
-    if !unwinds {
-        let call = b.ins().call(f, vals);
-        return b.inst_results(call).to_vec();
-    }
     let caught = b.create_block();
     // The payload is a word, as the tail convention's payload registers are.
     let sig = b.func.dfg.ext_funcs[f].signature;

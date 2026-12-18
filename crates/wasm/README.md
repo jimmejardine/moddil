@@ -18,11 +18,25 @@ which translates each function to core WebAssembly with our own emitter, on `was
   - pointers, `usize` and `isize` are `i32`s (`num.types.2`): the lowering lays memory out for
     wasm32's 32-bit words, so a borrow is 4 bytes, a `&str` or a slice 8 and a `Buf` 12.
 - **Stack slots** are a frame on a shadow stack, which grows down. A function's first
-  instructions check that the stack has room for its frame: if not, it returns a stack overflow
+  instructions check that the stack has room for its frame: if not, it is a stack overflow
   the runtime records as a trap at the call that ran it (`moddil_wasm_no_room`), or, with no
   such call (an entry's own frame, a task's first), at the start of the first file. The
-  lowering says of each function whether it returns a status (`backend::Returns`); one in C's
-  convention returns none, and the engine stops the run there.
+  lowering says of each function what it returns (`backend::Returns`): one of Moddil code
+  throws the trap, a shim the host or the runtime calls returns its status, and one in C's
+  convention returns none, so the engine stops the run there.
+- **Traps and unwinding are exceptions** ([exnref](https://github.com/WebAssembly/exception-handling)),
+  as native code's are (`specs/compiler.md`: Traps in compiled code):
+  - two tags of the module's own, a trap's that ends the run and unwinding's, each carrying
+    the status;
+  - the runtime's `throw` is a `throw`, never a call of the runtime;
+  - a `try_call` is its call in a `try_table`, in a `block` the exception leaves with its
+    status: a frame's cleanup catches unwinding's tag, a shim both, so an exception never
+    reaches JS. The block holds the code the call returns to, as an `if` holds a branch's, and
+    the code the exception lands at follows it ([`cfg.rs`](src/cfg.rs));
+  - where one lands, the frames left have not given their shadow stack back: the frame takes
+    its own back, and tells the runtime which calls are over (`moddil_wasm_landed`), by its
+    frame's address, which orders frames as frame pointers do. A function with a handler so
+    has a frame of its own.
 - **Control flow** is structured from the dominator tree ([`cfg.rs`](src/cfg.rs), after Ramsey's
   "Beyond Relooper"): a `loop` for each loop header, a `block` for each merge node, and each
   branch either the code it goes to or a `br` to the label that leads there. A branch's
