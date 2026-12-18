@@ -1,12 +1,12 @@
 //! A file system in memory: for tests and simulations, where a run must not touch the OS's. It
 //! starts empty but for its root directory; paths are normalised (`parts`), and a `..` in one
-//! is refused.
+//! is refused. It keeps no times, and has no symbolic links: making one is `Unsupported`.
 
 use collections::TreeMap;
 use sync::Mutex;
 
 use mod::path::{climbs, parts};
-use mod::{Fs, FsError, FsErrorKind, Mode};
+use mod::{Beneath, Fs, FsError, FsErrorKind, Kind, Metadata, Mode, SeekFrom};
 
 pub enum Entry {
     File(Vec<u8>),
@@ -15,10 +15,12 @@ pub enum Entry {
 
 /// A file open: the path it was opened at, where it reads or writes next, and whether it
 /// writes.
+#[derive(Clone)]
 pub struct Open {
     path: String,
     pos: int,
     writes: bool,
+    appends: bool,
 }
 
 pub struct State {
@@ -104,6 +106,64 @@ fn in_dir(st: &State, k: &str, path: &str) with fail(FsError) {
     }
 }
 
+/// File `file`, open.
+fn opened(st: &State, file: int) -> Open with fail(FsError) {
+    match st.open.get(file) {
+        Some(Some(o)) => o.clone(),
+        _             => fail(FsError::new(FsErrorKind::Other, "")),
+    }
+}
+
+/// The size of the file at key `k`.
+fn size_of(st: &State, k: &str) -> int {
+    match st.entries.get(&k.to_string()) {
+        Some(Entry::File(data)) => data.len(),
+        _                       => 0,
+    }
+}
+
+/// Reads into `out` from file `file` at `pos`: how many bytes.
+fn read_from(st: &State, file: int, pos: int, out: &mut [u8]) -> int with fail(FsError) {
+    let o = opened(st, file)?;
+    match st.entries.get(&o.path) {
+        Some(Entry::File(data)) if pos < data.len() => {
+            let n = if data.len() - pos < out.len() { data.len() - pos } else { out.len() };
+            let mut i = 0;
+            while i < n {
+                out[i] = data[pos + i];
+                i += 1;
+            }
+            n
+        }
+        _ => 0,
+    }
+}
+
+/// Writes `bytes` to file `file` at `pos`, past its end with zeros between.
+fn write_to(st: &mut State, file: int, pos: int, bytes: &[u8]) with fail(FsError) {
+    let o = opened(st, file)?;
+    if !o.writes {
+        fail(FsError::new(FsErrorKind::Denied, &o.path));
+    }
+    if let Some(Entry::File(data)) = st.entries.get_mut(&o.path) {
+        while data.len() < pos {
+            data.push(0);
+        }
+        let mut i = 0;
+        while i < bytes.len() {
+            if pos + i < data.len() {
+                data[pos + i] = bytes[i];
+            } else {
+                data.push(bytes[i]);
+            }
+            i += 1;
+        }
+    }
+}
+
+// No link leads out: there are none.
+impl Beneath for MemFs {}
+
 impl Fs for MemFs {
     fn open(&self, path: &str, mode: Mode) -> int with suspend, fail(FsError) {
         let k = key(path)?;
@@ -129,7 +189,7 @@ impl Fs for MemFs {
             st.entries.insert(k.clone(), Entry::File(Vec::new()));
         }
         let pos = if mode == Mode::Append && size > 0 { size } else { 0 };
-        let open = Open { path: k, pos, writes: mode.writes() };
+        let open = Open { path: k, pos, writes: mode.writes(), appends: mode == Mode::Append };
         let mut i = 0;
         while i < st.open.len() {
             if st.open[i].is_none() {
@@ -144,22 +204,8 @@ impl Fs for MemFs {
 
     fn read(&self, file: int, out: &mut [u8]) -> int with suspend, fail(FsError) {
         let mut st = self.state.lock();
-        let (path, pos) = match st.open.get(file) {
-            Some(Some(o)) => (o.path.clone(), o.pos),
-            _             => fail(FsError::new(FsErrorKind::Other, "")),
-        };
-        let n = match st.entries.get(&path) {
-            Some(Entry::File(data)) => {
-                let n = if data.len() - pos < out.len() { data.len() - pos } else { out.len() };
-                let mut i = 0;
-                while i < n {
-                    out[i] = data[pos + i];
-                    i += 1;
-                }
-                n
-            }
-            _ => 0,
-        };
+        let pos = opened(&st, file)?.pos;
+        let n = read_from(&st, file, pos, out)?;
         if let Some(Some(o)) = st.open.get_mut(file) {
             o.pos = pos + n;
         }
@@ -168,25 +214,52 @@ impl Fs for MemFs {
 
     fn write(&self, file: int, bytes: &[u8]) with suspend, fail(FsError) {
         let mut st = self.state.lock();
-        let (path, pos) = match st.open.get(file) {
-            Some(Some(o)) if o.writes => (o.path.clone(), o.pos),
-            Some(Some(o))             => fail(FsError::new(FsErrorKind::Denied, &o.path)),
-            _                         => fail(FsError::new(FsErrorKind::Other, "")),
-        };
-        if let Some(Entry::File(data)) = st.entries.get_mut(&path) {
-            let mut i = 0;
-            while i < bytes.len() {
-                if pos + i < data.len() {
-                    data[pos + i] = bytes[i];
-                } else {
-                    data.push(bytes[i]);
-                }
-                i += 1;
-            }
-        }
+        let o = opened(&st, file)?;
+        let pos = if o.appends { size_of(&st, &o.path) } else { o.pos };
+        write_to(&mut st, file, pos, bytes)?;
         if let Some(Some(o)) = st.open.get_mut(file) {
             o.pos = pos + bytes.len();
         }
+    }
+
+    fn seek(&self, file: int, to: SeekFrom) -> int with suspend, fail(FsError) {
+        let mut st = self.state.lock();
+        let o = opened(&st, file)?;
+        let at = match to {
+            SeekFrom::Start(n)   => n,
+            SeekFrom::Current(n) => o.pos + n,
+            SeekFrom::End(n)     => size_of(&st, &o.path) + n,
+        };
+        if at < 0 {
+            fail(FsError::new(FsErrorKind::Other, &o.path));
+        }
+        if let Some(Some(o)) = st.open.get_mut(file) {
+            o.pos = at;
+        }
+        at
+    }
+
+    // Its data is where it stays: in memory.
+    fn sync(&self, file: int, _data_only: bool) with suspend, fail(FsError) {
+        let st = self.state.lock();
+        opened(&st, file)?;
+    }
+
+    fn read_at(&self, file: int, offset: int, out: &mut [u8]) -> int with suspend, fail(FsError) {
+        let st = self.state.lock();
+        if offset < 0 {
+            fail(FsError::new(FsErrorKind::Other, &opened(&st, file)?.path));
+        }
+        read_from(&st, file, offset, out)?
+    }
+
+    fn write_at(&self, file: int, offset: int, bytes: &[u8]) with suspend, fail(FsError) {
+        let mut st = self.state.lock();
+        let o = opened(&st, file)?;
+        if o.appends || offset < 0 {
+            fail(FsError::new(FsErrorKind::Other, &o.path));
+        }
+        write_to(&mut st, file, offset, bytes)?;
     }
 
     fn close(&self, file: int) with suspend, fail(FsError) {
@@ -290,5 +363,34 @@ impl Fs for MemFs {
             i += 1;
         }
         out
+    }
+
+    // No times are kept, nor links: what is at a path is a file or a directory.
+    fn metadata(&self, path: &str, _follow: bool) -> Metadata with suspend, fail(FsError) {
+        let k = key(path)?;
+        let st = self.state.lock();
+        let (kind, size) = if is_dir(&st, &k) {
+            (Kind::Dir, 0)
+        } else {
+            match st.entries.get(&k) {
+                Some(Entry::File(data)) => (Kind::File, data.len()),
+                _                       => fail(FsError::new(FsErrorKind::NotFound, path)),
+            }
+        };
+        Metadata { kind, size, modified: None, accessed: None, created: None, read_only: false, mode: None }
+    }
+
+    fn symlink(&self, _target: &str, path: &str) with suspend, fail(FsError) {
+        fail(FsError::new(FsErrorKind::Unsupported, path));
+    }
+
+    // Nothing is a link: what is there is something else.
+    fn read_link(&self, path: &str) -> String with suspend, fail(FsError) {
+        let k = key(path)?;
+        let st = self.state.lock();
+        if is_dir(&st, &k) || st.entries.contains_key(&k) {
+            fail(FsError::new(FsErrorKind::Other, path));
+        }
+        fail(FsError::new(FsErrorKind::NotFound, path));
     }
 }

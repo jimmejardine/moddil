@@ -4,7 +4,7 @@
 
 use core::os;
 use mod::io::StdErr;
-use fs::{Fs, FsError, Mode, Narrowed};
+use fs::{Beneath, Fs, FsError, Kind, Metadata, Mode, Narrowed, SeekFrom};
 use net::{Conn, Listener, Net, NetError};
 use rand::Rand;
 
@@ -104,21 +104,23 @@ pub struct Stdio {
     pub err: StdErr,
 }
 
-/// The file system: the OS's, which handles `Fs` (`moddil/fs`).
+/// The file system: the OS's, which handles `Fs` (`moddil/fs`). Narrowed, its paths are resolved
+/// beneath the directory by the OS (`os.file.root.1`): `at` is the root they are resolved at.
 #[root_capability]
 pub struct FsRoot {
     handle: int,
+    at: int,
 }
 
 impl FsRoot {
     /// The file system, allowed only paths within `dir`.
     pub fn only(&self, dir: &str) -> Narrowed<FsRoot> {
-        Narrowed::new(FsRoot { handle: self.handle }, dir, false)
+        Narrowed::new(FsRoot { handle: self.handle, at: self.at }, dir, false)
     }
 
     /// The file system, allowed only to read paths within `dir`.
     pub fn read_only(&self, dir: &str) -> Narrowed<FsRoot> {
-        Narrowed::new(FsRoot { handle: self.handle }, dir, true)
+        Narrowed::new(FsRoot { handle: self.handle, at: self.at }, dir, true)
     }
 }
 
@@ -130,6 +132,52 @@ fn checked(code: int, path: &str) -> int with fail(FsError) {
     code
 }
 
+/// The text `fill` writes to a buffer, saying how many bytes it is in all: grown and asked again
+/// while that is more than it holds.
+fn text_of(path: &str, fill: impl Fn(&mut [u8]) -> int) -> String with fail(FsError) {
+    let mut cap = 4096;
+    let mut buf: Vec<u8> = Vec::new();
+    loop {
+        while buf.len() < cap {
+            buf.push(0);
+        }
+        let n = checked(fill(buf.as_mut_slice()), path)?;
+        if n <= cap {
+            buf.truncate(n);
+            break;
+        }
+        cap = n;
+    }
+    try { String::from_utf8(buf)? } catch {
+        _ => fail(FsError::new(fs::FsErrorKind::NotText, path)),
+    }
+}
+
+/// The `k`th of the numbers `file_stat` writes, little-endian.
+fn stat_field(buf: &[u8], k: int) -> int {
+    let mut v: u64 = 0;
+    let mut i = 7;
+    while i >= 0 {
+        let b: u64 = buf[k * 8 + i];
+        v = (v << 8) | b;
+        i -= 1;
+    }
+    v.wrap::<int>()
+}
+
+/// A time `file_stat` wrote, if the OS keeps it.
+fn stat_time(buf: &[u8], k: int) -> Option<time::Timestamp> {
+    let t = stat_field(buf, k);
+    if t == os::NO_TIME { None } else { Some(time::Timestamp::from_unix_nanos(t)) }
+}
+
+// Confined by the OS to `dir` (`os.file.root.1`), beneath the directory this one is.
+impl Beneath for FsRoot {
+    fn beneath(self, dir: &str) -> FsRoot {
+        FsRoot { handle: self.handle, at: os::file_root(self.at, dir) }
+    }
+}
+
 impl Fs for FsRoot {
     fn open(&self, path: &str, mode: Mode) -> int with suspend, fail(FsError) {
         let m = match mode {
@@ -138,7 +186,7 @@ impl Fs for FsRoot {
             Mode::Append    => os::APPEND,
             Mode::CreateNew => os::CREATE_NEW,
         };
-        checked(os::file_open(path, m), path)?
+        checked(os::file_open(self.at, path, m), path)?
     }
 
     fn read(&self, file: int, out: &mut [u8]) -> int with suspend, fail(FsError) {
@@ -153,40 +201,67 @@ impl Fs for FsRoot {
         checked(os::file_close(file), "")?;
     }
 
+    fn seek(&self, file: int, to: SeekFrom) -> int with suspend, fail(FsError) {
+        let (n, whence) = match to {
+            SeekFrom::Start(n)   => (n, os::START),
+            SeekFrom::Current(n) => (n, os::CURRENT),
+            SeekFrom::End(n)     => (n, os::END),
+        };
+        checked(os::file_seek(file, n, whence), "")?
+    }
+
+    fn sync(&self, file: int, data_only: bool) with suspend, fail(FsError) {
+        checked(if data_only { os::file_sync_data(file) } else { os::file_sync(file) }, "")?;
+    }
+
+    fn read_at(&self, file: int, offset: int, out: &mut [u8]) -> int with suspend, fail(FsError) {
+        checked(os::file_read_at(file, offset, out), "")?
+    }
+
+    fn write_at(&self, file: int, offset: int, bytes: &[u8]) with suspend, fail(FsError) {
+        checked(os::file_write_at(file, offset, bytes), "")?;
+    }
+
     fn size(&self, path: &str) -> int with suspend, fail(FsError) {
-        checked(os::file_size(path), path)?
+        checked(os::file_size(self.at, path), path)?
     }
 
     fn remove(&self, path: &str) with suspend, fail(FsError) {
-        checked(os::file_remove(path), path)?;
+        checked(os::file_remove(self.at, path), path)?;
     }
 
     fn rename(&self, path: &str, to: &str) with suspend, fail(FsError) {
-        checked(os::file_rename(path, to), path)?;
+        checked(os::file_rename(self.at, path, to), path)?;
     }
 
     fn create_dir(&self, path: &str) with suspend, fail(FsError) {
-        checked(os::dir_create(path), path)?;
+        checked(os::dir_create(self.at, path), path)?;
+    }
+
+    fn metadata(&self, path: &str, follow: bool) -> Metadata with suspend, fail(FsError) {
+        let mut buf: [u8; 56] = [0; 56];
+        let code = if follow { os::file_stat(self.at, path, &mut buf) } else { os::link_stat(self.at, path, &mut buf) };
+        checked(code, path)?;
+        let kind = match stat_field(&buf, 0) {
+            0 => Kind::File,
+            1 => Kind::Dir,
+            2 => Kind::Symlink,
+            _ => Kind::Other,
+        };
+        let mode = stat_field(&buf, 6);
+        Metadata { kind, size: stat_field(&buf, 1), modified: stat_time(&buf, 2), accessed: stat_time(&buf, 3), created: stat_time(&buf, 4), read_only: stat_field(&buf, 5) == 1, mode: if mode < 0 { None } else { Some(mode) } }
+    }
+
+    fn symlink(&self, target: &str, path: &str) with suspend, fail(FsError) {
+        checked(os::symlink(self.at, target, path), path)?;
+    }
+
+    fn read_link(&self, path: &str) -> String with suspend, fail(FsError) {
+        text_of(path, |out| os::read_link(self.at, path, out))?
     }
 
     fn list(&self, path: &str) -> Vec<String> with suspend, fail(FsError) {
-        // The names, as many bytes as `dir_list` says they are.
-        let mut cap = 4096;
-        let mut buf: Vec<u8> = Vec::new();
-        loop {
-            while buf.len() < cap {
-                buf.push(0);
-            }
-            let n = checked(os::dir_list(path, buf.as_mut_slice()), path)?;
-            if n <= cap {
-                buf.truncate(n);
-                break;
-            }
-            cap = n;
-        }
-        let text = try { String::from_utf8(buf)? } catch {
-            _ => fail(FsError::new(fs::FsErrorKind::NotText, path)),
-        };
+        let text = text_of(path, |out| os::dir_list(self.at, path, out))?;
         let mut names: Vec<String> = Vec::new();
         let mut rest: &str = text.as_str();
         while let Some((name, after)) = rest.split_once("

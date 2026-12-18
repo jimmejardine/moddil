@@ -1608,16 +1608,17 @@ unsafe fn text_at(p: *const u8, n: u64) -> String {
     unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(p, n as usize)) }.to_string()
 }
 
-/// `core::os::file_open` (`os.file.1`): the file at the `n` bytes of text at `p`, in `mode`.
+/// `core::os::file_open` (`os.file.1`): the file at the `n` bytes of text at `p`, resolved at
+/// root `at`, in `mode`.
 ///
 /// # Safety
 ///
 /// `p` points to `n` bytes of UTF-8.
 #[unsafe(export_name = "moddil_rt_os_file_open")]
-pub unsafe extern "C" fn os_file_open(p: *const u8, n: u64, mode: u64) -> u64 {
+pub unsafe extern "C" fn os_file_open(at: u64, p: *const u8, n: u64, mode: u64) -> u64 {
     // SAFETY: as the caller says.
     let path = unsafe { text_at(p, n) };
-    with_os(|os| os.map_or(NO_FS, |os| os.file_open(&path, mode as i64))) as u64
+    with_os(|os| os.map_or(NO_FS, |os| os.file_open(at as i64, &path, mode as i64))) as u64
 }
 
 /// `core::os::file_read`: into the `n` bytes at `out`, from file `id`.
@@ -1650,50 +1651,96 @@ pub extern "C" fn os_file_close(id: u64) -> u64 {
     with_os(|os| os.map_or(NO_FS, |os| os.file_close(id as i64))) as u64
 }
 
-/// `core::os::file_size`, `file_remove` and `dir_create` (`what` 0, 1 and 2), of the path in the
-/// `n` bytes of text at `p`.
+/// `core::os::file_seek`, `file_sync` and `file_sync_data` (`what` 0, 1 and 2) of file `id`: a
+/// seek to `a` from `b`.
+#[unsafe(export_name = "moddil_rt_os_file_ctl")]
+pub extern "C" fn os_file_ctl(what: u64, id: u64, a: u64, b: u64) -> u64 {
+    let id = id as i64;
+    with_os(|os| {
+        os.map_or(NO_FS, |os| match what {
+            0 => os.file_seek(id, a as i64, b as i64),
+            1 => os.file_sync(id, false),
+            _ => os.file_sync(id, true),
+        })
+    }) as u64
+}
+
+/// `core::os::file_read_at` and `file_write_at` (`what` 0 and 1): file `id` at `offset`, and
+/// the `n` bytes at `p`.
+///
+/// # Safety
+///
+/// `p` points to `n` bytes.
+#[unsafe(export_name = "moddil_rt_os_file_at")]
+pub unsafe extern "C" fn os_file_at(what: u64, id: u64, offset: u64, p: *mut u8, n: u64) -> u64 {
+    // SAFETY: as the caller says.
+    let buf = unsafe { std::slice::from_raw_parts_mut(p, n as usize) };
+    let (id, offset) = (id as i64, offset as i64);
+    with_os(|os| {
+        os.map_or(NO_FS, |os| match what {
+            0 => os.file_read_at(id, offset, buf),
+            _ => os.file_write_at(id, offset, buf),
+        })
+    }) as u64
+}
+
+/// `core::os::file_size`, `file_remove`, `dir_create` and `file_root` (`what` 0 to 3), of the
+/// path in the `n` bytes of text at `p`, resolved at root `at`.
 ///
 /// # Safety
 ///
 /// `p` points to `n` bytes of UTF-8.
 #[unsafe(export_name = "moddil_rt_os_file_path")]
-pub unsafe extern "C" fn os_file_path(what: u64, p: *const u8, n: u64) -> u64 {
+pub unsafe extern "C" fn os_file_path(what: u64, at: u64, p: *const u8, n: u64) -> u64 {
     // SAFETY: as the caller says.
     let path = unsafe { text_at(p, n) };
+    let at = at as i64;
     with_os(|os| {
         os.map_or(NO_FS, |os| match what {
-            0 => os.file_size(&path),
-            1 => os.file_remove(&path),
-            _ => os.dir_create(&path),
+            0 => os.file_size(at, &path),
+            1 => os.file_remove(at, &path),
+            2 => os.dir_create(at, &path),
+            _ => os.file_root(at, &path),
         })
     }) as u64
 }
 
-/// `core::os::file_rename`: from the `n` bytes of text at `p` to the `m` at `q`.
+/// `core::os::file_rename`, `dir_list`, `file_stat`, `link_stat`, `symlink` and `read_link`
+/// (`what` 0 to 5), at root `at`: of the path in the `n` bytes of text at `p`, and the `m`
+/// bytes at `q`, the second path's text (the link's, for `symlink`, whose target is the first)
+/// or where the result goes.
 ///
 /// # Safety
 ///
-/// `p` and `q` point to `n` and `m` bytes of UTF-8.
-#[unsafe(export_name = "moddil_rt_os_file_rename")]
-pub unsafe extern "C" fn os_file_rename(p: *const u8, n: u64, q: *const u8, m: u64) -> u64 {
-    // SAFETY: as the caller says.
-    let (from, to) = unsafe { (text_at(p, n), text_at(q, m)) };
-    with_os(|os| os.map_or(NO_FS, |os| os.file_rename(&from, &to))) as u64
-}
-
-/// `core::os::dir_list`: the names in the directory at the `n` bytes of text at `p`, into the
-/// `cap` bytes at `out`.
-///
-/// # Safety
-///
-/// `p` points to `n` bytes of UTF-8, and `out` to `cap` bytes.
-#[unsafe(export_name = "moddil_rt_os_dir_list")]
-pub unsafe extern "C" fn os_dir_list(p: *const u8, n: u64, out: *mut u8, cap: u64) -> u64 {
+/// `p` points to `n` bytes of UTF-8, and `q` to `m` bytes, of UTF-8 for a path.
+#[unsafe(export_name = "moddil_rt_os_file_paths")]
+pub unsafe extern "C" fn os_file_paths(
+    what: u64,
+    at: u64,
+    p: *const u8,
+    n: u64,
+    q: *mut u8,
+    m: u64,
+) -> u64 {
     // SAFETY: as the caller says.
     let path = unsafe { text_at(p, n) };
     // SAFETY: as the caller says.
-    let buf = unsafe { std::slice::from_raw_parts_mut(out, cap as usize) };
-    with_os(|os| os.map_or(NO_FS, |os| os.dir_list(&path, buf))) as u64
+    let out = unsafe { std::slice::from_raw_parts_mut(q, m as usize) };
+    let second = match what {
+        0 | 4 => String::from_utf8_lossy(out).into_owned(),
+        _ => String::new(),
+    };
+    let at = at as i64;
+    with_os(|os| {
+        os.map_or(NO_FS, |os| match what {
+            0 => os.file_rename(at, &path, &second),
+            1 => os.dir_list(at, &path, out),
+            2 => os.file_stat(at, &path, true, out),
+            3 => os.file_stat(at, &path, false, out),
+            4 => os.symlink(at, &path, &second),
+            _ => os.read_link(at, &path, out),
+        })
+    }) as u64
 }
 
 /// `core::os::close`.

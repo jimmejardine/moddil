@@ -1,7 +1,7 @@
 // `moddil/fs`: reading and writing through `Fs`, on a file system in memory, and handlers
 // narrowed to a directory and to reading.
 
-use fs::{File, Fs, FsError, FsErrorKind, MemFs, Mode, Narrowed, Writer, join, parts};
+use fs::{File, Fs, FsError, FsErrorKind, Kind, MemFs, Mode, Narrowed, SeekFrom, Writer, join, parts};
 
 /// Writes `text` at `path` of `m`, through its `Fs` methods.
 fn put(m: &MemFs, path: &str, text: &str) with suspend, fail(FsError) {
@@ -79,6 +79,59 @@ test "directories hold files, list sorted, and empty ones remove" {
         fs::remove("out/wav/b.wav")?;
         fs::remove("out/wav")?;
         assert(fs::list("out")?.len() == 1);
+    }
+}
+
+test "a file seeks, and reads and writes at an offset without moving" {
+    let mem = MemFs::new();
+    with Fs = mem {
+        let mut w = Writer::create("f")?;
+        w.write_all("hello, world".as_bytes())?;
+        // Gathered bytes are written first, then these over "world".
+        w.write_at(7, "WORLD".as_bytes())?;
+        w.write_all("!".as_bytes())?;
+        // Past the end: the gap reads as zeros.
+        assert(w.seek(SeekFrom::End(2))? == 15);
+        w.write_byte(46)?;
+        w.sync()?;
+        w.close()?;
+        assert(fs::size("f")? == 16);
+        let mut f = File::open("f")?;
+        let mut buf: [u8; 5] = [0; 5];
+        assert(f.read_at(7, &mut buf)? == 5);
+        assert(buf[0] == 87 && buf[4] == 68);
+        assert(f.position()? == 0);
+        assert(f.seek(SeekFrom::Start(12))? == 12);
+        assert(f.read(&mut buf)? == 4);
+        assert(buf[0] == 33 && buf[1] == 0 && buf[3] == 46);
+        assert(f.seek(SeekFrom::Current(-16))? == 0);
+        assert(kind_of(try {
+            f.seek(SeekFrom::Current(-1))?;
+        }) == Some(FsErrorKind::Other));
+        assert(f.read_at(100, &mut buf)? == 0);
+        f.close()?;
+        // A writer appending writes at the end, and not at an offset.
+        let mut a = Writer::append("f")?;
+        assert(kind_of(try { a.write_at(0, "x".as_bytes())? }) == Some(FsErrorKind::Other));
+        a.close()?;
+    }
+}
+
+test "what is at a path is a file or a directory, and a link is not made" {
+    let mem = MemFs::new();
+    with Fs = mem {
+        fs::create_dir("d")?;
+        fs::write("d/f", "four".as_bytes())?;
+        let m = fs::metadata("d/f")?;
+        assert(m.is_file() && m.size == 4 && m.modified.is_none() && !m.read_only);
+        assert(fs::symlink_metadata("d")?.kind == Kind::Dir);
+        assert(kind_of(try {
+            fs::metadata("none")?;
+        }) == Some(FsErrorKind::NotFound));
+        assert(kind_of(try { fs::symlink("f", "d/l")? }) == Some(FsErrorKind::Unsupported));
+        assert(kind_of(try {
+            fs::read_link("d/f")?;
+        }) == Some(FsErrorKind::Other));
     }
 }
 

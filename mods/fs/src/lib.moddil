@@ -15,6 +15,12 @@
 //!
 //! Paths are text, `/` or `\` between their parts. Reads and writes are the OS's, unbuffered,
 //! except through a `Writer`, which buffers.
+//!
+//! A narrowed handler checks a path's text, and `FsRoot`'s is confined by the OS too: it opens a
+//! path from the directory a part at a time, so that a symbolic link inside cannot lead out
+//! (`os.file.root.1`).
+
+use time::Timestamp;
 
 pub use mod::file::{File, Writer};
 pub use mod::mem::MemFs;
@@ -41,6 +47,54 @@ impl Mode {
     }
 }
 
+/// Where a seek counts from: the file's start, its position, or its end; the offset may be less
+/// than 0, but the position it gives may not.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SeekFrom {
+    Start(int),
+    Current(int),
+    End(int),
+}
+
+/// What is at a path.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    File,
+    Dir,
+    /// A symbolic link, where it is not followed (`symlink_metadata`).
+    Symlink,
+    /// A device, a pipe, a socket.
+    Other,
+}
+
+/// What is known of what is at a path: its kind and size, the times the OS keeps (`None` where
+/// it keeps none: a file's creation, on some file systems), whether it is read-only, and its
+/// Unix mode bits (`None` on Windows).
+#[derive(Clone, Debug)]
+pub struct Metadata {
+    pub kind: Kind,
+    pub size: int,
+    pub modified: Option<Timestamp>,
+    pub accessed: Option<Timestamp>,
+    pub created: Option<Timestamp>,
+    pub read_only: bool,
+    pub mode: Option<int>,
+}
+
+impl Metadata {
+    pub fn is_file(&self) -> bool {
+        self.kind == Kind::File
+    }
+
+    pub fn is_dir(&self) -> bool {
+        self.kind == Kind::Dir
+    }
+
+    pub fn is_symlink(&self) -> bool {
+        self.kind == Kind::Symlink
+    }
+}
+
 /// What went wrong.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum FsErrorKind {
@@ -54,9 +108,11 @@ pub enum FsErrorKind {
     IsDir,
     /// A part of the path is not a directory, where one is wanted.
     NotDir,
-    /// There is no file system: under a test, or in a browser.
+    /// There is no file system, or not this part of one: under a test, in a browser, or a
+    /// symbolic link in a `MemFs`.
     Unsupported,
-    /// The path is outside the directory a narrowed handler allows.
+    /// The path is outside the directory a narrowed handler allows: by its text, or by a
+    /// symbolic link in it.
     Outside,
     /// A write through a handler narrowed to reading.
     ReadOnly,
@@ -87,6 +143,7 @@ impl FsError {
             -4 => FsErrorKind::IsDir,
             -5 => FsErrorKind::NotDir,
             -6 => FsErrorKind::Unsupported,
+            -8 => FsErrorKind::Outside,
             _  => FsErrorKind::Other,
         };
         FsError::new(kind, path)
@@ -106,7 +163,7 @@ impl Display for FsError {
             FsErrorKind::Exists      => "already exists",
             FsErrorKind::IsDir       => "is a directory",
             FsErrorKind::NotDir      => "not a directory",
-            FsErrorKind::Unsupported => "no file system",
+            FsErrorKind::Unsupported => "not supported",
             FsErrorKind::Outside     => "outside the directories allowed",
             FsErrorKind::ReadOnly    => "read-only",
             FsErrorKind::NotText     => "not UTF-8 text",
@@ -130,6 +187,16 @@ pub trait Fs {
     fn write(&self, file: int, bytes: &[u8]) with suspend, fail(FsError);
     /// Closes file `file`; its data is the handler's to keep (the OS's, to write to the device).
     fn close(&self, file: int) with suspend, fail(FsError);
+    /// Moves file `file`'s position: the new one.
+    fn seek(&self, file: int, to: SeekFrom) -> int with suspend, fail(FsError);
+    /// Has file `file`'s data, and its metadata unless `data_only`, reach the device.
+    fn sync(&self, file: int, data_only: bool) with suspend, fail(FsError);
+    /// Reads into `out` from file `file` at `offset`, its position as it was: how many bytes, 0
+    /// at its end.
+    fn read_at(&self, file: int, offset: int, out: &mut [u8]) -> int with suspend, fail(FsError);
+    /// Writes all of `bytes` to file `file` at `offset`, its position as it was; a file open for
+    /// appending refuses (`Other`).
+    fn write_at(&self, file: int, offset: int, bytes: &[u8]) with suspend, fail(FsError);
     /// The size in bytes of the file at `path`.
     fn size(&self, path: &str) -> int with suspend, fail(FsError);
     /// Removes the file, or the empty directory, at `path`.
@@ -140,6 +207,22 @@ pub trait Fs {
     fn create_dir(&self, path: &str) with suspend, fail(FsError);
     /// The names in the directory at `path`, sorted.
     fn list(&self, path: &str) -> Vec<String> with suspend, fail(FsError);
+    /// What is at `path`, a symbolic link there followed if `follow`.
+    fn metadata(&self, path: &str, follow: bool) -> Metadata with suspend, fail(FsError);
+    /// Makes a symbolic link at `path` to `target`, text read relative to the link's directory.
+    fn symlink(&self, target: &str, path: &str) with suspend, fail(FsError);
+    /// The target of the symbolic link at `path`.
+    fn read_link(&self, path: &str) -> String with suspend, fail(FsError);
+}
+
+/// A handler a `Narrowed` can be made of: it is given the directory the narrowed one allows.
+pub trait Beneath {
+    /// The same handler, for paths within `dir` only: one the OS confines there too, so that a
+    /// symbolic link cannot lead out, as `FsRoot`'s does (`os.file.root.1`). By default it is the
+    /// handler as it is, which the narrowed one's check of a path's text keeps within `dir`.
+    fn beneath(self, dir: &str) -> Self {
+        self
+    }
 }
 
 /// The bytes of the file at `path`.
@@ -214,4 +297,27 @@ pub fn create_dir_all(path: &str) with fs: Fs, suspend, fail(FsError) {
 /// The names in the directory at `path`, sorted.
 pub fn list(path: &str) -> Vec<String> with fs: Fs, suspend, fail(FsError) {
     fs.list(path)?
+}
+
+/// What is at `path`, following a symbolic link there.
+pub fn metadata(path: &str) -> Metadata with fs: Fs, suspend, fail(FsError) {
+    fs.metadata(path, true)?
+}
+
+/// What is at `path`: a symbolic link there is itself.
+pub fn symlink_metadata(path: &str) -> Metadata with fs: Fs, suspend, fail(FsError) {
+    fs.metadata(path, false)?
+}
+
+/// Makes a symbolic link at `path` to `target`, which is read relative to the link's directory.
+/// Windows makes one only with developer mode on or the privilege (`Denied` without), and its
+/// link is to a file or to a directory: to a directory if one is at `target` now. A narrowed
+/// handler's link is to a relative path.
+pub fn symlink(target: &str, path: &str) with fs: Fs, suspend, fail(FsError) {
+    fs.symlink(target, path)?;
+}
+
+/// The target of the symbolic link at `path`, as it was made.
+pub fn read_link(path: &str) -> String with fs: Fs, suspend, fail(FsError) {
+    fs.read_link(path)?
 }

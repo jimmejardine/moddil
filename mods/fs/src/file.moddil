@@ -2,7 +2,7 @@
 //! (`stdlib.md`: I/O): closing gives a write's last error, and lets the handler forget the
 //! file. Once linear types come (P63), not closing a `Writer` will be an error.
 
-use mod::{Fs, FsError, Mode};
+use mod::{Fs, FsError, Mode, SeekFrom};
 
 /// How many bytes a `Writer` gathers before it writes them, unless told otherwise.
 const BUFFER: int = 65536;
@@ -25,6 +25,28 @@ impl File {
         try { fs.read(self.id, out)? } catch {
             e => fail(e.at(&self.path)),
         }
+    }
+
+    /// Reads into `out` at `offset`, leaving its position where it was: how many bytes, 0 at the
+    /// end.
+    pub fn read_at(&self, offset: int, out: &mut [u8]) -> int with fs: Fs, suspend, fail(FsError)
+        requires offset >= 0
+    {
+        try { fs.read_at(self.id, offset, out)? } catch {
+            e => fail(e.at(&self.path)),
+        }
+    }
+
+    /// Moves its position, where it reads next: the new one.
+    pub fn seek(&mut self, to: SeekFrom) -> int with fs: Fs, suspend, fail(FsError) {
+        try { fs.seek(self.id, to)? } catch {
+            e => fail(e.at(&self.path)),
+        }
+    }
+
+    /// Where it reads next.
+    pub fn position(&mut self) -> int with fs: Fs, suspend, fail(FsError) {
+        self.seek(SeekFrom::Current(0))?
     }
 
     /// The rest of its bytes.
@@ -117,6 +139,43 @@ impl Writer {
                 e => fail(e.at(&self.path)),
             };
             self.buf.clear();
+        }
+    }
+
+    /// Writes what it has gathered, and moves its position, where it writes next: the new one.
+    /// A writer appending writes at the end wherever it is.
+    pub fn seek(&mut self, to: SeekFrom) -> int with fs: Fs, suspend, fail(FsError) {
+        self.flush()?;
+        try { fs.seek(self.id, to)? } catch {
+            e => fail(e.at(&self.path)),
+        }
+    }
+
+    /// Writes what it has gathered, then `bytes` at `offset`, leaving its position where it was.
+    /// A writer appending refuses (`Other`).
+    pub fn write_at(&mut self, offset: int, bytes: &[u8]) with fs: Fs, suspend, fail(FsError)
+        requires offset >= 0
+    {
+        self.flush()?;
+        try { fs.write_at(self.id, offset, bytes)? } catch {
+            e => fail(e.at(&self.path)),
+        }
+    }
+
+    /// Writes what it has gathered, and has the file's data and metadata reach the device, which
+    /// closing leaves to the OS.
+    pub fn sync(&mut self) with fs: Fs, suspend, fail(FsError) {
+        self.flush()?;
+        try { fs.sync(self.id, false)? } catch {
+            e => fail(e.at(&self.path)),
+        }
+    }
+
+    /// As `sync`, but the metadata only as reading the data back needs (not the times).
+    pub fn sync_data(&mut self) with fs: Fs, suspend, fail(FsError) {
+        self.flush()?;
+        try { fs.sync(self.id, true)? } catch {
+            e => fail(e.at(&self.path)),
         }
     }
 

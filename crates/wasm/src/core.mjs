@@ -421,15 +421,37 @@ function osImports(ctx) {
 // ---- The file system ------------------------------------------------------------------------
 //
 // The file system (`os.file.1`): Node's `fs`, synchronous; none in a browser. Each call gives 0
-// or more, or an error code (`os.file.2`).
-const FS = { NOT_FOUND: -1, DENIED: -2, EXISTS: -3, IS_DIR: -4, NOT_DIR: -5, NO_FS: -6, OTHER: -7 };
+// or more, or an error code (`os.file.2`). A file keeps its position here, as Node has no seek:
+// each read and write says where. A path is resolved at a root (`os.file.root.1`): 0, as the OS
+// resolves it, or a directory `root` named, beneath which a path is checked before it is used,
+// by the real path of what it names (of its directory, where the last part is not followed): one
+// that leads out is refused. The check and the use are two steps, so another process changing
+// the directory between them is not excluded, as it is natively.
+const FS = { NOT_FOUND: -1, DENIED: -2, EXISTS: -3, IS_DIR: -4, NOT_DIR: -5, NO_FS: -6, OTHER: -7, OUTSIDE: -8 };
 const fsCode = (e) =>
-  ({ ENOENT: FS.NOT_FOUND, EACCES: FS.DENIED, EPERM: FS.DENIED, EEXIST: FS.EXISTS, EISDIR: FS.IS_DIR, ENOTDIR: FS.NOT_DIR })[e?.code] ??
-  FS.OTHER;
+  typeof e === 'number'
+    ? e
+    : ({ ENOENT: FS.NOT_FOUND, EACCES: FS.DENIED, EPERM: FS.DENIED, EEXIST: FS.EXISTS, EISDIR: FS.IS_DIR, ENOTDIR: FS.NOT_DIR })[
+        e?.code
+      ] ?? FS.OTHER;
+// A path's parts, as `moddil/fs`'s `parts` makes them.
+const fsParts = (path) => {
+  const out = /^[\\/]/.test(path) ? ['/'] : [];
+  for (const p of path.split(/[\\/]/)) if (p !== '' && p !== '.') out.push(p);
+  return out;
+};
+const isAbsolute = (path) => /^([\\/]|[A-Za-z]:)/.test(path);
+// The directory a path is in, and its last part.
+const splitLast = (path) => {
+  const m = /^(.*)[\\/]([^\\/]*)$/.exec(path.replace(/[\\/]+$/, ''));
+  return m ? [m[1] === '' ? '/' : m[1], m[2]] : ['.', path];
+};
+const NO_TIME = -(2n ** 63n);
 
 function fsImports(ctx) {
   const { fs, memory, bytes, text } = ctx;
   const files = [];
+  const roots = [];
   const fsDo = (f) => {
     if (!fs) return FS.NO_FS;
     try {
@@ -438,70 +460,200 @@ function fsImports(ctx) {
       return fsCode(e);
     }
   };
+  const file = (id) => {
+    const f = files[id];
+    if (f == null) throw FS.OTHER;
+    return f;
+  };
+  const rootAt = (at) => {
+    const r = roots[at - 1];
+    if (r === undefined) throw at < 0 ? at : FS.OTHER;
+    return r;
+  };
+  // Whether `path`'s parts are within `root`'s, with no `..`.
+  const within = (ps, root) => !ps.includes('..') && root.parts.every((p, i) => ps[i] === p);
+  // The real path of root `at`'s directory, itself beneath its own root's.
+  const realRoot = (at) => {
+    const r = rootAt(at);
+    const real = fs.realpathSync(locate(r.at, r.path, true));
+    if (r.at > 0) beneath(realRoot(r.at), real);
+    return real;
+  };
+  const beneath = (root, real) => {
+    const sep = root.includes('\\') ? '\\' : '/';
+    if (real !== root && !real.startsWith(root.endsWith(sep) ? root : root + sep)) throw FS.OUTSIDE;
+  };
+  // `path` at root `at`, checked: what names it for Node. Its last part's link is followed if
+  // `follow`.
+  const locate = (at, path, follow) => {
+    if (at === 0) return path;
+    const r = rootAt(at);
+    const ps = fsParts(path);
+    if (!within(ps, r)) throw FS.OUTSIDE;
+    if (ps.length === r.parts.length) return locate(r.at, r.path, follow);
+    const root = realRoot(at);
+    let real;
+    const [dir, last] = splitLast(path);
+    if (follow) {
+      try {
+        real = fs.realpathSync(path);
+      } catch (e) {
+        if (e?.code !== 'ENOENT') throw e;
+      }
+    }
+    if (real === undefined) {
+      const sep = root.includes('\\') ? '\\' : '/';
+      real = fs.realpathSync(dir) + sep + last;
+    }
+    beneath(root, real);
+    return path;
+  };
+  const view = (out) => new DataView(memory.buffer, out >>> 0, 56);
   return {
-    moddil_host_fs_open: (p, n, mode) =>
+    moddil_host_fs_root: (at, p, n) =>
+      fsDo(() => {
+        const path = text(p, n);
+        const ps = fsParts(path);
+        if (at !== 0) {
+          if (!within(ps, rootAt(at))) return FS.OUTSIDE;
+        }
+        const i = roots.findIndex((r) => r.at === at && r.parts.join('/') === ps.join('/'));
+        if (i >= 0) return i + 1;
+        return roots.push({ at, path, parts: ps });
+      }),
+    moddil_host_fs_open: (at, p, n, mode) =>
       fsDo(() => {
         const flags = ['r', 'w', 'a', 'wx'][mode];
         if (flags === undefined) return FS.OTHER;
-        const fd = fs.openSync(text(p, n), flags);
+        const fd = fs.openSync(locate(at, text(p, n), true), flags);
         if (fs.fstatSync(fd).isDirectory()) {
           fs.closeSync(fd);
           return FS.IS_DIR;
         }
         let i = files.indexOf(null);
         if (i < 0) i = files.push(null) - 1;
-        files[i] = fd;
+        files[i] = { fd, pos: 0, append: mode === 2 };
         return i;
       }),
     moddil_host_fs_read: (id, out, n) =>
       fsDo(() => {
-        const fd = files[id];
-        if (fd == null) return FS.OTHER;
-        return fs.readSync(fd, new Uint8Array(memory.buffer, out >>> 0, n >>> 0), 0, n >>> 0, null);
+        const f = file(id);
+        const k = fs.readSync(f.fd, new Uint8Array(memory.buffer, out >>> 0, n >>> 0), 0, n >>> 0, f.pos);
+        f.pos += k;
+        return k;
       }),
     moddil_host_fs_write: (id, p, n) =>
       fsDo(() => {
-        const fd = files[id];
-        if (fd == null) return FS.OTHER;
+        const f = file(id);
         const b = bytes(p >>> 0, n >>> 0);
         let k = 0;
-        while (k < b.length) k += fs.writeSync(fd, b, k, b.length - k);
+        while (k < b.length) k += fs.writeSync(f.fd, b, k, b.length - k, f.append ? null : f.pos + k);
+        f.pos = f.append ? fs.fstatSync(f.fd).size : f.pos + k;
         return 0;
       }),
     moddil_host_fs_close: (id) =>
       fsDo(() => {
-        const fd = files[id];
-        if (fd == null) return FS.OTHER;
+        const f = file(id);
         files[id] = null;
-        fs.closeSync(fd);
+        fs.closeSync(f.fd);
         return 0;
       }),
-    moddil_host_fs_size: (p, n) =>
+    moddil_host_fs_seek: (id, offset, from) =>
       fsDo(() => {
-        const s = fs.statSync(text(p, n));
+        const f = file(id);
+        const base = [0, f.pos, from === 2 ? fs.fstatSync(f.fd).size : 0][from];
+        if (base === undefined || base + offset < 0) return FS.OTHER;
+        f.pos = base + offset;
+        return f.pos;
+      }),
+    moddil_host_fs_sync: (id, dataOnly) =>
+      fsDo(() => {
+        const f = file(id);
+        if (dataOnly) fs.fdatasyncSync(f.fd);
+        else fs.fsyncSync(f.fd);
+        return 0;
+      }),
+    moddil_host_fs_read_at: (id, offset, out, n) =>
+      fsDo(() => {
+        if (offset < 0) return FS.OTHER;
+        return fs.readSync(file(id).fd, new Uint8Array(memory.buffer, out >>> 0, n >>> 0), 0, n >>> 0, offset);
+      }),
+    moddil_host_fs_write_at: (id, offset, p, n) =>
+      fsDo(() => {
+        const f = file(id);
+        if (f.append || offset < 0) return FS.OTHER;
+        const b = bytes(p >>> 0, n >>> 0);
+        let k = 0;
+        while (k < b.length) k += fs.writeSync(f.fd, b, k, b.length - k, offset + k);
+        return 0;
+      }),
+    moddil_host_fs_size: (at, p, n) =>
+      fsDo(() => {
+        const s = fs.statSync(locate(at, text(p, n), true));
         return s.isDirectory() ? FS.IS_DIR : s.size;
       }),
-    moddil_host_fs_remove: (p, n) =>
+    moddil_host_fs_stat: (at, p, n, follow, out) =>
       fsDo(() => {
-        const path = text(p, n);
-        if (fs.statSync(path).isDirectory()) fs.rmdirSync(path);
+        const path = locate(at, text(p, n), follow !== 0);
+        const s = follow ? fs.statSync(path, { bigint: true }) : fs.lstatSync(path, { bigint: true });
+        const kind = s.isSymbolicLink() ? 2n : s.isDirectory() ? 1n : s.isFile() ? 0n : 3n;
+        const win = typeof process !== 'undefined' && process.platform === 'win32';
+        const fields = [
+          kind,
+          s.size,
+          s.mtimeNs,
+          s.atimeNs,
+          s.birthtimeNs === 0n ? NO_TIME : s.birthtimeNs,
+          (s.mode & 0o222n) === 0n ? 1n : 0n,
+          win ? -1n : s.mode & 0o7777n,
+        ];
+        const v = view(out);
+        fields.forEach((f, k) => v.setBigInt64(k * 8, f, true));
+        return 0;
+      }),
+    moddil_host_fs_remove: (at, p, n) =>
+      fsDo(() => {
+        const path = locate(at, text(p, n), false);
+        if (fs.lstatSync(path).isDirectory()) fs.rmdirSync(path);
         else fs.unlinkSync(path);
         return 0;
       }),
-    moddil_host_fs_rename: (p, n, q, m) =>
+    moddil_host_fs_rename: (at, p, n, q, m) =>
       fsDo(() => {
-        fs.renameSync(text(p, n), text(q, m));
+        fs.renameSync(locate(at, text(p, n), false), locate(at, text(q, m), false));
         return 0;
       }),
-    moddil_host_fs_mkdir: (p, n) =>
+    moddil_host_fs_mkdir: (at, p, n) =>
       fsDo(() => {
-        fs.mkdirSync(text(p, n));
+        fs.mkdirSync(locate(at, text(p, n), false));
         return 0;
       }),
-    moddil_host_fs_list: (p, n, out, cap) =>
+    moddil_host_fs_list: (at, p, n, out, cap) =>
       fsDo(() => {
-        const names = fs.readdirSync(text(p, n)).sort();
+        const names = fs.readdirSync(locate(at, text(p, n), true)).sort();
         const all = new TextEncoder().encode(names.map((s) => s + '\n').join(''));
+        new Uint8Array(memory.buffer).set(all.subarray(0, Math.min(all.length, cap >>> 0)), out >>> 0);
+        return all.length;
+      }),
+    moddil_host_fs_symlink: (at, p, n, q, m) =>
+      fsDo(() => {
+        const target = text(p, n);
+        if (at !== 0 && isAbsolute(target)) return FS.OUTSIDE;
+        const path = locate(at, text(q, m), false);
+        // On Windows a link is to a file or to a directory: to a directory if one is there now.
+        let type = 'file';
+        try {
+          const there = isAbsolute(target) ? target : splitLast(path)[0] + '/' + target;
+          if (fs.statSync(there).isDirectory()) type = 'dir';
+        } catch {}
+        fs.symlinkSync(target, path, type);
+        return 0;
+      }),
+    moddil_host_fs_read_link: (at, p, n, out, cap) =>
+      fsDo(() => {
+        const target = fs.readlinkSync(locate(at, text(p, n), false));
+        if (at !== 0 && isAbsolute(target)) return FS.OUTSIDE;
+        const all = new TextEncoder().encode(target);
         new Uint8Array(memory.buffer).set(all.subarray(0, Math.min(all.length, cap >>> 0)), out >>> 0);
         return all.length;
       }),

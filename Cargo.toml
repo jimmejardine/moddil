@@ -77,6 +77,7 @@ loom = "0.7.3"              # the runtime's workers' sleeping, in every order (`
 shuttle = "0.9.10"          # and in random orders
 getrandom = "0.4.3"          # the OS's CSPRNG: `getrandom`, `BCryptGenRandom`, `getentropy` (`moddil-os`)
 ctrlc = "3.5.3"             # Ctrl-C and termination as `core::os` signals (`moddil-os`)
+cap-std = "4.0.3"           # paths opened beneath a directory, never out of it: `openat2`'s `RESOLVE_BENEATH`, or a walk refusing to leave (`moddil-os`)
 mio = { version = "1.2.5", features = ["os-poll", "net"] }  # the OS's wait for readiness: epoll, kqueue, IOCP (`moddil-os`)
 naga = { version = "30.0.2", features = ["wgsl-out", "wgsl-in"] }  # kernels to WGSL, validated (`moddil-gpu`)
 lsp-server = "0.10.0"       # the language server's JSON-RPC loop (`moddil-lsp`)

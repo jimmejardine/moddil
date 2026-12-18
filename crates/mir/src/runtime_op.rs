@@ -64,11 +64,21 @@ ops! {
         FileRead = "file_read",
         FileWrite = "file_write",
         FileClose = "file_close",
+        FileSeek = "file_seek",
+        FileSync = "file_sync",
+        FileSyncData = "file_sync_data",
+        FileReadAt = "file_read_at",
+        FileWriteAt = "file_write_at",
+        FileRoot = "file_root",
         FileSize = "file_size",
         FileRemove = "file_remove",
         FileRename = "file_rename",
         DirCreate = "dir_create",
         DirList = "dir_list",
+        FileStat = "file_stat",
+        LinkStat = "link_stat",
+        Symlink = "symlink",
+        ReadLink = "read_link",
     }
 }
 

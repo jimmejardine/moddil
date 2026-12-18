@@ -436,74 +436,92 @@ impl Machine<'_> {
                 Value::Unit
             }
             // The file system (`os.file.1`); none under a test.
-            OsOp::FileOpen | OsOp::FileSize | OsOp::FileRemove | OsOp::DirCreate => {
-                let path = match self.stack.deref(&values[0]) {
-                    Value::Str(s) => s.to_string(),
-                    _ => String::new(),
-                };
-                let mode = values.get(1).map_or(0, int);
-                let r = match self.sched.os() {
-                    None => moddil_os::files::NO_FS,
-                    Some(os) => match op {
-                        OsOp::FileOpen => os.files().open(&path, mode),
-                        OsOp::FileSize => moddil_os::files::size(&path),
-                        OsOp::FileRemove => moddil_os::files::remove(&path),
-                        _ => moddil_os::files::create_dir(&path),
-                    },
-                };
-                Value::Int(r)
-            }
-            OsOp::FileRename => {
-                let text = |v: &Value| match self.stack.deref(v) {
-                    Value::Str(s) => s.to_string(),
-                    _ => String::new(),
-                };
-                let (from, to) = (text(&values[0]), text(&values[1]));
-                let r = match self.sched.os() {
-                    None => moddil_os::files::NO_FS,
-                    Some(_) => moddil_os::files::rename(&from, &to),
-                };
-                Value::Int(r)
-            }
-            OsOp::FileRead | OsOp::DirList => {
-                let Value::Ref(p, _) = &values[1] else {
+            OsOp::FileRead | OsOp::FileWrite | OsOp::FileReadAt | OsOp::FileWriteAt => {
+                let file = int(&values[0]);
+                let at = matches!(op, OsOp::FileReadAt | OsOp::FileWriteAt);
+                let offset = if at { int(&values[1]) } else { 0 };
+                let Value::Ref(p, _) = &values[usize::from(at) + 1] else {
                     return Value::Int(moddil_os::files::OTHER);
                 };
                 let mut buf = bytes(&self.stack.load(p));
-                let reading = op == OsOp::FileRead;
-                let path = match (reading, self.stack.deref(&values[0])) {
-                    (false, Value::Str(s)) => s.to_string(),
-                    _ => String::new(),
-                };
-                let file = if reading { int(&values[0]) } else { 0 };
                 let r = match self.sched.os() {
                     None => moddil_os::files::NO_FS,
-                    Some(os) if reading => os.files().read(file, &mut buf),
-                    Some(_) => moddil_os::files::list(&path, &mut buf),
+                    Some(os) => match op {
+                        OsOp::FileRead => os.files().read(file, &mut buf),
+                        OsOp::FileWrite => os.files().write(file, &buf),
+                        OsOp::FileReadAt => os.files().read_at(file, offset, &mut buf),
+                        _ => os.files().write_at(file, offset, &buf),
+                    },
                 };
-                if r > 0 {
+                if r > 0 && matches!(op, OsOp::FileRead | OsOp::FileReadAt) {
                     self.store_bytes(p, buf.into_iter().map(byte).collect());
                 }
                 Value::Int(r)
             }
-            OsOp::FileWrite => {
+            OsOp::FileClose | OsOp::FileSeek | OsOp::FileSync | OsOp::FileSyncData => {
                 let file = int(&values[0]);
-                let data = match &values[1] {
-                    Value::Ref(p, _) => bytes(&self.stack.load(p)),
-                    _ => Vec::new(),
-                };
                 let r = match self.sched.os() {
                     None => moddil_os::files::NO_FS,
-                    Some(os) => os.files().write(file, &data),
+                    Some(os) => match op {
+                        OsOp::FileClose => os.files().close(file),
+                        OsOp::FileSeek => os.files().seek(file, int(&values[1]), int(&values[2])),
+                        OsOp::FileSync => os.files().sync(file, false),
+                        _ => os.files().sync(file, true),
+                    },
                 };
                 Value::Int(r)
             }
-            OsOp::FileClose => {
-                let file = int(&values[0]);
+            // A path at a root, and a second path or a buffer for the answer.
+            OsOp::FileOpen
+            | OsOp::FileRoot
+            | OsOp::FileSize
+            | OsOp::FileRemove
+            | OsOp::DirCreate
+            | OsOp::FileRename
+            | OsOp::Symlink
+            | OsOp::DirList
+            | OsOp::FileStat
+            | OsOp::LinkStat
+            | OsOp::ReadLink => {
+                let text = |v: &Value| match self.stack.deref(v) {
+                    Value::Str(s) => s.to_string(),
+                    _ => String::new(),
+                };
+                let at = int(&values[0]);
+                let path = text(&values[1]);
+                let second = values.get(2).map(&text).unwrap_or_default();
+                let out = match (op, values.get(2)) {
+                    (
+                        OsOp::DirList | OsOp::FileStat | OsOp::LinkStat | OsOp::ReadLink,
+                        Some(Value::Ref(p, _)),
+                    ) => Some(p),
+                    _ => None,
+                };
+                let mut buf = out.map(|p| bytes(&self.stack.load(p))).unwrap_or_default();
                 let r = match self.sched.os() {
                     None => moddil_os::files::NO_FS,
-                    Some(os) => os.files().close(file),
+                    Some(os) => {
+                        let f = os.files();
+                        match op {
+                            OsOp::FileOpen => f.open(at, &path, int(&values[2])),
+                            OsOp::FileRoot => f.root(at, &path),
+                            OsOp::FileSize => f.size(at, &path),
+                            OsOp::FileRemove => f.remove(at, &path),
+                            OsOp::DirCreate => f.create_dir(at, &path),
+                            OsOp::FileRename => f.rename(at, &path, &second),
+                            OsOp::Symlink => f.symlink(at, &path, &second),
+                            OsOp::DirList => f.list(at, &path, &mut buf),
+                            OsOp::FileStat => f.stat(at, &path, true, &mut buf),
+                            OsOp::LinkStat => f.stat(at, &path, false, &mut buf),
+                            _ => f.read_link(at, &path, &mut buf),
+                        }
+                    }
                 };
+                if let Some(p) = out
+                    && r >= 0
+                {
+                    self.store_bytes(p, buf.into_iter().map(byte).collect());
+                }
                 Value::Int(r)
             }
         }

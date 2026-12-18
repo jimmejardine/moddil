@@ -27,24 +27,47 @@ test "a timeout outlasts the signals that never come" {
 }
 
 test "a test has no file system" {
-    let mut buf: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 0];
-    os::file_open("a.txt", os::READ) == os::NO_FS  // => true
+    let mut buf: [u8; 56] = [0; 56];
+    let at = os::file_root(os::AMBIENT, "d");
+    at == os::NO_FS  // => true
+    ;
+    os::file_open(os::AMBIENT, "a.txt", os::READ) == os::NO_FS  // => true
+    ;
+    os::file_open(at, "d/a.txt", os::READ) == os::NO_FS  // => true
     ;
     os::file_read(0, &mut buf) == os::NO_FS  // => true
     ;
     os::file_write(0, &buf) == os::NO_FS  // => true
     ;
+    os::file_seek(0, 0, os::END) == os::NO_FS  // => true
+    ;
+    os::file_sync(0) == os::NO_FS  // => true
+    ;
+    os::file_sync_data(0) == os::NO_FS  // => true
+    ;
+    os::file_read_at(0, 0, &mut buf) == os::NO_FS  // => true
+    ;
+    os::file_write_at(0, 0, &buf) == os::NO_FS  // => true
+    ;
     os::file_close(0) == os::NO_FS  // => true
     ;
-    os::file_size("a.txt") == os::NO_FS  // => true
+    os::file_size(os::AMBIENT, "a.txt") == os::NO_FS  // => true
     ;
-    os::file_remove("a.txt") == os::NO_FS  // => true
+    os::file_remove(os::AMBIENT, "a.txt") == os::NO_FS  // => true
     ;
-    os::file_rename("a.txt", "b.txt") == os::NO_FS  // => true
+    os::file_rename(os::AMBIENT, "a.txt", "b.txt") == os::NO_FS  // => true
     ;
-    os::dir_create("d") == os::NO_FS  // => true
+    os::dir_create(os::AMBIENT, "d") == os::NO_FS  // => true
     ;
-    os::dir_list(".", &mut buf) == os::NO_FS  // => true
+    os::dir_list(os::AMBIENT, ".", &mut buf) == os::NO_FS  // => true
+    ;
+    os::file_stat(os::AMBIENT, "a.txt", &mut buf) == os::NO_FS  // => true
+    ;
+    os::link_stat(os::AMBIENT, "a.txt", &mut buf) == os::NO_FS  // => true
+    ;
+    os::symlink(os::AMBIENT, "a.txt", "l") == os::NO_FS  // => true
+    ;
+    os::read_link(os::AMBIENT, "l", &mut buf) == os::NO_FS  // => true
 }
 
 test "Web Crypto as WASM, and none elsewhere" {

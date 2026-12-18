@@ -329,11 +329,13 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 self.rt_call(f, &[x]);
                 Ok(())
             }
-            // The file system (`os.file.1`).
+            // The file system (`os.file.1`): what the runtime's function shared by several
+            // is asked first.
             OsOp::FileOpen => {
-                let (p, n) = self.text(&args[0])?;
-                let mode = self.value(&args[1])?;
-                let r = self.rt_call(f, &[p, n, mode]).expect("a number");
+                let at = self.value(&args[0])?;
+                let (p, n) = self.text(&args[1])?;
+                let mode = self.value(&args[2])?;
+                let r = self.rt_call(f, &[at, p, n, mode]).expect("a number");
                 self.write(d, Val::Scalar(r))
             }
             OsOp::FileRead | OsOp::FileWrite => {
@@ -342,21 +344,46 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let r = self.rt_call(f, &[file, p, n]).expect("a number");
                 self.write(d, Val::Scalar(r))
             }
-            OsOp::FileSize | OsOp::FileRemove | OsOp::DirCreate => {
-                let what = match op {
-                    OsOp::FileSize => 0,
-                    OsOp::FileRemove => 1,
-                    _ => 2,
+            OsOp::FileSeek | OsOp::FileSync | OsOp::FileSyncData => {
+                let what = self.b.ins().iconst(types::I64, file_what(op));
+                let file = self.value(&args[0])?;
+                let (a, b) = if op == OsOp::FileSeek {
+                    (self.value(&args[1])?, self.value(&args[2])?)
+                } else {
+                    let z = self.b.ins().iconst(types::I64, 0);
+                    (z, z)
                 };
-                let what = self.b.ins().iconst(types::I64, what);
-                let (p, n) = self.text(&args[0])?;
-                let r = self.rt_call(f, &[what, p, n]).expect("a number");
+                let r = self.rt_call(f, &[what, file, a, b]).expect("a number");
                 self.write(d, Val::Scalar(r))
             }
-            OsOp::FileRename | OsOp::DirList => {
-                let (p, n) = self.text(&args[0])?;
-                let (q, m) = self.text(&args[1])?;
-                let r = self.rt_call(f, &[p, n, q, m]).expect("a number");
+            OsOp::FileReadAt | OsOp::FileWriteAt => {
+                let what = self.b.ins().iconst(types::I64, file_what(op));
+                let file = self.value(&args[0])?;
+                let offset = self.value(&args[1])?;
+                let (p, n) = self.text(&args[2])?;
+                let r = self
+                    .rt_call(f, &[what, file, offset, p, n])
+                    .expect("a number");
+                self.write(d, Val::Scalar(r))
+            }
+            OsOp::FileSize | OsOp::FileRemove | OsOp::DirCreate | OsOp::FileRoot => {
+                let what = self.b.ins().iconst(types::I64, file_what(op));
+                let at = self.value(&args[0])?;
+                let (p, n) = self.text(&args[1])?;
+                let r = self.rt_call(f, &[what, at, p, n]).expect("a number");
+                self.write(d, Val::Scalar(r))
+            }
+            OsOp::FileRename
+            | OsOp::DirList
+            | OsOp::FileStat
+            | OsOp::LinkStat
+            | OsOp::Symlink
+            | OsOp::ReadLink => {
+                let what = self.b.ins().iconst(types::I64, file_what(op));
+                let at = self.value(&args[0])?;
+                let (p, n) = self.text(&args[1])?;
+                let (q, m) = self.text(&args[2])?;
+                let r = self.rt_call(f, &[what, at, p, n, q, m]).expect("a number");
                 self.write(d, Val::Scalar(r))
             }
             OsOp::Incoming => {
@@ -398,8 +425,27 @@ fn os_fn(op: OsOp) -> RtFn {
         OsOp::FileRead => RtFn::OsFileRead,
         OsOp::FileWrite => RtFn::OsFileWrite,
         OsOp::FileClose => RtFn::OsFileClose,
-        OsOp::FileSize | OsOp::FileRemove | OsOp::DirCreate => RtFn::OsFilePath,
-        OsOp::FileRename => RtFn::OsFileRename,
-        OsOp::DirList => RtFn::OsDirList,
+        OsOp::FileSeek | OsOp::FileSync | OsOp::FileSyncData => RtFn::OsFileCtl,
+        OsOp::FileReadAt | OsOp::FileWriteAt => RtFn::OsFileAt,
+        OsOp::FileSize | OsOp::FileRemove | OsOp::DirCreate | OsOp::FileRoot => RtFn::OsFilePath,
+        OsOp::FileRename
+        | OsOp::DirList
+        | OsOp::FileStat
+        | OsOp::LinkStat
+        | OsOp::Symlink
+        | OsOp::ReadLink => RtFn::OsFilePaths,
+    }
+}
+
+/// What the runtime's function shared by several file operations is asked: as `moddil-rt`'s
+/// `os_file_ctl`, `os_file_at`, `os_file_path` and `os_file_paths` number them.
+fn file_what(op: OsOp) -> i64 {
+    match op {
+        OsOp::FileSync | OsOp::FileRemove | OsOp::FileWriteAt | OsOp::DirList => 1,
+        OsOp::FileSyncData | OsOp::DirCreate | OsOp::FileStat => 2,
+        OsOp::FileRoot | OsOp::LinkStat => 3,
+        OsOp::Symlink => 4,
+        OsOp::ReadLink => 5,
+        _ => 0,
     }
 }

@@ -13,12 +13,12 @@ use crate::run::{
     TaskSpec, call_begin, call_end, callback_trapped, channel, clone_sender, detach, drop_in,
     drop_receiver, drop_sender, executor_new, executor_of_task, executor_workers, export_begin,
     export_trapped, gpu_dispatch, gpu_frame, gpu_show, install_runtime, join, join_now,
-    os_arg_copy, os_arg_count, os_arg_len, os_channel, os_close, os_connect, os_dir_list,
-    os_file_close, os_file_open, os_file_path, os_file_read, os_file_rename, os_file_write,
-    os_listen, os_random, os_send, os_take, os_task_tree_copy, os_task_tree_len, os_wall_clock,
-    os_web_crypto, os_write_stderr, parallel, park, recv, recv_now, safe_point, scope_open,
-    scope_run, select, send, send_now, spawn, stop, stop_requested, task_id, timer, unpark,
-    yield_now,
+    os_arg_copy, os_arg_count, os_arg_len, os_channel, os_close, os_connect, os_file_at,
+    os_file_close, os_file_ctl, os_file_open, os_file_path, os_file_paths, os_file_read,
+    os_file_write, os_listen, os_random, os_send, os_take, os_task_tree_copy, os_task_tree_len,
+    os_wall_clock, os_web_crypto, os_write_stderr, parallel, park, recv, recv_now, safe_point,
+    scope_open, scope_run, select, send, send_now, spawn, stop, stop_requested, task_id, timer,
+    unpark, yield_now,
 };
 use crate::unwind::{register_table, throw};
 use crate::{
@@ -254,14 +254,18 @@ runtime_fns! {
         u64, *const u8, u64, *const u8, u64, *const u8, u64, *mut u8, u64
     ) -> u64;
     OsClose = os_close(u64);
-    OsFileOpen = os_file_open(*const u8, u64, u64) -> u64;
+    OsFileOpen = os_file_open(u64, *const u8, u64, u64) -> u64;
     OsFileRead = os_file_read(u64, *mut u8, u64) -> u64;
     OsFileWrite = os_file_write(u64, *const u8, u64) -> u64;
     OsFileClose = os_file_close(u64) -> u64;
-    /// What is asked of a path: its file's size, that it goes, a directory there.
-    OsFilePath = os_file_path(u64, *const u8, u64) -> u64;
-    OsFileRename = os_file_rename(*const u8, u64, *const u8, u64) -> u64;
-    OsDirList = os_dir_list(*const u8, u64, *mut u8, u64) -> u64;
+    /// What is done to a file open: a seek, or a sync.
+    OsFileCtl = os_file_ctl(u64, u64, u64, u64) -> u64;
+    /// A read or a write at an offset.
+    OsFileAt = os_file_at(u64, u64, u64, *mut u8, u64) -> u64;
+    /// What is asked of a path: its file's size, that it goes, a directory there, a root there.
+    OsFilePath = os_file_path(u64, u64, *const u8, u64) -> u64;
+    /// What is asked of a path with a second path, or a buffer for the answer.
+    OsFilePaths = os_file_paths(u64, u64, *const u8, u64, *mut u8, u64) -> u64;
 
     // The `core` mod's `gpu` module.
     GpuDispatch = gpu_dispatch(

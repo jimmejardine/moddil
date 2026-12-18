@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 ctrlc.workspace = true
 getrandom.workspace = true
+cap-std.workspace = true
 mio.workspace = true
 
 [lints]

@@ -86,7 +86,9 @@ pub fn signals() -> Receiver<int>;
 
 // The file system (`os.file.1`). Files open in a run are numbers; reads and writes go to the OS
 // unbuffered. Each function gives 0 or more, or one of the error codes below (`os.file.2`).
-// Under `moddil test`, and in a browser, there is no file system: each gives `NO_FS`.
+// Under `moddil test`, and in a browser, there is no file system: each gives `NO_FS`. A path is
+// resolved at a root (`os.file.root.1`): `AMBIENT`, as the OS resolves it, or one `file_root`
+// gives, beneath which nothing leads out.
 
 // Nothing is at the path.
 pub const NOT_FOUND: int = -1;
@@ -102,6 +104,11 @@ pub const NOT_DIR: int = -5;
 pub const NO_FS: int = -6;
 // Any other failure.
 pub const OTHER: int = -7;
+// The path leads out of the directory it is resolved beneath, by its text or a symbolic link.
+pub const OUTSIDE: int = -8;
+
+// The root a path is resolved at as the OS resolves it.
+pub const AMBIENT: int = 0;
 
 // How `file_open` opens a file: for reading; for writing, created or emptied; for appending,
 // created if missing; or for writing a file that must not exist yet.
@@ -110,9 +117,31 @@ pub const WRITE: int = 1;
 pub const APPEND: int = 2;
 pub const CREATE_NEW: int = 3;
 
+// Where `file_seek` counts from: the start, the position, the end.
+pub const START: int = 0;
+pub const CURRENT: int = 1;
+pub const END: int = 2;
+
+// How many bytes `file_stat` and `link_stat` write: seven numbers, each 8 bytes, little-endian:
+// the kind, the size, the times modified, accessed and created (nanoseconds since 1970, or
+// `NO_TIME`), 1 if read-only, and the Unix mode bits (or -1).
+pub const STAT_LEN: int = 56;
+pub const KIND_FILE: int = 0;
+pub const KIND_DIR: int = 1;
+pub const KIND_SYMLINK: int = 2;
+pub const KIND_OTHER: int = 3;
+// A time the OS does not keep: the least `int`.
+pub const NO_TIME: int = -9223372036854775807 - 1;
+
+// Names the directory at `path`, resolved at `at`, as a root to resolve paths beneath: its
+// number. Nothing is opened until a path is resolved there; at a root, `path` is within its
+// directory's.
+#[intrinsic]
+pub fn file_root(at: int, path: &str) -> int;
+
 // Opens the file at `path` in `mode`: its number.
 #[intrinsic]
-pub fn file_open(path: &str, mode: int) -> int;
+pub fn file_open(at: int, path: &str, mode: int) -> int;
 
 // Reads into `out` from file `file`: how many bytes, 0 at its end.
 #[intrinsic]
@@ -126,23 +155,63 @@ pub fn file_write(file: int, bytes: &[u8]) -> int;
 #[intrinsic]
 pub fn file_close(file: int) -> int;
 
+// Moves file `file`'s position to `offset` from `whence` (`START`, `CURRENT`, `END`): the new
+// position.
+#[intrinsic]
+pub fn file_seek(file: int, offset: int, whence: int) -> int;
+
+// Has file `file`'s data and metadata reach the device: 0.
+#[intrinsic]
+pub fn file_sync(file: int) -> int;
+
+// Has file `file`'s data reach the device, and its metadata only as reading it back needs: 0.
+#[intrinsic]
+pub fn file_sync_data(file: int) -> int;
+
+// Reads into `out` from file `file` at `offset`, its position as it was: how many bytes, 0 at
+// its end.
+#[intrinsic]
+pub fn file_read_at(file: int, offset: int, out: &mut [u8]) -> int;
+
+// Writes all of `bytes` to file `file` at `offset`, its position as it was: 0. A file open for
+// appending gives `OTHER`.
+#[intrinsic]
+pub fn file_write_at(file: int, offset: int, bytes: &[u8]) -> int;
+
 // The size in bytes of the file at `path` (a directory gives `IS_DIR`).
 #[intrinsic]
-pub fn file_size(path: &str) -> int;
+pub fn file_size(at: int, path: &str) -> int;
 
-// Removes the file, or the empty directory, at `path`: 0.
+// Removes the file, the symbolic link or the empty directory at `path`: 0.
 #[intrinsic]
-pub fn file_remove(path: &str) -> int;
+pub fn file_remove(at: int, path: &str) -> int;
 
 // Renames the file or directory at `path` to `to`, replacing a file there: 0.
 #[intrinsic]
-pub fn file_rename(path: &str, to: &str) -> int;
+pub fn file_rename(at: int, path: &str, to: &str) -> int;
 
 // Makes a directory at `path`, whose parent exists: 0.
 #[intrinsic]
-pub fn dir_create(path: &str) -> int;
+pub fn dir_create(at: int, path: &str) -> int;
 
 // The names in the directory at `path`, sorted, each followed by a line break, as much as fits
 // in `out`: how many bytes they are in all, more than `out` holds if they did not fit.
 #[intrinsic]
-pub fn dir_list(path: &str, out: &mut [u8]) -> int;
+pub fn dir_list(at: int, path: &str, out: &mut [u8]) -> int;
+
+// What is at `path`, a symbolic link followed, into `out` (`STAT_LEN` bytes): 0.
+#[intrinsic]
+pub fn file_stat(at: int, path: &str, out: &mut [u8]) -> int;
+
+// What is at `path`, a symbolic link there not followed, into `out` (`STAT_LEN` bytes): 0.
+#[intrinsic]
+pub fn link_stat(at: int, path: &str, out: &mut [u8]) -> int;
+
+// Makes a symbolic link at `path` to `target`, text read relative to the link's directory: 0.
+#[intrinsic]
+pub fn symlink(at: int, target: &str, path: &str) -> int;
+
+// The target of the symbolic link at `path`, as much as fits in `out`: how many bytes it is,
+// more than `out` holds if it did not fit.
+#[intrinsic]
+pub fn read_link(at: int, path: &str, out: &mut [u8]) -> int;

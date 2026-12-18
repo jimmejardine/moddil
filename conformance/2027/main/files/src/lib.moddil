@@ -1,7 +1,7 @@
-// covers: os.file.1, os.file.2
+// covers: os.file.1, os.file.2, os.file.3, os.file.4, os.file.root.1
 
 use moddil::fs;
-use moddil::fs::{File, Fs, FsError, FsErrorKind, Writer};
+use moddil::fs::{File, Fs, FsError, FsErrorKind, Kind, SeekFrom, Writer};
 use moddil::root::FsRoot;
 
 /// Whether `r` failed with `kind`.
@@ -41,10 +41,76 @@ fn exercise() -> bool with fs: Fs, suspend, fail(FsError) {
     ok = ok && failed_with(try { File::open("out/missing")?.close()? }, FsErrorKind::NotFound);
     ok = ok && failed_with(try { Writer::create_new("out/big.bin")?.close()? }, FsErrorKind::Exists);
     ok = ok && failed_with(try { fs::remove("out/sub")? }, FsErrorKind::Other);
+    ok = ok && at_offsets()? && described()?;
     fs::remove("out/sub/b.txt")?;
     fs::remove("out/sub")?;
     fs::remove("out/big.bin")?;
     fs::write("out/done.txt", "done".as_bytes())?;
+    ok
+}
+
+/// A file seeks, syncs, and reads and writes at an offset, its position as it was.
+fn at_offsets() -> bool with fs: Fs, suspend, fail(FsError) {
+    let mut w = Writer::create("out/at.txt")?;
+    w.write_all("hello, world".as_bytes())?;
+    w.write_at(7, "WORLD".as_bytes())?;
+    w.write_all("!".as_bytes())?;
+    let mut ok = w.seek(SeekFrom::Current(0))? == 13;
+    w.sync_data()?;
+    w.sync()?;
+    w.close()?;
+    let mut f = File::open("out/at.txt")?;
+    let mut buf: [u8; 5] = [0; 5];
+    ok = ok && f.read_at(7, &mut buf)? == 5 && buf[0] == 87 && f.position()? == 0;
+    ok = ok && f.seek(SeekFrom::End(-1))? == 12 && f.read(&mut buf)? == 1 && buf[0] == 33;
+    f.close()?;
+    let mut a = Writer::append("out/at.txt")?;
+    ok = ok && failed_with(try { a.write_at(0, "x".as_bytes())? }, FsErrorKind::Other);
+    a.close()?;
+    fs::remove("out/at.txt")?;
+    ok
+}
+
+/// What is at a path: its kind, size and times.
+fn described() -> bool with fs: Fs, suspend, fail(FsError) {
+    let m = fs::metadata("out/big.bin")?;
+    let mut ok = m.kind == Kind::File && m.size == 3001 && m.modified.is_some() && !m.read_only;
+    ok = ok && fs::metadata("out/sub")?.is_dir() && fs::symlink_metadata("out/sub")?.is_dir();
+    ok && failed_with(try {
+        fs::metadata("out/none")?;
+    }, FsErrorKind::NotFound)
+}
+
+/// A symbolic link in `out` to a file outside it, `elsewhere.txt`: the OS follows it unnarrowed,
+/// but narrowed to `out` the handler does not, though the path's text is within. Where the OS
+/// makes no link for this run (Windows without developer mode), there is nothing to check.
+fn confined(files: &FsRoot) -> bool with suspend, fail(FsError) {
+    with Fs = files.only(".") {
+        fs::write("elsewhere.txt", "secret".as_bytes())?;
+        let made = try { fs::symlink("../elsewhere.txt", "out/link")? };
+        if failed_with(made, FsErrorKind::Denied) {
+            fs::remove("elsewhere.txt")?;
+            return true;
+        }
+    }
+    let mut ok = true;
+    with Fs = files.only("out") {
+        ok = fs::symlink_metadata("out/link")?.is_symlink();
+        ok = ok && fs::read_link("out/link")?.as_str() == "../elsewhere.txt";
+        ok = ok && failed_with(try {
+            fs::read("out/link")?;
+        }, FsErrorKind::Outside);
+        // A link that stays within is followed.
+        fs::write("out/in.txt", "in".as_bytes())?;
+        fs::symlink("in.txt", "out/inner")?;
+        ok = ok && fs::read_to_string("out/inner")?.as_str() == "in";
+        fs::remove("out/inner")?;
+        fs::remove("out/in.txt")?;
+        fs::remove("out/link")?;
+    }
+    with Fs = files.only(".") {
+        fs::remove("elsewhere.txt")?;
+    }
     ok
 }
 
@@ -55,6 +121,7 @@ fn main(files: FsRoot) -> ExitCode {
         with Fs = files.only("out") {
             ok = exercise()?;
         }
+        ok = ok && confined(&files)?;
         with Fs = files.read_only("out") {
             ok = ok && fs::read_to_string("out/done.txt")?.as_str() == "done";
             ok = ok && failed_with(try { fs::write("out/x", "x".as_bytes())? }, FsErrorKind::ReadOnly);
