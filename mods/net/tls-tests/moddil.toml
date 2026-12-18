@@ -1,0 +1,8 @@
+# TLS's tests (`net::tls`), apart from net's own: aws-lc's C runs natively and on the MIR
+# interpreter, and not as WASM, where net's other tests run too.
+[mod]
+name = "net_tls_tests"
+edition = "2027"
+
+[dependencies]
+net = { path = ".." }

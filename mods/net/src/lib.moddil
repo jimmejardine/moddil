@@ -1,10 +1,13 @@
 //! The network (`stdlib.md`: Networking): the `Net` effect, connections that carry bytes, and
 //! URLs. `http` is written over it. A network is a handler for `Net`: the OS's, through the root
-//! capability `NetRoot` (`moddil.com/runtime`), or a simulated one (`moddil.com/sim`).
+//! capability `NetRoot` (`moddil.com/runtime`), or a simulated one (`moddil.com/sim`). `tls` runs
+//! TLS over a connection; a `Stream` is either.
 
 use core::os;
 use serde::json::{Decoder, Encoder};
 use serde::{DecodeError, Deserialize, Serialize};
+
+pub use mod::tls::{Identity, Roots, TlsConn};
 
 /// Network access, as an effect.
 pub trait Net {
@@ -12,6 +15,28 @@ pub trait Net {
     fn resolve(&self, host: &str) -> String;
     /// A connection to `port` at `addr`.
     fn connect(&self, addr: &str, port: int) -> Conn with suspend, fail(NetError);
+    /// The certificates its TLS clients trust (`https`): the OS's, unless the handler says
+    /// otherwise (a simulated network's own).
+    fn roots(&self) -> Roots {
+        Roots::os()
+    }
+}
+
+/// Bytes each way: a `Conn`, or a `TlsConn` over one. `http` reads and writes through it.
+pub trait Stream {
+    /// Sends `bytes`.
+    fn write(&self, bytes: &[u8]) with suspend, fail(NetError);
+    /// The next bytes received, or `None` once the other end is gone.
+    fn read(&self) -> Option<Vec<u8>> with suspend;
+    /// The next bytes received (`Some(None)` once the other end is gone), or `None` if the
+    /// task is asked to stop first.
+    fn read_unless_stopped(&self) -> Option<Option<Vec<u8>>> with suspend;
+    /// The next bytes received, or `None` if none come within `d` or the other end is gone.
+    fn read_within(&self, d: Duration) -> Option<Vec<u8>> with suspend;
+    /// Sends `text`'s bytes.
+    fn write_text(&self, text: &str) with suspend, fail(NetError) {
+        self.write(bytes_of(text).as_slice())?
+    }
 }
 
 /// A TCP or UDP port.
@@ -115,9 +140,12 @@ impl Conn {
     pub fn lose(&mut self, keep: Box<dyn Fn() -> bool>) {
         self.keep = Some(keep);
     }
+}
 
+/// A connection's bytes, as they are sent and received.
+impl Stream for Conn {
     /// Sends `bytes`, unless the connection loses them.
-    pub fn write(&self, bytes: &[u8]) with suspend, fail(NetError) {
+    fn write(&self, bytes: &[u8]) with suspend, fail(NetError) {
         let lost = match &self.keep {
             Some(keep) => !(**keep)(),
             None       => false,
@@ -135,13 +163,8 @@ impl Conn {
         }
     }
 
-    /// Sends `text`'s bytes.
-    pub fn write_text(&self, text: &str) with suspend, fail(NetError) {
-        self.write(bytes_of(text).as_slice())?
-    }
-
     /// The next bytes received, or `None` once the other end is gone.
-    pub fn read(&self) -> Option<Vec<u8>> with suspend {
+    fn read(&self) -> Option<Vec<u8>> with suspend {
         match &self.link {
             Link::Sim { incoming, .. } => incoming.recv(),
             Link::Os { id, arrivals }  => match arrivals.recv() {
@@ -154,7 +177,7 @@ impl Conn {
     /// The next bytes received (`Some(None)` once the other end is gone), or `None` if the
     /// task is asked to stop first: what watches a connection for its closing while its
     /// request is answered.
-    pub fn read_unless_stopped(&self) -> Option<Option<Vec<u8>>> with suspend {
+    fn read_unless_stopped(&self) -> Option<Option<Vec<u8>>> with suspend {
         match &self.link {
             Link::Sim { incoming, .. } => select {
                 m = incoming.recv() => Some(m),
@@ -171,7 +194,7 @@ impl Conn {
     }
 
     /// The next bytes received, or `None` if none come within `d` or the other end is gone.
-    pub fn read_within(&self, d: Duration) -> Option<Vec<u8>> with suspend {
+    fn read_within(&self, d: Duration) -> Option<Vec<u8>> with suspend {
         match &self.link {
             Link::Sim { incoming, .. } => select {
                 m = incoming.recv() => m,

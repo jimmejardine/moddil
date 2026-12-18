@@ -90,6 +90,12 @@ fn fnv(h: &mut u64, bytes: &[u8]) {
 ///
 /// A source that cannot be read, or what the C compiler, CMake or the linker reported.
 pub fn build(spec: &CSpec, name: &str, out: &Path, exports: &[String]) -> Result<Built, String> {
+    // One build at a time in a process: its scratch directories are named by the process, and
+    // threads running programs at once (the conformance tests) may build the same part.
+    static BUILDING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = BUILDING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut static_libs: Vec<PathBuf> = Vec::new();
     // The libraries to put whole into the shared library on Windows: the compiled parts', whose
     // every object was in it before, not a CMake project's, of which the exports are enough.
@@ -228,6 +234,9 @@ fn cc_build(dir: &Path) -> cc::Build {
         .out_dir(dir)
         .cargo_metadata(false)
         .warnings(false)
+        // Not into the program's output: MSVC writes each file's name there. A failure is
+        // reported with the compiler's output all the same (`compile`).
+        .cargo_output(false)
         .pic(true);
     cc
 }
@@ -244,6 +253,27 @@ fn run(mut c: Command, what: &str) -> Result<(), String> {
             String::from_utf8_lossy(&o.stderr)
         ))
     }
+}
+
+/// Why compiling `sources` with `cc` failed: the compiler's own output for the first source that
+/// does not compile, which `cc` was told not to forward, or `cc`'s reason if none fails alone.
+fn compile_failure(cc: &cc::Build, sources: &[PathBuf], dir: &Path, reason: &str) -> String {
+    if let Ok(compiler) = cc.try_get_compiler() {
+        let msvc = compiler.is_like_msvc();
+        for s in sources {
+            let mut c = compiler.to_command();
+            let obj = dir.join("failed.o");
+            if msvc {
+                c.arg("/c").arg(s).arg(format!("/Fo{}", obj.display()));
+            } else {
+                c.arg("-c").arg(s).arg("-o").arg(&obj);
+            }
+            if let Err(e) = run(c, &format!("compiling {}", s.display())) {
+                return e;
+            }
+        }
+    }
+    format!("compiling the C sources: {reason}")
 }
 
 /// Compiles `sources` into the static library `name` under `out`, cached by the sources, the
@@ -298,9 +328,10 @@ fn compile(
     for (k, v) in defines {
         cc.define(k, v.as_deref());
     }
-    let objects = cc
-        .try_compile_intermediates()
-        .map_err(|e| format!("compiling the C sources: {e}"))?;
+    let objects = match cc.try_compile_intermediates() {
+        Ok(objects) => objects,
+        Err(e) => return Err(compile_failure(&cc, sources, &dir, &e.to_string())),
+    };
     if TARGET.contains("windows") {
         let lib = cc::windows_registry::find_tool(TARGET, "lib.exe")
             .ok_or("MSVC's lib.exe (install Visual Studio's C++ build tools)")?;

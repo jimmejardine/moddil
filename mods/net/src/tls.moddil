@@ -1,0 +1,290 @@
+//! TLS 1.3 over a `Conn` (`stdlib.md`: Networking): aws-lc's libssl keeps the records in memory
+//! and Moddil moves them, so the handshake and every read and write suspend as the connection's
+//! do. The key exchange offered first is the hybrid post-quantum X25519MLKEM768, then X25519,
+//! P-256 and P-384.
+//!
+//! A client trusts `Roots`: the OS's (what the network handler gives, `Net::roots`), certificates
+//! of its own, or both. A server presents an `Identity`: its certificate chain and key.
+//!
+//! A `TlsConn` is affine (`stdlib.md`: graceful or abrupt close): `close` tells the peer
+//! (`close_notify`) and may suspend; dropping it ends the connection without telling. A
+//! connection that fails (a record that does not authenticate, an alert) reads as one the peer
+//! closed: a message's own length (HTTP's `Content-Length`) says whether it came whole.
+//!
+//! It runs in native code and on the MIR interpreter, where aws-lc's C does; as WASM, making one
+//! fails.
+
+use aws_lc::pem;
+use aws_lc::tls::{Got, Step, Tls, TlsConfig};
+use mod::{Conn, NetError, Stream};
+
+/// The certificates a client trusts: the OS's, and ones it adds (as DER).
+#[derive(Clone)]
+pub struct Roots {
+    os: bool,
+    certs: Vec<Vec<u8>>,
+}
+
+impl Roots {
+    /// None: a client trusting these trusts no server until certificates are added.
+    pub fn none() -> Roots {
+        Roots { os: false, certs: Vec::new() }
+    }
+
+    /// The OS's trusted roots: Windows's certificate store, or the OS's bundle file elsewhere.
+    /// They go from the OS to aws-lc as a connection is made; Moddil code never reads them.
+    pub fn os() -> Roots {
+        Roots { os: true, certs: Vec::new() }
+    }
+
+    /// These, and the certificates in PEM `text` (each labelled `CERTIFICATE`); fails if it holds
+    /// none.
+    pub fn with_pem(self, text: &str) -> Roots with fail(NetError) {
+        let mut roots = self;
+        let certs = certificates(text);
+        if certs.is_empty() {
+            fail(NetError::new("no certificate in the PEM text"));
+        }
+        for c in certs {
+            roots.certs.push(c);
+        }
+        roots
+    }
+
+    /// These, and the certificate DER `der`.
+    pub fn with_der(self, der: Vec<u8>) -> Roots {
+        let mut roots = self;
+        roots.certs.push(der);
+        roots
+    }
+}
+
+/// What a server presents: its certificate chain (its own first, then those that lead to a
+/// root), and its own certificate's private key.
+pub struct Identity {
+    chain: Vec<Vec<u8>>,
+    key: Secret<Vec<u8>>,
+}
+
+impl Identity {
+    /// The chain in PEM `chain` (each labelled `CERTIFICATE`) and the key in PEM `key` (PKCS #8,
+    /// labelled `PRIVATE KEY`).
+    pub fn from_pem(chain: &str, key: &Secret<String>) -> Identity with fail(NetError) {
+        let certs = certificates(chain);
+        if certs.is_empty() {
+            fail(NetError::new("no certificate in the PEM text"));
+        }
+        let der = match pem::decode("PRIVATE KEY", key.expose()) {
+            Some(der) => der,
+            None      => fail(NetError::new("no private key in the PEM text")),
+        };
+        Identity { chain: certs, key: Secret::new(der) }
+    }
+}
+
+/// The DER of each `CERTIFICATE` block in PEM `text`, in order.
+fn certificates(text: &str) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut rest: &str = text;
+    loop {
+        match rest.split_once("-----END CERTIFICATE-----") {
+            Some((block, after)) => {
+                let mut whole = block.to_string();
+                whole.push_str("-----END CERTIFICATE-----\n");
+                if let Some(der) = pem::decode("CERTIFICATE", &whole) {
+                    out.push(der);
+                }
+                rest = after;
+            }
+            None => return out,
+        }
+    }
+}
+
+/// A TLS connection over a `Conn`.
+pub struct TlsConn {
+    conn: Conn,
+    tls: Tls,
+}
+
+impl TlsConn {
+    /// TLS as the client over `conn`, to `host` (a DNS name or an IP address): the server's
+    /// certificate must be valid for `host` and lead to one of `roots`. Fails if it does not, or
+    /// the handshake does not complete.
+    pub fn connect(conn: Conn, host: &str, roots: &Roots) -> TlsConn with suspend, fail(NetError) {
+        if const target.arch == Arch::Wasm32 {
+            fail(NetError::new("TLS runs only in native code"))
+        } else {
+            let tls = try {
+                let config = TlsConfig::client(roots.certs.as_slice(), roots.os)?;
+                Tls::client(&config, host)?
+            } catch {
+                e => fail(NetError::new(e.reason())),
+            };
+            let c = TlsConn { conn, tls };
+            c.handshake()?;
+            c
+        }
+    }
+
+    /// TLS as the server over `conn`, presenting `identity`. Fails if the handshake does not
+    /// complete.
+    pub fn accept(conn: Conn, identity: &Identity) -> TlsConn with suspend, fail(NetError) {
+        if const target.arch == Arch::Wasm32 {
+            fail(NetError::new("TLS runs only in native code"))
+        } else {
+            let tls = try {
+                let config = TlsConfig::server(identity.chain.as_slice(), identity.key.expose().as_slice())?;
+                Tls::server(&config)?
+            } catch {
+                e => fail(NetError::new(e.reason())),
+            };
+            let c = TlsConn { conn, tls };
+            c.handshake()?;
+            c
+        }
+    }
+
+    /// The key exchange agreed: `X25519MLKEM768` unless the peer lacks it.
+    pub fn group(&self) -> String {
+        self.tls.group()
+    }
+
+    /// The protocol's version: `TLSv1.3`.
+    pub fn version(&self) -> String {
+        self.tls.version()
+    }
+
+    /// Tells the peer the connection is ending (`close_notify`), then closes it.
+    pub fn close(self) with suspend, fail(NetError) {
+        match self.tls.shutdown() {
+            Step::Failed(e) => fail(NetError::new(e.reason())),
+            _               => {}
+        }
+        self.flush()?
+    }
+
+    /// What has arrived whole: `Some(Some(bytes))`; `Some(None)` if more must be read first;
+    /// `None` if the connection is over. What the connection has for the peer (a key update, an
+    /// alert) is sent first.
+    fn next(&self) -> Option<Option<Vec<u8>>> with suspend {
+        let got = self.tls.read();
+        if !self.flushed() {
+            return None;
+        }
+        match got {
+            Got::Data(bytes) => Some(Some(bytes)),
+            Got::Wants       => Some(None),
+            Got::Closed      => None,
+            Got::Failed(_)   => None,
+        }
+    }
+
+    /// The handshake, run to its end: each flight sent, each answer read.
+    fn handshake(&self) with suspend, fail(NetError) {
+        loop {
+            match self.tls.handshake() {
+                Step::Done => {
+                    self.flush()?;
+                    return;
+                }
+                Step::Wants => {
+                    self.flush()?;
+                    match self.conn.read() {
+                        Some(bytes) => self.tls.put(bytes.as_slice()),
+                        None        => fail(NetError::new("the connection closed during the TLS handshake")),
+                    }
+                }
+                Step::Failed(e) => {
+                    // The alert saying why, if the peer is still there to read it.
+                    let _ = self.flushed();
+                    fail(NetError::new(e.reason()));
+                }
+            }
+        }
+    }
+
+    /// Sends what the connection has for the peer.
+    fn flush(&self) with suspend, fail(NetError) {
+        let out = self.tls.take();
+        if !out.is_empty() { self.conn.write(out.as_slice())? }
+    }
+
+    /// `flush`, saying whether it worked.
+    fn flushed(&self) -> bool with suspend {
+        match try { self.flush()? } {
+            Ok(_)  => true,
+            Err(_) => false,
+        }
+    }
+}
+
+/// What the `Stream` impl runs, natively.
+impl TlsConn {
+    /// Sends `bytes`, sealed.
+    fn send(&self, bytes: &[u8]) with suspend, fail(NetError) {
+        match self.tls.write(bytes) {
+            Step::Done      => {}
+            Step::Wants     => fail(NetError::new("the TLS connection is not ready to write")),
+            Step::Failed(e) => fail(NetError::new(e.reason())),
+        }
+        self.flush()?
+    }
+
+    /// The next bytes received, or `None` once the peer has closed the connection or it failed.
+    fn receive(&self) -> Option<Vec<u8>> with suspend {
+        loop {
+            match self.next()? {
+                Some(bytes) => return Some(bytes),
+                None        => self.tls.put(self.conn.read()?.as_slice()),
+            }
+        }
+    }
+
+    /// The next bytes received (`Some(None)` once the peer is gone), or `None` if the task is
+    /// asked to stop first.
+    fn receive_unless_stopped(&self) -> Option<Option<Vec<u8>>> with suspend {
+        loop {
+            match self.next() {
+                Some(Some(bytes)) => return Some(Some(bytes)),
+                None              => return Some(None),
+                Some(None)        => match self.conn.read_unless_stopped()? {
+                    Some(bytes) => self.tls.put(bytes.as_slice()),
+                    None        => return Some(None),
+                },
+            }
+        }
+    }
+
+    /// The next bytes received, or `None` if none come within `d` of each other, or the peer is
+    /// gone.
+    fn receive_within(&self, d: Duration) -> Option<Vec<u8>> with suspend {
+        loop {
+            match self.next()? {
+                Some(bytes) => return Some(bytes),
+                None        => self.tls.put(self.conn.read_within(d)?.as_slice()),
+            }
+        }
+    }
+}
+
+/// Reading and writing a TLS connection: what `http` runs over. As WASM no `TlsConn` is ever made
+/// (`connect` and `accept` fail), and these reach no C: a call of `Stream`'s methods counts every
+/// impl's (`ffi.native.1`).
+impl Stream for TlsConn {
+    fn write(&self, bytes: &[u8]) with suspend, fail(NetError) {
+        if const target.arch == Arch::Wasm32 { fail(NetError::new("TLS runs only in native code")) } else { self.send(bytes)? }
+    }
+
+    fn read(&self) -> Option<Vec<u8>> with suspend {
+        if const target.arch == Arch::Wasm32 { None } else { self.receive() }
+    }
+
+    fn read_unless_stopped(&self) -> Option<Option<Vec<u8>>> with suspend {
+        if const target.arch == Arch::Wasm32 { Some(None) } else { self.receive_unless_stopped() }
+    }
+
+    fn read_within(&self, d: Duration) -> Option<Vec<u8>> with suspend {
+        if const target.arch == Arch::Wasm32 { None } else { self.receive_within(d) }
+    }
+}

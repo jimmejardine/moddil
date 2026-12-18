@@ -4,4 +4,6 @@ edition = "2027"
 capabilities = ["os"]
 
 [dependencies]
+# TLS (`tls`): aws-lc's libssl.
+aws_lc = { path = "../aws-lc" }
 serde = { path = "../serde" }

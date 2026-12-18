@@ -318,6 +318,17 @@ fn run_native(
     }
     let items = moddil_sema::item_tree(&db, program);
     let indices: Vec<u32> = (0..items.tests.len() as u32).collect();
+    // The mods' C code the tests reach, loaded for the compiled code to call, as `moddil test`
+    // loads it (`ffi.native.1`): `net`'s TLS, through `http`.
+    let built = match moddil_native::c_code::built(&db, program, project) {
+        Ok(built) => built,
+        Err(why) => panic!("building the C code: {why}"),
+    };
+    for b in built {
+        if let Err(why) = moddil_ffi::load(&b.shared_lib) {
+            panic!("loading the C code: {why}");
+        }
+    }
     let tests = match moddil_native::Tests::compile(&db, program, &indices, options.threads) {
         Ok(tests) => tests,
         Err(why) => {

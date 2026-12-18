@@ -8,13 +8,28 @@ capabilities = ["ffi", "unsafe"]
 
 # The library, from its pinned release, built by its own CMake, with its assembly: the release
 # carries it generated (`generated-src/`), so no Go or Perl is needed, only NASM on Windows; the
-# source is left as fetched (the release has the headers its build would write there).
+# source is left as fetched (the release has the headers its build would write there). Its TLS
+# library, libssl, too (`tls`).
 [[c]]
 name = "aws-lc"
 url = "https://github.com/aws/aws-lc/archive/refs/tags/v5.15.0.tar.gz"
 sha256 = "66e7132566cf2356b16ae79a9b57ea7a75ad6d65a41408753b08569c7db02921"
 strip = "aws-lc-5.15.0"
 build = "cmake"
-options = ["ENABLE_SOURCE_MODIFICATION=OFF", "BUILD_TESTING=OFF", "BUILD_TOOL=OFF", "BUILD_LIBSSL=OFF", "DISABLE_GO=ON", "DISABLE_PERL=ON"]
-targets = ["crypto"]
-link = ["crypto"]
+options = ["ENABLE_SOURCE_MODIFICATION=OFF", "BUILD_TESTING=OFF", "BUILD_TOOL=OFF", "DISABLE_GO=ON", "DISABLE_PERL=ON"]
+targets = ["crypto", "ssl"]
+link = ["ssl", "crypto"]
+
+# The OS's trusted roots, for TLS clients (`tls`): Windows's certificate store through CryptoAPI,
+# elsewhere the OS's bundle file. A shim of our own over aws-lc's headers.
+# On Windows, libssl also needs Winsock (`ws2_32`) for the socket BIOs it links in.
+[[when."target.os == Os::Windows".c]]
+name = "roots_windows"
+sources = ["c/roots.c"]
+include = ["{aws-lc}/include"]
+libs = ["crypt32", "ws2_32"]
+
+[[when."target.os != Os::Windows".c]]
+name = "roots"
+sources = ["c/roots.c"]
+include = ["{aws-lc}/include"]

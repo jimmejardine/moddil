@@ -29,6 +29,14 @@ BoringSSL), as a Moddil mod: the C library and safe functions over it.
 - **PEM** ([`pem.moddil`](src/pem.moddil), RFC 7468) is written in Moddil, not by aws-lc's C:
   `pem::encode` and `pem::decode` run on every target, WASM included, where `moddil.com/crypto`
   uses them.
+- **TLS** ([`tls.moddil`](src/tls.moddil)) is libssl's TLS 1.3 with no IO of its own: a `Tls`
+  connection keeps its records in two memory `BIO`s, so its owner `put`s what the peer sent and
+  `take`s what to send it, and each step (`handshake`, `read`, `write`, `shutdown`) says whether it
+  is done, wants more from the peer, or failed and why. A `TlsConfig` is a client's trusted roots
+  (DER, and the OS's) or a server's chain and key; the key exchanges offered are X25519MLKEM768,
+  X25519, P-256 and P-384. The OS's roots come from a shim of ours ([`c/roots.c`](c/roots.c)):
+  Windows's certificate store through CryptoAPI, else the OS's bundle file (`SSL_CERT_FILE`
+  first), straight into aws-lc's store. `moddil.com/net`'s `TlsConn` runs one over a connection.
 - **Where it runs:** natively and on the MIR interpreter (PEM everywhere). C does not run as
   WASM.
 

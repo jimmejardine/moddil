@@ -18,6 +18,8 @@ moddil-rt.workspace = true
 moddil-show.workspace = true
 moddil-gpu.workspace = true
 moddil-ffi.workspace = true
+# The mods' C code a program reaches (`c_code`).
+moddil-project.workspace = true
 cranelift-codegen.workspace = true
 cranelift-frontend.workspace = true
 cranelift-module.workspace = true
@@ -31,9 +33,6 @@ object.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_System_Memory"] }
-
-[dev-dependencies]
-moddil-project.workspace = true
 
 # The parallel runtime's benchmarks (P41), run by `ci.py bench`.
 [[bench]]

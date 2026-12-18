@@ -1,3 +1,4 @@
+use net::Stream;
 use net::http::{Handler, IntoResponse, Request, Response, Router, Status};
 
 struct Bad {

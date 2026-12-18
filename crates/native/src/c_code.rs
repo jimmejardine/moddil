@@ -1,0 +1,98 @@
+//! The mods' C code a program reaches (`ffi.c.1`, `ffi.native.1`): each mod whose C functions
+//! its entry points may call, fetched and built into the cache as a shared library that exports
+//! them. `moddil` loads these before running a program, and so do the conformance tests.
+
+use moddil_project::{Build, CPart, Project, cache_dir};
+use moddil_sema::{Db, Program};
+
+/// Each reached mod's C code, built: a mod whose C the program never calls is not fetched.
+pub fn built(
+    db: &dyn Db,
+    program: Program,
+    project: &Project,
+) -> Result<Vec<moddil_ffi::Built>, String> {
+    let items = moddil_sema::item_tree(db, program);
+    // Only the mods whose C the program may call: one it never calls is not fetched or built.
+    let host = moddil_syntax::target::Target::host();
+    let reached: std::collections::HashSet<u32> = moddil_mir::reached_c(db, program, host)
+        .into_iter()
+        .map(|f| items.mod_of(items.fns[f as usize].module))
+        .collect();
+    let mut out = Vec::new();
+    for (i, m) in project.mods.iter().enumerate() {
+        if m.c.is_empty() || !reached.contains(&(i as u32)) {
+            continue;
+        }
+        let exports: Vec<String> = items
+            .fns
+            .iter()
+            .filter(|f| f.foreign && items.mod_of(f.module) == i as u32)
+            .map(|f| f.name.clone())
+            .collect();
+        // Each part fetched, in order: a later one may name an earlier one's files.
+        let mut parts = Vec::new();
+        for part in
+            m.c.iter()
+                .filter(|p| p.when.as_ref().is_none_or(|w| w.eval(&host)))
+        {
+            let part = part.fetched()?;
+            parts.push(ffi_part(&part)?);
+        }
+        let spec = moddil_ffi::CSpec {
+            parts,
+            shared: true,
+        };
+        // A file name: `moddil.com/aws-lc` is `moddil_com_aws_lc`.
+        let name: String = if m.name.is_empty() {
+            "c".to_string()
+        } else {
+            m.name
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+                .collect()
+        };
+        let name = name.as_str();
+        let dir = cache_dir().join("c");
+        out.push(moddil_ffi::build(&spec, name, &dir, &exports)?);
+    }
+    Ok(out)
+}
+
+/// A part of a mod's C code, fetched, as `moddil_ffi` builds it.
+fn ffi_part(part: &CPart) -> Result<moddil_ffi::Part, String> {
+    let kind = match &part.build {
+        Build::Sources {
+            sources,
+            include,
+            defines,
+        } => moddil_ffi::PartKind::Sources {
+            sources: sources.clone(),
+            include: include.clone(),
+            defines: defines
+                .iter()
+                .map(|d| match d.split_once('=') {
+                    Some((k, v)) => (k.to_string(), Some(v.to_string())),
+                    None => (d.clone(), None),
+                })
+                .collect(),
+        },
+        Build::CMake {
+            dir,
+            options,
+            targets,
+            link,
+        } => moddil_ffi::PartKind::CMake(moddil_ffi::CMake {
+            dir: dir.clone(),
+            options: options.clone(),
+            targets: targets.clone(),
+            link: link.clone(),
+            pinned: part.pin().map(str::to_string),
+        }),
+        Build::Prebuilt { .. } => moddil_ffi::PartKind::Prebuilt(part.static_libs()?),
+    };
+    Ok(moddil_ffi::Part {
+        name: part.name.clone(),
+        kind,
+        libs: part.libs.clone(),
+    })
+}

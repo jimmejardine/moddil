@@ -404,9 +404,9 @@ follow Rust's `std::io`.
   w.write_all(data)?;
   w.close()?;
 
-  let tls = tls::connect(conn)?;       // affine
-  tls.write_all(request)?;
-  tls.close()?;                        // graceful; dropping it instead closes abruptly
+  let tls = TlsConn::connect(conn, host, &roots)?;   // affine
+  tls.write(request)?;
+  tls.close()?;                                      // graceful; dropping it closes abruptly
   ```
 
   Each type's documentation says which it is.

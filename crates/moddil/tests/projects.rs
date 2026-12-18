@@ -109,6 +109,7 @@ c_projects! {
     zlib => "examples/zlib",
     cmake_lib => "crates/moddil/tests/cmake-lib",
     aws_lc => "mods/aws-lc/tests",
+    net_tls => "mods/net/tls-tests",
 }
 
 projects! {

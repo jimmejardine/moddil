@@ -8,6 +8,7 @@
 
 mod arena;
 pub mod backend;
+pub mod c_code;
 mod dwarf;
 mod host;
 mod jit;

@@ -7,7 +7,7 @@
 //! where one task runs at a time (`task.sched.1`).
 
 use core::cell::UnsafeCell;
-use net::{Conn, Listener, Net, NetError, Port};
+use net::{Conn, Listener, Net, NetError, Port, Roots};
 use rand::{Rand, Seeded, seeded};
 
 /// A simulated world: seeded randomness and a simulated network.
@@ -146,6 +146,10 @@ impl<N: Net> Net for Lossy<N> {
         let per_mille = self.per_mille;
         conn.lose(Box::new(|| rng.below(1000) >= per_mille));
         conn
+    }
+
+    fn roots(&self) -> Roots {
+        self.outer.roots()
     }
 }
 

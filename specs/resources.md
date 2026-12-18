@@ -160,10 +160,11 @@ Rules:
 
 1. **Drop has an empty effect set (D9).** A drop implementation cannot fail, suspend, or call
    anything that does. C++'s `noexcept` becomes a compile error, not a `std::terminate`.
-2. **Fallible cleanup is a linear type.** Written files, buffered writers, transactions and TLS
-   streams must be explicitly consumed (`close`, `commit`, `rollback`, `abort`). These are ordinary
-   functions that may fail and suspend. Since every path must consume the value, the cleanup error
-   is always reported.
+2. **Fallible cleanup is a linear type.** Written files, buffered writers and transactions must be
+   explicitly consumed (`close`, `commit`, `rollback`, `abort`). These are ordinary functions that
+   may fail and suspend. Since every path must consume the value, the cleanup error is always
+   reported. A TLS stream is affine instead: skipping its `close_notify` loses only politeness
+   ([`stdlib.md`](stdlib.md)), so a drop ends it abruptly.
 3. **Errors do not unwind.** `fail` is compiled to the return channel
    ([`error-handling.md`: Performance: why C++ exceptions are slow, and why Moddil's errors aren't](error-handling.md#performance-why-c-exceptions-are-slow-and-why-moddils-errors-arent)), so no error is "in flight" while drops
    run. The double-fault mechanism does not exist.

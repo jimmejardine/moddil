@@ -1,12 +1,13 @@
-//! HTTP/1.1 (`stdlib.md`: HTTP), over a `Conn`: a request line or status line, headers, and a
+//! HTTP/1.1 (`stdlib.md`: HTTP), over a `Stream`: a request line or status line, headers, and a
 //! body as long as `Content-Length` says. One request per connection: no keep-alive or chunking
-//! yet.
+//! yet. `https` is the same over a `TlsConn`: `post` makes one for an `https://` URL, and a
+//! server serves one it accepted (`TlsConn::accept`).
 //!
 //! A `Router` holds its routes' handlers as they were named, with the handlers they captured
 //! there (`type.impl.ret.2`), so its users see only `handle`'s `suspend`. Each route's errors
 //! become responses, so none passes on (`expr.closure.fails.2`).
 
-use mod::{Conn, Net, Url, bytes_of};
+use mod::{Net, Stream, TlsConn, Url};
 use serde::Serialize;
 use serde::json;
 
@@ -333,7 +334,7 @@ fn text_of(bytes: &Vec<u8>, a: int, b: int) -> Option<String> {
 
 /// Reads one message from `conn`: its head, then as many bytes of body as `Content-Length` says.
 /// `None` if it ends first, does not parse, or, with `patience`, takes longer between reads.
-fn read_message(conn: &Conn, patience: Option<Duration>) -> Option<Message> with suspend {
+fn read_message<S: Stream>(conn: &S, patience: Option<Duration>) -> Option<Message> with suspend {
     let mut got: Vec<u8> = Vec::new();
     loop {
         if let Some(end) = head_end(&got) {
@@ -375,7 +376,7 @@ fn read_message(conn: &Conn, patience: Option<Duration>) -> Option<Message> with
 }
 
 /// Serves one connection with `app`: one request, then its response.
-pub fn serve_connection<H: Handler>(conn: Conn, app: &H) with suspend, fail(HttpError) {
+pub fn serve_connection<S: Stream, H: Handler>(conn: S, app: &H) with suspend, fail(HttpError) {
     let m = match read_message(&conn, None) {
         Some(m) => m,
         None    => fail(HttpError::new("the connection closed before a request")),
@@ -393,7 +394,7 @@ pub fn serve_connection<H: Handler>(conn: Conn, app: &H) with suspend, fail(Http
 /// `serve_connection`, with the connection watched while `app` answers: if the client closes
 /// it first, the answer is cancelled, as a caller cancelled before its deadline cancels what it
 /// asked for (`dist.deadline.1`), and this fails.
-pub fn serve_watched<H: Handler>(conn: Conn, app: &H) with suspend, spawn, fail(HttpError) {
+pub fn serve_watched<S: Stream, H: Handler>(conn: S, app: &H) with suspend, spawn, fail(HttpError) {
     let m = match read_message(&conn, None) {
         Some(m) => m,
         None    => fail(HttpError::new("the connection closed before a request")),
@@ -427,17 +428,19 @@ pub fn serve_watched<H: Handler>(conn: Conn, app: &H) with suspend, spawn, fail(
 /// How long `post` waits for an answer before it tries again, in milliseconds.
 const PATIENCE: int = 1000;
 
-/// Sends a `POST` of `body` to `url` (`http://host[:port]/path`), trying again up to `retries`
-/// times when no answer comes.
+/// Sends a `POST` of `body` to `url` (`http://host[:port]/path`, or `https://`, whose server's
+/// certificate must lead to one of the network's `roots`), trying again up to `retries` times when
+/// no answer comes.
 pub fn post(url: String, body: &str, retries: int) -> Response with net: Net, suspend, fail(HttpError) {
     post_within(url, body, retries, Duration::millis(PATIENCE))?
 }
 
 /// `post`, waiting `patience` for each answer.
 pub fn post_within(url: String, body: &str, retries: int, patience: Duration) -> Response with net: Net, suspend, fail(HttpError) {
-    let rest = match url.split_once("http://") {
-        Some((_, rest)) => rest,
-        None            => fail(HttpError::new("only http:// URLs are supported")),
+    let (secure, rest) = match url.split_once("://") {
+        Some(("http", rest))  => (false, rest),
+        Some(("https", rest)) => (true, rest),
+        _                     => fail(HttpError::new("only http:// and https:// URLs are supported")),
     };
     let (authority, path) = match rest.find("/") {
         Some(at) => (rest.between(rest.start(), at), rest.between(at, rest.end())),
@@ -448,7 +451,7 @@ pub fn post_within(url: String, body: &str, retries: int, patience: Duration) ->
             Some(p) => (h, p),
             None    => fail(HttpError::new("a port that is not a number")),
         },
-        None => (authority, 80),
+        None => (authority, if secure { 443 } else { 80 }),
     };
     let request = Request::post(path, body).to_text(authority);
     let mut tries = 0;
@@ -456,16 +459,37 @@ pub fn post_within(url: String, body: &str, retries: int, patience: Duration) ->
         let conn = try { net.connect(host, port)? } catch {
             e => fail(HttpError::new(e.reason())),
         };
-        try { conn.write_text(&request)? } catch {
-            e => fail(HttpError::new(e.reason())),
+        let answer = if secure {
+            // As WASM, where aws-lc's C does not run, nothing reaches it.
+            if const target.arch == Arch::Wasm32 {
+                fail(HttpError::new("https runs only in native code"))
+            } else {
+                let tls = try { TlsConn::connect(conn, host, &net.roots())? } catch {
+                    e => fail(HttpError::new(e.reason())),
+                };
+                exchange(&tls, &request, patience)?
+            }
+        } else {
+            exchange(&conn, &request, patience)?
         };
-        if let Some(m) = read_message(&conn, Some(patience)) {
-            return match Response::parse(&m) {
-                Some(r) => r,
-                None    => fail(HttpError::new("a response that does not parse")),
-            };
+        if let Some(r) = answer {
+            return r;
         }
         tries += 1;
         if tries > retries { fail(HttpError::new("no answer")) }
+    }
+}
+
+/// Sends `request` over `conn` and reads the answer: `None` if none comes within `patience`.
+fn exchange<S: Stream>(conn: &S, request: &str, patience: Duration) -> Option<Response> with suspend, fail(HttpError) {
+    try { conn.write_text(request)? } catch {
+        e => fail(HttpError::new(e.reason())),
+    };
+    match read_message(conn, Some(patience)) {
+        Some(m) => match Response::parse(&m) {
+            Some(r) => Some(r),
+            None    => fail(HttpError::new("a response that does not parse")),
+        },
+        None => None,
     }
 }

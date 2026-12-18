@@ -1049,6 +1049,7 @@ dependencies = [
 name = "moddil-conformance"
 version = "0.0.0"
 dependencies = [
+ "moddil-ffi",
  "moddil-interp",
  "moddil-mir",
  "moddil-native",

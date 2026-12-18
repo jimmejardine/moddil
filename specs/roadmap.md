@@ -275,12 +275,19 @@ difference formula is the new part. Then `MIN_DISTANCE` can fall by orders of ma
 
 Cryptography comes from an audited C library, aws-lc, through the C ABI, not rewritten in
 Moddil, so Moddil inherits its audits and security fixes; the prelude's `Secret` and the OS's
-CSPRNG (`Entropy`) make using it safe, and P75 is its first large consumer (Hashiverse needs it).
+CSPRNG (`Entropy`) make using it safe; TLS (`net::tls`, which Hashiverse needs) is its first large consumer.
 
-**P75. TLS** (`mods/net`, `mods/crypto`; L). TLS 1.3 from aws-lc's libssl over memory BIOs, so
-Moddil keeps doing the IO: a `TlsConn` wraps a `net::Conn`, its handshake and records suspending
-as Moddil tasks; certificates verified against the OS's roots; the hybrid post-quantum key
-exchange (X25519MLKEM768) by default; `https` in the `http` client and server.
+**P110. TLS, further** (`mods/net`, `mods/aws-lc`; M). `net::tls` is TLS 1.3 only, as a client
+or a server with one certificate:
+- the OS's trusted roots are loaded into each connection's context: once a process, shared;
+- client certificates (mutual TLS), session resumption, ALPN (for HTTP/2), and TLS 1.2 for
+  servers that lack 1.3;
+- `https` as WASM, through the host's `fetch`: making a `TlsConn` there fails.
+
+**P111. Which C a program reaches, by type** (`crates/mir`; M). `reached_c` counts every impl of a
+trait method a program calls (`ffi.native.1`), so a call of `Stream::read` on a `Conn` reaches
+`TlsConn`'s, and every program calling `http::post` builds aws-lc. Counting only the impls of
+the types the program makes would leave out the C it cannot call.
 
 **P76. The lockfile, further** (`crates/project`, `crates/moddil`; M): `moddil.lock` records each
 mod's capabilities, C code and tree hash, and `moddil audit` flags a new capability or C code

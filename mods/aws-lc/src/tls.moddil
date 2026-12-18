@@ -1,0 +1,535 @@
+//! TLS 1.3 from aws-lc's libssl, with no IO of its own: each connection's records go through two
+//! memory `BIO`s, so its owner moves the bytes (`put` what the peer sent, `take` what to send it)
+//! and the waiting is Moddil's. `moddil.com/net`'s `TlsConn` runs one over a connection.
+//!
+//! A `TlsConfig` is a context (`SSL_CTX`): a client's trusted roots, or a server's certificate
+//! chain and key. A `Tls` is one connection (`SSL`), which keeps its context alive itself. Each
+//! step says whether it is done, wants more from the peer, or failed and why; aws-lc's error
+//! queue is cleared before each, so a reason is the step's own.
+
+use mod::pkey::EvpPkey;
+use mod::{count, size, zeros};
+
+/// aws-lc's `SSL_METHOD`, `SSL_CTX` and `SSL`: TLS's description, a context, a connection.
+struct SslMethod {}
+
+pub struct SslCtx {}
+
+pub struct Ssl {}
+
+/// aws-lc's `X509`, `X509_STORE` and `X509_VERIFY_PARAM`: a certificate, trusted roots, and
+/// what a peer's certificate is checked against.
+struct X509 {}
+
+struct X509Store {}
+
+struct X509VerifyParam {}
+
+/// aws-lc's `BIO` and its `BIO_METHOD`: here a buffer in memory.
+pub struct Bio {}
+
+struct BioMethod {}
+
+/// aws-lc's `CBS`: bytes being parsed, which it advances past what it reads.
+#[repr(C)]
+struct Cbs {
+    data: *const u8,
+    len: usize,
+}
+
+extern "C" {
+    fn TLS_method() -> *const SslMethod;
+    fn SSL_CTX_new(method: *const SslMethod) -> *mut SslCtx;
+    fn SSL_CTX_free(ctx: *mut SslCtx);
+    fn SSL_CTX_set_min_proto_version(ctx: *mut SslCtx, version: u16) -> i32;
+    fn SSL_CTX_set1_groups_list(ctx: *mut SslCtx, groups: *const u8) -> i32;
+    fn SSL_CTX_get_cert_store(ctx: *const SslCtx) -> *mut X509Store;
+    fn SSL_CTX_use_certificate(ctx: *mut SslCtx, x: *mut X509) -> i32;
+    fn SSL_CTX_add1_chain_cert(ctx: *mut SslCtx, x: *mut X509) -> i32;
+    fn SSL_CTX_use_PrivateKey(ctx: *mut SslCtx, key: *mut EvpPkey) -> i32;
+    fn SSL_CTX_check_private_key(ctx: *const SslCtx) -> i32;
+    fn SSL_new(ctx: *mut SslCtx) -> *mut Ssl;
+    fn SSL_free(ssl: *mut Ssl);
+    fn SSL_set_bio(ssl: *mut Ssl, rbio: *mut Bio, wbio: *mut Bio);
+    fn SSL_set_connect_state(ssl: *mut Ssl);
+    fn SSL_set_accept_state(ssl: *mut Ssl);
+    fn SSL_set_verify(ssl: *mut Ssl, mode: i32, callback: *const ());
+    fn SSL_set1_host(ssl: *mut Ssl, host: *const u8) -> i32;
+    fn SSL_set_tlsext_host_name(ssl: *mut Ssl, host: *const u8) -> i32;
+    fn SSL_get0_param(ssl: *mut Ssl) -> *mut X509VerifyParam;
+    fn X509_VERIFY_PARAM_set1_ip_asc(param: *mut X509VerifyParam, ip: *const u8) -> i32;
+    fn SSL_do_handshake(ssl: *mut Ssl) -> i32;
+    fn SSL_read(ssl: *mut Ssl, buf: *mut u8, n: i32) -> i32;
+    fn SSL_write(ssl: *mut Ssl, buf: *const u8, n: i32) -> i32;
+    fn SSL_shutdown(ssl: *mut Ssl) -> i32;
+    fn SSL_get_error(ssl: *const Ssl, ret: i32) -> i32;
+    /// C's `long`, which is 32 bits on Windows: its low half, where the codes fit.
+    fn SSL_get_verify_result(ssl: *const Ssl) -> i32;
+    fn SSL_get_group_id(ssl: *const Ssl) -> u16;
+    fn SSL_get_group_name(id: u16) -> *const u8;
+    fn SSL_get_version(ssl: *const Ssl) -> *const u8;
+    /// C's `long`: given 64 bits, of which Windows reads the low half.
+    fn X509_verify_cert_error_string(err: i64) -> *const u8;
+    fn X509_STORE_add_cert(store: *mut X509Store, x: *mut X509) -> i32;
+    fn X509_free(x: *mut X509);
+    fn d2i_X509_bio(bio: *mut Bio, out: *mut *mut X509) -> *mut X509;
+    fn EVP_parse_private_key(cbs: *mut Cbs) -> *mut EvpPkey;
+    fn EVP_PKEY_free(key: *mut EvpPkey);
+    fn BIO_s_mem() -> *const BioMethod;
+    fn BIO_new(method: *const BioMethod) -> *mut Bio;
+    fn BIO_free(bio: *mut Bio) -> i32;
+    fn BIO_write(bio: *mut Bio, data: *const u8, len: i32) -> i32;
+    fn BIO_read(bio: *mut Bio, data: *mut u8, len: i32) -> i32;
+    fn BIO_pending(bio: *const Bio) -> usize;
+    fn BIO_mem_contents(bio: *const Bio, out: *mut *const u8, len: *mut usize) -> i32;
+    fn BIO_set_mem_eof_return(bio: *mut Bio, v: i32) -> i32;
+    fn ERR_get_error() -> u32;
+    fn ERR_clear_error();
+    fn ERR_error_string_n(e: u32, buf: *mut u8, len: usize);
+    /// The shim's (`c/roots.c`): adds the OS's trusted roots to `ctx`'s store, giving how many.
+    fn moddil_tls_os_roots(ctx: *mut SslCtx) -> i32;
+}
+
+const TLS1_3_VERSION: u16 = 772;
+const SSL_VERIFY_PEER: i32 = 1;
+const SSL_ERROR_SSL: i32 = 1;
+const SSL_ERROR_WANT_READ: i32 = 2;
+const SSL_ERROR_WANT_WRITE: i32 = 3;
+const SSL_ERROR_ZERO_RETURN: i32 = 6;
+
+/// The key exchanges offered, most wanted first: the hybrid post-quantum one, then the classical
+/// ones a peer without it takes.
+const GROUPS: &str = "X25519MLKEM768:X25519:P-256:P-384";
+
+/// Why TLS failed: aws-lc's reason, or why a peer's certificate was not trusted.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TlsError {
+    reason: String,
+}
+
+impl TlsError {
+    fn new(reason: &str) -> TlsError {
+        TlsError { reason: reason.to_string() }
+    }
+
+    pub fn reason(&self) -> &str {
+        &self.reason
+    }
+}
+
+impl Display for TlsError {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        out.write_str(&self.reason);
+    }
+}
+
+/// A TLS context: a client's or a server's settings, shared by the connections made from it.
+/// Freed when dropped; each connection keeps what it needs of it.
+pub struct TlsConfig {
+    ctx: *mut SslCtx,
+}
+
+impl TlsConfig {
+    /// A client's: TLS 1.3, the hybrid key exchange first, and peers' certificates checked
+    /// against `roots` (DER certificates) and, if `os_roots`, the OS's trusted roots.
+    pub fn client(roots: &[Vec<u8>], os_roots: bool) -> TlsConfig with fail(TlsError) {
+        let config = TlsConfig::new()?;
+        let store = unsafe("ctx is the context just made") {
+            SSL_CTX_get_cert_store(config.ctx)
+        };
+        for der in roots {
+            let x = certificate(der.as_slice())?;
+            unsafe("store is ctx's; it takes its own reference to x") {
+                X509_STORE_add_cert(store, x);
+                X509_free(x);
+            }
+        }
+        if os_roots {
+            let added = unsafe("the shim adds to ctx's store only") {
+                moddil_tls_os_roots(config.ctx)
+            };
+            if added == 0 {
+                fail(TlsError::new("the OS's trusted roots were not found"));
+            }
+        }
+        config
+    }
+
+    /// A server's: TLS 1.3, presenting `chain` (DER certificates, its own first, then those
+    /// that lead to a root), whose first one's key is `key` (PKCS #8 DER).
+    pub fn server(chain: &[Vec<u8>], key: &[u8]) -> TlsConfig with fail(TlsError) {
+        if chain.is_empty() {
+            fail(TlsError::new("a server needs a certificate"));
+        }
+        let config = TlsConfig::new()?;
+        let mut i = 0;
+        while i < chain.len() {
+            let x = certificate(chain[i].as_slice())?;
+            let ok = unsafe("ctx is the context just made; it takes its own reference to x") {
+                let ok = if i == 0 { SSL_CTX_use_certificate(config.ctx, x) } else { SSL_CTX_add1_chain_cert(config.ctx, x) };
+                X509_free(x);
+                ok
+            };
+            if ok != 1 {
+                fail(failure("the certificate"));
+            }
+            i += 1;
+        }
+        let pkey = private_key(key)?;
+        let ok = unsafe("ctx is the context just made; it takes its own reference to pkey") {
+            let ok = SSL_CTX_use_PrivateKey(config.ctx, pkey);
+            EVP_PKEY_free(pkey);
+            if ok == 1 { SSL_CTX_check_private_key(config.ctx) } else { ok }
+        };
+        if ok != 1 {
+            fail(TlsError::new("the key is not the certificate's"));
+        }
+        config
+    }
+
+    /// A context for TLS 1.3 only, offering `GROUPS`.
+    fn new() -> TlsConfig with fail(TlsError) {
+        unsafe("aws-lc's ERR_clear_error clears this thread's queue") {
+            ERR_clear_error();
+        }
+        let ctx = unsafe("SSL_CTX_new gives a fresh context or null") {
+            SSL_CTX_new(TLS_method())
+        };
+        if core::ptr::is_null(ctx) {
+            fail(failure("a TLS context"));
+        }
+        let config = TlsConfig { ctx };
+        let groups = core::ffi::c_string(GROUPS);
+        let ok = unsafe("ctx is the context just made; groups ends with a zero byte") {
+            SSL_CTX_set_min_proto_version(ctx, TLS1_3_VERSION) == 1 && SSL_CTX_set1_groups_list(ctx, core::ffi::ptr_of(groups.as_slice())) == 1
+        };
+        if !ok {
+            fail(failure("the TLS settings"));
+        }
+        config
+    }
+}
+
+impl Drop for TlsConfig {
+    fn drop(self) {
+        unsafe("ctx is this context's; its connections hold their own references") {
+            SSL_CTX_free(self.ctx);
+        }
+    }
+}
+
+/// How a step went.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Step {
+    /// It is done.
+    Done,
+    /// It needs more bytes from the peer: `take` what to send it, then `put` its answer.
+    Wants,
+    /// It failed, and the connection with it.
+    Failed(TlsError),
+}
+
+/// What reading gave.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Got {
+    /// The bytes the peer sent.
+    Data(Vec<u8>),
+    /// Nothing yet: it needs more bytes from the peer.
+    Wants,
+    /// The peer closed the connection gracefully (`close_notify`).
+    Closed,
+    /// It failed, and the connection with it.
+    Failed(TlsError),
+}
+
+/// One TLS connection, its records in memory: freed when dropped, which ends it without telling
+/// the peer.
+pub struct Tls {
+    ssl: *mut Ssl,
+    /// What the peer sent, for aws-lc to read, and what aws-lc wrote for the peer: both the
+    /// connection's, freed with it.
+    rbio: *mut Bio,
+    wbio: *mut Bio,
+}
+
+impl Tls {
+    /// A client's connection to `host` (a DNS name, or an IP address), whose certificate must
+    /// be valid for it and lead to one of `config`'s roots.
+    pub fn client(config: &TlsConfig, host: &str) -> Tls with fail(TlsError) {
+        let tls = Tls::new(config)?;
+        let name = core::ffi::c_string(host);
+        let ok = unsafe("ssl is the connection just made; name ends with a zero byte") {
+            SSL_set_connect_state(tls.ssl);
+            SSL_set_verify(tls.ssl, SSL_VERIFY_PEER, core::ptr::null());
+            if is_ip(host) {
+                // An address is checked against the certificate's, and not sent as a name (SNI).
+                X509_VERIFY_PARAM_set1_ip_asc(SSL_get0_param(tls.ssl), core::ffi::ptr_of(name.as_slice())) == 1
+            } else {
+                SSL_set1_host(tls.ssl, core::ffi::ptr_of(name.as_slice())) == 1 && SSL_set_tlsext_host_name(tls.ssl, core::ffi::ptr_of(name.as_slice())) == 1
+            }
+        };
+        if !ok {
+            fail(TlsError::new(fmt"`{host}` is not a host name or address".as_str()));
+        }
+        tls
+    }
+
+    /// A server's connection.
+    pub fn server(config: &TlsConfig) -> Tls with fail(TlsError) {
+        let tls = Tls::new(config)?;
+        unsafe("ssl is the connection just made") {
+            SSL_set_accept_state(tls.ssl);
+        }
+        tls
+    }
+
+    fn new(config: &TlsConfig) -> Tls with fail(TlsError) {
+        let ssl = unsafe("ctx is a live context; SSL_new takes its own reference to it") {
+            SSL_new(config.ctx)
+        };
+        if core::ptr::is_null(ssl) {
+            fail(failure("a TLS connection"));
+        }
+        let rbio = new_bio();
+        let wbio = new_bio();
+        unsafe("both BIOs are fresh; the connection owns them from here") {
+            // Reading an empty buffer is "wait for more", not the end of the stream.
+            BIO_set_mem_eof_return(rbio, -1);
+            SSL_set_bio(ssl, rbio, wbio);
+        }
+        Tls { ssl, rbio, wbio }
+    }
+
+    /// Gives the connection `bytes` the peer sent.
+    pub fn put(&self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        let n = bytes.len().to::<i32>() ?! "a read is shorter than 2 GiB";
+        let written = unsafe("rbio is the connection's; bytes is n long; BIO_write copies them") {
+            BIO_write(self.rbio, core::ffi::ptr_of(bytes), n)
+        };
+        assert(written == n);
+    }
+
+    /// What the connection has for the peer, taken from it; empty if nothing.
+    pub fn take(&self) -> Vec<u8> {
+        let n = count(unsafe("wbio is the connection's") {
+            BIO_pending(self.wbio)
+        });
+        if n == 0 {
+            return Vec::new();
+        }
+        let mut out = zeros(n);
+        let got = unsafe("wbio is the connection's; out is n long") {
+            BIO_read(self.wbio, &mut out[0], n.to::<i32>() ?! "a write is shorter than 2 GiB")
+        };
+        assert(got == n.to::<i32>() ?! "it fits");
+        out
+    }
+
+    /// Takes the handshake as far as the bytes put allow.
+    pub fn handshake(&self) -> Step {
+        let r = unsafe("ssl is the connection's") {
+            ERR_clear_error();
+            SSL_do_handshake(self.ssl)
+        };
+        self.step(r)
+    }
+
+    /// The bytes the peer sent that have arrived whole: as many records as were put.
+    pub fn read(&self) -> Got {
+        let mut out: Vec<u8> = Vec::new();
+        let mut buf = zeros(16384);
+        loop {
+            let r = unsafe("ssl is the connection's; buf is 16384 long") {
+                ERR_clear_error();
+                SSL_read(self.ssl, &mut buf[0], 16384)
+            };
+            if r > 0 {
+                let n = r.to::<int>() ?! "an i32 fits";
+                let mut i = 0;
+                while i < n {
+                    out.push(buf[i]);
+                    i += 1;
+                }
+                continue;
+            }
+            if !out.is_empty() {
+                return Got::Data(out);
+            }
+            let e = unsafe("ssl is the connection's; r is what it returned") {
+                SSL_get_error(self.ssl, r)
+            };
+            return if e == SSL_ERROR_WANT_READ { Got::Wants } else if e == SSL_ERROR_ZERO_RETURN { Got::Closed } else { Got::Failed(self.reason(e)) };
+        }
+    }
+
+    /// Seals `bytes` for the peer; `take` gives the records.
+    pub fn write(&self, bytes: &[u8]) -> Step {
+        if bytes.is_empty() {
+            return Step::Done;
+        }
+        let n = bytes.len().to::<i32>() ?! "a write is shorter than 2 GiB";
+        let r = unsafe("ssl is the connection's; bytes is n long") {
+            ERR_clear_error();
+            SSL_write(self.ssl, core::ffi::ptr_of(bytes), n)
+        };
+        if r == n { Step::Done } else { self.step(r) }
+    }
+
+    /// Tells the peer the connection is ending (`close_notify`); `take` gives the alert.
+    pub fn shutdown(&self) -> Step {
+        let r = unsafe("ssl is the connection's") {
+            ERR_clear_error();
+            SSL_shutdown(self.ssl)
+        };
+        if r >= 0 { Step::Done } else { self.step(r) }
+    }
+
+    /// The key exchange agreed (`X25519MLKEM768`), once the handshake is done.
+    pub fn group(&self) -> String {
+        let name = unsafe("ssl is the connection's; the name is aws-lc's static text, or null") {
+            SSL_get_group_name(SSL_get_group_id(self.ssl))
+        };
+        if core::ptr::is_null(name) {
+            String::new()
+        } else {
+            unsafe("name is a C string") {
+                core::ffi::c_text(name).to_string()
+            }
+        }
+    }
+
+    /// The protocol's version (`TLSv1.3`).
+    pub fn version(&self) -> String {
+        unsafe("ssl is the connection's; the version is aws-lc's static text") {
+            core::ffi::c_text(SSL_get_version(self.ssl)).to_string()
+        }
+    }
+
+    /// What the result `r` of a step means.
+    fn step(&self, r: i32) -> Step {
+        if r == 1 {
+            return Step::Done;
+        }
+        let e = unsafe("ssl is the connection's; r is what it returned") {
+            SSL_get_error(self.ssl, r)
+        };
+        // Its records go to memory, which takes any amount: wanting to write is waiting for
+        // nothing, and the step is tried again on the next byte the peer sends.
+        if e == SSL_ERROR_WANT_READ || e == SSL_ERROR_WANT_WRITE { Step::Wants } else { Step::Failed(self.reason(e)) }
+    }
+
+    /// Why the step that gave error `e` failed: the peer's certificate if it was refused, else
+    /// aws-lc's first error.
+    fn reason(&self, e: i32) -> TlsError {
+        let verify = unsafe("ssl is the connection's") {
+            SSL_get_verify_result(self.ssl)
+        };
+        if verify != 0 {
+            let why = unsafe("aws-lc's reasons are static text") {
+                core::ffi::c_text(X509_verify_cert_error_string(verify.to::<i64>() ?! "it widens"))
+            };
+            return TlsError::new(fmt"the peer's certificate is not trusted: {why}".as_str());
+        }
+        if e == SSL_ERROR_SSL { failure("the TLS connection") } else { TlsError::new("the TLS connection failed") }
+    }
+}
+
+impl Drop for Tls {
+    fn drop(self) {
+        unsafe("ssl is this connection's, and frees its BIOs") {
+            SSL_free(self.ssl);
+        }
+    }
+}
+
+/// Whether `host` is an IP address: IPv6 has colons, IPv4 only digits and dots.
+fn is_ip(host: &str) -> bool {
+    if host.contains(":") {
+        return true;
+    }
+    let mut i = 0;
+    while i < host.len() {
+        let c = host.byte_at(i);
+        if !(c == 46 || (c >= 48 && c <= 57)) {
+            return false;
+        }
+        i += 1;
+    }
+    host.len() > 0
+}
+
+/// The certificate DER `der` is, parsed by aws-lc; its caller frees it.
+fn certificate(der: &[u8]) -> *mut X509 with fail(TlsError) {
+    let bio = bio_of(der);
+    let x = unsafe("bio is a memory BIO holding der") {
+        let x = d2i_X509_bio(bio, core::ptr::null_mut());
+        BIO_free(bio);
+        x
+    };
+    if core::ptr::is_null(x) {
+        fail(TlsError::new("a certificate that does not parse"));
+    }
+    x
+}
+
+/// The private key PKCS #8 DER `der` holds; its caller frees it.
+fn private_key(der: &[u8]) -> *mut EvpPkey with fail(TlsError) {
+    let bio = bio_of(der);
+    let mut p: *const u8 = core::ptr::null();
+    let mut n: usize = 0;
+    let key = unsafe("bio is a memory BIO holding der, in C's memory: the CBS points there") {
+        let key = if BIO_mem_contents(bio, &mut p, &mut n) != 1 {
+            core::ptr::null_mut()
+        } else {
+            let mut cbs = Cbs { data: p, len: n };
+            EVP_parse_private_key(&mut cbs)
+        };
+        BIO_free(bio);
+        key
+    };
+    if core::ptr::is_null(key) {
+        fail(TlsError::new("a private key that does not parse"));
+    }
+    key
+}
+
+/// An empty memory BIO.
+fn new_bio() -> *mut Bio {
+    let bio = unsafe("BIO_new gives a fresh BIO of the method given") {
+        BIO_new(BIO_s_mem())
+    };
+    assert(!core::ptr::is_null(bio));
+    bio
+}
+
+/// A memory BIO holding a copy of `bytes`.
+fn bio_of(bytes: &[u8]) -> *mut Bio {
+    let bio = new_bio();
+    if !bytes.is_empty() {
+        let n = bytes.len().to::<i32>() ?! "a certificate is shorter than 2 GiB";
+        let written = unsafe("bytes is n long; BIO_write copies them") {
+            BIO_write(bio, core::ffi::ptr_of(bytes), n)
+        };
+        assert(written == n);
+    }
+    bio
+}
+
+/// What failed making `what`, with aws-lc's first error.
+fn failure(what: &str) -> TlsError {
+    let e = unsafe("reads this thread's error queue") {
+        ERR_get_error()
+    };
+    if e == 0 {
+        return TlsError::new(fmt"{what} failed".as_str());
+    }
+    let mut buf = zeros(256);
+    let text = unsafe("buf is 256 long; aws-lc writes a C string into it") {
+        ERR_error_string_n(e, &mut buf[0], size(256));
+        core::ffi::c_text(core::ffi::ptr_of(buf.as_slice())).to_string()
+    };
+    TlsError::new(fmt"{what} failed: {text}".as_str())
+}
