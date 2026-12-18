@@ -16,6 +16,9 @@ fn put(w: &mut Writer, x: int, n: int) with fs: Fs, suspend, fail(FsError) {
 pub fn write_wav(path: &str, samples: &[f32]) -> (int, int) with fs: Fs, suspend, fail(FsError) {
     let data = samples.len() * 2;
     let mut w = Writer::create(path)?;
+    errdefer {
+        w.abort();
+    }
     w.write_all("RIFF".as_bytes())?;
     put(&mut w, 36 + data, 4)?;
     w.write_all("WAVEfmt ".as_bytes())?;

@@ -42,6 +42,9 @@ test "a writer buffers, appends, and a file reads in pieces" {
     with Fs = mem {
         // Gathered 64 bytes at a time, so 1000 bytes take several writes.
         let mut w = Writer::create("log")?.with_buffer(64);
+        errdefer {
+            w.abort();
+        }
         let mut i = 0;
         while i < 1000 {
             w.write_byte((i % 251).wrap::<u8>())?;
@@ -49,6 +52,9 @@ test "a writer buffers, appends, and a file reads in pieces" {
         }
         w.close()?;
         let mut a = Writer::append("log")?;
+        errdefer {
+            a.abort();
+        }
         a.write_all("end".as_bytes())?;
         a.close()?;
         assert(fs::size("log")? == 1003);
@@ -86,6 +92,9 @@ test "a file seeks, and reads and writes at an offset without moving" {
     let mem = MemFs::new();
     with Fs = mem {
         let mut w = Writer::create("f")?;
+        errdefer {
+            w.abort();
+        }
         w.write_all("hello, world".as_bytes())?;
         // Gathered bytes are written first, then these over "world".
         w.write_at(7, "WORLD".as_bytes())?;
@@ -112,6 +121,9 @@ test "a file seeks, and reads and writes at an offset without moving" {
         f.close()?;
         // A writer appending writes at the end, and not at an offset.
         let mut a = Writer::append("f")?;
+        errdefer {
+            a.abort();
+        }
         assert(kind_of(try { a.write_at(0, "x".as_bytes())? }) == Some(FsErrorKind::Other));
         a.close()?;
     }
@@ -132,6 +144,25 @@ test "what is at a path is a file or a directory, and a link is not made" {
         assert(kind_of(try {
             fs::read_link("d/f")?;
         }) == Some(FsErrorKind::Other));
+    }
+}
+
+/// Writes to `path`, then fails before it closes the writer: the `errdefer` aborts it.
+fn fails_midway(path: &str) with fs: Fs, suspend, fail(FsError) {
+    let mut w = Writer::create(path)?;
+    errdefer {
+        w.abort();
+    }
+    w.write_all("gathered".as_bytes())?;
+    fs::size("missing")?;
+    w.close()?;
+}
+
+test "a writer that fails midway is aborted, dropping what it gathered" {
+    let mem = MemFs::new();
+    with Fs = mem {
+        assert(kind_of(try { fails_midway("half")? }) == Some(FsErrorKind::NotFound));
+        assert(fs::size("half")? == 0);
     }
 }
 

@@ -1,0 +1,25 @@
+// covers: lin.consume.1, lin.cancel.1
+
+use fs::{Fs, FsError, Writer};
+
+// A writer is linear: one not closed is dropped at the end of its scope, with what it gathered.
+fn forgotten() with fs: Fs, suspend, fail(FsError) {
+    let w = Writer::create("a.txt")?;
+}  //~ E0318
+
+// Nor where a write fails or the task is cancelled while it waits.
+fn careless() with fs: Fs, suspend, fail(FsError) {
+    let mut w = Writer::create("a.txt")?;
+    w.write_all("a".as_bytes())?;  //~ E0318
+    w.close()?;
+}
+
+// An `errdefer` aborts it on those paths, and `close` consumes it on the last.
+fn careful() with fs: Fs, suspend, fail(FsError) {
+    let mut w = Writer::create("a.txt")?;
+    errdefer {
+        w.abort();
+    }
+    w.write_all("a".as_bytes())?;
+    w.close()?;
+}

@@ -1,6 +1,17 @@
 //! A file open for reading, and one open for writing through a buffer. Each must be closed
-//! (`stdlib.md`: I/O): closing gives a write's last error, and lets the handler forget the
-//! file. Once linear types come (P63), not closing a `Writer` will be an error.
+//! (`stdlib.md`: I/O), which lets the handler forget the file. A `Writer` is linear
+//! (`linear.md`): closing it gives a write's last error, so one neither closed nor aborted on
+//! each path, a cancellation's included, is an error (E0318), and code holding one where it may
+//! fail or suspend has an `errdefer` abort it:
+//!
+//! ```moddil
+//! let mut w = Writer::create(path)?;
+//! errdefer {
+//!     w.abort();
+//! }
+//! w.write_all(bytes)?;
+//! w.close()?;
+//! ```
 
 use mod::{Fs, FsError, Mode, SeekFrom};
 
@@ -76,8 +87,8 @@ impl File {
 }
 
 /// A file open for writing, its bytes gathered and written `limit` at a time (`BUFFER`,
-/// unless `with_buffer` says).
-pub struct Writer {
+/// unless `with_buffer` says). It is linear: `close` or `abort` consumes it.
+pub linear struct Writer {
     id: int,
     path: String,
     buf: Vec<u8>,
@@ -180,18 +191,32 @@ impl Writer {
     }
 
     /// Writes what it has gathered, and closes it: a write that fails, fails here at the latest.
+    /// The file is closed even then.
     pub fn close(self) with fs: Fs, suspend, fail(FsError) {
-        let mut w = self;
-        w.flush()?;
-        try { fs.close(w.id)? } catch {
-            e => fail(e.at(&w.path)),
+        let Writer { id, path, buf, limit } = self;
+        if buf.len() > 0 {
+            if let Err(e) = try { fs.write(id, buf.as_slice())? } {
+                discard(try { fs.close(id)? }, "the write's error is the one to give");
+                fail(e.at(&path));
+            }
+        }
+        try { fs.close(id)? } catch {
+            e => fail(e.at(&path)),
         }
     }
 
-    /// Closes it, dropping what it gathered and did not write yet.
-    pub fn abort(self) with fs: Fs, suspend, fail(FsError) {
-        try { fs.close(self.id)? } catch {
-            e => fail(e.at(&self.path)),
-        }
+    /// Closes it, dropping what it gathered and did not write yet. It cannot fail: what closing
+    /// would fail with is lost with those bytes.
+    pub fn abort(self) with fs: Fs, suspend {
+        let Writer { id, path, buf, limit } = self;
+        discard(try { fs.close(id)? }, "what was not written is dropped anyway");
+    }
+}
+
+// A writer a trap abandons (`lin.abandon.1`) drops what it gathered; its file stays open in its
+// handler, which cannot be reached here, until the run ends.
+impl Abandon for Writer {
+    fn abandon(self) {
+        let Writer { id, path, buf, limit } = self;
     }
 }

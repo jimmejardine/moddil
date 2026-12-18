@@ -1,0 +1,6 @@
+[mod]
+name = "writer_errors"
+edition = "2027"
+
+[dependencies]
+fs = { path = "../../../../mods/fs" }

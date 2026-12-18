@@ -244,6 +244,9 @@ pub fn read_to_string(path: &str) -> String with fs: Fs, suspend, fail(FsError) 
 /// Writes `bytes` to the file at `path`, created or emptied.
 pub fn write(path: &str, bytes: &[u8]) with fs: Fs, suspend, fail(FsError) {
     let mut w = Writer::create(path)?;
+    errdefer {
+        w.abort();
+    }
     w.write_all(bytes)?;
     w.close()?;
 }

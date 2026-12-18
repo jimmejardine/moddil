@@ -19,6 +19,9 @@ fn exercise() -> bool with fs: Fs, suspend, fail(FsError) {
     fs::write("out/sub/a.txt", "hello, disk".as_bytes())?;
     // Gathered 1000 bytes at a time, so 3000 take several writes.
     let mut w = Writer::create("out/big.bin")?.with_buffer(1000);
+    errdefer {
+        w.abort();
+    }
     let mut i = 0;
     while i < 3000 {
         w.write_byte((i % 256).wrap::<u8>())?;
@@ -26,6 +29,9 @@ fn exercise() -> bool with fs: Fs, suspend, fail(FsError) {
     }
     w.close()?;
     let mut a = Writer::append("out/big.bin")?;
+    errdefer {
+        a.abort();
+    }
     a.write_all("!".as_bytes())?;
     a.close()?;
     let mut ok = fs::size("out/big.bin")? == 3001;
@@ -52,6 +58,9 @@ fn exercise() -> bool with fs: Fs, suspend, fail(FsError) {
 /// A file seeks, syncs, and reads and writes at an offset, its position as it was.
 fn at_offsets() -> bool with fs: Fs, suspend, fail(FsError) {
     let mut w = Writer::create("out/at.txt")?;
+    errdefer {
+        w.abort();
+    }
     w.write_all("hello, world".as_bytes())?;
     w.write_at(7, "WORLD".as_bytes())?;
     w.write_all("!".as_bytes())?;
@@ -65,6 +74,9 @@ fn at_offsets() -> bool with fs: Fs, suspend, fail(FsError) {
     ok = ok && f.seek(SeekFrom::End(-1))? == 12 && f.read(&mut buf)? == 1 && buf[0] == 33;
     f.close()?;
     let mut a = Writer::append("out/at.txt")?;
+    errdefer {
+        a.abort();
+    }
     ok = ok && failed_with(try { a.write_at(0, "x".as_bytes())? }, FsErrorKind::Other);
     a.close()?;
     fs::remove("out/at.txt")?;
