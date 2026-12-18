@@ -15,6 +15,7 @@ use super::{Lower, PlaceRef, Val};
 use crate::backend::Target;
 use crate::layout::{Layout, Shape};
 use crate::lower::abi::{Pass, store_pass};
+use crate::lower::unwind::{self, try_call};
 use crate::lower::{ERROR_VALUE, Site, Threads, VTABLE_HEADER};
 
 /// What a call runs: a function, or one through a pointer (a vtable's), with its parameters;
@@ -309,8 +310,9 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         Ok(())
     }
 
-    /// Calls `run` with `vals`, which cannot fail, counting the frame and passing a trap on; its
-    /// result goes to `dest` (or nowhere). The code goes on after a call that returned.
+    /// Calls `run` with `vals`, which cannot fail, counting the frame, unwinding from it as a
+    /// trap or unwinding says; its result goes to `dest` (or nowhere). The code goes on after a
+    /// call that returned.
     pub(super) fn emit_call(
         &mut self,
         run: Run,
@@ -368,11 +370,18 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             }
         };
         vals.push(err);
-        // Count the frame, so that recursion without end traps.
+        // Count the frame, so that recursion without end traps; where code unwinds by
+        // exceptions, with this frame's pointer, by which unwinding knows the call is over.
         let site = self.site(Site::Call(self.file, range, self.tracked));
         let tracked = self.b.ins().iconst(types::I8, i64::from(self.tracked));
+        let ptr = self.ptr();
+        let frame = if M::UNWINDS {
+            self.b.ins().get_frame_pointer(ptr)
+        } else {
+            self.b.ins().iconst(ptr, 0)
+        };
         let deep = self
-            .rt_call(RtFn::Enter, &[site, tracked])
+            .rt_call(RtFn::Enter, &[site, tracked, frame])
             .expect("a status");
         let call_block = self.b.create_block();
         let too_deep = self.b.create_block();
@@ -380,37 +389,56 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         self.b.switch_to_block(too_deep);
         self.not_returned(deep)?;
         self.b.switch_to_block(call_block);
-        let call = match run {
+        let callee = match run {
             Run::Direct(id, _) => {
-                let f = self.c.module.declare_func_in_func(id, self.b.func);
-                self.b.ins().call(f, &vals)
+                unwind::Callee::Direct(self.c.module.declare_func_in_func(id, self.b.func))
             }
             Run::Indirect(fp, params, ret) => {
                 let sig = self.c.signature(&params, &ret, false)?;
-                let sig = self.b.import_signature(sig);
-                self.b.ins().call_indirect(sig, fp, &vals)
+                unwind::Callee::Indirect(self.b.import_signature(sig), fp)
             }
         };
-        let results = self.b.inst_results(call).to_vec();
+        // Where code unwinds by exceptions, one from the call runs this point's cleanup, if it
+        // has any, or passes through; the status says only whether it failed.
+        let cleanup = if M::UNWINDS { self.cleanup() } else { None };
+        let results = try_call(&mut self.b, callee, &vals, cleanup);
         self.rt_call(RtFn::Leave, &[]);
         let ok = self.b.create_block();
-        let trapped = self.b.create_block();
-        self.b.ins().brif(results[0], trapped, &[], ok, &[]);
-        self.b.switch_to_block(trapped);
-        if let (Some((p, edge)), Some(buf)) = (catch, buffer) {
-            // Status 2: the error, into its place, then the error edge; else a trap.
-            let failed = self.b.create_block();
-            let trap = self.b.create_block();
-            let is = self.b.ins().icmp_imm_s(IntCC::Equal, results[0], 2);
-            self.b.ins().brif(is, failed, &[], trap, &[]);
-            self.b.switch_to_block(failed);
-            self.read_error(buf, &p)?;
-            self.set_init(&p);
-            let e = self.block(edge.index())?;
-            self.b.ins().jump(e, &[]);
-            self.b.switch_to_block(trap);
+        if M::UNWINDS {
+            match (catch, buffer) {
+                (Some((p, edge)), Some(buf)) => {
+                    // Status 2: the error, into its place, then the error edge.
+                    let failed = self.b.create_block();
+                    self.b.ins().brif(results[0], failed, &[], ok, &[]);
+                    self.b.switch_to_block(failed);
+                    self.read_error(buf, &p)?;
+                    self.set_init(&p);
+                    let e = self.block(edge.index())?;
+                    self.b.ins().jump(e, &[]);
+                }
+                _ => {
+                    self.b.ins().jump(ok, &[]);
+                }
+            }
+        } else {
+            let trapped = self.b.create_block();
+            self.b.ins().brif(results[0], trapped, &[], ok, &[]);
+            self.b.switch_to_block(trapped);
+            if let (Some((p, edge)), Some(buf)) = (catch, buffer) {
+                // Status 2: the error, into its place, then the error edge; else a trap.
+                let failed = self.b.create_block();
+                let trap = self.b.create_block();
+                let is = self.b.ins().icmp_imm_s(IntCC::Equal, results[0], 2);
+                self.b.ins().brif(is, failed, &[], trap, &[]);
+                self.b.switch_to_block(failed);
+                self.read_error(buf, &p)?;
+                self.set_init(&p);
+                let e = self.block(edge.index())?;
+                self.b.ins().jump(e, &[]);
+                self.b.switch_to_block(trap);
+            }
+            self.not_returned(results[0])?;
         }
-        self.not_returned(results[0])?;
         self.b.switch_to_block(ok);
         let Some(d) = dest else {
             return Ok(());
@@ -497,7 +525,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             self.b.switch_to_block(no);
         }
         // Its id names one of its members.
-        self.return_status(1)?;
+        self.give_up(moddil_rt::unwind::ABORT)?;
         self.b.switch_to_block(join);
         Ok(())
     }

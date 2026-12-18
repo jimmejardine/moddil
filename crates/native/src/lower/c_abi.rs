@@ -14,6 +14,7 @@ use super::Compiler;
 use super::abi::{
     Pass, clif_type, copy_bytes, entry_block, load_pass, scratch, signed, store_pass, zero,
 };
+use super::unwind::call_caught;
 use crate::backend::{Returns, Target};
 use crate::layout::Shape;
 
@@ -156,6 +157,10 @@ impl<M: Target> Compiler<'_, M> {
             .declare_function(name, linkage, &sig)
             .map_err(|e| format!("Cranelift: {e:?}"))?;
         let begin = self.rt.func(RtFn::ExportBegin);
+        // Where code unwinds by exceptions, the table of their handlers, which a library's
+        // first call registers.
+        let table = self.unwinding.as_ref().map(|u| u.table());
+        let register = self.rt.func(RtFn::RegisterTable);
         let trapped = self.rt.func(match on_trap {
             OnTrap::End => RtFn::CallbackTrapped,
             _ => RtFn::ExportTrapped,
@@ -182,6 +187,12 @@ impl<M: Target> Compiler<'_, M> {
                 }
                 _ => None,
             };
+            if let Some(t) = table {
+                let gv = this.module.declare_data_in_func(t, b.func);
+                let at = b.ins().symbol_value(ptr, gv);
+                let register = this.module.declare_func_in_func(register, b.func);
+                b.ins().call(register, &[at]);
+            }
             let begin = this.module.declare_func_in_func(begin, b.func);
             b.ins().call(begin, &[]);
             let mut vals = Vec::new();
@@ -224,8 +235,7 @@ impl<M: Target> Compiler<'_, M> {
             // Room for an error, which an export cannot give.
             vals.push(scratch(b, 64, ptr));
             let target = this.module.declare_func_in_func(target, b.func);
-            let call = b.ins().call(target, &vals);
-            let results = b.inst_results(call).to_vec();
+            let results = call_caught(b, target, &vals, M::UNWINDS);
             let ok = b.create_block();
             let bad = b.create_block();
             b.ins().brif(results[0], bad, &[], ok, &[]);

@@ -102,17 +102,30 @@ problem, which is exactly the supply-chain concern of [Package management and su
 - **No link step in dev builds:** functions are reached through an indirection table and compiled by
   Cranelift in process, which also enables **live update** ([Live update (debug builds)](build-times.md#live-update-debug-builds)). Release builds link normally with
   `lld` or `mold`, with split debug info.
-- **Traps in JIT code return, they do not unwind.** Code
-  compiled into the compiler's process returns a status beside each result: a failed check
-  records its site with the runtime and returns "trapped", and each caller passes that on, so a
-  trap in a test or a `moddil run` leaves the compiler running. A process built to run
-  on its own ends on a trap outside an isolated scope, as
-  [`mir.md`: Ownership and resources](mir.md#ownership-and-resources) says.
-  - **The statuses:** 0 returned, 1 trapped, 2 failed (the error written where the caller's
-    error pointer says), and 3 unwinding.
-  - **Unwinding:** a cancelled task, or one that traps in an isolated scope, unwinds with status
-    3. Each frame runs the MIR's cleanup code for the point it is at, then returns 3 to its
-    caller, so destructors run as the interpreter runs them.
+- **Traps in native code leave by exceptions, found through tables.** A failed check records
+  its site with the runtime, which says whether an isolated scope takes the trap.
+  - **Outside an isolated scope** the trap ends the run: the code throws an exception that no
+    frame of Moddil code handles, so no cleanup runs, and the nearest place the host or the
+    runtime called compiled code catches it and returns "trapped". A trap in a test or a
+    `moddil run` leaves the compiler running; a process built to run on its own ends, as
+    [`mir.md`: Ownership and resources](mir.md#ownership-and-resources) says.
+  - **Unwinding:** a cancelled task, or one that traps in an isolated scope, unwinds. A frame
+    runs the MIR's cleanup code for the point it is at, then throws on in its caller, so
+    destructors run as the interpreter runs them. A call at a point with cleanup is a
+    `try_call` whose handler is that cleanup; a call at a point without is a plain call, which
+    the exception passes through. A call that returns pays nothing for either: no branch, only
+    a table.
+  - **Throwing and catching:** the code calls the runtime with the exception's status (its tag)
+    and its frame pointer. The runtime walks the frames by their frame pointers, looks each
+    return address up in the tables the JIT registers as it finishes a module (a built program,
+    as it starts), and goes on at the first handler for the tag. Each place the host, the
+    runtime or C calls compiled code (an entry, a task's code, drop glue, an `#[export]`) is a
+    shim that catches any exception and returns its status, so unwinding never crosses a frame
+    of Rust or C, and a trap at the C ABI is as before (`ffi.export.3`).
+  - **The statuses:** a function returns 0 (returned) or 2 (failed, the error written where the
+    caller's error pointer says), and a call checks for 2 only where it has an error edge. The
+    host, the runtime and the shims also use 1 (trapped) and 3 (unwinding). WASM's code
+    passes 1 and 3 on by return, each caller checking them.
 - **`moddil build`.** The same lowering writes an object file with
   `cranelift-object`.
   - **Linking:** the object is linked with `moddil-rt-main`, the runtime as a static library,

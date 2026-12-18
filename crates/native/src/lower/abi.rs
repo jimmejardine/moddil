@@ -161,8 +161,10 @@ pub(super) fn store_pass(
     }
 }
 
-/// Calls Moddil function `f` with `vals`, its result (which crosses as `pass` says) to be at
-/// `out` and an error at `err`: its status. A result it gives in registers is stored at `out`.
+/// For a shim the host or the runtime calls: calls Moddil function `f` with `vals`, its result
+/// (which crosses as `pass` says) to be at `out` and an error at `err`, catching any exception
+/// where code unwinds by them (`unwinds`): its status. A result it gives in registers is
+/// stored at `out`.
 pub(super) fn call_into(
     b: &mut FunctionBuilder<'_>,
     f: ir::FuncRef,
@@ -170,13 +172,13 @@ pub(super) fn call_into(
     pass: &Pass,
     out: ir::Value,
     err: ir::Value,
+    unwinds: bool,
 ) -> ir::Value {
     if *pass == Pass::Indirect {
         vals.push(out);
     }
     vals.push(err);
-    let call = b.ins().call(f, &vals);
-    let results = b.inst_results(call).to_vec();
+    let results = super::unwind::call_caught(b, f, &vals, unwinds);
     store_pass(b, pass, &results[1..], out);
     results[0]
 }

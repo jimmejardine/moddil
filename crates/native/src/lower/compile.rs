@@ -32,6 +32,10 @@ pub(crate) fn isa(pic: bool) -> Result<cranelift_codegen::isa::OwnedTargetIsa, S
     if pic {
         flags.set("is_pic", "true").map_err(|e| e.to_string())?;
     }
+    // Unwinding walks the frames by their frame pointers (`moddil_rt::unwind`).
+    flags
+        .set("preserve_frame_pointers", "true")
+        .map_err(|e| e.to_string())?;
     // A frame larger than a page touches each page in order, so it cannot step over the guard
     // page below a stack (a large array local, `[u8; 65536]`).
     flags
@@ -87,15 +91,19 @@ pub(crate) fn compile_in<'db>(
         false,
         threads,
     )?;
-    let mut module = b.c.module;
+    let mut c = b.c;
+    let table = c.unwind_table()?.ok_or("the JIT's code unwinds")?;
+    let mut module = c.module;
     module.finalize_definitions().map_err(|e| e.to_string())?;
+    let unwinding = crate::jit::register_unwinding(&module, table);
     Ok(Compiled {
         module,
         entries: b.entries,
-        sites: b.c.sites,
-        items: b.c.items,
-        dyn_types: b.c.dyn_types,
+        sites: c.sites,
+        items: c.items,
+        dyn_types: c.dyn_types,
         files: files_of(db, program),
+        _unwinding: unwinding,
     })
 }
 
@@ -132,6 +140,7 @@ pub(crate) fn compile_object(
     c.exit_code(&b.entries[0].ret)?;
     c.site_tables(&files)?;
     c.run_options(how.parallel, how.workers)?;
+    c.unwind_table()?;
     let fns = c.lines.take().unwrap_or_default();
     let places = std::mem::take(&mut c.places);
     let mut product = c.module.finish();
@@ -191,6 +200,7 @@ pub(crate) fn compile_library(
     }
     let files = files_of(db, program);
     c.site_tables(&files)?;
+    c.unwind_table()?;
     c.module.finish().emit().map_err(|e| e.to_string())
 }
 

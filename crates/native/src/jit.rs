@@ -74,6 +74,18 @@ fn observe(cx: *mut (), site: u32, addr: *const u8) {
     }
 }
 
+/// Registers the unwinding table of `module`, finished, whose data is `table`, with the runtime:
+/// until the registration is dropped, with the module.
+pub(crate) fn register_unwinding(
+    module: &cranelift_jit::JITModule,
+    table: cranelift_module::DataId,
+) -> moddil_rt::unwind::Registration {
+    let (at, _) = module.get_finalized_data(table);
+    // SAFETY: the lowering wrote the table as the runtime reads it, its functions' addresses
+    // relocated; the module, and so its code, lives as long as the registration.
+    unsafe { moddil_rt::unwind::register(at) }
+}
+
 impl Compiled<'_> {
     /// Runs entry point `k`, on a thread of its own with a large stack: the values it observed,
     /// and its result as Moddil source, or the trap.

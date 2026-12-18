@@ -1,9 +1,10 @@
-//! Sites and statuses: a check that fails, a trap passed on, unwinding.
+//! Sites and statuses: a check that fails, a trap that ends the run, unwinding.
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
-use moddil_mir::TrapClass;
+use moddil_mir::{Terminator, TrapClass};
 use moddil_rt::RtFn;
+use moddil_rt::unwind::{ABORT, UNWIND};
 use moddil_syntax::TextRange;
 
 use super::Lower;
@@ -55,33 +56,66 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         Ok(())
     }
 
-    /// After a status other than 0 or 2: 3 unwinds from here, anything else (a trap) is passed
-    /// on.
+    /// After a status other than 0 or 2: 3 unwinds from here, anything else (a trap) ends the
+    /// frame, as [`Lower::give_up`] says.
     pub(super) fn not_returned(&mut self, status: ir::Value) -> Result<(), String> {
         let unwind = self.b.create_block();
         let trapped = self.b.create_block();
         let is = self.b.ins().icmp_imm_s(IntCC::Equal, status, 3);
         self.b.ins().brif(is, unwind, &[], trapped, &[]);
         self.b.switch_to_block(trapped);
-        self.return_status(1)?;
+        self.give_up(ABORT)?;
         self.b.switch_to_block(unwind);
         self.unwind()
     }
 
-    /// Unwinds from the point being lowered: its cleanup code, which ends by returning 3.
+    /// Unwinds from the point being lowered: its cleanup code, which ends by unwinding on in
+    /// the caller; or, with none, on in the caller from here.
     pub(super) fn unwind(&mut self) -> Result<(), String> {
-        if self.body.cleanups.is_empty() {
-            return self.return_status(3);
-        }
-        let (b, k) = self.point;
-        let target = self.body.cleanup_at(b, k);
-        match self.blocks.get(target.index()).copied().flatten() {
+        match self.cleanup() {
             Some(block) => {
                 self.b.ins().jump(block, &[]);
                 Ok(())
             }
-            None => self.return_status(3),
+            None => self.give_up(UNWIND),
         }
+    }
+
+    /// The cleanup code that unwinding from the point being lowered runs, if it does anything
+    /// but unwind on in the caller.
+    pub(super) fn cleanup(&self) -> Option<ir::Block> {
+        if self.body.cleanups.is_empty() {
+            return None;
+        }
+        let (b, k) = self.point;
+        let mut target = self.body.cleanup_at(b, k).index();
+        // A block that only resumes in the caller does nothing.
+        loop {
+            let bb = &self.body.blocks[target];
+            match bb.terminator {
+                Terminator::Goto(next) if bb.statements.is_empty() => target = next.index(),
+                Terminator::Resume if bb.statements.is_empty() => return None,
+                _ => break,
+            }
+        }
+        self.blocks.get(target).copied().flatten()
+    }
+
+    /// Ends this frame with `status`: [`ABORT`], a trap that ends the run, which runs no
+    /// cleanup; or [`UNWIND`], unwinding on in the caller. Where code unwinds by exceptions
+    /// ([`Target::UNWINDS`]), it throws one; elsewhere it returns the status, which the caller
+    /// passes on.
+    pub(super) fn give_up(&mut self, status: u8) -> Result<(), String> {
+        if !M::UNWINDS {
+            return self.return_status(i64::from(status));
+        }
+        let s = self.b.ins().iconst(types::I8, i64::from(status));
+        let ptr = self.ptr();
+        let fp = self.b.ins().get_frame_pointer(ptr);
+        self.rt_call(RtFn::Throw, &[s, fp]);
+        // The runtime goes on at a handler, never here.
+        self.b.ins().trap(ir::TrapCode::unwrap_user(1));
+        Ok(())
     }
 
     /// Returns `status`, with a zero result (the caller does not read it).

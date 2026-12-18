@@ -1,8 +1,9 @@
 //! `moddil-rt-main`: a built Moddil program's `main` (`lifecycle.md`).
 //!
 //! The program's object (`moddil build`, through `moddil_native::build_object`) defines
-//! `moddil_entry`, `moddil_drop_result` and `moddil_exit_code`, and the tables a trap is reported
-//! from; this library defines `main`, which runs the program and exits as `lifecycle.md` says.
+//! `moddil_entry`, `moddil_drop_result` and `moddil_exit_code`, the tables a trap is reported
+//! from, and the one unwinding finds its handlers in; this library defines `main`, which
+//! registers that table, runs the program and exits as `lifecycle.md` says.
 
 // Built for tests (`cargo test --all-targets`), it would bring a second `main` and symbols only a
 // program's object defines: so it is empty then.
@@ -21,6 +22,8 @@ unsafe extern "C" {
     /// and its file's (offsets and lengths in `moddil_strings`), its line and its column.
     static moddil_sites: [u32; 0];
     static moddil_strings: [u8; 0];
+    /// Where each call's exception handlers are (`moddil_rt::unwind`).
+    static moddil_unwind_table: [u64; 0];
     /// The size of `main`'s result.
     static moddil_result_size: u64;
     /// Whether `main`'s tasks run under the parallel runtime, and its workers (0 for one a
@@ -95,6 +98,8 @@ fn trapped(t: &moddil_rt::Trapped, which: u32) -> String {
 /// The process's `main`: the program's, then its exit code (`main.exit.1`).
 #[unsafe(no_mangle)]
 pub extern "C" fn main(_argc: i32, _argv: *const *const u8) -> i32 {
+    // SAFETY: the object defines the table, of its code, which the process keeps.
+    unsafe { moddil_rt::unwind::register_table((&raw const moddil_unwind_table).cast()) };
     moddil_rt::begin_run();
     // The OS, with the program's arguments after its name (`os.1`).
     moddil_rt::set_os(std::env::args().skip(1).collect());

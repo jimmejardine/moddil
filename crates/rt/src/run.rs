@@ -8,8 +8,10 @@
 //! is woken to return a trapped status, running no more of its code, and each running stops at
 //! its next safe point.
 //!
-//! The statuses the code and these functions use: 0 returned, 1 trapped (the run ends),
-//! 2 failed (an error), 3 unwinding (cancelled, or a trap in an isolated scope).
+//! The statuses these functions return to the code, and the code's shims to them: 0 returned,
+//! 1 trapped (the run ends), 2 failed (an error), 3 unwinding (cancelled, or a trap in an
+//! isolated scope). Natively the code throws 1 and 3 as exceptions between its own frames
+//! ([`crate::unwind`]); WASM's returns them, each caller passing them on.
 
 #![allow(unsafe_code)]
 
@@ -99,8 +101,9 @@ impl Ctx {
 
 thread_local! {
     static CTX: RefCell<Option<Arc<Ctx>>> = const { RefCell::new(None) };
-    /// The call sites this thread's task is in, innermost last.
-    pub(crate) static STACK: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+    /// The call sites this thread's task is in, innermost last, each with the frame pointer of
+    /// the frame that made the call (which unwinding natively reads, [`left_frames`]).
+    pub(crate) static STACK: RefCell<Vec<(u32, usize)>> = const { RefCell::new(Vec::new()) };
     /// The task this thread runs.
     static TASK: Cell<usize> = const { Cell::new(0) };
     /// The `const` items' values this thread's task is computing, one inside another, by the
@@ -256,7 +259,7 @@ pub(crate) fn take_trace() -> Trace {
 /// the `const` values it is computing, its allocators in scope, and its error's trace.
 #[derive(Default)]
 pub(crate) struct TaskLocals {
-    stack: Vec<u32>,
+    stack: Vec<(u32, usize)>,
     computing: Vec<usize>,
     allocs: Vec<[u64; 2]>,
     loggers: Vec<[u64; 2]>,
@@ -630,7 +633,7 @@ pub fn last_trapped() -> Option<Trapped> {
 /// Records a trap at `site` in the running task: 3 if an isolated scope takes it (the scope
 /// fails with it, and the task unwinds), else 1, the trap ending the run.
 pub(crate) fn record_trap(site: u32, tracked: bool) -> u8 {
-    let stack = STACK.with(|s| s.borrow().clone());
+    let stack = STACK.with(|s| s.borrow().iter().map(|&(site, _)| site).collect());
     let t = Trapped {
         site,
         tracked,
@@ -650,6 +653,18 @@ pub(crate) fn record_trap(site: u32, tracked: bool) -> u8 {
         }
         1
     })
+}
+
+/// Unwinding has left the frames below the one whose frame pointer is `fp`, and lands in it: the
+/// calls they made, and the one it made, are over. (The stack grows down: a frame made later is
+/// lower.)
+pub(crate) fn left_frames(fp: usize) {
+    STACK.with(|s| {
+        let mut s = s.borrow_mut();
+        while s.last().is_some_and(|&(_, at)| at <= fp) {
+            s.pop();
+        }
+    });
 }
 
 /// Gives up the running task's turn, the turns free going to the ready tasks, and waits for its

@@ -20,6 +20,7 @@ use crate::run::{
     scope_run, select, send, send_now, spawn, stop, stop_requested, task_id, timer, unpark,
     yield_now,
 };
+use crate::unwind::{register_table, throw};
 use crate::{
     alloc, catch_begin, catch_end, char_at_byte, char_is, enter, escape_lock, escape_unlock,
     fail_at, float_bits, float_fn, float_fn_f32, fmod, fmodf, free, half_bits, half_from_f64,
@@ -134,7 +135,11 @@ runtime_fns! {
     // Checks, calls and what a run records.
     Trap = trap(u32) -> u8;
     TrapTracked = trap_tracked(u32) -> u8;
-    Enter = enter(u32, u8) -> u8;
+    Enter = enter(u32, u8, *const u8) -> u8;
+    /// Unwinds natively ([`crate::unwind`]): never returns.
+    Throw = throw(u8, *const u8);
+    /// A built program's or a library's unwinding tables, registered once.
+    RegisterTable = register_table(*const u8);
     Leave = leave();
     Observe = observe(u32, *const u8);
     FailAt = fail_at(u32);

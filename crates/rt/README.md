@@ -44,6 +44,13 @@ the host takes it once a run ends.
   Under ThreadSanitizer (`--cfg moddil_tsan`, `ci.py tsan`) the baton tells it of each switch
   between a worker's stack and a task's, as a fiber of its own, and `symbols()` binds the
   sanitizer's entry points that compiled code calls.
+- **Unwinding natively** ([`src/unwind.rs`](src/unwind.rs)): compiled code throws a trap that
+  ends the run, or unwinding, by calling `throw` with its frame pointer; the frames are walked
+  by their frame pointers, each return address looked up in the tables registered for the
+  JIT's modules and a built program's, and execution goes on at the first handler (a frame's
+  cleanup, or a shim's catch), its stack and frame pointers restored, in inline assembly for
+  x86-64 and AArch64. The stack of call sites records each call's frame pointer, so the calls
+  of the frames left are taken off it where the walk lands.
 - **Site tables** ([`src/sites.rs`](src/sites.rs)): the text of a trap for a program run without
   the compiler, shared by `moddil-rt-main` and `moddil-rt-wasm`.
 - **The table of what compiled code calls** ([`src/symbols.rs`](src/symbols.rs)): `RtFn` names

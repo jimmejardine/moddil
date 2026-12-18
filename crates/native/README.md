@@ -10,9 +10,16 @@ so both are the same code.
 - **What it compiles** grows in slices: C0 covers scalars (`int`, `bool`, `char`, the sized
   integers and the floats), arithmetic with its checks, control flow and direct calls of
   non-generic functions. Anything else a program reaches is reported as not supported yet.
-- **Traps** use a status return: every compiled function returns a status beside its result. A
-  failed check calls `moddil-rt` to record where, and returns "trapped", which each caller passes
-  on, so a trap in a test never takes the process down.
+- **Traps** leave by exceptions ([`src/lower/unwind.rs`](src/lower/unwind.rs),
+  [`moddil_rt::unwind`](../rt/src/unwind.rs)). A failed check calls `moddil-rt` to record
+  where; a trap that ends the run throws one no Moddil code handles, and unwinding (a cancelled
+  task, or a trap an isolated scope takes) runs each frame's cleanup, a `try_call`'s handler,
+  then throws on. A call at a point without cleanup is a plain call, and one that returns
+  checks its status only for an error. The shims the host and the runtime call catch any
+  exception and return its status, so a trap in a test never takes the process down. Each
+  module's table of handlers is registered as the JIT finishes it, or written into the object
+  as `moddil_unwind_table`. The modules of [`backend`](src/backend.rs), which WASM uses, pass
+  the statuses on by return instead (`Target::UNWINDS`).
 - **`unsafe`** is confined to `jit.rs`, which calls the finished code, and `arena.rs`, which
   maps its memory.
 - **The JIT's memory** is one arena a module ([`arena.rs`](src/arena.rs)): 1.5 GiB of address

@@ -666,6 +666,43 @@ fn cancellation_unwinds_and_isolation_catches_traps() {
     );
 }
 
+/// Unwinding leaves frames by an exception, found through the tables: each frame's cleanup
+/// runs on the way, and the stack of calls is as it was where it lands.
+#[test]
+fn unwinding_runs_each_frames_cleanup_and_ends_its_calls() {
+    // A trap deep in an isolated scope runs each frame's `defer`.
+    assert_eq!(
+        value(
+            "fn deep(n: int, big: int, count: &mut int) -> int {
+                defer { *count += 1; }
+                if n == 0 { big * 2 } else { deep(n - 1, big, count) + 1 }
+            }
+            fn main() -> (bool, int) {
+                let mut count = 0;
+                let r = try { scope(|s| deep(50, 9223372036854775807, &mut count), isolate: true)? };
+                (r.is_err(), count)
+            }"
+        ),
+        "(true, 51)"
+    );
+    // An `escape` lands in the function it escapes to, the calls it left over: many more times
+    // than a run may go calls deep.
+    assert_eq!(
+        value(
+            "fn visit(v: &Vec<int>, f: impl Fn(int)) { for x in v { f(*x); } }
+            fn find(v: &Vec<int>) -> int { visit(v, |x| if x > 1 { escape x }); 0 }
+            fn main() -> int {
+                let v: Vec<int> = [1, 2, 3];
+                let mut n = 0;
+                let mut i = 0;
+                while i < 30000 { n += find(&v); i += 1; }
+                n
+            }"
+        ),
+        "60000"
+    );
+}
+
 #[test]
 fn anonymous_impls_error_set_methods_and_the_last_built_ins() {
     assert_eq!(

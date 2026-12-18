@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use cranelift_codegen::ir::{Signature, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
-use cranelift_module::{FuncId, ModuleError};
+use cranelift_module::{DataId, FuncId, ModuleError};
 use moddil_sema::{Db, Item, Program, Ty};
 
 use super::{Built, Compiler, Entry, Rt, Threads};
@@ -25,6 +25,11 @@ pub(crate) fn build<'db, M: Target>(
 ) -> Result<Built<'db, M>, String> {
     let ptr = module.target_config().pointer_type();
     let rt = Rt::import(&mut module, threads)?;
+    let unwinding = if M::UNWINDS {
+        Some(super::unwind::Unwinding::declare(&mut module)?)
+    } else {
+        None
+    };
     let items = moddil_sema::item_tree(db, program);
     let mut c = Compiler {
         db,
@@ -61,6 +66,7 @@ pub(crate) fn build<'db, M: Target>(
         lines: lines.then(Vec::new),
         threads,
         uses_alloc: *moddil_sema::installs_alloc(db, program),
+        unwinding,
     };
     let mut pending = Vec::new();
     for (k, &item) in entries.iter().enumerate() {
@@ -147,6 +153,20 @@ impl<M: Target> Compiler<'_, M> {
             // The module's memory has no room for it, and says how much it had.
             ModuleError::Allocation { err } => err.to_string(),
             e => format!("Cranelift: {e:?}"),
-        })
+        })?;
+        if let Some(u) = &mut self.unwinding {
+            u.record(id, ctx);
+        }
+        Ok(())
+    }
+
+    /// Where code unwinds by exceptions, defines the table of its handlers, once every
+    /// function is: its data.
+    pub(super) fn unwind_table(&mut self) -> Result<Option<DataId>, String> {
+        let Some(mut u) = self.unwinding.take() else {
+            return Ok(None);
+        };
+        u.define(&mut self.module)?;
+        Ok(Some(u.table()))
     }
 }

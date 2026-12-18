@@ -1,6 +1,7 @@
 //! The functions the host and the runtime call, in the platform's C convention: an entry
 //! point's trampoline and the drop of its result, a task's code, and a type's drop glue for the
-//! runtime.
+//! runtime. Each returns a status, catching any exception from the code it calls where code
+//! unwinds by them ([`Target::UNWINDS`]), so that unwinding never reaches the runtime's frames.
 
 use std::sync::Arc;
 
@@ -10,6 +11,7 @@ use moddil_sema::{ClosureTy, Solver, Ty};
 
 use super::Compiler;
 use super::abi::{Pass, call_into, entry_block, scratch, zero};
+use super::unwind::call_caught;
 use crate::backend::{Returns, Target};
 
 /// The name an entry's function `base` is exported as: as it is for the first entry, and with
@@ -62,7 +64,7 @@ impl<M: Target> Compiler<'_, M> {
                     }
                 }
             }
-            let status = call_into(b, f, vals, &pass, out, err);
+            let status = call_into(b, f, vals, &pass, out, err, M::UNWINDS);
             b.ins().return_(&[status]);
             Ok(id)
         })
@@ -130,7 +132,7 @@ impl<M: Target> Compiler<'_, M> {
                 _ => return Err("a task's argument".to_string()),
             }
             let f = this.module.declare_func_in_func(body, b.func);
-            let status = call_into(b, f, vals, &pass, out, err);
+            let status = call_into(b, f, vals, &pass, out, err, M::UNWINDS);
             b.ins().return_(&[status]);
             Ok(id)
         })
@@ -170,8 +172,7 @@ impl<M: Target> Compiler<'_, M> {
                     let f = this.module.declare_func_in_func(g, b.func);
                     // It cannot fail: no error has anywhere to go.
                     let null = b.ins().iconst(ptr, 0);
-                    let call = b.ins().call(f, &[at, null]);
-                    b.inst_results(call)[0]
+                    call_caught(b, f, &[at, null], M::UNWINDS)[0]
                 }
                 None => b.ins().iconst(types::I8, 0),
             };

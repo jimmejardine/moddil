@@ -1,0 +1,231 @@
+//! Unwinding by exceptions, where code does ([`Target::UNWINDS`]: natively; WASM's code passes
+//! statuses on): the calls that catch one, and the table the runtime finds their handlers in
+//! ([`moddil_rt::unwind`]).
+//!
+//! - A call at a point with cleanup code is a `try_call` whose handler for
+//!   [`moddil_rt::unwind::UNWIND`] is that cleanup ([`try_call`]); a call at a point without is a
+//!   plain call, which an exception passes through.
+//! - A shim the host or the runtime calls catches any exception from the code it calls and
+//!   returns its status, the exception's payload ([`call_caught`]).
+//! - Each function's call sites with handlers are recorded as it is compiled
+//!   ([`Unwinding::record`]), and written last as data, `moddil_unwind_table`, with each
+//!   function's address ([`Unwinding::define`]): the JIT registers it once the module is
+//!   finished, and a built program as it starts.
+
+use cranelift_codegen::ir::{
+    self, BlockArg, ExceptionTableData, ExceptionTableItem, ExceptionTag, InstBuilder, types,
+};
+use cranelift_codegen::isa::CallConv;
+use cranelift_codegen::{LabelOrOffset, MachExceptionHandler};
+use cranelift_frontend::FunctionBuilder;
+use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
+use moddil_rt::unwind::{NONE, UNWIND};
+
+#[cfg(doc)]
+use crate::backend::Target;
+
+/// Each function's call sites with handlers, and the data the table is written to.
+pub(super) struct Unwinding {
+    table: DataId,
+    /// Each function, its size, and its sites: the return address, the frame's size below its
+    /// frame pointer there, and the handlers for unwinding and for any exception (offsets in
+    /// it, [`NONE`] for none).
+    fns: Vec<(FuncId, u32, Vec<[u32; 4]>)>,
+}
+
+impl Unwinding {
+    /// Declares the table in `module`.
+    pub(super) fn declare<M: Module>(module: &mut M) -> Result<Unwinding, String> {
+        let table = module
+            .declare_data("moddil_unwind_table", Linkage::Export, true, false)
+            .map_err(|e| e.to_string())?;
+        Ok(Unwinding {
+            table,
+            fns: Vec::new(),
+        })
+    }
+
+    /// The table's data.
+    pub(super) fn table(&self) -> DataId {
+        self.table
+    }
+
+    /// Records the call sites with handlers of function `id`, which `ctx` has compiled.
+    pub(super) fn record(&mut self, id: FuncId, ctx: &cranelift_codegen::Context) {
+        let Some(code) = ctx.compiled_code() else {
+            return;
+        };
+        // A finished function's handlers are at offsets in it.
+        let offset = |l: &LabelOrOffset| if l.is_offset() { l.as_offset() } else { NONE };
+        let mut sites = Vec::new();
+        for site in code.buffer.call_sites() {
+            if site.exception_handlers.is_empty() {
+                continue;
+            }
+            let (mut unwind, mut any) = (NONE, NONE);
+            for h in site.exception_handlers {
+                match h {
+                    MachExceptionHandler::Tag(tag, at) if tag.as_u32() == u32::from(UNWIND) => {
+                        unwind = offset(at);
+                    }
+                    MachExceptionHandler::Default(at) => any = offset(at),
+                    _ => {}
+                }
+            }
+            // Each target Cranelift unwinds on says the frame's size at a call.
+            let below = site.frame_offset.unwrap_or(0);
+            sites.push([site.ret_addr, below, unwind, any]);
+        }
+        self.fns.push((id, code.code_info().total_size, sites));
+    }
+
+    /// Defines the table in `module` (as [`moddil_rt::unwind`] reads it), each function's
+    /// address relocated.
+    pub(super) fn define<M: Module>(&mut self, module: &mut M) -> Result<(), String> {
+        let mut desc = DataDescription::new();
+        let mut bytes = (self.fns.len() as u64).to_le_bytes().to_vec();
+        let mut starts = Vec::new();
+        for (id, size, sites) in &self.fns {
+            starts.push((bytes.len() as u32, *id));
+            bytes.extend_from_slice(&0u64.to_le_bytes());
+            bytes.extend_from_slice(&size.to_le_bytes());
+            bytes.extend_from_slice(&(sites.len() as u32).to_le_bytes());
+            for site in sites {
+                for w in site {
+                    bytes.extend_from_slice(&w.to_le_bytes());
+                }
+            }
+        }
+        desc.define(bytes.into_boxed_slice());
+        desc.set_align(8);
+        for (at, id) in starts {
+            let f = module.declare_func_in_data(id, &mut desc);
+            desc.write_function_addr(at, f);
+        }
+        module
+            .define_data(self.table, &desc)
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// The tag of an exception of status `status` ([`UNWIND`], or [`moddil_rt::unwind::ABORT`]).
+fn tag(status: u8) -> ExceptionTag {
+    ExceptionTag::from_u32(u32::from(status))
+}
+
+/// What a call calls: a function, or one at an address with this signature.
+#[derive(Clone, Copy)]
+pub(super) enum Callee {
+    Direct(ir::FuncRef),
+    Indirect(ir::SigRef, ir::Value),
+}
+
+impl Callee {
+    fn sig(&self, b: &FunctionBuilder<'_>) -> ir::SigRef {
+        match self {
+            Callee::Direct(f) => b.func.dfg.ext_funcs[*f].signature,
+            Callee::Indirect(sig, _) => *sig,
+        }
+    }
+}
+
+/// Calls `callee` with `vals`, an exception unwinding from it going to `cleanup` (if there is
+/// one, else passing through): its results, in the block the code goes on in.
+pub(super) fn try_call(
+    b: &mut FunctionBuilder<'_>,
+    callee: Callee,
+    vals: &[ir::Value],
+    cleanup: Option<ir::Block>,
+) -> Vec<ir::Value> {
+    let Some(cleanup) = cleanup else {
+        let call = match callee {
+            Callee::Direct(f) => b.ins().call(f, vals),
+            Callee::Indirect(sig, at) => b.ins().call_indirect(sig, at, vals),
+        };
+        return b.inst_results(call).to_vec();
+    };
+    let handler = b.func.dfg.block_call(cleanup, &[]);
+    call_with(
+        b,
+        callee,
+        vals,
+        ExceptionTableItem::Tag(tag(UNWIND), handler),
+    )
+}
+
+/// As [`try_call`], with the exception table's one item `item`: the results, in the block the
+/// code goes on in after a return.
+fn call_with(
+    b: &mut FunctionBuilder<'_>,
+    callee: Callee,
+    vals: &[ir::Value],
+    item: ExceptionTableItem,
+) -> Vec<ir::Value> {
+    let sig = callee.sig(b);
+    let rets: Vec<ir::Type> = b.func.dfg.signatures[sig]
+        .returns
+        .iter()
+        .map(|p| p.value_type)
+        .collect();
+    let back = b.create_block();
+    for t in &rets {
+        b.append_block_param(back, *t);
+    }
+    let args: Vec<BlockArg> = (0..rets.len() as u32).map(BlockArg::TryCallRet).collect();
+    let normal = b.func.dfg.block_call(back, &args);
+    let table = ExceptionTableData::new(sig, normal, [item]);
+    let table = b.func.dfg.exception_tables.push(table);
+    match callee {
+        Callee::Direct(f) => b.ins().try_call(f, vals, table),
+        Callee::Indirect(_, at) => b.ins().try_call_indirect(at, vals, table),
+    };
+    b.switch_to_block(back);
+    b.block_params(back).to_vec()
+}
+
+/// For a shim the host or the runtime calls: calls Moddil function `f` with `vals`, catching
+/// any exception, if code unwinds by them (`unwinds`). Its results, the status first: an
+/// exception's status (its payload) and zeros after a throw.
+pub(super) fn call_caught(
+    b: &mut FunctionBuilder<'_>,
+    f: ir::FuncRef,
+    vals: &[ir::Value],
+    unwinds: bool,
+) -> Vec<ir::Value> {
+    if !unwinds {
+        let call = b.ins().call(f, vals);
+        return b.inst_results(call).to_vec();
+    }
+    let caught = b.create_block();
+    // The payload is a word, as the tail convention's payload registers are.
+    let sig = b.func.dfg.ext_funcs[f].signature;
+    let word = b.func.dfg.signatures[sig]
+        .params
+        .last()
+        .map_or(types::I64, |p| p.value_type);
+    let exn = CallConv::Tail.exception_payload_types(word)[0];
+    b.append_block_param(caught, exn);
+    let handler = b.func.dfg.block_call(caught, &[BlockArg::TryCallExn(0)]);
+    let rets = call_with(
+        b,
+        Callee::Direct(f),
+        vals,
+        ExceptionTableItem::Default(handler),
+    );
+    let done = b.create_block();
+    let types: Vec<ir::Type> = rets.iter().map(|&v| b.func.dfg.value_type(v)).collect();
+    for t in &types {
+        b.append_block_param(done, *t);
+    }
+    let returned: Vec<BlockArg> = rets.iter().map(|&v| BlockArg::Value(v)).collect();
+    b.ins().jump(done, &returned);
+    b.switch_to_block(caught);
+    let payload = b.block_params(caught)[0];
+    let mut thrown = vec![BlockArg::Value(b.ins().ireduce(types::I8, payload))];
+    for t in &types[1..] {
+        thrown.push(BlockArg::Value(super::abi::zero(b, *t)));
+    }
+    b.ins().jump(done, &thrown);
+    b.switch_to_block(done);
+    b.block_params(done).to_vec()
+}

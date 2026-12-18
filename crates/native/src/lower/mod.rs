@@ -8,13 +8,13 @@
 //! borrow it goes through.
 //!
 //! **The ABI.** Internal functions use Cranelift's `tail` convention, which returns several values
-//! in registers. Each returns a status (`i8`: 0 for a return, 1 for a trap) and then its result.
+//! in registers. Each returns a status (`i8`: 0 for a return, 2 for an error) and then its result.
 //! A value crosses a call as nothing (`()`), as a scalar, as up to two words (an aggregate of up
 //! to 16 bytes whose size splits into at most two 8-, 4-, 2- or 1-byte pieces), or indirectly: a
 //! pointer to a copy the caller makes for an argument, and a pointer to where the caller wants it
-//! for a result. A failed check calls `moddil-rt`'s `trap` with its site and returns status 1;
-//! callers pass 1 on, so the host sees the trap without unwinding. Each call is wrapped in
-//! `moddil-rt`'s `enter` and `leave`, which count the frames.
+//! for a result. A failed check calls `moddil-rt`'s `trap` with its site, then throws the trap
+//! ([`unwind`]); WASM's code returns it as status 1 or 3 instead, which each caller passes on.
+//! Each call is wrapped in `moddil-rt`'s `enter` and `leave`, which count the frames.
 //!
 //! **Sites.** Each check that can fail and each `// =>` observation is numbered; the number is
 //! what the runtime is given, and [`Compiled::sites`] says what each one is.
@@ -29,6 +29,7 @@ mod entry;
 mod frozen;
 mod header;
 mod rt;
+mod unwind;
 mod vtable;
 
 use std::collections::HashMap;
@@ -84,6 +85,8 @@ pub(crate) struct Compiled<'db> {
     pub(crate) dyn_types: Vec<Ty>,
     /// The program's files: each one's path and text.
     pub(crate) files: Vec<(String, String)>,
+    /// Its unwinding table, registered with the runtime while it lives.
+    pub(crate) _unwinding: moddil_rt::unwind::Registration,
 }
 
 /// Where an error's value is in the error channel and in an error set: after its id, a word.
@@ -151,6 +154,9 @@ pub(crate) struct Compiler<'db, M: Target> {
     /// made, grown and freed through the prelude's `__heap_*`, after a header naming its
     /// allocator; if not, through the runtime directly, as before.
     uses_alloc: bool,
+    /// Where code unwinds by exceptions ([`Target::UNWINDS`]): its call sites with handlers,
+    /// and their table.
+    unwinding: Option<unwind::Unwinding>,
 }
 
 /// How many threads the compiled code may run on at once (`runtime.md`: Starting a program): a

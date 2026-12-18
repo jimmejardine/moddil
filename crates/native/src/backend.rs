@@ -15,9 +15,10 @@ use crate::show::{Memory, Show};
 /// What a function the lowering defines returns first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Returns {
-    /// A status, before its result's values: 0, or that it trapped, failed or unwinds. Each
-    /// function of Moddil code does, and each the host or the runtime calls for one (an entry's
-    /// trampoline, a task's code, drop glue).
+    /// A status, before its result's values: 0, or that it trapped, failed or unwinds (where
+    /// code unwinds by exceptions, [`Target::UNWINDS`], 0 or that it failed, but for the
+    /// functions the host or the runtime calls). Each function of Moddil code does, and each the
+    /// host or the runtime calls for one (an entry's trampoline, a task's code, drop glue).
     Status,
     /// What its signature says and no more: a function in C's convention, whose first result,
     /// if it has one, is its value.
@@ -27,6 +28,12 @@ pub enum Returns {
 /// A module the lowering builds into: Cranelift's, told of each function it defines what its
 /// IR does not say.
 pub trait Target: Module {
+    /// Whether its code unwinds by exceptions (native code: a trap ends the run, or an
+    /// isolated scope takes it, by a throw a table finds the handler of, and a call checks only
+    /// for an error), or passes a trap's and unwinding's statuses on by return, each caller
+    /// checking them (WASM's, which translates the IR).
+    const UNWINDS: bool = false;
+
     /// Defines function `id` as `ctx` has it built, as [`Module::define_function`] does, given
     /// what the function `returns` first. A module that compiles the IR as it is has no use
     /// for that; one that adds exits of its own to a function (WASM's, where the shadow stack
@@ -48,12 +55,16 @@ pub trait Target: Module {
 }
 
 #[cfg(not(moddil_tsan))]
-impl Target for cranelift_jit::JITModule {}
+impl Target for cranelift_jit::JITModule {
+    const UNWINDS: bool = true;
+}
 
 /// Built for ThreadSanitizer (`--cfg moddil_tsan`), the JIT's code tells the sanitizer in the
 /// process of its accesses to memory (`src/tsan.rs`).
 #[cfg(moddil_tsan)]
 impl Target for cranelift_jit::JITModule {
+    const UNWINDS: bool = true;
+
     fn define(
         &mut self,
         id: FuncId,
@@ -65,7 +76,9 @@ impl Target for cranelift_jit::JITModule {
         self.define_function(id, ctx)
     }
 }
-impl Target for cranelift_object::ObjectModule {}
+impl Target for cranelift_object::ObjectModule {
+    const UNWINDS: bool = true;
+}
 
 /// What [`lower`] gives: the module, holding the code, and what running it needs.
 pub struct Lowered<'db, M> {

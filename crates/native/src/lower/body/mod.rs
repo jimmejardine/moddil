@@ -706,7 +706,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             }
             Terminator::Return => self.ret()?,
             Terminator::Trap(class, _) => self.trap(*class, span)?,
-            Terminator::Unreachable => self.return_status(1)?,
+            Terminator::Unreachable => self.give_up(moddil_rt::unwind::ABORT)?,
             Terminator::Drop {
                 place,
                 target,
@@ -743,7 +743,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 self.return_status(2)?;
             }
             // Unwinding goes on in the caller.
-            Terminator::Resume => self.return_status(3)?,
+            Terminator::Resume => self.give_up(moddil_rt::unwind::UNWIND)?,
             // `escape v` (`expr.escape.1`): the value into the function's slot, then this frame
             // unwinds, as cancelling does; the function's last cleanup finds it there.
             Terminator::Escape { slot, value } => {

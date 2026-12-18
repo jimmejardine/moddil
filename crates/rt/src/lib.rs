@@ -3,8 +3,9 @@
 //! JIT-compiled code is given the addresses of these functions.
 //!
 //! - A failed check calls [`trap`] (or, in `#[track_caller]` and the prelude's code,
-//!   [`trap_tracked`]) with its site, then returns a "trapped" status that each caller passes on
-//!   (the status-return ABI, `specs/compiler.md`).
+//!   [`trap_tracked`]) with its site, which says whether the run ends (1) or the task unwinds
+//!   (3): natively the code then throws it ([`unwind`]); on WASM it returns it, and each caller
+//!   passes it on (`specs/compiler.md`: Traps in native code).
 //! - A test's `// =>` expression calls [`observe`] with its value's address, which hands it to
 //!   the observer the host installed ([`set_observer`]) while the value is still there to read.
 //! - Each call goes through [`enter`] and [`leave`], which keep the stack of call sites: so
@@ -40,6 +41,7 @@ mod sleepers;
 mod symbols;
 mod sync;
 mod turns;
+pub mod unwind;
 #[cfg(not(target_arch = "wasm32"))]
 mod whereabouts;
 
@@ -343,15 +345,16 @@ pub extern "C" fn observe(site: u32, addr: *const u8) {
 
 /// Before the call at `site`: 0 if it may go a frame deeper; if it may not, the status of the
 /// stack overflow recorded as a trap at `site` (1, or 3 in an isolated scope). `tracked` says
-/// whether the calling code is.
+/// whether the calling code is, and `fp` is its frame pointer (natively; null where code does
+/// not unwind), by which unwinding takes the call off the stack ([`unwind`]).
 #[allow(unsafe_code)]
 #[unsafe(export_name = "moddil_rt_enter")]
-pub extern "C" fn enter(site: u32, tracked: u8) -> u8 {
+pub extern "C" fn enter(site: u32, tracked: u8, fp: *const u8) -> u8 {
     let full = run::STACK.with(|r| r.borrow().len() as u32 + 1 >= MAX_DEPTH);
     if full {
         return run::record_trap(site, tracked != 0);
     }
-    run::STACK.with(|r| r.borrow_mut().push(site));
+    run::STACK.with(|r| r.borrow_mut().push((site, fp as usize)));
     // A call is a safe point too.
     if run::PREEMPT.load(std::sync::atomic::Ordering::Relaxed) != 0 {
         run::safe_point();
@@ -374,7 +377,7 @@ pub extern "C" fn leave() {
 /// code made). If the task has made no call (the frame is an entry's own, or the task's
 /// first), the stack overflow has no place: [`Trapped::NO_ROOM`].
 pub fn no_room() -> u8 {
-    match run::STACK.with(|r| r.borrow().last().copied()) {
+    match run::STACK.with(|r| r.borrow().last().map(|&(site, _)| site)) {
         Some(site) => run::record_trap(site, true),
         None => run::record_trap(Trapped::NO_ROOM, false),
     }
@@ -699,7 +702,7 @@ mod tests {
         set_observer(None);
         assert_eq!(SEEN.with(Cell::get), 7);
         take();
-        assert_eq!(enter(5, 0), 0);
+        assert_eq!(enter(5, 0, std::ptr::null()), 0);
         trap_tracked(3);
         trap(4);
         let r = take();
@@ -744,11 +747,11 @@ mod tests {
     fn counts_frames() {
         take();
         for _ in 1..MAX_DEPTH {
-            assert_eq!(enter(0, 0), 0);
+            assert_eq!(enter(0, 0, std::ptr::null()), 0);
         }
-        assert_eq!(enter(9, 0), 1);
+        assert_eq!(enter(9, 0, std::ptr::null()), 1);
         leave();
-        assert_eq!(enter(0, 0), 0);
+        assert_eq!(enter(0, 0, std::ptr::null()), 0);
         assert_eq!(take().trap.map(|t| t.site), Some(9));
     }
 
