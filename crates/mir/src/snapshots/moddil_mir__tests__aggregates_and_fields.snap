@@ -21,4 +21,12 @@ fn f(_1: Point) -> (int, Point) {
         StorageDead(_1);
         return;
     }
+
+    bb1 (cleanup): {
+        resume;
+    }
+
+    bb2 (cleanup): { goto -> bb1; }
+    bb3 (cleanup): { goto -> bb2; }
+    bb4 (cleanup): { goto -> bb2; }
 }

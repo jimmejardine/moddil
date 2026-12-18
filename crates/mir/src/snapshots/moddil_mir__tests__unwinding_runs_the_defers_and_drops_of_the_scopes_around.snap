@@ -1,0 +1,195 @@
+---
+source: crates/mir/src/tests.rs
+expression: "dump(\"struct G { n: int }\\n\\\n         impl Drop for G { fn drop(self) {} }\\n\\\n         fn work(n: int) -> int { n }\\n\\\n         fn f(a: G) -> int { let b = G { n: 1 }; { let c = G { n: 2 }; defer { work(0); } work(c.n); } work(b.n) }\")"
+---
+fn work(_1: int) -> int {
+    // _1: n
+
+    bb0: {
+        _0 = _1;
+        StorageDead(_1);
+        return;
+    }
+
+    bb1 (cleanup): {
+        resume;
+    }
+
+    bb2 (cleanup): { goto -> bb1; }
+}
+
+fn f(_1: G) -> int {
+    // _1: a
+    let _2: G;
+    let _3: G; // b
+    let _4: ();
+    let _5: G;
+    let _6: G; // c
+    let _7: int;
+    let _8: ();
+    let _9: int;
+    let _10: (); // in cleanup
+    let _11: int; // in cleanup
+    let _12: (); // in cleanup
+    let _13: int; // in cleanup
+
+    bb0: {
+        // unwind -> bb12
+        _2 = G(const 1);
+        // unwind -> bb14
+        _3 = move _2;
+        // unwind -> bb16
+        drop(_2) -> bb1;
+    }
+
+    bb1: {
+        // unwind -> bb18
+        _5 = G(const 2);
+        // unwind -> bb20
+        _6 = move _5;
+        // unwind -> bb22
+        drop(_5) -> bb2;
+    }
+
+    bb2: {
+        // unwind -> bb26
+        _7 = work(_6.0) -> bb3 @ 167..176;
+    }
+
+    bb3: {
+        // unwind -> bb26
+        _4 = const ();
+        _9 = work(const 0) -> bb4 @ 156..163;
+    }
+
+    bb4: {
+        // unwind -> bb26
+        _8 = const ();
+        drop(_6) -> bb5;
+    }
+
+    bb5: {
+        // unwind -> bb26
+        StorageDead(_6);
+        // unwind -> bb16
+        _0 = work(_3.0) -> bb6 @ 180..189;
+    }
+
+    bb6: {
+        // unwind -> bb16
+        drop(_3) -> bb7;
+    }
+
+    bb7: {
+        // unwind -> bb16
+        StorageDead(_3);
+        // unwind -> bb10
+        drop(_1) -> bb8;
+    }
+
+    bb8: {
+        // unwind -> bb10
+        StorageDead(_1);
+        return;
+    }
+
+    bb9 (cleanup): {
+        resume;
+    }
+
+    bb10 (cleanup): {
+        drop(_1) -> bb11;
+    }
+
+    bb11 (cleanup): { goto -> bb9; }
+
+    bb12 (cleanup): {
+        // unwind -> bb10
+        drop(_2) -> bb13;
+    }
+
+    bb13 (cleanup): { goto -> bb10; }
+
+    bb14 (cleanup): {
+        // unwind -> bb12
+        drop(_3) -> bb15;
+    }
+
+    bb15 (cleanup): { goto -> bb12; }
+
+    bb16 (cleanup): {
+        // unwind -> bb10
+        drop(_3) -> bb17;
+    }
+
+    bb17 (cleanup): { goto -> bb10; }
+
+    bb18 (cleanup): {
+        // unwind -> bb16
+        drop(_5) -> bb19;
+    }
+
+    bb19 (cleanup): { goto -> bb16; }
+
+    bb20 (cleanup): {
+        // unwind -> bb18
+        drop(_6) -> bb21;
+    }
+
+    bb21 (cleanup): { goto -> bb18; }
+
+    bb22 (cleanup): {
+        // unwind -> bb16
+        drop(_6) -> bb23;
+    }
+
+    bb23 (cleanup): { goto -> bb16; }
+
+    bb24 (cleanup): {
+        // unwind -> bb22
+        _11 = work(const 0) -> bb25 @ 156..163;
+    }
+
+    bb25 (cleanup): {
+        // unwind -> bb22
+        _10 = const ();
+        goto -> bb22;
+    }
+
+    bb26 (cleanup): {
+        // unwind -> bb22
+        _13 = work(const 0) -> bb27 @ 156..163;
+    }
+
+    bb27 (cleanup): {
+        // unwind -> bb22
+        _12 = const ();
+        goto -> bb22;
+    }
+}
+
+fn <G as Drop>::drop(_1: G) -> () {
+    // _1: self
+
+    bb0: {
+        // unwind -> bb3
+        _0 = const ();
+        drop_fields(_1) -> bb1;
+    }
+
+    bb1: {
+        // unwind -> bb3
+        StorageDead(_1);
+        return;
+    }
+
+    bb2 (cleanup): {
+        resume;
+    }
+
+    bb3 (cleanup): {
+        drop_fields(_1) -> bb4;
+    }
+
+    bb4 (cleanup): { goto -> bb2; }
+}

@@ -84,6 +84,78 @@ fn the_prelude_passes_the_ownership_checks() {
     assert!(found.is_empty(), "{found:#?}");
 }
 
+/// Every body of the prelude is valid MIR ([`validate`]), as built and as compiled for this
+/// machine: a program's own bodies are validated when it is checked, the prelude's here.
+#[test]
+fn the_prelude_s_mir_is_valid() {
+    let db = Database::default();
+    let program = Program::single(&db, "t.moddil".to_string(), String::new());
+    let owners = moddil_sema::owners(&db, program);
+    let found = validate_all(&db, &owners, moddil_syntax::target::Target::host());
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
+
+/// A place in an error set viewed as a member is that member's (`(_1 as #0).0` is the field
+/// of the first member), so the ownership checks see its type.
+#[test]
+fn a_member_of_an_error_set_is_a_place_of_its_type() {
+    let db = Database::default();
+    let program = checked(
+        &db,
+        "struct A { n: int }\nstruct B { s: bool }\nfn f() with fail(A | B) { fail(A { n: 1 }); }",
+    );
+    let items = moddil_sema::item_tree(&db, program);
+    let set = moddil_sema::effects(&db, program)
+        .fns
+        .last()
+        .expect("f")
+        .fails
+        .clone();
+    assert!(matches!(set, Ty::Errors(_)), "{set:?}");
+    let body = Body::new("f".to_string(), Src::File(0), false, set, 0);
+    let member = |v: u32| body.place_ty(items, &Place::local(Local::RETURN).downcast(v).field(0));
+    assert_eq!(member(0), Ty::Int);
+    assert_eq!(member(1), Ty::Bool);
+}
+
+/// A shared borrow of a packed struct's field borrows a copy of it, in a local made after the
+/// body was built: not one of the cleanup's, which the validator would find used outside it.
+#[test]
+fn a_packed_field_s_copy_is_not_a_cleanup_local() {
+    let mir = dump(
+        "#[repr(packed)]\nstruct H { len: u16, v: u4 }\n\
+         fn id(x: &u16) -> u16 { *x }\n\
+         fn f(h: H) -> u16 { defer { id(&h.len); } id(&h.len) }",
+    );
+    assert!(mir.contains("u16; // in cleanup"), "{mir}");
+    assert!(mir.contains("u16;\n"), "{mir}");
+}
+
+/// Unwinding runs what the scopes hold at the point it starts from, innermost first: a
+/// `defer`, then the drops of the locals declared before it, scope by scope.
+#[test]
+fn unwinding_runs_the_defers_and_drops_of_the_scopes_around() {
+    insta::assert_snapshot!(dump(
+        "struct G { n: int }\n\
+         impl Drop for G { fn drop(self) {} }\n\
+         fn work(n: int) -> int { n }\n\
+         fn f(a: G) -> int { let b = G { n: 1 }; { let c = G { n: 2 }; defer { work(0); } work(c.n); } work(b.n) }"
+    ));
+}
+
+/// An `errdefer` runs while unwinding as it does on an error, and one that consumes a linear
+/// value only while the value is there; a linear value left is abandoned.
+#[test]
+fn unwinding_runs_errdefers_and_abandons_linear_values() {
+    insta::assert_snapshot!(dump(
+        "linear struct Txn { id: int }\n\
+         impl Abandon for Txn { fn abandon(self) { let Txn { id } = self; } }\n\
+         impl Txn { fn commit(self) -> int { let Txn { id } = self; id } }\n\
+         fn work(n: int) -> int { n }\n\
+         fn f(d: int) -> int { let txn = Txn { id: 1 }; errdefer { work(0); } let x = work(d); txn.commit() + x }"
+    ));
+}
+
 #[test]
 fn no_mir_for_files_with_errors() {
     let db = Database::default();

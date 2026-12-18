@@ -41,6 +41,7 @@ pub fn mir<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Body> {
     }
     let mut body = build(db, owner)?;
     copy_packed_borrows(moddil_sema::item_tree(db, owner.program(db)), &mut body);
+    crate::validate::debug_validate(db, owner.program(db), &body, crate::Phase::Built);
     Some(body)
 }
 
@@ -105,6 +106,7 @@ pub fn mir_for<'db>(
 ) -> Option<Body> {
     let mut body = mir(db, owner).clone()?;
     decide_targets(&mut body, &target);
+    crate::validate::debug_validate(db, owner.program(db), &body, crate::Phase::ForTarget);
     Some(body)
 }
 
@@ -144,6 +146,8 @@ pub(crate) fn decide_targets(body: &mut Body, target: &moddil_syntax::target::Ta
     for (b, block) in body.blocks.iter_mut().enumerate() {
         if !seen[b] {
             block.statements.clear();
+            block.spans.clear();
+            block.nodes.clear();
             block.terminator = Terminator::Unreachable;
         }
     }
@@ -1046,6 +1050,8 @@ impl Builder<'_> {
         self.cfg.cleanup = true;
         let resume = self.cfg.new_block();
         self.cfg.continue_in(resume);
+        // The last cleanup holds nothing: not what the body's end did.
+        self.cfg.node = 0;
         match self.cfg.escape() {
             // A closure `escape`d to this function if its slot is `Some`: it returns the value
             // (`expr.escape.1`); else unwinding goes on in the caller.
@@ -1111,7 +1117,6 @@ impl Builder<'_> {
             blocks.push(start);
             n += 1;
         }
-        self.cfg
-            .set_cleanups(blocks, self.cfg.local_count() - locals);
+        self.cfg.set_cleanups(blocks, locals);
     }
 }

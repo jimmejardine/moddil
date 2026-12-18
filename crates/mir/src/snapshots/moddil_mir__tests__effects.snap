@@ -19,6 +19,12 @@ fn uses(_1: int, _2: &dyn Time) -> int {
         StorageDead(_1);
         return;
     }
+
+    bb2 (cleanup): {
+        resume;
+    }
+
+    bb3 (cleanup): { goto -> bb2; }
 }
 
 fn passes(_1: &dyn Time) -> int {
@@ -29,6 +35,10 @@ fn passes(_1: &dyn Time) -> int {
 
     bb1: {
         return;
+    }
+
+    bb2 (cleanup): {
+        resume;
     }
 }
 
@@ -51,6 +61,14 @@ fn installs(_1: Clock) -> int {
         StorageDead(_1);
         return;
     }
+
+    bb2 (cleanup): {
+        resume;
+    }
+
+    bb3 (cleanup): { goto -> bb2; }
+    bb4 (cleanup): { goto -> bb3; }
+    bb5 (cleanup): { goto -> bb4; }
 }
 
 fn coerces(_1: &Clock) -> int {
@@ -71,6 +89,14 @@ fn coerces(_1: &Clock) -> int {
         StorageDead(_1);
         return;
     }
+
+    bb2 (cleanup): {
+        resume;
+    }
+
+    bb3 (cleanup): { goto -> bb2; }
+    bb4 (cleanup): { goto -> bb3; }
+    bb5 (cleanup): { goto -> bb3; }
 }
 
 fn <Clock as Time>::now(_1: &Clock) -> int {
@@ -81,4 +107,10 @@ fn <Clock as Time>::now(_1: &Clock) -> int {
         StorageDead(_1);
         return;
     }
+
+    bb1 (cleanup): {
+        resume;
+    }
+
+    bb2 (cleanup): { goto -> bb1; }
 }

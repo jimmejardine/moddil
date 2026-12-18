@@ -131,10 +131,11 @@ impl Cfg {
         std::mem::replace(&mut self.span, span)
     }
 
-    /// Records the cleanup block of each scope node.
-    pub(super) fn set_cleanups(&mut self, cleanups: Vec<BlockId>, locals: usize) {
+    /// Records the cleanup block of each scope node, and that the locals from `first` on were
+    /// made for the cleanup blocks.
+    pub(super) fn set_cleanups(&mut self, cleanups: Vec<BlockId>, first: usize) {
         self.body.cleanups = cleanups;
-        self.body.cleanup_locals = locals;
+        self.body.cleanup_locals = first..self.body.locals.len();
     }
 
     /// How many locals there are.

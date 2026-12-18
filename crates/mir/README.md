@@ -30,7 +30,52 @@ combines it with the front end's.
   `Assert` with the `overflow` trap class; `/` and `%` by a zero test with `division by zero`.
 - **Tests:** `Observe` statements carry the values a test's `// =>` lines expect.
 - Blocks control never reaches are removed. The text form (`format!("{body:?}")`) is snapshot
-  tested in `src/snapshots/`.
+  tested in `src/snapshots/`. It shows the cleanup blocks, marked `(cleanup)` (one that only
+  goes on to the next on one line), the locals only they use (`// in cleanup`), and, by a
+  `// unwind -> bb7` line before the first statement it holds for, where unwinding from a
+  statement begins when that is not the body's last cleanup block.
+
+## The validator
+
+`validate(db, program, &body, phase)` ([`src/validate.rs`](src/validate.rs)) checks the
+invariants of a body that its consumers rely on, and gives every `Violation`: a `Rule`, the
+block and statement, and what is wrong. It reads the body as data, and does not panic on a
+broken one. The phase says what the body may still hold: `Built` (what `mir` gives), `ForTarget`
+(what `mir_for` gives a runner) or `Instance` (a body whose types are concrete: nothing builds
+one yet, roadmap P116).
+
+| Rule | What holds |
+|---|---|
+| `Shape` | An entry block, the return local and a local for each argument; a `let x;` local is not an argument |
+| `BlockInRange`, `LocalInRange`, `NodeInRange`, `ConstInRange` | Every block, local, scope node, string and target condition named is in its table; the cleanup table has node 0 |
+| `ParallelLengths` | A block has a source range and a scope node for each statement |
+| `CleanupTable`, `CleanupEdge` | The cleanup table names cleanup blocks; no edge goes from the other blocks into cleanup code (unwinding alone reaches it) or back |
+| `CleanupEnd` | `resume` ends cleanup code only; cleanup code never fails or escapes, and returns only in a body with an escape slot |
+| `CleanupLocal` | The cleanup locals are used by cleanup code only |
+| `Reachable` | As built, every block is reached from the entry or the cleanup table (`mir_for` leaves the blocks of a branch not taken, emptied) |
+| `Type` | No type (a local's, a statement's, a callee's argument) holds `Ty::Error`, an inference variable, a unit of measure, or an opaque result type other than a trait's method's whose `Self` is not known yet |
+| `PlaceType` | Each projection applies to the type before it, and an index is an `int` local |
+| `OperandType` | A condition is a `bool`, an index an `int`, an aggregate's fields its type's, and the value assigned has the place's type: the same, but that a refined type is its base, an error moves between an error set and its members, a borrow becomes a raw pointer, and an anonymous impl's value is its method's closure's |
+| `Call` | The callee exists and gets as many arguments as its parameters and effects; the call has no error edge if the callee cannot fail, and one (of the errors' type) if it can, where its errors are known without the instance. A `scope` call with none is not isolated, and its `Trapped` does not count |
+| `TargetDecided` | For a target, no `if const` condition on the target is left; as built, one is only a branch's condition |
+| `Concrete` | On an instance, no type holds a `Param` or an `Assoc` |
+
+It checks what is certain on the body of a generic function and guesses nothing: types that
+hold an associated type are not compared, and a call whose errors depend on a type parameter
+may or may not have an error edge. MIR has one storage marker, `StorageDead`, so there is no
+pair to check. It does not check that unwinding from inside cleanup code goes on down the chain.
+
+Where it runs:
+- in a debug build, on every body the `mir` and `mir_for` queries give (so in every test of
+  every crate, and in `moddil` built for debugging): a violation panics, with the body's text.
+  Over the conformance suite that is about two seconds of processor time in all, for 91 000
+  bodies, beside the twenty or more that building the MIR takes;
+- in the conformance runner, in any build: `validate_all` on each file's own functions, tests
+  and closures, as built and for this machine and WASM, a violation failing the file;
+- on the prelude, by this crate's tests (`the_prelude_s_mir_is_valid`).
+
+`mir_of_sound_body`, which builds a body in a program that has errors elsewhere, is not
+validated.
 
 ## Shape
 

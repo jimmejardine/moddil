@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
 
 use moddil_project::Project;
 use moddil_sema::{Database, Program};
+use moddil_syntax::target::Target;
 use moddil_syntax::{Runner, SyntaxKind, line_col};
 
 /// The edition the suite currently tests.
@@ -105,6 +106,24 @@ impl Checked {
         let program = Program::of_project(&db, project);
         moddil_interp::diagnostics(&db, program);
         Checked { db, program }
+    }
+}
+
+impl Checked {
+    /// The report of each body of the program's own functions, tests and closures that is not
+    /// valid MIR ([`moddil_mir::validate`]), as built and as compiled for this machine and for
+    /// WASM: none, unless the compiler is wrong. (A program with errors has no MIR.)
+    fn invalid_mir(&self) -> Vec<String> {
+        let owners = moddil_sema::reported_owners(&self.db, self.program);
+        let mut found = Vec::new();
+        for target in [Target::host(), Target::WASM] {
+            for report in moddil_mir::validate_all(&self.db, &owners, target) {
+                if !found.contains(&report) {
+                    found.push(report);
+                }
+            }
+        }
+        found
     }
 }
 
@@ -942,6 +961,12 @@ fn run_test(repo: &Path, t: &Path, implementations: &[&dyn Implementation]) -> T
         Ok(project) if compiled => Some(Checked::new(project)),
         _ => None,
     };
+    // Whatever it expects of running, its MIR is valid.
+    if let Some(checked) = &checked {
+        for report in checked.invalid_mir() {
+            r.failures.push(format!("{rel}: {report}"));
+        }
+    }
     let outcomes: Vec<Option<Outcome>> = std::thread::scope(|s| {
         let running: Vec<_> = implementations
             .iter()

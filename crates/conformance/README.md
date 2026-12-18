@@ -18,6 +18,9 @@ The markers and how they bind are in the [suite's README](../../conformance/READ
   also give what its `(in parallel, …)` lists (`item.test.value.2`). The native backend runs
   only the files whose code it compiles so far; `MODDIL_NATIVE_WHY=1` prints, for each file it
   skips, what it does not compile yet.
+- Validates the MIR of each file's own functions, tests and closures
+  ([`moddil-mir`'s validator](../mir/README.md#the-validator)), as built and as compiled for
+  this machine and for WASM: a body that breaks a rule fails the file, named with the rule.
 - `tests/stress.rs`, the runtimes' stress suite: random trees of tasks (nested scopes, spawns,
   joins, channels, `yield_now`, `Rc`s shared across tasks, isolated scopes a task traps in) whose
   value is fixed whatever order the tasks run in, each run under many seeds of the deterministic

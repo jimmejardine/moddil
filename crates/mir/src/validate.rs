@@ -1,0 +1,950 @@
+//! The MIR validator: the invariants of a [`Body`] that its consumers (the ownership checks, the
+//! interpreter, the back ends) rely on, checked in one place.
+//!
+//! [`validate`] reports every [`Violation`] of a body, each a [`Rule`] and where it is broken. It
+//! reads a body as data and never panics on a broken one, so it is also what to run on a body
+//! a new pass produced. On the body of a generic function, whose types name its type
+//! parameters, it checks what is certain and guesses nothing: whether a call of `T`'s method
+//! can fail, or whether a `T::Output` is the `int` assigned to it, is known once `T` is.
+//!
+//! In a debug build every body the [`crate::mir`] and [`crate::mir_for`] queries give is
+//! validated, and a violation panics there, naming the body and showing it. The conformance
+//! runner validates every body of each file's program ([`validate_all`]) in any build.
+//!
+//! What it does not check: that unwinding from inside cleanup code goes on down the chain and
+//! never back (the cleanup of the scope node at a cleanup block's statement); the values a
+//! body computes; and what the ownership checks are for.
+
+use std::fmt;
+
+use moddil_sema::{Db, Effects, Item, ItemTree, Owner, Program, Ty};
+
+use crate::{
+    AggregateKind, BinOp, BlockId, Body, Const, Local, Operand, Place, Projection, Rvalue,
+    Statement, Terminator,
+};
+
+/// How far a body has come, which decides what it may still hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    /// As [`crate::mir`] builds it: its `if const` conditions on the target are undecided
+    /// ([`Const::Target`]), and its types may name its type parameters.
+    Built,
+    /// As [`crate::mir_for`] gives it to a runner: no [`Const::Target`] is left. The blocks of
+    /// a branch not taken are still there, emptied.
+    ForTarget,
+    /// An instance (roadmap P116), which no query builds yet: a body for a target whose types
+    /// are concrete, so no type in it is or holds a `Param` or an `Assoc`.
+    Instance,
+}
+
+/// An invariant of a body.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Rule {
+    /// The body has an entry block, a return local and a local for each argument.
+    Shape,
+    /// A block named by a terminator or by the cleanup table exists.
+    BlockInRange,
+    /// A local named by a place, a statement, `late` or `escape` exists.
+    LocalInRange,
+    /// A block has a source range and a scope node for each of its statements.
+    ParallelLengths,
+    /// A scope node (of a statement or a terminator) has an entry in the cleanup table, which
+    /// has one for node 0 at least.
+    NodeInRange,
+    /// A string literal's or a target condition's index is in the body's table.
+    ConstInRange,
+    /// The cleanup table names cleanup blocks only.
+    CleanupTable,
+    /// An edge stays on its side: no block that is not cleanup code goes to a cleanup block
+    /// (unwinding alone reaches one), and no cleanup block goes back to the others.
+    CleanupEdge,
+    /// `resume` ends cleanup code only; cleanup code returns only in a body with an escape
+    /// slot, and never fails or escapes.
+    CleanupEnd,
+    /// The locals of `cleanup_locals` are locals after the arguments, used by cleanup code only.
+    CleanupLocal,
+    /// Every block is reached from the entry or from the cleanup table ([`Phase::Built`]).
+    Reachable,
+    /// No type is or holds `Ty::Error`, an inference variable, a unit of measure or an opaque
+    /// result type: a local's, or one a statement or a callee names. (A trait's method's
+    /// `impl Trait` result stays, as an associated type does, while its `Self` is not known:
+    /// `type.impl.ret.3`.)
+    Type,
+    /// Each projection of a place applies to the type before it: a field that exists, a
+    /// variant that exists, a borrow or pointer dereferenced, an array or slice indexed by an
+    /// `int` local.
+    PlaceType,
+    /// A statement's or terminator's operands have the types it needs: a `bool` condition, an
+    /// `int` index, an aggregate's fields, a value of the type of the place it is assigned to.
+    /// The types are the same but for what MIR leaves to its runners: a refined type is its
+    /// base, an error moves between an error set and its members, a borrow is given as a raw
+    /// pointer, and an anonymous impl's value is its method's closure's captures.
+    OperandType,
+    /// A call names a function that exists, with as many arguments as its parameters and
+    /// effects, and has an error edge exactly when the function can fail, where its errors are
+    /// known without the instance: none for one that cannot, one of the errors' type for one
+    /// that can. (A `scope` not marked is not isolated, the checker found, and cannot fail
+    /// with `Trapped`: `task.isolate.1`.)
+    Call,
+    /// No `if const` condition on the target is left ([`Phase::ForTarget`] and later), and
+    /// before that one is only the condition of a branch.
+    TargetDecided,
+    /// No type is or holds a type parameter or an unresolved associated type
+    /// ([`Phase::Instance`]).
+    Concrete,
+}
+
+/// A broken invariant of a body.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Violation {
+    /// The rule broken.
+    pub rule: Rule,
+    /// The block it is broken in, if it is in one.
+    pub block: Option<BlockId>,
+    /// The statement of the block, by its index; `None` for the terminator, or the block
+    /// itself.
+    pub statement: Option<usize>,
+    /// What is wrong.
+    pub detail: String,
+}
+
+impl fmt::Display for Violation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match (self.block, self.statement) {
+            (Some(b), Some(s)) => write!(f, "{b:?}[{s}]: ")?,
+            (Some(b), None) => write!(f, "{b:?}: ")?,
+            _ => {}
+        }
+        write!(f, "{} ({:?})", self.detail, self.rule)
+    }
+}
+
+/// Checks `body`, of `program`, against the invariants of `phase`: every violation, in the
+/// order of its blocks, or `Ok` if there is none.
+pub fn validate(
+    db: &dyn Db,
+    program: Program,
+    body: &Body,
+    phase: Phase,
+) -> Result<(), Vec<Violation>> {
+    let mut v = Validator {
+        items: moddil_sema::item_tree(db, program),
+        fx: moddil_sema::effects(db, program),
+        body,
+        phase,
+        at: (None, None),
+        cleanup: false,
+        found: Vec::new(),
+    };
+    v.body();
+    if v.found.is_empty() {
+        Ok(())
+    } else {
+        Err(v.found)
+    }
+}
+
+/// The violations of `body`, one a line under its name, for a panic or a test's failure.
+pub fn report(body: &Body, violations: &[Violation]) -> String {
+    let mut s = format!("MIR of `{}` is not valid:", body.name);
+    for v in violations {
+        s.push_str(&format!("\n  {v}"));
+    }
+    s
+}
+
+/// In a debug build: panics if `body` is not valid for `phase`.
+pub(crate) fn debug_validate(db: &dyn Db, program: Program, body: &Body, phase: Phase) {
+    if cfg!(debug_assertions)
+        && let Err(found) = validate(db, program, body, phase)
+    {
+        panic!("{}\n{body:?}", report(body, &found));
+    }
+}
+
+/// Validates the body of each of `owners` and of their closures, as built ([`Phase::Built`])
+/// and as compiled for `target` ([`Phase::ForTarget`]): the [`report`] of each that is not
+/// valid. An owner with no MIR (its file has errors) is passed over. (In a debug build the
+/// queries that give the bodies have validated them already, and panicked with the report.)
+pub fn validate_all<'db>(
+    db: &'db dyn Db,
+    owners: &[Owner<'db>],
+    target: moddil_syntax::target::Target,
+) -> Vec<String> {
+    let mut reports = Vec::new();
+    for &owner in owners {
+        let program = owner.program(db);
+        let hir = &moddil_sema::body(db, owner).body;
+        let closures = hir.exprs.iter().filter_map(|(e, x)| match x.kind {
+            // A closure, or a `const { }` block, which is built as one.
+            moddil_sema::hir::ExprKind::Closure { .. }
+            | moddil_sema::hir::ExprKind::ConstBlock(_) => Some(Owner::new(
+                db,
+                program,
+                Item::closure(owner.item(db), e.into_raw().into_u32()),
+            )),
+            _ => None,
+        });
+        for o in std::iter::once(owner).chain(closures) {
+            let mut found = Vec::new();
+            let Some(built) = crate::mir(db, o) else {
+                continue;
+            };
+            if let Err(vs) = validate(db, program, built, Phase::Built) {
+                found = vs;
+            }
+            if let Some(decided) = crate::mir_for(db, o, target)
+                && let Err(vs) = validate(db, program, decided, Phase::ForTarget)
+            {
+                let more: Vec<Violation> = vs.into_iter().filter(|v| !found.contains(v)).collect();
+                found.extend(more);
+            }
+            if !found.is_empty() {
+                reports.push(report(built, &found));
+            }
+        }
+    }
+    reports
+}
+
+/// `t` with each refined type in it as its base.
+fn plain(items: &ItemTree, t: &Ty) -> Ty {
+    let mut t = t.clone();
+    while matches!(t, Ty::Refined(..)) {
+        t = items.base(&t);
+    }
+    t.map(&mut |x| plain(items, x))
+}
+
+struct Validator<'a> {
+    items: &'a ItemTree,
+    fx: &'a Effects,
+    body: &'a Body,
+    phase: Phase,
+    /// The block and statement being checked.
+    at: (Option<BlockId>, Option<usize>),
+    /// Whether that block is cleanup code.
+    cleanup: bool,
+    found: Vec<Violation>,
+}
+
+impl Validator<'_> {
+    fn fail(&mut self, rule: Rule, detail: impl Into<String>) {
+        self.found.push(Violation {
+            rule,
+            block: self.at.0,
+            statement: self.at.1,
+            detail: detail.into(),
+        });
+    }
+
+    fn body(&mut self) {
+        let body = self.body;
+        if body.blocks.is_empty() {
+            self.fail(Rule::Shape, "no entry block");
+        }
+        if body.locals.len() <= body.arg_count {
+            self.fail(
+                Rule::Shape,
+                format!(
+                    "{} arguments, but {} locals with the return value",
+                    body.arg_count,
+                    body.locals.len()
+                ),
+            );
+        }
+        let cl = &body.cleanup_locals;
+        if !cl.is_empty() && (cl.start <= body.arg_count || cl.end > body.locals.len()) {
+            self.fail(
+                Rule::CleanupLocal,
+                format!(
+                    "the cleanup locals are {cl:?}, of {} locals with {} arguments",
+                    body.locals.len(),
+                    body.arg_count
+                ),
+            );
+        }
+        for (i, l) in body.locals.iter().enumerate() {
+            self.ty(&l.ty, &format!("_{i}"));
+        }
+        for &(l, _) in &body.late {
+            self.local(l);
+            if l.index() <= body.arg_count {
+                self.fail(
+                    Rule::Shape,
+                    format!("{l:?}, declared without a value, is not a `let`'s local"),
+                );
+            }
+        }
+        if let Some(slot) = body.escape {
+            self.local(slot);
+        }
+        self.cleanup_table();
+        for (b, block) in body.blocks.iter().enumerate() {
+            self.at = (Some(BlockId(b as u32)), None);
+            self.cleanup = block.cleanup;
+            let n = block.statements.len();
+            if block.spans.len() != n || block.nodes.len() != n {
+                self.fail(
+                    Rule::ParallelLengths,
+                    format!(
+                        "{n} statements, {} spans, {} scope nodes",
+                        block.spans.len(),
+                        block.nodes.len()
+                    ),
+                );
+            }
+            for (k, s) in block.statements.iter().enumerate() {
+                self.at.1 = Some(k);
+                if let Some(&node) = block.nodes.get(k) {
+                    self.node(node);
+                }
+                self.statement(s);
+            }
+            self.at.1 = None;
+            self.node(block.terminator_node);
+            self.terminator(&block.terminator);
+        }
+        self.at = (None, None);
+        if self.phase == Phase::Built {
+            self.reachable();
+        }
+    }
+
+    /// The cleanup table: an entry for node 0 at least, each a cleanup block.
+    fn cleanup_table(&mut self) {
+        let body = self.body;
+        if body.cleanups.is_empty() {
+            self.fail(
+                Rule::NodeInRange,
+                "the cleanup table has no entry for node 0",
+            );
+        }
+        for (n, &c) in body.cleanups.iter().enumerate() {
+            match body.blocks.get(c.index()) {
+                None => self.fail(
+                    Rule::BlockInRange,
+                    format!(
+                        "node {n}'s cleanup is {c:?}, of {} blocks",
+                        body.blocks.len()
+                    ),
+                ),
+                Some(block) if !block.cleanup => self.fail(
+                    Rule::CleanupTable,
+                    format!("node {n}'s cleanup, {c:?}, is not a cleanup block"),
+                ),
+                Some(_) => {}
+            }
+        }
+    }
+
+    /// Every block is reached from the entry or the cleanup table.
+    fn reachable(&mut self) {
+        let body = self.body;
+        let mut seen = vec![false; body.blocks.len()];
+        let mut todo: Vec<BlockId> = vec![BlockId(0)];
+        todo.extend(body.cleanups.iter().copied());
+        while let Some(b) = todo.pop() {
+            match seen.get_mut(b.index()) {
+                Some(s) if !*s => *s = true,
+                _ => continue,
+            }
+            todo.extend(body.blocks[b.index()].terminator.successors());
+        }
+        for (b, s) in seen.iter().enumerate() {
+            if !s {
+                self.at = (Some(BlockId(b as u32)), None);
+                self.fail(Rule::Reachable, "nothing reaches the block");
+            }
+        }
+        self.at = (None, None);
+    }
+
+    fn node(&mut self, node: u32) {
+        // An empty table is reported once.
+        let n = self.body.cleanups.len();
+        if node as usize >= n && n > 0 {
+            self.fail(
+                Rule::NodeInRange,
+                format!("scope node {node}, of {n} in the cleanup table"),
+            );
+        }
+    }
+
+    /// `l` exists, and is one the block may use.
+    fn local(&mut self, l: Local) -> bool {
+        let n = self.body.locals.len();
+        if l.index() >= n {
+            self.fail(Rule::LocalInRange, format!("{l:?}, of {n} locals"));
+            return false;
+        }
+        if self.at.0.is_some() && !self.cleanup && self.body.cleanup_locals.contains(&l.index()) {
+            self.fail(
+                Rule::CleanupLocal,
+                format!("{l:?} is a cleanup local, used outside cleanup code"),
+            );
+        }
+        true
+    }
+
+    fn block(&mut self, b: BlockId) {
+        let Some(to) = self.body.blocks.get(b.index()) else {
+            let n = self.body.blocks.len();
+            self.fail(Rule::BlockInRange, format!("{b:?}, of {n} blocks"));
+            return;
+        };
+        if to.cleanup != self.cleanup {
+            let (from, into) = if self.cleanup {
+                ("cleanup code", "a block that is not")
+            } else {
+                ("a block that is not cleanup code", "a cleanup block")
+            };
+            self.fail(Rule::CleanupEdge, format!("{from} goes to {b:?}, {into}"));
+        }
+    }
+
+    /// A type the body names: one MIR may hold at this phase.
+    fn ty(&mut self, t: &Ty, of: &str) {
+        let items = self.items;
+        let instance = self.phase == Phase::Instance;
+        let bad = |x: &Ty| match x {
+            Ty::Error => Some("an error type"),
+            Ty::Infer(_) => Some("an inference variable"),
+            // A trait's method's `impl Trait` result is the impl's for its `Self`, once that
+            // is known (`type.impl.ret.3`): as an associated type, it stays until then.
+            Ty::Opaque(o)
+                if !instance
+                    && o.args.iter().any(Ty::has_param)
+                    && items.fns.get(o.func as usize).is_some_and(|f| {
+                        matches!(f.container, moddil_sema::Container::Trait(_))
+                    }) =>
+            {
+                None
+            }
+            Ty::Opaque(_) => Some("an opaque result type"),
+            Ty::Quantity(..) | Ty::Units(_) => Some("a unit"),
+            _ => None,
+        };
+        // `any` stops at the first; find which it was.
+        let found = std::cell::Cell::new(None);
+        t.any(&|x| {
+            found.set(bad(x));
+            found.get().is_some()
+        });
+        if let Some(what) = found.get() {
+            self.fail(Rule::Type, format!("the type of {of}, `{t:?}`, has {what}"));
+        }
+        if self.phase == Phase::Instance && t.has_param() {
+            self.fail(
+                Rule::Concrete,
+                format!("the type of {of}, `{t:?}`, is not concrete"),
+            );
+        }
+    }
+
+    /// The type of `place`, if every projection applies to what is before it; reports the first
+    /// that does not.
+    fn place(&mut self, place: &Place) -> Option<Ty> {
+        if !self.local(place.local) {
+            return None;
+        }
+        let mut ty = self.body.locals[place.local.index()].ty.clone();
+        let mut variant = 0;
+        for (k, proj) in place.projection.iter().enumerate() {
+            match proj {
+                Projection::Index(i) => self.index(*i),
+                Projection::Subslice(a, b) => {
+                    self.index(*a);
+                    self.index(*b);
+                }
+                _ => {}
+            }
+            match Body::project(self.items, &ty, &mut variant, proj) {
+                Some(t) => ty = t,
+                None => {
+                    self.fail(
+                        Rule::PlaceType,
+                        format!(
+                            "in `{place:?}`, projection {k} ({proj:?}) does not apply to `{ty:?}`"
+                        ),
+                    );
+                    return None;
+                }
+            }
+        }
+        Some(ty)
+    }
+
+    /// A local used as an index: an `int`.
+    fn index(&mut self, i: Local) {
+        if self.local(i) {
+            let t = &self.body.locals[i.index()].ty;
+            if *t != Ty::Int {
+                self.fail(
+                    Rule::PlaceType,
+                    format!("the index {i:?} is a `{t:?}`, not an `int`"),
+                );
+            }
+        }
+    }
+
+    /// The type of `op`, if its place has one.
+    fn operand(&mut self, op: &Operand) -> Option<Ty> {
+        match op {
+            Operand::Copy(p) | Operand::Move(p) => self.place(p),
+            Operand::Const(c) => Some(match *c {
+                Const::Int(_) => Ty::Int,
+                Const::Num(n, _) => Ty::Num(n),
+                Const::Bool(_) => Ty::Bool,
+                Const::Unit => Ty::Unit,
+                Const::Char(_) => Ty::Char,
+                Const::Str(i) => {
+                    let n = self.body.strs.len();
+                    if i as usize >= n {
+                        self.fail(Rule::ConstInRange, format!("str{i}, of {n} strings"));
+                    }
+                    Ty::reference(false, Ty::Str)
+                }
+                Const::Target(i) => {
+                    let n = self.body.targets.len();
+                    if i as usize >= n {
+                        self.fail(Rule::ConstInRange, format!("target{i}, of {n} conditions"));
+                    }
+                    self.fail(
+                        Rule::TargetDecided,
+                        if self.phase == Phase::Built {
+                            format!("target{i} is not the condition of a branch")
+                        } else {
+                            format!("target{i} is undecided")
+                        },
+                    );
+                    Ty::Bool
+                }
+            }),
+        }
+    }
+
+    /// `op` is a `want`, as far as its type is known.
+    fn expect(&mut self, op: &Operand, want: &Ty, what: &str) {
+        if let Some(t) = self.operand(op) {
+            self.same(&t, want, what);
+        }
+    }
+
+    /// A value of type `got` is used where a `want` is: the same type, as far as that is
+    /// decided on a body whose types name type parameters.
+    fn same(&mut self, got: &Ty, want: &Ty, what: &str) {
+        if !self.fits(got, want) {
+            self.fail(
+                Rule::OperandType,
+                format!("{what} is a `{got:?}`, not a `{want:?}`"),
+            );
+        }
+    }
+
+    fn fits(&self, got: &Ty, want: &Ty) -> bool {
+        if got == want {
+            return true;
+        }
+        // An associated type (or a trait's method's opaque result) may be written out on one
+        // side and resolved on the other; a value of `!` is never made; a bad type is
+        // reported as one.
+        let open = |t: &Ty| {
+            t.any(&|x| {
+                matches!(
+                    x,
+                    Ty::Assoc(_) | Ty::Error | Ty::Infer(_) | Ty::Opaque(_) | Ty::Never
+                )
+            })
+        };
+        if open(got) || open(want) {
+            return true;
+        }
+        // A refined value is its base's (`refine.base.1`).
+        let (got, want) = (plain(self.items, got), plain(self.items, want));
+        if got == want {
+            return true;
+        }
+        match (&got, &want) {
+            // A borrow is given as a raw pointer (`type.ptr.1`).
+            (Ty::Ref(_, a), Ty::Ptr(_, b)) | (Ty::Ptr(true, a), Ty::Ptr(false, b)) => a == b,
+            // An error moves between an error set and a set or a type of its members, as a
+            // `try` block or a caller sees it.
+            (Ty::Errors(_), _) | (_, Ty::Errors(_)) => {
+                let want = want.members();
+                got.members().iter().any(|m| want.contains(m))
+            }
+            // An anonymous impl's value is its captures, which each method's closure has
+            // (`expr.anon-impl.2`).
+            (Ty::Closure(_), Ty::Anon(a)) => a.methods.iter().any(|(_, c)| *c == got),
+            (Ty::Unit, Ty::Anon(a)) => a.methods.is_empty(),
+            _ => false,
+        }
+    }
+
+    fn statement(&mut self, s: &Statement) {
+        match s {
+            Statement::Assign(place, rvalue) => {
+                let dest = self.place(place);
+                self.rvalue(rvalue, dest.as_ref());
+            }
+            Statement::Assert { cond, parts, .. } => {
+                self.expect(cond, &Ty::Bool, "an assert's condition");
+                for p in parts {
+                    self.place(&p.value);
+                    if self.local(p.evaluated) {
+                        let t = self.body.locals[p.evaluated.index()].ty.clone();
+                        self.same(&t, &Ty::Bool, "whether an assert's part was evaluated");
+                    }
+                }
+            }
+            Statement::Read(p) | Statement::Destructure(p) => {
+                self.place(p);
+            }
+            Statement::Suppressed(o) | Statement::Observe { value: o, .. } => {
+                self.operand(o);
+            }
+            Statement::Trace { note, .. } => {
+                if let Some(n) = note {
+                    self.expect(n, &Ty::reference(false, Ty::Str), "a trace's note");
+                }
+            }
+            Statement::StorageDead(l) => {
+                self.local(*l);
+            }
+            Statement::AllocTaint { place, from, .. } => {
+                self.place(place);
+                self.local(*from);
+            }
+        }
+    }
+
+    /// `rvalue`, assigned to a place of type `dest` (if that is known).
+    fn rvalue(&mut self, rvalue: &Rvalue, dest: Option<&Ty>) {
+        // What the rvalue gives, where its operands say.
+        let gives: Option<Ty> = match rvalue {
+            Rvalue::Use(a) | Rvalue::Unary(_, a) => self.operand(a),
+            Rvalue::Binary(op, a, b) => {
+                let (ta, tb) = (self.operand(a), self.operand(b));
+                let shift = matches!(op, BinOp::Shl | BinOp::Shr);
+                if let (Some(ta), Some(tb), false) = (&ta, &tb, shift) {
+                    self.same(tb, ta, "a binary operation's right operand");
+                }
+                match op {
+                    BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                        Some(Ty::Bool)
+                    }
+                    _ => ta,
+                }
+            }
+            Rvalue::Overflows(_, a, b) => {
+                self.operand(a);
+                self.operand(b);
+                Some(Ty::Bool)
+            }
+            Rvalue::NegOverflows(a) => {
+                self.operand(a);
+                Some(Ty::Bool)
+            }
+            Rvalue::Aggregate(kind, ops) => self.aggregate(kind, ops, dest),
+            Rvalue::Discriminant(p) | Rvalue::Len(p) => {
+                self.place(p);
+                Some(Ty::Int)
+            }
+            Rvalue::ErrorIs(p, adt) => {
+                self.place(p);
+                let n = self.items.adts.len();
+                if *adt as usize >= n {
+                    self.fail(
+                        Rule::OperandType,
+                        format!("`error_is` of #{adt}, of {n} structs and enums"),
+                    );
+                }
+                Some(Ty::Bool)
+            }
+            Rvalue::Holds(p) => {
+                self.place(p);
+                Some(Ty::Bool)
+            }
+            Rvalue::Ref(mutable, p) => self.place(p).map(|t| Ty::reference(*mutable, t)),
+            Rvalue::Unsize(a, t) => {
+                self.operand(a);
+                self.ty(t, "an `Unsize`");
+                None
+            }
+            Rvalue::Widen(a, t) => {
+                self.operand(a);
+                self.ty(t, "a `Widen`");
+                Some(t.clone())
+            }
+            Rvalue::Repeat(a, n) => {
+                self.ty(n, "a repeated array's length");
+                self.operand(a).map(|t| Ty::array(t, n.clone()))
+            }
+            Rvalue::ConstArg(t) => {
+                self.ty(t, "a const argument");
+                None
+            }
+            Rvalue::InBounds(i, p) => {
+                self.expect(i, &Ty::Int, "an index");
+                self.place(p);
+                Some(Ty::Bool)
+            }
+            Rvalue::SpanOk(a, b, p) => {
+                self.expect(a, &Ty::Int, "a span's start");
+                self.expect(b, &Ty::Int, "a span's end");
+                self.place(p);
+                Some(Ty::Bool)
+            }
+            Rvalue::StaticRef(callee) => {
+                self.callee(callee);
+                None
+            }
+            Rvalue::StaticBlock(_) => None,
+            Rvalue::FnPtr(f) => {
+                let n = self.items.fns.len();
+                if *f as usize >= n {
+                    self.fail(Rule::Call, format!("`fn_ptr` of #{f}, of {n} functions"));
+                }
+                None
+            }
+        };
+        if let (Some(gives), Some(dest)) = (gives, dest) {
+            self.same(&gives, dest, "the value assigned");
+        }
+    }
+
+    /// An aggregate's fields against what it builds; its type, where the fields give it.
+    fn aggregate(
+        &mut self,
+        kind: &AggregateKind,
+        ops: &[Operand],
+        dest: Option<&Ty>,
+    ) -> Option<Ty> {
+        let tys: Vec<Option<Ty>> = ops.iter().map(|o| self.operand(o)).collect();
+        match kind {
+            AggregateKind::Tuple => {
+                let tys: Option<Vec<Ty>> = tys.into_iter().collect();
+                tys.map(Ty::tuple)
+            }
+            AggregateKind::Array => {
+                if let Some(Ty::Array(elem, _)) = dest {
+                    for t in tys.iter().flatten() {
+                        self.same(t, elem, "an array's element");
+                    }
+                }
+                None
+            }
+            AggregateKind::Adt { adt, variant, .. } => {
+                let Some(def) = self.items.adts.get(*adt as usize) else {
+                    let n = self.items.adts.len();
+                    self.fail(
+                        Rule::OperandType,
+                        format!("an aggregate of #{adt}, of {n} structs and enums"),
+                    );
+                    return None;
+                };
+                let Some(v) = def.variants.get(*variant as usize) else {
+                    self.fail(
+                        Rule::OperandType,
+                        format!("variant {variant} of `{}`, which has no such", def.name),
+                    );
+                    return None;
+                };
+                if v.fields.len() != ops.len() {
+                    self.fail(
+                        Rule::OperandType,
+                        format!(
+                            "{} values for the {} fields of `{}`",
+                            ops.len(),
+                            v.fields.len(),
+                            def.name
+                        ),
+                    );
+                    return None;
+                }
+                let dest = self.items.base(dest?);
+                if matches!(dest, Ty::Assoc(_) | Ty::Never) {
+                    return None;
+                }
+                if dest.adt() != Some(*adt) {
+                    self.fail(
+                        Rule::OperandType,
+                        format!("a `{}` is built into a `{dest:?}`", def.name),
+                    );
+                    return None;
+                }
+                let fields = self.items.field_types(&dest, *variant);
+                for (t, f) in tys.iter().zip(&fields) {
+                    if let Some(t) = t {
+                        self.same(t, f, "a field's value");
+                    }
+                }
+                None
+            }
+            AggregateKind::Closure(t) => {
+                self.ty(t, "a closure");
+                Some(t.clone())
+            }
+        }
+    }
+
+    /// A callee: a function that exists, its type arguments types MIR may hold.
+    fn callee(&mut self, callee: &moddil_sema::Callee) -> bool {
+        let n = self.items.fns.len();
+        if callee.func() as usize >= n {
+            self.fail(
+                Rule::Call,
+                format!("a call of #{}, of {n} functions", callee.func()),
+            );
+            return false;
+        }
+        for t in callee.args() {
+            self.ty(t, "a callee's type argument");
+        }
+        true
+    }
+
+    fn terminator(&mut self, t: &Terminator) {
+        match t {
+            Terminator::Goto(b) => self.block(*b),
+            Terminator::SwitchBool { cond, then, else_ } => {
+                match cond {
+                    // An `if const` on the target, until it is decided.
+                    Operand::Const(Const::Target(i)) if self.phase == Phase::Built => {
+                        let n = self.body.targets.len();
+                        if *i as usize >= n {
+                            self.fail(Rule::ConstInRange, format!("target{i}, of {n} conditions"));
+                        }
+                    }
+                    _ => self.expect(cond, &Ty::Bool, "a branch's condition"),
+                }
+                self.block(*then);
+                self.block(*else_);
+            }
+            Terminator::Call {
+                callee,
+                name,
+                args,
+                dest,
+                target,
+                on_error,
+                ..
+            } => {
+                for a in args {
+                    self.operand(a);
+                }
+                self.place(dest);
+                self.block(*target);
+                let error = on_error.as_ref().map(|(p, b)| {
+                    self.block(*b);
+                    self.place(p)
+                });
+                if self.callee(callee) {
+                    self.call(callee, name, args.len(), error);
+                }
+            }
+            Terminator::Fail(e) => {
+                self.operand(e);
+                if self.cleanup {
+                    self.fail(Rule::CleanupEnd, "cleanup code fails");
+                }
+            }
+            Terminator::Trap(..) | Terminator::Unreachable => {}
+            Terminator::Drop { place, target, .. } => {
+                self.place(place);
+                self.block(*target);
+            }
+            Terminator::Return => {
+                if self.cleanup && self.body.escape.is_none() {
+                    self.fail(
+                        Rule::CleanupEnd,
+                        "cleanup code returns, in a body with no escape slot",
+                    );
+                }
+            }
+            Terminator::Resume => {
+                if !self.cleanup {
+                    self.fail(Rule::CleanupEnd, "`resume` outside cleanup code");
+                }
+            }
+            Terminator::Escape { slot, value } => {
+                self.place(slot);
+                self.operand(value);
+                if self.cleanup {
+                    self.fail(Rule::CleanupEnd, "cleanup code escapes");
+                }
+            }
+        }
+    }
+
+    /// A call of `callee` (which exists) with `args` arguments and, if it has an error edge,
+    /// the type of where its error goes.
+    fn call(
+        &mut self,
+        callee: &moddil_sema::Callee,
+        name: &str,
+        args: usize,
+        error: Option<Option<Ty>>,
+    ) {
+        let f = callee.func() as usize;
+        let sig = &self.items.fns[f];
+        let Some(fx) = self.fx.fns.get(f) else {
+            return;
+        };
+        let want = sig.params.len() + fx.needs.len();
+        if args != want {
+            self.fail(
+                Rule::Call,
+                format!(
+                    "`{name}` is given {args} arguments, and takes {} with {} effects",
+                    sig.params.len(),
+                    fx.needs.len()
+                ),
+            );
+        }
+        // The errors the function can fail with, if they are known without the instance:
+        // `T`'s method's are known once `T` is.
+        let mut fails = fx.fails.subst(callee.args());
+        if fails.any(&|t| matches!(t, Ty::Assoc(_))) {
+            fails = moddil_sema::Solver::new(self.items, &[]).deep(&fails);
+        }
+        if fails == Ty::Never {
+            if error.is_some() {
+                self.fail(
+                    Rule::Call,
+                    format!("`{name}` cannot fail, and its call has an error edge"),
+                );
+            }
+            return;
+        }
+        if fails.has_param() {
+            return;
+        }
+        match error {
+            None => {
+                // Only an isolated scope's call can fail with `Trapped` (`task.isolate.1`),
+                // and whether one is isolated is the checker's to say.
+                let mut left = fails.members();
+                if self.items.prelude_fn("scope") == Some(callee.func()) {
+                    let trapped = self.items.lang(moddil_sema::Lang::Trapped);
+                    left.retain(|m| m.adt().is_none() || m.adt() != trapped);
+                }
+                if !left.is_empty() {
+                    self.fail(
+                        Rule::Call,
+                        format!(
+                            "`{name}` can fail with `{fails:?}`, and its call has no error edge"
+                        ),
+                    );
+                }
+            }
+            Some(Some(t)) => self.same(&t, &fails, "where a call's error goes"),
+            Some(None) => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

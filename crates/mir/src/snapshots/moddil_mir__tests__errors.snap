@@ -1,6 +1,5 @@
 ---
 source: crates/mir/src/tests.rs
-assertion_line: 317
 expression: "dump(\"struct E { n: int }\\n\\\n         fn check(n: int) -> int with fail(E) { if n > 9 { fail(E { n }); } n }\\n\\\n         fn twice(n: int) -> int with fail(E) { errdefer { assert(true); } check(n)? * 2 }\\n\\\n         fn safe(n: int) -> int { try { check(n)? } catch { E(e) => e.n } }\")"
 ---
 fn check(_1: int) -> int {
@@ -30,6 +29,12 @@ fn check(_1: int) -> int {
         StorageDead(_1);
         return;
     }
+
+    bb3 (cleanup): {
+        resume;
+    }
+
+    bb4 (cleanup): { goto -> bb3; }
 }
 
 fn twice(_1: int) -> int {
@@ -40,20 +45,28 @@ fn twice(_1: int) -> int {
     let _5: ();
     let _6: ();
     let _7: bool;
+    let _8: (); // in cleanup
+    let _9: (); // in cleanup
+    let _10: (); // in cleanup
+    let _11: (); // in cleanup
 
     bb0: {
+        // unwind -> bb8
         _2 = check(_1) -> bb1, error _3 -> bb2 @ 157..165;
     }
 
     bb1: {
+        // unwind -> bb8
         _7 = MulOverflows(_2, const 2);
         assert(!_7, overflow) @ 157..170;
         _0 = Mul(_2, const 2);
+        // unwind -> bb4
         StorageDead(_1);
         return;
     }
 
     bb2: {
+        // unwind -> bb8
         Trace(Pass);
         _4 = move _3;
         Trace(Enter);
@@ -64,9 +77,42 @@ fn twice(_1: int) -> int {
     }
 
     bb3: {
+        // unwind -> bb8
         Trace(Leave);
         StorageDead(_1);
         fail(move _4);
+    }
+
+    bb4 (cleanup): {
+        resume;
+    }
+
+    bb5 (cleanup): { goto -> bb4; }
+
+    bb6 (cleanup): {
+        Trace(Enter);
+        assert(const true, assertion failed) @ 141..153;
+        _9 = const ();
+        _8 = const ();
+        goto -> bb7;
+    }
+
+    bb7 (cleanup): {
+        Trace(Leave);
+        goto -> bb5;
+    }
+
+    bb8 (cleanup): {
+        Trace(Enter);
+        assert(const true, assertion failed) @ 141..153;
+        _11 = const ();
+        _10 = const ();
+        goto -> bb9;
+    }
+
+    bb9 (cleanup): {
+        Trace(Leave);
+        goto -> bb5;
     }
 }
 
@@ -79,6 +125,7 @@ fn safe(_1: int) -> int {
     let _6: ();
     let _7: ();
     let _8: E;
+    let _9: (); // in cleanup
 
     bb0: {
         _0 = check(_1) -> bb3, error _3 -> bb4 @ 204..212;
@@ -107,6 +154,7 @@ fn safe(_1: int) -> int {
     }
 
     bb5: {
+        // unwind -> bb10
         Trace(Clear);
         _0 = _5.0;
         _7 = __catch_end() -> bb6 @ 0..0;
@@ -115,4 +163,17 @@ fn safe(_1: int) -> int {
     bb6: {
         goto -> bb2;
     }
+
+    bb7 (cleanup): {
+        resume;
+    }
+
+    bb8 (cleanup): { goto -> bb7; }
+    bb9 (cleanup): { goto -> bb8; }
+
+    bb10 (cleanup): {
+        _9 = __catch_end() -> bb11 @ 0..0;
+    }
+
+    bb11 (cleanup): { goto -> bb9; }
 }

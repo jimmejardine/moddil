@@ -70,6 +70,12 @@ canonical AST ──► typed HIR ──► MIR (built) ──► MIR (analysed)
   ([`compiler.md`: The interpreter and differential testing](compiler.md#the-interpreter-and-differential-testing)).
 - **Lowered MIR** is per target: suspension, layouts and calling conventions are made concrete for
   native, JSPI, WASM stack switching or GPU.
+- **A validator checks each phase's invariants** between passes: ids in range, cleanup blocks
+  reached by unwinding alone, well-typed places and operands, no error or inference type, an
+  error edge exactly when the callee can fail, and, on an instance, no type parameter. It runs
+  in debug builds of the compiler and in the conformance runner. *Why:* every backend reads the
+  same MIR and assumes the same things of it, so a broken body is found where it is made, not
+  as a miscompile in one backend.
 
 ### Core shape
 

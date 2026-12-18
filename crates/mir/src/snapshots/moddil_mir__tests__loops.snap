@@ -70,4 +70,11 @@ fn f() -> int {
         _8 = const ();
         goto -> bb5;
     }
+
+    bb9 (cleanup): {
+        resume;
+    }
+
+    bb10 (cleanup): { goto -> bb9; }
+    bb11 (cleanup): { goto -> bb9; }
 }

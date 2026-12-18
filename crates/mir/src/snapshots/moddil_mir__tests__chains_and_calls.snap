@@ -23,6 +23,14 @@ fn within(_1: int, _2: int, _3: int) -> bool {
         _0 = Lt(_2, _3);
         goto -> bb1;
     }
+
+    bb3 (cleanup): {
+        resume;
+    }
+
+    bb4 (cleanup): { goto -> bb3; }
+    bb5 (cleanup): { goto -> bb4; }
+    bb6 (cleanup): { goto -> bb5; }
 }
 
 fn twice(_1: int) -> int {
@@ -36,6 +44,12 @@ fn twice(_1: int) -> int {
         StorageDead(_1);
         return;
     }
+
+    bb2 (cleanup): {
+        resume;
+    }
+
+    bb3 (cleanup): { goto -> bb2; }
 }
 
 fn add(_1: int, _2: int) -> int {
@@ -51,4 +65,11 @@ fn add(_1: int, _2: int) -> int {
         StorageDead(_1);
         return;
     }
+
+    bb1 (cleanup): {
+        resume;
+    }
+
+    bb2 (cleanup): { goto -> bb1; }
+    bb3 (cleanup): { goto -> bb2; }
 }

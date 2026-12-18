@@ -1,0 +1,394 @@
+//! Each rule of the validator, on a body the compiler built and a test then broke by hand.
+
+use moddil_sema::{Callee, Database, Item, Owner, Program, Src, Ty};
+use moddil_syntax::TextRange;
+use moddil_syntax::target::Target;
+
+use super::{Phase, Rule, validate};
+use crate::{
+    BlockId, Body, Const, Local, Operand, Place, Rvalue, Statement, Terminator, mir, mir_for,
+};
+
+/// What the bodies broken below are built from.
+const TEXT: &str = "struct P { x: int, y: bool }
+struct E {}
+fn add(a: int, b: int) -> int { a + b }
+fn risky(a: int) -> int with fail(E) { if a < 0 { fail(E {}); } a }
+fn calls(p: P) -> int { let n = add(p.x, 1); if p.y { n } else { 0 } }
+fn tries() -> int with fail(E) { risky(1)? }
+fn defers(a: int) -> int { defer { let k = add(a, 1); } a }
+fn id<T>(x: T) -> T { x }
+fn word() -> &str { \"hi\" }
+fn wide() -> int { if const target.arch == Arch::Wasm32 { 4 } else { 8 } }
+";
+
+/// The program of [`TEXT`], and its function `name`.
+fn function<'db>(db: &'db Database, name: &str) -> (Program, Owner<'db>) {
+    let program = crate::checked(db, TEXT);
+    let items = moddil_sema::item_tree(db, program);
+    let f = (items.fns.iter())
+        .position(|f| f.name == name && f.src == Src::File(0))
+        .expect("a function of the text");
+    (program, Owner::new(db, program, Item::Fn(f as u32)))
+}
+
+/// The rules the body of `name` breaks at `phase` once `brake` has changed it. As the compiler
+/// gives it, it breaks none.
+fn broken(name: &str, phase: Phase, brake: impl FnOnce(&mut Body)) -> Vec<Rule> {
+    let db = Database::default();
+    let (program, owner) = function(&db, name);
+    let built = match phase {
+        Phase::Built => mir(&db, owner),
+        Phase::ForTarget | Phase::Instance => mir_for(&db, owner, Target::host()),
+    };
+    let mut body = built.clone().expect("no errors");
+    assert_eq!(validate(&db, program, &body, phase), Ok(()));
+    brake(&mut body);
+    let mut rules: Vec<Rule> = validate(&db, program, &body, phase)
+        .err()
+        .unwrap_or_default()
+        .iter()
+        .map(|v| v.rule)
+        .collect();
+    rules.sort();
+    rules.dedup();
+    rules
+}
+
+/// Adds `s` at the end of the entry block.
+fn push(body: &mut Body, s: Statement) {
+    let entry = &mut body.blocks[0];
+    entry.statements.push(s);
+    entry.spans.push(TextRange::default());
+    entry.nodes.push(0);
+}
+
+/// The first call of `body`.
+fn call(body: &mut Body) -> &mut Terminator {
+    (body.blocks.iter_mut())
+        .map(|b| &mut b.terminator)
+        .find(|t| matches!(t, Terminator::Call { .. }))
+        .expect("a call")
+}
+
+/// `_0 = value`.
+fn returns(value: Const) -> Statement {
+    Statement::Assign(
+        Place::local(Local::RETURN),
+        Rvalue::Use(Operand::Const(value)),
+    )
+}
+
+#[test]
+fn a_body_has_a_local_for_each_argument() {
+    let rules = broken("calls", Phase::Built, |b| b.arg_count = b.locals.len());
+    assert_eq!(rules, [Rule::Shape]);
+    let rules = broken("calls", Phase::Built, |b| b.late.push((Local(1), false)));
+    assert_eq!(rules, [Rule::Shape]);
+}
+
+#[test]
+fn a_terminator_names_a_block_that_exists() {
+    let rules = broken("calls", Phase::ForTarget, |b| {
+        b.blocks[0].terminator = Terminator::Goto(BlockId(999));
+    });
+    assert_eq!(rules, [Rule::BlockInRange]);
+    let rules = broken("calls", Phase::ForTarget, |b| {
+        b.cleanups[1] = BlockId(999);
+    });
+    assert_eq!(rules, [Rule::BlockInRange]);
+}
+
+#[test]
+fn a_statement_names_a_local_that_exists() {
+    let rules = broken("calls", Phase::ForTarget, |b| {
+        push(b, Statement::StorageDead(Local(999)));
+    });
+    assert_eq!(rules, [Rule::LocalInRange]);
+    let rules = broken("calls", Phase::ForTarget, |b| {
+        push(b, Statement::Read(Place::local(Local(999)).field(0)));
+    });
+    assert_eq!(rules, [Rule::LocalInRange]);
+    let rules = broken("calls", Phase::ForTarget, |b| b.escape = Some(Local(999)));
+    assert_eq!(rules, [Rule::LocalInRange]);
+}
+
+#[test]
+fn a_block_has_a_span_and_a_node_for_each_statement() {
+    let rules = broken("calls", Phase::ForTarget, |b| {
+        b.blocks[0].spans.push(TextRange::default());
+    });
+    assert_eq!(rules, [Rule::ParallelLengths]);
+    let rules = broken("calls", Phase::ForTarget, |b| {
+        b.blocks[0].nodes.push(0);
+    });
+    assert_eq!(rules, [Rule::ParallelLengths]);
+}
+
+#[test]
+fn a_scope_node_is_in_the_cleanup_table() {
+    let rules = broken("calls", Phase::ForTarget, |b| {
+        b.blocks[0].terminator_node = 999;
+    });
+    assert_eq!(rules, [Rule::NodeInRange]);
+    let rules = broken("calls", Phase::ForTarget, |b| b.cleanups.clear());
+    assert_eq!(rules, [Rule::NodeInRange]);
+}
+
+#[test]
+fn a_string_constant_is_in_the_body_s_table() {
+    let rules = broken("word", Phase::ForTarget, |b| b.strs.clear());
+    assert_eq!(rules, [Rule::ConstInRange]);
+}
+
+#[test]
+fn the_cleanup_table_names_cleanup_blocks() {
+    let rules = broken("calls", Phase::ForTarget, |b| b.cleanups[1] = BlockId(0));
+    assert_eq!(rules, [Rule::CleanupTable]);
+}
+
+#[test]
+fn only_unwinding_reaches_a_cleanup_block() {
+    // Into cleanup code by an edge.
+    let rules = broken("calls", Phase::ForTarget, |b| {
+        b.blocks[0].terminator = Terminator::Goto(b.cleanups[0]);
+    });
+    assert_eq!(rules, [Rule::CleanupEdge]);
+    // And out of it.
+    let rules = broken("calls", Phase::ForTarget, |b| {
+        let last = b.cleanups[0].index();
+        b.blocks[last].terminator = Terminator::Goto(BlockId(0));
+    });
+    assert_eq!(rules, [Rule::CleanupEdge]);
+}
+
+#[test]
+fn cleanup_code_ends_by_resuming() {
+    let rules = broken("calls", Phase::ForTarget, |b| {
+        b.blocks[0].terminator = Terminator::Resume;
+    });
+    assert_eq!(rules, [Rule::CleanupEnd]);
+    // A body with no escape slot has nothing to return from its cleanup.
+    let rules = broken("calls", Phase::ForTarget, |b| {
+        let last = b.cleanups[0].index();
+        b.blocks[last].terminator = Terminator::Return;
+    });
+    assert_eq!(rules, [Rule::CleanupEnd]);
+    let rules = broken("calls", Phase::ForTarget, |b| {
+        let last = b.cleanups[0].index();
+        b.blocks[last].terminator = Terminator::Fail(Operand::Const(Const::Unit));
+    });
+    assert_eq!(rules, [Rule::CleanupEnd]);
+}
+
+#[test]
+fn a_cleanup_local_is_used_by_cleanup_code_only() {
+    let rules = broken("defers", Phase::ForTarget, |b| {
+        assert!(!b.cleanup_locals.is_empty());
+        let l = Local(b.cleanup_locals.start as u32);
+        push(b, Statement::StorageDead(l));
+    });
+    assert_eq!(rules, [Rule::CleanupLocal]);
+    let rules = broken("defers", Phase::ForTarget, |b| {
+        b.cleanup_locals = 1..b.locals.len() + 1;
+    });
+    assert_eq!(rules, [Rule::CleanupLocal]);
+}
+
+#[test]
+fn every_block_built_is_reached() {
+    let rules = broken("calls", Phase::Built, |b| {
+        let entry = b.blocks[0].clone();
+        b.blocks.push(entry);
+    });
+    assert_eq!(rules, [Rule::Reachable]);
+}
+
+#[test]
+fn no_type_is_an_error_or_being_inferred() {
+    for bad in [Ty::Error, Ty::Infer(0), Ty::reference(false, Ty::Error)] {
+        let rules = broken("calls", Phase::ForTarget, |b| b.locals[2].ty = bad.clone());
+        assert_eq!(rules, [Rule::Type], "{bad:?}");
+    }
+    // A type a statement names.
+    let rules = broken("calls", Phase::ForTarget, |b| {
+        let int = Operand::Const(Const::Int(1));
+        push(
+            b,
+            Statement::Assign(Place::local(Local::RETURN), Rvalue::Widen(int, Ty::Error)),
+        );
+    });
+    assert_eq!(rules, [Rule::Type]);
+    // And a callee's type argument.
+    let rules = broken("calls", Phase::ForTarget, |b| {
+        if let Terminator::Call { callee, .. } = call(b) {
+            *callee = Callee::Fn {
+                func: callee.func(),
+                args: vec![Ty::Infer(3)],
+            };
+        }
+    });
+    assert_eq!(rules, [Rule::Type]);
+}
+
+#[test]
+fn a_projection_applies_to_the_type_before_it() {
+    // `_1` is a `P`, of two fields.
+    let p = Place::local(Local(1));
+    for bad in [
+        p.field(7),
+        p.deref(),
+        p.field(0).field(0),
+        p.index(Local(1)),
+        p.downcast(3).field(0),
+    ] {
+        let rules = broken("calls", Phase::ForTarget, |b| {
+            push(b, Statement::Read(bad.clone()));
+        });
+        assert_eq!(rules, [Rule::PlaceType], "{bad:?}");
+    }
+    let rules = broken("calls", Phase::ForTarget, |b| {
+        push(b, Statement::Read(p.field(1)));
+    });
+    assert_eq!(rules, []);
+}
+
+#[test]
+fn an_operand_has_the_type_its_use_needs() {
+    // A `bool` into the `int` result.
+    let rules = broken("calls", Phase::ForTarget, |b| {
+        push(b, returns(Const::Bool(true)));
+    });
+    assert_eq!(rules, [Rule::OperandType]);
+    // An `int` condition.
+    let rules = broken("calls", Phase::ForTarget, |b| {
+        let cond = Operand::Const(Const::Int(1));
+        b.blocks[0].terminator = Terminator::SwitchBool {
+            cond,
+            then: BlockId(0),
+            else_: BlockId(0),
+        };
+    });
+    assert_eq!(rules, [Rule::OperandType]);
+    // A borrow where the value is wanted.
+    let rules = broken("calls", Phase::ForTarget, |b| {
+        let r = Rvalue::Ref(false, Place::local(Local(1)).field(0));
+        push(b, Statement::Assign(Place::local(Local::RETURN), r));
+    });
+    assert_eq!(rules, [Rule::OperandType]);
+    // A struct built from too few fields.
+    let rules = broken("calls", Phase::ForTarget, |b| {
+        let kind = crate::AggregateKind::Adt {
+            adt: b.locals[1].ty.adt().expect("a struct"),
+            variant: 0,
+            path: "P".to_string(),
+        };
+        let p = Rvalue::Aggregate(kind, vec![Operand::Const(Const::Int(1))]);
+        push(b, Statement::Assign(Place::local(Local(1)), p));
+    });
+    assert_eq!(rules, [Rule::OperandType]);
+}
+
+#[test]
+fn a_call_has_an_error_edge_exactly_when_its_callee_can_fail() {
+    // `add` cannot fail.
+    let rules = broken("calls", Phase::ForTarget, |b| {
+        let to = Place::local(Local::RETURN);
+        if let Terminator::Call {
+            on_error, target, ..
+        } = call(b)
+        {
+            *on_error = Some((to, *target));
+        }
+    });
+    assert_eq!(rules, [Rule::Call]);
+    // `risky` can.
+    let rules = broken("tries", Phase::ForTarget, |b| {
+        if let Terminator::Call { on_error, .. } = call(b) {
+            assert!(on_error.is_some());
+            *on_error = None;
+        }
+    });
+    assert_eq!(rules, [Rule::Call]);
+}
+
+#[test]
+fn a_call_names_a_function_and_gives_it_its_arguments() {
+    let rules = broken("calls", Phase::ForTarget, |b| {
+        if let Terminator::Call { args, .. } = call(b) {
+            args.pop();
+        }
+    });
+    assert_eq!(rules, [Rule::Call]);
+    let rules = broken("calls", Phase::ForTarget, |b| {
+        if let Terminator::Call { callee, .. } = call(b) {
+            *callee = Callee::Fn {
+                func: u32::MAX,
+                args: Vec::new(),
+            };
+        }
+    });
+    assert_eq!(rules, [Rule::Call]);
+}
+
+#[test]
+fn no_condition_on_the_target_is_left_for_a_runner() {
+    let db = Database::default();
+    let (program, owner) = function(&db, "wide");
+    // As built, the condition is there, as a branch's.
+    let built = mir(&db, owner).as_ref().expect("no errors");
+    assert_eq!(validate(&db, program, built, Phase::Built), Ok(()));
+    let found = validate(&db, program, built, Phase::ForTarget).expect_err("undecided");
+    assert!(
+        found.iter().all(|v| v.rule == Rule::TargetDecided),
+        "{found:?}"
+    );
+    // Decided, its blocks not taken are emptied, their spans and nodes with them.
+    let decided = mir_for(&db, owner, Target::host())
+        .as_ref()
+        .expect("no errors");
+    assert_eq!(validate(&db, program, decided, Phase::ForTarget), Ok(()));
+    // Before it is decided, it is a branch's condition and nothing else.
+    let rules = broken("wide", Phase::Built, |b| push(b, returns(Const::Target(0))));
+    assert_eq!(rules, [Rule::OperandType, Rule::TargetDecided]);
+    let rules = broken("wide", Phase::Built, |b| b.targets.clear());
+    assert_eq!(rules, [Rule::ConstInRange]);
+}
+
+#[test]
+fn an_instance_has_no_type_parameter() {
+    // `id<T>` as built is not an instance; a function of no parameters is its own.
+    assert_eq!(broken("id", Phase::ForTarget, |_| {}), []);
+    let db = Database::default();
+    let (program, owner) = function(&db, "id");
+    let body = mir_for(&db, owner, Target::host())
+        .as_ref()
+        .expect("no errors");
+    let found = validate(&db, program, body, Phase::Instance).expect_err("generic");
+    assert!(found.iter().all(|v| v.rule == Rule::Concrete), "{found:?}");
+    assert_eq!(broken("calls", Phase::Instance, |_| {}), []);
+    let rules = broken("calls", Phase::Instance, |b| {
+        b.locals.push(crate::LocalDecl {
+            ty: Ty::Param(0, "T".into()),
+            name: None,
+        });
+    });
+    assert_eq!(rules, [Rule::Concrete]);
+}
+
+/// A violation says where it is, and the report names the body.
+#[test]
+fn a_report_names_the_body_and_the_place() {
+    let db = Database::default();
+    let (program, owner) = function(&db, "calls");
+    let mut body = mir(&db, owner).clone().expect("no errors");
+    push(&mut body, returns(Const::Bool(true)));
+    let at = body.blocks[0].statements.len() - 1;
+    let found = validate(&db, program, &body, Phase::Built).expect_err("broken");
+    assert_eq!(
+        super::report(&body, &found),
+        format!(
+            "MIR of `calls` is not valid:\n  bb0[{at}]: the value assigned is a `bool`, not a `int` (OperandType)"
+        )
+    );
+}

@@ -50,7 +50,7 @@ impl<M: Target> Compiler<'_, M> {
             strs: Vec::new(),
             targets: Vec::new(),
             cleanups: Vec::new(),
-            cleanup_locals: 0,
+            cleanup_locals: 0..0,
             late: Vec::new(),
             escape: None,
         };

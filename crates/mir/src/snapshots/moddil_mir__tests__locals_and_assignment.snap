@@ -37,6 +37,16 @@ fn f(_1: int) -> int {
         StorageDead(_1);
         return;
     }
+
+    bb1 (cleanup): {
+        resume;
+    }
+
+    bb2 (cleanup): { goto -> bb1; }
+    bb3 (cleanup): { goto -> bb2; }
+    bb4 (cleanup): { goto -> bb2; }
+    bb5 (cleanup): { goto -> bb4; }
+    bb6 (cleanup): { goto -> bb4; }
 }
 
 fn g() -> int {
@@ -62,4 +72,11 @@ fn g() -> int {
         StorageDead(_2);
         return;
     }
+
+    bb1 (cleanup): {
+        resume;
+    }
+
+    bb2 (cleanup): { goto -> bb1; }
+    bb3 (cleanup): { goto -> bb1; }
 }

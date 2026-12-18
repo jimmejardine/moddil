@@ -3,8 +3,8 @@
 use std::fmt;
 
 use crate::{
-    AggregateKind, BinOp, Body, Const, Operand, Place, Projection, Rvalue, Statement, Terminator,
-    UnOp,
+    AggregateKind, BinOp, BlockId, Body, Const, Operand, Place, Projection, Rvalue, Statement,
+    Terminator, UnOp,
 };
 
 impl fmt::Debug for Place {
@@ -109,6 +109,132 @@ impl BinOp {
     }
 }
 
+impl fmt::Display for Statement {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Statement::Assign(l, r) => write!(f, "{l:?} = {r};"),
+            Statement::Assert {
+                cond,
+                expected,
+                trap,
+                range,
+                parts,
+            } => {
+                let not = if *expected { "" } else { "!" };
+                let shown: Vec<String> = parts
+                    .iter()
+                    .map(|p| format!("{:?} if {:?}", p.value, p.evaluated))
+                    .collect();
+                let shown = if shown.is_empty() {
+                    String::new()
+                } else {
+                    format!(" showing [{}]", shown.join(", "))
+                };
+                write!(f, "assert({not}{cond:?}, {trap}) @ {range:?}{shown};")
+            }
+            Statement::Read(p) => write!(f, "read({p:?});"),
+            Statement::Destructure(p) => write!(f, "destructure({p:?});"),
+            Statement::StorageDead(l) => write!(f, "StorageDead({l:?});"),
+            Statement::Suppressed(o) => write!(f, "Suppressed({o:?});"),
+            Statement::Trace { step, note, .. } => write!(
+                f,
+                "Trace({step:?}{});",
+                note.as_ref()
+                    .map(|n| format!(", {n:?}"))
+                    .unwrap_or_default()
+            ),
+            Statement::Observe { range, value } => {
+                write!(f, "observe({value:?}) @ {range:?};")
+            }
+            Statement::AllocTaint {
+                place,
+                from,
+                borrow,
+            } => write!(f, "alloc_taint({place:?}, {from:?}, {borrow:?});"),
+        }
+    }
+}
+
+impl fmt::Display for Terminator {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Terminator::Resume => write!(f, "resume;"),
+            Terminator::Escape { slot, value } => {
+                write!(f, "escape({slot:?} = {value:?});")
+            }
+            Terminator::Goto(t) => write!(f, "goto -> {t:?};"),
+            Terminator::SwitchBool { cond, then, else_ } => {
+                write!(f, "switch({cond:?}) -> [true: {then:?}, false: {else_:?}];")
+            }
+            Terminator::Call {
+                callee,
+                name,
+                args,
+                dest,
+                target,
+                on_error,
+                range,
+            } => {
+                let args: Vec<String> = args.iter().map(|a| format!("{a:?}")).collect();
+                let targs = callee.args();
+                let targs = if targs.is_empty() {
+                    String::new()
+                } else {
+                    let ts: Vec<String> = targs.iter().map(|t| format!("{t:?}")).collect();
+                    format!("::<{}>", ts.join(", "))
+                };
+                let error = match on_error {
+                    Some((p, b)) => format!(", error {p:?} -> {b:?}"),
+                    None => String::new(),
+                };
+                write!(
+                    f,
+                    "{dest:?} = {name}{targs}({}) -> {target:?}{error} @ {range:?};",
+                    args.join(", ")
+                )
+            }
+            Terminator::Fail(e) => write!(f, "fail({e:?});"),
+            Terminator::Trap(class, reason) => {
+                write!(f, "trap({class}, {reason:?});")
+            }
+            Terminator::Drop {
+                place,
+                target,
+                glue_only,
+            } => {
+                let what = if *glue_only { "drop_fields" } else { "drop" };
+                write!(f, "{what}({place:?}) -> {target:?};")
+            }
+            Terminator::Return => write!(f, "return;"),
+            Terminator::Unreachable => write!(f, "unreachable;"),
+        }
+    }
+}
+
+impl Body {
+    /// The first block that does something of the cleanup chain from `block`: past the blocks
+    /// that only go on to the next (the cleanup of a scope node that holds nothing to undo).
+    fn first_cleanup(&self, mut block: BlockId) -> BlockId {
+        for _ in 0..self.blocks.len() {
+            match self.blocks.get(block.index()) {
+                Some(b) if b.cleanup && b.statements.is_empty() => match b.terminator {
+                    Terminator::Goto(next) => block = next,
+                    _ => break,
+                },
+                _ => break,
+            }
+        }
+        block
+    }
+
+    /// Where unwinding from scope node `node` begins: the first block of its cleanup that does
+    /// something, if the cleanup table has the node.
+    fn unwinds_to(&self, node: u32) -> Option<BlockId> {
+        let c = self.cleanups.get(node as usize)?;
+        Some(self.first_cleanup(*c))
+    }
+}
+
 /// ```text
 /// fn add(_1: int, _2: int) -> int {
 ///     let _3: bool;
@@ -119,144 +245,78 @@ impl BinOp {
 ///         _0 = Add(_1, _2);
 ///         return;
 ///     }
+///
+///     bb1 (cleanup): {
+///         resume;
+///     }
 /// }
 /// ```
+///
+/// Cleanup blocks, which only unwinding reaches, are marked, and so are the locals only they
+/// use. Where unwinding from a statement begins is said by a `// unwind -> bb7` line before the
+/// first statement it holds for, down to the next such line or the end of the block; a block
+/// with none before a statement unwinds from there to the body's last cleanup block (node 0's,
+/// which resumes in the caller). The target named is the first block of the chain that does
+/// something: a cleanup block that only goes on to the next is shown on one line.
 impl fmt::Debug for Body {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let name = |i: usize| match &self.locals[i].name {
-            Some(n) => format!(" // {n}"),
-            None => String::new(),
-        };
-        let args: Vec<String> = (1..=self.arg_count)
-            .map(|i| format!("_{i}: {:?}", self.locals[i].ty))
+        let args: Vec<String> = (self.locals.iter().enumerate().skip(1).take(self.arg_count))
+            .map(|(i, l)| format!("_{i}: {:?}", l.ty))
             .collect();
-        writeln!(
-            f,
-            "fn {}({}) -> {:?} {{",
-            self.name,
-            args.join(", "),
-            self.locals[0].ty
-        )?;
+        write!(f, "fn {}({}) -> ", self.name, args.join(", "))?;
+        match self.locals.first() {
+            Some(ret) => writeln!(f, "{:?} {{", ret.ty)?,
+            None => writeln!(f, "? {{")?,
+        }
         for (i, local) in self.locals.iter().enumerate().skip(1).take(self.arg_count) {
             if let Some(n) = &local.name {
                 writeln!(f, "    // _{i}: {n}")?;
             }
         }
-        let shown = self.locals.len() - self.cleanup_locals;
-        for (i, local) in self
-            .locals
-            .iter()
-            .enumerate()
-            .take(shown)
-            .skip(self.arg_count + 1)
-        {
-            writeln!(f, "    let _{i}: {:?};{}", local.ty, name(i))?;
+        for (i, local) in self.locals.iter().enumerate().skip(self.arg_count + 1) {
+            let note = match (self.cleanup_locals.contains(&i), &local.name) {
+                (false, None) => String::new(),
+                (false, Some(n)) => format!(" // {n}"),
+                (true, None) => " // in cleanup".to_string(),
+                (true, Some(n)) => format!(" // in cleanup: {n}"),
+            };
+            writeln!(f, "    let _{i}: {:?};{note}", local.ty)?;
         }
-        // Cleanup blocks, which only unwinding reaches, are not shown.
+        // Unwinding from a point with nothing to undo.
+        let outer = self.unwinds_to(0);
+        let mut forwards = false;
         for (i, block) in self.blocks.iter().enumerate() {
-            if block.cleanup {
+            let mark = if block.cleanup { " (cleanup)" } else { "" };
+            // A cleanup block that only goes on to the next: on one line, in a run of them.
+            let forward = block.cleanup
+                && block.statements.is_empty()
+                && matches!(block.terminator, Terminator::Goto(_));
+            if !(forward && forwards) {
+                writeln!(f)?;
+            }
+            forwards = forward;
+            if forward {
+                writeln!(f, "    bb{i}{mark}: {{ {} }}", block.terminator)?;
                 continue;
             }
-            writeln!(f)?;
-            writeln!(f, "    bb{i}: {{")?;
-            for s in &block.statements {
-                match s {
-                    Statement::Assign(l, r) => writeln!(f, "        {l:?} = {r};")?,
-                    Statement::Assert {
-                        cond,
-                        expected,
-                        trap,
-                        range,
-                        parts,
-                    } => {
-                        let not = if *expected { "" } else { "!" };
-                        let shown: Vec<String> = parts
-                            .iter()
-                            .map(|p| format!("{:?} if {:?}", p.value, p.evaluated))
-                            .collect();
-                        let shown = if shown.is_empty() {
-                            String::new()
-                        } else {
-                            format!(" showing [{}]", shown.join(", "))
-                        };
-                        writeln!(
-                            f,
-                            "        assert({not}{cond:?}, {trap}) @ {range:?}{shown};"
-                        )?;
+            writeln!(f, "    bb{i}{mark}: {{")?;
+            let mut unwinds = outer;
+            let mut unwind = |f: &mut fmt::Formatter<'_>, node: Option<&u32>| {
+                let to = node.and_then(|n| self.unwinds_to(*n));
+                if to != unwinds && to.is_some() {
+                    unwinds = to;
+                    if let Some(to) = to {
+                        writeln!(f, "        // unwind -> {to:?}")?;
                     }
-                    Statement::Read(p) => writeln!(f, "        read({p:?});")?,
-                    Statement::Destructure(p) => writeln!(f, "        destructure({p:?});")?,
-                    Statement::StorageDead(l) => writeln!(f, "        StorageDead({l:?});")?,
-                    Statement::Suppressed(o) => writeln!(f, "        Suppressed({o:?});")?,
-                    Statement::Trace { step, note, .. } => writeln!(
-                        f,
-                        "        Trace({step:?}{});",
-                        note.as_ref()
-                            .map(|n| format!(", {n:?}"))
-                            .unwrap_or_default()
-                    )?,
-                    Statement::Observe { range, value } => {
-                        writeln!(f, "        observe({value:?}) @ {range:?};")?;
-                    }
-                    Statement::AllocTaint {
-                        place,
-                        from,
-                        borrow,
-                    } => writeln!(f, "        alloc_taint({place:?}, {from:?}, {borrow:?});")?,
                 }
+                Ok(())
+            };
+            for (k, s) in block.statements.iter().enumerate() {
+                unwind(f, block.nodes.get(k))?;
+                writeln!(f, "        {s}")?;
             }
-            match &block.terminator {
-                Terminator::Resume => writeln!(f, "        resume;")?,
-                Terminator::Escape { slot, value } => {
-                    writeln!(f, "        escape({slot:?} = {value:?});")?;
-                }
-                Terminator::Goto(t) => writeln!(f, "        goto -> {t:?};")?,
-                Terminator::SwitchBool { cond, then, else_ } => writeln!(
-                    f,
-                    "        switch({cond:?}) -> [true: {then:?}, false: {else_:?}];"
-                )?,
-                Terminator::Call {
-                    callee,
-                    name,
-                    args,
-                    dest,
-                    target,
-                    on_error,
-                    range,
-                } => {
-                    let args: Vec<String> = args.iter().map(|a| format!("{a:?}")).collect();
-                    let targs = callee.args();
-                    let targs = if targs.is_empty() {
-                        String::new()
-                    } else {
-                        let ts: Vec<String> = targs.iter().map(|t| format!("{t:?}")).collect();
-                        format!("::<{}>", ts.join(", "))
-                    };
-                    let error = match on_error {
-                        Some((p, b)) => format!(", error {p:?} -> {b:?}"),
-                        None => String::new(),
-                    };
-                    writeln!(
-                        f,
-                        "        {dest:?} = {name}{targs}({}) -> {target:?}{error} @ {range:?};",
-                        args.join(", ")
-                    )?;
-                }
-                Terminator::Fail(e) => writeln!(f, "        fail({e:?});")?,
-                Terminator::Trap(class, reason) => {
-                    writeln!(f, "        trap({class}, {reason:?});")?;
-                }
-                Terminator::Drop {
-                    place,
-                    target,
-                    glue_only,
-                } => {
-                    let what = if *glue_only { "drop_fields" } else { "drop" };
-                    writeln!(f, "        {what}({place:?}) -> {target:?};")?;
-                }
-                Terminator::Return => writeln!(f, "        return;")?,
-                Terminator::Unreachable => writeln!(f, "        unreachable;")?,
-            }
+            unwind(f, Some(&block.terminator_node))?;
+            writeln!(f, "        {}", block.terminator)?;
             writeln!(f, "    }}")?;
         }
         writeln!(f, "}}")

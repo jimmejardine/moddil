@@ -79,4 +79,11 @@ fn f(_1: Shape) -> int {
     bb11: {
         goto -> bb8;
     }
+
+    bb12 (cleanup): {
+        resume;
+    }
+
+    bb13 (cleanup): { goto -> bb12; }
+    bb14 (cleanup): { goto -> bb13; }
 }

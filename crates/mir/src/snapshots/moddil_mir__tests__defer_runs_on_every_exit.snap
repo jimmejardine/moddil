@@ -14,15 +14,23 @@ fn f(_1: bool) -> int {
     let _9: ();
     let _10: ();
     let _11: bool;
+    let _12: (); // in cleanup
+    let _13: (); // in cleanup
+    let _14: bool; // in cleanup
+    let _15: (); // in cleanup
+    let _16: (); // in cleanup
+    let _17: bool; // in cleanup
 
     bb0: {
         _2 = const 0;
         _3 = _2;
+        // unwind -> bb8
         _4 = const ();
         switch(_1) -> [true: bb1, false: bb2];
     }
 
     bb1: {
+        // unwind -> bb8
         _0 = _3;
         _8 = AddOverflows(_3, const 1);
         assert(!_8, overflow) @ 48..54;
@@ -35,14 +43,42 @@ fn f(_1: bool) -> int {
     }
 
     bb2: {
+        // unwind -> bb8
         _11 = AddOverflows(_3, const 1);
         assert(!_11, overflow) @ 48..54;
         _3 = Add(_3, const 1);
         _10 = const ();
         _9 = const ();
+        // unwind -> bb3
         _0 = _3;
         StorageDead(_3);
         StorageDead(_1);
         return;
+    }
+
+    bb3 (cleanup): {
+        resume;
+    }
+
+    bb4 (cleanup): { goto -> bb3; }
+    bb5 (cleanup): { goto -> bb4; }
+    bb6 (cleanup): { goto -> bb4; }
+
+    bb7 (cleanup): {
+        _14 = AddOverflows(_3, const 1);
+        assert(!_14, overflow) @ 48..54;
+        _3 = Add(_3, const 1);
+        _13 = const ();
+        _12 = const ();
+        goto -> bb6;
+    }
+
+    bb8 (cleanup): {
+        _17 = AddOverflows(_3, const 1);
+        assert(!_17, overflow) @ 48..54;
+        _3 = Add(_3, const 1);
+        _16 = const ();
+        _15 = const ();
+        goto -> bb6;
     }
 }

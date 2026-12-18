@@ -22,4 +22,11 @@ fn "t"() -> () {
         _0 = const ();
         return;
     }
+
+    bb1 (cleanup): {
+        resume;
+    }
+
+    bb2 (cleanup): { goto -> bb1; }
+    bb3 (cleanup): { goto -> bb1; }
 }

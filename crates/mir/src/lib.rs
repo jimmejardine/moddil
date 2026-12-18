@@ -9,6 +9,7 @@
 //! Places are a local and a path of projections into it (a field, a variant's view of an enum,
 //! or what a borrow points to). Operands copy or move; borrows are `Rvalue::Ref`. The
 //! [`borrowck`] query checks ownership and borrows on the MIR; see this crate's `README.md`.
+//! [`validate`] checks the invariants of a body that its consumers rely on.
 
 use std::fmt;
 
@@ -24,6 +25,7 @@ mod reach;
 mod runtime_op;
 mod sized;
 mod trap;
+mod validate;
 
 pub use build::{mir, mir_for, mir_of_sound_body};
 pub use convert::{convert, exp_text, fixed_text, float_bits, num_code, num_text};
@@ -33,6 +35,7 @@ pub use ownership::{borrowck, diagnostics, has_errors};
 pub use reach::{reached_c, reaches_c};
 pub use runtime_op::{AllocOp, CatchOp, GpuOp, OsOp, RuntimeOp, TaskOp, runtime_op};
 pub use trap::TrapClass;
+pub use validate::{Phase, Rule, Violation, report, validate, validate_all};
 
 /// For tests: the program of one file, `t.moddil`, of `text`, which checks: the front end and
 /// the ownership and borrow checks find nothing wrong with it. It panics with the diagnostics
@@ -102,8 +105,9 @@ pub struct Body {
     /// For each scope node (what the scopes hold at a point: see [`BasicBlock::nodes`]): the
     /// cleanup block that unwinding from there runs (`task.cancel.1`). Node 0 holds nothing.
     pub cleanups: Vec<BlockId>,
-    /// How many of the last locals only cleanup code uses (not shown when printed).
-    pub cleanup_locals: usize,
+    /// The locals only cleanup code uses (marked when printed): those made while the cleanup
+    /// blocks were built.
+    pub cleanup_locals: std::ops::Range<usize>,
     /// The locals declared without a value (`let x;`, `stmt.let.uninit.1`), and whether each is
     /// `mut`: one that is not is assigned at most once.
     pub late: Vec<(Local, bool)>,
@@ -136,7 +140,7 @@ impl Body {
             strs: Vec::new(),
             targets: Vec::new(),
             cleanups: Vec::new(),
-            cleanup_locals: 0,
+            cleanup_locals: 0..0,
             late: Vec::new(),
             escape: None,
         }
@@ -272,28 +276,48 @@ impl Body {
         let mut ty = self.locals[place.local.index()].ty.clone();
         let mut variant = 0;
         for proj in &place.projection[..upto] {
-            // A refined value's parts are its base's (`refine.base.1`).
-            if matches!(ty, Ty::Refined(..)) && !matches!(proj, Projection::Downcast(_)) {
-                ty = items.base(&ty);
-            }
-            ty = match (proj, &ty) {
-                (Projection::Deref, Ty::Ref(_, t) | Ty::Ptr(_, t))
-                | (Projection::Index(_), Ty::Array(t, _) | Ty::Slice(t)) => (**t).clone(),
-                (Projection::Subslice(..), Ty::Array(t, _) | Ty::Slice(t)) => Ty::Slice(t.clone()),
-                (Projection::Downcast(v), t) => {
-                    variant = *v;
-                    t.clone()
-                }
-                (Projection::Field(i), Ty::Tuple(ts)) => ts[*i as usize].clone(),
-                (Projection::Field(i), t @ Ty::Adt(..)) => {
-                    let f = items.field_types(t, variant);
-                    variant = 0;
-                    f.get(*i as usize).cloned().unwrap_or(Ty::Error)
-                }
-                _ => Ty::Error,
-            };
+            ty = Body::project(items, &ty, &mut variant, proj).unwrap_or(Ty::Error);
         }
         ty
+    }
+
+    /// The type `proj` gives, applied to a place of type `ty`, or `None` if it does not apply
+    /// to one. `variant` is the variant the place is viewed as (0 to begin with): a downcast
+    /// sets it, for the field after it.
+    pub(crate) fn project(
+        items: &moddil_sema::ItemTree,
+        ty: &Ty,
+        variant: &mut u32,
+        proj: &Projection,
+    ) -> Option<Ty> {
+        // A refined value's parts are its base's (`refine.base.1`).
+        let base;
+        let ty = if matches!(ty, Ty::Refined(..)) && !matches!(proj, Projection::Downcast(_)) {
+            base = items.base(ty);
+            &base
+        } else {
+            ty
+        };
+        match (proj, ty) {
+            (Projection::Deref, Ty::Ref(_, t) | Ty::Ptr(_, t))
+            | (Projection::Index(_), Ty::Array(t, _) | Ty::Slice(t)) => Some((**t).clone()),
+            (Projection::Subslice(..), Ty::Array(t, _) | Ty::Slice(t)) => {
+                Some(Ty::Slice(t.clone()))
+            }
+            // An error set viewed as a member is that member (`err.set.1`).
+            (Projection::Downcast(v), Ty::Errors(members)) => members.get(*v as usize).cloned(),
+            (Projection::Downcast(v), t) => {
+                *variant = *v;
+                Some(t.clone())
+            }
+            (Projection::Field(i), Ty::Tuple(ts)) => ts.get(*i as usize).cloned(),
+            (Projection::Field(i), Ty::Adt(a, ..)) => {
+                let v = std::mem::take(variant);
+                items.adts.get(*a as usize)?.variants.get(v as usize)?;
+                items.field_types(ty, v).get(*i as usize).cloned()
+            }
+            _ => None,
+        }
     }
 }
 

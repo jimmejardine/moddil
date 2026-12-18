@@ -28,6 +28,12 @@ fn abs(_1: int) -> int {
         StorageDead(_1);
         return;
     }
+
+    bb3 (cleanup): {
+        resume;
+    }
+
+    bb4 (cleanup): { goto -> bb3; }
 }
 
 fn sign(_1: int) -> int {
@@ -68,6 +74,12 @@ fn sign(_1: int) -> int {
         _0 = const 1;
         goto -> bb5;
     }
+
+    bb7 (cleanup): {
+        resume;
+    }
+
+    bb8 (cleanup): { goto -> bb7; }
 }
 
 fn both(_1: bool, _2: bool) -> bool {
@@ -108,4 +120,11 @@ fn both(_1: bool, _2: bool) -> bool {
         StorageDead(_1);
         return;
     }
+
+    bb7 (cleanup): {
+        resume;
+    }
+
+    bb8 (cleanup): { goto -> bb7; }
+    bb9 (cleanup): { goto -> bb8; }
 }

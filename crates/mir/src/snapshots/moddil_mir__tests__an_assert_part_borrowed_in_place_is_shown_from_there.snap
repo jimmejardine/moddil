@@ -16,17 +16,22 @@ fn "t"() -> () {
     let _11: &Vec<int>;
 
     bb0: {
+        // unwind -> bb7
         _2 = Vec<T>::new::<int>() -> bb1 @ 33..43;
     }
 
     bb1: {
+        // unwind -> bb9
         _3 = move _2;
+        // unwind -> bb11
         drop(_2) -> bb2;
     }
 
     bb2: {
+        // unwind -> bb11
         _6 = const false;
         _8 = const false;
+        // unwind -> bb13
         _10 = const false;
         _10 = const true;
         _11 = &_3;
@@ -34,22 +39,57 @@ fn "t"() -> () {
     }
 
     bb3: {
+        // unwind -> bb13
         _8 = const true;
         _5 = Eq(_7, const 1);
         _6 = const true;
         assert(_5, assertion failed) @ 49..69 showing [_5 if _6, _7 if _8, _3 if _10];
         _4 = const ();
+        // unwind -> bb11
         drop(_9) -> bb4;
     }
 
     bb4: {
+        // unwind -> bb11
         _1 = const ();
         drop(_3) -> bb5;
     }
 
     bb5: {
+        // unwind -> bb11
         StorageDead(_3);
+        // unwind -> bb6
         _0 = const ();
         return;
     }
+
+    bb6 (cleanup): {
+        resume;
+    }
+
+    bb7 (cleanup): {
+        drop(_2) -> bb8;
+    }
+
+    bb8 (cleanup): { goto -> bb6; }
+
+    bb9 (cleanup): {
+        // unwind -> bb7
+        drop(_3) -> bb10;
+    }
+
+    bb10 (cleanup): { goto -> bb7; }
+
+    bb11 (cleanup): {
+        drop(_3) -> bb12;
+    }
+
+    bb12 (cleanup): { goto -> bb6; }
+
+    bb13 (cleanup): {
+        // unwind -> bb11
+        drop(_9) -> bb14;
+    }
+
+    bb14 (cleanup): { goto -> bb11; }
 }
