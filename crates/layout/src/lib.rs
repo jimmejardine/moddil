@@ -6,6 +6,8 @@
 //!   ([`NATIVE_WORD`]) or 4 ([`WASM32_WORD`]).
 //! - [`Pass`] ([`pass_of`]) is how a value crosses a call between Moddil functions.
 //! - [`c_abi`] is how C passes a struct by value, on each target there are rules for.
+//! - [`TargetSpec`] ([`target`]) describes what a build is for: its triple, processor, word, C
+//!   ABI, object format and linker.
 //! - [`vtable`] is the order of a vtable's words.
 //!
 //! The layouts:
@@ -31,10 +33,12 @@ use moddil_sema::{ItemTree, Ty};
 pub mod c_abi;
 mod pass;
 mod scalar;
+pub mod target;
 pub mod vtable;
 
 pub use pass::{Pass, pass_of};
 pub use scalar::{Scalar, scalar_of, word_num};
+pub use target::TargetSpec;
 
 /// A word on the native targets: a pointer, `usize` and `isize` are 64 bits.
 pub const NATIVE_WORD: Scalar = Scalar::I64;

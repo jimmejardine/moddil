@@ -13,8 +13,21 @@ agree on, said once. It depends on `moddil-sema` (the types) and on no backend.
 - **`Pass`** (`pass_of`) is how a value crosses a call between Moddil functions: nothing, a
   scalar, one or two integers, or a pointer to it.
 - **`c_abi`** is how C passes a struct by value (`ffi.types.2`): a struct's `CLayout`, and its
-  `Arg` and `Ret` on Windows x64, SysV x86-64 and AArch64. `arg` and `ret` take the target;
-  `target()` is the one the compiler was built for.
+  `Arg` and `Ret` on Windows x64, SysV x86-64 and AArch64. `arg` and `ret` take the target,
+  which a `TargetSpec` gives (`c_abi()`).
+- **`TargetSpec`** ([`src/target.rs`](src/target.rs)) describes what a build is for, the one
+  value the lowering, the C compiler and the linker read: the language's `Target` (OS,
+  architecture, `debug`: what `if const` decides by, and so what MIR is made for) wrapped with
+  the C library its triple names (`Env`) and the processor (`Cpu`: the target's `Baseline`, or
+  `Native`, the building machine's own). It wraps, not extends, the language's: a processor
+  changes no MIR, so it is no part of that query's key, and `moddil-syntax` knows no C ABI. What
+  follows from those is asked for: `triple()`, `word()`, `c_abi()`, `object_format()`,
+  `linker()`, `cpu_name()` and `features()` (LLVM's names: `x86-64-v2`'s on x86-64, none on
+  AArch64 but an `apple-m1`'s on macOS, `simd128` on wasm32), and the names an executable, an
+  object and a library have. `TargetSpec::host()` is the machine the compiler runs on, the one
+  place that is read from the compiler's own build; `parse` reads a name (`linux-x86_64`,
+  `windows-x86_64+native`, `native`), and `host_only` refuses another machine's target, whose
+  runtime library and C compiler are not here.
 - **`vtable`** is a vtable's order: its header's words, then the methods, then the supertraits'
   vtables.
 

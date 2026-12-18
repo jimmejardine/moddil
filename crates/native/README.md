@@ -21,6 +21,18 @@ so both are the same code.
   as `moddil_unwind_table`. WASM's module, built through [`backend`](src/backend.rs), writes no
   table: it translates the runtime's `throw` and each `try_call` to WASM's exceptions, whose
   handlers the engine finds (`Target::UNWIND_TABLES`).
+- **The target** is a description, `moddil_layout::TargetSpec`
+  ([`src/lower/compile.rs`](src/lower/compile.rs), `isa`): Cranelift's ISA is looked up by its
+  triple and given its processor. An object (`build_object`'s `Build::target`,
+  `build_library`) is for the target's baseline unless it asks for `Cpu::Native`: on x86-64,
+  x86-64-v2 (SSE3 to SSE4.2, POPCNT, CMPXCHG16B), so `floor`, `ceil` and `trunc` are `roundsd`,
+  a bit count is `popcnt` and a vector's blends and shuffles single instructions, with no AVX
+  (no VEX encodings), FMA, BMI or LZCNT, whichever machine builds it; on AArch64, ARMv8.0
+  (atomics without LSE), or an Apple M1's features on macOS. The JIT compiles for
+  `TargetSpec::host().native()`, what `cranelift_native` detects, as it runs here. The
+  description also gives the lowering its word, which `if const` branches it compiles, and how C
+  passes structs. A target whose architecture this Cranelift is built without (any but the
+  host's) is refused by name.
 - **`unsafe`** is confined to `jit.rs`, which calls the finished code, and `arena.rs`, which
   maps its memory.
 - **The JIT's memory** is one arena a module ([`arena.rs`](src/arena.rs)): 1.5 GiB of address

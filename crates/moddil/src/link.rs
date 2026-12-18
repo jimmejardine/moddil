@@ -7,6 +7,11 @@
 //!   `name.debug`, which the executable names (`.gnu_debuglink`); on macOS, `dsymutil` gathers
 //!   them into `name.dSYM` where it is installed.
 //!
+//! Each takes the target the object was built for ([`TargetSpec`]): its linker's kind and its
+//! files' names are the description's, not the machine's this runs on. The tools themselves run
+//! here, and the runtime library is this machine's, so a link for another target is refused
+//! ([`library`]).
+//!
 //! The program's object file is on disk while its link runs, and no longer ([`Object`]), as is
 //! the directory `ar` makes a static library in ([`Staging`]); nothing else beside the output is
 //! written but what the build makes.
@@ -15,81 +20,75 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// The static library `name`'s file name on this platform.
-fn static_library_name(name: &str) -> String {
-    if cfg!(windows) {
-        format!("{name}.lib")
-    } else {
-        format!("lib{name}.a")
-    }
+use moddil_native::TargetSpec;
+use moddil_native::target::{Linker, ObjectFormat};
+
+/// The runtime library's file name for target `t`.
+fn library_name(t: &TargetSpec) -> String {
+    t.static_lib("moddil_rt_main")
 }
 
-/// The runtime library's file name on this platform.
-fn library_name() -> String {
-    static_library_name("moddil_rt_main")
-}
-
-/// Where the runtime library is: where `MODDIL_RT_LIB` says, or beside the `moddil` executable
-/// (where the workspace's build puts it).
-fn library() -> Result<PathBuf, String> {
+/// Where the runtime library for target `t` is: where `MODDIL_RT_LIB` says, or beside the
+/// `moddil` executable (where the workspace's build puts it). The one there is built for the
+/// machine this runs on, so another target is refused.
+fn library(t: &TargetSpec) -> Result<PathBuf, String> {
+    t.host_only("the runtime library")?;
     if let Some(p) = std::env::var_os("MODDIL_RT_LIB") {
         return Ok(PathBuf::from(p));
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let dir = exe.parent().ok_or("the moddil executable's directory")?;
-    let at = dir.join(library_name());
+    let at = dir.join(library_name(t));
     if at.exists() {
         return Ok(at);
     }
     Err(format!(
         "the runtime library {} is not beside {} (build it with `cargo build -p moddil-rt-main`, \
          or say where it is with MODDIL_RT_LIB)",
-        library_name(),
+        library_name(t),
         exe.display()
     ))
 }
 
-/// Links `object` (the object file's bytes) with the runtime into executable `out`.
+/// Links `object` (the object file's bytes, built for `t`) with the runtime into executable
+/// `out`.
 pub(crate) fn link(
     object: &[u8],
     out: &Path,
     release: bool,
     c: &[moddil_ffi::Built],
+    t: &TargetSpec,
 ) -> Result<(), String> {
-    let lib = library()?;
-    let obj = Object::beside(out, object)?;
+    let lib = library(t)?;
+    let obj = Object::beside(out, object, t)?;
     let mut cmd = if release {
-        release_linker(obj.path(), &lib, out)?
+        release_linker(obj.path(), &lib, out, t)?
     } else {
-        linker(obj.path(), &lib, out)?
+        linker(obj.path(), &lib, out, t)?
     };
-    c_libs(&mut cmd, c);
+    c_libs(&mut cmd, c, t);
     run(cmd, "the linker")?;
     if release {
         // While the object is there: macOS's line tables are read from it.
-        split_debug(out)?;
+        split_debug(out, t)?;
     }
     Ok(())
 }
 
-/// Links `object` (a library's, `moddil build --lib`) with the runtime and the mods' C code
-/// into a shared library in `dir`, exporting `symbols`: `name.dll` (and its import library,
-/// `name.lib`) on Windows, `libname.dylib` on macOS, `libname.so` elsewhere. Its path.
+/// Links `object` (a library's, `moddil build --lib`, built for `t`) with the runtime and the
+/// mods' C code into a shared library in `dir`, exporting `symbols`: `name.dll` (and its import
+/// library, `name.lib`) for Windows, `libname.dylib` for macOS, `libname.so` elsewhere. Its path.
 pub(crate) fn link_library(
     object: &[u8],
     dir: &Path,
     name: &str,
     symbols: &[String],
     c: &[moddil_ffi::Built],
+    t: &TargetSpec,
 ) -> Result<PathBuf, String> {
-    let out = dir.join(if cfg!(windows) {
-        format!("{name}.dll")
-    } else if cfg!(target_os = "macos") {
-        format!("lib{name}.dylib")
-    } else {
-        format!("lib{name}.so")
-    });
+    let out = dir.join(t.shared_lib(name));
     link_shared(&Shared {
+        t,
         object,
         out: &out,
         implib: &dir.join(format!("{name}.lib")),
@@ -112,10 +111,12 @@ pub(crate) fn link_extension(
     glue: &Path,
     python_lib: Option<&Path>,
     c: &[moddil_ffi::Built],
+    t: &TargetSpec,
 ) -> Result<(), String> {
     let dir = out.parent().ok_or("the module's directory")?;
     let python: Vec<PathBuf> = python_lib.map(Path::to_path_buf).into_iter().collect();
     link_shared(&Shared {
+        t,
         object,
         out,
         implib: &dir.join(format!("{name}-module.lib")),
@@ -137,34 +138,35 @@ pub(crate) fn archive_library(
     dir: &Path,
     name: &str,
     c: &[moddil_ffi::Built],
+    t: &TargetSpec,
 ) -> Result<(PathBuf, Vec<String>), String> {
-    let lib = library()?;
-    let out = dir.join(static_library_name(name));
+    let lib = library(t)?;
+    let out = dir.join(t.static_lib(name));
     let inputs: Vec<&Path> = std::iter::once(lib.as_path())
         .chain(
             c.iter()
                 .flat_map(|b| b.static_libs.iter().map(PathBuf::as_path)),
         )
         .collect();
-    if cfg!(windows) || cfg!(target_os = "macos") {
-        let obj = Object::beside(&out, object)?;
-        captured(archiver(&out, obj.path(), &inputs)?, &[], "the archiver")?;
-    } else {
+    if t.linker() == Linker::Gnu {
         ar(object, &out, &inputs)?;
+    } else {
+        let obj = Object::beside(&out, object, t)?;
+        captured(archiver(&out, obj.path(), &inputs, t)?, &[], "the archiver")?;
     }
-    let mut args = system_lib_args();
+    let mut args = system_lib_args(t);
     for b in c {
-        args.extend(b.libs.iter().map(|l| lib_arg(l)));
+        args.extend(b.libs.iter().map(|l| lib_arg(l, t)));
     }
     Ok((out, args))
 }
 
 /// The command of the archiver that takes its inputs as arguments, over `obj` and the static
-/// libraries `inputs`, into `out`: `lib.exe` on Windows, `libtool` elsewhere (macOS's).
-fn archiver(out: &Path, obj: &Path, inputs: &[&Path]) -> Result<Command, String> {
+/// libraries `inputs`, into `out`: `lib.exe` for Windows, `libtool` elsewhere (macOS's).
+fn archiver(out: &Path, obj: &Path, inputs: &[&Path], t: &TargetSpec) -> Result<Command, String> {
     let mut cmd;
-    if cfg!(windows) {
-        cmd = msvc_tool("lib.exe", "lib.exe")?.to_command();
+    if t.linker() == Linker::Msvc {
+        cmd = msvc_tool("lib.exe", "lib.exe", t)?.to_command();
         cmd.arg("/NOLOGO")
             .arg(format!("/OUT:{}", out.display()))
             .arg(obj)
@@ -264,6 +266,8 @@ impl Drop for Staging {
 
 /// A shared library's link ([`link_shared`]).
 struct Shared<'a> {
+    /// What it is linked for.
+    t: &'a TargetSpec,
     /// The Moddil object's bytes.
     object: &'a [u8],
     /// The library.
@@ -286,11 +290,11 @@ struct Shared<'a> {
 /// Links a shared library of `l.object` with the runtime: on Windows with `link.exe`, its
 /// exports named; elsewhere with `cc`, each export kept even if only a static input defines it.
 fn link_shared(l: &Shared<'_>) -> Result<(), String> {
-    let lib = library()?;
-    let obj = Object::beside(l.out, l.object)?;
+    let lib = library(l.t)?;
+    let obj = Object::beside(l.out, l.object, l.t)?;
     let mut cmd = shared_linker(l, obj.path(), &lib)?;
-    system_libs(&mut cmd);
-    c_libs(&mut cmd, l.c);
+    system_libs(&mut cmd, l.t);
+    c_libs(&mut cmd, l.c, l.t);
     captured(cmd, &[], "the linker")
 }
 
@@ -298,8 +302,8 @@ fn link_shared(l: &Shared<'_>) -> Result<(), String> {
 /// the C code's libraries.
 fn shared_linker(l: &Shared<'_>, obj: &Path, lib: &Path) -> Result<Command, String> {
     let mut cmd;
-    if cfg!(windows) {
-        cmd = msvc_link()?;
+    if l.t.linker() == Linker::Msvc {
+        cmd = msvc_link(l.t)?;
         cmd.arg("/NOLOGO")
             .arg("/DLL")
             .arg(format!("/OUT:{}", l.out.display()))
@@ -309,7 +313,7 @@ fn shared_linker(l: &Shared<'_>, obj: &Path, lib: &Path) -> Result<Command, Stri
         }
         cmd.arg(obj).args(l.inputs).arg(lib).args(l.windows_inputs);
     } else {
-        let mac = cfg!(target_os = "macos");
+        let mac = l.t.linker() == Linker::Darwin;
         cmd = tool("CC", "cc");
         cmd.arg(if mac { "-dynamiclib" } else { "-shared" });
         if mac && l.python {
@@ -335,11 +339,11 @@ impl Object {
     /// Writes the object `bytes` beside `out`, the link's output, as a new file: `out`'s name
     /// and the first `.N.obj` (or `.N.o`) no file there has, so it is never a file of the
     /// user's, whatever `out` is called.
-    fn beside(out: &Path, bytes: &[u8]) -> Result<Self, String> {
+    fn beside(out: &Path, bytes: &[u8], t: &TargetSpec) -> Result<Self, String> {
         if out.file_name().is_none() {
             return Err("its path names no file".to_string());
         }
-        let extension = if cfg!(windows) { "obj" } else { "o" };
+        let extension = t.object_extension();
         let mut n = 0u32;
         loop {
             let at = out.with_added_extension(format!("{n}.{extension}"));
@@ -412,33 +416,27 @@ fn tool(var: &str, default: &str) -> Command {
     Command::new(std::env::var_os(var).unwrap_or_else(|| default.into()))
 }
 
-/// The MSVC target's triple for this machine.
-fn msvc_target() -> String {
-    format!("{}-pc-windows-msvc", std::env::consts::ARCH)
-}
-
-/// MSVC's tool `exe` with its environment; `what` names what is missing without it.
-fn msvc_tool(exe: &str, what: &str) -> Result<cc::Tool, String> {
-    cc::windows_registry::find_tool(&msvc_target(), exe)
+/// MSVC's tool `exe` for target `t` (its triple), with its environment; `what` names what is
+/// missing without it.
+fn msvc_tool(exe: &str, what: &str, t: &TargetSpec) -> Result<cc::Tool, String> {
+    cc::windows_registry::find_tool(&t.triple(), exe)
         .ok_or_else(|| format!("MSVC's {what} (install Visual Studio's C++ build tools)"))
 }
 
-/// MSVC's `link.exe`, with its environment.
-fn msvc_link() -> Result<Command, String> {
-    Ok(msvc_tool("link.exe", "link.exe")?.to_command())
+/// MSVC's `link.exe` for target `t`, with its environment.
+fn msvc_link(t: &TargetSpec) -> Result<Command, String> {
+    Ok(msvc_tool("link.exe", "link.exe", t)?.to_command())
 }
 
 /// The system libraries the runtime needs (Rust's standard library's): the ones
-/// `rustc --print native-static-libs` lists for `moddil-rt-main` on each platform.
-fn system_lib_args() -> Vec<String> {
-    let libs: &[&str] = if cfg!(windows) {
-        &WINDOWS_LIBS
-    } else if cfg!(target_os = "macos") {
+/// `rustc --print native-static-libs` lists for `moddil-rt-main` on each target.
+fn system_lib_args(t: &TargetSpec) -> Vec<String> {
+    let libs: &[&str] = match t.linker() {
+        Linker::Msvc => &WINDOWS_LIBS,
         // `-lobjc`: the runtime's signal handling (`ctrlc`, through `dispatch2` and `objc2`)
         // uses Apple's Objective-C runtime; libdispatch is part of libSystem.
-        &["-lSystem", "-lobjc", "-lc", "-lm"]
-    } else {
-        &[
+        Linker::Darwin => &["-lSystem", "-lobjc", "-lc", "-lm"],
+        Linker::Gnu => &[
             "-lgcc_s",
             "-lutil",
             "-lrt",
@@ -446,18 +444,20 @@ fn system_lib_args() -> Vec<String> {
             "-lm",
             "-ldl",
             "-lc",
-        ]
+        ],
+        // Nothing is linked: the compiler writes the module.
+        Linker::Wasm => &[],
     };
     libs.iter().map(|s| (*s).to_string()).collect()
 }
 
-fn system_libs(cmd: &mut Command) {
-    cmd.args(system_lib_args());
+fn system_libs(cmd: &mut Command, t: &TargetSpec) {
+    cmd.args(system_lib_args(t));
 }
 
-/// The linker's argument for the system library `l`.
-fn lib_arg(l: &str) -> String {
-    if cfg!(windows) {
+/// The argument for the system library `l` of target `t`'s linker.
+fn lib_arg(l: &str, t: &TargetSpec) -> String {
+    if t.linker() == Linker::Msvc {
         format!("{l}.lib")
     } else {
         format!("-l{l}")
@@ -465,11 +465,11 @@ fn lib_arg(l: &str) -> String {
 }
 
 /// The mods' C code (`ffi.c.1`): its static libraries, and the system libraries it needs.
-fn c_libs(cmd: &mut Command, c: &[moddil_ffi::Built]) {
+fn c_libs(cmd: &mut Command, c: &[moddil_ffi::Built], t: &TargetSpec) {
     for b in c {
         cmd.args(&b.static_libs);
         for l in &b.libs {
-            cmd.arg(lib_arg(l));
+            cmd.arg(lib_arg(l, t));
         }
     }
 }
@@ -507,7 +507,7 @@ fn rust_tools() -> Result<PathBuf, String> {
     }
 }
 
-/// `name` with this platform's executable extension.
+/// `name` with the executable extension of the machine this runs on: a tool's, run here.
 fn exe(name: &str) -> String {
     format!("{name}{}", std::env::consts::EXE_SUFFIX)
 }
@@ -520,13 +520,13 @@ fn on_path(name: &str) -> bool {
         .is_ok_and(|o| o.status.success())
 }
 
-/// A release build's linker command: `rust-lld` as `lld-link` on Windows, with the MSVC
+/// A release build's linker command: `rust-lld` as `lld-link` for Windows, with the MSVC
 /// libraries' paths from `link.exe`'s environment; elsewhere `cc` with `mold` if it is on the
 /// path, else with Rust's `lld` (through its `gcc-ld` wrappers).
-fn release_linker(obj: &Path, lib: &Path, out: &Path) -> Result<Command, String> {
-    if cfg!(windows) {
+fn release_linker(obj: &Path, lib: &Path, out: &Path, t: &TargetSpec) -> Result<Command, String> {
+    if t.linker() == Linker::Msvc {
         let tools = rust_tools()?;
-        let msvc = msvc_tool("link.exe", "libraries")?;
+        let msvc = msvc_tool("link.exe", "libraries", t)?;
         let mut cmd = Command::new(tools.join(exe("rust-lld")));
         cmd.args(["-flavor", "link"]);
         for (k, v) in msvc.get_envs() {
@@ -538,10 +538,10 @@ fn release_linker(obj: &Path, lib: &Path, out: &Path) -> Result<Command, String>
             .arg("/OPT:REF,ICF")
             .arg(obj)
             .arg(lib);
-        system_libs(&mut cmd);
+        system_libs(&mut cmd, t);
         return Ok(cmd);
     }
-    let mut cmd = linker(obj, lib, out)?;
+    let mut cmd = linker(obj, lib, out, t)?;
     if on_path("mold") {
         cmd.arg("-fuse-ld=mold");
     } else {
@@ -551,20 +551,21 @@ fn release_linker(obj: &Path, lib: &Path, out: &Path) -> Result<Command, String>
     Ok(cmd)
 }
 
-/// Splits a release build's line tables off executable `out`, where the platform has a place
+/// Splits a release build's line tables off executable `out`, where its target has a place
 /// for them: on Linux into `name.debug` (`rust-objcopy`, or the system's `objcopy`), which the
 /// executable then names; on macOS into `name.dSYM`, if `dsymutil` is installed (it reads them
 /// from the object, which is removed after). `name` is the executable's whole file name.
 /// Windows has none yet.
-fn split_debug(out: &Path) -> Result<(), String> {
-    if cfg!(target_os = "macos") {
-        if on_path("dsymutil") {
-            let _ = Command::new("dsymutil").arg(out).status();
+fn split_debug(out: &Path, t: &TargetSpec) -> Result<(), String> {
+    match t.object_format() {
+        ObjectFormat::MachO => {
+            if on_path("dsymutil") {
+                let _ = Command::new("dsymutil").arg(out).status();
+            }
+            return Ok(());
         }
-        return Ok(());
-    }
-    if cfg!(windows) {
-        return Ok(());
+        ObjectFormat::Coff | ObjectFormat::Wasm => return Ok(()),
+        ObjectFormat::Elf => {}
     }
     let objcopy = rust_tools()
         .map(|d| d.join(exe("rust-objcopy")))
@@ -597,11 +598,11 @@ const WINDOWS_LIBS: [&str; 7] = [
     "msvcrt.lib",
 ];
 
-/// The linker's command for `obj` and `lib` into `out`: MSVC's `link.exe` on Windows, with the
+/// The linker's command for `obj` and `lib` into `out`: MSVC's `link.exe` for Windows, with the
 /// system libraries Rust's standard library needs; the system's `cc` elsewhere.
-fn linker(obj: &Path, lib: &Path, out: &Path) -> Result<Command, String> {
-    let mut cmd = if cfg!(windows) {
-        let mut cmd = msvc_link()?;
+fn linker(obj: &Path, lib: &Path, out: &Path, t: &TargetSpec) -> Result<Command, String> {
+    let mut cmd = if t.linker() == Linker::Msvc {
+        let mut cmd = msvc_link(t)?;
         cmd.arg("/NOLOGO")
             .arg(format!("/OUT:{}", out.display()))
             .arg("/SUBSYSTEM:CONSOLE")
@@ -613,7 +614,7 @@ fn linker(obj: &Path, lib: &Path, out: &Path) -> Result<Command, String> {
         cmd.arg(obj).arg(lib).arg("-o").arg(out);
         cmd
     };
-    system_libs(&mut cmd);
+    system_libs(&mut cmd, t);
     Ok(cmd)
 }
 

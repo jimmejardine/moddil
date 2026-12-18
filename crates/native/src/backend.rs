@@ -147,6 +147,7 @@ fn lower_with<'db, M: Target>(
         module,
         false,
         crate::lower::Threads::One,
+        moddil_layout::TargetSpec::WASM,
     )?;
     let files = crate::lower::files_of(db, program);
     b.c.site_tables(&files)?;
@@ -163,14 +164,14 @@ fn lower_with<'db, M: Target>(
     })
 }
 
-/// The host's target, for a module the code is not compiled for but whose IR is wanted: its
-/// pointers are 64 bits, as the lowering's layouts are.
+/// The host's target (its baseline, so the same on every machine), for a module the code is not
+/// compiled for but whose IR is wanted.
 ///
 /// # Errors
 ///
 /// If Cranelift does not support the host.
 pub fn isa() -> Result<OwnedTargetIsa, String> {
-    crate::lower::isa(false)
+    crate::lower::isa(&moddil_layout::TargetSpec::host(), false)
 }
 
 /// The error of type `adt` (its id) whose value is at `at` in `mem`, shown as Moddil source: a

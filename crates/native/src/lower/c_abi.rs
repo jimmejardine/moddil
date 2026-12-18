@@ -74,7 +74,15 @@ impl<M: Target> Compiler<'_, M> {
         }
         let cret = self.c_type(ret)?;
         let cc = self.module.isa().default_call_conv();
-        Ok(moddil_ffi::c_signature(cc, &cparams, &cret))
+        let on = self.c_target()?;
+        Ok(moddil_ffi::c_signature(cc, on, &cparams, &cret))
+    }
+
+    /// How the target's C passes structs.
+    pub(super) fn c_target(&self) -> Result<c_abi::Target, String> {
+        self.spec
+            .c_abi()
+            .ok_or_else(|| format!("C code on {}", self.spec.name()))
     }
 
     /// C function `f` (`ffi.extern.1`), imported by its symbol with the platform's C signature
@@ -151,7 +159,7 @@ impl<M: Target> Compiler<'_, M> {
                 t
             }
         };
-        let on = c_abi::target();
+        let on = self.c_target()?;
         let sig = self.c_sig(params, ret)?;
         let id = self
             .module

@@ -18,12 +18,20 @@ use super::{Compiled, Compiler, Site, Threads};
 use crate::arena::Arena;
 use crate::backend::{Returns, Target};
 use crate::lower::clif;
-use moddil_layout::{Shape, Tag};
+use moddil_layout::target::Cpu;
+use moddil_layout::{Shape, Tag, TargetSpec};
 
-/// The host's target, with the flags the code needs: `pic` for code that reaches a symbol
-/// through the GOT, as an object to link does. Code run in process ([`compile`]) does not: its
-/// module's symbols are in reach of each other, in one arena.
-pub(crate) fn isa(pic: bool) -> Result<cranelift_codegen::isa::OwnedTargetIsa, String> {
+/// Cranelift's target for `spec`, with the flags the code needs: `pic` for code that reaches a
+/// symbol through the GOT, as an object to link does. Code run in process ([`compile`]) does
+/// not: its module's symbols are in reach of each other, in one arena.
+///
+/// The processor is the description's: its baseline's features ([`cpu_flag`]), so that an
+/// object is the same code whichever machine builds it, or for [`Cpu::Native`] what this machine
+/// detects (`cranelift_native`), which code run in process is compiled for.
+pub(crate) fn isa(
+    spec: &TargetSpec,
+    pic: bool,
+) -> Result<cranelift_codegen::isa::OwnedTargetIsa, String> {
     let mut flags = settings::builder();
     flags.set("opt_level", "speed").map_err(|e| e.to_string())?;
     // `i128` and `u128` are passed and returned as two registers.
@@ -45,10 +53,47 @@ pub(crate) fn isa(pic: bool) -> Result<cranelift_codegen::isa::OwnedTargetIsa, S
     flags
         .set("probestack_strategy", "inline")
         .map_err(|e| e.to_string())?;
-    cranelift_native::builder()
-        .map_err(|e| e.to_string())?
+    let mut builder = cranelift_codegen::isa::lookup_by_name(&spec.triple())
+        .map_err(|_| format!("this moddil has no code generator for {}", spec.name()))?;
+    match spec.cpu {
+        Cpu::Baseline => {
+            for flag in spec.features().iter().filter_map(|f| cpu_flag(f)) {
+                builder.enable(flag).map_err(|e| e.to_string())?;
+            }
+        }
+        Cpu::Native => {
+            if !spec.is_host() {
+                return Err(format!(
+                    "`+native` is the processor of this machine ({}), not one of {}",
+                    TargetSpec::host().name(),
+                    spec.name()
+                ));
+            }
+            cranelift_native::infer_native_flags(&mut builder).map_err(str::to_string)?;
+        }
+    }
+    builder
         .finish(settings::Flags::new(flags))
         .map_err(|e| e.to_string())
+}
+
+/// Cranelift's setting for processor feature `feature` (LLVM's name, as
+/// [`TargetSpec::features`] lists them), if its code generation has one: it has none for a
+/// feature it never chooses instructions by (`sahf`, AArch64's `crc` and `aes`).
+fn cpu_flag(feature: &str) -> Option<&'static str> {
+    Some(match feature {
+        "cx16" => "has_cmpxchg16b",
+        "popcnt" => "has_popcnt",
+        "sse3" => "has_sse3",
+        "ssse3" => "has_ssse3",
+        "sse4.1" => "has_sse41",
+        "sse4.2" => "has_sse42",
+        "lse" => "has_lse",
+        "fullfp16" => "has_fp16",
+        "dotprod" => "has_dotprod",
+        "pauth" => "has_pauth",
+        _ => return None,
+    })
 }
 
 /// Compiles what `entries` (tests, or functions without parameters) reach into one module, to
@@ -76,7 +121,12 @@ pub(crate) fn compile_in<'db>(
     threads: Threads,
     memory: Arena,
 ) -> Result<Compiled<'db>, String> {
-    let mut builder = JITBuilder::with_isa(isa(false)?, cranelift_module::default_libcall_names());
+    // It runs here: for this machine's own processor.
+    let spec = TargetSpec::host().native();
+    let mut builder = JITBuilder::with_isa(
+        isa(&spec, false)?,
+        cranelift_module::default_libcall_names(),
+    );
     builder.memory_provider(Box::new(memory));
     // The runtime's functions, by the names the code calls them by.
     for (name, at) in moddil_rt::symbols() {
@@ -91,6 +141,7 @@ pub(crate) fn compile_in<'db>(
         JITModule::new(builder),
         false,
         threads,
+        spec,
     )?;
     let mut c = b.c;
     let table = c.unwind_table()?.ok_or("the JIT's code unwinds")?;
@@ -122,8 +173,14 @@ pub(crate) fn compile_object(
     how: crate::Build,
 ) -> Result<Vec<u8>, String> {
     let (lines, threads) = (how.release, how.threads);
+    // A release build is not a debug one (`target.debug`).
+    let spec = if how.release {
+        how.target.release()
+    } else {
+        how.target
+    };
     let builder = cranelift_object::ObjectBuilder::new(
-        isa(true)?,
+        isa(&spec, true)?,
         "moddil",
         cranelift_module::default_libcall_names(),
     )
@@ -135,6 +192,7 @@ pub(crate) fn compile_object(
         cranelift_object::ObjectModule::new(builder),
         lines,
         threads,
+        spec,
     )?;
     let mut c = b.c;
     let files = files_of(db, program);
@@ -159,13 +217,15 @@ pub(crate) fn compile_object(
 /// Compiles the `#[export]` functions `exports` (`ffi.export.1`) into an object: each one's code,
 /// and a wrapper under its own name in the platform's C convention, which starts the runtime
 /// (once), calls it, and ends the process if it traps. With the tables traps are reported from.
+/// For target `spec`.
 pub(crate) fn compile_library(
     db: &dyn Db,
     program: Program,
     exports: &[u32],
+    spec: TargetSpec,
 ) -> Result<Vec<u8>, String> {
     let builder = cranelift_object::ObjectBuilder::new(
-        isa(true)?,
+        isa(&spec, true)?,
         "moddil",
         cranelift_module::default_libcall_names(),
     )
@@ -177,6 +237,7 @@ pub(crate) fn compile_library(
         cranelift_object::ObjectModule::new(builder),
         false,
         Threads::Many,
+        spec,
     )?;
     let mut c = b.c;
     let mut targets = Vec::new();

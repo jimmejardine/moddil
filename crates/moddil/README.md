@@ -23,6 +23,7 @@ moddil run --interp file.moddil    # the same on the MIR interpreter (and `test 
 moddil run --topology local dir    # its components as topology.toml's `local` says
 moddil build file.moddil [-o out]  # an executable: `main`'s exit code, 70 on a trap
 moddil build --release file.moddil # linked with lld (or mold), with line tables
+moddil build --target native file  # for this machine's own processor, not its target's baseline
 moddil build --wasm file.moddil    # name.mjs, name.wasm, moddil-rt.wasm, name.html
 moddil build --lib dir             # a mod's `#[export]` functions: a shared library and name.h
 moddil build --lib --static dir    # the same as a static library, with name.link for the link
@@ -47,6 +48,18 @@ moddil run --wasm file.moddil      # `main` as WebAssembly, in Node (and `test -
   library is found beside the `moddil` executable (`cargo build -p moddil-rt-main` puts it
   there), or where `MODDIL_RT_LIB` says. The object is a file while the link runs, beside the
   output under a name no file there has (`app.exe.0.obj`), and is removed however the link ends.
+- **`build --target`** names what is built for: `os-arch` (`linux-x86_64`, `windows-x86_64`,
+  `macos-aarch64`), by default the machine `moddil` runs on, and the only one yet: another's
+  runtime library, C library and linker are not here, and it is refused before anything is
+  compiled. The code is for the target's baseline processor (x86-64-v2; ARMv8.0, or an Apple M1
+  on macOS), whatever the building machine has, so the program runs on every machine of its
+  target. `+native` after the name, or `native` alone, is the building machine's own processor
+  instead: every feature it has, in the Moddil code and in the C sources `moddil` compiles
+  (GCC's and clang's `-march=native`; MSVC has no such flag, and a CMake part keeps its own).
+  `run` and `test` compile in process, always for the machine's own. The target is one
+  description ([`moddil_layout::TargetSpec`](../layout/src/target.rs)) that the lowering, the C
+  compiler ([`moddil-ffi`](../ffi/src/build.rs)) and [`link.rs`](src/link.rs) read: its triple,
+  linker and file names are the description's, not `moddil`'s own build's.
 - **`build --release`** links with the Rust toolchain's `rust-lld`, found in the sysroot and
   under the host `rustc --print sysroot --print host-tuple` names (or with `mold`, where it is
   installed). It writes DWARF line tables, split into `name.debug` on Linux (`name` is the

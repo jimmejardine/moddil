@@ -66,7 +66,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 }
                 // An `if const` on the target `mir_for` left (none does): decided here too.
                 Const::Target(i) => {
-                    let holds = self.body.targets[i as usize].eval(&self.c.target);
+                    let holds = self.body.targets[i as usize].eval(&self.c.spec.target);
                     Val::Scalar(self.b.ins().iconst(types::I8, i64::from(holds)))
                 }
             },

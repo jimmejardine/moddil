@@ -27,7 +27,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             sig.params.iter().map(|p| p.ty.clone()).collect(),
             sig.ret.clone(),
         );
-        let on = c_abi::target();
+        let on = self.c.c_target()?;
         let flags = ir::MemFlagsData::trusted();
         let cret = self.c.c_type(&ret)?;
         let mut vals = Vec::new();

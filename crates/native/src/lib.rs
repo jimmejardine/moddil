@@ -45,6 +45,7 @@ pub type Observed = (u32, TextRange, String);
 pub type TraceStep = (u32, TextRange, Option<String>);
 
 pub use lower::Threads;
+pub use moddil_layout::{TargetSpec, target};
 
 /// How a run or a build goes: the order its tasks run in, and how many threads its code may
 /// run on.
@@ -65,9 +66,12 @@ pub struct Options {
     pub hash_seed: Option<u64>,
 }
 
-/// How `main` is built ahead of time. The default is a debug build for several threads.
-#[derive(Clone, Copy, Debug, Default)]
+/// How `main` is built ahead of time. The default is a debug build for several threads, for the
+/// machine this runs on and its baseline processor.
+#[derive(Clone, Copy, Debug)]
 pub struct Build {
+    /// What it is built for: `target.debug` is `release`'s to say, not its.
+    pub target: TargetSpec,
     /// Whether it is a release build: with the functions' line tables (DWARF), in an ELF or
     /// Mach-O object (a COFF one has none yet: debuggers there read PDB).
     pub release: bool,
@@ -78,6 +82,18 @@ pub struct Build {
     pub parallel: bool,
     /// How many workers the parallel runtime has (`[[exe]] cores`): by default, one a core.
     pub workers: Option<usize>,
+}
+
+impl Default for Build {
+    fn default() -> Self {
+        Build {
+            target: TargetSpec::host(),
+            release: false,
+            threads: Threads::default(),
+            parallel: false,
+            workers: None,
+        }
+    }
 }
 
 /// Runs test `index` of `program` natively, with `options`: its observed values, and how it
@@ -197,14 +213,19 @@ pub fn build_object(
 }
 
 /// Compiles the `#[export]` functions `exports` of `program` (`ffi.export.1`) into an object
-/// file, each also under its own name with the platform's C convention, to link with the
-/// runtime into a shared library.
+/// file for `target`, each also under its own name with the target's C convention, to link with
+/// the runtime into a shared library.
 ///
 /// # Errors
 ///
 /// What the functions reach that is not compiled to native code yet.
-pub fn build_library(db: &dyn Db, program: Program, exports: &[u32]) -> Result<Vec<u8>, Native> {
-    lower::compile_library(db, program, exports).map_err(Native::Unsupported)
+pub fn build_library(
+    db: &dyn Db,
+    program: Program,
+    exports: &[u32],
+    target: TargetSpec,
+) -> Result<Vec<u8>, Native> {
+    lower::compile_library(db, program, exports, target).map_err(Native::Unsupported)
 }
 
 /// The C header for the `#[export]` functions `exports` of `program` (`ffi.export.1`): their

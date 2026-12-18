@@ -107,19 +107,6 @@ pub enum Target {
     AArch64,
 }
 
-/// The target this compiler was built for: the one it compiles for, until a target is described
-/// to it. [`arg`] and [`ret`] take the target, so only who asks for this one changes then.
-#[must_use]
-pub fn target() -> Target {
-    if cfg!(target_arch = "aarch64") {
-        Target::AArch64
-    } else if cfg!(windows) {
-        Target::Win64
-    } else {
-        Target::SysV
-    }
-}
-
 /// A homogeneous float aggregate (AArch64): one to four floats of one kind, and nothing else.
 fn hfa(l: &CLayout) -> Option<Scalar> {
     let first = l.fields.first()?.1;

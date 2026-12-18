@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
-use moddil_native::{Options, Threads};
+use moddil_native::{Options, TargetSpec, Threads};
 
 use program::Checked;
 use run::Runner;
@@ -155,6 +155,13 @@ enum Command {
         /// `one` for a one-thread build (see `run`).
         #[arg(long)]
         threads: Option<String>,
+        /// What to build for: `os-arch`, which is this machine's (`linux-x86_64`,
+        /// `windows-x86_64`, `macos-aarch64`), for its baseline processor (x86-64-v2; ARMv8.0, or
+        /// an Apple M1 on macOS), so the program runs on every machine of that kind. `+native`
+        /// after it, or `native` alone, builds for this machine's own processor instead: every
+        /// feature it has, and maybe not for an older one. By default, this machine's baseline.
+        #[arg(long, conflicts_with = "wasm", value_parser = TargetSpec::parse)]
+        target: Option<TargetSpec>,
     },
     /// Rewrites Moddil source in canonical format: the files named, and the `.moddil` files in
     /// the directories named (by default, here).
@@ -352,7 +359,11 @@ fn command(command: Command) -> Result<ExitCode, String> {
             static_lib,
             wheel,
             threads,
+            target,
         } => {
+            let target = target.unwrap_or_else(TargetSpec::host);
+            // Before anything is compiled for it: only this machine's is here.
+            target.host_only("the runtime library")?;
             let checked = Checked::new(&file)?;
             // The manifest's `runtime` and `cores` too: what the executable runs on.
             let options = options(None, threads, &checked)?;
@@ -367,13 +378,14 @@ fn command(command: Command) -> Result<ExitCode, String> {
                 checked.runs_as_wasm()?;
                 build::wasm(&checked, &file, output)?;
             } else {
-                let c = build::c_code(&checked)?;
+                let c = build::c_code(&checked, &target)?;
                 if lib {
-                    build::library(&checked, output, static_lib, &c)?;
+                    build::library(&checked, output, static_lib, &c, &target)?;
                 } else if wheel {
-                    build::wheel(&checked, output, &c)?;
+                    build::wheel(&checked, output, &c, &target)?;
                 } else {
-                    build::executable(&checked, &file, output, release, &options, &c)?;
+                    let (c, t) = (&c, &target);
+                    build::executable(&checked, &file, output, release, &options, c, t)?;
                 }
             }
             Ok(ExitCode::SUCCESS)

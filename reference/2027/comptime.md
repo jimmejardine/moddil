@@ -236,7 +236,10 @@ parentheses; anything else is E1007. It is a `bool` known for each target:
 both branches are checked, as any `if`'s are (their types agree, E0201; each names what it uses),
 and only the branch for the target is compiled, so the other may call what that target lacks (C,
 `ffi.native.1`). Native code and the MIR interpreter are compiled for the machine they run on, `--wasm`
-for `Os::Browser` and `Arch::Wasm32`. A const's value, evaluated when compiling, is the host's.
+for `Os::Browser` and `Arch::Wasm32`. `moddil build` is for that machine's `os` and `arch` and its
+target's baseline processor (x86-64-v2; ARMv8.0, an Apple M1 on macOS), so what it builds runs on
+every machine of the target; `--target native` is for the building machine's own processor. A
+program does not see the processor: `target` has no field for it, and no code is chosen by it. A const's value, evaluated when compiling, is the host's.
 
 **comptime.template.variant.1** In a template instantiated for an enum, `inline for v in
 variants(t) { … }` is its block once for each of the enum's variants, in the order they are

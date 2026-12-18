@@ -264,6 +264,86 @@ fn a_static_library_is_built_at_a_path_with_a_space_and_a_plus() {
     assert_eq!(names(&out), expected);
 }
 
+/// This machine's target by name (`os-arch`), and another's.
+fn target_names() -> (String, String) {
+    let arch = std::env::consts::ARCH;
+    let (os, other) = if cfg!(windows) {
+        ("windows", "linux")
+    } else if cfg!(target_os = "macos") {
+        ("macos", "linux")
+    } else {
+        ("linux", "windows")
+    };
+    (format!("{os}-{arch}"), format!("{other}-{arch}"))
+}
+
+/// `--target`: a build is for this machine's target, by default or by name, and for its baseline
+/// processor unless `+native` (or `native` alone) asks for this machine's own; each runs here
+/// and gives the same value. Another machine's target, and a name that is none, are refused
+/// before anything is built.
+#[test]
+fn a_build_names_its_target() {
+    runtime::ensure();
+    let dir = fresh("target");
+    let source = dir.join("app.moddil");
+    write(
+        &source,
+        "fn mix(a: f64, b: f64) -> f64 {\n    (a * b + a / b).floor()\n}\n\nfn main() -> f64 \
+         {\n    mix(1.5, 2.5)\n}\n",
+    );
+    let (host, other) = target_names();
+    let build = |target: Option<&str>, more: &[&str]| {
+        let out = dir.join(format!("app{}", std::env::consts::EXE_SUFFIX));
+        let _ = std::fs::remove_file(&out);
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_moddil"));
+        cmd.arg("build").arg(&source).arg("-o").arg(&out).args(more);
+        if let Some(target) = target {
+            cmd.args(["--target", target]);
+        }
+        let built = cmd.output().expect("moddil runs");
+        let stderr = String::from_utf8_lossy(&built.stderr).into_owned();
+        (built.status.success(), stderr, out)
+    };
+    let native = format!("{host}+native");
+    for target in [
+        None,
+        Some(host.as_str()),
+        Some(native.as_str()),
+        Some("native"),
+    ] {
+        let (ok, stderr, out) = build(target, &[]);
+        if skipped(&stderr) {
+            return;
+        }
+        assert!(ok, "{target:?}: {stderr}");
+        let ran = Command::new(&out).output().expect("the program runs");
+        assert!(ran.status.success(), "{target:?}: {:?}", ran.status);
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stdout).trim(),
+            "4.0",
+            "{target:?}"
+        );
+    }
+    // Another machine's: its runtime library is not here.
+    let (ok, stderr, out) = build(Some(&other), &[]);
+    assert!(!ok && !out.exists(), "{stderr}");
+    assert!(
+        stderr.contains(&format!("the runtime library for {other} is not here"))
+            && stderr.contains(&host),
+        "{stderr}"
+    );
+    // Not a target, a processor there is no description of, and WebAssembly, which has none.
+    for (target, more, why) in [
+        ("plan9-x86_64", &[][..], "is not a target"),
+        (&*format!("{host}+v3"), &[][..], "`+v3` is not a processor"),
+        ("native", &["--wasm"][..], "--wasm"),
+    ] {
+        let (ok, stderr, out) = build(Some(target), more);
+        assert!(!ok && !out.exists(), "{target}: {stderr}");
+        assert!(stderr.contains(why), "{target}: {stderr}");
+    }
+}
+
 /// A release build of `app.moddil` in `dir`, with `rustc` as the `RUSTC` in the environment:
 /// whether it linked, and what it printed.
 fn release_build_with_rustc(dir: &Path, rustc: &Path) -> (bool, String) {

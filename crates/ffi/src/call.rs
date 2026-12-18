@@ -183,16 +183,24 @@ fn with_made<R>(_hold: &Hold, f: impl FnOnce(&mut Made) -> Result<R, String>) ->
     f(code.made.as_mut().expect("just made"))
 }
 
-/// The C signature of a function taking `params` and giving `ret`, in convention `cc`. A struct
-/// result given through a hidden pointer makes that pointer the first parameter; a struct
-/// argument is its parts, a pointer to a copy, or a copy in the stack's argument area
-/// ([`abi::arg`]).
+/// The C calling convention of the machine this runs on, which the trampolines made here (and
+/// run here) follow.
+fn host_abi() -> abi::Target {
+    moddil_layout::TargetSpec::host()
+        .c_abi()
+        .expect("a native host has a C ABI")
+}
+
+/// The C signature of a function taking `params` and giving `ret`, in convention `cc`, where C
+/// passes structs as `target` does. A struct result given through a hidden pointer makes that
+/// pointer the first parameter; a struct argument is its parts, a pointer to a copy, or a copy
+/// in the stack's argument area ([`abi::arg`]).
 pub fn c_signature(
     cc: cranelift_codegen::isa::CallConv,
+    target: abi::Target,
     params: &[CType],
     ret: &CType,
 ) -> Signature {
-    let target = abi::target();
     let mut s = Signature::new(cc);
     if let CType::Struct(l) = ret {
         match abi::ret(target, l) {
@@ -267,7 +275,8 @@ fn trampoline(made: &mut Made, params: &[CType], ret: &CType) -> Result<Trampoli
     }
     let m = &mut made.module;
     let cc = m.isa().default_call_conv();
-    let callee = c_signature(cc, params, ret);
+    let target = host_abi();
+    let callee = c_signature(cc, target, params, ret);
     let mut sig = Signature::new(cc);
     sig.params.extend([
         AbiParam::new(types::I64),
@@ -275,7 +284,6 @@ fn trampoline(made: &mut Made, params: &[CType], ret: &CType) -> Result<Trampoli
         AbiParam::new(types::I64),
     ]);
     let name = format!("moddil_ffi_trampoline_{}", made.trampolines.len());
-    let target = abi::target();
     let code = define(m, &name, sig, |b, ps| {
         let [f, args, out] = ps[..] else {
             unreachable!("three parameters")
@@ -424,7 +432,7 @@ pub fn callback(hold: &Hold, id: u64, params: &[CType], ret: &CType) -> Result<*
         }
         let m = &mut made.module;
         let cc = m.isa().default_call_conv();
-        let sig = c_signature(cc, params, ret);
+        let sig = c_signature(cc, host_abi(), params, ret);
         let name = format!("moddil_ffi_callback_{}", made.callbacks.len());
         let code = define(m, &name, sig, |b, ps| {
             let flags = MemFlagsData::trusted();

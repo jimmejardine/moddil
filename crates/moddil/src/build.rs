@@ -4,6 +4,8 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use moddil_native::TargetSpec;
+use moddil_native::target::ObjectFormat;
 use moddil_project::Project;
 use moddil_sema::{ItemTree, ModInfo, Program, ProgramFile, SourceFile};
 
@@ -32,21 +34,22 @@ pub(crate) fn load_c(checked: &Checked, runner: Runner) -> Result<(), String> {
     if matches!(runner, Runner::Wasm) {
         return checked.runs_as_wasm();
     }
-    for b in c_code(checked)? {
+    // It runs here: the C code is this machine's.
+    for b in c_code(checked, &TargetSpec::host())? {
         moddil_ffi::load(&b.shared_lib)?;
     }
     Ok(())
 }
 
-/// Each mod's C code (its manifest's `[c]` table, `ffi.c.1`), compiled into a cache in the
-/// system's temporary directory. A mod's shared library exports the C functions its own
+/// Each mod's C code (its manifest's `[c]` table, `ffi.c.1`), compiled for `target` into a cache
+/// in the system's temporary directory. A mod's shared library exports the C functions its own
 /// `extern "C"` blocks declare.
-pub(crate) fn c_code(checked: &Checked) -> Result<Vec<moddil_ffi::Built>, String> {
-    built_c(checked).map_err(|why| format!("building the C code: {why}"))
-}
-
-fn built_c(checked: &Checked) -> Result<Vec<moddil_ffi::Built>, String> {
-    moddil_native::c_code::built(&checked.db, checked.program, &checked.project)
+pub(crate) fn c_code(
+    checked: &Checked,
+    target: &TargetSpec,
+) -> Result<Vec<moddil_ffi::Built>, String> {
+    moddil_native::c_code::built_for(&checked.db, checked.program, &checked.project, target)
+        .map_err(|why| format!("building the C code: {why}"))
 }
 
 /// A build command's outcome as the process's exit code: on failure, its message, printed here
@@ -110,7 +113,7 @@ pub(crate) fn wasm(checked: &Checked, path: &Path, output: Option<&Path>) -> Res
     Ok(())
 }
 
-/// `moddil build`: `main` compiled ahead of time, linked into an executable.
+/// `moddil build`: `main` compiled ahead of time for `target`, linked into an executable.
 pub(crate) fn executable(
     checked: &Checked,
     path: &Path,
@@ -118,10 +121,12 @@ pub(crate) fn executable(
     release: bool,
     options: &moddil_native::Options,
     c: &[moddil_ffi::Built],
+    target: &TargetSpec,
 ) -> Result<(), String> {
     let (db, program, name) = (&checked.db, checked.program, &checked.name);
     let main = checked.main_fn()?;
     let how = moddil_native::Build {
+        target: *target,
         release,
         threads: options.threads,
         parallel: options.parallel,
@@ -134,19 +139,21 @@ pub(crate) fn executable(
             let stem = path
                 .file_stem()
                 .map_or_else(|| "main".into(), |s| s.to_os_string());
-            PathBuf::from(stem).with_extension(std::env::consts::EXE_EXTENSION)
+            PathBuf::from(stem).with_extension(target.exe_suffix().trim_start_matches('.'))
         },
         Path::to_path_buf,
     );
-    link::link(&object, &out, release, c).map_err(|why| format!("linking {}: {why}", out.display()))
+    link::link(&object, &out, release, c, target)
+        .map_err(|why| format!("linking {}: {why}", out.display()))
 }
 
 /// `moddil build --wheel` (`ffi.python.1`): the root mod's `#[export(python)]` functions and
-/// structs as a Python extension module, its stubs and a wheel, in `dir`.
+/// structs as a Python extension module for `target`, its stubs and a wheel, in `dir`.
 pub(crate) fn wheel(
     checked: &Checked,
     dir: Option<&Path>,
     c: &[moddil_ffi::Built],
+    target: &TargetSpec,
 ) -> Result<(), String> {
     let (db, program, project) = (&checked.db, checked.program, &checked.project);
     let items = checked.items();
@@ -160,7 +167,7 @@ pub(crate) fn wheel(
         lines.push(format!("`{name}` cannot be built as a Python module yet"));
         lines.join("\nmoddil: ")
     })?;
-    let python = wheel::find_python()?;
+    let python = wheel::find_python(target)?;
     // The program with the shims: a mod of their own, over the user's.
     let shim_mod = project.mods.len() as u32;
     let mut files: Vec<ProgramFile> = program.files(db).clone();
@@ -200,7 +207,7 @@ pub(crate) fn wheel(
     let exports = exports(shim_items, shim_mod);
     let object = native_object(
         &name,
-        moddil_native::build_library(db, with_shims, &exports),
+        moddil_native::build_library(db, with_shims, &exports, *target),
     )?;
     let dir = dir.map_or_else(|| PathBuf::from("."), Path::to_path_buf);
     let build = dir.join("build");
@@ -220,9 +227,9 @@ pub(crate) fn wheel(
         }],
         shared: false,
     };
-    let glue = moddil_ffi::build(&spec, &format!("{name}_glue"), &build, &[])
+    let glue = moddil_ffi::build(&spec, &format!("{name}_glue"), &build, &[], target)
         .map_err(|why| format!("compiling the Python glue: {why}"))?;
-    let module_name = if cfg!(windows) {
+    let module_name = if target.object_format() == ObjectFormat::Coff {
         format!("{name}.pyd")
     } else {
         format!("{name}.abi3.so")
@@ -235,6 +242,7 @@ pub(crate) fn wheel(
         &glue.static_libs[0],
         python.lib.as_deref(),
         c,
+        target,
     )
     .map_err(|why| format!("linking the Python module `{name}`: {why}"))?;
     let pyi = dir.join(format!("{name}.pyi"));
@@ -245,7 +253,15 @@ pub(crate) fn wheel(
         .first()
         .and_then(|m| m.version.as_deref())
         .unwrap_or("0.1.0");
-    let w = wheel::write(&dir, &name, version, &module, &module_name, &bindings.pyi)?;
+    let w = wheel::write(
+        &dir,
+        &name,
+        version,
+        &module,
+        &module_name,
+        &bindings.pyi,
+        target,
+    )?;
     eprintln!(
         "moddil: wrote {} (for {}), and {} beside it",
         w.display(),
@@ -257,12 +273,13 @@ pub(crate) fn wheel(
 
 /// `moddil build --lib` (`ffi.export.1`): the root mod's `#[export]` functions, as a shared
 /// library linked with the runtime (or, `static_lib`, a static library holding it), and their
-/// header, in `dir`.
+/// header, in `dir`, for `target`.
 pub(crate) fn library(
     checked: &Checked,
     dir: Option<&Path>,
     static_lib: bool,
     c: &[moddil_ffi::Built],
+    target: &TargetSpec,
 ) -> Result<(), String> {
     let (db, program, project) = (&checked.db, checked.program, &checked.project);
     let items = checked.items();
@@ -277,7 +294,10 @@ pub(crate) fn library(
             "`{name}` has no `#[export]` function to build a library of"
         ));
     }
-    let object = native_object(&name, moddil_native::build_library(db, program, &exports))?;
+    let object = native_object(
+        &name,
+        moddil_native::build_library(db, program, &exports, *target),
+    )?;
     let dir = dir.map_or_else(|| PathBuf::from("."), Path::to_path_buf);
     std::fs::create_dir_all(&dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
     // The exports, and `moddil_trapped`, which says whether the last call trapped (`ffi.export.3`).
@@ -290,7 +310,7 @@ pub(crate) fn library(
     let h = dir.join(format!("{name}.h"));
     std::fs::write(&h, header).map_err(|e| format!("writing {}: {e}", h.display()))?;
     if static_lib {
-        let (lib, args) = link::archive_library(&object, &dir, &name, c)
+        let (lib, args) = link::archive_library(&object, &dir, &name, c, target)
             .map_err(|why| format!("archiving `{name}`: {why}"))?;
         let line = dir.join(format!("{name}.link"));
         std::fs::write(&line, format!("{}\n", args.join(" ")))
@@ -304,7 +324,7 @@ pub(crate) fn library(
         );
         return Ok(());
     }
-    let lib = link::link_library(&object, &dir, &name, &symbols, c)
+    let lib = link::link_library(&object, &dir, &name, &symbols, c, target)
         .map_err(|why| format!("linking `{name}`: {why}"))?;
     eprintln!("moddil: wrote {} and {}", lib.display(), h.display());
     Ok(())

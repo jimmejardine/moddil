@@ -295,6 +295,13 @@ Cranelift IR as WASM is:
   Cranelift's lowering, the interpreter and LLVM's lowering all read. What is then built twice
   is the choice of instructions.
 
+**A build's target is one description** (`moddil-layout`'s `TargetSpec`): its triple, its
+processor and features (the target's baseline, or the building machine's own on request), its
+word, its C ABI, its object format and its linker. Each backend, the C compiler for a mod's C
+parts and the link read it, so none of them asks what machine the compiler runs on; LLVM takes
+its triple, CPU and features from it as Cranelift takes its ISA
+([`targets.md`: Target names and tiers](targets.md#target-names-and-tiers)).
+
 **Linkers:** `lld` or `mold` for native code; `wasm-ld` or a Moddil linker for WASM modules and
 components. **Cross-compilation ([Cross-compilation and deployment](targets.md)):** LLVM plus bundled libc/sysroots, as Zig does
 ([`targets.md`](targets.md)).

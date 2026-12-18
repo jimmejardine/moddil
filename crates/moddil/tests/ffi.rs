@@ -132,29 +132,39 @@ fn c_calls_the_library(static_lib: bool) {
 }
 
 /// A C library CMake builds (`ffi.c.1`, a `[[c]]` part with `build = "cmake"`) is linked into what `moddil build` makes: the
-/// program's result is the library's.
+/// program's result is the library's. So it is in a build for this machine's own processor
+/// (`--target native`), whose shim is compiled for it too.
 #[test]
 fn a_cmake_library_is_linked_in() {
     runtime::ensure();
     let repo = repo();
     let dir = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("cmake-lib"));
     let exe = dir.join(if cfg!(windows) { "area.exe" } else { "area" });
-    let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
-        .arg("build")
-        .arg(repo.join("crates/moddil/tests/cmake-lib"))
-        .arg("-o")
-        .arg(&exe)
-        .output()
-        .expect("moddil runs");
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    if stderr.contains("the runtime library") {
-        eprintln!("skipped: {stderr}");
-        return;
+    for target in [None, Some("native")] {
+        let mut build = Command::new(env!("CARGO_BIN_EXE_moddil"));
+        build
+            .arg("build")
+            .arg(repo.join("crates/moddil/tests/cmake-lib"))
+            .arg("-o")
+            .arg(&exe);
+        if let Some(target) = target {
+            build.args(["--target", target]);
+        }
+        let out = build.output().expect("moddil runs");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if stderr.contains("the runtime library") {
+            eprintln!("skipped: {stderr}");
+            return;
+        }
+        assert!(out.status.success(), "{target:?}: {stderr}");
+        let run = Command::new(&exe).output().expect("the program runs");
+        // `main`'s result: 2 * 3, times the scale of 3 the manifest configures.
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout).trim(),
+            "18",
+            "{target:?}"
+        );
     }
-    assert!(out.status.success(), "{stderr}");
-    let run = Command::new(&exe).output().expect("the program runs");
-    // `main`'s result: 2 * 3, times the scale of 3 the manifest configures.
-    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "18");
 }
 
 /// A static library built already (a part's `lib_dirs` and `static_libs`, `ffi.c.1`) is linked in:

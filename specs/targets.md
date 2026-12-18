@@ -76,7 +76,15 @@ Targets are named `os-arch[-abi][.version]`:
 - **CPU feature levels** are part of the target (e.g. `linux-x86_64+v3` for AVX2). **Defaults:**
   x86-64-v2 (SSE4.2, POPCNT); armv8.0 for Linux and Windows on aarch64; apple-m1 for macOS on
   aarch64; SIMD128 for WASM. Hot functions can carry several versions selected at start-up
-  (`#[multiversion(v3, v4)]`), and a `+v3` target is an explicit choice.
+  (`#[multiversion(v3, v4)]`), and a `+v3` target is an explicit choice. `+native` is the
+  building machine's own processor, every feature it has, for a program that stays on it
+  (`--target native` for short).
+- **Built so far:** `--target` names the building machine's own target, for its baseline (the
+  default: a build never takes the building machine's features unasked) or `+native`. One
+  description of the target (`moddil-layout`'s `TargetSpec`: triple, processor and features,
+  word, C ABI, object format, linker) goes through the lowering, the C compiler and the link, so
+  a cross build fills in what another target lacks (its runtime library, C library and linker)
+  and changes none of them. The levels (`+v3`) and the other targets are refused by name.
 - **Tier 1** targets are built and tested in CI on every change: Linux (x86-64, ARM64), Windows
   (x86-64), macOS (ARM64, x86-64), WASM (WASI and browser, R1).
 - **Tier 2** targets build but are tested less often (e.g. Windows on ARM, FreeBSD, RISC-V).

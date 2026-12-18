@@ -6,6 +6,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use moddil_layout::TargetSpec;
+use moddil_layout::target::{Cpu, Linker};
+
 /// A mod's C code: its parts, built in order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CSpec {
@@ -72,8 +75,6 @@ pub struct Built {
     pub libs: Vec<String>,
 }
 
-const TARGET: &str = env!("MODDIL_FFI_TARGET");
-
 /// FNV-1a, 64 bits: stable across runs and Rust versions, for the cache's key.
 fn fnv(h: &mut u64, bytes: &[u8]) {
     for b in bytes {
@@ -82,14 +83,36 @@ fn fnv(h: &mut u64, bytes: &[u8]) {
     }
 }
 
-/// Builds `spec`, mod `name`'s C code, under `out` (a cache: each part built again only when what
-/// went into it changes). `exports` are the symbols the shared library must export (Windows
-/// exports only those named).
+/// What names target `t` in a cache's key: its triple, and its processor where that is not the
+/// baseline (so a baseline build's key is its triple alone).
+fn key_of(t: &TargetSpec) -> String {
+    match t.cpu {
+        Cpu::Baseline => t.triple(),
+        Cpu::Native => format!("{}+native", t.triple()),
+    }
+}
+
+/// Builds `spec`, mod `name`'s C code, for target `t`, under `out` (a cache: each part built
+/// again only when what went into it changes). `exports` are the symbols the shared library must
+/// export (Windows exports only those named).
+///
+/// The sources moddil compiles itself are compiled for the target's processor: with no flag for
+/// the baseline, which is at or above every C compiler's default for the target (the triple's
+/// own), and for [`Cpu::Native`] with GCC's and clang's flag for the build machine's (MSVC has
+/// none: its code stays the baseline's). A CMake project chooses its own flags.
 ///
 /// # Errors
 ///
-/// A source that cannot be read, or what the C compiler, CMake or the linker reported.
-pub fn build(spec: &CSpec, name: &str, out: &Path, exports: &[String]) -> Result<Built, String> {
+/// A target other than the machine this runs on, whose C compiler and libraries are not here; a
+/// source that cannot be read, or what the C compiler, CMake or the linker reported.
+pub fn build(
+    spec: &CSpec,
+    name: &str,
+    out: &Path,
+    exports: &[String],
+    t: &TargetSpec,
+) -> Result<Built, String> {
+    t.host_only("a C compiler")?;
     // One build at a time in a process: its scratch directories are named by the process, and
     // threads running programs at once (the conformance tests) may build the same part.
     static BUILDING: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -109,11 +132,11 @@ pub fn build(spec: &CSpec, name: &str, out: &Path, exports: &[String]) -> Result
                 include,
                 defines,
             } => {
-                let lib = compile(sources, include, defines, &pname, out)?;
+                let lib = compile(sources, include, defines, &pname, out, t)?;
                 whole.push(lib.clone());
                 static_libs.push(lib);
             }
-            PartKind::CMake(cm) => static_libs.extend(cmake(cm, &pname, out)?),
+            PartKind::CMake(cm) => static_libs.extend(cmake(cm, &pname, out, t)?),
             PartKind::Prebuilt(files) => static_libs.extend(files.iter().cloned()),
         }
         for l in &part.libs {
@@ -122,18 +145,12 @@ pub fn build(spec: &CSpec, name: &str, out: &Path, exports: &[String]) -> Result
             }
         }
     }
-    let windows = TARGET.contains("windows");
-    let shared_name = if windows {
-        format!("{name}.dll")
-    } else if TARGET.contains("apple") {
-        format!("lib{name}.dylib")
-    } else {
-        format!("lib{name}.so")
-    };
+    let linker = t.linker();
+    let shared_name = t.shared_lib(name);
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     // The cache's own version: a change to how libraries are made rebuilds them.
     fnv(&mut h, b"moddil-ffi 4");
-    fnv(&mut h, TARGET.as_bytes());
+    fnv(&mut h, key_of(t).as_bytes());
     for l in &static_libs {
         fnv(&mut h, l.to_string_lossy().as_bytes());
         fnv(&mut h, &stamp(l).to_le_bytes());
@@ -158,8 +175,8 @@ pub fn build(spec: &CSpec, name: &str, out: &Path, exports: &[String]) -> Result
     let dir = out.join(format!("{name}-{h:016x}.{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
-    if windows {
-        let link = cc::windows_registry::find_tool(TARGET, "link.exe")
+    if linker == Linker::Msvc {
+        let link = cc::windows_registry::find_tool(&t.triple(), "link.exe")
             .ok_or("MSVC's link.exe (install Visual Studio's C++ build tools)")?;
         let mut c = link.to_command();
         c.arg("/NOLOGO")
@@ -184,11 +201,11 @@ pub fn build(spec: &CSpec, name: &str, out: &Path, exports: &[String]) -> Result
         }
         run(c, "link.exe")?;
     } else {
-        let tool = cc_build(&dir)
+        let tool = cc_build(&dir, t)
             .try_get_compiler()
             .map_err(|e| e.to_string())?;
         let mut c = tool.to_command();
-        if TARGET.contains("apple") {
+        if linker == Linker::Darwin {
             c.args(["-dynamiclib", "-undefined", "dynamic_lookup"]);
             // Every member of the libraries, so each C function is in it whether or not the
             // mod's own code calls it.
@@ -224,11 +241,11 @@ fn file_safe(name: &str) -> String {
         .collect()
 }
 
-/// A `cc` build for the target, writing under `dir`.
-fn cc_build(dir: &Path) -> cc::Build {
+/// A `cc` build for target `t`, on the machine this runs on, writing under `dir`.
+fn cc_build(dir: &Path, t: &TargetSpec) -> cc::Build {
     let mut cc = cc::Build::new();
-    cc.target(TARGET)
-        .host(TARGET)
+    cc.target(&t.triple())
+        .host(&TargetSpec::host().triple())
         .opt_level(2)
         .debug(false)
         .out_dir(dir)
@@ -238,7 +255,20 @@ fn cc_build(dir: &Path) -> cc::Build {
         // reported with the compiler's output all the same (`compile`).
         .cargo_output(false)
         .pic(true);
+    if t.cpu == Cpu::Native {
+        // The build machine's processor, where the compiler has a flag for it (GCC's and
+        // clang's; MSVC has none). AArch64's `-march` names an architecture, not a processor.
+        cc.flag_if_supported(native_flag(t));
+    }
     cc
+}
+
+/// GCC's and clang's flag for the processor of the machine they run on, for target `t`.
+fn native_flag(t: &TargetSpec) -> &'static str {
+    match t.target.arch {
+        moddil_layout::target::Arch::Aarch64 => "-mcpu=native",
+        _ => "-march=native",
+    }
 }
 
 /// Runs `c`; what it reported if it failed.
@@ -284,10 +314,11 @@ fn compile(
     defines: &[(String, Option<String>)],
     name: &str,
     out: &Path,
+    t: &TargetSpec,
 ) -> Result<PathBuf, String> {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     fnv(&mut h, b"moddil-cc 1");
-    fnv(&mut h, TARGET.as_bytes());
+    fnv(&mut h, key_of(t).as_bytes());
     for s in sources {
         let text = std::fs::read(s).map_err(|e| format!("reading {}: {e}", s.display()))?;
         fnv(&mut h, s.to_string_lossy().as_bytes());
@@ -311,11 +342,7 @@ fn compile(
         fnv(&mut h, k.as_bytes());
         fnv(&mut h, v.as_deref().unwrap_or("").as_bytes());
     }
-    let file = if TARGET.contains("windows") {
-        format!("{name}.lib")
-    } else {
-        format!("lib{name}.a")
-    };
+    let file = t.static_lib(name);
     let done = out.join(format!("{name}-{h:016x}"));
     if done.join(&file).is_file() {
         return Ok(done.join(&file));
@@ -323,7 +350,7 @@ fn compile(
     let dir = out.join(format!("{name}-{h:016x}.{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
-    let mut cc = cc_build(&dir);
+    let mut cc = cc_build(&dir, t);
     cc.files(sources).includes(include);
     for (k, v) in defines {
         cc.define(k, v.as_deref());
@@ -332,8 +359,8 @@ fn compile(
         Ok(objects) => objects,
         Err(e) => return Err(compile_failure(&cc, sources, &dir, &e.to_string())),
     };
-    if TARGET.contains("windows") {
-        let lib = cc::windows_registry::find_tool(TARGET, "lib.exe")
+    if t.linker() == Linker::Msvc {
+        let lib = cc::windows_registry::find_tool(&t.triple(), "lib.exe")
             .ok_or("MSVC's lib.exe (install Visual Studio's C++ build tools)")?;
         let mut c = lib.to_command();
         c.arg("/NOLOGO")
@@ -395,10 +422,12 @@ fn tree(dir: &Path, h: &mut u64) {
 /// # Errors
 ///
 /// No `cmake`, what CMake reported, or a library it did not make.
-fn cmake(cm: &CMake, name: &str, out: &Path) -> Result<Vec<PathBuf>, String> {
+fn cmake(cm: &CMake, name: &str, out: &Path, t: &TargetSpec) -> Result<Vec<PathBuf>, String> {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     fnv(&mut h, b"moddil-cmake 1");
-    fnv(&mut h, TARGET.as_bytes());
+    // The triple alone: a CMake project's code is its own default's, whichever processor the
+    // build is for.
+    fnv(&mut h, t.triple().as_bytes());
     match &cm.pinned {
         Some(sha) => {
             fnv(&mut h, sha.as_bytes());
@@ -410,14 +439,8 @@ fn cmake(cm: &CMake, name: &str, out: &Path) -> Result<Vec<PathBuf>, String> {
         fnv(&mut h, o.as_bytes());
     }
     let build = out.join(format!("{name}-cmake-{h:016x}"));
-    let windows = TARGET.contains("windows");
-    let file = |l: &str| {
-        if windows {
-            format!("{l}.lib")
-        } else {
-            format!("lib{l}.a")
-        }
-    };
+    let windows = t.linker() == Linker::Msvc;
+    let file = |l: &str| t.static_lib(l);
     let find = |build: &Path| -> Vec<Option<PathBuf>> {
         cm.link.iter().map(|l| find_file(build, &file(l))).collect()
     };

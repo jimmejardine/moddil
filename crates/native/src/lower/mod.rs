@@ -98,8 +98,9 @@ type Instance = (Item, Vec<Ty>);
 pub(crate) struct Compiler<'db, M: Target> {
     db: &'db dyn Db,
     program: Program,
-    /// What it compiles for (`comptime.target.1`): which `if const` branches it compiles.
-    target: moddil_syntax::target::Target,
+    /// What it compiles for: which `if const` branches it compiles (`comptime.target.1`, its
+    /// `target`), its word, and how its C code passes structs.
+    spec: moddil_layout::TargetSpec,
     pub(crate) items: &'db ItemTree,
     layouts: Layouts<'db>,
     pub(crate) module: M,

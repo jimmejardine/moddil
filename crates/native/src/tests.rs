@@ -695,6 +695,137 @@ fn a_release_object_has_line_tables() {
     assert!(lines.contains(&2) && lines.contains(&5), "{lines:?}");
 }
 
+/// The processor features Cranelift generates code for with `spec`, by its settings' names.
+fn cpu_flags(spec: &TargetSpec) -> Vec<String> {
+    let isa = lower::isa(spec, true).expect("a code generator for the host");
+    let mut on: Vec<String> = isa
+        .isa_flags()
+        .iter()
+        .filter(|v| v.as_bool() == Some(true))
+        .map(|v| v.name.to_string())
+        .collect();
+    on.sort();
+    on
+}
+
+/// A build is for its target's baseline processor, whatever the machine building it has: on
+/// x86-64, x86-64-v2 (Cranelift's own preset of that name), without AVX, FMA, BMI or LZCNT.
+/// `+native` is this machine's processor instead, as code run in process is compiled for.
+#[test]
+fn a_build_is_for_the_baseline_processor() {
+    use cranelift_codegen::settings::{self, Configurable};
+    let host = TargetSpec::host();
+    let baseline = cpu_flags(&host);
+    assert_eq!(
+        baseline,
+        cpu_flags(&host.release()),
+        "a release build's too"
+    );
+    if cfg!(target_arch = "x86_64") {
+        assert_eq!(
+            baseline,
+            [
+                "has_cmpxchg16b",
+                "has_popcnt",
+                "has_sse3",
+                "has_sse41",
+                "has_sse42",
+                "has_ssse3"
+            ]
+        );
+        let mut preset =
+            cranelift_codegen::isa::lookup_by_name(&host.triple()).expect("the host's");
+        preset.enable("x86-64-v2").expect("Cranelift's preset");
+        let preset = preset
+            .finish(settings::Flags::new(settings::builder()))
+            .expect("an ISA");
+        let mut preset: Vec<String> = preset
+            .isa_flags()
+            .iter()
+            .filter(|v| v.as_bool() == Some(true))
+            .map(|v| v.name.to_string())
+            .collect();
+        preset.sort();
+        assert_eq!(baseline, preset, "x86-64-v2 as Cranelift has it");
+    }
+    if cfg!(all(target_arch = "aarch64", not(target_os = "macos"))) {
+        assert_eq!(baseline, [] as [&str; 0], "ARMv8.0");
+    }
+    // This machine's: what Cranelift detects here.
+    let detected = cranelift_native::builder()
+        .expect("the host's")
+        .finish(settings::Flags::new(settings::builder()))
+        .expect("an ISA");
+    let mut detected: Vec<String> = detected
+        .isa_flags()
+        .iter()
+        .filter(|v| v.as_bool() == Some(true))
+        .map(|v| v.name.to_string())
+        .collect();
+    detected.sort();
+    assert_eq!(cpu_flags(&host.native()), detected);
+
+    // The code itself: where this machine has more than the baseline (AVX: its floats' operations
+    // are encoded with VEX), the object built for it differs, and the baseline's is the same
+    // bytes each time.
+    let text = "fn mix(a: f64, b: f64) -> f64 {\n    a * b + a / b\n}\nfn main() -> f64 {\n    \
+                mix(1.5, 2.5)\n}\n";
+    let db = Database::default();
+    let file = Program::single(&db, "cpu.moddil".to_string(), text.to_string());
+    let main = moddil_sema::item_tree(&db, file).main_fn().expect("a main");
+    let object = |target: TargetSpec| {
+        let how = Build {
+            target,
+            ..Build::default()
+        };
+        build_object(&db, file, main, how).expect("an object")
+    };
+    assert_eq!(Build::default().target, host, "a build's default");
+    let built = object(host);
+    assert_eq!(built, object(host), "the baseline's code");
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("avx") {
+        assert!(!baseline.contains(&"has_avx".to_string()));
+        assert!(detected.contains(&"has_avx".to_string()));
+        assert_ne!(built, object(host.native()), "this machine's code");
+    }
+}
+
+/// A processor is asked for only of the machine that has it, and a target Cranelift was not
+/// built with is refused by name.
+#[test]
+fn another_targets_code_is_refused_by_name() {
+    use moddil_syntax::target::{Arch, Os};
+    let host = TargetSpec::host();
+    let mut other = host;
+    other.target.os = if host.target.os == Os::Linux {
+        Os::Windows
+    } else {
+        Os::Linux
+    };
+    other.env = target::Env::Gnu;
+    let why = lower::isa(&other.native(), true)
+        .err()
+        .expect("another machine's processor");
+    assert!(
+        why.starts_with("`+native` is the processor of this machine"),
+        "{why}"
+    );
+    let mut arch = host;
+    arch.target.arch = if host.target.arch == Arch::X86_64 {
+        Arch::Aarch64
+    } else {
+        Arch::X86_64
+    };
+    let why = lower::isa(&arch, true)
+        .err()
+        .expect("an architecture Cranelift is built without");
+    assert_eq!(
+        why,
+        format!("this moddil has no code generator for {}", arch.name())
+    );
+}
+
 /// A module's code and data are in one arena ([`crate::arena`]), where each reaches the others.
 mod arena {
     use moddil_sema::{Database, Item};

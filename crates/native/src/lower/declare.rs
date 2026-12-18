@@ -120,7 +120,7 @@ impl<M: Target> Compiler<'_, M> {
 
     pub(super) fn mir(&self, item: Item) -> Result<&Body, String> {
         let owner = Owner::new(self.db, self.program, item);
-        moddil_mir::mir_for(self.db, owner, self.target)
+        moddil_mir::mir_for(self.db, owner, self.spec.target)
             .as_ref()
             .ok_or_else(|| "a program with errors".to_string())
     }

@@ -4,17 +4,18 @@
 
 use std::collections::HashMap;
 
-use cranelift_codegen::ir::{Signature, types};
+use cranelift_codegen::ir::Signature;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{DataId, FuncId, ModuleError};
 use moddil_sema::{Db, Item, Program, Ty};
 
 use super::{Built, Compiler, Entry, Rt, Threads};
 use crate::backend::{Returns, Target};
-use moddil_layout::Layouts;
+use moddil_layout::{Layouts, TargetSpec};
 
 /// Compiles what `entries` reach into `module`, each an entry point (a test, or a function
-/// whose parameters are root capabilities).
+/// whose parameters are root capabilities), for target `spec`: its `if const` branches, its
+/// word and its C ABI. The module's pointers are `spec`'s word.
 pub(crate) fn build<'db, M: Target>(
     db: &'db dyn Db,
     program: Program,
@@ -22,8 +23,11 @@ pub(crate) fn build<'db, M: Target>(
     mut module: M,
     lines: bool,
     threads: Threads,
+    spec: TargetSpec,
 ) -> Result<Built<'db, M>, String> {
-    let ptr = module.target_config().pointer_type();
+    if super::abi::word_of(module.target_config().pointer_type()) != spec.word() {
+        return Err(format!("a module whose pointers are not {}'s", spec.name()));
+    }
     let rt = Rt::import(&mut module, threads)?;
     let unwinding = if M::UNWIND_TABLES {
         Some(super::unwind::Unwinding::declare(&mut module)?)
@@ -34,17 +38,9 @@ pub(crate) fn build<'db, M: Target>(
     let mut c = Compiler {
         db,
         program,
-        // A release build is not a debug one (`target.debug`).
-        target: match (ptr == types::I32, lines) {
-            (true, _) => moddil_syntax::target::Target::WASM,
-            (false, false) => moddil_syntax::target::Target::host(),
-            (false, true) => moddil_syntax::target::Target::host().release(),
-        },
+        spec,
         items,
-        layouts: Layouts::new(
-            items,
-            super::abi::word_of(module.target_config().pointer_type()),
-        ),
+        layouts: Layouts::new(items, spec.word()),
         module,
         rt,
         fns: HashMap::new(),

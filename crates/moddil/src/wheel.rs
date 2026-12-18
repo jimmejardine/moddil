@@ -7,6 +7,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use moddil_native::TargetSpec;
+use moddil_native::target::{Arch, ObjectFormat};
 use sha2::{Digest, Sha256};
 
 /// The Python the module is built for.
@@ -19,8 +21,10 @@ pub(crate) struct Python {
     pub(crate) exe: String,
 }
 
-/// The first Python 3.11 or later among `MODDIL_PYTHON`, `python3` and `python`.
-pub(crate) fn find_python() -> Result<Python, String> {
+/// The first Python 3.11 or later among `MODDIL_PYTHON`, `python3` and `python`: its headers,
+/// and what a module for `target` links with. It is one that runs here, so its headers and
+/// library are this machine's.
+pub(crate) fn find_python(target: &TargetSpec) -> Result<Python, String> {
     let mut tried = Vec::new();
     let candidates: Vec<String> = std::env::var("MODDIL_PYTHON")
         .ok()
@@ -49,7 +53,8 @@ pub(crate) fn find_python() -> Result<Python, String> {
             tried.push(format!("{exe} (older than 3.11)"));
             continue;
         }
-        let lib = cfg!(windows).then(|| Path::new(prefix).join("libs").join("python3.lib"));
+        let lib = (target.object_format() == ObjectFormat::Coff)
+            .then(|| Path::new(prefix).join("libs").join("python3.lib"));
         return Ok(Python {
             include: PathBuf::from(include),
             lib,
@@ -62,16 +67,20 @@ pub(crate) fn find_python() -> Result<Python, String> {
     ))
 }
 
-/// The platform tag of a wheel built here.
-pub(crate) fn platform() -> String {
-    let arch = std::env::consts::ARCH;
-    if cfg!(windows) {
+/// The platform tag of a wheel built for `target`.
+pub(crate) fn platform(target: &TargetSpec) -> String {
+    let arch = match target.target.arch {
+        Arch::X86_64 => "x86_64",
+        Arch::Aarch64 => "aarch64",
+        Arch::Wasm32 => "wasm32",
+    };
+    if target.object_format() == ObjectFormat::Coff {
         if arch == "x86_64" {
             "win_amd64".to_string()
         } else {
             format!("win_{arch}")
         }
-    } else if cfg!(target_os = "macos") {
+    } else if target.object_format() == ObjectFormat::MachO {
         // macOS's tags say `arm64` where Rust says `aarch64`.
         let arch = if arch == "aarch64" { "arm64" } else { arch };
         format!("macosx_11_0_{arch}")
@@ -164,8 +173,9 @@ fn base64_url(bytes: &[u8]) -> String {
     out
 }
 
-/// Writes the wheel of module `name` (version `version`) into `dir`: the extension module file
-/// `module` (its file name in the wheel: `module_name`) and the stubs. Its path.
+/// Writes the wheel of module `name` (version `version`), built for `target`, into `dir`: the
+/// extension module file `module` (its file name in the wheel: `module_name`) and the stubs. Its
+/// path.
 pub(crate) fn write(
     dir: &Path,
     name: &str,
@@ -173,8 +183,9 @@ pub(crate) fn write(
     module: &Path,
     module_name: &str,
     pyi: &str,
+    target: &TargetSpec,
 ) -> Result<PathBuf, String> {
-    let tag = format!("cp311-abi3-{}", platform());
+    let tag = format!("cp311-abi3-{}", platform(target));
     let info = format!("{name}-{version}.dist-info");
     let module_bytes =
         std::fs::read(module).map_err(|e| format!("reading {}: {e}", module.display()))?;

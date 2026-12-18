@@ -10,7 +10,7 @@ use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use moddil_syntax::target::Pred;
+use moddil_syntax::target::{Os, Pred, Target};
 
 use crate::fetch;
 use crate::manifest::{Table, Value};
@@ -139,25 +139,26 @@ impl CPart {
                 }
             }
             Build::Prebuilt { .. } => {
-                self.static_libs()?;
+                self.static_libs(Target::host().os)?;
             }
         }
         Ok(part)
     }
 
-    /// For a part built already, its static libraries: each name found in its `lib_dirs`.
+    /// For a part built already, its static libraries for `os`: each name found in its
+    /// `lib_dirs`, as that OS names a static library's file.
     ///
     /// # Errors
     ///
     /// A library that is in none of them.
-    pub fn static_libs(&self) -> Result<Vec<PathBuf>, String> {
+    pub fn static_libs(&self, os: Os) -> Result<Vec<PathBuf>, String> {
         let Build::Prebuilt { lib_dirs, names } = &self.build else {
             return Ok(Vec::new());
         };
         names
             .iter()
             .map(|n| {
-                let file = lib_file(n);
+                let file = lib_file(n, os);
                 lib_dirs
                     .iter()
                     .map(|d| d.join(&file))
@@ -168,9 +169,9 @@ impl CPart {
     }
 }
 
-/// A static library's file name on this platform.
-fn lib_file(name: &str) -> String {
-    if cfg!(windows) {
+/// A static library's file name on `os`.
+fn lib_file(name: &str, os: Os) -> String {
+    if os == Os::Windows {
         format!("{name}.lib")
     } else {
         format!("lib{name}.a")
@@ -418,7 +419,7 @@ pub(crate) fn parts(
                     libs: Vec::new(),
                     when: None,
                 };
-                if let Err(why) = part.static_libs() {
+                if let Err(why) = part.static_libs(Target::host().os) {
                     problems.push((t.range.clone(), why));
                 }
             }
