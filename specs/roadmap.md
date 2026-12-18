@@ -326,11 +326,6 @@ statements and around items (chunks of code on or off), and as a type outside a 
 - per-target types (`if const target.arch == … { u32 } else { u64 }` as a type), whose users
   must then be checked once for each target.
 
-**P103. A time limit for a test** (`crates/moddil` `test.rs`, the three runners; M). No
-runner has one: a test that hangs hangs `moddil test` natively, in the interpreter and as
-WebAssembly alike (deadlocks are found; a loop is not). A `--timeout` that each runner keeps
-the same way, a test over it reported as such, and the rest still run.
-
 **P104. The prelude's base, once a machine** (`crates/sema` `collect/`, `crates/syntax`; L, a
 decision first). A process parses the prelude and collects its items once (`Base`), which a
 process that checks one program still pays whole: each `moddil` command and each of the CLI's

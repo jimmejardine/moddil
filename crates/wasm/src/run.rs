@@ -56,6 +56,8 @@ pub enum Wasm {
     NoHost(String),
     /// The engine stopped it (a bug in the backend): how.
     Crash(String),
+    /// It ran past its time limit ([`Hosts::run_tests_within`]), and its host was ended.
+    TimedOut,
 }
 
 /// An observed `// =>` value: the file, the expression and its value as Moddil source.
@@ -219,7 +221,8 @@ impl Drop for Files {
 
 /// A host: a Node process that has the runtime compiled, and runs the program last loaded.
 struct Host {
-    child: Child,
+    /// Shared, so a watchdog can end it when a test runs past its time limit.
+    child: Arc<Mutex<Child>>,
     /// Shared, so a run of `main` can be sent signals while it goes on; taken (closed) when the
     /// host ends, so its pending read of it ends.
     stdin: Arc<Mutex<Option<ChildStdin>>>,
@@ -251,7 +254,7 @@ impl Host {
                 .ok_or(Wasm::NoHost("no pipe".to_string()))?,
         );
         let mut h = Host {
-            child,
+            child: Arc::new(Mutex::new(child)),
             stdin: Arc::new(Mutex::new(Some(stdin))),
             stdout,
             jspi: false,
@@ -369,7 +372,11 @@ impl Drop for Host {
                 .unwrap_or_else(PoisonError::into_inner)
                 .take(),
         );
-        let _ = self.child.wait();
+        let _ = self
+            .child
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .wait();
     }
 }
 
@@ -667,6 +674,35 @@ fn trap_of(
     }
 }
 
+/// Ends a host whose test runs past its time limit.
+struct Watchdog {
+    /// Dropped when the test ends, which stops the watch.
+    done: std::sync::mpsc::Sender<()>,
+    thread: std::thread::JoinHandle<bool>,
+}
+
+impl Watchdog {
+    /// Watches `child` for `limit`, from now.
+    fn start(child: &Arc<Mutex<Child>>, limit: std::time::Duration) -> Watchdog {
+        let (done, ended) = std::sync::mpsc::channel::<()>();
+        let child = Arc::clone(child);
+        let thread = std::thread::spawn(move || match ended.recv_timeout(limit) {
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                let _ = child.lock().unwrap_or_else(PoisonError::into_inner).kill();
+                true
+            }
+            _ => false,
+        });
+        Watchdog { done, thread }
+    }
+
+    /// Stops the watch: whether it ended the host first.
+    fn fired(self) -> bool {
+        drop(self.done);
+        self.thread.join().unwrap_or(false)
+    }
+}
+
 /// The hosts programs run in, and the files they run from, written for the first of them and
 /// removed with this.
 #[derive(Default)]
@@ -740,6 +776,23 @@ impl Hosts {
         tests: &[u32],
         hash_seed: u64,
     ) -> Result<TestRuns, Wasm> {
+        self.run_tests_within(db, program, tests, hash_seed, None)
+    }
+
+    /// [`Hosts::run_tests`], each test stopped after `timeout`: one that runs past it ends
+    /// its host, and is [`Wasm::TimedOut`]; the next runs in a new host.
+    ///
+    /// # Errors
+    ///
+    /// As [`Hosts::run_tests`].
+    pub fn run_tests_within(
+        &self,
+        db: &dyn Db,
+        program: Program,
+        tests: &[u32],
+        hash_seed: u64,
+        timeout: Option<std::time::Duration>,
+    ) -> Result<TestRuns, Wasm> {
         let items: Vec<Item> = tests.iter().map(|t| Item::Test(*t)).collect();
         let c = compile(db, program, &items).map_err(Wasm::Unsupported)?;
         // A test that takes root capabilities runs with the OS, as `main` does (`test.cap.1`),
@@ -762,9 +815,13 @@ impl Hosts {
                 Some(h) => h,
                 None => host.insert(self.start(&c, seed)?),
             };
-            let (observed, result) = run_entry(&c, h, k, os.then_some("[]"));
-            // A crash leaves the host in no state to go on.
-            if matches!(result, Err(Wasm::Crash(_))) {
+            let watch = timeout.map(|limit| Watchdog::start(&h.child, limit));
+            let (observed, mut result) = run_entry(&c, h, k, os.then_some("[]"));
+            if watch.is_some_and(Watchdog::fired) {
+                result = Err(Wasm::TimedOut);
+            }
+            // A crash, or a test ended for its time, leaves the host in no state to go on.
+            if matches!(result, Err(Wasm::Crash(_) | Wasm::TimedOut)) {
                 host = None;
             }
             out.push((observed, result.map(|_| ())));

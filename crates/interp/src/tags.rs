@@ -180,6 +180,7 @@ impl TagEvaluator {
                 None => format!("{:?}", t.class),
             }),
             Err(Stop::Failed { .. }) => TagAnswer::Failed("an error left it".to_string()),
+            Err(Stop::TimedOut) => TagAnswer::Failed("it ran out of time".to_string()),
             Ok(_) => TagAnswer::Failed("it gave no fields".to_string()),
         }
     }

@@ -184,6 +184,8 @@ impl Evaluated<'_> {
             ),
             Stop::Trap(t) => format!("{evaluating} traps: {}", t.class.name()),
             Stop::Failed { .. } => format!("{evaluating} fails"),
+            // Compiling sets no time limit, only fuel.
+            Stop::TimedOut => format!("{evaluating} runs out of time"),
         };
         Some(Diagnostic::error(Code::E1004, self.range, message))
     }

@@ -6,6 +6,7 @@ use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use moddil_native::Observed;
 use moddil_sema::{Db, Program, TestSig};
@@ -29,15 +30,44 @@ pub(crate) fn hash_seed(given: Option<u64>) -> u64 {
     })
 }
 
+/// `--timeout`'s value: a number and a unit (`500ms`, `30s`, `2m`), seconds if none.
+pub(crate) fn parse_timeout(text: &str) -> Result<Duration, String> {
+    let digits = text.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    let n: u64 = digits
+        .parse()
+        .map_err(|_| format!("`{text}` is not a time: a number, then `ms`, `s` or `m`"))?;
+    let d = match &text[digits.len()..] {
+        "ms" => Duration::from_millis(n),
+        "" | "s" => Duration::from_secs(n),
+        "m" => Duration::from_secs(n * 60),
+        unit => return Err(format!("`{unit}` is not a unit of time: `ms`, `s` or `m`")),
+    };
+    if d.is_zero() {
+        return Err("a time limit of 0".to_string());
+    }
+    Ok(d)
+}
+
+/// A test's line when it ran past `limit`.
+fn timed_out(limit: Duration) -> String {
+    let ms = limit.as_millis();
+    if ms.is_multiple_of(1000) {
+        format!("timed out after {}s", ms / 1000)
+    } else {
+        format!("timed out after {ms}ms")
+    }
+}
+
 /// `moddil test`: each test of the mod being built, on `runner`, under each of `seeds` until it
-/// fails with one (`task.runtime.1`), with `hash_seed` (`coll.hash.2`): a line a test, its
-/// reports, and how many passed.
+/// fails with one (`task.runtime.1`), with `hash_seed` (`coll.hash.2`), each run under a seed
+/// stopped after `timeout`: a line a test, its reports, and how many passed.
 pub(crate) fn test(
     checked: &Checked,
     path: &Path,
     runner: Runner,
     seeds: &[u64],
     hash_seed: u64,
+    timeout: Option<Duration>,
 ) -> Result<ExitCode, String> {
     let tests = checked.tests();
     let items = checked.items();
@@ -50,7 +80,12 @@ pub(crate) fn test(
             || checked.db.clone(),
             |db, k| {
                 under_seeds(seeds, |seed| {
-                    interpreted(db, program, files, tests[k], seed, hash_seed)
+                    let options = moddil_interp::TestOptions {
+                        seed,
+                        hash_seed,
+                        timeout,
+                    };
+                    interpreted(db, program, files, tests[k], options)
                 })
             },
         ),
@@ -60,11 +95,11 @@ pub(crate) fn test(
                 ..options
             };
             let name = |i: u32| items.tests[i as usize].name.clone();
-            child::run(path, &tests, seeds, options, &name)
+            child::run(path, &tests, seeds, options, timeout, &name)
         }
         Runner::Wasm => {
             let runs = moddil_wasm::Hosts::new()
-                .run_tests(&checked.db, program, &tests, hash_seed)
+                .run_tests_within(&checked.db, program, &tests, hash_seed, timeout)
                 .map_err(|e| match Stopped::wasm(e) {
                     Stopped::Broken(why) => why,
                     _ => unreachable!("a test's own stop is its run's"),
@@ -79,7 +114,13 @@ pub(crate) fn test(
                 .zip(runs)
                 .map(|(&i, (observed, result))| {
                     let t = &items.tests[i as usize];
-                    judged(files, t, &observed, result.map_err(Stopped::wasm), runner)
+                    let result = result.map_err(|stop| match (stop, timeout) {
+                        (moddil_wasm::Wasm::TimedOut, Some(limit)) => {
+                            Stopped::Broken(timed_out(limit))
+                        }
+                        (stop, _) => Stopped::wasm(stop),
+                    });
+                    judged(files, t, &observed, result, runner)
                 })
                 .collect()
         }
@@ -183,29 +224,27 @@ fn judged(
     }
 }
 
-/// Test `index` on the MIR interpreter, with `seed` and `hash_seed`.
+/// Test `index` on the MIR interpreter, as `options` says.
 fn interpreted(
     db: &dyn Db,
     program: Program,
     files: &[(String, String)],
     index: u32,
-    seed: u64,
-    hash_seed: u64,
+    options: moddil_interp::TestOptions,
 ) -> TestRun {
     let items = moddil_sema::item_tree(db, program);
     let mut observed = Vec::new();
-    let result = moddil_interp::run_test(
-        db,
-        program,
-        index,
-        moddil_interp::TestOptions { seed, hash_seed },
-        &mut |file, range, value| observed.push((file, range, value.render(items))),
-    );
+    let result = moddil_interp::run_test(db, program, index, options, &mut |file, range, value| {
+        observed.push((file, range, value.render(items)));
+    });
     judged(
         files,
         &items.tests[index as usize],
         &observed,
-        result.map_err(|stop| Stopped::interpreted(stop, items)),
+        result.map_err(|stop| match (stop, options.timeout) {
+            (moddil_interp::Stop::TimedOut, Some(limit)) => Stopped::Broken(timed_out(limit)),
+            (stop, _) => Stopped::interpreted(stop, items),
+        }),
         moddil_syntax::Runner::default(),
     )
 }

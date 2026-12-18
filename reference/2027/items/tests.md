@@ -22,6 +22,14 @@ checked and run for it.
 taken once (E0608). Such a test runs with the operating system, as `main` does (not as
 **os.test.1** says), and `moddil test` reports the capabilities it used under its result.
 
+`moddil test --timeout d` gives each test a time limit (`500ms`, `30s`, `2m`; a bare number is
+seconds), under each seed it runs with: one still running when it is up is stopped, reported as
+`timed out after d` (with its seed, as a failure is), and fails, and the other tests run on. Every
+runtime keeps it alike: natively the test's process is ended (and the tests it was running beside
+are run again), the MIR interpreter stops between steps, and as WebAssembly its host is ended.
+Without `--timeout` a test may run for ever. The interpreter reads the clock between steps, so a
+test waiting on the OS (a real connection, under **test.cap.1**) stops only once the wait ends.
+
 **item.test.value.1** A test's block, and the statements in it, may have values of any type; they
 are not returned anywhere. (Conformance tests and documentation examples state such values with
 `// =>`.)

@@ -8,6 +8,7 @@ fn eval(text: &str, args: &[Value]) -> Result<Value, Trap> {
         Ok(v) => Ok(v),
         Err(Stop::Trap(t)) => Err(t),
         Err(Stop::Failed { .. }) => panic!("an error escaped"),
+        Err(Stop::TimedOut) => panic!("no time limit was set"),
     }
 }
 

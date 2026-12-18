@@ -115,6 +115,11 @@ enum Command {
         /// each run, which it prints, so a test that depends on map order fails visibly.
         #[arg(long)]
         hash_seed: Option<u64>,
+        /// How long each test may run, under each seed: `30s`, `500ms`, `2m` (a bare number is
+        /// seconds). One that runs longer is stopped and reported as timed out, and the rest
+        /// still run. None by default.
+        #[arg(long, value_parser = test::parse_timeout)]
+        timeout: Option<std::time::Duration>,
     },
     /// Compiles a program's `fn main()` ahead of time into an executable.
     Build {
@@ -321,6 +326,7 @@ fn command(command: Command) -> Result<ExitCode, String> {
             seed,
             seeds,
             hash_seed,
+            timeout,
         } => {
             let checked = Checked::new(&file)?;
             let runner = on.runner(&checked)?;
@@ -330,7 +336,14 @@ fn command(command: Command) -> Result<ExitCode, String> {
             } else {
                 vec![seed]
             };
-            test::test(&checked, &file, runner, &seeds, test::hash_seed(hash_seed))
+            test::test(
+                &checked,
+                &file,
+                runner,
+                &seeds,
+                test::hash_seed(hash_seed),
+                timeout,
+            )
         }
         Command::Build {
             file,

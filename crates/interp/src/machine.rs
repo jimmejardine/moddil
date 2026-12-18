@@ -27,6 +27,9 @@ struct Machine<'a> {
     natives: Natives<'a>,
     /// For compile-time evaluation: the steps it may still take.
     fuel: Option<u64>,
+    /// For a test with a time limit (`moddil test --timeout`): when it runs out, and the steps
+    /// until the clock is next read.
+    deadline: Option<(std::time::Instant, u32)>,
     /// The tasks and scopes (`task.sched.1`).
     sched: Scheduler,
     /// For each suspended task: the call it is suspended in, and where its result goes.
@@ -98,6 +101,8 @@ pub(crate) struct Run {
     pub(crate) type_args: Vec<Ty>,
     /// For compile-time evaluation: the steps it may take.
     pub(crate) fuel: Option<u64>,
+    /// For a test with a time limit: when it runs out.
+    pub(crate) deadline: Option<std::time::Instant>,
     /// For a run with the OS, as `main`'s (`os.1`): the program's arguments.
     pub(crate) os: Option<Vec<String>>,
     /// The seed that picks the order its tasks run in (`task.runtime.1`): with 0, first in,
@@ -115,6 +120,7 @@ impl Default for Run {
         Self {
             type_args: Vec::new(),
             fuel: None,
+            deadline: None,
             os: None,
             seed: 0,
             hash_seed: Some(0),
@@ -162,6 +168,7 @@ impl<'a> Machine<'a> {
         let Run {
             type_args,
             fuel,
+            deadline,
             os,
             seed,
             hash_seed,
@@ -186,6 +193,7 @@ impl<'a> Machine<'a> {
             dispatch: Dispatch::new(items, Some((db, program))),
             natives: Natives::new(items),
             fuel,
+            deadline: deadline.map(|d| (d, 0)),
             sched,
             pending: std::collections::HashMap::new(),
             raw_result,
@@ -384,9 +392,20 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// Steps until the run (or the callback C made, `ffi.native.2`) ends, or the fuel runs out.
+    /// Steps until the run (or the callback C made, `ffi.native.2`) ends, or the fuel or the
+    /// time runs out.
     fn run_to_end(&mut self, observer: Observer<'_>) -> Result<Value, Stop> {
         loop {
+            // The clock is read every so many steps: reading it costs more than a step.
+            if let Some((at, until_read)) = &mut self.deadline {
+                if *until_read == 0 {
+                    if std::time::Instant::now() >= *at {
+                        return Err(Stop::TimedOut);
+                    }
+                    *until_read = 4096;
+                }
+                *until_read -= 1;
+            }
             if let Some(f) = &mut self.fuel {
                 if *f == 0 {
                     let trap = self.trap(TrapClass::OutOfFuel, None, Vec::new());

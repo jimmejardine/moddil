@@ -202,7 +202,8 @@ impl Implementation for MirInterpreter {
                 });
             outcome.observed.extend(observed);
             match result {
-                Ok(()) => {}
+                // No time limit is set here.
+                Ok(()) | Err(moddil_interp::Stop::TimedOut) => {}
                 Err(moddil_interp::Stop::Trap(trap)) => {
                     outcome
                         .traps

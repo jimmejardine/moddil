@@ -7,15 +7,21 @@
 //! what a test prints itself passes through. If the process dies, the tests that had started
 //! and not finished are each run again alone, which names the one that crashes, and the tests
 //! that had not started run in a new process.
+//!
+//! With a time limit (`--timeout`), the process says when each test starts under each seed, and
+//! one that runs past the limit is stopped by ending the process: it is reported as timed out,
+//! and the others it had started run again, in processes of their own.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use moddil_native::{Options, Threads};
 
-use super::{TestRun, in_parallel, judged, under_seeds, workers};
+use super::{TestRun, in_parallel, judged, timed_out, under_seeds, workers};
 use crate::program::Checked;
 use crate::report::Stopped;
 
@@ -51,13 +57,17 @@ pub(crate) fn serve(
             let compiled = moddil_native::Tests::compile(db, program, &share, options.threads);
             for (k, &index) in share.iter().enumerate() {
                 let t = &items.tests[index as usize];
-                say(&format!("start {index}"));
                 let run = under_seeds(seeds, |seed| match &compiled {
                     Ok(tests) => {
+                        // Under each seed: a time limit is each run's.
+                        say(&format!("start {index} {seed}"));
                         let (observed, result) = tests.run(k, Options { seed, ..options });
                         judged(files, t, &observed, result.map_err(Stopped::native), runner)
                     }
-                    Err(why) => judged(files, t, &[], Err(Stopped::native(why.clone())), runner),
+                    Err(why) => {
+                        say(&format!("start {index} {seed}"));
+                        judged(files, t, &[], Err(Stopped::native(why.clone())), runner)
+                    }
                 });
                 say(&format!(
                     "ran {index} {} {}\t{}",
@@ -106,13 +116,14 @@ fn unescaped(text: &str) -> String {
     out
 }
 
-/// Runs tests `indices` of the program at `path` natively, in processes of their own: how each
-/// went, in their order. `name` is a test's name.
+/// Runs tests `indices` of the program at `path` natively, in processes of their own, each run
+/// under a seed stopped after `timeout`: how each went, in their order. `name` is a test's name.
 pub(super) fn run(
     path: &Path,
     indices: &[u32],
     seeds: &[u64],
     options: Options,
+    timeout: Option<Duration>,
     name: &dyn Fn(u32) -> String,
 ) -> Vec<TestRun> {
     let mut done = HashMap::new();
@@ -120,6 +131,7 @@ pub(super) fn run(
         path,
         seeds,
         options,
+        timeout,
         name,
     };
     batch.run(indices, &mut done);
@@ -134,16 +146,32 @@ struct Batch<'a> {
     path: &'a Path,
     seeds: &'a [u64],
     options: Options,
+    timeout: Option<Duration>,
     name: &'a dyn Fn(u32) -> String,
+}
+
+/// How a process ended, when it did not finish its tests.
+struct Ended {
+    /// The tests it had started.
+    started: HashSet<u32>,
+    /// What it wrote to standard error.
+    crash: Vec<u8>,
+    /// Whether it was ended for a test that ran past its time limit: then the others it had not
+    /// finished did not crash it.
+    killed: bool,
 }
 
 impl Batch<'_> {
     /// Runs `indices` in one process, and what it did not finish in others.
     fn run(&self, indices: &[u32], done: &mut HashMap<u32, TestRun>) {
         let before = done.len();
-        let (started, crash) = match self.process(indices, done) {
+        let Ended {
+            started,
+            crash,
+            killed,
+        } = match self.process(indices, done) {
             Ok(None) => return,
-            Ok(Some((started, crash))) => (started, crash),
+            Ok(Some(ended)) => ended,
             Err(e) => {
                 let why = format!("could not start a process to run it in: {e}");
                 for &i in indices {
@@ -158,7 +186,7 @@ impl Batch<'_> {
             .filter(|i| !done.contains_key(i))
             .collect();
         // Alone, or with nothing to show for the process: the crash is theirs.
-        if unfinished.len() == 1 || (started.is_empty() && done.len() == before) {
+        if !killed && (unfinished.len() == 1 || (started.is_empty() && done.len() == before)) {
             for i in unfinished {
                 let mut run =
                     TestRun::broken(&(self.name)(i), "crashed (a bug in the native backend)");
@@ -177,14 +205,13 @@ impl Batch<'_> {
         }
     }
 
-    /// Starts a process for `indices` and records the tests it finishes in `done`. `None` if it
-    /// finished them all; if it died first, the tests it had started and what it wrote to
-    /// standard error.
+    /// Starts a process for `indices` and records the tests it finishes in `done`, and those
+    /// that run past the time limit. `None` if it finished them all; how it ended if not.
     fn process(
         &self,
         indices: &[u32],
         done: &mut HashMap<u32, TestRun>,
-    ) -> std::io::Result<Option<(HashSet<u32>, Vec<u8>)>> {
+    ) -> std::io::Result<Option<Ended>> {
         let seeds: Vec<String> = self.seeds.iter().map(u64::to_string).collect();
         let mut child = Command::new(std::env::current_exe()?)
             .arg("__native-tests")
@@ -220,11 +247,54 @@ impl Batch<'_> {
             let _ = stderr.read_to_end(&mut all);
             all
         });
+        // Its lines, read on a thread of their own, so that the clock is watched meanwhile.
+        let (lines_tx, lines) = mpsc::channel::<Vec<u8>>();
+        let mut out = BufReader::new(child.stdout.take().expect("a pipe"));
+        let reader = std::thread::spawn(move || {
+            let mut line = Vec::new();
+            while out.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+                if lines_tx.send(std::mem::take(&mut line)).is_err() {
+                    return;
+                }
+            }
+        });
         let mut started = HashSet::new();
+        // The tests running, and when each started under its seed.
+        let mut running: HashMap<u32, (Instant, u64)> = HashMap::new();
         let mut finished = false;
-        let mut lines = BufReader::new(child.stdout.take().expect("a pipe"));
-        let mut line = Vec::new();
-        while lines.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+        let mut killed = false;
+        loop {
+            // The first of the running tests to run out of time, and when.
+            let first = self.timeout.and_then(|limit| {
+                running
+                    .iter()
+                    .map(|(&i, &(at, seed))| (i, seed, at + limit))
+                    .min_by_key(|&(_, _, at)| at)
+            });
+            let line = match first {
+                None => match lines.recv() {
+                    Ok(line) => line,
+                    Err(_) => break,
+                },
+                Some((i, seed, at)) => {
+                    match lines.recv_timeout(at.saturating_duration_since(Instant::now())) {
+                        Ok(line) => line,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            let _ = child.kill();
+                            killed = true;
+                            let limit = self.timeout.expect("a time limit");
+                            let mut why = timed_out(limit);
+                            // As a failure under one of `--seeds` is named (`under_seeds`).
+                            if seed != 0 {
+                                why.push_str(&format!(" with seed {seed} (`--seed {seed}`)"));
+                            }
+                            done.insert(i, TestRun::broken(&(self.name)(i), &why));
+                            break;
+                        }
+                    }
+                }
+            };
             let text = String::from_utf8_lossy(&line);
             // What a test printed itself, before the mark if a line has one, goes on.
             let (own, said) = match text.split_once(MARK) {
@@ -234,12 +304,16 @@ impl Batch<'_> {
             print!("{own}");
             let words: Vec<&str> = said.map(|s| s.splitn(4, ' ').collect()).unwrap_or_default();
             match words[..] {
-                ["start", i] => {
-                    started.extend(i.parse::<u32>());
+                ["start", i, seed] => {
+                    if let (Ok(i), Ok(seed)) = (i.parse::<u32>(), seed.parse::<u64>()) {
+                        started.insert(i);
+                        running.insert(i, (Instant::now(), seed));
+                    }
                 }
                 ["ran", i, passed, rest] => {
                     let (shown, err) = rest.split_once('\t').unwrap_or((rest, ""));
                     if let Ok(i) = i.parse() {
+                        running.remove(&i);
                         done.insert(
                             i,
                             TestRun {
@@ -253,10 +327,15 @@ impl Batch<'_> {
                 ["done"] => finished = true,
                 _ => {}
             }
-            line.clear();
         }
+        drop(lines);
+        let _ = reader.join();
         let _ = child.wait();
         let crash = crash.join().unwrap_or_default();
-        Ok((!finished).then_some((started, crash)))
+        Ok((!finished).then_some(Ended {
+            started,
+            crash,
+            killed,
+        }))
     }
 }

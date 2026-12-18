@@ -660,6 +660,66 @@ fn seeds_reorder_tasks_and_a_failure_names_its_seed() {
     }
 }
 
+/// A test that never ends, between two that pass (`--timeout`).
+const LOOPS: &str = "test \"before\" {
+    1 + 1  // => 2
+}
+
+test \"loops\" {
+    let mut i = 0;
+    loop {
+        i += 1;
+    }
+}
+
+test \"after\" {
+    2 * 3  // => 6
+}
+";
+
+#[test]
+fn a_test_past_its_time_limit_is_stopped_and_the_rest_run() {
+    let path = file("loops.moddil", LOOPS);
+    // Each runtime on a thread of its own: each waits out the limit.
+    std::thread::scope(|s| {
+        for runner in [
+            &[][..],
+            &["--runtime=parallel"][..],
+            &["--interp"][..],
+            &["--wasm"][..],
+        ] {
+            let path = &path;
+            s.spawn(move || {
+                let args = [&["test", "--timeout", "500ms"][..], runner].concat();
+                let out = moddil(&args, path);
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                assert!(!out.status.success(), "{runner:?}: {stdout}");
+                for line in [
+                    "test \"before\" ... ok",
+                    "test \"loops\" ... timed out after 500ms",
+                    "test \"after\" ... ok",
+                    "2 passed, 1 failed",
+                ] {
+                    assert!(stdout.contains(line), "{runner:?}: {stdout}");
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn a_time_limit_needs_a_number_and_a_unit_of_time() {
+    let path = file("loops-unit.moddil", LOOPS);
+    for bad in ["5h", "fast", "0s"] {
+        let out = moddil(&["test", "--timeout", bad], &path);
+        assert!(!out.status.success(), "{bad}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("--timeout"),
+            "{bad}"
+        );
+    }
+}
+
 /// A set's values in the order it iterates them, as digits.
 const HASH_ORDER: &str = "use core::collections::HashSet;
 

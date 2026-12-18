@@ -109,6 +109,7 @@ impl Stopped {
                     .collect(),
                 suppressed: trace.suppressed,
             },
+            moddil_interp::Stop::TimedOut => Stopped::Broken("timed out".to_string()),
         }
     }
 
@@ -164,6 +165,7 @@ impl Stopped {
             Wasm::Leak(n) => Stopped::Broken(format!(
                 "the WASM run leaked {n} allocations (a backend bug)"
             )),
+            Wasm::TimedOut => Stopped::Broken("timed out".to_string()),
         }
     }
 

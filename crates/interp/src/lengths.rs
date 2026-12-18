@@ -141,6 +141,9 @@ fn round(request: &LengthRequest, out: &mut [Option<Result<i64, String>>]) -> bo
                 None => format!("evaluating it when compiling traps: {}", t.class.name()),
             }),
             Ok(Err(Stop::Failed { .. })) => Err("evaluating it when compiling fails".to_string()),
+            Ok(Err(Stop::TimedOut)) => {
+                Err("evaluating it when compiling runs out of time".to_string())
+            }
         });
     }
     found

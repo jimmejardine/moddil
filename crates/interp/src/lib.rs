@@ -108,6 +108,8 @@ pub enum Stop {
         /// Its trace (`err.trace.1`) and the errors suppressed with it (`err.suppressed.1`).
         trace: Box<ErrorTrace>,
     },
+    /// It ran past its time limit (`TestOptions::timeout`).
+    TimedOut,
 }
 
 /// The trace of an error (`err.trace.1`): where it was raised, then each `?` that passed it on;
@@ -280,6 +282,8 @@ pub struct TestOptions {
     pub seed: u64,
     /// The hash seed that orders its maps (`coll.hash.2`).
     pub hash_seed: u64,
+    /// How long it may run (`moddil test --timeout`): past it, it stops with [`Stop::TimedOut`].
+    pub timeout: Option<std::time::Duration>,
 }
 
 /// Runs test `index` of `program`, as `options` says.
@@ -290,7 +294,8 @@ pub struct TestOptions {
 ///
 /// # Errors
 ///
-/// The trap, if the test traps, or the error, if one escapes it (which fails it).
+/// The trap, if the test traps, the error, if one escapes it (which fails it), or
+/// [`Stop::TimedOut`] if it runs past its time limit.
 pub fn run_test(
     db: &dyn Db,
     program: Program,
@@ -314,6 +319,7 @@ pub fn run_test(
             os,
             seed: options.seed,
             hash_seed: Some(options.hash_seed),
+            deadline: options.timeout.map(|t| std::time::Instant::now() + t),
             ..Run::default()
         },
     )
