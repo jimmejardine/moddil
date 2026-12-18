@@ -346,9 +346,7 @@ E0406 even when no type is both `Wet` and `Dry` (or, as here, nothing is `Dry`),
 proves a pair of bounds disjoint or the rule says a blanket impl excludes every other.
 
 **P106. What the tidy of the crates left** (each its own S or M):
-- `moddil-ffi`'s own JIT module keeps its memory for the process's life;
-- "a database, a program and no diagnostics" is written in the unit tests of sema, mir, interp,
-  native and wasm: a crate holding it would link sema twice into its own tests;
+- `moddil-ffi`'s own JIT module keeps its memory for the process's life.
 
 **P107. Mutation testing of `sema` and MIR building** (`tools/`, `crates/sema`, `crates/mir`, the
 conformance runner; L, then triage per file): break one rule at a time (a check removed, a

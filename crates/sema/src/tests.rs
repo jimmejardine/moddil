@@ -227,8 +227,7 @@ fn beyond_s0_is_not_supported_yet() {
 fn tests_observe_annotated_lines() {
     let text = "test \"t\" {\n  1 + 2; // => 3\n  if true { 4 } else { 5 } // => 4\n  6 // => 6\n}";
     let db = Database::default();
-    let file = Program::single(&db, "t.moddil".to_string(), text.to_string());
-    assert!(diagnostics(&db, file).is_empty());
+    let file = Program::checked(&db, text, diagnostics);
     let owner = Owner::new(&db, file, Item::Test(0));
     let lowered = body(&db, owner);
     let root = lowered.body.root.expect("a body");
@@ -959,8 +958,7 @@ struct P { x: int }
 struct Q { x: int }
 ";
     let db = Database::default();
-    let program = Program::single(&db, "test.moddil".to_string(), text.to_string());
-    assert_eq!(diagnostics(&db, program), &[]);
+    let program = Program::checked(&db, text, diagnostics);
     let templates: Vec<(String, Option<String>)> = explain(&db, program)
         .into_iter()
         .map(|e| (e.text, e.template))

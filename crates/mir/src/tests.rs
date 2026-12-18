@@ -11,9 +11,7 @@ fn dump(text: &str) -> String {
 /// on the target ([`mir`]) if none.
 fn dump_for(text: &str, target: Option<moddil_syntax::target::Target>) -> String {
     let db = Database::default();
-    let file = Program::single(&db, "t.moddil".to_string(), text.to_string());
-    let diagnostics = moddil_sema::diagnostics(&db, file);
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let file = Program::checked(&db, text, moddil_sema::diagnostics);
     let items = moddil_sema::item_tree(&db, file);
     moddil_sema::owners(&db, file)
         .into_iter()
@@ -366,9 +364,7 @@ fn destructors() {
 /// of it.
 fn borrowed_types(text: &str, name: &str) -> Vec<String> {
     let db = Database::default();
-    let file = Program::single(&db, "t.moddil".to_string(), text.to_string());
-    let diagnostics = moddil_sema::diagnostics(&db, file);
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let file = Program::checked(&db, text, moddil_sema::diagnostics);
     let items = moddil_sema::item_tree(&db, file);
     let f = items
         .fns

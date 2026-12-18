@@ -109,6 +109,20 @@ impl Program {
         )
     }
 
+    /// For tests: the program of one file, `t.moddil`, of `text`, which `check` (the front
+    /// end's [`diagnostics`](crate::diagnostics), or a later stage's) finds nothing wrong with.
+    /// It panics with the diagnostics otherwise.
+    pub fn checked(
+        db: &dyn Db,
+        text: &str,
+        check: for<'db> fn(&'db dyn Db, Program) -> &'db Vec<crate::Diagnostic>,
+    ) -> Program {
+        let program = Program::single(db, "t.moddil".to_string(), text.to_string());
+        let diagnostics = check(db, program);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}\n{text}");
+        program
+    }
+
     /// The program `project` describes: its files and its mods, as the compiler's input.
     pub fn of_project(db: &dyn Db, project: &moddil_project::Project) -> Program {
         let files = project

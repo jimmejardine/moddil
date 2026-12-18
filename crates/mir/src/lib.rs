@@ -34,6 +34,13 @@ pub use reach::{reached_c, reaches_c};
 pub use runtime_op::{AllocOp, CatchOp, GpuOp, OsOp, RuntimeOp, TaskOp, runtime_op};
 pub use trap::TrapClass;
 
+/// For tests: the program of one file, `t.moddil`, of `text`, which checks: the front end and
+/// the ownership and borrow checks find nothing wrong with it. It panics with the diagnostics
+/// otherwise.
+pub fn checked(db: &dyn moddil_sema::Db, text: &str) -> moddil_sema::Program {
+    moddil_sema::Program::checked(db, text, diagnostics)
+}
+
 /// A local: `_0` is the return value, `_1` to `_n` the arguments, then named locals and
 /// temporaries.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]

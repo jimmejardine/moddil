@@ -6,9 +6,7 @@ use super::*;
 /// Runs `main` in `text` natively: its result, or why there is none.
 fn run(text: &str) -> Result<String, Native> {
     let db = Database::default();
-    let file = Program::single(&db, "t.moddil".to_string(), text.to_string());
-    let diagnostics = moddil_mir::diagnostics(&db, file);
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let file = moddil_mir::checked(&db, text);
     let items = moddil_sema::item_tree(&db, file);
     let main = items.main_fn().expect("a main");
     run_main(&db, file, main, Vec::new(), Options::default()).map(|(shown, _)| shown)
@@ -490,9 +488,7 @@ fn everything_allocated_is_freed() {
 /// Runs `text`'s one test natively: what it observed, and how it ended.
 fn run_one_test(text: &str) -> (Vec<String>, Result<(), Native>) {
     let db = Database::default();
-    let file = Program::single(&db, "t.moddil".to_string(), text.to_string());
-    let diagnostics = moddil_mir::diagnostics(&db, file);
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let file = moddil_mir::checked(&db, text);
     let (observed, result) = run_test(&db, file, 0, Options::default());
     (observed.into_iter().map(|(_, _, v)| v).collect(), result)
 }
@@ -756,7 +752,7 @@ fn a_release_object_has_line_tables() {
 
 /// A module's code and data are in one arena ([`crate::arena`]), where each reaches the others.
 mod arena {
-    use moddil_sema::{Database, Item, Program};
+    use moddil_sema::{Database, Item};
 
     use crate::arena::{Arena, PART};
 
@@ -786,9 +782,7 @@ mod arena {
     /// it.
     fn run_in(text: &str, part: usize) -> Result<String, String> {
         let db = Database::default();
-        let file = Program::single(&db, "t.moddil".to_string(), text.to_string());
-        let diagnostics = moddil_mir::diagnostics(&db, file);
-        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let file = moddil_mir::checked(&db, text);
         let main = moddil_sema::item_tree(&db, file).main_fn().expect("a main");
         let compiled = crate::lower::compile_in(
             &db,
