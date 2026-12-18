@@ -152,17 +152,23 @@ their curves show only what idle workers cost.)
 
 The LLVM backend lowers from MIR, not from the Cranelift IR
 ([`compiler.md`: Backends](compiler.md#backends)). What a backend must know about Moddil lives
-in the Cranelift lowering today, with copies in the MIR interpreter and the GPU backend; P114
+in the Cranelift lowering today, with copies in the MIR interpreter and the GPU backend; P116
 to P118 move it below the backends first, so that LLVM selects instructions and no more, in
 this order:
 
-**P114. A target's description** (`crates/syntax`, `crates/native`, `crates/moddil`, `crates/ffi`;
-M). `moddil build` compiles for the CPU features of the machine it runs on
-(`cranelift_native::builder()`, `lower/compile.rs`), so a program built on a new machine can
-fail on an older one. `Target` is `{os, arch, debug}`; the C ABI, the linker and the runtime
-library are chosen by the compiler's own `cfg!`. One description (triple, a baseline CPU and its
-features with `native` on request, word size, C ABI, object format, linker) through the build,
-the lowering, linking and `ffi`. Cross builds need P98 too.
+**P120. Building for another target** (`crates/moddil`, `crates/ffi`, `crates/native`,
+`crates/project`; L; [`targets.md`](targets.md)). A build takes a target's description
+(`moddil_layout::TargetSpec`, `moddil build --target`), and one that is not the host's is refused
+by name. A cross build needs:
+- the runtime library a target (`moddil-rt-main` built for it, found by its triple), and a C
+  compiler, sysroot and linker a target (where `host_only` refuses today, in `ffi` and
+  `link.rs`); Cranelift built with every architecture; a const's value a target (P98);
+  `moddil fetch` and the manifest's checks taking a target; a Python of the target's for wheels;
+- processor levels (`+v3`, `+v4`: Cranelift has the presets, C needs its flag) and
+  `#[multiversion]`; `+native` for CMake parts and for C that MSVC compiles;
+- `--wasm` as a target's name; `linux-x86_64` as `targets.md` means it (static, no libc: the
+  name gives the host's glibc or musl today);
+- not run: the AArch64 baselines (ARMv8.0; `apple-m1` on macOS).
 
 **P116. Instance MIR** (`crates/mir`, then `crates/native`, `crates/interp`, `crates/gpu`; XL, in
 steps, each with the conformance suite's results unchanged). A query gives a program's
@@ -212,7 +218,7 @@ M). Nothing measures the code a backend makes: `budgets.toml` holds the runtime'
   checked, a runner each.
 
 **P43. The LLVM release backend**, beside Cranelift for release builds (XL), lowering from
-instance MIR (P116; it needs P112 to P118); on one pinned LLVM major version, upgraded about
+instance MIR (P116; it needs P112 and P116 to P118); on one pinned LLVM major version, upgraded about
 once a year in one change ([`compiler.md`: Backends](compiler.md#backends)).
 - `crates/llvm`, behind a feature of `moddil` that is off by default, with a pinned prebuilt
   LLVM an OS that CI caches: building and checking the compiler without it stays as fast.
