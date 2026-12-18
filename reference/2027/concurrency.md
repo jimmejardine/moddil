@@ -116,9 +116,11 @@ rest runs where the `select` is, so it may fail but uses no handler (E0217).
 **task.select.5** A trait's method may be `#[selectable]`, with no default body; each impl's method
 is then `#[selectable]` too (E0217) and receives first, as task.select.4 says. A `select` arm on it
 through a bound (`fn f<S: Source>(s: &S) { select { x = s.take() => … } }`) waits on the channel
-the impl for `S` receives from, and runs the rest of that impl's method. Through `dyn` it is called
-as any other method, but a `select` arm does not wait on it there (E0217): what its channel carries
-is each impl's own.
+the impl for `S` receives from, and runs the rest of that impl's method. Through `dyn`
+(`s: &dyn Source`), where what the channel carries is each impl's own, the arm waits until the
+impl's channel has a value or has no senders left; if it is chosen, the method is called as any
+other, and receives what is there. (Should another task receive from the same channel first, the
+call waits for the next value, as the method would.)
 
 **task.stop.1** `s.stop()` asks scope `s` to stop. `stop_requested()`, which needs `suspend`,
 waits until a stop reaches the running task: it is in `s` or in a scope inside it, and every scope

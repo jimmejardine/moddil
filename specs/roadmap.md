@@ -314,12 +314,6 @@ value per target (it is the host's: a const block or item under `if const` evalu
 target the program is built for); `target.family`, `profile` and `Os::Wasi` beside `os` and
 `arch`; `if const` on the target inside a template.
 
-**P99. Selectable trait methods through `dyn`** (`crates/sema`, `crates/mir`, both runtimes; L).
-A `select` arm on a `#[selectable]` trait method reached through `dyn` (`s: &dyn Source`) is
-E0217 (`task.select.5`): what the impl's channel carries differs per impl, so the `select` cannot
-hold what it receives. It needs the received value boxed (or the rest run with it on the impl's
-side) behind the `dyn` call; through a bound it already works.
-
 **P100. Compile-time configuration** (`crates/syntax`, `crates/sema`, `crates/project`; L). A
 mod's own consts deciding code and types, as the target does: `if const TRACING { … }` around
 statements and around items (chunks of code on or off), and as a type outside a template

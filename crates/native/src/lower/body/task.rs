@@ -833,7 +833,12 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         });
         let mut ids = Vec::new();
         for (k, a) in list.iter().enumerate() {
-            let kind = self.b.ins().iconst(types::I64, a.kind);
+            // A wait for a receiver to be ready (6, `task.select.5`) is a receive's, to the
+            // runtime.
+            let kind = self
+                .b
+                .ins()
+                .iconst(types::I64, if a.kind == 6 { 0 } else { a.kind });
             let id = if a.kind == 3 {
                 self.b.ins().iconst(types::I64, 0)
             } else {

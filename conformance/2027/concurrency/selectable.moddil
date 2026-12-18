@@ -162,3 +162,41 @@ test "a trait with a selectable method is still used as `dyn`" {
     tx.send(5)?;
     through_dyn(&Numbers { incoming: rx })?  // => 15
 }
+
+fn first_dyn(s: &dyn Source) -> int with suspend, fail(Gone) {
+    select {
+        x = s.take(10)? => x,
+        _ = stop_requested() => -1,
+    }
+}
+
+test "a select on a trait's selectable method through `dyn`" {
+    let (tx, rx) = channel(4);
+    tx.send(4)?;
+    first_dyn(&Numbers { incoming: rx })?  // => 40
+    ;
+    let (tw, rw) = channel(4);
+    tw.send("hello".to_string())?;
+    first_dyn(&Words { inner: Inner { words: rw } })?  // => 50
+    ;
+    let (tb, rb) = channel(4);
+    tb.send(true)?;
+    first_dyn(&Boxed { incoming: rb, size: 3 })?  // => 30
+}
+
+test "the rest's error passes on through `dyn`" {
+    let (tx, rx) = channel::<int>(4);
+    drop(tx);
+    try { first_dyn(&Numbers { incoming: rx })? } catch {
+        Gone => -1,
+    }  // => -1
+}
+
+test "through `dyn`, the arm waits until the impl's receiver is ready" {
+    let (tx, rx) = channel(0);
+    let n = Numbers { incoming: rx };
+    scope(|s| {
+        s.spawn(|| tx.send(7) ?! "received");
+        first_dyn(&n) ?! "sent"
+    })  // => 70
+}

@@ -54,6 +54,9 @@ pub(super) enum Pending {
 #[derive(Clone)]
 pub(super) struct SelectOp {
     op: Op,
+    /// For a receive: only waits for the channel to be ready, and leaves the value in it
+    /// (`task.select.5`).
+    ready_only: bool,
     payload: Option<Pointer>,
     result: Pointer,
     error: Pointer,
@@ -821,13 +824,14 @@ impl Machine<'_> {
                 };
                 let handle = || id_of(&self.through(&parts[1]));
                 let op = match parts[0].as_int() {
-                    0 => Op::Recv(handle()),
+                    0 | 6 => Op::Recv(handle()),
                     1 => Op::Send(handle()),
                     2 => Op::Join(handle()),
                     _ => Op::Stop,
                 };
                 SelectOp {
                     op,
+                    ready_only: parts[0].as_int() == 6,
                     payload: matches!(parts[2], Value::Ref(..)).then(|| ptr(&parts[2])),
                     result: ptr(&parts[3]),
                     error: ptr(&parts[4]),
@@ -857,6 +861,7 @@ impl Machine<'_> {
         };
         let o = &ops[i];
         let outcome = match o.op {
+            Op::Recv(_) if o.ready_only => Ok(Value::Unit),
             Op::Recv(c) => Ok(self.natives.option_of(self.sched.pop(c))),
             Op::Send(c) => {
                 let p = o.payload.clone().expect("a value to send");

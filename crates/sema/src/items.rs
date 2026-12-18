@@ -1182,8 +1182,9 @@ impl ItemTree {
         }
         for s in self.supertraits_of(t) {
             let def = &self.traits[s as usize];
-            // A `#[selectable]` method's hidden members are not called through `dyn`
-            // (`task.select.5`): their names are not ones a program writes.
+            // A `#[selectable]` method's hidden members do not keep a trait from `dyn`
+            // (`task.select.5`): their names are not ones a program writes, and a `select`
+            // calls the receiver's through `dyn` only for the channel, whatever it carries.
             if let Some((a, _)) = def.assoc.iter().find(|(a, _)| !a.contains("::")) {
                 return Some(format!("`{}` has an associated type, `{a}`", def.name));
             }

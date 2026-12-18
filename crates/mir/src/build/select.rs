@@ -8,7 +8,9 @@
 //! calls the function's first part for the receiver to wait on, and, if chosen, its second
 //! part with what was received: the call's result, or its error. One on a `#[selectable]` trait
 //! method reached through a bound (`task.select.5`) does the same with the trait's hidden
-//! methods for the two parts, which each impl fills in from its own method.
+//! methods for the two parts, which each impl fills in from its own method. Through `dyn`, what
+//! the receiver carries is the impl's: the arm waits only until it is ready, and if chosen calls
+//! the method itself, which receives.
 
 use moddil_sema::Lang;
 use moddil_sema::hir::{ExprId, ExprKind, SelectArm};
@@ -40,6 +42,9 @@ enum Rest {
     Part(Ty),
     /// A trait's hidden method, with the call's type arguments (`task.select.5`).
     Method(u32, Vec<Ty>),
+    /// The trait's method itself, called through `dyn` with the call's type arguments once its
+    /// impl's receiver is ready (`task.select.5`): the impl receives and does the rest.
+    Call(u32, Vec<Ty>),
 }
 
 impl Builder<'_> {
@@ -106,8 +111,15 @@ impl Builder<'_> {
             Some(RuntimeOp::Task(TaskOp::Join)) => 2,
             _ => 3,
         };
+        // Through `dyn`, what the receiver carries is each impl's own: the arm only waits for it
+        // to be ready, and the method itself receives.
+        let through_dyn =
+            through_bound.is_some() && matches!(callee.args().first(), Some(Ty::Dyn(..)));
         let (handle, handle_ty, rest) = if let Some(parts) = through_bound {
-            let (rx, rx_ty, rest) = self.bound_receiver(call, &callee, parts);
+            let (rx, rx_ty, mut rest) = self.bound_receiver(call, &callee, parts, through_dyn);
+            if through_dyn {
+                rest.1 = Rest::Call(func, callee.args().to_vec());
+            }
             (rx, rx_ty, Some(rest))
         } else if kind == 5 {
             let (rx, rx_ty, rest) = self.part_receiver(call, &callee);
@@ -128,8 +140,13 @@ impl Builder<'_> {
                 _ => (Operand::Const(Const::Unit), Ty::Unit, None),
             }
         };
-        // A selectable function waits on its receiver, as `recv` does.
-        let kind = if kind == 5 { 0 } else { kind };
+        // A selectable function waits on its receiver, as `recv` does; through `dyn`, until
+        // it is ready, without receiving (6).
+        let kind = match kind {
+            5 if through_dyn => 6,
+            5 => 0,
+            k => k,
+        };
         let (payload, payload_ty) = match self.hir.exprs[call].kind.clone() {
             ExprKind::MethodCall { args, .. } if kind == 1 => {
                 let t = self.value_ty(args[0]);
@@ -151,6 +168,7 @@ impl Builder<'_> {
                 .params
                 .last()
                 .map_or(Ty::Error, |p| p.ty.subst(targs)),
+            Some((_, Rest::Call(..), _)) => Ty::Unit,
             Some(_) => Ty::Error,
             None => self.ty(call),
         };
@@ -200,11 +218,15 @@ impl Builder<'_> {
     /// (`task.select.5`), waits on: what the trait's hidden method for its first part,
     /// `parts.0`, gives for the call's arguments, with its type, and the hidden method for its
     /// second part, `parts.1`, to call if the arm is chosen.
+    ///
+    /// Through `dyn` (`erased`), the receiver's type is taken as `&Receiver<()>`: what it
+    /// carries is the impl's, and only its channel is waited on.
     fn bound_receiver(
         &mut self,
         call: ExprId,
         callee: &Callee,
         (recv_f, rest_f): (u32, u32),
+        erased: bool,
     ) -> (Operand, Ty, RestCall) {
         let targs = callee.args().to_vec();
         let params: Vec<Ty> = self.items.fns[recv_f as usize]
@@ -213,7 +235,12 @@ impl Builder<'_> {
             .map(|p| p.ty.subst(&targs))
             .collect();
         let args = self.selectable_args(call, &params);
-        let rx_ty = self.items.fns[recv_f as usize].ret.subst(&targs);
+        let rx_ty = match self.items.lang(Lang::Receiver) {
+            Some(r) if erased => {
+                Ty::reference(false, Ty::Adt(r, "Receiver".into(), vec![Ty::Unit].into()))
+            }
+            _ => self.items.fns[recv_f as usize].ret.subst(&targs),
+        };
         let rx = self.temp(rx_ty.clone());
         let ops = args
             .iter()
@@ -298,13 +325,15 @@ impl Builder<'_> {
                 self.call_part(Some(*call), done, args, Some(op.result), out);
                 result = out;
             }
-            Some((call, Rest::Method(f, targs), args)) => {
+            Some((call, Rest::Method(f, targs) | Rest::Call(f, targs), args)) => {
                 let out = self.temp(self.ty(*call));
                 let mut ops: Vec<Operand> = args
                     .iter()
                     .map(|&a| Operand::Copy(Place::local(a)))
                     .collect();
-                ops.push(Operand::Move(Place::local(op.result)));
+                if matches!(op.rest, Some((_, Rest::Method(..), _))) {
+                    ops.push(Operand::Move(Place::local(op.result)));
+                }
                 // Its error passes on, as the arm's `?` says.
                 self.on_error
                     .insert(*call, super::errors::OnError::Propagate(None));

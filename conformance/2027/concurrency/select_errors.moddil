@@ -46,9 +46,3 @@ impl Source for Holder {
         self.rx.recv().unwrap_or(0)
     }
 }
-
-fn select_through_dyn(s: &dyn Source) -> int with suspend, fail(Gone) {
-    select {
-        x = s.take()? => x,  //~ E0217
-    }
-}
