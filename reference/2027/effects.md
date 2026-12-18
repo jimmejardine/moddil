@@ -55,7 +55,8 @@ handler of a subtrait or a supertrait.
 mod ([Modules](modules.md)): those it lists, and those its body needs and does not meet. So are its
 errors: those it lists, and those that reach the end of its body. A `pub` function's are written
 out, and a need it does not list is an error (E0603), as is an error
-it does not list (E0502); so are a trait's method's and its impls' methods'. Effects that grow
+it does not list (E0502); so are a trait's method's and its impls' methods', and every function's
+of the prelude, which a program names as it does a dependency's `pub` ones. Effects that grow
 without end (a generic function calling itself with ever larger type arguments) are an error
 (E0607).
 

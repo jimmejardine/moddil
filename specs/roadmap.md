@@ -349,8 +349,6 @@ proves a pair of bounds disjoint or the rule says a blanket impl excludes every 
 - `moddil-ffi`'s own JIT module keeps its memory for the process's life;
 - "a database, a program and no diagnostics" is written in the unit tests of sema, mir, interp,
   native and wasm: a crate holding it would link sema twice into its own tests;
-- a mod's function may leave its errors to be inferred where the prelude's must declare them
-  (`with fail`): one rule for both.
 
 **P107. Mutation testing of `sema` and MIR building** (`tools/`, `crates/sema`, `crates/mir`, the
 conformance runner; L, then triage per file): break one rule at a time (a check removed, a
