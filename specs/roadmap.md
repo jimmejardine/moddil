@@ -152,16 +152,9 @@ their curves show only what idle workers cost.)
 
 The LLVM backend lowers from MIR, not from the Cranelift IR
 ([`compiler.md`: Backends](compiler.md#backends)). What a backend must know about Moddil lives
-in the Cranelift lowering today, with copies in the MIR interpreter and the GPU backend; P113
+in the Cranelift lowering today, with copies in the MIR interpreter and the GPU backend; P114
 to P118 move it below the backends first, so that LLVM selects instructions and no more. In
 this order, P115 any time:
-
-**P113. Layouts and the ABI without Cranelift's types** (`crates/layout`, new; `crates/native`,
-`crates/ffi`, `crates/interp`, `crates/wasm`, `crates/show`; M). `native/src/layout.rs`, `Pass`
-(`lower/abi.rs`), the vtable's order and `moddil_ffi::abi` hold `cranelift_codegen::ir::Type`;
-the MIR interpreter gets layouts through a hook (`set_layout`), and sema has another
-(`ItemTree::size_of`, 8-byte tags, no niches). One crate with a scalar type of its own, which
-every runner reads; a backend's types at its edge.
 
 **P114. A target's description** (`crates/syntax`, `crates/native`, `crates/moddil`, `crates/ffi`;
 M). `moddil build` compiles for the CPU features of the machine it runs on
@@ -195,6 +188,10 @@ instances, each a body with concrete types, which every runner lowers or runs:
   finds both by tracing temporaries;
 - a body's facts: whether it can fail, trap, suspend or unwind, and its locals whose address
   is taken; a tree of scopes and each local's span, for debug info with variables;
+- layouts for every type a body has (`moddil-layout` refuses some: an unsized or generic type,
+  an error set with a member aligned over 8, an array whose length is not a literal, for which
+  the MIR interpreter falls back on sema's count), kept a program and not made a query; the
+  vtable header's slots and a wide pointer's words by name;
 - vtables, frozen consts and the site tables as bytes and relocations a backend writes out
   (they build Cranelift's `DataDescription` in seven places).
 
