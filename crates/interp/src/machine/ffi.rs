@@ -134,6 +134,7 @@ impl Machine<'_> {
             types.push(ct);
         }
         let rt = ctype(items, ret)?;
+        let hold = self.stack.cmem().hold().clone();
         let this: *mut Self = self;
         let mut stopped: Option<Stop> = None;
         let mut handler = |id: u64, args: &[u64]| {
@@ -144,7 +145,7 @@ impl Machine<'_> {
         // called with the signature it gives; pointer arguments point into `marshalled` and
         // `structs`, alive across the call.
         let out = moddil_ffi::with_callbacks(&mut handler, || unsafe {
-            moddil_ffi::call(addr, &types, &rt, &words)
+            moddil_ffi::call(&hold, addr, &types, &rt, &words)
         })?;
         drop(structs);
         for m in marshalled {

@@ -42,6 +42,8 @@ pub(crate) struct CMem {
     /// The places in C's memory pointers have reached (an address and a type), by index, and
     /// the index of each.
     places: RefCell<Places>,
+    /// The run's claim on the code made to call C and be called by it: freed after the run.
+    code: Option<moddil_ffi::Hold>,
 }
 
 /// C places by index, and each one's index.
@@ -143,6 +145,11 @@ pub(crate) fn to_bytes(words: &[u64]) -> Vec<u8> {
 }
 
 impl CMem {
+    /// The run's claim on the code that calls C, taken the first time it is needed.
+    pub(crate) fn hold(&mut self) -> &moddil_ffi::Hold {
+        self.code.get_or_insert_with(moddil_ffi::Hold::new)
+    }
+
     /// Scalar `v` of type `ty` as a word: an integer widened as its sign says, a float's bits,
     /// an address (a handle for a Moddil pointer given as `void *`, a callback's code for a
     /// Moddil function).
@@ -180,7 +187,8 @@ impl CMem {
                     .iter()
                     .map(|t| ctype(items, t))
                     .collect::<Result<Vec<_>, _>>()?;
-                let code = moddil_ffi::callback(u64::from(*f), &params, &ctype(items, r)?)?;
+                let hold = self.hold().clone();
+                let code = moddil_ffi::callback(&hold, u64::from(*f), &params, &ctype(items, r)?)?;
                 self.callbacks.insert(code as u64, *f);
                 code as u64
             }

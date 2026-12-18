@@ -5,6 +5,11 @@
 //! - **Callbacks**, one per function and signature: a C function that, when C calls it, hands
 //!   its arguments as words to the handler [`with_callbacks`] installed, and gives C the
 //!   handler's result.
+//!
+//! The code lives while a [`Hold`] does: a run that may call C keeps one, and the last one
+//! dropped frees the module's memory, so a process running many programs (the conformance
+//! tests, a language server) does not keep every run's code. A callback is C's only during the
+//! call it was given to (`ffi.native.2`), so nothing reaches the code after its run.
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -60,8 +65,7 @@ impl CType {
 /// `fn(f, args, ret)`: calls `f` with the words at `args`, its result into the words at `ret`.
 type Trampoline = unsafe extern "C" fn(*const u8, *const u64, *mut u64);
 
-/// The code made so far, by signature (and for callbacks, by id), and the module that holds it
-/// (kept for the process's life).
+/// The code made so far, by signature (and for callbacks, by id), and the module that holds it.
 struct Made {
     module: JITModule,
     trampolines: HashMap<(Vec<CType>, CType), usize>,
@@ -71,7 +75,71 @@ struct Made {
 // SAFETY: the module is only used under the mutex.
 unsafe impl Send for Made {}
 
-static MADE: Mutex<Option<Made>> = Mutex::new(None);
+/// The code made, and how many [`Hold`]s keep it.
+struct Code {
+    made: Option<Made>,
+    holds: usize,
+}
+
+static CODE: Mutex<Code> = Mutex::new(Code {
+    made: None,
+    holds: 0,
+});
+
+/// A claim on the code this module makes ([`call`]'s trampolines, [`callback`]s): while one is
+/// alive the code is, and the last one dropped frees it. A run that may call C keeps one for as
+/// long as it may (a clone is another claim).
+pub struct Hold(());
+
+impl Hold {
+    /// A claim on the code: made on the first call that needs it.
+    #[must_use]
+    pub fn new() -> Hold {
+        let mut code = CODE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        code.holds += 1;
+        Hold(())
+    }
+
+    /// Whether any code is made and kept: none once every hold is dropped.
+    #[must_use]
+    pub fn any_code() -> bool {
+        CODE.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .made
+            .is_some()
+    }
+}
+
+impl Default for Hold {
+    fn default() -> Hold {
+        Hold::new()
+    }
+}
+
+impl Clone for Hold {
+    fn clone(&self) -> Hold {
+        Hold::new()
+    }
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        let mut code = CODE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        code.holds -= 1;
+        if code.holds == 0
+            && let Some(made) = code.made.take()
+        {
+            // SAFETY: no hold is left, so no run can still call the code: a trampoline is
+            // called only while its caller's hold is alive, and a callback is C's only during
+            // the call it was given to.
+            unsafe { made.module.free_memory() };
+        }
+    }
+}
 
 fn new_module() -> Result<JITModule, String> {
     let mut flags = settings::builder();
@@ -86,17 +154,17 @@ fn new_module() -> Result<JITModule, String> {
     )))
 }
 
-/// Runs `f` with the code made so far.
-fn with_made<R>(f: impl FnOnce(&mut Made) -> Result<R, String>) -> Result<R, String> {
-    let mut guard = MADE.lock().map_err(|e| e.to_string())?;
-    if guard.is_none() {
-        *guard = Some(Made {
+/// Runs `f` with the code made so far, which `_hold` keeps.
+fn with_made<R>(_hold: &Hold, f: impl FnOnce(&mut Made) -> Result<R, String>) -> Result<R, String> {
+    let mut code = CODE.lock().map_err(|e| e.to_string())?;
+    if code.made.is_none() {
+        code.made = Some(Made {
             module: new_module()?,
             trampolines: HashMap::new(),
             callbacks: HashMap::new(),
         });
     }
-    f(guard.as_mut().expect("just made"))
+    f(code.made.as_mut().expect("just made"))
 }
 
 /// The C signature of a function taking `params` and giving `ret`, in convention `cc`. A struct
@@ -259,6 +327,7 @@ fn trampoline(made: &mut Made, params: &[CType], ret: &CType) -> Result<Trampoli
 ///
 /// `f` is a C function with exactly this signature, and the arguments are what it expects.
 pub unsafe fn call(
+    hold: &Hold,
     f: *const u8,
     params: &[CType],
     ret: &CType,
@@ -267,7 +336,7 @@ pub unsafe fn call(
     if args.len() != params.len() {
         return Err("a C call with the wrong number of arguments".to_string());
     }
-    let tramp = with_made(|made| trampoline(made, params, ret))?;
+    let tramp = with_made(hold, |made| trampoline(made, params, ret))?;
     let words = match ret {
         CType::Struct(l) => (l.padded() / 8).max(1) as usize,
         _ => 1,
@@ -317,12 +386,13 @@ extern "C" fn dispatch(id: u64, n: u64, args: *const u64, out: *mut u64) {
 }
 
 /// A C function taking `params` and giving `ret`, C's scalar types only, that hands its
-/// arguments to the handler installed with `id` when C calls it: its address.
+/// arguments to the handler installed with `id` when C calls it: its address, which lives as
+/// long as `hold`.
 ///
 /// # Errors
 ///
 /// A struct in the signature, or why the code could not be made.
-pub fn callback(id: u64, params: &[CType], ret: &CType) -> Result<*const u8, String> {
+pub fn callback(hold: &Hold, id: u64, params: &[CType], ret: &CType) -> Result<*const u8, String> {
     if params
         .iter()
         .chain([ret])
@@ -332,7 +402,7 @@ pub fn callback(id: u64, params: &[CType], ret: &CType) -> Result<*const u8, Str
         return Err("a callback takes and gives C's scalar types only".to_string());
     }
     let key = (id, params.to_vec(), ret.clone());
-    let code = with_made(|made| {
+    let code = with_made(hold, |made| {
         if let Some(&p) = made.callbacks.get(&key) {
             return Ok(p);
         }

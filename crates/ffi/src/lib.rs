@@ -16,5 +16,5 @@ mod call;
 mod libs;
 
 pub use build::{Built, CMake, CSpec, Part, PartKind, build};
-pub use call::{CType, c_signature, call, callback, with_callbacks};
+pub use call::{CType, Hold, c_signature, call, callback, with_callbacks};
 pub use libs::{load, lookup};

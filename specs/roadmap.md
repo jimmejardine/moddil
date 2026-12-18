@@ -352,9 +352,6 @@ E0406 even when no type is both `Wet` and `Dry` (or, as here, nothing is `Dry`),
 `item.impl.coherence.1` says an impl applies only where its bounds hold. Either the check
 proves a pair of bounds disjoint or the rule says a blanket impl excludes every other.
 
-**P106. What the tidy of the crates left** (each its own S or M):
-- `moddil-ffi`'s own JIT module keeps its memory for the process's life.
-
 **P107. Mutation testing of `sema` and MIR building** (`tools/`, `crates/sema`, `crates/mir`, the
 conformance runner; L, then triage per file): break one rule at a time (a check removed, a
 comparison flipped, a branch taken the other way, as `cargo-mutants` does) and run the
