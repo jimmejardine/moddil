@@ -557,6 +557,59 @@ mod workers {
         u8::from(resumed(c).is_err())
     }
 
+    /// How a task's wait for the OS to do a file operation began ([`begin_wait`]).
+    pub(crate) enum Began {
+        /// It gave up its turn: the caller submits the operation, then [`wait_woken`].
+        Given,
+        /// It kept its turn (the run's own task, on its thread, or one on an affine executor):
+        /// the caller does the operation some other way.
+        Kept,
+        /// The run is aborted.
+        Aborted,
+    }
+
+    /// Task `me` begins to wait for the OS to do a file operation (`os.file.1`): on a worker,
+    /// and not on an affine executor, it gives up its turn, holding none, as in a blocking call
+    /// (so the run is not idle meanwhile), until [`woken`] gives it one again.
+    pub(crate) fn begin_wait(c: &Arc<Ctx>, mut s: MutexGuard<'_, State>, me: usize) -> Began {
+        if s.aborted {
+            return Began::Aborted;
+        }
+        let affine = s
+            .sched
+            .executor_spec(s.sched.executor(me))
+            .is_some_and(|e| e.kind == 3);
+        if !on_worker() || affine {
+            return Began::Kept;
+        }
+        s.turns.call(me);
+        let st = &mut *s;
+        st.turns.hand_out(&mut st.sched);
+        pass_on(c, st);
+        Began::Given
+    }
+
+    /// The task that [`begin_wait`] began waits until [`woken`], which may have come already:
+    /// 0, or 1 if the run is aborted (and the task woken to end, the operation not done).
+    pub(crate) fn wait_woken(c: &Ctx) -> u8 {
+        pause(Pause::Wait);
+        u8::from(resumed(c).is_err())
+    }
+
+    /// The OS has done task `me`'s file operation, on a thread of its own: the task waits for
+    /// a turn again, queued on its executor.
+    pub(crate) fn woken(c: &Arc<Ctx>, me: usize) {
+        let mut s = c.lock();
+        s.turns.called();
+        if s.aborted {
+            return;
+        }
+        s.sched.requeue(me);
+        let st = &mut *s;
+        st.turns.hand_out(&mut st.sched);
+        pass_on(c, st);
+    }
+
     /// At a safe point of an aborted run: a task on a worker runs no more of its code. The
     /// run's own task, on the thread that began the run, goes on to its next call of the
     /// runtime, which gives it the trapped status.

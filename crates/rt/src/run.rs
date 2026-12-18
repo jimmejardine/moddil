@@ -396,7 +396,7 @@ pub(crate) fn report<R>(f: impl FnOnce(&mut Report) -> R) -> R {
 }
 
 /// The run's OS, if it has one (a run of `main`), locked: `f` is given it, or `None`.
-fn with_os<R>(f: impl FnOnce(Option<&mut crate::os::Os>) -> R) -> R {
+pub(crate) fn with_os<R>(f: impl FnOnce(Option<&mut crate::os::Os>) -> R) -> R {
     let c = ctx();
     match c.os.get() {
         Some(os) => f(Some(
@@ -1596,9 +1596,6 @@ pub unsafe extern "C" fn os_web_crypto(
     crate::os::web_crypto(op as i64, a, b, c, out) as u64
 }
 
-/// The file system's error code for none (`os.file.2`): under a test.
-const NO_FS: i64 = -6;
-
 /// The `n` bytes of text at `p`.
 ///
 /// # Safety
@@ -1610,7 +1607,7 @@ unsafe fn text_at(p: *const u8, n: u64) -> String {
 }
 
 /// `core::os::file_open` (`os.file.1`): the file at the `n` bytes of text at `p`, resolved at
-/// root `at`, in `mode`.
+/// root `at`, in `mode`. Each file function gives way while it is done ([`crate::files`]).
 ///
 /// # Safety
 ///
@@ -1619,7 +1616,7 @@ unsafe fn text_at(p: *const u8, n: u64) -> String {
 pub unsafe extern "C" fn os_file_open(at: u64, p: *const u8, n: u64, mode: u64) -> u64 {
     // SAFETY: as the caller says.
     let path = unsafe { text_at(p, n) };
-    with_os(|os| os.map_or(NO_FS, |os| os.file_open(at as i64, &path, mode as i64))) as u64
+    crate::files::open(at as i64, &path, mode as i64) as u64
 }
 
 /// `core::os::file_read`: into the `n` bytes at `out`, from file `id`.
@@ -1631,7 +1628,7 @@ pub unsafe extern "C" fn os_file_open(at: u64, p: *const u8, n: u64, mode: u64) 
 pub unsafe extern "C" fn os_file_read(id: u64, out: *mut u8, n: u64) -> u64 {
     // SAFETY: as the caller says.
     let buf = unsafe { std::slice::from_raw_parts_mut(out, n as usize) };
-    with_os(|os| os.map_or(NO_FS, |os| os.file_read(id as i64, buf))) as u64
+    crate::files::read(id as i64, None, buf) as u64
 }
 
 /// `core::os::file_write`: the `n` bytes at `p`, to file `id`.
@@ -1643,13 +1640,13 @@ pub unsafe extern "C" fn os_file_read(id: u64, out: *mut u8, n: u64) -> u64 {
 pub unsafe extern "C" fn os_file_write(id: u64, p: *const u8, n: u64) -> u64 {
     // SAFETY: as the caller says.
     let bytes = unsafe { std::slice::from_raw_parts(p, n as usize) };
-    with_os(|os| os.map_or(NO_FS, |os| os.file_write(id as i64, bytes))) as u64
+    crate::files::write(id as i64, None, bytes) as u64
 }
 
 /// `core::os::file_close`.
 #[unsafe(export_name = "moddil_rt_os_file_close")]
 pub extern "C" fn os_file_close(id: u64) -> u64 {
-    with_os(|os| os.map_or(NO_FS, |os| os.file_close(id as i64))) as u64
+    crate::files::close(id as i64) as u64
 }
 
 /// `core::os::file_seek`, `file_sync` and `file_sync_data` (`what` 0, 1 and 2) of file `id`: a
@@ -1657,12 +1654,10 @@ pub extern "C" fn os_file_close(id: u64) -> u64 {
 #[unsafe(export_name = "moddil_rt_os_file_ctl")]
 pub extern "C" fn os_file_ctl(what: u64, id: u64, a: u64, b: u64) -> u64 {
     let id = id as i64;
-    with_os(|os| {
-        os.map_or(NO_FS, |os| match what {
-            0 => os.file_seek(id, a as i64, b as i64),
-            1 => os.file_sync(id, false),
-            _ => os.file_sync(id, true),
-        })
+    (match what {
+        0 => crate::files::seek(id, a as i64, b as i64),
+        1 => crate::files::sync(id, false),
+        _ => crate::files::sync(id, true),
     }) as u64
 }
 
@@ -1676,12 +1671,10 @@ pub extern "C" fn os_file_ctl(what: u64, id: u64, a: u64, b: u64) -> u64 {
 pub unsafe extern "C" fn os_file_at(what: u64, id: u64, offset: u64, p: *mut u8, n: u64) -> u64 {
     // SAFETY: as the caller says.
     let buf = unsafe { std::slice::from_raw_parts_mut(p, n as usize) };
-    let (id, offset) = (id as i64, offset as i64);
-    with_os(|os| {
-        os.map_or(NO_FS, |os| match what {
-            0 => os.file_read_at(id, offset, buf),
-            _ => os.file_write_at(id, offset, buf),
-        })
+    let (id, offset) = (id as i64, Some(offset as i64));
+    (match what {
+        0 => crate::files::read(id, offset, buf),
+        _ => crate::files::write(id, offset, buf),
     }) as u64
 }
 
@@ -1696,13 +1689,14 @@ pub unsafe extern "C" fn os_file_path(what: u64, at: u64, p: *const u8, n: u64) 
     // SAFETY: as the caller says.
     let path = unsafe { text_at(p, n) };
     let at = at as i64;
-    with_os(|os| {
-        os.map_or(NO_FS, |os| match what {
-            0 => os.file_size(at, &path),
-            1 => os.file_remove(at, &path),
-            2 => os.dir_create(at, &path),
-            _ => os.file_root(at, &path),
-        })
+    let paths = |io: fn(&crate::files::Fs, i64, &str) -> i64| {
+        crate::files::on_paths(|fs| io(fs, at, &path))
+    };
+    (match what {
+        0 => paths(|fs, at, p| fs.size(at, p)),
+        1 => paths(|fs, at, p| fs.remove(at, p)),
+        2 => paths(|fs, at, p| fs.create_dir(at, p)),
+        _ => crate::files::root(at, &path),
     }) as u64
 }
 
@@ -1732,15 +1726,13 @@ pub unsafe extern "C" fn os_file_paths(
         _ => String::new(),
     };
     let at = at as i64;
-    with_os(|os| {
-        os.map_or(NO_FS, |os| match what {
-            0 => os.file_rename(at, &path, &second),
-            1 => os.dir_list(at, &path, out),
-            2 => os.file_stat(at, &path, true, out),
-            3 => os.file_stat(at, &path, false, out),
-            4 => os.symlink(at, &path, &second),
-            _ => os.read_link(at, &path, out),
-        })
+    crate::files::on_paths(|fs| match what {
+        0 => fs.rename(at, &path, &second),
+        1 => fs.list(at, &path, out),
+        2 => fs.stat(at, &path, true, out),
+        3 => fs.stat(at, &path, false, out),
+        4 => fs.symlink(at, &path, &second),
+        _ => fs.read_link(at, &path, out),
     }) as u64
 }
 

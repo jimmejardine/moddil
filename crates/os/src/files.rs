@@ -1,7 +1,11 @@
 //! The file system (`os.file.1`): files open in a run, by number, and the operations on paths.
 //! Each gives a number of 0 or more, or one of the error codes below, less than 0
 //! (`os.file.2`), which `core::os` names and `moddil/fs` reads as an `FsError`. Reads and writes
-//! go straight to the OS, unbuffered: `moddil/fs` buffers.
+//! go straight to the OS, unbuffered: `moddil/fs` buffers. A file open is a [`Handle`], and the
+//! roots named are [`Paths`]: each operation can be done on them without the table, which a
+//! runtime then holds only to look them up (`os.file.5`). On Windows each file is opened for
+//! overlapped I/O, so that [`crate::aio`]'s completion port can do its reads and writes, and its
+//! position is this crate's.
 //!
 //! A path is resolved **at** a root (`os.file.root.1`): [`AMBIENT`], as the OS resolves it, or a
 //! directory [`Files::root`] named, beneath which the OS keeps it. There a path is the
@@ -13,8 +17,13 @@
 //! at the root it was named at.
 
 use std::fs::{File, OpenOptions};
-use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
+use std::io::{ErrorKind, SeekFrom};
+#[cfg(not(windows))]
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+#[cfg(windows)]
+use std::sync::PoisonError;
 use std::time::SystemTime;
 
 use cap_std::ambient_authority;
@@ -97,14 +106,182 @@ pub const APPEND: i64 = 2;
 /// For writing a file that must not exist yet.
 pub const CREATE_NEW: i64 = 3;
 
+/// A file open: the table's, and each operation's on it under way, so that the OS closes it once
+/// the last of them is done, never while the OS still reads or writes it.
+#[derive(Clone)]
+pub struct Handle(Arc<Open>);
+
 /// A file open, and whether it was opened for appending, where a write at an offset is refused.
-struct Open {
-    file: File,
-    appends: bool,
+pub(crate) struct Open {
+    pub(crate) file: File,
+    pub(crate) appends: bool,
+    /// Its position, on Windows: a file opened for overlapped I/O, as each is there, has none of
+    /// the OS's, so each read and write says where.
+    #[cfg(windows)]
+    pub(crate) pos: std::sync::Mutex<u64>,
+    /// Whether it is tied to the completion port of [`crate::aio`], once asked.
+    #[cfg(windows)]
+    pub(crate) ported: std::sync::OnceLock<bool>,
+}
+
+/// A read's or write's result: how many bytes, or an error code.
+fn count(r: std::io::Result<usize>) -> i64 {
+    r.map_or_else(|e| code(&e), |n| i64::try_from(n).unwrap_or(OTHER))
+}
+
+impl Handle {
+    fn new(file: File, appends: bool) -> Handle {
+        Handle(Arc::new(Open {
+            file,
+            appends,
+            #[cfg(windows)]
+            pos: std::sync::Mutex::new(0),
+            #[cfg(windows)]
+            ported: std::sync::OnceLock::new(),
+        }))
+    }
+
+    pub(crate) fn open(&self) -> &Open {
+        &self.0
+    }
+
+    /// Whether the file was opened for appending.
+    #[must_use]
+    pub fn appends(&self) -> bool {
+        self.0.appends
+    }
+
+    /// Reads into `out` from the position: how many bytes, 0 at the end, or an error code.
+    #[must_use]
+    pub fn read(&self, out: &mut [u8]) -> i64 {
+        #[cfg(windows)]
+        {
+            let mut pos = self.0.pos.lock().unwrap_or_else(PoisonError::into_inner);
+            let n = count(crate::win::read_at(&self.0.file, *pos, out));
+            if n > 0 {
+                *pos += n as u64;
+            }
+            n
+        }
+        #[cfg(not(windows))]
+        loop {
+            match (&self.0.file).read(out) {
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                r => break count(r),
+            }
+        }
+    }
+
+    /// Writes all of `bytes` at the position (at the end, for a file open for appending): 0, or
+    /// an error code.
+    #[must_use]
+    pub fn write(&self, bytes: &[u8]) -> i64 {
+        #[cfg(windows)]
+        {
+            let mut pos = self.0.pos.lock().unwrap_or_else(PoisonError::into_inner);
+            let at = if self.0.appends {
+                crate::win::END
+            } else {
+                *pos
+            };
+            let r = crate::win::write_all_at(&self.0.file, at, bytes);
+            if self.0.appends {
+                *pos = self.0.file.metadata().map_or(*pos, |m| m.len());
+            } else if r.is_ok() {
+                *pos += bytes.len() as u64;
+            }
+            status(r)
+        }
+        #[cfg(not(windows))]
+        status((&self.0.file).write_all(bytes))
+    }
+
+    /// Moves the position to `offset` from `from` ([`START`], [`CURRENT`] or [`END`]): the new
+    /// position, or an error code (`OTHER` before the start).
+    #[must_use]
+    pub fn seek(&self, offset: i64, from: i64) -> i64 {
+        let to = match from {
+            START => match u64::try_from(offset) {
+                Ok(n) => SeekFrom::Start(n),
+                Err(_) => return OTHER,
+            },
+            CURRENT => SeekFrom::Current(offset),
+            END => SeekFrom::End(offset),
+            _ => return OTHER,
+        };
+        #[cfg(windows)]
+        {
+            let mut pos = self.0.pos.lock().unwrap_or_else(PoisonError::into_inner);
+            let base = match to {
+                SeekFrom::Start(n) => {
+                    return i64::try_from(n).map_or(OTHER, |n| {
+                        *pos = n as u64;
+                        n
+                    });
+                }
+                SeekFrom::Current(_) => *pos,
+                SeekFrom::End(_) => match self.0.file.metadata() {
+                    Ok(m) => m.len(),
+                    Err(e) => return code(&e),
+                },
+            };
+            match i64::try_from(base).ok().and_then(|b| b.checked_add(offset)) {
+                Some(n) if n >= 0 => {
+                    *pos = n as u64;
+                    n
+                }
+                _ => OTHER,
+            }
+        }
+        #[cfg(not(windows))]
+        (&self.0.file)
+            .seek(to)
+            .map_or_else(|e| code(&e), |n| i64::try_from(n).unwrap_or(OTHER))
+    }
+
+    /// Has the file's data, and its metadata unless `data_only`, reach the device: 0, or an
+    /// error code.
+    #[must_use]
+    pub fn sync(&self, data_only: bool) -> i64 {
+        if data_only {
+            status(self.0.file.sync_data())
+        } else {
+            status(self.0.file.sync_all())
+        }
+    }
+
+    /// Reads into `out` at `offset`, the position left where it was: how many bytes, 0 at the
+    /// end, or an error code.
+    #[must_use]
+    pub fn read_at(&self, offset: i64, out: &mut [u8]) -> i64 {
+        let Ok(offset) = u64::try_from(offset) else {
+            return OTHER;
+        };
+        loop {
+            match read_at(&self.0.file, offset, out) {
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                r => break count(r),
+            }
+        }
+    }
+
+    /// Writes all of `bytes` at `offset`, the position left where it was: 0, or an error code
+    /// (`OTHER` for a file open for appending).
+    #[must_use]
+    pub fn write_at(&self, offset: i64, bytes: &[u8]) -> i64 {
+        let Ok(offset) = u64::try_from(offset) else {
+            return OTHER;
+        };
+        if self.0.appends {
+            return OTHER;
+        }
+        status(write_at(&self.0.file, offset, bytes))
+    }
 }
 
 /// A directory paths are resolved beneath ([`Files::root`]): its path, at its own root, and
 /// that path's parts.
+#[derive(Clone)]
 struct Root {
     at: i64,
     path: String,
@@ -117,11 +294,20 @@ enum Base {
     Beneath(Dir),
 }
 
-/// The files a run has open, and the directories it resolves paths beneath.
+/// The roots a run has named, as they were when this was taken: what the operations on paths
+/// need, so that they go on without the table.
+#[derive(Clone, Default)]
+pub struct Paths {
+    roots: Arc<Vec<Root>>,
+}
+
+/// The files a run has open, and the directories it resolves paths beneath. Each operation can
+/// be done here at once, or on what [`Files::handle`] and [`Files::paths`] give, without the
+/// table, while it is used for others.
 #[derive(Default)]
 pub struct Files {
-    open: Vec<Option<Open>>,
-    roots: Vec<Root>,
+    open: Vec<Option<Handle>>,
+    paths: Paths,
 }
 
 /// The parts of `path`, as `moddil/fs`'s `parts` makes them: between `/` or `\`, `.` dropped,
@@ -147,7 +333,7 @@ impl Files {
     pub fn root(&mut self, at: i64, path: &str) -> i64 {
         let ps = parts(path);
         if at != AMBIENT {
-            let Some(outer) = self.root_at(at) else {
+            let Some(outer) = self.paths.root_at(at) else {
                 return if at < 0 { at } else { OTHER };
             };
             if ps.iter().any(|p| p == "..") || !ps.starts_with(&outer.parts) {
@@ -155,17 +341,142 @@ impl Files {
             }
         }
         let same = |r: &Root| r.at == at && r.parts == ps;
-        if let Some(i) = self.roots.iter().position(same) {
+        if let Some(i) = self.paths.roots.iter().position(same) {
             return i as i64 + 1;
         }
-        self.roots.push(Root {
+        let roots = Arc::make_mut(&mut self.paths.roots);
+        roots.push(Root {
             at,
             path: path.to_string(),
             parts: ps,
         });
-        self.roots.len() as i64
+        roots.len() as i64
     }
 
+    /// The roots named so far, for operations on paths done without the table.
+    #[must_use]
+    pub fn paths(&self) -> Paths {
+        self.paths.clone()
+    }
+
+    /// File `id`, if it is open.
+    #[must_use]
+    pub fn handle(&self, id: i64) -> Option<Handle> {
+        usize::try_from(id)
+            .ok()
+            .and_then(|i| self.open.get(i))
+            .and_then(Option::clone)
+    }
+
+    /// Puts a file opened into the table: its number.
+    pub fn insert(&mut self, h: Handle) -> i64 {
+        let at = match self.open.iter().position(Option::is_none) {
+            Some(i) => {
+                self.open[i] = Some(h);
+                i
+            }
+            None => {
+                self.open.push(Some(h));
+                self.open.len() - 1
+            }
+        };
+        at as i64
+    }
+
+    /// Takes file `id` out of the table, to close: it is, once each operation on it is done.
+    pub fn take(&mut self, id: i64) -> Option<Handle> {
+        usize::try_from(id)
+            .ok()
+            .and_then(|i| self.open.get_mut(i))
+            .and_then(Option::take)
+    }
+
+    /// Opens the file at `path`, at root `at`, in `mode`: its number, or an error code.
+    pub fn open(&mut self, at: i64, path: &str, mode: i64) -> i64 {
+        match self.paths.open(at, path, mode) {
+            Ok(h) => self.insert(h),
+            Err(c) => c,
+        }
+    }
+
+    /// Reads into `out` from file `id`: how many bytes, 0 at its end, or an error code.
+    pub fn read(&mut self, id: i64, out: &mut [u8]) -> i64 {
+        self.handle(id).map_or(OTHER, |h| h.read(out))
+    }
+
+    /// Writes all of `bytes` to file `id`: 0, or an error code.
+    pub fn write(&mut self, id: i64, bytes: &[u8]) -> i64 {
+        self.handle(id).map_or(OTHER, |h| h.write(bytes))
+    }
+
+    /// Moves file `id`'s position ([`Handle::seek`]).
+    pub fn seek(&mut self, id: i64, offset: i64, from: i64) -> i64 {
+        self.handle(id).map_or(OTHER, |h| h.seek(offset, from))
+    }
+
+    /// Has file `id`'s data, and its metadata unless `data_only`, reach the device: 0, or an
+    /// error code.
+    pub fn sync(&mut self, id: i64, data_only: bool) -> i64 {
+        self.handle(id).map_or(OTHER, |h| h.sync(data_only))
+    }
+
+    /// Reads into `out` from file `id` at `offset` ([`Handle::read_at`]).
+    pub fn read_at(&mut self, id: i64, offset: i64, out: &mut [u8]) -> i64 {
+        self.handle(id).map_or(OTHER, |h| h.read_at(offset, out))
+    }
+
+    /// Writes all of `bytes` to file `id` at `offset` ([`Handle::write_at`]).
+    pub fn write_at(&mut self, id: i64, offset: i64, bytes: &[u8]) -> i64 {
+        self.handle(id).map_or(OTHER, |h| h.write_at(offset, bytes))
+    }
+
+    /// Closes file `id`: 0, or an error code. Its data is the OS's to write to the device.
+    pub fn close(&mut self, id: i64) -> i64 {
+        self.take(id).map_or(OTHER, |_| 0)
+    }
+
+    /// [`Paths::size`].
+    pub fn size(&self, at: i64, path: &str) -> i64 {
+        self.paths.size(at, path)
+    }
+
+    /// [`Paths::stat`].
+    pub fn stat(&self, at: i64, path: &str, follow: bool, out: &mut [u8]) -> i64 {
+        self.paths.stat(at, path, follow, out)
+    }
+
+    /// [`Paths::remove`].
+    pub fn remove(&self, at: i64, path: &str) -> i64 {
+        self.paths.remove(at, path)
+    }
+
+    /// [`Paths::rename`].
+    pub fn rename(&self, at: i64, from: &str, to: &str) -> i64 {
+        self.paths.rename(at, from, to)
+    }
+
+    /// [`Paths::create_dir`].
+    pub fn create_dir(&self, at: i64, path: &str) -> i64 {
+        self.paths.create_dir(at, path)
+    }
+
+    /// [`Paths::symlink`].
+    pub fn symlink(&self, at: i64, target: &str, path: &str) -> i64 {
+        self.paths.symlink(at, target, path)
+    }
+
+    /// [`Paths::read_link`].
+    pub fn read_link(&self, at: i64, path: &str, out: &mut [u8]) -> i64 {
+        self.paths.read_link(at, path, out)
+    }
+
+    /// [`Paths::list`].
+    pub fn list(&self, at: i64, path: &str, out: &mut [u8]) -> i64 {
+        self.paths.list(at, path, out)
+    }
+}
+
+impl Paths {
     fn root_at(&self, at: i64) -> Option<&Root> {
         usize::try_from(at - 1).ok().and_then(|i| self.roots.get(i))
     }
@@ -201,8 +512,13 @@ impl Files {
         opened.map_err(|e| code(&e))
     }
 
-    /// Opens the file at `path`, at root `at`, in `mode`: its number, or an error code.
-    pub fn open(&mut self, at: i64, path: &str, mode: i64) -> i64 {
+    /// Opens the file at `path`, at root `at`, in `mode`, or gives an error code. On Windows it
+    /// is opened for overlapped I/O, which the completion port of [`crate::aio`] can do.
+    ///
+    /// # Errors
+    ///
+    /// The error code, as the other operations give it.
+    pub fn open(&self, at: i64, path: &str, mode: i64) -> Result<Handle, i64> {
         let opened = match self.locate(at, path) {
             Ok((Base::Ambient, p)) => {
                 let mut o = OpenOptions::new();
@@ -211,8 +527,10 @@ impl Files {
                     WRITE => o.write(true).create(true).truncate(true),
                     APPEND => o.append(true).create(true),
                     CREATE_NEW => o.write(true).create_new(true),
-                    _ => return OTHER,
+                    _ => return Err(OTHER),
                 };
+                #[cfg(windows)]
+                std::os::windows::fs::OpenOptionsExt::custom_flags(&mut o, crate::win::OVERLAPPED);
                 o.open(p)
             }
             Ok((Base::Beneath(d), p)) => {
@@ -222,139 +540,24 @@ impl Files {
                     WRITE => o.write(true).create(true).truncate(true),
                     APPEND => o.append(true).create(true),
                     CREATE_NEW => o.write(true).create_new(true),
-                    _ => return OTHER,
+                    _ => return Err(OTHER),
                 };
+                #[cfg(windows)]
+                cap_std::fs::OpenOptionsExt::custom_flags(&mut o, crate::win::OVERLAPPED);
                 d.open_with(p, &o).map(cap_std::fs::File::into_std)
             }
-            Err(c) => return c,
+            Err(c) => return Err(c),
         };
         match opened {
             // A directory opens for reading on some systems: refused, as everywhere.
-            Ok(f) if f.metadata().is_ok_and(|m| m.is_dir()) => IS_DIR,
-            Ok(file) => {
-                let open = Open {
-                    file,
-                    appends: mode == APPEND,
-                };
-                let at = match self.open.iter().position(Option::is_none) {
-                    Some(i) => {
-                        self.open[i] = Some(open);
-                        i
-                    }
-                    None => {
-                        self.open.push(Some(open));
-                        self.open.len() - 1
-                    }
-                };
-                at as i64
-            }
-            Err(e) => code(&e),
-        }
-    }
-
-    fn file(&mut self, id: i64) -> Option<&mut Open> {
-        usize::try_from(id)
-            .ok()
-            .and_then(|i| self.open.get_mut(i))
-            .and_then(Option::as_mut)
-    }
-
-    /// Reads into `out` from file `id`: how many bytes, 0 at its end, or an error code.
-    pub fn read(&mut self, id: i64, out: &mut [u8]) -> i64 {
-        match self.file(id) {
-            Some(o) => loop {
-                match o.file.read(out) {
-                    Ok(n) => break n as i64,
-                    Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                    Err(e) => break code(&e),
-                }
-            },
-            None => OTHER,
-        }
-    }
-
-    /// Writes all of `bytes` to file `id`: 0, or an error code.
-    pub fn write(&mut self, id: i64, bytes: &[u8]) -> i64 {
-        match self.file(id) {
-            Some(o) => status(o.file.write_all(bytes)),
-            None => OTHER,
-        }
-    }
-
-    /// Moves file `id`'s position to `offset` from `from` ([`START`], [`CURRENT`] or [`END`]):
-    /// the new position, or an error code (`OTHER` before the start).
-    pub fn seek(&mut self, id: i64, offset: i64, from: i64) -> i64 {
-        let to = match from {
-            START => match u64::try_from(offset) {
-                Ok(n) => SeekFrom::Start(n),
-                Err(_) => return OTHER,
-            },
-            CURRENT => SeekFrom::Current(offset),
-            END => SeekFrom::End(offset),
-            _ => return OTHER,
-        };
-        match self.file(id) {
-            Some(o) => o
-                .file
-                .seek(to)
-                .map_or_else(|e| code(&e), |n| i64::try_from(n).unwrap_or(OTHER)),
-            None => OTHER,
-        }
-    }
-
-    /// Has file `id`'s data, and its metadata unless `data_only`, reach the device: 0, or an
-    /// error code.
-    pub fn sync(&mut self, id: i64, data_only: bool) -> i64 {
-        match self.file(id) {
-            Some(o) if data_only => status(o.file.sync_data()),
-            Some(o) => status(o.file.sync_all()),
-            None => OTHER,
-        }
-    }
-
-    /// Reads into `out` from file `id` at `offset`, its position left where it was: how many
-    /// bytes, 0 at its end, or an error code.
-    pub fn read_at(&mut self, id: i64, offset: i64, out: &mut [u8]) -> i64 {
-        let Ok(offset) = u64::try_from(offset) else {
-            return OTHER;
-        };
-        match self.file(id) {
-            Some(o) => loop {
-                match read_at(&mut o.file, offset, out) {
-                    Ok(n) => break n as i64,
-                    Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                    Err(e) => break code(&e),
-                }
-            },
-            None => OTHER,
-        }
-    }
-
-    /// Writes all of `bytes` to file `id` at `offset`, its position left where it was: 0, or an
-    /// error code (`OTHER` for a file open for appending).
-    pub fn write_at(&mut self, id: i64, offset: i64, bytes: &[u8]) -> i64 {
-        let Ok(offset) = u64::try_from(offset) else {
-            return OTHER;
-        };
-        match self.file(id) {
-            Some(o) if !o.appends => status(write_at(&mut o.file, offset, bytes)),
-            _ => OTHER,
-        }
-    }
-
-    /// Closes file `id`: 0, or an error code. Its data is the OS's to write to the device.
-    pub fn close(&mut self, id: i64) -> i64 {
-        let taken = usize::try_from(id)
-            .ok()
-            .and_then(|i| self.open.get_mut(i))
-            .and_then(Option::take);
-        match taken {
-            Some(mut o) => status(o.file.flush()),
-            None => OTHER,
+            Ok(f) if f.metadata().is_ok_and(|m| m.is_dir()) => Err(IS_DIR),
+            Ok(file) => Ok(Handle::new(file, mode == APPEND)),
+            Err(e) => Err(code(&e)),
         }
     }
 
     /// The size in bytes of the file at `path`, or an error code (a directory's is `IS_DIR`).
+    #[must_use]
     pub fn size(&self, at: i64, path: &str) -> i64 {
         match self.metadata(at, path, true) {
             Ok(m) if m.kind == KIND_DIR => IS_DIR,
@@ -414,6 +617,7 @@ impl Files {
 
     /// Removes the file, the symbolic link or the empty directory at `path`: 0, or an error
     /// code.
+    #[must_use]
     pub fn remove(&self, at: i64, path: &str) -> i64 {
         let m = match self.metadata(at, path, false) {
             Ok(m) => m,
@@ -440,6 +644,7 @@ impl Files {
     }
 
     /// Renames `from` to `to`, replacing a file there: 0, or an error code.
+    #[must_use]
     pub fn rename(&self, at: i64, from: &str, to: &str) -> i64 {
         let r = match (self.locate(at, from), self.locate(at, to)) {
             (Ok((Base::Ambient, f)), Ok((Base::Ambient, t))) => std::fs::rename(f, t),
@@ -452,6 +657,7 @@ impl Files {
     }
 
     /// Makes a directory at `path`, whose parent exists: 0, or an error code.
+    #[must_use]
     pub fn create_dir(&self, at: i64, path: &str) -> i64 {
         match self.locate(at, path) {
             Ok((Base::Ambient, p)) => status(std::fs::create_dir(p)),
@@ -463,6 +669,7 @@ impl Files {
     /// Makes a symbolic link at `path` to `target`, which is text kept as it is, read relative
     /// to the link's directory. On Windows a link is to a file or to a directory: to a
     /// directory if one is at `target` now. Beneath a root, an absolute `target` is `OUTSIDE`.
+    #[must_use]
     pub fn symlink(&self, at: i64, target: &str, path: &str) -> i64 {
         match self.locate(at, path) {
             Ok((Base::Ambient, p)) => status(symlink_ambient(target, &p)),
@@ -608,41 +815,25 @@ fn cap_mode(_: &cap_std::fs::Metadata) -> i64 {
 }
 
 #[cfg(unix)]
-fn read_at(f: &mut File, offset: u64, out: &mut [u8]) -> std::io::Result<usize> {
+fn read_at(f: &File, offset: u64, out: &mut [u8]) -> std::io::Result<usize> {
     std::os::unix::fs::FileExt::read_at(f, out, offset)
 }
 
 #[cfg(unix)]
-fn write_at(f: &mut File, offset: u64, bytes: &[u8]) -> std::io::Result<()> {
+fn write_at(f: &File, offset: u64, bytes: &[u8]) -> std::io::Result<()> {
     std::os::unix::fs::FileExt::write_all_at(f, bytes, offset)
 }
 
-/// Windows reads and writes at an offset by moving the position: it is put back after.
+/// Windows reads and writes at an offset with overlapped I/O, which leaves the position (this
+/// crate's own) where it was.
 #[cfg(windows)]
-fn read_at(f: &mut File, offset: u64, out: &mut [u8]) -> std::io::Result<usize> {
-    let pos = f.stream_position()?;
-    let r = std::os::windows::fs::FileExt::seek_read(f, out, offset);
-    f.seek(SeekFrom::Start(pos))?;
-    r
+fn read_at(f: &File, offset: u64, out: &mut [u8]) -> std::io::Result<usize> {
+    crate::win::read_at(f, offset, out)
 }
 
 #[cfg(windows)]
-fn write_at(f: &mut File, offset: u64, bytes: &[u8]) -> std::io::Result<()> {
-    let pos = f.stream_position()?;
-    let mut done = 0;
-    let r = loop {
-        if done == bytes.len() {
-            break Ok(());
-        }
-        match std::os::windows::fs::FileExt::seek_write(f, &bytes[done..], offset + done as u64) {
-            Ok(0) => break Err(ErrorKind::WriteZero.into()),
-            Ok(n) => done += n,
-            Err(e) if e.kind() == ErrorKind::Interrupted => {}
-            Err(e) => break Err(e),
-        }
-    };
-    f.seek(SeekFrom::Start(pos))?;
-    r
+fn write_at(f: &File, offset: u64, bytes: &[u8]) -> std::io::Result<()> {
+    crate::win::write_all_at(f, offset, bytes)
 }
 
 #[cfg(unix)]

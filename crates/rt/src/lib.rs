@@ -22,6 +22,7 @@ mod baton;
 mod deferred;
 #[cfg(not(target_arch = "wasm32"))]
 mod executors;
+mod files;
 pub mod half;
 mod hash;
 pub mod host;

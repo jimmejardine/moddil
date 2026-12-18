@@ -26,6 +26,10 @@ thread-priority.workspace = true
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_System_SystemInformation", "Win32_System_Kernel"] }
 
+# The named pipes of the file system's tests.
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Pipes"] }
+
 # The workers' sleeping, checked under `loom` and `shuttle` (`ci.py loom`).
 [target.'cfg(moddil_loom)'.dependencies]
 loom.workspace = true

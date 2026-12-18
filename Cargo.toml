@@ -80,6 +80,7 @@ getrandom = "0.4.3"          # the OS's CSPRNG: `getrandom`, `BCryptGenRandom`, 
 ctrlc = "3.5.3"             # Ctrl-C and termination as `core::os` signals (`moddil-os`)
 cap-std = "4.0.3"           # paths opened beneath a directory, never out of it: `openat2`'s `RESOLVE_BENEATH`, or a walk refusing to leave (`moddil-os`)
 mio = { version = "1.2.5", features = ["os-poll", "net"] }  # the OS's wait for readiness: epoll, kqueue, IOCP (`moddil-os`)
+io-uring = "0.7.17"          # file reads, writes and syncs the kernel does while tasks run, on Linux (`moddil-os`)
 naga = { version = "30.0.2", features = ["wgsl-out", "wgsl-in"] }  # kernels to WGSL, validated (`moddil-gpu`)
 lsp-server = "0.10.0"       # the language server's JSON-RPC loop (`moddil-lsp`)
 lsp-types = "0.97.0"        # its messages

@@ -29,6 +29,15 @@ the host takes it once a run ends.
     it does with the lock held, to try its operation again;
   - built for `wasm32` ([`moddil-rt-wasm`](../rt-wasm/README.md)), a JSPI call per task, which
     suspends in the host's `switch` until its turn comes again.
+- **The file system's operations** ([`src/files.rs`](src/files.rs), `os.file.5`): under the
+  parallel runtime a task gives up its turn while the OS does one. A read, write or sync goes to
+  `moddil-os`'s asynchronous I/O (`io_uring` on Linux, a completion port on Windows), whose thread
+  wakes the task once it completes, so the task holds no thread meanwhile; any other operation,
+  and each where there is no such I/O (macOS, FreeBSD, a kernel refusing `io_uring`,
+  `MODDIL_FILE_IO=threads`), is done as a blocking call, on a thread of the run's blocking
+  executor. The OS reads and writes bytes of its own, copied to and from the task's buffer, so a
+  task abandoned by a trap leaves it nothing freed. Under the deterministic runtime each is done at
+  once, keeping the turn. As WASM the host does each, suspending the run through JSPI.
 - **Values dropped in another task** ([`src/deferred.rs`](src/deferred.rs), `__drop_in`): what an
   `Rc` hands the task its counts are biased to. Under the parallel runtime each task has a queue
   from its start to its end, drained when the task resumes and when it ends. Otherwise the value

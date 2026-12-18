@@ -48,80 +48,11 @@ mod native {
             self.0.close(id);
         }
 
-        // The file system (`os.file.1`): `moddil-os`'s.
-
-        pub(crate) fn file_open(&mut self, at: i64, path: &str, mode: i64) -> i64 {
-            self.0.files().open(at, path, mode)
-        }
-
-        pub(crate) fn file_read(&mut self, id: i64, out: &mut [u8]) -> i64 {
-            self.0.files().read(id, out)
-        }
-
-        pub(crate) fn file_write(&mut self, id: i64, bytes: &[u8]) -> i64 {
-            self.0.files().write(id, bytes)
-        }
-
-        pub(crate) fn file_close(&mut self, id: i64) -> i64 {
-            self.0.files().close(id)
-        }
-
-        pub(crate) fn file_seek(&mut self, id: i64, offset: i64, from: i64) -> i64 {
-            self.0.files().seek(id, offset, from)
-        }
-
-        pub(crate) fn file_sync(&mut self, id: i64, data_only: bool) -> i64 {
-            self.0.files().sync(id, data_only)
-        }
-
-        pub(crate) fn file_read_at(&mut self, id: i64, offset: i64, out: &mut [u8]) -> i64 {
-            self.0.files().read_at(id, offset, out)
-        }
-
-        pub(crate) fn file_write_at(&mut self, id: i64, offset: i64, bytes: &[u8]) -> i64 {
-            self.0.files().write_at(id, offset, bytes)
-        }
-
-        pub(crate) fn file_root(&mut self, at: i64, path: &str) -> i64 {
-            self.0.files().root(at, path)
-        }
-
-        pub(crate) fn file_size(&mut self, at: i64, path: &str) -> i64 {
-            self.0.files().size(at, path)
-        }
-
-        pub(crate) fn file_remove(&mut self, at: i64, path: &str) -> i64 {
-            self.0.files().remove(at, path)
-        }
-
-        pub(crate) fn file_rename(&mut self, at: i64, from: &str, to: &str) -> i64 {
-            self.0.files().rename(at, from, to)
-        }
-
-        pub(crate) fn dir_create(&mut self, at: i64, path: &str) -> i64 {
-            self.0.files().create_dir(at, path)
-        }
-
-        pub(crate) fn dir_list(&mut self, at: i64, path: &str, out: &mut [u8]) -> i64 {
-            self.0.files().list(at, path, out)
-        }
-
-        pub(crate) fn file_stat(
-            &mut self,
-            at: i64,
-            path: &str,
-            follow: bool,
-            out: &mut [u8],
-        ) -> i64 {
-            self.0.files().stat(at, path, follow, out)
-        }
-
-        pub(crate) fn symlink(&mut self, at: i64, target: &str, path: &str) -> i64 {
-            self.0.files().symlink(at, target, path)
-        }
-
-        pub(crate) fn read_link(&mut self, at: i64, path: &str, out: &mut [u8]) -> i64 {
-            self.0.files().read_link(at, path, out)
+        /// The file system (`os.file.1`): `moddil-os`'s table of the files open and the roots
+        /// named, which [`crate::files`] takes what it needs from, to do each operation without
+        /// the OS's lock.
+        pub(crate) fn files(&mut self) -> &mut moddil_os::files::Files {
+            self.0.files()
         }
 
         pub(crate) fn watch(&mut self, id: usize) {
@@ -228,8 +159,9 @@ mod host {
         fn moddil_host_os_take(conn: u32, out: *mut u8, n: u32) -> u32;
         fn moddil_host_os_write(conn: u32, p: *const u8, n: u32) -> u32;
         fn moddil_host_os_close(id: u32);
-        // The file system (`os.file.1`): Node's `fs`, or none (`NO_FS`) in a browser. Each
-        // gives a number of 0 or more, or an error code.
+        // The file system (`os.file.1`): Node's `fs`, or a browser's origin-private file system,
+        // each suspending the run (JSPI) until the host's promise settles where there is JSPI.
+        // Each gives a number of 0 or more, or an error code.
         fn moddil_host_fs_open(at: f64, p: *const u8, n: u32, mode: u32) -> f64;
         fn moddil_host_fs_read(id: u32, out: *mut u8, n: u32) -> f64;
         fn moddil_host_fs_write(id: u32, p: *const u8, n: u32) -> f64;
@@ -396,15 +328,15 @@ mod host {
             unsafe { moddil_host_fs_root(at as f64, path.as_ptr(), path.len() as u32) as i64 }
         }
 
-        pub(crate) fn file_size(&mut self, at: i64, path: &str) -> i64 {
+        pub(crate) fn size(&self, at: i64, path: &str) -> i64 {
             unsafe { moddil_host_fs_size(at as f64, path.as_ptr(), path.len() as u32) as i64 }
         }
 
-        pub(crate) fn file_remove(&mut self, at: i64, path: &str) -> i64 {
+        pub(crate) fn remove(&self, at: i64, path: &str) -> i64 {
             unsafe { moddil_host_fs_remove(at as f64, path.as_ptr(), path.len() as u32) as i64 }
         }
 
-        pub(crate) fn file_rename(&mut self, at: i64, from: &str, to: &str) -> i64 {
+        pub(crate) fn rename(&self, at: i64, from: &str, to: &str) -> i64 {
             unsafe {
                 moddil_host_fs_rename(
                     at as f64,
@@ -416,11 +348,11 @@ mod host {
             }
         }
 
-        pub(crate) fn dir_create(&mut self, at: i64, path: &str) -> i64 {
+        pub(crate) fn create_dir(&self, at: i64, path: &str) -> i64 {
             unsafe { moddil_host_fs_mkdir(at as f64, path.as_ptr(), path.len() as u32) as i64 }
         }
 
-        pub(crate) fn dir_list(&mut self, at: i64, path: &str, out: &mut [u8]) -> i64 {
+        pub(crate) fn list(&self, at: i64, path: &str, out: &mut [u8]) -> i64 {
             unsafe {
                 moddil_host_fs_list(
                     at as f64,
@@ -432,13 +364,7 @@ mod host {
             }
         }
 
-        pub(crate) fn file_stat(
-            &mut self,
-            at: i64,
-            path: &str,
-            follow: bool,
-            out: &mut [u8],
-        ) -> i64 {
+        pub(crate) fn stat(&self, at: i64, path: &str, follow: bool, out: &mut [u8]) -> i64 {
             if out.len() < 56 {
                 return -7;
             }
@@ -453,7 +379,7 @@ mod host {
             }
         }
 
-        pub(crate) fn symlink(&mut self, at: i64, target: &str, path: &str) -> i64 {
+        pub(crate) fn symlink(&self, at: i64, target: &str, path: &str) -> i64 {
             unsafe {
                 moddil_host_fs_symlink(
                     at as f64,
@@ -465,7 +391,7 @@ mod host {
             }
         }
 
-        pub(crate) fn read_link(&mut self, at: i64, path: &str, out: &mut [u8]) -> i64 {
+        pub(crate) fn read_link(&self, at: i64, path: &str, out: &mut [u8]) -> i64 {
             unsafe {
                 moddil_host_fs_read_link(
                     at as f64,

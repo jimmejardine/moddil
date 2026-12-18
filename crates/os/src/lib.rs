@@ -8,6 +8,11 @@
 //! wakes. Handles are numbers, so nothing here knows a program's values; bytes are copied into
 //! and out of the program's buffers.
 //!
+//! The **files** ([`files`]) are a table of open files and the roots paths are resolved at, whose
+//! operations can be done without it ([`files::Handle`], [`files::Paths`]), on another thread or
+//! by the OS's asynchronous I/O ([`aio`]: `io_uring` on Linux, a completion port on Windows, none
+//! on macOS and FreeBSD), while a runtime's task waits without its turn (`os.file.5`).
+//!
 //! A write never waits for its socket: what the socket cannot take yet waits in the connection,
 //! which is then watched for room, and each poll writes on what has room, as a reactor's does
 //! while tasks run. A connection closed with bytes still to write is closed once they are, and
@@ -22,7 +27,10 @@ use std::time::Duration;
 use mio::net::{TcpListener, TcpStream};
 use mio::{Interest, Poll, Token, Waker};
 
+pub mod aio;
 pub mod files;
+#[cfg(windows)]
+mod win;
 
 /// A signal: an interrupt (Ctrl-C, or a `stop` line on standard input) or a request to end.
 pub const INTERRUPT: i64 = 1;
