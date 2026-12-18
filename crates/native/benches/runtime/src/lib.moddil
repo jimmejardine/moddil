@@ -257,3 +257,71 @@ test "an allocation on every core, 3200000" {
     }
     sum  // => 9599997
 }
+
+// What a call costs (P34): ordinary code, where a trap ends the run, has no landing pads.
+fn step(n: int, i: int) -> int {
+    n + i % 7
+}
+
+// A call with a value to drop if it unwinds: a landing pad, in a table, and nothing on the path
+// the call takes when it returns.
+fn step_holding(n: int, i: int) -> int {
+    let b = Box::new(i);
+    step(n, *b)
+}
+
+test "a call, 10000000" {
+    let mut i = 0;
+    let mut n = 0;
+    while i < 10000000 {
+        n = step(n, i);
+        i += 1;
+    }
+    n  // => 29999997
+}
+
+test "a call in an isolated scope, 10000000" {
+    let r = try {
+        scope(|s| {
+            let mut i = 0;
+            let mut n = 0;
+            while i < 10000000 {
+                n = step(n, i);
+                i += 1;
+            }
+            n
+        }, isolate: true)?
+    };
+    match r {
+        Ok(n)  => n,
+        Err(_) => 0,
+    }  // => 29999997
+}
+
+test "a call with a drop on its unwinding path, 1000000" {
+    let mut i = 0;
+    let mut n = 0;
+    while i < 1000000 {
+        n = step_holding(n, i);
+        i += 1;
+    }
+    n  // => 2999997
+}
+
+fn overflow(x: int) -> int {
+    x * 9223372036854775807
+}
+
+// A trap an isolated scope takes: the scope, the trap recorded, and the unwinding to it.
+test "a trap caught by an isolated scope, 10000" {
+    let mut i = 0;
+    let mut caught = 0;
+    while i < 10000 {
+        let r = try { scope(|s| overflow(2), isolate: true)? };
+        if r.is_err() {
+            caught += 1;
+        }
+        i += 1;
+    }
+    caught  // => 10000
+}

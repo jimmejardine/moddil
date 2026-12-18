@@ -17,3 +17,7 @@
 "a timer's setting and firing" = [1900, 1900]
 "a box's allocation and free" = [320, 400]
 "an allocation on every core" = [360, 360]
+"a call" = [40, 40]
+"a call in an isolated scope" = [40, 40]
+"a call with a drop on its unwinding path" = [450, 550]
+"a trap caught by an isolated scope" = [200000, 200000]
