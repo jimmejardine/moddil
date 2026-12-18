@@ -1,4 +1,14 @@
-//! Layouts: how values of each type sit in memory (`specs/numerics.md`: Data layout).
+//! `moddil-layout`: how values of each type sit in memory (`specs/numerics.md`: Data layout)
+//! and cross calls, in types of its own, so every runner and backend reads one answer and turns
+//! a [`Scalar`] into its own type at its edge.
+//!
+//! - [`Layouts`] gives each type's [`Layout`] for a target whose pointers are a word of 8 bytes
+//!   ([`NATIVE_WORD`]) or 4 ([`WASM32_WORD`]).
+//! - [`Pass`] ([`pass_of`]) is how a value crosses a call between Moddil functions.
+//! - [`c_abi`] is how C passes a struct by value, on each target there are rules for.
+//! - [`vtable`] is the order of a vtable's words.
+//!
+//! The layouts:
 //!
 //! - **Scalars** have their own size and alignment; a borrow of a sized type is a pointer, a
 //!   word: 8 bytes natively, 4 on wasm32, as `usize` and `isize` are (`num.types.2`).
@@ -16,15 +26,23 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use cranelift_codegen::ir::{self, types};
 use moddil_sema::{ItemTree, Ty};
 
-use crate::lower::clif_type;
+pub mod c_abi;
+mod pass;
+mod scalar;
+pub mod vtable;
+
+pub use pass::{Pass, pass_of};
+pub use scalar::{Scalar, scalar_of, word_num};
 
 /// A word on the native targets: a pointer, `usize` and `isize` are 64 bits.
-pub const NATIVE_WORD: ir::Type = types::I64;
+pub const NATIVE_WORD: Scalar = Scalar::I64;
 /// A word on wasm32: 32 bits.
-pub const WASM32_WORD: ir::Type = types::I32;
+pub const WASM32_WORD: Scalar = Scalar::I32;
+
+/// Where an error's value is in the error channel and in an error set: after its id, a word.
+pub const ERROR_VALUE: u32 = 8;
 
 /// Where a value's invalid values are: a scalar at `offset` of type `ty`, whose values from
 /// `first` (for `count` values) are never a valid value.
@@ -33,7 +51,7 @@ pub struct Niche {
     /// Where the scalar is.
     pub offset: u32,
     /// Its type.
-    pub ty: ir::Type,
+    pub ty: Scalar,
     /// The first invalid value.
     pub first: u128,
     /// How many there are.
@@ -50,7 +68,7 @@ pub enum Tag {
         /// Where the tag is.
         offset: u32,
         /// Its type.
-        ty: ir::Type,
+        ty: Scalar,
     },
     /// Variant `dataful` holds a payload; each other one is stored as a value of the payload's
     /// niche: the `k`th other variant (in order) as `niche.first + k`.
@@ -65,8 +83,8 @@ pub enum Tag {
 /// The shape of a layout.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Shape {
-    /// A scalar (a pointer included) of this Cranelift type.
-    Scalar(ir::Type),
+    /// A scalar (a pointer included).
+    Scalar(Scalar),
     /// A borrow of an unsized value: its address, then its length (`str`, `[T]`) or its
     /// vtable (`dyn Trait`), two words; a `&[dyn Trait]` has its length, then its vtable. A
     /// length is a word, read as an `int`.
@@ -120,17 +138,17 @@ fn align_up(n: u32, a: u32) -> u32 {
     n.div_ceil(a) * a
 }
 
-/// Every type's layout for a target whose pointers are `word`s (`I64` natively, `I32` on
-/// wasm32), computed once.
+/// Every type's layout for a target whose pointers are `word`s ([`NATIVE_WORD`] natively,
+/// [`WASM32_WORD`] on wasm32), computed once.
 pub struct Layouts<'a> {
     items: &'a ItemTree,
-    word: ir::Type,
+    word: Scalar,
     cache: HashMap<Ty, Arc<Layout>>,
 }
 
 impl<'a> Layouts<'a> {
     /// The layouts for pointers of type `word`, none computed yet.
-    pub fn new(items: &'a ItemTree, word: ir::Type) -> Self {
+    pub fn new(items: &'a ItemTree, word: Scalar) -> Self {
         Layouts {
             items,
             word,
@@ -139,7 +157,7 @@ impl<'a> Layouts<'a> {
     }
 
     /// The type of a pointer, and of `usize` and `isize`.
-    pub fn word(&self) -> ir::Type {
+    pub fn word(&self) -> Scalar {
         self.word
     }
 
@@ -198,9 +216,9 @@ impl<'a> Layouts<'a> {
                 }
                 Ok(scalar(word, None))
             }
-            Ty::Bool => Ok(scalar(types::I8, Some((2, 254)))),
+            Ty::Bool => Ok(scalar(Scalar::I8, Some((2, 254)))),
             Ty::Char => Ok(scalar(
-                types::I32,
+                Scalar::I32,
                 Some((0x11_0000, 0xFFFF_FFFF - 0x11_0000 + 1)),
             )),
             Ty::Tuple(ts) => self.fields(ts),
@@ -215,7 +233,7 @@ impl<'a> Layouts<'a> {
                     size = size.max(l.size);
                 }
                 Ok(Layout {
-                    size: 8 + align_up(size, 8),
+                    size: ERROR_VALUE + align_up(size, 8),
                     align: 8,
                     shape: Shape::Errors(ms.to_vec()),
                     niche: None,
@@ -265,7 +283,7 @@ impl<'a> Layouts<'a> {
             }
             // A packed struct is the integer of its bits (`num.packed.1`).
             Ty::Adt(..) if self.items.is_packed(ty) => {
-                let t = clif_type(&self.items.packed_bits(ty), word)?.expect("an integer");
+                let t = scalar_of(&self.items.packed_bits(ty), word)?.expect("an integer");
                 Ok(scalar(t, None))
             }
             Ty::Adt(a, ..) => {
@@ -292,7 +310,7 @@ impl<'a> Layouts<'a> {
                     self.fields_in(&ts, c)
                 }
             }
-            t => match clif_type(t, word)? {
+            t => match scalar_of(t, word)? {
                 Some(c) => Ok(scalar(c, None)),
                 None => Ok(empty()),
             },
@@ -456,11 +474,11 @@ impl<'a> Layouts<'a> {
         }
         // A tag, then the payload.
         let (tag_ty, tag_size, capacity) = if n <= 256 {
-            (types::I8, 1, 256u128)
+            (Scalar::I8, 1, 256u128)
         } else if n <= 65_536 {
-            (types::I16, 2, 65_536)
+            (Scalar::I16, 2, 65_536)
         } else {
-            (types::I32, 4, 1 << 32)
+            (Scalar::I32, 4, 1 << 32)
         };
         let payload_align = payloads.iter().map(|p| p.align).max().unwrap_or(1);
         let payload_size = payloads.iter().map(|p| p.size).max().unwrap_or(0);
@@ -495,7 +513,7 @@ fn empty() -> Layout {
     }
 }
 
-fn scalar(t: ir::Type, niche: Option<(u128, u128)>) -> Layout {
+fn scalar(t: Scalar, niche: Option<(u128, u128)>) -> Layout {
     let size = t.bytes();
     Layout {
         size,

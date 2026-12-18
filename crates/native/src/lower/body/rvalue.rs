@@ -8,8 +8,9 @@ use moddil_sema::{ConstValue, Ty};
 
 use super::{Loc, Lower, PlaceRef, Val};
 use crate::backend::Target;
-use crate::layout::{Shape, Tag};
 use crate::lower::VTABLE_HEADER;
+use crate::lower::clif;
+use moddil_layout::{Scalar, Shape, Tag};
 
 impl<M: Target> Lower<'_, '_, '_, M> {
     pub(super) fn assign(&mut self, place: &Place, r: &Rvalue) -> Result<(), String> {
@@ -360,6 +361,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             };
             let types = self.c.items.field_types(&dest.ty, 0);
             let at = self.c.items.packed_fields(&dest.ty);
+            let t = clif(t);
             let mut x = self.bits_const(t, 0);
             for ((o, ty), (off, _)) in ops.iter().zip(&types).zip(at) {
                 let Val::Scalar(f) = self.operand(o)? else {
@@ -477,13 +479,13 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         match tag {
             Tag::None => {}
             Tag::Direct { offset, ty } => {
-                let t = self.bits_const(*ty, u128::from(v));
+                let t = self.bits_const(clif(*ty), u128::from(v));
                 self.b.ins().store(flags, t, base, *offset as i32);
             }
             Tag::Niche { dataful, niche } => {
                 if v != *dataful {
                     let rank = if v < *dataful { v } else { v - 1 };
-                    let t = self.bits_const(niche.ty, niche.first + u128::from(rank));
+                    let t = self.bits_const(clif(niche.ty), niche.first + u128::from(rank));
                     self.b.ins().store(flags, t, base, niche.offset as i32);
                 }
             }
@@ -502,7 +504,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             Tag::None => self.b.ins().iconst(types::I64, 0),
             Tag::Direct { offset, ty } => {
                 let base = self.addr_of(r)?;
-                let t = self.b.ins().load(*ty, flags, base, *offset as i32);
+                let t = self.b.ins().load(clif(*ty), flags, base, *offset as i32);
                 self.b.ins().uextend(types::I64, t)
             }
             Tag::Niche { dataful, niche } => {
@@ -510,10 +512,10 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let raw = self
                     .b
                     .ins()
-                    .load(niche.ty, flags, base, niche.offset as i32);
-                let first = self.bits_const(niche.ty, niche.first);
+                    .load(clif(niche.ty), flags, base, niche.offset as i32);
+                let first = self.bits_const(clif(niche.ty), niche.first);
                 let rel = self.b.ins().isub(raw, first);
-                let rel = if niche.ty == types::I64 {
+                let rel = if niche.ty == Scalar::I64 {
                     rel
                 } else {
                     self.b.ins().uextend(types::I64, rel)

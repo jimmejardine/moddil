@@ -44,6 +44,7 @@ moddil-syntax = { path = "crates/syntax", version = "0.0.0" }
 moddil-fmt = { path = "crates/fmt", version = "0.0.0" }
 moddil-sema = { path = "crates/sema", version = "0.0.0" }
 moddil-mir = { path = "crates/mir", version = "0.0.0" }
+moddil-layout = { path = "crates/layout", version = "0.0.0" }
 moddil-interp = { path = "crates/interp", version = "0.0.0" }
 moddil-project = { path = "crates/project", version = "0.0.0" }
 moddil-rt = { path = "crates/rt", version = "0.0.0" }

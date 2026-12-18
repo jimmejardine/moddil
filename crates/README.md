@@ -37,6 +37,7 @@ python tools/ci.py --wsl       # the same steps in WSL (Linux); --all runs both
 | [`sources/`](sources/src/lib.rs) | `moddil-sources` | The prelude's and the `core` mod's sources, as text: the one list of them, which the compiler and the tools read |
 | [`sema/`](sema/README.md) | `moddil-sema` | Names, types and effects; produces the typed HIR |
 | [`mir/`](mir/README.md) | `moddil-mir` | The MIR, its phases, and ownership checking ([`specs/mir.md`](../specs/mir.md)) |
+| [`layout/`](layout/README.md) | `moddil-layout` | How values sit in memory and cross calls: layouts, the Moddil and C ABIs' classification and a vtable's order, in no backend's types |
 | [`interp/`](interp/README.md) | `moddil-interp` | The MIR interpreter |
 | [`conformance/`](conformance/README.md) | `moddil-conformance` | The conformance runner |
 | [`native/`](native/README.md) | `moddil-native` | The native backend: MIR to Cranelift, run by its JIT (M1) |

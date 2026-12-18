@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use moddil_native::layout::{Layouts, NATIVE_WORD, Shape};
+use moddil_layout::{Layouts, NATIVE_WORD, Shape};
 use moddil_sema::{Database, ModInfo, Program, ProgramFile, SourceFile, Ty};
 use moddil_test_support::repo;
 

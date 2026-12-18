@@ -1683,39 +1683,29 @@ impl ItemTree {
     /// The size and alignment of `ty` in bytes, as the `Copy` cap counts them: `int` and borrows
     /// are 8, `bool` 1, `()` 0; tuples and structs lay their fields out in order, each at a
     /// multiple of its alignment, rounded up to the largest alignment; an enum is an 8-byte tag
-    /// followed by its largest variant. A type parameter counts as nothing.
+    /// followed by its largest variant. A type parameter counts as nothing. This is the count
+    /// the language gives the cap (`own.copy.derive.1`), the same on every target; how a value
+    /// sits in memory is `moddil-layout`'s to say.
     pub fn size_of(&self, ty: &Ty) -> (u64, u64) {
         self.size_of_depth(ty, 0)
     }
 
-    /// The offset of field `i` of struct `ty`, laid out as [`ItemTree::size_of`] lays it out:
-    /// as C lays out a `#[repr(C)]` struct (`ffi.repr.1`).
-    pub fn field_offset(&self, ty: &Ty, i: u32) -> u64 {
-        let (_, _, offsets) = self.fields_layout(&self.field_types(ty, 0), 0);
-        offsets.get(i as usize).copied().unwrap_or(0)
-    }
-
     /// The size and alignment of fields laid out in order, each at a multiple of its alignment,
-    /// rounded up to the largest; and each one's offset.
-    fn fields_layout(&self, fields: &[Ty], depth: u32) -> (u64, u64, Vec<u64>) {
+    /// rounded up to the largest.
+    fn fields_layout(&self, fields: &[Ty], depth: u32) -> (u64, u64) {
         let mut size: u64 = 0;
         let mut align: u64 = 1;
-        let mut offsets = Vec::with_capacity(fields.len());
         for f in fields {
             let (s, a) = self.size_of_depth(f, depth + 1);
             size = size.div_ceil(a) * a;
-            offsets.push(size);
             size += s;
             align = align.max(a);
         }
-        (size.div_ceil(align) * align, align, offsets)
+        (size.div_ceil(align) * align, align)
     }
 
     fn size_of_depth(&self, ty: &Ty, depth: u32) -> (u64, u64) {
-        let layout = |fields: &[Ty]| -> (u64, u64) {
-            let (size, align, _) = self.fields_layout(fields, depth);
-            (size, align)
-        };
+        let layout = |fields: &[Ty]| -> (u64, u64) { self.fields_layout(fields, depth) };
         if depth > 32 {
             return (0, 1);
         }

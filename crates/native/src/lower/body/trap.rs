@@ -11,6 +11,7 @@ use super::Lower;
 use crate::backend::Target;
 use crate::lower::Site;
 use crate::lower::abi::{Pass, zero};
+use crate::lower::clif;
 
 impl<M: Target> Lower<'_, '_, '_, M> {
     // ----- sites and traps -------------------------------------------------------------------
@@ -120,10 +121,10 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let mut rets = vec![s];
         let ret = self.tys[0].clone();
         match self.c.pass(&ret)? {
-            Pass::Scalar(t) => rets.push(zero(&mut self.b, t)),
+            Pass::Scalar(t) => rets.push(zero(&mut self.b, clif(t))),
             Pass::Words(ts) => {
                 for t in ts {
-                    rets.push(zero(&mut self.b, t));
+                    rets.push(zero(&mut self.b, clif(t)));
                 }
             }
             Pass::Nothing | Pass::Indirect => {}

@@ -10,7 +10,7 @@ use moddil_sema::{Item, Ty};
 
 use super::Compiler;
 use crate::backend::Target;
-use crate::layout::{Shape, Tag};
+use moddil_layout::{Shape, Tag};
 
 /// The data being written for one const: its pointees' data, by index, made once each.
 struct Writer<'v> {

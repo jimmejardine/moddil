@@ -135,8 +135,8 @@ impl Machine<'_> {
         if !matches!(items.impls[k as usize].self_ty, Ty::Buf(_)) {
             return false;
         }
-        // The bytes and alignment of each element, as native code lays it out where its layout
-        // is installed (`crate::set_layout`): the allocator is asked for what the elements take.
+        // The bytes and alignment of each element, as native code lays it out
+        // (`crate::layout_of`): the allocator is asked for what the elements take.
         let (stride, align) = match type_args.first() {
             Some(t) => {
                 let (size, align) = crate::layout_of(items, &self.concrete(t));

@@ -9,7 +9,7 @@ use moddil_syntax::TextRange;
 
 use super::{Lower, PlaceRef, Val};
 use crate::backend::Target;
-use crate::layout::{Layout, Shape};
+use moddil_layout::{Layout, Shape};
 
 /// What is done to a `Buf`'s storage.
 #[derive(Clone, Copy)]

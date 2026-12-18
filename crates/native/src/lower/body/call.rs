@@ -13,10 +13,11 @@ use moddil_syntax::TextRange;
 
 use super::{Lower, PlaceRef, Val};
 use crate::backend::Target;
-use crate::layout::{Layout, Shape};
 use crate::lower::abi::{Pass, store_pass};
+use crate::lower::clif;
 use crate::lower::unwind::{self, try_call};
 use crate::lower::{ERROR_VALUE, Site, Threads, VTABLE_HEADER};
+use moddil_layout::{Layout, Shape};
 
 /// What a call runs: a function, or one through a pointer (a vtable's), with its parameters;
 /// and its result type.
@@ -48,7 +49,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             (Pass::Words(ts), Val::Mem(addr)) => {
                 let mut at = 0;
                 for t in ts {
-                    vals.push(self.b.ins().load(t, flags, addr, at));
+                    vals.push(self.b.ins().load(clif(t), flags, addr, at));
                     at += t.bytes() as i32;
                 }
             }
@@ -534,7 +535,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let flags = ir::MemFlagsData::trusted();
         // A pointer is a word; anything else, an `int`.
         let t = match l.shape {
-            Shape::Scalar(t) => t,
+            Shape::Scalar(t) => clif(t),
             _ => types::I64,
         };
         Ok(Some(self.b.ins().load(t, flags, w, 0)))

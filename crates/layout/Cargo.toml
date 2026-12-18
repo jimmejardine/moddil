@@ -1,0 +1,19 @@
+[package]
+name = "moddil-layout"
+description = "How values sit in memory and cross calls: layouts, the Moddil and C ABIs' classification, a vtable's order"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+moddil-sema.workspace = true
+
+[dev-dependencies]
+moddil-mir.workspace = true
+
+[lints]
+workspace = true

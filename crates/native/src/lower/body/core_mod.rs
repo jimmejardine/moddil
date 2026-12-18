@@ -9,8 +9,8 @@ use moddil_sema::{Src, Ty};
 use super::call::Run;
 use super::{Lower, PlaceRef, Val};
 use crate::backend::Target;
-use crate::layout::Shape;
 use crate::lower::abi::clif_type;
+use moddil_layout::Shape;
 
 impl<M: Target> Lower<'_, '_, '_, M> {
     /// A call of the `core` mod's `atomic` module's `load`, `store`, `swap` or `cas`, as one

@@ -13,8 +13,8 @@ use moddil_syntax::TextRange;
 use super::call::Run;
 use super::{Lower, PlaceRef, Val};
 use crate::backend::Target;
-use crate::layout::{Layout, Shape};
 use crate::lower::{ERROR_VALUE, Site};
+use moddil_layout::{Layout, Scalar, Shape};
 
 /// The error a task operation's failure is, written into the buffer before its error edge
 /// takes it: the runtime's own (already there), `Closed`, or (if the flag holds) `Trapped`.
@@ -248,7 +248,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             let len = self.slot(&Layout {
                 size: 8,
                 align: 8,
-                shape: Shape::Scalar(types::I64),
+                shape: Shape::Scalar(Scalar::I64),
                 niche: None,
             });
             let which = self.b.ins().iconst(types::I32, which as i64);

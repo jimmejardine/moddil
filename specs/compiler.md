@@ -213,6 +213,7 @@ moddil/
 │  ├─ fmt/                the canonical formatter (toolchain.md)
 │  ├─ sema/               names, types, effects; the typed HIR (split as it grows)
 │  ├─ mir/                the MIR, its phases and ownership checking (mir.md)
+│  ├─ layout/             layouts and the ABIs, in no backend's types
 │  ├─ interp/             the MIR interpreter
 │  ├─ native/, wasm/      the backends: Cranelift, and its IR as WebAssembly
 │  ├─ rt/, sched/, os/    the runtime compiled code calls

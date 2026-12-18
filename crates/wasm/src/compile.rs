@@ -1,8 +1,8 @@
 //! Compiling a program's entry points into one WASM module: the native lowering, built into a
 //! [`WasmModule`], each function translated from its Cranelift IR.
 
+use moddil_layout::Layouts;
 use moddil_native::backend::{Entry, Site};
-use moddil_native::layout::Layouts;
 use moddil_sema::{Db, Item, ItemTree, Program, Ty};
 
 use crate::module::{Layout, WasmModule};
@@ -62,7 +62,7 @@ fn finish(
     lowered: moddil_native::backend::Lowered<'_, WasmModule>,
 ) -> Result<Compiled<'_>, String> {
     // Room for any entry's result and any error, after its id.
-    let mut layouts = Layouts::new(lowered.items, moddil_native::layout::WASM32_WORD);
+    let mut layouts = Layouts::new(lowered.items, moddil_layout::WASM32_WORD);
     let mut out = 0;
     let mut err = 0;
     for e in &lowered.entries {

@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+moddil-layout.workspace = true
 libloading.workspace = true
 cc.workspace = true
 cranelift-codegen.workspace = true

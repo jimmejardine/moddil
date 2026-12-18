@@ -5,8 +5,9 @@
 
 use std::sync::Arc;
 
-use moddil_ffi::abi::{CLayout, Scalar};
 use moddil_ffi::{CType, Hold, call, callback, lookup, with_callbacks};
+use moddil_layout::Scalar;
+use moddil_layout::c_abi::CLayout;
 
 #[test]
 fn the_c_runtime_is_called_by_symbol() {
@@ -60,7 +61,7 @@ fn structs_come_back_by_value() {
     let div_t = CType::Struct(Arc::new(CLayout {
         size: 8,
         align: 4,
-        fields: vec![(0, Scalar::Int(4)), (4, Scalar::Int(4))],
+        fields: vec![(0, Scalar::I32), (4, Scalar::I32)],
     }));
     // SAFETY: `div_t div(int numer, int denom)`.
     let r =
@@ -72,7 +73,7 @@ fn structs_come_back_by_value() {
     let lldiv_t = CType::Struct(Arc::new(CLayout {
         size: 16,
         align: 8,
-        fields: vec![(0, Scalar::Int(8)), (8, Scalar::Int(8))],
+        fields: vec![(0, Scalar::I64), (8, Scalar::I64)],
     }));
     let n = (-17i64) as u64;
     // SAFETY: `lldiv_t lldiv(long long numer, long long denom)`.

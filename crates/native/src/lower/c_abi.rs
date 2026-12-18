@@ -6,7 +6,7 @@ use std::sync::Arc;
 use cranelift_codegen::ir::{self, InstBuilder, Signature, types};
 use cranelift_module::{FuncId, Linkage};
 use moddil_ffi::CType;
-use moddil_ffi::abi::{CLayout, Part, Scalar as CScalar};
+use moddil_layout::c_abi::{self, CLayout, Part};
 use moddil_rt::RtFn;
 use moddil_sema::Ty;
 
@@ -16,7 +16,8 @@ use super::abi::{
 };
 use super::unwind::call_caught;
 use crate::backend::{Returns, Target};
-use crate::layout::Shape;
+use crate::lower::clif;
+use moddil_layout::Shape;
 
 /// What a C-ABI wrapper does when the Moddil function it calls traps.
 #[derive(Clone, Copy)]
@@ -36,15 +37,17 @@ impl<M: Target> Compiler<'_, M> {
         if matches!(ty, Ty::Adt(..)) {
             return Ok(CType::Struct(Arc::new(self.c_layout(ty)?)));
         }
-        Ok(match clif_type(ty, self.layouts.word())? {
-            None => CType::Void,
-            Some(t) if t == types::I8 => CType::I8,
-            Some(t) if t == types::I16 => CType::I16,
-            Some(t) if t == types::I32 => CType::I32,
-            Some(t) if t == types::F32 => CType::F32,
-            Some(t) if t == types::F64 => CType::F64,
-            Some(_) => CType::I64,
-        })
+        Ok(
+            match moddil_layout::scalar_of(ty, self.layouts.word())?.map(clif) {
+                None => CType::Void,
+                Some(t) if t == types::I8 => CType::I8,
+                Some(t) if t == types::I16 => CType::I16,
+                Some(t) if t == types::I32 => CType::I32,
+                Some(t) if t == types::F32 => CType::F32,
+                Some(t) if t == types::F64 => CType::F64,
+                Some(_) => CType::I64,
+            },
+        )
     }
 
     /// The C layout of `#[repr(C)]` struct type `ty`: its scalars by offset, nested structs
@@ -54,9 +57,7 @@ impl<M: Target> Compiler<'_, M> {
         CLayout::flatten(l.size, l.align, ty, |t| {
             Ok(match &self.layouts.of(t)?.shape {
                 Shape::Fields(fs) => Part::Fields(fs.clone()),
-                Shape::Scalar(c) if *c == types::F32 => Part::Scalar(CScalar::F32),
-                Shape::Scalar(c) if *c == types::F64 => Part::Scalar(CScalar::F64),
-                Shape::Scalar(c) => Part::Scalar(CScalar::Int(c.bytes() as u8)),
+                Shape::Scalar(c) => Part::Scalar(*c),
                 _ => return Err(format!("a `{ty}` in a struct given to C by value")),
             })
         })
@@ -150,7 +151,7 @@ impl<M: Target> Compiler<'_, M> {
                 t
             }
         };
-        let on = moddil_ffi::abi::target();
+        let on = c_abi::target();
         let sig = self.c_sig(params, ret)?;
         let id = self
             .module
@@ -180,9 +181,7 @@ impl<M: Target> Compiler<'_, M> {
             let flags = ir::MemFlagsData::trusted();
             // A struct result given through a hidden pointer: the first parameter.
             let sret = match &cret {
-                CType::Struct(l)
-                    if moddil_ffi::abi::ret(on, l) == moddil_ffi::abi::Ret::Indirect =>
-                {
+                CType::Struct(l) if c_abi::ret(on, l) == c_abi::Ret::Indirect => {
                     Some(args.remove(0))
                 }
                 _ => None,
@@ -201,14 +200,14 @@ impl<M: Target> Compiler<'_, M> {
                 if let CType::Struct(l) = cp {
                     // The struct, assembled in a slot of its own, then passed as Moddil passes it.
                     let slot = scratch(b, l.padded() + 8, ptr);
-                    match moddil_ffi::abi::arg(on, l) {
-                        moddil_ffi::abi::Arg::Parts(parts) => {
+                    match c_abi::arg(on, l) {
+                        c_abi::Arg::Parts(parts) => {
                             for (off, _) in parts {
                                 let v = args.next().ok_or("a struct's part")?;
                                 b.ins().store(flags, v, slot, off as i32);
                             }
                         }
-                        moddil_ffi::abi::Arg::Pointer | moddil_ffi::abi::Arg::Stack => {
+                        c_abi::Arg::Pointer | c_abi::Arg::Stack => {
                             let at = args.next().ok_or("a struct's address")?;
                             copy_bytes(b, slot, at, l.size);
                         }
@@ -257,13 +256,13 @@ impl<M: Target> Compiler<'_, M> {
                 OnTrap::Give(v) => {
                     b.ins().call(trapped, &[]);
                     match &cret {
-                        CType::Struct(l) => match moddil_ffi::abi::ret(on, l) {
-                            moddil_ffi::abi::Ret::Parts(parts) => {
+                        CType::Struct(l) => match c_abi::ret(on, l) {
+                            c_abi::Ret::Parts(parts) => {
                                 let out: Vec<ir::Value> =
-                                    parts.iter().map(|(_, t)| zero(b, *t)).collect();
+                                    parts.iter().map(|(_, t)| zero(b, clif(*t))).collect();
                                 b.ins().return_(&out);
                             }
-                            moddil_ffi::abi::Ret::Indirect => {
+                            c_abi::Ret::Indirect => {
                                 let at = sret.ok_or("the hidden result pointer")?;
                                 let z = b.ins().iconst(types::I8, 0);
                                 for off in 0..l.size {
@@ -292,15 +291,15 @@ impl<M: Target> Compiler<'_, M> {
             b.switch_to_block(ok);
             if let (CType::Struct(l), Some(r)) = (&cret, rslot) {
                 store_pass(b, &ret_pass, &results[1..], r);
-                match moddil_ffi::abi::ret(on, l) {
-                    moddil_ffi::abi::Ret::Parts(parts) => {
+                match c_abi::ret(on, l) {
+                    c_abi::Ret::Parts(parts) => {
                         let out: Vec<ir::Value> = parts
                             .iter()
-                            .map(|(off, t)| b.ins().load(*t, flags, r, *off as i32))
+                            .map(|(off, t)| b.ins().load(clif(*t), flags, r, *off as i32))
                             .collect();
                         b.ins().return_(&out);
                     }
-                    moddil_ffi::abi::Ret::Indirect => {
+                    c_abi::Ret::Indirect => {
                         let at = sret.ok_or("the hidden result pointer")?;
                         copy_bytes(b, at, r, l.size);
                         b.ins().return_(&[]);

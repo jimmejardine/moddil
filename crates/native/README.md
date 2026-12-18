@@ -40,5 +40,11 @@ so both are the same code.
   the address is one of the function's own stack slots (a frame is its task's alone) or one of
   the runtime's words, which the runtime writes atomically; each atomic instruction becomes the
   sanitizer's call that makes it. Built otherwise, nothing changes.
+- **Layouts and the ABI** are [`moddil-layout`](../layout/README.md)'s: each type's layout, how
+  a value crosses a call (`Pass`), how C passes a struct and a vtable's order, in scalars of its
+  own. They become Cranelift's types at the edge (`clif`,
+  [`src/lower/abi.rs`](src/lower/abi.rs)), so the lowering decides none of them.
+  [`src/show.rs`](src/show.rs) describes types from the same layouts for
+  [`moddil-show`](../show/README.md).
 - The conformance suite runs every file it can natively, and its results must equal the
   interpreter's.

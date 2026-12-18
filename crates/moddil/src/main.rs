@@ -277,8 +277,6 @@ fn options(
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    // The MIR interpreter asks allocators for what native code lays elements out in.
-    moddil_interp::set_layout(moddil_native::interp_layout);
     match command(cli.command) {
         Ok(code) => code,
         Err(why) => {

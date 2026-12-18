@@ -17,7 +17,8 @@ use super::build::build;
 use super::{Compiled, Compiler, Site, Threads};
 use crate::arena::Arena;
 use crate::backend::{Returns, Target};
-use crate::layout::{Shape, Tag};
+use crate::lower::clif;
+use moddil_layout::{Shape, Tag};
 
 /// The host's target, with the flags the code needs: `pic` for code that reaches a symbol
 /// through the GOT, as an object to link does. Code run in process ([`compile`]) does not: its
@@ -272,8 +273,9 @@ impl<M: Target> Compiler<'_, M> {
                     return Err("the prelude's `ExitCode`".to_string());
                 };
                 let flags = ir::MemFlagsData::trusted();
-                let t = b.ins().load(*ty, flags, out, *offset as i32);
-                let d = if *ty == types::I32 {
+                let ty = clif(*ty);
+                let t = b.ins().load(ty, flags, out, *offset as i32);
+                let d = if ty == types::I32 {
                     t
                 } else {
                     b.ins().uextend(types::I32, t)

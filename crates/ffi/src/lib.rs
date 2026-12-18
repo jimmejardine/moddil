@@ -6,15 +6,16 @@
 //! - [`load`] and [`lookup`]: the C libraries a run has, and the address of a C function by its
 //!   symbol, in them or in the C runtime.
 //! - [`call`]: a call of a C function by its address, with arguments as words, through a
-//!   trampoline per signature built with Cranelift: how the MIR interpreter calls C.
+//!   trampoline per signature built with Cranelift: how the MIR interpreter calls C. How C
+//!   passes a struct by value is `moddil_layout::c_abi`'s to say; [`c_signature`] makes
+//!   Cranelift's signature of it.
 
 #![allow(unsafe_code)]
 
-pub mod abi;
 mod build;
 mod call;
 mod libs;
 
 pub use build::{Built, CMake, CSpec, Part, PartKind, build};
-pub use call::{CType, Hold, c_signature, call, callback, with_callbacks};
+pub use call::{CType, Hold, c_signature, call, callback, clif, with_callbacks};
 pub use libs::{load, lookup};

@@ -3,6 +3,7 @@
 //! runtime. Each returns a status, catching any exception from the code it calls, so that
 //! unwinding never reaches the runtime's frames.
 
+use moddil_layout::Scalar;
 use std::sync::Arc;
 
 use cranelift_codegen::ir::{self, InstBuilder, Signature, types};
@@ -13,6 +14,7 @@ use super::Compiler;
 use super::abi::{Pass, call_into, entry_block, scratch, zero};
 use super::unwind::call_caught;
 use crate::backend::{Returns, Target};
+use crate::lower::clif;
 
 /// The name an entry's function `base` is exported as: as it is for the first entry, and with
 /// the entry's number after it for the others.
@@ -50,8 +52,8 @@ impl<M: Target> Compiler<'_, M> {
             for p in params {
                 match this.pass(p)? {
                     Pass::Nothing => {}
-                    Pass::Scalar(t) => vals.push(zero(b, t)),
-                    Pass::Words(ts) => vals.extend(ts.into_iter().map(|t| zero(b, t))),
+                    Pass::Scalar(t) => vals.push(zero(b, clif(t))),
+                    Pass::Words(ts) => vals.extend(ts.into_iter().map(|t| zero(b, clif(t)))),
                     Pass::Indirect => {
                         let size = this.layouts.of(p)?.size;
                         let a = scratch(b, size, ptr);
@@ -123,12 +125,14 @@ impl<M: Target> Compiler<'_, M> {
             match arg_pass {
                 Pass::Nothing => {}
                 // A word, or anything narrower, in the 64 bits of the spec's argument.
-                Pass::Scalar(t) if t != types::I64 => vals.push(b.ins().ireduce(t, arg)),
-                Pass::Words(ts) if ts.len() == 1 && ts[0] != types::I64 => {
-                    vals.push(b.ins().ireduce(ts[0], arg));
+                Pass::Scalar(t) if t != Scalar::I64 => {
+                    vals.push(b.ins().ireduce(clif(t), arg));
+                }
+                Pass::Words(ts) if ts.len() == 1 && ts[0] != Scalar::I64 => {
+                    vals.push(b.ins().ireduce(clif(ts[0]), arg));
                 }
                 Pass::Scalar(_) => vals.push(arg),
-                Pass::Words(ts) if ts == [types::I64] => vals.push(arg),
+                Pass::Words(ts) if ts == [Scalar::I64] => vals.push(arg),
                 _ => return Err("a task's argument".to_string()),
             }
             let f = this.module.declare_func_in_func(body, b.func);

@@ -12,9 +12,9 @@ use super::buf::Heap;
 use super::call::Run;
 use super::{Loc, Lower, PlaceRef, rvalue_operands};
 use crate::backend::{Returns, Target};
-use crate::layout::Shape;
 use crate::lower::abi::entry_block;
 use crate::lower::{Compiler, ERROR_VALUE};
+use moddil_layout::Shape;
 
 impl<M: Target> Compiler<'_, M> {
     /// `ty`'s drop glue, `fn(*mut T) -> i8`: declared (and queued) the first time it is needed.

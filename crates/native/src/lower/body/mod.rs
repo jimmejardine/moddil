@@ -33,7 +33,8 @@ use moddil_syntax::TextRange;
 use super::abi::{Pass, entry_block, pass_of, stack_slot, store_pass, zero};
 use super::{Compiler, Site};
 use crate::backend::{Returns, Target};
-use crate::layout::{Layout, Shape};
+use crate::lower::clif;
+use moddil_layout::{Layout, Shape};
 
 /// Each operand of `r`.
 fn rvalue_operands(r: &Rvalue, f: &mut impl FnMut(&Operand)) {
@@ -259,7 +260,7 @@ impl<'a, 'c, 'db, M: Target> Lower<'a, 'c, 'db, M> {
 
 impl<M: Target> Lower<'_, '_, '_, M> {
     fn ptr(&self) -> ir::Type {
-        self.c.layouts.word()
+        clif(self.c.layouts.word())
     }
 
     /// How many bytes a word (a pointer, a length in a wide borrow or a `Buf`) is.
@@ -378,12 +379,12 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 (Shape::Empty, _) => Loc::Nothing,
                 _ if layout.size == 0 => Loc::Nothing,
                 (Shape::Scalar(t), false) => {
-                    let var = self.b.declare_var(*t);
+                    let var = self.b.declare_var(clif(*t));
                     let v = if arg {
                         k += 1;
                         params[k - 1]
                     } else {
-                        zero(&mut self.b, *t)
+                        zero(&mut self.b, clif(*t))
                     };
                     self.b.def_var(var, v);
                     Loc::Var(var)
@@ -782,7 +783,11 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let a = self.addr_of(&r)?;
                 let mut at = 0;
                 for t in ts {
-                    rets.push(self.b.ins().load(t, ir::MemFlagsData::trusted(), a, at));
+                    rets.push(
+                        self.b
+                            .ins()
+                            .load(clif(t), ir::MemFlagsData::trusted(), a, at),
+                    );
                     at += t.bytes() as i32;
                 }
             }

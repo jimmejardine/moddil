@@ -41,9 +41,9 @@ use moddil_sema::{Db, Item, ItemTree, Program, TraitRef, Ty};
 use moddil_syntax::TextRange;
 
 use crate::backend::Target;
-use crate::layout::Layouts;
+use moddil_layout::Layouts;
 
-pub(crate) use abi::{clif_type, word_num};
+pub(crate) use abi::clif;
 pub(crate) use build::build;
 #[cfg(test)]
 pub(crate) use compile::compile_in;
@@ -89,11 +89,8 @@ pub(crate) struct Compiled<'db> {
     pub(crate) _unwinding: moddil_rt::unwind::Registration,
 }
 
-/// Where an error's value is in the error channel and in an error set: after its id, a word.
-pub const ERROR_VALUE: u32 = 8;
-
-/// How many words a vtable starts with before its methods.
-pub(crate) const VTABLE_HEADER: usize = 4;
+pub use moddil_layout::ERROR_VALUE;
+pub(crate) use moddil_layout::vtable::HEADER as VTABLE_HEADER;
 
 /// A function instance: a function (or a closure's body) and its (concrete) type arguments.
 type Instance = (Item, Vec<Ty>);

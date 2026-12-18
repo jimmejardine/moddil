@@ -8,9 +8,10 @@ use moddil_sema::Ty;
 
 use super::{Loc, Lower, PlaceRef, Val};
 use crate::backend::Target;
-use crate::layout::{Layout, Shape};
 use crate::lower::ERROR_VALUE;
 use crate::lower::abi::{clif_type, copy_bytes, signed};
+use crate::lower::clif;
+use moddil_layout::{Layout, Shape};
 
 impl<M: Target> Lower<'_, '_, '_, M> {
     /// The value of type `ty` at `at`, taken out: a scalar loaded, or a copy in a slot of its
@@ -384,9 +385,12 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         Ok(match (&l.shape, r.addr) {
             (Shape::Empty, _) | (_, None) => Val::Unit,
             _ if l.size == 0 => Val::Unit,
-            (Shape::Scalar(t), Some(a)) => {
-                Val::Scalar(self.b.ins().load(*t, ir::MemFlagsData::trusted(), a, 0))
-            }
+            (Shape::Scalar(t), Some(a)) => Val::Scalar(self.b.ins().load(
+                clif(*t),
+                ir::MemFlagsData::trusted(),
+                a,
+                0,
+            )),
             (_, Some(a)) => Val::Mem(a),
         })
     }

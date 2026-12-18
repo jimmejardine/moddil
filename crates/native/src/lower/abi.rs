@@ -1,5 +1,6 @@
-//! How values are held and passed: a scalar's Cranelift type, the slots and copies a value in
-//! memory takes, how a value crosses a call ([`Pass`]), and a Moddil function's signature.
+//! How values are held and passed: a scalar's Cranelift type ([`clif`]: `moddil-layout`'s
+//! scalars end here), the slots and copies a value in memory takes, the values a call passes
+//! ([`Pass`]), and a Moddil function's signature.
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, AbiParam, InstBuilder, Signature, types};
@@ -9,37 +10,28 @@ use moddil_sema::{Num, Ty};
 
 use super::Compiler;
 use crate::backend::Target;
-use crate::layout::{Layout, Shape};
+pub(crate) use moddil_ffi::clif;
+use moddil_layout::{NATIVE_WORD, Scalar, WASM32_WORD, scalar_of};
+pub(crate) use moddil_layout::{Pass, pass_of};
 
 /// The Cranelift type of a scalar `ty` on a target whose pointers are `word`s: `None` for `()`,
 /// an error for a type that is not a scalar.
 pub(crate) fn clif_type(ty: &Ty, word: ir::Type) -> Result<Option<ir::Type>, String> {
-    Ok(Some(match ty {
-        Ty::Unit | Ty::Never => return Ok(None),
-        Ty::Int => types::I64,
-        // A borrow is a pointer, a word.
-        Ty::Ref(..) | Ty::Ptr(..) | Ty::FnPtr(..) => word,
-        Ty::Bool => types::I8,
-        Ty::Char => types::I32,
-        Ty::Num(n) => match n {
-            Num::I8 | Num::U8 => types::I8,
-            // A 16-bit float is its bits: its arithmetic is the runtime's, on `f64`s.
-            Num::I16 | Num::U16 | Num::F16 | Num::Bf16 => types::I16,
-            Num::I32 | Num::U32 => types::I32,
-            Num::U64 => types::I64,
-            // As wide as a pointer (`num.types.2`).
-            Num::Usize | Num::Isize => word,
-            Num::I128 | Num::U128 => types::I128,
-            Num::F32 => types::F32,
-            Num::F64 => types::F64,
-            // An odd width, in the next standard one (`num.types.3`).
-            Num::Odd { .. } => match n.storage() {
-                Some(s) => return clif_type(&Ty::Num(s), word),
-                None => types::I64,
-            },
-        },
-        t => return Err(format!("a value of type `{t}`")),
-    }))
+    Ok(scalar_of(ty, word_of(word))?.map(clif))
+}
+
+/// The layouts' word for a target whose pointers are Cranelift's `ptr`.
+pub(crate) fn word_of(ptr: ir::Type) -> Scalar {
+    if ptr == types::I32 {
+        WASM32_WORD
+    } else {
+        NATIVE_WORD
+    }
+}
+
+/// Number type `n` on a target whose pointers are `ptr`s ([`moddil_layout::word_num`]).
+pub(crate) fn word_num(n: Num, ptr: ir::Type) -> Num {
+    moddil_layout::word_num(n, word_of(ptr))
 }
 
 /// A stack slot of `size` bytes (at least one), aligned to `align` (at least 8): its address, a
@@ -122,12 +114,12 @@ pub(super) fn load_pass(b: &mut FunctionBuilder<'_>, pass: &Pass, at: ir::Value)
     let flags = ir::MemFlagsData::trusted();
     match pass {
         Pass::Nothing => Vec::new(),
-        Pass::Scalar(t) => vec![b.ins().load(*t, flags, at, 0)],
+        Pass::Scalar(t) => vec![b.ins().load(clif(*t), flags, at, 0)],
         Pass::Words(ts) => {
             let mut off = 0;
             ts.iter()
                 .map(|t| {
-                    let v = b.ins().load(*t, flags, at, off);
+                    let v = b.ins().load(clif(*t), flags, at, off);
                     off += t.bytes() as i32;
                     v
                 })
@@ -181,16 +173,6 @@ pub(super) fn call_into(
     results[0]
 }
 
-/// Number type `n` on a target whose pointers are `word`s: `usize` and `isize` as the
-/// integers of that width (`num.types.2`), for the runtime's conversions and text.
-pub(crate) fn word_num(n: Num, word: ir::Type) -> Num {
-    match (n, word.bits()) {
-        (Num::Usize, 32) => Num::U32,
-        (Num::Isize, 32) => Num::I32,
-        _ => n,
-    }
-}
-
 /// For an integer of an odd width (`num.types.3`): its width.
 pub(super) fn odd_width(ty: &Ty) -> Option<u32> {
     match ty {
@@ -219,49 +201,6 @@ pub(super) fn half_code(ty: &Ty) -> Option<i64> {
         Ty::Num(Num::F16) => Some(0),
         Ty::Num(Num::Bf16) => Some(1),
         _ => None,
-    }
-}
-
-/// How a value crosses a call.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Pass {
-    /// It has no bytes.
-    Nothing,
-    /// A scalar.
-    Scalar(ir::Type),
-    /// Its bytes, as these pieces (each at the offset the ones before it end at).
-    Words(Vec<ir::Type>),
-    /// A pointer to it.
-    Indirect,
-}
-
-/// How a value of layout `l` crosses a call.
-pub(crate) fn pass_of(l: &Layout) -> Pass {
-    match &l.shape {
-        Shape::Empty => Pass::Nothing,
-        Shape::Scalar(t) => Pass::Scalar(*t),
-        _ if l.size == 0 => Pass::Nothing,
-        _ if l.size <= 16 => {
-            let mut pieces = Vec::new();
-            let mut left = l.size;
-            for (n, t) in [
-                (8, types::I64),
-                (4, types::I32),
-                (2, types::I16),
-                (1, types::I8),
-            ] {
-                while left >= n {
-                    pieces.push(t);
-                    left -= n;
-                }
-            }
-            if pieces.len() <= 2 {
-                Pass::Words(pieces)
-            } else {
-                Pass::Indirect
-            }
-        }
-        _ => Pass::Indirect,
     }
 }
 
@@ -303,16 +242,20 @@ impl<M: Target> Compiler<'_, M> {
             }
             match self.pass(p)? {
                 Pass::Nothing => {}
-                Pass::Scalar(t) => sig.params.push(AbiParam::new(t)),
-                Pass::Words(ts) => sig.params.extend(ts.into_iter().map(AbiParam::new)),
+                Pass::Scalar(t) => sig.params.push(AbiParam::new(clif(t))),
+                Pass::Words(ts) => sig
+                    .params
+                    .extend(ts.into_iter().map(|t| AbiParam::new(clif(t)))),
                 Pass::Indirect => sig.params.push(AbiParam::new(ptr)),
             }
         }
         sig.returns.push(AbiParam::new(types::I8));
         match self.pass(ret)? {
             Pass::Nothing => {}
-            Pass::Scalar(t) => sig.returns.push(AbiParam::new(t)),
-            Pass::Words(ts) => sig.returns.extend(ts.into_iter().map(AbiParam::new)),
+            Pass::Scalar(t) => sig.returns.push(AbiParam::new(clif(t))),
+            Pass::Words(ts) => sig
+                .returns
+                .extend(ts.into_iter().map(|t| AbiParam::new(clif(t)))),
             // Where the caller wants the result.
             Pass::Indirect => sig.params.push(AbiParam::new(ptr)),
         }

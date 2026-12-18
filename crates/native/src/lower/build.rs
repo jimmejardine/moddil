@@ -11,7 +11,7 @@ use moddil_sema::{Db, Item, Program, Ty};
 
 use super::{Built, Compiler, Entry, Rt, Threads};
 use crate::backend::{Returns, Target};
-use crate::layout::Layouts;
+use moddil_layout::Layouts;
 
 /// Compiles what `entries` reach into `module`, each an entry point (a test, or a function
 /// whose parameters are root capabilities).
@@ -41,7 +41,10 @@ pub(crate) fn build<'db, M: Target>(
             (false, true) => moddil_syntax::target::Target::host().release(),
         },
         items,
-        layouts: Layouts::new(items, module.target_config().pointer_type()),
+        layouts: Layouts::new(
+            items,
+            super::abi::word_of(module.target_config().pointer_type()),
+        ),
         module,
         rt,
         fns: HashMap::new(),

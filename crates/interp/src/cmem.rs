@@ -19,7 +19,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use moddil_ffi::CType;
-use moddil_ffi::abi::{CLayout, Part, Scalar};
+use moddil_layout::c_abi::{CLayout, Part};
+use moddil_layout::{Layouts, NATIVE_WORD, Scalar, Shape};
 use moddil_sema::{ItemTree, Num, Ty};
 
 use crate::value::{Pointer, Value};
@@ -49,7 +50,8 @@ pub(crate) struct CMem {
 /// C places by index, and each one's index.
 type Places = (Vec<(u64, Ty)>, HashMap<(u64, Ty), u32>);
 
-/// C's size and alignment of a value of `ty`, as sema lays it out (`ffi.repr.1`).
+/// C's size and alignment of a value of `ty`: its layout's, which for C's types and
+/// `#[repr(C)]` structs is C's (`ffi.repr.1`).
 pub(crate) fn size_align(items: &ItemTree, ty: &Ty) -> Result<(usize, usize), String> {
     let base = items.base(ty);
     if matches!(base, Ty::Num(Num::I128 | Num::U128)) {
@@ -66,21 +68,25 @@ pub(crate) fn size_align(items: &ItemTree, ty: &Ty) -> Result<(usize, usize), St
         t if items.is_c_scalar(t) => {}
         _ => return Err(format!("a `{ty}` in C's memory")),
     }
-    let (size, align) = items.size_of(&base);
-    Ok((size as usize, align as usize))
+    let l = Layouts::new(items, NATIVE_WORD).of(&base)?;
+    Ok((l.size as usize, l.align as usize))
 }
 
 /// Field `i` of `#[repr(C)]` struct `adt`: its offset and its type.
 pub(crate) fn field(items: &ItemTree, adt: u32, i: u32) -> Result<(usize, Ty), String> {
     let def = &items.adts[adt as usize];
     let ty = Ty::Adt(adt, def.name.as_str().into(), Vec::new().into());
-    // Its fields are C's types, so sema's layout of it is C's.
+    // Its fields are C's types, so its layout is C's.
     size_align(items, &ty)?;
     let f = def.variants[0]
         .fields
         .get(i as usize)
         .ok_or("a field the struct does not have")?;
-    Ok((items.field_offset(&ty, i) as usize, f.ty.clone()))
+    let l = Layouts::new(items, NATIVE_WORD).of(&ty)?;
+    let Shape::Fields(fs) = &l.shape else {
+        return Err("a struct's fields".to_string());
+    };
+    Ok((fs[i as usize].0 as usize, f.ty.clone()))
 }
 
 /// The layout of `#[repr(C)]` struct type `ty`, as `moddil-ffi` passes it by value.
@@ -95,7 +101,7 @@ fn layout(items: &ItemTree, ty: &Ty) -> Result<CLayout, String> {
             ),
             Ty::Num(Num::F32) => Part::Scalar(Scalar::F32),
             Ty::Num(Num::F64) => Part::Scalar(Scalar::F64),
-            t => Part::Scalar(Scalar::Int(size_align(items, t)?.0 as u8)),
+            t => Part::Scalar(Scalar::int(size_align(items, t)?.0 as u32)),
         })
     })
 }

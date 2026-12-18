@@ -2,78 +2,28 @@
 //! the thunks an anonymous impl's methods are called through.
 
 use moddil_sema::Lang;
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use cranelift_codegen::ir::InstBuilder;
 use cranelift_module::{DataDescription, DataId, FuncId};
-use moddil_sema::{Item, ItemTree, Solver, TraitRef, Ty};
+use moddil_sema::{Item, Solver, TraitRef, Ty};
 
-use super::abi::{Pass, copy_bytes, entry_block, load_pass, pass_of, stack_slot, store_pass};
+use super::abi::{copy_bytes, entry_block, load_pass, stack_slot, store_pass};
 use super::{Compiler, VTABLE_HEADER};
 use crate::backend::{Returns, Target};
-use crate::layout::Shape;
+use moddil_layout::{Pass, Shape, pass_of};
 
 impl<M: Target> Compiler<'_, M> {
-    /// The methods of `tr` and its supertraits, in vtable order, each with the trait (with
-    /// `Self` as `self_ty`) it is declared in: each supertrait's first, depth first, then the
-    /// trait's own. So the vtable of a trait starts with the methods of its first supertrait;
-    /// its supertraits' own vtables follow the methods ([`Compiler::dyn_supertraits`]).
+    /// The methods of `tr` and its supertraits, in vtable order
+    /// ([`moddil_layout::vtable::methods`]).
     pub(super) fn dyn_methods(&self, self_ty: &Ty, tr: &TraitRef) -> Vec<(u32, TraitRef)> {
-        let mut out = Vec::new();
-        self.methods_into(self_ty, tr, &mut out, &mut HashSet::new());
-        out
+        moddil_layout::vtable::methods(self.items, self_ty, tr)
     }
 
-    /// The supertraits of `tr`, every level, in the order [`Compiler::dyn_methods`] meets them
-    /// (with `Self` as `self_ty`): after a vtable's methods, a word for each is the address of
-    /// the type's vtable for that supertrait, which a `dyn` borrow of `tr` becomes when it is
-    /// used as one of that supertrait (`type.dyn.coerce.1`).
+    /// The supertraits of `tr`, every level, in the order their vtables follow a vtable's
+    /// methods ([`moddil_layout::vtable::supertraits`]).
     pub(super) fn dyn_supertraits(&self, self_ty: &Ty, tr: &TraitRef) -> Vec<TraitRef> {
-        fn walk(
-            items: &ItemTree,
-            self_ty: &Ty,
-            tr: &TraitRef,
-            out: &mut Vec<TraitRef>,
-            seen: &mut HashSet<u32>,
-        ) {
-            if !seen.insert(tr.trait_) {
-                return;
-            }
-            let mut args = vec![self_ty.clone()];
-            args.extend(tr.args.iter().cloned());
-            for sup in &items.traits[tr.trait_ as usize].supertraits {
-                let sup = sup.subst(&args);
-                walk(items, self_ty, &sup, out, seen);
-                if !out.contains(&sup) {
-                    out.push(sup);
-                }
-            }
-        }
-        let mut out = Vec::new();
-        walk(self.items, self_ty, tr, &mut out, &mut HashSet::new());
-        out
-    }
-
-    fn methods_into(
-        &self,
-        self_ty: &Ty,
-        tr: &TraitRef,
-        out: &mut Vec<(u32, TraitRef)>,
-        seen: &mut HashSet<u32>,
-    ) {
-        if !seen.insert(tr.trait_) {
-            return;
-        }
-        let def = &self.items.traits[tr.trait_ as usize];
-        let mut args = vec![self_ty.clone()];
-        args.extend(tr.args.iter().cloned());
-        for sup in &def.supertraits {
-            self.methods_into(self_ty, &sup.subst(&args), out, seen);
-        }
-        for &m in &def.methods {
-            out.push((m, tr.clone()));
-        }
+        moddil_layout::vtable::supertraits(self.items, self_ty, tr)
     }
 
     /// The vtable of `ty` for `tr`: a header of [`VTABLE_HEADER`] words (its number in

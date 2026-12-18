@@ -295,7 +295,7 @@ impl Host {
         .join(",");
         let seed = hash_seed.map_or_else(|| "-".to_string(), |s| s.to_string());
         // The observations shown from their own bytes: each one's site and how many those are.
-        let mut show = Show::new(c.items, &c.dyn_types, moddil_native::layout::WASM32_WORD);
+        let mut show = Show::new(c.items, &c.dyn_types, moddil_layout::WASM32_WORD);
         let in_place: Vec<String> = c
             .sites
             .iter()
@@ -463,7 +463,7 @@ type Ran = (Vec<Observed>, Result<(String, Option<u8>), Wasm>);
 /// Runs entry `k` of `c` in `host`, as the JIT runs one: as `main`, with the OS and the
 /// program's arguments `main` (a JSON array), if there are any.
 fn run_entry(c: &Compiled<'_>, host: &mut Host, k: usize, main: Option<&str>) -> Ran {
-    let mut show = Show::new(c.items, &c.dyn_types, moddil_native::layout::WASM32_WORD);
+    let mut show = Show::new(c.items, &c.dyn_types, moddil_layout::WASM32_WORD);
     let mut observed = Vec::new();
     let mut parts: Vec<(TextRange, Option<String>)> = Vec::new();
     let entry = &c.entries[k];

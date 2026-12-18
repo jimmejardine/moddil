@@ -7,12 +7,11 @@
 use moddil_sema::Lang;
 use std::collections::HashMap;
 
-use cranelift_codegen::ir;
 use moddil_sema::{ItemTree, Shape as VariantShape, Ty};
 pub use moddil_show::Memory;
 use moddil_show::{Fields, Node, Pointee, Types, Variant};
 
-use crate::layout::{Layouts, Shape, Tag};
+use moddil_layout::{Layouts, Scalar, Shape, Tag, word_num};
 
 /// What showing values needs: the items, the layouts, the types `dyn` borrows point to (by the
 /// number their vtables start with), and the types described so far.
@@ -27,7 +26,7 @@ pub struct Show<'a> {
     index: HashMap<Ty, u32>,
 }
 
-fn stride(l: &crate::layout::Layout) -> u32 {
+fn stride(l: &moddil_layout::Layout) -> u32 {
     l.size.div_ceil(l.align) * l.align
 }
 
@@ -51,7 +50,7 @@ fn tag(t: &Tag) -> moddil_show::Tag {
 impl<'a> Show<'a> {
     /// Showing the values of `items`'s types, `dyn_types` those `dyn` borrows point to, on a
     /// target whose pointers are `word`s.
-    pub fn new(items: &'a ItemTree, dyn_types: &'a [Ty], word: ir::Type) -> Show<'a> {
+    pub fn new(items: &'a ItemTree, dyn_types: &'a [Ty], word: Scalar) -> Show<'a> {
         Show {
             items,
             layouts: Layouts::new(items, word),
@@ -128,7 +127,7 @@ impl<'a> Show<'a> {
             Ty::Bool => Node::Bool,
             Ty::Char => Node::Char,
             Ty::Num(n) => {
-                let n = crate::lower::word_num(*n, self.layouts.word());
+                let n = word_num(*n, self.layouts.word());
                 Node::Num {
                     code: moddil_mir::num_code(Some(n)),
                     // An odd width's storage (`num.types.3`).

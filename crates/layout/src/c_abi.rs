@@ -7,18 +7,7 @@
 //! (nested structs flattened). Its parts in registers are read from (and written to) a copy of
 //! it padded to a multiple of 8 bytes, so a part may cover bytes past its end.
 
-use cranelift_codegen::ir::types::{self, Type};
-
-/// A scalar of a struct, as C lays it out.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Scalar {
-    /// An integer, a `bool` or a pointer, of this many bytes.
-    Int(u8),
-    /// `float`.
-    F32,
-    /// `double`.
-    F64,
-}
+use crate::Scalar;
 
 /// A struct passed by value: its size, its alignment, and its scalars (offset and kind), in
 /// order.
@@ -88,12 +77,12 @@ impl CLayout {
 /// How a struct argument crosses.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Arg {
-    /// In registers: each part a Cranelift type, read from the struct at an offset.
-    Parts(Vec<(u32, Type)>),
+    /// In registers: each part a scalar, read from the struct at an offset.
+    Parts(Vec<(u32, Scalar)>),
     /// As a pointer to a copy the caller makes (Windows x64, and AArch64 above 16 bytes).
     Pointer,
-    /// In the stack's argument area (SysV x86-64 above 16 bytes): Cranelift's
-    /// `ArgumentPurpose::StructArgument`.
+    /// In the stack's argument area (SysV x86-64 above 16 bytes): a copy the caller makes there
+    /// (LLVM's `byval`, Cranelift's `ArgumentPurpose::StructArgument`).
     Stack,
 }
 
@@ -101,8 +90,8 @@ pub enum Arg {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ret {
     /// In registers, as [`Arg::Parts`].
-    Parts(Vec<(u32, Type)>),
-    /// Written by the callee where a hidden pointer argument says (Cranelift's
+    Parts(Vec<(u32, Scalar)>),
+    /// Written by the callee where a hidden pointer argument says (LLVM's `sret`, Cranelift's
     /// `ArgumentPurpose::StructReturn`).
     Indirect,
 }
@@ -118,7 +107,9 @@ pub enum Target {
     AArch64,
 }
 
-/// The target this was built for.
+/// The target this compiler was built for: the one it compiles for, until a target is described
+/// to it. [`arg`] and [`ret`] take the target, so only who asks for this one changes then.
+#[must_use]
 pub fn target() -> Target {
     if cfg!(target_arch = "aarch64") {
         Target::AArch64
@@ -130,34 +121,27 @@ pub fn target() -> Target {
 }
 
 /// A homogeneous float aggregate (AArch64): one to four floats of one kind, and nothing else.
-fn hfa(l: &CLayout) -> Option<Type> {
+fn hfa(l: &CLayout) -> Option<Scalar> {
     let first = l.fields.first()?.1;
-    let t = match first {
-        Scalar::F32 => types::F32,
-        Scalar::F64 => types::F64,
-        Scalar::Int(_) => return None,
-    };
-    (l.fields.len() <= 4 && l.fields.iter().all(|(_, s)| *s == first)).then_some(t)
+    (first.is_float() && l.fields.len() <= 4 && l.fields.iter().all(|(_, s)| *s == first))
+        .then_some(first)
 }
 
 /// The eightbytes of a struct of up to 16 bytes (SysV x86-64): each in an integer register if
 /// any integer is in it, in a vector register if only floats are.
-fn eightbytes(l: &CLayout) -> Vec<(u32, Type)> {
+fn eightbytes(l: &CLayout) -> Vec<(u32, Scalar)> {
     (0..l.size.div_ceil(8))
         .map(|k| {
-            let int = l
-                .fields
-                .iter()
-                .any(|(o, s)| o / 8 == k && matches!(s, Scalar::Int(_)));
-            (k * 8, if int { types::I64 } else { types::F64 })
+            let int = l.fields.iter().any(|(o, s)| o / 8 == k && !s.is_float());
+            (k * 8, if int { Scalar::I64 } else { Scalar::F64 })
         })
         .collect()
 }
 
 /// Up to 16 bytes in one or two integer registers.
-fn words(l: &CLayout) -> Vec<(u32, Type)> {
+fn words(l: &CLayout) -> Vec<(u32, Scalar)> {
     (0..l.size.div_ceil(8))
-        .map(|k| (k * 8, types::I64))
+        .map(|k| (k * 8, Scalar::I64))
         .collect()
 }
 
@@ -165,7 +149,7 @@ fn words(l: &CLayout) -> Vec<(u32, Type)> {
 pub fn arg(t: Target, l: &CLayout) -> Arg {
     match t {
         Target::Win64 => match l.size {
-            1 | 2 | 4 | 8 => Arg::Parts(vec![(0, int(l.size))]),
+            1 | 2 | 4 | 8 => Arg::Parts(vec![(0, Scalar::int(l.size))]),
             _ => Arg::Pointer,
         },
         Target::SysV if l.size > 16 => Arg::Stack,
@@ -182,7 +166,7 @@ pub fn arg(t: Target, l: &CLayout) -> Arg {
 pub fn ret(t: Target, l: &CLayout) -> Ret {
     match t {
         Target::Win64 => match l.size {
-            1 | 2 | 4 | 8 => Ret::Parts(vec![(0, int(l.size))]),
+            1 | 2 | 4 | 8 => Ret::Parts(vec![(0, Scalar::int(l.size))]),
             _ => Ret::Indirect,
         },
         Target::SysV if l.size > 16 => Ret::Indirect,
@@ -192,16 +176,6 @@ pub fn ret(t: Target, l: &CLayout) -> Ret {
             None if l.size > 16 => Ret::Indirect,
             None => Ret::Parts(words(l)),
         },
-    }
-}
-
-/// The integer type of `bytes` bytes.
-fn int(bytes: u32) -> Type {
-    match bytes {
-        1 => types::I8,
-        2 => types::I16,
-        4 => types::I32,
-        _ => types::I64,
     }
 }
 
@@ -232,8 +206,8 @@ mod tests {
             Ok(match t {
                 T::Out => Part::Fields(vec![(0, T::I32), (4, T::In), (16, T::F64)]),
                 T::In => Part::Fields(vec![(0, T::U8), (4, T::F32)]),
-                T::I32 => Part::Scalar(Scalar::Int(4)),
-                T::U8 => Part::Scalar(Scalar::Int(1)),
+                T::I32 => Part::Scalar(Scalar::I32),
+                T::U8 => Part::Scalar(Scalar::I8),
                 T::F32 => Part::Scalar(Scalar::F32),
                 T::F64 => Part::Scalar(Scalar::F64),
             })
@@ -242,8 +216,8 @@ mod tests {
         assert_eq!(
             l.fields,
             vec![
-                (0, Scalar::Int(4)),
-                (4, Scalar::Int(1)),
+                (0, Scalar::I32),
+                (4, Scalar::I8),
                 (8, Scalar::F32),
                 (16, Scalar::F64)
             ]
@@ -253,37 +227,33 @@ mod tests {
 
     #[test]
     fn each_target_classifies_as_its_c_compiler_does() {
-        let pair = layout(8, &[(0, Scalar::Int(4)), (4, Scalar::Int(4))]);
+        let pair = layout(8, &[(0, Scalar::I32), (4, Scalar::I32)]);
         let floats = layout(8, &[(0, Scalar::F32), (4, Scalar::F32)]);
-        let mixed = layout(16, &[(0, Scalar::F64), (8, Scalar::Int(4))]);
-        let big = layout(
-            24,
-            &[
-                (0, Scalar::Int(8)),
-                (8, Scalar::Int(8)),
-                (16, Scalar::Int(8)),
-            ],
+        let mixed = layout(16, &[(0, Scalar::F64), (8, Scalar::I32)]);
+        let big = layout(24, &[(0, Scalar::I64), (8, Scalar::I64), (16, Scalar::I64)]);
+        assert_eq!(
+            arg(Target::Win64, &pair),
+            Arg::Parts(vec![(0, Scalar::I64)])
         );
-        assert_eq!(arg(Target::Win64, &pair), Arg::Parts(vec![(0, types::I64)]));
         assert_eq!(arg(Target::Win64, &mixed), Arg::Pointer);
         assert_eq!(ret(Target::Win64, &mixed), Ret::Indirect);
         assert_eq!(
             arg(Target::SysV, &floats),
-            Arg::Parts(vec![(0, types::F64)])
+            Arg::Parts(vec![(0, Scalar::F64)])
         );
         assert_eq!(
             arg(Target::SysV, &mixed),
-            Arg::Parts(vec![(0, types::F64), (8, types::I64)])
+            Arg::Parts(vec![(0, Scalar::F64), (8, Scalar::I64)])
         );
         assert_eq!(arg(Target::SysV, &big), Arg::Stack);
         assert_eq!(ret(Target::SysV, &big), Ret::Indirect);
         assert_eq!(
             arg(Target::AArch64, &floats),
-            Arg::Parts(vec![(0, types::F32), (4, types::F32)])
+            Arg::Parts(vec![(0, Scalar::F32), (4, Scalar::F32)])
         );
         assert_eq!(
             arg(Target::AArch64, &mixed),
-            Arg::Parts(vec![(0, types::I64), (8, types::I64)])
+            Arg::Parts(vec![(0, Scalar::I64), (8, Scalar::I64)])
         );
         assert_eq!(arg(Target::AArch64, &big), Arg::Pointer);
         assert_eq!(ret(Target::AArch64, &big), Ret::Indirect);

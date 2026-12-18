@@ -14,9 +14,9 @@ use moddil_sema::{Lang, Src, Ty};
 use super::call::Run;
 use super::{Lower, PlaceRef};
 use crate::backend::{Returns, Target};
-use crate::layout::Shape;
 use crate::lower::abi::entry_block;
 use crate::lower::{Compiler, ERROR_VALUE};
+use moddil_layout::Shape;
 
 impl<M: Target> Compiler<'_, M> {
     /// Whether a value of type `ty` can own an `Rc` (not through a borrow, a raw pointer or a

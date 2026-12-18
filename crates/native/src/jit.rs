@@ -139,7 +139,7 @@ impl Compiled<'_> {
                         let live = moddil_rt::live();
                         let mut seen = Seen {
                             sites,
-                            show: Show::new(items, dyn_types, crate::layout::NATIVE_WORD),
+                            show: Show::new(items, dyn_types, moddil_layout::NATIVE_WORD),
                             observed: Vec::new(),
                             parts: Vec::new(),
                         };

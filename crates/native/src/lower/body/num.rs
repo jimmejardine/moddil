@@ -10,8 +10,8 @@ use moddil_sema::{Num, Ty};
 use super::intrinsic::unsupported;
 use super::{Lower, PlaceRef, Val};
 use crate::backend::Target;
-use crate::layout::{Layout, Shape};
 use crate::lower::abi::{clif_type, half_code, is_float, odd_width, signed, word_num};
+use moddil_layout::{Layout, Shape};
 
 impl<M: Target> Lower<'_, '_, '_, M> {
     pub(super) fn scalar_rvalue(&mut self, r: &Rvalue) -> Result<Option<ir::Value>, String> {

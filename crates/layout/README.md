@@ -1,0 +1,35 @@
+# moddil-layout
+
+How values sit in memory and cross calls ([`specs/numerics.md`: Data
+layout](../../specs/numerics.md)), in types of its own: what every runner and backend must
+agree on, said once. It depends on `moddil-sema` (the types) and on no backend.
+
+- **`Scalar`** is what a register or a memory cell holds: an integer of 8 to 128 bits, `f32` or
+  `f64`. A pointer is the integer of the target's word. `scalar_of` gives a scalar type's.
+- **`Layouts`** gives each type's `Layout` (size, alignment, `Shape`, `Niche`) for a target
+  whose pointers are a word: `NATIVE_WORD` (8 bytes) or `WASM32_WORD` (4). Fields are reordered
+  by alignment (a `#[repr(C)]` struct's are not), and an enum uses a niche when it can
+  (`Tag`).
+- **`Pass`** (`pass_of`) is how a value crosses a call between Moddil functions: nothing, a
+  scalar, one or two integers, or a pointer to it.
+- **`c_abi`** is how C passes a struct by value (`ffi.types.2`): a struct's `CLayout`, and its
+  `Arg` and `Ret` on Windows x64, SysV x86-64 and AArch64. `arg` and `ret` take the target;
+  `target()` is the one the compiler was built for.
+- **`vtable`** is a vtable's order: its header's words, then the methods, then the supertraits'
+  vtables.
+
+## Rules
+
+- **No backend's types here.** A backend turns a `Scalar` into its own type at its edge
+  (Cranelift: `moddil_ffi::clif`), so the LLVM backend reads the same layouts and ABI as the
+  Cranelift one, the MIR interpreter and what shows values.
+- **One answer.** The MIR interpreter asks allocators for an element's size from here, and
+  reads and writes C's memory by these layouts, so it agrees with native code by construction.
+- The 64-byte cap on a `Copy` type is not a layout: it is the count the reference gives
+  (`own.copy.derive.1`), the same on every target, and `moddil-sema`'s (`ItemTree::size_of`).
+
+## Tests
+
+`cargo test -p moddil-layout`: the C ABI's classification on each target, and the layouts of a
+program's types on each word size. The conformance suite checks the rest: every runner's
+results must be equal.

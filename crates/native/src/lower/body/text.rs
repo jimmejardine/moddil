@@ -10,7 +10,8 @@ use moddil_syntax::TextRange;
 use super::intrinsic::unsupported;
 use super::{Lower, PlaceRef, Val};
 use crate::backend::Target;
-use crate::layout::{Layout, Shape, Tag};
+use crate::lower::clif;
+use moddil_layout::{Layout, Scalar, Shape, Tag};
 
 impl<M: Target> Lower<'_, '_, '_, M> {
     /// A text's address and length, from a borrow of it (or a borrow of such a borrow).
@@ -39,7 +40,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let l = Layout {
             size: 8,
             align: 8,
-            shape: Shape::Scalar(types::I64),
+            shape: Shape::Scalar(Scalar::I64),
             niche: None,
         };
         let len = self.slot(&l);
@@ -142,7 +143,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                         else {
                             return unsupported(name);
                         };
-                        let (offset, ty) = (*offset, *ty);
+                        let (offset, ty) = (*offset, clif(*ty));
                         let v = self.b.ins().iadd_imm_s(c, 1);
                         let v = if ty == types::I8 {
                             v

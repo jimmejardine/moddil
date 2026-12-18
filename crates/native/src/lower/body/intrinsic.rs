@@ -12,7 +12,8 @@ use moddil_syntax::TextRange;
 use super::call::Run;
 use super::{Lower, PlaceRef, Val};
 use crate::backend::Target;
-use crate::layout::Shape;
+use crate::lower::clif;
+use moddil_layout::Shape;
 
 /// A built-in function native code does not compile yet.
 pub(super) fn unsupported<T>(name: &str) -> Result<T, String> {
@@ -58,7 +59,9 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 return Err("a packed struct's bits".to_string());
             };
             let v = if name == "to_bits" {
-                self.b.ins().load(t, ir::MemFlagsData::trusted(), v, 0)
+                self.b
+                    .ins()
+                    .load(clif(t), ir::MemFlagsData::trusted(), v, 0)
             } else {
                 v
             };

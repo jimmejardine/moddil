@@ -23,7 +23,23 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{Linkage, Module};
 
-use crate::abi::{self, CLayout};
+use moddil_layout::Scalar;
+use moddil_layout::c_abi::{self as abi, CLayout};
+
+/// Cranelift's type of scalar `s`: where the layouts' and the ABIs' scalars (`moddil-layout`)
+/// become Cranelift's, here and in the native backend.
+#[must_use]
+pub fn clif(s: Scalar) -> types::Type {
+    match s {
+        Scalar::I8 => types::I8,
+        Scalar::I16 => types::I16,
+        Scalar::I32 => types::I32,
+        Scalar::I64 => types::I64,
+        Scalar::I128 => types::I128,
+        Scalar::F32 => types::F32,
+        Scalar::F64 => types::F64,
+    }
+}
 
 /// A C type, as a C function takes or gives it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -185,7 +201,7 @@ pub fn c_signature(
                 .push(AbiParam::special(types::I64, ArgumentPurpose::StructReturn)),
             abi::Ret::Parts(parts) => {
                 s.returns
-                    .extend(parts.iter().map(|(_, t)| AbiParam::new(*t)));
+                    .extend(parts.iter().map(|(_, t)| AbiParam::new(clif(*t))));
             }
         }
     } else if let Some(t) = ret.clif() {
@@ -196,7 +212,7 @@ pub fn c_signature(
             CType::Struct(l) => match abi::arg(target, l) {
                 abi::Arg::Parts(parts) => {
                     s.params
-                        .extend(parts.iter().map(|(_, t)| AbiParam::new(*t)));
+                        .extend(parts.iter().map(|(_, t)| AbiParam::new(clif(*t))));
                 }
                 abi::Arg::Pointer => s.params.push(AbiParam::new(types::I64)),
                 abi::Arg::Stack => s.params.push(AbiParam::special(
@@ -278,7 +294,7 @@ fn trampoline(made: &mut Made, params: &[CType], ret: &CType) -> Result<Trampoli
                     match abi::arg(target, l) {
                         abi::Arg::Parts(parts) => {
                             for (off, t) in parts {
-                                vals.push(b.ins().load(t, flags, at, off as i32));
+                                vals.push(b.ins().load(clif(t), flags, at, off as i32));
                             }
                         }
                         abi::Arg::Pointer | abi::Arg::Stack => vals.push(at),

@@ -1113,6 +1113,7 @@ dependencies = [
  "moddil-fmt",
  "moddil-gpu",
  "moddil-interp",
+ "moddil-layout",
  "moddil-lsp",
  "moddil-mir",
  "moddil-native",
@@ -1152,6 +1153,7 @@ dependencies = [
  "cranelift-module",
  "cranelift-native",
  "libloading",
+ "moddil-layout",
 ]
 
 [[package]]
@@ -1187,12 +1189,21 @@ dependencies = [
  "la-arena",
  "moddil-ffi",
  "moddil-gpu",
+ "moddil-layout",
  "moddil-mir",
  "moddil-os",
  "moddil-sched",
  "moddil-sema",
  "moddil-syntax",
  "salsa",
+]
+
+[[package]]
+name = "moddil-layout"
+version = "0.0.0"
+dependencies = [
+ "moddil-mir",
+ "moddil-sema",
 ]
 
 [[package]]
@@ -1239,6 +1250,7 @@ dependencies = [
  "moddil-ffi",
  "moddil-gpu",
  "moddil-interp",
+ "moddil-layout",
  "moddil-mir",
  "moddil-project",
  "moddil-rt",
@@ -1362,6 +1374,7 @@ version = "0.0.0"
 dependencies = [
  "cranelift-codegen",
  "cranelift-module",
+ "moddil-layout",
  "moddil-mir",
  "moddil-native",
  "moddil-rt",

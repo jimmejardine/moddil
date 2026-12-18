@@ -9,8 +9,9 @@ use moddil_sema::Ty;
 use super::buf::Heap;
 use super::{Lower, PlaceRef, Val};
 use crate::backend::Target;
-use crate::layout::Shape;
 use crate::lower::abi::{clif_type, copy_bytes, scratch, signed};
+use crate::lower::clif;
+use moddil_layout::{Shape, c_abi};
 use moddil_rt::RtFn;
 
 impl<M: Target> Lower<'_, '_, '_, M> {
@@ -26,7 +27,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             sig.params.iter().map(|p| p.ty.clone()).collect(),
             sig.ret.clone(),
         );
-        let on = moddil_ffi::abi::target();
+        let on = c_abi::target();
         let flags = ir::MemFlagsData::trusted();
         let cret = self.c.c_type(&ret)?;
         let mut vals = Vec::new();
@@ -35,7 +36,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             CType::Struct(l) => {
                 let ptr = self.ptr();
                 let r = scratch(&mut self.b, l.padded() + 8, ptr);
-                if moddil_ffi::abi::ret(on, l) == moddil_ffi::abi::Ret::Indirect {
+                if c_abi::ret(on, l) == c_abi::Ret::Indirect {
                     vals.push(r);
                 }
                 Some(r)
@@ -51,13 +52,13 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let ptr = self.ptr();
                 let copy = scratch(&mut self.b, l.padded() + 8, ptr);
                 copy_bytes(&mut self.b, copy, at, l.size);
-                match moddil_ffi::abi::arg(on, &l) {
-                    moddil_ffi::abi::Arg::Parts(parts) => {
+                match c_abi::arg(on, &l) {
+                    c_abi::Arg::Parts(parts) => {
                         for (off, t) in parts {
-                            vals.push(self.b.ins().load(t, flags, copy, off as i32));
+                            vals.push(self.b.ins().load(clif(t), flags, copy, off as i32));
                         }
                     }
-                    moddil_ffi::abi::Arg::Pointer | moddil_ffi::abi::Arg::Stack => vals.push(copy),
+                    c_abi::Arg::Pointer | c_abi::Arg::Stack => vals.push(copy),
                 }
                 continue;
             }
@@ -82,7 +83,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             self.passed_on(status)?;
         }
         if let (CType::Struct(l), Some(r)) = (&cret, rslot) {
-            if let moddil_ffi::abi::Ret::Parts(parts) = moddil_ffi::abi::ret(on, l) {
+            if let c_abi::Ret::Parts(parts) = c_abi::ret(on, l) {
                 for ((off, _), v) in parts.iter().zip(&results) {
                     self.b.ins().store(flags, *v, r, *off as i32);
                 }

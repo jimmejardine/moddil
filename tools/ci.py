@@ -148,7 +148,7 @@ def step_test():
 
 
 # What `quick` cannot see the reach of: a change to these crates can affect any area.
-COMPILER = {"moddil-syntax", "moddil-sema", "moddil-mir", "moddil-interp",
+COMPILER = {"moddil-syntax", "moddil-sema", "moddil-mir", "moddil-layout", "moddil-interp",
             "moddil-native", "moddil-wasm"}
 # Files every package depends on: a change to one runs every package's tests.
 WORKSPACE_FILES = {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml"}

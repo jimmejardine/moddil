@@ -8,8 +8,8 @@ use moddil_sema::Ty;
 
 use super::{Lower, PlaceRef, Val};
 use crate::backend::Target;
-use crate::layout::{Layout, Shape};
 use crate::lower::ERROR_VALUE;
+use moddil_layout::{Layout, Shape};
 
 impl<M: Target> Lower<'_, '_, '_, M> {
     // ----- errors ----------------------------------------------------------------------------
