@@ -380,8 +380,15 @@ padding).
 
 **P79. The file system, further** (`mods/fs`, `core::os`, `crates/os`, `crates/rt`; L), beyond
 `os.file.*` and `moddil/fs`:
-- File I/O as suspension points on io_uring and IOCP, as the network's are through `mio` (epoll,
-  kqueue, IOCP); a browser's file system (OPFS) for WASM there, which has `NO_FS` today.
+- A file's reads, writes and syncs suspend its task (io_uring, a completion port, the blocking
+  executor on macOS and FreeBSD): the path operations (open, stat and the rest) go to the
+  blocking executor everywhere, where io_uring has `openat2` (with `RESOLVE_BENEATH`, to keep the
+  confinement) and `statx`; a sync on Windows has no overlapped form; a task waiting on a file
+  is not cancelled until the operation ends; as WASM a file operation suspends the whole run,
+  not its task alone.
+- One ring or completion port a process, where `runtime.md` has a reactor a worker.
+- Not run: macOS and FreeBSD; an io_uring a seccomp filter refuses (only forced by
+  `MODDIL_FILE_IO=threads`); OPFS's sync access handles in a browser's worker.
 - An open file's metadata (`File::metadata`), setting permissions and times, and hard links;
   symbolic links in `MemFs`, which refuses them.
 - An abandoned `Writer` leaves its file open until the run ends; the roots `file_root` registers
