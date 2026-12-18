@@ -14,7 +14,9 @@
 //! ```
 //!
 //! Paths are text, `/` or `\` between their parts. Reads and writes are the OS's, unbuffered,
-//! except through a `Writer`, which buffers.
+//! except through a `Writer`, which buffers. Each operation of `FsRoot`'s suspends its task while
+//! the OS does it, under the parallel runtime: other tasks run meanwhile (`os.file.5`). In a
+//! browser the files are the origin's private file system.
 //!
 //! A narrowed handler checks a path's text, and `FsRoot`'s is confined by the OS too: it opens a
 //! path from the directory a part at a time, so that a symbolic link inside cannot lead out

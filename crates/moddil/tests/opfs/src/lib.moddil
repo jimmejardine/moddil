@@ -1,0 +1,80 @@
+//! Files made, read, listed, renamed and removed in `out`, as a browser's origin-private file
+//! system has them (`os.file.1`): what it cannot do, a link, is `Unsupported`. It leaves
+//! `out/done.txt` and exits with 0 if each step did as it should.
+
+use moddil::fs;
+use moddil::fs::{File, Fs, FsError, FsErrorKind, Kind, SeekFrom, Writer};
+use moddil::root::FsRoot;
+
+/// Whether `r` failed with `kind`.
+fn failed_with(r: Result<(), FsError>, kind: FsErrorKind) -> bool {
+    match r {
+        Ok(()) => false,
+        Err(e) => e.kind == kind,
+    }
+}
+
+fn exercise() -> bool with fs: Fs, suspend, fail(FsError) {
+    fs::create_dir_all("out/sub")?;
+    fs::write("out/sub/a.txt", "hello, disk".as_bytes())?;
+    let mut w = Writer::create("out/big.bin")?.with_buffer(1000);
+    errdefer {
+        w.abort();
+    }
+    let mut i = 0;
+    while i < 3000 {
+        w.write_byte((i % 256).wrap::<u8>())?;
+        i += 1;
+    }
+    w.write_at(0, "AB".as_bytes())?;
+    w.sync()?;
+    w.close()?;
+    let mut a = Writer::append("out/big.bin")?;
+    errdefer {
+        a.abort();
+    }
+    a.write_all("!".as_bytes())?;
+    a.close()?;
+    let mut ok = fs::size("out/big.bin")? == 3001;
+    let mut f = File::open("out/big.bin")?;
+    let mut buf: [u8; 2] = [0; 2];
+    ok = ok && f.read_at(2999, &mut buf)? == 2 && buf[0] == 183 && buf[1] == 33;
+    ok = ok && f.seek(SeekFrom::End(-1))? == 3000 && f.read(&mut buf)? == 1 && buf[0] == 33;
+    ok = ok && f.seek(SeekFrom::Start(0))? == 0;
+    let all = f.read_to_end()?;
+    f.close()?;
+    ok = ok && all.len() == 3001 && all[0] == 65 && all[1] == 66 && all[2] == 2;
+    ok = ok && fs::read_to_string("out/sub/a.txt")?.as_str() == "hello, disk";
+    let names = fs::list("out")?;
+    ok = ok && names.len() == 2 && names[0].as_str() == "big.bin" && names[1].as_str() == "sub";
+    fs::rename("out/sub/a.txt", "out/sub/b.txt")?;
+    ok = ok && !fs::exists("out/sub/a.txt")? && fs::exists("out/sub/b.txt")?;
+    let m = fs::metadata("out/big.bin")?;
+    ok = ok && m.kind == Kind::File && m.size == 3001 && m.modified.is_some();
+    ok = ok && fs::metadata("out/sub")?.is_dir();
+    ok = ok && failed_with(try { File::open("out/missing")?.close()? }, FsErrorKind::NotFound);
+    ok = ok && failed_with(try { Writer::create_new("out/big.bin")?.close()? }, FsErrorKind::Exists);
+    ok = ok && failed_with(try { fs::remove("out/sub")? }, FsErrorKind::Other);
+    ok = ok && failed_with(try { fs::symlink("big.bin", "out/link")? }, FsErrorKind::Unsupported);
+    fs::remove("out/sub/b.txt")?;
+    fs::remove("out/sub")?;
+    fs::remove("out/big.bin")?;
+    fs::write("out/done.txt", "done".as_bytes())?;
+    ok
+}
+
+fn main(files: FsRoot) -> ExitCode {
+    let ok = try {
+        let mut ok = false;
+        with Fs = files.only("out") {
+            ok = exercise()?;
+            ok = ok && failed_with(try {
+                fs::read("elsewhere")?;
+            }, FsErrorKind::Outside);
+        }
+        ok
+    } catch {
+        _ => false,
+    };
+    if ok { ExitCode::Ok } else { ExitCode::Software }
+}

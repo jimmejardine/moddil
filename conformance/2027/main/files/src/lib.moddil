@@ -1,4 +1,4 @@
-// covers: os.file.1, os.file.2, os.file.3, os.file.4, os.file.root.1
+// covers: os.file.1, os.file.2, os.file.3, os.file.4, os.file.5, os.file.root.1, os.file.web.1
 
 use moddil::fs;
 use moddil::fs::{File, Fs, FsError, FsErrorKind, Kind, SeekFrom, Writer};

@@ -95,9 +95,10 @@ async function load(file) {{
 
 /**
  * Runs the program's `main`: the log, and a trap, go to `error` (by default the console's);
- * its exit code (`main.exit.1`; 70 after a trap).
+ * its exit code (`main.exit.1`; 70 after a trap). `opfs` gives an origin-private file system in
+ * place of Node's `fs` or the browser's own (`instantiate`'s).
  */
-export async function run({{ error = (s) => console.error(s) }} = {{}}) {{
+export async function run({{ error = (s) => console.error(s), opfs }} = {{}}) {{
   if (inNode) {{
     // JSPI's stacks grow, so recursion reaches the interpreter's limit (as the test host); a
     // Node without JSPI does not know the flag.
@@ -117,6 +118,7 @@ export async function run({{ error = (s) => console.error(s) }} = {{}}) {{
     observe: () => {{}},
     log: (level, text) => error(`[${{level}}] ${{text}}`),
     promisingAlways: true,
+    opfs,
   }});
   let status;
   try {{

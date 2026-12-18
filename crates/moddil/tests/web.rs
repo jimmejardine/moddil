@@ -370,3 +370,101 @@ fn a_kernel_on_webgpu_has_64_bit_ints_and_traps() {
     );
     assert!(!dom.contains("data-exit=\"0\""), "{dom}");
 }
+
+/// Builds `tests/opfs`, whose `main` works with files in `out`, into a directory of its own:
+/// that directory.
+fn built_opfs(name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("web")
+        .join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a temporary directory");
+    let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/opfs");
+    let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+        .args(["build", "--wasm"])
+        .arg(&project)
+        .arg("-o")
+        .arg(dir.join("opfs.mjs"))
+        .output()
+        .expect("moddil runs");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    dir
+}
+
+/// A built program's files in a browser's origin-private file system (`os.file.1`), stood in
+/// for by one in memory (`tests/opfs/fake-opfs.mjs`) in Node: written through writable streams,
+/// as in a page, and through synchronous access handles, as in a worker. The program checks
+/// each step, and leaves `out/done.txt` alone.
+#[test]
+fn a_built_program_keeps_its_files_in_an_origin_private_file_system() {
+    let Some(node) = node_with_jspi() else {
+        eprintln!("skipped: no Node with JSPI");
+        return;
+    };
+    let dir = built_opfs("opfs-node");
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/opfs/fake-opfs.mjs"),
+        dir.join("fake-opfs.mjs"),
+    )
+    .expect("copied");
+    std::fs::write(
+        dir.join("drive.mjs"),
+        "import { run } from './opfs.mjs';\n\
+         import { root, tree } from './fake-opfs.mjs';\n\
+         const sync = process.argv[2] === 'sync';\n\
+         const code = await run({ opfs: { root: async () => root, sync } });\n\
+         console.log(JSON.stringify({ code, tree: tree() }));\n",
+    )
+    .expect("written");
+    for how in ["streams", "sync"] {
+        let out = Command::new(node)
+            .arg(dir.join("drive.mjs"))
+            .arg(how)
+            .output()
+            .expect("node runs");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{how}: {stderr}");
+        assert_eq!(
+            stdout.trim(),
+            r#"{"code":0,"tree":{"out/":"","out/done.txt":"done"}}"#,
+            "{how}: {stderr}"
+        );
+    }
+}
+
+/// The same program in a headless Chrome's own origin-private file system, from a page (so
+/// through writable streams), and OPFS's `move` for a rename.
+#[test]
+fn a_built_program_keeps_its_files_in_a_browsers_file_system() {
+    let Some(chrome) = chrome() else {
+        eprintln!("skipped: no Chrome to run the page in");
+        return;
+    };
+    let dir = built_opfs("opfs-page");
+    let (port, done) = serve(&dir);
+    let profile = dir.join("chrome-profile");
+    let _browser = Browser(
+        Command::new(chrome)
+            .args([
+                "--headless=new",
+                "--disable-gpu",
+                "--no-first-run",
+                "--no-sandbox",
+            ])
+            .arg(format!("--user-data-dir={}", profile.display()))
+            .arg(format!("http://127.0.0.1:{port}/opfs.html"))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("chrome runs"),
+    );
+    let dom = done
+        .recv_timeout(Duration::from_secs(120))
+        .expect("the page finishes within 120 s");
+    assert!(dom.contains("data-exit=\"0\""), "{dom}");
+}

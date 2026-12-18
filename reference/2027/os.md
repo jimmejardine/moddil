@@ -37,7 +37,8 @@ leaves the data to the OS to write to the device. The root capability `FsRoot` h
 
 **os.file.2** Each file function gives a number of 0 or more, or an error code less than 0:
 `NOT_FOUND` (-1), `DENIED` (-2), `EXISTS` (-3), `IS_DIR` (-4), `NOT_DIR` (-5), `NO_FS` (-6, under
-`moddil test` and in a browser, where there is no file system), `OTHER` (-7, any other failure,
+`moddil test`, where there is no file system, and for what a browser's cannot do,
+**os.file.web.1**), `OTHER` (-7, any other failure,
 such as a directory not empty) or `OUTSIDE` (-8, a path that leads out of the directory it is
 resolved beneath, **os.file.root.1**). `moddil/fs` reads them as an `FsError`.
 
@@ -46,8 +47,8 @@ resolved beneath, **os.file.root.1**). `moddil/fs` reads them as an `FsError`.
 (`CURRENT`) or from the end (`END`), and gives it; one before the start is `OTHER`, one past the
 end is allowed, and a write there leaves zeros between. `file_read_at` and `file_write_at` read
 and write at an offset and leave the position where it was: with `pread` and `pwrite` on Unix,
-and on Windows by moving it and moving it back, so a read or write of the same file at the same
-time from another task may see it moved. A file open for appending writes at its end, so
+and on Windows with overlapped I/O, which says where each read and write goes (each file is
+opened for it there, and the runtime keeps its position). A file open for appending writes at its end, so
 `file_write_at` of one is `OTHER` everywhere. `file_sync` has the file's data and metadata
 reach the device (`fsync`, `FlushFileBuffers`), and `file_sync_data` its data, and its metadata
 only as reading the data back needs (`fdatasync`): what closing leaves to the OS.
@@ -65,6 +66,38 @@ link there is to a file or to a directory, to a directory if one is at the targe
 made. `read_link` gives a link's target, as `dir_list` gives names. `moddil/fs` gives them as
 `metadata`, `symlink_metadata`, `symlink` and `read_link`; its `MemFs` keeps no times and makes no
 links (`Unsupported`).
+
+**os.file.5** A file function gives way while the OS does it: under the parallel runtime the
+task gives up its turn, and other tasks run, until the OS is done. A read, a write (at an offset
+too) and a sync go to the OS's own asynchronous I/O where there is some: `io_uring` on Linux (5.6
+or later; where the kernel has none or refuses it, as a container's seccomp filter may, it is
+found out at the first operation), and on Windows a completion port (a sync excepted, which
+Windows has no overlapped form of). Each other function (opening, closing, and the functions on
+paths), and each where there is no asynchronous I/O (no `io_uring`; macOS and FreeBSD, whose
+`kqueue` has none worth having for files), is done on a thread of the run's blocking executor,
+as a `#[blocking]` call is (**ffi.blocking.1**). `MODDIL_FILE_IO=threads` in the environment has
+the blocking executor do each. The bytes the OS reads into or writes from are the runtime's own,
+copied to or from the program's buffer, so the OS never writes to memory the program may have
+freed. A file function is not a point where a cancelled task unwinds (**task.cancel.1**): a task
+cancelled while it waits for one unwinds at its next suspension point; a run a trap ends cancels
+the operations under way where the OS can (`io_uring`'s cancel, `CancelIoEx`). The run's own task
+gives up its turn too, but does the operation on its thread, and a task on an affine executor
+keeps its turn. Under the deterministic runtime, and in the MIR interpreter, each is done at once,
+the task keeping its turn, so that no completion of the OS's comes between the scheduler's
+choices and a run's events are in the seed's order. As WASM, each suspends the run (JSPI) until
+the host's promise settles: the page or Node goes on meanwhile, though the run's other tasks wait,
+as under the deterministic runtime; without JSPI, Node's synchronous `fs` does it.
+
+**os.file.web.1** As WASM in a browser the file system is the origin's private one (OPFS,
+`navigator.storage.getDirectory()`): a path's parts are directories from its root, which is
+both `/` and the working directory, and `.` and `..` are resolved by the text. A file open for
+writing is written through a synchronous access handle in a dedicated worker, which OPFS gives
+one at a time (a second open is `DENIED`), and in a page through a writable stream, whose bytes
+reach the file when it is synced or closed. OPFS has no symbolic links: `symlink` gives `NO_FS`
+(which `moddil/fs` reads as `Unsupported`, as its `MemFs`'s), `read_link` of what is there
+`OTHER`, and `link_stat` is `file_stat`. It keeps a file's time of modification only (the others
+are `NO_TIME`), no Unix mode (-1), and nothing read-only. A rename of a directory is `DENIED`
+where the browser cannot move one. Without JSPI a browser has no file system (`NO_FS`).
 
 **os.file.root.1** A path is resolved **at a root**: `AMBIENT` (0), as the OS resolves it (a
 relative one from the working directory), or a number `file_root(at, dir)` gives, which names the
