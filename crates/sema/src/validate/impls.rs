@@ -9,6 +9,7 @@ use super::Found;
 use crate::items::{Counts, FnSig, ImplDef, ItemTree, Src};
 use crate::traits::{Answer, Solver, Table};
 use crate::ty::Num;
+use crate::ty::TraitRef;
 use crate::{Code, Diagnostic, Ty};
 
 /// Checks each impl of a trait against the trait: it defines every required method and
@@ -326,19 +327,28 @@ pub(crate) fn overlap(tree: &ItemTree, from: &Counts) -> Vec<Found> {
             // `&Deque<T>`, which no impl makes an `Iterator`. A bound that may hold keeps the
             // overlap.
             if overlaps {
-                let bounds = a
+                let bounds: Vec<(Ty, TraitRef)> = a
                     .generics
                     .preds
                     .iter()
                     .map(|p| (p, &xa))
-                    .chain(b.generics.preds.iter().map(|p| (p, &xb)));
-                for (p, args) in bounds {
-                    let ty = s.deep(&p.ty.subst(args));
-                    let tr = p.trait_ref.subst(args).map(&mut |t| s.deep(t));
-                    if let Answer::No = s.implements(&ty, &tr) {
+                    .chain(b.generics.preds.iter().map(|p| (p, &xb)))
+                    .map(|(p, args)| {
+                        let ty = s.deep(&p.ty.subst(args));
+                        let tr = p.trait_ref.subst(args).map(&mut |t| s.deep(t));
+                        (ty, tr)
+                    })
+                    .collect();
+                for (ty, tr) in &bounds {
+                    if let Answer::No = s.implements(ty, tr) {
                         overlaps = false;
                         break;
                     }
+                }
+                // Bounds that each may hold can still not hold together: no type is both
+                // `Wet` and `Dry`.
+                if overlaps && unmet(&mut s, &bounds) {
+                    overlaps = false;
                 }
             }
             if !overlaps {
@@ -645,4 +655,71 @@ fn signature_mismatch(
         ));
     }
     None
+}
+
+/// Whether no type meets all of `bounds` that are on one type left open by two impls' overlap
+/// (`item.impl.coherence.1`). The program is whole, so a type meets a bound of a trait without
+/// built-in impls (none of the prelude's well-known ones) only by an impl written for it, or as
+/// a `dyn` type: each impl's type of such a trait, and each trait's `dyn`, is tried against
+/// them all. An impl of one of them for any type at all (`impl<T> Wet for T`)
+/// leaves it open.
+fn unmet(s: &mut Solver, bounds: &[(Ty, TraitRef)]) -> bool {
+    let tree = s.tree;
+    let closed = |t: u32| {
+        let def = &tree.traits[t as usize];
+        def.src != Src::Prelude || Lang::ALL.iter().all(|k| k.name() != def.name)
+    };
+    for (open, _) in bounds {
+        if !matches!(open, Ty::Infer(_)) {
+            continue;
+        }
+        // A type that meets them meets each bound of a trait without built-in impls: the
+        // impls of those traits are what it can be.
+        let on: Vec<u32> = bounds
+            .iter()
+            .filter(|(t, r)| t == open && closed(r.trait_))
+            .map(|(_, r)| r.trait_)
+            .collect();
+        if on.is_empty() {
+            continue;
+        }
+        let mut candidates: Vec<(usize, Ty)> = Vec::new();
+        for &t in &on {
+            for &i in tree.impls.of_trait(t) {
+                let imp = &tree.impls[i as usize];
+                if matches!(imp.self_ty, Ty::Param(..)) {
+                    return false;
+                }
+                candidates.push((imp.generics.params.len(), imp.self_ty.clone()));
+            }
+        }
+        for (t, def) in tree.traits.iter().enumerate() {
+            // Its parameters but `Self`, each left to a variable.
+            let n = def.generics.params.len().saturating_sub(1);
+            let tr = TraitRef {
+                trait_: t as u32,
+                name: def.name.as_str().into(),
+                args: (0..n as u32)
+                    .map(|k| Ty::Param(k, def.generics.params[k as usize + 1].name.as_str().into()))
+                    .collect(),
+            };
+            candidates.push((n, Ty::Dyn(tr, std::sync::Arc::from([]))));
+        }
+        let met = candidates.into_iter().any(|(n, ty)| {
+            let saved = s.table.clone();
+            let args = s.fresh_n(n);
+            let ok = s.unify(open, &ty.subst(&args))
+                && bounds.iter().all(|(t, r)| {
+                    let t = s.deep(t);
+                    let r = r.map(&mut |x| s.deep(x));
+                    s.implements(&t, &r) != Answer::No
+                });
+            s.table = saved;
+            ok
+        });
+        if !met {
+            return true;
+        }
+    }
+    false
 }

@@ -19,3 +19,46 @@ impl Shown for Pin {  //~ E0406
         2
     }
 }
+
+// A type that is both rules two blanket impls together.
+trait Hot {}
+trait Cold {}
+trait Felt {
+    fn felt(&self) -> int;
+}
+
+struct Tepid;
+impl Hot for Tepid {}
+impl Cold for Tepid {}
+
+impl<T: Hot> Felt for T {
+    fn felt(&self) -> int {
+        1
+    }
+}
+
+impl<T: Cold> Felt for T {  //~ E0406
+    fn felt(&self) -> int {
+        2
+    }
+}
+
+// A `dyn` type is one too: `dyn Both` is `Up` and `Down`.
+trait Up {}
+trait Down {}
+trait Both: Up + Down {}
+trait Way {
+    fn way(&self) -> int;
+}
+
+impl<T: Up> Way for T {
+    fn way(&self) -> int {
+        1
+    }
+}
+
+impl<T: Down> Way for T {  //~ E0406
+    fn way(&self) -> int {
+        2
+    }
+}

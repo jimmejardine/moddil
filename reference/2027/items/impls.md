@@ -31,6 +31,8 @@ same parameter and result types (E0409).
 of a trait may not apply to the same type, for any type arguments. This includes the prelude's
 impls ([Prelude](../prelude.md)). An impl applies only where its bounds hold, so one whose bound no
 impl meets for a type does not apply to it: `impl IntoIterator for &Bag` stands beside the
-prelude's `impl<I: Iterator> IntoIterator for I`, as no impl makes `&Bag` an `Iterator`. Each type
+prelude's `impl<I: Iterator> IntoIterator for I`, as no impl makes `&Bag` an `Iterator`. So do
+`impl<T: Wet> Made for T` and `impl<T: Dry> Made for T` when no type is both `Wet` and `Dry`:
+neither an impl's type nor a `dyn` type (a trait's with both as supertraits). Each type
 parameter of an impl is used by the type or by the
 trait's type arguments (E0415), so that the impl's type arguments are known wherever it applies.

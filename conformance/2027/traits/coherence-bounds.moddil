@@ -39,3 +39,42 @@ test "a for loop over a borrowed bag" {
     }
     total  // => 12
 }
+
+// Two blanket impls whose bounds no type meets together: what is `Wet` is not `Dry`.
+trait Wet {}
+trait Dry {}
+trait Made {
+    fn made(&self) -> int;
+}
+
+struct Rain;
+impl Wet for Rain {}
+impl Default for Rain {
+    fn default() -> Rain {
+        Rain
+    }
+}
+
+struct Dust;
+impl Dry for Dust {}
+impl Default for Dust {
+    fn default() -> Dust {
+        Dust
+    }
+}
+
+impl<T: Wet + Default> Made for T {
+    fn made(&self) -> int {
+        1
+    }
+}
+
+impl<T: Dry + Default> Made for T {
+    fn made(&self) -> int {
+        2
+    }
+}
+
+test "each blanket impl applies where its bounds hold" {
+    Rain.made() * 10 + Dust.made()  // => 12
+}

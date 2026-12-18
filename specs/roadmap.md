@@ -345,13 +345,6 @@ tests. Sharing it across processes needs a form of the base that can be stored a
 clone of the base (about 3 ms): sharing its parts instead means the tree's fields are read
 through accessors.
 
-**P105. Two impls on a bare type parameter always overlap** (`crates/sema/src/validate/impls.rs`
-`overlap`; M). Each bound is tried alone against an unbound variable and only a "no" rules an
-overlap out, so `impl<T: Wet + Default> Made for T` and `impl<T: Dry + Default> Made for T` are
-E0406 even when no type is both `Wet` and `Dry` (or, as here, nothing is `Dry`), where
-`item.impl.coherence.1` says an impl applies only where its bounds hold. Either the check
-proves a pair of bounds disjoint or the rule says a blanket impl excludes every other.
-
 **P107. Mutation testing of `sema` and MIR building** (`tools/`, `crates/sema`, `crates/mir`, the
 conformance runner; L, then triage per file): break one rule at a time (a check removed, a
 comparison flipped, a branch taken the other way, as `cargo-mutants` does) and run the
