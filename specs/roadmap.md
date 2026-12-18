@@ -153,8 +153,8 @@ their curves show only what idle workers cost.)
 The LLVM backend lowers from MIR, not from the Cranelift IR
 ([`compiler.md`: Backends](compiler.md#backends)). What a backend must know about Moddil lives
 in the Cranelift lowering today, with copies in the MIR interpreter and the GPU backend; P114
-to P118 move it below the backends first, so that LLVM selects instructions and no more. In
-this order, P115 any time:
+to P118 move it below the backends first, so that LLVM selects instructions and no more, in
+this order:
 
 **P114. A target's description** (`crates/syntax`, `crates/native`, `crates/moddil`, `crates/ffi`;
 M). `moddil build` compiles for the CPU features of the machine it runs on
@@ -163,12 +163,6 @@ fail on an older one. `Target` is `{os, arch, debug}`; the C ABI, the linker and
 library are chosen by the compiler's own `cfg!`. One description (triple, a baseline CPU and its
 features with `native` on request, word size, C ABI, object format, linker) through the build,
 the lowering, linking and `ffi`. Cross builds need P98 too.
-
-**P115. A MIR validator** (`crates/mir`; M), run in tests and by the conformance runner: blocks,
-locals and cleanups in range; a cleanup block reached by unwinding alone; no `Ty::Error`,
-inference variable or opaque type after `revealed`; an error edge exactly when the callee can
-fail; and, on an instance (P116), no `Param` or `Assoc`. The text form shows cleanup blocks
-(`pretty.rs` hides them, so no snapshot covers an unwinding path).
 
 **P116. Instance MIR** (`crates/mir`, then `crates/native`, `crates/interp`, `crates/gpu`; XL, in
 steps, each with the conformance suite's results unchanged). A query gives a program's
@@ -192,6 +186,11 @@ instances, each a body with concrete types, which every runner lowers or runs:
   an error set with a member aligned over 8, an array whose length is not a literal, for which
   the MIR interpreter falls back on sema's count), kept a program and not made a query; the
   vtable header's slots and a wide pointer's words by name;
+- the validator (`moddil_mir::validate`) run on instances (`Phase::Instance`, which nothing
+  builds yet), with what it cannot decide today: whether a `scope` call is isolated (the MIR
+  does not say, so an error edge is not required of one), a call's result against its callee's
+  signature, an `impl Trait` result while `Self` is a parameter; and that unwinding from
+  cleanup code goes on down the chain;
 - vtables, frozen consts and the site tables as bytes and relocations a backend writes out
   (they build Cranelift's `DataDescription` in seven places).
 
