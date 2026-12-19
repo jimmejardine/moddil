@@ -92,9 +92,10 @@ runners; M each)
 unwinding leave frames through exception tables natively and exnref on WASM, so a call's status
 byte is 0 or 2 (failed) alone:
 - it leaves the signatures of functions that cannot fail;
-- a call's `enter`/`leave` runtime calls (the call-site stack a trap reports), now most of what
-  an ordinary call costs, could give way to a stack-limit check and sites found from return
-  addresses.
+- a call's `enter`/`leave` runtime calls, now most of what an ordinary call costs, give way to
+  a depth counted inline in a word of the task's (the runtime called only at the limit, so
+  every runner still traps at the same call, `MAX_DEPTH`), and a trap's call sites are found
+  from return addresses through a table, not kept on a stack as the program runs.
 
 The parallel runtime is P38's stages, with P41's benchmarks as each lands (`runtime.md`).
 
@@ -171,7 +172,8 @@ by name. A cross build needs:
 - not run: the AArch64 baselines (ARMv8.0; `apple-m1` on macOS).
 
 **P116. Instance MIR** (`crates/mir`, then `crates/native`, `crates/interp`, `crates/gpu`; XL, in
-steps, each with the conformance suite's results unchanged). A query gives a program's
+three steps, each with the conformance suite's results unchanged: the collector, the calls and
+the intrinsics; then drop elaboration; then the rest). A query gives a program's
 instances, each a body with concrete types, which every runner lowers or runs:
 - one collector of instances from roots, in a fixed order, in place of the lowering's queue
   (`lower/declare.rs`), the interpreter's (`instances.rs`), the GPU's and `reach.rs`, and of
@@ -203,11 +205,12 @@ instances, each a body with concrete types, which every runner lowers or runs:
 **P117. How LLVM's code unwinds** (`crates/rt`; a decision, then M). The unwinder
 (`rt/src/unwind.rs`) reads Cranelift's call-site records and lands with the `tail` convention's
 payload registers and nothing but the stack and frame pointers restored; LLVM's API gives no
-such records and keeps values in callee-saved registers across an `invoke`. To decide by a
-spike on each OS: `invoke` and `landingpad` with the table read from the object's `.eh_frame`
-and LSDA (one unwinder, which works on a task's stack); a personality function and the
-system's unwinder (funclets with MSVC); or statuses returned in LLVM's code. `throw` and the
-catching shims go behind one interface in the runtime either way.
+such records and keeps values in callee-saved registers across an `invoke`. Decided: LLVM emits
+`invoke` and `landingpad`, and the unwinder's table is read from the object's `.eh_frame` and
+LSDA after code generation, so one unwinder serves both backends and works on a task's stack.
+A spike on each OS comes first, with P43's LLVM: MSVC has no `.eh_frame` (funclets, or statuses
+returned there, are its options). `throw` and the catching shims go behind one interface in the
+runtime.
 
 **P118. Measuring compiled code** (`crates/native/benches`, `tools/ci.py`, `crates/conformance`;
 M). Nothing measures the code a backend makes: `budgets.toml` holds the runtime's primitives.
