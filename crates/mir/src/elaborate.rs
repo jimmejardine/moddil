@@ -26,7 +26,9 @@
 //!   out of it. The type's own destructor does not run on what was taken apart.
 //! - [`Rvalue::Holds`] becomes the flag, or the constant where the answer is known.
 //! - A block nothing reaches any more is emptied, as [`crate::mir_for`] leaves the branch of an
-//!   `if const` not taken.
+//!   `if const` not taken. A block made here follows the block it was made for, so the blocks
+//!   stay in the order control passes through them (a runner takes a jump to an earlier block
+//!   for a loop's).
 //!
 //! Whether a type needs dropping is asked of the caller: of the body's types as written, for
 //! the body every instance shares (a type parameter may need it), or of an instance's own
@@ -743,7 +745,11 @@ impl Pass<'_> {
             }
         }
         let mut prepend: HashMap<usize, Vec<Local>> = HashMap::new();
-        for b in 0..entry.len() {
+        // The block each new block was made for.
+        let made = entry.len();
+        let mut origins: Vec<usize> = Vec::new();
+        for b in 0..made {
+            origins.resize(body.blocks.len() - made, b.saturating_sub(1));
             let Some(mut st) = entry[b].clone() else {
                 // Never reached: emptied.
                 let block = &mut body.blocks[b];
@@ -867,8 +873,11 @@ impl Pass<'_> {
                 block.nodes.insert(i, node);
             }
         }
+        origins.resize(body.blocks.len() - made, made.saturating_sub(1));
         self.set_on_entry(body, preds.first().is_some_and(|&p| p > 1));
+        origins.resize(body.blocks.len() - made, 0);
         unread(body, first);
+        lay_out(body, &origins);
     }
 
     /// Each flag set to what its place holds on entry, before anything else runs: in the entry
@@ -1111,6 +1120,43 @@ fn unread(body: &mut Body, first: usize) {
                 block.nodes.remove(k);
             }
         }
+    }
+}
+
+/// Puts each block made (the last `origins.len()`, each for the block `origins` names) after
+/// the block it was made for, in the order made: a body's blocks stay in the order control
+/// passes through them, so a jump to an earlier block is still a loop's.
+fn lay_out(body: &mut Body, origins: &[usize]) {
+    if origins.is_empty() {
+        return;
+    }
+    let made = body.blocks.len() - origins.len();
+    let mut after: Vec<Vec<usize>> = vec![Vec::new(); made];
+    for (i, &origin) in origins.iter().enumerate() {
+        after[origin].push(made + i);
+    }
+    let order: Vec<usize> = (0..made)
+        .flat_map(|b| std::iter::once(b).chain(after[b].iter().copied()))
+        .collect();
+    let mut now = vec![BlockId(0); body.blocks.len()];
+    for (to, &from) in order.iter().enumerate() {
+        now[from] = BlockId(to as u32);
+    }
+    let mut blocks: Vec<Option<BasicBlock>> = std::mem::take(&mut body.blocks)
+        .into_iter()
+        .map(Some)
+        .collect();
+    body.blocks = order
+        .iter()
+        .map(|&from| blocks[from].take().expect("each once"))
+        .collect();
+    for block in &mut body.blocks {
+        for s in block.terminator.successors_mut() {
+            *s = now[s.index()];
+        }
+    }
+    for c in &mut body.cleanups {
+        *c = now[c.index()];
     }
 }
 

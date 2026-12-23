@@ -122,7 +122,9 @@ runs it, so that no runner keeps track of what was moved:
   value moved in one branch of an `if`, or in a loop.
 - `Holds` (an `errdefer` asking whether a linear local is still there) becomes the flag, or
   the constant.
-- A block nothing reaches any more is emptied.
+- A block nothing reaches any more is emptied, and a block the pass makes follows the block
+  it was made for: the blocks stay in the order control passes through them, which Cranelift's
+  lowering reads a loop's back-edge from.
 
 Whether a type needs dropping is asked of the caller. `mir_for` asks of the types as written,
 so its one body serves every instance (a type parameter may need dropping): the interpreter
