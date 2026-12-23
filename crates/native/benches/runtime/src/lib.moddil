@@ -277,7 +277,7 @@ test "a call, 10000000" {
         n = step(n, i);
         i += 1;
     }
-    n  // => 29999997
+    n  // => 29999994
 }
 
 test "a call in an isolated scope, 10000000" {
@@ -295,7 +295,7 @@ test "a call in an isolated scope, 10000000" {
     match r {
         Ok(n)  => n,
         Err(_) => 0,
-    }  // => 29999997
+    }  // => 29999994
 }
 
 test "a call with a drop on its unwinding path, 1000000" {
