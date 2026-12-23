@@ -144,10 +144,9 @@ their curves show only what idle workers cost.)
 ([`examples/hashiverse.md`](examples/hashiverse.md); XL).
 
 The LLVM backend lowers from MIR, not from the Cranelift IR
-([`compiler.md`: Backends](compiler.md#backends)). What a backend must know about Moddil lives
-in the Cranelift lowering today, with copies in the MIR interpreter and the GPU backend; P116
-to P118 move it below the backends first, so that LLVM selects instructions and no more, in
-this order:
+([`compiler.md`: Backends](compiler.md#backends)). What a backend must know about Moddil is
+in `crates/mir` (an instance's body, its calls, drops, glue and data); P112 and P116 to P118
+are what is left of it before LLVM selects instructions and no more:
 
 **P120. Building for another target** (`crates/moddil`, `crates/ffi`, `crates/native`,
 `crates/project`; L; [`targets.md`](targets.md)). A build takes a target's description
@@ -163,46 +162,38 @@ by name. A cross build needs:
   name gives the host's glibc or musl today);
 - not run: the AArch64 baselines (ARMv8.0; `apple-m1` on macOS).
 
-**P116. Instance MIR** (`crates/mir`, then `crates/native`, `crates/interp`, `crates/gpu`; XL, in
-steps, each with the conformance suite's results unchanged). The collector
-(`moddil_mir::collect`), a call's resolution (`Mono`, `Call`), the intrinsics' enum, drop
-elaboration (`Mono::elaborated`) and drop and rebias glue as bodies (`Code`, `Mono::code`) are
-built. A query gives a program's instances, each a body with concrete types, which every runner
-lowers or runs:
-- the lowering taking the collected list, with a debug check that it declares nothing
-  outside it. The collector does not reach: the prelude's helpers the lowering finds by name
-  (`String::from_str` and what it calls, the allocator's `__heap_alloc`, `__alloc_by`,
-  `__free_by` and the rest, `__rc_claim`; the GPU's `Pixel::word`, `WideInt`), which want a key;
-  the rebias glue and claims of what a runtime operation moves to a task (captures, received
-  values, a join's result); some error types' drop glue asked for with no `needs_drop`; a
-  dependency's tests. And it reaches much the lowering never declares (calls lowered inline).
-  The GPU backend keeps its own walk, whose key has a slice's capacity;
-- a `Code` for vtable thunks, task trampolines, C wrappers and `c_drop` wrappers, which are
-  written by hand and unnamed;
-- an instance's body written in its own types (`Mono::elaborated` keeps the item's type
-  parameters) and kept, not built on each use;
+**P116. Instance MIR, what is left** (`crates/mir`, `crates/native`, `crates/gpu`; L). A runner
+lowers an instance's body in its own types (`Mono::code`), with its calls resolved, its drops
+elaborated, glue as bodies, `select` a terminator and data as bytes (`moddil_layout::Data`). A
+second lowering would still work out for itself:
+- what to compile: the lowering finds instances as it lowers, not from the collector's list
+  (with a debug check that it declares nothing outside it). The collector does not hold the
+  prelude's helpers (`moddil_mir::Helper` keys them; `String::from_str` and what it calls, the
+  allocator's, `__rc_claim`), the rebias glue and claims of what a runtime operation moves to a
+  task (captures, received values, a join's result), some error types' drop glue asked for
+  with no `needs_drop`, or a dependency's tests; and it reaches much the lowering never
+  declares (calls lowered inline). The GPU backend keeps its own walk, whose key has a
+  slice's capacity;
+- vtable thunks (an anonymous impl's method, `DataRef::AnonThunk`), task trampolines, C
+  wrappers and `c_drop` wrappers, written in Cranelift IR by hand and unnamed: a `Code` each;
+- frozen consts, static slots, the site tables and the unwind table, which are `Data` but
+  built in `crates/native`;
+- whether a body can trap, suspend or unwind (`Body::can_fail` and `address_taken` are
+  there), and which locals are vectors (`vector_locals`);
+- a variable's location for debug info (a body has its scopes and each local's span; the
+  DWARF writer emits lines only);
+- layouts as a table a body, not a lookup by type on each use; a type too large as a
+  diagnostic before lowering, not a runner's refusal;
 - the validator's `DropInit` following a part dropped and assigned again, a move out of an
   array's element, and unwinding out of a part's drop; when the destructor of one part
   unwinds, the parts after it are not dropped;
 - `__rebias` and `Buf::__free`, which only glue calls, are `unreachable!` in the MIR
   interpreter: a mod with the `runtime` capability naming one should be refused or run; drop
   glue for a slice behind a wide pointer, which the lowering refuses;
-- `select` as a terminator with its arms (the builder says what `__select` does to its
-  operands; its arms are still found by tracing temporaries), and a body's error set on the
-  body;
-- a body's facts: whether it can fail, trap, suspend or unwind, and its locals whose address
-  is taken; a tree of scopes and each local's span, for debug info with variables;
-- layouts for every type a body has (`moddil-layout` refuses some: an unsized or generic type,
-  an error set with a member aligned over 8, an array whose length is not a literal, for which
-  the MIR interpreter falls back on sema's count), kept a program and not made a query; the
-  vtable header's slots and a wide pointer's words by name;
-- the validator (`moddil_mir::validate`) run on instances (`Phase::Instance`, which nothing
-  builds yet), with what it cannot decide today: whether a `scope` call is isolated (the MIR
-  does not say, so an error edge is not required of one), a call's result against its callee's
-  signature, an `impl Trait` result while `Self` is a parameter; and that unwinding from
-  cleanup code goes on down the chain;
-- vtables, frozen consts and the site tables as bytes and relocations a backend writes out
-  (they build Cranelift's `DataDescription` in seven places).
+- an error set's member aligned to 16 is read at an address that is 8 past a multiple of 16
+  through loads marked aligned: not run on AArch64;
+- matching an error set with `Member { field, .. }` as the first arm warns W0201 "no value
+  reaches this arm" of that arm (`crates/sema`).
 
 **P117. How LLVM's code unwinds** (`crates/rt`; a decision, then M). The unwinder
 (`rt/src/unwind.rs`) reads Cranelift's call-site records and lands with the `tail` convention's
