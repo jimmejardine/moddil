@@ -164,19 +164,30 @@ by name. A cross build needs:
 - not run: the AArch64 baselines (ARMv8.0; `apple-m1` on macOS).
 
 **P116. Instance MIR** (`crates/mir`, then `crates/native`, `crates/interp`, `crates/gpu`; XL, in
-two steps more, each with the conformance suite's results unchanged: drop elaboration; then the
-rest). The collector (`moddil_mir::collect`), a call's resolution (`Mono`, `Call`) and the
-intrinsics' enum are built. A query gives a program's instances, each a body with concrete
-types, which every runner lowers or runs:
+steps, each with the conformance suite's results unchanged: drop glue next; then the rest).
+The collector (`moddil_mir::collect`), a call's resolution (`Mono`, `Call`), the intrinsics'
+enum and drop elaboration (`Mono::elaborated`: a drop is unconditional or behind a flag that is
+a local) are built. A query gives a program's instances, each a body with concrete types, which
+every runner lowers or runs:
 - the lowering taking the collected list (it finds instances as it lowers, since drop glue,
   vtables, trampolines and the prelude's helpers are reached while lowering; the GPU backend
   keeps its own walk, whose key has a slice's capacity); symbol names for glue, thunks,
   trampolines and C wrappers; the prelude's helpers a backend finds by name (`__free_by`,
   `__alloc_by`, `__rc_claim`, `String::as_str`, `Pixel::word`, `WideInt`) by a key;
-- drop elaboration (`mir.md`): drop flags as locals and drop glue as bodies, in place of
-  `lower/body/drop.rs` and the interpreter's `Value::Empty`;
-- `select` as a terminator with its arms, and a body's error set on the body: the lowering
-  finds both by tracing temporaries;
+- drop glue as bodies: what dropping a value of a type does is MIR a type, an instance the
+  collector reaches and names, which the compiled backends lower in place of
+  `lower/body/drop.rs`'s glue written by hand (an instance's key is an item and its type
+  arguments today, and the MIR has no operation for a `Buf`'s elements and memory, a vtable's
+  glue, size and alignment, or a handle's destructor); the MIR interpreter keeps its walk of a
+  value, which is flat where frames would meet the depth limit;
+- an instance's elaborated body kept, not built on each use; the validator's `DropInit`
+  following a part dropped and assigned again, a move out of an array's element, and unwinding
+  out of a part's drop; when the destructor of one part unwinds, the parts after it are not
+  dropped; the MIR interpreter ends the run on a trap in a destructor inside an isolated
+  scope, where compiled code gives the scope `Trapped`;
+- `select` as a terminator with its arms (the builder says what `__select` does to its
+  operands; its arms are still found by tracing temporaries), and a body's error set on the
+  body;
 - a body's facts: whether it can fail, trap, suspend or unwind, and its locals whose address
   is taken; a tree of scopes and each local's span, for debug info with variables;
 - layouts for every type a body has (`moddil-layout` refuses some: an unsized or generic type,
