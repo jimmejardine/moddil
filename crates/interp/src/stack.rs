@@ -329,11 +329,6 @@ impl<'a> Stack<'a> {
         &body.blocks[frame.block].terminator
     }
 
-    /// Whether the running task is running a destructor, where a trap always ends the run.
-    pub(crate) fn in_drop(&self) -> bool {
-        self.frames().iter().any(|f| matches!(f.ret, Ret::Drop))
-    }
-
     /// Starts unwinding the top frame from where it is (`task.cancel.1`): at its terminator, or
     /// at the statement it has just run; it goes on in the cleanup block for that point.
     pub(crate) fn unwind_top(&mut self, at_terminator: bool) {

@@ -790,10 +790,11 @@ impl Machine<'_> {
 
     /// A trap: in an isolated scope (and not while unwinding), it fails the scope with
     /// `Trapped`, cancelling it, and the task unwinds from where it trapped (at its terminator,
-    /// or at the statement it has just run); otherwise it ends the run.
+    /// or at the statement it has just run), out of a destructor too; otherwise it ends the
+    /// run.
     pub(super) fn isolate(&mut self, t: Trap, at_terminator: bool) -> Option<Stop> {
         let me = self.stack.current();
-        if self.sched.unwinding(me) || self.stack.in_drop() {
+        if self.sched.unwinding(me) {
             return Some(Stop::Trap(t));
         }
         let Some(s) = self.sched.isolating(me) else {
@@ -805,11 +806,12 @@ impl Machine<'_> {
         None
     }
 
-    /// The end of a frame's cleanup: its caller goes on unwinding from the call; a task's
+    /// The end of a frame's cleanup: its caller goes on unwinding from the call, or from the
+    /// drop whose destructor it was (what that drop had left to run is not run); a task's
     /// closure has unwound, and the task ends, cancelled.
     pub(super) fn resume(&mut self) -> Option<Stop> {
         match self.stack.pop() {
-            Ret::To(..) | Ret::Buf(..) => {
+            Ret::To(..) | Ret::Buf(..) | Ret::Drop => {
                 self.stack.unwind_top(true);
                 None
             }
@@ -817,7 +819,7 @@ impl Machine<'_> {
                 self.sched.end(self.stack.current(), Outcome::Cancelled);
                 self.switch_next()
             }
-            Ret::Drop | Ret::Top | Ret::Callback => unreachable!("only a task unwinds"),
+            Ret::Top | Ret::Callback => unreachable!("only a task unwinds"),
         }
     }
 
