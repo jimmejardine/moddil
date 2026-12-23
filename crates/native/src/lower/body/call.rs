@@ -102,7 +102,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 }
             }
         }
-        self.set_init(dest);
+        self.written(dest);
         let b = self.block(target.index())?;
         self.b.ins().jump(b, &[]);
         Ok(())
@@ -380,7 +380,6 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 self.b.ins().brif(results[0], failed, &[], ok, &[]);
                 self.b.switch_to_block(failed);
                 self.read_error(buf, &p)?;
-                self.set_init(&p);
                 let e = self.block(edge.index())?;
                 self.b.ins().jump(e, &[]);
             }

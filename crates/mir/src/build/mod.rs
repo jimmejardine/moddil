@@ -95,17 +95,34 @@ fn moddil_mir_local(ty: Ty) -> crate::LocalDecl {
     crate::LocalDecl { ty, name: None }
 }
 
-/// The MIR of `owner` as compiled for `target` (`comptime.target.1`): each `if const` on the
-/// target decided, its branch not taken left out (its blocks emptied, never reached). [`mir`]
-/// keeps both, so both are checked; every backend runs this.
+/// The MIR of `owner` as a runner takes it, compiled for `target` (`comptime.target.1`): each
+/// `if const` on the target decided, its branch not taken left out (its blocks emptied, never
+/// reached), and its drops elaborated ([`crate::elaborate`]) for whatever its type parameters
+/// are, so one body serves every instance. [`mir`] keeps both branches, so both are checked.
 #[salsa::tracked(returns(ref))]
 pub fn mir_for<'db>(
     db: &'db dyn Db,
     owner: Owner<'db>,
     target: moddil_syntax::target::Target,
 ) -> Option<Body> {
+    let items = moddil_sema::item_tree(db, owner.program(db));
+    let mut solver = Solver::new(items, &[]);
+    runnable(db, owner, target, &mut |t| solver.needs_drop(t))
+}
+
+/// [`mir`] of `owner` made what a runner takes: its `if const` conditions decided for
+/// `target`, and its drops elaborated, `needs_drop` saying which of its types may need
+/// dropping (as written, or as an instance has them).
+pub(crate) fn runnable<'db>(
+    db: &'db dyn Db,
+    owner: Owner<'db>,
+    target: moddil_syntax::target::Target,
+    needs_drop: &mut dyn FnMut(&Ty) -> bool,
+) -> Option<Body> {
     let mut body = mir(db, owner).clone()?;
     decide_targets(&mut body, &target);
+    let items = moddil_sema::item_tree(db, owner.program(db));
+    crate::elaborate::elaborate(items, &mut body, needs_drop);
     crate::validate::debug_validate(db, owner.program(db), &body, crate::Phase::ForTarget);
     Some(body)
 }
@@ -168,7 +185,11 @@ pub fn mir_of_sound_body<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Body
     if errors {
         return None;
     }
-    build(db, owner)
+    let mut body = build(db, owner)?;
+    let items = moddil_sema::item_tree(db, file);
+    let mut solver = Solver::new(items, &[]);
+    crate::elaborate::elaborate(items, &mut body, &mut |t| solver.needs_drop(t));
+    Some(body)
 }
 
 fn build<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Body> {

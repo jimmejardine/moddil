@@ -20,6 +20,11 @@ fn defers(a: int) -> int { defer { let k = add(a, 1); } a }
 fn id<T>(x: T) -> T { x }
 fn word() -> &str { \"hi\" }
 fn wide() -> int { if const target.arch == Arch::Wasm32 { 4 } else { 8 } }
+struct G { n: int }
+impl Drop for G { fn drop(self) {} }
+fn sink(g: G) {}
+fn maybe(g: G, c: bool) { if c { sink(g); } }
+fn kept(g: G) -> int { g.n }
 ";
 
 /// The program of [`TEXT`], and its function `name`.
@@ -374,6 +379,98 @@ fn an_instance_has_no_type_parameter() {
         });
     });
     assert_eq!(rules, [Rule::Concrete]);
+}
+
+/// The flag of `body`'s first argument.
+fn flag(body: &Body) -> Local {
+    let (flag, place) = body.flags.first().expect("a drop flag");
+    assert_eq!(*place, Place::local(Local(1)));
+    *flag
+}
+
+#[test]
+fn a_drop_flag_is_a_bool_local_assigned_constants() {
+    // `maybe` moves its argument on one path: its drop is by a flag. `kept` never does.
+    assert_eq!(broken("maybe", Phase::ForTarget, |b| _ = flag(b)), []);
+    assert_eq!(
+        broken("kept", Phase::ForTarget, |b| assert!(b.flags.is_empty())),
+        []
+    );
+    let rules = broken("maybe", Phase::ForTarget, |b| {
+        let held = Rvalue::Holds(Place::local(Local(1)));
+        push(b, Statement::Assign(Place::local(Local(2)), held));
+    });
+    assert_eq!(rules, [Rule::DropFlag]);
+    let rules = broken("maybe", Phase::ForTarget, |b| {
+        let copy = Rvalue::Use(Operand::Copy(Place::local(Local(2))));
+        let f = flag(b);
+        push(b, Statement::Assign(Place::local(f), copy));
+    });
+    assert_eq!(rules, [Rule::DropFlag]);
+    // An argument is no flag, nor is an `int`, nor a local that is another's flag already.
+    for bad in [Local(2), Local(1)] {
+        let rules = broken("maybe", Phase::ForTarget, |b| b.flags[0].0 = bad);
+        assert_eq!(rules, [Rule::DropFlag], "{bad:?}");
+    }
+    let rules = broken("maybe", Phase::ForTarget, |b| {
+        let again = b.flags[0].clone();
+        b.flags.push(again);
+    });
+    assert_eq!(rules, [Rule::DropFlag]);
+}
+
+#[test]
+fn a_drop_runs_only_where_its_place_holds_a_value() {
+    // The flag left set where the value is moved away: the drop behind it may run on nothing.
+    let rules = broken("maybe", Phase::ForTarget, |b| {
+        let f = flag(b);
+        let mut cleared = 0;
+        for block in &mut b.blocks {
+            for s in &mut block.statements {
+                if let Statement::Assign(p, r) = s
+                    && p.local == f
+                    && *r == Rvalue::Use(Operand::Const(Const::Bool(false)))
+                {
+                    *r = Rvalue::Use(Operand::Const(Const::Bool(true)));
+                    cleared += 1;
+                }
+            }
+        }
+        assert!(cleared > 0, "the flag is cleared where the value is moved");
+    });
+    assert_eq!(rules, [Rule::DropInit]);
+    // The drop not behind its flag.
+    let rules = broken("maybe", Phase::ForTarget, |b| {
+        let f = flag(b);
+        let mut tested = 0;
+        for block in &mut b.blocks {
+            if let Terminator::SwitchBool { cond, then, .. } = &block.terminator
+                && *cond == Operand::Copy(Place::local(f))
+            {
+                block.terminator = Terminator::Goto(*then);
+                tested += 1;
+            }
+        }
+        assert!(tested > 0, "the drop is behind its flag");
+    });
+    assert_eq!(rules, [Rule::DropInit]);
+    // A value dropped twice.
+    let rules = broken("kept", Phase::ForTarget, |b| {
+        let at = (b.blocks.iter())
+            .position(|block| matches!(block.terminator, Terminator::Drop { .. }) && !block.cleanup)
+            .expect("a drop");
+        let mut again = b.blocks[at].clone();
+        again.statements.clear();
+        again.spans.clear();
+        again.nodes.clear();
+        b.blocks.push(again);
+        let second = BlockId(b.blocks.len() as u32 - 1);
+        let Terminator::Drop { target, .. } = &mut b.blocks[at].terminator else {
+            unreachable!("a drop")
+        };
+        *target = second;
+    });
+    assert_eq!(rules, [Rule::DropInit]);
 }
 
 /// A violation says where it is, and the report names the body.

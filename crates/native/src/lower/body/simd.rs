@@ -15,7 +15,7 @@ use moddil_rt::RtFn;
 use moddil_sema::{Num, Ty};
 use moddil_syntax::TextRange;
 
-use super::{Lower, PlaceRef, Val, rvalue_operands};
+use super::{Lower, PlaceRef, Val};
 use crate::backend::Target;
 use crate::lower::abi::{clif_type, is_float, signed};
 
@@ -224,14 +224,13 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                         if !matches!(r, Rvalue::Use(_)) {
                             bad.insert(p.local.index());
                         }
-                        rvalue_operands(r, &mut |o| operand(o, &mut bad));
+                        r.each_operand(&mut |o| operand(o, &mut bad));
                         match r {
                             Rvalue::Discriminant(q)
                             | Rvalue::ErrorIs(q, _)
                             | Rvalue::Ref(_, q)
                             | Rvalue::InBounds(_, q)
                             | Rvalue::Len(q)
-                            | Rvalue::Holds(q)
                             | Rvalue::SpanOk(_, _, q) => {
                                 bad.insert(q.local.index());
                             }

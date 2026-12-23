@@ -253,7 +253,7 @@ impl Body {
 /// ```
 ///
 /// Cleanup blocks, which only unwinding reaches, are marked, and so are the locals only they
-/// use. Where unwinding from a statement begins is said by a `// unwind -> bb7` line before the
+/// use, and the drop flags. Where unwinding from a statement begins is said by a `// unwind -> bb7` line before the
 /// first statement it holds for, down to the next such line or the end of the block; a block
 /// with none before a statement unwinds from there to the body's last cleanup block (node 0's,
 /// which resumes in the caller). The target named is the first block of the chain that does
@@ -274,7 +274,11 @@ impl fmt::Debug for Body {
             }
         }
         for (i, local) in self.locals.iter().enumerate().skip(self.arg_count + 1) {
+            let flag = (self.flags.iter()).find(|(l, _)| l.index() == i);
             let note = match (self.cleanup_locals.contains(&i), &local.name) {
+                (false, None) if flag.is_some() => {
+                    format!(" // drop flag of {:?}", flag.expect("one").1)
+                }
                 (false, None) => String::new(),
                 (false, Some(n)) => format!(" // {n}"),
                 (true, None) => " // in cleanup".to_string(),

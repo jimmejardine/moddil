@@ -1,0 +1,311 @@
+---
+source: crates/mir/src/tests.rs
+expression: "dump_for(\"struct G { n: int }\\n\\\n         impl Drop for G { fn drop(self) {} }\\n\\\n         struct Pair { a: G, b: G }\\n\\\n         fn sink(g: G) {}\\n\\\n         fn always(g: G) { sink(g); }\\n\\\n         fn never(g: G) -> int { g.n }\\n\\\n         fn maybe(g: G, c: bool) { if c { sink(g); } }\\n\\\n         fn part(p: Pair, c: bool) { if c { sink(p.a); } }\\n\\\n         fn any<T>(x: T, c: bool) -> Option<T> { if c { Some(x) } else { None } }\",\nSome(moddil_syntax::target::Target::host()))"
+---
+fn sink(_1: G) -> () {
+    // _1: g
+
+    bb0: {
+        // unwind -> bb3
+        _0 = const ();
+        // unwind -> bb2
+        drop(_1) -> bb1;
+    }
+
+    bb1: {
+        StorageDead(_1);
+        return;
+    }
+
+    bb2 (cleanup): {
+        resume;
+    }
+
+    bb3 (cleanup): {
+        drop(_1) -> bb4;
+    }
+
+    bb4 (cleanup): { goto -> bb2; }
+}
+
+fn always(_1: G) -> () {
+    // _1: g
+    let _2: ();
+
+    bb0: {
+        _2 = sink(move _1) -> bb1 @ 119..126;
+    }
+
+    bb1: {
+        _0 = const ();
+        goto -> bb2;
+    }
+
+    bb2: {
+        StorageDead(_1);
+        return;
+    }
+
+    bb3 (cleanup): {
+        resume;
+    }
+
+    bb4 (cleanup): {
+        unreachable;
+    }
+
+    bb5 (cleanup): {
+        unreachable;
+    }
+}
+
+fn never(_1: G) -> int {
+    // _1: g
+
+    bb0: {
+        // unwind -> bb3
+        _0 = _1.0;
+        // unwind -> bb2
+        drop(_1) -> bb1;
+    }
+
+    bb1: {
+        StorageDead(_1);
+        return;
+    }
+
+    bb2 (cleanup): {
+        resume;
+    }
+
+    bb3 (cleanup): {
+        drop(_1) -> bb4;
+    }
+
+    bb4 (cleanup): { goto -> bb2; }
+}
+
+fn maybe(_1: G, _2: bool) -> () {
+    // _1: g
+    // _2: c
+    let _3: ();
+    let _4: bool; // drop flag of _1
+
+    bb0: {
+        // unwind -> bb6
+        _4 = const true;
+        _0 = const ();
+        switch(_2) -> [true: bb1, false: bb2];
+    }
+
+    bb1: {
+        _4 = const false;
+        _3 = sink(move _1) -> bb3 @ 193..200;
+    }
+
+    bb2: {
+        // unwind -> bb6
+        StorageDead(_2);
+        switch(_4) -> [true: bb9, false: bb4];
+    }
+
+    bb3: {
+        _0 = const ();
+        goto -> bb2;
+    }
+
+    bb4: {
+        StorageDead(_1);
+        return;
+    }
+
+    bb5 (cleanup): {
+        resume;
+    }
+
+    bb6 (cleanup): {
+        switch(_4) -> [true: bb10, false: bb7];
+    }
+
+    bb7 (cleanup): { goto -> bb5; }
+
+    bb8 (cleanup): {
+        unreachable;
+    }
+
+    bb9: {
+        drop(_1) -> bb4;
+    }
+
+    bb10 (cleanup): {
+        drop(_1) -> bb7;
+    }
+}
+
+fn part(_1: Pair, _2: bool) -> () {
+    // _1: p
+    // _2: c
+    let _3: ();
+    let _4: bool; // drop flag of _1
+    let _5: bool; // drop flag of _1.0
+
+    bb0: {
+        // unwind -> bb6
+        _4 = const true;
+        _5 = const true;
+        _0 = const ();
+        switch(_2) -> [true: bb1, false: bb2];
+    }
+
+    bb1: {
+        // unwind -> bb6
+        _5 = const false;
+        _3 = sink(move _1.0) -> bb3 @ 241..250;
+    }
+
+    bb2: {
+        // unwind -> bb6
+        StorageDead(_2);
+        _4 = const false;
+        drop(_1.1) -> bb9;
+    }
+
+    bb3: {
+        // unwind -> bb6
+        _0 = const ();
+        goto -> bb2;
+    }
+
+    bb4: {
+        StorageDead(_1);
+        return;
+    }
+
+    bb5 (cleanup): {
+        resume;
+    }
+
+    bb6 (cleanup): {
+        switch(_4) -> [true: bb13, false: bb12];
+    }
+
+    bb7 (cleanup): { goto -> bb5; }
+
+    bb8 (cleanup): {
+        unreachable;
+    }
+
+    bb9: {
+        // unwind -> bb6
+        switch(_5) -> [true: bb11, false: bb10];
+    }
+
+    bb10: {
+        // unwind -> bb6
+        _5 = const false;
+        goto -> bb4;
+    }
+
+    bb11: {
+        // unwind -> bb6
+        _5 = const false;
+        drop(_1.0) -> bb10;
+    }
+
+    bb12 (cleanup): { goto -> bb7; }
+
+    bb13 (cleanup): {
+        drop(_1.1) -> bb14;
+    }
+
+    bb14 (cleanup): {
+        switch(_5) -> [true: bb15, false: bb12];
+    }
+
+    bb15 (cleanup): {
+        drop(_1.0) -> bb12;
+    }
+}
+
+fn any(_1: T, _2: bool) -> Option<T> {
+    // _1: x
+    // _2: c
+    let _3: bool; // drop flag of _1
+
+    bb0: {
+        // unwind -> bb6
+        _3 = const true;
+        switch(_2) -> [true: bb1, false: bb3];
+    }
+
+    bb1: {
+        _3 = const false;
+        _0 = Some(move _1);
+        goto -> bb2;
+    }
+
+    bb2: {
+        // unwind -> bb6
+        StorageDead(_2);
+        switch(_3) -> [true: bb9, false: bb4];
+    }
+
+    bb3: {
+        // unwind -> bb6
+        _0 = None();
+        goto -> bb2;
+    }
+
+    bb4: {
+        StorageDead(_1);
+        return;
+    }
+
+    bb5 (cleanup): {
+        resume;
+    }
+
+    bb6 (cleanup): {
+        switch(_3) -> [true: bb10, false: bb7];
+    }
+
+    bb7 (cleanup): { goto -> bb5; }
+
+    bb8 (cleanup): {
+        unreachable;
+    }
+
+    bb9: {
+        drop(_1) -> bb4;
+    }
+
+    bb10 (cleanup): {
+        drop(_1) -> bb7;
+    }
+}
+
+fn <G as Drop>::drop(_1: G) -> () {
+    // _1: self
+
+    bb0: {
+        // unwind -> bb3
+        _0 = const ();
+        // unwind -> bb2
+        drop_fields(_1) -> bb1;
+    }
+
+    bb1: {
+        StorageDead(_1);
+        return;
+    }
+
+    bb2 (cleanup): {
+        resume;
+    }
+
+    bb3 (cleanup): {
+        drop_fields(_1) -> bb4;
+    }
+
+    bb4 (cleanup): { goto -> bb2; }
+}

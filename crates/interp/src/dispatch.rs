@@ -72,13 +72,8 @@ impl<'a> Dispatch<'a> {
                 let (v, t) = *o;
                 self.glue(v, &t, own, out);
             }
-            // Not one taken apart, whose parts were moved out (a `linear struct`'s, by its own
-            // methods: `lin.abandon.1`): its fields are what is left.
             (v @ Value::Adt { .. }, Ty::Adt(a, ..))
-                if own
-                    && self.items().destructor_trait(*a).is_some()
-                    && !matches!(&v, Value::Adt { fields, .. }
-                        if fields.iter().any(|f| matches!(f, Value::Empty))) =>
+                if own && self.items().destructor_trait(*a).is_some() =>
             {
                 let (f, args) = self.destructor(ty);
                 out.push((f, args, v));

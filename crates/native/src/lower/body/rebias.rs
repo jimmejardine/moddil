@@ -91,6 +91,7 @@ impl<M: Target> Compiler<'_, M> {
             cleanup_locals: 0..0,
             late: Vec::new(),
             escape: None,
+            flags: Vec::new(),
         };
         let params = [Ty::reference(true, Ty::Unit)];
         let mut ctx = self.module.make_context();

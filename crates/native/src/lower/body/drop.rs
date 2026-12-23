@@ -1,18 +1,16 @@
-//! Drops: the drop flags, a `Drop` of a place by them, and drop glue (a type's `Drop` impl,
-//! then its fields).
+//! Drops: a `Drop` of a place, which the MIR says holds a value (`moddil_mir`'s drop
+//! elaboration), and drop glue (a type's `Drop` impl, then its fields).
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::FuncId;
-use moddil_mir::{
-    Body, FnKind, Intrinsic, Local, LocalDecl, Operand, Place, Statement, Terminator,
-};
+use moddil_mir::{Body, FnKind, Intrinsic, LocalDecl, Place};
 use moddil_sema::{Solver, Src, Ty};
 
 use super::buf::Heap;
 use super::call::Run;
-use super::{Loc, Lower, PlaceRef, rvalue_operands};
+use super::{Loc, Lower, PlaceRef};
 use crate::backend::{Returns, Target};
 use crate::lower::abi::entry_block;
 use crate::lower::{Compiler, ERROR_VALUE};
@@ -55,6 +53,7 @@ impl<M: Target> Compiler<'_, M> {
             cleanup_locals: 0..0,
             late: Vec::new(),
             escape: None,
+            flags: Vec::new(),
         };
         let params = [Ty::reference(true, Ty::Unit)];
         let mut ctx = self.module.make_context();
@@ -82,68 +81,9 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         Solver::new(self.c.items, &[]).needs_drop(ty)
     }
 
-    /// The drop flags: one for each local whose type needs dropping, and one for each part of a
-    /// local that is moved out of. A local's starts set if it is an argument; a part's starts
-    /// set, as only its local's says whether there is anything there.
-    pub(super) fn drop_flags(&mut self) {
-        let mut moved: Vec<Place> = Vec::new();
-        let mut note = |o: &Operand| {
-            if let Operand::Move(p) = o
-                && !p.is_indirect()
-                && !p.projection.is_empty()
-                && !moved.contains(p)
-            {
-                moved.push(p.clone());
-            }
-        };
-        for bb in &self.body.blocks {
-            for st in &bb.statements {
-                match st {
-                    Statement::Assign(_, r) => rvalue_operands(r, &mut note),
-                    Statement::Observe { value, .. } => note(value),
-                    Statement::Assert { cond, .. } => note(cond),
-                    _ => {}
-                }
-            }
-            match &bb.terminator {
-                Terminator::Call { args, .. } => args.iter().for_each(&mut note),
-                Terminator::SwitchBool { cond, .. } => note(cond),
-                _ => {}
-            }
-        }
-        for i in 0..self.tys.len() {
-            if self.needs_drop(&self.tys[i].clone()) {
-                let set = (1..=self.body.arg_count).contains(&i);
-                let v = self.b.declare_var(types::I8);
-                let x = self.b.ins().iconst(types::I8, i64::from(set));
-                self.b.def_var(v, x);
-                self.flags.insert(Place::local(Local(i as u32)), v);
-            }
-        }
-        for p in moved {
-            if !self.flags.contains_key(&Place::local(p.local)) {
-                continue;
-            }
-            let v = self.b.declare_var(types::I8);
-            let x = self.b.ins().iconst(types::I8, 1);
-            self.b.def_var(v, x);
-            self.flags.insert(p, v);
-        }
-    }
-
-    pub(super) fn set_flag(&mut self, p: &Place, to: bool) {
-        if let Some(&v) = self.flags.get(p) {
-            let x = self.b.ins().iconst(types::I8, i64::from(to));
-            self.b.def_var(v, x);
-        }
-    }
-
-    /// After `place` is assigned: it, and each part of it, holds a value.
-    pub(super) fn set_init(&mut self, place: &Place) {
-        if place.is_indirect() {
-            return;
-        }
-        // A `Simd` in vector variables written through its slot: read back (`addr_of`).
+    /// After `place` is assigned. A `Simd` in vector variables written through its slot is
+    /// read back (`addr_of`).
+    pub(super) fn written(&mut self, place: &Place) {
         let i = place.local.index();
         if place.projection.is_empty() && self.through_slot.borrow_mut().remove(&i) {
             let Loc::Vecs { slot, .. } = &self.locs[i] else {
@@ -152,141 +92,21 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             let slot = *slot;
             self.vecs_from(i, slot);
         }
-        let parts: Vec<Place> = self
-            .flags
-            .keys()
-            .filter(|p| p.local == place.local && p.projection.starts_with(&place.projection))
-            .cloned()
-            .collect();
-        for p in parts {
-            self.set_flag(&p, true);
-        }
     }
 
-    /// A `Drop` of `place`: what of it is still there, by its flags; only its fields if
-    /// `glue_only`.
+    /// A `Drop` of `place`, which holds a value (the body's drops are elaborated, for this
+    /// instance's types): its glue, or only its fields' if `glue_only`.
     pub(super) fn drop_place(&mut self, place: &Place, glue_only: bool) -> Result<(), String> {
         let r = self.place(place)?;
         if !self.needs_drop(&r.ty) {
             return Ok(());
         }
-        if place.is_indirect() {
-            let a = self.addr_or_dangling(&r)?;
-            return if glue_only {
-                self.glue_fields(a, &r.ty)
-            } else {
-                self.drop_value(a, &r.ty)
-            };
-        }
-        self.drop_path(place, glue_only)?;
-        let parts: Vec<Place> = self
-            .flags
-            .keys()
-            .filter(|p| p.local == place.local && p.projection.starts_with(&place.projection))
-            .cloned()
-            .collect();
-        for p in parts {
-            self.set_flag(&p, false);
-        }
-        Ok(())
-    }
-
-    fn drop_path(&mut self, place: &Place, glue_only: bool) -> Result<(), String> {
-        let r = self.place(place)?;
-        let ty = r.ty.clone();
-        if !self.needs_drop(&ty) {
-            return Ok(());
-        }
-        let join = self.b.create_block();
-        if let Some(&flag) = self.flags.get(place) {
-            let set = self.b.use_var(flag);
-            let yes = self.b.create_block();
-            self.b.ins().brif(set, yes, &[], join, &[]);
-            self.b.switch_to_block(yes);
-        }
-        let addr = self.addr_or_dangling(&r)?;
-        let parts: Vec<Place> = self
-            .flags
-            .keys()
-            .filter(|p| {
-                p.local == place.local
-                    && p.projection.len() > place.projection.len()
-                    && p.projection.starts_with(&place.projection)
-            })
-            .cloned()
-            .collect();
-        if parts.is_empty() {
-            if glue_only {
-                self.glue_fields(addr, &ty)?;
-            } else {
-                self.drop_value(addr, &ty)?;
-            }
+        let a = self.addr_or_dangling(&r)?;
+        if glue_only {
+            self.glue_fields(a, &r.ty)
         } else {
-            // Parts of it are moved out of: each field by its own flags.
-            let l = self.layout(&ty)?;
-            match &l.shape {
-                Shape::Fields(fs) => {
-                    for i in (0..fs.len()).rev() {
-                        self.drop_path(&place.field(i as u32), false)?;
-                    }
-                }
-                Shape::Enum { variants, .. } => {
-                    let d = self.discriminant(&r)?;
-                    for (v, fs) in variants.iter().enumerate() {
-                        let down = place.downcast(v as u32);
-                        if !parts
-                            .iter()
-                            .any(|p| p.projection.starts_with(&down.projection))
-                        {
-                            continue;
-                        }
-                        let yes = self.b.create_block();
-                        let no = self.b.create_block();
-                        let is = self.b.ins().icmp_imm_s(IntCC::Equal, d, v as i64);
-                        self.b.ins().brif(is, yes, &[], no, &[]);
-                        self.b.switch_to_block(yes);
-                        for i in (0..fs.len()).rev() {
-                            self.drop_path(&down.field(i as u32), false)?;
-                        }
-                        self.b.ins().jump(join, &[]);
-                        self.b.switch_to_block(no);
-                    }
-                    // A variant none of whose parts is moved out of: all of it.
-                    if glue_only {
-                        self.glue_fields(addr, &ty)?;
-                    } else {
-                        self.drop_value(addr, &ty)?;
-                    }
-                }
-                // An error set holds one member: if it is the one moved out of whole (a caught
-                // error, `err as Missing`), nothing is left (`err.catch.1`).
-                Shape::Errors(ms) => {
-                    let id = self
-                        .b
-                        .ins()
-                        .load(types::I64, ir::MemFlagsData::trusted(), addr, 0);
-                    for (k, m) in ms.iter().enumerate() {
-                        let (Some(&flag), Some(n)) =
-                            (self.flags.get(&place.downcast(k as u32)), m.adt())
-                        else {
-                            continue;
-                        };
-                        let set = self.b.use_var(flag);
-                        let is = self.b.ins().icmp_imm_s(IntCC::Equal, id, i64::from(n));
-                        let unset = self.b.ins().icmp_imm_u(IntCC::Equal, set, 0);
-                        let gone = self.b.ins().band(is, unset);
-                        let next = self.b.create_block();
-                        self.b.ins().brif(gone, join, &[], next, &[]);
-                        self.b.switch_to_block(next);
-                    }
-                    self.drop_value(addr, &ty)?;
-                }
-                _ => self.drop_value(addr, &ty)?,
-            }
+            self.drop_value(a, &r.ty)
         }
-        self.b.ins().jump(join, &[]);
-        self.b.switch_to_block(join);
-        Ok(())
     }
 
     /// Drops the value of type `ty` at `addr`: calls its drop glue.

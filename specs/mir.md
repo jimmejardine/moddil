@@ -139,8 +139,15 @@ The lowering of [`effects-and-capabilities.md`: Compilation](effects-and-capabil
   - **linear values must be consumed on every path**, including `fail` and `escape` edges
     ([`resources.md`: Resources: affine and linear](resources.md#resources-affine-and-linear));
   - drop bodies are checked to have an empty effect set ([`resources.md`: Destructors](resources.md#destructors)).
-- **Drop elaboration** happens in the same pass: drop flags where a value is moved on only some
-  paths; `defer` and `errdefer` become cleanup blocks on the normal and error/cancellation edges
+- **Drop elaboration** follows the check, on the same graph: a drop of a place that holds a
+  value on every path is unconditional, one of a place that never does is removed, and one in
+  doubt is behind a **drop flag**, an ordinary `bool` local that the body sets and tests, where
+  a value is moved on only some paths. A value with parts moved out of is dropped part by part.
+  A point past a value's last move, or past its drop, unwinds past the cleanup that drops it,
+  so that cleanup needs no flag. A type parameter may need dropping, so the body every instance
+  shares keeps its drops; an instance's own body has none for a type with nothing to drop. No
+  runner keeps track of what was moved. `defer` and `errdefer` become cleanup blocks on the
+  normal and error/cancellation edges
   ([`resources.md`: Cleanup that can fail](resources.md#cleanup-that-can-fail)).
 - **Unwind edges exist only inside isolated scopes.** A trap elsewhere ends
   the process, so ordinary code has no landing pads; inside `scope(…, isolate: true)` a trap

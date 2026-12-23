@@ -15,7 +15,7 @@ use moddil_layout::{Scalar, Shape, Tag};
 impl<M: Target> Lower<'_, '_, '_, M> {
     pub(super) fn assign(&mut self, place: &Place, r: &Rvalue) -> Result<(), String> {
         self.assign_value(place, r)?;
-        self.set_init(place);
+        self.written(place);
         Ok(())
     }
 
@@ -172,20 +172,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let v = self.length(&target)?;
                 self.write(&dest, Val::Scalar(v))
             }
-            // The place's drop flag, or its local's (`lin.errdefer.1`): set while it holds its
-            // value.
-            Rvalue::Holds(p) => {
-                let flag = self
-                    .flags
-                    .get(p)
-                    .or_else(|| self.flags.get(&Place::local(p.local)))
-                    .copied();
-                let v = match flag {
-                    Some(f) => self.b.use_var(f),
-                    None => self.b.ins().iconst(types::I8, 1),
-                };
-                self.write(&dest, Val::Scalar(v))
-            }
+            Rvalue::Holds(_) => Err("a `Holds` drop elaboration left".to_string()),
             Rvalue::InBounds(i, p) => {
                 let target = self.place(p)?;
                 let len = self.length(&target)?;
@@ -348,7 +335,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     }
 
     /// A tuple, array, struct or variant built at `dest` from its fields.
-    fn aggregate(
+    pub(super) fn aggregate(
         &mut self,
         dest: &PlaceRef,
         kind: &AggregateKind,

@@ -156,6 +156,59 @@ fn unwinding_runs_errdefers_and_abandons_linear_values() {
     ));
 }
 
+/// What drop elaboration makes of a body ([`mir_for`]): a drop by a flag where a path moved
+/// the value away, part by part where a part was, and none where the value is always gone.
+#[test]
+fn drops_are_elaborated() {
+    insta::assert_snapshot!(dump_for(
+        "struct G { n: int }\n\
+         impl Drop for G { fn drop(self) {} }\n\
+         struct Pair { a: G, b: G }\n\
+         fn sink(g: G) {}\n\
+         fn always(g: G) { sink(g); }\n\
+         fn never(g: G) -> int { g.n }\n\
+         fn maybe(g: G, c: bool) { if c { sink(g); } }\n\
+         fn part(p: Pair, c: bool) { if c { sink(p.a); } }\n\
+         fn any<T>(x: T, c: bool) -> Option<T> { if c { Some(x) } else { None } }",
+        Some(moddil_syntax::target::Target::host())
+    ));
+}
+
+/// An instance's body has no drop, and no flag, for a local whose type has nothing to drop
+/// there ([`Mono::elaborated`]).
+#[test]
+fn an_instance_drops_what_its_types_need() {
+    let db = Database::default();
+    let text = "struct G { n: int }\n\
+         impl Drop for G { fn drop(self) {} }\n\
+         fn any<T>(x: T, c: bool) -> Option<T> { if c { Some(x) } else { None } }\n\
+         fn main() { any(1, true); any(G { n: 1 }, false); }";
+    let program = Program::checked(&db, text, moddil_sema::diagnostics);
+    let items = moddil_sema::item_tree(&db, program);
+    let mono = Mono::new(&db, program, moddil_syntax::target::Target::host());
+    let any = (items.fns.iter())
+        .position(|f| f.name == "any" && f.src == Src::File(0))
+        .expect("it");
+    let g = items.adts.iter().position(|a| a.name == "G").expect("it") as u32;
+    let drops = |targ: Ty| {
+        let body = mono
+            .elaborated(&Instance::new(Item::Fn(any as u32), vec![targ]))
+            .expect("no errors");
+        let drops = (body.blocks.iter())
+            .filter(|b| matches!(b.terminator, Terminator::Drop { .. }))
+            .count();
+        (drops > 0, body.flags.len())
+    };
+    assert_eq!(drops(Ty::Int), (false, 0));
+    assert_eq!(
+        drops(items.adts[g as usize].ty_with(g, Vec::new())),
+        (true, 1)
+    );
+    // The body every instance shares drops for whatever `T` is.
+    let shared = mono.body(Item::Fn(any as u32)).expect("no errors");
+    assert_eq!(shared.flags.len(), 1);
+}
+
 #[test]
 fn no_mir_for_files_with_errors() {
     let db = Database::default();

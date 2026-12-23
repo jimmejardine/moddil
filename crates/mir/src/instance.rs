@@ -172,7 +172,9 @@ impl<'db> Mono<'db> {
         self.target
     }
 
-    /// The MIR of `item`'s body for the target ([`mir_for`]), if the program has no errors.
+    /// The MIR of `item`'s body for the target ([`mir_for`]), if the program has no errors:
+    /// the one body every instance of it shares, whose drops are elaborated for whatever its
+    /// type parameters are.
     pub fn body(&self, item: Item) -> Option<&'db Body> {
         mir_for(
             self.db,
@@ -180,6 +182,20 @@ impl<'db> Mono<'db> {
             self.target,
         )
         .as_ref()
+    }
+
+    /// The MIR of `instance`'s body for the target, its drops elaborated for the instance's own
+    /// types: a local whose type has nothing to drop there has no drop and no drop flag. (Its
+    /// types are still written in terms of the item's type parameters.) Made each time it is
+    /// asked for: a back end asks once for each instance it compiles.
+    pub fn elaborated(&self, instance: &Instance) -> Option<Body> {
+        let mut solver = Solver::new(self.items, &[]);
+        crate::build::runnable(
+            self.db,
+            Owner::new(self.db, self.program, instance.item),
+            self.target,
+            &mut |t| solver.needs_drop(&self.concrete(t, &instance.targs)),
+        )
     }
 
     /// `ty` as an instance with type arguments `targs` has it: its type parameters replaced,

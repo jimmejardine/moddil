@@ -8,7 +8,9 @@ without errors (a string literal is a constant whose text the body holds, and `f
 `String` and `Display` calls; an element is a place with an `Index` projection, checked to be in
 bounds first, and a collection literal a call of `FromArrayLiteral`), once for a generic function: calls name their callee and its type arguments, and a
 trait's method is resolved when the call runs. Values that need dropping get `Drop` terminators at
-the end of their scope, before assignments, and at the end of a temporary's statement. A call of
+the end of their scope, before assignments, and at the end of a temporary's statement: as built,
+a `Drop` drops what its place still holds, which `mir_for` then works out
+([Drop elaboration](#drop-elaboration)). A call of
 a function that can fail has an error edge, and `Fail` leaves a function with an error; `?`,
 `try`, `catch` and `?!` are branches on these, and `errdefer` blocks run on the error exits of
 their scope. A function's effects are hidden parameters after the others, each a `&dyn` borrow of
@@ -59,11 +61,18 @@ one yet, roadmap P116).
 | `Call` | The callee exists and gets as many arguments as its parameters and effects; the call has no error edge if the callee cannot fail, and one (of the errors' type) if it can, where its errors are known without the instance. A `scope` call with none is not isolated, and its `Trapped` does not count |
 | `TargetDecided` | For a target, no `if const` condition on the target is left; as built, one is only a branch's condition |
 | `Concrete` | On an instance, no type holds a `Param` or an `Assoc` |
+| `DropFlag` | For a target, no `Holds` is left, and a drop flag is a `bool` local after the arguments, for a path of fields and variants into a local, assigned `bool` constants only |
+| `DropInit` | For a target, a `Drop` of a place not reached through a borrow runs only where the place holds a value on every path there, or behind a branch on its drop flag, which the body set and cleared with the place |
 
 It checks what is certain on the body of a generic function and guesses nothing: types that
 hold an associated type are not compared, and a call whose errors depend on a type parameter
 may or may not have an error edge. MIR has one storage marker, `StorageDead`, so there is no
 pair to check. It does not check that unwinding from inside cleanup code goes on down the chain.
+`DropInit` follows the body itself, not how it was elaborated: each local a drop names and each
+part with a flag or moved out of, together with the flag that speaks for it, through every edge
+and every point unwinding may begin at. It does not follow a part that is only dropped and
+assigned again (an assignment to a field), a move out of an array's element, or unwinding out
+of the drop of a part.
 
 Where it runs:
 - in a debug build, on every body the `mir` and `mir_for` queries give (so in every test of
@@ -85,9 +94,46 @@ validated.
   system.
 - **Phases:** *built* (from HIR) → *analysed* (ownership checked, drops elaborated) → *runtime* (checks
   explicit, handlers resolved, reference-counting operations, generics resolved) → *lowered* per
-  target (suspension, layouts, ABI). Only *built* exists so far, checked for ownership: drops
-  are elaborated by each runner, which asks `Mono` what a call runs and what a type is in an
-  instance; the bodies stay generic (roadmap P116).
+  target (suspension, layouts, ABI). *Built* (`mir`) is checked for ownership, and `mir_for`
+  gives it with its target decided and its drops elaborated; the bodies stay generic, and a
+  runner asks `Mono` what a call runs and what a type is in an instance (roadmap P116).
+
+## Drop elaboration
+
+[`src/elaborate.rs`](src/elaborate.rs) makes explicit what a `Drop` as built leaves to whoever
+runs it, so that no runner keeps track of what was moved:
+
+- It follows each local whose type may need dropping, and each part of one (a path of fields
+  and variants) that is moved out of, through the body: a move empties a place, an assignment
+  or a call's result fills it and its parts, a drop empties it. Unwinding may begin at any
+  statement or terminator.
+- A `Drop` of a place that holds a value on every path stays, unconditional; one of a place
+  that never does is removed; one in doubt is behind a branch on the place's **drop flag**, a
+  `bool` local (`Body::flags`, printed as `// drop flag of _3`) that the body sets where the
+  place is filled and clears where it is emptied. An assignment of a flag that nothing reads
+  is taken out again.
+- A place with parts moved out of is dropped part by part: a struct's or tuple's fields last
+  first, an enum's by its discriminant in the variants that have such parts, an error set
+  whole unless the member it holds was moved out. Its own destructor does not run.
+- A statement whose scope node's cleanup would begin by dropping places that hold nothing
+  there gets the node of the cleanup after those. So unwinding from past a local's last move,
+  or past its drop, does not pass by its drop, the cleanup that drops a local is reached only
+  from where the local may hold a value, and a flag is left only where two paths disagree: a
+  value moved in one branch of an `if`, or in a loop.
+- `Holds` (an `errdefer` asking whether a linear local is still there) becomes the flag, or
+  the constant.
+- A block nothing reaches any more is emptied.
+
+Whether a type needs dropping is asked of the caller. `mir_for` asks of the types as written,
+so its one body serves every instance (a type parameter may need dropping): the interpreter
+and the collector read that. `Mono::elaborated(instance)` asks of the instance's own types, so
+a local whose type has nothing to drop there has no drop and no flag: Cranelift's lowering and
+the GPU's read that. A `select`'s builder says what `__select` does through its borrows in
+ways the pass follows: the arm chosen moves the result or the error out of where it was
+written, and a value to send is held as a `Some` that `__select` leaves `None`.
+
+What a `Drop` then runs, the type's drop glue, is still each runner's own: Cranelift's
+lowering compiles a function per type, and the interpreter walks the value.
 
 ## What it makes explicit
 

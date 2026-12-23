@@ -15,8 +15,8 @@ it; errors return through the error edge of the call that raised them
 `Stop::Failed`); `int`, `bool`, `()`, tuple, struct and enum values, borrows as
 pointers into frames, places with projections, generic code run once for every type (each frame
 has its type arguments, and what a call runs for them is `moddil-mir`'s `Mono`'s answer, found
-on first use), drops (a moved-from place is empty, which is its drop flag, and destructors run as
-calls), calls on its own frame stack (so deep recursion is a `stack overflow` trap at 10,000
+on first use), drops (a `Drop` drops the value its place holds, the MIR's drop elaboration having
+said where there is one, and destructors run as calls), calls on its own frame stack (so deep recursion is a `stack overflow` trap at 10,000
 frames, never a host crash), and every trap class. A failed `assert` returns the value of each part
 of its condition with the trap. It runs every M0 slice, since no code-generation backend exists
 until M1.

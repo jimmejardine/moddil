@@ -277,8 +277,13 @@ impl Lowering<'_> {
         if let Some(h) = self.fns.get(&key) {
             return Ok(*h);
         }
-        let body = self.mono.body(item).ok_or("a program with errors")?;
-        let f = function::lower(self, body, targs, caps)?;
+        // Its drops elaborated for the instance's types: a kernel's values have nothing to
+        // drop, so there are no drops and no drop flags in it.
+        let body = self
+            .mono
+            .elaborated(&moddil_mir::Instance::new(item, targs.to_vec()))
+            .ok_or("a program with errors")?;
+        let f = function::lower(self, &body, targs, caps)?;
         let h = self.module.functions.append(f, U);
         self.fns.insert(key, h);
         Ok(h)

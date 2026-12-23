@@ -4,6 +4,10 @@
 //! result, or its error and that it failed. The chosen arm's pattern then binds the result, an
 //! error passes on as `?` passes it, and the arm's body gives the value.
 //!
+//! What `__select` does through those borrows no statement shows, so the body says it in ways
+//! drop elaboration follows: a result or an error is moved out of where `__select` wrote it by
+//! the arm chosen, and a value to send is held as a `Some` that `__select` leaves `None`.
+//!
 //! An arm on a `#[selectable]` function (`task.select.4`) evaluates the call's arguments once,
 //! calls the function's first part for the receiver to wait on, and, if chosen, its second
 //! part with what was received: the call's result, or its error. One on a `#[selectable]` trait
@@ -148,10 +152,25 @@ impl Builder<'_> {
             k => k,
         };
         let (payload, payload_ty) = match self.hir.exprs[call].kind.clone() {
+            // The value to send is held as `Some`: a `select` that sends it, or drops it for a
+            // channel that is closed, leaves `None` there, so what is left to drop when the
+            // `select` is over, or is unwound, is what it did not take.
             ExprKind::MethodCall { args, .. } if kind == 1 => {
-                let t = self.value_ty(args[0]);
+                let value = self.temp(self.value_ty(args[0]));
+                self.eval_into(value, args[0]);
+                let option = self
+                    .items
+                    .lang(Lang::Option)
+                    .expect("the prelude's `Option`");
+                let t = self.items.adts[option as usize]
+                    .ty_with(option, vec![self.cfg.local_ty(value)]);
                 let held = self.temp(t.clone());
-                self.eval_into(held, args[0]);
+                self.wrap(
+                    held,
+                    Lang::Option,
+                    1,
+                    vec![Operand::Move(Place::local(value))],
+                );
                 let r = self.temp(Ty::reference(true, t.clone()));
                 self.cfg.assign(r, Rvalue::Ref(true, Place::local(held)));
                 (Operand::Move(Place::local(r)), Ty::reference(true, t))
@@ -318,12 +337,11 @@ impl Builder<'_> {
             self.cfg.continue_in(ok);
         }
         // A selectable function's second part, with what was received.
-        let mut result = op.result;
-        match &op.rest {
+        let result = match &op.rest {
             Some((call, Rest::Part(done), args)) => {
                 let out = self.temp(self.ty(*call));
                 self.call_part(Some(*call), done, args, Some(op.result), out);
-                result = out;
+                out
             }
             Some((call, Rest::Method(f, targs) | Rest::Call(f, targs), args)) => {
                 let out = self.temp(self.ty(*call));
@@ -333,6 +351,12 @@ impl Builder<'_> {
                     .collect();
                 if matches!(op.rest, Some((_, Rest::Method(..), _))) {
                     ops.push(Operand::Move(Place::local(op.result)));
+                } else {
+                    // Not passed on: held from here by a temporary, which the statement's
+                    // end drops.
+                    let got = self.temp(self.cfg.local_ty(op.result));
+                    self.cfg
+                        .assign(got, Rvalue::Use(Operand::Move(Place::local(op.result))));
                 }
                 // Its error passes on, as the arm's `?` says.
                 self.on_error
@@ -348,10 +372,17 @@ impl Builder<'_> {
                     ops,
                     range,
                 );
-                result = out;
+                out
             }
-            None => {}
-        }
+            // The `select` wrote the result through its borrow: it is moved to a local that
+            // holds it from here on, for the pattern to bind and the scope to drop.
+            None => {
+                let got = self.temp(self.cfg.local_ty(op.result));
+                self.cfg
+                    .assign(got, Rvalue::Use(Operand::Move(Place::local(op.result))));
+                got
+            }
+        };
         let fail = self.cfg.new_block();
         self.match_pat(arm.pat, &Place::local(result), fail);
         self.eval_into(dest, arm.body);

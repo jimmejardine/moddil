@@ -890,9 +890,13 @@ impl Machine<'_> {
             Op::Recv(_) if o.ready_only => Ok(Value::Unit),
             Op::Recv(c) => Ok(self.natives.option_of(self.sched.pop(c))),
             Op::Send(c) => {
+                // The value, held as `Some`, is sent or dropped: its place is left `None`.
                 let p = o.payload.clone().expect("a value to send");
-                let v = self.stack.load(&p);
-                self.stack.store(&p, Value::Empty);
+                let v = match self.stack.load(&p) {
+                    Value::Adt { mut fields, .. } => fields.pop().expect("a value to send"),
+                    other => unreachable!("an `Option` to send from: {other:?}"),
+                };
+                self.stack.store(&p, self.natives.option_of(None));
                 if self.sched.receiver_alive(c) {
                     self.stack.store(&o.result, Value::Unit);
                     // On a rendezvous channel the arm is done once the value is received.

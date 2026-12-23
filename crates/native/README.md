@@ -16,6 +16,11 @@ so both are the same code.
   `Instances`: `_M`, the mod, the module, the item and the type arguments), local to the
   module, so an object file's symbols, a profile and a linker's map name the program's
   functions. Drop glue, vtable thunks and C-ABI wrappers have no name yet.
+- **Drops** are the MIR's: a body is lowered from `Mono::elaborated`, its drops elaborated for
+  the instance's own types, so a `Drop` is a call of the type's drop glue where the MIR says
+  the place holds a value, and a drop flag is a local like any other. The lowering keeps no
+  flags of its own. Drop glue (a type's destructor, then its fields) is still compiled here,
+  a function per type ([`src/lower/body/drop.rs`](src/lower/body/drop.rs)).
 - **Traps** leave by exceptions ([`src/lower/unwind.rs`](src/lower/unwind.rs),
   [`moddil_rt::unwind`](../rt/src/unwind.rs)). A failed check calls `moddil-rt` to record
   where; a trap that ends the run throws one no Moddil code handles, and unwinding (a cancelled

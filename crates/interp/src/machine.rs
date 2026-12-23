@@ -590,10 +590,16 @@ impl<'a> Machine<'a> {
                 target,
                 glue_only,
             } => {
+                // The place holds a value: the body's drops are elaborated.
                 let ptr = self.stack.resolve(place);
                 let v = self.stack.load(&ptr);
                 self.stack.store(&ptr, Value::Empty);
-                // A value holding nothing to drop (moved out, a number, a borrow) needs no type.
+                debug_assert!(
+                    !matches!(v, Value::Empty) || place.is_indirect(),
+                    "a drop of {place:?}, which holds no value, in `{}`",
+                    self.stack.body().name
+                );
+                // A value holding nothing to drop (a number, a borrow) needs no type.
                 let calls = if v.holds_nothing_to_drop() {
                     Vec::new()
                 } else {
@@ -953,11 +959,7 @@ impl<'a> Machine<'a> {
                 _ => Value::Int(self.dispatch.length(n, self.stack.type_args()) as i64),
             },
             Rvalue::Len(p) => Value::Int(self.stack.len_of(p) as i64),
-            // A moved-out place holds nothing (`lin.errdefer.1`).
-            Rvalue::Holds(p) => {
-                let ptr = self.stack.resolve(p);
-                Value::Bool(!matches!(self.stack.peek(&ptr), Value::Empty))
-            }
+            Rvalue::Holds(_) => unreachable!("a `Holds` drop elaboration left"),
             Rvalue::SpanOk(a, b, p) => {
                 let (a, b) = (
                     self.stack.operand(a).as_int(),

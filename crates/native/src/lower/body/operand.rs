@@ -41,11 +41,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         Ok(match o {
             Operand::Copy(p) | Operand::Move(p) => {
                 let r = self.place(p)?;
-                let v = self.read(&r)?;
-                if let Operand::Move(p) = o {
-                    self.set_flag(p, false);
-                }
-                v
+                self.read(&r)?
             }
             Operand::Const(c) => match *c {
                 Const::Int(v) => Val::Scalar(self.b.ins().iconst(types::I64, v)),

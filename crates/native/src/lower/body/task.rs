@@ -6,7 +6,8 @@ use std::sync::Arc;
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use moddil_mir::{
-    AllocOp, CatchOp, Const, Handle, Operand, Place, RuntimeOp, Rvalue, TaskOp, TrapClass,
+    AggregateKind, AllocOp, CatchOp, Const, Handle, Operand, Place, RuntimeOp, Rvalue, TaskOp,
+    TrapClass,
 };
 use moddil_rt::{NO_TASK, RtFn};
 use moddil_sema::Ty;
@@ -110,7 +111,6 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 }
             }
             self.read_error(buf, p)?;
-            self.set_init(p);
             let e = self.block(edge.index())?;
             self.b.ins().jump(e, &[]);
             self.b.switch_to_block(other);
@@ -884,7 +884,6 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             let id = ids[k];
             let fail = |lw: &mut Self, buf: ir::Value, error: &Place, failed: &Place| {
                 lw.read_error(buf, error)?;
-                lw.set_init(error);
                 let t = lw.b.ins().iconst(types::I8, 1);
                 let f = lw.place(failed)?;
                 lw.write(&f, Val::Scalar(t))
@@ -894,12 +893,13 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     self.receive(&result, |lw, out| {
                         lw.rt_call(RtFn::RecvNow, &[id, out]).expect("a status")
                     })?;
-                    self.set_init(&a.result);
                 }
                 1 => {
-                    // The value is sent, or dropped: either way it is gone from its place.
+                    // The value, held as `Some`, is sent, or dropped: either way it is gone,
+                    // and its place is left `None`.
                     let p = a.payload.clone().ok_or("a send arm's value")?;
-                    let pr = self.place(&p)?;
+                    let held = self.place(&p)?;
+                    let pr = self.place(&p.downcast(1).field(0))?;
                     let l = self.layout(&pr.ty)?;
                     let at = self.addr_or_dangling(&pr)?;
                     let size = self.b.ins().iconst(types::I64, i64::from(l.size));
@@ -908,7 +908,13 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     let st = self
                         .rt_call(RtFn::SendNow, &[id, at, size, drop, site, tracked])
                         .expect("a status");
-                    self.set_flag(&p, false);
+                    let option = self.c.items.lang(Lang::Option).ok_or("no `Option`")?;
+                    let none = AggregateKind::Adt {
+                        adt: option,
+                        variant: 0,
+                        path: self.c.items.adts[option as usize].path(0),
+                    };
+                    self.aggregate(&held, &none, &[])?;
                     // 2: closed; 1 or 3: a trap, or unwinding, while it waited for its
                     // rendezvous.
                     let closed = self.b.create_block();
@@ -965,7 +971,6 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     self.b.switch_to_block(done);
                     self.rebias(out, &result.ty)?;
                     self.result_into(&result, out)?;
-                    self.set_init(&a.result);
                     self.b.ins().jump(after, &[]);
                     self.b.switch_to_block(after);
                 }

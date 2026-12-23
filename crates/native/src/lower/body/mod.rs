@@ -18,14 +18,14 @@ mod task;
 mod text;
 mod trap;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_module::FuncId;
-use moddil_mir::{Body, Local, Operand, Place, Projection, Rvalue, Statement, Terminator};
+use moddil_mir::{Body, Instance, Local, Place, Projection, Rvalue, Statement, Terminator};
 use moddil_rt::RtFn;
 use moddil_sema::{Item, Ty};
 use moddil_syntax::TextRange;
@@ -35,25 +35,6 @@ use super::{Compiler, Site};
 use crate::backend::{Returns, Target};
 use crate::lower::clif;
 use moddil_layout::{Layout, Shape};
-
-/// Each operand of `r`.
-fn rvalue_operands(r: &Rvalue, f: &mut impl FnMut(&Operand)) {
-    match r {
-        Rvalue::Use(a)
-        | Rvalue::Unary(_, a)
-        | Rvalue::NegOverflows(a)
-        | Rvalue::Unsize(a, _)
-        | Rvalue::Widen(a, _)
-        | Rvalue::Repeat(a, _)
-        | Rvalue::InBounds(a, _) => f(a),
-        Rvalue::Binary(_, a, b) | Rvalue::Overflows(_, a, b) | Rvalue::SpanOk(a, b, _) => {
-            f(a);
-            f(b);
-        }
-        Rvalue::Aggregate(_, xs) => xs.iter().for_each(f),
-        _ => {}
-    }
-}
 
 /// Where a local is.
 #[derive(Clone)]
@@ -142,11 +123,8 @@ struct Lower<'a, 'c, 'db, M: Target> {
     span: TextRange,
     b: FunctionBuilder<'c>,
     locs: Vec<Loc>,
-    /// Each MIR block's Cranelift block (`None` for cleanup code, which only unwinding runs).
+    /// Each MIR block's Cranelift block (`None` for one nothing reaches).
     blocks: Vec<Option<ir::Block>>,
-    /// The drop flags: for each local that may need dropping, and each part of one that is
-    /// moved out of, whether it holds a value.
-    flags: BTreeMap<Place, Variable>,
     /// Where an error this body raises goes.
     err_ptr: Option<ir::Value>,
     /// The block and statement being lowered (the statement past the last: the terminator),
@@ -169,7 +147,11 @@ impl<M: Target> Compiler<'_, M> {
         params: &[Ty],
         ret: &Ty,
     ) -> Result<(), String> {
-        let body = self.mir(item)?.clone();
+        // Its drops elaborated for this instance's types: what it drops is what holds a value.
+        let body = self
+            .mono
+            .elaborated(&Instance::new(item, targs.to_vec()))
+            .ok_or("a program with errors")?;
         let closure = matches!(item, Item::Closure(..));
         let bounded = matches!(item, Item::Fn(f) if self.items.fns[f as usize].bounded);
         let safe_points = self.rt.preempt().is_some() && !bounded;
@@ -249,7 +231,6 @@ impl<'a, 'c, 'db, M: Target> Lower<'a, 'c, 'db, M> {
             b,
             locs: Vec::new(),
             blocks: Vec::new(),
-            flags: BTreeMap::new(),
             err_ptr: None,
             point: (0, 0),
             defs: HashMap::new(),
@@ -450,7 +431,6 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             }
         }
         self.defs.retain(|l, _| counts[l] == 1);
-        self.drop_flags();
         let reachable = self.reachable()?;
         for r in reachable {
             self.blocks.push(r.then(|| self.b.create_block()));
@@ -474,7 +454,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             let loc = self.c.srcloc(self.file, bb.terminator_span.start);
             self.b.set_srcloc(loc);
             self.terminator(&bb.terminator, bb.terminator_span)?;
-            // A write through a slot that `set_init` did not read back is on an edge that
+            // A write through a slot that `written` did not read back is on an edge that
             // left the value unwritten.
             self.through_slot.borrow_mut().clear();
         }

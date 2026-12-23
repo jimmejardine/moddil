@@ -19,6 +19,7 @@ use moddil_syntax::TextRange;
 mod build;
 mod collect;
 mod convert;
+mod elaborate;
 mod instance;
 mod intrinsic;
 mod linear;
@@ -122,6 +123,10 @@ pub struct Body {
     /// result, `None` on entry. Unwinding that ends in this frame (node 0's cleanup) with it
     /// `Some` returns its value, instead of going on in the caller.
     pub escape: Option<Local>,
+    /// The drop flags, once drops are elaborated ([`mir_for`]): each a `bool` local that says
+    /// whether the place holds a value to drop, which the body's own statements set and its
+    /// branches test. A place without one is dropped where it is known to hold a value.
+    pub flags: Vec<(Local, Place)>,
 }
 
 impl Body {
@@ -150,6 +155,7 @@ impl Body {
             cleanup_locals: 0..0,
             late: Vec::new(),
             escape: None,
+            flags: Vec::new(),
         }
     }
 
@@ -484,6 +490,8 @@ pub enum Rvalue {
     Len(Place),
     /// Whether `place` still holds its value, not moved out of: what guards an `errdefer` that
     /// consumes a linear value, which runs only while the value is there (`lin.errdefer.1`).
+    /// Only in a body as built: drop elaboration makes it the place's drop flag, or the
+    /// constant where the answer is known ([`mir_for`]).
     Holds(Place),
     /// Whether `from..to` is a part of the array or slice at the place: `0 <= from <= to <= len`.
     SpanOk(Operand, Operand, Place),
@@ -635,9 +643,12 @@ pub enum Terminator {
     Fail(Operand),
     /// Traps: for `?!`, with its reason, when the error it says cannot happen does.
     Trap(TrapClass, String),
-    /// Drops the value at `place`, if it holds one (it may have been moved out of): runs its
-    /// destructor if its type has one, then drops its fields, last first. Then control goes to
-    /// `target`.
+    /// Drops the value at `place`: runs its destructor if its type has one, then drops its
+    /// fields, last first. Then control goes to `target`. As built, it drops what the place
+    /// still holds, which may be nothing or a part (it may have been moved out of, or not
+    /// assigned yet); once drops are elaborated ([`mir_for`]) the place holds a whole value
+    /// wherever one is reached, and one of a type with nothing to drop in an instance does
+    /// nothing.
     Drop {
         /// The place dropped.
         place: Place,
@@ -664,7 +675,90 @@ pub enum Terminator {
     Unreachable,
 }
 
+impl Rvalue {
+    /// Each operand of the value, in order.
+    pub fn each_operand(&self, f: &mut dyn FnMut(&Operand)) {
+        match self {
+            Rvalue::Use(a)
+            | Rvalue::Unary(_, a)
+            | Rvalue::NegOverflows(a)
+            | Rvalue::Unsize(a, _)
+            | Rvalue::Widen(a, _)
+            | Rvalue::Repeat(a, _)
+            | Rvalue::InBounds(a, _) => f(a),
+            Rvalue::Binary(_, a, b) | Rvalue::Overflows(_, a, b) | Rvalue::SpanOk(a, b, _) => {
+                f(a);
+                f(b);
+            }
+            Rvalue::Aggregate(_, xs) => xs.iter().for_each(f),
+            Rvalue::Discriminant(_)
+            | Rvalue::ErrorIs(..)
+            | Rvalue::Ref(..)
+            | Rvalue::ConstArg(_)
+            | Rvalue::Len(_)
+            | Rvalue::Holds(_)
+            | Rvalue::StaticRef(_)
+            | Rvalue::StaticBlock(_)
+            | Rvalue::FnPtr(_) => {}
+        }
+    }
+}
+
+impl Statement {
+    /// Each operand the statement evaluates, in order.
+    pub fn each_operand(&self, f: &mut dyn FnMut(&Operand)) {
+        match self {
+            Statement::Assign(_, r) => r.each_operand(f),
+            Statement::Assert { cond: o, .. }
+            | Statement::Suppressed(o)
+            | Statement::Observe { value: o, .. } => f(o),
+            Statement::Trace { note, .. } => note.iter().for_each(f),
+            Statement::Read(_)
+            | Statement::StorageDead(_)
+            | Statement::Destructure(_)
+            | Statement::AllocTaint { .. } => {}
+        }
+    }
+}
+
 impl Terminator {
+    /// Each operand the terminator evaluates, in order.
+    pub fn each_operand(&self, f: &mut dyn FnMut(&Operand)) {
+        match self {
+            Terminator::Call { args, .. } => args.iter().for_each(f),
+            Terminator::SwitchBool { cond: o, .. }
+            | Terminator::Fail(o)
+            | Terminator::Escape { value: o, .. } => f(o),
+            Terminator::Goto(_)
+            | Terminator::Trap(..)
+            | Terminator::Drop { .. }
+            | Terminator::Return
+            | Terminator::Resume
+            | Terminator::Unreachable => {}
+        }
+    }
+
+    /// The blocks this terminator can go to, to change.
+    pub(crate) fn successors_mut(&mut self) -> Vec<&mut BlockId> {
+        match self {
+            Terminator::Call {
+                target,
+                on_error: Some((_, e)),
+                ..
+            } => vec![target, e],
+            Terminator::Goto(t)
+            | Terminator::Call { target: t, .. }
+            | Terminator::Drop { target: t, .. } => vec![t],
+            Terminator::SwitchBool { then, else_, .. } => vec![then, else_],
+            Terminator::Return
+            | Terminator::Resume
+            | Terminator::Escape { .. }
+            | Terminator::Unreachable
+            | Terminator::Fail(_)
+            | Terminator::Trap(..) => vec![],
+        }
+    }
+
     /// The blocks this terminator can go to.
     pub fn successors(&self) -> Vec<BlockId> {
         match self {

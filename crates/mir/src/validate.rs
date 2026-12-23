@@ -24,14 +24,17 @@ use crate::{
     Statement, Terminator,
 };
 
+mod drops;
+
 /// How far a body has come, which decides what it may still hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
     /// As [`crate::mir`] builds it: its `if const` conditions on the target are undecided
     /// ([`Const::Target`]), and its types may name its type parameters.
     Built,
-    /// As [`crate::mir_for`] gives it to a runner: no [`Const::Target`] is left. The blocks of
-    /// a branch not taken are still there, emptied.
+    /// As [`crate::mir_for`] gives it to a runner: no [`Const::Target`] is left, and its drops
+    /// are elaborated ([`Rule::DropFlag`], [`Rule::DropInit`]). The blocks of a branch not
+    /// taken, and those nothing reaches, are still there, emptied.
     ForTarget,
     /// An instance (roadmap P116), which no query builds yet: a body for a target whose types
     /// are concrete, so no type in it is or holds a `Param` or an `Assoc`.
@@ -93,6 +96,15 @@ pub enum Rule {
     /// No type is or holds a type parameter or an unresolved associated type
     /// ([`Phase::Instance`]).
     Concrete,
+    /// Once drops are elaborated ([`Phase::ForTarget`] and later): no `Holds` is left, and a
+    /// drop flag ([`Body::flags`]) is a `bool` local after the arguments, for a path of fields
+    /// and variants into a local, assigned `bool` constants only.
+    DropFlag,
+    /// Once drops are elaborated: a `Drop` of a place that is not reached through a borrow
+    /// runs only where the place holds a value on every path there, or behind a branch on its
+    /// drop flag, which the body set and cleared with the place. Nothing is left for a runner
+    /// to find out.
+    DropInit,
 }
 
 /// A broken invariant of a body.
@@ -309,6 +321,16 @@ impl Validator<'_> {
         self.at = (None, None);
         if self.phase == Phase::Built {
             self.reachable();
+        } else if self.found.is_empty() {
+            // On a body sound so far: what follows reads its places and blocks as they are.
+            for (rule, block, statement, detail) in drops::check(body) {
+                self.found.push(Violation {
+                    rule,
+                    block: Some(block),
+                    statement,
+                    detail,
+                });
+            }
         }
     }
 
