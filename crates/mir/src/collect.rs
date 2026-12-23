@@ -377,9 +377,15 @@ impl Collector<'_, '_> {
                     let what = self.mono.call(callee, targs);
                     self.call(&what);
                 }
-                Terminator::Drop { place, .. } => {
+                Terminator::Drop {
+                    place, glue_only, ..
+                } => {
                     let ty = self.mono.concrete(&body.place_ty(items, place), targs);
-                    self.drop(&ty);
+                    if *glue_only {
+                        self.drop_fields(&ty);
+                    } else {
+                        self.drop(&ty);
+                    }
                 }
                 // An error raised is shown, and dropped, by whoever catches it: through its
                 // `Error` vtable (`error.set.1`).
@@ -452,7 +458,10 @@ impl Collector<'_, '_> {
                 Slot::None => {}
             }
         }
-        self.drop(ty);
+        // The vtable holds the type's glue, whether or not a value needs any.
+        self.out
+            .instances
+            .reach(self.mono.items(), &Code::Drop(ty.clone()));
     }
 
     /// An error of type `ty` (a set's members, each), which the one that catches it shows and
@@ -477,6 +486,19 @@ impl Collector<'_, '_> {
                 moddil_sema::Answer::Yes(_)
             ) {
                 self.vtable(m, &tr);
+            }
+        }
+    }
+
+    /// The fields of a value of `ty` dropped, as its destructor ends by doing: each one's
+    /// glue, of whichever variant an enum holds (an instance's body drops them one by one,
+    /// [`Mono::elaborated`]).
+    fn drop_fields(&mut self, ty: &Ty) {
+        let items = self.mono.items();
+        let Ty::Adt(a, ..) = ty else { return };
+        for v in 0..items.adts[*a as usize].variants.len().max(1) {
+            for field in items.field_types(ty, v as u32) {
+                self.drop(&self.mono.concrete(&field, &[]));
             }
         }
     }
