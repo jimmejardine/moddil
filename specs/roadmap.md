@@ -164,27 +164,29 @@ by name. A cross build needs:
 - not run: the AArch64 baselines (ARMv8.0; `apple-m1` on macOS).
 
 **P116. Instance MIR** (`crates/mir`, then `crates/native`, `crates/interp`, `crates/gpu`; XL, in
-steps, each with the conformance suite's results unchanged: drop glue next; then the rest).
-The collector (`moddil_mir::collect`), a call's resolution (`Mono`, `Call`), the intrinsics'
-enum and drop elaboration (`Mono::elaborated`: a drop is unconditional or behind a flag that is
-a local) are built. A query gives a program's instances, each a body with concrete types, which
-every runner lowers or runs:
-- the lowering taking the collected list (it finds instances as it lowers, since drop glue,
-  vtables, trampolines and the prelude's helpers are reached while lowering; the GPU backend
-  keeps its own walk, whose key has a slice's capacity); symbol names for glue, thunks,
-  trampolines and C wrappers; the prelude's helpers a backend finds by name (`__free_by`,
-  `__alloc_by`, `__rc_claim`, `String::as_str`, `Pixel::word`, `WideInt`) by a key;
-- drop glue as bodies: what dropping a value of a type does is MIR a type, an instance the
-  collector reaches and names, which the compiled backends lower in place of
-  `lower/body/drop.rs`'s glue written by hand (an instance's key is an item and its type
-  arguments today, and the MIR has no operation for a `Buf`'s elements and memory, a vtable's
-  glue, size and alignment, or a handle's destructor); the MIR interpreter keeps its walk of a
-  value, which is flat where frames would meet the depth limit;
-- an instance's elaborated body kept, not built on each use; the validator's `DropInit`
-  following a part dropped and assigned again, a move out of an array's element, and unwinding
-  out of a part's drop; when the destructor of one part unwinds, the parts after it are not
-  dropped; the MIR interpreter ends the run on a trap in a destructor inside an isolated
-  scope, where compiled code gives the scope `Trapped`;
+steps, each with the conformance suite's results unchanged). The collector
+(`moddil_mir::collect`), a call's resolution (`Mono`, `Call`), the intrinsics' enum, drop
+elaboration (`Mono::elaborated`) and drop and rebias glue as bodies (`Code`, `Mono::code`) are
+built. A query gives a program's instances, each a body with concrete types, which every runner
+lowers or runs:
+- the lowering taking the collected list, with a debug check that it declares nothing
+  outside it. The collector does not reach: the prelude's helpers the lowering finds by name
+  (`String::from_str` and what it calls, the allocator's `__heap_alloc`, `__alloc_by`,
+  `__free_by` and the rest, `__rc_claim`; the GPU's `Pixel::word`, `WideInt`), which want a key;
+  the rebias glue and claims of what a runtime operation moves to a task (captures, received
+  values, a join's result); some error types' drop glue asked for with no `needs_drop`; a
+  dependency's tests. And it reaches much the lowering never declares (calls lowered inline).
+  The GPU backend keeps its own walk, whose key has a slice's capacity;
+- a `Code` for vtable thunks, task trampolines, C wrappers and `c_drop` wrappers, which are
+  written by hand and unnamed;
+- an instance's body written in its own types (`Mono::elaborated` keeps the item's type
+  parameters) and kept, not built on each use;
+- the validator's `DropInit` following a part dropped and assigned again, a move out of an
+  array's element, and unwinding out of a part's drop; when the destructor of one part
+  unwinds, the parts after it are not dropped;
+- `__rebias` and `Buf::__free`, which only glue calls, are `unreachable!` in the MIR
+  interpreter: a mod with the `runtime` capability naming one should be refused or run; drop
+  glue for a slice behind a wide pointer, which the lowering refuses;
 - `select` as a terminator with its arms (the builder says what `__select` does to its
   operands; its arms are still found by tracing temporaries), and a body's error set on the
   body;
