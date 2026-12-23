@@ -1,0 +1,758 @@
+//! The compiled code's benchmarks (P118): each test a kernel, whose count of operations its name
+//! ends with, and whose value its `// =>` line gives. `cargo bench -p moddil-native --bench
+//! compiled` compiles and runs each with every backend, compares each run's value with that
+//! line, and shows what an operation costs and what compiling the kernel took.
+//!
+//! A kernel does a fixed amount of work on data it makes itself, from `Random`, and gives a
+//! checksum of all of it: a backend that computes anything else gives another value.
+
+use core::collections::{HashMap, hash_of};
+
+use fmsynth::{Note, Reverb, Voices};
+use mandelbulb::{Camera, Params, Quality, Vec3, distance, march, shade};
+
+/// A linear congruential generator: the same numbers on every backend.
+struct Random {
+    state: int,
+}
+
+impl Random {
+    fn new(seed: int) -> Random {
+        Random { state: seed }
+    }
+
+    /// The next number, in 0 to 2^31 - 1.
+    fn next(&mut self) -> int {
+        self.state = self.state *% 6364136223846793005 +% 1442695040888963407;
+        (self.state >> 33) & 2147483647
+    }
+
+    /// The next number below `n`.
+    fn below(&mut self, n: int) -> int
+        requires n > 0
+    {
+        self.next() % n
+    }
+}
+
+/// FNV-1a over `bytes`, from `h`.
+fn fnv(bytes: &[u8], h: u64) -> u64 {
+    let mut h = h;
+    let mut i = 0;
+    while i < bytes.len() {
+        h = (h ^ bytes[i].to::<u64>() ?! "a byte fits") *% 1099511628211;
+        i += 1;
+    }
+    h
+}
+
+test "a hash over bytes, 100000" {
+    let mut random = Random::new(1);
+    let mut bytes: Vec<u8> = Vec::with_capacity(10000);
+    let mut i = 0;
+    while i < 10000 {
+        bytes.push(random.next().truncate::<u8>());
+        i += 1;
+    }
+    let mut h: u64 = 14695981039346656037;
+    let mut k = 0;
+    while k < 10 {
+        h = fnv(bytes.as_slice(), h);
+        k += 1;
+    }
+    h  // => 15772455417536058185
+}
+
+test "the prelude's hash of ints, 30000" {
+    let mut sum = 0;
+    let mut i = 0;
+    while i < 30000 {
+        sum = sum +% hash_of(&i);
+        i += 1;
+    }
+    sum  // => 1894514402389892002
+}
+
+test "sorting ints, 2000" {
+    let mut random = Random::new(2);
+    let mut xs: Vec<int> = Vec::with_capacity(2000);
+    let mut i = 0;
+    while i < 2000 {
+        xs.push(random.next());
+        i += 1;
+    }
+    xs.sort();
+    let mut sum = 0;
+    let mut i = 0;
+    while i < xs.len() {
+        sum = sum *% 31 +% xs[i];
+        i += 1;
+    }
+    sum  // => 6127100208401032830
+}
+
+/// A word of 3 to 10 lower-case letters.
+fn word(random: &mut Random) -> String {
+    let len = 3 + random.below(8);
+    let mut s = String::with_capacity(len);
+    let mut i = 0;
+    while i < len {
+        s.push(char::from_code(97 + random.below(26)) ?! "a letter");
+        i += 1;
+    }
+    s
+}
+
+test "sorting strings, 1000" {
+    let mut random = Random::new(3);
+    let mut words: Vec<String> = Vec::with_capacity(1000);
+    let mut i = 0;
+    while i < 1000 {
+        words.push(word(&mut random));
+        i += 1;
+    }
+    words.sort();
+    let mut h: u64 = 14695981039346656037;
+    let mut i = 0;
+    while i < words.len() {
+        h = fnv(words[i].as_bytes(), h);
+        i += 1;
+    }
+    h  // => 6447623639336610069
+}
+
+test "building strings, 1500" {
+    let mut random = Random::new(4);
+    let mut text = String::new();
+    let mut h: u64 = 14695981039346656037;
+    let mut i = 0;
+    while i < 1500 {
+        let n = random.below(1000000);
+        text.push_str(&fmt"{i}: {n} is {if n % 2 == 0 { "even" } else { "odd" }}; ");
+        // A line of a hundred entries is hashed, and the next begun.
+        if i % 100 == 99 {
+            h = fnv(text.as_bytes(), h);
+            text.clear();
+        }
+        i += 1;
+    }
+    h  // => 16917141342491932489
+}
+
+test "a hash map's inserts, lookups and removes, 6000" {
+    let mut random = Random::new(5);
+    let mut map: HashMap<int, int> = HashMap::new();
+    let mut sum = 0;
+    let mut i = 0;
+    while i < 2000 {
+        let k = random.below(1024);
+        match map.insert(k, i) {
+            Some(old) => sum += old,
+            None      => {}
+        }
+        match map.get(&random.below(1024)) {
+            Some(v) => sum += *v,
+            None    => {}
+        }
+        match map.remove(&random.below(1024)) {
+            Some(v) => sum -= v,
+            None    => {}
+        }
+        i += 1;
+    }
+    sum + map.len()  // => 611091
+}
+
+test "a sieve of primes, 60000" {
+    let n = 60000;
+    let mut composite: Vec<bool> = Vec::with_capacity(n);
+    let mut i = 0;
+    while i < n {
+        composite.push(false);
+        i += 1;
+    }
+    let mut count = 0;
+    let mut p = 2;
+    while p < n {
+        if !composite[p] {
+            count += 1;
+            let mut m = p * p;
+            while m < n {
+                composite[m] = true;
+                m += p;
+            }
+        }
+        p += 1;
+    }
+    count  // => 6057
+}
+
+/// An `n` by `n` matrix, row after row.
+fn matrix(random: &mut Random, n: int) -> Vec<f64> {
+    let mut m: Vec<f64> = Vec::with_capacity(n * n);
+    let mut i = 0;
+    while i < n * n {
+        m.push((random.below(2001) - 1000).to::<f64>() ?! "exact" / 1000.0);
+        i += 1;
+    }
+    m
+}
+
+test "a matrix product, 64000" {
+    let n = 40;
+    let mut random = Random::new(6);
+    let a = matrix(&mut random, n);
+    let b = matrix(&mut random, n);
+    let mut c: Vec<f64> = Vec::with_capacity(n * n);
+    let mut i = 0;
+    while i < n {
+        let mut j = 0;
+        while j < n {
+            let mut sum = 0.0;
+            let mut k = 0;
+            while k < n {
+                sum += a[i * n + k] * b[k * n + j];
+                k += 1;
+            }
+            c.push(sum);
+            j += 1;
+        }
+        i += 1;
+    }
+    let mut trace = 0.0;
+    let mut total = 0.0;
+    let mut i = 0;
+    while i < n * n {
+        total += c[i];
+        if i % (n + 1) == 0 {
+            trace += c[i];
+        }
+        i += 1;
+    }
+    (trace, total)  // => (0.7321749999999984, 76.6668730000001)
+}
+
+#[derive(Clone, Copy)]
+struct Body {
+    x: f64,
+    y: f64,
+    z: f64,
+    vx: f64,
+    vy: f64,
+    vz: f64,
+    mass: f64,
+}
+
+/// The bodies' kinetic and potential energy.
+fn energy(bodies: &[Body]) -> f64 {
+    let mut e = 0.0;
+    let mut i = 0;
+    while i < bodies.len() {
+        let b = bodies[i];
+        e += 0.5 * b.mass * (b.vx * b.vx + b.vy * b.vy + b.vz * b.vz);
+        let mut j = i + 1;
+        while j < bodies.len() {
+            let o = bodies[j];
+            let (dx, dy, dz) = (b.x - o.x, b.y - o.y, b.z - o.z);
+            e -= b.mass * o.mass / (dx * dx + dy * dy + dz * dz).sqrt();
+            j += 1;
+        }
+        i += 1;
+    }
+    e
+}
+
+/// Moves the bodies by a step of `dt`, each pulled by every other.
+fn advance(bodies: &mut [Body], dt: f64) {
+    let n = bodies.len();
+    let mut i = 0;
+    while i < n {
+        let mut j = i + 1;
+        while j < n {
+            let (dx, dy, dz) = (bodies[i].x - bodies[j].x, bodies[i].y - bodies[j].y, bodies[i].z - bodies[j].z);
+            let d2 = dx * dx + dy * dy + dz * dz;
+            let mag = dt / (d2 * d2.sqrt());
+            let (mi, mj) = (bodies[i].mass, bodies[j].mass);
+            bodies[i].vx -= dx * mj * mag;
+            bodies[i].vy -= dy * mj * mag;
+            bodies[i].vz -= dz * mj * mag;
+            bodies[j].vx += dx * mi * mag;
+            bodies[j].vy += dy * mi * mag;
+            bodies[j].vz += dz * mi * mag;
+            j += 1;
+        }
+        i += 1;
+    }
+    let mut i = 0;
+    while i < n {
+        bodies[i].x += dt * bodies[i].vx;
+        bodies[i].y += dt * bodies[i].vy;
+        bodies[i].z += dt * bodies[i].vz;
+        i += 1;
+    }
+}
+
+test "bodies under gravity, 10000" {
+    // The Sun and the four giant planets, in the units of the "n-body" benchmark.
+    let sun = Body { x: 0.0, y: 0.0, z: 0.0, vx: 0.0, vy: 0.0, vz: 0.0, mass: 39.47841760435743 };
+    let jupiter = Body { x: 4.84143144246472090, y: -1.16032004402742839, z: -0.103622044471123109, vx: 0.606326392995832, vy: 2.81198684491626, vz: -0.02521836165988763, mass: 0.03769367487038949 };
+    let saturn = Body { x: 8.34336671824457987, y: 4.12479856412430479, z: -0.403523417114321381, vx: -1.0107743461787924, vy: 1.8256623712304119, vz: 0.008415761376584154, mass: 0.011286326131968767 };
+    let uranus = Body { x: 12.8943695621391310, y: -15.1111514016986312, z: -0.223307578892655734, vx: 1.0827910064415354, vy: 0.8687130181696082, vz: -0.010832637401363636, mass: 0.0017237240570597112 };
+    let neptune = Body { x: 15.3796971148509165, y: -25.9193146099879641, z: 0.179258772950371181, vx: 0.979090732243898, vy: 0.5946989986476762, vz: -0.034755955504078104, mass: 0.0020336868699246304 };
+    let mut bodies: [Body; 5] = [sun, jupiter, saturn, uranus, neptune];
+    let before = energy(&bodies);
+    let mut step = 0;
+    while step < 10000 {
+        advance(&mut bodies, 0.01);
+        step += 1;
+    }
+    (before, energy(&bodies))  // => (-0.16928990337790564, -0.1692361360475884)
+}
+
+/// The sum of `xs[i] * ys[i]`, each index checked.
+fn dot(xs: &[int], ys: &[int]) -> int
+    requires xs.len() == ys.len()
+{
+    let mut sum = 0;
+    let mut i = 0;
+    while i < xs.len() {
+        sum = sum +% xs[i] *% ys[i];
+        i += 1;
+    }
+    sum
+}
+
+/// Each inner element of `dst` the sum of its three neighbours in `src`.
+fn blur(src: &[int], dst: &mut [int])
+    requires src.len() == dst.len()
+{
+    let mut i = 1;
+    while i + 1 < src.len() {
+        dst[i] = (src[i - 1] + src[i] + src[i + 1]) / 3;
+        i += 1;
+    }
+}
+
+test "loops over slices, 320000" {
+    let mut random = Random::new(7);
+    let n = 10000;
+    let mut a: Vec<int> = Vec::with_capacity(n);
+    let mut b: Vec<int> = Vec::with_capacity(n);
+    let mut i = 0;
+    while i < n {
+        a.push(random.below(1000));
+        b.push(0);
+        i += 1;
+    }
+    let mut sum = 0;
+    let mut round = 0;
+    while round < 8 {
+        blur(a.as_slice(), b.as_mut_slice());
+        sum = sum +% dot(a.as_slice(), b.as_slice());
+        blur(b.as_slice(), a.as_mut_slice());
+        sum = sum +% dot(&a[1..n - 1], &b[2..]);
+        round += 1;
+    }
+    sum  // => 42151172086
+}
+
+trait Shape {
+    fn area(&self) -> int;
+    fn grow(&mut self, by: int);
+}
+
+struct Square {
+    side: int,
+}
+
+impl Shape for Square {
+    fn area(&self) -> int {
+        self.side * self.side
+    }
+
+    fn grow(&mut self, by: int) {
+        self.side = (self.side + by) % 100;
+    }
+}
+
+struct Rect {
+    w: int,
+    h: int,
+}
+
+impl Shape for Rect {
+    fn area(&self) -> int {
+        self.w * self.h
+    }
+
+    fn grow(&mut self, by: int) {
+        self.w = (self.w + by) % 100;
+    }
+}
+
+struct Circle {
+    r: int,
+}
+
+impl Shape for Circle {
+    fn area(&self) -> int {
+        self.r * self.r * 355 / 113
+    }
+
+    fn grow(&mut self, by: int) {
+        self.r = (self.r + by) % 50;
+    }
+}
+
+test "calls through dyn, 60000" {
+    let mut random = Random::new(8);
+    let mut shapes: Vec<Box<dyn Shape>> = Vec::new();
+    let mut i = 0;
+    while i < 1000 {
+        let n = 1 + random.below(40);
+        match random.below(3) {
+            0 => shapes.push(Box::new(Square { side: n })),
+            1 => shapes.push(Box::new(Rect { w: n, h: 1 + random.below(40) })),
+            _ => shapes.push(Box::new(Circle { r: n })),
+        }
+        i += 1;
+    }
+    let mut sum = 0;
+    let mut round = 0;
+    while round < 30 {
+        let mut i = 0;
+        while i < shapes.len() {
+            sum += (*shapes[i]).area();
+            (*shapes[i]).grow(round);
+            i += 1;
+        }
+        round += 1;
+    }
+    sum  // => 60278136
+}
+
+/// `f` of each of 0 to `n - 1`, summed.
+fn summed(n: int, f: impl Fn(int) -> int) -> int {
+    let mut sum = 0;
+    let mut i = 0;
+    while i < n {
+        sum += f(i);
+        i += 1;
+    }
+    sum
+}
+
+/// `f` given each of 0 to `n - 1`.
+fn each(n: int, f: impl FnMut(int)) {
+    let mut i = 0;
+    while i < n {
+        f(i);
+        i += 1;
+    }
+}
+
+test "calls of closures, 120000" {
+    let k = 7;
+    let direct = summed(40000, |x| x % k + 1);
+    let mut seen = 0;
+    each(40000, |x| seen += x & 3);
+    let mut stored: Vec<Box<dyn Fn(int) -> int>> = Vec::new();
+    stored.push(Box::new(|x| x + 1));
+    stored.push(Box::new(|x| x * 3 % 11));
+    stored.push(Box::new(|x| x % k));
+    stored.push(Box::new(|x| x >> 2));
+    let mut boxed = 0;
+    let mut i = 0;
+    while i < 40000 {
+        boxed += (*stored[i % 4])(i);
+        i += 1;
+    }
+    (direct, seen, boxed)  // => (159995, 60000, 250064997)
+}
+
+enum Tree {
+    Leaf,
+    Node(Box<Tree>, int, Box<Tree>),
+}
+
+/// A full tree `depth` deep.
+fn grown(depth: int, random: &mut Random) -> Tree {
+    if depth == 0 {
+        return Tree::Leaf;
+    }
+    let left = grown(depth - 1, random);
+    Tree::Node(Box::new(left), random.below(100), Box::new(grown(depth - 1, random)))
+}
+
+fn tree_sum(t: &Tree) -> int {
+    match t {
+        Tree::Leaf          => 0,
+        Tree::Node(l, x, r) => tree_sum(&**l) + *x + tree_sum(&**r),
+    }
+}
+
+test "trees of boxes, 6138" {
+    let mut random = Random::new(9);
+    let mut sum = 0;
+    let mut i = 0;
+    while i < 6 {
+        // 1023 nodes, each allocated, read and freed.
+        let t = grown(10, &mut random);
+        sum += tree_sum(&t);
+        i += 1;
+    }
+    sum  // => 299533
+}
+
+struct Link {
+    value: int,
+    next: Option<Rc<Link>>,
+}
+
+test "lists of shared rcs, 10000" {
+    let mut random = Random::new(10);
+    // Fifty lists that share their tails: each a new head on one of the lists before it.
+    let mut heads: Vec<Option<Rc<Link>>> = Vec::new();
+    let mut i = 0;
+    while i < 50 {
+        heads.push(None);
+        i += 1;
+    }
+    let mut i = 0;
+    while i < 5000 {
+        let source = random.below(50);
+        let target = random.below(50);
+        let tail = match &heads[source] {
+            Some(l) => Some(l.share()),
+            None    => None,
+        };
+        heads[target] = Some(Link { value: i, next: tail }.to_rc());
+        i += 1;
+    }
+    let mut sum = 0;
+    let mut steps = 0;
+    let mut i = 0;
+    while i < 50 {
+        let mut at = &heads[i];
+        let mut n = 0;
+        while n < 1000 {
+            match at {
+                Some(l) => {
+                    sum += l.value;
+                    at = &l.next;
+                    steps += 1;
+                }
+                None => break,
+            }
+            n += 1;
+        }
+        i += 1;
+    }
+    (sum, steps)  // => (11605397, 5053)
+}
+
+enum Op {
+    Push(int),
+    Add,
+    Mul,
+    Dup,
+    Swap,
+    Jump { back: int, times: int },
+}
+
+/// Runs `ops` on a stack until they end: the top of the stack, if it has one.
+fn run(ops: &[Op], stack: &mut Vec<int>) -> Option<int> {
+    let mut pc = 0;
+    let mut loops = 0;
+    while pc < ops.len() {
+        match &ops[pc] {
+            Op::Push(n) => stack.push(*n),
+            Op::Add     => {
+                let (a, b) = (stack.pop()?, stack.pop()?);
+                stack.push(a +% b);
+            }
+            Op::Mul => {
+                let (a, b) = (stack.pop()?, stack.pop()?);
+                stack.push(a *% b | 1);
+            }
+            Op::Dup => {
+                let a = stack.pop()?;
+                stack.push(a);
+                stack.push(a);
+            }
+            Op::Swap => {
+                let (a, b) = (stack.pop()?, stack.pop()?);
+                stack.push(a);
+                stack.push(b);
+            }
+            Op::Jump { back, times } => {
+                if loops < *times {
+                    loops += 1;
+                    pc -= *back;
+                    continue;
+                }
+            }
+        }
+        pc += 1;
+    }
+    stack.pop()
+}
+
+test "matching enums and options, 80000" {
+    let ops: [Op; 9] = [Op::Push(3), Op::Push(5), Op::Dup, Op::Mul, Op::Swap, Op::Push(7), Op::Add, Op::Add, Op::Jump { back: 7, times: 10000 }];
+    let mut stack: Vec<int> = Vec::new();
+    match run(&ops, &mut stack) {
+        Some(top) => top,
+        None      => -1,
+    }  // => 320035
+}
+
+test "simd lanes, 48000" {
+    let mut random = Random::new(11);
+    let n = 4000;
+    let mut xs: Vec<f32> = Vec::with_capacity(n);
+    let mut ys: Vec<f32> = Vec::with_capacity(n);
+    let mut i = 0;
+    while i < n {
+        xs.push((random.below(2001) - 1000).to::<f32>() ?! "exact" / 1000.0);
+        ys.push((random.below(2001) - 1000).to::<f32>() ?! "exact" / 1000.0);
+        i += 1;
+    }
+    // In each lane: the sum of `x * y` where it is positive, and of `|x| - |y|` elsewhere.
+    let zero: Simd<f32, 4> = Simd::splat(0.0);
+    let mut acc = zero;
+    let mut round = 0;
+    while round < 12 {
+        let mut i = 0;
+        while i + 4 <= n {
+            let x: Simd<f32, 4> = Simd::from_slice(&xs[i..]);
+            let y: Simd<f32, 4> = Simd::from_slice(&ys[i..]);
+            let p = x * y;
+            acc = acc + p
+                .gt(zero)
+                .blend(p, x.abs() - y.abs());
+            i += 4;
+        }
+        round += 1;
+    }
+    acc.to_array()  // => [1383.58, 1499.0972, 1478.2397, 1396.4111]
+}
+
+test "the mandelbulb's distance estimate, 2400" {
+    // A grid through the bulb: points inside, near the surface and far from it.
+    let params = Params::classic();
+    let mut sum: f64 = 0.0;
+    let mut inside = 0;
+    let mut i = 0;
+    while i < 2400 {
+        let x = (i % 20).to::<f32>() ?! "exact" / 8.0 - 1.25;
+        let y = (i / 20 % 12).to::<f32>() ?! "exact" / 5.0 - 1.2;
+        let z = (i / 240).to::<f32>() ?! "exact" / 4.0 - 1.25;
+        let d = distance(Vec3::new(x, y, z), params);
+        if d == 0.0 {
+            inside += 1;
+        }
+        sum += d.to::<f64>() ?! "exact";
+        i += 1;
+    }
+    (inside, sum)  // => (375, 388.90863917128956)
+}
+
+test "the mandelbulb's preview, 1152" {
+    // `examples/mandelbulb`'s `main` and its frame of 48 by 24, which lights 386 pixels: each
+    // pixel's ray marched, and shaded where it hits.
+    let (width, height) = (48, 24);
+    let camera = Camera::start();
+    let params = Params::classic();
+    let mut quality = Quality::standard();
+    quality.pixel = camera.pixel(height);
+    let light = Vec3::new(-0.5, 0.7, -0.5).normalized();
+    let mut lit = 0;
+    let mut brightness: f64 = 0.0;
+    let mut y = 0;
+    while y < height {
+        let mut x = 0;
+        while x < width {
+            let s = shade(march(camera.ray(x, y, width, height), params, quality), params, quality, light);
+            if s > 0.0 {
+                lit += 1;
+            }
+            brightness += s.to::<f64>() ?! "exact";
+            x += 1;
+        }
+        y += 1;
+    }
+    (lit, brightness)  // => (386, 187.03529918938875)
+}
+
+/// `voices` notes, as `examples/fmsynth`'s benchmark plays: over three octaves, half bright and
+/// half bell-like, all held.
+fn chord(voices: int) -> Vec<Note> {
+    let roots: [f32; 4] = [220.0, 261.63, 329.63, 392.0];
+    let mut out: Vec<Note> = Vec::new();
+    let mut i = 0;
+    while i < voices {
+        let octave: f32 = if i % 8 < 4 { 1.0 } else { 0.5 };
+        let bell = i % 2 == 1;
+        out.push(Note { freq: roots[i % 4] * octave, ratio: if bell { 3.5 } else { 1.0 }, index: if bell { 0.35 } else { 1.2 }, on: 0.0, off: 1000.0 });
+        i += 1;
+    }
+    out
+}
+
+/// The sum of `buf`'s samples' bits.
+fn bits(buf: &[f32], sum: int) -> int {
+    let mut sum = sum;
+    let mut i = 0;
+    while i < buf.len() {
+        sum = sum *% 31 +% buf[i].to_bits().to::<int>() ?! "32 bits fit";
+        i += 1;
+    }
+    sum
+}
+
+test "fmsynth, a voice at a time, 61440" {
+    // 30 buffers of 128 samples from 16 voices, and the reverb over each.
+    let notes = chord(16);
+    let mut voices = Voices::new(notes.as_slice(), 0.0375);
+    let mut reverb = Reverb::new();
+    let mut buf: Vec<f32> = Vec::new();
+    let mut i = 0;
+    while i < 128 {
+        buf.push(0.0);
+        i += 1;
+    }
+    let mut sum = 0;
+    let mut k = 0;
+    while k < 30 {
+        voices.render(buf.as_mut_slice());
+        reverb.process(buf.as_mut_slice());
+        sum = bits(buf.as_slice(), sum);
+        k += 1;
+    }
+    sum  // => -9022039835509704225
+}
+
+test "fmsynth, eight voices at a time, 61440" {
+    // The same, in the lanes of a `Simd<f32, 8>`, and the reverb four samples at a time.
+    let notes = chord(16);
+    let mut voices = Voices::new(notes.as_slice(), 0.0375);
+    let mut reverb = Reverb::new();
+    let mut buf: Vec<f32> = Vec::new();
+    let mut acc: Vec<Simd<f32, 8>> = Vec::new();
+    let mut i = 0;
+    while i < 128 {
+        buf.push(0.0);
+        acc.push(Simd::splat(0.0));
+        i += 1;
+    }
+    let mut sum = 0;
+    let mut k = 0;
+    while k < 30 {
+        voices.render_lanes::<8>(buf.as_mut_slice(), acc.as_mut_slice());
+        reverb.process_lanes(buf.as_mut_slice());
+        sum = bits(buf.as_slice(), sum);
+        k += 1;
+    }
+    sum  // => 4245673045482822963
+}

@@ -10,11 +10,14 @@
 //!   parallel runtime with 2, 4, 8 … workers up to one a core (it has two turns at least), and
 //!   writes `benchmark,workers,ns_per_op` to the `--csv` path.
 
-use std::path::Path;
+// Shared with the other benchmark, which uses other parts of it.
+#[allow(dead_code)]
+mod harness;
+
 use std::time::Instant;
 
+use harness::{Args, Suite};
 use moddil_native::{Options, run_test_runs};
-use moddil_sema::{Database, Program};
 
 /// How many runs each is timed over.
 const RUNS: usize = 3;
@@ -30,15 +33,9 @@ const SCALING: [&str; 4] = [
 ];
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let filter = args.iter().find(|a| !a.starts_with('-'));
-    let csv = args.iter().find_map(|a| a.strip_prefix("--csv="));
-    let scaling = args.iter().any(|a| a == "--scaling");
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("benches/runtime");
-    let project = moddil_project::load(&dir).unwrap_or_else(|p| panic!("the benchmarks: {p:?}"));
-    let db = Database::default();
-    let program = Program::of_project(&db, &project);
-    let items = moddil_sema::item_tree(&db, program);
+    let args = Args::read();
+    let scaling = args.flag("scaling");
+    let suite = Suite::load("runtime", args.filter());
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
     let workers: Vec<usize> = std::iter::successors(Some(2), |n| Some(n * 2))
         .take_while(|&n| n < cores)
@@ -59,22 +56,16 @@ fn main() {
         );
         rows.push("benchmark,sim,parallel".to_string());
     }
-    for (i, t) in items.tests.iter().enumerate() {
-        if items.mod_of(t.module) != 0 || filter.is_some_and(|f| !t.name.contains(f.as_str())) {
-            continue;
-        }
-        let (name, ops) = match t.name.rsplit_once(", ") {
-            Some((name, n)) => (name, n.parse().unwrap_or(1.0)),
-            None => (t.name.as_str(), 1.0),
-        };
+    for b in &suite.benchmarks {
+        let (name, ops) = (b.name.as_str(), b.ops);
         if scaling && !SCALING.contains(&name) {
             continue;
         }
         let timed = |options: &[Options]| {
             let start = Instant::now();
-            let runs = run_test_runs(&db, program, i as u32, options);
+            let runs = run_test_runs(&suite.db, suite.program, b.test, options);
             for (_, r) in &runs {
-                assert!(r.is_ok(), "{}: {r:?}", t.name);
+                assert!(r.is_ok(), "{}: {r:?}", b.title);
             }
             start.elapsed()
         };
@@ -105,12 +96,9 @@ fn main() {
                 parallel: true,
                 ..Options::default()
             });
-            println!("{:<52} {sim:>12.1} {parallel:>12.1}", t.name);
+            println!("{:<52} {sim:>12.1} {parallel:>12.1}", b.title);
             rows.push(format!("{name},{sim:.1},{parallel:.1}"));
         }
     }
-    if let Some(path) = csv {
-        rows.push(String::new());
-        std::fs::write(path, rows.join("\n")).unwrap_or_else(|e| panic!("{path}: {e}"));
-    }
+    harness::write_csv(&args, rows);
 }

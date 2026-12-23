@@ -1,0 +1,30 @@
+# The ceilings `ci.py bench` holds the compiled code's benchmarks to, a section a backend: what
+# an operation of each kernel may cost, in ns, and what compiling the kernel may take, in ms.
+# Three times what they cost on a 32-core machine (late 2026; the least of five runs of the
+# benchmark, on a machine with other work coming and going), so that a busy or smaller machine
+# passes and a step backwards fails. The MIR interpreter, a column for comparison, has no
+# section, so no ceilings.
+#
+# "kernel" = [ns an operation, ms to compile]
+
+[cranelift]
+"a hash over bytes" = [110, 27]
+"the prelude's hash of ints" = [390, 17]
+"sorting ints" = [5900, 94]
+"sorting strings" = [9200, 100]
+"building strings" = [5400, 47]
+"a hash map's inserts, lookups and removes" = [990, 81]
+"a sieve of primes" = [130, 13]
+"a matrix product" = [85, 31]
+"bodies under gravity" = [560, 24]
+"loops over slices" = [12, 26]
+"calls through dyn" = [150, 43]
+"calls of closures" = [64, 40]
+"trees of boxes" = [960, 20]
+"lists of shared rcs" = [610, 67]
+"matching enums and options" = [81, 21]
+"simd lanes" = [72, 27]
+"the mandelbulb's distance estimate" = [4100, 36]
+"the mandelbulb's preview" = [13000, 63]
+"fmsynth, a voice at a time" = [190, 100]
+"fmsynth, eight voices at a time" = [82, 150]

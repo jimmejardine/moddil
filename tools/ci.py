@@ -16,7 +16,11 @@ Four more run only when named: `loom`, the runtime's protocols between threads (
 runtime's and scheduler's tests and the stress suite's parallel runs (tasks on the workers, their
 compiled code instrumented too) under ThreadSanitizer, on Linux with a nightly toolchain
 (`ci.py --wsl tsan`); `bench`, the runtime's benchmarks, what each operation costs under each
-runtime, failing one past its ceiling in crates/native/benches/runtime/budgets.toml; and
+runtime, failing one past its ceiling in crates/native/benches/runtime/budgets.toml, then the
+compiled code's, what each kernel's operation costs and what compiling it took with each backend
+(a column a backend, and each other backend's cost as a ratio of the first's), every run's
+result checked, failing one past its ceiling in crates/native/benches/compiled/budgets.toml
+twice running (the tables are left in target/bench.csv and target/bench-compiled.csv); and
 `scaling`, the benchmarks whose work spreads over the workers under the parallel runtime with
 2, 4, 8 ... workers up to one a core, written to target/bench-scaling.csv.
 
@@ -111,6 +115,7 @@ MODDIL_SOURCES = [
     "tour",
     "examples",
     "conformance",
+    "crates/native/benches",
 ]
 
 
@@ -409,18 +414,36 @@ def step_tsan():
     return own and tasks
 
 
+BENCHES = ROOT / "crates" / "native" / "benches"
+
+
 def budgets():
-    """The ceilings of `budgets.toml`: each benchmark's (sim, parallel), in ns an operation."""
-    path = ROOT / "crates" / "native" / "benches" / "runtime" / "budgets.toml"
+    """The ceilings of the runtime's `budgets.toml`: each benchmark's (sim, parallel), in ns an
+    operation."""
     out = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in (BENCHES / "runtime" / "budgets.toml").read_text(encoding="utf-8").splitlines():
         m = re.match(r'^"(.+)" = \[([0-9.]+), ([0-9.]+)\]$', line.strip())
         if m:
             out[m.group(1)] = (float(m.group(2)), float(m.group(3)))
     return out
 
 
-def step_bench():
+def compiled_budgets():
+    """The ceilings of the compiled code's `budgets.toml`: for each backend with a section,
+    each kernel's (ns an operation, ms to compile it)."""
+    out = {}
+    backend = None
+    for line in (BENCHES / "compiled" / "budgets.toml").read_text(encoding="utf-8").splitlines():
+        section = re.match(r'^\[([a-z0-9_-]+)\]$', line.strip())
+        m = re.match(r'^"(.+)" = \[([0-9.]+), ([0-9.]+)\]$', line.strip())
+        if section:
+            backend = out.setdefault(section.group(1), {})
+        elif m and backend is not None:
+            backend[m.group(1)] = (float(m.group(2)), float(m.group(3)))
+    return out
+
+
+def bench_runtime():
     csv = ROOT / "target" / "bench.csv"
     csv.parent.mkdir(exist_ok=True)
     if not run("cargo", "bench", "-q", "-p", "moddil-native", "--bench", "runtime", "--",
@@ -443,6 +466,82 @@ def step_bench():
                     name, runtime, got, ceiling))
                 ok = False
     return ok
+
+
+def compiled_costs(backends=None):
+    """Runs the compiled code's benchmarks (those of `backends`, if given) and reads the table
+    they leave: each (backend, kernel)'s cost in ns an operation and its compile time in ms
+    (`None` for a backend that does not compile). `None` if the run failed."""
+    csv = ROOT / "target" / "bench-compiled.csv"
+    csv.parent.mkdir(exist_ok=True)
+    args = ["--csv=" + str(csv)]
+    if backends:
+        args.append("--backends=" + ",".join(backends))
+    if not run("cargo", "bench", "-q", "-p", "moddil-native", "--bench", "compiled", "--", *args):
+        return None
+    costs = {}
+    for line in csv.read_text(encoding="utf-8").splitlines()[1:]:
+        if line:
+            name, backend, ns, _median, _most, compile_ms = line.rsplit(",", 5)
+            costs[(backend, name)] = (float(ns), float(compile_ms) if compile_ms else None)
+    return costs
+
+
+def past_ceilings(costs, ceilings):
+    """What of `costs` is past its ceiling: (backend, kernel, which cost, the cost, its
+    ceiling)."""
+    past = []
+    for (backend, name), got in costs.items():
+        for what, cost, ceiling in zip(("cost {} ns an operation", "took {} ms to compile"), got,
+                                       ceilings.get(backend, {}).get(name, ())):
+            if cost is not None and cost > ceiling:
+                past.append((backend, name, what, cost, ceiling))
+    return past
+
+
+def bench_compiled():
+    # The benchmark itself fails a kernel a backend refuses, or whose result is not the one its
+    # `// =>` line gives. Here: its costs against the ceilings of each backend that has some
+    # (the MIR interpreter, a column for comparison, has none).
+    costs = compiled_costs()
+    if costs is None:
+        return False
+    ceilings = compiled_budgets()
+    ok = True
+    for backend, name in costs:
+        if backend in ceilings and name not in ceilings[backend]:
+            print("bench: `{}` has no ceiling for {} in compiled/budgets.toml".format(
+                name, backend))
+            ok = False
+    # A ceiling for a kernel that is gone, or for a backend that did not run, holds nothing.
+    for backend, kernels in ceilings.items():
+        for name in kernels:
+            if (backend, name) not in costs:
+                print("bench: compiled/budgets.toml has a ceiling for `{}` with {}, which did "
+                      "not run".format(name, backend))
+                ok = False
+    past = past_ceilings(costs, ceilings)
+    if past:
+        # Other work on the machine can cost a run several times over: what is past its
+        # ceiling fails only if it is past it again.
+        print("bench: {} past their ceilings; the backends with ceilings run once more".format(
+            len(past)))
+        again = compiled_costs(sorted({backend for backend, _, _, _, _ in past}))
+        if again is None:
+            return False
+        twice = {(backend, name, what) for backend, name, what, _, _ in
+                 past_ceilings(again, ceilings)}
+        for backend, name, what, cost, ceiling in past:
+            if (backend, name, what) in twice:
+                print(("bench: `{}` with {} " + what + ", past its ceiling of {}").format(
+                    name, backend, cost, ceiling))
+                ok = False
+    return ok
+
+
+def step_bench():
+    # Each runs whatever the other did.
+    return all([bench_runtime(), bench_compiled()])
 
 
 def step_scaling():

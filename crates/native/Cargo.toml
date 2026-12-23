@@ -40,5 +40,10 @@ windows-sys = { workspace = true, features = ["Win32_System_Memory"] }
 name = "runtime"
 harness = false
 
+# The compiled code's benchmarks (P118), a column a backend, run by `ci.py bench` too.
+[[bench]]
+name = "compiled"
+harness = false
+
 [lints]
 workspace = true

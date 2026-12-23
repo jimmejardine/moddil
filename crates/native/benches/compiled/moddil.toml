@@ -1,0 +1,7 @@
+[mod]
+name = "compiled_bench"
+edition = "2027"
+
+[dependencies]
+mandelbulb = { path = "../../../../examples/mandelbulb" }
+fmsynth = { path = "../../../../examples/fmsynth" }

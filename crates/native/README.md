@@ -85,3 +85,50 @@ so both are the same code.
   [`moddil-show`](../show/README.md).
 - The conformance suite runs every file it can natively, and its results must equal the
   interpreter's.
+
+## Benchmarks
+
+Two benchmark targets, each a mod of `benches/` whose tests are its benchmarks (a test's name
+ends with its count of operations), sharing how a mod is read and its tests listed
+([`benches/harness`](benches/harness/mod.rs)). `python tools/ci.py bench` runs both and holds
+each to its ceilings; `ci.py scaling` runs the first across worker counts.
+
+- **The runtime's** ([`benches/runtime.rs`](benches/runtime.rs),
+  [`benches/runtime/`](benches/runtime/src/lib.moddil)): what a primitive of the runtime costs
+  (a spawn, a task switch, a lock, a call, a trap), under the deterministic runtime and the
+  parallel one. Ceilings in [`benches/runtime/budgets.toml`](benches/runtime/budgets.toml).
+- **The compiled code's** ([`benches/compiled.rs`](benches/compiled.rs),
+  [`benches/compiled/`](benches/compiled/src/lib.moddil)): what the code a backend makes costs.
+  Twenty kernels: a hash over bytes and the prelude's hash, sorting ints and strings, building
+  strings, a `HashMap`, a sieve, a matrix product, bodies under gravity, checked loops over
+  slices, calls through `dyn` and of closures, trees of boxes, lists of shared `Rc`s, matching
+  enums, `Simd` lanes, the Mandelbulb's distance estimate and its preview
+  ([`examples/mandelbulb`](../../examples/mandelbulb/README.md), the mod as it is), and the FM
+  synthesizer a voice at a time and in lanes
+  ([`examples/fmsynth`](../../examples/fmsynth/README.md), the mod as it is).
+  - **A column a backend.** A backend is an entry of `BACKENDS` in `compiled.rs`: its name, how
+    it makes a kernel ready, whether that compiles, and how many runs it is timed over. Its
+    column, its ratio and its rows of the CSV follow from the entry. Today: `cranelift` (the
+    JIT) and `mir`, the MIR interpreter, no backend but what every backend's results must
+    equal. The LLVM backend (P43) is one more entry, and a `[llvm]` section of the ceilings.
+  - **Every run's result is checked.** A kernel gives a checksum of all its work, and its
+    `// =>` line says which: each run on each backend is compared with it, and another value
+    fails the benchmark. A kernel with no such line fails too.
+  - **What is shown.** For each backend, a kernel's cost in ns an operation, the least of its
+    runs (for a compiled backend 15 at least, and 0.4 s of them), and how far above it the
+    runs' median was, which says how busy the machine was; the time to compile the kernel, in ms, the least of 5: its test
+    and all it reaches lowered and its code generated, after one compile that leaves the front
+    end's and the MIR's work done. Then each other backend's cost as a ratio of the first's
+    (or of `--against=NAME`'s), and the ratios' geometric mean: `llvm/cranelift` is what P43
+    reads.
+  - **The interpreter's column** is one run a kernel, and is empty for the kernels named in
+    `TOO_SLOW_INTERPRETED`; a kernel it takes more than 10 s over fails, to be made smaller
+    or named there.
+  - **Ceilings**, in [`benches/compiled/budgets.toml`](benches/compiled/budgets.toml): for
+    each backend with a section, each kernel's cost and compile time. `ci.py bench` fails a
+    kernel past either, a kernel of the section's backend without a ceiling, and a ceiling
+    for a kernel that did not run.
+
+  `cargo bench -p moddil-native --bench compiled -- [filter] [--backends=a,b] [--against=NAME]
+  [--csv=PATH]` runs it alone; `ci.py bench` leaves its table in `target/bench-compiled.csv`
+  (`benchmark,backend,ns_per_op,median,most,compile_ms`).

@@ -1,6 +1,6 @@
-# The runtime's benchmarks, each held to its ceiling in
-# crates/native/benches/runtime/budgets.toml. Every step calls tools/ci.py, which is also how CI
-# runs locally (Windows and WSL).
+# The runtime's benchmarks and the compiled code's, each held to its ceiling in
+# crates/native/benches/runtime/budgets.toml and crates/native/benches/compiled/budgets.toml.
+# Every step calls tools/ci.py, which is also how CI runs locally (Windows and WSL).
 name: bench
 
 on:
