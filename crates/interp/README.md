@@ -33,8 +33,8 @@ moddil_interp::run_test(&db, file, index, TestOptions::default(), &mut |file, ra
 | `lib.rs` | The public API: `Value`, `Pointer`, `Trap`, `Stop`, `call_fn`, `run_test` |
 | `machine.rs` | The loop: one statement, terminator or destructor call per step, using the parts below |
 | `stack.rs` | The frame stack and all memory: locals, places, loads and stores through borrows, pending destructors, and where a trap is reported |
-| `dispatch.rs` | Types as a frame runs them, the witness tables of trait methods, and drop glue |
-| `calls.rs` | What a call runs: through `dyn` borrows, anonymous impls and closures |
+| `dispatch.rs` | The program's instances (`moddil-mir`'s `Mono`: types as a frame runs them, what a call runs) and drop glue |
+| `calls.rs` | What a call runs, where the values decide: the type a `dyn` value holds, which member an error is, what a `fn` value names |
 | `natives/` | The prelude's `#[intrinsic]` functions: the core ones, `Buf`'s and the text types' |
 | `ops.rs` | The operators on values |
 | `value.rs` | `Value`, `Pointer`, and how values are shown |

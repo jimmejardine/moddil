@@ -5,7 +5,9 @@ use std::sync::Arc;
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
-use moddil_mir::{AllocOp, CatchOp, Const, Operand, Place, RuntimeOp, Rvalue, TaskOp, TrapClass};
+use moddil_mir::{
+    AllocOp, CatchOp, Const, Handle, Operand, Place, RuntimeOp, Rvalue, TaskOp, TrapClass,
+};
 use moddil_rt::{NO_TASK, RtFn};
 use moddil_sema::Ty;
 use moddil_syntax::TextRange;
@@ -142,7 +144,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let err = if c.fails == Ty::Never {
             0
         } else {
-            let fails = self.c.concrete(&c.fails, &[]);
+            let fails = self.c.mono.concrete(&c.fails, &[]);
             self.error_room(&fails)?
         };
         let ptr = self.ptr();
@@ -159,7 +161,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         };
         // What drops its error, if it is suppressed (`err.suppressed.1`): tagged, as an error
         // set is, whatever its type.
-        let fails = match self.c.concrete(&c.fails, &[]) {
+        let fails = match self.c.mono.concrete(&c.fails, &[]) {
             t @ Ty::Errors(_) => t,
             t => Ty::Errors(Arc::from([t])),
         };
@@ -268,31 +270,37 @@ impl<M: Target> Lower<'_, '_, '_, M> {
 
     /// A destructor the scheduler runs: of a `Task` (given up without a `join`), a `Sender` or
     /// a `Receiver`, at `addr`.
-    pub(super) fn native_drop(&mut self, addr: ir::Value, ty: &Ty) -> Result<(), String> {
-        let Ty::Adt(a, _, args) = ty else {
-            return Err(format!("the built-in destructor of `{ty}`"));
-        };
+    pub(super) fn native_drop(
+        &mut self,
+        handle: Handle,
+        addr: ir::Value,
+        ty: &Ty,
+    ) -> Result<(), String> {
         let id = self
             .b
             .ins()
             .load(types::I64, ir::MemFlagsData::trusted(), addr, 0);
-        let items = self.c.items;
-        let is = |key: Lang| items.lang(key) == Some(*a);
-        if is(Lang::Task) {
-            let st = self.rt_call(RtFn::Detach, &[id]).expect("a status");
-            self.passed_on(st)?;
-        } else if is(Lang::Sender) {
-            self.rt_call(RtFn::DropSender, &[id]);
-        } else if is(Lang::Receiver) {
+        match handle {
+            Handle::Task => {
+                let st = self.rt_call(RtFn::Detach, &[id]).expect("a status");
+                self.passed_on(st)?;
+            }
+            Handle::Sender => {
+                self.rt_call(RtFn::DropSender, &[id]);
+            }
             // What the channel holds is dropped (`task.channel.2`).
-            let t = args.first().cloned().ok_or("a receiver without its type")?;
-            let d = self.drop_fn(&t)?;
-            let st = self
-                .rt_call(RtFn::DropReceiver, &[id, d])
-                .expect("a status");
-            self.passed_on(st)?;
-        } else {
-            return Err(format!("the built-in destructor of `{ty}`"));
+            Handle::Receiver => {
+                let t = ty
+                    .args()
+                    .first()
+                    .cloned()
+                    .ok_or("a receiver without its type")?;
+                let d = self.drop_fn(&t)?;
+                let st = self
+                    .rt_call(RtFn::DropReceiver, &[id, d])
+                    .expect("a status");
+                self.passed_on(st)?;
+            }
         }
         Ok(())
     }

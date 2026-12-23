@@ -2,8 +2,8 @@
 //! stack for memory, the dispatcher for types and calls, and the natives for built-in functions.
 
 use moddil_mir::{
-    AggregateKind, Body, CatchOp, Intrinsic, Local, MemOp, Place, Projection, PtrOp, Rvalue,
-    Statement, Terminator, TrapClass,
+    AggregateKind, Body, CatchOp, FnKind, Intrinsic, Local, MemOp, Place, Projection, PtrOp,
+    Rvalue, Statement, Terminator, TrapClass,
 };
 use moddil_sema::Lang;
 use moddil_sema::{Callee, ConstValue, Db, Item, Owner, Program, Ty};
@@ -189,8 +189,8 @@ impl<'a> Machine<'a> {
         Machine {
             db,
             program,
-            stack: Stack::new(first, items),
-            dispatch: Dispatch::new(items, Some((db, program))),
+            stack: Stack::new(first, db, program),
+            dispatch: Dispatch::new(db, program),
             natives: Natives::new(items),
             fuel,
             deadline: deadline.map(|d| (d, 0)),
@@ -431,7 +431,7 @@ impl<'a> Machine<'a> {
             PendingDrop::None => {}
             PendingDrop::Finished => return None,
             PendingDrop::Call((f, type_args, v)) => {
-                if let Some(which) = moddil_mir::intrinsic(self.dispatch.items(), f) {
+                if let FnKind::Intrinsic(which) = self.dispatch.mono().kind(f) {
                     self.native_drop(which, &type_args, &v);
                     return None;
                 }
@@ -694,26 +694,19 @@ impl<'a> Machine<'a> {
         ret: Ret,
         range: TextRange,
     ) -> Option<Stop> {
-        // The prelude's tasks, scopes and channels (`task.scope.1`), which the scheduler runs.
-        if let Callee::Fn { func, args } = callee
-            && let Some(op) = self.task_native(*func)
-        {
-            return self.task_call(op, args, &values, ret, range);
-        }
-        let result = match plan(callee, values, &self.stack, &mut self.dispatch) {
+        let result = match plan(callee, values, &self.stack, self.dispatch.mono()) {
             CallPlan::Closure {
-                item,
+                instance,
                 args,
-                type_args,
                 back,
             } => {
-                let code = self.body(item);
-                let mut frame = Frame::new(code, args, type_args, ret);
+                let code = self.body(instance.item);
+                let mut frame = Frame::new(code, args, instance.targs, ret);
                 frame.write_back = back;
                 self.stack.push(frame);
                 return None;
             }
-            CallPlan::Fn((f, _), values) if self.dispatch.items().fns[f as usize].foreign => {
+            CallPlan::Foreign(f, values) => {
                 // A C function (`ffi.extern.1`).
                 match self.c_call(f, &values) {
                     Ok(v) => v,
@@ -726,14 +719,15 @@ impl<'a> Machine<'a> {
                     }
                 }
             }
-            CallPlan::Fn((f, type_args), values) => {
-                // A stub mod's function without a body (`mod.stub.1`).
-                if !self.dispatch.items().fns[f as usize].has_body {
-                    let t = self.trap(TrapClass::Unimplemented, Some(range), Vec::new());
-                    return Some(Stop::Trap(t));
-                }
-                let code = self.body(Item::Fn(f));
-                self.stack.push(Frame::new(code, values, type_args, ret));
+            // A stub mod's function without a body (`mod.stub.1`).
+            CallPlan::Stub => {
+                let t = self.trap(TrapClass::Unimplemented, Some(range), Vec::new());
+                return Some(Stop::Trap(t));
+            }
+            CallPlan::Fn(instance, values) => {
+                let code = self.body(instance.item);
+                self.stack
+                    .push(Frame::new(code, values, instance.targs, ret));
                 return None;
             }
             CallPlan::Intrinsic(which, values, type_args) => {
@@ -747,8 +741,10 @@ impl<'a> Machine<'a> {
                     t.at = Some((values[1].as_int(), values[2].as_int()));
                     return Some(Stop::Trap(t));
                 }
+                // The prelude's tasks, scopes and channels (`task.scope.1`), which the
+                // scheduler runs, and the runtime's other operations.
                 if let Intrinsic::Runtime(op) = which {
-                    return self.task_call(op, &[], &values, ret, range);
+                    return self.task_call(op, &type_args, &values, ret, range);
                 }
                 // A value dropped where it is (`core.ptr.1`): its destructors run, then the
                 // call returns.
@@ -829,7 +825,7 @@ impl<'a> Machine<'a> {
 
     /// `ty` as the top frame runs it.
     fn concrete(&self, ty: &Ty) -> Ty {
-        self.dispatch.concrete(ty, self.stack.type_args())
+        self.dispatch.mono().concrete(ty, self.stack.type_args())
     }
 
     fn rvalue(&mut self, r: &Rvalue) -> Value {
@@ -859,7 +855,8 @@ impl<'a> Machine<'a> {
             {
                 let (f, targs) = self
                     .dispatch
-                    .target(callee, self.stack.type_args())
+                    .mono()
+                    .constant(callee, self.stack.type_args())
                     .expect("a const of the type");
                 let n = self.stack.block_static(Item::Fn(f), targs.clone());
                 if let Some(r) = self.stack.static_ref(n) {
@@ -951,7 +948,7 @@ impl<'a> Machine<'a> {
                 Value::Array(vec![v; self.dispatch.length(n, self.stack.type_args())])
             }
             // A const parameter's value (`generic.const.5`).
-            Rvalue::ConstArg(n) => match self.dispatch.concrete(n, self.stack.type_args()) {
+            Rvalue::ConstArg(n) => match self.dispatch.mono().concrete(n, self.stack.type_args()) {
                 Ty::Value(v) => const_value(&v),
                 _ => Value::Int(self.dispatch.length(n, self.stack.type_args()) as i64),
             },

@@ -1,11 +1,11 @@
-//! Types as a frame runs them, and which function a call runs: generic code runs once for every
-//! type, and a call of a trait's method is resolved through a **witness table** built the first
-//! time a type is asked for that trait.
+//! Types as a frame runs them and what a call runs, which [`Mono`] answers, and the
+//! destructors dropping a value runs, in order.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use moddil_sema::{Callee, ItemTree, Solver, Ty};
+use moddil_mir::Mono;
+use moddil_sema::{ItemTree, Ty};
 
 use crate::stack::DropCall;
 use crate::value::Value;
@@ -13,85 +13,35 @@ use crate::value::Value;
 /// A function to run, with its type arguments.
 pub(crate) type Target = (u32, Vec<Ty>);
 
-/// The program's items, and the witness tables built so far.
+/// The program's instances, and the destructors found so far.
 pub(crate) struct Dispatch<'a> {
-    items: &'a ItemTree,
-    /// The program, to reveal a trait's method's `impl Trait` result once its `Self` is known
-    /// (`type.impl.ret.3`).
-    program: Option<(&'a dyn moddil_sema::Db, moddil_sema::Program)>,
-    /// For a trait's method and the type arguments of a call of it: the function that runs and
-    /// its type arguments.
-    witnesses: HashMap<(u32, Vec<Ty>), Option<Target>>,
+    mono: Mono<'a>,
     /// For a type with a destructor: the destructor and its type arguments.
     destructors: RefCell<HashMap<Ty, Target>>,
 }
 
 impl<'a> Dispatch<'a> {
-    pub(crate) fn new(
-        items: &'a ItemTree,
-        program: Option<(&'a dyn moddil_sema::Db, moddil_sema::Program)>,
-    ) -> Self {
+    pub(crate) fn new(db: &'a dyn moddil_sema::Db, program: moddil_sema::Program) -> Self {
         Dispatch {
-            items,
-            program,
-            witnesses: HashMap::new(),
+            mono: Mono::new(db, program, moddil_syntax::target::Target::host()),
             destructors: RefCell::default(),
         }
     }
 
     pub(crate) fn items(&self) -> &'a ItemTree {
-        self.items
+        self.mono.items()
     }
 
-    /// `ty` as a frame with `type_args` runs it: its type parameters replaced, associated types
-    /// resolved.
-    pub(crate) fn concrete(&self, ty: &Ty, type_args: &[Ty]) -> Ty {
-        // Most types a body names have no parameter and no associated type: they are as written.
-        if !ty.has_param() {
-            return ty.clone();
-        }
-        let t = Solver::new(self.items, &[]).deep(&ty.subst(type_args));
-        // A trait's method's `impl Trait` result, as the impl for its `Self` gives it
-        // (`type.impl.ret.3`).
-        if let Some((db, program)) = self.program
-            && t.any(&|x| matches!(x, Ty::Opaque(_)))
-        {
-            return moddil_sema::reveal(db, program, &t);
-        }
-        t
+    /// The program's instances: types made concrete, and calls resolved.
+    pub(crate) fn mono(&self) -> &Mono<'a> {
+        &self.mono
     }
 
     /// The length a length type stands for in a frame with `type_args`.
     pub(crate) fn length(&self, n: &Ty, type_args: &[Ty]) -> usize {
-        match self.concrete(n, type_args) {
+        match self.mono.concrete(n, type_args) {
             Ty::Len(k) => usize::try_from(k).unwrap_or(0),
             other => unreachable!("a length: {other:?}"),
-        }
-    }
-
-    /// The function a call runs and its type arguments: for a trait's method, the impl's method
-    /// (or the trait's default) for the type it is called for. `None` for the built-in `Clone`
-    /// of a borrow or tuple, which copies.
-    pub(crate) fn target(&mut self, callee: &Callee, type_args: &[Ty]) -> Option<Target> {
-        let args: Vec<Ty> = callee
-            .args()
-            .iter()
-            .map(|t| self.concrete(t, type_args))
-            .collect();
-        match callee {
-            Callee::Fn { func, .. } => Some((*func, args)),
-            Callee::Trait { func, .. } => {
-                let key = (*func, args.clone());
-                if let Some(w) = self.witnesses.get(&key) {
-                    return w.clone();
-                }
-                let found = match &args[0] {
-                    Ty::Anon(_) => Some((*func, args.clone())),
-                    self_ty => self.items.impl_call(*func, self_ty, &args),
-                };
-                self.witnesses.insert(key, found.clone());
-                found
-            }
         }
     }
 
@@ -108,14 +58,7 @@ impl<'a> Dispatch<'a> {
         if let Some(found) = self.destructors.borrow().get(ty) {
             return found.clone();
         }
-        let drop = ty
-            .adt()
-            .and_then(|a| self.items.destructor_trait(a))
-            .expect("a destructor's trait");
-        let decl = self.items.traits[drop.trait_ as usize].methods[0];
-        let found = Solver::new(self.items, &[])
-            .impl_method(decl, ty, &drop)
-            .expect("a destructor");
+        let found = self.mono.destructor(ty).expect("a destructor");
         self.destructors
             .borrow_mut()
             .insert(ty.clone(), found.clone());
@@ -133,7 +76,7 @@ impl<'a> Dispatch<'a> {
             // methods: `lin.abandon.1`): its fields are what is left.
             (v @ Value::Adt { .. }, Ty::Adt(a, ..))
                 if own
-                    && self.items.destructor_trait(*a).is_some()
+                    && self.items().destructor_trait(*a).is_some()
                     && !matches!(&v, Value::Adt { fields, .. }
                         if fields.iter().any(|f| matches!(f, Value::Empty))) =>
             {
@@ -146,7 +89,7 @@ impl<'a> Dispatch<'a> {
                 },
                 t @ Ty::Adt(..),
             ) => {
-                let types = self.items.field_types(t, variant);
+                let types = self.items().field_types(t, variant);
                 for (f, ft) in fields.into_iter().zip(types).rev() {
                     self.glue(f, &ft, true, out);
                 }
@@ -169,7 +112,7 @@ impl<'a> Dispatch<'a> {
                 }
                 if let Some(r) = cap.owner {
                     let free = self
-                        .items
+                        .items()
                         .prelude_fn("__free_by")
                         .expect("the prelude's `__free_by`");
                     out.push((free, Vec::new(), *r));

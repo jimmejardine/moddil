@@ -14,8 +14,7 @@ use moddil_syntax::TextRange;
 
 use crate::machine::{self, Run};
 use crate::{
-    FUEL, FrozenValue, Stop, Value, dispatch, frozen, frozen_instance, frozen_item, fuel_of,
-    instances,
+    FUEL, FrozenValue, Stop, Value, frozen, frozen_instance, frozen_item, fuel_of, instances,
 };
 
 /// Every diagnostic for `program`: the front end's and the ownership check's, then, if it has
@@ -330,7 +329,7 @@ fn check_instances(db: &dyn Db, program: Program, generic: &Generic) -> Vec<Diag
     let Some(all) = instances::instances(db, program) else {
         return unchecked(db, program, generic, &values);
     };
-    let dispatch = dispatch::Dispatch::new(items, Some((db, program)));
+    let mono = moddil_mir::Mono::new(db, program, moddil_syntax::target::Target::host());
     let body_of = |item: Item| &moddil_sema::body(db, Owner::new(db, program, item)).body;
     let mut out = Vec::new();
     // A literal is checked once for each type it has, whatever instances give it that type.
@@ -354,7 +353,7 @@ fn check_instances(db: &dyn Db, program: Program, generic: &Generic) -> Vec<Diag
             }
         }
         for (_, e, ty) in generic.refined.iter().filter(|l| l.0 == *item) {
-            let t = dispatch.concrete(ty, targs);
+            let t = mono.concrete(ty, targs);
             if t.has_param() || !refined.insert((*item, *e, t.clone())) {
                 continue;
             }
@@ -368,7 +367,7 @@ fn check_instances(db: &dyn Db, program: Program, generic: &Generic) -> Vec<Diag
             }
         }
         for (_, e, ty, value) in generic.decimals.iter().filter(|l| l.0 == *item) {
-            let t = dispatch.concrete(ty, targs);
+            let t = mono.concrete(ty, targs);
             if t.has_param() || !decimals.insert((*item, *e, t.clone())) {
                 continue;
             }

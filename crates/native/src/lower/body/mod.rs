@@ -233,7 +233,7 @@ impl<'a, 'c, 'db, M: Target> Lower<'a, 'c, 'db, M> {
         let tys = body
             .locals
             .iter()
-            .map(|l| c.concrete(&l.ty, targs))
+            .map(|l| c.mono.concrete(&l.ty, targs))
             .collect();
         Lower {
             c,
@@ -504,6 +504,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     ..
                 } if self
                     .c
+                    .mono
                     .concrete(&self.body.locals[p.local.index()].ty, self.targs)
                     == Ty::Never =>
                 {

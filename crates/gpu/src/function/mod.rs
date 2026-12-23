@@ -21,7 +21,7 @@ mod tile;
 mod trap;
 
 use moddil_mir::{Body, Statement, Terminator};
-use moddil_sema::{Solver, Ty};
+use moddil_sema::Ty;
 use naga::{
     Block, Expression, Function, Handle, Literal, LocalVariable, Scalar, Statement as S,
     SwitchCase, SwitchValue, Type,
@@ -77,7 +77,7 @@ struct FnLowering<'l, 'a, 'b> {
 
 impl FnLowering<'_, '_, '_> {
     fn concrete(&self, t: &Ty) -> Ty {
-        Solver::new(self.l.items, &[]).deep(&t.subst(&self.targs))
+        self.l.mono.concrete(t, &self.targs)
     }
 
     fn local_ty(&self, i: usize) -> Ty {

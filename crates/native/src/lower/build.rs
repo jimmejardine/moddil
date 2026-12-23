@@ -40,6 +40,7 @@ pub(crate) fn build<'db, M: Target>(
         program,
         spec,
         items,
+        mono: moddil_mir::Mono::new(db, program, spec.target),
         layouts: Layouts::new(items, spec.word()),
         module,
         rt,
@@ -96,7 +97,7 @@ pub(crate) fn build<'db, M: Target>(
     loop {
         if let Some(inst) = c.queue.pop() {
             let (id, params, ret) = c.fns[&inst].clone();
-            c.body_of(inst.0, &inst.1, id, &params, &ret)?;
+            c.body_of(inst.item, &inst.targs, id, &params, &ret)?;
         } else if let Some(ty) = c.glue_queue.pop() {
             c.glue_body(&ty)?;
         } else if let Some(ty) = c.rebias_queue.pop() {

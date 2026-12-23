@@ -139,19 +139,10 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     /// The const item a call of `callee` reads, and its instance's type arguments: a trait's
     /// const found for the type it is called for.
     pub(super) fn const_of(&self, callee: &Callee) -> Result<(u32, Vec<Ty>), String> {
-        let args: Vec<Ty> = callee
-            .args()
-            .iter()
-            .map(|t| self.c.concrete(t, self.targs))
-            .collect();
-        match callee {
-            Callee::Fn { func, .. } => Ok((*func, args)),
-            Callee::Trait { func, .. } => self
-                .c
-                .items
-                .impl_call(*func, &args[0], &args)
-                .ok_or_else(|| "a trait's const for a type without it".to_string()),
-        }
+        self.c
+            .mono
+            .constant(callee, self.targs)
+            .ok_or_else(|| "a trait's const for a type without it".to_string())
     }
 
     pub(super) fn static_ref(&mut self, f: u32, targs: &[Ty]) -> Result<ir::Value, String> {
@@ -159,6 +150,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         // for each instance.
         let ty = self
             .c
+            .mono
             .concrete(&self.c.items.fns[f as usize].ret.clone(), targs);
         if let Some(data) = self.c.frozen_static(f, targs, &ty)? {
             let gv = self.c.module.declare_data_in_func(data, self.b.func);

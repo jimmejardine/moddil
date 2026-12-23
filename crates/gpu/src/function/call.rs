@@ -2,8 +2,10 @@
 //! capacities, or of what the GPU has itself (a slice's length, the tile's pixels, WGSL's
 //! number functions).
 
-use moddil_mir::{Builtin, ConvertOp, FloatOp, Intrinsic, Operand, Place, SliceOp, TileOp};
-use moddil_sema::{Callee, Item, Ty};
+use moddil_mir::{
+    Builtin, Call, ConvertOp, FloatOp, Instance, Intrinsic, Operand, Place, SliceOp, TileOp,
+};
+use moddil_sema::{Callee, Ty};
 use naga::{Expression, Function, Handle, MathFunction, Statement as S};
 
 use super::FnLowering;
@@ -17,8 +19,7 @@ impl FnLowering<'_, '_, '_> {
         args: &[Operand],
         dest: &Place,
     ) -> Result<(), String> {
-        let (f, targs) = self.callee(callee)?;
-        let items = self.l.items;
+        let what = self.l.mono.call(callee, &self.targs);
         let dest = self.place(dest)?.map(|(p, _)| p);
         let mut vals = Vec::new();
         for a in args {
@@ -26,51 +27,52 @@ impl FnLowering<'_, '_, '_> {
                 vals.push(v);
             }
         }
-        let result = if let Some(which) = moddil_mir::intrinsic(items, f) {
+        let result = match &*what {
             // What the GPU has itself of the prelude's built-in functions.
-            let done = match which {
-                Intrinsic::Slice(SliceOp::Len) => {
-                    let n = self.w.member(*vals.first().ok_or("a slice")?, SLICE_LEN);
-                    Some(self.wide_of_i32(n)?)
-                }
-                Intrinsic::Float(_, op) => math_function(op).map(|fun| {
-                    self.w.emit(Expression::Math {
-                        fun,
-                        arg: vals[0],
-                        arg1: vals.get(1).copied(),
-                        arg2: vals.get(2).copied(),
-                        arg3: None,
-                    })
-                }),
-                Intrinsic::Convert(ConvertOp::Truncate | ConvertOp::Wrap | ConvertOp::Saturate) => {
-                    Some(self.number_to(args, &vals, &targs)?)
-                }
-                // A kernel has no `Option`, no text, no memory of its own and no runtime.
-                Intrinsic::Convert(ConvertOp::CheckedTo)
-                | Intrinsic::Slice(SliceOp::SplitAtMutUnchecked)
-                | Intrinsic::Runtime(_)
-                | Intrinsic::Ffi(_)
-                | Intrinsic::Ptr(_)
-                | Intrinsic::Mem(_)
-                | Intrinsic::Buf(_)
-                | Intrinsic::Str(_)
-                | Intrinsic::Char(_)
-                | Intrinsic::Int(_)
-                | Intrinsic::Text(..)
-                | Intrinsic::Packed(_)
-                | Intrinsic::Simd(_)
-                | Intrinsic::Log(_)
-                | Intrinsic::DropHandle(_) => None,
-            };
-            let Some(v) = done else {
-                return Err(format!(
-                    "the built-in function `{}` in a kernel",
-                    which.name()
-                ));
-            };
-            Some(v)
-        } else {
-            match moddil_mir::builtin(items, f) {
+            Call::Intrinsic(which, targs) => {
+                let done = match *which {
+                    Intrinsic::Slice(SliceOp::Len) => {
+                        let n = self.w.member(*vals.first().ok_or("a slice")?, SLICE_LEN);
+                        Some(self.wide_of_i32(n)?)
+                    }
+                    Intrinsic::Float(_, op) => math_function(op).map(|fun| {
+                        self.w.emit(Expression::Math {
+                            fun,
+                            arg: vals[0],
+                            arg1: vals.get(1).copied(),
+                            arg2: vals.get(2).copied(),
+                            arg3: None,
+                        })
+                    }),
+                    Intrinsic::Convert(
+                        ConvertOp::Truncate | ConvertOp::Wrap | ConvertOp::Saturate,
+                    ) => Some(self.number_to(args, &vals, targs)?),
+                    // A kernel has no `Option`, no text, no memory of its own and no runtime.
+                    Intrinsic::Convert(ConvertOp::CheckedTo)
+                    | Intrinsic::Slice(SliceOp::SplitAtMutUnchecked)
+                    | Intrinsic::Runtime(_)
+                    | Intrinsic::Ffi(_)
+                    | Intrinsic::Ptr(_)
+                    | Intrinsic::Mem(_)
+                    | Intrinsic::Buf(_)
+                    | Intrinsic::Str(_)
+                    | Intrinsic::Char(_)
+                    | Intrinsic::Int(_)
+                    | Intrinsic::Text(..)
+                    | Intrinsic::Packed(_)
+                    | Intrinsic::Simd(_)
+                    | Intrinsic::Log(_)
+                    | Intrinsic::DropHandle(_) => None,
+                };
+                let Some(v) = done else {
+                    return Err(format!(
+                        "the built-in function `{}` in a kernel",
+                        which.name()
+                    ));
+                };
+                Some(v)
+            }
+            Call::Direct(instance, does) => match does {
                 Some(Builtin::Tile(TileOp::Set)) => {
                     let pixel = self.pixel_ty(&args[0])?;
                     return self.set_pixel(&vals, &pixel);
@@ -78,36 +80,31 @@ impl FnLowering<'_, '_, '_> {
                 Some(Builtin::Tile(TileOp::Each)) => {
                     return self.each(&args[0], &args[1], &vals);
                 }
-                Some(Builtin::NumberTo) => Some(self.number_to(args, &vals, &targs)?),
+                Some(Builtin::NumberTo) => Some(self.number_to(args, &vals, &instance.targs)?),
                 // The module's own code, as any function's.
-                Some(Builtin::Atomic(_)) | None => {
-                    let sig = &items.fns[f as usize];
-                    if !sig.has_body {
-                        return Err(format!("the built-in function `{}` in a kernel", sig.name));
-                    }
-                    self.call_instance(f, &targs, args, vals)?
-                }
+                Some(Builtin::Atomic(_)) | None => self.call_instance(instance, args, vals)?,
+            },
+            // A kernel calls no C, and a function without a body is not there to lower.
+            Call::Foreign(f) | Call::Stub(f) => {
+                let name = &self.l.items.fns[*f as usize].name;
+                return Err(format!("the built-in function `{name}` in a kernel"));
+            }
+            // A method no impl of the type has, or one found by the value it is called on.
+            Call::FnPtr(..)
+            | Call::Dyn { .. }
+            | Call::Closure(_)
+            | Call::AnonMethod(_)
+            | Call::ErrorSet(_)
+            | Call::Borrowed(_)
+            | Call::Copy { .. } => {
+                let self_ty = self.concrete(&callee.args()[0]);
+                return Err(format!("a trait call on `{self_ty}` in a kernel"));
             }
         };
         if let (Some(p), Some(v)) = (dest, result) {
             self.w.store(p, v);
         }
         Ok(())
-    }
-
-    /// The function a call of `callee` runs, with its type arguments.
-    fn callee(&self, callee: &Callee) -> Result<(u32, Vec<Ty>), String> {
-        let targs: Vec<Ty> = callee.args().iter().map(|t| self.concrete(t)).collect();
-        match callee {
-            Callee::Fn { func, .. } => Ok((*func, targs)),
-            Callee::Trait { func, .. } => {
-                let self_ty = &targs[0];
-                self.l
-                    .items
-                    .impl_call(*func, self_ty, &targs)
-                    .ok_or_else(|| format!("a trait call on `{self_ty}` in a kernel"))
-            }
-        }
     }
 
     /// The number `args[0]` (its value `vals[0]`) converted to the call's last type argument.
@@ -122,12 +119,11 @@ impl FnLowering<'_, '_, '_> {
         self.convert(vals[0], &from, to)
     }
 
-    /// Calls function `f` of the program, with type arguments `targs`, lowered for the
+    /// Calls `instance`, a function of the program with its type arguments, lowered for the
     /// capacities of the slices among `args` (their values `vals`): its value, if it gives one.
     fn call_instance(
         &mut self,
-        f: u32,
-        targs: &[Ty],
+        instance: &Instance,
         args: &[Operand],
         vals: Vec<Handle<Expression>>,
     ) -> Result<Option<Handle<Expression>>, String> {
@@ -142,7 +138,7 @@ impl FnLowering<'_, '_, '_> {
                 _ => None,
             })
             .collect();
-        let h = self.l.function(Item::Fn(f), targs, &arg_caps)?;
+        let h = self.l.function(instance.item, &instance.targs, &arg_caps)?;
         let valued = self.l.module.functions[h].result.is_some();
         Ok(self.call_function(h, vals, valued))
     }

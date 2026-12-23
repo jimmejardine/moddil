@@ -2,7 +2,7 @@
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
-use moddil_mir::{AtomicOp, Builtin, GpuOp, Operand, OsOp, PtrOp, TrapClass};
+use moddil_mir::{AtomicOp, GpuOp, Operand, OsOp, PtrOp, TrapClass};
 use moddil_rt::RtFn;
 use moddil_sema::{Src, Ty};
 
@@ -13,20 +13,17 @@ use crate::lower::abi::clif_type;
 use moddil_layout::Shape;
 
 impl<M: Target> Lower<'_, '_, '_, M> {
-    /// A call of the `core` mod's `atomic` module's `load`, `store`, `swap` or `cas`, as one
+    /// The `core` mod's `atomic` module's `load`, `store`, `swap` or `cas` (`op`), as one
     /// atomic instruction (`core.atomic.1`), into `d`: whether it is one, for a value of a number
     /// type (not a float), `bool`, `char` or a pointer. Cranelift's atomics are all sequentially
     /// consistent, as strong as any ordering asks. Other calls run the module's code.
     pub(super) fn atomic(
         &mut self,
-        f: u32,
+        op: AtomicOp,
         targs: &[Ty],
         args: &[Operand],
         d: &PlaceRef,
     ) -> Result<bool, String> {
-        let Some(Builtin::Atomic(op)) = moddil_mir::builtin(self.c.items, f) else {
-            return Ok(false);
-        };
         let word = self.ptr();
         let t = match targs.first().map(|t| clif_type(t, word)) {
             Some(Ok(Some(t))) if t.is_int() && t.bits() <= 64 => t,

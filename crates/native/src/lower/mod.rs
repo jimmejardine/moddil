@@ -36,7 +36,7 @@ use std::collections::HashMap;
 
 use cranelift_jit::JITModule;
 use cranelift_module::{DataId, FuncId};
-use moddil_mir::TrapClass;
+use moddil_mir::{Instance, Mono, TrapClass};
 use moddil_sema::{Db, Item, ItemTree, Program, TraitRef, Ty};
 use moddil_syntax::TextRange;
 
@@ -92,9 +92,6 @@ pub(crate) struct Compiled<'db> {
 pub use moddil_layout::ERROR_VALUE;
 pub(crate) use moddil_layout::vtable::HEADER as VTABLE_HEADER;
 
-/// A function instance: a function (or a closure's body) and its (concrete) type arguments.
-type Instance = (Item, Vec<Ty>);
-
 pub(crate) struct Compiler<'db, M: Target> {
     db: &'db dyn Db,
     program: Program,
@@ -102,6 +99,8 @@ pub(crate) struct Compiler<'db, M: Target> {
     /// `target`), its word, and how its C code passes structs.
     spec: moddil_layout::TargetSpec,
     pub(crate) items: &'db ItemTree,
+    /// The program's instances: types made concrete and calls resolved, for the target.
+    mono: Mono<'db>,
     layouts: Layouts<'db>,
     pub(crate) module: M,
     rt: Rt,

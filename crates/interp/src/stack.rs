@@ -2,7 +2,7 @@
 //! borrow is a [`Pointer`] into a frame, and only this module reads or writes through one.
 
 use moddil_mir::{Body, Const, Local, Operand, Place, Projection, Statement, Terminator};
-use moddil_sema::{ItemTree, Solver, Src, Ty};
+use moddil_sema::{Db, ItemTree, Program, Src, Ty};
 use moddil_syntax::TextRange;
 
 use crate::cmem::{CMEM, CMem};
@@ -95,6 +95,9 @@ pub(crate) struct Stack<'a> {
     tasks: Vec<Vec<Frame<'a>>>,
     /// The running task.
     current: usize,
+    /// The program, for a type an instance names where C gave the pointer.
+    db: &'a dyn Db,
+    program: Program,
     /// The program's items, for C's layouts.
     items: &'a ItemTree,
     /// What the run has given C, and the places in C's memory it reads and writes
@@ -120,11 +123,13 @@ pub(crate) const STATIC: usize = usize::MAX;
 pub(crate) const HEAP: usize = usize::MAX - 1;
 
 impl<'a> Stack<'a> {
-    pub(crate) fn new(first: Frame<'a>, items: &'a ItemTree) -> Self {
+    pub(crate) fn new(first: Frame<'a>, db: &'a dyn Db, program: Program) -> Self {
         Stack {
             tasks: vec![vec![first]],
             current: 0,
-            items,
+            db,
+            program,
+            items: moddil_sema::item_tree(db, program),
             cmem: CMem::default(),
             statics: std::collections::HashMap::new(),
             heap: std::collections::HashMap::new(),
@@ -225,7 +230,7 @@ impl<'a> Stack<'a> {
     /// pointer, whose type says what is there.
     fn c_place(&self, place: &Place, k: usize, addr: u64) -> Pointer {
         let ty = self.body().prefix_ty(self.items, place, k);
-        let ty = Solver::new(self.items, &[]).deep(&ty.subst(self.type_args()));
+        let ty = moddil_mir::concrete(self.db, self.program, &ty, self.type_args());
         let (Ty::Ptr(_, inner) | Ty::Ref(_, inner)) = ty else {
             unreachable!("dereferencing a `{ty}`")
         };

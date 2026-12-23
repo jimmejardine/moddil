@@ -1,0 +1,383 @@
+//! A program's code as its runners see it: an [`Instance`] is a function, test or closure with
+//! concrete type arguments, and [`Mono`] answers what only an instance can say: a type made
+//! concrete ([`Mono::concrete`]), what a call runs ([`Mono::call`], a [`Call`]), what a vtable's
+//! slots hold ([`Mono::slots`]) and which destructor a value's drop runs
+//! ([`Mono::destructor`]). Every runner asks here, so none selects an impl or tells a callee
+//! by its name itself.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use moddil_sema::{
+    Callee, ClosureTy, Db, Item, ItemTree, Lang, Owner, Program, Solver, TraitRef, Ty,
+};
+use moddil_syntax::target::Target;
+
+use crate::intrinsic::{Builtin, Intrinsic, builtin, intrinsic};
+use crate::{Body, mir_for};
+
+/// A function, test or closure with the type arguments it runs with: those of its type
+/// parameters (an impl's, then its own), concrete. A closure's are those of the body it is
+/// written in.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct Instance {
+    /// The item whose body it is.
+    pub item: Item,
+    /// Its type arguments.
+    pub targs: Vec<Ty>,
+}
+
+impl Instance {
+    /// `item` with `targs`.
+    pub fn new(item: Item, targs: Vec<Ty>) -> Self {
+        Instance { item, targs }
+    }
+
+    /// The body of closure type `c`.
+    pub fn closure(c: &ClosureTy) -> Self {
+        Instance::new(Item::closure(c.owner, c.expr), c.args.to_vec())
+    }
+}
+
+/// What a function is to a call of it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FnKind {
+    /// It has a body, which a runner may do itself if it is a [`Builtin`].
+    Body(Option<Builtin>),
+    /// A built-in function (`#[intrinsic]`).
+    Intrinsic(Intrinsic),
+    /// A C function (`ffi.extern.1`).
+    Foreign,
+    /// A stub mod's function, a signature only (`mod.stub.1`).
+    Stub,
+}
+
+/// What a call runs, decided from its callee and the type arguments of the instance it is in.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Call {
+    /// A function's body, for these type arguments; a runner may do a [`Builtin`] itself.
+    Direct(Instance, Option<Builtin>),
+    /// A built-in function, with the call's type arguments.
+    Intrinsic(Intrinsic, Vec<Ty>),
+    /// A C function (`ffi.extern.1`), in the platform's C convention.
+    Foreign(u32),
+    /// A stub mod's function without a body (`mod.stub.1`): calling it traps.
+    Stub(u32),
+    /// A `fn` value called (`type.fnptr.1`) with its arguments' tuple: the function it names,
+    /// of these parameters and this result.
+    FnPtr(Vec<Ty>, Ty),
+    /// A method called through a `dyn` value: the method of the type it holds.
+    Dyn {
+        /// The trait's method.
+        method: u32,
+        /// The call's type arguments, the first the `dyn` type: a runner that knows the type
+        /// the value holds asks [`Mono::method`] with it in its place.
+        targs: Vec<Ty>,
+        /// The trait of the `dyn` type.
+        trait_: TraitRef,
+        /// The method's slot among the vtable's methods ([`moddil_layout::vtable::methods`]),
+        /// if it has one.
+        slot: Option<usize>,
+        /// Whether the trait is a closure's (`Fn`, `FnMut`, `FnOnce`): the body behind the
+        /// slot takes the arguments' tuple, and not the needs the trait's method is given
+        /// after it (`expr.closure.stored.1`).
+        closure: bool,
+    },
+    /// A closure called: its body, given its captures and its arguments' tuple.
+    Closure(Instance),
+    /// A method an anonymous impl defines (`expr.anon-impl.2`): its closure's body, whose
+    /// captures are the impl's value, given the arguments but `self` as a tuple.
+    AnonMethod(Instance),
+    /// A method called on an error of an error set, which has no impl of its own
+    /// (`expr.closure.fails.2`): the call each member's runs, chosen by the error's type.
+    ErrorSet(Vec<(Ty, Rc<Call>)>),
+    /// A comparison of borrows, which compare as what they point to (`trait.borrow.eq.1`):
+    /// this call, with each argument (a borrow of a borrow) read once.
+    Borrowed(Rc<Call>),
+    /// No impl has the method: the built-in `Clone` of a borrow or tuple, whose copy is the
+    /// result. (Of another trait's method it would be a bug.)
+    Copy {
+        /// The trait's method.
+        method: u32,
+    },
+}
+
+/// What a vtable's slot for a method holds.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Slot {
+    /// Nothing: a method a `dyn` value cannot call (it has type parameters of its own, takes
+    /// `self` by value, or has no body).
+    None,
+    /// The impl's method, or the trait's default for the type.
+    Method(Instance),
+    /// The type is a closure: its body, whichever of its methods is called.
+    Closure(Instance),
+    /// A method an anonymous impl defines, by its index among them: its closure's body, which
+    /// takes its captures and the arguments' tuple, so a vtable calls it through a thunk.
+    AnonMethod(usize, Instance),
+}
+
+/// `ty` as an instance of `program` with type arguments `targs` has it ([`Mono::concrete`]),
+/// for a part of a runner that holds no [`Mono`].
+pub fn concrete(db: &dyn Db, program: Program, ty: &Ty, targs: &[Ty]) -> Ty {
+    // Most types a body names have no parameter and no associated type: they are as written.
+    if !ty.has_param() {
+        return ty.clone();
+    }
+    let t = Solver::new(moddil_sema::item_tree(db, program), &[]).deep(&ty.subst(targs));
+    if t.any(&|x| matches!(x, Ty::Opaque(_))) {
+        return moddil_sema::reveal(db, program, &t);
+    }
+    t
+}
+
+/// What a trait method runs for its type arguments, as found so far.
+type Witnesses = HashMap<(u32, Vec<Ty>), Rc<Call>>;
+
+/// A program for one target, as its instances see it. It keeps what it has found: which
+/// function each call of a trait's method runs for its type arguments (a witness table), and
+/// what kind each function is.
+pub struct Mono<'db> {
+    db: &'db dyn Db,
+    program: Program,
+    items: &'db ItemTree,
+    target: Target,
+    kinds: RefCell<Vec<Option<FnKind>>>,
+    methods: RefCell<Witnesses>,
+}
+
+impl<'db> Mono<'db> {
+    /// `program`, compiled for `target`: its `if const` branches on the target are decided
+    /// (`comptime.target.1`).
+    pub fn new(db: &'db dyn Db, program: Program, target: Target) -> Self {
+        let items = moddil_sema::item_tree(db, program);
+        Mono {
+            db,
+            program,
+            items,
+            target,
+            kinds: RefCell::new(vec![None; items.fns.len()]),
+            methods: RefCell::default(),
+        }
+    }
+
+    /// The program's items.
+    pub fn items(&self) -> &'db ItemTree {
+        self.items
+    }
+
+    /// The target.
+    pub fn target(&self) -> Target {
+        self.target
+    }
+
+    /// The MIR of `item`'s body for the target ([`mir_for`]), if the program has no errors.
+    pub fn body(&self, item: Item) -> Option<&'db Body> {
+        mir_for(
+            self.db,
+            Owner::new(self.db, self.program, item),
+            self.target,
+        )
+        .as_ref()
+    }
+
+    /// `ty` as an instance with type arguments `targs` has it: its type parameters replaced,
+    /// its associated types resolved, and a trait's method's `impl Trait` result as the impl
+    /// for its `Self` gives it (`type.impl.ret.3`).
+    pub fn concrete(&self, ty: &Ty, targs: &[Ty]) -> Ty {
+        concrete(self.db, self.program, ty, targs)
+    }
+
+    /// What function `f` is to a call of it.
+    pub fn kind(&self, f: u32) -> FnKind {
+        if let Some(k) = self.kinds.borrow()[f as usize] {
+            return k;
+        }
+        let sig = &self.items.fns[f as usize];
+        let kind = if sig.foreign {
+            FnKind::Foreign
+        } else if let Some(which) = intrinsic(self.items, f) {
+            FnKind::Intrinsic(which)
+        } else if sig.has_body {
+            FnKind::Body(builtin(self.items, f))
+        } else {
+            FnKind::Stub
+        };
+        self.kinds.borrow_mut()[f as usize] = Some(kind);
+        kind
+    }
+
+    /// What a call of `callee` runs in an instance with type arguments `targs`.
+    pub fn call(&self, callee: &Callee, targs: &[Ty]) -> Rc<Call> {
+        let args: Vec<Ty> = callee
+            .args()
+            .iter()
+            .map(|t| self.concrete(t, targs))
+            .collect();
+        match callee {
+            Callee::Fn { func, .. } => Rc::new(self.function(*func, args)),
+            Callee::Trait { func, .. } => self.method(*func, args),
+        }
+    }
+
+    /// What a call of function `f` (not a trait's method to resolve) with the concrete type
+    /// arguments `targs` runs.
+    pub fn function(&self, f: u32, targs: Vec<Ty>) -> Call {
+        match self.kind(f) {
+            FnKind::Foreign => Call::Foreign(f),
+            FnKind::Stub => Call::Stub(f),
+            FnKind::Intrinsic(which) => Call::Intrinsic(which, targs),
+            FnKind::Body(does) => Call::Direct(Instance::new(Item::Fn(f), targs), does),
+        }
+    }
+
+    /// What a call of trait method `method` with the concrete type arguments `targs` (`Self`,
+    /// the trait's, then the method's own) runs: found once for each.
+    pub fn method(&self, method: u32, targs: Vec<Ty>) -> Rc<Call> {
+        let key = (method, targs);
+        if let Some(found) = self.methods.borrow().get(&key) {
+            return found.clone();
+        }
+        let found = Rc::new(self.resolve(method, &key.1));
+        self.methods.borrow_mut().insert(key, found.clone());
+        found
+    }
+
+    fn resolve(&self, method: u32, targs: &[Ty]) -> Call {
+        let items = self.items;
+        let of = |keys: &[Lang]| {
+            let t = items.trait_of(method);
+            t.is_some() && keys.iter().any(|&k| items.lang(k) == t)
+        };
+        let with_self = |self_ty: &Ty| {
+            let mut args = targs.to_vec();
+            args[0] = self_ty.clone();
+            args
+        };
+        match &targs[0] {
+            Ty::FnPtr(params, ret) => Call::FnPtr(params.to_vec(), (**ret).clone()),
+            Ty::Dyn(tr, _) => Call::Dyn {
+                method,
+                targs: targs.to_vec(),
+                trait_: tr.clone(),
+                slot: moddil_layout::vtable::methods(items, &targs[0], tr)
+                    .iter()
+                    .position(|(m, _)| *m == method),
+                closure: [Lang::Fn, Lang::FnMut, Lang::FnOnce]
+                    .iter()
+                    .any(|&k| items.lang(k) == Some(tr.trait_)),
+            },
+            Ty::Errors(members) => Call::ErrorSet(
+                members
+                    .iter()
+                    .map(|m| (m.clone(), self.method(method, with_self(m))))
+                    .collect(),
+            ),
+            Ty::Ref(_, inner) if of(&[Lang::PartialEq, Lang::Eq, Lang::PartialOrd, Lang::Ord]) => {
+                Call::Borrowed(self.method(method, with_self(inner)))
+            }
+            // A method it leaves out is the trait's default, for the impl's type.
+            Ty::Anon(a) => match a.methods.iter().find(|(m, _)| *m == method) {
+                Some((_, Ty::Closure(c))) => Call::AnonMethod(Instance::closure(c)),
+                _ => self.function(method, targs.to_vec()),
+            },
+            // A call of the closure, not another trait's method of it (`Clone::clone`).
+            Ty::Closure(c) if of(&[Lang::Fn, Lang::FnMut, Lang::FnOnce]) => {
+                Call::Closure(Instance::closure(c))
+            }
+            _ => self.of_impl(method, targs),
+        }
+    }
+
+    /// What a call of trait method `method` runs by the impl for its `Self` alone (the first
+    /// of `targs`), whatever kind of type that is: the impl's method, or the trait's default.
+    /// [`Mono::method`] asks this of a type that is not called in a way of its own; a runner
+    /// asks it of a `dyn` type whose value does not say what it holds.
+    pub fn of_impl(&self, method: u32, targs: &[Ty]) -> Call {
+        match self.items.impl_call(method, &targs[0], targs) {
+            Some((f, all)) => self.function(f, all),
+            None => Call::Copy { method },
+        }
+    }
+
+    /// The `const` item a use of `callee` reads in an instance with type arguments `targs`,
+    /// with its own instance's type arguments: a trait's const is the one of the impl for the
+    /// type it is read for (`comptime.static.1`). `None` if the type has none.
+    pub fn constant(&self, callee: &Callee, targs: &[Ty]) -> Option<(u32, Vec<Ty>)> {
+        let args: Vec<Ty> = callee
+            .args()
+            .iter()
+            .map(|t| self.concrete(t, targs))
+            .collect();
+        match callee {
+            Callee::Fn { func, .. } => Some((*func, args)),
+            Callee::Trait { func, .. } => match &*self.method(*func, args) {
+                Call::Direct(
+                    Instance {
+                        item: Item::Fn(f),
+                        targs,
+                    },
+                    _,
+                ) => Some((*f, targs.clone())),
+                _ => None,
+            },
+        }
+    }
+
+    /// What each method slot of the vtable of `ty` for `tr` holds, in the vtable's order
+    /// ([`moddil_layout::vtable::methods`]).
+    pub fn slots(&self, ty: &Ty, tr: &TraitRef) -> Vec<Slot> {
+        let items = self.items;
+        moddil_layout::vtable::methods(items, ty, tr)
+            .iter()
+            .map(|(m, t)| match ty {
+                Ty::Closure(c) => Slot::Closure(Instance::closure(c)),
+                // Each method it defines, or the trait's default for it.
+                Ty::Anon(a) => match a.methods.iter().position(|(f, _)| f == m) {
+                    Some(k) => match &a.methods[k].1 {
+                        Ty::Closure(c) => Slot::AnonMethod(k, Instance::closure(c)),
+                        _ => Slot::None,
+                    },
+                    None if items.fns[*m as usize].has_body => {
+                        let mut args = vec![ty.clone()];
+                        args.extend(t.args.iter().cloned());
+                        Slot::Method(Instance::new(Item::Fn(*m), args))
+                    }
+                    None => Slot::None,
+                },
+                _ => {
+                    let sig = &items.fns[*m as usize];
+                    // Only a method that takes `self` by borrow, with no type parameters of
+                    // its own, is called through a `dyn` borrow.
+                    if sig.generics.params.len() > sig.generics.parent as usize {
+                        return Slot::None;
+                    }
+                    let Some((f, parent)) = Solver::new(items, &[]).impl_method(*m, ty, t) else {
+                        return Slot::None;
+                    };
+                    if !matches!(self.kind(f), FnKind::Body(_)) {
+                        return Slot::None;
+                    }
+                    match self.body(Item::Fn(f)) {
+                        Some(body)
+                            if body.arg_count > 0 && matches!(body.locals[1].ty, Ty::Ref(..)) =>
+                        {
+                            Slot::Method(Instance::new(Item::Fn(f), parent))
+                        }
+                        _ => Slot::None,
+                    }
+                }
+            })
+            .collect()
+    }
+
+    /// The destructor dropping a value of `ty` itself runs, if its type has one (its `Drop`'s,
+    /// or a linear type's `abandon`), with its type arguments: a function's body, or a
+    /// built-in one ([`Intrinsic::DropHandle`]). It then drops the fields.
+    pub fn destructor(&self, ty: &Ty) -> Option<(u32, Vec<Ty>)> {
+        let drop = self.items.destructor_trait(ty.adt()?)?;
+        let decl = self.items.traits[drop.trait_ as usize].methods[0];
+        Solver::new(self.items, &[]).impl_method(decl, ty, &drop)
+    }
+}

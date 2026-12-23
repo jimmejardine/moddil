@@ -8,7 +8,8 @@ use moddil_sema::Lang;
 use std::collections::{HashMap, HashSet};
 
 use moddil_mir::{
-    BinOp, FloatOp, Intrinsic, Operand, Place, Rvalue, SimdOp, Statement, Terminator, TrapClass,
+    BinOp, FloatOp, FnKind, Intrinsic, Operand, Place, Rvalue, SimdOp, Statement, Terminator,
+    TrapClass,
 };
 use moddil_rt::RtFn;
 use moddil_sema::{Num, Ty};
@@ -58,13 +59,12 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let moddil_sema::Callee::Fn { func, args } = callee else {
             return None;
         };
-        let items = self.c.items;
-        let Some(Intrinsic::Simd(op)) = moddil_mir::intrinsic(items, *func) else {
+        let FnKind::Intrinsic(Intrinsic::Simd(op)) = self.c.mono.kind(*func) else {
             return None;
         };
         let args: Vec<Ty> = args
             .iter()
-            .map(|t| self.c.concrete(t, self.targs))
+            .map(|t| self.c.mono.concrete(t, self.targs))
             .collect();
         let (t, _) = lane_type(&args).ok()?;
         Some((op, t))

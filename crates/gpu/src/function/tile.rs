@@ -1,8 +1,8 @@
 //! The tile (`gpu.tile.1`): `Tile::set` writes a pixel of the image, and `Tile::each` runs its
 //! closure for the pixel of the tile this thread draws.
 
-use moddil_mir::Operand;
-use moddil_sema::{Def, Item, Solver, TraitRef, Ty};
+use moddil_mir::{Call, Operand};
+use moddil_sema::{Def, Ty};
 use naga::{BinaryOperator, Expression, Handle, ScalarKind};
 
 use super::FnLowering;
@@ -72,15 +72,10 @@ impl FnLowering<'_, '_, '_> {
             .find(|(i, f)| f.name == "word" && items.trait_of(*i as u32) == Some(t))
             .map(|(i, _)| i as u32)
             .ok_or("`Pixel::word`")?;
-        let tr = TraitRef {
-            trait_: t,
-            name: "Pixel".into(),
-            args: std::sync::Arc::from([]),
+        let Call::Direct(word, _) = &*self.l.mono.method(func, vec![pixel.clone()]) else {
+            return Err(format!("a pixel of type `{pixel}`, which is not `Pixel`"));
         };
-        let (f, targs) = Solver::new(items, &[])
-            .impl_method(func, pixel, &tr)
-            .ok_or_else(|| format!("a pixel of type `{pixel}`, which is not `Pixel`"))?;
-        let h = self.l.function(Item::Fn(f), &targs, &[])?;
+        let h = self.l.function(word.item, &word.targs, &[])?;
         Ok(self.call_value(h, vec![colour]))
     }
 

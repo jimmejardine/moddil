@@ -76,13 +76,6 @@ enum Attempt {
 }
 
 impl Machine<'_> {
-    /// The runtime's operation that the machine does itself for function `f` of the prelude,
-    /// if it stands for one: of the `os` and `gpu` modules, the allocators, and the tasks,
-    /// scopes and channels.
-    pub(super) fn task_native(&self, f: u32) -> Option<RuntimeOp> {
-        moddil_mir::runtime_op(self.dispatch.items(), f)
-    }
-
     /// A destructor the scheduler runs: of a `Task` (given up without a `join`), a `Sender` or
     /// a `Receiver`.
     pub(super) fn native_drop(&mut self, which: Intrinsic, type_args: &[Ty], v: &Value) {

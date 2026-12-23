@@ -6,13 +6,13 @@ use moddil_sema::Lang;
 use std::sync::Arc;
 
 use cranelift_module::{DataDescription, DataId, FuncId};
-use moddil_mir::{Body, Operand, Terminator};
-use moddil_sema::{ClosureTy, Item, Owner, Solver, Ty};
+use moddil_mir::{Body, FnKind, Instance, Operand, Terminator};
+use moddil_sema::{ClosureTy, Item, Ty};
 
 use super::Compiler;
 use crate::backend::Target;
 
-impl<M: Target> Compiler<'_, M> {
+impl<'db, M: Target> Compiler<'db, M> {
     /// The types of the errors `item`'s body raises with `fail`.
     pub(super) fn errors_of(&self, item: Item) -> Result<Vec<Ty>, String> {
         let body = self.mir(item)?;
@@ -21,23 +21,13 @@ impl<M: Target> Compiler<'_, M> {
             if let Terminator::Fail(Operand::Move(p) | Operand::Copy(p)) = &bb.terminator
                 && p.projection.is_empty()
             {
-                match self.concrete(&body.locals[p.local.index()].ty, &[]) {
+                match self.mono.concrete(&body.locals[p.local.index()].ty, &[]) {
                     Ty::Errors(ms) => out.extend(ms.iter().cloned()),
                     t => out.push(t),
                 }
             }
         }
         Ok(out)
-    }
-
-    /// Which built-in function `f` is.
-    pub(super) fn intrinsic_of(&self, f: u32) -> Result<moddil_mir::Intrinsic, String> {
-        moddil_mir::intrinsic(self.items, f).ok_or_else(|| {
-            format!(
-                "the built-in function `{}`",
-                self.items.fns[f as usize].name
-            )
-        })
     }
 
     pub(super) fn declare_item(
@@ -53,18 +43,6 @@ impl<M: Target> Compiler<'_, M> {
             .map_err(|e| format!("{name}: {e}"))
     }
 
-    /// `ty` with the type arguments `targs` for its parameters, its associated types resolved,
-    /// and each refined type as its base (a refinement is checked, not represented).
-    pub(super) fn concrete(&self, ty: &Ty, targs: &[Ty]) -> Ty {
-        let t = Solver::new(self.items, &[]).deep(&ty.subst(targs));
-        // A trait's method's `impl Trait` result, as the impl for its `Self` gives it
-        // (`type.impl.ret.3`).
-        if t.any(&|x| matches!(x, Ty::Opaque(_))) {
-            return moddil_sema::reveal(self.db, self.program, &t);
-        }
-        t
-    }
-
     /// Function `f` with type arguments `targs`: declared (and queued to be compiled) the first
     /// time it is named.
     pub(super) fn declare_fn(
@@ -72,11 +50,13 @@ impl<M: Target> Compiler<'_, M> {
         f: u32,
         targs: &[Ty],
     ) -> Result<(FuncId, Vec<Ty>, Ty), String> {
-        let sig = &self.items.fns[f as usize];
-        if sig.intrinsic || !sig.has_body {
-            return Err(format!("the built-in function `{}`", sig.name));
+        if !matches!(self.mono.kind(f), FnKind::Body(_)) {
+            return Err(format!(
+                "the built-in function `{}`",
+                self.items.fns[f as usize].name
+            ));
         }
-        self.declare_inst(Item::Fn(f), targs)
+        self.declare(&Instance::new(Item::Fn(f), targs.to_vec()))
     }
 
     /// The body of closure type `c`, declared (and queued) the first time it is called.
@@ -84,26 +64,27 @@ impl<M: Target> Compiler<'_, M> {
         &mut self,
         c: &ClosureTy,
     ) -> Result<(FuncId, Vec<Ty>, Ty), String> {
-        self.declare_inst(Item::closure(c.owner, c.expr), &c.args)
+        self.declare(&Instance::closure(c))
     }
 
-    fn declare_inst(&mut self, item: Item, targs: &[Ty]) -> Result<(FuncId, Vec<Ty>, Ty), String> {
-        let key = (item, targs.to_vec());
-        if let Some(d) = self.fns.get(&key) {
+    /// Instance `inst`'s function, with its parameters' and result's types: declared (and
+    /// queued to be compiled) the first time it is named.
+    pub(super) fn declare(&mut self, inst: &Instance) -> Result<(FuncId, Vec<Ty>, Ty), String> {
+        if let Some(d) = self.fns.get(inst) {
             return Ok(d.clone());
         }
-        let closure = matches!(item, Item::Closure(..));
-        let body = self.mir(item)?;
+        let closure = matches!(inst.item, Item::Closure(..));
+        let body = self.mir(inst.item)?;
         let name = body.name.clone();
         let params: Vec<Ty> = body.locals[1..=body.arg_count]
             .iter()
-            .map(|l| self.concrete(&l.ty, targs))
+            .map(|l| self.mono.concrete(&l.ty, &inst.targs))
             .collect();
-        let ret = self.concrete(&body.locals[0].ty, targs);
+        let ret = self.mono.concrete(&body.locals[0].ty, &inst.targs);
         let id = self.declare_item(&name, &params, &ret, closure)?;
         self.fns
-            .insert(key.clone(), (id, params.clone(), ret.clone()));
-        self.queue.push(key);
+            .insert(inst.clone(), (id, params.clone(), ret.clone()));
+        self.queue.push(inst.clone());
         Ok((id, params, ret))
     }
 
@@ -128,10 +109,9 @@ impl<M: Target> Compiler<'_, M> {
         Ok(id)
     }
 
-    pub(super) fn mir(&self, item: Item) -> Result<&Body, String> {
-        let owner = Owner::new(self.db, self.program, item);
-        moddil_mir::mir_for(self.db, owner, self.spec.target)
-            .as_ref()
+    pub(super) fn mir(&self, item: Item) -> Result<&'db Body, String> {
+        self.mono
+            .body(item)
             .ok_or_else(|| "a program with errors".to_string())
     }
 

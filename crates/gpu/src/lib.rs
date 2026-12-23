@@ -47,7 +47,7 @@ mod write;
 
 use std::collections::HashMap;
 
-use moddil_mir::{Body, Terminator, TrapClass};
+use moddil_mir::{Body, Mono, Terminator, TrapClass};
 use moddil_sema::{
     Callee, ClosureTy, Code, Db, Diagnostic, Item, ItemTree, Owner, Program, Src, Ty,
 };
@@ -210,8 +210,7 @@ fn lower(
     let mut types = Types::new(db, program, items);
     let bindings = Bindings::declare(&mut module, &mut types);
     let mut l = Lowering {
-        db,
-        program,
+        mono: Mono::new(db, program, moddil_syntax::target::Target::host()),
         items,
         offsets,
         module,
@@ -250,8 +249,8 @@ fn closure_item(c: &ClosureTy) -> Option<Item> {
 
 /// A kernel's module being built.
 struct Lowering<'a> {
-    db: &'a dyn Db,
-    program: Program,
+    /// The program's instances: types made concrete and calls resolved.
+    mono: Mono<'a>,
     items: &'a ItemTree,
     offsets: Offsets<'a>,
     module: Module,
@@ -278,7 +277,7 @@ impl Lowering<'_> {
         if let Some(h) = self.fns.get(&key) {
             return Ok(*h);
         }
-        let body = body_of(self.db, self.program, item)?;
+        let body = self.mono.body(item).ok_or("a program with errors")?;
         let f = function::lower(self, body, targs, caps)?;
         let h = self.module.functions.append(f, U);
         self.fns.insert(key, h);

@@ -5,7 +5,9 @@ use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::FuncId;
-use moddil_mir::{Body, Local, LocalDecl, Operand, Place, Statement, Terminator};
+use moddil_mir::{
+    Body, FnKind, Intrinsic, Local, LocalDecl, Operand, Place, Statement, Terminator,
+};
 use moddil_sema::{Solver, Src, Ty};
 
 use super::buf::Heap;
@@ -300,16 +302,15 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     /// A type's drop glue, at `addr`: its `Drop` impl if it has one (which then drops the
     /// fields), or else its fields'.
     fn drop_own(&mut self, addr: ir::Value, ty: &Ty) -> Result<(), String> {
-        if let Ty::Adt(a, ..) = ty
-            && let Some(drop) = self.c.items.destructor_trait(*a)
-        {
-            let items = self.c.items;
-            let decl = items.traits[drop.trait_ as usize].methods[0];
-            let (f, targs) = Solver::new(items, &[])
-                .impl_method(decl, ty, &drop)
-                .ok_or("a destructor")?;
-            if items.fns[f as usize].intrinsic {
-                return self.native_drop(addr, ty);
+        if let Some((f, targs)) = self.c.mono.destructor(ty) {
+            match self.c.mono.kind(f) {
+                FnKind::Intrinsic(Intrinsic::DropHandle(handle)) => {
+                    return self.native_drop(handle, addr, ty);
+                }
+                FnKind::Intrinsic(which) => {
+                    return Err(format!("the built-in destructor `{}`", which.name()));
+                }
+                FnKind::Body(_) | FnKind::Foreign | FnKind::Stub => {}
             }
             let (id, params, ret) = self.c.declare_fn(f, &targs)?;
             let at = PlaceRef::at(addr, ty.clone());

@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use cranelift_codegen::ir::InstBuilder;
 use cranelift_module::{DataDescription, DataId, FuncId};
-use moddil_sema::{Item, Solver, TraitRef, Ty};
+use moddil_mir::Slot;
+use moddil_sema::{TraitRef, Ty};
 
 use super::abi::{copy_bytes, entry_block, load_pass, stack_slot, store_pass};
 use super::{Compiler, VTABLE_HEADER};
@@ -111,55 +112,15 @@ impl<M: Target> Compiler<'_, M> {
         let glue = self.glue(ty)?;
         let gref = self.module.declare_func_in_data(glue, &mut desc);
         desc.write_function_addr(w, gref);
-        let closure_body = match ty {
-            Ty::Closure(c) => Some(self.declare_closure(c)?.0),
-            _ => None,
-        };
-        for (k, (m, t)) in methods.iter().enumerate() {
-            let at = w * (VTABLE_HEADER + k) as u32;
-            if let Some(fid) = closure_body {
-                let fref = self.module.declare_func_in_data(fid, &mut desc);
-                desc.write_function_addr(at, fref);
-                continue;
-            }
-            // An anonymous impl's: each method it defines, through a thunk, or the trait's
-            // default for it.
-            if let Ty::Anon(a) = ty {
-                let fid = match a.methods.iter().position(|(f, _)| f == m) {
-                    Some(j) => Some(self.anon_thunk(ty, j)?),
-                    None if self.items.fns[*m as usize].has_body => {
-                        let mut args = vec![ty.clone()];
-                        args.extend(t.args.iter().cloned());
-                        Some(self.declare_fn(*m, &args)?.0)
-                    }
-                    None => None,
-                };
-                if let Some(fid) = fid {
-                    let fref = self.module.declare_func_in_data(fid, &mut desc);
-                    desc.write_function_addr(at, fref);
-                }
-                continue;
-            }
-            let sig = &self.items.fns[*m as usize];
-            // Only a method that takes `self` by borrow, with no type parameters of its own, is
-            // called through a `dyn` borrow.
-            if sig.generics.params.len() > sig.generics.parent as usize {
-                continue;
-            }
-            let Some((f, parent)) = Solver::new(self.items, &[]).impl_method(*m, ty, t) else {
-                continue;
+        for (k, slot) in self.mono.slots(ty, tr).into_iter().enumerate() {
+            let fid = match slot {
+                Slot::None => continue,
+                Slot::Method(instance) | Slot::Closure(instance) => self.declare(&instance)?.0,
+                // An anonymous impl's own method, through a thunk.
+                Slot::AnonMethod(j, _) => self.anon_thunk(ty, j)?,
             };
-            let fsig = &self.items.fns[f as usize];
-            if fsig.intrinsic || !fsig.has_body {
-                continue;
-            }
-            let body = self.mir(Item::Fn(f))?;
-            if body.arg_count == 0 || !matches!(body.locals[1].ty, Ty::Ref(..)) {
-                continue;
-            }
-            let (fid, ..) = self.declare_fn(f, &parent)?;
             let fref = self.module.declare_func_in_data(fid, &mut desc);
-            desc.write_function_addr(at, fref);
+            desc.write_function_addr(w * (VTABLE_HEADER + k) as u32, fref);
         }
         self.module
             .define_data(id, &desc)

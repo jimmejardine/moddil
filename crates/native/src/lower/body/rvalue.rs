@@ -2,7 +2,7 @@
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
-use moddil_mir::{AggregateKind, Const, Operand, Place, Rvalue};
+use moddil_mir::{AggregateKind, Const, FnKind, Operand, Place, Rvalue};
 use moddil_sema::Lang;
 use moddil_sema::{ConstValue, Ty};
 
@@ -92,7 +92,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             // A function's address as a C function pointer (`type.fnptr.1`): a C function's
             // own, or a Moddil function's C-ABI wrapper's.
             Rvalue::FnPtr(f) => {
-                let id = if self.c.items.fns[*f as usize].foreign {
+                let id = if self.c.mono.kind(*f) == FnKind::Foreign {
                     self.c.foreign_fn(*f)?
                 } else {
                     self.c.callback_fn(*f)?
@@ -205,7 +205,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 self.write(&dest, Val::Scalar(ok))
             }
             // A const parameter's value (`generic.const.1`, `generic.const.5`).
-            Rvalue::ConstArg(n) => match self.c.concrete(n, self.targs) {
+            Rvalue::ConstArg(n) => match self.c.mono.concrete(n, self.targs) {
                 Ty::Len(k) => {
                     let v = Val::Scalar(self.b.ins().iconst(types::I64, k));
                     self.write(&dest, v)
@@ -216,10 +216,10 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             // `Rc<T>` or `Weak<T>` as one of a `dyn Trait`: its pointer, with `T`'s vtable
             // (`rc.dyn.1`).
             Rvalue::Unsize(o, from)
-                if matches!(self.c.concrete(from, self.targs),
+                if matches!(self.c.mono.concrete(from, self.targs),
                     Ty::Adt(b, ..) if [Lang::Rc, Lang::Weak].iter().any(|&n| Some(b) == self.c.items.lang(n))) =>
             {
-                let from = self.c.concrete(from, self.targs);
+                let from = self.c.mono.concrete(from, self.targs);
                 let Ty::Adt(_, _, args) = &from else {
                     unreachable!()
                 };
@@ -248,11 +248,11 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 Ok(())
             }
             Rvalue::Unsize(o, from)
-                if matches!(self.c.concrete(from, self.targs),
+                if matches!(self.c.mono.concrete(from, self.targs),
                     Ty::Adt(b, ..) if Some(b) == self.c.items.lang(Lang::Box)) =>
             {
                 // `Box<T>` as `Box<dyn Trait>`: its `Buf` takes the vtable of `T`.
-                let from = self.c.concrete(from, self.targs);
+                let from = self.c.mono.concrete(from, self.targs);
                 let Ty::Adt(_, _, args) = &from else {
                     unreachable!()
                 };
@@ -280,7 +280,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 Ok(())
             }
             Rvalue::Unsize(o, from) => {
-                let from = self.c.concrete(from, self.targs);
+                let from = self.c.mono.concrete(from, self.targs);
                 let v = self.operand(o)?;
                 let thin = match (v, &from) {
                     // Already a `dyn` borrow (of a subtrait): the value, with the supertrait's

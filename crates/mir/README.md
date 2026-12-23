@@ -86,7 +86,8 @@ validated.
 - **Phases:** *built* (from HIR) → *analysed* (ownership checked, drops elaborated) → *runtime* (checks
   explicit, handlers resolved, reference-counting operations, generics resolved) → *lowered* per
   target (suspension, layouts, ABI). Only *built* exists so far, checked for ownership: drops
-  are elaborated and generics resolved by each runner (roadmap P116).
+  are elaborated by each runner, which asks `Mono` what a call runs and what a type is in an
+  instance; the bodies stay generic (roadmap P116).
 
 ## What it makes explicit
 
@@ -107,6 +108,15 @@ validated.
   `moddil-rt` for. `builtin(items, f)` names the functions that have a body which a runner may
   do itself (`Builtin`: the `atomic` module's as atomic instructions, `Tile`'s and a number's
   `to` in a kernel).
+- **Instances** ([`src/instance.rs`](src/instance.rs)): `Mono` is a program for one target as
+  its instances see it. `concrete(ty, targs)` is a type in an instance (its parameters
+  replaced, its associated types worked out, an opaque type shown), and `call(callee, targs)`
+  is what a call runs there, resolved once: a `Call` is a function's body (`Direct`), an
+  intrinsic, a C function, a stub, a `fn` value, a method through a `dyn` value's vtable (with
+  its slot), a closure, an anonymous impl's method, a method of an error set's members, a
+  method of what a borrow points to, or the built-in copy. `slots(ty, trait)` is a vtable's
+  methods, `destructor(ty)` a type's own destructor and `constant(callee, targs)` the const
+  item a use reads. Every runner asks these, and none selects an impl itself.
 
 It is the single input to every backend: the MIR interpreter now; Cranelift, LLVM, the own WASM
 emitter and GPU backends later ([`specs/compiler.md`: Backends](../../specs/compiler.md#backends)).

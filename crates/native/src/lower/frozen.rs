@@ -185,7 +185,7 @@ impl<M: Target> Compiler<'_, M> {
             // A function pointer: the address of the function's C-ABI wrapper, or of the C
             // function itself (`type.fnptr.1`), as `Rvalue::FnPtr` gives it.
             (Shape::Scalar(_), Frozen::Fn(f)) => {
-                let id = if self.items.fns[*f as usize].foreign {
+                let id = if self.mono.kind(*f) == moddil_mir::FnKind::Foreign {
                     self.foreign_fn(*f)?
                 } else {
                     self.callback_fn(*f)?

@@ -5,10 +5,8 @@
 
 use std::collections::{HashSet, VecDeque};
 
-use moddil_mir::{AggregateKind, Rvalue, Statement, Terminator, mir_for};
+use moddil_mir::{AggregateKind, Call, Mono, Rvalue, Statement, Terminator, mir_for};
 use moddil_sema::{Callee, Db, Item, Owner, Program, Ty};
-
-use crate::dispatch::Dispatch;
 
 /// The most instances walked: past it, a program's instances are not all checked.
 pub(crate) const CAP: usize = 10_000;
@@ -19,7 +17,7 @@ pub(crate) const CAP: usize = 10_000;
 /// `None` if there are more than [`CAP`].
 pub(crate) fn instances(db: &dyn Db, program: Program) -> Option<Vec<(Item, Vec<Ty>)>> {
     let items = moddil_sema::item_tree(db, program);
-    let mut dispatch = Dispatch::new(items, Some((db, program)));
+    let mono = Mono::new(db, program, moddil_syntax::target::Target::host());
     let mut seen: HashSet<(Item, Vec<Ty>)> = HashSet::new();
     let mut queue: VecDeque<(Item, Vec<Ty>)> = VecDeque::new();
     let mut out = Vec::new();
@@ -56,7 +54,7 @@ pub(crate) fn instances(db: &dyn Db, program: Program) -> Option<Vec<(Item, Vec<
                 match r {
                     // A const's value, for its instance (`comptime.static.1`).
                     Rvalue::StaticRef(callee) => {
-                        if let Some(x) = reached(&mut dispatch, items, callee, &targs) {
+                        if let Some(x) = reached(&mono, callee, &targs) {
                             push(x, &mut queue);
                         }
                     }
@@ -64,7 +62,7 @@ pub(crate) fn instances(db: &dyn Db, program: Program) -> Option<Vec<(Item, Vec<
                     Rvalue::StaticBlock(b) => push((*b, targs.clone()), &mut queue),
                     // A closure made here runs with this instance's type arguments.
                     Rvalue::Aggregate(AggregateKind::Closure(t), _) => {
-                        if let Ty::Closure(c) = dispatch.concrete(t, &targs) {
+                        if let Ty::Closure(c) = mono.concrete(t, &targs) {
                             push(
                                 (Item::closure(c.owner, c.expr), c.args.to_vec()),
                                 &mut queue,
@@ -73,8 +71,8 @@ pub(crate) fn instances(db: &dyn Db, program: Program) -> Option<Vec<(Item, Vec<
                     }
                     // A value made a `dyn`: each of its trait's methods may run for its type.
                     Rvalue::Unsize(_, from) if place.projection.is_empty() => {
-                        let to = dispatch.concrete(&body.locals[place.local.index()].ty, &targs);
-                        let from = dispatch.concrete(from, &targs);
+                        let to = mono.concrete(&body.locals[place.local.index()].ty, &targs);
+                        let from = mono.concrete(from, &targs);
                         let (Some(Ty::Dyn(tr, _)), Some(inner)) = (dyn_in(&to), pointee(&from))
                         else {
                             continue;
@@ -83,7 +81,7 @@ pub(crate) fn instances(db: &dyn Db, program: Program) -> Option<Vec<(Item, Vec<
                             let mut args = vec![inner.clone()];
                             args.extend(tr.args.iter().cloned());
                             let callee = Callee::Trait { func: m, args };
-                            if let Some(x) = reached(&mut dispatch, items, &callee, &[]) {
+                            if let Some(x) = reached(&mono, &callee, &[]) {
                                 push(x, &mut queue);
                             }
                         }
@@ -92,7 +90,7 @@ pub(crate) fn instances(db: &dyn Db, program: Program) -> Option<Vec<(Item, Vec<
                 }
             }
             if let Terminator::Call { callee, .. } = &block.terminator
-                && let Some(x) = reached(&mut dispatch, items, callee, &targs)
+                && let Some(x) = reached(&mono, callee, &targs)
             {
                 push(x, &mut queue);
             }
@@ -103,22 +101,13 @@ pub(crate) fn instances(db: &dyn Db, program: Program) -> Option<Vec<(Item, Vec<
 
 /// The item a call of `callee` in a frame with `targs` runs, if it has a body: an anonymous
 /// impl's method is its closure.
-fn reached(
-    dispatch: &mut Dispatch<'_>,
-    items: &moddil_sema::ItemTree,
-    callee: &Callee,
-    targs: &[Ty],
-) -> Option<(Item, Vec<Ty>)> {
-    let (f, args) = dispatch.target(callee, targs)?;
-    if let Some(Ty::Anon(a)) = args.first() {
-        let (_, t) = a.methods.iter().find(|(m, _)| *m == f)?;
-        let Ty::Closure(c) = t else {
-            return None;
-        };
-        return Some((Item::closure(c.owner, c.expr), c.args.to_vec()));
+fn reached(mono: &Mono<'_>, callee: &Callee, targs: &[Ty]) -> Option<(Item, Vec<Ty>)> {
+    match &*mono.call(callee, targs) {
+        Call::Direct(i, _) | Call::Closure(i) | Call::AnonMethod(i) => {
+            Some((i.item, i.targs.clone()))
+        }
+        _ => None,
     }
-    let sig = &items.fns[f as usize];
-    (sig.has_body && !sig.intrinsic).then_some((Item::Fn(f), args))
 }
 
 /// The `dyn` type in a `&dyn Trait`, `Box<dyn Trait>`, `Rc<dyn Trait>` or `Weak<dyn Trait>`.

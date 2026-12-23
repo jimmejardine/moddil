@@ -1242,6 +1242,7 @@ version = "0.0.0"
 dependencies = [
  "insta",
  "la-arena",
+ "moddil-layout",
  "moddil-rt",
  "moddil-sema",
  "moddil-syntax",

@@ -9,8 +9,8 @@ use naga::{
     Scalar, ScalarKind, ShaderStage, Statement as S,
 };
 
+use crate::Lowering;
 use crate::write::Writer;
-use crate::{Lowering, body_of};
 
 /// The most invocations a workgroup may have, on any GPU.
 const MAX_WORKGROUP: u32 = 256;
@@ -74,7 +74,10 @@ impl Lowering<'_> {
 
     /// Whether kernel `kernel` draws with `Tile::each`, so each thread of a tile draws a pixel.
     fn draws_each(&self, kernel: u32) -> Result<bool, String> {
-        let body = body_of(self.db, self.program, Item::Fn(kernel))?;
+        let body = self
+            .mono
+            .body(Item::Fn(kernel))
+            .ok_or("a program with errors")?;
         Ok(body.blocks.iter().any(|b| match &b.terminator {
             Terminator::Call {
                 callee: Callee::Fn { func, .. },
