@@ -51,6 +51,8 @@ pub enum Event {
     Ended(usize),
     /// A signal arrived.
     Signal(i64),
+    /// Connection `.0`, which held more to write than a program should add to, has room again.
+    Room(usize),
 }
 
 /// The OS of a run of `main`, whose events feed channels, and its clock.
@@ -268,6 +270,8 @@ pub enum OsSource {
     Arrivals,
     /// The signals.
     Signals,
+    /// A connection's room to write, again, after it held too much: one value, then no sender.
+    Room,
 }
 
 struct TaskState<V, D> {
@@ -374,6 +378,8 @@ pub struct Scheduler<V, T, D, H> {
     /// arrivals, and the signals.
     incoming: HashMap<usize, usize>,
     arrivals: HashMap<usize, usize>,
+    /// The channels of the tasks waiting for each connection to have room to write.
+    rooms: HashMap<usize, Vec<usize>>,
     signals: Option<usize>,
     /// The seed's generator, which picks the next ready task (`task.runtime.1`); with seed 0,
     /// none, and the first ready runs.
@@ -417,6 +423,7 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
             os: None,
             incoming: HashMap::new(),
             arrivals: HashMap::new(),
+            rooms: HashMap::new(),
             signals: None,
             seed: 0,
             executors: Vec::new(),
@@ -461,6 +468,13 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
                 os.watch_signals();
                 self.signals = Some(c);
             }
+            (OsSource::Room, Some(_)) => {
+                // Those whose receiver is gone waited for nothing: so the list stays short.
+                let channels = &self.channels;
+                let waiting = self.rooms.entry(id).or_default();
+                waiting.retain(|&c| channels[c].receiver);
+                waiting.push(c);
+            }
             (OsSource::Signals, None) => {}
             (_, None) => self.channels[c].senders = 0,
         }
@@ -497,6 +511,15 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
                 Event::Signal(s) => {
                     if let Some(c) = self.signals {
                         self.push(c, V::int(s));
+                    }
+                }
+                // Each task waiting is told once, as a timer tells.
+                Event::Room(conn) => {
+                    for c in self.rooms.remove(&conn).unwrap_or_default() {
+                        if self.channels[c].receiver {
+                            self.push(c, V::int(0));
+                        }
+                        self.drop_sender(c);
                     }
                 }
             }
@@ -1311,6 +1334,52 @@ mod tests {
     }
 
     type Sched = Scheduler<Vec<u8>, (), (), NoOs>;
+
+    /// An OS that brings the events given it, once.
+    struct Brings(Vec<Event>);
+
+    impl Host for Brings {
+        fn watch(&mut self, _: usize) {}
+        fn watch_signals(&mut self) {}
+        fn waiting(&self) -> bool {
+            !self.0.is_empty()
+        }
+        fn poll(&mut self, _: Option<Duration>) -> Vec<Event> {
+            std::mem::take(&mut self.0)
+        }
+        fn elapsed(&self) -> i64 {
+            0
+        }
+    }
+
+    #[test]
+    fn room_on_a_connection_tells_each_task_waiting_for_it_once() {
+        let mut s = Scheduler::<Vec<u8>, (), (), Brings>::new();
+        s.set_os(Brings(vec![Event::Room(7), Event::Room(7)]));
+        let gone = s.os_channel(OsSource::Room, 7);
+        s.drop_receiver(gone);
+        let (a, b) = (
+            s.os_channel(OsSource::Room, 7),
+            s.os_channel(OsSource::Room, 7),
+        );
+        let other = s.os_channel(OsSource::Room, 8);
+        assert_eq!(
+            s.rooms[&7],
+            [a, b],
+            "one whose receiver is gone is left out"
+        );
+        assert!(!s.can_recv(a) && !s.can_recv(b));
+        s.tick();
+        // One value each, then no sender; another connection's waiter is told nothing.
+        for c in [a, b] {
+            assert!(s.pop(c).is_some());
+            assert!(s.pop(c).is_none());
+            assert_eq!(s.channels[c].senders, 0);
+        }
+        assert!(!s.can_recv(other));
+        assert_eq!(s.channels[other].senders, 1);
+        assert!(!s.rooms.contains_key(&7));
+    }
 
     /// The run's own task waiting for a scope of two tasks, which have run.
     fn two_tasks() -> (Sched, usize, usize) {

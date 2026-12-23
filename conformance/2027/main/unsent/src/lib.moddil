@@ -1,0 +1,59 @@
+// covers: os.net.1
+
+use moddil::io::{Stderr, eprintln};
+use moddil::net::Stream;
+use moddil::root::{Args, NetRoot, Port, Stdio};
+use moddil::runtime::Duration;
+
+const CHUNK: int = 65536;
+const CHUNKS: int = 1024;
+
+// Writes 64 MiB to the first connection, whose other end reads nothing until standard error
+// says `read`: the task that writes waits, so it has not finished half a second on (`Software`
+// if it has), and finishes once the other end reads.
+fn main(args: Args, stdio: Stdio, net: NetRoot) -> ExitCode {
+    let port = try { args.value::<Port>("port", fallback: 8080)? } catch {
+        _ => return ExitCode::Usage,
+    };
+    let listener = try { net.listen(port)? } catch {
+        _ => return ExitCode::Unavailable,
+    };
+    let conn = listener.accept();
+    let (done, finished) = channel::<bool>(1);
+    let mut waited = false;
+    scope(|s| {
+        s.spawn(|| {
+            let mut chunk = Vec::new();
+            let mut i = 0;
+            while i < CHUNK {
+                chunk.push("0123456789abcdef".byte_at(i % 16));
+                i += 1;
+            }
+            let mut sent = true;
+            let mut k = 0;
+            while k < CHUNKS && sent {
+                sent = try {
+                    conn.write(chunk.as_slice())?;
+                    true
+                } catch {
+                    _ => false,
+                };
+                k += 1;
+            }
+            try { done.send(sent)? } catch {
+                _ => {}
+            };
+        });
+        select {
+            _ = finished.recv() => {}
+            _ = timer(Duration::millis(500)).recv() => {
+                waited = true;
+            }
+        }
+        // The other end reads once it is told whether the writer still waits.
+        with Stderr = stdio.err {
+            eprintln("read".to_string());
+        }
+    });
+    if waited { ExitCode::Ok } else { ExitCode::Software }
+}

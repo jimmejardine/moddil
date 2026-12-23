@@ -44,6 +44,10 @@ mod native {
             self.0.write(conn, bytes).is_ok()
         }
 
+        pub(crate) fn unsent(&self, conn: usize) -> usize {
+            self.0.unsent(conn)
+        }
+
         pub(crate) fn close(&mut self, id: usize) {
             self.0.close(id);
         }
@@ -82,6 +86,7 @@ mod native {
                     moddil_os::Event::Data(c, n) => Event::Data(c, n),
                     moddil_os::Event::Ended(c) => Event::Ended(c),
                     moddil_os::Event::Signal(s) => Event::Signal(s),
+                    moddil_os::Event::Room(c) => Event::Room(c),
                 })
                 .collect()
         }
@@ -157,6 +162,8 @@ mod host {
         fn moddil_host_os_listen(port: u32) -> i32;
         fn moddil_host_os_connect(p: *const u8, n: u32, port: u32) -> i32;
         fn moddil_host_os_take(conn: u32, out: *mut u8, n: u32) -> u32;
+        /// How many bytes written to connection `conn` its socket has not taken yet.
+        fn moddil_host_os_unsent(conn: u32) -> u32;
         fn moddil_host_os_write(conn: u32, p: *const u8, n: u32) -> u32;
         fn moddil_host_os_close(id: u32);
         // The file system (`os.file.1`): Node's `fs`, or a browser's origin-private file system,
@@ -269,6 +276,11 @@ mod host {
         pub(crate) fn write(&mut self, conn: usize, bytes: &[u8]) -> bool {
             // SAFETY: the bytes live across the call.
             unsafe { moddil_host_os_write(conn as u32, bytes.as_ptr(), bytes.len() as u32) != 0 }
+        }
+
+        pub(crate) fn unsent(&self, conn: usize) -> usize {
+            // SAFETY: the host's function takes and gives numbers.
+            unsafe { moddil_host_os_unsent(conn as u32) as usize }
         }
 
         pub(crate) fn close(&mut self, id: usize) {
@@ -432,6 +444,7 @@ mod host {
                             0 => Event::Accepted(a, b),
                             1 => Event::Data(a, b),
                             2 => Event::Ended(a),
+                            4 => Event::Room(a),
                             _ => Event::Signal(out[0] as i64),
                         }
                     })

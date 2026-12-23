@@ -159,7 +159,17 @@ impl Stream for Conn {
                     Closed => fail(NetError::new("the connection is closed")),
                 }
             }
-            Link::Os { id, .. } => { if !os::send(*id, bytes) { fail(NetError::new("the connection is closed")) } }
+            Link::Os { id, .. } => {
+                if !os::send(*id, bytes) { fail(NetError::new("the connection is closed")) }
+                // What the other end has not taken waits in the connection. Past the bound the
+                // task waits too, so one that writes faster than its peer reads holds no more.
+                while os::unsent(*id) > os::WRITE_BOUND {
+                    let room = os::room(*id);
+                    if os::unsent(*id) > os::WRITE_BOUND {
+                        room.recv();
+                    }
+                }
+            }
         }
     }
 

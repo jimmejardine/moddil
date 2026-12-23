@@ -279,7 +279,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let r = self.rt_call(f, &[]).expect("a number");
                 self.write(d, Val::Scalar(r))
             }
-            OsOp::ArgLen | OsOp::Listen | OsOp::FileClose => {
+            OsOp::ArgLen | OsOp::Listen | OsOp::FileClose | OsOp::Unsent => {
                 let x = self.value(&args[0])?;
                 let r = self.rt_call(f, &[x]).expect("a number");
                 self.write(d, Val::Scalar(r))
@@ -394,6 +394,10 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let x = self.value(&args[0])?;
                 channel(self, 1, x)
             }
+            OsOp::Room => {
+                let x = self.value(&args[0])?;
+                channel(self, 3, x)
+            }
             OsOp::Signals => {
                 let zero = self.b.ins().iconst(types::I64, 0);
                 channel(self, 2, zero)
@@ -416,8 +420,9 @@ fn os_fn(op: OsOp) -> RtFn {
         OsOp::WallClock => RtFn::OsWallClock,
         OsOp::Listen => RtFn::OsListen,
         OsOp::Connect => RtFn::OsConnect,
-        OsOp::Incoming | OsOp::Arrivals | OsOp::Signals => RtFn::OsChannel,
+        OsOp::Incoming | OsOp::Arrivals | OsOp::Signals | OsOp::Room => RtFn::OsChannel,
         OsOp::Take => RtFn::OsTake,
+        OsOp::Unsent => RtFn::OsUnsent,
         OsOp::Send => RtFn::OsSend,
         OsOp::WebCrypto => RtFn::OsWebCrypto,
         OsOp::Close => RtFn::OsClose,

@@ -425,6 +425,68 @@ fn a_main_reads_and_writes_files_through_fs_root() {
     }
 }
 
+/// A task that writes to a connection whose other end does not read waits, once the connection
+/// holds its bound unsent (`os.net.1`): the program writes 64 MiB to a peer that reads nothing
+/// until the program says, half a second on, and exits with 0 only if its writer had not
+/// finished by then. Then the peer reads it all.
+#[test]
+fn a_task_writing_faster_than_its_peer_reads_waits_everywhere() {
+    use std::io::{BufRead, Read};
+    runtime::ensure();
+    let project = repo().join("conformance/2027/main/unsent");
+    for how in [&["run"][..], &["run", "--interp"], &["run", "--wasm"]] {
+        let port = free_port();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_moddil"))
+            .args(how)
+            .arg(&project)
+            .args(["--", "--port", &port.to_string()])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("moddil runs");
+        let start = std::time::Instant::now();
+        let mut peer = loop {
+            match std::net::TcpStream::connect(("127.0.0.1", port)) {
+                Ok(s) => break s,
+                Err(_) => {
+                    assert!(
+                        start.elapsed() < std::time::Duration::from_secs(120)
+                            && child.try_wait().expect("its state").is_none(),
+                        "{how:?}: the program did not listen"
+                    );
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+            }
+        };
+        let mut said = std::io::BufReader::new(child.stderr.take().expect("its standard error"));
+        let mut line = String::new();
+        said.read_line(&mut line).expect("a line");
+        assert_eq!(line.trim(), "read", "{how:?}");
+        let mut got = 0usize;
+        let mut buf = vec![0u8; 1 << 16];
+        while got < 64 << 20 {
+            match peer.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    assert!(
+                        buf[..n]
+                            .iter()
+                            .enumerate()
+                            .all(|(i, b)| *b == b"0123456789abcdef"[(got + i) % 16]),
+                        "{how:?}: the bytes arrived changed"
+                    );
+                    got += n;
+                }
+            }
+        }
+        let mut rest = String::new();
+        let _ = said.read_to_string(&mut rest);
+        let status = child.wait().expect("it ends");
+        assert_eq!(got, 64 << 20, "{how:?}: not all arrived");
+        assert_eq!(status.code(), Some(0), "{how:?}: {rest}");
+    }
+}
+
 /// A test that crashes native code fails alone: the tests run with it are run again, and the
 /// crash is reported as the one test's.
 #[test]

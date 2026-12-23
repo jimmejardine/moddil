@@ -1543,14 +1543,15 @@ pub unsafe extern "C" fn os_connect(p: *const u8, n: u64, port: u64) -> u64 {
     with_os(|os| os.map_or(-1, |os| os.connect(&host, port))) as u64
 }
 
-/// `core::os::incoming`, `arrivals` and `signals` (kinds 0, 1 and 2): the channel the OS feeds
-/// for `id`.
+/// `core::os::incoming`, `arrivals`, `signals` and `room` (kinds 0 to 3): the channel the OS
+/// feeds for `id`.
 #[unsafe(export_name = "moddil_rt_os_channel")]
 pub extern "C" fn os_channel(kind: u64, id: u64) -> u64 {
     use crate::sched::OsSource;
     let kind = match kind {
         0 => OsSource::Incoming,
         1 => OsSource::Arrivals,
+        3 => OsSource::Room,
         _ => OsSource::Signals,
     };
     with(|s| {
@@ -1587,6 +1588,12 @@ pub unsafe extern "C" fn os_send(conn: u64, p: *const u8, n: u64) -> u8 {
     u8::from(with_os(|os| {
         os.is_some_and(|os| os.write(conn as usize, &bytes))
     }))
+}
+
+/// `core::os::unsent`: how many bytes written to connection `conn` its socket has not taken.
+#[unsafe(export_name = "moddil_rt_os_unsent")]
+pub extern "C" fn os_unsent(conn: u64) -> u64 {
+    with_os(|os| os.map_or(0, |os| os.unsent(conn as usize))) as u64
 }
 
 /// `core::os::web_crypto` (`os.web.1`): Web Crypto's operation `op` on the `an`, `bn` and `cn`

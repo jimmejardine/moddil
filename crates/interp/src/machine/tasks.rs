@@ -394,10 +394,11 @@ impl Machine<'_> {
                     .map_or(-1, |h| h as i64);
                 Value::Int(h)
             }
-            OsOp::Incoming | OsOp::Arrivals | OsOp::Signals => {
+            OsOp::Incoming | OsOp::Arrivals | OsOp::Signals | OsOp::Room => {
                 let kind = match op {
                     OsOp::Incoming => OsSource::Incoming,
                     OsOp::Arrivals => OsSource::Arrivals,
+                    OsOp::Room => OsSource::Room,
                     _ => OsSource::Signals,
                 };
                 let which = values.first().map_or(0, id);
@@ -413,6 +414,10 @@ impl Machine<'_> {
                 let n = self.sched.os().map_or(0, |os| os.take(conn, &mut buf));
                 self.store_bytes(p, buf.into_iter().map(byte).collect());
                 Value::Int(n as i64)
+            }
+            OsOp::Unsent => {
+                let conn = id(&values[0]);
+                Value::Int(self.sched.os().map_or(0, |os| os.unsent(conn)) as i64)
             }
             // No Web Crypto here (`os.web.1`): the code that runs here uses aws-lc.
             OsOp::WebCrypto => Value::Int(-2),

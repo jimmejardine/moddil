@@ -57,6 +57,8 @@ ops! {
         Arrivals = "arrivals",
         Take = "take",
         Send = "send",
+        Unsent = "unsent",
+        Room = "room",
         WebCrypto = "web_crypto",
         Close = "close",
         Signals = "signals",

@@ -77,6 +77,19 @@ pub fn take(conn: int, out: &mut [u8]) -> int;
 #[intrinsic]
 pub fn send(conn: int, bytes: &[u8]) -> bool;
 
+// How many bytes sent on connection `conn` it has not taken yet: 0 once it is closed or has
+// failed.
+#[intrinsic]
+pub fn unsent(conn: int) -> int;
+
+// How many bytes a connection may hold unsent before what writes to it waits for `room`.
+pub const WRITE_BOUND: int = 1048576;
+
+// A channel that gives one value, then has no sender, once connection `conn`, having held more
+// than `WRITE_BOUND` bytes unsent, holds half that or less, or has failed.
+#[intrinsic]
+pub fn room(conn: int) -> Receiver<int>;
+
 // Web Crypto's operation `op` (`os.web.1`) on `a`, `b` and `c`, its result written to `out`,
 // waiting for the host's promise: how many bytes it wrote, -1 if it refused (a tag that does not
 // authenticate, a key it does not take), or -2 where there is no Web Crypto (natively).

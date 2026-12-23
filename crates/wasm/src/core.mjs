@@ -286,6 +286,10 @@ async function call(ctx, f, args, alwaysPromising = false) {
 // Handles are numbers; what arrives is queued as events, which the runtime's scheduler polls
 // for when no task is ready, suspending (JSPI) until one comes or its next timer is due.
 
+// How many bytes a connection may hold unsent before a program that writes to it waits
+// (`core::os::WRITE_BOUND`).
+const WRITE_BOUND = 1 << 20;
+
 // One more event of kind `kind` for the run of `main`, which is woken if it waits for one.
 function osEvent(os, kind, a, b) {
   os.events.push([kind, a, b]);
@@ -300,13 +304,21 @@ function osImports(ctx) {
   const { os, memory, bytes, text, node, net } = ctx;
   const event = (kind, a, b) => osEvent(os, kind, a, b);
   const addConn = (socket) => {
-    const h = { kind: 'conn', socket, buf: [], watched: false, ended: false };
+    const h = { kind: 'conn', socket, buf: [], watched: false, ended: false, over: false };
     const id = os.handles.push(h) - 1;
     socket.on('data', (d) => {
       h.buf.push(Buffer.from(d));
       if (h.watched) event(1, id, d.length);
     });
+    // Room to write again, for a connection that held more than the bound.
+    const room = () => {
+      if (!h.over) return;
+      h.over = false;
+      event(4, id, 0);
+    };
+    socket.on('drain', room);
     const end = () => {
+      room();
       if (h.ended) return;
       h.ended = true;
       if (h.watched) event(2, id, 0);
@@ -380,7 +392,13 @@ function osImports(ctx) {
       const h = os.handles[conn];
       if (!h || h.kind !== 'conn' || h.ended) return 0;
       h.socket.write(Buffer.from(bytes(p, n)));
+      // Past the bound: an event (4) once the socket has taken it all, or ends (`addConn`).
+      if (h.socket.writableLength > WRITE_BOUND) h.over = true;
       return 1;
+    },
+    moddil_host_os_unsent: (conn) => {
+      const h = os.handles[conn];
+      return h && h.kind === 'conn' && !h.ended ? h.socket.writableLength : 0;
     },
     moddil_host_os_close: (id) => {
       const h = os.handles[id];
@@ -407,7 +425,9 @@ function osImports(ctx) {
     },
     moddil_host_os_waiting: () =>
       os.signals ||
-      os.handles.some((h) => (h.kind === 'listener' && h.watched) || (h.kind === 'conn' && h.watched && !h.ended))
+      os.handles.some(
+        (h) => (h.kind === 'listener' && h.watched) || (h.kind === 'conn' && ((h.watched && !h.ended) || h.over)),
+      )
         ? 1
         : 0,
     moddil_host_os_event: (i, out) => {

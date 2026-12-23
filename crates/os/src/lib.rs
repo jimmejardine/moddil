@@ -15,7 +15,9 @@
 //!
 //! A write never waits for its socket: what the socket cannot take yet waits in the connection,
 //! which is then watched for room, and each poll writes on what has room, as a reactor's does
-//! while tasks run. A connection closed with bytes still to write is closed once they are, and
+//! while tasks run. A program that writes faster than its peer reads is told how much waits
+//! ([`Os::unsent`]) and when there is room again ([`Event::Room`]), so that it waits past
+//! [`WRITE_BOUND`]. A connection closed with bytes still to write is closed once they are, and
 //! the OS dropped at the run's end writes what is left, for [`FLUSH_AT_END`] at most.
 
 use std::collections::VecDeque;
@@ -48,7 +50,14 @@ pub enum Event {
     Ended(usize),
     /// A signal: [`INTERRUPT`] or [`TERMINATE`].
     Signal(i64),
+    /// A connection that held more than [`WRITE_BOUND`] bytes to write holds half that or less:
+    /// there is room to write on.
+    Room(usize),
 }
+
+/// How many bytes a connection may hold that its socket has not taken before a program that
+/// writes to it should wait ([`Os::unsent`]): a megabyte. A write itself never waits.
+pub const WRITE_BOUND: usize = 1 << 20;
 
 enum Handle {
     Listener { socket: TcpListener, watched: bool },
@@ -64,6 +73,9 @@ struct Conn {
     out: VecDeque<u8>,
     /// Whether the socket is watched for room as well as for bytes: while `out` is not empty.
     for_room: bool,
+    /// Whether `out` has held more than [`WRITE_BOUND`] and not yet half that or less: once it
+    /// does, [`Event::Room`] says so.
+    over: bool,
     /// Why the socket took no more, once it has failed: the next write's error.
     failed: Option<String>,
     /// Closed by the program with bytes still to write: closed once they are.
@@ -139,6 +151,8 @@ pub struct Os {
     /// The wait for readiness, unless a reactor has taken it ([`Os::take_waiter`]).
     waiter: Option<Waiter>,
     waker: Arc<Waker>,
+    /// The connections with room again, for the next poll's [`Event::Room`]s.
+    rooms: Vec<usize>,
     /// The files open (`os.file.1`).
     files: files::Files,
 }
@@ -183,6 +197,7 @@ impl Os {
             handles: Vec::new(),
             signals: None,
             args,
+            rooms: Vec::new(),
             registry,
             waiter: Some(Waiter {
                 poll,
@@ -251,6 +266,7 @@ impl Os {
             stream,
             buf: VecDeque::new(),
             out: VecDeque::new(),
+            over: false,
             for_room: false,
             failed: None,
             closing: false,
@@ -333,8 +349,18 @@ impl Os {
         if !c.flush() {
             return Err(c.failed.clone().unwrap_or_default());
         }
+        c.over |= c.out.len() > WRITE_BOUND;
         c.watch_room(&self.registry, conn);
         Ok(())
+    }
+
+    /// How many bytes written to connection `conn` its socket has not taken yet: past
+    /// [`WRITE_BOUND`], a program waits for [`Event::Room`] before it writes on.
+    pub fn unsent(&self, conn: usize) -> usize {
+        match self.handles.get(conn) {
+            Some(Handle::Conn(c)) => c.out.len(),
+            _ => 0,
+        }
     }
 
     /// Closes listener or connection `id`; a connection with bytes still to write, once a poll
@@ -365,10 +391,15 @@ impl Os {
         let mut left = false;
         for (id, h) in self.handles.iter_mut().enumerate() {
             let Handle::Conn(c) = h else { continue };
-            if c.out.is_empty() {
+            if c.out.is_empty() && !c.over {
                 continue;
             }
             c.flush();
+            // Room again, or nothing left to wait for (a write that failed).
+            if c.over && c.out.len() <= WRITE_BOUND / 2 {
+                c.over = false;
+                self.rooms.push(id);
+            }
             if c.closing && c.out.is_empty() {
                 c.shut(&self.registry);
                 *h = Handle::Closed;
@@ -385,7 +416,7 @@ impl Os {
         self.signals.is_some()
             || self.handles.iter().any(|h| match h {
                 Handle::Listener { watched, .. } => *watched,
-                Handle::Conn(c) => c.watched && !c.ended,
+                Handle::Conn(c) => (c.watched && !c.ended) || c.over,
                 Handle::Closed => false,
             })
     }
@@ -406,7 +437,7 @@ impl Os {
 
     fn events(&mut self) -> Vec<Event> {
         self.flush();
-        let mut out = Vec::new();
+        let mut out: Vec<Event> = self.rooms.drain(..).map(Event::Room).collect();
         if let Some(rx) = &self.signals {
             while let Ok(s) = rx.try_recv() {
                 out.push(Event::Signal(s));
@@ -516,7 +547,7 @@ mod tests {
     use std::net::TcpListener;
     use std::time::{Duration, Instant};
 
-    use super::Os;
+    use super::{Event, Os, WRITE_BOUND};
 
     /// More than a socket's buffers take, so a write cannot all go at once.
     const BIG: usize = 32 << 20;
@@ -576,6 +607,44 @@ mod tests {
             assert!(part == chunk(k), "chunk {k} arrived changed");
         }
         assert_eq!(&got[chunks << 20..], b"end");
+    }
+
+    #[test]
+    fn a_connection_past_its_bound_says_when_it_has_room_again() {
+        let (mut os, conn, peer) = connected();
+        assert_eq!(os.unsent(conn), 0);
+        let mut chunks = 0;
+        while os.unsent(conn) <= WRITE_BOUND {
+            assert!(chunks < 1024, "the socket took 1 GiB");
+            os.write(conn, &chunk(chunks)).unwrap();
+            chunks += 1;
+        }
+        // The peer reads nothing: no room comes, and the OS still waits for it.
+        assert!(
+            !os.poll(Some(Duration::from_millis(20)))
+                .contains(&Event::Room(conn))
+        );
+        assert!(os.waiting());
+        let reader = read_all(peer);
+        let began = Instant::now();
+        let mut rooms = 0;
+        while os.flush() {
+            assert!(
+                began.elapsed() < Duration::from_secs(60),
+                "nothing was read"
+            );
+            let events = os.poll(Some(Duration::from_millis(10)));
+            if events.contains(&Event::Room(conn)) {
+                assert!(os.unsent(conn) <= WRITE_BOUND / 2);
+                rooms += 1;
+            }
+        }
+        rooms += os.poll(Some(Duration::ZERO)).len();
+        assert_eq!(rooms, 1, "room is said once");
+        assert!(!os.waiting());
+        os.close(conn);
+        assert_eq!(reader.join().unwrap().len(), chunks << 20);
+        assert_eq!(os.unsent(conn), 0);
     }
 
     #[test]

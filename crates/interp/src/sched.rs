@@ -76,6 +76,7 @@ impl moddil_sched::Host for RunOs {
                 moddil_os::Event::Data(c, n) => Event::Data(c, n),
                 moddil_os::Event::Ended(c) => Event::Ended(c),
                 moddil_os::Event::Signal(s) => Event::Signal(s),
+                moddil_os::Event::Room(c) => Event::Room(c),
             })
             .collect()
     }

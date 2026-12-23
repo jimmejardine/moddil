@@ -8,7 +8,7 @@ what `main` is given. Added in M2 slice M2d.
 **os.1** `core::os` gives a run its arguments (`arg_count`, `arg_len`, `arg_copy`), standard error
 (`write_stderr`), random numbers (`random`, 63 bits from the OS's CSPRNG, or Web Crypto's as WASM; greater than 0), the real time (`wall_clock`,
 nanoseconds since 1970-01-01T00:00:00 UTC, **os.clock.1**), TCP connections on the local machine
-(`listen`, `incoming`, `connect`, `arrivals`, `take`, `send`, `close`), signals (`signals`: 1 for
+(`listen`, `incoming`, `connect`, `arrivals`, `take`, `send`, `unsent`, `room`, `close`), signals (`signals`: 1 for
 an interrupt, Ctrl-C or a `stop` line on standard input; 2 for a request to end) and the run's
 tasks (`task_tree_len`, `task_tree_copy`: `TASK_WORDS` words for each task not ended, saying its
 scope, its executor, what it waits for and how long it has). Handles are
@@ -19,6 +19,13 @@ the connection: what it cannot take yet goes later, in order, before a `close` t
 before the run ends. A run of `main` has the OS,
 and its time is the wall clock's (**task.timer.1**): when no task is ready, the run waits for the
 OS until the next timer.
+
+**os.net.1** What a connection holds to send is bounded by the task that writes: `unsent` says
+how many bytes a connection has not taken, and `room` gives a channel that has one value, then
+no sender, once a connection that held more than `WRITE_BOUND` (a megabyte) holds half that or
+less, or has failed. `moddil/net`'s `Conn::write`, which may suspend, waits for room when it
+leaves more than the bound unsent, so a task writing faster than its peer reads waits for it,
+on every runtime.
 
 **os.clock.1** `wall_clock()` is the system's real time, which the system can set back, so two
 readings need not be in order; the root capability `Clock` reads it (`unix_nanos()`, and `now()`

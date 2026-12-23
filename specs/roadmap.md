@@ -119,9 +119,10 @@ P41's tests). In stages, each a commit with P41's suite green:
    measured, one at a time an executor, and gained nothing here (`ci.py bench`, 32 cores).
 6. (A reactor a run, on `mio`, is built: `crates/os` waits in epoll, kqueue or IOCP, and under
    the parallel runtime `crates/rt/src/reactor.rs` brings the events in while tasks run.) Still:
-   one reactor a worker rather than a run; io_uring; a bound on what a connection holds to
-   write (`send` never waits, so a program writing faster than its peer reads holds the rest:
-   past a bound, `net`'s `write`, which may suspend, would wait for room).
+   one reactor a worker rather than a run; io_uring; a bound on what a connection has received
+   and the program has not taken (a watched connection is read as far as it goes, whatever the
+   program takes, so a peer sending faster than the program reads fills its memory: past a
+   bound the connection would be left unread, for TCP to slow the peer).
 7. (NUMA nodes' cores, from Linux's sysfs and Windows' `GetLogicalProcessorInformationEx`, and an
    executor made for a node placed on its cores, are built: `crates/rt/src/numa.rs`; tested on
    one node only.) Still: node-local allocator arenas.
