@@ -1,0 +1,58 @@
+// covers: refine.generic.1, refine.lit.1
+
+trait HasMax {
+    const MAX: int;
+}
+
+struct Small {}
+
+impl HasMax for Small {
+    const MAX: int = 10;
+}
+
+struct Large {}
+
+impl HasMax for Large {
+    const MAX: int = 100;
+}
+
+type Lim<T: HasMax> = int where self <= T::MAX;
+
+// An instance only a drop reaches: nothing calls `Guard<Small>`'s destructor by name.
+struct Guard<T: HasMax> {
+    of: T,
+}
+
+impl<T: HasMax> Drop for Guard<T> {
+    fn drop(self) {
+        let x: Lim<T> = 50;  //~ E1101
+    }
+}
+
+// An instance only a `&dyn` borrow reaches: `Wrap<Small>`'s method is called through its
+// vtable.
+trait Shape {
+    fn sides(&self) -> int;
+}
+
+struct Wrap<T: HasMax> {
+    of: T,
+}
+
+impl<T: HasMax> Shape for Wrap<T> {
+    fn sides(&self) -> int {
+        let x: Lim<T> = 30;  //~ E1101
+        x
+    }
+}
+
+fn count(s: &dyn Shape) -> int {
+    s.sides()
+}
+
+fn main() {
+    let a = Guard { of: Large {} };
+    let b = Guard { of: Small {} };
+    let c: int = count(&Wrap { of: Large {} });
+    let d: int = count(&Wrap { of: Small {} });
+}
