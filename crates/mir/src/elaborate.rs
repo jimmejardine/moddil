@@ -797,10 +797,15 @@ impl Pass<'_> {
             .collect();
         for (id, flag) in flags.iter().enumerate() {
             if let Some(l) = flag {
-                body.locals.push(LocalDecl {
+                // A flag is declared where what it is the flag of is.
+                let of = &body.locals[self.places[id].local.index()];
+                let flag = LocalDecl {
                     ty: Ty::Bool,
                     name: None,
-                });
+                    span: of.span,
+                    scope: of.scope,
+                };
+                body.locals.push(flag);
                 body.flags.push((*l, self.places[id].clone()));
             }
         }
@@ -1290,7 +1295,7 @@ impl Emit<'_> {
     }
 
     fn temp(&mut self, ty: Ty) -> Local {
-        self.body.locals.push(LocalDecl { ty, name: None });
+        self.body.locals.push(LocalDecl::temp(ty));
         Local(self.body.locals.len() as u32 - 1)
     }
 }

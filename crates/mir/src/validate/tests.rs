@@ -430,10 +430,8 @@ fn an_instance_has_no_type_parameter() {
     assert!(found.iter().all(|v| v.rule == Rule::Concrete), "{found:?}");
     assert_eq!(broken("calls", Phase::Instance, |_| {}), []);
     let rules = broken("calls", Phase::Instance, |b| {
-        b.locals.push(crate::LocalDecl {
-            ty: Ty::Param(0, "T".into()),
-            name: None,
-        });
+        b.locals
+            .push(crate::LocalDecl::temp(Ty::Param(0, "T".into())));
     });
     assert_eq!(rules, [Rule::Concrete]);
 }
@@ -545,4 +543,28 @@ fn a_report_names_the_body_and_the_place() {
             "MIR of `calls` is not valid:\n  bb0[{at}]: the value assigned is a `bool`, not a `int` (OperandType)"
         )
     );
+}
+
+#[test]
+fn the_scopes_are_a_tree_and_a_local_is_declared_in_one() {
+    // A scope that is not there.
+    let rules = broken("calls", Phase::Built, |b| {
+        b.locals[1].scope = crate::ScopeId(b.scopes.len() as u32);
+    });
+    assert_eq!(rules, [Rule::Scopes]);
+    // A scope in itself, and one in none.
+    let rules = broken("calls", Phase::Built, |b| {
+        b.scopes[1].parent = Some(crate::ScopeId(1));
+    });
+    assert_eq!(rules, [Rule::Scopes]);
+    let rules = broken("calls", Phase::ForTarget, |b| {
+        b.scopes[1].parent = None;
+    });
+    assert_eq!(rules, [Rule::Scopes]);
+    // A scope that covers more than the one it is in.
+    let rules = broken("defers", Phase::ForTarget, |b| {
+        let last = b.scopes.len() - 1;
+        b.scopes[last].span.end = b.scopes[0].span.end + 1;
+    });
+    assert_eq!(rules, [Rule::Scopes]);
 }

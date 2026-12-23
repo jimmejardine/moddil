@@ -3,8 +3,8 @@
 use std::fmt;
 
 use crate::{
-    AggregateKind, BinOp, BlockId, Body, Const, Operand, Place, Projection, Rvalue, Statement,
-    Terminator, UnOp,
+    AggregateKind, BinOp, BlockId, Body, Const, Operand, Place, Projection, Rvalue, ScopeId,
+    Statement, Terminator, UnOp,
 };
 
 impl fmt::Debug for Place {
@@ -284,6 +284,54 @@ impl Body {
 /// with none before a statement unwinds from there to the body's last cleanup block (node 0's,
 /// which resumes in the caller). The target named is the first block of the chain that does
 /// something: a cleanup block that only goes on to the next is shown on one line.
+impl Body {
+    /// The body's lexical scopes as text, for tests and for reading: each scope with the
+    /// source it covers, the locals declared in it (with the name and the source of each that
+    /// has one), and the scopes in it.
+    ///
+    /// ```text
+    /// scope 0 @ 30..58 {
+    ///     _1: n @ 5..6
+    ///     scope 1 @ 30..58 {
+    ///         _2: x @ 36..37
+    ///     }
+    /// }
+    /// ```
+    #[must_use]
+    pub fn scope_tree(&self) -> String {
+        let mut out = String::new();
+        if !self.scopes.is_empty() {
+            self.scope_text(ScopeId::BODY, 0, &mut out);
+        }
+        out
+    }
+
+    fn scope_text(&self, scope: ScopeId, depth: usize, out: &mut String) {
+        use std::fmt::Write;
+        let pad = "    ".repeat(depth);
+        let span = self.scopes[scope.index()].span;
+        let _ = writeln!(out, "{pad}scope {} @ {span:?} {{", scope.0);
+        for (i, l) in self.locals.iter().enumerate().skip(1) {
+            if l.scope != scope {
+                continue;
+            }
+            let name = l.name.as_ref().map_or(String::new(), |n| format!(": {n}"));
+            let at = if l.span.is_empty() {
+                String::new()
+            } else {
+                format!(" @ {:?}", l.span)
+            };
+            let _ = writeln!(out, "{pad}    _{i}{name}{at}");
+        }
+        for (i, s) in self.scopes.iter().enumerate() {
+            if s.parent == Some(scope) {
+                self.scope_text(ScopeId(i as u32), depth + 1, out);
+            }
+        }
+        let _ = writeln!(out, "{pad}}}");
+    }
+}
+
 impl fmt::Debug for Body {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let args: Vec<String> = (self.locals.iter().enumerate().skip(1).take(self.arg_count))

@@ -88,6 +88,8 @@ canonical AST ──► typed HIR ──► MIR (built) ──► MIR (analysed)
   refinements are **erased to their base types** ([`units.md`](units.md), [`correctness.md`](correctness.md)); what they
   checked becomes explicit `Assert`s or disappears.
 - Every statement and terminator carries a **source span**, for diagnostics, traces and debug info.
+  A body has its **lexical scopes**, a tree, and each local says where it is declared and in
+  which scope, for a debugger's variables.
 
 ```
 // illustration only: `fn make_code() -> Code with rand: Rand` from the tour

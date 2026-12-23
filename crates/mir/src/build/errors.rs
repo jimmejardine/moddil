@@ -336,6 +336,7 @@ impl Builder<'_> {
             // The arm takes the error's suppressed errors, which go when it is left however it
             // is (`err.suppressed.1`); then the error is handled, and its trace goes.
             self.scopes.open();
+            self.cfg.open_scope(self.range(arm.body));
             self.pop_prelude("__catch_begin");
             self.scopes.push(ScopeItem::CatchEnd);
             self.cfg.node = self.scopes.node();
@@ -344,6 +345,7 @@ impl Builder<'_> {
             let depth = self.scopes.depth() - 1;
             self.leave_scopes(depth);
             self.scopes.close();
+            self.cfg.close_scope();
             self.cfg.node = self.scopes.node();
             self.cfg.terminate_into(Terminator::Goto(join), next);
         }

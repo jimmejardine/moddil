@@ -61,6 +61,7 @@ broken one. The phase says what the body may still hold: `Built` (what `mir` giv
 | `Call` | The callee exists and gets as many arguments as its parameters and effects; the call has no error edge if the callee cannot fail, and one (of the errors' type) if it can, where its errors are known without the instance. A `scope` call with none is not isolated, and its `Trapped` does not count |
 | `Fails` | A `Fail` raises an error of the body's error set (`Body::fails`), where the types are known |
 | `Select` | A `select`'s arm has an `int` for the arm chosen, a `bool` for whether it failed, and the `Option` holding the value to send exactly when it sends; cleanup code has none |
+| `Scopes` | The lexical scopes are a tree (the first the body's own, each other in one before it and covering source its parent covers), and a local's scope is one of them |
 | `TargetDecided` | For a target, no `if const` condition on the target is left; as built, one is only a branch's condition |
 | `Concrete` | On an instance, no type holds a `Param` or an `Assoc` |
 | `DropFlag` | For a target, no `Holds` is left, and a drop flag is a `bool` local after the arguments, for a path of fields and variants into a local, assigned `bool` constants only |
@@ -215,6 +216,15 @@ not look into what an `Rc` shares, a `dyn` value or a borrow.
 - **A body's errors** are on the body (`Body::fails`): the error set of what its `Fail`s raise,
   for its target and, in an instance, its types; `!` for a body that cannot fail. The text form
   shows it after the result (`-> int fails Missing`).
+- **Scopes, for debug info:** a body has its lexical scopes (`Body::scopes`, a tree: the
+  body's own first, then each block, loop, `with` and `catch` arm inside one before it, with
+  the source it covers), and each local says where it is declared (`LocalDecl::span`, a
+  binding's name or what a temporary was made for) and in which scope (`LocalDecl::scope`).
+  The builder makes them: a `defer`'s block, built again wherever its scope is left, is one
+  scope, in the scope it is written in. Drop elaboration and an instance's types keep them (a
+  drop flag is declared where what it flags is; a temporary of elaboration or of glue is the
+  body's own, with no span). `Body::scope_tree()` prints them, apart from the body's text. No
+  back end reads them yet: the DWARF written is line tables.
 - **A body's facts**, which a back end reads in place of an analysis of its own:
   `Body::can_fail()` (whether it raises anything), and `Body::address_taken()`, for each local
   whether something other than the body's statements may read or write it through a pointer:

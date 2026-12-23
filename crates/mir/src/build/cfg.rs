@@ -4,12 +4,14 @@
 //! Nothing else touches the blocks: lowering appends statements and ends blocks through this
 //! API, and [`Cfg::finish`] drops the blocks control never reaches.
 
+use std::collections::HashMap;
+
 use moddil_sema::Ty;
 use moddil_syntax::TextRange;
 
 use crate::{
-    BasicBlock, BlockId, Body, Const, Local, LocalDecl, Operand, Place, Rvalue, Statement,
-    Terminator,
+    BasicBlock, BlockId, Body, Const, Local, LocalDecl, Operand, Place, Rvalue, Scope, ScopeId,
+    Statement, Terminator,
 };
 
 pub(super) struct Cfg {
@@ -20,6 +22,10 @@ pub(super) struct Cfg {
     pub(super) node: u32,
     /// Whether the blocks made from now on are cleanup code.
     pub(super) cleanup: bool,
+    /// The lexical scopes open now ([`Body::scopes`]), outermost (the body's own) first.
+    lexical: Vec<ScopeId>,
+    /// The lexical scope made for each span.
+    scope_of: HashMap<TextRange, ScopeId>,
     /// The allocators of the `with Alloc` blocks being built, innermost last (`alloc.view.1`).
     pub(super) alloc_in: Vec<Local>,
 }
@@ -33,6 +39,8 @@ impl Cfg {
             span: TextRange::default(),
             node: 0,
             cleanup: false,
+            lexical: vec![ScopeId::BODY],
+            scope_of: HashMap::new(),
             alloc_in: Vec::new(),
         };
         cfg.current = cfg.new_block();
@@ -144,10 +152,57 @@ impl Cfg {
         self.body.locals.len()
     }
 
-    /// A new local of type `ty`, named for printing if `name` is given.
+    /// A new local of type `ty`, named for printing if `name` is given: declared where the
+    /// code being built is from, in the innermost lexical scope.
     pub(super) fn new_local(&mut self, ty: Ty, name: Option<String>) -> Local {
-        self.body.locals.push(LocalDecl { ty, name });
+        let span = self.span;
+        self.declare(ty, name, span)
+    }
+
+    /// A new local of type `ty` for the binding `name`, at `span`, in the innermost lexical
+    /// scope.
+    pub(super) fn new_binding(&mut self, ty: Ty, name: String, span: TextRange) -> Local {
+        self.declare(ty, Some(name), span)
+    }
+
+    fn declare(&mut self, ty: Ty, name: Option<String>, span: TextRange) -> Local {
+        let scope = *self.lexical.last().expect("the body's own scope");
+        self.body.locals.push(LocalDecl {
+            ty,
+            name,
+            span,
+            scope,
+        });
         Local(self.body.locals.len() as u32 - 1)
+    }
+
+    /// Opens the lexical scope covering `span`: the one made for it before, if its code is
+    /// built again (as a `defer`'s is, wherever its scope is left), or a new one, in the
+    /// innermost open scope that covers it (which a `defer`'s code is not always built in),
+    /// or the body's own.
+    pub(super) fn open_scope(&mut self, span: TextRange) {
+        if let Some(&made) = self.scope_of.get(&span) {
+            self.lexical.push(made);
+            return;
+        }
+        let covers = |s: &Scope| s.span.start <= span.start && span.end <= s.span.end;
+        let parent = (self.lexical.iter().rev())
+            .find(|s| covers(&self.body.scopes[s.index()]))
+            .copied()
+            .unwrap_or(ScopeId::BODY);
+        self.body.scopes.push(Scope {
+            parent: Some(parent),
+            span,
+        });
+        let made = ScopeId(self.body.scopes.len() as u32 - 1);
+        self.scope_of.insert(span, made);
+        self.lexical.push(made);
+    }
+
+    /// Closes the innermost lexical scope.
+    pub(super) fn close_scope(&mut self) {
+        debug_assert!(self.lexical.len() > 1, "the body's own scope is closed");
+        self.lexical.pop();
     }
 
     /// Records that `local` is declared without a value (`let x;`), and whether it is `mut`.
@@ -280,6 +335,15 @@ impl Cfg {
     /// say), the rest renumbered in order.
     pub(super) fn finish(mut self) -> Body {
         let body = &mut self.body;
+        // The body's own scope covers the scopes in it.
+        if let Some(first) = body.scopes.get(1) {
+            let (start, end) = body.scopes[1..]
+                .iter()
+                .fold((first.span.start, first.span.end), |(a, b), s| {
+                    (a.min(s.span.start), b.max(s.span.end))
+                });
+            body.scopes[0].span = TextRange::new(start, end);
+        }
         let mut reachable = vec![false; body.blocks.len()];
         // Cleanup blocks are reached by unwinding, not by edges.
         let mut work = vec![BlockId(0)];

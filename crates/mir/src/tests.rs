@@ -740,6 +740,40 @@ fn an_unconsumed_parameter_is_reported_where_it_is_declared() {
     assert_eq!(ownership(text), vec![("E0318".to_string(), 5)]);
 }
 
+/// A body's lexical scopes are a tree, each local declared in one, where its binding is; a
+/// `defer`'s block, built where its scope is left, is in the scope it is written in; and an
+/// instance's body, with its drops elaborated, keeps them.
+#[test]
+fn a_body_has_its_scopes_and_where_each_local_is_declared() {
+    let db = Database::default();
+    let text = "fn f(n: int) -> int {\n\
+         let a = n + 1;\n\
+         defer { let d = a; }\n\
+         while a < n { let b = a; if b > 2 { return b; } }\n\
+         { let c = a; c }\n\
+         }";
+    let program = Program::checked(&db, text, moddil_sema::diagnostics);
+    let items = moddil_sema::item_tree(&db, program);
+    let f = (items.fns.iter())
+        .position(|f| f.name == "f" && f.src == Src::File(0))
+        .expect("it");
+    let owner = Owner::new(&db, program, Item::Fn(f as u32));
+    let body = mir(&db, owner).as_ref().expect("no errors");
+    let named: String = (body.scope_tree().lines())
+        .filter(|l| l.contains("scope") || l.contains(": ") || l.trim() == "}")
+        .map(|l| format!("{l}\n"))
+        .collect();
+    insta::assert_snapshot!(named);
+    let mono = Mono::new(&db, program, moddil_syntax::target::Target::host());
+    let code = Code::Item(Instance::new(Item::Fn(f as u32), Vec::new()));
+    let instance = mono.code(&code).expect("no errors");
+    assert_eq!(instance.scopes, body.scopes);
+    assert!(instance.locals.len() >= body.locals.len());
+    for (a, b) in instance.locals.iter().zip(&body.locals) {
+        assert_eq!((a.scope, a.span), (b.scope, b.span));
+    }
+}
+
 /// The locals whose address is taken are those borrowed themselves (or in part), not those
 /// only reached through a borrow they hold; and a body's errors say whether it can fail.
 #[test]

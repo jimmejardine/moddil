@@ -105,6 +105,9 @@ pub struct Body {
     pub track_caller: bool,
     /// Every local; the first is the return value, the next `arg_count` the arguments.
     pub locals: Vec<LocalDecl>,
+    /// The lexical scopes its locals are declared in ([`LocalDecl::scope`]), a tree: the
+    /// first is the body's own, and each other is inside one before it.
+    pub scopes: Vec<Scope>,
     /// How many arguments there are.
     pub arg_count: usize,
     /// The errors the body can fail with: the types of the errors its [`Terminator::Fail`]s
@@ -151,9 +154,10 @@ impl Body {
             name,
             src,
             track_caller,
-            locals: vec![LocalDecl {
-                ty: ret,
-                name: None,
+            locals: vec![LocalDecl::temp(ret)],
+            scopes: vec![Scope {
+                parent: None,
+                span: TextRange::default(),
             }],
             arg_count,
             fails: Ty::Never,
@@ -238,6 +242,51 @@ pub struct LocalDecl {
     pub ty: Ty,
     /// The source name, for a parameter or a `let` binding.
     pub name: Option<String>,
+    /// Where it is declared: a binding's name, or what a temporary was made for; empty for
+    /// one made by no source.
+    pub span: TextRange,
+    /// The scope it is declared in ([`Body::scopes`]).
+    pub scope: ScopeId,
+}
+
+impl LocalDecl {
+    /// A temporary of type `ty` that no source declares: in the body's own scope, with no
+    /// name and no span.
+    #[must_use]
+    pub fn temp(ty: Ty) -> LocalDecl {
+        LocalDecl {
+            ty,
+            name: None,
+            span: TextRange::default(),
+            scope: ScopeId::BODY,
+        }
+    }
+}
+
+/// A lexical scope of a body, by its index in [`Body::scopes`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ScopeId(pub u32);
+
+impl ScopeId {
+    /// The body's own scope: its parameters', and that of every local no narrower scope
+    /// declares.
+    pub const BODY: ScopeId = ScopeId(0);
+
+    /// As an index into [`Body::scopes`].
+    #[must_use]
+    pub fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// A lexical scope: a block, an arm or a loop of the source, in which locals are declared. For
+/// a debugger: what is in scope at a place in the source is the locals of the scopes around it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Scope {
+    /// The scope it is in: one made before it. `None` for the body's own, the first.
+    pub parent: Option<ScopeId>,
+    /// The source it covers, which is within its parent's.
+    pub span: TextRange,
 }
 
 /// Statements run in order, then the terminator.

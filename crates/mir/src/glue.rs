@@ -94,10 +94,8 @@ impl<'a, 'db> Glue<'a, 'db> {
     /// fill.
     fn new(mono: &'a Mono<'db>, name: String, ty: &Ty) -> Self {
         let mut body = Body::new(name, Src::Prelude, false, Ty::Unit, 1);
-        body.locals.push(LocalDecl {
-            ty: Ty::reference(true, view(ty)),
-            name: None,
-        });
+        body.locals
+            .push(LocalDecl::temp(Ty::reference(true, view(ty))));
         let mut g = Glue {
             mono,
             body,
@@ -136,7 +134,7 @@ impl<'a, 'db> Glue<'a, 'db> {
 
     /// A new local of type `ty`.
     fn temp(&mut self, ty: Ty) -> Local {
-        self.body.locals.push(LocalDecl { ty, name: None });
+        self.body.locals.push(LocalDecl::temp(ty));
         Local(self.body.locals.len() as u32 - 1)
     }
 

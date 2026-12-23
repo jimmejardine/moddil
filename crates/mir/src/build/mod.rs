@@ -75,7 +75,7 @@ pub(crate) fn copy_packed_borrows(items: &ItemTree, body: &mut Body) {
             let place = place.clone();
             let ty = body.place_ty(items, &place);
             let t = Local(body.locals.len() as u32);
-            body.locals.push(moddil_mir_local(ty));
+            body.locals.push(crate::LocalDecl::temp(ty));
             let block = &mut body.blocks[b];
             let (span, node) = (block.spans[i], block.nodes[i]);
             if let Statement::Assign(_, Rvalue::Ref(_, p)) = &mut block.statements[i] {
@@ -90,11 +90,6 @@ pub(crate) fn copy_packed_borrows(items: &ItemTree, body: &mut Body) {
             i += 2;
         }
     }
-}
-
-/// A temporary of type `ty`.
-fn moddil_mir_local(ty: Ty) -> crate::LocalDecl {
-    crate::LocalDecl { ty, name: None }
 }
 
 /// The MIR of `owner` as a runner takes it, compiled for `target` (`comptime.target.1`): each
@@ -670,9 +665,8 @@ impl Builder<'_> {
             return local;
         }
         let ty = self.types.local(l);
-        let local = self
-            .cfg
-            .new_local(ty, Some(self.hir.locals[l].name.clone()));
+        let decl = &self.hir.locals[l];
+        let local = self.cfg.new_binding(ty, decl.name.clone(), decl.range);
         self.locals[idx(l)] = Some(local);
         self.scopes.push(ScopeItem::Local(local));
         self.cfg.node = self.scopes.node();

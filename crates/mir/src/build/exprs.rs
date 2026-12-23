@@ -560,6 +560,7 @@ impl Builder<'_> {
         range: TextRange,
     ) {
         self.scopes.open();
+        self.cfg.open_scope(range);
         for s in stmts {
             let mark = self.scopes.mark();
             self.stmt(s);
@@ -598,6 +599,7 @@ impl Builder<'_> {
             self.cfg.set_span(outer);
         }
         self.scopes.close();
+        self.cfg.close_scope();
         self.cfg.node = self.scopes.node();
     }
 
@@ -688,6 +690,7 @@ impl Builder<'_> {
         self.cfg.terminate_into(Terminator::Goto(header), header);
         // The condition's `let` bindings live for one iteration.
         self.scopes.open();
+        self.cfg.open_scope(self.range(e));
         let c = self.operand(cond, &[]);
         let body_bb = self.cfg.new_block();
         let leave = self.cfg.new_block();
@@ -714,6 +717,7 @@ impl Builder<'_> {
         self.cfg.terminate_into(Terminator::Goto(header), leave);
         self.leave_scopes(depth);
         self.scopes.close();
+        self.cfg.close_scope();
         self.cfg.node = self.scopes.node();
         self.cfg.terminate_into(Terminator::Goto(exit), exit);
         self.cfg
@@ -1225,6 +1229,7 @@ impl Builder<'_> {
     /// installed handler is a borrow (as `dyn`, for a trait).
     fn with_into(&mut self, e: ExprId, dest: Local, handlers: &[Handler], body: ExprId) {
         self.scopes.open();
+        self.cfg.open_scope(self.range(e));
         let mut allocs = Vec::new();
         for (k, h) in handlers.iter().enumerate() {
             let ty = self.ty(h.value);
@@ -1309,6 +1314,7 @@ impl Builder<'_> {
         let depth = self.scopes.depth() - 1;
         self.leave_scopes(depth);
         self.scopes.close();
+        self.cfg.close_scope();
         self.cfg.node = self.scopes.node();
     }
 

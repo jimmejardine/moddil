@@ -94,6 +94,10 @@ pub enum Rule {
     /// A `Fail` raises an error of the body's error set ([`Body::fails`]), where the types
     /// are known.
     Fails,
+    /// The lexical scopes are a tree: the first is the body's own and has no parent, each
+    /// other is in one before it, and covers source its parent covers. A local's scope is one
+    /// of them.
+    Scopes,
     /// A `select`'s arm has the places its operation needs: an `int` to say which arm was
     /// chosen, a `bool` that says whether it failed, and the `Option` holding the value to
     /// send exactly when it sends. It is not cleanup code's.
@@ -287,6 +291,43 @@ impl Validator<'_> {
         }
         for (i, l) in body.locals.iter().enumerate() {
             self.ty(&l.ty, &format!("_{i}"));
+            if l.scope.index() >= body.scopes.len() {
+                self.fail(
+                    Rule::Scopes,
+                    format!(
+                        "_{i} is declared in scope {}, of {}",
+                        l.scope.0,
+                        body.scopes.len()
+                    ),
+                );
+            }
+        }
+        if body.scopes.is_empty() {
+            self.fail(Rule::Scopes, "no scope of the body's own");
+        }
+        for (i, s) in body.scopes.iter().enumerate() {
+            match s.parent {
+                None if i == 0 => {}
+                None => self.fail(Rule::Scopes, format!("scope {i} is in none")),
+                Some(p) if p.index() >= i => {
+                    self.fail(
+                        Rule::Scopes,
+                        format!("scope {i} is in scope {}, which is not before it", p.0),
+                    );
+                }
+                Some(p) => {
+                    let outer = body.scopes[p.index()].span;
+                    if s.span.start < outer.start || outer.end < s.span.end {
+                        self.fail(
+                            Rule::Scopes,
+                            format!(
+                                "scope {i} covers {:?}, and scope {}, which it is in, {outer:?}",
+                                s.span, p.0
+                            ),
+                        );
+                    }
+                }
+            }
         }
         for &(l, _) in &body.late {
             self.local(l);
