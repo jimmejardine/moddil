@@ -37,8 +37,8 @@ pub enum Phase {
     /// taken, and those nothing reaches, are still there, emptied.
     ForTarget,
     /// An instance: a body for a target whose types are concrete, so no type in it is or
-    /// holds a `Param` or an `Assoc`. Drop glue is one ([`crate::Mono::drop_glue`]); an item's
-    /// instance is not built as one yet (roadmap P116).
+    /// holds a `Param` or an `Assoc`: what [`crate::Mono::code`] gives, an item's instance or
+    /// a type's glue.
     Instance,
 }
 

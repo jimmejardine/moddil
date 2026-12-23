@@ -35,7 +35,7 @@ impl FnLowering<'_, '_, '_> {
             return Err("a tile's `each` of other than a closure".to_string());
         };
         let item = closure_item(c).ok_or("a closure in a closure, in a kernel")?;
-        let h = self.l.function(item, &self.targs, &[])?;
+        let h = self.l.function(item, &c.args, &[])?;
         let pair_ty = self.l.module.functions[h]
             .arguments
             .last()

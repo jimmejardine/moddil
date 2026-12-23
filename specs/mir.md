@@ -204,6 +204,14 @@ The lowering of [`effects-and-capabilities.md`: Compilation](effects-and-capabil
   generics instantiated from optimised dependencies; trivial functions are inlined on MIR in debug
   builds too.
 - Comptime runs on MIR before monomorphisation, so the interpreter handles polymorphic bodies.
+- **An instance's body is written in its own types.** As built: the compiled backends lower,
+  for a function with its type arguments, a body whose types are that instance's (no type
+  parameter or associated type is left in a local's type, a conversion's or a callee's type
+  arguments), whose calls have an error edge only where the callee can fail for those types,
+  and whose drops are elaborated for them. It is built once and kept, and validated as an
+  instance. The interpreter runs the one body an item's instances share, with its frame's
+  type arguments. *Why:* a backend then substitutes nothing, and every backend sees the same
+  instance.
 
 ### GPU kernels
 

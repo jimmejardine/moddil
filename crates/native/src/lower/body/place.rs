@@ -38,7 +38,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             vecs: None,
             var: None,
             addr: None,
-            ty: self.tys[p.local.index()].clone(),
+            ty: self.body.locals[p.local.index()].ty.clone(),
             variant: None,
             meta: None,
             vtable: None,

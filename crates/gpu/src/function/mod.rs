@@ -31,12 +31,11 @@ use crate::Lowering;
 use crate::structure::{self, Exit};
 use crate::write::Writer;
 
-/// `body`, with type arguments `targs` and its slice arguments' capacities `arg_caps` (by
+/// `body`, an instance's in its own types, with its slice arguments' capacities `arg_caps` (by
 /// argument), as a naga function; what it calls is lowered too.
 pub(crate) fn lower(
     l: &mut Lowering<'_>,
     body: &Body,
-    targs: &[Ty],
     arg_caps: &[Option<u32>],
 ) -> Result<Function, String> {
     // Until its statements: an error is the kernel's, not a statement's.
@@ -44,7 +43,6 @@ pub(crate) fn lower(
     let mut f = FnLowering {
         l,
         body,
-        targs: targs.to_vec(),
         w: Writer::new(sanitize(&body.name)),
         vars: Vec::new(),
         caps: Vec::new(),
@@ -67,7 +65,6 @@ pub(crate) fn lower(
 struct FnLowering<'l, 'a, 'b> {
     l: &'l mut Lowering<'a>,
     body: &'b Body,
-    targs: Vec<Ty>,
     w: Writer,
     /// Each MIR local's variable, if it has a value.
     vars: Vec<Option<Handle<LocalVariable>>>,
@@ -76,12 +73,14 @@ struct FnLowering<'l, 'a, 'b> {
 }
 
 impl FnLowering<'_, '_, '_> {
+    /// `t`, the type of a part of a value, with the associated types a field's type may
+    /// name worked out (the body's own types are concrete).
     fn concrete(&self, t: &Ty) -> Ty {
-        self.l.mono.concrete(t, &self.targs)
+        self.l.mono.concrete(t, &[])
     }
 
     fn local_ty(&self, i: usize) -> Ty {
-        self.concrete(&self.body.locals[i].ty)
+        self.body.locals[i].ty.clone()
     }
 
     /// The naga type of local `i`'s value: a slice's from its capacity.

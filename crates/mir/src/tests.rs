@@ -175,7 +175,7 @@ fn drops_are_elaborated() {
 }
 
 /// An instance's body has no drop, and no flag, for a local whose type has nothing to drop
-/// there ([`Mono::elaborated`]).
+/// there, and names no type parameter ([`Mono::code`]).
 #[test]
 fn an_instance_drops_what_its_types_need() {
     let db = Database::default();
@@ -191,9 +191,14 @@ fn an_instance_drops_what_its_types_need() {
         .expect("it");
     let g = items.adts.iter().position(|a| a.name == "G").expect("it") as u32;
     let drops = |targ: Ty| {
-        let body = mono
-            .elaborated(&Instance::new(Item::Fn(any as u32), vec![targ]))
-            .expect("no errors");
+        let code = Code::Item(Instance::new(Item::Fn(any as u32), vec![targ.clone()]));
+        let body = mono.code(&code).expect("no errors");
+        assert_eq!(body.locals[1].ty, targ);
+        // Kept: asked for again, it is the same body.
+        assert!(std::rc::Rc::ptr_eq(
+            &body,
+            &mono.code(&code).expect("no errors")
+        ));
         let drops = (body.blocks.iter())
             .filter(|b| matches!(b.terminator, Terminator::Drop { .. }))
             .count();
@@ -209,7 +214,7 @@ fn an_instance_drops_what_its_types_need() {
     assert_eq!(shared.flags.len(), 1);
 }
 
-/// The drop glue of the types a program drops (`Mono::drop_glue`, each reached by `collect`
+/// The drop glue of the types a program drops (`Mono::code`, each reached by `collect`
 /// as a `Code::Drop`): a destructor's call, the fields last first, an enum's by its variant, an
 /// array's and a `Buf`'s elements in a loop and the `Buf`'s storage after, a `Box<dyn Trait>`'s
 /// value through its `dyn` place. And a destructor's own instance, whose drop of `self`'s
@@ -260,7 +265,7 @@ fn drop_glue_is_a_body() {
                     continue;
                 }
                 assert!(symbol.starts_with("_M$drop."), "`{symbol}`");
-                mono.drop_glue(ty)
+                mono.code(code).expect("no errors")
             }
             Code::Rebias(_) => continue,
             Code::Item(i) => match i.item {
@@ -272,7 +277,7 @@ fn drop_glue_is_a_body() {
                             moddil_sema::Container::Impl(k)
                                 if items.impls[k as usize].self_ty.to_string() == "Pair") =>
                 {
-                    mono.elaborated(i).expect("no errors")
+                    mono.code(code).expect("no errors")
                 }
                 _ => continue,
             },

@@ -62,11 +62,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let FnKind::Intrinsic(Intrinsic::Simd(op)) = self.c.mono.kind(*func) else {
             return None;
         };
-        let args: Vec<Ty> = args
-            .iter()
-            .map(|t| self.c.mono.concrete(t, self.targs))
-            .collect();
-        let (t, _) = lane_type(&args).ok()?;
+        let (t, _) = lane_type(args).ok()?;
         Some((op, t))
     }
 
@@ -84,7 +80,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             };
         // The masks a `Mask`'s `!`, `and` or `or` makes and reads: all of one width.
         let mut joined: Vec<Vec<usize>> = Vec::new();
-        let is_mask = |i: usize| matches!(&self.tys[i], Ty::Adt(a, ..) if self.c.items.lang(Lang::Mask) == Some(*a));
+        let is_mask = |i: usize| matches!(&self.body.locals[i].ty, Ty::Adt(a, ..) if self.c.items.lang(Lang::Mask) == Some(*a));
         for bb in &self.body.blocks {
             // A mask copied whole to another: of one width.
             for st in &bb.statements {
@@ -161,7 +157,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         }
         let mut out = HashMap::new();
         for (i, lane) in width {
-            let Ty::Adt(a, _, targs) = &self.tys[i] else {
+            let Ty::Adt(a, _, targs) = &self.body.locals[i].ty else {
                 continue;
             };
             if self.c.items.lang(Lang::Mask) != Some(*a) || i <= self.body.arg_count {
@@ -189,10 +185,10 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         borrowed: &HashSet<u32>,
     ) -> HashMap<usize, (ir::Type, usize, bool)> {
         let mut out = HashMap::new();
-        for i in 1..self.tys.len() {
+        for i in 1..self.body.locals.len() {
             if !borrowed.contains(&(i as u32))
                 && !(self.closure && i == 1)
-                && let Some((vt, chunks)) = self.vector_shape(&self.tys[i])
+                && let Some((vt, chunks)) = self.vector_shape(&self.body.locals[i].ty)
             {
                 out.insert(i, (vt, chunks, false));
             }

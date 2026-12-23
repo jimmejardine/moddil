@@ -119,7 +119,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     pub(super) fn return_status(&mut self, status: i64) -> Result<(), String> {
         let s = self.b.ins().iconst(types::I8, status);
         let mut rets = vec![s];
-        let ret = self.tys[0].clone();
+        let ret = self.body.locals[0].ty.clone();
         match self.c.pass(&ret)? {
             Pass::Scalar(t) => rets.push(zero(&mut self.b, clif(t))),
             Pass::Words(ts) => {

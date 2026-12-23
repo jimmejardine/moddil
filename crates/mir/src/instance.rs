@@ -18,7 +18,7 @@ use moddil_sema::{
 use moddil_syntax::target::Target;
 
 use crate::intrinsic::{Builtin, Intrinsic, builtin, intrinsic};
-use crate::{Body, mir_for};
+use crate::{Body, Terminator, mir_for};
 
 /// A function, test or closure with the type arguments it runs with: those of its type
 /// parameters (an impl's, then its own), concrete. A closure's are those of the body it is
@@ -52,11 +52,11 @@ pub enum Code {
     Item(Instance),
     /// The drop glue of a type whose values need dropping ([`Mono::needs_drop`]): given a
     /// `&mut` borrow of a value, it runs the type's destructor, which drops the fields, or
-    /// else drops its parts ([`Mono::drop_glue`]). What a `Drop` of a place of the type runs.
+    /// else drops its parts ([`Mono::code`]). What a `Drop` of a place of the type runs.
     Drop(Ty),
     /// The rebias glue of a type whose values can own an `Rc`: given a `&mut` borrow of a
     /// value a task was moved, it hands the task the bias of each `Rc` the value owns
-    /// (`rc.task.2`; [`Mono::rebias_glue`]).
+    /// (`rc.task.2`; [`Mono::code`]).
     Rebias(Ty),
 }
 
@@ -185,6 +185,8 @@ pub struct Mono<'db> {
     buf_fns: std::cell::OnceCell<Option<(u32, u32)>>,
     /// Whether each type asked about can own an `Rc`.
     holds_rc: RefCell<HashMap<Ty, bool>>,
+    /// Each body asked for ([`Mono::code`]).
+    bodies: RefCell<HashMap<Code, Option<Rc<Body>>>>,
 }
 
 impl<'db> Mono<'db> {
@@ -201,6 +203,7 @@ impl<'db> Mono<'db> {
             methods: RefCell::default(),
             buf_fns: std::cell::OnceCell::new(),
             holds_rc: RefCell::default(),
+            bodies: RefCell::default(),
         }
     }
 
@@ -226,42 +229,70 @@ impl<'db> Mono<'db> {
         .as_ref()
     }
 
-    /// The MIR of `instance`'s body for the target, its drops elaborated for the instance's own
-    /// types: a local whose type has nothing to drop there has no drop and no drop flag, and
-    /// the drop of `self`'s fields that ends a destructor is the drops of the fields that need
-    /// one, so no `Drop` of it is of the fields alone. (Its types are still written in terms
-    /// of the item's type parameters.) Made each time it is
-    /// asked for: a back end asks once for each instance it compiles.
-    pub fn elaborated(&self, instance: &Instance) -> Option<Body> {
-        let mut solver = Solver::new(self.items, &[]);
-        crate::build::runnable(
-            self.db,
-            Owner::new(self.db, self.program, instance.item),
-            self.target,
-            &mut |t| solver.needs_drop(&self.concrete(t, &instance.targs)),
-            true,
-        )
-    }
-
-    /// The body of `code` for the target, as a back end lowers it: an instance's
-    /// ([`Mono::elaborated`]), or a type's drop glue ([`Mono::drop_glue`]). `None` if the
-    /// program has errors.
-    pub fn code(&self, code: &Code) -> Option<Body> {
-        match code {
-            Code::Item(instance) => self.elaborated(instance),
-            Code::Drop(ty) => Some(self.drop_glue(ty)),
-            Code::Rebias(ty) => Some(self.rebias_glue(ty)),
+    /// The body of `code` for the target, as a back end lowers it, built the first time it
+    /// is asked for and kept: an instance's ([`Mono::instance`]), or a type's drop or rebias
+    /// glue (`crate::glue`). Its types are its own: none holds a type parameter or an
+    /// associated type, which a debug build checks ([`crate::Phase::Instance`]). `None` if
+    /// the program has errors.
+    pub fn code(&self, code: &Code) -> Option<Rc<Body>> {
+        if let Some(known) = self.bodies.borrow().get(code) {
+            return known.clone();
         }
+        let body = match code {
+            Code::Item(instance) => self.instance(instance),
+            Code::Drop(ty) => Some(crate::glue::drop_glue(self, ty)),
+            Code::Rebias(ty) => Some(crate::glue::rebias_glue(self, ty)),
+        };
+        if let Some(body) = &body {
+            crate::validate::debug_validate(self.db, self.program, body, crate::Phase::Instance);
+        }
+        let body = body.map(Rc::new);
+        self.bodies.borrow_mut().insert(code.clone(), body.clone());
+        body
     }
 
-    /// The rebias glue of concrete type `ty`, a body of one argument, a `&mut` borrow of the
-    /// value (`crate::glue`): a call of the prelude's `__rebias` on each part that can own an
-    /// `Rc`, which runs what [`Mono::rebias`] says for the part's type. Validated as
-    /// [`Mono::drop_glue`] is.
-    pub fn rebias_glue(&self, ty: &Ty) -> Body {
-        let body = crate::glue::rebias_glue(self, ty);
-        crate::validate::debug_validate(self.db, self.program, &body, crate::Phase::Instance);
-        body
+    /// The MIR of `instance`'s body for the target, written in its own types: each type the
+    /// item's body names (a local's, a conversion's, a callee's type arguments) as the
+    /// instance has it ([`Mono::concrete`]), so a call's callee resolves with no type
+    /// arguments ([`Mono::call`]). Its drops are elaborated for those types: a local whose
+    /// type has nothing to drop there has no drop and no drop flag, and the drop of `self`'s
+    /// fields that ends a destructor is the drops of the fields that need one, so no `Drop`
+    /// of it is of the fields alone. A call has an error edge only if it can fail: one whose
+    /// error is `!` in the instance has none.
+    fn instance(&self, instance: &Instance) -> Option<Body> {
+        let owner = Owner::new(self.db, self.program, instance.item);
+        let mut body = crate::mir(self.db, owner).clone()?;
+        crate::build::decide_targets(&mut body, &self.target);
+        body.each_type_mut(&mut |t| {
+            if t.has_param() {
+                *t = self.concrete(t, &instance.targs);
+            }
+        });
+        // A call that cannot fail here (its callee's errors are `!` for these types, or
+        // where its error goes is) has no error edge: it goes, with the blocks only it reached.
+        let mut pruned = false;
+        for b in 0..body.blocks.len() {
+            if let Terminator::Call {
+                callee,
+                on_error: Some((error, _)),
+                ..
+            } = &body.blocks[b].terminator
+                && (body.place_ty(self.items, error) == Ty::Never
+                    || self.fails(callee) == Ty::Never)
+                && let Terminator::Call { on_error, .. } = &mut body.blocks[b].terminator
+            {
+                *on_error = None;
+                pruned = true;
+            }
+        }
+        if pruned {
+            crate::build::empty_unreached(&mut body);
+        }
+        let mut solver = Solver::new(self.items, &[]);
+        // A field's type may name an associated type of its struct's arguments.
+        let mut needs_drop = |t: &Ty| solver.needs_drop(&self.concrete(t, &[]));
+        crate::elaborate::elaborate(self.items, &mut body, &mut needs_drop, true);
+        Some(body)
     }
 
     /// What hands the running task the bias of the `Rc`s a value of concrete type `ty` owns
@@ -331,16 +362,6 @@ impl<'db> Mono<'db> {
         found
     }
 
-    /// The drop glue of concrete type `ty`, a body of one argument, a `&mut` borrow of the
-    /// value to drop (`crate::glue`): a call of the type's destructor with the value, or a
-    /// `Drop` of each part that needs one. In a debug build it is validated, as an instance
-    /// ([`crate::Phase::Instance`]).
-    pub fn drop_glue(&self, ty: &Ty) -> Body {
-        let body = crate::glue::drop_glue(self, ty);
-        crate::validate::debug_validate(self.db, self.program, &body, crate::Phase::Instance);
-        body
-    }
-
     /// Whether dropping a value of concrete type `ty` may run code: whether it has drop glue.
     pub fn needs_drop(&self, ty: &Ty) -> bool {
         Solver::new(self.items, &[]).needs_drop(ty)
@@ -364,6 +385,25 @@ impl<'db> Mono<'db> {
     /// for its `Self` gives it (`type.impl.ret.3`).
     pub fn concrete(&self, ty: &Ty, targs: &[Ty]) -> Ty {
         concrete(self.db, self.program, ty, targs)
+    }
+
+    /// The errors a call of `callee` can fail with, its type arguments concrete (as an
+    /// instance's body has them): an error type, an error set, or `!` for a call that cannot
+    /// fail. (An isolated `scope`'s `Trapped` is among them whether or not the call is
+    /// isolated.)
+    pub fn fails(&self, callee: &Callee) -> Ty {
+        let fx = moddil_sema::effects(self.db, self.program);
+        let Some(fx) = fx.fns.get(callee.func() as usize) else {
+            return Ty::Never;
+        };
+        if fx.fails == Ty::Never {
+            return Ty::Never;
+        }
+        let fails = fx.fails.subst(callee.args());
+        if fails.any(&|t| matches!(t, Ty::Assoc(_))) {
+            return Solver::new(self.items, &[]).deep(&fails);
+        }
+        fails
     }
 
     /// What function `f` is to a call of it.

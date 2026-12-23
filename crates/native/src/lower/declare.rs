@@ -62,12 +62,13 @@ impl<'db, M: Target> Compiler<'db, M> {
             return Ok(self.fns[i].clone());
         }
         let closure = matches!(inst.item, Item::Closure(..));
-        let body = self.mir(inst.item)?;
+        // The instance's own body, which is kept for when it is compiled.
+        let body = self.mono.code(&code).ok_or("a program with errors")?;
         let params: Vec<Ty> = body.locals[1..=body.arg_count]
             .iter()
-            .map(|l| self.mono.concrete(&l.ty, &inst.targs))
+            .map(|l| l.ty.clone())
             .collect();
-        let ret = self.mono.concrete(&body.locals[0].ty, &inst.targs);
+        let ret = body.locals[0].ty.clone();
         let id = self.declare_code(&code, &params, &ret, closure)?;
         Ok((id, params, ret))
     }

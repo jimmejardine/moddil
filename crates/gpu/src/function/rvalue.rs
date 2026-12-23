@@ -33,7 +33,7 @@ impl FnLowering<'_, '_, '_> {
                 self.whole_slice(op, ty)?
             }
             Rvalue::Repeat(op, n) => {
-                let Ty::Len(n) = self.concrete(n) else {
+                let Ty::Len(n) = n else {
                     return Err("an array of unknown length in a kernel".to_string());
                 };
                 let Some(th) = self.l.types.ty(ty)? else {
@@ -44,14 +44,14 @@ impl FnLowering<'_, '_, '_> {
                 };
                 Some(self.w.emit(Expression::Compose {
                     ty: th,
-                    components: vec![v; n as usize],
+                    components: vec![v; *n as usize],
                 }))
             }
             Rvalue::ConstArg(n) => {
-                let Ty::Len(n) = self.concrete(n) else {
+                let Ty::Len(n) = n else {
                     return Err("a length not known in a kernel".to_string());
                 };
-                Some(self.const_wide(n)?)
+                Some(self.const_wide(*n)?)
             }
             Rvalue::Len(place) => {
                 let n = self.len_of(place)?;
@@ -75,12 +75,11 @@ impl FnLowering<'_, '_, '_> {
                 Some(self.wide_of_i32(tag)?)
             }
             Rvalue::Widen(op, to) => {
-                let to = self.concrete(to);
                 let from = self.operand_ty(op);
                 let Some(v) = self.operand(op)? else {
                     return Ok(None);
                 };
-                Some(self.convert(v, &from, &to)?)
+                Some(self.convert(v, &from, to)?)
             }
             other => return Err(format!("`{other:?}` in a kernel")),
         })

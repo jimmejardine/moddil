@@ -92,6 +92,13 @@ impl Callee {
         }
     }
 
+    /// The type arguments, to change.
+    pub fn args_mut(&mut self) -> &mut [Ty] {
+        match self {
+            Callee::Fn { args, .. } | Callee::Trait { args, .. } => args,
+        }
+    }
+
     fn map(&self, f: &mut impl FnMut(&Ty) -> Ty) -> Callee {
         match self {
             Callee::Fn { func, args } => Callee::Fn {

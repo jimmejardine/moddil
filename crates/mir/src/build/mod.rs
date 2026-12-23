@@ -105,26 +105,11 @@ pub fn mir_for<'db>(
     owner: Owner<'db>,
     target: moddil_syntax::target::Target,
 ) -> Option<Body> {
-    let items = moddil_sema::item_tree(db, owner.program(db));
-    let mut solver = Solver::new(items, &[]);
-    runnable(db, owner, target, &mut |t| solver.needs_drop(t), false)
-}
-
-/// [`mir`] of `owner` made what a runner takes: its `if const` conditions decided for
-/// `target`, and its drops elaborated, `needs_drop` saying which of its types may need
-/// dropping (as written, or as an instance has them: then `instance` is set, and a drop of
-/// `self`'s fields alone is the drops of the fields).
-pub(crate) fn runnable<'db>(
-    db: &'db dyn Db,
-    owner: Owner<'db>,
-    target: moddil_syntax::target::Target,
-    needs_drop: &mut dyn FnMut(&Ty) -> bool,
-    instance: bool,
-) -> Option<Body> {
     let mut body = mir(db, owner).clone()?;
     decide_targets(&mut body, &target);
     let items = moddil_sema::item_tree(db, owner.program(db));
-    crate::elaborate::elaborate(items, &mut body, needs_drop, instance);
+    let mut solver = Solver::new(items, &[]);
+    crate::elaborate::elaborate(items, &mut body, &mut |t| solver.needs_drop(t), false);
     crate::validate::debug_validate(db, owner.program(db), &body, crate::Phase::ForTarget);
     Some(body)
 }
@@ -145,9 +130,14 @@ pub(crate) fn decide_targets(body: &mut Body, target: &moddil_syntax::target::Ta
             block.terminator = Terminator::Goto(if holds[i as usize] { then } else { else_ });
         }
     }
-    // What control reaches: from the entry, and the cleanup blocks unwinding from a reached
-    // block runs (those of the scope nodes at its statements and its terminator), so a branch not
-    // taken leaves no cleanup code behind (its drops, which may reach C, `ffi.native.1`).
+    empty_unreached(body);
+}
+
+/// Empties the blocks of `body` that control no longer reaches: from the entry, and the
+/// cleanup blocks unwinding from a reached block runs (those of the scope nodes at its
+/// statements and its terminator), so a branch not taken leaves no cleanup code behind (its
+/// drops, which may reach C, `ffi.native.1`).
+pub(crate) fn empty_unreached(body: &mut Body) {
     let mut seen = vec![false; body.blocks.len()];
     let mut todo: Vec<usize> = vec![0];
     while let Some(b) = todo.pop() {

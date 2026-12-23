@@ -10,7 +10,7 @@ use crate::types::{SLICE_DATA, SLICE_LEN, SLICE_START};
 
 impl FnLowering<'_, '_, '_> {
     /// The type of the part of `place` before its projection `upto`, as the MIR types it
-    /// ([`moddil_mir::Body::prefix_ty`]), with this instance's type arguments.
+    /// ([`moddil_mir::Body::prefix_ty`]), its associated types worked out.
     pub(super) fn prefix_ty(&self, place: &Place, upto: usize) -> Ty {
         self.concrete(&self.body.prefix_ty(self.l.items, place, upto))
     }

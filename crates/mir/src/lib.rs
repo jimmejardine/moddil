@@ -335,6 +335,35 @@ impl Body {
     }
 }
 
+impl Body {
+    /// Gives `f` each type the body names, to change: its locals', those its statements
+    /// hold (a conversion's, a closure's, a const argument) and its callees' type arguments.
+    /// What makes an instance's body of the one its item's instances share
+    /// ([`Mono::code`]).
+    pub(crate) fn each_type_mut(&mut self, f: &mut dyn FnMut(&mut Ty)) {
+        for local in &mut self.locals {
+            f(&mut local.ty);
+        }
+        for block in &mut self.blocks {
+            for s in &mut block.statements {
+                let Statement::Assign(_, r) = s else { continue };
+                match r {
+                    Rvalue::Unsize(_, t)
+                    | Rvalue::Widen(_, t)
+                    | Rvalue::Repeat(_, t)
+                    | Rvalue::ConstArg(t)
+                    | Rvalue::Aggregate(AggregateKind::Closure(t), _) => f(t),
+                    Rvalue::StaticRef(callee) => callee.args_mut().iter_mut().for_each(&mut *f),
+                    _ => {}
+                }
+            }
+            if let Terminator::Call { callee, .. } = &mut block.terminator {
+                callee.args_mut().iter_mut().for_each(&mut *f);
+            }
+        }
+    }
+}
+
 impl From<Local> for Place {
     fn from(l: Local) -> Place {
         Place::local(l)

@@ -43,8 +43,8 @@ combines it with the front end's.
 invariants of a body that its consumers rely on, and gives every `Violation`: a `Rule`, the
 block and statement, and what is wrong. It reads the body as data, and does not panic on a
 broken one. The phase says what the body may still hold: `Built` (what `mir` gives), `ForTarget`
-(what `mir_for` gives a runner) or `Instance` (a body whose types are concrete: drop glue is
-validated so; an item's instance is not built as one yet, roadmap P116).
+(what `mir_for` gives a runner) or `Instance` (a body whose types are concrete: what
+`Mono::code` gives, an item's instance or a type's glue).
 
 | Rule | What holds |
 |---|---|
@@ -75,8 +75,9 @@ assigned again (an assignment to a field), a move out of an array's element, or 
 of the drop of a part.
 
 Where it runs:
-- in a debug build, on every body the `mir` and `mir_for` queries give (so in every test of
-  every crate, and in `moddil` built for debugging): a violation panics, with the body's text.
+- in a debug build, on every body the `mir` and `mir_for` queries give, and on every instance's
+  body and every glue `Mono::code` gives, as an instance (so in every test of every crate, and
+  in `moddil` built for debugging): a violation panics, with the body's text.
   Over the conformance suite that is about two seconds of processor time in all, for 91 000
   bodies, beside the twenty or more that building the MIR takes;
 - in the conformance runner, in any build: `validate_all` on each file's own functions, tests
@@ -95,8 +96,10 @@ validated.
 - **Phases:** *built* (from HIR) → *analysed* (ownership checked, drops elaborated) → *runtime* (checks
   explicit, handlers resolved, reference-counting operations, generics resolved) → *lowered* per
   target (suspension, layouts, ABI). *Built* (`mir`) is checked for ownership, and `mir_for`
-  gives it with its target decided and its drops elaborated; the bodies stay generic, and a
-  runner asks `Mono` what a call runs and what a type is in an instance (roadmap P116).
+  gives it with its target decided and its drops elaborated: the body every instance shares,
+  which the interpreter runs, asking `Mono` what a call runs and what a type is in an
+  instance. `Mono::code` gives an instance's own body, in its own types, which the compiled
+  back ends lower ([Instances](#instances)).
 
 ## Drop elaboration
 
@@ -128,21 +131,44 @@ runs it, so that no runner keeps track of what was moved:
 
 Whether a type needs dropping is asked of the caller. `mir_for` asks of the types as written,
 so its one body serves every instance (a type parameter may need dropping): the interpreter
-and the collector read that. `Mono::elaborated(instance)` asks of the instance's own types, so
+and the collector read that. An instance's body (`Mono::code`) asks of the instance's own types, so
 a local whose type has nothing to drop there has no drop and no flag: Cranelift's lowering and
 the GPU's read that. A `select`'s builder says what `__select` does through its borrows in
 ways the pass follows: the arm chosen moves the result or the error out of where it was
 written, and a value to send is held as a `Some` that `__select` leaves `None`.
 
-`Mono::elaborated(instance)` also opens the drop of `self`'s fields that ends a destructor (a
+An instance's body also opens the drop of `self`'s fields that ends a destructor (a
 `Drop` with `glue_only`) into the drops of the fields that need one, a struct's last first, an
 enum's by its discriminant, all unwinding as the one drop did; so an instance's body has no
 `Drop` of fields alone. The body every instance shares keeps it, for the interpreter.
 
+## Instances
+
+`Mono::code(&Code::Item(instance))` is an instance's own body: the item's body as built, with
+- its target's branches decided, as `mir_for` decides them;
+- **its types its own**: each type the body names (a local's, a conversion's, a closure's, a
+  const argument, a callee's type arguments) as the instance has it (`Mono::concrete`), so
+  none holds a type parameter or an associated type, and a back end reads types straight off
+  the body. A call's callee resolves with no type arguments (`mono.call(callee, &[])`: a
+  function's `Call` at once, a trait's method by one lookup `Mono` keeps), and
+  `mono.fails(callee)` is what it can fail with. Only a field's type, which the items give in
+  terms of its struct's arguments, may still name an associated type (`concrete(ty, &[])`);
+- **an error edge only where the call can fail**: a call whose callee's errors are `!` for
+  these types (a closure that does not fail, given to a function that lets one) has none,
+  and the blocks only that edge reached are emptied;
+- its drops elaborated for those types ([Drop elaboration](#drop-elaboration)).
+
+`Mono` builds it the first time it is asked for and keeps it (an `Rc<Body>`), as it keeps a
+type's glue, so declaring a function, compiling it and lowering a kernel once for each of its
+slices' capacities build it once. In a debug build each is validated as an instance. A
+`const { }` block's value (`Rvalue::StaticBlock`) is still found by the instance's type
+arguments, which a back end has from the `Code`. The interpreter runs the body every instance
+shares, with its frame's type arguments: it instantiates as it runs.
+
 ## Drop glue
 
 What a `Drop` runs is the type's **drop glue**, a body ([`src/glue.rs`](src/glue.rs),
-`Mono::drop_glue(ty)`) for the compiled back ends, which lower it like any other; the
+`Mono::code(&Code::Drop(ty))`) for the compiled back ends, which lower it like any other; the
 interpreter walks the value instead (its values are not typed memory, and its walk is flat
 where frames would meet the depth limit). The body takes a `&mut` borrow of the value:
 
@@ -163,7 +189,7 @@ after it are not dropped. It is validated as an instance (`Phase::Instance`) in 
 `Box`, `Rc`, `Vec` and `String` are the prelude's code over `Buf`, so their glue is a
 destructor's call or their fields'.
 
-**Rebias glue** (`Mono::rebias_glue(ty)`, `Code::Rebias`; `rc.task.2`) is the same walk with
+**Rebias glue** (`Mono::code(&Code::Rebias(ty))`; `rc.task.2`) is the same walk with
 another leaf, for a value a task was moved: on each part that can own an `Rc`
 (`Mono::holds_rc`) it calls the prelude's `__rebias` (`MemOp::Rebias`) with a borrow of the
 part. What that call runs, and what a back end runs on the value itself, is
@@ -193,7 +219,8 @@ not look into what an `Rc` shares, a `dyn` value or a borrow.
 - **Instances** ([`src/instance.rs`](src/instance.rs)): `Mono` is a program for one target as
   its instances see it. A `Code` is a function a back end compiles: an `Instance` (a
   function, test or closure with its type arguments), a type's drop glue (`Code::Drop`) or
-  its rebias glue (`Code::Rebias`), and `code(code)` is its body. `concrete(ty, targs)` is a type in an instance (its parameters
+  its rebias glue (`Code::Rebias`), and `code(code)` is its body, built the first time it is
+  asked for and kept ([Instances](#instances)). `concrete(ty, targs)` is a type in an instance (its parameters
   replaced, its associated types worked out, an opaque type shown), and `call(callee, targs)`
   is what a call runs there, resolved once: a `Call` is a function's body (`Direct`), an
   intrinsic, a C function, a stub, a `fn` value, a method through a `dyn` value's vtable (with

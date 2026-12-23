@@ -19,7 +19,7 @@ impl FnLowering<'_, '_, '_> {
         args: &[Operand],
         dest: &Place,
     ) -> Result<(), String> {
-        let what = self.l.mono.call(callee, &self.targs);
+        let what = self.l.mono.call(callee, &[]);
         let dest = self.place(dest)?.map(|(p, _)| p);
         let mut vals = Vec::new();
         for a in args {
@@ -97,7 +97,7 @@ impl FnLowering<'_, '_, '_> {
             | Call::ErrorSet(_)
             | Call::Borrowed(_)
             | Call::Copy { .. } => {
-                let self_ty = self.concrete(&callee.args()[0]);
+                let self_ty = &callee.args()[0];
                 return Err(format!("a trait call on `{self_ty}` in a kernel"));
             }
         };

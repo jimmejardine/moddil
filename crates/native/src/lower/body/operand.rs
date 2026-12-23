@@ -137,7 +137,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     pub(super) fn const_of(&self, callee: &Callee) -> Result<(u32, Vec<Ty>), String> {
         self.c
             .mono
-            .constant(callee, self.targs)
+            .constant(callee, &[])
             .ok_or_else(|| "a trait's const for a type without it".to_string())
     }
 

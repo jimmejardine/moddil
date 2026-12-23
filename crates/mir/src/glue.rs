@@ -1,5 +1,5 @@
 //! Drop glue as MIR: what dropping a value of a concrete type does, as a body a back end lowers
-//! like any other ([`drop_glue`], which [`Mono::drop_glue`] gives and validates).
+//! like any other ([`drop_glue`], which [`Mono::code`] gives, keeps and validates).
 //!
 //! The body has one argument, a `&mut` borrow of the value, and returns `()`:
 //!

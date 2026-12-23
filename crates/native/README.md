@@ -11,18 +11,20 @@ so both are the same code.
   integers and the floats), arithmetic with its checks, control flow and direct calls of
   non-generic functions. Anything else a program reaches is reported as not supported yet.
 - **Instances** are `moddil-mir`'s: a function, test or closure with its type arguments is
-  compiled once, the first time lowering names it, and what a call runs and what a type is in
-  an instance are `Mono`'s answers. Each is declared under its symbol name (`moddil-mir`'s
+  compiled once, the first time lowering names it, from its own body (`Mono::code`), whose
+  types are the instance's: the lowering reads a local's, a conversion's and a callee's types
+  off the body and substitutes nothing. What a call runs is `Mono`'s answer, and a call has an
+  error edge only if it can fail. Each is declared under its symbol name (`moddil-mir`'s
   `Instances`: `_M`, the mod, the module, the item and the type arguments), local to the
   module, so an object file's symbols, a profile and a linker's map name the program's
   functions. A type's drop glue and rebias glue are declared the same way, under `_M$drop.`
   or `_M$rebias.` and the type. Vtable thunks, trampolines and C-ABI wrappers have no name
   yet.
-- **Drops** are the MIR's: a body is lowered from `Mono::elaborated`, its drops elaborated for
+- **Drops** are the MIR's: an instance's body has its drops elaborated for
   the instance's own types, so a `Drop` is a call of the type's drop glue where the MIR says
   the place holds a value, and a drop flag is a local like any other. The lowering keeps no
   flags of its own, and a destructor's body drops `self`'s fields one by one. Drop glue is
-  `moddil-mir`'s too (`Mono::drop_glue`): a body compiled like any other, a function per
+  `moddil-mir`'s too (`Code::Drop`): a body compiled like any other, a function per
   type, without preemption checks. What is left here
   ([`src/lower/body/drop.rs`](src/lower/body/drop.rs)) is the `Drop` itself: a call of the
   type's glue, or of the glue in a `dyn` value's vtable; and the leaves glue calls, a

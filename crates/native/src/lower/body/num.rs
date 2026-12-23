@@ -86,8 +86,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             Rvalue::Widen(a, to) => {
                 let from = self.operand_ty(a)?;
                 let v = self.value(a)?;
-                let to = self.c.mono.concrete(to, self.targs);
-                self.widen(&from, &to, v)?
+                self.widen(&from, to, v)?
             }
             _ => return Err(format!("this operation (`{r}`)")),
         }))

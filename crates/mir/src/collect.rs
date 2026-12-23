@@ -1,7 +1,7 @@
 //! The code a program reaches, for a target ([`Code`]): from its roots, through what each
 //! body's calls ([`Mono::call`]), closures, consts, function pointers, `dyn` conversions (the
 //! vtable's slots, [`Mono::slots`]), errors and drops run. A drop reaches the type's drop glue
-//! ([`Code::Drop`]), whose body ([`Mono::drop_glue`]) is walked like any other: its
+//! ([`Code::Drop`]), whose body ([`Mono::code`]) is walked like any other: its
 //! destructor's call, and the drops of its parts.
 //!
 //! [`Instances`] is the set, in the order its members were first reached, each with the name
@@ -262,8 +262,11 @@ pub fn collect(mono: &Mono<'_>, roots: &[Instance], cap: usize) -> Option<Reache
                 }
             }
             // Its glue's body, like any other: the destructor it calls, the parts it drops.
-            Code::Drop(ty) => c.body(&mono.drop_glue(&ty), &[]),
-            Code::Rebias(ty) => c.body(&mono.rebias_glue(&ty), &[]),
+            glue @ (Code::Drop(_) | Code::Rebias(_)) => {
+                if let Some(body) = mono.code(&glue) {
+                    c.body(&body, &[]);
+                }
+            }
         }
     }
     Some(c.out)
@@ -492,7 +495,7 @@ impl Collector<'_, '_> {
 
     /// The fields of a value of `ty` dropped, as its destructor ends by doing: each one's
     /// glue, of whichever variant an enum holds (an instance's body drops them one by one,
-    /// [`Mono::elaborated`]).
+    /// [`Mono::code`]).
     fn drop_fields(&mut self, ty: &Ty) {
         let items = self.mono.items();
         let Ty::Adt(a, ..) = ty else { return };

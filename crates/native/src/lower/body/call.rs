@@ -88,7 +88,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         catch: Option<(Place, moddil_mir::BlockId)>,
         range: TextRange,
     ) -> Result<(), String> {
-        let what = self.c.mono.call(callee, self.targs);
+        let what = self.c.mono.call(callee, &[]);
         let d = self.place(dest)?;
         match self.resolved(&what, args, &d, range, &catch)? {
             Resolved::Done => {}

@@ -192,21 +192,20 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 self.write(&dest, Val::Scalar(ok))
             }
             // A const parameter's value (`generic.const.1`, `generic.const.5`).
-            Rvalue::ConstArg(n) => match self.c.mono.concrete(n, self.targs) {
+            Rvalue::ConstArg(n) => match n {
                 Ty::Len(k) => {
-                    let v = Val::Scalar(self.b.ins().iconst(types::I64, k));
+                    let v = Val::Scalar(self.b.ins().iconst(types::I64, *k));
                     self.write(&dest, v)
                 }
-                Ty::Value(v) => self.const_value(&dest, &v),
+                Ty::Value(v) => self.const_value(&dest, v),
                 _ => Err(format!("the const argument `{n}`")),
             },
             // `Rc<T>` or `Weak<T>` as one of a `dyn Trait`: its pointer, with `T`'s vtable
             // (`rc.dyn.1`).
             Rvalue::Unsize(o, from)
-                if matches!(self.c.mono.concrete(from, self.targs),
-                    Ty::Adt(b, ..) if [Lang::Rc, Lang::Weak].iter().any(|&n| Some(b) == self.c.items.lang(n))) =>
+                if matches!(from,
+                    Ty::Adt(b, ..) if [Lang::Rc, Lang::Weak].iter().any(|&n| Some(*b) == self.c.items.lang(n))) =>
             {
-                let from = self.c.mono.concrete(from, self.targs);
                 let Ty::Adt(_, _, args) = &from else {
                     unreachable!()
                 };
@@ -235,11 +234,10 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 Ok(())
             }
             Rvalue::Unsize(o, from)
-                if matches!(self.c.mono.concrete(from, self.targs),
-                    Ty::Adt(b, ..) if Some(b) == self.c.items.lang(Lang::Box)) =>
+                if matches!(from,
+                    Ty::Adt(b, ..) if Some(*b) == self.c.items.lang(Lang::Box)) =>
             {
                 // `Box<T>` as `Box<dyn Trait>`: its `Buf` takes the vtable of `T`.
-                let from = self.c.mono.concrete(from, self.targs);
                 let Ty::Adt(_, _, args) = &from else {
                     unreachable!()
                 };
@@ -267,7 +265,6 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 Ok(())
             }
             Rvalue::Unsize(o, from) => {
-                let from = self.c.mono.concrete(from, self.targs);
                 let v = self.operand(o)?;
                 let thin = match (v, &from) {
                     // Already a `dyn` borrow (of a subtrait): the value, with the supertrait's
@@ -288,8 +285,8 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                         // holds it, with the same value. (Even the first supertrait's: its
                         // methods are a prefix of the subtrait's, but its own supertraits'
                         // words are not where they are in the subtrait's vtable.)
-                        let methods = self.c.dyn_methods(&from, sub).len();
-                        let supers = self.c.dyn_supertraits(&from, sub);
+                        let methods = self.c.dyn_methods(from, sub).len();
+                        let supers = self.c.dyn_supertraits(from, sub);
                         let Some(k) = supers.iter().position(|t| t == sup) else {
                             return Err(format!("a `dyn {}` as a `dyn {}`", sub.name, sup.name));
                         };
@@ -317,7 +314,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                         let Ty::Dyn(tr, _) = &**to else {
                             unreachable!()
                         };
-                        let vt = self.c.vtable(&from, tr)?;
+                        let vt = self.c.vtable(from, tr)?;
                         let gv = self.c.module.declare_data_in_func(vt, self.b.func);
                         let ptr = self.ptr();
                         self.b.ins().symbol_value(ptr, gv)

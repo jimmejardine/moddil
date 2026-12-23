@@ -106,11 +106,10 @@ enum Val {
 /// One body being lowered.
 struct Lower<'a, 'c, 'db, M: Target> {
     c: &'a mut Compiler<'db, M>,
+    /// An instance's body, or a type's glue: its types are concrete.
     body: &'a Body,
-    /// Its type arguments.
+    /// The instance's type arguments, which a `const { }` block's value is computed for.
     targs: &'a [Ty],
-    /// Its locals' types, concrete.
-    tys: Vec<Ty>,
     file: u32,
     /// Whether it is `#[track_caller]`, the prelude's or derived code.
     tracked: bool,
@@ -217,16 +216,10 @@ impl<'a, 'c, 'db, M: Target> Lower<'a, 'c, 'db, M> {
         closure: bool,
         safe_points: bool,
     ) -> Self {
-        let tys = body
-            .locals
-            .iter()
-            .map(|l| c.mono.concrete(&l.ty, targs))
-            .collect();
         Lower {
             c,
             body,
             targs,
-            tys,
             file: body.src.file().unwrap_or(0),
             // Its traps are reported where untracked code called it.
             tracked: body.track_caller || !body.src.is_file(),
@@ -329,8 +322,8 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let borrowed = self.borrowed();
         let vectors = self.vector_locals(&borrowed);
         let mut k = 0;
-        for i in 0..self.tys.len() {
-            let layout = self.c.layouts.of(&self.tys[i])?;
+        for i in 0..self.body.locals.len() {
+            let layout = self.c.layouts.of(&self.body.locals[i].ty)?;
             let pass = pass_of(&layout);
             let arg = (1..=self.body.arg_count).contains(&i);
             // A `Simd` kept in vector variables, a 128-bit chunk each (`simd.*`); a parameter's
@@ -419,7 +412,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             self.locs.push(loc);
         }
         // A result returned indirectly is written where the caller says, the last parameter.
-        let ret_layout = self.c.layouts.of(&self.tys[0])?;
+        let ret_layout = self.c.layouts.of(&self.body.locals[0].ty)?;
         if pass_of(&ret_layout) == Pass::Indirect {
             self.locs[0] = Loc::Mem(params[params.len() - 2]);
         }
@@ -436,7 +429,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             }
         }
         self.defs.retain(|l, _| counts[l] == 1);
-        let reachable = self.reachable()?;
+        let reachable = self.reachable();
         for r in reachable {
             self.blocks.push(r.then(|| self.b.create_block()));
         }
@@ -467,39 +460,22 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         Ok(())
     }
 
-    /// Which blocks control can reach: not cleanup code, and not the error edge of a call whose
-    /// error is `!`.
-    fn reachable(&mut self) -> Result<Vec<bool>, String> {
+    /// Which blocks control can reach, or unwinding (cleanup code): not those the instance's
+    /// body left empty (a branch for another target, the error edge of a call that cannot
+    /// fail here).
+    fn reachable(&self) -> Vec<bool> {
         let mut seen = vec![false; self.body.blocks.len()];
-        // Cleanup code is reached by unwinding.
         let mut todo: Vec<usize> = (0..self.body.blocks.len())
             .filter(|&b| self.body.blocks[b].cleanup)
             .collect();
         todo.push(0);
         while let Some(b) = todo.pop() {
-            if seen[b] {
-                continue;
+            if !std::mem::replace(&mut seen[b], true) {
+                let next = self.body.blocks[b].terminator.successors();
+                todo.extend(next.into_iter().map(|b| b.index()));
             }
-            seen[b] = true;
-            let t = &self.body.blocks[b].terminator;
-            let next = match t {
-                Terminator::Call {
-                    target,
-                    on_error: Some((p, _)),
-                    ..
-                } if self
-                    .c
-                    .mono
-                    .concrete(&self.body.locals[p.local.index()].ty, self.targs)
-                    == Ty::Never =>
-                {
-                    vec![*target]
-                }
-                t => t.successors(),
-            };
-            todo.extend(next.into_iter().map(|b| b.index()));
         }
-        Ok(seen)
+        seen
     }
 
     fn block(&self, b: usize) -> Result<ir::Block, String> {
@@ -716,12 +692,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 range,
                 ..
             } => {
-                // An error edge whose error is `!` is never taken.
-                let catch = match on_error {
-                    Some((p, b)) if self.place(p)?.ty != Ty::Never => Some((p.clone(), *b)),
-                    _ => None,
-                };
-                self.call(callee, args, dest, *target, catch, *range)?;
+                self.call(callee, args, dest, *target, on_error.clone(), *range)?;
             }
             Terminator::Fail(e) => {
                 // The error, tagged, where the caller said; the site; the failed status.
@@ -761,7 +732,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     fn ret(&mut self) -> Result<(), String> {
         let s = self.b.ins().iconst(types::I8, 0);
         let mut rets = vec![s];
-        let ty = self.tys[0].clone();
+        let ty = self.body.locals[0].ty.clone();
         let pass = self.c.pass(&ty)?;
         let r = self.place(&Place::local(Local(0)))?;
         match pass {
