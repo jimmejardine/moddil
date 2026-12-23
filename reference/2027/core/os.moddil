@@ -23,13 +23,21 @@ pub fn arg_copy(i: int, out: &mut [u8]);
 #[intrinsic]
 pub fn write_stderr(text: &str);
 
-// The length in bytes of the run's task tree as text (`observability.md`), which the running task
-// keeps until `task_tree_copy`: a line for each task not ended, with its scope, its executor, and
-// what it waits for and how long.
+// The length in bytes of the run's tasks not ended (`observability.md`), which the running task
+// keeps until `task_tree_copy`: `TASK_WORDS` little-endian 64-bit words a task, in the order they
+// were spawned. A task's words are its number; its scope and the task whose `scope` call that is
+// (-1 for the run's own task); its executor; what it does and what to (0 runs, 1 is ready, 2
+// joins a task, 3 waits for a scope's tasks, 4 sends on a channel, 5 waits for its value on a
+// channel to be taken, 6 receives on a channel, 7 waits for a stop, 8 selects on so many
+// operations, 9 is parked at a sync cell a task holds, -1 if none is named); and how long it has
+// waited, in nanoseconds.
 #[intrinsic]
 pub fn task_tree_len() -> int;
 
-// Copies the task tree `task_tree_len` kept into `out`, which is as long as it.
+// How many words `task_tree_copy` gives of each task.
+pub const TASK_WORDS: int = 7;
+
+// Copies the tasks `task_tree_len` kept into `out`, which is as long as they are.
 #[intrinsic]
 pub fn task_tree_copy(out: &mut [u8]);
 

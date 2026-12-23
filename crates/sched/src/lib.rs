@@ -138,6 +138,114 @@ impl Wait {
     }
 }
 
+/// What a task that has not ended does ([`Scheduler::tasks`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Doing {
+    /// It runs.
+    Runs,
+    /// It is ready to.
+    Ready,
+    /// It joins a task.
+    Joins(usize),
+    /// It waits for a scope's tasks to end.
+    EndsScope(usize),
+    /// It sends on a channel, which has no room.
+    Sends(usize),
+    /// It waits for its value on a rendezvous channel to be taken.
+    Hands(usize),
+    /// It receives on a channel, which is empty.
+    Receives(usize),
+    /// It waits for a stop.
+    AwaitsStop,
+    /// It selects on this many operations.
+    Selects(usize),
+    /// It is parked at a sync cell, which this task holds, if the parking task named one.
+    Parked(Option<usize>),
+}
+
+/// A task that has not ended ([`Scheduler::tasks`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TaskInfo {
+    /// Its number.
+    pub task: usize,
+    /// The scope it was spawned in: none for the run's own.
+    pub scope: Option<usize>,
+    /// The task whose `scope` call that is.
+    pub owner: Option<usize>,
+    /// Its executor.
+    pub executor: i64,
+    /// What it does.
+    pub doing: Doing,
+    /// How long it has waited, in nanoseconds of the run's clock.
+    pub waited: i64,
+}
+
+impl TaskInfo {
+    /// How many words a task is given to a program as ([`TaskInfo::words`]).
+    pub const WORDS: usize = 7;
+
+    /// The task as a program reads it (`core::os::task_tree_copy`): its number, its scope and
+    /// that scope's owner (-1 for none), its executor, what it does as a code and an operand,
+    /// and how long it has waited.
+    pub fn words(&self) -> [i64; Self::WORDS] {
+        let id = |x: Option<usize>| x.map_or(-1, |x| x as i64);
+        let (code, operand) = match self.doing {
+            Doing::Runs => (0, 0),
+            Doing::Ready => (1, 0),
+            Doing::Joins(t) => (2, t as i64),
+            Doing::EndsScope(s) => (3, s as i64),
+            Doing::Sends(c) => (4, c as i64),
+            Doing::Hands(c) => (5, c as i64),
+            Doing::Receives(c) => (6, c as i64),
+            Doing::AwaitsStop => (7, 0),
+            Doing::Selects(n) => (8, n as i64),
+            Doing::Parked(h) => (9, id(h)),
+        };
+        [
+            self.task as i64,
+            id(self.scope),
+            id(self.owner),
+            self.executor,
+            code,
+            operand,
+            self.waited,
+        ]
+    }
+}
+
+impl std::fmt::Display for Doing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Doing::Runs => f.write_str("runs"),
+            Doing::Ready => f.write_str("is ready"),
+            Doing::Joins(j) => write!(f, "joins task {j}"),
+            Doing::EndsScope(s) => write!(f, "waits for scope {s}'s tasks"),
+            Doing::Sends(c) => write!(f, "sends on channel {c}"),
+            Doing::Hands(c) => write!(f, "waits for its value on channel {c} to be taken"),
+            Doing::Receives(c) => write!(f, "receives on channel {c}"),
+            Doing::AwaitsStop => f.write_str("waits for a stop"),
+            Doing::Selects(n) => write!(f, "selects on {n} operations"),
+            Doing::Parked(Some(h)) => write!(f, "waits at a sync cell task {h} holds"),
+            Doing::Parked(None) => f.write_str("waits at a sync cell"),
+        }
+    }
+}
+
+impl std::fmt::Display for TaskInfo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "task {} (", self.task)?;
+        match (self.scope, self.owner) {
+            (Some(s), Some(o)) => write!(f, "in scope {s} of task {o}")?,
+            _ => f.write_str("the run's own")?,
+        }
+        write!(f, ", executor {}): {}", self.executor, self.doing)?;
+        if !matches!(self.doing, Doing::Runs | Doing::Ready) {
+            write!(f, ", for {} ms", self.waited / 1_000_000)?;
+        }
+        Ok(())
+    }
+}
+
 /// An operation a `select` arm waits on (`task.select.1`).
 #[derive(Clone, Debug)]
 pub enum Op {
@@ -786,10 +894,6 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     /// (`task.park.2`). A holder that is no task (one that has ended, or none named) is none.
     pub fn park_held(&mut self, t: usize, cell: u64, holder: i64) {
         self.block(t, Wait::Park(cell));
-        // With the default executor alone, every task is as urgent as every other.
-        if self.executors.is_empty() {
-            return;
-        }
         match usize::try_from(holder) {
             Ok(h) if h != t && h < self.tasks.len() && self.tasks[h].ended.is_none() => {
                 self.holders.insert(cell, h);
@@ -806,7 +910,8 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
             0 => 1,
             e => self.executors[e as usize - 1].priority,
         };
-        if depth == 0 || self.holders.is_empty() {
+        // With the default executor alone, every task is as urgent as every other.
+        if depth == 0 || self.holders.is_empty() || self.executors.is_empty() {
             return own;
         }
         self.holders
@@ -858,45 +963,120 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
         }
     }
 
-    /// The task tree (`observability.md`: Task-aware stacks and the task tree): a line for each
-    /// task that has not ended, in the order they were spawned, each under its scope's owner,
-    /// with its executor and what it does: runs, is ready, or what it waits for and how long it
-    /// has, on the run's clock.
-    pub fn task_tree(&self) -> String {
+    /// The tasks that have not ended, in the order they were spawned (`observability.md`: Task-aware
+    /// stacks and the task tree): each with its scope and that scope's owner, its executor, and
+    /// what it does.
+    pub fn tasks(&self) -> Vec<TaskInfo> {
         let now = self.clock();
-        let mut out = String::new();
+        let mut out = Vec::new();
         for (t, task) in self.tasks.iter().enumerate() {
             if task.ended.is_some() {
                 continue;
             }
-            let parent = match task.scope {
-                Some(s) => format!("in scope {s} of task {}", self.scopes[s].owner),
-                None => "the run's own".to_string(),
-            };
-            let what = match &task.waiting {
-                None if self.ready.contains(&t) => "is ready".to_string(),
-                None => "runs".to_string(),
+            let (doing, waited) = match &task.waiting {
+                None if self.ready.contains(&t) => (Doing::Ready, 0),
+                None => (Doing::Runs, 0),
                 Some(w) => {
-                    let ms = (now - task.since).max(0) / 1_000_000;
-                    let on = match w {
-                        Wait::Join(j) => format!("joins task {j}"),
-                        Wait::Scope(s) => format!("waits for scope {s}'s tasks"),
-                        Wait::Send(c) => format!("sends on channel {c}"),
-                        Wait::Taken(c, _) => {
-                            format!("waits for its value on channel {c} to be taken")
-                        }
-                        Wait::Recv(c) => format!("receives on channel {c}"),
-                        Wait::Stop => "waits for a stop".to_string(),
-                        Wait::Select(ops) => format!("selects on {} operations", ops.len()),
-                        Wait::Park(_) => "waits at a sync cell".to_string(),
+                    let doing = match w {
+                        Wait::Join(j) => Doing::Joins(*j),
+                        Wait::Scope(s) => Doing::EndsScope(*s),
+                        Wait::Send(c) => Doing::Sends(*c),
+                        Wait::Taken(c, _) => Doing::Hands(*c),
+                        Wait::Recv(c) => Doing::Receives(*c),
+                        Wait::Stop => Doing::AwaitsStop,
+                        Wait::Select(ops) => Doing::Selects(ops.len()),
+                        Wait::Park(cell) => Doing::Parked(self.holders.get(cell).copied()),
                     };
-                    format!("{on}, for {ms} ms")
+                    (doing, (now - task.since).max(0))
                 }
             };
+            out.push(TaskInfo {
+                task: t,
+                scope: task.scope,
+                owner: task.scope.map(|s| self.scopes[s].owner),
+                executor: task.executor,
+                doing,
+                waited,
+            });
+        }
+        out
+    }
+
+    /// [`Scheduler::tasks`] as a program reads them: each one's [`TaskInfo::words`], as bytes.
+    pub fn task_words(&self) -> Vec<u8> {
+        self.tasks()
+            .iter()
+            .flat_map(TaskInfo::words)
+            .flat_map(i64::to_le_bytes)
+            .collect()
+    }
+
+    /// The task tree as text: a line for each of [`Scheduler::tasks`].
+    pub fn task_tree(&self) -> String {
+        self.tasks().iter().map(|t| format!("{t}\n")).collect()
+    }
+
+    /// The tasks that wait for each other in a ring, if some do, each waiting for the next and
+    /// the last for the first: a task joining a task, waiting for its scope's tasks, or parked
+    /// at a sync cell another holds. (What a channel's other end is held by, nothing records.)
+    pub fn wait_cycle(&self) -> Option<Vec<usize>> {
+        let on = |t: usize| -> Vec<usize> {
+            match &self.tasks[t].waiting {
+                Some(Wait::Join(j)) => vec![*j],
+                Some(Wait::Scope(s)) => self.scopes[*s].tasks.clone(),
+                Some(Wait::Park(cell)) => self.holders.get(cell).copied().into_iter().collect(),
+                _ => Vec::new(),
+            }
+        };
+        let live = |t: usize| self.tasks[t].ended.is_none();
+        // 0 not seen, 1 on the path, 2 done.
+        let mut mark = vec![0u8; self.tasks.len()];
+        for start in (0..self.tasks.len()).filter(|&t| live(t)) {
+            if mark[start] != 0 {
+                continue;
+            }
+            // The path from `start`, each task with those it waits for still to follow.
+            let mut path: Vec<(usize, Vec<usize>)> = vec![(start, on(start))];
+            mark[start] = 1;
+            while let Some((t, next)) = path.last_mut() {
+                let Some(n) = next.pop() else {
+                    mark[*t] = 2;
+                    path.pop();
+                    continue;
+                };
+                if !live(n) || mark[n] == 2 {
+                    continue;
+                }
+                if mark[n] == 1 {
+                    let from = path.iter().position(|(p, _)| *p == n).expect("on the path");
+                    // From its lowest-numbered task.
+                    let mut ring: Vec<usize> = path[from..].iter().map(|(p, _)| *p).collect();
+                    let first = (0..ring.len()).min_by_key(|&i| ring[i]).unwrap_or(0);
+                    ring.rotate_left(first);
+                    return Some(ring);
+                }
+                mark[n] = 1;
+                path.push((n, on(n)));
+            }
+        }
+        None
+    }
+
+    /// What a run that deadlocks says (`observability.md`: Deadlock reports): the ring of tasks
+    /// waiting for each other, if there is one, and the task tree.
+    pub fn deadlock_report(&self) -> String {
+        let mut out = String::new();
+        if let Some(ring) = self.wait_cycle() {
+            let names: Vec<String> = ring.iter().map(|t| format!("task {t}")).collect();
             out.push_str(&format!(
-                "task {t} ({parent}, executor {}): {what}\n",
-                task.executor
+                "tasks waiting for each other: {}, which waits for task {}\n",
+                names.join(", which waits for "),
+                ring[0]
             ));
+        }
+        out.push_str("every task waits:\n");
+        for t in self.tasks() {
+            out.push_str(&format!("  {t}\n"));
         }
         out
     }
@@ -1090,4 +1270,110 @@ pub fn split_mix(state: &mut u64) -> u64 {
     z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
     z ^ (z >> 31)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// No OS: a test's run.
+    struct NoOs;
+
+    impl Host for NoOs {
+        fn watch(&mut self, _: usize) {}
+        fn watch_signals(&mut self) {}
+        fn waiting(&self) -> bool {
+            false
+        }
+        fn poll(&mut self, _: Option<Duration>) -> Vec<Event> {
+            Vec::new()
+        }
+        fn elapsed(&self) -> i64 {
+            0
+        }
+    }
+
+    type Sched = Scheduler<Vec<u8>, (), (), NoOs>;
+
+    /// The run's own task waiting for a scope of two tasks, which have run.
+    fn two_tasks() -> (Sched, usize, usize) {
+        let mut s = Sched::new();
+        let scope = s.open_scope(0, false, -1);
+        let (a, b) = (s.spawn(scope, false, None), s.spawn(scope, false, None));
+        s.block(0, Wait::Scope(scope));
+        assert_eq!((s.pop_ready(), s.pop_ready()), (Some(a), Some(b)));
+        (s, a, b)
+    }
+
+    #[test]
+    fn the_tasks_say_what_each_waits_for() {
+        let (mut s, a, b) = two_tasks();
+        let c = s.channel(0);
+        s.block(a, Wait::Recv(c));
+        let tasks = s.tasks();
+        assert_eq!(
+            tasks.iter().map(|t| t.doing).collect::<Vec<_>>(),
+            [Doing::EndsScope(0), Doing::Receives(c), Doing::Runs]
+        );
+        assert_eq!((tasks[1].scope, tasks[1].owner), (Some(0), Some(0)));
+        assert_eq!(tasks[1].words(), [a as i64, 0, 0, 0, 6, c as i64, 0]);
+        assert_eq!(tasks[0].words(), [0, -1, -1, 0, 3, 0, 0]);
+        assert_eq!(s.task_words().len(), 3 * 8 * TaskInfo::WORDS);
+        assert_eq!(
+            s.task_tree(),
+            "task 0 (the run's own, executor 0): waits for scope 0's tasks, for 0 ms\n\
+             task 1 (in scope 0 of task 0, executor 0): receives on channel 0, for 0 ms\n\
+             task 2 (in scope 0 of task 0, executor 0): runs\n"
+        );
+        // A task ended is no longer one of them.
+        s.end(b, Outcome::Cancelled);
+        assert_eq!(s.tasks().len(), 2);
+    }
+
+    #[test]
+    fn tasks_waiting_on_a_channel_are_no_ring() {
+        let (mut s, a, b) = two_tasks();
+        let c = s.channel(0);
+        s.block(a, Wait::Recv(c));
+        s.block(b, Wait::Recv(c));
+        assert_eq!(s.wait_cycle(), None);
+        assert!(
+            s.deadlock_report()
+                .starts_with("every task waits:\n  task 0 ")
+        );
+    }
+
+    #[test]
+    fn tasks_holding_each_others_cells_are_a_ring() {
+        let (mut s, a, b) = two_tasks();
+        // Each parked at the cell the other holds.
+        s.park_held(a, 100, b as i64);
+        s.park_held(b, 200, a as i64);
+        assert_eq!(s.wait_cycle(), Some(vec![a, b]));
+        let report = s.deadlock_report();
+        assert!(
+            report.starts_with(
+                "tasks waiting for each other: task 1, which waits for task 2, which waits for \
+                 task 1\n"
+            ),
+            "{report}"
+        );
+        assert!(
+            report.contains(
+                "task 2 (in scope 0 of task 0, executor 0): waits at a sync cell task 1 holds"
+            ),
+            "{report}"
+        );
+        // One let go: no ring is left.
+        assert_eq!(s.unpark(200, 1), 1);
+        assert_eq!(s.wait_cycle(), None);
+    }
+
+    #[test]
+    fn a_task_joining_one_that_waits_for_it_is_a_ring() {
+        let (mut s, a, b) = two_tasks();
+        s.block(a, Wait::Join(b));
+        s.block(b, Wait::Join(a));
+        assert_eq!(s.wait_cycle(), Some(vec![a, b]));
+    }
 }

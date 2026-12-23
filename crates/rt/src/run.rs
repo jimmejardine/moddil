@@ -31,6 +31,8 @@ use crate::{Observer, Trapped};
 /// ([`Ctx::ranges`]); and a task's stack of allocators is its own ([`TaskLocals`]).
 pub(crate) struct State {
     pub(crate) trap: Option<Trapped>,
+    /// For a deadlock that ends the run: what each task waits for.
+    pub(crate) waits: Option<String>,
     pub(crate) sched: Scheduler,
     /// Which tasks run now.
     pub(crate) turns: Turns,
@@ -61,8 +63,8 @@ pub(crate) struct Report {
     pub(crate) last_trapped: Option<Trapped>,
     /// What gives a `Trapped`'s text.
     pub(crate) trap_text: Option<crate::host::TrapText>,
-    /// The task tree each task asked the length of, until it copies it.
-    pub(crate) trees: std::collections::HashMap<usize, String>,
+    /// The tasks each task asked the length of, until it copies them.
+    pub(crate) trees: std::collections::HashMap<usize, Vec<u8>>,
 }
 
 // SAFETY: the observer's context pointer is the host's, which keeps it for the run and calls
@@ -336,6 +338,7 @@ fn new_ctx() -> Arc<Ctx> {
     Arc::new(Ctx {
         state: Mutex::new(State {
             trap: None,
+            waits: None,
             sched: Scheduler::new(),
             turns: Turns::new(),
             aborted: false,
@@ -632,8 +635,9 @@ pub fn last_trapped() -> Option<Trapped> {
 }
 
 /// Records a trap at `site` in the running task: 3 if an isolated scope takes it (the scope
-/// fails with it, and the task unwinds), else 1, the trap ending the run.
-pub(crate) fn record_trap(site: u32, tracked: bool) -> u8 {
+/// fails with it, and the task unwinds), else 1, the trap ending the run; `waits` is what each
+/// task waits for, for a deadlock.
+pub(crate) fn record_trap(site: u32, tracked: bool, waits: Option<String>) -> u8 {
     let stack = STACK.with(|s| s.borrow().iter().map(|&(site, _)| site).collect());
     let t = Trapped {
         site,
@@ -651,6 +655,7 @@ pub(crate) fn record_trap(site: u32, tracked: bool) -> u8 {
         }
         if s.trap.is_none() {
             s.trap = Some(t);
+            s.waits = waits;
         }
         1
     })
@@ -682,8 +687,9 @@ fn suspend<'a>(
     let st = &mut *s;
     st.turns.hand_out(&mut st.sched);
     if st.turns.idle() && !st.sched.awaits_reactor() {
+        let waits = st.sched.deadlock_report();
         drop(s);
-        return Err(record_trap(site, tracked));
+        return Err(record_trap(site, tracked, Some(waits)));
     }
     baton::wait_turn(c, s)
 }
@@ -870,6 +876,7 @@ pub(crate) fn run_task(c: &Arc<Ctx>, t: usize, spec: Start) {
                 tracked: false,
                 stack: Vec::new(),
             });
+            s.waits = Some(s.sched.deadlock_report());
         }
         abort(c, &mut s);
         return;
@@ -1300,17 +1307,17 @@ pub extern "C" fn os_arg_count() -> u64 {
     with_os(|os| os.map_or(0, |os| os.arg_count()) as u64)
 }
 
-/// `core::os::task_tree_len`: the run's task tree's length, kept for the running task.
+/// `core::os::task_tree_len`: the length of the run's tasks as words, kept for the running task.
 #[unsafe(export_name = "moddil_rt_os_task_tree_len")]
 pub(crate) extern "C" fn os_task_tree_len() -> u64 {
     let me = me();
-    let tree = with(|s| s.sched.task_tree());
+    let tree = with(|s| s.sched.task_words());
     let n = tree.len() as u64;
     report(|r| r.trees.insert(me, tree));
     n
 }
 
-/// `core::os::task_tree_copy`: the task tree kept, into the `n` bytes at `out`.
+/// `core::os::task_tree_copy`: the tasks kept, into the `n` bytes at `out`.
 ///
 /// # Safety
 ///

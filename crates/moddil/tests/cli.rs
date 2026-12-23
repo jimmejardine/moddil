@@ -282,6 +282,59 @@ fn a_built_program_reports_a_trap_and_exits_with_70() {
     }
 }
 
+/// A program whose tasks all wait: one receives on a channel whose sender is kept.
+const DEADLOCK: &str = "fn main() {
+    let (tx, rx) = channel::<int>(0);
+    scope(|s| {
+        s.spawn(|| rx.recv());
+        s.spawn(|| yield_now());
+    });
+    tx.send(1) ?! \"kept\";
+}
+";
+
+/// A deadlock says what each task waits for (`observability.md`: Deadlock reports), on every
+/// runner.
+#[test]
+fn a_deadlock_says_what_each_task_waits_for_everywhere() {
+    let path = file("deadlock.moddil", DEADLOCK);
+    for how in [
+        &["run"][..],
+        &["run", "--interp"],
+        &["run", "--wasm"],
+        &["run", "--runtime", "parallel"],
+    ] {
+        let out = moddil(how, &path);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if stderr.contains("no Node") {
+            eprintln!("skipped {how:?}: {stderr}");
+            continue;
+        }
+        assert_eq!(out.status.code(), Some(70), "{how:?}: {stderr}");
+        for want in [
+            "trap: deadlock",
+            "every task waits:",
+            "task 0 (the run's own, executor 0): waits for scope 0's tasks",
+            "task 2 (in scope 0 of task 0, executor 0): receives on channel 0",
+        ] {
+            assert!(stderr.contains(want), "{how:?}: no `{want}` in {stderr}");
+        }
+    }
+}
+
+#[test]
+fn a_built_program_says_what_each_task_of_a_deadlock_waits_for() {
+    if let Some(out) = built("deadlocked", DEADLOCK) {
+        assert_eq!(out.status.code(), Some(70));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("trap: deadlock"), "{stderr}");
+        assert!(
+            stderr.contains("  task 2 (in scope 0 of task 0, executor 0): receives on channel 0"),
+            "{stderr}"
+        );
+    }
+}
+
 #[test]
 fn run_exits_with_mains_exit_code() {
     let path = file(

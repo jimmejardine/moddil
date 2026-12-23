@@ -39,8 +39,15 @@ pub enum Wasm {
     /// Something the program reaches is not compiled to WASM yet: what.
     Unsupported(String),
     /// A check failed: its class, where (the file, by index, and its source), and, for a failed
-    /// `assert`, each part of its condition with its value if it was evaluated.
-    Trap(TrapClass, u32, TextRange, Vec<(TextRange, Option<String>)>),
+    /// `assert`, each part of its condition with its value if it was evaluated; and, for a
+    /// deadlock, what each task waits for.
+    Trap(
+        TrapClass,
+        u32,
+        TextRange,
+        Vec<(TextRange, Option<String>)>,
+        Option<String>,
+    ),
     /// A run that returned left this many allocations unfreed: a bug in the backend.
     Leak(i64),
     /// An error left the run: where it was raised, the error as Moddil source, its trace
@@ -574,7 +581,16 @@ fn run_entry(c: &Compiled<'_>, host: &mut Host, k: usize, main: Option<&str>) ->
             )),
             _ => Err(Wasm::Unsupported("an error without a site".to_string())),
         },
-        (_, _, _, Record { trap: Some(t), .. }) => Err(trap_of(&c.sites, &t, parts)),
+        (
+            _,
+            _,
+            _,
+            Record {
+                trap: Some(t),
+                waits,
+                ..
+            },
+        ) => Err(trap_of(&c.sites, &t, parts, waits)),
         (status, ..) => Err(Wasm::Crash(format!(
             "a run that ended with status {status}"
         ))),
@@ -608,6 +624,8 @@ struct Record {
     trace: Vec<(u32, Option<String>)>,
     /// The errors suppressed with it: each one's type and where its value is.
     suppressed: Vec<(u32, u32)>,
+    /// For a deadlock: what each task waits for.
+    waits: Option<String>,
 }
 
 /// What a run recorded, from the record's words as the host writes them (`moddil_wasm_record`):
@@ -646,13 +664,24 @@ fn record(words: &str) -> Record {
     }
     // After the trace: the suppressed errors' types.
     let u = k;
-    let suppressed = (0..at(u) as usize)
+    let suppressed: Vec<(u32, u32)> = (0..at(u) as usize)
         .map(|j| (at(u + 1 + 2 * j), at(u + 2 + 2 * j)))
         .collect();
+    // After them: a deadlock's waits, as a note is written.
+    let v = u + 1 + 2 * suppressed.len();
+    let waits = (at(v) > 0).then(|| {
+        let len = at(v) as usize - 1;
+        let bytes: Vec<u8> = (0..len.div_ceil(4))
+            .flat_map(|j| at(v + 1 + j).to_le_bytes())
+            .take(len)
+            .collect();
+        String::from_utf8_lossy(&bytes).into_owned()
+    });
     Record {
         trap,
         failed,
         trace,
+        waits,
         suppressed,
     }
 }
@@ -663,11 +692,13 @@ fn trap_of(
     sites: &[Site],
     t: &moddil_rt::Trapped,
     parts: Vec<(TextRange, Option<String>)>,
+    waits: Option<String>,
 ) -> Wasm {
     match moddil_native::backend::reported(sites, t) {
-        moddil_native::Native::Trap(class, file, range, _) => {
+        moddil_native::Native::Trap(class, file, range, ..) => {
             let here = t.reported_at(|_| false) == t.site && !t.tracked;
-            Wasm::Trap(class, file, range, if here { parts } else { Vec::new() })
+            let parts = if here { parts } else { Vec::new() };
+            Wasm::Trap(class, file, range, parts, waits)
         }
         moddil_native::Native::Unsupported(why) => Wasm::Unsupported(why),
         other => Wasm::Crash(format!("{other:?}")),

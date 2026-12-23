@@ -238,10 +238,13 @@ impl Compiled<'_> {
             _ => match record.trap {
                 // A failed `assert`'s parts, if it is reported where it is (not in its caller).
                 Some(t) => Err(match crate::backend::reported(&self.sites, &t) {
-                    Native::Trap(class, file, range, _)
+                    Native::Trap(class, file, range, _, _)
                         if t.reported_at(|_| false) == t.site && !t.tracked =>
                     {
-                        Native::Trap(class, file, range, parts)
+                        Native::Trap(class, file, range, parts, record.waits)
+                    }
+                    Native::Trap(class, file, range, parts, _) => {
+                        Native::Trap(class, file, range, parts, record.waits)
                     }
                     other => other,
                 }),

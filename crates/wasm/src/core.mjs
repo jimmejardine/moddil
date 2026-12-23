@@ -149,12 +149,14 @@ function entries(ctx) {
     },
     /** The exit code for `main`'s result (`main.exit.1`), for a built program. */
     exitCode: () => prog.moddil_exit_code(L.out),
-    /** The run's trap, as its class and where it is reported (`file:line:column`). */
+    /**
+     * The run's trap, as its class, where it is reported (`file:line:column`) and, for a
+     * deadlock, what each task waits for, a line each.
+     */
     trapText: () => {
       const n = rt.moddil_wasm_trap_text(L.record, L.words * 4);
-      const s = ctx.text(L.record, n);
-      const nl = s.indexOf('\n');
-      return nl < 0 ? { class: s, at: '' } : { class: s.slice(0, nl), at: s.slice(nl + 1) };
+      const [cls = '', at = '', ...waits] = ctx.text(L.record, n).split('\n');
+      return { class: cls, at, waits: waits.filter((w) => w !== '') };
     },
   };
 }

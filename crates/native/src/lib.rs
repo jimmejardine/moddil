@@ -27,8 +27,15 @@ pub enum Native {
     /// Something the program reaches is not compiled natively yet: what.
     Unsupported(String),
     /// A check failed: its class, where (the file, by index, and its source), and, for a failed
-    /// `assert`, each part of its condition with its value if it was evaluated.
-    Trap(TrapClass, u32, TextRange, Vec<(TextRange, Option<String>)>),
+    /// `assert`, each part of its condition with its value if it was evaluated; and, for a
+    /// deadlock, what each task waits for.
+    Trap(
+        TrapClass,
+        u32,
+        TextRange,
+        Vec<(TextRange, Option<String>)>,
+        Option<String>,
+    ),
     /// A run that returned left this many allocations unfreed: a bug in the backend's drops.
     Leak(i64),
     /// An error left the run: where it was raised (the file and its source), the error as

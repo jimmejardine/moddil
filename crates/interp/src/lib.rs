@@ -76,6 +76,9 @@ pub struct Trap {
     /// For `compile_error`: the bytes it names, of the text of the tagged literal being
     /// evaluated (`comptime.error.1`).
     pub at: Option<(i64, i64)>,
+    /// For a deadlock: the tasks waiting for each other, if some do, and what each task waits
+    /// for.
+    pub waits: Option<Box<str>>,
 }
 
 /// Why running a function or test stopped without a result.

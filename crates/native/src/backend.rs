@@ -214,7 +214,7 @@ pub fn reported(sites: &[Site], t: &moddil_rt::Trapped) -> Native {
                 moddil_rt::Trapped::NO_ROOM => TrapClass::StackOverflow,
                 _ => TrapClass::Deadlock,
             };
-            return Native::Trap(class, 0, TextRange::default(), Vec::new());
+            return Native::Trap(class, 0, TextRange::default(), Vec::new(), None);
         };
         let (class, file, range) = match site {
             Site::Trap(class, file, range) => (*class, *file, *range),
@@ -228,6 +228,6 @@ pub fn reported(sites: &[Site], t: &moddil_rt::Trapped) -> Native {
             Some(Site::Call(file, range, false)) if at != t.site => (*file, *range),
             _ => (file, range),
         };
-        Native::Trap(class, file, range, Vec::new())
+        Native::Trap(class, file, range, Vec::new(), None)
     }
 }

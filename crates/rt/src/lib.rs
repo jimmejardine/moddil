@@ -116,6 +116,9 @@ pub struct Record {
     /// The errors suppressed with it (`err.suppressed.1`): each one's type (its id) and where its
     /// value is, kept until [`release`] so the host can show it.
     pub suppressed: Vec<(u32, usize)>,
+    /// For a deadlock: the tasks waiting for each other, if some do, and what each task waits
+    /// for.
+    pub waits: Option<String>,
 }
 
 /// What the host gives to see observed values: a function and the context it is called with,
@@ -133,7 +136,7 @@ pub fn set_observer(o: Option<Observer>) {
 #[unsafe(export_name = "moddil_rt_trap")]
 pub extern "C" fn trap(site: u32) -> u8 {
     run::abandon_statics();
-    run::record_trap(site, false)
+    run::record_trap(site, false, None)
 }
 
 /// As [`trap`], in tracked code: `#[track_caller]`, the prelude's or derived code.
@@ -141,7 +144,7 @@ pub extern "C" fn trap(site: u32) -> u8 {
 #[unsafe(export_name = "moddil_rt_trap_tracked")]
 pub extern "C" fn trap_tracked(site: u32) -> u8 {
     run::abandon_statics();
-    run::record_trap(site, true)
+    run::record_trap(site, true, None)
 }
 
 /// Records that the `fail` at `site` raised an error: the code then returns a failed status.
@@ -353,7 +356,7 @@ pub extern "C" fn observe(site: u32, addr: *const u8) {
 pub extern "C" fn enter(site: u32, tracked: u8, fp: *const u8) -> u8 {
     let full = run::STACK.with(|r| r.borrow().len() as u32 + 1 >= MAX_DEPTH);
     if full {
-        return run::record_trap(site, tracked != 0);
+        return run::record_trap(site, tracked != 0, None);
     }
     run::STACK.with(|r| r.borrow_mut().push((site, fp as usize)));
     // A call is a safe point too.
@@ -379,8 +382,8 @@ pub extern "C" fn leave() {
 /// first), the stack overflow has no place: [`Trapped::NO_ROOM`].
 pub fn no_room() -> u8 {
     match run::STACK.with(|r| r.borrow().last().map(|&(site, _)| site)) {
-        Some(site) => run::record_trap(site, true),
-        None => run::record_trap(Trapped::NO_ROOM, false),
+        Some(site) => run::record_trap(site, true, None),
+        None => run::record_trap(Trapped::NO_ROOM, false, None),
     }
 }
 
@@ -664,6 +667,7 @@ pub fn take() -> Record {
     let old = run::REPORTED.with(|r| std::mem::replace(&mut *r.borrow_mut(), kept));
     drop(old);
     Record {
+        waits: run::with(|s| s.waits.take()),
         trap: run::with(|s| s.trap.take()),
         failed: run::report(|r| r.failed.take()),
         trace: t

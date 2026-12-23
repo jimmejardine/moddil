@@ -368,7 +368,7 @@ fn run_native(
         );
         match result {
             Ok(()) => {}
-            Err(moddil_native::Native::Trap(_, file, range, _)) => {
+            Err(moddil_native::Native::Trap(_, file, range, ..)) => {
                 outcome.traps.insert(line_of(project, file, range.start));
             }
             Err(moddil_native::Native::Failed(file, range, _, trace, suppressed)) => {
@@ -449,7 +449,7 @@ impl Implementation for Wasm {
             );
             match result {
                 Ok(()) => {}
-                Err(moddil_wasm::Wasm::Trap(_, file, range, _)) => {
+                Err(moddil_wasm::Wasm::Trap(_, file, range, ..)) => {
                     outcome.traps.insert(line_of(project, file, range.start));
                 }
                 Err(moddil_wasm::Wasm::Failed(file, range, _, trace, suppressed)) => {

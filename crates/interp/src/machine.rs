@@ -39,9 +39,9 @@ struct Machine<'a> {
     raw_result: bool,
     /// The run's hash seed (`coll.hash.2`), or `None` until a hash draws one from the OS.
     hash_seed: Option<u64>,
-    /// The task tree `os::task_tree_len` kept, until `os::task_tree_copy` (one task runs at a
+    /// The tasks `os::task_tree_len` kept, until `os::task_tree_copy` (one task runs at a
     /// time).
-    tree: Option<String>,
+    tree: Option<Vec<u8>>,
     /// Each task's stack of the allocators installed (`alloc.with.1`), innermost last: `None`
     /// for the default.
     allocs: std::collections::HashMap<usize, Vec<Option<Value>>>,
@@ -1073,6 +1073,7 @@ impl<'a> Machine<'a> {
             parts: if here { parts } else { Vec::new() },
             reason: None,
             at: None,
+            waits: None,
         }
     }
 }

@@ -349,6 +349,86 @@ impl Rand for Entropy {
     }
 }
 
+/// What a task does (`Introspect::tasks`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Doing {
+    /// It runs.
+    Runs,
+    /// It is ready to run.
+    Ready,
+    /// It joins this task.
+    Joins(int),
+    /// It waits for this scope's tasks to end.
+    EndsScope(int),
+    /// It sends on this channel, which has no room.
+    Sends(int),
+    /// It waits for its value on this rendezvous channel to be taken.
+    Hands(int),
+    /// It receives on this channel, which is empty.
+    Receives(int),
+    /// It waits for a stop.
+    AwaitsStop,
+    /// It selects on this many operations.
+    Selects(int),
+    /// It waits at a sync cell, which this task holds, if the cell says.
+    Parked(Option<int>),
+}
+
+impl Display for Doing {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        let text = match self {
+            Doing::Runs            => "runs".to_string(),
+            Doing::Ready           => "is ready".to_string(),
+            Doing::Joins(t)        => fmt"joins task {t}",
+            Doing::EndsScope(s)    => fmt"waits for scope {s}'s tasks",
+            Doing::Sends(c)        => fmt"sends on channel {c}",
+            Doing::Hands(c)        => fmt"waits for its value on channel {c} to be taken",
+            Doing::Receives(c)     => fmt"receives on channel {c}",
+            Doing::AwaitsStop      => "waits for a stop".to_string(),
+            Doing::Selects(n)      => fmt"selects on {n} operations",
+            Doing::Parked(Some(t)) => fmt"waits at a sync cell task {t} holds",
+            Doing::Parked(None)    => "waits at a sync cell".to_string(),
+        };
+        out.write_str(text.as_str());
+    }
+}
+
+/// A task that has not ended (`Introspect::tasks`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TaskInfo {
+    /// Its number.
+    pub id: int,
+    /// The scope it was spawned in: none for the run's own task.
+    pub scope: Option<int>,
+    /// The task whose `scope` call that is.
+    pub parent: Option<int>,
+    /// Its executor's number: 0 for the default one.
+    pub executor: int,
+    /// What it does.
+    pub doing: Doing,
+    /// How long it has waited, on the run's clock.
+    pub waited: Duration,
+}
+
+impl Display for TaskInfo {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        let place = match (self.scope, self.parent) {
+            (Some(s), Some(p)) => fmt"in scope {s} of task {p}",
+            _                  => "the run's own".to_string(),
+        };
+        out.write_str(fmt"task {self.id} ({place}, executor {self.executor}): {self.doing}".as_str());
+        match self.doing {
+            Doing::Runs | Doing::Ready => {}
+            _                          => out.write_str(fmt", for {self.waited.nanos() / 1000000} ms".as_str()),
+        }
+    }
+}
+
+/// `n`, a task's or a scope's number, unless it is the runtime's word for none.
+fn number(n: int) -> Option<int> {
+    if n < 0 { None } else { Some(n) }
+}
+
 /// The running program's own state, to look at (`observability.md`: Live introspection): what
 /// `main` grants the code that may see the other tasks.
 #[root_capability]
@@ -362,10 +442,9 @@ impl Introspect {
         Introspect { handle: -1 }
     }
 
-    /// The task tree: a line for each task not ended, in the order they were spawned, with its
-    /// scope, its executor, and whether it runs, is ready, or what it waits for and how long it
-    /// has, on the run's clock.
-    pub fn task_tree(&self) -> String {
+    /// The tasks not ended, in the order they were spawned: each with its scope, its executor,
+    /// and whether it runs, is ready, or what it waits for and how long it has.
+    pub fn tasks(&self) -> Vec<TaskInfo> {
         let n = os::task_tree_len();
         let mut buf: Vec<u8> = Vec::with_capacity(n);
         let mut k = 0;
@@ -374,6 +453,36 @@ impl Introspect {
             k += 1;
         }
         os::task_tree_copy(buf.as_mut_slice());
-        String::from_utf8(buf) ?! "the runtime writes UTF-8"
+        let words = buf.as_slice();
+        let mut out = Vec::new();
+        let mut at = 0;
+        while at * 8 < n {
+            let operand = stat_field(words, at + 5);
+            let doing = match stat_field(words, at + 4) {
+                0 => Doing::Runs,
+                1 => Doing::Ready,
+                2 => Doing::Joins(operand),
+                3 => Doing::EndsScope(operand),
+                4 => Doing::Sends(operand),
+                5 => Doing::Hands(operand),
+                6 => Doing::Receives(operand),
+                7 => Doing::AwaitsStop,
+                8 => Doing::Selects(operand),
+                _ => Doing::Parked(number(operand)),
+            };
+            out.push(TaskInfo { id: stat_field(words, at), scope: number(stat_field(words, at + 1)), parent: number(stat_field(words, at + 2)), executor: stat_field(words, at + 3), doing, waited: Duration::from_nanos(stat_field(words, at + 6)) });
+            at += os::TASK_WORDS;
+        }
+        out
+    }
+
+    /// The task tree as text: a line for each of `tasks`.
+    pub fn task_tree(&self) -> String {
+        let mut out = String::new();
+        let tasks = self.tasks();
+        for t in tasks.iter() {
+            out.push_str(fmt"{t}\n".as_str());
+        }
+        out
     }
 }

@@ -132,9 +132,10 @@ P41's tests). In stages, each a commit with P41's suite green:
 7. (NUMA nodes' cores, from Linux's sysfs and Windows' `GetLogicalProcessorInformationEx`, and an
    executor made for a node placed on its cores, are built: `crates/rt/src/numa.rs`; tested on
    one node only.) Still: node-local allocator arenas.
-8. (The task tree, `moddil/runtime`'s `Introspect::task_tree`, is built: each task's scope,
-   executor, and what it waits for and how long.) Still: spans for scopes and tasks; deadlock
-   reports from the tree; the tree as values rather than text.
+8. (The task tree, `moddil/runtime`'s `Introspect::tasks`, is built: each task's scope,
+   executor, and what it waits for and how long, as values; a deadlock's trap reports it, with
+   the ring of tasks waiting for each other.) Still: spans for scopes and tasks; a ring through
+   a channel, whose ends' tasks nothing records.
 
 WASM stays single-threaded; Web Workers come later.
 

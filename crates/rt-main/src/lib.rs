@@ -134,11 +134,16 @@ pub extern "C" fn main(_argc: i32, _argv: *const *const u8) -> i32 {
             return code;
         }
     }
-    match moddil_rt::take().trap {
+    let record = moddil_rt::take();
+    match record.trap {
         Some(t) => {
             let (class, at) = tables().trap_text(&t);
             eprintln!("trap: {class}");
             eprintln!("  at {at}");
+            // A deadlock: what each task waits for.
+            for line in record.waits.iter().flat_map(|w| w.lines()) {
+                eprintln!("  {line}");
+            }
         }
         None => eprintln!("trap"),
     }

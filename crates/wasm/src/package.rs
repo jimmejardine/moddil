@@ -135,6 +135,7 @@ export async function run({{ error = (s) => console.error(s), opfs }} = {{}}) {{
   const t = p.trapText();
   error(`trap: ${{t.class || 'trap'}}`);
   if (t.at) error(`  at ${{t.at}}`);
+  for (const w of t.waits) error(`  ${{w}}`);
   return TRAPPED;
 }}
 

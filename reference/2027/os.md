@@ -10,8 +10,8 @@ what `main` is given. Added in M2 slice M2d.
 nanoseconds since 1970-01-01T00:00:00 UTC, **os.clock.1**), TCP connections on the local machine
 (`listen`, `incoming`, `connect`, `arrivals`, `take`, `send`, `close`), signals (`signals`: 1 for
 an interrupt, Ctrl-C or a `stop` line on standard input; 2 for a request to end) and the run's
-task tree as text (`task_tree_len`, `task_tree_copy`: a line for each task not ended, with what it
-waits for). Handles are
+tasks (`task_tree_len`, `task_tree_copy`: `TASK_WORDS` words for each task not ended, saying its
+scope, its executor, what it waits for and how long it has). Handles are
 numbers, and what the OS brings arrives on channels, so `select` waits on it: a listener's
 connections on `incoming`, how many bytes a connection has received on `arrivals`, which `take`
 then copies into a buffer, and once it ends, `arrivals` has no sender. `send` never waits for

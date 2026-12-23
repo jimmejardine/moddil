@@ -613,7 +613,7 @@ fn a_first_frame_larger_than_the_stack_is_a_stack_overflow() {
     ] {
         match run(text) {
             Some(Err(Wasm::NoHost(why))) => eprintln!("skipped: {why}"),
-            Some(Err(Wasm::Trap(class, file, range, _))) => {
+            Some(Err(Wasm::Trap(class, file, range, ..))) => {
                 assert_eq!(class, TrapClass::StackOverflow, "{text}");
                 assert_eq!(
                     (file, range),

@@ -62,6 +62,8 @@ pub(crate) enum Stopped {
         range: TextRange,
         what: String,
         parts: Vec<(TextRange, Option<String>)>,
+        /// For a deadlock: what each task waits for.
+        waits: Option<String>,
     },
     /// An error left it: where, the error as Moddil source, its trace (`err.trace.1`) and the
     /// errors suppressed with it (`err.suppressed.1`).
@@ -92,6 +94,7 @@ impl Stopped {
                     .iter()
                     .map(|(r, v)| (*r, v.as_ref().map(|v| v.render(items))))
                     .collect(),
+                waits: t.waits.map(String::from),
             },
             moddil_interp::Stop::Failed {
                 file,
@@ -117,11 +120,12 @@ impl Stopped {
     pub(crate) fn native(stop: moddil_native::Native) -> Stopped {
         use moddil_native::Native;
         match stop {
-            Native::Trap(class, file, range, parts) => Stopped::Trap {
+            Native::Trap(class, file, range, parts, waits) => Stopped::Trap {
                 file,
                 range,
                 what: class.to_string(),
                 parts,
+                waits,
             },
             Native::Failed(file, range, error, trace, suppressed) => Stopped::Failed {
                 file,
@@ -144,11 +148,12 @@ impl Stopped {
     pub(crate) fn wasm(stop: moddil_wasm::Wasm) -> Stopped {
         use moddil_wasm::Wasm;
         match stop {
-            Wasm::Trap(class, file, range, parts) => Stopped::Trap {
+            Wasm::Trap(class, file, range, parts, waits) => Stopped::Trap {
                 file,
                 range,
                 what: class.to_string(),
                 parts,
+                waits,
             },
             Wasm::Failed(file, range, error, trace, suppressed) => Stopped::Failed {
                 file,
@@ -178,6 +183,7 @@ impl Stopped {
                 range,
                 what,
                 parts,
+                waits,
             } => {
                 let (name, text) = &files[*file as usize];
                 let span = (name.as_str(), range.to_range());
@@ -188,6 +194,9 @@ impl Stopped {
                 // A failed `assert` shows the value of each part of its condition.
                 if !parts.is_empty() {
                     report = report.with_note(parts_note(text, parts));
+                }
+                if let Some(waits) = waits {
+                    report = report.with_note(waits.trim_end());
                 }
                 let _ = report
                     .finish()

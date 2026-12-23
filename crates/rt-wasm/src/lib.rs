@@ -45,22 +45,22 @@ pub unsafe extern "C" fn sites(count: *const u64, sites: *const u32, strings: *c
     });
 }
 
-/// Takes the trap the run recorded, and writes its class and where it is reported
-/// (`file:line:column`), a line apart, at `out` (as much as `cap` bytes): how many bytes that
-/// is. For a built program, which has no compiler to ask.
+/// Takes the trap the run recorded, and writes its class, where it is reported
+/// (`file:line:column`) and, for a deadlock, what each task waits for, a line apart, at `out`
+/// (as much as `cap` bytes): how many bytes that is. For a built program, which has no compiler
+/// to ask.
 ///
 /// # Safety
 ///
 /// `out` has room for `cap` bytes.
 #[unsafe(export_name = "moddil_wasm_trap_text")]
 pub unsafe extern "C" fn trap_text(out: *mut u8, cap: u32) -> u32 {
-    let text = match (moddil_rt::take().trap, TABLES.with(Cell::get)) {
+    let record = moddil_rt::take();
+    let text = match (record.trap, TABLES.with(Cell::get)) {
         (Some(t), Some(tables)) => {
             let (class, at) = tables.trap_text(&t);
-            format!(
-                "{class}
-{at}"
-            )
+            let waits = record.waits.unwrap_or_default();
+            format!("{class}\n{at}\n{waits}")
         }
         _ => String::new(),
     };
@@ -155,6 +155,18 @@ pub unsafe extern "C" fn record(out: *mut u32, cap: u32) -> u32 {
     for (adt, at) in &r.suppressed {
         words.push(*adt);
         words.push(*at as u32);
+    }
+    // A deadlock's waits, as a note is written.
+    match &r.waits {
+        None => words.push(0),
+        Some(n) => {
+            words.push(n.len() as u32 + 1);
+            for chunk in n.as_bytes().chunks(4) {
+                let mut w = [0u8; 4];
+                w[..chunk.len()].copy_from_slice(chunk);
+                words.push(u32::from_le_bytes(w));
+            }
+        }
     }
     let n = words.len().min(cap as usize);
     // SAFETY: as the caller says.

@@ -332,7 +332,7 @@ impl Machine<'_> {
                 Value::Int(n as i64)
             }
             OsOp::TaskTreeLen => {
-                let tree = self.sched.task_tree();
+                let tree = self.sched.task_words();
                 let n = tree.len();
                 self.tree = Some(tree);
                 Value::Int(n as i64)
@@ -340,7 +340,7 @@ impl Machine<'_> {
             OsOp::TaskTreeCopy => {
                 let tree = self.tree.take().unwrap_or_default();
                 if let Value::Ref(p, _) = &values[0] {
-                    self.store_bytes(p, tree.bytes().map(byte).collect());
+                    self.store_bytes(p, tree.into_iter().map(byte).collect());
                 }
                 Value::Unit
             }
@@ -762,7 +762,22 @@ impl Machine<'_> {
     /// ready, the run is deadlocked: every task waits.
     pub(super) fn switch_next(&mut self) -> Option<Stop> {
         let Some(t) = self.sched.next_ready() else {
-            let trap = self.trap(TrapClass::Deadlock, None, Vec::new());
+            // Where the running task waits; one that has ended is nowhere, and the deadlock is
+            // reported at the start of the first file, as native code reports it.
+            let mut trap = if self.stack.depth() == 0 {
+                Trap {
+                    class: TrapClass::Deadlock,
+                    file: 0,
+                    range: TextRange::default(),
+                    parts: Vec::new(),
+                    reason: None,
+                    at: None,
+                    waits: None,
+                }
+            } else {
+                self.trap(TrapClass::Deadlock, None, Vec::new())
+            };
+            trap.waits = Some(self.sched.deadlock_report().into());
             return Some(Stop::Trap(trap));
         };
         self.stack.switch(t);

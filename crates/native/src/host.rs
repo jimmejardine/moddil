@@ -18,7 +18,7 @@ pub(crate) fn trap_text(t: &moddil_rt::Trapped, which: u32) -> String {
         return String::new();
     };
     match crate::backend::reported(h.sites, t) {
-        crate::Native::Trap(class, file, range, _) => {
+        crate::Native::Trap(class, file, range, ..) => {
             if which == 0 {
                 class.to_string()
             } else {

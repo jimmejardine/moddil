@@ -36,7 +36,9 @@ suspends: at a `join` of a task that has not ended, at a scope's end while its t
 at a channel's `send` or `recv` that must wait, at a `select` or `stop_requested()` with nothing
 ready, or at `yield_now()`, which needs `suspend` and lets the ready tasks run first. Then the task
 at the front of the queue runs; with none ready, every task waits for another, and the program
-traps (a deadlock). So a program's tasks run in the same order every time, under the
+traps (a deadlock): the trap's report says what each task waits for, and names the tasks waiting
+for each other in a ring, if some do (each joining the next, waiting for its scope's tasks, or
+parked at a sync cell it holds). So a program's tasks run in the same order every time, under the
 deterministic runtime with seed 0 (**task.runtime.1**); tasks running in parallel come with the
 parallel runtime.
 

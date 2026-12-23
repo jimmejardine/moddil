@@ -1,5 +1,5 @@
 use runtime::cpus::{Cpus, Priority, affine, blocking, pinned, pool};
-use runtime::root::Introspect;
+use runtime::root::{Doing, Introspect};
 
 test "a task runs on the default executor unless placed" {
     Executor::current()  // => Executor { id: 0 }
@@ -57,5 +57,27 @@ test "the task tree says what each task waits for" {
         tree.contains("(in scope 0 of task 0, executor 0): runs")  // => true (in parallel, also false)
         ;
         tx.send(1) ?! "the receiver is here";
+    });
+}
+
+test "the tasks are values: each one's scope, and what it waits for" {
+    let look = Introspect::simulated();
+    let (tx, rx) = channel::<int>(0);
+    scope(|s| {
+        let waiter = s.spawn(|| rx.recv());
+        let joiner = s.spawn(|| waiter.join());
+        yield_now();
+        let tasks = look.tasks();
+        tasks.len()  // => 4
+        ;
+        (tasks[0].id, tasks[0].scope, tasks[0].doing == Doing::EndsScope(0))  // => (0, None, true)
+        ;
+        (tasks[2].scope, tasks[2].parent, tasks[2].executor)  // => (Some(0), Some(0), 0)
+        ;
+        tasks[3].doing == Doing::Joins(tasks[2].id)  // => true (in parallel, also false)
+        ;
+        tx.send(1) ?! "the receiver is here";
+        joiner.join()  // => Some(1)
+        ;
     });
 }
