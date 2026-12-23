@@ -164,18 +164,15 @@ by name. A cross build needs:
 - not run: the AArch64 baselines (ARMv8.0; `apple-m1` on macOS).
 
 **P116. Instance MIR** (`crates/mir`, then `crates/native`, `crates/interp`, `crates/gpu`; XL, in
-three steps, each with the conformance suite's results unchanged: the collector, the calls and
-the intrinsics; then drop elaboration; then the rest). A query gives a program's
-instances, each a body with concrete types, which every runner lowers or runs:
-- one collector of instances from roots, in a fixed order, in place of the lowering's queue
-  (`lower/declare.rs`), the interpreter's (`instances.rs`), the GPU's and `reach.rs`, and of
-  their three `concrete()`; each instance has a symbol name (its mod, item and type arguments;
-  functions are anonymous today), which debug info, profiles and LTO need; P111 comes with it;
-- each call resolved once (a direct instance, a `dyn` slot, a closure, an error set's member, a
-  `fn` pointer, C, an intrinsic, a built-in copy), in place of the ladders in
-  `lower/body/call.rs` and `interp/src/calls.rs`;
-- every intrinsic in an enum (`runtime_op.rs` has the OS's, the GPU's and the tasks'; the rest
-  are matched by name, about 130 arms in the lowering);
+two steps more, each with the conformance suite's results unchanged: drop elaboration; then the
+rest). The collector (`moddil_mir::collect`), a call's resolution (`Mono`, `Call`) and the
+intrinsics' enum are built. A query gives a program's instances, each a body with concrete
+types, which every runner lowers or runs:
+- the lowering taking the collected list (it finds instances as it lowers, since drop glue,
+  vtables, trampolines and the prelude's helpers are reached while lowering; the GPU backend
+  keeps its own walk, whose key has a slice's capacity); symbol names for glue, thunks,
+  trampolines and C wrappers; the prelude's helpers a backend finds by name (`__free_by`,
+  `__alloc_by`, `__rc_claim`, `String::as_str`, `Pixel::word`, `WideInt`) by a key;
 - drop elaboration (`mir.md`): drop flags as locals and drop glue as bodies, in place of
   `lower/body/drop.rs` and the interpreter's `Value::Empty`;
 - `select` as a terminator with its arms, and a body's error set on the body: the lowering
@@ -369,11 +366,6 @@ s), so the test of `os.net.2` has it take 64 KiB only
 (`a_peer_writing_faster_than_a_program_reads_is_slowed_everywhere`). Give the prelude the
 operation (a `Vec` of `n` copies of a value, a `Vec` from a slice, as one copy on every
 backend), use it in `net`, and have the test take it all on the interpreter too.
-
-**P111. Which C a program reaches, by type** (`crates/mir`; M). `reached_c` counts every impl of a
-trait method a program calls (`ffi.native.1`), so a call of `Stream::read` on a `Conn` reaches
-`TlsConn`'s, and every program calling `http::post` builds aws-lc. Counting only the impls of
-the types the program makes would leave out the C it cannot call.
 
 **P76. The lockfile, further** (`crates/project`, `crates/moddil`; M): `moddil.lock` records each
 mod's capabilities, C code and tree hash, and `moddil audit` flags a new capability or C code
