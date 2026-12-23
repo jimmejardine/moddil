@@ -6,7 +6,6 @@ use moddil_mir::{AtomicOp, GpuOp, Operand, OsOp, PtrOp, TrapClass};
 use moddil_rt::RtFn;
 use moddil_sema::{Src, Ty};
 
-use super::call::Run;
 use super::{Lower, PlaceRef, Val};
 use crate::backend::Target;
 use crate::lower::abi::clif_type;
@@ -86,13 +85,9 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     let Val::Mem(w) = self.operand(&args[0])? else {
                         return Err("a `dyn` pointer not in memory".to_string());
                     };
-                    let wb = self.wb();
                     let p = self.load_word(w, 0);
-                    let vt = self.load_word(w, wb);
-                    let glue = self.load_word(vt, wb);
-                    let params = vec![Ty::reference(true, Ty::Unit)];
-                    let span = self.span;
-                    self.emit_call(Run::Indirect(glue, params, Ty::Unit), vec![p], None, span)?;
+                    let vt = self.load_word(w, self.wb());
+                    self.drop_dyn(p, vt)?;
                 } else {
                     let p = self.value(&args[0])?;
                     self.drop_value(p, &t)?;

@@ -104,12 +104,13 @@ pub(crate) struct Compiler<'db, M: Target> {
     layouts: Layouts<'db>,
     pub(crate) module: M,
     rt: Rt,
-    /// The instances declared, in the order first named, each with its symbol's name.
+    /// The functions with a MIR body declared (instances, and types' drop glue), in the order
+    /// first named, each with its symbol's name.
     instances: Instances,
-    /// Each instance declared, by its index in `instances`: its id, and its parameters' and
-    /// result's types.
+    /// Each of them, by its index in `instances`: its id, and its parameters' and result's
+    /// types.
     fns: Vec<(FuncId, Vec<Ty>, Ty)>,
-    /// The instances declared and not yet compiled.
+    /// Those declared and not yet compiled.
     queue: Vec<usize>,
     pub(crate) sites: Vec<Site>,
     /// Each text constant's data.
@@ -117,10 +118,6 @@ pub(crate) struct Compiler<'db, M: Target> {
     /// Each vtable: for a type and a trait (with its arguments).
     vtables: HashMap<(Ty, TraitRef), DataId>,
     pub(crate) dyn_types: Vec<Ty>,
-    /// Each type's drop glue: `fn(*mut T) -> i8`.
-    glues: HashMap<Ty, FuncId>,
-    /// The drop glue declared and not yet compiled.
-    glue_queue: Vec<Ty>,
     /// Each type's rebias glue (`rc.task.2`): `fn(*mut T)`.
     rebias_glues: HashMap<Ty, FuncId>,
     /// The rebias glue declared and not yet compiled.

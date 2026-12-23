@@ -245,19 +245,7 @@ pub(crate) fn compile_library(
         let (id, params, ret) = c.declare_fn(f, &[])?;
         targets.push((f, id, params, ret));
     }
-    loop {
-        if let Some(i) = c.queue.pop() {
-            let inst = c.instances.instance(i).clone();
-            let (id, params, ret) = c.fns[i].clone();
-            c.body_of(inst.item, &inst.targs, id, &params, &ret)?;
-        } else if let Some(ty) = c.glue_queue.pop() {
-            c.glue_body(&ty)?;
-        } else if let Some(ty) = c.rebias_queue.pop() {
-            c.rebias_body(&ty)?;
-        } else {
-            break;
-        }
-    }
+    c.compile_queued()?;
     for (f, id, params, ret) in targets {
         c.export_wrapper(f, id, &params, &ret)?;
     }

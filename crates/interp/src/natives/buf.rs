@@ -43,6 +43,9 @@ impl Natives<'_> {
                 };
                 Value::Int(if op == BufOp::Len { n } else { cap } as i64)
             }
+            // Drop glue's, which gives a compiled `Buf`'s storage back: the interpreter walks
+            // a value to drop it, and frees a `Buf`'s storage there.
+            BufOp::Free => unreachable!("`Buf::__free`, which only drop glue calls"),
             BufOp::AsSlice => Value::Ref(pointer(&args[0]), false),
             BufOp::AsMutSlice => Value::Ref(pointer(&args[0]), true),
             BufOp::SetCapacity
@@ -107,6 +110,7 @@ impl Natives<'_> {
             | BufOp::IntoArray
             | BufOp::Len
             | BufOp::Capacity
+            | BufOp::Free
             | BufOp::AsSlice
             | BufOp::AsMutSlice => unreachable!("`Buf::{}` changes no buffer", op.name()),
         })

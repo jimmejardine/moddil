@@ -46,6 +46,10 @@ impl<T> Buf<T> {
     // Its elements as an array, for the prelude's own use: it holds exactly `N` of them.
     #[intrinsic]
     fn into_array<const N: int>(self) -> [T; N];
+    // Gives its storage back to the allocator it came from (`alloc.keep.1`), for its drop glue:
+    // its elements are dropped already, and it is not used again.
+    #[intrinsic]
+    fn __free(&mut self);
 }
 
 // `Vec<T>`: a growable array, written over `Buf`.

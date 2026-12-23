@@ -51,6 +51,7 @@ ops! {
 ops! {
     /// A method of `Buf` (`text.string.inline.1`'s storage).
     BufOp {
+        Free = "__free",
         AsMutSlice = "as_mut_slice",
         AsSlice = "as_slice",
         Capacity = "capacity",

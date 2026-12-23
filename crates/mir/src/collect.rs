@@ -1,61 +1,63 @@
-//! The instances a program reaches, for a target: from its roots, through what each body's
-//! calls ([`Mono::call`]), closures, consts, function pointers, `dyn` conversions (the vtable's
-//! slots, [`Mono::slots`]), errors and drops (the destructors, [`Mono::destructor`]) run.
+//! The code a program reaches, for a target ([`Code`]): from its roots, through what each
+//! body's calls ([`Mono::call`]), closures, consts, function pointers, `dyn` conversions (the
+//! vtable's slots, [`Mono::slots`]), errors and drops run. A drop reaches the type's drop glue
+//! ([`Code::Drop`]), whose body ([`Mono::drop_glue`]) is walked like any other: its
+//! destructor's call, and the drops of its parts.
 //!
 //! [`Instances`] is the set, in the order its members were first reached, each with the name
-//! of its symbol; [`collect`] fills one, with the C functions and the drop glue the program
-//! reaches. A back end that still finds what it compiles as it lowers keeps an [`Instances`]
-//! of its own, so its functions have the same names.
+//! of its symbol; [`collect`] fills one, with the C functions the program reaches. A back end
+//! that still finds what it compiles as it lowers keeps an [`Instances`] of its own, so its
+//! functions have the same names.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 use moddil_sema::{Container, Db, Item, ItemTree, Lang, PRELUDE_MOD, Program, Solver, Ty};
 
-use crate::instance::{Call, FnKind, Instance, Mono, Slot};
+use crate::instance::{Call, Code, FnKind, Instance, Mono, Slot};
 use crate::intrinsic::{Intrinsic, PtrOp};
 use crate::{AggregateKind, Body, Operand, Rvalue, Statement, Terminator};
 
-/// A set of instances, in the order they were first reached: each has an index and the name
-/// of its symbol, which no other has.
+/// A set of functions to compile (instances, and the glue made for types), in the order they
+/// were first reached: each has an index and the name of its symbol, which no other has.
 #[derive(Default)]
 pub struct Instances {
-    list: Vec<(Instance, String)>,
-    index: HashMap<Instance, usize>,
+    list: Vec<(Code, String)>,
+    index: HashMap<Code, usize>,
     taken: HashSet<String>,
 }
 
 impl Instances {
-    /// `instance`'s index, and whether this reached it for the first time.
-    pub fn reach(&mut self, items: &ItemTree, instance: &Instance) -> (usize, bool) {
-        if let Some(&i) = self.index.get(instance) {
+    /// `code`'s index, and whether this reached it for the first time.
+    pub fn reach(&mut self, items: &ItemTree, code: &Code) -> (usize, bool) {
+        if let Some(&i) = self.index.get(code) {
             return (i, false);
         }
-        let mut name = symbol(items, instance);
+        let mut name = symbol(items, code);
         // Two items a symbol's letters cannot tell apart (two impls for types shown alike).
         let mut n = 1;
         while self.taken.contains(&name) {
             n += 1;
-            name = format!("{}.{n}", symbol(items, instance));
+            name = format!("{}.{n}", symbol(items, code));
         }
         self.taken.insert(name.clone());
         let i = self.list.len();
-        self.list.push((instance.clone(), name));
-        self.index.insert(instance.clone(), i);
+        self.list.push((code.clone(), name));
+        self.index.insert(code.clone(), i);
         (i, true)
     }
 
-    /// `instance`'s index, if it was reached.
-    pub fn index_of(&self, instance: &Instance) -> Option<usize> {
-        self.index.get(instance).copied()
+    /// `code`'s index, if it was reached.
+    pub fn index_of(&self, code: &Code) -> Option<usize> {
+        self.index.get(code).copied()
     }
 
-    /// The instance at index `i`.
-    pub fn instance(&self, i: usize) -> &Instance {
+    /// The function at index `i`.
+    pub fn code(&self, i: usize) -> &Code {
         &self.list[i].0
     }
 
-    /// The name of the symbol of the instance at index `i`.
+    /// The name of the symbol of the function at index `i`.
     pub fn symbol(&self, i: usize) -> &str {
         &self.list[i].1
     }
@@ -70,19 +72,32 @@ impl Instances {
         self.list.is_empty()
     }
 
-    /// Each instance with its symbol's name, in the order reached.
-    pub fn iter(&self) -> impl Iterator<Item = (&Instance, &str)> {
+    /// Each function with its symbol's name, in the order reached.
+    pub fn iter(&self) -> impl Iterator<Item = (&Code, &str)> {
         self.list.iter().map(|(i, n)| (i, n.as_str()))
+    }
+
+    /// Each instance of an item among them with its symbol's name, in the order reached.
+    pub fn items(&self) -> impl Iterator<Item = (&Instance, &str)> {
+        self.iter().filter_map(|(code, name)| match code {
+            Code::Item(i) => Some((i, name)),
+            Code::Drop(_) => None,
+        })
     }
 }
 
-/// The name of `instance`'s symbol: `_M`, its mod, its module's path, the type or trait it is
-/// a method of, its name, and its type arguments, in the letters every object format and
-/// linker takes (`A`-`Z`, `a`-`z`, digits, `_`, `.`, `$`). What those letters cannot say (a
-/// type argument's punctuation, which closure of a body) is told apart by a hash of the whole,
-/// which is the same in every build: the name depends on the instance alone, not on what else
-/// the program holds or on the order it is compiled in.
-pub fn symbol(items: &ItemTree, instance: &Instance) -> String {
+/// The name of `code`'s symbol, in the letters every object format and linker takes (`A`-`Z`,
+/// `a`-`z`, digits, `_`, `.`, `$`). An instance's is `_M`, its mod, its module's path, the
+/// type or trait it is a method of, its name, and its type arguments; a type's drop glue's is
+/// `_M$drop.` and the type. What those letters cannot say (a type argument's punctuation,
+/// which closure of a body) is told apart by a hash of the whole, which is the same in every
+/// build: the name depends on the function alone, not on what else the program holds or on
+/// the order it is compiled in.
+pub fn symbol(items: &ItemTree, code: &Code) -> String {
+    let instance = match code {
+        Code::Item(instance) => instance,
+        Code::Drop(ty) => return of_type("drop", ty),
+    };
     let mut out = String::from("_M");
     let mut exact = String::new();
     let module = match instance.item.owner() {
@@ -145,14 +160,27 @@ pub fn symbol(items: &ItemTree, instance: &Instance) -> String {
         }
     }
     if !exact.is_empty() {
-        // FNV-1a, which is the same on every machine and in every build.
-        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-        for b in exact.bytes() {
-            h = (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
-        }
-        let _ = write!(out, "${h:016x}");
+        let _ = write!(out, "${:016x}", hash(&exact));
     }
     out
+}
+
+/// The name of the symbol of the function of kind `what` (no mod's name: it follows a `$`)
+/// the compiler makes for type `ty`.
+fn of_type(what: &str, ty: &Ty) -> String {
+    let mut out = format!("_M${what}.");
+    plain(&ty.to_string(), &mut out);
+    let _ = write!(out, "${:016x}", hash(&format!("{ty:?}")));
+    out
+}
+
+/// FNV-1a of `text`, which is the same on every machine and in every build.
+fn hash(text: &str) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in text.bytes() {
+        h = (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
 }
 
 /// `text` in a symbol's letters: each run of the others is one `_`.
@@ -173,15 +201,12 @@ fn plain(text: &str, out: &mut String) {
 
 /// What a program reaches from its roots, for a target.
 pub struct Reached {
-    /// Each instance with a body: a function, test or closure with its type arguments, in the
-    /// order first reached (the roots first, then what each in turn reaches, in its body's
-    /// order).
+    /// Each function to compile: a function, test or closure with its type arguments, or the
+    /// drop glue of a type whose values it drops, in the order first reached (the roots first,
+    /// then what each in turn reaches, in its body's order).
     pub instances: Instances,
     /// The C functions it may call, in the order first reached.
     pub foreign: Vec<u32>,
-    /// The types whose values it drops (those that need dropping), in the order first reached:
-    /// each needs drop glue.
-    pub glue: Vec<Ty>,
 }
 
 /// The entry points of `program`: its `main`, its root mod's tests, and its root mod's exports
@@ -207,31 +232,36 @@ pub fn roots(db: &dyn Db, program: Program) -> Vec<Instance> {
 }
 
 /// What `mono`'s program reaches from `roots`. `None` if it reaches more than `cap` instances
-/// (a program whose instances have no end: `f::<T>` calling `f::<Box<T>>`).
+/// of its items (a program whose instances have no end: `f::<T>` calling `f::<Box<T>>`).
 pub fn collect(mono: &Mono<'_>, roots: &[Instance], cap: usize) -> Option<Reached> {
     let mut c = Collector {
         mono,
         out: Reached {
             instances: Instances::default(),
             foreign: Vec::new(),
-            glue: Vec::new(),
         },
         foreign: HashSet::new(),
-        dropped: HashSet::new(),
         vtables: HashSet::new(),
     };
     for r in roots {
         c.instance(r);
     }
-    let mut next = 0;
+    let (mut next, mut walked) = (0, 0);
     while next < c.out.instances.len() {
-        if next >= cap {
-            return None;
-        }
-        let instance = c.out.instances.instance(next).clone();
+        let code = c.out.instances.code(next).clone();
         next += 1;
-        if let Some(body) = mono.body(instance.item) {
-            c.body(body, &instance.targs);
+        match code {
+            Code::Item(instance) => {
+                if walked >= cap {
+                    return None;
+                }
+                walked += 1;
+                if let Some(body) = mono.body(instance.item) {
+                    c.body(body, &instance.targs);
+                }
+            }
+            // Its glue's body, like any other: the destructor it calls, the parts it drops.
+            Code::Drop(ty) => c.body(&mono.drop_glue(&ty), &[]),
         }
     }
     Some(c.out)
@@ -277,15 +307,15 @@ struct Collector<'a, 'db> {
     mono: &'a Mono<'db>,
     out: Reached,
     foreign: HashSet<u32>,
-    /// The types whose drop was walked.
-    dropped: HashSet<Ty>,
     /// The vtables walked: a type's, for a trait.
     vtables: HashSet<(Ty, u32, Vec<Ty>)>,
 }
 
 impl Collector<'_, '_> {
     fn instance(&mut self, instance: &Instance) {
-        self.out.instances.reach(self.mono.items(), instance);
+        self.out
+            .instances
+            .reach(self.mono.items(), &Code::Item(instance.clone()));
     }
 
     fn c(&mut self, f: u32) {
@@ -439,57 +469,15 @@ impl Collector<'_, '_> {
         }
     }
 
-    /// What dropping a value of `ty` runs: its destructor, then its parts'.
+    /// A value of `ty` dropped: its type's drop glue, if it needs any. A `dyn` value is
+    /// dropped by its vtable's glue, reached where it was made one.
     fn drop(&mut self, ty: &Ty) {
-        let items = self.mono.items();
-        if !Solver::new(items, &[]).needs_drop(ty) || !self.dropped.insert(ty.clone()) {
+        if matches!(ty, Ty::Dyn(..)) || !self.mono.needs_drop(ty) {
             return;
         }
-        self.out.glue.push(ty.clone());
-        if let Some((f, targs)) = self.mono.destructor(ty) {
-            match self.mono.kind(f) {
-                FnKind::Body(_) => self.instance(&Instance::new(Item::Fn(f), targs)),
-                // A handle's, which the scheduler drops: a channel's values with it.
-                FnKind::Intrinsic(_) => {
-                    for t in ty.args() {
-                        self.drop(t);
-                    }
-                }
-                FnKind::Foreign => self.c(f),
-                FnKind::Stub => {}
-            }
-        }
-        match ty {
-            Ty::Adt(a, ..) => {
-                let variants = items.adts[*a as usize].variants.len().max(1);
-                for v in 0..variants {
-                    for t in items.field_types(ty, v as u32) {
-                        let t = self.mono.concrete(&t, &[]);
-                        self.drop(&t);
-                    }
-                }
-            }
-            Ty::Tuple(ts) | Ty::Errors(ts) => {
-                for t in ts.iter() {
-                    self.drop(t);
-                }
-            }
-            Ty::Array(t, _) | Ty::Slice(t) | Ty::Quantity(t, _) | Ty::Buf(t) => self.drop(t),
-            Ty::Refined(..) => self.drop(&items.base(ty)),
-            Ty::Closure(c) => {
-                for t in c.captures.iter() {
-                    self.drop(t);
-                }
-            }
-            // An anonymous impl's value is its methods' closures' captures.
-            Ty::Anon(a) => {
-                for (_, t) in a.methods.iter() {
-                    self.drop(t);
-                }
-            }
-            // A `dyn` value is dropped by its vtable's glue, reached where it was made one.
-            _ => {}
-        }
+        self.out
+            .instances
+            .reach(self.mono.items(), &Code::Drop(ty.clone()));
     }
 }
 

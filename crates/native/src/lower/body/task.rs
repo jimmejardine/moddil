@@ -269,12 +269,12 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     }
 
     /// A destructor the scheduler runs: of a `Task` (given up without a `join`), a `Sender` or
-    /// a `Receiver`, at `addr`.
+    /// a `Receiver`, at `addr`, whose type has the arguments `targs`.
     pub(super) fn native_drop(
         &mut self,
         handle: Handle,
         addr: ir::Value,
-        ty: &Ty,
+        targs: &[Ty],
     ) -> Result<(), String> {
         let id = self
             .b
@@ -290,8 +290,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             }
             // What the channel holds is dropped (`task.channel.2`).
             Handle::Receiver => {
-                let t = ty
-                    .args()
+                let t = targs
                     .first()
                     .cloned()
                     .ok_or("a receiver without its type")?;

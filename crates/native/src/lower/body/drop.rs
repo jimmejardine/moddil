@@ -1,84 +1,22 @@
 //! Drops: a `Drop` of a place, which the MIR says holds a value (`moddil_mir`'s drop
-//! elaboration), and drop glue (a type's `Drop` impl, then its fields).
+//! elaboration). What it runs is the type's drop glue, a body of `moddil-mir`'s compiled like
+//! any other ([`Compiler::glue`]); a `dyn` value's is the one in its vtable. And a `Buf`'s
+//! storage freed, which glue ends with.
 
-use cranelift_codegen::ir::condcodes::IntCC;
-use cranelift_codegen::ir::{self, InstBuilder, types};
-use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
-use cranelift_module::FuncId;
-use moddil_mir::{Body, FnKind, Intrinsic, LocalDecl, Place};
-use moddil_sema::{Solver, Src, Ty};
+use cranelift_codegen::ir::{self, InstBuilder};
+use moddil_mir::Place;
+use moddil_sema::Ty;
 
 use super::buf::Heap;
 use super::call::Run;
-use super::{Loc, Lower, PlaceRef};
-use crate::backend::{Returns, Target};
-use crate::lower::abi::entry_block;
-use crate::lower::{Compiler, ERROR_VALUE};
-use moddil_layout::Shape;
-
-impl<M: Target> Compiler<'_, M> {
-    /// `ty`'s drop glue, `fn(*mut T) -> i8`: declared (and queued) the first time it is needed.
-    pub(in crate::lower) fn glue(&mut self, ty: &Ty) -> Result<FuncId, String> {
-        if let Some(f) = self.glues.get(ty) {
-            return Ok(*f);
-        }
-        let id = self.declare_item("drop", &[Ty::reference(true, Ty::Unit)], &Ty::Unit, false)?;
-        self.glues.insert(ty.clone(), id);
-        self.glue_queue.push(ty.clone());
-        Ok(id)
-    }
-
-    /// Compiles `ty`'s drop glue.
-    pub(in crate::lower) fn glue_body(&mut self, ty: &Ty) -> Result<(), String> {
-        let id = self.glues[ty];
-        let body = Body {
-            name: format!("drop of `{ty}`"),
-            src: Src::Prelude,
-            track_caller: false,
-            locals: vec![
-                LocalDecl {
-                    ty: Ty::Unit,
-                    name: None,
-                },
-                LocalDecl {
-                    ty: Ty::reference(true, Ty::Unit),
-                    name: None,
-                },
-            ],
-            arg_count: 1,
-            blocks: Vec::new(),
-            strs: Vec::new(),
-            targets: Vec::new(),
-            cleanups: Vec::new(),
-            cleanup_locals: 0..0,
-            late: Vec::new(),
-            escape: None,
-            flags: Vec::new(),
-        };
-        let params = [Ty::reference(true, Ty::Unit)];
-        let mut ctx = self.module.make_context();
-        ctx.func.signature = self.signature(&params, &Ty::Unit, false)?;
-        let mut fctx = FunctionBuilderContext::new();
-        let b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
-        let mut lw = Lower::new(self, &body, &[], b, false, false);
-        let params = entry_block(&mut lw.b);
-        lw.err_ptr = Some(params[1]);
-        lw.drop_own(params[0], ty)?;
-        lw.return_status(0)?;
-        lw.b.seal_all_blocks();
-        let config = lw.c.module.target_config();
-        lw.b.finalize(config);
-        self.define(id, &mut ctx, Returns::Status)?;
-        self.module.clear_context(&mut ctx);
-        Ok(())
-    }
-}
+use super::{Loc, Lower};
+use crate::backend::Target;
 
 impl<M: Target> Lower<'_, '_, '_, M> {
     // ----- drops -----------------------------------------------------------------------------
 
     pub(super) fn needs_drop(&self, ty: &Ty) -> bool {
-        Solver::new(self.c.items, &[]).needs_drop(ty)
+        self.c.mono.needs_drop(ty)
     }
 
     /// After `place` is assigned. A `Simd` in vector variables written through its slot is
@@ -95,18 +33,20 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     }
 
     /// A `Drop` of `place`, which holds a value (the body's drops are elaborated, for this
-    /// instance's types): its glue, or only its fields' if `glue_only`.
-    pub(super) fn drop_place(&mut self, place: &Place, glue_only: bool) -> Result<(), String> {
+    /// instance's types): a call of its type's drop glue, or of the glue in its vtable for a
+    /// `dyn` value.
+    pub(super) fn drop_place(&mut self, place: &Place) -> Result<(), String> {
         let r = self.place(place)?;
         if !self.needs_drop(&r.ty) {
             return Ok(());
         }
-        let a = self.addr_or_dangling(&r)?;
-        if glue_only {
-            self.glue_fields(a, &r.ty)
-        } else {
-            self.drop_value(a, &r.ty)
+        if let Ty::Dyn(..) = r.ty {
+            let vt = r.meta.ok_or("a `dyn` place without its vtable")?;
+            let at = self.addr_of(&r)?;
+            return self.drop_dyn(at, vt);
         }
+        let a = self.addr_or_dangling(&r)?;
+        self.drop_value(a, &r.ty)
     }
 
     /// Drops the value of type `ty` at `addr`: calls its drop glue.
@@ -119,129 +59,18 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         self.emit_call(Run::Direct(f, Ty::Unit), vec![addr], None, span)
     }
 
-    /// A type's drop glue, at `addr`: its `Drop` impl if it has one (which then drops the
-    /// fields), or else its fields'.
-    fn drop_own(&mut self, addr: ir::Value, ty: &Ty) -> Result<(), String> {
-        if let Some((f, targs)) = self.c.mono.destructor(ty) {
-            match self.c.mono.kind(f) {
-                FnKind::Intrinsic(Intrinsic::DropHandle(handle)) => {
-                    return self.native_drop(handle, addr, ty);
-                }
-                FnKind::Intrinsic(which) => {
-                    return Err(format!("the built-in destructor `{}`", which.name()));
-                }
-                FnKind::Body(_) | FnKind::Foreign | FnKind::Stub => {}
-            }
-            let (id, params, ret) = self.c.declare_fn(f, &targs)?;
-            let at = PlaceRef::at(addr, ty.clone());
-            let v = self.read(&at)?;
-            let vals = self.pass_value(v, &params[0])?;
-            let span = self.span;
-            return self.emit_call(Run::Direct(id, ret), vals, None, span);
-        }
-        self.glue_fields(addr, ty)
-    }
-
-    /// Drops the fields of the value of type `ty` at `addr`: last to first (a variant's, for an
-    /// enum), an array's and a `Buf`'s elements first to last, and then a `Buf`'s memory.
-    fn glue_fields(&mut self, addr: ir::Value, ty: &Ty) -> Result<(), String> {
-        let l = self.layout(ty)?;
-        match &l.shape {
-            Shape::Fields(fs) => {
-                for (off, t) in fs.iter().rev() {
-                    let a = self.offset(addr, *off);
-                    self.drop_value(a, t)?;
-                }
-            }
-            Shape::Enum { variants, .. } => {
-                let at = PlaceRef::at(addr, ty.clone());
-                let d = self.discriminant(&at)?;
-                let join = self.b.create_block();
-                for (v, fs) in variants.iter().enumerate() {
-                    if !fs.iter().any(|(_, t)| self.needs_drop(t)) {
-                        continue;
-                    }
-                    let yes = self.b.create_block();
-                    let no = self.b.create_block();
-                    let is = self.b.ins().icmp_imm_s(IntCC::Equal, d, v as i64);
-                    self.b.ins().brif(is, yes, &[], no, &[]);
-                    self.b.switch_to_block(yes);
-                    for (off, t) in fs.iter().rev() {
-                        let a = self.offset(addr, *off);
-                        self.drop_value(a, t)?;
-                    }
-                    self.b.ins().jump(join, &[]);
-                    self.b.switch_to_block(no);
-                }
-                self.b.ins().jump(join, &[]);
-                self.b.switch_to_block(join);
-            }
-            Shape::Array { elem, stride, len } => {
-                let (elem, stride, len) = (elem.clone(), *stride, *len);
-                let n = self.b.ins().iconst(types::I64, i64::from(len));
-                self.each(addr, n, stride, &elem)?;
-            }
-            Shape::Buf(elem) => {
-                let elem = elem.clone();
-                let w = self.wb();
-                let p = self.load_word(addr, 0);
-                let n = self.load_len(addr, w);
-                let cap = self.load_len(addr, 2 * w);
-                if matches!(elem, Ty::Dyn(..)) {
-                    // A `Box<dyn Trait>`'s: its value is dropped by its vtable's glue.
-                    let vt = self.load_word(addr, 3 * w);
-                    let has = self.b.ins().icmp_imm_s(IntCC::NotEqual, n, 0);
-                    let yes = self.b.create_block();
-                    let join = self.b.create_block();
-                    self.b.ins().brif(has, yes, &[], join, &[]);
-                    self.b.switch_to_block(yes);
-                    let glue = self.load_word(vt, w);
-                    let params = vec![Ty::reference(true, Ty::Unit)];
-                    let span = self.span;
-                    self.emit_call(Run::Indirect(glue, params, Ty::Unit), vec![p], None, span)?;
-                    self.b.ins().jump(join, &[]);
-                    self.b.switch_to_block(join);
-                    self.free_dyn(p, vt, Some(cap))?;
-                } else {
-                    let e = self.layout(&elem)?;
-                    let stride = e.size.div_ceil(e.align) * e.align;
-                    self.each(p, n, stride, &elem)?;
-                    let bytes = self.b.ins().imul_imm_s(cap, i64::from(stride));
-                    let align = self.b.ins().iconst(types::I64, i64::from(e.align));
-                    self.heap(Heap::Free, &[p, bytes, align])?;
-                }
-            }
-            // An error set: the member it holds, by its id.
-            Shape::Errors(ms) => {
-                let ms = ms.clone();
-                let id = self
-                    .b
-                    .ins()
-                    .load(types::I64, ir::MemFlagsData::trusted(), addr, 0);
-                let join = self.b.create_block();
-                for m in &ms {
-                    let Some(n) = m.adt() else { continue };
-                    if !self.needs_drop(m) {
-                        continue;
-                    }
-                    let yes = self.b.create_block();
-                    let no = self.b.create_block();
-                    let is = self.b.ins().icmp_imm_s(IntCC::Equal, id, i64::from(n));
-                    self.b.ins().brif(is, yes, &[], no, &[]);
-                    self.b.switch_to_block(yes);
-                    let at = self.offset(addr, ERROR_VALUE);
-                    self.drop_value(at, m)?;
-                    self.b.ins().jump(join, &[]);
-                    self.b.switch_to_block(no);
-                }
-                self.b.ins().jump(join, &[]);
-                self.b.switch_to_block(join);
-            }
-            Shape::Scalar(_) | Shape::Empty | Shape::Wide => {}
-            // Dropped field by field only through its owner (`Rc`'s `drop_in_place`).
-            Shape::Tail(_) => return Err(format!("dropping a `{ty}` as a whole")),
-        }
-        Ok(())
+    /// Drops the `dyn` value at `addr` whose vtable is `vt`: calls the drop glue of the type
+    /// it holds, the vtable's second word.
+    pub(super) fn drop_dyn(&mut self, addr: ir::Value, vt: ir::Value) -> Result<(), String> {
+        let glue = self.load_word(vt, self.wb());
+        let params = vec![Ty::reference(true, Ty::Unit)];
+        let span = self.span;
+        self.emit_call(
+            Run::Indirect(glue, params, Ty::Unit),
+            vec![addr],
+            None,
+            span,
+        )
     }
 
     /// Frees the memory of a `Buf<dyn Trait>` (of `cap` values, or one) at `p`, by its vtable's
@@ -260,38 +89,6 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             None => size,
         };
         self.heap(Heap::Free, &[p, bytes, align])?;
-        Ok(())
-    }
-
-    /// Drops each of the `n` values of type `elem` from `base`, `stride` apart, first to last.
-    fn each(
-        &mut self,
-        base: ir::Value,
-        n: ir::Value,
-        stride: u32,
-        elem: &Ty,
-    ) -> Result<(), String> {
-        if !self.needs_drop(elem) {
-            return Ok(());
-        }
-        let head = self.b.create_block();
-        let body = self.b.create_block();
-        let done = self.b.create_block();
-        self.b.append_block_param(head, types::I64);
-        let zero = self.b.ins().iconst(types::I64, 0);
-        self.b.ins().jump(head, &[ir::BlockArg::Value(zero)]);
-        self.b.switch_to_block(head);
-        let i = self.b.block_params(head)[0];
-        let more = self.b.ins().icmp(IntCC::SignedLessThan, i, n);
-        self.b.ins().brif(more, body, &[], done, &[]);
-        self.b.switch_to_block(body);
-        let off = self.b.ins().imul_imm_s(i, i64::from(stride));
-        let off = self.word_of(off);
-        let a = self.b.ins().iadd(base, off);
-        self.drop_value(a, elem)?;
-        let next = self.b.ins().iadd_imm_s(i, 1);
-        self.b.ins().jump(head, &[ir::BlockArg::Value(next)]);
-        self.b.switch_to_block(done);
         Ok(())
     }
 

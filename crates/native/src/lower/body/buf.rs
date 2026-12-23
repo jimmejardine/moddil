@@ -57,7 +57,10 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let name = op.name();
         let elem = targs.first().cloned().ok_or("a `Buf` without its type")?;
         if matches!(elem, Ty::Dyn(..))
-            && !matches!(op, BufOp::Len | BufOp::AsSlice | BufOp::AsMutSlice)
+            && !matches!(
+                op,
+                BufOp::Len | BufOp::AsSlice | BufOp::AsMutSlice | BufOp::Free
+            )
         {
             return Err(format!("`Buf<{elem}>::{name}`"));
         }
@@ -157,6 +160,19 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 } else {
                     Val::Mem(wide)
                 }
+            }
+            // Its storage, back to where it came from: drop glue's last step. A
+            // `Buf<dyn Trait>`'s is as large and as aligned as its vtable says.
+            BufOp::Free => {
+                if let Ty::Dyn(..) = elem {
+                    let vt = self.load_word(b, 3 * w);
+                    self.free_dyn(p, vt, Some(cap))?;
+                } else {
+                    let bytes = self.b.ins().imul_imm_s(cap, i64::from(stride));
+                    let al = self.b.ins().iconst(types::I64, i64::from(align));
+                    self.heap(Heap::Free, &[p, bytes, al])?;
+                }
+                Val::Unit
             }
             BufOp::SetCapacity => {
                 let c = self.value(&args[1])?;

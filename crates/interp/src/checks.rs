@@ -342,7 +342,7 @@ fn check_instances(db: &dyn Db, program: Program, generic: &Generic) -> Vec<Diag
     let mut out = Vec::new();
     // A literal is checked once for each type it has, whatever instances give it that type.
     let (mut refined, mut decimals) = (HashSet::new(), HashSet::new());
-    for (moddil_mir::Instance { item, targs }, _) in all.instances.iter() {
+    for (moddil_mir::Instance { item, targs }, _) in all.instances.items() {
         if let Some((owner, range, name)) = generic_value(db, program, *item) {
             let instance = instance_name(items, *item, targs);
             let result = frozen_instance(db, program, *item, targs.clone());

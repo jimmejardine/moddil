@@ -36,8 +36,9 @@ pub enum Phase {
     /// are elaborated ([`Rule::DropFlag`], [`Rule::DropInit`]). The blocks of a branch not
     /// taken, and those nothing reaches, are still there, emptied.
     ForTarget,
-    /// An instance (roadmap P116), which no query builds yet: a body for a target whose types
-    /// are concrete, so no type in it is or holds a `Param` or an `Assoc`.
+    /// An instance: a body for a target whose types are concrete, so no type in it is or
+    /// holds a `Param` or an `Assoc`. Drop glue is one ([`crate::Mono::drop_glue`]); an item's
+    /// instance is not built as one yet (roadmap P116).
     Instance,
 }
 

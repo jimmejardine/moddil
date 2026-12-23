@@ -65,8 +65,14 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             Intrinsic::Int(op) => self.int_intrinsic(op, args)?,
             Intrinsic::Mem(op) => self.mem_intrinsic(op, targs, args, d)?,
             Intrinsic::Log(op) => self.log(op, args, range)?,
-            // A handle's destructor runs as its drop glue, never as a call.
-            Intrinsic::DropHandle(_) => return unsupported(which.name()),
+            // A handle's destructor, which its drop glue calls with the handle.
+            Intrinsic::DropHandle(handle) => {
+                let Val::Mem(at) = self.operand(&args[0])? else {
+                    return unsupported(which.name());
+                };
+                self.native_drop(handle, at, targs)?;
+                Val::Unit
+            }
         };
         self.write(d, out)
     }

@@ -209,6 +209,78 @@ fn an_instance_drops_what_its_types_need() {
     assert_eq!(shared.flags.len(), 1);
 }
 
+/// The drop glue of the types a program drops (`Mono::drop_glue`, each reached by `collect`
+/// as a `Code::Drop`): a destructor's call, the fields last first, an enum's by its variant, an
+/// array's and a `Buf`'s elements in a loop and the `Buf`'s storage after, a `Box<dyn Trait>`'s
+/// value through its `dyn` place. And a destructor's own instance, whose drop of `self`'s
+/// fields is the drops of those that need one.
+#[test]
+fn drop_glue_is_a_body() {
+    let db = Database::default();
+    let text = "struct G { n: int }\n\
+         impl Drop for G { fn drop(self) {} }\n\
+         struct Pair { a: G, n: int, b: G }\n\
+         impl Drop for Pair { fn drop(self) {} }\n\
+         enum Either { Left(G), Neither, Right(int, Pair) }\n\
+         trait Named { fn name(&self) -> int; }\n\
+         impl Named for G { fn name(&self) -> int { self.n } }\n\
+         fn keep(g: G) -> impl Fn() -> int { || g.n }\n\
+         fn main() {\n\
+         let e = Either::Left(G { n: 1 });\n\
+         let t = (1, G { n: 2 });\n\
+         let a = [G { n: 3 }, G { n: 4 }];\n\
+         let v: Vec<G> = Vec::new();\n\
+         let b: Box<dyn Named> = Box::new(G { n: 5 });\n\
+         let f = keep(G { n: 6 });\n\
+         let h: Sender<int> = channel::<int>(1).0;\n\
+         }";
+    let program = checked(&db, text);
+    let mono = Mono::new(&db, program, moddil_syntax::target::Target::host());
+    let items = mono.items();
+    let reached = collect(&mono, &roots(&db, program), 10_000).expect("few instances");
+    let mut out = String::new();
+    for (code, symbol) in reached.instances.iter() {
+        let body = match code {
+            // The file's own types' glue, and that of the built-in ones it holds.
+            Code::Drop(ty) => {
+                let shown = ty.to_string();
+                let own = [
+                    "G",
+                    "Pair",
+                    "Either",
+                    "(int, G)",
+                    "[G; 2]",
+                    "Buf<G>",
+                    "Sender<int>",
+                ];
+                if !(own.contains(&shown.as_str())
+                    || matches!(ty, Ty::Buf(t) if matches!(**t, Ty::Dyn(..)))
+                    || matches!(ty, Ty::Closure(_)))
+                {
+                    continue;
+                }
+                assert!(symbol.starts_with("_M$drop."), "`{symbol}`");
+                mono.drop_glue(ty)
+            }
+            Code::Item(i) => match i.item {
+                Item::Fn(f)
+                    if items.fns[f as usize].name == "drop"
+                        && items.fns[f as usize].src == Src::File(0)
+                        && i.targs.is_empty()
+                        && matches!(items.fns[f as usize].container,
+                            moddil_sema::Container::Impl(k)
+                                if items.impls[k as usize].self_ty.to_string() == "Pair") =>
+                {
+                    mono.elaborated(i).expect("no errors")
+                }
+                _ => continue,
+            },
+        };
+        out.push_str(&format!("{body:?}\n"));
+    }
+    insta::assert_snapshot!(out);
+}
+
 #[test]
 fn no_mir_for_files_with_errors() {
     let db = Database::default();
@@ -767,7 +839,7 @@ fn the_instances_a_program_reaches_have_an_order_and_names_of_their_own() {
         let items = mono.items();
         let shown: Vec<(String, String)> = reached
             .instances
-            .iter()
+            .items()
             .map(|(i, symbol)| {
                 let name = match i.item {
                     Item::Fn(f) => {
@@ -786,7 +858,14 @@ fn the_instances_a_program_reaches_have_an_order_and_names_of_their_own() {
                 (format!("{name}<{}>", args.join(", ")), symbol.to_string())
             })
             .collect();
-        let glue: Vec<String> = reached.glue.iter().map(ToString::to_string).collect();
+        let glue: Vec<(String, String)> = reached
+            .instances
+            .iter()
+            .filter_map(|(code, symbol)| match code {
+                Code::Drop(ty) => Some((ty.to_string(), symbol.to_string())),
+                Code::Item(_) => None,
+            })
+            .collect();
         (shown, glue)
     };
     let (shown, glue) = names();
@@ -806,10 +885,14 @@ fn the_instances_a_program_reaches_have_an_order_and_names_of_their_own() {
     for n in ["Unused::area<>", "never_called<>"] {
         assert!(!has(n), "`{n}` is among {shown:?}");
     }
-    assert!(glue.contains(&"Guard".to_string()), "{glue:?}");
+    let guard = glue.iter().find(|(ty, _)| ty == "Guard");
+    assert!(
+        guard.is_some_and(|(_, symbol)| symbol.starts_with("_M$drop.Guard$")),
+        "{glue:?}"
+    );
     // Each name is one a linker takes, and no two are the same.
     let mut symbols = std::collections::HashSet::new();
-    for (name, symbol) in &shown {
+    for (name, symbol) in shown.iter().chain(&glue) {
         assert!(
             symbol.starts_with("_M")
                 && symbol

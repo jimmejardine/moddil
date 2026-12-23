@@ -4,6 +4,9 @@
 //! slots hold ([`Mono::slots`]) and which destructor a value's drop runs
 //! ([`Mono::destructor`]). Every runner asks here, so none selects an impl or tells a callee
 //! by its name itself.
+//!
+//! [`Code`] is a function a back end compiles: an instance, or one the compiler makes for a
+//! type (its drop glue), whose body [`Mono::code`] gives like any other.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -37,6 +40,25 @@ impl Instance {
     /// The body of closure type `c`.
     pub fn closure(c: &ClosureTy) -> Self {
         Instance::new(Item::closure(c.owner, c.expr), c.args.to_vec())
+    }
+}
+
+/// A function a back end compiles: an item's instance, or a function the compiler makes for
+/// a concrete type. The key the collector reaches it by ([`crate::collect`]) and a symbol is
+/// named for ([`crate::symbol`]); [`Mono::code`] is its body.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum Code {
+    /// A function, test or closure with its type arguments.
+    Item(Instance),
+    /// The drop glue of a type whose values need dropping ([`Mono::needs_drop`]): given a
+    /// `&mut` borrow of a value, it runs the type's destructor, which drops the fields, or
+    /// else drops its parts ([`Mono::drop_glue`]). What a `Drop` of a place of the type runs.
+    Drop(Ty),
+}
+
+impl From<Instance> for Code {
+    fn from(instance: Instance) -> Code {
+        Code::Item(instance)
     }
 }
 
@@ -145,6 +167,8 @@ pub struct Mono<'db> {
     target: Target,
     kinds: RefCell<Vec<Option<FnKind>>>,
     methods: RefCell<Witnesses>,
+    /// `Buf`'s `as_mut_slice` and `__free`, which drop glue calls, once found.
+    buf_fns: std::cell::OnceCell<Option<(u32, u32)>>,
 }
 
 impl<'db> Mono<'db> {
@@ -159,6 +183,7 @@ impl<'db> Mono<'db> {
             target,
             kinds: RefCell::new(vec![None; items.fns.len()]),
             methods: RefCell::default(),
+            buf_fns: std::cell::OnceCell::new(),
         }
     }
 
@@ -185,8 +210,10 @@ impl<'db> Mono<'db> {
     }
 
     /// The MIR of `instance`'s body for the target, its drops elaborated for the instance's own
-    /// types: a local whose type has nothing to drop there has no drop and no drop flag. (Its
-    /// types are still written in terms of the item's type parameters.) Made each time it is
+    /// types: a local whose type has nothing to drop there has no drop and no drop flag, and
+    /// the drop of `self`'s fields that ends a destructor is the drops of the fields that need
+    /// one, so no `Drop` of it is of the fields alone. (Its types are still written in terms
+    /// of the item's type parameters.) Made each time it is
     /// asked for: a back end asks once for each instance it compiles.
     pub fn elaborated(&self, instance: &Instance) -> Option<Body> {
         let mut solver = Solver::new(self.items, &[]);
@@ -195,7 +222,46 @@ impl<'db> Mono<'db> {
             Owner::new(self.db, self.program, instance.item),
             self.target,
             &mut |t| solver.needs_drop(&self.concrete(t, &instance.targs)),
+            true,
         )
+    }
+
+    /// The body of `code` for the target, as a back end lowers it: an instance's
+    /// ([`Mono::elaborated`]), or a type's drop glue ([`Mono::drop_glue`]). `None` if the
+    /// program has errors.
+    pub fn code(&self, code: &Code) -> Option<Body> {
+        match code {
+            Code::Item(instance) => self.elaborated(instance),
+            Code::Drop(ty) => Some(self.drop_glue(ty)),
+        }
+    }
+
+    /// The drop glue of concrete type `ty`, a body of one argument, a `&mut` borrow of the
+    /// value to drop (`crate::glue`): a call of the type's destructor with the value, or a
+    /// `Drop` of each part that needs one. In a debug build it is validated, as an instance
+    /// ([`crate::Phase::Instance`]).
+    pub fn drop_glue(&self, ty: &Ty) -> Body {
+        let body = crate::glue::drop_glue(self, ty);
+        crate::validate::debug_validate(self.db, self.program, &body, crate::Phase::Instance);
+        body
+    }
+
+    /// Whether dropping a value of concrete type `ty` may run code: whether it has drop glue.
+    pub fn needs_drop(&self, ty: &Ty) -> bool {
+        Solver::new(self.items, &[]).needs_drop(ty)
+    }
+
+    /// The prelude's `Buf::as_mut_slice` and `Buf::__free`.
+    pub(crate) fn buf_fns(&self) -> Option<(u32, u32)> {
+        *self.buf_fns.get_or_init(|| {
+            let of = |name: &str| {
+                (0..self.items.fns.len() as u32).find(|&f| {
+                    let sig = &self.items.fns[f as usize];
+                    sig.name == name && matches!(intrinsic(self.items, f), Some(Intrinsic::Buf(_)))
+                })
+            };
+            Some((of("as_mut_slice")?, of("__free")?))
+        })
     }
 
     /// `ty` as an instance with type arguments `targs` has it: its type parameters replaced,

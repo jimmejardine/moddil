@@ -25,7 +25,7 @@ use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_module::FuncId;
-use moddil_mir::{Body, Instance, Local, Place, Projection, Rvalue, Statement, Terminator};
+use moddil_mir::{Body, Code, Instance, Local, Place, Projection, Rvalue, Statement, Terminator};
 use moddil_rt::RtFn;
 use moddil_sema::{Item, Ty};
 use moddil_syntax::TextRange;
@@ -138,22 +138,25 @@ struct Lower<'a, 'c, 'db, M: Target> {
 }
 
 impl<M: Target> Compiler<'_, M> {
-    /// Compiles `item`'s body, with type arguments `targs`, as function `id`.
+    /// Compiles `code`'s body as function `id`: an instance's, its drops elaborated for its
+    /// types (what it drops is what holds a value), or a type's drop glue.
     pub(super) fn body_of(
         &mut self,
-        item: Item,
-        targs: &[Ty],
+        code: &Code,
         id: FuncId,
         params: &[Ty],
         ret: &Ty,
     ) -> Result<(), String> {
-        // Its drops elaborated for this instance's types: what it drops is what holds a value.
-        let body = self
-            .mono
-            .elaborated(&Instance::new(item, targs.to_vec()))
-            .ok_or("a program with errors")?;
-        let closure = matches!(item, Item::Closure(..));
-        let bounded = matches!(item, Item::Fn(f) if self.items.fns[f as usize].bounded);
+        let body = self.mono.code(code).ok_or("a program with errors")?;
+        // Glue is the lowering's own: it checks for preemption nowhere, and has no lines.
+        let (targs, closure, bounded): (&[Ty], bool, bool) = match code {
+            Code::Item(Instance { item, targs }) => (
+                targs,
+                matches!(item, Item::Closure(..)),
+                matches!(item, Item::Fn(f) if self.items.fns[*f as usize].bounded),
+            ),
+            Code::Drop(_) => (&[], false, true),
+        };
         let safe_points = self.rt.preempt().is_some() && !bounded;
         let mut ctx = self.module.make_context();
         ctx.func.signature = self.signature(params, ret, closure)?;
@@ -164,7 +167,9 @@ impl<M: Target> Compiler<'_, M> {
         let config = lw.c.module.target_config();
         lw.b.finalize(config);
         self.define(id, &mut ctx, Returns::Status)?;
-        if let (Some(lines), Some(code)) = (&mut self.lines, ctx.compiled_code()) {
+        if let (Code::Item(_), Some(lines), Some(code)) =
+            (code, &mut self.lines, ctx.compiled_code())
+        {
             let base = ctx.func.params.base_srcloc();
             let runs = code
                 .buffer
@@ -694,7 +699,11 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 target,
                 glue_only,
             } => {
-                self.drop_place(place, *glue_only)?;
+                if *glue_only {
+                    // An instance's body has none: its fields' drops stand for it.
+                    return Err("a drop of a value's fields alone".to_string());
+                }
+                self.drop_place(place)?;
                 let b = self.block(target.index())?;
                 self.b.ins().jump(b, &[]);
             }

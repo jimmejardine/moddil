@@ -51,8 +51,6 @@ pub(crate) fn build<'db, M: Target>(
         strs: HashMap::new(),
         vtables: HashMap::new(),
         dyn_types: Vec::new(),
-        glues: HashMap::new(),
-        glue_queue: Vec::new(),
         rebias_glues: HashMap::new(),
         rebias_queue: Vec::new(),
         holds_rc: HashMap::new(),
@@ -91,19 +89,7 @@ pub(crate) fn build<'db, M: Target>(
         let errors = c.errors_of(item)?;
         pending.push((target, params, ret, drop_result, errors));
     }
-    loop {
-        if let Some(i) = c.queue.pop() {
-            let inst = c.instances.instance(i).clone();
-            let (id, params, ret) = c.fns[i].clone();
-            c.body_of(inst.item, &inst.targs, id, &params, &ret)?;
-        } else if let Some(ty) = c.glue_queue.pop() {
-            c.glue_body(&ty)?;
-        } else if let Some(ty) = c.rebias_queue.pop() {
-            c.rebias_body(&ty)?;
-        } else {
-            break;
-        }
-    }
+    c.compile_queued()?;
     let mut entries = Vec::new();
     for (k, (target, params, ret, drop_result, errors)) in pending.into_iter().enumerate() {
         let entry = c.trampoline(target, &params, &ret, k)?;
@@ -118,6 +104,22 @@ pub(crate) fn build<'db, M: Target>(
 }
 
 impl<M: Target> Compiler<'_, M> {
+    /// Compiles what is declared and not yet compiled, and what that declares in turn, until
+    /// nothing is left: the functions with a MIR body, and the rebias glue.
+    pub(super) fn compile_queued(&mut self) -> Result<(), String> {
+        loop {
+            if let Some(i) = self.queue.pop() {
+                let code = self.instances.code(i).clone();
+                let (id, params, ret) = self.fns[i].clone();
+                self.body_of(&code, id, &params, &ret)?;
+            } else if let Some(ty) = self.rebias_queue.pop() {
+                self.rebias_body(&ty)?;
+            } else {
+                return Ok(());
+            }
+        }
+    }
+
     /// Builds function `id`, of signature `sig`, with `build`, and defines it in the module:
     /// `returns` is `Status` for a signature [`Compiler::signature`] or
     /// [`Compiler::status_sig`] made, whose first result is one.

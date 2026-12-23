@@ -43,8 +43,8 @@ combines it with the front end's.
 invariants of a body that its consumers rely on, and gives every `Violation`: a `Rule`, the
 block and statement, and what is wrong. It reads the body as data, and does not panic on a
 broken one. The phase says what the body may still hold: `Built` (what `mir` gives), `ForTarget`
-(what `mir_for` gives a runner) or `Instance` (a body whose types are concrete: nothing builds
-one yet, roadmap P116).
+(what `mir_for` gives a runner) or `Instance` (a body whose types are concrete: drop glue is
+validated so; an item's instance is not built as one yet, roadmap P116).
 
 | Rule | What holds |
 |---|---|
@@ -134,8 +134,34 @@ the GPU's read that. A `select`'s builder says what `__select` does through its 
 ways the pass follows: the arm chosen moves the result or the error out of where it was
 written, and a value to send is held as a `Some` that `__select` leaves `None`.
 
-What a `Drop` then runs, the type's drop glue, is still each runner's own: Cranelift's
-lowering compiles a function per type, and the interpreter walks the value.
+`Mono::elaborated(instance)` also opens the drop of `self`'s fields that ends a destructor (a
+`Drop` with `glue_only`) into the drops of the fields that need one, a struct's last first, an
+enum's by its discriminant, all unwinding as the one drop did; so an instance's body has no
+`Drop` of fields alone. The body every instance shares keeps it, for the interpreter.
+
+## Drop glue
+
+What a `Drop` runs is the type's **drop glue**, a body ([`src/glue.rs`](src/glue.rs),
+`Mono::drop_glue(ty)`) for the compiled back ends, which lower it like any other; the
+interpreter walks the value instead (its values are not typed memory, and its walk is flat
+where frames would meet the depth limit). The body takes a `&mut` borrow of the value:
+
+| The type | Its glue |
+|---|---|
+| has a destructor (`Drop::drop`, a linear type's `abandon`, a handle's built-in one, `Intrinsic::DropHandle`) | calls it with the value, moved out of the borrow; the destructor drops the fields |
+| a struct, a tuple, a closure or an anonymous impl (seen as the tuple of its captures) | a `Drop` of each field that needs one, last first |
+| an enum; an error set | the same for the variant it holds, by `Discriminant`; a `Drop` of the member it holds, by `ErrorIs` |
+| an array, a slice | a loop over an index: a `Drop` of each element, first to last |
+| a `Buf<T>` | that loop over `Buf::as_mut_slice`, then `Buf::__free`, a built-in function (`BufOp::Free`) glue alone calls: the storage back to the allocator it came from |
+| a `Buf<dyn Trait>` (a `Box<dyn Trait>`'s) | a `Drop` of its one element if it holds it, a `dyn` place, then `Buf::__free` |
+| anything else | returns |
+
+A `Drop` of a `dyn` place is the one drop with no glue body: it calls the glue in the value's
+vtable (the header's second word), and `Buf::__free` of a `Buf<dyn Trait>` reads the size and
+alignment after it. The body has no cleanup code: when the drop of a part unwinds, the parts
+after it are not dropped. It is validated as an instance (`Phase::Instance`) in a debug build.
+`Box`, `Rc`, `Vec` and `String` are the prelude's code over `Buf`, so their glue is a
+destructor's call or their fields'.
 
 ## What it makes explicit
 
@@ -157,7 +183,9 @@ lowering compiles a function per type, and the interpreter walks the value.
   do itself (`Builtin`: the `atomic` module's as atomic instructions, `Tile`'s and a number's
   `to` in a kernel).
 - **Instances** ([`src/instance.rs`](src/instance.rs)): `Mono` is a program for one target as
-  its instances see it. `concrete(ty, targs)` is a type in an instance (its parameters
+  its instances see it. A `Code` is a function a back end compiles: an `Instance` (a
+  function, test or closure with its type arguments) or a type's drop glue (`Code::Drop`),
+  and `code(code)` is its body. `concrete(ty, targs)` is a type in an instance (its parameters
   replaced, its associated types worked out, an opaque type shown), and `call(callee, targs)`
   is what a call runs there, resolved once: a `Call` is a function's body (`Direct`), an
   intrinsic, a C function, a stub, a `fn` value, a method through a `dyn` value's vtable (with
@@ -170,18 +198,19 @@ lowering compiles a function per type, and the interpreter walks the value.
   mod's tests and exports) through what each instance's body runs: its calls as `Mono`
   resolves them, the closures it makes, the consts and `const` blocks it reads, the functions
   whose address it takes, the vtable of each type it makes a `dyn` value of (and the
-  supertraits'), the `Error` vtable of each error it raises, and the destructors of what it
-  drops, field by field. It gives the instances in the order first reached (breadth first, a
-  body's in the body's order), the C functions and the types that need drop glue. `Instances`
-  is that set: each instance has an index and a symbol name (`symbol`: `_M`, the mod, the
-  module's path, the type and trait, the name, the type arguments, and a hash of what those
-  letters do not say), which depends on the instance alone and which no other in the set has.
+  supertraits'), the `Error` vtable of each error it raises, and the drop glue of what it
+  drops, whose body it walks like any other (the destructor it calls, the parts it drops).
+  It gives the code in the order first reached (breadth first, a body's in the body's
+  order) and the C functions. `Instances` is that set of `Code`: each has an index and a
+  symbol name (`symbol`: `_M`, the mod, the module's path, the type and trait, the name, the
+  type arguments, and a hash of what those letters do not say; `_M$drop.` and the type for
+  drop glue), which depends on the function alone and which no other in the set has.
   The interpreter's check of generic code's literals (`refine.generic.1`) reads the list;
   `reached_c` and `reaches_c` (`ffi.native.1`, `ffi.c.1`) read the C functions, so C counts
   as reached by the types a program uses, not by every impl of a trait it calls; Cranelift's
-  lowering, which still finds what it compiles as it lowers (drop glue and vtables are its
-  own until drops are elaborated here, roadmap P116), keeps an `Instances` and declares each
-  function under its name.
+  lowering, which still finds what it compiles as it lowers (vtables, trampolines, rebias
+  glue and what the runtime's operations need are its own, roadmap P116), keeps an
+  `Instances` and declares each function under its name.
 
 It is the single input to every backend: the MIR interpreter now; Cranelift, LLVM, the own WASM
 emitter and GPU backends later ([`specs/compiler.md`: Backends](../../specs/compiler.md#backends)).

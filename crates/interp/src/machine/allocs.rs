@@ -197,6 +197,7 @@ impl Machine<'_> {
             }
             // No storage made, grown or given back.
             BufOp::AsMutSlice
+            | BufOp::Free
             | BufOp::AsSlice
             | BufOp::Capacity
             | BufOp::Insert

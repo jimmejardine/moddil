@@ -20,6 +20,7 @@ mod build;
 mod collect;
 mod convert;
 mod elaborate;
+mod glue;
 mod instance;
 mod intrinsic;
 mod linear;
@@ -33,7 +34,7 @@ mod validate;
 pub use build::{mir, mir_for, mir_of_sound_body};
 pub use collect::{Instances, Reached, collect, reached_c, reaches_c, roots, symbol};
 pub use convert::{convert, exp_text, fixed_text, float_bits, num_code, num_text};
-pub use instance::{Call, FnKind, Instance, Mono, Slot, concrete};
+pub use instance::{Call, Code, FnKind, Instance, Mono, Slot, concrete};
 pub use intrinsic::{
     AtomicOp, BufOp, Builtin, CharOp, ConvertOp, FfiOp, FloatOp, Handle, IntOp, Intrinsic, LogOp,
     MemOp, PackedOp, Prim, PtrOp, SimdOp, SliceOp, StrOp, TextOp, TileOp, builtin, intrinsic,

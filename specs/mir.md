@@ -149,6 +149,14 @@ The lowering of [`effects-and-capabilities.md`: Compilation](effects-and-capabil
   runner keeps track of what was moved. `defer` and `errdefer` become cleanup blocks on the
   normal and error/cancellation edges
   ([`resources.md`: Cleanup that can fail](resources.md#cleanup-that-can-fail)).
+- **Drop glue is a body.** What a `Drop` of a value of a concrete type runs is MIR, one body
+  a type: a call of its destructor, which drops the fields, or a `Drop` of each part that
+  needs one (a struct's fields last first, an enum's by its variant, an array's and a
+  `Buf`'s elements in a loop, then the `Buf`'s storage given back). The compiled backends
+  lower it like any other body, and a `dyn` value's is found in its vtable. In an instance's
+  body the drop of `self`'s fields that ends a destructor is those fields' drops. The MIR
+  interpreter walks the value instead: its values are not typed memory. *Why:* a backend
+  then knows nothing of how a type is dropped, and every backend drops alike.
 - **Unwind edges exist only inside isolated scopes.** A trap elsewhere ends
   the process, so ordinary code has no landing pads; inside `scope(…, isolate: true)` a trap
   unwinds, running drops, poisoning held sync cells and calling `abandon` on linear values

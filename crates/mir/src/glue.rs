@@ -1,0 +1,378 @@
+//! Drop glue as MIR: what dropping a value of a concrete type does, as a body a back end lowers
+//! like any other ([`drop_glue`], which [`Mono::drop_glue`] gives and validates).
+//!
+//! The body has one argument, a `&mut` borrow of the value, and returns `()`:
+//!
+//! - a type with a destructor (`Drop::drop`, a linear type's `abandon`, a handle's built-in
+//!   one) calls it with the value, moved out of the borrow: the destructor drops the fields;
+//! - a struct, a tuple, a closure (its captures) and an anonymous impl drop their fields that
+//!   need it, last first, each by a `Drop` of the field's place;
+//! - an enum does so for the variant it holds, by its discriminant, and an error set for the
+//!   member it holds, by `ErrorIs`;
+//! - an array and a slice drop their elements first to last, in a loop over an index;
+//! - a `Buf` drops its elements first to last (through `Buf::as_mut_slice`), then gives its
+//!   storage back (`Buf::__free`, a built-in function for glue alone); a `Buf<dyn Trait>`, a
+//!   `Box<dyn Trait>`'s, drops the one value it may hold, a `Drop` of a `dyn` place, which is
+//!   the glue in the value's vtable.
+//!
+//! When the drop of a part unwinds, the parts after it are not dropped: the body has no
+//! cleanup code. A type with nothing to drop has a body that only returns.
+
+use std::sync::Arc;
+
+use moddil_sema::{Callee, ItemTree, Src, Ty};
+use moddil_syntax::TextRange;
+
+use crate::instance::Mono;
+use crate::{
+    BasicBlock, BinOp, BlockId, Body, Const, Local, LocalDecl, Operand, Place, Rvalue, Statement,
+    Terminator,
+};
+
+/// The drop glue of concrete type `ty`.
+pub(crate) fn drop_glue(mono: &Mono<'_>, ty: &Ty) -> Body {
+    let mut g = Glue::new(mono, format!("drop of `{ty}`"), ty);
+    let me = Place::local(ARG).deref();
+    match mono.destructor(ty) {
+        // Its destructor, given the value: it drops the fields.
+        Some((f, targs)) => {
+            let name = mono.items().fns[f as usize].name.clone();
+            g.call(f, targs, name, Operand::Move(me));
+        }
+        None => g.parts(&me, ty),
+    }
+    g.finish()
+}
+
+/// The glue's argument: the borrow of the value.
+const ARG: Local = Local(1);
+
+/// `ty`, a refined type as its base.
+fn plain(items: &ItemTree, ty: &Ty) -> Ty {
+    let mut t = ty.clone();
+    while matches!(t, Ty::Refined(..)) {
+        t = items.base(&t);
+    }
+    t
+}
+
+/// The type glue's argument borrows for a value of `ty`: a closure's and an anonymous impl's
+/// value is the tuple of its captures, as its own body takes it.
+fn view(ty: &Ty) -> Ty {
+    match ty {
+        Ty::Closure(c) => Ty::tuple(c.captures.to_vec()),
+        Ty::Anon(a) => Ty::tuple(a.captures().to_vec()),
+        t => t.clone(),
+    }
+}
+
+/// A glue body being built: its blocks so far, and the one being filled.
+struct Glue<'a, 'db> {
+    mono: &'a Mono<'db>,
+    body: Body,
+    cur: usize,
+}
+
+impl<'a, 'db> Glue<'a, 'db> {
+    /// The body `name` of one argument, a `&mut` borrow of a `ty`, with its entry block to
+    /// fill.
+    fn new(mono: &'a Mono<'db>, name: String, ty: &Ty) -> Self {
+        let mut body = Body::new(name, Src::Prelude, false, Ty::Unit, 1);
+        body.locals.push(LocalDecl {
+            ty: Ty::reference(true, view(ty)),
+            name: None,
+        });
+        let mut g = Glue { mono, body, cur: 0 };
+        g.block();
+        g
+    }
+
+    /// The body, returning from where it has come to.
+    fn finish(mut self) -> Body {
+        self.end(Terminator::Return);
+        // Unwinding from any point goes on in the caller.
+        let resume = self.block();
+        let block = &mut self.body.blocks[resume.index()];
+        block.cleanup = true;
+        block.terminator = Terminator::Resume;
+        self.body.cleanups = vec![resume];
+        self.body
+    }
+
+    /// A new block, to fill later.
+    fn block(&mut self) -> BlockId {
+        self.body.blocks.push(BasicBlock {
+            statements: Vec::new(),
+            spans: Vec::new(),
+            terminator: Terminator::Unreachable,
+            terminator_span: TextRange::default(),
+            nodes: Vec::new(),
+            terminator_node: 0,
+            cleanup: false,
+        });
+        BlockId(self.body.blocks.len() as u32 - 1)
+    }
+
+    /// A new local of type `ty`.
+    fn temp(&mut self, ty: Ty) -> Local {
+        self.body.locals.push(LocalDecl { ty, name: None });
+        Local(self.body.locals.len() as u32 - 1)
+    }
+
+    /// A new local of type `ty` holding `value`.
+    fn value(&mut self, ty: Ty, value: Rvalue) -> Local {
+        let l = self.temp(ty);
+        self.assign(l, value);
+        l
+    }
+
+    fn assign(&mut self, to: Local, value: Rvalue) {
+        let block = &mut self.body.blocks[self.cur];
+        block
+            .statements
+            .push(Statement::Assign(Place::local(to), value));
+        block.spans.push(TextRange::default());
+        block.nodes.push(0);
+    }
+
+    /// Ends the block being filled.
+    fn end(&mut self, terminator: Terminator) {
+        self.body.blocks[self.cur].terminator = terminator;
+    }
+
+    /// Ends the block being filled with the terminator `then` makes of a new block, which is
+    /// filled next.
+    fn goes_on(&mut self, then: impl FnOnce(BlockId) -> Terminator) {
+        let next = self.block();
+        self.end(then(next));
+        self.cur = next.index();
+    }
+
+    /// Whether a value of `ty` needs dropping.
+    fn needs(&self, ty: &Ty) -> bool {
+        self.mono.needs_drop(ty)
+    }
+
+    /// A call of function `f` with type arguments `targs`, which gives `()`, on `arg`.
+    fn call(&mut self, f: u32, targs: Vec<Ty>, name: String, arg: Operand) {
+        self.goes_on(|target| Terminator::Call {
+            callee: Callee::Fn {
+                func: f,
+                args: targs,
+            },
+            name,
+            args: vec![arg],
+            dest: Place::local(Local::RETURN),
+            target,
+            on_error: None,
+            range: TextRange::default(),
+        });
+    }
+
+    /// A `Drop` of `place`.
+    fn drop(&mut self, place: Place) {
+        self.goes_on(|target| Terminator::Drop {
+            place,
+            target,
+            glue_only: false,
+        });
+    }
+
+    /// Drops the parts of the value of type `ty` at `me` that need it.
+    fn parts(&mut self, me: &Place, ty: &Ty) {
+        let items = self.mono.items();
+        match &plain(items, ty) {
+            Ty::Tuple(ts) => self.fields(me, ts),
+            Ty::Closure(c) => self.fields(me, &c.captures),
+            Ty::Anon(a) => self.fields(me, &a.captures()),
+            // A packed struct is an integer.
+            t @ Ty::Adt(..) if items.is_packed(t) => {}
+            t @ Ty::Adt(a, ..) => {
+                let def = &items.adts[*a as usize];
+                if def.is_enum {
+                    self.variants(me, t, def.variants.len() as u32);
+                } else {
+                    let ts = self.field_types(t, 0);
+                    self.fields(me, &ts);
+                }
+            }
+            Ty::Array(elem, _) | Ty::Slice(elem) => {
+                if self.needs(elem) {
+                    self.each(me);
+                }
+            }
+            Ty::Buf(elem) => self.buf(elem),
+            Ty::Errors(members) => self.members(me, members),
+            // Nothing to drop; and a `dyn` value's glue is its own type's, in its vtable.
+            _ => {}
+        }
+    }
+
+    /// The types of the fields of variant `v` of struct or enum `ty`.
+    fn field_types(&self, ty: &Ty, v: u32) -> Vec<Ty> {
+        self.mono
+            .items()
+            .field_types(ty, v)
+            .iter()
+            .map(|t| self.mono.concrete(t, &[]))
+            .collect()
+    }
+
+    /// Drops the fields of `me`, of types `ts`, that need it: last first.
+    fn fields(&mut self, me: &Place, ts: &[Ty]) {
+        for (i, t) in ts.iter().enumerate().rev() {
+            if self.needs(t) {
+                self.drop(me.field(i as u32));
+            }
+        }
+    }
+
+    /// Drops the fields of the variant the enum at `me`, of type `ty` with `n` variants,
+    /// holds.
+    fn variants(&mut self, me: &Place, ty: &Ty, n: u32) {
+        let mut discriminant = None;
+        let mut done = Vec::new();
+        for v in 0..n {
+            let ts = self.field_types(ty, v);
+            if !ts.iter().any(|t| self.needs(t)) {
+                continue;
+            }
+            let d = *discriminant
+                .get_or_insert_with(|| self.value(Ty::Int, Rvalue::Discriminant(me.clone())));
+            let is = self.value(
+                Ty::Bool,
+                Rvalue::Binary(
+                    BinOp::Eq,
+                    Operand::Copy(Place::local(d)),
+                    Operand::Const(Const::Int(i64::from(v))),
+                ),
+            );
+            let no = self.arm(is);
+            self.fields(&me.downcast(v), &ts);
+            done.push(self.cur);
+            self.cur = no;
+        }
+        self.join(done);
+    }
+
+    /// Drops the member the error set at `me`, of `members`, holds.
+    fn members(&mut self, me: &Place, members: &[Ty]) {
+        let mut done = Vec::new();
+        for (k, m) in members.iter().enumerate() {
+            let Some(adt) = m.adt() else { continue };
+            if !self.needs(m) {
+                continue;
+            }
+            let is = self.value(Ty::Bool, Rvalue::ErrorIs(me.clone(), adt));
+            let no = self.arm(is);
+            self.drop(me.downcast(k as u32));
+            done.push(self.cur);
+            self.cur = no;
+        }
+        self.join(done);
+    }
+
+    /// Branches on `is`: the block being filled is then the one taken when it holds, and the
+    /// result the one taken when it does not.
+    fn arm(&mut self, is: Local) -> usize {
+        let yes = self.block();
+        let no = self.block();
+        self.end(Terminator::SwitchBool {
+            cond: Operand::Copy(Place::local(is)),
+            then: yes,
+            else_: no,
+        });
+        self.cur = yes.index();
+        no.index()
+    }
+
+    /// The blocks `done` and the one being filled go on in one block, filled next.
+    fn join(&mut self, done: Vec<usize>) {
+        if done.is_empty() {
+            return;
+        }
+        let join = self.block();
+        for b in done {
+            self.body.blocks[b].terminator = Terminator::Goto(join);
+        }
+        self.end(Terminator::Goto(join));
+        self.cur = join.index();
+    }
+
+    /// Drops each element of the array or slice at `all`, first to last.
+    fn each(&mut self, all: &Place) {
+        let n = self.value(Ty::Int, Rvalue::Len(all.clone()));
+        let i = self.value(Ty::Int, Rvalue::Use(Operand::Const(Const::Int(0))));
+        let head = self.block();
+        self.end(Terminator::Goto(head));
+        self.cur = head.index();
+        let more = self.value(
+            Ty::Bool,
+            Rvalue::Binary(
+                BinOp::Lt,
+                Operand::Copy(Place::local(i)),
+                Operand::Copy(Place::local(n)),
+            ),
+        );
+        let done = self.arm(more);
+        self.drop(all.index(i));
+        self.assign(
+            i,
+            Rvalue::Binary(
+                BinOp::Add,
+                Operand::Copy(Place::local(i)),
+                Operand::Const(Const::Int(1)),
+            ),
+        );
+        self.end(Terminator::Goto(head));
+        self.cur = done;
+    }
+
+    /// Drops the elements of the `Buf` of `elem` the argument borrows, then gives its storage
+    /// back.
+    fn buf(&mut self, elem: &Ty) {
+        let Some((as_mut_slice, free)) = self.mono.buf_fns() else {
+            return;
+        };
+        let targs = vec![elem.clone()];
+        let me = || Operand::Copy(Place::local(ARG));
+        let boxed = matches!(elem, Ty::Dyn(..));
+        if boxed || self.needs(elem) {
+            let slice = self.temp(Ty::reference(true, Ty::Slice(Arc::new(elem.clone()))));
+            self.goes_on(|target| Terminator::Call {
+                callee: Callee::Fn {
+                    func: as_mut_slice,
+                    args: targs.clone(),
+                },
+                name: "Buf::as_mut_slice".to_string(),
+                args: vec![me()],
+                dest: Place::local(slice),
+                target,
+                on_error: None,
+                range: TextRange::default(),
+            });
+            let all = Place::local(slice).deref();
+            if boxed {
+                // A `Box<dyn Trait>`'s: the one value, unless it was taken out.
+                let n = self.value(Ty::Int, Rvalue::Len(all.clone()));
+                let has = self.value(
+                    Ty::Bool,
+                    Rvalue::Binary(
+                        BinOp::Ne,
+                        Operand::Copy(Place::local(n)),
+                        Operand::Const(Const::Int(0)),
+                    ),
+                );
+                let no = self.arm(has);
+                let first = self.value(Ty::Int, Rvalue::Use(Operand::Const(Const::Int(0))));
+                self.drop(all.index(first));
+                let done = vec![self.cur];
+                self.cur = no;
+                self.join(done);
+            } else {
+                self.each(&all);
+            }
+        }
+        self.call(free, targs, "Buf::__free".to_string(), me());
+    }
+}

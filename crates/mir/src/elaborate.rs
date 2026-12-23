@@ -45,15 +45,20 @@ use crate::{
 };
 
 /// Elaborates the drops of `body`, a body as built (its target's branches decided or not).
-/// `needs_drop` says whether a value of a type the body names may need dropping.
+/// `needs_drop` says whether a value of a type the body names may need dropping. If `open`
+/// (for an instance, whose types `needs_drop` knows), a drop of a value's fields alone (of
+/// `self` at the end of its destructor) becomes the drops of those of its fields that need
+/// one, so none is left for a runner to take apart.
 pub(crate) fn elaborate(
     items: &ItemTree,
     body: &mut Body,
     needs_drop: &mut dyn FnMut(&Ty) -> bool,
+    open: bool,
 ) {
     let mut pass = Pass {
         items,
         needs_drop,
+        open,
         droppable: HashMap::new(),
         places: Vec::new(),
         of_local: vec![Vec::new(); body.locals.len()],
@@ -156,6 +161,8 @@ fn is_path(p: &Place) -> bool {
 struct Pass<'a> {
     items: &'a ItemTree,
     needs_drop: &'a mut dyn FnMut(&Ty) -> bool,
+    /// Whether a drop of a value's fields alone is made the drops of its fields.
+    open: bool,
     /// What `needs_drop` said of each type asked.
     droppable: HashMap<Ty, bool>,
     /// The tracked places: the locals that may need dropping, then the parts moved out of.
@@ -557,9 +564,11 @@ impl Pass<'_> {
             return Plan::Nothing;
         }
         if !is_path(place) {
-            return Plan::Drop(place.clone(), glue_only);
+            let whole = Plan::Drop(place.clone(), glue_only);
+            return self.opened(body, whole);
         }
         let top = self.path(body, place, glue_only, st);
+        let top = self.opened(body, top);
         // Its parts hold nothing after it, whichever way it went.
         let rest = self
             .within(place)
@@ -567,6 +576,76 @@ impl Pass<'_> {
             .filter(|&id| self.places[id] != *place && st[id] != Holds::No && self.kept(id))
             .collect();
         Plan::seq(vec![top, Plan::Clear(rest)])
+    }
+
+    /// `plan`, with each drop of a place's fields alone as the drops of the fields, if such
+    /// drops are opened ([`elaborate`]'s `open`).
+    fn opened(&mut self, body: &Body, plan: Plan) -> Plan {
+        if !self.open {
+            return plan;
+        }
+        match plan {
+            Plan::Drop(place, true) => self.fields(body, &place),
+            Plan::Seq(steps) => Plan::seq(
+                steps
+                    .into_iter()
+                    .map(|step| self.opened(body, step))
+                    .collect(),
+            ),
+            Plan::If(id, inner) => Plan::If(id, Box::new(self.opened(body, *inner))),
+            Plan::Variants(place, arms, rest) => Plan::Variants(
+                place,
+                arms.into_iter()
+                    .map(|(v, arm)| (v, self.opened(body, arm)))
+                    .collect(),
+                Box::new(self.opened(body, *rest)),
+            ),
+            plan @ (Plan::Nothing | Plan::Drop(_, false) | Plan::Clear(_)) => plan,
+        }
+    }
+
+    /// The fields of the struct or enum at `place` dropped, those that need it: a struct's
+    /// last first, an enum's in the variant it holds. Its own destructor does not run.
+    fn fields(&mut self, body: &Body, place: &Place) -> Plan {
+        let ty = body.place_ty(self.items, place);
+        let part = |pass: &mut Self, field: Place| {
+            let ty = body.place_ty(pass.items, &field);
+            if pass.droppable(&ty) {
+                Plan::Drop(field, false)
+            } else {
+                Plan::Nothing
+            }
+        };
+        match self.shape(&ty) {
+            Shape::Fields(n) => {
+                Plan::seq((0..n).rev().map(|i| part(self, place.field(i))).collect())
+            }
+            Shape::Variants(n) => {
+                let Ty::Adt(adt, ..) = self.plain(&ty) else {
+                    unreachable!("an enum")
+                };
+                let mut arms = Vec::new();
+                for v in 0..n {
+                    let down = place.downcast(v);
+                    let fields = self.items.variant(adt, v).fields.len() as u32;
+                    let arm = Plan::seq(
+                        (0..fields)
+                            .rev()
+                            .map(|i| part(self, down.field(i)))
+                            .collect(),
+                    );
+                    if !matches!(arm, Plan::Nothing) {
+                        arms.push((v, arm));
+                    }
+                }
+                if arms.is_empty() {
+                    Plan::Nothing
+                } else {
+                    Plan::Variants(place.clone(), arms, Box::new(Plan::Nothing))
+                }
+            }
+            Shape::Errors(_) | Shape::Whole => Plan::Drop(place.clone(), true),
+        }
     }
 
     /// Drops what `place` holds, by its flag and its parts'.

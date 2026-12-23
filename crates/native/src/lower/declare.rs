@@ -1,12 +1,12 @@
 //! What the compiler declares the first time it is needed: a function's or a closure's
-//! instance (queued to be compiled), a text's data; and what it asks of an item: its MIR, the
-//! errors it raises, a type made concrete, a prelude type by name.
+//! instance and a type's drop glue (queued to be compiled), a text's data; and what it asks of
+//! an item: its MIR, the errors it raises, a type made concrete, a prelude type by name.
 
 use moddil_sema::Lang;
 use std::sync::Arc;
 
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage};
-use moddil_mir::{Body, FnKind, Instance, Operand, Terminator};
+use moddil_mir::{Body, Code, FnKind, Instance, Operand, Terminator};
 use moddil_sema::{ClosureTy, Item, Ty};
 
 use super::Compiler;
@@ -30,7 +30,7 @@ impl<'db, M: Target> Compiler<'db, M> {
         Ok(out)
     }
 
-    /// A function of the lowering's own (drop glue), without a name.
+    /// A function of the lowering's own (rebias glue), without a name.
     pub(super) fn declare_item(
         &mut self,
         name: &str,
@@ -71,7 +71,8 @@ impl<'db, M: Target> Compiler<'db, M> {
     /// Instance `inst`'s function, with its parameters' and result's types: declared (and
     /// queued to be compiled) the first time it is named.
     pub(super) fn declare(&mut self, inst: &Instance) -> Result<(FuncId, Vec<Ty>, Ty), String> {
-        if let Some(i) = self.instances.index_of(inst) {
+        let code = Code::Item(inst.clone());
+        if let Some(i) = self.instances.index_of(&code) {
             return Ok(self.fns[i].clone());
         }
         let closure = matches!(inst.item, Item::Closure(..));
@@ -81,17 +82,43 @@ impl<'db, M: Target> Compiler<'db, M> {
             .map(|l| self.mono.concrete(&l.ty, &inst.targs))
             .collect();
         let ret = self.mono.concrete(&body.locals[0].ty, &inst.targs);
-        let sig = self.signature(&params, &ret, closure)?;
-        // Under its instance's name, which a profile, a debugger and a linker's map show: it
-        // is this module's alone.
-        let (i, _) = self.instances.reach(self.items, inst);
+        let id = self.declare_code(&code, &params, &ret, closure)?;
+        Ok((id, params, ret))
+    }
+
+    /// `ty`'s drop glue (`moddil-mir`'s, a body like any other), `fn(*mut T) -> i8`: declared
+    /// (and queued to be compiled) the first time it is needed.
+    pub(in crate::lower) fn glue(&mut self, ty: &Ty) -> Result<FuncId, String> {
+        let code = Code::Drop(ty.clone());
+        if let Some(i) = self.instances.index_of(&code) {
+            return Ok(self.fns[i].0);
+        }
+        // Its argument is a pointer to the value: not a wide one.
+        if matches!(ty, Ty::Dyn(..) | Ty::Slice(_) | Ty::Str) || self.layouts.unsized_adt(ty) {
+            return Err(format!("dropping a `{ty}` as a whole"));
+        }
+        self.declare_code(&code, &[Ty::reference(true, Ty::Unit)], &Ty::Unit, false)
+    }
+
+    /// Declares `code`, a function of `params` giving a `ret`, and queues it to be compiled.
+    fn declare_code(
+        &mut self,
+        code: &Code,
+        params: &[Ty],
+        ret: &Ty,
+        closure: bool,
+    ) -> Result<FuncId, String> {
+        let sig = self.signature(params, ret, closure)?;
+        // Under its own name, which a profile, a debugger and a linker's map show: it is this
+        // module's alone.
+        let (i, _) = self.instances.reach(self.items, code);
         let id = self
             .module
             .declare_function(self.instances.symbol(i), Linkage::Local, &sig)
-            .map_err(|e| format!("{}: {e}", body.name))?;
-        self.fns.push((id, params.clone(), ret.clone()));
+            .map_err(|e| format!("{}: {e}", self.instances.symbol(i)))?;
+        self.fns.push((id, params.to_vec(), ret.clone()));
         self.queue.push(i);
-        Ok((id, params, ret))
+        Ok(id)
     }
 
     /// The data holding text `t`'s bytes.
