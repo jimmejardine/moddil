@@ -2,7 +2,7 @@
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
-use moddil_mir::{BufOp, Operand, TrapClass};
+use moddil_mir::{BufOp, Helper, Operand, TrapClass};
 use moddil_rt::RtFn;
 use moddil_sema::Ty;
 use moddil_syntax::TextRange;
@@ -32,9 +32,9 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         args: &[ir::Value],
     ) -> Result<Option<ir::Value>, String> {
         let (prelude, rt) = match op {
-            Heap::Alloc => ("__heap_alloc", RtFn::Alloc),
-            Heap::Realloc => ("__heap_realloc", RtFn::Realloc),
-            Heap::Free => ("__heap_free", RtFn::Free),
+            Heap::Alloc => (Helper::HeapAlloc, RtFn::Alloc),
+            Heap::Realloc => (Helper::HeapRealloc, RtFn::Realloc),
+            Heap::Free => (Helper::HeapFree, RtFn::Free),
         };
         if self.c.uses_alloc {
             self.prelude_call(prelude, args)

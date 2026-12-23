@@ -306,7 +306,7 @@ impl<'db> Mono<'db> {
             return None;
         }
         if let Some(shared) = self.rc_of(ty) {
-            let claim = self.items.prelude_fn("__rc_claim")?;
+            let claim = crate::Helper::RcClaim.func(self.items)?;
             return Some(Rebias::Claim(Instance::new(Item::Fn(claim), vec![shared])));
         }
         Some(Rebias::Glue(Code::Rebias(ty.clone())))

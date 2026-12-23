@@ -22,6 +22,7 @@ mod convert;
 mod data;
 mod elaborate;
 mod glue;
+mod helper;
 mod instance;
 mod intrinsic;
 mod linear;
@@ -36,6 +37,7 @@ pub use build::{mir, mir_for, mir_of_sound_body};
 pub use collect::{Instances, Reached, collect, reached_c, reaches_c, roots, symbol};
 pub use convert::{convert, exp_text, fixed_text, float_bits, num_code, num_text};
 pub use data::DataRef;
+pub use helper::Helper;
 pub use instance::{Call, Code, FnKind, Instance, Mono, Rebias, Slot, concrete};
 pub use intrinsic::{
     AtomicOp, BufOp, Builtin, CharOp, ConvertOp, FfiOp, FloatOp, Handle, IntOp, Intrinsic, LogOp,

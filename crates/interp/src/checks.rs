@@ -270,7 +270,7 @@ fn check_decimal(
     instance: Option<&str>,
 ) -> Option<Diagnostic> {
     let items = moddil_sema::item_tree(db, program);
-    let fits = items.prelude_fn("__decimal_fits")?;
+    let fits = moddil_mir::Helper::DecimalFits.func(items)?;
     let shown = match instance {
         Some(i) => format!("`{ty}` (in `{i}`)"),
         None => format!("`{ty}`"),

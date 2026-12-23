@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use moddil_mir::Mono;
+use moddil_mir::{Helper, Mono};
 use moddil_sema::{ItemTree, Ty};
 
 use crate::stack::DropCall;
@@ -106,10 +106,8 @@ impl<'a> Dispatch<'a> {
                     self.glue(x, t, true, out);
                 }
                 if let Some(r) = cap.owner {
-                    let free = self
-                        .items()
-                        .prelude_fn("__free_by")
-                        .expect("the prelude's `__free_by`");
+                    let free =
+                        (Helper::FreeBy.func(self.items())).expect("the prelude's `__free_by`");
                     out.push((free, Vec::new(), *r));
                 }
             }

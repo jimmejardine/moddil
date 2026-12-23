@@ -1,0 +1,64 @@
+//! The prelude's functions a runner calls for a form no call in the source names: a key for
+//! each ([`Helper`]), so the runners and the list of what a program reaches name them alike,
+//! and none finds one by a name of its own.
+
+use moddil_sema::ItemTree;
+
+/// A function of the prelude that a runner calls itself.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Helper {
+    /// `__heap_alloc`: a `Buf`'s storage, from the allocator in scope, in compiled code of a
+    /// program that installs one (`alloc.make.1`).
+    HeapAlloc,
+    /// `__heap_realloc`: its storage grown or shrunk, by the allocator it came from
+    /// (`alloc.keep.1`).
+    HeapRealloc,
+    /// `__heap_free`: its storage freed, by the allocator it came from.
+    HeapFree,
+    /// `__alloc_by`: storage from an allocator, in the interpreter.
+    AllocBy,
+    /// `__realloc_by`: storage grown or shrunk by its allocator, in the interpreter.
+    ReallocBy,
+    /// `__free_by`: storage freed by its allocator, in the interpreter.
+    FreeBy,
+    /// `__rc_claim`: the bias of an `Rc` a task is moved, handed to it (`rc.task.2`).
+    RcClaim,
+    /// `__decimal_fits`: whether a literal fits a decimal type, for the check of generic
+    /// code's literals (`refine.generic.1`).
+    DecimalFits,
+}
+
+impl Helper {
+    /// Every one.
+    pub const ALL: [Helper; 8] = [
+        Helper::HeapAlloc,
+        Helper::HeapRealloc,
+        Helper::HeapFree,
+        Helper::AllocBy,
+        Helper::ReallocBy,
+        Helper::FreeBy,
+        Helper::RcClaim,
+        Helper::DecimalFits,
+    ];
+
+    /// The name of the prelude's function.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Helper::HeapAlloc => "__heap_alloc",
+            Helper::HeapRealloc => "__heap_realloc",
+            Helper::HeapFree => "__heap_free",
+            Helper::AllocBy => "__alloc_by",
+            Helper::ReallocBy => "__realloc_by",
+            Helper::FreeBy => "__free_by",
+            Helper::RcClaim => "__rc_claim",
+            Helper::DecimalFits => "__decimal_fits",
+        }
+    }
+
+    /// The function, in `items`: `None` without the prelude.
+    #[must_use]
+    pub fn func(self, items: &ItemTree) -> Option<u32> {
+        items.prelude_fn(self.name())
+    }
+}

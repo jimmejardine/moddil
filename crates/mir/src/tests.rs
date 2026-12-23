@@ -740,6 +740,17 @@ fn an_unconsumed_parameter_is_reported_where_it_is_declared() {
     assert_eq!(ownership(text), vec![("E0318".to_string(), 5)]);
 }
 
+/// Each function a runner calls by its key is in the prelude.
+#[test]
+fn every_helper_is_a_function_of_the_prelude() {
+    let db = Database::default();
+    let program = Program::checked(&db, "fn main() {}", moddil_sema::diagnostics);
+    let items = moddil_sema::item_tree(&db, program);
+    for helper in Helper::ALL {
+        assert!(helper.func(items).is_some(), "{}", helper.name());
+    }
+}
+
 /// A body's lexical scopes are a tree, each local declared in one, where its binding is; a
 /// `defer`'s block, built where its scope is left, is in the scope it is written in; and an
 /// instance's body, with its drops elaborated, keeps them.

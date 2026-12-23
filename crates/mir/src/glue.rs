@@ -53,7 +53,9 @@ pub(crate) fn drop_glue(mono: &Mono<'_>, ty: &Ty) -> Body {
 /// The rebias glue of concrete type `ty`.
 pub(crate) fn rebias_glue(mono: &Mono<'_>, ty: &Ty) -> Body {
     let mut g = Glue::new(mono, format!("rebias of `{ty}`"), ty);
-    g.rebias = mono.items().prelude_fn("__rebias");
+    g.rebias = mono
+        .items()
+        .prelude_fn(crate::intrinsic::MemOp::Rebias.name());
     g.parts(&Place::local(ARG).deref(), ty);
     g.finish()
 }

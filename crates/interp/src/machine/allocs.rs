@@ -7,7 +7,7 @@
 //! buffer's allocation is `8` bytes an element, aligned to `8` (compiled code asks for its
 //! elements' real sizes).
 
-use moddil_mir::{AllocOp, BufOp, Intrinsic};
+use moddil_mir::{AllocOp, BufOp, Helper, Intrinsic};
 use moddil_sema::{Item, Ty};
 
 use super::Machine;
@@ -155,7 +155,7 @@ impl Machine<'_> {
                 self.stack.store(dest, result.clone());
                 let args = vec![owner.clone(), Value::Int(size), Value::Int(align)];
                 let ret = Ret::Buf(dest.clone(), target, Box::new(owner), size, align);
-                self.call_prelude("__alloc_by", args, ret);
+                self.call_prelude(Helper::AllocBy, args, ret);
                 true
             }
             // Storage grown or shrunk, by the allocator it came from.
@@ -176,7 +176,7 @@ impl Machine<'_> {
                 let size = asked(cap.n as i64 * stride);
                 self.stack.store(dest, result.clone());
                 let ret = Ret::Buf(at.clone(), target, Box::new(owner), size, align);
-                self.call_prelude("__realloc_by", vec![*rec, Value::Int(size)], ret);
+                self.call_prelude(Helper::ReallocBy, vec![*rec, Value::Int(size)], ret);
                 true
             }
             // The buffer given up: its storage goes back.
@@ -187,9 +187,7 @@ impl Machine<'_> {
                 let Some(rec) = cap.owner.clone() else {
                     return false;
                 };
-                let free = items
-                    .prelude_fn("__free_by")
-                    .expect("the prelude's `__free_by`");
+                let free = (Helper::FreeBy.func(items)).expect("the prelude's `__free_by`");
                 self.stack.store(dest, result.clone());
                 self.stack
                     .start_drops(vec![(free, Vec::new(), *rec)], target);
@@ -209,13 +207,11 @@ impl Machine<'_> {
         }
     }
 
-    /// Calls the prelude's function `name` with `args`, its result going where `ret` says.
-    fn call_prelude(&mut self, name: &str, args: Vec<Value>, ret: Ret) {
-        let f = self
-            .dispatch
-            .items()
-            .prelude_fn(name)
-            .unwrap_or_else(|| panic!("the prelude's `{name}`"));
+    /// Calls the prelude's function `helper` with `args`, its result going where `ret` says.
+    fn call_prelude(&mut self, helper: Helper, args: Vec<Value>, ret: Ret) {
+        let f = helper
+            .func(self.dispatch.items())
+            .unwrap_or_else(|| panic!("the prelude's `{}`", helper.name()));
         let code = self.body(Item::Fn(f));
         self.stack.push(Frame::new(code, args, Vec::new(), ret));
     }

@@ -5,7 +5,7 @@
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use cranelift_module::FuncId;
-use moddil_mir::{Builtin, Call, Operand, Place, TrapClass};
+use moddil_mir::{Builtin, Call, Helper, Operand, Place, TrapClass};
 use moddil_rt::RtFn;
 use moddil_sema::{Callee, Ty};
 use moddil_syntax::TextRange;
@@ -491,18 +491,16 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         Ok(())
     }
 
-    /// Calls the prelude's function `name` with scalar arguments `args`: its scalar result, if
-    /// it has one.
+    /// Calls the prelude's function `helper` with scalar arguments `args`: its scalar result,
+    /// if it has one.
     pub(super) fn prelude_call(
         &mut self,
-        name: &str,
+        helper: Helper,
         args: &[ir::Value],
     ) -> Result<Option<ir::Value>, String> {
-        let f = self
-            .c
-            .items
-            .prelude_fn(name)
-            .ok_or_else(|| format!("the prelude's `{name}`"))?;
+        let f = helper
+            .func(self.c.items)
+            .ok_or_else(|| format!("the prelude's `{}`", helper.name()))?;
         let (id, params, ret) = self.c.declare_fn(f, &[])?;
         let mut vals = Vec::new();
         for (a, p) in args.iter().zip(&params) {

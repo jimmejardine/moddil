@@ -279,7 +279,10 @@ not look into what an `Rc` shares, a `dyn` value or a borrow.
   lowering, which still finds what it compiles as it lowers (vtables, trampolines and what
   the runtime's operations need, the rebias glue of what a task is moved among it, are its
   own, roadmap P116), keeps an
-  `Instances` and declares each function under its name.
+  `Instances` and declares each function under its name. The prelude's functions a runner
+  calls for a form no call names have keys (`Helper`: a `Buf`'s storage from an installed
+  allocator, an `Rc`'s bias claimed, a decimal literal's check), which the runners find them
+  by; the list does not hold them yet.
 
 It is the single input to every backend: the MIR interpreter now; Cranelift, LLVM, the own WASM
 emitter and GPU backends later ([`specs/compiler.md`: Backends](../../specs/compiler.md#backends)).
