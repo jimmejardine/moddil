@@ -216,9 +216,8 @@ and `||` (E1007). Outside a template, `if const` decides by the target (**compti
 a type is written: `A` if `c` holds and `B` if not, `else if const` continuing the chain. `c`
 asks only about the template's type: `t.variant_count()` compared with an integer, `t.is_enum()`,
 `t.is_unit()`, `t.is_positional()`, `true` and `false`, joined by `!`, `&&` and `||` (E1007).
-The `else` is required, and only the type chosen is part of the impl. Outside a template it is
-E1007: a template is made for one type at a time, so the condition is known before the code
-using the type is checked.
+The `else` is required, and only the type chosen is part of the impl. Outside a template the
+condition is one on the target and the configuration (**comptime.config.type.1**).
 
 ```rust
 impl Variant for t {
@@ -256,6 +255,24 @@ compared with `true` or `false` by `==` or `!=`; and a number compared with a wh
 literal by `==`, `!=`, `<`, `<=`, `>` or `>=` (`config.PRECISION >= 64`), on either side. A name
 the configuration does not have, a number used as a `bool`, or a comparison of another kind is
 E1007. Such conditions join those on the target, and both branches are checked, as theirs are.
+
+**comptime.config.type.1** Outside a template, `if const c { A } else { B }` is a type wherever
+a type is written, `else if const` continuing the chain: `A` if `c` holds for what the program
+is compiled for, and `B` if not. `c` is a condition on the target's `os` and `arch`
+(**comptime.target.1**) and the mod's configuration (**comptime.config.2**); `target.debug`
+decides code, not a type (E1007). Only the branch taken is a type of the program:
+`type Real = if const config.PRECISION == 64 { f64 } else { f32 };` is `f32` unless the
+configuration says 64, and `if const target.arch == Arch::Wasm32 { u32 } else { u64 }` is `u32`
+as WebAssembly and `u64` in native code and on the MIR interpreter.
+
+**comptime.config.check.1** A program whose types `if const` chooses is checked once for each
+*setting* that chooses any of them differently: a target (Linux, Windows and macOS on x86-64 and
+on AArch64, and a JavaScript host on WASM) and a configuration of the mod being built (its
+defaults, and each its manifest names). Every command that checks reports the diagnostics of
+every setting, each once: one that not every setting has says which do (`in configuration
+`double``, ``for `Os::Browser` on `Arch::Wasm32` ``), and an error in any setting is the
+program's. What runs or is built is the program for the machine or the target it is built for,
+in the configuration chosen (**comptime.config.1**).
 
 **comptime.template.variant.1** In a template instantiated for an enum, `inline for v in
 variants(t) { … }` is its block once for each of the enum's variants, in the order they are

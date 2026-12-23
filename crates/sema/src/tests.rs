@@ -736,7 +736,7 @@ fn program_codes(
             config: Vec::new(),
         })
         .collect();
-    let program = Program::new(&db, pfiles, pmods);
+    let program = Program::new(&db, pfiles, pmods, moddil_syntax::target::Target::host());
     diagnostics(&db, program)
         .iter()
         .map(|d| {

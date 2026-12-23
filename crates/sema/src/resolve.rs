@@ -89,6 +89,13 @@ pub(crate) struct Scope<'a> {
 }
 
 impl<'a> Scope<'a> {
+    /// Whether `cond`, an `if const` condition that chooses a type or items outside a
+    /// template, holds for what the program is checked for: its target and its mod's
+    /// configuration (`comptime.config.type.1`).
+    pub(crate) fn setting_holds(&self, cond: &ast::Expr) -> Result<bool, (TextRange, String)> {
+        setting_holds(self.tree, self.module, cond)
+    }
+
     pub(crate) fn new(tree: &'a ItemTree) -> Self {
         Scope {
             tree,
@@ -274,26 +281,22 @@ pub(crate) fn resolve_type(t: &ast::Type, scope: &Scope, diags: &mut Vec<Diagnos
             Ty::array(elem, len)
         }
         // `if const c { A } else { B }`: the type a template chooses
-        // (`comptime.template.type.1`). Only the branch taken is resolved.
+        // (`comptime.template.type.1`), or, outside one, the target and the mod's configuration
+        // (`comptime.config.type.1`). Only the branch taken is resolved.
         ast::Type::If(_) => {
-            let Some((var, ty)) = scope.template else {
-                diags.push(Diagnostic::error(
-                    Code::E1007,
-                    range,
-                    "`if const` chooses a type only in a template, which is made for one type \
-                     at a time",
-                ));
-                return Ty::Error;
-            };
-            let reflected = crate::reflect::Reflected {
-                tree: scope.tree,
-                var,
-                ty,
-            };
             let Some(cond) = node.children().find_map(ast::Expr::cast) else {
                 return Ty::Error;
             };
-            let taken = match reflected.condition(&cond) {
+            let taken = match scope.template {
+                Some((var, ty)) => crate::reflect::Reflected {
+                    tree: scope.tree,
+                    var,
+                    ty,
+                }
+                .condition(&cond),
+                None => scope.setting_holds(&cond),
+            };
+            let taken = match taken {
                 Ok(b) => b,
                 Err((at, why)) => {
                     diags.push(Diagnostic::error(Code::E1007, at, why));
@@ -2019,4 +2022,32 @@ pub(crate) fn bounds(
         }
     }
     out
+}
+
+/// Whether `cond`, an `if const` condition that chooses a type or items of `module` outside a
+/// template, holds for what `tree`'s program is checked for (`comptime.config.type.1`).
+pub(crate) fn setting_holds(
+    tree: &ItemTree,
+    module: u32,
+    cond: &ast::Expr,
+) -> Result<bool, (TextRange, String)> {
+    let at = cond.syntax().text_range();
+    let pred = moddil_syntax::target::Pred::from_expr(cond)?;
+    if pred.has_debug() {
+        return Err((
+            at,
+            "`target.debug` decides code, not a type or an item: a debug build has the types \
+             a release build has"
+                .to_string(),
+        ));
+    }
+    let config = tree
+        .mods
+        .get(tree.modules[module as usize].mod_ as usize)
+        .map_or(&[][..], |m| &m.config[..]);
+    let pred = pred.configured(config).map_err(|why| (at, why))?;
+    let target = tree
+        .target
+        .unwrap_or_else(moddil_syntax::target::Target::host);
+    Ok(pred.eval(&target))
 }

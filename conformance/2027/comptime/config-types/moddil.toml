@@ -1,0 +1,13 @@
+[mod]
+name = "config_types"
+edition = "2027"
+
+[config]
+PRECISION = 32
+WIDE = false
+
+[configurations.double]
+PRECISION = 64
+
+[configurations.wide]
+WIDE = true

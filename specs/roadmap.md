@@ -404,15 +404,12 @@ target the program is built for); `target.family`, `profile` and `Os::Wasi` besi
 `arch`; `if const` on the target inside a template.
 
 **P100. Compile-time configuration, what is left** (`crates/syntax`, `crates/sema`,
-`crates/moddil`; L). A mod's configuration (`comptime.config.1`) decides `if const` as an
-expression today. Still to build, as decided:
-- `if const` as a type outside a template, by the configuration
-  (`type Real = if const config.PRECISION == 64 { f64 } else { f32 }`) and by the target
-  (`if const target.arch == Arch::Wasm32 { u32 } else { u64 }`), and around items at module
-  level, where only the branch taken exists;
-- checking each setting such a condition decides differently: the seven targets times the
-  configurations the mod being built declares, every command reporting each one's diagnostics,
-  and a branch no setting takes an error.
+`crates/fmt`; M). `if const` chooses code and types by the target and a mod's configuration
+(`comptime.config.1`), each setting checked (`comptime.config.check.1`). Still to build, as
+decided:
+- `if const` around items at module level (`if const c { items } else { items }`), where only
+  the branch taken exists, its conditions among those that make a setting;
+- a type or an item branch no setting takes as an error: nothing checks it.
 
 **P104. The prelude's base, once a machine** (`crates/sema` `collect/`, `crates/syntax`; L, a
 decision first). A process parses the prelude and collects its items once (`Base`), which a

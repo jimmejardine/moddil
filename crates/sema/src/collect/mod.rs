@@ -323,6 +323,7 @@ fn collect(db: &dyn Db, program: Program, expansion: &Expansion, dparse: &Parse)
     c.derivers.clone_from(&base.derivers);
     c.derive_for.clone_from(&base.derive_for);
     c.tree.length_calls = lengths::length_calls(db, program).clone();
+    c.tree.target = Some(*program.target(db));
     c.program_modules(program.files(db), program.mods(db));
     let mut sources = Vec::new();
     for (f, file) in program.files(db).iter().enumerate() {

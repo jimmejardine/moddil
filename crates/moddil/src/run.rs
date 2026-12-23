@@ -22,6 +22,16 @@ pub(crate) enum Runner {
     Wasm,
 }
 
+impl Runner {
+    /// What it runs a program as: the machine this runs on, or WebAssembly.
+    pub(crate) fn target(self) -> moddil_syntax::target::Target {
+        match self {
+            Runner::Native(_) | Runner::Interp => moddil_syntax::target::Target::host(),
+            Runner::Wasm => moddil_syntax::target::Target::WASM,
+        }
+    }
+}
+
 /// `moddil run`: `main` run with the program's arguments `args`, its result printed.
 pub(crate) fn run(
     checked: &Checked,

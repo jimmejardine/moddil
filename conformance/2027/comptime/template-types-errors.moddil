@@ -14,8 +14,8 @@ impl Word for Narrow {
     }
 }
 
-// Only a template, made for one type at a time, chooses a type.
-type Outside = if const true { int } else { bool };  //~ E1007
+// Outside a template, a type is chosen by the target and the configuration, not by a type.
+type Outside = if const int.is_enum() { int } else { bool };  //~ E1007
 
 #[derive_by(derive_a)]
 trait A {

@@ -1,0 +1,32 @@
+// covers: comptime.config.type.1, comptime.config.check.1
+
+type Real = if const config.PRECISION == 64 { f64 } else { bool };
+type Word = if const target.arch == Arch::Wasm32 { bool } else { u64 };
+
+// Whether a build is a debug one decides code, not types.
+type Checked = if const target.debug { int } else { u64 };  //~ E1007
+
+type Unknown = if const config.SIZE == 1 { int } else { u64 };  //~ E1007
+
+fn takes_float(x: f64) -> f64 {
+    x
+}
+
+fn takes_word(x: u64) -> u64 {
+    x
+}
+
+// Wrong in the default configuration alone: each configuration is checked.
+fn by_default(r: Real) -> f64 {
+    takes_float(r)  //~ E0201
+}
+
+// Wrong in configuration `double` alone.
+fn when_double(r: Real) -> bool {
+    r  //~ E0201
+}
+
+// Wrong as WASM alone: each target is checked.
+fn as_wasm(w: Word) -> u64 {
+    takes_word(w)  //~ E0201
+}

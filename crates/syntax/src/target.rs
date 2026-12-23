@@ -222,6 +222,26 @@ impl Pred {
         }
     }
 
+    /// Whether it asks whether the build is a debug one (`target.debug`).
+    pub fn has_debug(&self) -> bool {
+        match self {
+            Pred::Debug => true,
+            Pred::Not(p) => p.has_debug(),
+            Pred::And(a, b) | Pred::Or(a, b) => a.has_debug() || b.has_debug(),
+            Pred::Bool(_) | Pred::Is(..) | Pred::Config(..) => false,
+        }
+    }
+
+    /// Whether it asks about the target's operating system or architecture.
+    pub fn has_target(&self) -> bool {
+        match self {
+            Pred::Is(..) => true,
+            Pred::Not(p) => p.has_target(),
+            Pred::And(a, b) | Pred::Or(a, b) => a.has_target() || b.has_target(),
+            Pred::Bool(_) | Pred::Debug | Pred::Config(..) => false,
+        }
+    }
+
     /// Whether it names a value of the configuration.
     pub fn has_config(&self) -> bool {
         match self {

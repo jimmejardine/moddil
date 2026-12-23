@@ -96,16 +96,35 @@ pub type Loaded = Result<Project, Vec<moddil_project::Problem>>;
 /// implementation.
 pub struct Checked {
     db: Database,
+    /// The program, as it is for this machine.
     program: Program,
+    /// The program as it is as WASM: `program`, unless `if const` chooses its types or items
+    /// otherwise there (`comptime.config.check.1`).
+    wasm: Program,
+    /// The program in each setting that chooses them differently.
+    checks: moddil_sema::Checks,
 }
 
 impl Checked {
     /// `project` checked, its diagnostics worked out.
     pub fn new(project: &Project) -> Checked {
         let db = moddil_interp::database();
-        let program = Program::of_project(&db, project);
+        let checks = moddil_sema::Checks::of(&db, project);
+        let program = checks.program();
+        let wasm = checks.program_for(project, Target::WASM);
         moddil_interp::diagnostics(&db, program);
-        Checked { db, program }
+        Checked {
+            db,
+            program,
+            wasm,
+            checks,
+        }
+    }
+
+    /// The diagnostics of every setting, each once.
+    fn diagnostics(&self) -> Vec<moddil_sema::Diagnostic> {
+        self.checks
+            .diagnostics(|p| moddil_interp::diagnostics(&self.db, p))
     }
 }
 
@@ -114,9 +133,9 @@ impl Checked {
     /// valid MIR ([`moddil_mir::validate`]), as built and as compiled for this machine and for
     /// WASM: none, unless the compiler is wrong. (A program with errors has no MIR.)
     fn invalid_mir(&self) -> Vec<String> {
-        let owners = moddil_sema::reported_owners(&self.db, self.program);
         let mut found = Vec::new();
-        for target in [Target::host(), Target::WASM] {
+        for (program, target) in [(self.program, Target::host()), (self.wasm, Target::WASM)] {
+            let owners = moddil_sema::reported_owners(&self.db, program);
             for report in moddil_mir::validate_all(&self.db, &owners, target) {
                 if !found.contains(&report) {
                     found.push(report);
@@ -132,6 +151,8 @@ impl Clone for Checked {
         Checked {
             db: self.db.clone(),
             program: self.program,
+            wasm: self.wasm,
+            checks: self.checks.clone(),
         }
     }
 }
@@ -193,9 +214,11 @@ impl Implementation for MirInterpreter {
                 return outcome;
             }
         };
-        let Checked { db, program } = checked.expect("a loaded project is checked");
+        let checked = checked.expect("a loaded project is checked");
+        let every = checked.diagnostics();
+        let Checked { db, program, .. } = checked;
         let mut outcome = Outcome {
-            diagnostics: moddil_interp::diagnostics(&db, program)
+            diagnostics: every
                 .iter()
                 .map(|d| {
                     (
@@ -206,7 +229,10 @@ impl Implementation for MirInterpreter {
                 .collect(),
             ..Outcome::default()
         };
-        if moddil_interp::has_errors(&db, program) {
+        if every
+            .iter()
+            .any(|d| d.severity == moddil_sema::Severity::Error)
+        {
             return outcome;
         }
         let items = moddil_sema::item_tree(&db, program);
@@ -330,7 +356,7 @@ fn run_native(
     options: moddil_native::Options,
 ) -> Option<Outcome> {
     let project = loaded.as_ref().ok()?;
-    let Checked { db, program } = checked?;
+    let Checked { db, program, .. } = checked?;
     if moddil_interp::has_errors(&db, program) {
         return None;
     }
@@ -423,7 +449,10 @@ impl Implementation for Wasm {
 
     fn run_if(&self, loaded: &Loaded, checked: Option<Checked>) -> Option<Outcome> {
         let project = loaded.as_ref().ok()?;
-        let Checked { db, program } = checked?;
+        // The program as it is as WASM.
+        let Checked {
+            db, wasm: program, ..
+        } = checked?;
         if moddil_interp::has_errors(&db, program) {
             return None;
         }

@@ -327,6 +327,7 @@ fn command(command: Command) -> Result<ExitCode, String> {
         Command::Run { file, on, args, .. } => {
             let checked = Checked::new(&file)?;
             let runner = on.runner(&checked)?;
+            let checked = checked.retarget(runner.target());
             build::load_c(&checked, runner)?;
             run::run(&checked, runner, args)
         }
@@ -340,6 +341,7 @@ fn command(command: Command) -> Result<ExitCode, String> {
         } => {
             let checked = Checked::new(&file)?;
             let runner = on.runner(&checked)?;
+            let checked = checked.retarget(runner.target());
             build::load_c(&checked, runner)?;
             let seeds: Vec<u64> = if seeds > 0 {
                 (0..=seeds).collect()
@@ -381,8 +383,10 @@ fn command(command: Command) -> Result<ExitCode, String> {
             let output = output.as_deref();
             if wasm {
                 checked.runs_as_wasm()?;
+                let checked = checked.retarget(moddil_syntax::target::Target::WASM);
                 build::wasm(&checked, &file, output)?;
             } else {
+                let checked = checked.retarget(target.target);
                 let c = build::c_code(&checked, &target)?;
                 if lib {
                     build::library(&checked, output, static_lib, &c, &target)?;

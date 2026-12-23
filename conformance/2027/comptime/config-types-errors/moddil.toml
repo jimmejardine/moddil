@@ -1,0 +1,9 @@
+[mod]
+name = "config_types_errors"
+edition = "2027"
+
+[config]
+PRECISION = 32
+
+[configurations.double]
+PRECISION = 64

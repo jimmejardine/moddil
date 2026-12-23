@@ -44,7 +44,10 @@ pub(crate) struct Checked {
     /// Its files: each one's name and text, by index.
     pub(crate) files: Vec<(String, String)>,
     pub(crate) db: Database,
+    /// The program, as it is for this machine and the configuration the command names.
     pub(crate) program: Program,
+    /// The program in each setting it was checked for (`comptime.config.check.1`).
+    checks: moddil_sema::Checks,
 }
 
 impl Checked {
@@ -70,8 +73,11 @@ impl Checked {
             .map(|f| (f.display.clone(), f.text.clone()))
             .collect();
         let db = moddil_interp::database();
-        let program = Program::of_project(&db, &project);
-        let all = moddil_interp::diagnostics(&db, program);
+        // Each setting that chooses its types or items differently is a program of its own,
+        // and each is checked: a diagnostic only some settings have says which.
+        let checks = moddil_sema::Checks::of(&db, &project);
+        let program = checks.program();
+        let all = checks.diagnostics(|p| moddil_interp::diagnostics(&db, p));
         let shown: Vec<&Diagnostic> = all.iter().filter(|d| !excused(d)).collect();
         for d in &shown {
             let (name, text) = &files[d.file as usize];
@@ -86,7 +92,21 @@ impl Checked {
             files,
             db,
             program,
+            checks,
         })
+    }
+
+    /// This, for a command that runs or builds for `target`: its program is the one checked
+    /// for that target.
+    pub(crate) fn retarget(mut self, target: moddil_syntax::target::Target) -> Checked {
+        self.program = self.program_for(target);
+        self
+    }
+
+    /// The program as it is for `target`: `program`, unless `if const` chooses its types or
+    /// items otherwise there (`comptime.config.type.1`).
+    pub(crate) fn program_for(&self, target: moddil_syntax::target::Target) -> Program {
+        self.checks.program_for(&self.project, target)
     }
 
     pub(crate) fn items(&self) -> &ItemTree {
@@ -120,7 +140,7 @@ impl Checked {
     /// The C function it calls.
     pub(crate) fn runs_as_wasm(&self) -> Result<(), String> {
         let wasm = moddil_syntax::target::Target::WASM;
-        match moddil_mir::reaches_c(&self.db, self.program, wasm) {
+        match moddil_mir::reaches_c(&self.db, self.program_for(wasm), wasm) {
             Some(f) => Err(format!(
                 "{} calls C (`{f}`), which runs only in native code and on the MIR interpreter, \
                  not as WebAssembly yet",

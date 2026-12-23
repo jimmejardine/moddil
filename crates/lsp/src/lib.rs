@@ -75,6 +75,9 @@ struct Root {
     /// The manifest's directory, or the file.
     at: PathBuf,
     program: Program,
+    /// The program in each setting it is checked for (`comptime.config.check.1`), as its files
+    /// were when it was read; none if it could not be read.
+    checks: Option<moddil_sema::Checks>,
     /// Each file's path on disk, by its index in the program, canonical.
     paths: Vec<PathBuf>,
     /// Problems reading the project (a manifest, a cycle): its files are not checked.
@@ -149,15 +152,25 @@ impl Analysis {
     fn load(&mut self, at: &Path) -> Root {
         let db = &self.db;
         match moddil_project::load(at) {
-            Ok(project) => Root {
-                at: at.to_path_buf(),
-                program: Program::of_project(db, &project),
-                paths: project.files.iter().map(|f| canonical(&f.path)).collect(),
-                load_problems: Vec::new(),
-            },
+            Ok(project) => {
+                let checks = moddil_sema::Checks::of(db, &project);
+                Root {
+                    at: at.to_path_buf(),
+                    program: checks.program(),
+                    checks: Some(checks),
+                    paths: project.files.iter().map(|f| canonical(&f.path)).collect(),
+                    load_problems: Vec::new(),
+                }
+            }
             Err(problems) => Root {
                 at: at.to_path_buf(),
-                program: Program::new(db, Vec::new(), Vec::new()),
+                program: Program::new(
+                    db,
+                    Vec::new(),
+                    Vec::new(),
+                    moddil_syntax::target::Target::host(),
+                ),
+                checks: None,
                 paths: Vec::new(),
                 load_problems: problems
                     .into_iter()
@@ -235,7 +248,12 @@ impl Analysis {
             .filter(|(_, f)| f.mod_ == 0)
             .map(|(i, _)| (root.paths[i].clone(), Vec::new()))
             .collect();
-        for d in moddil_interp::diagnostics(&self.db, root.program) {
+        // Every setting's, one that not every setting has saying which do.
+        let found = match &root.checks {
+            Some(c) => c.diagnostics(|p| moddil_interp::diagnostics(&self.db, p)),
+            None => moddil_interp::diagnostics(&self.db, root.program),
+        };
+        for d in found {
             if files.get(d.file as usize).is_none_or(|f| f.mod_ != 0) {
                 continue;
             }

@@ -1,0 +1,39 @@
+// covers: comptime.config.type.1, comptime.config.check.1
+
+// A type the configuration chooses.
+type Real = if const config.PRECISION == 64 { f64 } else { f32 };
+
+// A type the target chooses.
+type Word = if const target.arch == Arch::Wasm32 { u32 } else { u64 };
+
+// A chain, and one inside another type.
+type Count = if const config.WIDE { i64 } else if const target.os == Os::Browser { i16 } else { i32 };
+
+struct Sample {
+    value: Real,
+    counts: [Count; 2],
+}
+
+fn third() -> Real {
+    let one: Real = 1.0;
+    one / 3.0
+}
+
+fn all_ones() -> Word {
+    let zero: Word = 0;
+    !zero
+}
+
+test "the configuration chooses a type" {
+    third()  // => 0.33333334
+}
+
+test "the target chooses a type" {
+    all_ones()  // => 18446744073709551615 (on wasm32, 4294967295)
+}
+
+test "a chosen type is a type anywhere one is written" {
+    let s = Sample { value: third(), counts: [30000, 2] };
+    let big: Option<Count> = Some(s.counts[0]);
+    (s.value == third(), big)  // => (true, Some(30000))
+}

@@ -39,6 +39,7 @@ mod modules;
 mod reflect;
 mod reserved;
 mod resolve;
+mod settings;
 mod traits;
 mod ty;
 pub mod units;
@@ -66,6 +67,7 @@ pub use items::{
 };
 pub use lower::{Lowered, body};
 pub use modules::{Member, PathError};
+pub use settings::{Checks, Setting, Settings};
 pub use traits::{Adjust, Answer, Lit, Pick, Solver, Source, Table, elaborate};
 pub use ty::{
     AdtValue, AnonTy, AssocTy, ClosureKind, ClosureTy, ConstValue, LenSum, Num, OpaqueTy, TraitRef,

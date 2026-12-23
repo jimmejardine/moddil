@@ -191,7 +191,7 @@ pub(crate) fn wheel(
         contracts: Vec::new(),
         config: Vec::new(),
     });
-    let with_shims = Program::new(db, files, mods);
+    let with_shims = Program::new(db, files, mods, *program.target(db));
     let diagnostics = moddil_interp::diagnostics(db, with_shims);
     if moddil_interp::has_errors(db, with_shims) {
         let shim_file = with_shims.files(db).len() as u32 - 1;

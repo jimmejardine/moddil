@@ -34,7 +34,7 @@ fn program(db: &Database, path: &Path) -> Program {
             config: m.config.values(),
         })
         .collect();
-    Program::new(db, files, mods)
+    Program::new(db, files, mods, moddil_syntax::target::Target::host())
 }
 
 /// The WGSL of kernel `name` of the program at `root`.

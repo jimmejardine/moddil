@@ -208,7 +208,12 @@ pub(crate) fn build(files: &[(String, String, u32, Vec<String>)], mods: &[ModInf
         exe: false,
         compiler_from: Some(0),
     });
-    let program = Program::new(&db, list, mods.to_vec());
+    let program = Program::new(
+        &db,
+        list,
+        mods.to_vec(),
+        moddil_syntax::target::Target::host(),
+    );
     Probe { db, program, file }
 }
 

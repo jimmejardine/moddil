@@ -5,6 +5,8 @@
 //! carry documentation; the structs and fields say what they are.
 #![allow(missing_docs)]
 
+use moddil_syntax::target::Target;
+
 /// A source file.
 #[salsa::input(debug)]
 pub struct SourceFile {
@@ -27,6 +29,10 @@ pub struct Program {
     /// The mods, by their index.
     #[returns(ref)]
     pub mods: Vec<ModInfo>,
+    /// What it is checked for (`comptime.target.1`): its operating system and architecture
+    /// decide the types and items `if const` chooses. Not whether it is a debug build, which
+    /// decides code alone: `debug` is true here.
+    pub target: Target,
 }
 
 /// A file's index in its [`Program`].
@@ -85,6 +91,14 @@ impl ModInfo {
     }
 }
 
+/// `target` as a program is checked for it: a debug build, whatever is built.
+pub(crate) fn checked_for(target: Target) -> Target {
+    Target {
+        debug: true,
+        ..target
+    }
+}
+
 impl Program {
     /// The program of one file, which is the root module of a mod of its own.
     pub fn single(db: &dyn Db, path: String, text: String) -> Program {
@@ -109,6 +123,7 @@ impl Program {
                 contracts: Vec::new(),
                 config: Vec::new(),
             }],
+            Target::host(),
         )
     }
 
@@ -126,8 +141,41 @@ impl Program {
         program
     }
 
-    /// The program `project` describes: its files and its mods, as the compiler's input.
+    /// The program `project` describes: its files and its mods, as the compiler's input,
+    /// checked for the machine this runs on.
     pub fn of_project(db: &dyn Db, project: &moddil_project::Project) -> Program {
+        Program::of_project_for(db, project, Target::host())
+    }
+
+    /// This program, of `project`, as it is checked for `setting` (`comptime.config.check.1`):
+    /// the same files, so a change to one is a change to both, with the setting's target and
+    /// its configuration of the mod being built.
+    pub fn in_setting(
+        self,
+        db: &dyn Db,
+        project: &moddil_project::Project,
+        setting: &crate::Setting,
+    ) -> Program {
+        let mut mods = self.mods(db).clone();
+        if let Some(values) = project.mods[0]
+            .config
+            .values_of(setting.configuration.as_deref())
+        {
+            mods[0].config = values;
+        }
+        let target = checked_for(setting.target);
+        if mods == *self.mods(db) && target == *self.target(db) {
+            return self;
+        }
+        Program::new(db, self.files(db).clone(), mods, target)
+    }
+
+    /// The program `project` describes, checked for `target`.
+    pub fn of_project_for(
+        db: &dyn Db,
+        project: &moddil_project::Project,
+        target: Target,
+    ) -> Program {
         let files = project
             .files
             .iter()
@@ -154,7 +202,7 @@ impl Program {
                 config: m.config.values(),
             })
             .collect();
-        Program::new(db, files, mods)
+        Program::new(db, files, mods, checked_for(target))
     }
 }
 

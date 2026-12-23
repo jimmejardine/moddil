@@ -36,6 +36,9 @@ impl Src {
 /// the files', then those derived for the files'. Items refer to each other by index.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 pub struct ItemTree {
+    /// What the program is checked for (`comptime.target.1`), which decides the types and
+    /// items `if const` chooses; `None` in the base, which has none.
+    pub target: Option<moddil_syntax::target::Target>,
     /// The functions, including methods of traits and impls, in source order.
     pub fns: Vec<FnSig>,
     /// The value of each free `int` const item whose initialiser folds from its syntax, by its

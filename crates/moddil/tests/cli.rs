@@ -892,6 +892,25 @@ fn a_command_names_the_configuration_it_is_for() {
     );
 }
 
+#[test]
+fn a_diagnostic_only_some_settings_have_names_them() {
+    // Types `if const` chooses, wrong in one configuration or for one target
+    // (`comptime.config.check.1`).
+    let project = repo().join("conformance/2027/comptime/config-types-errors");
+    let out = moddil(&["check"], &project);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    for said in [
+        "expected `f64`, found `bool` (in the default configuration)",
+        "found `f64` (in configuration `double`)",
+        "expected `u64`, found `bool` (for `Os::Browser` on `Arch::Wasm32`)",
+        // Every setting has it: none is named.
+        "its manifest's `[config]` declares its values\n",
+    ] {
+        assert!(stderr.contains(said), "{said}: {stderr}");
+    }
+}
+
 /// A test that never ends, between two that pass (`--timeout`).
 const LOOPS: &str = "test \"before\" {
     1 + 1  // => 2
