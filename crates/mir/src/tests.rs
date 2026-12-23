@@ -262,6 +262,7 @@ fn drop_glue_is_a_body() {
                 assert!(symbol.starts_with("_M$drop."), "`{symbol}`");
                 mono.drop_glue(ty)
             }
+            Code::Rebias(_) => continue,
             Code::Item(i) => match i.item {
                 Item::Fn(f)
                     if items.fns[f as usize].name == "drop"
@@ -277,6 +278,62 @@ fn drop_glue_is_a_body() {
             },
         };
         out.push_str(&format!("{body:?}\n"));
+    }
+    insta::assert_snapshot!(out);
+}
+
+/// Rebias glue is a body too: `__rebias` on each part that can own an `Rc`, which is
+/// `__rc_claim` for an `Rc` and the part's glue otherwise.
+#[test]
+fn rebias_glue_is_a_body() {
+    let db = Database::default();
+    let text = "struct Plain { n: int }\n\
+         struct Shared { a: Rc<int>, n: int, all: Vec<Rc<int>> }\n\
+         enum Either { Left(Rc<int>), Neither, Right(int, Shared), Other(Plain) }\n\
+         fn main() {\n\
+         let s = Shared { a: 1.to_rc(), n: 2, all: Vec::new() };\n\
+         let e = Either::Right(3, s);\n\
+         let a = [4.to_rc(), 5.to_rc()];\n\
+         let p = Plain { n: 6 };\n\
+         let t = (p, 7.to_rc());\n\
+         }";
+    let program = checked(&db, text);
+    let mono = Mono::new(&db, program, moddil_syntax::target::Target::host());
+    let reached = collect(&mono, &roots(&db, program), 10_000).expect("few instances");
+    // The types the program drops, by how they are written.
+    let dropped: Vec<Ty> = reached
+        .instances
+        .iter()
+        .filter_map(|(code, _)| match code {
+            Code::Drop(ty) => Some(ty.clone()),
+            _ => None,
+        })
+        .collect();
+    let ty = |shown: &str| {
+        dropped
+            .iter()
+            .find(|t| t.to_string() == shown)
+            .unwrap_or_else(|| panic!("`{shown}` is dropped"))
+    };
+    assert!(matches!(mono.rebias(ty("Rc<int>")), Some(Rebias::Claim(_))));
+    let mut out = String::new();
+    for shown in [
+        "Shared",
+        "Either",
+        "[Rc<int>; 2]",
+        "Buf<Rc<int>>",
+        "(Plain, Rc<int>)",
+    ] {
+        let Some(Rebias::Glue(code)) = mono.rebias(ty(shown)) else {
+            panic!("`{shown}` can own an `Rc`");
+        };
+        let instances = {
+            let mut all = Instances::default();
+            all.reach(mono.items(), &code);
+            all
+        };
+        assert!(instances.symbol(0).starts_with("_M$rebias."));
+        out.push_str(&format!("{:?}\n", mono.code(&code).expect("no errors")));
     }
     insta::assert_snapshot!(out);
 }
@@ -863,7 +920,7 @@ fn the_instances_a_program_reaches_have_an_order_and_names_of_their_own() {
             .iter()
             .filter_map(|(code, symbol)| match code {
                 Code::Drop(ty) => Some((ty.to_string(), symbol.to_string())),
-                Code::Item(_) => None,
+                Code::Item(_) | Code::Rebias(_) => None,
             })
             .collect();
         (shown, glue)

@@ -40,9 +40,11 @@ ops! {
 }
 
 ops! {
-    /// A free function of the prelude on memory, or `compile_error` (`comptime.error.1`).
+    /// A free function of the prelude on memory, `compile_error` (`comptime.error.1`), or a
+    /// type's rebias glue (`rc.task.2`).
     MemOp {
         CompileError = "compile_error",
+        Rebias = "__rebias",
         Replace = "replace",
         Swap = "swap",
     }

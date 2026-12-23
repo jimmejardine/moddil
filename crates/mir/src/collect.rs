@@ -14,8 +14,8 @@ use std::fmt::Write as _;
 
 use moddil_sema::{Container, Db, Item, ItemTree, Lang, PRELUDE_MOD, Program, Solver, Ty};
 
-use crate::instance::{Call, Code, FnKind, Instance, Mono, Slot};
-use crate::intrinsic::{Intrinsic, PtrOp};
+use crate::instance::{Call, Code, FnKind, Instance, Mono, Rebias, Slot};
+use crate::intrinsic::{Intrinsic, MemOp, PtrOp};
 use crate::{AggregateKind, Body, Operand, Rvalue, Statement, Terminator};
 
 /// A set of functions to compile (instances, and the glue made for types), in the order they
@@ -81,7 +81,7 @@ impl Instances {
     pub fn items(&self) -> impl Iterator<Item = (&Instance, &str)> {
         self.iter().filter_map(|(code, name)| match code {
             Code::Item(i) => Some((i, name)),
-            Code::Drop(_) => None,
+            Code::Drop(_) | Code::Rebias(_) => None,
         })
     }
 }
@@ -97,6 +97,7 @@ pub fn symbol(items: &ItemTree, code: &Code) -> String {
     let instance = match code {
         Code::Item(instance) => instance,
         Code::Drop(ty) => return of_type("drop", ty),
+        Code::Rebias(ty) => return of_type("rebias", ty),
     };
     let mut out = String::from("_M");
     let mut exact = String::new();
@@ -262,6 +263,7 @@ pub fn collect(mono: &Mono<'_>, roots: &[Instance], cap: usize) -> Option<Reache
             }
             // Its glue's body, like any other: the destructor it calls, the parts it drops.
             Code::Drop(ty) => c.body(&mono.drop_glue(&ty), &[]),
+            Code::Rebias(ty) => c.body(&mono.rebias_glue(&ty), &[]),
         }
     }
     Some(c.out)
@@ -412,6 +414,16 @@ impl Collector<'_, '_> {
                         if matches!(which, Intrinsic::Runtime(_)) {
                             self.error(t);
                         }
+                    }
+                }
+                // Rebias glue's: `__rc_claim` for an `Rc`, the type's rebias glue otherwise.
+                Intrinsic::Mem(MemOp::Rebias) => {
+                    match targs.first().and_then(|t| self.mono.rebias(t)) {
+                        Some(Rebias::Claim(claim)) => self.instance(&claim),
+                        Some(Rebias::Glue(code)) => {
+                            self.out.instances.reach(self.mono.items(), &code);
+                        }
+                        None => {}
                     }
                 }
                 _ => {}

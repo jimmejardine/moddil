@@ -169,6 +169,10 @@ impl<'a> Natives<'a> {
                 };
                 crate::num::float_fn(n, op, x(0), x(1)).expect("a float function")
             }
+            // Rebias glue's: only compiled code claims an `Rc`'s bias where it is moved.
+            Intrinsic::Mem(MemOp::Rebias) => {
+                unreachable!("`__rebias`, which only rebias glue calls")
+            }
             Intrinsic::Mem(MemOp::Replace) => {
                 let p = pointer(&args[0]);
                 let old = stack.load(&p);

@@ -54,6 +54,20 @@ pub enum Code {
     /// `&mut` borrow of a value, it runs the type's destructor, which drops the fields, or
     /// else drops its parts ([`Mono::drop_glue`]). What a `Drop` of a place of the type runs.
     Drop(Ty),
+    /// The rebias glue of a type whose values can own an `Rc`: given a `&mut` borrow of a
+    /// value a task was moved, it hands the task the bias of each `Rc` the value owns
+    /// (`rc.task.2`; [`Mono::rebias_glue`]).
+    Rebias(Ty),
+}
+
+/// What hands the running task the bias of the `Rc`s a value of some type owns (`rc.task.2`),
+/// given a borrow of the value.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Rebias {
+    /// The value is an `Rc`: the prelude's `__rc_claim`, for the type it shares.
+    Claim(Instance),
+    /// The type's rebias glue.
+    Glue(Code),
 }
 
 impl From<Instance> for Code {
@@ -169,6 +183,8 @@ pub struct Mono<'db> {
     methods: RefCell<Witnesses>,
     /// `Buf`'s `as_mut_slice` and `__free`, which drop glue calls, once found.
     buf_fns: std::cell::OnceCell<Option<(u32, u32)>>,
+    /// Whether each type asked about can own an `Rc`.
+    holds_rc: RefCell<HashMap<Ty, bool>>,
 }
 
 impl<'db> Mono<'db> {
@@ -184,6 +200,7 @@ impl<'db> Mono<'db> {
             kinds: RefCell::new(vec![None; items.fns.len()]),
             methods: RefCell::default(),
             buf_fns: std::cell::OnceCell::new(),
+            holds_rc: RefCell::default(),
         }
     }
 
@@ -233,7 +250,85 @@ impl<'db> Mono<'db> {
         match code {
             Code::Item(instance) => self.elaborated(instance),
             Code::Drop(ty) => Some(self.drop_glue(ty)),
+            Code::Rebias(ty) => Some(self.rebias_glue(ty)),
         }
+    }
+
+    /// The rebias glue of concrete type `ty`, a body of one argument, a `&mut` borrow of the
+    /// value (`crate::glue`): a call of the prelude's `__rebias` on each part that can own an
+    /// `Rc`, which runs what [`Mono::rebias`] says for the part's type. Validated as
+    /// [`Mono::drop_glue`] is.
+    pub fn rebias_glue(&self, ty: &Ty) -> Body {
+        let body = crate::glue::rebias_glue(self, ty);
+        crate::validate::debug_validate(self.db, self.program, &body, crate::Phase::Instance);
+        body
+    }
+
+    /// What hands the running task the bias of the `Rc`s a value of concrete type `ty` owns
+    /// (`rc.task.2`): `None` for a type that cannot own one. It is what a call of the
+    /// prelude's `__rebias` for `ty` runs, and what a back end runs on a value a task is
+    /// moved.
+    pub fn rebias(&self, ty: &Ty) -> Option<Rebias> {
+        if !self.holds_rc(ty) {
+            return None;
+        }
+        if let Some(shared) = self.rc_of(ty) {
+            let claim = self.items.prelude_fn("__rc_claim")?;
+            return Some(Rebias::Claim(Instance::new(Item::Fn(claim), vec![shared])));
+        }
+        Some(Rebias::Glue(Code::Rebias(ty.clone())))
+    }
+
+    /// The type `ty` shares, if it is an `Rc`.
+    fn rc_of(&self, ty: &Ty) -> Option<Ty> {
+        match ty {
+            Ty::Adt(a, _, args) if Some(*a) == self.items.lang(Lang::Rc) => args.first().cloned(),
+            _ => None,
+        }
+    }
+
+    /// Whether a value of concrete type `ty` can own an `Rc` (not through a borrow, a raw
+    /// pointer or a `dyn` value): whether rebias glue has anything to do for it.
+    pub fn holds_rc(&self, ty: &Ty) -> bool {
+        if let Some(&known) = self.holds_rc.borrow().get(ty) {
+            return known;
+        }
+        // What can be reached from `ty` is found afresh, so a type that contains itself
+        // (through a `Box`) is not taken for one without an `Rc` while it is looked into.
+        let items = self.items;
+        let mut seen = std::collections::HashSet::new();
+        let mut todo = vec![ty.clone()];
+        let mut found = false;
+        while let Some(t) = todo.pop() {
+            if !seen.insert(t.clone()) {
+                continue;
+            }
+            if self.rc_of(&t).is_some() {
+                found = true;
+                break;
+            }
+            match &t {
+                Ty::Tuple(ts) | Ty::Errors(ts) => todo.extend(ts.iter().cloned()),
+                Ty::Closure(c) => todo.extend(c.captures.iter().cloned()),
+                Ty::Anon(a) => todo.extend(a.captures().iter().cloned()),
+                Ty::Refined(..) => todo.push(items.base(&t)),
+                Ty::Array(elem, _) => todo.push((**elem).clone()),
+                Ty::Buf(elem) if !matches!(**elem, Ty::Dyn(..)) => todo.push((**elem).clone()),
+                // Not a packed struct (an integer) nor one with a `dyn` last field.
+                Ty::Adt(a, ..)
+                    if !items.is_packed(&t) && !moddil_layout::unsized_adt(items, &t) =>
+                {
+                    let variants = items.adts[*a as usize].variants.len().max(1);
+                    for v in 0..variants {
+                        let fields = items.field_types(&t, v as u32);
+                        todo.extend(fields.iter().map(|f| self.concrete(f, &[])));
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.holds_rc.borrow_mut().insert(ty.clone(), found);
+        found
     }
 
     /// The drop glue of concrete type `ty`, a body of one argument, a `&mut` borrow of the

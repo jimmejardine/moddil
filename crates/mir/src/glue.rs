@@ -17,6 +17,12 @@
 //!
 //! When the drop of a part unwinds, the parts after it are not dropped: the body has no
 //! cleanup code. A type with nothing to drop has a body that only returns.
+//!
+//! Rebias glue ([`rebias_glue`], `rc.task.2`) is the same walk for a value a task was moved,
+//! with another leaf: on each part that can own an `Rc` it calls the prelude's `__rebias`
+//! with a borrow of the part, which is `__rc_claim` for an `Rc` and the part's own rebias
+//! glue otherwise ([`Mono::rebias`]). It calls no destructor, frees no storage, and does not
+//! look into what an `Rc` shares or a `dyn` value holds.
 
 use std::sync::Arc;
 
@@ -41,6 +47,14 @@ pub(crate) fn drop_glue(mono: &Mono<'_>, ty: &Ty) -> Body {
         }
         None => g.parts(&me, ty),
     }
+    g.finish()
+}
+
+/// The rebias glue of concrete type `ty`.
+pub(crate) fn rebias_glue(mono: &Mono<'_>, ty: &Ty) -> Body {
+    let mut g = Glue::new(mono, format!("rebias of `{ty}`"), ty);
+    g.rebias = mono.items().prelude_fn("__rebias");
+    g.parts(&Place::local(ARG).deref(), ty);
     g.finish()
 }
 
@@ -71,6 +85,8 @@ struct Glue<'a, 'db> {
     mono: &'a Mono<'db>,
     body: Body,
     cur: usize,
+    /// The prelude's `__rebias`, in rebias glue: what is done to a part in place of a drop.
+    rebias: Option<u32>,
 }
 
 impl<'a, 'db> Glue<'a, 'db> {
@@ -82,7 +98,12 @@ impl<'a, 'db> Glue<'a, 'db> {
             ty: Ty::reference(true, view(ty)),
             name: None,
         });
-        let mut g = Glue { mono, body, cur: 0 };
+        let mut g = Glue {
+            mono,
+            body,
+            cur: 0,
+            rebias: None,
+        };
         g.block();
         g
     }
@@ -148,9 +169,12 @@ impl<'a, 'db> Glue<'a, 'db> {
         self.cur = next.index();
     }
 
-    /// Whether a value of `ty` needs dropping.
+    /// Whether a value of `ty` needs dropping; in rebias glue, whether it can own an `Rc`.
     fn needs(&self, ty: &Ty) -> bool {
-        self.mono.needs_drop(ty)
+        match self.rebias {
+            Some(_) => self.mono.holds_rc(ty),
+            None => self.mono.needs_drop(ty),
+        }
     }
 
     /// A call of function `f` with type arguments `targs`, which gives `()`, on `arg`.
@@ -169,13 +193,21 @@ impl<'a, 'db> Glue<'a, 'db> {
         });
     }
 
-    /// A `Drop` of `place`.
-    fn drop(&mut self, place: Place) {
-        self.goes_on(|target| Terminator::Drop {
-            place,
-            target,
-            glue_only: false,
-        });
+    /// A `Drop` of `place`, of type `ty`; in rebias glue, a call of `__rebias` with a borrow
+    /// of it.
+    fn part(&mut self, place: Place, ty: &Ty) {
+        match self.rebias {
+            Some(f) => {
+                let at = self.value(Ty::reference(true, ty.clone()), Rvalue::Ref(true, place));
+                let arg = Operand::Copy(Place::local(at));
+                self.call(f, vec![ty.clone()], "__rebias".to_string(), arg);
+            }
+            None => self.goes_on(|target| Terminator::Drop {
+                place,
+                target,
+                glue_only: false,
+            }),
+        }
     }
 
     /// Drops the parts of the value of type `ty` at `me` that need it.
@@ -198,7 +230,7 @@ impl<'a, 'db> Glue<'a, 'db> {
             }
             Ty::Array(elem, _) | Ty::Slice(elem) => {
                 if self.needs(elem) {
-                    self.each(me);
+                    self.each(me, elem);
                 }
             }
             Ty::Buf(elem) => self.buf(elem),
@@ -222,7 +254,7 @@ impl<'a, 'db> Glue<'a, 'db> {
     fn fields(&mut self, me: &Place, ts: &[Ty]) {
         for (i, t) in ts.iter().enumerate().rev() {
             if self.needs(t) {
-                self.drop(me.field(i as u32));
+                self.part(me.field(i as u32), t);
             }
         }
     }
@@ -265,7 +297,7 @@ impl<'a, 'db> Glue<'a, 'db> {
             }
             let is = self.value(Ty::Bool, Rvalue::ErrorIs(me.clone(), adt));
             let no = self.arm(is);
-            self.drop(me.downcast(k as u32));
+            self.part(me.downcast(k as u32), m);
             done.push(self.cur);
             self.cur = no;
         }
@@ -299,8 +331,8 @@ impl<'a, 'db> Glue<'a, 'db> {
         self.cur = join.index();
     }
 
-    /// Drops each element of the array or slice at `all`, first to last.
-    fn each(&mut self, all: &Place) {
+    /// Drops each element, an `elem`, of the array or slice at `all`, first to last.
+    fn each(&mut self, all: &Place, elem: &Ty) {
         let n = self.value(Ty::Int, Rvalue::Len(all.clone()));
         let i = self.value(Ty::Int, Rvalue::Use(Operand::Const(Const::Int(0))));
         let head = self.block();
@@ -315,7 +347,7 @@ impl<'a, 'db> Glue<'a, 'db> {
             ),
         );
         let done = self.arm(more);
-        self.drop(all.index(i));
+        self.part(all.index(i), elem);
         self.assign(
             i,
             Rvalue::Binary(
@@ -329,7 +361,7 @@ impl<'a, 'db> Glue<'a, 'db> {
     }
 
     /// Drops the elements of the `Buf` of `elem` the argument borrows, then gives its storage
-    /// back.
+    /// back. Rebias glue stops at the elements, and does not look into a `dyn` value.
     fn buf(&mut self, elem: &Ty) {
         let Some((as_mut_slice, free)) = self.mono.buf_fns() else {
             return;
@@ -337,6 +369,9 @@ impl<'a, 'db> Glue<'a, 'db> {
         let targs = vec![elem.clone()];
         let me = || Operand::Copy(Place::local(ARG));
         let boxed = matches!(elem, Ty::Dyn(..));
+        if boxed && self.rebias.is_some() {
+            return;
+        }
         if boxed || self.needs(elem) {
             let slice = self.temp(Ty::reference(true, Ty::Slice(Arc::new(elem.clone()))));
             self.goes_on(|target| Terminator::Call {
@@ -365,13 +400,16 @@ impl<'a, 'db> Glue<'a, 'db> {
                 );
                 let no = self.arm(has);
                 let first = self.value(Ty::Int, Rvalue::Use(Operand::Const(Const::Int(0))));
-                self.drop(all.index(first));
+                self.part(all.index(first), elem);
                 let done = vec![self.cur];
                 self.cur = no;
                 self.join(done);
             } else {
-                self.each(&all);
+                self.each(&all, elem);
             }
+        }
+        if self.rebias.is_some() {
+            return;
         }
         self.call(free, targs, "Buf::__free".to_string(), me());
     }

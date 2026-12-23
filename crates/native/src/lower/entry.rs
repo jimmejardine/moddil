@@ -107,11 +107,7 @@ impl<M: Target> Compiler<'_, M> {
         let pass = self.pass(&ret)?;
         // A child task's captures, moved to it, take their `Rc`s' bias as it starts
         // (`rc.task.2`).
-        let rebias = if self.holds_rc(&key)? {
-            Some(self.rebias_glue(&key)?)
-        } else {
-            None
-        };
+        let rebias = self.rebias_glue(&key)?;
         self.define_fn(id, sig, Returns::Caught, |this, b| {
             let ps = entry_block(b);
             let (captures, arg, out, err) = (ps[0], ps[1], ps[2], ps[3]);

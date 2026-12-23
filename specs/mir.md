@@ -155,8 +155,9 @@ The lowering of [`effects-and-capabilities.md`: Compilation](effects-and-capabil
   `Buf`'s elements in a loop, then the `Buf`'s storage given back). The compiled backends
   lower it like any other body, and a `dyn` value's is found in its vtable. In an instance's
   body the drop of `self`'s fields that ends a destructor is those fields' drops. The MIR
-  interpreter walks the value instead: its values are not typed memory. *Why:* a backend
-  then knows nothing of how a type is dropped, and every backend drops alike.
+  interpreter walks the value instead: its values are not typed memory. The glue that hands
+  a task the bias of the `Rc`s in a value it is moved is a body of the same kind. *Why:* a
+  backend then knows nothing of how a type is dropped, and every backend drops alike.
 - **Unwind edges exist only inside isolated scopes.** A trap elsewhere ends
   the process, so ordinary code has no landing pads; inside `scope(…, isolate: true)` a trap
   unwinds, running drops, poisoning held sync cells and calling `abandon` on linear values

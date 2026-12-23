@@ -118,12 +118,6 @@ pub(crate) struct Compiler<'db, M: Target> {
     /// Each vtable: for a type and a trait (with its arguments).
     vtables: HashMap<(Ty, TraitRef), DataId>,
     pub(crate) dyn_types: Vec<Ty>,
-    /// Each type's rebias glue (`rc.task.2`): `fn(*mut T)`.
-    rebias_glues: HashMap<Ty, FuncId>,
-    /// The rebias glue declared and not yet compiled.
-    rebias_queue: Vec<Ty>,
-    /// Whether each type asked about can own an `Rc`.
-    holds_rc: HashMap<Ty, bool>,
     /// Each `const` item's slot: a flag (whether it is computed yet), then its value; or, for
     /// one computed when compiling, its value.
     statics: HashMap<(u32, Vec<Ty>), DataId>,

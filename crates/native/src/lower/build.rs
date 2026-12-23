@@ -51,9 +51,6 @@ pub(crate) fn build<'db, M: Target>(
         strs: HashMap::new(),
         vtables: HashMap::new(),
         dyn_types: Vec::new(),
-        rebias_glues: HashMap::new(),
-        rebias_queue: Vec::new(),
-        holds_rc: HashMap::new(),
         statics: HashMap::new(),
         blocks: HashMap::new(),
         tramps: HashMap::new(),
@@ -105,19 +102,14 @@ pub(crate) fn build<'db, M: Target>(
 
 impl<M: Target> Compiler<'_, M> {
     /// Compiles what is declared and not yet compiled, and what that declares in turn, until
-    /// nothing is left: the functions with a MIR body, and the rebias glue.
+    /// nothing is left: the instances and the glue, each a MIR body.
     pub(super) fn compile_queued(&mut self) -> Result<(), String> {
-        loop {
-            if let Some(i) = self.queue.pop() {
-                let code = self.instances.code(i).clone();
-                let (id, params, ret) = self.fns[i].clone();
-                self.body_of(&code, id, &params, &ret)?;
-            } else if let Some(ty) = self.rebias_queue.pop() {
-                self.rebias_body(&ty)?;
-            } else {
-                return Ok(());
-            }
+        while let Some(i) = self.queue.pop() {
+            let code = self.instances.code(i).clone();
+            let (id, params, ret) = self.fns[i].clone();
+            self.body_of(&code, id, &params, &ret)?;
         }
+        Ok(())
     }
 
     /// Builds function `id`, of signature `sig`, with `build`, and defines it in the module:

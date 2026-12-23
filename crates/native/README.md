@@ -15,8 +15,9 @@ so both are the same code.
   an instance are `Mono`'s answers. Each is declared under its symbol name (`moddil-mir`'s
   `Instances`: `_M`, the mod, the module, the item and the type arguments), local to the
   module, so an object file's symbols, a profile and a linker's map name the program's
-  functions. A type's drop glue is declared the same way, under `_M$drop.` and the type.
-  Rebias glue, vtable thunks, trampolines and C-ABI wrappers have no name yet.
+  functions. A type's drop glue and rebias glue are declared the same way, under `_M$drop.`
+  or `_M$rebias.` and the type. Vtable thunks, trampolines and C-ABI wrappers have no name
+  yet.
 - **Drops** are the MIR's: a body is lowered from `Mono::elaborated`, its drops elaborated for
   the instance's own types, so a `Drop` is a call of the type's drop glue where the MIR says
   the place holds a value, and a drop flag is a local like any other. The lowering keeps no

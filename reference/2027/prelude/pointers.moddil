@@ -153,6 +153,13 @@ fn __rc_claim<T>(rc: &Rc<T>) {
     }
 }
 
+// Runs `__rc_claim` on each `Rc` the value at `x` owns (in its fields, its variant's, its
+// arrays' and `Buf`s' elements, an error set's member), without looking into what an `Rc`
+// shares (`rc.task.2`): the type's rebias glue, which the compiler makes, and which calls this
+// on each part of a value that can own one.
+#[intrinsic]
+fn __rebias<T>(x: &mut T);
+
 // Whether the counts of `rc`'s allocation are biased to the running task: what a test of where
 // the bias went asks (`rc.task.2`).
 fn __rc_biased<T>(rc: &Rc<T>) -> bool {

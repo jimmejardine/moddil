@@ -138,6 +138,23 @@ pub struct Layout {
     pub niche: Option<Niche>,
 }
 
+/// Whether `ty` is a struct whose last field is a `dyn` (or such a struct), so it has no size
+/// of its own and a pointer to it is wide (`rc.dyn.1`).
+pub fn unsized_adt(items: &ItemTree, ty: &Ty) -> bool {
+    let Ty::Adt(a, ..) = ty else {
+        return false;
+    };
+    let def = &items.adts[*a as usize];
+    if def.is_enum {
+        return false;
+    }
+    match items.field_types(ty, 0).last() {
+        Some(Ty::Dyn(..)) => true,
+        Some(t @ Ty::Adt(..)) => unsized_adt(items, t),
+        _ => false,
+    }
+}
+
 fn align_up(n: u32, a: u32) -> u32 {
     n.div_ceil(a) * a
 }
@@ -324,18 +341,7 @@ impl<'a> Layouts<'a> {
     /// Whether `ty` is a struct whose last field is a `dyn` (or such a struct), so it has no
     /// size of its own and a pointer to it is wide (`rc.dyn.1`).
     pub fn unsized_adt(&self, ty: &Ty) -> bool {
-        let Ty::Adt(a, ..) = ty else {
-            return false;
-        };
-        let def = &self.items.adts[*a as usize];
-        if def.is_enum {
-            return false;
-        }
-        match self.items.field_types(ty, 0).last() {
-            Some(Ty::Dyn(..)) => true,
-            Some(t @ Ty::Adt(..)) => self.unsized_adt(t),
-            _ => false,
-        }
+        unsized_adt(self.items, ty)
     }
 
     /// Fields `head` laid out, then `last` after them, at the next offset its alignment allows.

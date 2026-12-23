@@ -176,6 +176,14 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 self.b.switch_to_block(dead);
                 Val::Unit
             }
+            // Rebias glue's, on a part of the value: what the part's type says (`rc.task.2`).
+            MemOp::Rebias => {
+                let (Val::Scalar(p), Some(t)) = (self.operand(&args[0])?, targs.first()) else {
+                    return unsupported(name);
+                };
+                self.rebias(p, t)?;
+                Val::Unit
+            }
             MemOp::Replace => {
                 let Val::Scalar(p) = self.operand(&args[0])? else {
                     return unsupported(name);

@@ -30,20 +30,6 @@ impl<'db, M: Target> Compiler<'db, M> {
         Ok(out)
     }
 
-    /// A function of the lowering's own (rebias glue), without a name.
-    pub(super) fn declare_item(
-        &mut self,
-        name: &str,
-        params: &[Ty],
-        ret: &Ty,
-        closure: bool,
-    ) -> Result<FuncId, String> {
-        let sig = self.signature(params, ret, closure)?;
-        self.module
-            .declare_anonymous_function(&sig)
-            .map_err(|e| format!("{name}: {e}"))
-    }
-
     /// Function `f` with type arguments `targs`: declared (and queued to be compiled) the first
     /// time it is named.
     pub(super) fn declare_fn(
@@ -89,15 +75,20 @@ impl<'db, M: Target> Compiler<'db, M> {
     /// `ty`'s drop glue (`moddil-mir`'s, a body like any other), `fn(*mut T) -> i8`: declared
     /// (and queued to be compiled) the first time it is needed.
     pub(in crate::lower) fn glue(&mut self, ty: &Ty) -> Result<FuncId, String> {
-        let code = Code::Drop(ty.clone());
-        if let Some(i) = self.instances.index_of(&code) {
-            return Ok(self.fns[i].0);
-        }
         // Its argument is a pointer to the value: not a wide one.
         if matches!(ty, Ty::Dyn(..) | Ty::Slice(_) | Ty::Str) || self.layouts.unsized_adt(ty) {
             return Err(format!("dropping a `{ty}` as a whole"));
         }
-        self.declare_code(&code, &[Ty::reference(true, Ty::Unit)], &Ty::Unit, false)
+        self.glue_fn(&Code::Drop(ty.clone()))
+    }
+
+    /// The function of `code`, a type's glue, `fn(*mut T) -> i8`: declared (and queued to be
+    /// compiled) the first time it is needed.
+    pub(in crate::lower) fn glue_fn(&mut self, code: &Code) -> Result<FuncId, String> {
+        if let Some(i) = self.instances.index_of(code) {
+            return Ok(self.fns[i].0);
+        }
+        self.declare_code(code, &[Ty::reference(true, Ty::Unit)], &Ty::Unit, false)
     }
 
     /// Declares `code`, a function of `params` giving a `ret`, and queues it to be compiled.

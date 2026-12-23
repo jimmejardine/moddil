@@ -163,6 +163,14 @@ after it are not dropped. It is validated as an instance (`Phase::Instance`) in 
 `Box`, `Rc`, `Vec` and `String` are the prelude's code over `Buf`, so their glue is a
 destructor's call or their fields'.
 
+**Rebias glue** (`Mono::rebias_glue(ty)`, `Code::Rebias`; `rc.task.2`) is the same walk with
+another leaf, for a value a task was moved: on each part that can own an `Rc`
+(`Mono::holds_rc`) it calls the prelude's `__rebias` (`MemOp::Rebias`) with a borrow of the
+part. What that call runs, and what a back end runs on the value itself, is
+`Mono::rebias(ty)`: the prelude's `__rc_claim` for an `Rc`, the type's rebias glue for another
+type that can own one, nothing otherwise. It calls no destructor, frees nothing, and does
+not look into what an `Rc` shares, a `dyn` value or a borrow.
+
 ## What it makes explicit
 
 - **Ownership:** moves, drops, linear consumption and second-class borrows are checked here.
@@ -184,8 +192,8 @@ destructor's call or their fields'.
   `to` in a kernel).
 - **Instances** ([`src/instance.rs`](src/instance.rs)): `Mono` is a program for one target as
   its instances see it. A `Code` is a function a back end compiles: an `Instance` (a
-  function, test or closure with its type arguments) or a type's drop glue (`Code::Drop`),
-  and `code(code)` is its body. `concrete(ty, targs)` is a type in an instance (its parameters
+  function, test or closure with its type arguments), a type's drop glue (`Code::Drop`) or
+  its rebias glue (`Code::Rebias`), and `code(code)` is its body. `concrete(ty, targs)` is a type in an instance (its parameters
   replaced, its associated types worked out, an opaque type shown), and `call(callee, targs)`
   is what a call runs there, resolved once: a `Call` is a function's body (`Direct`), an
   intrinsic, a C function, a stub, a `fn` value, a method through a `dyn` value's vtable (with
@@ -203,13 +211,14 @@ destructor's call or their fields'.
   It gives the code in the order first reached (breadth first, a body's in the body's
   order) and the C functions. `Instances` is that set of `Code`: each has an index and a
   symbol name (`symbol`: `_M`, the mod, the module's path, the type and trait, the name, the
-  type arguments, and a hash of what those letters do not say; `_M$drop.` and the type for
-  drop glue), which depends on the function alone and which no other in the set has.
+  type arguments, and a hash of what those letters do not say; `_M$drop.` or `_M$rebias.`
+  and the type for glue), which depends on the function alone and which no other in the set has.
   The interpreter's check of generic code's literals (`refine.generic.1`) reads the list;
   `reached_c` and `reaches_c` (`ffi.native.1`, `ffi.c.1`) read the C functions, so C counts
   as reached by the types a program uses, not by every impl of a trait it calls; Cranelift's
-  lowering, which still finds what it compiles as it lowers (vtables, trampolines, rebias
-  glue and what the runtime's operations need are its own, roadmap P116), keeps an
+  lowering, which still finds what it compiles as it lowers (vtables, trampolines and what
+  the runtime's operations need, the rebias glue of what a task is moved among it, are its
+  own, roadmap P116), keeps an
   `Instances` and declares each function under its name.
 
 It is the single input to every backend: the MIR interpreter now; Cranelift, LLVM, the own WASM

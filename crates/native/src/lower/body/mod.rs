@@ -139,7 +139,7 @@ struct Lower<'a, 'c, 'db, M: Target> {
 
 impl<M: Target> Compiler<'_, M> {
     /// Compiles `code`'s body as function `id`: an instance's, its drops elaborated for its
-    /// types (what it drops is what holds a value), or a type's drop glue.
+    /// types (what it drops is what holds a value), or a type's drop or rebias glue.
     pub(super) fn body_of(
         &mut self,
         code: &Code,
@@ -155,7 +155,7 @@ impl<M: Target> Compiler<'_, M> {
                 matches!(item, Item::Closure(..)),
                 matches!(item, Item::Fn(f) if self.items.fns[*f as usize].bounded),
             ),
-            Code::Drop(_) => (&[], false, true),
+            Code::Drop(_) | Code::Rebias(_) => (&[], false, true),
         };
         let safe_points = self.rt.preempt().is_some() && !bounded;
         let mut ctx = self.module.make_context();
