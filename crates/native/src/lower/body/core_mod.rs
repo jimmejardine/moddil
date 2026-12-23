@@ -9,7 +9,7 @@ use moddil_sema::{Src, Ty};
 use super::{Lower, PlaceRef, Val};
 use crate::backend::Target;
 use crate::lower::abi::clif_type;
-use moddil_layout::Shape;
+use moddil_layout::{Shape, wide};
 
 impl<M: Target> Lower<'_, '_, '_, M> {
     /// The `core` mod's `atomic` module's `load`, `store`, `swap` or `cas` (`op`), as one
@@ -86,7 +86,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                         return Err("a `dyn` pointer not in memory".to_string());
                     };
                     let p = self.load_word(w, 0);
-                    let vt = self.load_word(w, self.wb());
+                    let vt = self.load_word(w, self.wide_at(wide::META));
                     self.drop_dyn(p, vt)?;
                 } else {
                     let p = self.value(&args[0])?;

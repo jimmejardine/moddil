@@ -12,7 +12,7 @@ use super::call::Run;
 use super::{Lower, PlaceRef, Val};
 use crate::backend::Target;
 use crate::lower::clif;
-use moddil_layout::Shape;
+use moddil_layout::{Shape, wide};
 
 /// A built-in function native code does not compile yet.
 pub(super) fn unsupported<T>(name: &str) -> Result<T, String> {
@@ -92,7 +92,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let Val::Mem(w) = self.operand(&args[0])? else {
                     return Err("a slice without its length".to_string());
                 };
-                Val::Scalar(self.load_len(w, self.wb()))
+                Val::Scalar(self.load_len(w, self.wide_at(wide::META)))
             }
             // The two parts of an `&mut` slice borrow, disjoint (`expr.slice.1`).
             SliceOp::SplitAtMutUnchecked => {
@@ -226,7 +226,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let vals = self.pass_value(Val::Scalar(msg), &params[0])?;
         self.emit_call(Run::Direct(id, ret), vals, Some(&at), range)?;
         let p = self.load_word(w, 0);
-        let n = self.load_len(w, self.wb());
+        let n = self.load_len(w, self.wide_at(wide::META));
         let level = moddil_rt::host::LEVELS
             .iter()
             .position(|l| *l == name)

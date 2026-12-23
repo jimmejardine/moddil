@@ -5,11 +5,13 @@
 use moddil_sema::Lang;
 use std::sync::Arc;
 
-use cranelift_module::{DataDescription, DataId, FuncId, Linkage};
+use cranelift_module::{DataId, FuncId, Linkage};
+use moddil_layout::Data;
 use moddil_mir::{Code, FnKind, Instance};
 use moddil_sema::{ClosureTy, Item, Ty};
 
 use super::Compiler;
+use super::data;
 use crate::backend::Target;
 
 impl<'db, M: Target> Compiler<'db, M> {
@@ -109,18 +111,10 @@ impl<'db, M: Target> Compiler<'db, M> {
         if let Some(d) = self.strs.get(t) {
             return Ok(*d);
         }
-        let id = self
-            .module
-            .declare_anonymous_data(false, false)
-            .map_err(|e| e.to_string())?;
-        let mut desc = DataDescription::new();
         // At least a byte, so that the text has an address of its own.
         let mut bytes = t.as_bytes().to_vec();
         bytes.push(0);
-        desc.define(bytes.into_boxed_slice());
-        self.module
-            .define_data(id, &desc)
-            .map_err(|e| e.to_string())?;
+        let id = data::emit(&mut self.module, &Data::new(bytes, 1))?;
         self.strs.insert(t.to_string(), id);
         Ok(id)
     }

@@ -8,7 +8,8 @@
 //! - [`c_abi`] is how C passes a struct by value, on each target there are rules for.
 //! - [`TargetSpec`] ([`target`]) describes what a build is for: its triple, processor, word, C
 //!   ABI, object format and linker.
-//! - [`vtable`] is the order of a vtable's words.
+//! - [`vtable`] is the order of a vtable's words, and [`wide`] of a wide pointer's.
+//! - [`Data`] is a datum a backend writes out: bytes, and the addresses in them.
 //!
 //! The layouts:
 //!
@@ -31,11 +32,13 @@ use std::sync::Arc;
 use moddil_sema::{ItemTree, Ty};
 
 pub mod c_abi;
+mod data;
 mod pass;
 mod scalar;
 pub mod target;
 pub mod vtable;
 
+pub use data::{Data, Init};
 pub use pass::{Pass, pass_of};
 pub use scalar::{Scalar, scalar_of, word_num};
 pub use target::TargetSpec;
@@ -44,6 +47,18 @@ pub use target::TargetSpec;
 pub const NATIVE_WORD: Scalar = Scalar::I64;
 /// A word on wasm32: 32 bits.
 pub const WASM32_WORD: Scalar = Scalar::I32;
+
+/// A wide pointer's words (a borrow of, or a raw pointer to, an unsized value), by their index:
+/// at `index * word` bytes.
+pub mod wide {
+    /// The address of the value.
+    pub const DATA: u32 = 0;
+    /// What the address alone does not say: a `str`'s or a slice's length, or the vtable of a
+    /// `dyn` value (or of a struct whose last field is one).
+    pub const META: u32 = 1;
+    /// For a `[dyn Trait]`: its elements' vtable, after its length.
+    pub const VTABLE: u32 = 2;
+}
 
 /// Where an error's value is in the error channel and in an error set: after its id, a word.
 pub const ERROR_VALUE: u32 = 8;

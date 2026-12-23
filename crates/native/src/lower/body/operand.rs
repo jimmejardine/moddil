@@ -2,7 +2,7 @@
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
-use cranelift_module::DataDescription;
+use moddil_layout::Data;
 use moddil_mir::{Const, Operand};
 use moddil_rt::RtFn;
 use moddil_sema::{Callee, Num, Ty};
@@ -159,18 +159,8 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let data = match self.c.statics.get(&key) {
             Some(d) => *d,
             None => {
-                let d = self
-                    .c
-                    .module
-                    .declare_anonymous_data(true, false)
-                    .map_err(|e| e.to_string())?;
-                let mut desc = DataDescription::new();
-                desc.define_zeroinit((16 + l.size) as usize);
-                desc.set_align(16);
-                self.c
-                    .module
-                    .define_data(d, &desc)
-                    .map_err(|e| e.to_string())?;
+                let slot = Data::zeroed((16 + l.size) as usize, 16);
+                let d = crate::lower::data::emit(&mut self.c.module, &slot)?;
                 self.c.statics.insert(key, d);
                 d
             }

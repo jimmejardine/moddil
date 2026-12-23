@@ -7,19 +7,20 @@ use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, AbiParam, InstBuilder, types};
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_jit::{JITBuilder, JITModule};
-use cranelift_module::{DataDescription, Linkage};
+use cranelift_module::Linkage;
 use moddil_mir::TrapClass;
 use moddil_sema::Lang;
 use moddil_sema::{Db, Item, Program, Ty};
 
 use super::abi::entry_block;
 use super::build::build;
+use super::data;
 use super::{Compiled, Compiler, Site, Threads};
 use crate::arena::Arena;
 use crate::backend::{Returns, Target};
 use crate::lower::clif;
 use moddil_layout::target::Cpu;
-use moddil_layout::{Shape, Tag, TargetSpec};
+use moddil_layout::{Data, Shape, Tag, TargetSpec};
 
 /// Cranelift's target for `spec`, with the flags the code needs: `pic` for code that reaches a
 /// symbol through the GOT, as an object to link does. Code run in process ([`compile`]) does
@@ -290,16 +291,7 @@ impl<M: Target> Compiler<'_, M> {
             ("moddil_result_size", size.to_le_bytes().to_vec()),
             ("moddil_result_types", types),
         ] {
-            let id = self
-                .module
-                .declare_data(name, Linkage::Export, false, false)
-                .map_err(|e| e.to_string())?;
-            let mut desc = DataDescription::new();
-            desc.define(bytes.into_boxed_slice());
-            desc.set_align(8);
-            self.module
-                .define_data(id, &desc)
-                .map_err(|e| e.to_string())?;
+            data::emit(&mut self.module, &Data::new(bytes, 8).named(name))?;
         }
         let ptr = self.module.target_config().pointer_type();
         let mut sig = self.module.make_signature();
@@ -407,18 +399,9 @@ impl<M: Target> Compiler<'_, M> {
     /// Exports each of `data`'s bytes under its name, aligned to 8, with a 0 after.
     fn export_bytes<const N: usize>(&mut self, data: [(&str, Vec<u8>); N]) -> Result<(), String> {
         for (name, bytes) in data {
-            let id = self
-                .module
-                .declare_data(name, Linkage::Export, false, false)
-                .map_err(|e| e.to_string())?;
-            let mut desc = DataDescription::new();
             let mut bytes = bytes;
             bytes.push(0);
-            desc.define(bytes.into_boxed_slice());
-            desc.set_align(8);
-            self.module
-                .define_data(id, &desc)
-                .map_err(|e| e.to_string())?;
+            data::emit(&mut self.module, &Data::new(bytes, 8).named(name))?;
         }
         Ok(())
     }

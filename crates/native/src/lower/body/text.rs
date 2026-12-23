@@ -11,7 +11,7 @@ use super::intrinsic::unsupported;
 use super::{Lower, PlaceRef, Val};
 use crate::backend::Target;
 use crate::lower::clif;
-use moddil_layout::{Layout, Scalar, Shape, Tag};
+use moddil_layout::{Layout, Scalar, Shape, Tag, wide};
 
 impl<M: Target> Lower<'_, '_, '_, M> {
     /// A text's address and length, from a borrow of it (or a borrow of such a borrow).
@@ -24,7 +24,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             _ => return Err(format!("text from a `{ty}`")),
         };
         let p = self.load_word(w, 0);
-        let n = self.load_len(w, self.wb());
+        let n = self.load_len(w, self.wide_at(wide::META));
         Ok((p, n))
     }
 

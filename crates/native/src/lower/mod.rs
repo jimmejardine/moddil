@@ -24,6 +24,7 @@ mod body;
 mod build;
 mod c_abi;
 mod compile;
+mod data;
 mod declare;
 mod entry;
 mod frozen;
@@ -90,7 +91,6 @@ pub(crate) struct Compiled<'db> {
 }
 
 pub use moddil_layout::ERROR_VALUE;
-pub(crate) use moddil_layout::vtable::HEADER as VTABLE_HEADER;
 
 pub(crate) struct Compiler<'db, M: Target> {
     db: &'db dyn Db,

@@ -11,7 +11,7 @@ use super::{Lower, PlaceRef, Val};
 use crate::backend::Target;
 use crate::lower::abi::{clif_type, copy_bytes, scratch, signed};
 use crate::lower::clif;
-use moddil_layout::{Shape, c_abi};
+use moddil_layout::{Shape, c_abi, vtable, wide};
 use moddil_rt::RtFn;
 
 impl<M: Target> Lower<'_, '_, '_, M> {
@@ -179,13 +179,12 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     let Val::Mem(w) = self.operand(&args[0])? else {
                         return Err("a wide pointer not in memory".to_string());
                     };
-                    let wb = self.wb();
-                    let p = self.load_word(w, 0);
-                    let vt = self.load_word(w, wb);
+                    let p = self.load_word(w, self.wide_at(wide::DATA));
+                    let vt = self.load_word(w, self.wide_at(wide::META));
                     let l = self.layout(&t)?;
                     let (hs, ha) = (i64::from(l.size), i64::from(l.align));
-                    let va = self.load_len(vt, 3 * wb);
-                    let vs = self.load_len(vt, 2 * wb);
+                    let va = self.load_len(vt, self.vtable_at(vtable::ALIGN));
+                    let vs = self.load_len(vt, self.vtable_at(vtable::SIZE));
                     // align_up(x, a) = (x + a - 1) & -a
                     let up = |lw: &mut Self, x: ir::Value, a: ir::Value| {
                         let x = lw.b.ins().iadd(x, a);

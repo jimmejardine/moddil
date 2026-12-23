@@ -16,8 +16,8 @@ use crate::backend::Target;
 use crate::lower::abi::{Pass, store_pass};
 use crate::lower::clif;
 use crate::lower::unwind::{self, try_call};
-use crate::lower::{ERROR_VALUE, Site, Threads, VTABLE_HEADER};
-use moddil_layout::{Layout, Shape};
+use crate::lower::{ERROR_VALUE, Site, Threads};
+use moddil_layout::{Layout, Shape, vtable, wide};
 
 /// What a call runs: a function, or one through a pointer (a vtable's), with its parameters;
 /// and its result type.
@@ -173,10 +173,10 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     free_after = Some((p, vt));
                     (p, vt)
                 } else {
-                    let thin = self.load_word(w, 0);
-                    (thin, self.load_word(w, wb))
+                    let thin = self.load_word(w, self.wide_at(wide::DATA));
+                    (thin, self.load_word(w, self.wide_at(wide::META)))
                 };
-                let fp = self.load_word(vt, wb * (VTABLE_HEADER + k) as u32);
+                let fp = self.load_word(vt, self.vtable_at(vtable::method(k)));
                 // A closure's body takes its needs in its arguments' tuple, so a call
                 // through a `dyn Fn…` gives it the tuple, not the needs the trait's method
                 // is given after it (`expr.closure.stored.1`).

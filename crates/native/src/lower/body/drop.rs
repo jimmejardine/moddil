@@ -11,6 +11,7 @@ use super::buf::Heap;
 use super::call::Run;
 use super::{Loc, Lower};
 use crate::backend::Target;
+use moddil_layout::vtable;
 
 impl<M: Target> Lower<'_, '_, '_, M> {
     // ----- drops -----------------------------------------------------------------------------
@@ -62,7 +63,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     /// Drops the `dyn` value at `addr` whose vtable is `vt`: calls the drop glue of the type
     /// it holds, the vtable's second word.
     pub(super) fn drop_dyn(&mut self, addr: ir::Value, vt: ir::Value) -> Result<(), String> {
-        let glue = self.load_word(vt, self.wb());
+        let glue = self.load_word(vt, self.vtable_at(vtable::DROP));
         let params = vec![Ty::reference(true, Ty::Unit)];
         let span = self.span;
         self.emit_call(
@@ -81,9 +82,8 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         vt: ir::Value,
         cap: Option<ir::Value>,
     ) -> Result<(), String> {
-        let w = self.wb();
-        let size = self.load_len(vt, 2 * w);
-        let align = self.load_len(vt, 3 * w);
+        let size = self.load_len(vt, self.vtable_at(vtable::SIZE));
+        let align = self.load_len(vt, self.vtable_at(vtable::ALIGN));
         let bytes = match cap {
             Some(c) => self.b.ins().imul(size, c),
             None => size,

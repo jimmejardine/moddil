@@ -1,16 +1,45 @@
 //! A vtable's order: what a `dyn` borrow's second word points to, whichever backend wrote it.
 //!
 //! The vtable of a type for a trait is words: a header of [`HEADER`] (the type's number among
-//! the types `dyn` borrows point to, its drop glue, its size and its alignment), then each
-//! method's address in the order of [`methods`] (null for one a `dyn` borrow cannot call), then
-//! the address of the type's vtable for each supertrait, in the order of [`supertraits`].
+//! the types `dyn` borrows point to, [`TYPE`]; its drop glue, [`DROP`]; its size, [`SIZE`]; and
+//! its alignment, [`ALIGN`]), then each method's address in the order of [`methods`] (null for
+//! one a `dyn` borrow cannot call; [`method`]), then the address of the type's vtable for each
+//! supertrait, in the order of [`supertraits`] ([`supertrait`]).
 
 use std::collections::HashSet;
 
 use moddil_sema::{ItemTree, TraitRef, Ty};
 
+/// The header's first word: the type's number among the types `dyn` borrows point to.
+pub const TYPE: usize = 0;
+/// The header's word for the address of the type's drop glue.
+pub const DROP: usize = 1;
+/// The header's word for the type's size, in bytes.
+pub const SIZE: usize = 2;
+/// The header's word for the type's alignment, in bytes.
+pub const ALIGN: usize = 3;
 /// How many words a vtable starts with before its methods.
 pub const HEADER: usize = 4;
+
+/// The word of the `k`th method ([`methods`]).
+#[must_use]
+pub fn method(k: usize) -> usize {
+    HEADER + k
+}
+
+/// The word of the `k`th supertrait's vtable ([`supertraits`]), in a vtable of `methods`
+/// methods.
+#[must_use]
+pub fn supertrait(methods: usize, k: usize) -> usize {
+    HEADER + methods + k
+}
+
+/// How many words the vtable of a trait with `methods` methods and `supertraits` supertraits
+/// is.
+#[must_use]
+pub fn words(methods: usize, supertraits: usize) -> usize {
+    HEADER + methods + supertraits
+}
 
 /// The methods of `tr` and its supertraits, in vtable order, each with the trait (with `Self`
 /// as `self_ty`) it is declared in: each supertrait's first, depth first, then the trait's own.

@@ -1,16 +1,14 @@
 //! Vtables: a type's for a trait (its methods and supertraits in order), an error set's, and
 //! the thunks an anonymous impl's methods are called through.
 
-use moddil_sema::Lang;
-use std::sync::Arc;
-
 use cranelift_codegen::ir::InstBuilder;
-use cranelift_module::{DataDescription, DataId, FuncId};
-use moddil_mir::Slot;
+use cranelift_module::{DataId, FuncId};
+use moddil_mir::{Code, DataRef};
 use moddil_sema::{TraitRef, Ty};
 
+use super::Compiler;
 use super::abi::{copy_bytes, entry_block, load_pass, stack_slot, store_pass};
-use super::{Compiler, VTABLE_HEADER};
+use super::data::{self, Addr};
 use crate::backend::{Returns, Target};
 use moddil_layout::{Pass, Shape, pass_of};
 
@@ -27,105 +25,53 @@ impl<M: Target> Compiler<'_, M> {
         moddil_layout::vtable::supertraits(self.items, self_ty, tr)
     }
 
-    /// The vtable of `ty` for `tr`: a header of [`VTABLE_HEADER`] words (its number in
-    /// [`Compiled::dyn_types`], its drop glue, its size and its alignment), then each method's
-    /// address (null for one a `dyn` borrow cannot call), then the address of `ty`'s vtable for
-    /// each supertrait ([`Compiler::dyn_supertraits`]). A closure's methods (`call`,
-    /// `call_mut`, `call_once`) are all its body.
     /// The `Error` vtables of the members of error set (or error type) `errors`, as the runtime
-    /// finds a suppressed error's by its id (`err.suppressed.1`): the count, then each member's
-    /// id and its vtable's address, a word each.
+    /// finds a suppressed error's by its id (`err.suppressed.1`; `moddil-mir`'s
+    /// [`moddil_mir::Mono::error_vtables`]).
     pub(super) fn error_vtables(&mut self, errors: &Ty) -> Result<DataId, String> {
-        let members = errors.members();
-        let error = self
-            .items
-            .lang(Lang::Error)
+        let table = self
+            .mono
+            .error_vtables(errors, self.layouts.word_bytes())
             .ok_or("the prelude's `Error`")?;
-        let tr = TraitRef {
-            trait_: error,
-            name: "Error".into(),
-            args: Arc::from([]),
-        };
-        let id = self
-            .module
-            .declare_anonymous_data(false, false)
-            .map_err(|e| e.to_string())?;
-        let w = self.layouts.word_bytes();
-        let mut bytes = Vec::new();
-        bytes.extend(&(members.len() as u64).to_le_bytes()[..w as usize]);
-        for m in &members {
-            bytes.extend(&u64::from(m.adt().unwrap_or(u32::MAX)).to_le_bytes()[..w as usize]);
-            bytes.extend(&0u64.to_le_bytes()[..w as usize]);
-        }
-        let mut desc = DataDescription::new();
-        // Words, read as such.
-        desc.set_align(u64::from(w));
-        desc.define(bytes.into_boxed_slice());
-        for (k, m) in members.iter().enumerate() {
-            let vt = self.vtable(m, &tr)?;
-            let vref = self.module.declare_data_in_data(vt, &mut desc);
-            desc.write_data_addr(w * (2 + 2 * k as u32), vref, 0);
-        }
-        self.module
-            .define_data(id, &desc)
-            .map_err(|e| e.to_string())?;
+        let id = data::declare(&mut self.module, None, false)?;
+        let table = table.map(|of| self.addr_of(of))?;
+        data::define(&mut self.module, id, &table)?;
         Ok(id)
     }
 
+    /// The vtable of `ty` for `tr`, as `moddil-mir` describes it
+    /// ([`moddil_mir::Mono::vtable`]): declared, with what its words are the addresses of,
+    /// the first time it is asked for. Its number is its place in [`Compiled::dyn_types`].
     pub(super) fn vtable(&mut self, ty: &Ty, tr: &TraitRef) -> Result<DataId, String> {
         let key = (ty.clone(), tr.clone());
         if let Some(d) = self.vtables.get(&key) {
             return Ok(*d);
         }
-        let methods = self.dyn_methods(ty, tr);
-        let supers = self.dyn_supertraits(ty, tr);
-        let id = self
-            .module
-            .declare_anonymous_data(false, false)
-            .map_err(|e| e.to_string())?;
+        // Declared (and kept) before it is filled, so that a supertrait's vtable naming it
+        // cannot loop.
+        let id = data::declare(&mut self.module, None, false)?;
         self.vtables.insert(key, id);
-        let mut desc = DataDescription::new();
-        // Words, read as such.
-        desc.set_align(u64::from(self.layouts.word_bytes()));
         let n = self.dyn_types.len() as u64;
         self.dyn_types.push(ty.clone());
         let l = self.layouts.of(ty)?;
-        // Each entry a word.
-        let w = self.layouts.word_bytes();
-        let mut bytes = Vec::new();
-        for v in [n, 0, u64::from(l.size), u64::from(l.align)] {
-            bytes.extend(&v.to_le_bytes()[..w as usize]);
-        }
-        bytes.resize(
-            w as usize * (VTABLE_HEADER + methods.len() + supers.len()),
-            0,
-        );
-        desc.define(bytes.into_boxed_slice());
-        // The supertraits' vtables, for a `dyn` borrow used as one of them. Each is declared
-        // (and cached) before it is filled, so building them cannot loop.
-        for (k, sup) in supers.iter().enumerate() {
-            let vt = self.vtable(ty, sup)?;
-            let vref = self.module.declare_data_in_data(vt, &mut desc);
-            let at = w * (VTABLE_HEADER + methods.len() + k) as u32;
-            desc.write_data_addr(at, vref, 0);
-        }
-        let glue = self.glue(ty)?;
-        let gref = self.module.declare_func_in_data(glue, &mut desc);
-        desc.write_function_addr(w, gref);
-        for (k, slot) in self.mono.slots(ty, tr).into_iter().enumerate() {
-            let fid = match slot {
-                Slot::None => continue,
-                Slot::Method(instance) | Slot::Closure(instance) => self.declare(&instance)?.0,
-                // An anonymous impl's own method, through a thunk.
-                Slot::AnonMethod(j, _) => self.anon_thunk(ty, j)?,
-            };
-            let fref = self.module.declare_func_in_data(fid, &mut desc);
-            desc.write_function_addr(w * (VTABLE_HEADER + k) as u32, fref);
-        }
-        self.module
-            .define_data(id, &desc)
-            .map_err(|e| e.to_string())?;
+        let table = self
+            .mono
+            .vtable(ty, tr, n, &l, self.layouts.word_bytes())
+            .map(|of| self.addr_of(of))?;
+        data::define(&mut self.module, id, &table)?;
         Ok(id)
+    }
+
+    /// What a datum's word is the address of, declared in the module.
+    fn addr_of(&mut self, of: DataRef) -> Result<Addr, String> {
+        Ok(match of {
+            DataRef::Vtable(ty, tr) => Addr::Data(self.vtable(&ty, &tr)?),
+            DataRef::Code(Code::Item(instance)) => Addr::Func(self.declare(&instance)?.0),
+            DataRef::Code(Code::Drop(ty)) => Addr::Func(self.glue(&ty)?),
+            DataRef::Code(code @ Code::Rebias(_)) => Addr::Func(self.glue_fn(&code)?),
+            // An anonymous impl's own method, through a thunk.
+            DataRef::AnonThunk(ty, k) => Addr::Func(self.anon_thunk(&ty, k)?),
+        })
     }
 
     /// A trait method's code for method `k` of anonymous impl type `anon`, as a vtable calls it:

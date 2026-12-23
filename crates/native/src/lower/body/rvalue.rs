@@ -8,9 +8,8 @@ use moddil_sema::{ConstValue, Ty};
 
 use super::{Loc, Lower, PlaceRef, Val};
 use crate::backend::Target;
-use crate::lower::VTABLE_HEADER;
 use crate::lower::clif;
-use moddil_layout::{Scalar, Shape, Tag};
+use moddil_layout::{Scalar, Shape, Tag, vtable, wide};
 
 impl<M: Target> Lower<'_, '_, '_, M> {
     pub(super) fn assign(&mut self, place: &Place, r: &Rvalue) -> Result<(), String> {
@@ -293,10 +292,10 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                         let Val::Mem(w) = v else {
                             unreachable!("matched above")
                         };
-                        let wb = self.wb();
-                        let data = self.load_word(w, 0);
-                        let old = self.load_word(w, wb);
-                        let vt = self.load_word(old, wb * (VTABLE_HEADER + methods + k) as u32);
+                        let data = self.load_word(w, self.wide_at(wide::DATA));
+                        let old = self.load_word(w, self.wide_at(wide::META));
+                        let vt =
+                            self.load_word(old, self.vtable_at(vtable::supertrait(methods, k)));
                         let wide = self.wide(data, vt);
                         return self.write(&dest, Val::Mem(wide));
                     }

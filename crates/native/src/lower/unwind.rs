@@ -18,10 +18,16 @@ use cranelift_codegen::ir::{
 use cranelift_codegen::isa::CallConv;
 use cranelift_codegen::{LabelOrOffset, MachExceptionHandler};
 use cranelift_frontend::FunctionBuilder;
-use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
+use cranelift_module::{DataId, FuncId, Module};
+use moddil_layout::Data;
 use moddil_rt::unwind::{NONE, UNWIND};
 
+use super::data::{self, Addr};
+
 use crate::backend::Target;
+
+/// The symbol the table is exported under.
+const TABLE: &str = "moddil_unwind_table";
 
 /// Each function's call sites with handlers, and the data the table is written to.
 pub(super) struct Unwinding {
@@ -35,9 +41,7 @@ pub(super) struct Unwinding {
 impl Unwinding {
     /// Declares the table in `module`.
     pub(super) fn declare<M: Module>(module: &mut M) -> Result<Unwinding, String> {
-        let table = module
-            .declare_data("moddil_unwind_table", Linkage::Export, true, false)
-            .map_err(|e| e.to_string())?;
+        let table = data::declare(module, Some(TABLE), true)?;
         Ok(Unwinding {
             table,
             fns: Vec::new(),
@@ -81,7 +85,6 @@ impl Unwinding {
     /// Defines the table in `module` (as [`moddil_rt::unwind`] reads it), each function's
     /// address relocated.
     pub(super) fn define<M: Module>(&mut self, module: &mut M) -> Result<(), String> {
-        let mut desc = DataDescription::new();
         let mut bytes = (self.fns.len() as u64).to_le_bytes().to_vec();
         let mut starts = Vec::new();
         for (id, size, sites) in &self.fns {
@@ -95,15 +98,11 @@ impl Unwinding {
                 }
             }
         }
-        desc.define(bytes.into_boxed_slice());
-        desc.set_align(8);
+        let mut table = Data::new(bytes, 8).named(TABLE).writable();
         for (at, id) in starts {
-            let f = module.declare_func_in_data(id, &mut desc);
-            desc.write_function_addr(at, f);
+            table.point(at, Addr::Func(id));
         }
-        module
-            .define_data(self.table, &desc)
-            .map_err(|e| e.to_string())
+        data::define(module, self.table, &table)
     }
 }
 

@@ -17,7 +17,7 @@ use super::call::Run;
 use super::{Lower, PlaceRef, Val};
 use crate::backend::Target;
 use crate::lower::{ERROR_VALUE, Site};
-use moddil_layout::{Layout, Scalar, Shape};
+use moddil_layout::{Layout, Scalar, Shape, wide};
 
 /// The error a task operation's failure is, written into the buffer before its error edge
 /// takes it: the runtime's own (already there), `Closed`, or (if the flag holds) `Trapped`.
@@ -329,9 +329,8 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let Val::Mem(w) = self.operand(o)? else {
             return Err("an allocator not as a `&dyn Alloc`".to_string());
         };
-        let wb = self.wb();
         let data = self.load_word(w, 0);
-        let vt = self.load_word(w, wb);
+        let vt = self.load_word(w, self.wide_at(wide::META));
         Ok([self.int_of(data), self.int_of(vt)])
     }
 

@@ -4,34 +4,19 @@
 
 use std::collections::HashMap;
 
-use cranelift_module::{DataDescription, DataId, FuncId};
+use cranelift_module::DataId;
 use moddil_interp::{Frozen, FrozenValue};
 use moddil_sema::{Item, Ty};
 
 use super::Compiler;
+use super::data::{self, Addr};
 use crate::backend::Target;
-use moddil_layout::{Shape, Tag};
+use moddil_layout::{Data, Shape, Tag};
 
 /// The data being written for one const: its pointees' data, by index, made once each.
 struct Writer<'v> {
     value: &'v FrozenValue,
     made: HashMap<usize, DataId>,
-}
-
-/// One data object's bytes and the addresses written into them (where, and of what data or
-/// function).
-#[derive(Default)]
-struct Bytes {
-    bytes: Vec<u8>,
-    relocs: Vec<(u32, DataId)>,
-    fn_relocs: Vec<(u32, FuncId)>,
-}
-
-impl Bytes {
-    fn put(&mut self, at: u32, bits: u128, n: usize) {
-        let at = at as usize;
-        self.bytes[at..at + n].copy_from_slice(&bits.to_le_bytes()[..n]);
-    }
 }
 
 impl<M: Target> Compiler<'_, M> {
@@ -108,9 +93,7 @@ impl<M: Target> Compiler<'_, M> {
 
     fn declare_frozen(&mut self) -> Result<DataId, String> {
         // Writable: an `Rc` in it counts its owners there.
-        self.module
-            .declare_anonymous_data(true, false)
-            .map_err(|e| e.to_string())
+        data::declare(&mut self.module, None, true)
     }
 
     /// Writes `v`, of type `ty`, as data `id`.
@@ -122,30 +105,9 @@ impl<M: Target> Compiler<'_, M> {
         ty: &Ty,
     ) -> Result<(), String> {
         let l = self.layouts.of(ty)?;
-        let mut out = Bytes {
-            bytes: vec![0; (l.size as usize).max(1)],
-            relocs: Vec::new(),
-            fn_relocs: Vec::new(),
-        };
+        let mut out = frozen_bytes((l.size as usize).max(1), l.align);
         self.write_frozen(w, &mut out, 0, v, ty)?;
-        self.define_bytes(id, out, l.align)
-    }
-
-    fn define_bytes(&mut self, id: DataId, out: Bytes, align: u32) -> Result<(), String> {
-        let mut desc = DataDescription::new();
-        desc.define(out.bytes.into_boxed_slice());
-        desc.set_align(u64::from(align.max(8)));
-        for (at, target) in out.relocs {
-            let gv = self.module.declare_data_in_data(target, &mut desc);
-            desc.write_data_addr(at, gv, 0);
-        }
-        for (at, f) in out.fn_relocs {
-            let fref = self.module.declare_func_in_data(f, &mut desc);
-            desc.write_function_addr(at, fref);
-        }
-        self.module
-            .define_data(id, &desc)
-            .map_err(|e| e.to_string())
+        data::define(&mut self.module, id, &out)
     }
 
     /// The data of pointee `i`, of type `ty`, written once.
@@ -164,7 +126,7 @@ impl<M: Target> Compiler<'_, M> {
     fn write_frozen(
         &mut self,
         w: &mut Writer<'_>,
-        out: &mut Bytes,
+        out: &mut Data<Addr>,
         at: u32,
         v: &Frozen,
         ty: &Ty,
@@ -180,7 +142,7 @@ impl<M: Target> Compiler<'_, M> {
                     _ => return Err(unsupported()),
                 };
                 let d = self.pointee(w, *i, &inner)?;
-                out.relocs.push((at, d));
+                out.point(at, Addr::Data(d));
             }
             // A function pointer: the address of the function's C-ABI wrapper, or of the C
             // function itself (`type.fnptr.1`), as `Rvalue::FnPtr` gives it.
@@ -190,7 +152,7 @@ impl<M: Target> Compiler<'_, M> {
                 } else {
                     self.callback_fn(*f)?
                 };
-                out.fn_relocs.push((at, id));
+                out.point(at, Addr::Func(id));
             }
             (Shape::Scalar(t), v) => {
                 let bits = match v {
@@ -235,12 +197,12 @@ impl<M: Target> Compiler<'_, M> {
                 };
                 let array = Ty::array((**elem).clone(), Ty::Len(n as i64));
                 let d = self.pointee(w, *i, &array)?;
-                out.relocs.push((at, d));
+                out.point(at, Addr::Data(d));
                 out.put(at + wb, n as u128, wb as usize);
             }
             (Shape::Wide, Frozen::Str(s)) => {
                 let d = self.text_data(s)?;
-                out.relocs.push((at, d));
+                out.point(at, Addr::Data(d));
                 out.put(at + wb, s.len() as u128, wb as usize);
             }
             (Shape::Buf(elem), Frozen::Buf(xs)) => {
@@ -248,15 +210,12 @@ impl<M: Target> Compiler<'_, M> {
                 let stride = el.size.div_ceil(el.align.max(1)) * el.align.max(1);
                 if !xs.is_empty() && stride > 0 {
                     let id = self.declare_frozen()?;
-                    let mut data = Bytes {
-                        bytes: vec![0; (stride as usize) * xs.len()],
-                        ..Bytes::default()
-                    };
+                    let mut elems = frozen_bytes((stride as usize) * xs.len(), el.align);
                     for (k, x) in xs.iter().enumerate() {
-                        self.write_frozen(w, &mut data, stride * k as u32, x, elem)?;
+                        self.write_frozen(w, &mut elems, stride * k as u32, x, elem)?;
                     }
-                    self.define_bytes(id, data, el.align)?;
-                    out.relocs.push((at, id));
+                    data::define(&mut self.module, id, &elems)?;
+                    out.point(at, Addr::Data(id));
                 }
                 out.put(at + wb, xs.len() as u128, wb as usize);
                 out.put(at + 2 * wb, xs.len() as u128, wb as usize);
@@ -307,4 +266,10 @@ impl<M: Target> Compiler<'_, M> {
         }
         Ok(())
     }
+}
+
+/// The datum of a frozen value of `size` bytes aligned to `align`, all zero yet: at least
+/// 8-byte aligned, and writable (an `Rc` in it counts its owners there).
+fn frozen_bytes(size: usize, align: u32) -> Data<Addr> {
+    Data::new(vec![0; size], align.max(8)).writable()
 }

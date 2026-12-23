@@ -289,6 +289,16 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             .load(w, ir::MemFlagsData::trusted(), at, off as i32)
     }
 
+    /// Where word `slot` of a vtable is ([`moddil_layout::vtable`]), in bytes.
+    fn vtable_at(&self, slot: usize) -> u32 {
+        self.wb() * slot as u32
+    }
+
+    /// Where word `word` of a wide pointer is ([`moddil_layout::wide`]), in bytes.
+    fn wide_at(&self, word: u32) -> u32 {
+        self.wb() * word
+    }
+
     fn layout(&mut self, ty: &Ty) -> Result<Arc<Layout>, String> {
         self.c.layouts.of(ty)
     }

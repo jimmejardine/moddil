@@ -11,7 +11,7 @@ use crate::backend::Target;
 use crate::lower::ERROR_VALUE;
 use crate::lower::abi::{clif_type, copy_bytes, signed};
 use crate::lower::clif;
-use moddil_layout::{Layout, Shape};
+use moddil_layout::{Layout, Shape, vtable, wide};
 
 impl<M: Target> Lower<'_, '_, '_, M> {
     /// The value of type `ty` at `at`, taken out: a scalar loaded, or a copy in a slot of its
@@ -73,18 +73,18 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                         // A wide borrow: the address, then the length or vtable (a borrow of
                         // a `[dyn Trait]` has both).
                         Val::Mem(a) => {
-                            let w = self.wb();
                             let p = self.load_word(a, 0);
                             // A length is an `int`; a vtable, an address (a struct with a `dyn`
                             // last field's too, `rc.dyn.1`).
                             let m = if matches!(&*inner, Ty::Dyn(..))
                                 || self.c.layouts.unsized_adt(&inner)
                             {
-                                self.load_word(a, w)
+                                self.load_word(a, self.wide_at(wide::META))
                             } else {
-                                self.load_len(a, w)
+                                self.load_len(a, self.wide_at(wide::META))
                             };
-                            let v = dyn_slice.then(|| self.load_word(a, 2 * w));
+                            let v =
+                                dyn_slice.then(|| self.load_word(a, self.wide_at(wide::VTABLE)));
                             (p, Some(m), v)
                         }
                         Val::Unit => return Err("a borrow of a value without bytes".to_string()),
@@ -125,7 +125,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                         .meta
                         .ok_or("a struct with a `dyn` field, without its vtable")?;
                     let base = self.addr_of(&r)?;
-                    let align = self.load_word(vt, 3 * self.wb());
+                    let align = self.load_word(vt, self.vtable_at(vtable::ALIGN));
                     let up = self.b.ins().iadd_imm_s(align, i64::from(end) - 1);
                     let mask = self.b.ins().ineg(align);
                     let off = self.b.ins().band(up, mask);
@@ -195,7 +195,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     let Val::Scalar(index) = self.read_local(*i)? else {
                         return Err("an index without a value".to_string());
                     };
-                    let size = self.load_word(vt, 2 * self.wb());
+                    let size = self.load_word(vt, self.vtable_at(vtable::SIZE));
                     let index = self.word_of(index);
                     let off = self.b.ins().imul(index, size);
                     let addr = self.b.ins().iadd(base, off);
@@ -298,9 +298,9 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         };
         let a = self.slot(&l);
         let flags = ir::MemFlagsData::trusted();
-        self.b.ins().store(flags, ptr, a, 0);
+        self.b.ins().store(flags, ptr, a, (w * wide::DATA) as i32);
         let meta = self.word_of(meta);
-        self.b.ins().store(flags, meta, a, w as i32);
+        self.b.ins().store(flags, meta, a, (w * wide::META) as i32);
         a
     }
 

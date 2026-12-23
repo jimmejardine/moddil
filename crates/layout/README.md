@@ -28,8 +28,15 @@ agree on, said once. It depends on `moddil-sema` (the types) and on no backend.
   place that is read from the compiler's own build; `parse` reads a name (`linux-x86_64`,
   `windows-x86_64+native`, `native`), and `host_only` refuses another machine's target, whose
   runtime library and C compiler are not here.
-- **`vtable`** is a vtable's order: its header's words, then the methods, then the supertraits'
-  vtables.
+- **`vtable`** is a vtable's order: its header's words by name (`TYPE`, `DROP`, `SIZE`,
+  `ALIGN`), then the methods (`method(k)`), then the supertraits' vtables
+  (`supertrait(methods, k)`). **`wide`** is a wide pointer's words: `DATA`, `META` (a length or
+  a vtable) and, for a `[dyn Trait]`, `VTABLE`.
+- **`Data<R>`** is a datum a program holds beside its code, as a backend writes it out: its
+  bytes (or so many zero bytes), its alignment, whether the program writes it, the symbol it is
+  exported under if any, and each word that is an address, with what it is the address of
+  (`R`, as whoever describes the datum names functions and data). `map` turns those names into
+  a backend's.
 
 ## Rules
 

@@ -245,7 +245,10 @@ not look into what an `Rc` shares, a `dyn` value or a borrow.
   intrinsic, a C function, a stub, a `fn` value, a method through a `dyn` value's vtable (with
   its slot), a closure, an anonymous impl's method, a method of an error set's members, a
   method of what a borrow points to, or the built-in copy. `slots(ty, trait)` is a vtable's
-  methods, `destructor(ty)` a type's own destructor and `constant(callee, targs)` the const
+  methods, `vtable(ty, trait, …)` the vtable itself and `error_vtables(set, …)` an error set's
+  table of `Error` vtables, each as bytes and the addresses in them (`moddil-layout`'s `Data`,
+  of `DataRef`s: a `Code`, an anonymous impl's method thunk, another vtable), for a back end
+  to write out ([`src/data.rs`](src/data.rs)), `destructor(ty)` a type's own destructor and `constant(callee, targs)` the const
   item a use reads. Every runner asks these, and none selects an impl itself.
 - **The instances a program reaches** ([`src/collect.rs`](src/collect.rs)):
   `collect(mono, roots, cap)` walks from the roots (`roots(db, program)`: `main`, the root
