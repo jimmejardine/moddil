@@ -154,7 +154,7 @@ their curves show only what idle workers cost.)
 
 The LLVM backend lowers from MIR, not from the Cranelift IR
 ([`compiler.md`: Backends](compiler.md#backends)). What a backend must know about Moddil is
-in `crates/mir` (an instance's body, its calls, drops, glue and data); P112 and P116 to P118
+in `crates/mir` (an instance's body, its calls, drops, glue and data); P112, P116 and P117
 are what is left of it before LLVM selects instructions and no more:
 
 **P120. Building for another target** (`crates/moddil`, `crates/ffi`, `crates/native`,
@@ -214,16 +214,23 @@ A spike on each OS comes first, with P43's LLVM: MSVC has no `.eh_frame` (funcle
 returned there, are its options). `throw` and the catching shims go behind one interface in the
 runtime.
 
-**P118. Measuring compiled code** (`crates/native/benches`, `tools/ci.py`, `crates/conformance`;
-M). Nothing measures the code a backend makes: `budgets.toml` holds the runtime's primitives.
-- A suite of 10 to 20 programs (hashing, sorting, building strings, a `HashMap`, numeric loops,
-  the Mandelbulb's kernel on the CPU, fmsynth), with a column a backend, in `ci.py bench`.
-- A conformance file native code cannot compile is skipped without a word
-  (`conformance/src/lib.rs`, unless `MODDIL_NATIVE_WHY`): the skips become a list that is
-  checked, a runner each.
+**P122. What the compiled code's benchmarks found** (`crates/native`, `crates/interp`,
+`conformance`; M). From `ci.py bench`'s second table (`crates/native/benches/compiled`):
+- a checked conversion (`b.to::<u64>() ?! "…"`) costs about 24 ns in Cranelift's code and
+  `truncate` about 15, against 1.6 for an empty loop: the hash over bytes is mostly that;
+- the MIR interpreter is over 5,000 times slower than compiled code on the hash over bytes, and
+  does not finish sorting 1,000 strings or the loops over slices in 20 s (130 to 1,400 times
+  elsewhere), so those three are kept from it (`TOO_SLOW_INTERPRETED`);
+- the runtime's benchmarks do not compare their `// =>` values, as the compiled ones do; their
+  ceilings fail in WSL (`a task switch` under `parallel`: 30 µs against 4.5); neither table's
+  ceilings are checked on a GitHub runner;
+- `concurrency/channels.moddil` line 67 names one order of two tasks' logs after a rendezvous,
+  and under `parallel` the other comes about one run in four;
+- `ci.py --wsl` builds every worktree into one directory, where a crate built for a worktree
+  since removed is taken as fresh, its path in it: a directory a checkout.
 
 **P43. The LLVM release backend**, beside Cranelift for release builds (XL), lowering from
-instance MIR (P116; it needs P112 and P116 to P118); on one pinned LLVM major version, upgraded about
+instance MIR (P116; it needs P112, P116 and P117); on one pinned LLVM major version, upgraded about
 once a year in one change ([`compiler.md`: Backends](compiler.md#backends)).
 - `crates/llvm`, behind a feature of `moddil` that is off by default, with a pinned prebuilt
   LLVM an OS that CI caches: building and checking the compiler without it stays as fast.
