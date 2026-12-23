@@ -112,9 +112,11 @@ P41's tests). In stages, each a commit with P41's suite green:
    task given its turn on a worker queued on that worker, and workers that file and resume tasks
    without the run's lock, are built.) The run's one lock, which holds the scheduler and the
    turns, is taken twice a block and wake (where the task waits, and where it resumes) and once
-   by the task that wakes it. A task given a turn wakes a sleeping worker each time, with no
-   spinning first: a channel's send and receive under `parallel` costs about 1 µs against
-   0.3-0.7 µs under `sim`.
+   by the task that wakes it. A task that wakes another and runs on wakes a sleeping worker for
+   it each time (one that suspends or ends hands it to its own worker, with no wake): a switch
+   between two tasks through rendezvous channels costs about 2 µs under `parallel` against
+   0.9 µs under `sim`. A worker looking a few tens of microseconds longer before it sleeps was
+   measured, one at a time an executor, and gained nothing here (`ci.py bench`, 32 cores).
 6. (A reactor a run, on `mio`, is built: `crates/os` waits in epoll, kqueue or IOCP, and under
    the parallel runtime `crates/rt/src/reactor.rs` brings the events in while tasks run.) Still:
    one reactor a worker rather than a run; io_uring; a bound on what a connection holds to

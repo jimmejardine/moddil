@@ -890,7 +890,7 @@ pub(crate) fn run_task(c: &Arc<Ctx>, t: usize, spec: Start) {
         abort(c, &mut s);
         return;
     }
-    baton::pass_on(c, &mut s);
+    baton::pass_on_ended(c, &mut s);
 }
 
 fn spec_of(spec: &TaskSpec) -> Start {

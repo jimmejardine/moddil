@@ -480,7 +480,10 @@ mod workers {
         mut s: MutexGuard<'a, State>,
     ) -> Result<MutexGuard<'a, State>, u8> {
         let me = me();
+        // A task that gives its worker back: the worker takes the first task it queues here.
+        crate::executors::taking_next(on_worker() && !s.turns.has(me) && !s.aborted);
         pass_on(c, &mut s);
+        crate::executors::taking_next(false);
         if !on_worker() {
             while !s.turns.has(me) && !s.aborted {
                 s = c
@@ -547,6 +550,14 @@ mod workers {
         }
         // The run's own task waits on its thread.
         c.turn.notify_all();
+    }
+
+    /// As [`pass_on`], for a task that has ended: its worker, if it ran on one, takes the first
+    /// task it queues here.
+    pub(crate) fn pass_on_ended(c: &Ctx, s: &mut State) {
+        crate::executors::taking_next(on_worker() && !s.aborted);
+        pass_on(c, s);
+        crate::executors::taking_next(false);
     }
 
     /// The executor of the run's blocking calls: its number, which no executor of the program's
@@ -811,6 +822,11 @@ mod jspi {
                 moddil_host_resume(s.turns.first().unwrap_or(0) as u32);
             }
         }
+    }
+
+    /// As [`pass_on`], for a task that has ended.
+    pub(crate) fn pass_on_ended(c: &Ctx, s: &mut State) {
+        pass_on(c, s);
     }
 
     /// Nothing waits for a run's end: its tasks are calls the host has.

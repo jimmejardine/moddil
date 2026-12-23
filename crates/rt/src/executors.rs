@@ -96,6 +96,20 @@ pub(crate) fn run_at(lent: i64) {
     }
 }
 
+std::thread_local! {
+    /// On a worker: whether the next task it queues on its own queue wakes no other worker,
+    /// as this one is about to look for a task ([`taking_next`]).
+    static TAKING_NEXT: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Says whether this worker is about to look for a task, its own having suspended or ended: the
+/// next one it queues on its own queue then wakes no other worker, as this one takes it (or one
+/// queued before it, whose wake then finds this one). A task that wakes another and waits for
+/// it, a `send` and a `recv` in turn, so runs on one worker with no thread woken.
+pub(crate) fn taking_next(yes: bool) {
+    TAKING_NEXT.with(|x| x.set(yes));
+}
+
 /// Queues task `t` on this thread's worker's queue if it is a worker of executor `id`: whether
 /// it is.
 #[inline(never)]
@@ -154,6 +168,8 @@ impl Queues {
         // the blocking call its worker is in.
         if self.grow.is_some() || !push_local(self.id, t) {
             self.shared.push(t);
+        } else if TAKING_NEXT.with(|x| x.replace(false)) {
+            return;
         }
         // None of its own asleep: one started, if it grows, or else one of an idle executor
         // that lends its workers woken.
