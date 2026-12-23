@@ -143,7 +143,11 @@ that finds a `Mutex` held parks on it, and the task that lets it go unparks one.
 most urgent task parked there, if that is more than its executor's priority (**task.executor.1**),
 and so on along a chain of holders: of the ready tasks the runtime picks it before less urgent
 ones, so a less urgent task holding what an urgent one waits for runs first (priority
-inheritance). A `Mutex` keeps the task that holds it in the word it parks on.
+inheritance). A `Mutex` keeps the task that holds it in the word it parks on, and an `RwLock` the
+task that writes its value in a word beside it (its readers are many, so a task waiting for them
+lends none). Under the parallel runtime the holder's thread runs at that task's priority too,
+where the OS lets a thread raise its own: from its next safe point if it is running, until it
+lets the cell go.
 
 **task.runtime.1** How a program's tasks run is its **runtime**, a handler `main` installs:
 `with Runtime = Runtime::seeded(n) { … }` runs them under the deterministic runtime, one at a

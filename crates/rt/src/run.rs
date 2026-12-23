@@ -450,6 +450,7 @@ pub(crate) extern "C" fn safe_point() {
     // `slice_over` looks once a window, so it is asked once here: asked again, it would say
     // no, and a task whose slice is over would not give way.
     let over = baton::slice_over();
+    baton::relend();
     if ABORTING.load(Ordering::Relaxed) == 0 && !over {
         return;
     }
@@ -500,6 +501,14 @@ pub(crate) extern "C" fn call_end() -> u8 {
     let c = ctx();
     let s = c.lock();
     baton::end_call(&c, s, me())
+}
+
+/// Sets the preemption word, so that each running task looks at its next safe point at what
+/// has changed for it (the priority it is lent): the preempting thread clears it at the end of
+/// its next window.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) fn nudge() {
+    PREEMPT.store(1, Ordering::Relaxed);
 }
 
 /// How many runs are ending after a trap: while any is, the preemption word stays set, so that
@@ -1224,6 +1233,10 @@ pub extern "C" fn park(p: *const i64, expected: i64, holder: i64, site: u32, tra
         }
         parked = true;
         s.sched.park_held(me, p as u64, holder);
+        // Its holder's thread runs at this task's priority meanwhile, if that is more.
+        if let Ok(h) = usize::try_from(holder) {
+            baton::lend(s, h);
+        }
         None
     })
 }
@@ -1231,7 +1244,13 @@ pub extern "C" fn park(p: *const i64, expected: i64, holder: i64, site: u32, tra
 /// `__unpark`: makes ready up to `n` of the tasks parked on `p`: how many.
 #[unsafe(export_name = "moddil_rt_unpark")]
 pub extern "C" fn unpark(p: *const i64, n: i64) -> i64 {
-    with(|s| s.sched.unpark(p as u64, n.max(0) as usize) as i64)
+    let me = me();
+    with(|s| {
+        let n = s.sched.unpark(p as u64, n.max(0) as usize) as i64;
+        // What the running task let go, it is lent nothing for.
+        baton::lend(s, me);
+        n
+    })
 }
 
 /// `yield_now`.

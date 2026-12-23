@@ -4,16 +4,18 @@
 //! executor that lends (the default one and the pools) then takes from the other lenders, so an
 //! idle pool's threads run another pool's tasks. A pinned executor's workers are each pinned to
 //! one of its cores (`core_affinity`), never lend, and may poll for work rather than sleep; each
-//! executor's workers have the OS's priority for its own (`thread-priority`). An executor that
-//! names a NUMA node and no cores has that node's ([`crate::numa`]). The run's executor for
-//! blocking calls ([`start_growing`]) starts its workers as its tasks need them.
+//! executor's workers have the OS's priority for its own (`thread-priority`), or, running a task
+//! that holds a sync cell a more urgent one is parked at, that task's ([`run_at`], `task.park.2`). An executor that
+//! names a NUMA node and no cores has that node's ([`crate::numa`]). An executor for blocking
+//! calls, the run's own or one the program makes ([`start_growing`]), starts its workers as its
+//! tasks need them.
 //!
 //! What its workers share (the queues, the run's end, the lenders and the workers asleep) is
 //! [`crate::sync`]'s, so the `model` tests below check how tasks are queued, taken, stolen and
 //! lent, and how workers are woken, under `loom` and `shuttle` (`ci.py loom`), with
 //! `crossbeam-deque`'s deques swapped for locked ones ([`crate::sync::deque`]).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, Weak};
 use std::thread::JoinHandle;
@@ -66,6 +68,32 @@ struct Grow {
 crate::sync::thread_local! {
     /// On a worker, its executor's number and its own queue.
     static LOCAL: RefCell<Option<(i64, Worker<usize>)>> = const { RefCell::new(None) };
+}
+
+std::thread_local! {
+    /// On a worker: its executor's priority, and the one its thread runs at now.
+    static PRIORITY: Cell<(i64, i64)> = const { Cell::new((1, 1)) };
+}
+
+/// Makes this thread a worker of an executor of priority `p`.
+fn enter_priority(p: i64) {
+    PRIORITY.with(|x| x.set((p, p)));
+    // The OS's own for a normal one: left as the thread began.
+    if p != 1 {
+        set_priority(p);
+    }
+}
+
+/// Runs this worker at priority `lent`, which the task it is about to run is lent by a more
+/// urgent one parked at a cell it holds (`task.park.2`), or at its executor's own if that is no
+/// less (-1 for none lent). The OS is asked only when the priority changes.
+pub(crate) fn run_at(lent: i64) {
+    let (own, now) = PRIORITY.with(Cell::get);
+    let want = lent.max(own);
+    if want != now {
+        set_priority(want);
+        PRIORITY.with(|x| x.set((own, want)));
+    }
 }
 
 /// Queues task `t` on this thread's worker's queue if it is a worker of executor `id`: whether
@@ -122,7 +150,9 @@ impl Queues {
     /// Queues task `t`: on this thread's worker's queue if it is one of this executor's, or on
     /// the shared one; and wakes a worker asleep, of this executor or one that lends to it.
     pub(crate) fn push(&self, t: usize) {
-        if !push_local(self.id, t) {
+        // One that grows keeps every task on the shared queue: a worker's own would wait for
+        // the blocking call its worker is in.
+        if self.grow.is_some() || !push_local(self.id, t) {
             self.shared.push(t);
         }
         // None of its own asleep: one started, if it grows, or else one of an idle executor
@@ -310,6 +340,11 @@ pub(crate) fn workers(e: &Executor, n: usize) -> usize {
     }
 }
 
+/// Whether executor `e`'s workers start as its tasks need them: one for blocking calls.
+pub(crate) fn grows(e: &Executor) -> bool {
+    e.kind == BLOCKING
+}
+
 /// The cores executor `e` names: its range, or, with none, those of its NUMA node, if it names
 /// one (`crate::numa`).
 fn cores(e: &Executor) -> Option<Vec<usize>> {
@@ -360,7 +395,7 @@ pub(crate) fn start(
                 if let Some(core) = core {
                     core_affinity::set_for_current(core);
                 }
-                set_priority(priority);
+                enter_priority(priority);
                 q.enter(local);
                 work(&q);
             })
@@ -370,7 +405,7 @@ pub(crate) fn start(
     Group { queues, workers }
 }
 
-/// Starts executor `id`, for blocking calls: no worker yet, one started as a task is queued and
+/// Starts executor `id`, for blocking calls (the run's, or one the program made): no worker yet, one started as a task is queued and
 /// none is asleep, up to `max`, each running `work` with the queues. They take only from its
 /// shared queue: a task in a blocking call holds its worker until the call returns.
 pub(crate) fn start_growing(
@@ -406,13 +441,89 @@ pub(crate) fn start_growing(
 /// the OS refuses (a real-time priority without the right to it) is left as it was.
 fn set_priority(p: i64) {
     use thread_priority::{ThreadPriority, ThreadPriorityValue, set_current_thread_priority};
+    let level =
+        |v: u8| ThreadPriority::Crossplatform(ThreadPriorityValue::try_from(v).unwrap_or_default());
     let p = match p {
         0 => ThreadPriority::Min,
-        2 => ThreadPriority::Crossplatform(ThreadPriorityValue::try_from(75u8).unwrap_or_default()),
+        // The OS's normal one: what a worker lent a priority goes back to.
+        1 => level(50),
+        2 => level(75),
         3 => ThreadPriority::Max,
         _ => return,
     };
     let _ = set_current_thread_priority(p);
+}
+
+#[cfg(all(test, not(any(moddil_loom, moddil_shuttle))))]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::{PRIORITY, enter_priority, run_at, start_growing};
+    use crate::sync::AtomicBool;
+
+    /// A worker runs at the priority its task is lent while that is more than its executor's,
+    /// and at its executor's again after: the OS's too, where it lets a thread raise its own.
+    #[test]
+    fn a_worker_runs_at_the_priority_its_task_is_lent() {
+        std::thread::spawn(|| {
+            let os = || thread_priority::get_current_thread_priority().ok();
+            let began = os();
+            enter_priority(1);
+            run_at(2);
+            assert_eq!(PRIORITY.with(std::cell::Cell::get), (1, 2));
+            if cfg!(windows) {
+                assert_ne!(os(), began, "the thread's priority is raised");
+            }
+            // One less than its executor's is none.
+            run_at(0);
+            assert_eq!(PRIORITY.with(std::cell::Cell::get), (1, 1));
+            run_at(-1);
+            if cfg!(windows) {
+                assert_eq!(os(), began, "and is the OS's normal one again");
+            }
+        })
+        .join()
+        .unwrap();
+    }
+
+    /// How many workers a growing executor has started.
+    fn started(q: &super::Queues) -> usize {
+        let g = q.grow.as_ref().expect("an executor that grows");
+        g.started.lock().unwrap().len()
+    }
+
+    /// An executor for blocking calls has no thread until a task is queued on it, and never
+    /// more than it may.
+    #[test]
+    fn a_growing_executor_starts_its_workers_as_tasks_come() {
+        let over = Arc::new(AtomicBool::new(false));
+        let ran = Arc::new(AtomicUsize::new(0));
+        let r = ran.clone();
+        let g = start_growing(7, 2, &over, move |q| {
+            while q.next().is_some() {
+                r.fetch_add(1, Ordering::AcqRel);
+            }
+        });
+        assert_eq!(started(&g.queues), 0);
+        g.queues.push(1);
+        while ran.load(Ordering::Acquire) < 1 {
+            std::thread::yield_now();
+        }
+        assert_eq!(started(&g.queues), 1);
+        for t in 2..50 {
+            g.queues.push(t);
+        }
+        while ran.load(Ordering::Acquire) < 49 {
+            std::thread::yield_now();
+        }
+        assert!(started(&g.queues) <= 2);
+        over.store(true, Ordering::Release);
+        g.queues.wake_all();
+        for w in g.queues.grown() {
+            w.join().unwrap();
+        }
+    }
 }
 
 /// The queues under `loom` or `shuttle`: workers taking, stealing, lending and sleeping while

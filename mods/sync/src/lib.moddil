@@ -100,12 +100,20 @@ impl<T> Drop for Guard<T> {
 pub struct RwLock<T> {
     /// How many tasks read the value, or -1 while one writes it.
     state: UnsafeCell<int>,
+    /// The task that writes it, and one, or 0 for none: a task parking while one writes lends
+    /// it its urgency (`task.park.2`). Readers are many, so a writer waiting for them lends none.
+    writer: UnsafeCell<int>,
     value: UnsafeCell<T>,
 }
 
 impl<T> RwLock<T> {
     pub fn new(value: T) -> RwLock<T> {
-        RwLock { state: UnsafeCell::new(0), value: UnsafeCell::new(value) }
+        RwLock { state: UnsafeCell::new(0), writer: UnsafeCell::new(0), value: UnsafeCell::new(value) }
+    }
+
+    /// The task that writes the value, as a task parking reads it: -1 for none.
+    fn holder(&self) -> int {
+        atomic::load(self.writer.get(), Ordering::Relaxed) - 1
     }
 
     /// The value to read, shared with other readers until the guard is dropped.
@@ -118,7 +126,7 @@ impl<T> RwLock<T> {
                     break;
                 }
             } else {
-                __park(p, n, -1);
+                __park(p, n, self.holder());
             }
         }
         ReadGuard { lock: self }
@@ -130,9 +138,10 @@ impl<T> RwLock<T> {
         loop {
             match atomic::compare_exchange(p, 0, -1, Ordering::Acquire, Ordering::Relaxed) {
                 Ok(_)  => break,
-                Err(n) => __park(p, n, -1),
+                Err(n) => __park(p, n, if n < 0 { self.holder() } else { -1 }),
             }
         }
+        atomic::store(self.writer.get(), __task_id() + 1, Ordering::Relaxed);
         WriteGuard { lock: self }
     }
 
@@ -190,6 +199,7 @@ impl<T> DerefMut for WriteGuard<T> {
 impl<T> Drop for WriteGuard<T> {
     fn drop(self) {
         let p = self.lock.state.get();
+        atomic::store(self.lock.writer.get(), 0, Ordering::Relaxed);
         atomic::store(p, 0, Ordering::Release);
         __unpark(p, EVERY);
     }

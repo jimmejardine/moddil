@@ -29,7 +29,7 @@ pub use workers::{DropFn, TaskFn};
 mod workers {
     use std::cell::{Cell, UnsafeCell};
     use std::collections::HashMap;
-    use std::sync::atomic::Ordering;
+    use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
     use corosensei::stack::DefaultStack;
@@ -166,6 +166,9 @@ mod workers {
         started: AtomicBool,
         coro: UnsafeCell<Coro>,
         queues: OnceLock<Arc<Queues>>,
+        /// The priority it is lent by a more urgent task parked at a sync cell it holds
+        /// (`task.park.2`), or -1: what its worker's thread runs at while it runs it.
+        lent: AtomicI64,
     }
 
     // SAFETY: the coroutine is touched only by the worker running the task, which took it from
@@ -237,6 +240,51 @@ mod workers {
         static RESUMED: Cell<Option<std::time::Instant>> = const { Cell::new(None) };
         /// On a worker, the preemption window the running task last looked at its slice in.
         static LOOKED: Cell<usize> = const { Cell::new(usize::MAX) };
+        /// On a worker, the running task's slot (null if none), and the lending it last looked
+        /// at ([`LENDINGS`]).
+        static SLOT: Cell<*const Slot> = const { Cell::new(std::ptr::null()) };
+        static LENT_SEEN: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// How many times a running task has been lent a priority: a task that finds it changed, at
+    /// a safe point, looks at what its own is lent now.
+    static LENDINGS: AtomicUsize = AtomicUsize::new(0);
+
+    /// Task `t` holds a sync cell another has parked at, or has let one go (`task.park.2`): its
+    /// worker's thread runs at the priority it is lent now, at once if this thread runs it, at
+    /// its next safe point if another does, and else when it is next resumed.
+    pub(crate) fn lend(s: &State, t: usize) {
+        if !s.sched.has_executors() || s.turns.slots() < 2 {
+            return;
+        }
+        let Some(slot) = s.baton.slots.get(&t) else {
+            return;
+        };
+        let lent = s.sched.lent(t).unwrap_or(-1);
+        if slot.lent.swap(lent, Ordering::AcqRel) == lent {
+            return;
+        }
+        if t == me() && on_worker() {
+            crate::executors::run_at(lent);
+        } else if lent >= 0 {
+            LENDINGS.fetch_add(1, Ordering::AcqRel);
+            crate::run::nudge();
+        }
+    }
+
+    /// At a safe point: the running task's thread runs at the priority the task is lent, if a
+    /// lending has come since it last looked.
+    #[inline(never)]
+    pub(crate) fn relend() {
+        let now = LENDINGS.load(Ordering::Acquire);
+        if LENT_SEEN.with(|s| s.replace(now)) == now {
+            return;
+        }
+        let slot = SLOT.with(Cell::get);
+        // SAFETY: the worker running this task holds its slot while the task runs.
+        if let Some(slot) = unsafe { slot.as_ref() } {
+            crate::executors::run_at(slot.lent.load(Ordering::Acquire));
+        }
     }
 
     /// Whether the running task, on a worker, has run its slice since it was last resumed. It
@@ -260,6 +308,7 @@ mod workers {
             started: AtomicBool::new(false),
             coro: UnsafeCell::new(Coro::Start(spec)),
             queues: OnceLock::new(),
+            lent: AtomicI64::new(-1),
         };
         s.baton.slots.insert(t, Arc::new(slot));
     }
@@ -288,9 +337,14 @@ mod workers {
             s.turns.set_slots(s.turns.slots() + n);
         }
         let c = crate::run::ctx();
-        let g = crate::executors::start(e, &spec, n, &s.baton.lenders, &s.baton.over, move |q| {
-            work(&c, q);
-        });
+        let g = if crate::executors::grows(&spec) {
+            // One for blocking calls: its threads start as its tasks need them.
+            crate::executors::start_growing(e, n, &s.baton.over, move |q| work(&c, q))
+        } else {
+            crate::executors::start(e, &spec, n, &s.baton.lenders, &s.baton.over, move |q| {
+                work(&c, q);
+            })
+        };
         let q = g.queues.clone();
         s.baton.groups.insert(e, g);
         q
@@ -361,9 +415,13 @@ mod workers {
             RESUMED.with(|r| r.set(Some(std::time::Instant::now())));
             LOOKED.with(|l| l.set(usize::MAX));
             crate::run::restore_locals(std::mem::take(&mut task.locals));
+            SLOT.with(|s| s.set(Arc::as_ptr(&slot)));
+            LENT_SEEN.with(|s| s.set(LENDINGS.load(Ordering::Acquire)));
+            crate::executors::run_at(slot.lent.load(Ordering::Acquire));
             task.fiber.enter();
             let r = task.co.resume(());
             set_yielder(std::ptr::null());
+            SLOT.with(|s| s.set(std::ptr::null()));
             task.locals = crate::run::save_locals();
             match r {
                 CoroutineResult::Return(()) => spare(task.co.into_stack()),
@@ -730,6 +788,11 @@ mod jspi {
 
     /// Task `t` has ended.
     pub(crate) fn ended(_: &mut State, _: usize) {}
+
+    /// WASM's one thread has one priority.
+    pub(crate) fn lend(_: &State, _: usize) {}
+
+    pub(crate) fn relend() {}
 
     /// How many of executor `e`'s tasks run at once: one, as every task does here.
     pub(crate) fn workers_of(_: &State, _: i64) -> usize {

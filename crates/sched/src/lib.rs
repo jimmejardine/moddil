@@ -923,6 +923,23 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
             .fold(own, i64::max)
     }
 
+    /// The priority task `t` is lent, if it is more than its executor's: that of the most urgent
+    /// task parked at a sync cell it holds (`task.park.2`). What its thread runs at meanwhile,
+    /// under a runtime whose executors have threads.
+    pub fn lent(&self, t: usize) -> Option<i64> {
+        if self.executors.is_empty() || self.holders.is_empty() || t >= self.tasks.len() {
+            return None;
+        }
+        let urgency = self.urgency(t, 8);
+        (urgency > self.urgency(t, 0)).then_some(urgency)
+    }
+
+    /// Whether the program has made an executor: with the default one alone, every task is as
+    /// urgent as every other.
+    pub fn has_executors(&self) -> bool {
+        !self.executors.is_empty()
+    }
+
     /// Suspends task `t` until `w` happens.
     pub fn block(&mut self, t: usize, w: Wait) {
         self.forget_wait(t);
@@ -1367,6 +1384,28 @@ mod tests {
         // One let go: no ring is left.
         assert_eq!(s.unpark(200, 1), 1);
         assert_eq!(s.wait_cycle(), None);
+    }
+
+    #[test]
+    fn a_cells_holder_is_lent_the_priority_of_the_task_parked_at_it() {
+        let (mut s, a, b) = two_tasks();
+        let executor = |priority| Executor {
+            kind: 0,
+            cores: (0, 0),
+            node: -1,
+            priority,
+            busy_poll: false,
+            threads: 0,
+        };
+        let (low, high) = (s.new_executor(executor(0)), s.new_executor(executor(2)));
+        s.place(a, low, 0);
+        s.place(b, high, 0);
+        assert_eq!(s.lent(a), None);
+        s.park_held(b, 100, a as i64);
+        assert_eq!((s.lent(a), s.lent(b)), (Some(2), None));
+        // Let go, it is lent nothing.
+        s.unpark(100, 1);
+        assert_eq!(s.lent(a), None);
     }
 
     #[test]
