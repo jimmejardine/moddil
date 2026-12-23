@@ -132,7 +132,7 @@ and a code never changes meaning.
 | E0701 | A path or import naming an item its module cannot see | [mod.vis.1](modules.md), [mod.use.1](modules.md) |
 | E0702 | A `use` that names nothing, a glob import of a module not named `prelude`, or a declared module | [mod.use.1](modules.md), [mod.use.glob.1](modules.md), [mod.tree.1](modules.md) |
 | E0703 | An item whose signature names something less visible than itself | [mod.expose.1](modules.md) |
-| E0704 | A manifest that is not as a manifest is, or names files that are not there | [mod.1](modules.md), [mod.tree.1](modules.md) |
+| E0704 | A manifest that is not as a manifest is, or names files that are not there | [mod.1](modules.md), [mod.tree.1](modules.md), [comptime.config.1](comptime.md) |
 | E0705 | Mods that depend on each other in a cycle | [mod.dep.1](modules.md) |
 | E0706 | A `#![component(…)]` or `#[placement(…)]` naming no placement, or a module made a component twice | [dist.component.1](distribution.md), [dist.placement.1](distribution.md) |
 | E0707 | A component's function needing an effect its placement may not use | [dist.placement.1](distribution.md) |
@@ -150,7 +150,7 @@ and a code never changes meaning.
 | E1004 | Evaluating a const when compiling traps or runs out of steps | [comptime.eval.1](comptime.md) |
 | E1005 | `#[around]` without a wrapper, or with one that is not a function's path or a call of one | [attr.around.1](attributes.md) |
 | E1006 | A derive function not written as `const fn f(t: type) -> Impl<Tr>` with one `impl Tr for t` as its body, a `#[derive_by]` naming none, a derive function called, or `type` elsewhere | [comptime.derive.1](comptime.md) |
-| E1007 | A template's `inline for`, reflected field or `if const` written where, or as, it cannot be; an `if const` condition that is not one on the target; an `if const` type outside a template | [comptime.template.field.1](comptime.md), [comptime.template.type.1](comptime.md), [comptime.target.1](comptime.md) |
+| E1007 | A template's `inline for`, reflected field or `if const` written where, or as, it cannot be; an `if const` condition that is not one on the target or the mod's configuration; an `if const` type outside a template | [comptime.template.field.1](comptime.md), [comptime.template.type.1](comptime.md), [comptime.target.1](comptime.md), [comptime.config.2](comptime.md) |
 | E1008 | A const whose value cannot be static data: a closure, a `dyn` value, or a pointer C gave | [comptime.static.2](comptime.md) |
 | E1009 | A const that is not `Copy` used by value, a move of static data | [comptime.static.2](comptime.md) |
 | E1010 | An error compile-time code reported with `compile_error` | [comptime.error.1](comptime.md) |

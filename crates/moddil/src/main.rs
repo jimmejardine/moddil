@@ -27,6 +27,10 @@ use run::Runner;
 #[derive(Parser)]
 #[command(name = "moddil", version, about)]
 struct Cli {
+    /// The configuration of the mod to check, run or build, one its manifest declares
+    /// (`[configurations.<name>]`): its `[config]` values as they are if none is named.
+    #[arg(long, global = true)]
+    configuration: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
@@ -284,6 +288,7 @@ fn options(
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    let _ = program::CONFIGURATION.set(cli.configuration);
     match command(cli.command) {
         Ok(code) => code,
         Err(why) => {

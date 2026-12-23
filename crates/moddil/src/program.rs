@@ -7,18 +7,33 @@ use moddil_sema::{Database, Diagnostic, ItemTree, Program, Severity};
 
 use crate::report;
 
-/// The program at `path` (a file, or a mod's directory), read.
+/// The program at `path` (a file, or a mod's directory), read, in the configuration the command
+/// names.
 ///
 /// # Errors
 ///
-/// How many problems reading it had, each reported.
+/// How many problems reading it had, each reported, or that it has no such configuration.
 pub(crate) fn load(path: &Path) -> Result<Project, String> {
-    moddil_project::load(path).map_err(|problems| {
+    let mut project = moddil_project::load(path).map_err(|problems| {
         for p in &problems {
             report::problem(p);
         }
         report::errors(problems.len())
-    })
+    })?;
+    if let Some(Some(name)) = CONFIGURATION.get() {
+        project.configure(name)?;
+    }
+    Ok(project)
+}
+
+/// `--configuration`: the configuration of the mod being built that the command is for
+/// (`comptime.config.1`), set once as the command starts.
+pub(crate) static CONFIGURATION: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+
+/// The argument that gives a process this command starts the configuration it is for.
+pub(crate) fn configuration_arg() -> Option<String> {
+    let name = CONFIGURATION.get()?.as_ref()?;
+    Some(format!("--configuration={name}"))
 }
 
 /// A program read and checked, with no errors.

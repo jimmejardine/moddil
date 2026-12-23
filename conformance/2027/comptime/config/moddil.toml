@@ -1,0 +1,14 @@
+[mod]
+name = "config"
+edition = "2027"
+
+[config]
+TRACING = false
+LEVEL = 2
+
+[configurations.traced]
+TRACING = true
+LEVEL = 3
+
+[dependencies]
+phys = { path = "phys", configuration = "double" }

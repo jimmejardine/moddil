@@ -189,6 +189,7 @@ pub(crate) fn wheel(
         ffi_ok: true,
         runtime_ok: true,
         contracts: Vec::new(),
+        config: Vec::new(),
     });
     let with_shims = Program::new(db, files, mods);
     let diagnostics = moddil_interp::diagnostics(db, with_shims);

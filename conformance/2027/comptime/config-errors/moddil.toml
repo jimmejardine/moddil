@@ -1,0 +1,7 @@
+[mod]
+name = "config_errors"
+edition = "2027"
+
+[config]
+TRACING = false
+LEVEL = 2

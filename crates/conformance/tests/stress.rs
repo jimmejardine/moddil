@@ -207,6 +207,7 @@ fn project(text: &str) -> Project {
             threads: None,
             cores: None,
             contracts: Vec::new(),
+            config: moddil_project::Config::default(),
         }],
     }
 }

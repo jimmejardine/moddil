@@ -216,6 +216,8 @@ impl Batch<'_> {
         let mut child = Command::new(std::env::current_exe()?)
             .arg("__native-tests")
             .arg(self.path)
+            // The configuration this command is for, which the process reads the program in.
+            .args(crate::program::configuration_arg())
             .arg(format!("--seeds={}", seeds.join(",")))
             .arg(format!(
                 "--hash-seed={}",

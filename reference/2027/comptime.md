@@ -241,6 +241,22 @@ target's baseline processor (x86-64-v2; ARMv8.0, an Apple M1 on macOS), so what 
 every machine of the target; `--target native` is for the building machine's own processor. A
 program does not see the processor: `target` has no field for it, and no code is chosen by it. A const's value, evaluated when compiling, is the host's.
 
+**comptime.config.1** A mod's manifest may declare a configuration: `[config]` gives each of its
+values a name and a default, `true`, `false` or a whole number (`TRACING = false`,
+`PRECISION = 32`), and each `[configurations.<name>]` table names a configuration, the values it
+gives otherwise, each of its default's kind (E0704). A mod is checked, run and built with its
+defaults, or with the configuration `--configuration <name>` names, for the mod being built
+(the command fails if it declares none of that name). That mod's manifest may choose one for a
+dependency, `phys = { path = "../phys", configuration = "double" }`; another mod's may not
+(E0704), so a mod's configuration is never chosen by a mod others depend on.
+
+**comptime.config.2** An `if const` condition outside a template (**comptime.target.1**) may
+name a value of its own mod's configuration: `config.TRACING`, a `bool` value, as it is, or
+compared with `true` or `false` by `==` or `!=`; and a number compared with a whole-number
+literal by `==`, `!=`, `<`, `<=`, `>` or `>=` (`config.PRECISION >= 64`), on either side. A name
+the configuration does not have, a number used as a `bool`, or a comparison of another kind is
+E1007. Such conditions join those on the target, and both branches are checked, as theirs are.
+
 **comptime.template.variant.1** In a template instantiated for an enum, `inline for v in
 variants(t) { … }` is its block once for each of the enum's variants, in the order they are
 declared, with `v` naming that variant. It is a statement. `v` is a reflected variant, used only

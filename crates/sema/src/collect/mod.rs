@@ -476,6 +476,7 @@ impl Collector<'_> {
             unsafe_ok: true,
             os_ok: true,
             ffi_ok: true,
+            config: Vec::new(),
         });
     }
 
@@ -505,6 +506,7 @@ impl Collector<'_> {
                     unsafe_ok: m.unsafe_ok,
                     os_ok: m.os_ok,
                     ffi_ok: m.ffi_ok,
+                    config: m.config.clone(),
                 },
             );
         }

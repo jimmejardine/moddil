@@ -72,6 +72,8 @@ pub struct ModInfo {
     /// Its components' recorded contracts (`dist.contract.1`): each component's name (`shop.api`)
     /// and its file's text.
     pub contracts: Vec<(String, String)>,
+    /// The values of its configuration, as chosen (`comptime.config.1`).
+    pub config: Vec<(String, moddil_syntax::target::ConfigValue)>,
 }
 
 impl ModInfo {
@@ -105,6 +107,7 @@ impl Program {
                 ffi_ok: false,
                 runtime_ok: false,
                 contracts: Vec::new(),
+                config: Vec::new(),
             }],
         )
     }
@@ -148,6 +151,7 @@ impl Program {
                 ffi_ok: m.ffi_ok,
                 runtime_ok: m.runtime_ok,
                 contracts: m.contracts.clone(),
+                config: m.config.values(),
             })
             .collect();
         Program::new(db, files, mods)

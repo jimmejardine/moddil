@@ -31,6 +31,7 @@ fn program(db: &Database, path: &Path) -> Program {
             ffi_ok: m.ffi_ok,
             runtime_ok: m.runtime_ok,
             contracts: m.contracts.clone(),
+            config: m.config.values(),
         })
         .collect();
     Program::new(db, files, mods)

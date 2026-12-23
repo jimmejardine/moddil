@@ -22,6 +22,7 @@ pub use c::{Build, CPart, Fetch, Origin};
 pub use fetch::cache_dir;
 
 use manifest::{Table, Value};
+pub use moddil_syntax::target::ConfigValue;
 
 /// The manifest's file name.
 pub const MANIFEST: &str = "moddil.toml";
@@ -94,6 +95,70 @@ pub struct Mod {
     /// Its components' recorded contracts (`dist.contract.1`): each `contracts/<component>.json`
     /// beside its manifest, by the component's name (`shop.api` for `shop::api`), with its text.
     pub contracts: Vec<(String, String)>,
+    /// Its configuration (`comptime.config.1`).
+    pub config: Config,
+}
+
+/// A mod's configuration (`comptime.config.1`): the values its manifest's `[config]` declares,
+/// the configurations its `[configurations.<name>]` tables name, and the one chosen.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Config {
+    /// Each value's name and its default, in the manifest's order.
+    pub defaults: Vec<(String, ConfigValue)>,
+    /// Each named configuration: the values it changes.
+    pub named: Vec<(String, Vec<(String, ConfigValue)>)>,
+    /// The configuration chosen, if not the defaults: by the command, for the mod being built,
+    /// or by that mod's manifest, for a dependency.
+    pub chosen: Option<String>,
+}
+
+impl Config {
+    /// The values under configuration `name`, or the defaults: `None` if it names none.
+    pub fn values_of(&self, name: Option<&str>) -> Option<Vec<(String, ConfigValue)>> {
+        let mut out = self.defaults.clone();
+        if let Some(name) = name {
+            let (_, changes) = self.named.iter().find(|(n, _)| n == name)?;
+            for (k, v) in changes {
+                if let Some(slot) = out.iter_mut().find(|(n, _)| n == k) {
+                    slot.1 = *v;
+                }
+            }
+        }
+        Some(out)
+    }
+
+    /// The values under the configuration chosen.
+    pub fn values(&self) -> Vec<(String, ConfigValue)> {
+        self.values_of(self.chosen.as_deref())
+            .unwrap_or_else(|| self.defaults.clone())
+    }
+}
+
+impl Project {
+    /// Chooses configuration `name` for the mod being built (`--configuration`).
+    ///
+    /// # Errors
+    ///
+    /// That the mod declares none of that name, and those it declares.
+    pub fn configure(&mut self, name: &str) -> Result<(), String> {
+        let config = &mut self.mods[0].config;
+        if config.named.iter().any(|(n, _)| n == name) {
+            config.chosen = Some(name.to_string());
+            return Ok(());
+        }
+        let known: Vec<String> = config.named.iter().map(|(n, _)| format!("`{n}`")).collect();
+        Err(if known.is_empty() {
+            format!(
+                "there is no configuration `{name}`: the manifest declares none \
+                 (`[configurations.{name}]`)"
+            )
+        } else {
+            format!(
+                "there is no configuration `{name}`: the manifest declares {}",
+                known.join(", ")
+            )
+        })
+    }
 }
 
 /// What a manifest's `[mod]` table says.
@@ -195,6 +260,7 @@ pub fn load(path: &Path) -> Result<Project, Vec<Problem>> {
                 threads: None,
                 cores: None,
                 contracts: Vec::new(),
+                config: Config::default(),
             }],
         }),
         Err(e) => Err(vec![Problem {
@@ -315,6 +381,7 @@ impl Loader {
             threads: None,
             cores: None,
             contracts: Vec::new(),
+            config: Config::default(),
         });
         let m = Manifest {
             path: &manifest,
@@ -331,6 +398,8 @@ impl Loader {
         this.runtime_ok = section.runtime_ok;
         this.version = section.version;
         this.contracts = contracts(dir);
+        let config = self.config(&m);
+        self.project.mods[index as usize].config = config;
         let ffi_ok = self.project.mods[index as usize].ffi_ok;
         self.project.mods[index as usize].c = self.c_parts(&m, dir, ffi_ok);
         let (src_dir, root) = self.lib_root(&m, dir);
@@ -383,16 +452,110 @@ impl Loader {
                     );
                     continue;
                 }
-                if let Some(d) =
+                let Some(d) =
                     self.load_mod(&dir.join(&path), Some((&manifest, &text, p.range.clone())))
-                {
-                    deps.push((p.key.clone(), d));
+                else {
+                    continue;
+                };
+                deps.push((p.key.clone(), d));
+                // The configuration the mod being built chooses for it (`comptime.config.1`).
+                let chosen = match &p.value {
+                    Value::Table(kv) => kv.iter().find(|(k, _)| k == "configuration"),
+                    _ => None,
+                };
+                let Some((_, name)) = chosen else { continue };
+                let dep = &mut self.project.mods[d as usize].config;
+                let why = if index != 0 {
+                    Some(
+                        "only the mod being built chooses a dependency's configuration: a mod \
+                         that others depend on takes each of its own as it comes"
+                            .to_string(),
+                    )
+                } else if !dep.named.iter().any(|(n, _)| n == name) {
+                    Some(format!("`{}` declares no configuration `{name}`", p.key))
+                } else {
+                    dep.chosen = Some(name.clone());
+                    None
+                };
+                if let Some(why) = why {
+                    self.problem("E0704", &manifest, &text, p.range.clone(), why);
                 }
             }
         }
         self.project.mods[index as usize].deps = deps;
         self.stack.pop();
         Some(index)
+    }
+
+    /// `[config]` and each `[configurations.<name>]` (`comptime.config.1`): the values the mod's
+    /// code is decided by, and the named sets of them it is checked and built with.
+    fn config(&mut self, m: &Manifest) -> Config {
+        let mut out = Config::default();
+        let value = |v: &Value| match v {
+            Value::Bool(b) => Some(ConfigValue::Bool(*b)),
+            Value::Int(n) => Some(ConfigValue::Int(*n)),
+            Value::Str(_) | Value::Table(_) | Value::Array(_) => None,
+        };
+        if let Some(t) = m.table("config") {
+            for p in &t.pairs {
+                match value(&p.value) {
+                    Some(v) if is_name(&p.key) => out.defaults.push((p.key.clone(), v)),
+                    _ => self.problem(
+                        "E0704",
+                        m.path,
+                        m.text,
+                        p.range.clone(),
+                        "a value of the configuration is a name and `true`, `false` or a whole \
+                         number: `TRACING = false`"
+                            .to_string(),
+                    ),
+                }
+            }
+        }
+        for t in m.tables {
+            let Some(name) = configuration(&t.name) else {
+                continue;
+            };
+            if !is_name(name) {
+                self.problem(
+                    "E0704",
+                    m.path,
+                    m.text,
+                    t.range.clone(),
+                    format!("`{name}` is not a name for a configuration"),
+                );
+                continue;
+            }
+            let mut changes = Vec::new();
+            for p in &t.pairs {
+                let declared = out.defaults.iter().find(|(n, _)| *n == p.key);
+                let why = match (declared, value(&p.value)) {
+                    (None, _) => Some(format!(
+                        "`[config]` declares no `{}` for a configuration to change",
+                        p.key
+                    )),
+                    (Some((_, d)), Some(v))
+                        if std::mem::discriminant(d) == std::mem::discriminant(&v) =>
+                    {
+                        changes.push((p.key.clone(), v));
+                        None
+                    }
+                    (Some((_, d)), _) => Some(format!(
+                        "`{}` is {} in `[config]`, and so here",
+                        p.key,
+                        match d {
+                            ConfigValue::Bool(_) => "`true` or `false`",
+                            ConfigValue::Int(_) => "a whole number",
+                        }
+                    )),
+                };
+                if let Some(why) = why {
+                    self.problem("E0704", m.path, m.text, p.range.clone(), why);
+                }
+            }
+            out.named.push((name.to_string(), changes));
+        }
+        out
     }
 
     /// `[mod]`: the mod's name, its edition, which must be 2027, whether it is a stub, its
@@ -404,6 +567,10 @@ impl Loader {
             if let Some((pred, rest)) = when(&t.name) {
                 let why = match moddil_syntax::target::Pred::parse(pred) {
                     Err(why) => Some(why),
+                    Ok(p) if p.has_config() => Some(
+                        "`when.\"…\".` is decided by the target, not by the configuration"
+                            .to_string(),
+                    ),
                     Ok(_) if !matches!(rest, "dependencies" | "c") => Some(format!(
                         "`when.\"…\".` qualifies `dependencies` and `[[c]]` parts, not `{rest}`"
                     )),
@@ -416,8 +583,16 @@ impl Loader {
             }
             if !matches!(
                 t.name.as_str(),
-                "" | "mod" | "lib" | "exe" | "dependencies" | "c" | "c.fetch" | "c.cmake"
-            ) {
+                "" | "mod"
+                    | "lib"
+                    | "exe"
+                    | "dependencies"
+                    | "c"
+                    | "c.fetch"
+                    | "c.cmake"
+                    | "config"
+            ) && configuration(&t.name).is_none()
+            {
                 self.problem(
                     "E0704",
                     m.path,
@@ -759,6 +934,11 @@ fn when(name: &str) -> Option<(&str, &str)> {
     let inner = name.strip_prefix("when.\"")?;
     let (pred, rest) = inner.split_once("\".")?;
     Some((pred, rest))
+}
+
+/// The configuration a table declares: `double` for `[configurations.double]`.
+fn configuration(table: &str) -> Option<&str> {
+    table.strip_prefix("configurations.")
 }
 
 /// Whether `a` and `b` are the same file.

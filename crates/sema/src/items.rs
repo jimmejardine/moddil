@@ -265,6 +265,8 @@ pub struct ModDef {
     /// Whether it may use foreign code: declare C functions and name `core::ffi`
     /// (`mod.caps.2`).
     pub ffi_ok: bool,
+    /// The values of its configuration (`comptime.config.1`).
+    pub config: Vec<(String, moddil_syntax::target::ConfigValue)>,
 }
 
 /// A type parameter.

@@ -1095,7 +1095,19 @@ impl Lowerer<'_> {
         let range = node.text_range();
         if self.template.is_none() {
             let subs = e.sub_exprs();
-            let cond = match subs.first().map(moddil_syntax::target::Pred::from_expr) {
+            // The mod's configuration is put in (`comptime.config.2`), which leaves the target.
+            let module = &self.items.modules[self.types.module as usize];
+            let config = self
+                .items
+                .mods
+                .get(module.mod_ as usize)
+                .map_or(&[][..], |m| &m.config[..]);
+            let pred = subs.first().map(|c| {
+                let p = moddil_syntax::target::Pred::from_expr(c)?;
+                p.configured(config)
+                    .map_err(|why| (c.syntax().text_range(), why))
+            });
+            let cond = match pred {
                 Some(Ok(p)) => self.alloc(ExprKind::TargetIs(p), subs[0].syntax().text_range()),
                 Some(Err((at, why))) => {
                     self.report(Code::E1007, at, why);

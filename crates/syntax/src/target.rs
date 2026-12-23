@@ -3,6 +3,10 @@
 //! (`[[when."target.os == Os::Windows".c]]`). A predicate is read from the syntax tree, not run:
 //! `true`, `false`, `!`, `&&`, `||`, parentheses, `target.os` or `target.arch` compared with
 //! `==` or `!=` to one of their values, and `target.debug`.
+//!
+//! A predicate in code may also name a value of the mod's configuration (`comptime.config.2`):
+//! `config.TRACING`, a `bool`, or `config.PRECISION == 64`, a value compared with a literal.
+//! [`Pred::configured`] puts the values in, which leaves a predicate over the target alone.
 
 use crate::SyntaxKind as K;
 use crate::ast::{self, AstNode};
@@ -93,7 +97,89 @@ pub enum Field {
     Arch(Arch),
 }
 
-/// A predicate over the target.
+/// A value of a mod's configuration (`comptime.config.1`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ConfigValue {
+    /// `true` or `false`.
+    Bool(bool),
+    /// A whole number.
+    Int(i64),
+}
+
+impl std::fmt::Display for ConfigValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ConfigValue::Bool(b) => write!(f, "{b}"),
+            ConfigValue::Int(n) => write!(f, "{n}"),
+        }
+    }
+}
+
+/// How a configuration value is compared with a literal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Cmp {
+    /// `==`.
+    Eq,
+    /// `!=`.
+    Ne,
+    /// `<`.
+    Lt,
+    /// `<=`.
+    Le,
+    /// `>`.
+    Gt,
+    /// `>=`.
+    Ge,
+}
+
+impl Cmp {
+    /// The comparison token `k` writes.
+    fn of(k: K) -> Option<Cmp> {
+        Some(match k {
+            K::EQ_EQ => Cmp::Eq,
+            K::BANG_EQ => Cmp::Ne,
+            K::LT => Cmp::Lt,
+            K::LT_EQ => Cmp::Le,
+            K::GT => Cmp::Gt,
+            K::GT_EQ => Cmp::Ge,
+            _ => return None,
+        })
+    }
+
+    /// The comparison with its sides exchanged: `3 < x` is `x > 3`.
+    fn flipped(self) -> Cmp {
+        match self {
+            Cmp::Lt => Cmp::Gt,
+            Cmp::Le => Cmp::Ge,
+            Cmp::Gt => Cmp::Lt,
+            Cmp::Ge => Cmp::Le,
+            c => c,
+        }
+    }
+
+    /// Whether `a` compares so with `b`: `None` if they are not of one kind, or are `bool`s
+    /// compared for order.
+    fn holds(self, a: ConfigValue, b: ConfigValue) -> Option<bool> {
+        match (a, b) {
+            (ConfigValue::Bool(a), ConfigValue::Bool(b)) => match self {
+                Cmp::Eq => Some(a == b),
+                Cmp::Ne => Some(a != b),
+                _ => None,
+            },
+            (ConfigValue::Int(a), ConfigValue::Int(b)) => Some(match self {
+                Cmp::Eq => a == b,
+                Cmp::Ne => a != b,
+                Cmp::Lt => a < b,
+                Cmp::Le => a <= b,
+                Cmp::Gt => a > b,
+                Cmp::Ge => a >= b,
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// A predicate over the target, and, until [`Pred::configured`], a mod's configuration.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Pred {
     /// `true` or `false`.
@@ -108,14 +194,17 @@ pub enum Pred {
     Is(Field, bool),
     /// `target.debug`: whether it is a debug build.
     Debug,
+    /// `config.NAME` compared with a literal; `config.NAME` alone is `== true`.
+    Config(String, Cmp, ConfigValue),
 }
 
 /// What a predicate may be, for a message about one that is not.
 pub const FORMS: &str = "`if const` decides by the target: `target.os` (`Os::Linux`, \
                          `Os::Windows`, `Os::Macos`, `Os::Browser`) or `target.arch` \
                          (`Arch::X86_64`, `Arch::Aarch64`, `Arch::Wasm32`) compared with `==` or \
-                         `!=`, `target.debug`, `true` and `false`, with `!`, `&&`, `||` and \
-                         parentheses";
+                         `!=`, `target.debug`, a value of the mod's configuration \
+                         (`config.NAME`, or one compared with a literal), `true` and `false`, \
+                         with `!`, `&&`, `||` and parentheses";
 
 impl Pred {
     /// Whether it holds for `t`.
@@ -128,7 +217,59 @@ impl Pred {
             Pred::Is(Field::Os(os), eq) => (t.os == *os) == *eq,
             Pred::Is(Field::Arch(arch), eq) => (t.arch == *arch) == *eq,
             Pred::Debug => t.debug,
+            // [`Pred::configured`] leaves none.
+            Pred::Config(..) => false,
         }
+    }
+
+    /// Whether it names a value of the configuration.
+    pub fn has_config(&self) -> bool {
+        match self {
+            Pred::Config(..) => true,
+            Pred::Not(p) => p.has_config(),
+            Pred::And(a, b) | Pred::Or(a, b) => a.has_config() || b.has_config(),
+            Pred::Bool(_) | Pred::Is(..) | Pred::Debug => false,
+        }
+    }
+
+    /// The predicate with each value of the configuration put in, `values` giving the mod's:
+    /// one over the target alone.
+    ///
+    /// # Errors
+    ///
+    /// Why a comparison is not one of the configuration's: a name it does not have, or a
+    /// literal of another kind than the value.
+    pub fn configured(&self, values: &[(String, ConfigValue)]) -> Result<Pred, String> {
+        Ok(match self {
+            Pred::Config(name, cmp, literal) => {
+                let Some((_, value)) = values.iter().find(|(n, _)| n == name) else {
+                    return Err(format!(
+                        "the mod's configuration has no `{name}`: its manifest's `[config]` \
+                         declares its values"
+                    ));
+                };
+                match cmp.holds(*value, *literal) {
+                    Some(b) => Pred::Bool(b),
+                    None => {
+                        return Err(format!(
+                            "`config.{name}` is `{value}`, which is not compared so with \
+                             `{literal}`: a `bool` is used as it is or compared with `==` \
+                             or `!=`, a number compared with a number"
+                        ));
+                    }
+                }
+            }
+            Pred::Not(p) => Pred::Not(Box::new(p.configured(values)?)),
+            Pred::And(a, b) => Pred::And(
+                Box::new(a.configured(values)?),
+                Box::new(b.configured(values)?),
+            ),
+            Pred::Or(a, b) => Pred::Or(
+                Box::new(a.configured(values)?),
+                Box::new(b.configured(values)?),
+            ),
+            Pred::Bool(_) | Pred::Is(..) | Pred::Debug => self.clone(),
+        })
     }
 
     /// The predicate `e` is.
@@ -151,6 +292,12 @@ impl Pred {
             },
             // `target.debug`, a `bool` of its own.
             ast::Expr::Field(_) if field(e) == Some("debug") => Ok(Pred::Debug),
+            // `config.TRACING`, a `bool` of the configuration.
+            ast::Expr::Field(_) if config(e).is_some() => Ok(Pred::Config(
+                config(e).unwrap_or_default(),
+                Cmp::Eq,
+                ConfigValue::Bool(true),
+            )),
             ast::Expr::Literal(_) => match node.tokens().first().map(|t| t.kind()) {
                 Some(K::TRUE_KW) => Ok(Pred::Bool(true)),
                 Some(K::FALSE_KW) => Ok(Pred::Bool(false)),
@@ -170,6 +317,29 @@ impl Pred {
                 } else {
                     Pred::Or(a, b)
                 })
+            }
+            // `config.PRECISION >= 64`, on either side.
+            ast::Expr::Bin(_) | ast::Expr::CompareChain(_)
+                if subs.len() == 2
+                    && op.and_then(Cmp::of).is_some()
+                    && (config(&subs[0]).is_some() || config(&subs[1]).is_some()) =>
+            {
+                let cmp = op.and_then(Cmp::of).unwrap_or(Cmp::Eq);
+                let (name, cmp, other) = match (config(&subs[0]), config(&subs[1])) {
+                    (Some(n), None) => (n, cmp, &subs[1]),
+                    (None, Some(n)) => (n, cmp.flipped(), &subs[0]),
+                    _ => return bad(),
+                };
+                match literal(other) {
+                    Some(v) => Ok(Pred::Config(name, cmp, v)),
+                    None => Err((
+                        other.syntax().text_range(),
+                        format!(
+                            "`config.{name}` is compared with a literal, `true`, `false` or a \
+                             whole number"
+                        ),
+                    )),
+                }
             }
             ast::Expr::Bin(_) | ast::Expr::CompareChain(_)
                 if matches!(op, Some(K::EQ_EQ | K::BANG_EQ)) && subs.len() == 2 =>
@@ -223,6 +393,33 @@ fn field(e: &ast::Expr) -> Option<&'static str> {
         "arch" => Some("arch"),
         "debug" => Some("debug"),
         _ => None,
+    }
+}
+
+/// The value of the configuration `e` names: `TRACING` for `config.TRACING`.
+fn config(e: &ast::Expr) -> Option<String> {
+    let ast::Expr::Field(n) = e else {
+        return None;
+    };
+    let receiver = e.sub_exprs().into_iter().next()?;
+    if !matches!(receiver, ast::Expr::Path(_)) || receiver.syntax().text().trim() != "config" {
+        return None;
+    }
+    Some(ast::member_name(n)?.text().to_string())
+}
+
+/// The literal `e` is: `true`, `false`, or a whole number, with a `-` if written.
+fn literal(e: &ast::Expr) -> Option<ConfigValue> {
+    let text: String = e
+        .syntax()
+        .text()
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '_')
+        .collect();
+    match text.as_str() {
+        "true" => Some(ConfigValue::Bool(true)),
+        "false" => Some(ConfigValue::Bool(false)),
+        n => n.parse().ok().map(ConfigValue::Int),
     }
 }
 
@@ -285,5 +482,35 @@ mod tests {
         assert!(Pred::parse("target.os == Os::Plan9").is_err());
         assert!(Pred::parse("target.cpu == Arch::X86_64").is_err());
         assert!(Pred::parse("1 + 2").is_err());
+    }
+
+    #[test]
+    fn a_configuration_is_put_in() {
+        let values = vec![
+            ("TRACING".to_string(), ConfigValue::Bool(true)),
+            ("PRECISION".to_string(), ConfigValue::Int(64)),
+        ];
+        let holds = |text: &str| {
+            let p = Pred::parse(text).expect("a predicate");
+            assert!(p.has_config(), "{text}");
+            let p = p.configured(&values).expect("its values");
+            assert!(!p.has_config());
+            p.eval(&Target::WASM)
+        };
+        assert!(holds("config.TRACING"));
+        assert!(!holds("!config.TRACING"));
+        assert!(holds("config.TRACING == true && config.PRECISION == 64"));
+        assert!(holds("32 < config.PRECISION"));
+        assert!(!holds("config.PRECISION <= 32 || config.PRECISION != 64"));
+        assert!(holds(
+            "config.PRECISION >= 64 && target.arch == Arch::Wasm32"
+        ));
+        let wrong = |text: &str| Pred::parse(text).expect("read").configured(&values);
+        assert!(wrong("config.OTHER").is_err());
+        assert!(wrong("config.PRECISION").is_err());
+        assert!(wrong("config.TRACING < true").is_err());
+        assert!(wrong("config.TRACING == 1").is_err());
+        assert!(Pred::parse("config.PRECISION == config.PRECISION").is_err());
+        assert!(Pred::parse("config.PRECISION == x").is_err());
     }
 }

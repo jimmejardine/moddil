@@ -1,0 +1,26 @@
+// covers: comptime.config.2
+
+fn undeclared() -> int {
+    if const config.VERBOSE { 1 } else { 2 }  //~ E1007
+}
+
+fn a_number_is_compared() -> int {
+    if const config.LEVEL { 1 } else { 2 }  //~ E1007
+}
+
+fn a_bool_has_no_order() -> int {
+    if const config.TRACING < true { 1 } else { 2 }  //~ E1007
+}
+
+fn kinds_differ() -> int {
+    if const config.TRACING == 1 { 1 } else { 2 }  //~ E1007
+}
+
+fn with_a_literal() -> int {
+    let n = 2;
+    if const config.LEVEL == n { 1 } else { 2 }  //~ E1007
+}
+
+fn both_branches_are_checked() -> int {
+    if const config.TRACING { "not an int" } else { 1 }  //~ E0201
+}

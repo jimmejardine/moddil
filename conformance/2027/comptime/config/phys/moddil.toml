@@ -1,0 +1,9 @@
+[mod]
+name = "phys"
+edition = "2027"
+
+[config]
+PRECISION = 32
+
+[configurations.double]
+PRECISION = 64

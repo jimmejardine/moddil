@@ -32,6 +32,7 @@ pub(crate) fn run(
     let run = |extra: &[String]| {
         let mut p = Process::new(&me);
         p.arg("run")
+            .args(crate::program::configuration_arg())
             .args(flags)
             .arg(file)
             .arg("--")

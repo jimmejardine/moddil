@@ -733,6 +733,7 @@ fn program_codes(
             ffi_ok: false,
             runtime_ok: false,
             contracts: Vec::new(),
+            config: Vec::new(),
         })
         .collect();
     let program = Program::new(&db, pfiles, pmods);

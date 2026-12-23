@@ -1,0 +1,9 @@
+// A dependency whose configuration the mod being built chooses (`comptime.config.1`).
+
+pub fn bits() -> int {
+    if const config.PRECISION == 64 { 64 } else { 32 }
+}
+
+pub fn wide() -> bool {
+    if const config.PRECISION > 32 { true } else { false }
+}

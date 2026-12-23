@@ -403,17 +403,16 @@ value per target (it is the host's: a const block or item under `if const` evalu
 target the program is built for); `target.family`, `profile` and `Os::Wasi` beside `os` and
 `arch`; `if const` on the target inside a template.
 
-**P100. Compile-time configuration** (`crates/syntax`, `crates/sema`, `crates/project`; L). A
-mod's own consts deciding code and types, as the target does: `if const TRACING { … }` around
-statements and around items (chunks of code on or off), and as a type outside a template
-(`type Real = if const PRECISION == 64 { f64 } else { f32 }`; in a template it is
-`comptime.template.type.1`). Decisions first:
-- how the branch not taken is checked: only the one taken (Zig's way, which lets it rot), or
-  each configuration the manifest declares, as the tier-1 targets are;
-- who may set a const: a mod's own, perhaps an executable's manifest for its build, but not a
-  dependent mod, which would be a feature flag (`modules.md`: No feature flags);
-- per-target types (`if const target.arch == … { u32 } else { u64 }` as a type), whose users
-  must then be checked once for each target.
+**P100. Compile-time configuration, what is left** (`crates/syntax`, `crates/sema`,
+`crates/moddil`; L). A mod's configuration (`comptime.config.1`) decides `if const` as an
+expression today. Still to build, as decided:
+- `if const` as a type outside a template, by the configuration
+  (`type Real = if const config.PRECISION == 64 { f64 } else { f32 }`) and by the target
+  (`if const target.arch == Arch::Wasm32 { u32 } else { u64 }`), and around items at module
+  level, where only the branch taken exists;
+- checking each setting such a condition decides differently: the seven targets times the
+  configurations the mod being built declares, every command reporting each one's diagnostics,
+  and a branch no setting takes an error.
 
 **P104. The prelude's base, once a machine** (`crates/sema` `collect/`, `crates/syntax`; L, a
 decision first). A process parses the prelude and collects its items once (`Base`), which a

@@ -1,0 +1,25 @@
+// covers: comptime.config.1, comptime.config.2
+
+fn tracing() -> bool {
+    if const config.TRACING { true } else { false }
+}
+
+fn level() -> int {
+    if const config.LEVEL >= 3 { 3 } else if const 2 == config.LEVEL && !config.TRACING { 2 } else { 1 }
+}
+
+fn wasm_and_untraced() -> bool {
+    if const config.TRACING == false && target.arch == Arch::Wasm32 { true } else { false }
+}
+
+test "the manifest's values decide, as they are by default" {
+    (tracing(), level())  // => (false, 2)
+}
+
+test "a condition may join the configuration and the target" {
+    wasm_and_untraced() == if const target.arch == Arch::Wasm32 { true } else { false }  // => true
+}
+
+test "the mod being built chooses its dependency's configuration" {
+    (phys::bits(), phys::wide())  // => (64, true)
+}

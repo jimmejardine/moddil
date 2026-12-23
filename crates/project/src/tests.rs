@@ -356,3 +356,110 @@ fn a_topology_gives_components_deadlines_and_retries() {
     assert!(bad.contains("is a time"), "{bad}");
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_manifest_declares_a_configuration() {
+    let app = "[mod]\nname = \"app\"\n\n[config]\nTRACING = false\nLEVEL = 1\n\n\
+               [configurations.traced]\nTRACING = true\n\n\
+               [dependencies]\nphys = { path = \"phys\", configuration = \"double\" }\n";
+    let phys = "[mod]\nname = \"phys\"\n\n[config]\nPRECISION = 32\n\n\
+                [configurations.double]\nPRECISION = 64\n";
+    let dir = tree(
+        "config",
+        &[
+            ("moddil.toml", app),
+            ("src/lib.moddil", ""),
+            ("phys/moddil.toml", phys),
+            ("phys/src/lib.moddil", ""),
+        ],
+    );
+    let mut p = load(&dir).expect("a project");
+    let bool_ = |n: &str, b| (n.to_string(), ConfigValue::Bool(b));
+    let int = |n: &str, i| (n.to_string(), ConfigValue::Int(i));
+    assert_eq!(
+        p.mods[0].config.values(),
+        vec![bool_("TRACING", false), int("LEVEL", 1)]
+    );
+    // The mod being built chose its dependency's.
+    assert_eq!(p.mods[1].config.values(), vec![int("PRECISION", 64)]);
+    p.configure("traced").expect("declared");
+    assert_eq!(
+        p.mods[0].config.values(),
+        vec![bool_("TRACING", true), int("LEVEL", 1)]
+    );
+    let why = p.configure("fast").expect_err("not declared");
+    assert!(why.contains("`traced`"), "{why}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_configuration_that_is_wrong_is_a_problem() {
+    let problems = |name: &str, app: &str, lib: &str| {
+        let dir = tree(
+            name,
+            &[
+                ("moddil.toml", app),
+                ("src/lib.moddil", ""),
+                ("lib/moddil.toml", lib),
+                ("lib/src/lib.moddil", ""),
+                (
+                    "lib/phys/moddil.toml",
+                    "[mod]\nname = \"phys\"\n\n[config]\nP = 1\n\n[configurations.double]\nP = 2\n",
+                ),
+                ("lib/phys/src/lib.moddil", ""),
+            ],
+        );
+        let found: Vec<String> = load(&dir)
+            .err()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| p.message)
+            .collect();
+        let _ = fs::remove_dir_all(&dir);
+        found
+    };
+    let lib = "[mod]\nname = \"lib\"\n\n[dependencies]\nphys = { path = \"phys\" }\n";
+    let app = |rest: &str| {
+        format!("[mod]\nname = \"app\"\n\n{rest}\n[dependencies]\nlib = {{ path = \"lib\" }}\n")
+    };
+    assert!(problems("config-ok", &app("[config]\nA = 1\n"), lib).is_empty());
+    let one = |name: &str, app: &str, lib: &str, part: &str| {
+        let found = problems(name, app, lib);
+        assert!(found.len() == 1 && found[0].contains(part), "{found:?}");
+    };
+    one(
+        "config-kind",
+        &app("[config]\nA = \"text\"\n"),
+        lib,
+        "whole",
+    );
+    one(
+        "config-undeclared",
+        &app("[config]\nA = 1\n\n[configurations.x]\nB = 2\n"),
+        lib,
+        "declares no `B`",
+    );
+    one(
+        "config-other-kind",
+        &app("[config]\nA = 1\n\n[configurations.x]\nA = true\n"),
+        lib,
+        "a whole number",
+    );
+    // A mod others depend on does not choose a configuration.
+    let choosing = "[mod]\nname = \"lib\"\n\n[dependencies]\nphys = { path = \"phys\", configuration = \"double\" }\n";
+    one(
+        "config-library",
+        &app(""),
+        choosing,
+        "only the mod being built",
+    );
+    // One the dependency does not declare.
+    let dir_app = "[mod]\nname = \"app\"\n\n[dependencies]\nlib = { path = \"lib/phys\", configuration = \"triple\" }\n";
+    one("config-unknown", dir_app, lib, "no configuration `triple`");
+    one(
+        "config-when",
+        &app("[when.\"config.A\".dependencies]\n"),
+        lib,
+        "not by the configuration",
+    );
+}

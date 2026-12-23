@@ -860,6 +860,38 @@ fn seeds_reorder_tasks_and_a_failure_names_its_seed() {
     }
 }
 
+#[test]
+fn a_command_names_the_configuration_it_is_for() {
+    // The conformance suite's project, whose tests state its defaults (`comptime.config.1`).
+    let project = repo().join("conformance/2027/comptime/config");
+    for runner in [&[][..], &["--interp"][..], &["--wasm"][..]] {
+        let args = [&["test"][..], runner].concat();
+        assert!(moddil(&args, &project).status.success(), "{runner:?}");
+        // Under another configuration, the first test finds other values.
+        let args = [&["test", "--configuration", "traced"][..], runner].concat();
+        let out = moddil(&args, &project);
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(!out.status.success(), "{runner:?}: {said}");
+        assert!(said.contains("found (true, 3)"), "{runner:?}: {said}");
+        // The dependency's configuration is not the command's to change.
+        assert!(
+            said.contains("its dependency's configuration\" ... ok"),
+            "{runner:?}: {said}"
+        );
+    }
+    let out = moddil(&["check", "--configuration", "fast"], &project);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("there is no configuration `fast`") && stderr.contains("`traced`"),
+        "{stderr}"
+    );
+}
+
 /// A test that never ends, between two that pass (`--timeout`).
 const LOOPS: &str = "test \"before\" {
     1 + 1  // => 2

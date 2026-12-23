@@ -1129,6 +1129,7 @@ mod tests {
                 threads: None,
                 cores: None,
                 contracts: Vec::new(),
+                config: moddil_project::Config::default(),
             }],
         };
         compare(
