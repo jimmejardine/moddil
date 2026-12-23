@@ -2,7 +2,9 @@
 //! by the [`Scheduler`](crate::sched::Scheduler); suspending and resuming tasks; and unwinding
 //! one that is cancelled or traps in an isolated scope (`task.cancel.1`, `task.isolate.1`).
 
-use moddil_mir::{GpuOp, Handle, Intrinsic, OsOp, RuntimeOp, TaskOp, TrapClass};
+use moddil_mir::{
+    GpuOp, Handle, Intrinsic, OsOp, Place, RuntimeOp, SelectArm, SelectOp, TaskOp, TrapClass,
+};
 use moddil_sema::Lang;
 use moddil_sema::{Item, Ty};
 use moddil_syntax::TextRange;
@@ -30,13 +32,13 @@ pub(super) enum Pending {
     SelectTaken {
         c: usize,
         n: u64,
-        op: SelectOp,
+        op: ArmOp,
         index: usize,
     },
     Recv(usize),
     Stop,
     /// A `select`: its arms' operations.
-    Select(Vec<SelectOp>),
+    Select(Vec<ArmOp>),
     /// `__park` on the word at `at` (its key) if it holds `expected`; once parked, until an
     /// `unpark` (`task.park.1`).
     Park {
@@ -52,7 +54,7 @@ pub(super) enum Pending {
 /// A `select` arm's operation (`task.select.1`): what it waits on, the value it sends, and
 /// where its result, its error and whether it failed go.
 #[derive(Clone)]
-pub(super) struct SelectOp {
+pub(super) struct ArmOp {
     op: Op,
     /// For a receive: only waits for the channel to be ready, and leaves the value in it
     /// (`task.select.5`).
@@ -268,22 +270,46 @@ impl Machine<'_> {
                 let woken = self.sched.unpark(park_key(&values[0]), n);
                 return self.deliver(ret, Ok(Value::Int(woken as i64)));
             }
-            TaskOp::Select => {
-                // An arm on a `#[selectable]` function waits for the runtimes (`task.select.3`).
-                let Value::Tuple(arms) = &values[0] else {
-                    unreachable!("a `select`'s arms")
-                };
-                if arms
-                    .iter()
-                    .any(|a| matches!(a, Value::Tuple(p) if p[0].as_int() == 4))
-                {
-                    let t = self.trap(TrapClass::Unimplemented, Some(range), Vec::new());
-                    return Some(Stop::Trap(t));
-                }
-                self.select_pending(values)
-            }
         };
         self.attempt(pending, ret)
+    }
+
+    /// A `select` terminator (`task.select.1`): waits until one of `arms`' operations is
+    /// ready, does it, and goes on at `target` with the arm's index in `chosen`.
+    pub(super) fn select(
+        &mut self,
+        arms: &[SelectArm],
+        chosen: &Place,
+        target: usize,
+        range: TextRange,
+    ) -> Option<Stop> {
+        // An arm on a `#[selectable]` function waits for the runtimes (`task.select.3`).
+        if arms.iter().any(|a| a.op == SelectOp::Stub) {
+            let t = self.trap(TrapClass::Unimplemented, Some(range), Vec::new());
+            return Some(Stop::Trap(t));
+        }
+        let ops = arms
+            .iter()
+            .map(|arm| {
+                let handle = self.stack.take(&arm.handle);
+                let op = match arm.op {
+                    SelectOp::Recv | SelectOp::Ready => Op::Recv(id_of(&self.through(&handle))),
+                    SelectOp::Send => Op::Send(id_of(&self.through(&handle))),
+                    SelectOp::Join => Op::Join(id_of(&self.through(&handle))),
+                    SelectOp::Stop | SelectOp::Stub => Op::Stop,
+                };
+                ArmOp {
+                    op,
+                    ready_only: arm.op == SelectOp::Ready,
+                    payload: arm.send.as_ref().map(|p| self.stack.resolve(p)),
+                    result: self.stack.resolve(&arm.result),
+                    error: self.stack.resolve(&arm.error),
+                    failed: self.stack.resolve(&arm.failed),
+                }
+            })
+            .collect();
+        let ret = Ret::To(self.stack.resolve(chosen), target, None);
+        self.attempt(Pending::Select(ops), ret)
     }
 
     /// A call of the `core` mod's `os` module, `op` (`os.1`): through the run's OS, which only
@@ -833,43 +859,6 @@ impl Machine<'_> {
         self.natives.trapped(&t.class.to_string(), &at)
     }
 
-    /// The pending `select` for a call of `__select`, from its arms' descriptions: each a
-    /// tuple of the operation's kind, its handle's borrow, the borrow of the value to send, and
-    /// the borrows its result, error and failure go to.
-    fn select_pending(&mut self, values: &[Value]) -> Pending {
-        let Value::Tuple(arms) = &values[0] else {
-            unreachable!("a `select`'s arms")
-        };
-        let ptr = |v: &Value| match v {
-            Value::Ref(p, _) => p.clone(),
-            other => unreachable!("a borrow: {other:?}"),
-        };
-        let ops = arms
-            .iter()
-            .map(|arm| {
-                let Value::Tuple(parts) = arm else {
-                    unreachable!("an arm's description")
-                };
-                let handle = || id_of(&self.through(&parts[1]));
-                let op = match parts[0].as_int() {
-                    0 | 6 => Op::Recv(handle()),
-                    1 => Op::Send(handle()),
-                    2 => Op::Join(handle()),
-                    _ => Op::Stop,
-                };
-                SelectOp {
-                    op,
-                    ready_only: parts[0].as_int() == 6,
-                    payload: matches!(parts[2], Value::Ref(..)).then(|| ptr(&parts[2])),
-                    result: ptr(&parts[3]),
-                    error: ptr(&parts[4]),
-                    failed: ptr(&parts[5]),
-                }
-            })
-            .collect();
-        Pending::Select(ops)
-    }
-
     /// What `v` is once every borrow is followed.
     fn through(&self, v: &Value) -> Value {
         let mut v = v.clone();
@@ -881,7 +870,7 @@ impl Machine<'_> {
 
     /// A `select`: the first arm, in order, whose operation is ready does it, and its index is
     /// the result; with none ready, the task waits for any to be.
-    fn try_select(&mut self, ops: Vec<SelectOp>) -> Attempt {
+    fn try_select(&mut self, ops: Vec<ArmOp>) -> Attempt {
         let me = self.stack.current();
         let Some(i) = ops.iter().position(|o| self.sched.op_ready(me, &o.op)) else {
             let waits = ops.iter().map(|o| o.op.clone()).collect();

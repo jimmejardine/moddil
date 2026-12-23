@@ -173,11 +173,6 @@ impl Display for Trapped {
 #[intrinsic]
 fn __scope_open(isolate: bool, on: int) -> int;
 
-// Waits until one of a `select`'s operations, described by `ops`, is ready, does it, and gives
-// its arm's index (`task.select.1`).
-#[intrinsic]
-fn __select<T>(ops: T) -> int with suspend;
-
 // Runs the body as the scope's first task, waits for every task of the scope, and gives the
 // body's value, or fails with the scope's failure.
 #[intrinsic]

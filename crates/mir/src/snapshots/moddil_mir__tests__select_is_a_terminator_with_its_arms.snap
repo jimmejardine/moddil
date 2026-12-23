@@ -1,0 +1,145 @@
+---
+source: crates/mir/src/tests.rs
+expression: "dump_for(\"fn picks(a: &Receiver<int>, b: Sender<int>) -> int with suspend, fail(Closed) {\\n\\\n         select {\\n\\\n         x = a.recv() => x.unwrap_or(0),\\n\\\n         _ = b.send(1)? => 2,\\n\\\n         _ = stop_requested() => 3,\\n\\\n         }\\n\\\n         }\",\nSome(moddil_syntax::target::Target::host()))"
+---
+fn picks(_1: &Receiver<int>, _2: Sender<int>) -> int fails Closed {
+    // _1: a
+    // _2: b
+    let _3: &&Receiver<int>;
+    let _4: Option<int>;
+    let _5: ();
+    let _6: bool;
+    let _7: &Sender<int>;
+    let _8: int;
+    let _9: Option<int>;
+    let _10: ();
+    let _11: Closed;
+    let _12: bool;
+    let _13: ();
+    let _14: ();
+    let _15: bool;
+    let _16: int;
+    let _17: bool;
+    let _18: Option<int>;
+    let _19: Option<int>; // x
+    let _20: bool;
+    let _21: Closed;
+    let _22: ();
+    let _23: bool;
+    let _24: ();
+
+    bb0: {
+        // unwind -> bb16
+        _3 = &_1;
+        StorageDead(_4);
+        StorageDead(_5);
+        _6 = const false;
+        _7 = &_2;
+        _8 = const 1;
+        _9 = Some(move _8);
+        StorageDead(_10);
+        StorageDead(_11);
+        _12 = const false;
+        StorageDead(_13);
+        StorageDead(_14);
+        _15 = const false;
+        _16 = select [Recv(move _3) -> _4, error _5 if _6; Send(move _7, send _9) -> _10, error _11 if _12; Stop(const ()) -> _13, error _14 if _15] -> bb1 @ 80..170;
+    }
+
+    bb1: {
+        // unwind -> bb16
+        _17 = Eq(_16, const 0);
+        switch(_17) -> [true: bb4, false: bb3];
+    }
+
+    bb2: {
+        // unwind -> bb16
+        StorageDead(_19);
+        // unwind -> bb14
+        drop(_2) -> bb13;
+    }
+
+    bb3: {
+        // unwind -> bb16
+        _20 = Eq(_16, const 1);
+        switch(_20) -> [true: bb7, false: bb6];
+    }
+
+    bb4: {
+        // unwind -> bb16
+        _18 = move _4;
+        _19 = _18;
+        _0 = Option<T>::unwrap_or::<int>(_19, const 0) -> bb5 @ 105..119;
+    }
+
+    bb5: {
+        // unwind -> bb16
+        goto -> bb2;
+    }
+
+    bb6: {
+        // unwind -> bb16
+        _23 = Eq(_16, const 2);
+        switch(_23) -> [true: bb12, false: bb11];
+    }
+
+    bb7: {
+        // unwind -> bb16
+        switch(_12) -> [true: bb9, false: bb8];
+    }
+
+    bb8: {
+        // unwind -> bb16
+        _22 = move _10;
+        _0 = const 2;
+        goto -> bb2;
+    }
+
+    bb9: {
+        // unwind -> bb16
+        _21 = move _11;
+        StorageDead(_19);
+        // unwind -> bb14
+        drop(_2) -> bb10;
+    }
+
+    bb10: {
+        StorageDead(_2);
+        StorageDead(_1);
+        fail(move _21);
+    }
+
+    bb11: {
+        // unwind -> bb16
+        unreachable;
+    }
+
+    bb12: {
+        // unwind -> bb16
+        _24 = move _13;
+        _0 = const 3;
+        goto -> bb2;
+    }
+
+    bb13: {
+        StorageDead(_2);
+        StorageDead(_1);
+        return;
+    }
+
+    bb14 (cleanup): {
+        resume;
+    }
+
+    bb15 (cleanup): { goto -> bb14; }
+
+    bb16 (cleanup): {
+        drop(_2) -> bb17;
+    }
+
+    bb17 (cleanup): { goto -> bb15; }
+
+    bb18 (cleanup): {
+        unreachable;
+    }
+}

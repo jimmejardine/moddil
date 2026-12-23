@@ -91,6 +91,13 @@ pub enum Rule {
     /// that can. (A `scope` not marked is not isolated, the checker found, and cannot fail
     /// with `Trapped`: `task.isolate.1`.)
     Call,
+    /// A `Fail` raises an error of the body's error set ([`Body::fails`]), where the types
+    /// are known.
+    Fails,
+    /// A `select`'s arm has the places its operation needs: an `int` to say which arm was
+    /// chosen, a `bool` that says whether it failed, and the `Option` holding the value to
+    /// send exactly when it sends. It is not cleanup code's.
+    Select,
     /// No `if const` condition on the target is left ([`Phase::ForTarget`] and later), and
     /// before that one is only the condition of a branch.
     TargetDecided,
@@ -869,10 +876,71 @@ impl Validator<'_> {
                 }
             }
             Terminator::Fail(e) => {
-                self.operand(e);
+                if let Some(raised) = self.operand(e) {
+                    let known = |t: &Ty| !t.any(&|x| matches!(x, Ty::Assoc(_) | Ty::Error));
+                    let set = self.body.fails.members();
+                    let outside = raised.members().into_iter().find(|m| !set.contains(m));
+                    if let Some(m) = outside
+                        && known(&raised)
+                        && known(&self.body.fails)
+                    {
+                        self.fail(
+                            Rule::Fails,
+                            format!(
+                                "a `{m:?}` is raised, and the body's errors are `{:?}`",
+                                self.body.fails
+                            ),
+                        );
+                    }
+                }
                 if self.cleanup {
                     self.fail(Rule::CleanupEnd, "cleanup code fails");
                 }
+            }
+            Terminator::Select {
+                arms,
+                chosen,
+                target,
+                ..
+            } => {
+                if self.cleanup {
+                    self.fail(Rule::Select, "cleanup code waits in a `select`");
+                }
+                for arm in arms {
+                    self.operand(&arm.handle);
+                    self.place(&arm.result);
+                    self.place(&arm.error);
+                    if let Some(t) = self.place(&arm.failed)
+                        && t != Ty::Bool
+                    {
+                        self.fail(Rule::Select, format!("an arm failed is a `{t:?}`"));
+                    }
+                    let held = arm.send.as_ref().map(|p| self.place(p));
+                    let option = self.items.lang(moddil_sema::Lang::Option);
+                    match (arm.op, held) {
+                        (crate::SelectOp::Send, None) => {
+                            self.fail(Rule::Select, "an arm that sends has no value to send");
+                        }
+                        (crate::SelectOp::Send, Some(Some(t)))
+                            if t.adt().is_none() || t.adt() != option =>
+                        {
+                            self.fail(
+                                Rule::Select,
+                                format!("the value an arm sends is held as a `{t:?}`"),
+                            );
+                        }
+                        (crate::SelectOp::Send, Some(_)) | (_, None) => {}
+                        (_, Some(_)) => {
+                            self.fail(Rule::Select, "an arm that does not send has a value");
+                        }
+                    }
+                }
+                if let Some(t) = self.place(chosen)
+                    && t != Ty::Int
+                {
+                    self.fail(Rule::Select, format!("the arm chosen is a `{t:?}`"));
+                }
+                self.block(*target);
             }
             Terminator::Trap(..) | Terminator::Unreachable => {}
             Terminator::Drop { place, target, .. } => {

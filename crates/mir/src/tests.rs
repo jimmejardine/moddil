@@ -740,6 +740,22 @@ fn an_unconsumed_parameter_is_reported_where_it_is_declared() {
     assert_eq!(ownership(text), vec![("E0318".to_string(), 5)]);
 }
 
+/// A `select` is a terminator that names its arms: each one's operation, its handle, the
+/// value it sends, and where its result, its error and whether it failed go.
+#[test]
+fn select_is_a_terminator_with_its_arms() {
+    insta::assert_snapshot!(dump_for(
+        "fn picks(a: &Receiver<int>, b: Sender<int>) -> int with suspend, fail(Closed) {\n\
+         select {\n\
+         x = a.recv() => x.unwrap_or(0),\n\
+         _ = b.send(1)? => 2,\n\
+         _ = stop_requested() => 3,\n\
+         }\n\
+         }",
+        Some(moddil_syntax::target::Target::host())
+    ));
+}
+
 #[test]
 fn errors() {
     insta::assert_snapshot!(dump(

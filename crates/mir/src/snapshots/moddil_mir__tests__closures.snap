@@ -2,7 +2,7 @@
 source: crates/mir/src/tests.rs
 expression: "dump(\"fn each(f: impl FnMut(int)) { f(1); }\\n\\\n         fn g() -> int { let mut n = 0; each(|x| n += x); n }\")"
 ---
-fn each(_1: impl FnMut(int)) -> () {
+fn each(_1: impl FnMut(int)) -> () fails impl FnMut(int)::Fails {
     // _1: f
     let _2: ();
     let _3: &mut impl FnMut(int);

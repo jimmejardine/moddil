@@ -435,6 +435,24 @@ impl Linear<'_> {
                 }
                 out
             }
+            // A `select` waits, as a call that suspends does: cancelled there, what is held
+            // runs down the cleanup chain.
+            Terminator::Select {
+                arms,
+                target,
+                range,
+                ..
+            } => {
+                for arm in arms {
+                    self.operand(&arm.handle, held);
+                }
+                if check && cancel.is_none() && !held.is_empty() {
+                    let chain = self.body.cleanup_at(b, block.statements.len()).index();
+                    let entry = held.clone();
+                    self.flow(chain, entry, Some(*range));
+                }
+                vec![(*target, held.clone())]
+            }
             Terminator::Drop { place, target, .. } => {
                 if check {
                     self.dropped(place, held, block.terminator_span, cancel);

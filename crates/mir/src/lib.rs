@@ -105,6 +105,11 @@ pub struct Body {
     pub locals: Vec<LocalDecl>,
     /// How many arguments there are.
     pub arg_count: usize,
+    /// The errors the body can fail with: the types of the errors its [`Terminator::Fail`]s
+    /// raise, as an error set ([`Ty::errors`]), or `!` for a body that has none, which cannot
+    /// fail. (An error a call raises goes to the call's error edge, which raises it again
+    /// with a `Fail` if it passes on.)
+    pub fails: Ty,
     /// The blocks; `bb0` is the entry.
     pub blocks: Vec<BasicBlock>,
     /// The text of its string literals ([`Const::Str`]).
@@ -149,6 +154,7 @@ impl Body {
                 name: None,
             }],
             arg_count,
+            fails: Ty::Never,
             blocks: Vec::new(),
             strs: Vec::new(),
             targets: Vec::new(),
@@ -158,6 +164,21 @@ impl Body {
             escape: None,
             flags: Vec::new(),
         }
+    }
+
+    /// The error set of the errors the body's [`Terminator::Fail`]s raise ([`Body::fails`]),
+    /// from its blocks as they are now: `!` if it has none.
+    pub(crate) fn raised(&self, items: &moddil_sema::ItemTree) -> Ty {
+        let mut raised = Vec::new();
+        for block in &self.blocks {
+            if let Terminator::Fail(Operand::Move(p) | Operand::Copy(p)) = &block.terminator {
+                let ty = self.place_ty(items, p);
+                if !raised.contains(&ty) {
+                    raised.push(ty);
+                }
+            }
+        }
+        Ty::errors(raised)
     }
 
     /// The cleanup block that unwinding from statement `stmt` of `block` (its terminator, if
@@ -344,6 +365,8 @@ impl Body {
         for local in &mut self.locals {
             f(&mut local.ty);
         }
+        f(&mut self.fails);
+        self.fails = Ty::errors(self.fails.members());
         for block in &mut self.blocks {
             for s in &mut block.statements {
                 let Statement::Assign(_, r) = s else { continue };
@@ -688,6 +711,20 @@ pub enum Terminator {
         /// destructor.
         glue_only: bool,
     },
+    /// `select { … }` (`task.select.1`): waits until the operation of one of `arms` is ready,
+    /// does it, writes that arm's index (an `int`) to `chosen`, and goes to `target`. What
+    /// the operation gives is in the arm's places ([`SelectArm`]); the others' are untouched.
+    /// The task may be cancelled while it waits, as at a call that suspends.
+    Select {
+        /// The arms, in the order they are written: of those ready, the first is taken.
+        arms: Vec<SelectArm>,
+        /// Where the chosen arm's index goes.
+        chosen: Place,
+        /// Where control goes then.
+        target: BlockId,
+        /// The `select`'s source.
+        range: TextRange,
+    },
     /// Returns `_0`.
     Return,
     /// The end of a cleanup chain: the frame's unwinding goes on in its caller.
@@ -703,6 +740,63 @@ pub enum Terminator {
     },
     /// Control never reaches here.
     Unreachable,
+}
+
+/// What a `select` arm waits for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SelectOp {
+    /// A value from the `Receiver` the handle borrows: the result is the `Option` `recv`
+    /// gives.
+    Recv,
+    /// Room in the channel of the `Sender` the handle borrows for the value to send: it is
+    /// sent, or the arm fails with `Closed`.
+    Send,
+    /// The end of the task the handle (a `Task`'s borrow) names: the result is its result, or
+    /// the arm fails with the task's error.
+    Join,
+    /// A request to stop the task's scope (`stop_requested`): there is no handle.
+    Stop,
+    /// A value in the `Receiver` the handle borrows, which is left there: a `#[selectable]`
+    /// method reached through `dyn` receives it itself once chosen (`task.select.5`).
+    Ready,
+    /// A `#[selectable]` function without a body (a stub mod's): it waits for the runtimes,
+    /// which traps (`task.select.3`).
+    Stub,
+}
+
+impl SelectOp {
+    /// The number the runtime knows the operation by.
+    pub fn code(self) -> i64 {
+        match self {
+            SelectOp::Recv | SelectOp::Ready => 0,
+            SelectOp::Send => 1,
+            SelectOp::Join => 2,
+            SelectOp::Stop => 3,
+            SelectOp::Stub => 4,
+        }
+    }
+}
+
+/// One arm of a [`Terminator::Select`]: its operation, what it is done on and with, and where
+/// what it gives goes if the arm is chosen.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct SelectArm {
+    /// What it waits for.
+    pub op: SelectOp,
+    /// A borrow of the channel's end or the task waited on; `()` for [`SelectOp::Stop`].
+    pub handle: Operand,
+    /// For [`SelectOp::Send`]: the place of an `Option` holding the value to send as its
+    /// `Some`. A `select` that sends the value, or drops it for a closed channel, leaves
+    /// `None` there, so what the place holds afterwards is what the `select` did not take.
+    pub send: Option<Place>,
+    /// Where the operation's result is written, if the arm is chosen and does not fail. The
+    /// place holds nothing before: the chosen arm's code moves the result out of it.
+    pub result: Place,
+    /// Where the operation's error is written, if the arm is chosen and fails; moved out the
+    /// same way.
+    pub error: Place,
+    /// A `bool`, set if the arm is chosen and fails (the body cleared it before).
+    pub failed: Place,
 }
 
 impl Rvalue {
@@ -756,6 +850,7 @@ impl Terminator {
     pub fn each_operand(&self, f: &mut dyn FnMut(&Operand)) {
         match self {
             Terminator::Call { args, .. } => args.iter().for_each(f),
+            Terminator::Select { arms, .. } => arms.iter().for_each(|a| f(&a.handle)),
             Terminator::SwitchBool { cond: o, .. }
             | Terminator::Fail(o)
             | Terminator::Escape { value: o, .. } => f(o),
@@ -778,6 +873,7 @@ impl Terminator {
             } => vec![target, e],
             Terminator::Goto(t)
             | Terminator::Call { target: t, .. }
+            | Terminator::Select { target: t, .. }
             | Terminator::Drop { target: t, .. } => vec![t],
             Terminator::SwitchBool { then, else_, .. } => vec![then, else_],
             Terminator::Return
@@ -799,6 +895,7 @@ impl Terminator {
             } => vec![*target, *e],
             Terminator::Goto(t)
             | Terminator::Call { target: t, .. }
+            | Terminator::Select { target: t, .. }
             | Terminator::Drop { target: t, .. } => vec![*t],
             Terminator::SwitchBool { then, else_, .. } => vec![*then, *else_],
             Terminator::Return

@@ -1,33 +1,24 @@
 //! What the compiler declares the first time it is needed: a function's or a closure's
 //! instance and a type's drop glue (queued to be compiled), a text's data; and what it asks of
-//! an item: its MIR, the errors it raises, a type made concrete, a prelude type by name.
+//! an item: the errors it raises, a prelude type by name.
 
 use moddil_sema::Lang;
 use std::sync::Arc;
 
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage};
-use moddil_mir::{Body, Code, FnKind, Instance, Operand, Terminator};
+use moddil_mir::{Code, FnKind, Instance};
 use moddil_sema::{ClosureTy, Item, Ty};
 
 use super::Compiler;
 use crate::backend::Target;
 
 impl<'db, M: Target> Compiler<'db, M> {
-    /// The types of the errors `item`'s body raises with `fail`.
+    /// The types of the errors entry point `item` can fail with: its body's error set
+    /// ([`Body::fails`]).
     pub(super) fn errors_of(&self, item: Item) -> Result<Vec<Ty>, String> {
-        let body = self.mir(item)?;
-        let mut out = Vec::new();
-        for bb in &body.blocks {
-            if let Terminator::Fail(Operand::Move(p) | Operand::Copy(p)) = &bb.terminator
-                && p.projection.is_empty()
-            {
-                match self.mono.concrete(&body.locals[p.local.index()].ty, &[]) {
-                    Ty::Errors(ms) => out.extend(ms.iter().cloned()),
-                    t => out.push(t),
-                }
-            }
-        }
-        Ok(out)
+        let code = Code::Item(Instance::new(item, Vec::new()));
+        let body = self.mono.code(&code).ok_or("a program with errors")?;
+        Ok(body.fails.members())
     }
 
     /// Function `f` with type arguments `targs`: declared (and queued to be compiled) the first
@@ -132,12 +123,6 @@ impl<'db, M: Target> Compiler<'db, M> {
             .map_err(|e| e.to_string())?;
         self.strs.insert(t.to_string(), id);
         Ok(id)
-    }
-
-    pub(super) fn mir(&self, item: Item) -> Result<&'db Body, String> {
-        self.mono
-            .body(item)
-            .ok_or_else(|| "a program with errors".to_string())
     }
 
     /// The prelude's struct or enum `name`, as a type without arguments.

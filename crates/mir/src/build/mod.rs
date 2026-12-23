@@ -40,7 +40,9 @@ pub fn mir<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Body> {
         return None;
     }
     let mut body = build(db, owner)?;
-    copy_packed_borrows(moddil_sema::item_tree(db, owner.program(db)), &mut body);
+    let items = moddil_sema::item_tree(db, owner.program(db));
+    copy_packed_borrows(items, &mut body);
+    body.fails = body.raised(items);
     crate::validate::debug_validate(db, owner.program(db), &body, crate::Phase::Built);
     Some(body)
 }
@@ -106,8 +108,10 @@ pub fn mir_for<'db>(
     target: moddil_syntax::target::Target,
 ) -> Option<Body> {
     let mut body = mir(db, owner).clone()?;
-    decide_targets(&mut body, &target);
     let items = moddil_sema::item_tree(db, owner.program(db));
+    decide_targets(&mut body, &target);
+    // Without what a branch for another target raised.
+    body.fails = body.raised(items);
     let mut solver = Solver::new(items, &[]);
     crate::elaborate::elaborate(items, &mut body, &mut |t| solver.needs_drop(t), false);
     crate::validate::debug_validate(db, owner.program(db), &body, crate::Phase::ForTarget);
@@ -179,6 +183,7 @@ pub fn mir_of_sound_body<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Body
     }
     let mut body = build(db, owner)?;
     let items = moddil_sema::item_tree(db, file);
+    body.fails = body.raised(items);
     let mut solver = Solver::new(items, &[]);
     crate::elaborate::elaborate(items, &mut body, &mut |t| solver.needs_drop(t), false);
     Some(body)

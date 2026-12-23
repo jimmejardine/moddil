@@ -164,7 +164,6 @@ ops! {
         Send = "send" in "Sender",
         Clone = "clone" in "Sender",
         Recv = "recv" in "Receiver",
-        Select = "__select",
     }
 }
 

@@ -270,6 +270,11 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 Terminator::Drop { place, .. } => {
                     bad.insert(place.local.index());
                 }
+                Terminator::Select { arms, .. } => {
+                    for arm in arms {
+                        operand(&arm.handle, &mut bad);
+                    }
+                }
                 _ => {}
             }
         }

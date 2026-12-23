@@ -1,12 +1,12 @@
 //! `select { p = op => body, … }` (`task.select.1`): each arm's operation's operands are
-//! evaluated first, in order; then the prelude's `__select` waits until one of the operations
-//! is ready, does it, and gives its arm's index, having written through borrows the operation's
-//! result, or its error and that it failed. The chosen arm's pattern then binds the result, an
-//! error passes on as `?` passes it, and the arm's body gives the value.
+//! evaluated first, in order; then a [`Terminator::Select`] waits until one of the operations
+//! is ready, does it, and gives its arm's index, having written to the arm's places the
+//! operation's result, or its error and that it failed. The chosen arm's pattern then binds the
+//! result, an error passes on as `?` passes it, and the arm's body gives the value.
 //!
-//! What `__select` does through those borrows no statement shows, so the body says it in ways
-//! drop elaboration follows: a result or an error is moved out of where `__select` wrote it by
-//! the arm chosen, and a value to send is held as a `Some` that `__select` leaves `None`.
+//! What the terminator does to an arm's places the body says in ways drop elaboration follows
+//! with no rule of its own: a result or an error is moved out of where it was written by the
+//! arm chosen, and a value to send is held as a `Some` that the `select` leaves `None`.
 //!
 //! An arm on a `#[selectable]` function (`task.select.4`) evaluates the call's arguments once,
 //! calls the function's first part for the receiver to wait on, and, if chosen, its second
@@ -21,10 +21,12 @@ use moddil_sema::hir::{ExprId, ExprKind, SelectArm};
 use moddil_sema::{Callee, Container, Ty};
 
 use super::Builder;
-use crate::{BinOp, BlockId, Const, Local, Operand, Place, RuntimeOp, Rvalue, TaskOp, Terminator};
+use crate::{
+    BinOp, BlockId, Const, Local, Operand, Place, RuntimeOp, Rvalue, SelectOp, TaskOp, Terminator,
+};
 
-/// What `__select` is told of one arm: what kind of operation, on which handle, with which
-/// value to send, and where its result, error and failure go.
+/// What the builder keeps of one arm's operation: where its result, error and failure go, and
+/// what is left to do if it is chosen.
 struct ArmOp {
     result: Local,
     error: Local,
@@ -53,31 +55,24 @@ enum Rest {
 
 impl Builder<'_> {
     pub(super) fn select(&mut self, e: ExprId, dest: Local, arms: &[SelectArm]) {
-        let mut descs = Vec::new();
-        let mut desc_tys = Vec::new();
+        let mut waits = Vec::new();
         let mut ops = Vec::new();
         for arm in arms {
-            let (desc, desc_ty, op) = self.arm_op(arm);
-            descs.push(desc);
-            desc_tys.push(desc_ty);
+            let (wait, op) = self.arm_op(arm);
+            waits.push(wait);
             ops.push(op);
         }
-        let all_ty = Ty::tuple(desc_tys);
-        let all = self.temp(all_ty.clone());
-        self.cfg
-            .assign(all, Rvalue::Aggregate(crate::AggregateKind::Tuple, descs));
         let chosen = self.temp(Ty::Int);
-        let select = Callee::Fn {
-            func: self.prelude_fn("__select"),
-            args: vec![all_ty],
-        };
         let range = self.range(e);
-        self.call_into(
-            None,
-            select,
-            Place::local(chosen),
-            vec![Operand::Move(Place::local(all))],
-            range,
+        let target = self.cfg.new_block();
+        self.cfg.terminate_into(
+            Terminator::Select {
+                arms: waits,
+                chosen: Place::local(chosen),
+                target,
+                range,
+            },
+            target,
         );
         let join = self.cfg.new_block();
         for (i, (arm, op)) in arms.iter().zip(&ops).enumerate() {
@@ -86,10 +81,10 @@ impl Builder<'_> {
         self.cfg.terminate_into(Terminator::Unreachable, join);
     }
 
-    /// The operation of `arm`, its operands evaluated: what `__select` is told of it (a tuple
-    /// of its kind, its handle, what it sends, and borrows of where its result, its error and
-    /// whether it failed go), that tuple's type, and the arm's locals.
-    fn arm_op(&mut self, arm: &SelectArm) -> (Operand, Ty, ArmOp) {
+    /// The operation of `arm`, its operands evaluated: the terminator's arm (its operation,
+    /// its handle, what it sends, and where its result, its error and whether it failed go),
+    /// and what the builder keeps of it.
+    fn arm_op(&mut self, arm: &SelectArm) -> (crate::SelectArm, ArmOp) {
         let (call, marked) = match self.hir.exprs[arm.op].kind {
             ExprKind::Question(x) => (x, true),
             _ => (arm.op, false),
@@ -119,39 +114,38 @@ impl Builder<'_> {
         // to be ready, and the method itself receives.
         let through_dyn =
             through_bound.is_some() && matches!(callee.args().first(), Some(Ty::Dyn(..)));
-        let (handle, handle_ty, rest) = if let Some(parts) = through_bound {
-            let (rx, rx_ty, mut rest) = self.bound_receiver(call, &callee, parts, through_dyn);
+        let (handle, rest) = if let Some(parts) = through_bound {
+            let (rx, mut rest) = self.bound_receiver(call, &callee, parts, through_dyn);
             if through_dyn {
                 rest.1 = Rest::Call(func, callee.args().to_vec());
             }
-            (rx, rx_ty, Some(rest))
+            (rx, Some(rest))
         } else if kind == 5 {
-            let (rx, rx_ty, rest) = self.part_receiver(call, &callee);
-            (rx, rx_ty, Some(rest))
+            let (rx, rest) = self.part_receiver(call, &callee);
+            (rx, Some(rest))
         } else {
             match self.hir.exprs[call].kind.clone() {
                 ExprKind::MethodCall { receiver, .. } => {
                     let place = self.scrutinee(receiver);
                     let t = self.value_ty(receiver);
-                    let r = self.temp(Ty::reference(false, t.clone()));
+                    let r = self.temp(Ty::reference(false, t));
                     self.cfg.assign(r, Rvalue::Ref(false, place));
-                    (
-                        Operand::Move(Place::local(r)),
-                        Ty::reference(false, t),
-                        None,
-                    )
+                    (Operand::Move(Place::local(r)), None)
                 }
-                _ => (Operand::Const(Const::Unit), Ty::Unit, None),
+                _ => (Operand::Const(Const::Unit), None),
             }
         };
         // A selectable function waits on its receiver, as `recv` does; through `dyn`, until
-        // it is ready, without receiving (6).
-        let kind = match kind {
-            5 if through_dyn => 6,
-            5 => 0,
-            k => k,
+        // it is ready, without receiving.
+        let wait = match kind {
+            5 if through_dyn => SelectOp::Ready,
+            0 | 5 => SelectOp::Recv,
+            1 => SelectOp::Send,
+            2 => SelectOp::Join,
+            4 => SelectOp::Stub,
+            _ => SelectOp::Stop,
         };
-        let (payload, payload_ty) = match self.hir.exprs[call].kind.clone() {
+        let send = match self.hir.exprs[call].kind.clone() {
             // The value to send is held as `Some`: a `select` that sends it, or drops it for a
             // channel that is closed, leaves `None` there, so what is left to drop when the
             // `select` is over, or is unwound, is what it did not take.
@@ -164,18 +158,16 @@ impl Builder<'_> {
                     .expect("the prelude's `Option`");
                 let t = self.items.adts[option as usize]
                     .ty_with(option, vec![self.cfg.local_ty(value)]);
-                let held = self.temp(t.clone());
+                let held = self.temp(t);
                 self.wrap(
                     held,
                     Lang::Option,
                     1,
                     vec![Operand::Move(Place::local(value))],
                 );
-                let r = self.temp(Ty::reference(true, t.clone()));
-                self.cfg.assign(r, Rvalue::Ref(true, Place::local(held)));
-                (Operand::Move(Place::local(r)), Ty::reference(true, t))
+                Some(Place::local(held))
             }
-            _ => (Operand::Const(Const::Unit), Ty::Unit),
+            _ => None,
         };
         // What is received, for a selectable function: an `Option` of what its receiver
         // carries, which its second part takes last.
@@ -196,7 +188,7 @@ impl Builder<'_> {
             None => self.fx.fns[func as usize].fails.subst(callee.args()),
         };
         let error_ty = if fails == Ty::Never { Ty::Unit } else { fails };
-        let result = self.temp(result_ty.clone());
+        let result = self.temp(result_ty);
         let error = self.temp(error_ty.clone());
         let failed = self.temp(Ty::Bool);
         // Fresh each time the `select` runs: in a loop, the last time's result was moved out
@@ -206,22 +198,14 @@ impl Builder<'_> {
         }
         self.cfg
             .assign(failed, Rvalue::Use(Operand::Const(Const::Bool(false))));
-        let mut parts = vec![Operand::Const(Const::Int(kind)), handle, payload];
-        let mut tys = vec![Ty::Int, handle_ty, payload_ty];
-        for (l, t) in [
-            (result, result_ty),
-            (error, error_ty.clone()),
-            (failed, Ty::Bool),
-        ] {
-            let r = self.temp(Ty::reference(true, t.clone()));
-            self.cfg.assign(r, Rvalue::Ref(true, Place::local(l)));
-            parts.push(Operand::Move(Place::local(r)));
-            tys.push(Ty::reference(true, t));
-        }
-        let desc_ty = Ty::tuple(tys);
-        let desc = self.temp(desc_ty.clone());
-        self.cfg
-            .assign(desc, Rvalue::Aggregate(crate::AggregateKind::Tuple, parts));
+        let wait = crate::SelectArm {
+            op: wait,
+            handle,
+            send,
+            result: Place::local(result),
+            error: Place::local(error),
+            failed: Place::local(failed),
+        };
         let op = ArmOp {
             result,
             error,
@@ -230,7 +214,7 @@ impl Builder<'_> {
             marked,
             rest,
         };
-        (Operand::Move(Place::local(desc)), desc_ty, op)
+        (wait, op)
     }
 
     /// The receiver that `call`, of a `#[selectable]` trait method reached through a bound
@@ -246,7 +230,7 @@ impl Builder<'_> {
         callee: &Callee,
         (recv_f, rest_f): (u32, u32),
         erased: bool,
-    ) -> (Operand, Ty, RestCall) {
+    ) -> (Operand, RestCall) {
         let targs = callee.args().to_vec();
         let params: Vec<Ty> = self.items.fns[recv_f as usize]
             .params
@@ -260,7 +244,7 @@ impl Builder<'_> {
             }
             _ => self.items.fns[recv_f as usize].ret.subst(&targs),
         };
-        let rx = self.temp(rx_ty.clone());
+        let rx = self.temp(rx_ty);
         let ops = args
             .iter()
             .map(|&a| Operand::Copy(Place::local(a)))
@@ -277,13 +261,13 @@ impl Builder<'_> {
             range,
         );
         let rest = (call, Rest::Method(rest_f, targs), args);
-        (Operand::Copy(Place::local(rx)), rx_ty, rest)
+        (Operand::Copy(Place::local(rx)), rest)
     }
 
     /// The receiver that `call`, of a `#[selectable]` function (`task.select.4`), waits on:
     /// what the function's first part gives for the call's arguments, with its type, and its
     /// second part, to call if the arm is chosen.
-    fn part_receiver(&mut self, call: ExprId, callee: &Callee) -> (Operand, Ty, RestCall) {
+    fn part_receiver(&mut self, call: ExprId, callee: &Callee) -> (Operand, RestCall) {
         let (chan, done) = self.selectables[&callee.func()].clone();
         let (chan, done) = (chan.subst(callee.args()), done.subst(callee.args()));
         let params = match &chan {
@@ -295,10 +279,10 @@ impl Builder<'_> {
             Ty::Closure(c) => c.ret.clone(),
             _ => Ty::Error,
         };
-        let rx = self.temp(rx_ty.clone());
+        let rx = self.temp(rx_ty);
         self.call_part(None, &chan, &args, None, rx);
         let rest = (call, Rest::Part(done), args);
-        (Operand::Copy(Place::local(rx)), rx_ty, rest)
+        (Operand::Copy(Place::local(rx)), rest)
     }
 
     /// Arm `i`, if `chosen` says it is the one: its operation's error passes on as its `?`
@@ -374,7 +358,7 @@ impl Builder<'_> {
                 );
                 out
             }
-            // The `select` wrote the result through its borrow: it is moved to a local that
+            // The `select` wrote the result to its place: it is moved to a local that
             // holds it from here on, for the pattern to bind and the scope to drop.
             None => {
                 let got = self.temp(self.cfg.local_ty(op.result));

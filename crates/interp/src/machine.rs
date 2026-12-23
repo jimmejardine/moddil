@@ -585,6 +585,14 @@ impl<'a> Machine<'a> {
                     .call(callee, values, &dest, target.index(), ret, *range)
                     .map(Err);
             }
+            Terminator::Select {
+                arms,
+                chosen,
+                target,
+                range,
+            } => {
+                return self.select(arms, chosen, target.index(), *range).map(Err);
+            }
             Terminator::Drop {
                 place,
                 target,

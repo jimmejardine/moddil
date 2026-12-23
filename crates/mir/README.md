@@ -59,6 +59,8 @@ broken one. The phase says what the body may still hold: `Built` (what `mir` giv
 | `PlaceType` | Each projection applies to the type before it, and an index is an `int` local |
 | `OperandType` | A condition is a `bool`, an index an `int`, an aggregate's fields its type's, and the value assigned has the place's type: the same, but that a refined type is its base, an error moves between an error set and its members, a borrow becomes a raw pointer, and an anonymous impl's value is its method's closure's |
 | `Call` | The callee exists and gets as many arguments as its parameters and effects; the call has no error edge if the callee cannot fail, and one (of the errors' type) if it can, where its errors are known without the instance. A `scope` call with none is not isolated, and its `Trapped` does not count |
+| `Fails` | A `Fail` raises an error of the body's error set (`Body::fails`), where the types are known |
+| `Select` | A `select`'s arm has an `int` for the arm chosen, a `bool` for whether it failed, and the `Option` holding the value to send exactly when it sends; cleanup code has none |
 | `TargetDecided` | For a target, no `if const` condition on the target is left; as built, one is only a branch's condition |
 | `Concrete` | On an instance, no type holds a `Param` or an `Assoc` |
 | `DropFlag` | For a target, no `Holds` is left, and a drop flag is a `bool` local after the arguments, for a path of fields and variants into a local, assigned `bool` constants only |
@@ -133,9 +135,10 @@ Whether a type needs dropping is asked of the caller. `mir_for` asks of the type
 so its one body serves every instance (a type parameter may need dropping): the interpreter
 and the collector read that. An instance's body (`Mono::code`) asks of the instance's own types, so
 a local whose type has nothing to drop there has no drop and no flag: Cranelift's lowering and
-the GPU's read that. A `select`'s builder says what `__select` does through its borrows in
-ways the pass follows: the arm chosen moves the result or the error out of where it was
-written, and a value to send is held as a `Some` that `__select` leaves `None`.
+the GPU's read that. A `select`'s builder says what the terminator does to its arms' places in
+ways the pass follows with no rule of its own: the arm chosen moves the result or the error
+out of where it was written, and a value to send is held as a `Some` that the `select` leaves
+`None`.
 
 An instance's body also opens the drop of `self`'s fields that ends a destructor (a
 `Drop` with `glue_only`) into the drops of the fields that need one, a struct's last first, an
@@ -201,7 +204,17 @@ not look into what an `Rc` shares, a `dyn` value or a borrow.
 
 - **Ownership:** moves, drops, linear consumption and second-class borrows are checked here.
 - **Suspension:** a suspension point is a call of a runtime operation that suspends
-  (`runtime_op.rs`); the `Suspend` terminator of `specs/mir.md` is not built.
+  (`runtime_op.rs`), or a `select`; the `Suspend` terminator of `specs/mir.md` is not built.
+- **`select`** is a terminator (`Terminator::Select`) that names its arms (`SelectArm`): each
+  one's operation (`SelectOp`: a receive, a send, a join, a request to stop, a receiver only
+  waited on, a stub), the borrow of the handle it is on, the place of the `Option` holding the
+  value it sends, and the places its result, its error and whether it failed are written to if
+  it is chosen. It writes the chosen arm's index to a place and goes on to one block, where the
+  body branches on the index. Every runner reads the arms there: none finds them by tracing
+  temporaries.
+- **A body's errors** are on the body (`Body::fails`): the error set of what its `Fail`s raise,
+  for its target and, in an instance, its types; `!` for a body that cannot fail. The text form
+  shows it after the result (`-> int fails Missing`).
 - **Effects:** handlers are hidden parameters (evidence passing); known handlers become direct calls;
   `fail` is a second exit edge on calls.
 - **Checks:** overflow, bounds, refinements, `?!` and contracts are `Assert` statements with a trap

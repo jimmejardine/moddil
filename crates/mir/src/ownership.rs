@@ -1111,6 +1111,26 @@ impl<'a> Checker<'a> {
                     self.define(e, BTreeSet::new(), h, m);
                 }
             }
+            // Each arm's handle is read; the `select` writes the chosen arm's places, and
+            // leaves `None` where a value to send was held.
+            Terminator::Select { arms, chosen, .. } => {
+                for arm in arms {
+                    self.operand(at, span, &arm.handle, h, m, check);
+                }
+                for arm in arms {
+                    let written = [&arm.result, &arm.error, &arm.failed];
+                    for place in written.into_iter().chain(&arm.send) {
+                        if check {
+                            self.access((at, span), place, Access::Write, h, m, None);
+                        }
+                        self.define(place, BTreeSet::new(), h, m);
+                    }
+                }
+                if check {
+                    self.access((at, span), chosen, Access::Write, h, m, None);
+                }
+                self.define(chosen, BTreeSet::new(), h, m);
+            }
             Terminator::Fail(e) => self.operand(at, span, e, h, m, check),
             // The value goes into the function's slot, through the closure's shared borrow of
             // it: a write the escape makes, not the closure (`expr.escape.1`).
@@ -1330,6 +1350,11 @@ fn is_guard_borrow(body: &Body, local: Local) -> bool {
             {
                 return false;
             }
+            Terminator::Select { arms, .. }
+                if arms.iter().any(|a| operand_local(&a.handle) == Some(local)) =>
+            {
+                return false;
+            }
             _ => {}
         }
     }
@@ -1436,6 +1461,20 @@ fn uses_defs(stmt: Option<&Statement>, term: Option<&Terminator>) -> (Vec<Local>
                     def = Some(dest.local);
                 } else {
                     uses.push(dest.local);
+                }
+            }
+            // What it may write stays live across it: only the chosen arm's places are
+            // written.
+            Terminator::Select { arms, chosen, .. } => {
+                for arm in arms {
+                    op(&arm.handle, &mut uses);
+                    let written = [&arm.result, &arm.error, &arm.failed];
+                    uses.extend(written.into_iter().chain(&arm.send).map(|p| p.local));
+                }
+                if chosen.projection.is_empty() {
+                    def = Some(chosen.local);
+                } else {
+                    uses.push(chosen.local);
                 }
             }
             Terminator::Return => uses.push(Local::RETURN),

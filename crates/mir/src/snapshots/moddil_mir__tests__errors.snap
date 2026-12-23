@@ -2,7 +2,7 @@
 source: crates/mir/src/tests.rs
 expression: "dump(\"struct E { n: int }\\n\\\n         fn check(n: int) -> int with fail(E) { if n > 9 { fail(E { n }); } n }\\n\\\n         fn twice(n: int) -> int with fail(E) { errdefer { assert(true); } check(n)? * 2 }\\n\\\n         fn safe(n: int) -> int { try { check(n)? } catch { E(e) => e.n } }\")"
 ---
-fn check(_1: int) -> int {
+fn check(_1: int) -> int fails E {
     // _1: n
     let _2: ();
     let _3: bool;
@@ -37,7 +37,7 @@ fn check(_1: int) -> int {
     bb4 (cleanup): { goto -> bb3; }
 }
 
-fn twice(_1: int) -> int {
+fn twice(_1: int) -> int fails E {
     // _1: n
     let _2: int;
     let _3: E;

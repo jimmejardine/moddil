@@ -25,6 +25,9 @@ impl Drop for G { fn drop(self) {} }
 fn sink(g: G) {}
 fn maybe(g: G, c: bool) { if c { sink(g); } }
 fn kept(g: G) -> int { g.n }
+fn picks(a: &Receiver<int>, b: Sender<int>) -> int with suspend, fail(Closed) {
+    select { x = a.recv() => x.unwrap_or(0), _ = b.send(1)? => 2 }
+}
 ";
 
 /// The program of [`TEXT`], and its function `name`.
@@ -182,6 +185,7 @@ fn cleanup_code_ends_by_resuming() {
     let rules = broken("calls", Phase::ForTarget, |b| {
         let last = b.cleanups[0].index();
         b.blocks[last].terminator = Terminator::Fail(Operand::Const(Const::Unit));
+        b.fails = Ty::Unit;
     });
     assert_eq!(rules, [Rule::CleanupEnd]);
 }
@@ -315,6 +319,59 @@ fn a_call_has_an_error_edge_exactly_when_its_callee_can_fail() {
         }
     });
     assert_eq!(rules, [Rule::Call]);
+}
+
+#[test]
+fn a_fail_raises_an_error_of_the_body_s_set() {
+    let db = Database::default();
+    let (_, owner) = function(&db, "risky");
+    let body = mir(&db, owner).as_ref().expect("no errors");
+    assert_eq!(format!("{:?}", body.fails), "E");
+    let (_, owner) = function(&db, "add");
+    assert_eq!(
+        mir(&db, owner).as_ref().expect("no errors").fails,
+        Ty::Never
+    );
+    let rules = broken("risky", Phase::Built, |body| body.fails = Ty::Never);
+    assert_eq!(rules, [Rule::Fails]);
+}
+
+#[test]
+fn a_select_s_arm_has_the_places_its_operation_needs() {
+    fn select(body: &mut Body) -> (&mut Vec<crate::SelectArm>, &mut Place) {
+        let found = body
+            .blocks
+            .iter_mut()
+            .find_map(|b| match &mut b.terminator {
+                Terminator::Select { arms, chosen, .. } => Some((arms, chosen)),
+                _ => None,
+            });
+        found.expect("a select")
+    }
+    // The value an arm sends is held where the terminator says, as an `Option`.
+    let rules = broken("picks", Phase::Built, |body| select(body).0[1].send = None);
+    assert_eq!(rules, [Rule::Select]);
+    let rules = broken("picks", Phase::Built, |body| {
+        let (arms, _) = select(body);
+        arms[0].send = arms[1].send.clone();
+    });
+    assert_eq!(rules, [Rule::Select]);
+    let rules = broken("picks", Phase::Built, |body| {
+        let (arms, _) = select(body);
+        arms[1].send = Some(arms[1].failed.clone());
+    });
+    assert_eq!(rules, [Rule::Select]);
+    // Whether an arm failed is a `bool`, and the arm chosen an `int`.
+    let rules = broken("picks", Phase::Built, |body| {
+        let (arms, chosen) = select(body);
+        arms[0].failed = chosen.clone();
+    });
+    assert_eq!(rules, [Rule::Select]);
+    let rules = broken("picks", Phase::Built, |body| {
+        let (arms, chosen) = select(body);
+        *chosen = arms[0].failed.clone();
+    });
+    assert_eq!(rules, [Rule::Select]);
 }
 
 #[test]

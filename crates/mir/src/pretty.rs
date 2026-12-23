@@ -205,6 +205,31 @@ impl fmt::Display for Terminator {
                 let what = if *glue_only { "drop_fields" } else { "drop" };
                 write!(f, "{what}({place:?}) -> {target:?};")
             }
+            Terminator::Select {
+                arms,
+                chosen,
+                target,
+                range,
+            } => {
+                let arms: Vec<String> = arms
+                    .iter()
+                    .map(|a| {
+                        let send = match &a.send {
+                            Some(p) => format!(", send {p:?}"),
+                            None => String::new(),
+                        };
+                        format!(
+                            "{:?}({:?}{send}) -> {:?}, error {:?} if {:?}",
+                            a.op, a.handle, a.result, a.error, a.failed
+                        )
+                    })
+                    .collect();
+                write!(
+                    f,
+                    "{chosen:?} = select [{}] -> {target:?} @ {range:?};",
+                    arms.join("; ")
+                )
+            }
             Terminator::Return => write!(f, "return;"),
             Terminator::Unreachable => write!(f, "unreachable;"),
         }
@@ -252,7 +277,8 @@ impl Body {
 /// }
 /// ```
 ///
-/// Cleanup blocks, which only unwinding reaches, are marked, and so are the locals only they
+/// A body that can fail says with what after its result (`-> int fails Missing {`). Cleanup
+/// blocks, which only unwinding reaches, are marked, and so are the locals only they
 /// use, and the drop flags. Where unwinding from a statement begins is said by a `// unwind -> bb7` line before the
 /// first statement it holds for, down to the next such line or the end of the block; a block
 /// with none before a statement unwinds from there to the body's last cleanup block (node 0's,
@@ -265,9 +291,13 @@ impl fmt::Debug for Body {
             .collect();
         write!(f, "fn {}({}) -> ", self.name, args.join(", "))?;
         match self.locals.first() {
-            Some(ret) => writeln!(f, "{:?} {{", ret.ty)?,
-            None => writeln!(f, "? {{")?,
+            Some(ret) => write!(f, "{:?}", ret.ty)?,
+            None => write!(f, "?")?,
         }
+        if self.fails != moddil_sema::Ty::Never {
+            write!(f, " fails {:?}", self.fails)?;
+        }
+        writeln!(f, " {{")?;
         for (i, local) in self.locals.iter().enumerate().skip(1).take(self.arg_count) {
             if let Some(n) = &local.name {
                 writeln!(f, "    // _{i}: {n}")?;

@@ -113,6 +113,7 @@ impl Cfg {
             let terminator = !terminated
                 && match &b.terminator {
                     Terminator::Call { args, .. } => args.iter().any(moves),
+                    Terminator::Select { arms, .. } => arms.iter().any(|a| moves(&a.handle)),
                     Terminator::SwitchBool { cond: o, .. } | Terminator::Fail(o) => moves(o),
                     Terminator::Drop { place, .. } => place.local == local,
                     _ => false,
@@ -302,28 +303,8 @@ impl Cfg {
             if !reachable[i] {
                 continue;
             }
-            match &mut block.terminator {
-                Terminator::Call {
-                    target, on_error, ..
-                } => {
-                    *target = renumber[target.index()];
-                    if let Some((_, e)) = on_error {
-                        *e = renumber[e.index()];
-                    }
-                }
-                Terminator::Goto(t) | Terminator::Drop { target: t, .. } => {
-                    *t = renumber[t.index()];
-                }
-                Terminator::SwitchBool { then, else_, .. } => {
-                    *then = renumber[then.index()];
-                    *else_ = renumber[else_.index()];
-                }
-                Terminator::Return
-                | Terminator::Resume
-                | Terminator::Escape { .. }
-                | Terminator::Unreachable
-                | Terminator::Fail(_)
-                | Terminator::Trap(..) => {}
+            for to in block.terminator.successors_mut() {
+                *to = renumber[to.index()];
             }
             body.blocks.push(block);
         }

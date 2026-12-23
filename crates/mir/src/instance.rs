@@ -288,6 +288,8 @@ impl<'db> Mono<'db> {
         if pruned {
             crate::build::empty_unreached(&mut body);
         }
+        // What it raises, for these types and this target.
+        body.fails = body.raised(self.items);
         let mut solver = Solver::new(self.items, &[]);
         // A field's type may name an associated type of its struct's arguments.
         let mut needs_drop = |t: &Ty| solver.needs_drop(&self.concrete(t, &[]));

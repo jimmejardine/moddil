@@ -18,7 +18,7 @@ mod task;
 mod text;
 mod trap;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use cranelift_codegen::ir::condcodes::IntCC;
@@ -129,8 +129,6 @@ struct Lower<'a, 'c, 'db, M: Target> {
     /// The block and statement being lowered (the statement past the last: the terminator),
     /// which says where unwinding from here goes.
     point: (usize, usize),
-    /// Each local assigned once, and what it is assigned (to trace a `select`'s arms).
-    defs: HashMap<u32, Rvalue>,
     /// The `Simd` locals in vector variables just written through their slots, to read back
     /// once the write is done.
     through_slot: std::cell::RefCell<HashSet<usize>>,
@@ -231,7 +229,6 @@ impl<'a, 'c, 'db, M: Target> Lower<'a, 'c, 'db, M> {
             blocks: Vec::new(),
             err_ptr: None,
             point: (0, 0),
-            defs: HashMap::new(),
             through_slot: Default::default(),
         }
     }
@@ -302,10 +299,17 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         stack_slot(&mut self.b, l.size, l.align, ptr)
     }
 
-    /// The locals some `&` or `&mut` takes the address of (not through a borrow they hold).
+    /// The locals some `&` or `&mut` takes the address of (not through a borrow they hold),
+    /// and those a `select` writes for its arms, which the runtime does through pointers.
     fn borrowed(&self) -> HashSet<u32> {
         let mut out = HashSet::new();
         for bb in &self.body.blocks {
+            if let Terminator::Select { arms, .. } = &bb.terminator {
+                for arm in arms {
+                    let written = [&arm.result, &arm.error, &arm.failed];
+                    out.extend(written.into_iter().chain(&arm.send).map(|p| p.local.0));
+                }
+            }
             for s in &bb.statements {
                 if let Statement::Assign(_, Rvalue::Ref(_, p)) = s
                     && p.projection.first() != Some(&Projection::Deref)
@@ -417,18 +421,6 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             self.locs[0] = Loc::Mem(params[params.len() - 2]);
         }
         self.err_ptr = params.last().copied();
-        let mut counts: HashMap<u32, usize> = HashMap::new();
-        for bb in &self.body.blocks {
-            for st in &bb.statements {
-                if let Statement::Assign(p, r) = st
-                    && p.projection.is_empty()
-                {
-                    *counts.entry(p.local.0).or_default() += 1;
-                    self.defs.insert(p.local.0, r.clone());
-                }
-            }
-        }
-        self.defs.retain(|l, _| counts[l] == 1);
         let reachable = self.reachable();
         for r in reachable {
             self.blocks.push(r.then(|| self.b.create_block()));
@@ -693,6 +685,18 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 ..
             } => {
                 self.call(callee, args, dest, *target, on_error.clone(), *range)?;
+            }
+            Terminator::Select {
+                arms,
+                chosen,
+                target,
+                range,
+            } => {
+                let d = self.place(chosen)?;
+                self.select(arms, &d, *range)?;
+                self.written(chosen);
+                let b = self.block(target.index())?;
+                self.b.ins().jump(b, &[]);
             }
             Terminator::Fail(e) => {
                 // The error, tagged, where the caller said; the site; the failed status.

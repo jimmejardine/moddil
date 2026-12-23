@@ -6,8 +6,8 @@ use std::sync::Arc;
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use moddil_mir::{
-    AggregateKind, AllocOp, CatchOp, Const, Handle, Operand, Place, RuntimeOp, Rvalue, TaskOp,
-    TrapClass,
+    AggregateKind, AllocOp, CatchOp, Handle, Operand, Place, RuntimeOp, SelectArm, SelectOp,
+    TaskOp, TrapClass,
 };
 use moddil_rt::{NO_TASK, RtFn};
 use moddil_sema::Ty;
@@ -706,7 +706,6 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                         .expect("a status")
                 })
             }
-            TaskOp::Select => self.select(args, d, range),
         }
     }
 
@@ -766,65 +765,18 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         Ok(())
     }
 
-    /// The local a temporary `l` borrows (`l = &x` or `&mut x`), if that is how it is defined.
-    fn borrowed_local(&self, o: &Operand) -> Option<Place> {
-        let (Operand::Move(p) | Operand::Copy(p)) = o else {
-            return None;
-        };
-        match self.defs.get(&p.local.0) {
-            Some(Rvalue::Ref(_, q)) => Some(q.clone()),
-            _ => None,
-        }
-    }
-
-    /// The operands an aggregate temporary is built from.
-    fn parts_of(&self, o: &Operand) -> Option<Vec<Operand>> {
-        let (Operand::Move(p) | Operand::Copy(p)) = o else {
-            return None;
-        };
-        match self.defs.get(&p.local.0) {
-            Some(Rvalue::Aggregate(_, ops)) => Some(ops.clone()),
-            _ => None,
-        }
-    }
-
-    /// `__select` (`task.select.1`): waits until an arm's operation is ready, does it (its
-    /// result, or its error and that it failed, through the arm's borrows), and gives the
-    /// arm's index.
-    fn select(&mut self, args: &[Operand], d: &PlaceRef, range: TextRange) -> Result<(), String> {
+    /// A `select` terminator (`task.select.1`): waits until an arm's operation is ready, does
+    /// it (its result, or its error and that it failed, into the arm's places), and gives the
+    /// arm's index to `d`.
+    pub(super) fn select(
+        &mut self,
+        list: &[SelectArm],
+        d: &PlaceRef,
+        range: TextRange,
+    ) -> Result<(), String> {
         let flags = ir::MemFlagsData::trusted();
-        let arms = self
-            .parts_of(&args[0])
-            .ok_or("a `select` whose arms are not known")?;
-        struct Arm {
-            kind: i64,
-            handle: Operand,
-            payload: Option<Place>,
-            result: Place,
-            error: Place,
-            failed: Place,
-        }
-        let mut list = Vec::new();
-        for a in &arms {
-            let parts = self.parts_of(a).ok_or("a `select` arm that is not known")?;
-            let Operand::Const(Const::Int(kind)) = parts[0] else {
-                return Err("a `select` arm of an unknown kind".to_string());
-            };
-            let place = |lw: &Self, o: &Operand| {
-                lw.borrowed_local(o)
-                    .ok_or_else(|| "a `select` arm's place".to_string())
-            };
-            list.push(Arm {
-                kind,
-                handle: parts[1].clone(),
-                payload: self.borrowed_local(&parts[2]),
-                result: place(self, &parts[3])?,
-                error: place(self, &parts[4])?,
-                failed: place(self, &parts[5])?,
-            });
-        }
         // An arm on a `#[selectable]` function waits for the runtimes (`task.select.3`).
-        if list.iter().any(|a| a.kind == 4) {
+        if list.iter().any(|a| a.op == SelectOp::Stub) {
             self.trap(TrapClass::Unimplemented, range)?;
             // What follows is never reached.
             let dead = self.b.create_block();
@@ -840,13 +792,10 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         });
         let mut ids = Vec::new();
         for (k, a) in list.iter().enumerate() {
-            // A wait for a receiver to be ready (6, `task.select.5`) is a receive's, to the
+            // A wait for a receiver to be ready (`task.select.5`) is a receive's, to the
             // runtime.
-            let kind = self
-                .b
-                .ins()
-                .iconst(types::I64, if a.kind == 6 { 0 } else { a.kind });
-            let id = if a.kind == 3 {
+            let kind = self.b.ins().iconst(types::I64, a.op.code());
+            let id = if a.op == SelectOp::Stop {
                 self.b.ins().iconst(types::I64, 0)
             } else {
                 let ty = self.operand_ty(&a.handle)?;
@@ -887,16 +836,16 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let f = lw.place(failed)?;
                 lw.write(&f, Val::Scalar(t))
             };
-            match a.kind {
-                0 => {
+            match a.op {
+                SelectOp::Recv => {
                     self.receive(&result, |lw, out| {
                         lw.rt_call(RtFn::RecvNow, &[id, out]).expect("a status")
                     })?;
                 }
-                1 => {
+                SelectOp::Send => {
                     // The value, held as `Some`, is sent, or dropped: either way it is gone,
                     // and its place is left `None`.
-                    let p = a.payload.clone().ok_or("a send arm's value")?;
+                    let p = a.send.clone().ok_or("a send arm's value")?;
                     let held = self.place(&p)?;
                     let pr = self.place(&p.downcast(1).field(0))?;
                     let l = self.layout(&pr.ty)?;
@@ -940,7 +889,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     self.b.ins().jump(sent, &[]);
                     self.b.switch_to_block(sent);
                 }
-                2 => {
+                SelectOp::Join => {
                     let out = self.result_room(&result)?;
                     let er = self.place(&a.error)?;
                     let room = self.error_room(&er.ty)?;
@@ -973,7 +922,8 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     self.b.ins().jump(after, &[]);
                     self.b.switch_to_block(after);
                 }
-                _ => {}
+                // Ready, or asked to stop: nothing is written.
+                SelectOp::Ready | SelectOp::Stop | SelectOp::Stub => {}
             }
             self.b.ins().jump(join, &[]);
             self.b.switch_to_block(no);

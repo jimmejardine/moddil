@@ -108,7 +108,8 @@ The lowering of [`effects-and-capabilities.md`: Compilation](effects-and-capabil
 - **Devirtualisation** is a runtime-phase pass: where the handler is known statically (production
   `main`), calls through evidence become direct calls and the parameter disappears.
 - **`fail` is a second exit edge**: a call to a function that may fail has `[ok: bbA, err: bbB]`
-  targets, compiled to the ordinary return channel. Error sets are tagged layouts; the error return
+  targets, compiled to the ordinary return channel. A body says what it can fail with (its
+  error set, `!` if it cannot fail). Error sets are tagged layouts; the error return
   trace is a debug-build side table ([`error-handling.md`: Summary of the model](error-handling.md#summary-of-the-model)).
 - **`escape`** is a further exit edge through effect-polymorphic calls
   ([`closures.md`: Control flow out of a lambda](closures.md#control-flow-out-of-a-lambda)).
@@ -125,7 +126,9 @@ The lowering of [`effects-and-capabilities.md`: Compilation](effects-and-capabil
 - **Task scopes are structured regions**: `ScopeEnter`, `Spawn` and `ScopeExit`
   terminators, so ownership checking knows which borrows children hold and that they end at
   `ScopeExit` ([`concurrency.md`: Tasks and borrowing](concurrency.md#tasks-and-borrowing)). `select`
-  is a terminator with one target per arm.
+  is a terminator that names its arms (each one's operation, its handle, the value it sends,
+  and where its result or its error goes); as built, it gives the chosen arm's index and has
+  one target, where the body branches on the index.
 - **Generators** use the same one-shot suspension, with a yield value
   ([`stdlib.md`: Generators](stdlib.md#generators)).
 

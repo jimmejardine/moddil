@@ -268,6 +268,7 @@ impl FnLowering<'_, '_, '_> {
             | Terminator::Resume
             | Terminator::Escape { .. }
             | Terminator::Fail(_) => self.abort(moddil_mir::TrapClass::Unreachable),
+            Terminator::Select { .. } => return Err("a `select` in a kernel".to_string()),
             Terminator::Call {
                 callee,
                 args,
