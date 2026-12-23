@@ -58,9 +58,10 @@ broken one. The phase says what the body may still hold: `Built` (what `mir` giv
 | `Type` | No type (a local's, a statement's, a callee's argument) holds `Ty::Error`, an inference variable, a unit of measure, or an opaque result type other than a trait's method's whose `Self` is not known yet |
 | `PlaceType` | Each projection applies to the type before it, and an index is an `int` local |
 | `OperandType` | A condition is a `bool`, an index an `int`, an aggregate's fields its type's, and the value assigned has the place's type: the same, but that a refined type is its base, an error moves between an error set and its members, a borrow becomes a raw pointer, and an anonymous impl's value is its method's closure's |
-| `Call` | The callee exists and gets as many arguments as its parameters and effects; the call has no error edge if the callee cannot fail, and one (of the errors' type) if it can, where its errors are known without the instance. A `scope` call with none is not isolated, and its `Trapped` does not count |
+| `Call` | The callee exists and gets as many arguments as its parameters and effects; the call has no error edge if the callee cannot fail, and one (of the errors' type) if it can, where its errors are known without the instance. A `scope` call with none gives `const false` for `isolate` (`SCOPE_ISOLATE`), and then its `Trapped` does not count: the builder says so for a call the checker found not isolated. On an instance, the call's result place has the type the callee gives |
 | `Fails` | A `Fail` raises an error of the body's error set (`Body::fails`), where the types are known |
 | `Select` | A `select`'s arm has an `int` for the arm chosen, a `bool` for whether it failed, and the `Option` holding the value to send exactly when it sends; cleanup code has none |
+| `CleanupChain` | Unwinding from cleanup code (from a call, a drop or an assertion of it) begins at cleanup code that does not come back to it |
 | `Scopes` | The lexical scopes are a tree (the first the body's own, each other in one before it and covering source its parent covers), and a local's scope is one of them |
 | `TargetDecided` | For a target, no `if const` condition on the target is left; as built, one is only a branch's condition |
 | `Concrete` | On an instance, no type holds a `Param` or an `Assoc`, and an array's length is a number |

@@ -63,6 +63,9 @@ pub enum Rule {
     /// An edge stays on its side: no block that is not cleanup code goes to a cleanup block
     /// (unwinding alone reaches one), and no cleanup block goes back to the others.
     CleanupEdge,
+    /// Unwinding from cleanup code (from a call, a drop or an assertion of it) goes on down
+    /// the chain: to cleanup code that does not come back to where it unwound from.
+    CleanupChain,
     /// `resume` ends cleanup code only; cleanup code returns only in a body with an escape
     /// slot, and never fails or escapes.
     CleanupEnd,
@@ -88,8 +91,9 @@ pub enum Rule {
     /// A call names a function that exists, with as many arguments as its parameters and
     /// effects, and has an error edge exactly when the function can fail, where its errors are
     /// known without the instance: none for one that cannot, one of the errors' type for one
-    /// that can. (A `scope` not marked is not isolated, the checker found, and cannot fail
-    /// with `Trapped`: `task.isolate.1`.)
+    /// that can. (A `scope` given `const false` for `isolate` is not isolated, and cannot
+    /// fail with `Trapped`: `task.isolate.1`.) On an instance, the call's result goes to a
+    /// place of the type the callee gives.
     Call,
     /// A `Fail` raises an error of the body's error set ([`Body::fails`]), where the types
     /// are known.
@@ -302,6 +306,7 @@ impl Validator<'_> {
                 );
             }
         }
+        self.cleanup_chain();
         if body.scopes.is_empty() {
             self.fail(Rule::Scopes, "no scope of the body's own");
         }
@@ -457,6 +462,69 @@ impl Validator<'_> {
             );
         }
         true
+    }
+
+    /// Unwinding from cleanup code goes on down the chain ([`Rule::CleanupChain`]).
+    fn cleanup_chain(&mut self) {
+        let body = self.body;
+        // Where unwinding from each cleanup block's code that can unwind begins.
+        let unwinds = |block: &crate::BasicBlock| {
+            let asserts = (block.statements.iter().zip(&block.nodes))
+                .filter(|(s, _)| matches!(s, Statement::Assert { .. }))
+                .map(|(_, n)| *n);
+            let ends = matches!(
+                block.terminator,
+                Terminator::Call { .. } | Terminator::Drop { .. }
+            )
+            .then_some(block.terminator_node);
+            let mut to: Vec<usize> = asserts
+                .chain(ends)
+                .filter_map(|n| body.cleanups.get(n as usize))
+                .map(|b| b.index())
+                .filter(|&b| b < body.blocks.len())
+                .collect();
+            to.sort_unstable();
+            to.dedup();
+            to
+        };
+        // The cleanup blocks control or unwinding gets to from a block, by the block.
+        let mut reached: std::collections::HashMap<usize, Vec<bool>> =
+            std::collections::HashMap::new();
+        for (x, block) in body.blocks.iter().enumerate() {
+            if !block.cleanup {
+                continue;
+            }
+            for from in unwinds(block) {
+                let seen = reached.entry(from).or_insert_with(|| {
+                    let mut seen = vec![false; body.blocks.len()];
+                    let mut work = vec![from];
+                    while let Some(b) = work.pop() {
+                        if std::mem::replace(&mut seen[b], true) {
+                            continue;
+                        }
+                        let block = &body.blocks[b];
+                        work.extend(
+                            (block.terminator.successors().into_iter())
+                                .map(|s| s.index())
+                                .filter(|&s| s < body.blocks.len()),
+                        );
+                        work.extend(unwinds(block));
+                    }
+                    seen
+                });
+                if seen[x] {
+                    self.found.push(Violation {
+                        rule: Rule::CleanupChain,
+                        block: Some(BlockId(x as u32)),
+                        statement: None,
+                        detail: format!(
+                            "unwinding from this cleanup code begins at bb{from}, which comes \
+                             back to it"
+                        ),
+                    });
+                }
+            }
+        }
     }
 
     fn block(&mut self, b: BlockId) {
@@ -914,14 +982,14 @@ impl Validator<'_> {
                 for a in args {
                     self.operand(a);
                 }
-                self.place(dest);
+                let result = self.place(dest);
                 self.block(*target);
                 let error = on_error.as_ref().map(|(p, b)| {
                     self.block(*b);
                     self.place(p)
                 });
                 if self.callee(callee) {
-                    self.call(callee, name, args.len(), error);
+                    self.call(callee, name, args, result.as_ref(), error);
                 }
             }
             Terminator::Fail(e) => {
@@ -1019,13 +1087,14 @@ impl Validator<'_> {
         }
     }
 
-    /// A call of `callee` (which exists) with `args` arguments and, if it has an error edge,
-    /// the type of where its error goes.
+    /// A call of `callee` (which exists) with `args`, the type of where its result goes and,
+    /// if it has an error edge, the type of where its error goes.
     fn call(
         &mut self,
         callee: &moddil_sema::Callee,
         name: &str,
-        args: usize,
+        given: &[Operand],
+        result: Option<&Ty>,
         error: Option<Option<Ty>>,
     ) {
         let f = callee.func() as usize;
@@ -1033,6 +1102,21 @@ impl Validator<'_> {
         let Some(fx) = self.fx.fns.get(f) else {
             return;
         };
+        let args = given.len();
+        // On an instance the callee's signature is in the call's own types: its result is
+        // what the call's result place holds.
+        if self.phase == Phase::Instance
+            && let Some(got) = result
+        {
+            let ret = sig.ret.subst(callee.args());
+            let ret = moddil_sema::Solver::new(self.items, &[]).deep(&ret);
+            if !self.fits(got, &ret) {
+                self.fail(
+                    Rule::Call,
+                    format!("`{name}` gives a `{ret:?}`, and its result goes to a `{got:?}`"),
+                );
+            }
+        }
         let want = sig.params.len() + fx.needs.len();
         if args != want {
             self.fail(
@@ -1065,9 +1149,12 @@ impl Validator<'_> {
         match error {
             None => {
                 // Only an isolated scope's call can fail with `Trapped` (`task.isolate.1`),
-                // and whether one is isolated is the checker's to say.
+                // and one with no error edge says it is not isolated.
                 let mut left = fails.members();
-                if self.items.prelude_fn("scope") == Some(callee.func()) {
+                let plain = Operand::Const(Const::Bool(false));
+                if self.items.prelude_fn("scope") == Some(callee.func())
+                    && given.get(crate::SCOPE_ISOLATE) == Some(&plain)
+                {
                     let trapped = self.items.lang(moddil_sema::Lang::Trapped);
                     left.retain(|m| m.adt().is_none() || m.adt() != trapped);
                 }

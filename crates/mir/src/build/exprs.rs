@@ -1844,6 +1844,15 @@ impl Builder<'_> {
             .subst(callee.args());
         let fails = self.solver.deep(&fails);
         let edge = self.error_edge(e, &fails);
+        // A `scope` whose call is not marked is not isolated, the checker found
+        // (`task.isolate.1`): the call says so itself, whatever gave `isolate` its value.
+        let mut args = args;
+        if edge.is_none()
+            && self.items.prelude_fn("scope") == Some(callee.func())
+            && let Some(isolate) = args.get_mut(crate::SCOPE_ISOLATE)
+        {
+            *isolate = Operand::Const(Const::Bool(false));
+        }
         let target = self.cfg.new_block();
         let error_bb = edge.as_ref().map(|_| self.cfg.new_block());
         let on_error = edge

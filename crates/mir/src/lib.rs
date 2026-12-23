@@ -263,6 +263,10 @@ impl LocalDecl {
     }
 }
 
+/// Which argument of a call of the prelude's `scope` is `isolate` (`task.isolate.1`). A call
+/// with no error edge gives it `const false`: only an isolated scope fails, with `Trapped`.
+pub const SCOPE_ISOLATE: usize = 1;
+
 /// A lexical scope of a body, by its index in [`Body::scopes`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ScopeId(pub u32);

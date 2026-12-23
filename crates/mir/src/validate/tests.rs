@@ -171,6 +171,19 @@ fn only_unwinding_reaches_a_cleanup_block() {
 }
 
 #[test]
+fn unwinding_from_cleanup_code_goes_on_down_the_chain() {
+    // The cleanup that drops `g` unwinds, if its drop traps, to itself.
+    let rules = broken("maybe", Phase::ForTarget, |b| {
+        let drops = (b.blocks.iter())
+            .position(|x| x.cleanup && matches!(x.terminator, Terminator::Drop { .. }))
+            .expect("a drop in cleanup code");
+        b.cleanups.push(BlockId(drops as u32));
+        b.blocks[drops].terminator_node = b.cleanups.len() as u32 - 1;
+    });
+    assert_eq!(rules, [Rule::CleanupChain]);
+}
+
+#[test]
 fn cleanup_code_ends_by_resuming() {
     let rules = broken("calls", Phase::ForTarget, |b| {
         b.blocks[0].terminator = Terminator::Resume;
