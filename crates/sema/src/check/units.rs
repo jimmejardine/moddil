@@ -914,6 +914,30 @@ impl Checker<'_> {
 }
 
 impl Checker<'_> {
+    /// The unit of each hole written with its own (`{x:[_]}`, `unit.fmt.2`), now its type is
+    /// known: the text written after it, or E0227 if the unit is not one known here.
+    pub(super) fn finish_own_units(&mut self) {
+        for (h, t) in std::mem::take(&mut self.own_units) {
+            let t = match self.solver.deep(&t) {
+                Ty::Ref(_, x) => (*x).clone(),
+                t => t,
+            };
+            let (_, u) = t.split_unit();
+            let u = self.solver.resolve_units(&u);
+            if u.has_vars() {
+                self.report(
+                    Code::E0227,
+                    self.range(h),
+                    format!("its unit, `{u:?}`, is not known here: name one, `{{x:[m]}}`"),
+                );
+            } else if !u.is_one() {
+                self.out.fmt_units.insert(h, format!(" {u:?}"));
+            }
+        }
+    }
+}
+
+impl Checker<'_> {
     /// The prelude's struct or enum `name`, with type arguments `args`.
     fn prelude_adt(&self, name: Lang, args: Vec<Ty>) -> Ty {
         match self.items.lang(name) {

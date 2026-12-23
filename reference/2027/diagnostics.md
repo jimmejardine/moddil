@@ -63,7 +63,7 @@ and a code never changes meaning.
 | E0224 | Quantities of different dimensions where one is needed | [unit.conv.3](units.md), [unit.op.add.1](units.md), [unit.pat.1](units.md), [unit.param.3](units.md) |
 | E0225 | An integer quantity converted to a unit it is not a whole number of | [unit.conv.1](units.md), [unit.pat.1](units.md) |
 | E0226 | A unit conversion of a type without built-in arithmetic | [unit.conv.3](units.md) |
-| E0227 | An operation a quantity does not have | [unit.op.3](units.md), [unit.method.1](units.md) |
+| E0227 | An operation a quantity does not have, or one written with a unit parameter as its unit | [unit.op.3](units.md), [unit.method.1](units.md), [unit.fmt.2](units.md) |
 | E0228 | A point of an affine unit added to a point, multiplied or divided | [unit.affine.1](units.md) |
 | E0229 | A unit on a type that is not a number | [unit.type.1](units.md) |
 | E0230 | A `Simd` or `Mask` of a lane type that is not a number of at most 64 bits, or with a lane count outside 1 to 64 | [simd.type.1](simd.md) |

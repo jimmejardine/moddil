@@ -33,8 +33,11 @@ impl Checker<'_> {
             };
             let t = self.infer(*h);
             // A quantity written in a unit is converted to it (`unit.fmt.1`).
-            if let Some((u, _)) = &spec.unit {
-                self.fmt_in_unit(*h, &t, u);
+            match &spec.unit {
+                Some(crate::hir::FmtUnit::Named(u)) => self.fmt_in_unit(*h, &t, u),
+                // Its own unit is known once its type is (`unit.fmt.2`).
+                Some(crate::hir::FmtUnit::Own) => self.own_units.push((*h, t.clone())),
+                None => {}
             }
             let t = match self.norm(&t) {
                 Ty::Ref(_, x) => (*x).clone(),

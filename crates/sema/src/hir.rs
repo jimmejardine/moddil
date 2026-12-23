@@ -496,8 +496,17 @@ pub struct Spec {
     pub width_arg: Option<ExprId>,
     /// `.name$`: the precision, an `int` named in the hole's scope.
     pub precision_arg: Option<ExprId>,
-    /// `[mm]`: the unit a quantity is written in, and its name as written (`unit.fmt.1`).
-    pub unit: Option<(crate::units::UnitTy, String)>,
+    /// `[mm]` or `[_]`: the unit a quantity is written with.
+    pub unit: Option<FmtUnit>,
+}
+
+/// The unit a hole's spec writes a quantity with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FmtUnit {
+    /// `[mm]`: converted to this unit, which is then written as it is here (`unit.fmt.1`).
+    Named(crate::units::UnitTy),
+    /// `[_]`: its own unit, written after it (`unit.fmt.2`).
+    Own,
 }
 
 impl Spec {

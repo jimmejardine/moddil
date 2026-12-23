@@ -1515,6 +1515,13 @@ impl Builder<'_> {
                     Sink::Dyn(_) => self.padded_hole(*h, spec, sink, range),
                 },
             }
+            // `{x:[_]}`: its unit after it (`unit.fmt.2`).
+            if let FmtPiece::Hole(h, _) = p
+                && let Some(unit) = self.types.fmt_unit(*h)
+            {
+                let c = self.cfg.str_const(unit);
+                self.sink_str(sink, Operand::Const(c), range);
+            }
         }
     }
 

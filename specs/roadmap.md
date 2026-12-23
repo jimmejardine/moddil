@@ -324,8 +324,6 @@ each)
 - Impls of one trait on quantity types that differ only in their unit (`impl T for f64[m]` and
   `for f64[cm]`): units are erased, so generic code is compiled once for both today, and E0406
   refuses them (`unit.impl.1`).
-- The unit name in plain `{x}` of a quantity: `unit.trait.1` writes the number alone today, and
-  writing the unit too changes what every quantity's `Display` gives (a decision).
 - Hashiverse's durations and sizes (`500[ms]`, `64[MiB]`) as quantities.
 
 **P62. `Simd`** ([`performance.md`](performance.md); XL), beyond `reference/2027/simd.md`:

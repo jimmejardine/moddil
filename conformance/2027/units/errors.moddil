@@ -1,4 +1,4 @@
-// covers: unit.decl.4, unit.conv.3, unit.param.2
+// covers: unit.decl.4, unit.conv.3, unit.param.2, unit.fmt.2
 
 dimension Length;
 dimension Time;
@@ -73,6 +73,11 @@ fn bare_unit() -> f64 {
 // `1` is the only number a unit is written with.
 fn two_per_second() -> f64[2/s] {  //~ E0223
     1.0[s^-1]
+}
+
+// A unit parameter's name is not a unit to write.
+fn own_unit<U>(x: f64[U]) -> String {
+    fmt"{x:[_]}"  //~ E0227
 }
 
 // A unit names no value.

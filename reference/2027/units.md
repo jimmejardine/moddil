@@ -165,6 +165,11 @@ or `{x}` prints it, as its number.
 in unit `u` of its dimension (E0224), converted, then a space and `u` as written. The rest of the
 spec applies to the number.
 
+**unit.fmt.2** `[_]` there (`{x:[_]}`, `{x:.2[_]}`) writes a quantity, or a borrow of one, in its
+own unit: the number as the rest of the spec says, then a space and the unit of its type
+(`1.25 m`, `2.0 m/s`, `1.5 m^2`). A number without a unit is written alone. A unit with a unit
+parameter in it has no name to write (E0227).
+
 **unit.parse.1** `s.parse_quantity::<T[u]>()`, for `T` a number type or a type that implements
 `FromDecimalLiteral`, reads text `s` as a number and a unit's name (`12.5 km`, `250cm`): `Ok` of
 the quantity in `u` if the name is a unit of `u`'s dimension the program declares, converted as

@@ -138,6 +138,8 @@ pub struct Inference {
     calls: HashMap<ExprId, Callee>,
     compare_calls: HashMap<(ExprId, usize), Callee>,
     fmt_calls: HashMap<ExprId, Callee>,
+    /// For a hole written with its own unit, `{x:[_]}` (`unit.fmt.2`): the text after it.
+    fmt_units: HashMap<ExprId, String>,
     index_calls: HashMap<ExprId, Callee>,
     /// For a method call through `Deref` (`expr.method.deref.1`): the `deref` or `deref_mut`
     /// that gives its receiver.
@@ -318,6 +320,12 @@ impl Inference {
     /// For a hole of `fmt"…"`: the `Display::fmt` it calls.
     pub fn fmt_callee(&self, hole: ExprId) -> Option<&Callee> {
         self.fmt_calls.get(&hole)
+    }
+
+    /// For a hole written with its own unit, `{x:[_]}` (`unit.fmt.2`): the text written after
+    /// it, a space and the unit, if it has one.
+    pub fn fmt_unit(&self, hole: ExprId) -> Option<&str> {
+        self.fmt_units.get(&hole).map(String::as_str)
     }
 
     /// For a call with named or left-out arguments: what it passes for each of its function's
@@ -633,6 +641,7 @@ impl<'a> Checker<'a> {
             loops: Vec::new(),
             obligations: Obligations::default(),
             deferred: DeferredChecks::default(),
+            own_units: Vec::new(),
             late: HashSet::new(),
             fail_cx: vec![fail_cx(items, fx, owner, &ret)],
             marked: None,
@@ -1023,6 +1032,8 @@ struct Checker<'a> {
     loops: Vec<LoopCx>,
     obligations: Obligations,
     deferred: DeferredChecks,
+    /// The holes written with their own unit (`{x:[_]}`, `unit.fmt.2`), and their types.
+    own_units: Vec<(ExprId, Ty)>,
     /// Where errors raised here go, innermost last.
     fail_cx: Vec<FailCx>,
     /// The call a `?` or `?!` is around, while it is checked.
@@ -1542,6 +1553,7 @@ impl Checker<'_> {
         let (errors, pending) = std::mem::take(&mut self.obligations).solve(&mut self.solver);
         self.out.diagnostics.extend(errors);
         self.check_dim_reqs();
+        self.finish_own_units();
         if let Some(d) = finish::uninferred(self.body, &self.out, &mut self.solver, &pending) {
             self.out.diagnostics.push(d);
         }

@@ -1,4 +1,4 @@
-// covers: unit.fmt.1, unit.parse.1
+// covers: unit.fmt.1, unit.fmt.2, unit.parse.1
 
 dimension Length;
 dimension Temperature;
@@ -36,6 +36,20 @@ test "a quantity is written in the unit its spec names" {
     fmt"{length:.2[km]}"  // => "0.00 km"
     ;
     fmt"{length}"  // => "1.25"
+}
+
+test "a quantity is written with its own unit" {
+    let length = 1.25[m];
+    let area = length * length;
+    let borrowed = &length;
+    fmt"{length:[_]}"  // => "1.25 m"
+    ;
+    fmt"{length:.1[_]}|{length:>6[_]}|{borrowed:[_]}"  // => "1.2 m|  1.25 m|1.25 m"
+    ;
+    fmt"{area:[_]}|{length / 2.0[K]:[_]}|{3[km]:[_]}"  // => "1.5625 m^2|0.625 m/K|3 km"
+    ;
+    // A number without a unit is written alone.
+    fmt"{length / length:[_]}|{7:[_]}"  // => "1.0|7"
 }
 
 test "a point is written in another unit with its offset" {

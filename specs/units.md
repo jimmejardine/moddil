@@ -154,7 +154,8 @@ weakness.
   ```
 - **Formatting and parsing:** `fmt"{length:[mm]}"` prints in the requested unit, followed by
   its name; `"12.5 km".parse_quantity::<f64[m]>()` returns a `Result`, reading any declared unit
-  of the dimension. Plain `{length}` prints the number.
+  of the dimension. Plain `{length}` prints the number, and `{length:[_]}` the number and the
+  unit it has.
 
 ## Core and mods
 

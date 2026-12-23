@@ -5,7 +5,7 @@ use moddil_syntax::ast;
 use moddil_syntax::{SyntaxKind as K, SyntaxToken, TextRange};
 
 use super::Lowerer;
-use crate::hir::{Align, ExprId, ExprKind, FmtPiece, Radix, Spec};
+use crate::hir::{Align, ExprId, ExprKind, FmtPiece, FmtUnit, Radix, Spec};
 use crate::{Code, Diagnostic, Ty};
 
 /// The text of a string literal token, or why it is not one.
@@ -605,9 +605,14 @@ impl Lowerer<'_> {
                                 && let Some(open) = text.rfind('[')
                             {
                                 let name = text[open + 1..text.len() - 1].trim().to_string();
-                                match self.fmt_unit(&name, at) {
-                                    Some(u) => unit = Some((u, name)),
-                                    None => return false,
+                                // `[_]`: its own unit, which the checker finds (`unit.fmt.2`).
+                                if name == "_" {
+                                    unit = Some((FmtUnit::Own, None));
+                                } else {
+                                    match self.fmt_unit(&name, at) {
+                                        Some(u) => unit = Some((FmtUnit::Named(u), Some(name))),
+                                        None => return false,
+                                    }
                                 }
                                 text = &text[..open];
                             }
@@ -621,7 +626,8 @@ impl Lowerer<'_> {
                         }
                         None => (hole.as_str(), Spec::default(), (0, [None, None])),
                     };
-                    let unit_name = unit.as_ref().map(|(_, n)| format!(" {n}"));
+                    let (unit, unit_name) = unit.unzip();
+                    let unit_name = unit_name.flatten().map(|n| format!(" {n}"));
                     spec.unit = unit;
                     // A width or precision named `name$`: an expression where it stands.
                     let (from, [width, precision]) = names;
