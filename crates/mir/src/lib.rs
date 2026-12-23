@@ -181,6 +181,45 @@ impl Body {
         Ty::errors(raised)
     }
 
+    /// Whether the body can fail: whether a `Fail` of it raises anything ([`Body::fails`]). A
+    /// call of one that cannot has no error edge in an instance, and gives no error.
+    pub fn can_fail(&self) -> bool {
+        self.fails != Ty::Never
+    }
+
+    /// For each local, whether its address is taken: whether something other than the
+    /// body's own statements may read or write it, through a pointer. That is a local some
+    /// `&` or `&mut` borrows (itself or a part of it, not what a borrow it holds points to),
+    /// and one a `select` writes for an arm, which the runtime does while the task waits.
+    /// A local of the others is the body's alone between its statements, so a back end may
+    /// keep it in a register.
+    pub fn address_taken(&self) -> Vec<bool> {
+        let mut taken = vec![false; self.locals.len()];
+        let mut take = |p: &Place| {
+            if let Some(t) = taken.get_mut(p.local.index()) {
+                *t = true;
+            }
+        };
+        for block in &self.blocks {
+            for s in &block.statements {
+                if let Statement::Assign(_, Rvalue::Ref(_, p)) = s
+                    && p.projection.first() != Some(&Projection::Deref)
+                {
+                    take(p);
+                }
+            }
+            if let Terminator::Select { arms, .. } = &block.terminator {
+                for arm in arms {
+                    [&arm.result, &arm.error, &arm.failed]
+                        .into_iter()
+                        .chain(&arm.send)
+                        .for_each(&mut take);
+                }
+            }
+        }
+        taken
+    }
+
     /// The cleanup block that unwinding from statement `stmt` of `block` (its terminator, if
     /// `stmt` is past the statements) runs.
     pub fn cleanup_at(&self, block: usize, stmt: usize) -> BlockId {

@@ -25,7 +25,7 @@ use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_module::FuncId;
-use moddil_mir::{Body, Code, Instance, Local, Place, Projection, Rvalue, Statement, Terminator};
+use moddil_mir::{Body, Code, Instance, Local, Place, Rvalue, Statement, Terminator};
 use moddil_rt::RtFn;
 use moddil_sema::{Item, Ty};
 use moddil_syntax::TextRange;
@@ -299,31 +299,10 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         stack_slot(&mut self.b, l.size, l.align, ptr)
     }
 
-    /// The locals some `&` or `&mut` takes the address of (not through a borrow they hold),
-    /// and those a `select` writes for its arms, which the runtime does through pointers.
-    fn borrowed(&self) -> HashSet<u32> {
-        let mut out = HashSet::new();
-        for bb in &self.body.blocks {
-            if let Terminator::Select { arms, .. } = &bb.terminator {
-                for arm in arms {
-                    let written = [&arm.result, &arm.error, &arm.failed];
-                    out.extend(written.into_iter().chain(&arm.send).map(|p| p.local.0));
-                }
-            }
-            for s in &bb.statements {
-                if let Statement::Assign(_, Rvalue::Ref(_, p)) = s
-                    && p.projection.first() != Some(&Projection::Deref)
-                {
-                    out.insert(p.local.0);
-                }
-            }
-        }
-        out
-    }
-
     fn function(&mut self) -> Result<(), String> {
         let params = entry_block(&mut self.b);
-        let borrowed = self.borrowed();
+        // The locals something else may write through a pointer live in memory.
+        let borrowed = self.body.address_taken();
         let vectors = self.vector_locals(&borrowed);
         let mut k = 0;
         for i in 0..self.body.locals.len() {
@@ -350,7 +329,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 self.locs.push(Loc::Vecs { vars, slot, mask });
                 continue;
             }
-            let loc = match (&layout.shape, borrowed.contains(&(i as u32))) {
+            let loc = match (&layout.shape, borrowed[i]) {
                 _ if self.closure && i == 1 => {
                     k += 1;
                     if layout.size == 0 {

@@ -182,11 +182,11 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     /// it is a `Mask`.
     pub(super) fn vector_locals(
         &self,
-        borrowed: &HashSet<u32>,
+        borrowed: &[bool],
     ) -> HashMap<usize, (ir::Type, usize, bool)> {
         let mut out = HashMap::new();
         for i in 1..self.body.locals.len() {
-            if !borrowed.contains(&(i as u32))
+            if !borrowed[i]
                 && !(self.closure && i == 1)
                 && let Some((vt, chunks)) = self.vector_shape(&self.body.locals[i].ty)
             {
@@ -194,7 +194,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             }
         }
         for (i, (vt, chunks)) in self.mask_shapes() {
-            if !borrowed.contains(&(i as u32)) && !(self.closure && i == 1) {
+            if !borrowed[i] && !(self.closure && i == 1) {
                 out.insert(i, (vt, chunks, true));
             }
         }

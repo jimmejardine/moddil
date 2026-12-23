@@ -740,6 +740,27 @@ fn an_unconsumed_parameter_is_reported_where_it_is_declared() {
     assert_eq!(ownership(text), vec![("E0318".to_string(), 5)]);
 }
 
+/// The locals whose address is taken are those borrowed themselves (or in part), not those
+/// only reached through a borrow they hold; and a body's errors say whether it can fail.
+#[test]
+fn a_body_says_which_locals_have_their_address_taken() {
+    let db = Database::default();
+    let text = "struct P { x: int, y: int }\n\
+         fn read(p: &int) -> int { *p }\n\
+         fn f(a: int, p: P, q: &P, c: int) -> int { read(&a) + read(&p.y) + read(&q.x) + c }";
+    let program = Program::checked(&db, text, moddil_sema::diagnostics);
+    let items = moddil_sema::item_tree(&db, program);
+    let f = (items.fns.iter())
+        .position(|f| f.name == "f" && f.src == Src::File(0))
+        .expect("it");
+    let owner = Owner::new(&db, program, Item::Fn(f as u32));
+    let body = mir(&db, owner).as_ref().expect("no errors");
+    let taken = body.address_taken();
+    assert_eq!(taken.len(), body.locals.len());
+    assert_eq!(taken[1..=4], [true, true, false, false]);
+    assert!(!body.can_fail());
+}
+
 /// A `select` is a terminator that names its arms: each one's operation, its handle, the
 /// value it sends, and where its result, its error and whether it failed go.
 #[test]

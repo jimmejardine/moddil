@@ -14,7 +14,8 @@ so both are the same code.
   compiled once, the first time lowering names it, from its own body (`Mono::code`), whose
   types are the instance's: the lowering reads a local's, a conversion's and a callee's types
   off the body and substitutes nothing. What a call runs is `Mono`'s answer, and a call has an
-  error edge only if it can fail. Each is declared under its symbol name (`moddil-mir`'s
+  error edge only if it can fail. Which locals live in memory is the body's answer too
+  (`Body::address_taken`), and a `select`'s arms are the terminator's. Each is declared under its symbol name (`moddil-mir`'s
   `Instances`: `_M`, the mod, the module, the item and the type arguments), local to the
   module, so an object file's symbols, a profile and a linker's map name the program's
   functions. A type's drop glue and rebias glue are declared the same way, under `_M$drop.`

@@ -215,6 +215,12 @@ not look into what an `Rc` shares, a `dyn` value or a borrow.
 - **A body's errors** are on the body (`Body::fails`): the error set of what its `Fail`s raise,
   for its target and, in an instance, its types; `!` for a body that cannot fail. The text form
   shows it after the result (`-> int fails Missing`).
+- **A body's facts**, which a back end reads in place of an analysis of its own:
+  `Body::can_fail()` (whether it raises anything), and `Body::address_taken()`, for each local
+  whether something other than the body's statements may read or write it through a pointer:
+  a local borrowed itself or in part (not what a borrow it holds points to), and one a
+  `select` writes for an arm. Cranelift's lowering keeps the others in variables. Whether a
+  body can trap, suspend or unwind is not said yet: no back end asks, each assumes it can.
 - **Effects:** handlers are hidden parameters (evidence passing); known handlers become direct calls;
   `fail` is a second exit edge on calls.
 - **Checks:** overflow, bounds, refinements, `?!` and contracts are `Assert` statements with a trap
