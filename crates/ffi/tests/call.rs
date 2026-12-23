@@ -3,14 +3,21 @@
 
 #![allow(unsafe_code)]
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use moddil_ffi::{CType, Hold, call, callback, lookup, with_callbacks};
 use moddil_layout::Scalar;
 use moddil_layout::c_abi::CLayout;
 
+/// One test at a time: the code made to call C is the process's, and one test counts its holds.
+fn alone() -> MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 #[test]
 fn the_c_runtime_is_called_by_symbol() {
+    let _alone = alone();
     let hold = Hold::new();
     let abs = lookup("abs").expect("the C runtime's abs");
     // SAFETY: `int abs(int)`.
@@ -55,6 +62,7 @@ fn the_c_runtime_is_called_by_symbol() {
 
 #[test]
 fn structs_come_back_by_value() {
+    let _alone = alone();
     let hold = Hold::new();
     // `div_t div(int, int)`: two `int`s, 8 bytes.
     let div = lookup("div").expect("the C runtime's div");
@@ -84,6 +92,7 @@ fn structs_come_back_by_value() {
 
 #[test]
 fn c_calls_back_into_the_handler() {
+    let _alone = alone();
     let hold = Hold::new();
     // `qsort` with a comparator made here, whose comparisons the handler answers.
     let qsort = lookup("qsort").expect("the C runtime's qsort");
@@ -116,6 +125,7 @@ fn c_calls_back_into_the_handler() {
 /// The code made to call C is freed once no run holds it, and made again for the next.
 #[test]
 fn the_code_is_freed_with_the_last_hold() {
+    let _alone = alone();
     let abs = lookup("abs").expect("the C runtime has `abs`");
     let hold = Hold::new();
     let again = hold.clone();
