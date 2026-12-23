@@ -27,6 +27,10 @@ less, or has failed. `moddil/net`'s `Conn::write`, which may suspend, waits for 
 leaves more than the bound unsent, so a task writing faster than its peer reads waits for it,
 on every runtime.
 
+**os.net.2** What a connection has received and the program has not taken is bounded too: once
+it is a megabyte the connection is left unread, so the OS's buffers fill and TCP slows the peer,
+and it is read again once the program has taken all but half of that.
+
 **os.clock.1** `wall_clock()` is the system's real time, which the system can set back, so two
 readings need not be in order; the root capability `Clock` reads it (`unix_nanos()`, and `now()`
 as a `time::Timestamp`). It is not a task's time (**task.timer.1**), which timers measure.

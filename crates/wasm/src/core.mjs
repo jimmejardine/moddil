@@ -289,6 +289,9 @@ async function call(ctx, f, args, alwaysPromising = false) {
 // How many bytes a connection may hold unsent before a program that writes to it waits
 // (`core::os::WRITE_BOUND`).
 const WRITE_BOUND = 1 << 20;
+// How many bytes a connection holds untaken before its socket is left unread, until the program
+// has taken all but half that.
+const READ_BOUND = 1 << 20;
 
 // One more event of kind `kind` for the run of `main`, which is woken if it waits for one.
 function osEvent(os, kind, a, b) {
@@ -304,10 +307,16 @@ function osImports(ctx) {
   const { os, memory, bytes, text, node, net } = ctx;
   const event = (kind, a, b) => osEvent(os, kind, a, b);
   const addConn = (socket) => {
-    const h = { kind: 'conn', socket, buf: [], watched: false, ended: false, over: false };
+    const h = { kind: 'conn', socket, buf: [], size: 0, held: false, watched: false, ended: false, over: false };
     const id = os.handles.push(h) - 1;
     socket.on('data', (d) => {
       h.buf.push(Buffer.from(d));
+      h.size += d.length;
+      // What the program does not take is left with the OS, so the peer is slowed.
+      if (!h.held && h.size >= READ_BOUND) {
+        h.held = true;
+        socket.pause();
+      }
       if (h.watched) event(1, id, d.length);
     });
     // Room to write again, for a connection that held more than the bound.
@@ -385,6 +394,11 @@ function osImports(ctx) {
         k += m;
         if (m === b.length) h.buf.shift();
         else h.buf[0] = b.subarray(m);
+      }
+      h.size -= k;
+      if (h.held && h.size <= READ_BOUND / 2) {
+        h.held = false;
+        h.socket.resume();
       }
       return k;
     },

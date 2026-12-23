@@ -119,10 +119,7 @@ P41's tests). In stages, each a commit with P41's suite green:
    measured, one at a time an executor, and gained nothing here (`ci.py bench`, 32 cores).
 6. (A reactor a run, on `mio`, is built: `crates/os` waits in epoll, kqueue or IOCP, and under
    the parallel runtime `crates/rt/src/reactor.rs` brings the events in while tasks run.) Still:
-   one reactor a worker rather than a run; io_uring; a bound on what a connection has received
-   and the program has not taken (a watched connection is read as far as it goes, whatever the
-   program takes, so a peer sending faster than the program reads fills its memory: past a
-   bound the connection would be left unread, for TCP to slow the peer).
+   one reactor a worker rather than a run; io_uring for sockets.
 7. (NUMA nodes' cores, from Linux's sysfs and Windows' `GetLogicalProcessorInformationEx`, and an
    executor made for a node placed on its cores, are built: `crates/rt/src/numa.rs`; tested on
    one node only.) Still: node-local allocator arenas.
@@ -363,6 +360,15 @@ or a server with one certificate:
 - client certificates (mutual TLS), session resumption, ALPN (for HTTP/2), and TLS 1.2 for
   servers that lack 1.3;
 - `https` as WASM, through the host's `fetch`: making a `TlsConn` there fails.
+
+**P121. A connection's bytes copied at once** (`mods/net`, the prelude, `crates/interp`; M).
+`moddil/net`'s `Conn::read` and its simulated `write` copy a byte a turn of a loop (`taken`,
+`copy_of`, `bytes_of`), for want of a `Vec` filled or copied from a slice in one operation: the
+MIR interpreter takes a megabyte from a connection in some twenty seconds (native code in 0.1
+s), so the test of `os.net.2` has it take 64 KiB only
+(`a_peer_writing_faster_than_a_program_reads_is_slowed_everywhere`). Give the prelude the
+operation (a `Vec` of `n` copies of a value, a `Vec` from a slice, as one copy on every
+backend), use it in `net`, and have the test take it all on the interpreter too.
 
 **P111. Which C a program reaches, by type** (`crates/mir`; M). `reached_c` counts every impl of a
 trait method a program calls (`ffi.native.1`), so a call of `Stream::read` on a `Conn` reaches

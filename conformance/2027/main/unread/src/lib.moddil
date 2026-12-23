@@ -1,0 +1,33 @@
+// covers: os.net.2
+
+use moddil::net::Stream;
+use moddil::root::{Args, NetRoot, Port};
+
+/// How much to take, in KiB.
+type Kib = int where 1 <= self && self <= 1048576;
+
+// Takes nothing from its first connection until its second says to, then `--kib` KiB of it (8
+// MiB unless said), or the exit code is `Software`. Until then the first holds its bound, so
+// what writes to it finds no room.
+fn main(args: Args, net: NetRoot) -> ExitCode {
+    let port = try { args.value::<Port>("port", fallback: 8080)? } catch {
+        _ => return ExitCode::Usage,
+    };
+    let want = try { args.value::<Kib>("kib", fallback: 8192)? } catch {
+        _ => return ExitCode::Usage,
+    };
+    let listener = try { net.listen(port)? } catch {
+        _ => return ExitCode::Unavailable,
+    };
+    let data = listener.accept();
+    let word = listener.accept();
+    word.read();
+    let mut total = 0;
+    while total < want * 1024 {
+        match data.read() {
+            Some(bytes) => total += bytes.len(),
+            None        => break,
+        }
+    }
+    if total >= want * 1024 { ExitCode::Ok } else { ExitCode::Software }
+}

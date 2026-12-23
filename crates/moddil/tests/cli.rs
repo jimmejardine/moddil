@@ -487,6 +487,91 @@ fn a_task_writing_faster_than_its_peer_reads_waits_everywhere() {
     }
 }
 
+/// A program a test runs, stopped if the test fails before it ends.
+struct Stopped(std::process::Child);
+
+impl Drop for Stopped {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// A connection the program takes nothing from is left unread once it holds its bound
+/// (`os.net.2`), so its peer finds no room to write: the program takes nothing from its first
+/// connection until its second says to, and the peer, writing 8 MiB, is stopped before it has
+/// written half. Told to, the program takes it all; the MIR interpreter, which takes a
+/// megabyte in some twenty seconds, 64 KiB of it.
+#[test]
+fn a_peer_writing_faster_than_a_program_reads_is_slowed_everywhere() {
+    use std::io::{ErrorKind, Write};
+    use std::time::{Duration, Instant};
+    runtime::ensure();
+    let project = repo().join("conformance/2027/main/unread");
+    const ALL: usize = 8 << 20;
+    let chunk = vec![7u8; 1 << 16];
+    for how in [&["run"][..], &["run", "--interp"], &["run", "--wasm"]] {
+        let port = free_port();
+        let all = how.len() == 1 || how[1] != "--interp";
+        let kib = if all { ALL >> 10 } else { 64 };
+        let mut child = Stopped(
+            Command::new(env!("CARGO_BIN_EXE_moddil"))
+                .args(how)
+                .arg(&project)
+                .args(["--", "--port", &port.to_string()])
+                .args(["--kib", &kib.to_string()])
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .expect("moddil runs"),
+        );
+        let child = &mut child.0;
+        let start = Instant::now();
+        let mut data = loop {
+            match std::net::TcpStream::connect(("127.0.0.1", port)) {
+                Ok(s) => break s,
+                Err(_) => {
+                    assert!(
+                        start.elapsed() < Duration::from_secs(120)
+                            && child.try_wait().expect("its state").is_none(),
+                        "{how:?}: the program did not listen"
+                    );
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+        };
+        let mut word = std::net::TcpStream::connect(("127.0.0.1", port)).expect("a second");
+        data.set_nonblocking(true)
+            .expect("a socket that does not wait");
+        // Written until there is no room for half a second: then the program is told to read.
+        let (mut written, mut told, mut full) = (0, false, None::<Instant>);
+        let began = Instant::now();
+        while written < ALL && (all || !told) {
+            assert!(began.elapsed() < Duration::from_secs(120), "{how:?}: stuck");
+            match data.write(&chunk[..chunk.len().min(ALL - written)]) {
+                Ok(n) => {
+                    written += n;
+                    full = None;
+                }
+                Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                    let since = *full.get_or_insert_with(Instant::now);
+                    if !told && since.elapsed() > Duration::from_millis(500) {
+                        assert!(written < ALL / 2, "{how:?}: {written} bytes were taken");
+                        word.write_all(b"read").expect("the word");
+                        told = true;
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                Err(e) => panic!("{how:?}: {e}"),
+            }
+        }
+        assert!(told, "{how:?}: the peer was never slowed");
+        if all {
+            drop(data);
+        }
+        assert_eq!(child.wait().expect("it ends").code(), Some(0), "{how:?}");
+    }
+}
+
 /// A test that crashes native code fails alone: the tests run with it are run again, and the
 /// crash is reported as the one test's.
 #[test]

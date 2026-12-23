@@ -17,7 +17,8 @@
 //! which is then watched for room, and each poll writes on what has room, as a reactor's does
 //! while tasks run. A program that writes faster than its peer reads is told how much waits
 //! ([`Os::unsent`]) and when there is room again ([`Event::Room`]), so that it waits past
-//! [`WRITE_BOUND`]. A connection closed with bytes still to write is closed once they are, and
+//! [`WRITE_BOUND`]. A connection whose program takes its bytes slower than they arrive is left
+//! unread past [`READ_BOUND`], until the program has taken half of that. A connection closed with bytes still to write is closed once they are, and
 //! the OS dropped at the run's end writes what is left, for [`FLUSH_AT_END`] at most.
 
 use std::collections::VecDeque;
@@ -55,6 +56,11 @@ pub enum Event {
     Room(usize),
 }
 
+/// How many bytes a connection holds that the program has not taken before its socket is left
+/// unread, for TCP to slow the peer: a megabyte. It is read again once the program has taken
+/// all but half that.
+pub const READ_BOUND: usize = 1 << 20;
+
 /// How many bytes a connection may hold that its socket has not taken before a program that
 /// writes to it should wait ([`Os::unsent`]): a megabyte. A write itself never waits.
 pub const WRITE_BOUND: usize = 1 << 20;
@@ -69,6 +75,8 @@ struct Conn {
     stream: TcpStream,
     /// What arrived and was not taken yet.
     buf: VecDeque<u8>,
+    /// Whether the socket is left unread, `buf` having reached [`READ_BOUND`].
+    held: bool,
     /// What was written and the socket has not taken yet, in order.
     out: VecDeque<u8>,
     /// Whether the socket is watched for room as well as for bytes: while `out` is not empty.
@@ -266,6 +274,7 @@ impl Os {
             stream,
             buf: VecDeque::new(),
             out: VecDeque::new(),
+            held: false,
             over: false,
             for_room: false,
             failed: None,
@@ -326,6 +335,11 @@ impl Os {
         let n = out.len().min(c.buf.len());
         for (o, b) in out.iter_mut().zip(c.buf.drain(..n)) {
             *o = b;
+        }
+        // Read on: the wait for readiness is woken, as nothing new makes the socket ready.
+        if c.held && c.buf.len() <= READ_BOUND / 2 {
+            c.held = false;
+            let _ = self.waker.wake();
         }
         n
     }
@@ -457,7 +471,14 @@ impl Os {
                 Handle::Conn(c) if c.watched && !c.ended => {
                     let mut chunk = [0u8; 4096];
                     let mut n = 0;
+                    c.held = false;
                     loop {
+                        // What the program does not take is left with the OS, whose buffers
+                        // fill, so the peer is slowed.
+                        if c.buf.len() >= READ_BOUND {
+                            c.held = true;
+                            break;
+                        }
                         match c.stream.read(&mut chunk) {
                             Ok(0) => {
                                 c.ended = true;
@@ -547,7 +568,7 @@ mod tests {
     use std::net::TcpListener;
     use std::time::{Duration, Instant};
 
-    use super::{Event, Os, WRITE_BOUND};
+    use super::{Event, Os, READ_BOUND, WRITE_BOUND};
 
     /// More than a socket's buffers take, so a write cannot all go at once.
     const BIG: usize = 32 << 20;
@@ -645,6 +666,46 @@ mod tests {
         os.close(conn);
         assert_eq!(reader.join().unwrap().len(), chunks << 20);
         assert_eq!(os.unsent(conn), 0);
+    }
+
+    #[test]
+    fn a_connection_the_program_does_not_take_from_is_left_unread() {
+        use std::io::Write;
+        let (mut os, conn, mut peer) = connected();
+        os.watch(conn);
+        let writer = std::thread::spawn(move || peer.write_all(&bytes()).unwrap());
+        // Nothing is taken: the connection holds its bound, and no more comes.
+        let (mut held, mut quiet) = (0, 0);
+        while quiet < 5 {
+            let got: usize = os
+                .poll(Some(Duration::from_millis(20)))
+                .iter()
+                .map(|e| match e {
+                    Event::Data(_, n) => *n,
+                    _ => 0,
+                })
+                .sum();
+            quiet = if got == 0 { quiet + 1 } else { 0 };
+            held += got;
+            assert!(held < READ_BOUND + 4096, "{held} bytes were read");
+        }
+        assert!(held >= READ_BOUND);
+        // Taken, it all comes, and never more than the bound waits.
+        let mut out = vec![0u8; 1 << 16];
+        let (mut taken, mut ended) = (0, false);
+        while !ended || held > taken {
+            taken += os.take(conn, &mut out);
+            for e in os.poll(Some(Duration::from_millis(10))) {
+                match e {
+                    Event::Data(_, n) => held += n,
+                    Event::Ended(_) => ended = true,
+                    _ => {}
+                }
+            }
+            assert!(held - taken < READ_BOUND + 4096);
+        }
+        writer.join().unwrap();
+        assert_eq!(taken, BIG);
     }
 
     #[test]
