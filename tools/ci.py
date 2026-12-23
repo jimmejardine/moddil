@@ -160,6 +160,8 @@ WORKSPACE_FILES = {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml"}
 SUITE = ROOT / "conformance" / "2027"
 # The suite's checks of itself (`crates/conformance/tests/suite.rs`).
 AREA_LIST_TEST = "every_area_has_a_test"
+SKIP_LIST_TEST = "the_skip_list_names_runners_and_tests"
+SKIP_LIST = "conformance/2027/skips.toml"
 COVERAGE_TEST = "every_reference_paragraph_is_cited"
 # Areas named by a keyword, whose tests are `r#if` and so on.
 KEYWORD_AREAS = {"if", "match", "unsafe"}
@@ -210,6 +212,10 @@ def affected(paths, targets):
                 notes.add("the CLI changed: its tests run in the `test` step")
             else:
                 pkgs.add(name)
+        elif path == SKIP_LIST:
+            meta.add(SKIP_LIST_TEST)
+            notes.add("the skip list changed: name the areas of its tests, "
+                      "e.g. `ci.py quick simd`")
         elif parts[:2] == ["conformance", "2027"] and len(parts) > 3:
             if (SUITE / parts[2]).is_dir():
                 run_areas.add(parts[2])

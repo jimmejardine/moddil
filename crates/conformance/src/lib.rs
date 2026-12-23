@@ -20,6 +20,15 @@
 //! is only checked; otherwise every `test` item of every mod in it runs, every `// =>` line must
 //! run and produce exactly its value, and traps happen exactly on `//~ trap` lines. See this
 //! crate's `README.md`.
+//!
+//! A backend runs every test that expects no diagnostics, but for those
+//! `conformance/<edition>/skips.toml` lists for it, each with what the backend says it does not
+//! compile yet ([`Skips`]): a test it refuses that the list does not name fails, and so does a
+//! listed one it runs.
+
+mod skips;
+
+pub use skips::Skips;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -157,17 +166,43 @@ impl Clone for Checked {
     }
 }
 
+/// What an implementation did when asked to run a test.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Attempt {
+    /// It ran it.
+    Ran(Outcome),
+    /// It does not compile the program yet: what it said of it. The test is skipped for it,
+    /// which `skips.toml` must say ([`Skips`]).
+    Refused(String),
+    /// It has nothing to run the program in on this machine (WASM, without a Node that runs
+    /// it): why. Not the program's doing, so no list says it; the report counts them.
+    NoHost(String),
+    /// The program did not load or has errors, so there is nothing to run: the implementation
+    /// that checks programs reports them.
+    Unchecked,
+}
+
+impl Attempt {
+    /// The outcome, if it ran; otherwise an empty one.
+    fn outcome(self) -> Outcome {
+        match self {
+            Attempt::Ran(outcome) => outcome,
+            _ => Outcome::default(),
+        }
+    }
+}
+
 /// An implementation of Moddil the suite can run.
 pub trait Implementation: Sync {
-    /// Its name, for reports.
+    /// Its name, for reports, and for its section of `skips.toml`.
     fn name(&self) -> &str;
     /// Checks the program (or reads `checked`, the front end's check of it, where it is built
     /// on the front end) and, if it has no errors, runs all its tests.
     fn run(&self, program: &Loaded, checked: Option<Checked>) -> Outcome;
-    /// As [`Implementation::run`], or `None` if it cannot run this program yet (the native
-    /// backend, for code it does not compile yet): the file is then skipped for it.
-    fn run_if(&self, program: &Loaded, checked: Option<Checked>) -> Option<Outcome> {
-        Some(self.run(program, checked))
+    /// As [`Implementation::run`], or why it did not run this program (a backend, for code it
+    /// does not compile yet).
+    fn attempt(&self, program: &Loaded, checked: Option<Checked>) -> Attempt {
+        Attempt::Ran(self.run(program, checked))
     }
     /// Whether it checks programs. One that does not (a backend, given the front end's check)
     /// only runs tests that expect no diagnostics.
@@ -272,7 +307,8 @@ impl Implementation for MirInterpreter {
 }
 
 /// The native backend (M1): the front end, then a file's tests compiled by Cranelift into one
-/// module and run in process. A file whose tests reach code it does not compile yet is skipped.
+/// module and run in process. A file whose tests reach code it does not compile yet is refused
+/// ([`Attempt::Refused`]).
 pub struct Native;
 
 /// Native code under the parallel runtime (`task.runtime.1`): its tasks run at once.
@@ -289,10 +325,10 @@ impl Implementation for Native {
     }
 
     fn run(&self, loaded: &Loaded, checked: Option<Checked>) -> Outcome {
-        self.run_if(loaded, checked).unwrap_or_default()
+        self.attempt(loaded, checked).outcome()
     }
 
-    fn run_if(&self, loaded: &Loaded, checked: Option<Checked>) -> Option<Outcome> {
+    fn attempt(&self, loaded: &Loaded, checked: Option<Checked>) -> Attempt {
         run_native(loaded, checked, moddil_native::Options::default())
     }
 
@@ -307,10 +343,10 @@ impl Implementation for NativeParallel {
     }
 
     fn run(&self, loaded: &Loaded, checked: Option<Checked>) -> Outcome {
-        self.run_if(loaded, checked).unwrap_or_default()
+        self.attempt(loaded, checked).outcome()
     }
 
-    fn run_if(&self, loaded: &Loaded, checked: Option<Checked>) -> Option<Outcome> {
+    fn attempt(&self, loaded: &Loaded, checked: Option<Checked>) -> Attempt {
         let options = moddil_native::Options {
             parallel: true,
             ..moddil_native::Options::default()
@@ -333,10 +369,10 @@ impl Implementation for NativeOneThread {
     }
 
     fn run(&self, loaded: &Loaded, checked: Option<Checked>) -> Outcome {
-        self.run_if(loaded, checked).unwrap_or_default()
+        self.attempt(loaded, checked).outcome()
     }
 
-    fn run_if(&self, loaded: &Loaded, checked: Option<Checked>) -> Option<Outcome> {
+    fn attempt(&self, loaded: &Loaded, checked: Option<Checked>) -> Attempt {
         let options = moddil_native::Options {
             threads: moddil_native::Threads::One,
             ..moddil_native::Options::default()
@@ -349,16 +385,17 @@ impl Implementation for NativeOneThread {
     }
 }
 
-/// A file's tests natively, with `options`; `None` if native code does not compile it yet.
+/// A file's tests natively, with `options`, or native code's refusal of it.
 fn run_native(
     loaded: &Loaded,
     checked: Option<Checked>,
     options: moddil_native::Options,
-) -> Option<Outcome> {
-    let project = loaded.as_ref().ok()?;
-    let Checked { db, program, .. } = checked?;
+) -> Attempt {
+    let (Ok(project), Some(Checked { db, program, .. })) = (loaded, checked) else {
+        return Attempt::Unchecked;
+    };
     if moddil_interp::has_errors(&db, program) {
-        return None;
+        return Attempt::Unchecked;
     }
     let items = moddil_sema::item_tree(&db, program);
     let indices: Vec<u32> = (0..items.tests.len() as u32).collect();
@@ -375,14 +412,9 @@ fn run_native(
     }
     let tests = match moddil_native::Tests::compile(&db, program, &indices, options.threads) {
         Ok(tests) => tests,
-        Err(why) => {
-            // `MODDIL_NATIVE_WHY=1` says what keeps each file from running natively.
-            if std::env::var_os("MODDIL_NATIVE_WHY").is_some() {
-                let name = project.files.first().map_or("", |f| f.display.as_str());
-                eprintln!("native skips {name}: {why:?}");
-            }
-            return None;
-        }
+        Err(moddil_native::Native::Unsupported(why)) => return Attempt::Refused(why),
+        // Compiling gives no other error.
+        Err(other) => return Attempt::Refused(format!("{other:?}")),
     };
     let mut outcome = Outcome::default();
     for k in 0..indices.len() {
@@ -423,12 +455,13 @@ fn run_native(
             }
         }
     }
-    Some(outcome)
+    Attempt::Ran(outcome)
 }
 
 /// The WASM backend (M1): the front end, then a file's tests compiled into one WebAssembly
 /// module and run in Node, in a host kept from one file to the next. A file whose tests reach
-/// code it does not compile yet is skipped, and so is every file where there is no Node.
+/// code it does not compile yet is refused ([`Attempt::Refused`]); where there is no Node, or
+/// none that runs the module, it has no host ([`Attempt::NoHost`]).
 #[derive(Default)]
 pub struct Wasm {
     hosts: moddil_wasm::Hosts,
@@ -444,32 +477,40 @@ impl Implementation for Wasm {
     }
 
     fn run(&self, loaded: &Loaded, checked: Option<Checked>) -> Outcome {
-        self.run_if(loaded, checked).unwrap_or_default()
+        self.attempt(loaded, checked).outcome()
     }
 
-    fn run_if(&self, loaded: &Loaded, checked: Option<Checked>) -> Option<Outcome> {
-        let project = loaded.as_ref().ok()?;
+    fn attempt(&self, loaded: &Loaded, checked: Option<Checked>) -> Attempt {
         // The program as it is as WASM.
-        let Checked {
-            db, wasm: program, ..
-        } = checked?;
+        let (
+            Ok(project),
+            Some(Checked {
+                db, wasm: program, ..
+            }),
+        ) = (loaded, checked)
+        else {
+            return Attempt::Unchecked;
+        };
         if moddil_interp::has_errors(&db, program) {
-            return None;
+            return Attempt::Unchecked;
         }
         let items = moddil_sema::item_tree(&db, program);
         let tests: Vec<u32> = (0..items.tests.len() as u32).collect();
+        let mut outcome = Outcome::default();
         let runs = match self.hosts.run_tests(&db, program, &tests, 0) {
             Ok(r) => r,
-            Err(why) => {
-                // `MODDIL_WASM_WHY=1` says what keeps each file from running as WASM.
-                if std::env::var_os("MODDIL_WASM_WHY").is_some() {
-                    let name = project.files.first().map_or("", |f| f.display.as_str());
-                    eprintln!("wasm skips {name}: {why:?}");
-                }
-                return None;
+            Err(moddil_wasm::Wasm::Unsupported(why)) => return Attempt::Refused(why),
+            Err(moddil_wasm::Wasm::NoHost(why)) => return Attempt::NoHost(why),
+            // A host that stopped before any test ran is a disagreement, as one that stops in
+            // a test is.
+            Err(e) => {
+                outcome.observed.push((
+                    line_of(project, 0, 0),
+                    format!("the WASM run stopped: {e:?}"),
+                ));
+                Vec::new()
             }
         };
-        let mut outcome = Outcome::default();
         for (observed, result) in runs {
             outcome.observed.extend(
                 observed
@@ -498,7 +539,7 @@ impl Implementation for Wasm {
                 )),
             }
         }
-        Some(outcome)
+        Attempt::Ran(outcome)
     }
 
     fn checks(&self) -> bool {
@@ -768,8 +809,14 @@ pub struct Report {
     pub unknown: Vec<String>,
     /// Paragraph IDs in the reference.
     pub paragraphs: usize,
-    /// For each implementation that skips files it cannot run yet: how many it ran.
+    /// For each implementation: how many files it ran.
     pub ran: BTreeMap<String, usize>,
+    /// For each implementation: how many files it refused, each of them named in `skips.toml`
+    /// (one that is not is a failure).
+    pub skipped: BTreeMap<String, usize>,
+    /// For each implementation that had no host for some files here: how many, and why (the
+    /// first's reason).
+    pub no_host: BTreeMap<String, (usize, String)>,
 }
 
 impl Report {
@@ -942,10 +989,22 @@ struct TestResult {
     counted: bool,
     /// The implementations that ran it.
     ran: Vec<String>,
+    /// Those that refused it, as `skips.toml` says they do.
+    skipped: Vec<String>,
+    /// Those that had no host for it, and why.
+    no_host: Vec<(String, String)>,
 }
 
-/// Reads test `t`'s expectations and runs it on each implementation, each on a thread of its own.
-fn run_test(repo: &Path, t: &Path, implementations: &[&dyn Implementation]) -> TestResult {
+/// Reads test `t`'s expectations and runs it on each implementation, each on a thread of its
+/// own. A backend's refusal is held to `skips`, where the test is named by `listed` (its path
+/// from the edition's directory).
+fn run_test(
+    repo: &Path,
+    t: &Path,
+    listed: &str,
+    skips: &Skips,
+    implementations: &[&dyn Implementation],
+) -> TestResult {
     let mut r = TestResult::default();
     let rel = t
         .strip_prefix(repo)
@@ -973,6 +1032,15 @@ fn run_test(repo: &Path, t: &Path, implementations: &[&dyn Implementation]) -> T
     }
     r.covers.clone_from(&expected.covers);
     if expected.disputed {
+        for imp in implementations {
+            if skips.reason(imp.name(), listed).is_some() {
+                r.failures.push(format!(
+                    "{rel} ({}): skips.toml lists it, but it is disputed and runs nowhere: \
+                     remove its line",
+                    imp.name()
+                ));
+            }
+        }
         r.disputed = Some(rel);
         return r;
     }
@@ -996,25 +1064,66 @@ fn run_test(repo: &Path, t: &Path, implementations: &[&dyn Implementation]) -> T
             r.failures.push(format!("{rel}: {report}"));
         }
     }
-    let outcomes: Vec<Option<Outcome>> = std::thread::scope(|s| {
+    let attempts: Vec<Option<Attempt>> = std::thread::scope(|s| {
         let running: Vec<_> = implementations
             .iter()
             .zip(&runs)
             .map(|(imp, run)| {
                 let mine = checked.clone();
-                run.then(|| s.spawn(|| imp.run_if(&loaded, mine)))
+                run.then(|| s.spawn(|| imp.attempt(&loaded, mine)))
             })
             .collect();
         running
             .into_iter()
-            .map(|h| h.and_then(|h| h.join().expect("an implementation's thread")))
+            .map(|h| h.map(|h| h.join().expect("an implementation's thread")))
             .collect()
     });
-    for (imp, outcome) in implementations.iter().zip(outcomes) {
-        let Some(outcome) = outcome else {
-            continue;
+    for (imp, attempt) in implementations.iter().zip(attempts) {
+        let name = imp.name();
+        let reason = skips.reason(name, listed);
+        let outcome = match attempt {
+            Some(Attempt::Ran(outcome)) => {
+                if reason.is_some() {
+                    r.failures.push(format!(
+                        "{rel} ({name}): it runs now, but skips.toml lists it as skipped: \
+                         remove its line"
+                    ));
+                }
+                outcome
+            }
+            Some(Attempt::Refused(why)) => {
+                match reason {
+                    Some(given) if given == why => r.skipped.push(name.to_string()),
+                    Some(_) => r.failures.push(format!(
+                        "{rel} ({name}): skipped for another reason than skips.toml gives. Its \
+                         line is now: {}",
+                        Skips::line(listed, &why)
+                    )),
+                    None => r.failures.push(format!(
+                        "{rel} ({name}): not run, and skips.toml does not list it. Make it run, \
+                         or add to the runner's section: {}",
+                        Skips::line(listed, &why)
+                    )),
+                }
+                continue;
+            }
+            Some(Attempt::NoHost(why)) => {
+                r.no_host.push((name.to_string(), why));
+                continue;
+            }
+            Some(Attempt::Unchecked) => continue,
+            // Not asked to run it: it expects diagnostics, or calls C.
+            None => {
+                if reason.is_some() {
+                    r.failures.push(format!(
+                        "{rel} ({name}): skips.toml lists it, but {name} is never asked to \
+                         run it: remove its line"
+                    ));
+                }
+                continue;
+            }
         };
-        r.ran.push(imp.name().to_string());
+        r.ran.push(name.to_string());
         let runner = Runner {
             parallel: imp.parallel(),
             wasm32: imp.wasm32(),
@@ -1043,6 +1152,15 @@ fn run_tests(
         paragraphs: ids.len(),
         ..Report::default()
     };
+    let edition_root = repo.join("conformance").join(edition);
+    let skips = if implementations.is_empty() {
+        Skips::default()
+    } else {
+        Skips::read(repo, edition).unwrap_or_else(|why| {
+            report.failures.push(why);
+            Skips::default()
+        })
+    };
     // The tests run a few at a time, each on every implementation at once, on a thread each:
     // about a core a run. They share nothing, but every run checks a program from scratch,
     // allocating as it goes, and all of an area's at once (26 files, 130 threads) spent most of
@@ -1061,7 +1179,8 @@ fn run_tests(
                     let Some(t) = tests.get(i) else {
                         return;
                     };
-                    let r = run_test(repo, t, implementations);
+                    let listed = shown_path(&edition_root, t);
+                    let r = run_test(repo, t, &listed, &skips, implementations);
                     *done[i].lock().expect("a test's slot") = Some(r);
                 }
             });
@@ -1086,6 +1205,12 @@ fn run_tests(
         }
         for name in r.ran {
             *report.ran.entry(name).or_default() += 1;
+        }
+        for name in r.skipped {
+            *report.skipped.entry(name).or_default() += 1;
+        }
+        for (name, why) in r.no_host {
+            report.no_host.entry(name).or_insert((0, why)).0 += 1;
         }
     }
     report.uncovered = ids.difference(&cited).cloned().collect();

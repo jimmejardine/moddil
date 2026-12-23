@@ -100,7 +100,9 @@ which translates each function to core WebAssembly with our own emitter, on `was
 ## Rules
 
 - **Checked by the conformance suite:** a fourth runner, `Wasm`, runs every file this backend
-  compiles and needs its results to equal the interpreter's. `MODDIL_WASM_WHY=1` says what
-  keeps each other file from running. Without Node, the runner and the tests that run modules
-  skip, saying so.
+  compiles and needs its results to equal the interpreter's. The files it does not compile yet
+  are those `conformance/2027/skips.toml` lists under `[wasm]`, each with what the backend says
+  of it: one it refuses that is not listed fails, and so does a listed one that runs
+  ([`moddil-conformance`](../conformance/README.md)). Without Node, the runner and the tests
+  that run modules skip, saying so.
 - **Every module validates:** the tests check emitted modules with `wasmparser` before they run.

@@ -1,0 +1,18 @@
+# The tests a runner does not run yet, a section a runner (`crates/conformance`: `Skips`): each
+# test's path from this directory, and what the runner says it does not compile, word for word.
+#
+# The suite fails when a runner refuses a test that is not listed here (the failure gives the
+# line to add), when the reason is another, and when a listed test runs: remove its line then.
+
+[native]
+"simd/shuffled.moddil" = "a value of type `[u8]`"
+
+["native, parallel"]
+"simd/shuffled.moddil" = "a value of type `[u8]`"
+
+["native, one thread"]
+"simd/shuffled.moddil" = "a value of type `[u8]`"
+
+[wasm]
+"comptime/frozen-fn" = "C code on wasm32-browser"
+"simd/shuffled.moddil" = "a value of type `[u8]`"

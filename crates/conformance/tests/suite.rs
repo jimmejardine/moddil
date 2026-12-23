@@ -6,20 +6,24 @@
 //! over every core; `every_area_has_a_test` catches an area missing from the list.
 
 use moddil_conformance::{
-    EDITION, Implementation, MirInterpreter, Native, NativeOneThread, NativeParallel, Wasm, areas,
-    coverage, run_area,
+    EDITION, Implementation, MirInterpreter, Native, NativeOneThread, NativeParallel, Skips, Wasm,
+    areas, coverage, run_area,
 };
 use moddil_test_support::repo;
 
-fn run(area: &str) {
-    let implementations: [&dyn Implementation; 5] = [
+/// The runners, given to `then`. `skips.toml` has a section for each that skips tests.
+fn with_runners<R>(then: impl FnOnce(&[&dyn Implementation]) -> R) -> R {
+    then(&[
         &MirInterpreter,
         &Native,
         &NativeParallel,
         &NativeOneThread,
         &Wasm::default(),
-    ];
-    let report = run_area(&repo(), EDITION, area, &implementations);
+    ])
+}
+
+fn run(area: &str) {
+    let report = with_runners(|runners| run_area(&repo(), EDITION, area, runners));
     println!(
         "{area}: {} files, {} disputed, {} run natively, {} as WASM",
         report.files,
@@ -27,6 +31,12 @@ fn run(area: &str) {
         report.ran.get("native").copied().unwrap_or(0),
         report.ran.get("wasm").copied().unwrap_or(0)
     );
+    for (runner, n) in &report.skipped {
+        println!("{area}: {runner} skips {n}, as skips.toml lists");
+    }
+    for (runner, (n, why)) in &report.no_host {
+        println!("{area}: {runner} had no host for {n}: {why}");
+    }
     assert!(report.files > 0, "no conformance tests in {area}");
     assert!(
         report.failures.is_empty(),
@@ -122,6 +132,18 @@ fn every_area_has_a_test() {
         missing.is_empty() && gone.is_empty(),
         "add {missing:?} to, and remove {gone:?} from, the `areas!` list in suite.rs"
     );
+}
+
+/// `skips.toml` names runners and tests: a section or a line for one that is gone would be
+/// checked by no area's run.
+#[test]
+fn the_skip_list_names_runners_and_tests() {
+    let skips = Skips::read(&repo(), EDITION).unwrap_or_else(|why| panic!("{why}"));
+    let stale = with_runners(|runners| {
+        let names: Vec<&str> = runners.iter().map(|r| r.name()).collect();
+        skips.stale(&repo(), EDITION, &names)
+    });
+    assert!(stale.is_empty(), "skips.toml:\n{}", stale.join("\n"));
 }
 
 #[test]

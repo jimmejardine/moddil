@@ -80,3 +80,7 @@ fn f() -> int {
 - Every test runs on the MIR interpreter, native code and WASM, each against the test's own marks:
   a result other than the one a mark gives is a bug in that implementation. The marks, written
   from the reference, are the independent check: no implementation is the reference.
+- A test a backend does not compile yet is in [`2027/skips.toml`](2027/skips.toml), under the
+  runner, with what the backend says of it. The runner checks the list both ways: a test a
+  backend refuses without a line there fails, and so does a listed test that runs
+  ([`crates/conformance`](../crates/conformance/README.md)).
