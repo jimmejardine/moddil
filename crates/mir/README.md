@@ -63,7 +63,7 @@ broken one. The phase says what the body may still hold: `Built` (what `mir` giv
 | `Select` | A `select`'s arm has an `int` for the arm chosen, a `bool` for whether it failed, and the `Option` holding the value to send exactly when it sends; cleanup code has none |
 | `Scopes` | The lexical scopes are a tree (the first the body's own, each other in one before it and covering source its parent covers), and a local's scope is one of them |
 | `TargetDecided` | For a target, no `if const` condition on the target is left; as built, one is only a branch's condition |
-| `Concrete` | On an instance, no type holds a `Param` or an `Assoc` |
+| `Concrete` | On an instance, no type holds a `Param` or an `Assoc`, and an array's length is a number |
 | `DropFlag` | For a target, no `Holds` is left, and a drop flag is a `bool` local after the arguments, for a path of fields and variants into a local, assigned `bool` constants only |
 | `DropInit` | For a target, a `Drop` of a place not reached through a borrow runs only where the place holds a value on every path there, or behind a branch on its drop flag, which the body set and cleared with the place |
 

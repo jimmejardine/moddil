@@ -434,6 +434,12 @@ fn an_instance_has_no_type_parameter() {
             .push(crate::LocalDecl::temp(Ty::Param(0, "T".into())));
     });
     assert_eq!(rules, [Rule::Concrete]);
+    // An array's length is a number.
+    let rules = broken("calls", Phase::Instance, |b| {
+        b.locals
+            .push(crate::LocalDecl::temp(Ty::array(Ty::Int, Ty::Int)));
+    });
+    assert_eq!(rules, [Rule::Concrete]);
 }
 
 /// The flag of `body`'s first argument.

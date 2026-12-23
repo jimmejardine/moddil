@@ -1,0 +1,46 @@
+// covers: err.set.1
+
+// A member of a set aligned past a word: a `u128`'s 16 bytes.
+#[derive(Debug)]
+struct Overdrawn {
+    account: int,
+    by: u128,
+}
+#[derive(Debug)]
+struct Closed;
+
+fn draw(account: int, amount: u128) -> u128 with fail(Overdrawn | Closed) {
+    if account < 0 { fail(Closed) }
+    if amount > 100 { fail(Overdrawn { account: account, by: amount - 100 }) }
+    100 - amount
+}
+
+fn short(e: Overdrawn | Closed) -> u128 {
+    match e {
+        Overdrawn(o) => o.by,
+        Closed(_)    => 0,
+    }
+}
+
+test "a set holds a member aligned past a word" {
+    let r: Result<u128, Overdrawn | Closed> = try { draw(3, 340282366920938463463374607431768211455)? };
+    match r {
+        Ok(left) => left,
+        Err(e)   => short(e),
+    }  // => 340282366920938463463374607431768211355
+}
+
+test "and is caught as its members" {
+    let left = try { draw(2, 150)? } catch {
+        Overdrawn { by, .. } => by,
+        Closed(_)            => 1,
+    };
+    left  // => 50
+    ;
+    let v: Vec<Overdrawn | Closed> = [Closed, Overdrawn { account: 1, by: 2 }];
+    let mut total: u128 = 0;
+    for e in v {
+        total += short(e);
+    }
+    total  // => 2
+}

@@ -512,6 +512,14 @@ impl Validator<'_> {
                 format!("the type of {of}, `{t:?}`, is not concrete"),
             );
         }
+        // So a back end reads an array's length off its type.
+        let unknown = |x: &Ty| matches!(x, Ty::Array(_, n) if !matches!(**n, Ty::Len(k) if k >= 0));
+        if self.phase == Phase::Instance && t.any(&unknown) {
+            self.fail(
+                Rule::Concrete,
+                format!("the type of {of}, `{t:?}`, has an array of a length that is not a number"),
+            );
+        }
     }
 
     /// The type of `place`, if every projection applies to what is before it; reports the first

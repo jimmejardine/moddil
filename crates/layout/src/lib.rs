@@ -111,7 +111,8 @@ pub enum Shape {
     /// A `Buf<T>`: its memory's address, its length and its capacity, three words; a
     /// `Buf<dyn Trait>` (a `Box<dyn Trait>`'s) has its vtable last, a fourth.
     Buf(Ty),
-    /// An error set: the member's id (its struct's or enum's index), a word, then its value.
+    /// An error set: the member's id (its struct's or enum's index), a word, then its value,
+    /// at [`ERROR_VALUE`] whatever its alignment.
     Errors(Vec<Ty>),
     /// No bytes: `()`, `!`, a struct without fields.
     Empty,
@@ -258,15 +259,13 @@ impl<'a> Layouts<'a> {
                 Some((0x11_0000, 0xFFFF_FFFF - 0x11_0000 + 1)),
             )),
             Ty::Tuple(ts) => self.fields(ts),
-            // An error set: its member's id, a word, then the member (`A | B`).
+            // An error set: its member's id, a word, then the member (`A | B`), as an error
+            // is in the error channel. A member aligned past the id (one holding a `u128`) is
+            // at `ERROR_VALUE` all the same, there and here.
             Ty::Errors(ms) => {
                 let mut size = 0;
                 for m in ms.iter() {
-                    let l = self.of(m)?;
-                    if l.align > 8 {
-                        return Err(format!("an error of type `{m}`, aligned to {}", l.align));
-                    }
-                    size = size.max(l.size);
+                    size = size.max(self.of(m)?.size);
                 }
                 Ok(Layout {
                     size: ERROR_VALUE + align_up(size, 8),
@@ -305,9 +304,10 @@ impl<'a> Layouts<'a> {
                 };
                 let e = self.of(elem)?;
                 let stride = align_up(e.size, e.align);
-                let len = u32::try_from(n).map_err(|_| "a huge array".to_string())?;
+                let huge = || format!("a `{ty}`, of more bytes than a `u32` counts");
+                let len = u32::try_from(n).map_err(|_| huge())?;
                 Ok(Layout {
-                    size: stride * len,
+                    size: stride.checked_mul(len).ok_or_else(huge)?,
                     align: e.align,
                     niche: if len > 0 { e.niche } else { None },
                     shape: Shape::Array {
