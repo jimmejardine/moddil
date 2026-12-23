@@ -10,6 +10,12 @@ so both are the same code.
 - **What it compiles** grows in slices: C0 covers scalars (`int`, `bool`, `char`, the sized
   integers and the floats), arithmetic with its checks, control flow and direct calls of
   non-generic functions. Anything else a program reaches is reported as not supported yet.
+- **Instances** are `moddil-mir`'s: a function, test or closure with its type arguments is
+  compiled once, the first time lowering names it, and what a call runs and what a type is in
+  an instance are `Mono`'s answers. Each is declared under its symbol name (`moddil-mir`'s
+  `Instances`: `_M`, the mod, the module, the item and the type arguments), local to the
+  module, so an object file's symbols, a profile and a linker's map name the program's
+  functions. Drop glue, vtable thunks and C-ABI wrappers have no name yet.
 - **Traps** leave by exceptions ([`src/lower/unwind.rs`](src/lower/unwind.rs),
   [`moddil_rt::unwind`](../rt/src/unwind.rs)). A failed check calls `moddil-rt` to record
   where; a trap that ends the run throws one no Moddil code handles, and unwinding (a cancelled

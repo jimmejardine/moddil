@@ -1,0 +1,512 @@
+//! The instances a program reaches, for a target: from its roots, through what each body's
+//! calls ([`Mono::call`]), closures, consts, function pointers, `dyn` conversions (the vtable's
+//! slots, [`Mono::slots`]), errors and drops (the destructors, [`Mono::destructor`]) run.
+//!
+//! [`Instances`] is the set, in the order its members were first reached, each with the name
+//! of its symbol; [`collect`] fills one, with the C functions and the drop glue the program
+//! reaches. A back end that still finds what it compiles as it lowers keeps an [`Instances`]
+//! of its own, so its functions have the same names.
+
+use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
+
+use moddil_sema::{Container, Db, Item, ItemTree, Lang, PRELUDE_MOD, Program, Solver, Ty};
+
+use crate::instance::{Call, FnKind, Instance, Mono, Slot};
+use crate::intrinsic::{Intrinsic, PtrOp};
+use crate::{AggregateKind, Body, Operand, Rvalue, Statement, Terminator};
+
+/// A set of instances, in the order they were first reached: each has an index and the name
+/// of its symbol, which no other has.
+#[derive(Default)]
+pub struct Instances {
+    list: Vec<(Instance, String)>,
+    index: HashMap<Instance, usize>,
+    taken: HashSet<String>,
+}
+
+impl Instances {
+    /// `instance`'s index, and whether this reached it for the first time.
+    pub fn reach(&mut self, items: &ItemTree, instance: &Instance) -> (usize, bool) {
+        if let Some(&i) = self.index.get(instance) {
+            return (i, false);
+        }
+        let mut name = symbol(items, instance);
+        // Two items a symbol's letters cannot tell apart (two impls for types shown alike).
+        let mut n = 1;
+        while self.taken.contains(&name) {
+            n += 1;
+            name = format!("{}.{n}", symbol(items, instance));
+        }
+        self.taken.insert(name.clone());
+        let i = self.list.len();
+        self.list.push((instance.clone(), name));
+        self.index.insert(instance.clone(), i);
+        (i, true)
+    }
+
+    /// `instance`'s index, if it was reached.
+    pub fn index_of(&self, instance: &Instance) -> Option<usize> {
+        self.index.get(instance).copied()
+    }
+
+    /// The instance at index `i`.
+    pub fn instance(&self, i: usize) -> &Instance {
+        &self.list[i].0
+    }
+
+    /// The name of the symbol of the instance at index `i`.
+    pub fn symbol(&self, i: usize) -> &str {
+        &self.list[i].1
+    }
+
+    /// How many were reached.
+    pub fn len(&self) -> usize {
+        self.list.len()
+    }
+
+    /// Whether none was reached.
+    pub fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+
+    /// Each instance with its symbol's name, in the order reached.
+    pub fn iter(&self) -> impl Iterator<Item = (&Instance, &str)> {
+        self.list.iter().map(|(i, n)| (i, n.as_str()))
+    }
+}
+
+/// The name of `instance`'s symbol: `_M`, its mod, its module's path, the type or trait it is
+/// a method of, its name, and its type arguments, in the letters every object format and
+/// linker takes (`A`-`Z`, `a`-`z`, digits, `_`, `.`, `$`). What those letters cannot say (a
+/// type argument's punctuation, which closure of a body) is told apart by a hash of the whole,
+/// which is the same in every build: the name depends on the instance alone, not on what else
+/// the program holds or on the order it is compiled in.
+pub fn symbol(items: &ItemTree, instance: &Instance) -> String {
+    let mut out = String::from("_M");
+    let mut exact = String::new();
+    let module = match instance.item.owner() {
+        Item::Fn(f) => items.fns[f as usize].module,
+        Item::Test(t) => items.tests[t as usize].module,
+        Item::Closure(..) => unreachable!("an owner"),
+    };
+    let def = &items.modules[module as usize];
+    match def.mod_ {
+        PRELUDE_MOD => out.push_str("prelude"),
+        m => plain(&items.mods[m as usize].name, &mut out),
+    }
+    for part in &def.path {
+        out.push('.');
+        plain(part, &mut out);
+    }
+    match instance.item.owner() {
+        Item::Fn(f) => {
+            let sig = &items.fns[f as usize];
+            match sig.container {
+                Container::Free => {}
+                Container::Trait(t) => {
+                    out.push('.');
+                    plain(&items.traits[t as usize].name, &mut out);
+                }
+                Container::Impl(i) => {
+                    let imp = &items.impls[i as usize];
+                    let of = imp.self_ty.to_string();
+                    out.push('.');
+                    plain(&of, &mut out);
+                    exact.push_str(&of);
+                    if let Some(tr) = &imp.trait_ref {
+                        out.push('.');
+                        plain(&tr.name, &mut out);
+                        let _ = write!(exact, " as {tr:?}");
+                    }
+                }
+            }
+            out.push('.');
+            plain(&sig.name, &mut out);
+        }
+        Item::Test(t) => {
+            let _ = write!(out, ".test{t}.");
+            plain(&items.tests[t as usize].name, &mut out);
+        }
+        Item::Closure(..) => unreachable!("an owner"),
+    }
+    if let Item::Closure(_, _, expr) = instance.item {
+        let _ = write!(out, ".closure{expr}");
+    }
+    if !instance.targs.is_empty() {
+        out.push('$');
+        for (k, t) in instance.targs.iter().enumerate() {
+            if k > 0 {
+                out.push('.');
+            }
+            let shown = t.to_string();
+            plain(&shown, &mut out);
+            let _ = write!(exact, "\u{1f}{t:?}");
+        }
+    }
+    if !exact.is_empty() {
+        // FNV-1a, which is the same on every machine and in every build.
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in exact.bytes() {
+            h = (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        let _ = write!(out, "${h:016x}");
+    }
+    out
+}
+
+/// `text` in a symbol's letters: each run of the others is one `_`.
+fn plain(text: &str, out: &mut String) {
+    let mut gap = false;
+    for c in text.chars() {
+        if c.is_ascii_alphanumeric() || c == '_' {
+            if gap {
+                out.push('_');
+            }
+            gap = false;
+            out.push(c);
+        } else {
+            gap = true;
+        }
+    }
+}
+
+/// What a program reaches from its roots, for a target.
+pub struct Reached {
+    /// Each instance with a body: a function, test or closure with its type arguments, in the
+    /// order first reached (the roots first, then what each in turn reaches, in its body's
+    /// order).
+    pub instances: Instances,
+    /// The C functions it may call, in the order first reached.
+    pub foreign: Vec<u32>,
+    /// The types whose values it drops (those that need dropping), in the order first reached:
+    /// each needs drop glue.
+    pub glue: Vec<Ty>,
+}
+
+/// The entry points of `program`: its `main`, its root mod's tests, and its root mod's exports
+/// (to C and to Python).
+pub fn roots(db: &dyn Db, program: Program) -> Vec<Instance> {
+    let items = moddil_sema::item_tree(db, program);
+    let root = |module: u32| items.mod_of(module) == 0;
+    let mut out = Vec::new();
+    if let Some(m) = items.main_fn() {
+        out.push(Instance::new(Item::Fn(m), Vec::new()));
+    }
+    for (t, test) in items.tests.iter().enumerate() {
+        if root(test.module) {
+            out.push(Instance::new(Item::Test(t as u32), Vec::new()));
+        }
+    }
+    for (f, sig) in items.fns.iter().enumerate() {
+        if (sig.export || sig.py_export) && root(sig.module) {
+            out.push(Instance::new(Item::Fn(f as u32), Vec::new()));
+        }
+    }
+    out
+}
+
+/// What `mono`'s program reaches from `roots`. `None` if it reaches more than `cap` instances
+/// (a program whose instances have no end: `f::<T>` calling `f::<Box<T>>`).
+pub fn collect(mono: &Mono<'_>, roots: &[Instance], cap: usize) -> Option<Reached> {
+    let mut c = Collector {
+        mono,
+        out: Reached {
+            instances: Instances::default(),
+            foreign: Vec::new(),
+            glue: Vec::new(),
+        },
+        foreign: HashSet::new(),
+        dropped: HashSet::new(),
+        vtables: HashSet::new(),
+    };
+    for r in roots {
+        c.instance(r);
+    }
+    let mut next = 0;
+    while next < c.out.instances.len() {
+        if next >= cap {
+            return None;
+        }
+        let instance = c.out.instances.instance(next).clone();
+        next += 1;
+        if let Some(body) = mono.body(instance.item) {
+            c.body(body, &instance.targs);
+        }
+    }
+    Some(c.out)
+}
+
+/// The most instances walked for the C a program reaches: past it (a program whose instances
+/// have no end), every C function it declares counts as reached.
+const C_CAP: usize = 100_000;
+
+/// Every C function `program`, compiled for `target`, may call from its entry points
+/// ([`roots`]), in the order found (`ffi.native.1`, `ffi.c.1`): those its instances reach, so
+/// only the `if const` branches for `target` count (`comptime.target.1`), and of a trait's
+/// method only the impls of the types it is called on, made a `dyn` of or dropped as.
+pub fn reached_c(db: &dyn Db, program: Program, target: moddil_syntax::target::Target) -> Vec<u32> {
+    let items = moddil_sema::item_tree(db, program);
+    if !items.fns.iter().any(|f| f.foreign) {
+        return Vec::new();
+    }
+    let mono = Mono::new(db, program, target);
+    match collect(&mono, &roots(db, program), C_CAP) {
+        Some(reached) => reached.foreign,
+        None => (0..items.fns.len() as u32)
+            .filter(|&f| items.fns[f as usize].foreign)
+            .collect(),
+    }
+}
+
+/// The name of a C function `program`, compiled for `target`, may call from its entry points,
+/// if there is one: of those it reaches, the one found last.
+pub fn reaches_c(
+    db: &dyn Db,
+    program: Program,
+    target: moddil_syntax::target::Target,
+) -> Option<String> {
+    let items = moddil_sema::item_tree(db, program);
+    reached_c(db, program, target)
+        .last()
+        .map(|&f| items.fns[f as usize].name.clone())
+}
+
+/// A walk of what a program reaches.
+struct Collector<'a, 'db> {
+    mono: &'a Mono<'db>,
+    out: Reached,
+    foreign: HashSet<u32>,
+    /// The types whose drop was walked.
+    dropped: HashSet<Ty>,
+    /// The vtables walked: a type's, for a trait.
+    vtables: HashSet<(Ty, u32, Vec<Ty>)>,
+}
+
+impl Collector<'_, '_> {
+    fn instance(&mut self, instance: &Instance) {
+        self.out.instances.reach(self.mono.items(), instance);
+    }
+
+    fn c(&mut self, f: u32) {
+        if self.foreign.insert(f) {
+            self.out.foreign.push(f);
+        }
+    }
+
+    /// Function `f`, named with type arguments `targs` and not called: a C function, or one
+    /// with a body.
+    fn function(&mut self, f: u32, targs: Vec<Ty>) {
+        match self.mono.kind(f) {
+            FnKind::Foreign => self.c(f),
+            FnKind::Body(_) => self.instance(&Instance::new(Item::Fn(f), targs)),
+            FnKind::Intrinsic(_) | FnKind::Stub => {}
+        }
+    }
+
+    /// What `body` reaches as an instance with type arguments `targs`.
+    fn body(&mut self, body: &Body, targs: &[Ty]) {
+        let items = self.mono.items();
+        for block in &body.blocks {
+            for s in &block.statements {
+                let Statement::Assign(place, r) = s else {
+                    continue;
+                };
+                match r {
+                    // A function's address (`type.fnptr.1`).
+                    Rvalue::FnPtr(f) => self.function(*f, Vec::new()),
+                    // A const's value, for its instance (`comptime.static.1`).
+                    Rvalue::StaticRef(callee) => {
+                        if let Some((f, args)) = self.mono.constant(callee, targs) {
+                            self.function(f, args);
+                        }
+                    }
+                    // A `const { }` block's, for this instance (`comptime.block.2`).
+                    Rvalue::StaticBlock(b) => self.instance(&Instance::new(*b, targs.to_vec())),
+                    // A closure made here runs with this instance's type arguments.
+                    Rvalue::Aggregate(AggregateKind::Closure(t), _) => {
+                        if let Ty::Closure(c) = self.mono.concrete(t, targs) {
+                            self.instance(&Instance::closure(&c));
+                        }
+                    }
+                    // A value made a `dyn`: its vtable, for the trait.
+                    Rvalue::Unsize(_, from) => {
+                        let to = self.mono.concrete(&body.place_ty(items, place), targs);
+                        let from = self.mono.concrete(from, targs);
+                        if let Some((inner, Ty::Dyn(tr, _))) = unsized_as(items, &from, &to) {
+                            self.vtable(inner, tr);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            match &block.terminator {
+                Terminator::Call { callee, .. } => {
+                    let what = self.mono.call(callee, targs);
+                    self.call(&what);
+                }
+                Terminator::Drop { place, .. } => {
+                    let ty = self.mono.concrete(&body.place_ty(items, place), targs);
+                    self.drop(&ty);
+                }
+                // An error raised is shown, and dropped, by whoever catches it: through its
+                // `Error` vtable (`error.set.1`).
+                Terminator::Fail(Operand::Move(p) | Operand::Copy(p)) => {
+                    let ty = self.mono.concrete(&body.place_ty(items, p), targs);
+                    self.error(&ty);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// What call `what` may run.
+    fn call(&mut self, what: &Call) {
+        match what {
+            Call::Direct(i, _) | Call::Closure(i) | Call::AnonMethod(i) => self.instance(i),
+            Call::Foreign(f) => self.c(*f),
+            Call::ErrorSet(members) => {
+                for (_, of) in members {
+                    self.call(of);
+                }
+            }
+            Call::Borrowed(inner) => self.call(inner),
+            Call::Intrinsic(which, targs) => match which {
+                // What the type arguments' values hold is dropped: in place, or by the
+                // runtime (a channel's values, a task's result and its errors).
+                Intrinsic::Ptr(PtrOp::DropInPlace)
+                | Intrinsic::DropHandle(_)
+                | Intrinsic::Runtime(_) => {
+                    for t in targs {
+                        self.drop(t);
+                        if matches!(which, Intrinsic::Runtime(_)) {
+                            self.error(t);
+                        }
+                    }
+                }
+                _ => {}
+            },
+            // What a `dyn` value's method runs is in its vtable, reached where a value was
+            // made a `dyn`; a `fn` value's function, where its address was taken.
+            Call::Dyn { .. } | Call::FnPtr(..) | Call::Stub(_) | Call::Copy { .. } => {}
+        }
+    }
+
+    /// The vtable of `ty` for trait `tr`, and those of the trait's supertraits: each slot's
+    /// method, and the drop of a `ty`.
+    fn vtable(&mut self, ty: &Ty, tr: &moddil_sema::TraitRef) {
+        if !self
+            .vtables
+            .insert((ty.clone(), tr.trait_, tr.args.to_vec()))
+        {
+            return;
+        }
+        for sup in moddil_layout::vtable::supertraits(self.mono.items(), ty, tr) {
+            self.vtable(ty, &sup);
+        }
+        for slot in self.mono.slots(ty, tr) {
+            match slot {
+                Slot::Method(i) | Slot::Closure(i) | Slot::AnonMethod(_, i) => self.instance(&i),
+                Slot::None => {}
+            }
+        }
+        self.drop(ty);
+    }
+
+    /// An error of type `ty` (a set's members, each), which the one that catches it shows and
+    /// drops through its `Error` vtable.
+    fn error(&mut self, ty: &Ty) {
+        let items = self.mono.items();
+        let Some(error) = items.lang(Lang::Error) else {
+            return;
+        };
+        let members: Vec<Ty> = match ty {
+            Ty::Errors(ms) => ms.to_vec(),
+            t => vec![t.clone()],
+        };
+        let tr = moddil_sema::TraitRef {
+            trait_: error,
+            name: "Error".into(),
+            args: std::sync::Arc::from([]),
+        };
+        for m in members.iter().filter(|m| m.adt().is_some()) {
+            if matches!(
+                Solver::new(items, &[]).implements(m, &tr),
+                moddil_sema::Answer::Yes(_)
+            ) {
+                self.vtable(m, &tr);
+            }
+        }
+    }
+
+    /// What dropping a value of `ty` runs: its destructor, then its parts'.
+    fn drop(&mut self, ty: &Ty) {
+        let items = self.mono.items();
+        if !Solver::new(items, &[]).needs_drop(ty) || !self.dropped.insert(ty.clone()) {
+            return;
+        }
+        self.out.glue.push(ty.clone());
+        if let Some((f, targs)) = self.mono.destructor(ty) {
+            match self.mono.kind(f) {
+                FnKind::Body(_) => self.instance(&Instance::new(Item::Fn(f), targs)),
+                // A handle's, which the scheduler drops: a channel's values with it.
+                FnKind::Intrinsic(_) => {
+                    for t in ty.args() {
+                        self.drop(t);
+                    }
+                }
+                FnKind::Foreign => self.c(f),
+                FnKind::Stub => {}
+            }
+        }
+        match ty {
+            Ty::Adt(a, ..) => {
+                let variants = items.adts[*a as usize].variants.len().max(1);
+                for v in 0..variants {
+                    for t in items.field_types(ty, v as u32) {
+                        let t = self.mono.concrete(&t, &[]);
+                        self.drop(&t);
+                    }
+                }
+            }
+            Ty::Tuple(ts) | Ty::Errors(ts) => {
+                for t in ts.iter() {
+                    self.drop(t);
+                }
+            }
+            Ty::Array(t, _) | Ty::Slice(t) | Ty::Quantity(t, _) | Ty::Buf(t) => self.drop(t),
+            Ty::Refined(..) => self.drop(&items.base(ty)),
+            Ty::Closure(c) => {
+                for t in c.captures.iter() {
+                    self.drop(t);
+                }
+            }
+            // An anonymous impl's value is its methods' closures' captures.
+            Ty::Anon(a) => {
+                for (_, t) in a.methods.iter() {
+                    self.drop(t);
+                }
+            }
+            // A `dyn` value is dropped by its vtable's glue, reached where it was made one.
+            _ => {}
+        }
+    }
+}
+
+/// For a value whose type is given as `from` made a `to` (`Rvalue::Unsize`): the type the
+/// `dyn` value holds, and the `dyn` type. `from` is the `Box`, `Rc` or `Weak` of the value
+/// (`type.box.dyn.1`, `rc.dyn.1`), or the type a borrow made a `dyn` borrow points to. `None`
+/// for what takes no vtable: an array as a slice, a `dyn` borrow as one of a supertrait.
+fn unsized_as<'t>(items: &ItemTree, from: &'t Ty, to: &'t Ty) -> Option<(&'t Ty, &'t Ty)> {
+    let owner = |a: u32| {
+        [Lang::Box, Lang::Rc, Lang::Weak]
+            .iter()
+            .any(|&l| items.lang(l) == Some(a))
+    };
+    let (inner, of) = match (from, to) {
+        (Ty::Adt(a, _, args), Ty::Adt(_, _, to)) if owner(*a) => (args.first()?, to.first()?),
+        (from, Ty::Ref(_, to)) => (from, &**to),
+        _ => return None,
+    };
+    (matches!(of, Ty::Dyn(..)) && !matches!(inner, Ty::Dyn(..))).then_some((inner, of))
+}

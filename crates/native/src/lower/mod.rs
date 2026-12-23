@@ -36,7 +36,7 @@ use std::collections::HashMap;
 
 use cranelift_jit::JITModule;
 use cranelift_module::{DataId, FuncId};
-use moddil_mir::{Instance, Mono, TrapClass};
+use moddil_mir::{Instances, Mono, TrapClass};
 use moddil_sema::{Db, Item, ItemTree, Program, TraitRef, Ty};
 use moddil_syntax::TextRange;
 
@@ -104,10 +104,13 @@ pub(crate) struct Compiler<'db, M: Target> {
     layouts: Layouts<'db>,
     pub(crate) module: M,
     rt: Rt,
-    /// Each instance declared: its id, and its parameters' and result's types.
-    fns: HashMap<Instance, (FuncId, Vec<Ty>, Ty)>,
+    /// The instances declared, in the order first named, each with its symbol's name.
+    instances: Instances,
+    /// Each instance declared, by its index in `instances`: its id, and its parameters' and
+    /// result's types.
+    fns: Vec<(FuncId, Vec<Ty>, Ty)>,
     /// The instances declared and not yet compiled.
-    queue: Vec<Instance>,
+    queue: Vec<usize>,
     pub(crate) sites: Vec<Site>,
     /// Each text constant's data.
     strs: HashMap<String, DataId>,

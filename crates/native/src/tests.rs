@@ -695,6 +695,34 @@ fn a_release_object_has_line_tables() {
     assert!(lines.contains(&2) && lines.contains(&5), "{lines:?}");
 }
 
+/// An object's functions have their instances' names (`moddil-mir`'s `symbol`): a function,
+/// and a generic one once for each type it is used with.
+#[test]
+fn an_object_names_its_instances() {
+    use object::{Object, ObjectSymbol};
+    let text = "fn id<T>(x: T) -> T { x }\nfn twice(n: int) -> int { n * 2 }\n\
+                fn main() { assert(id(true) && twice(id(2)) == 4); }\n";
+    let db = Database::default();
+    let file = Program::single(&db, "names.moddil".to_string(), text.to_string());
+    let items = moddil_sema::item_tree(&db, file);
+    let main = items.main_fn().expect("a main");
+    let bytes = build_object(&db, file, main, Build::default()).expect("an object");
+    let obj = object::File::parse(&*bytes).expect("an object to read");
+    let names: Vec<String> = obj
+        .symbols()
+        .filter_map(|s| s.name().ok().map(|n| n.trim_start_matches('_').to_string()))
+        .filter(|n| n.starts_with("M."))
+        .collect();
+    for wanted in ["M.main", "M.twice", "M.id$int$", "M.id$bool$"] {
+        assert!(
+            names
+                .iter()
+                .any(|n| n == wanted || (wanted.ends_with('$') && n.starts_with(wanted))),
+            "`{wanted}` is not among {names:?}"
+        );
+    }
+}
+
 /// The processor features Cranelift generates code for with `spec`, by its settings' names.
 fn cpu_flags(spec: &TargetSpec) -> Vec<String> {
     let isa = lower::isa(spec, true).expect("a code generator for the host");

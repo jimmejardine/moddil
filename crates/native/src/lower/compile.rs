@@ -246,8 +246,9 @@ pub(crate) fn compile_library(
         targets.push((f, id, params, ret));
     }
     loop {
-        if let Some(inst) = c.queue.pop() {
-            let (id, params, ret) = c.fns[&inst].clone();
+        if let Some(i) = c.queue.pop() {
+            let inst = c.instances.instance(i).clone();
+            let (id, params, ret) = c.fns[i].clone();
             c.body_of(inst.item, &inst.targs, id, &params, &ret)?;
         } else if let Some(ty) = c.glue_queue.pop() {
             c.glue_body(&ty)?;

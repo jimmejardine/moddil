@@ -13,9 +13,7 @@ use moddil_sema::{Code, Db, Diagnostic, Item, Owner, Program, Ty};
 use moddil_syntax::TextRange;
 
 use crate::machine::{self, Run};
-use crate::{
-    FUEL, FrozenValue, Stop, Value, frozen, frozen_instance, frozen_item, fuel_of, instances,
-};
+use crate::{FUEL, FrozenValue, Stop, Value, frozen, frozen_instance, frozen_item, fuel_of};
 
 /// Every diagnostic for `program`: the front end's and the ownership check's, then, if it has
 /// no errors, those of evaluating its const items when compiling (E1004), and of a value that
@@ -326,15 +324,25 @@ fn check_instances(db: &dyn Db, program: Program, generic: &Generic) -> Vec<Diag
     if generic.refined.is_empty() && generic.decimals.is_empty() && values.is_empty() {
         return Vec::new();
     }
-    let Some(all) = instances::instances(db, program) else {
+    let mono = moddil_mir::Mono::new(db, program, moddil_syntax::target::Target::host());
+    // From the code that is not generic: each function and test of the program's files.
+    let roots: Vec<moddil_mir::Instance> = moddil_sema::reported_owners(db, program)
+        .into_iter()
+        .filter_map(|owner| match owner.item(db) {
+            Item::Fn(f) if items.fns[f as usize].generics.params.is_empty() => Some(Item::Fn(f)),
+            Item::Test(t) => Some(Item::Test(t)),
+            Item::Fn(_) | Item::Closure(..) => None,
+        })
+        .map(|item| moddil_mir::Instance::new(item, Vec::new()))
+        .collect();
+    let Some(all) = moddil_mir::collect(&mono, &roots, CAP) else {
         return unchecked(db, program, generic, &values);
     };
-    let mono = moddil_mir::Mono::new(db, program, moddil_syntax::target::Target::host());
     let body_of = |item: Item| &moddil_sema::body(db, Owner::new(db, program, item)).body;
     let mut out = Vec::new();
     // A literal is checked once for each type it has, whatever instances give it that type.
     let (mut refined, mut decimals) = (HashSet::new(), HashSet::new());
-    for (item, targs) in &all {
+    for (moddil_mir::Instance { item, targs }, _) in all.instances.iter() {
         if let Some((owner, range, name)) = generic_value(db, program, *item) {
             let instance = instance_name(items, *item, targs);
             let result = frozen_instance(db, program, *item, targs.clone());
@@ -381,14 +389,15 @@ fn check_instances(db: &dyn Db, program: Program, generic: &Generic) -> Vec<Diag
     out
 }
 
-/// For a program of more instances than are walked ([`instances::CAP`]): E1004 at the first
+/// The most instances walked: past it, a program's instances are not all checked.
+const CAP: usize = 10_000;
+
+/// For a program of more instances than are walked ([`CAP`]): E1004 at the first
 /// thing that leaves unchecked, a literal of `generic` or one of `values`.
 fn unchecked(db: &dyn Db, program: Program, generic: &Generic, values: &[Item]) -> Vec<Diagnostic> {
     let items = moddil_sema::item_tree(db, program);
-    let reaches = format!(
-        "for each instance of the generic code it is in reaches more than {} instances",
-        instances::CAP
-    );
+    let reaches =
+        format!("for each instance of the generic code it is in reaches more than {CAP} instances");
     let literals = (generic.refined.iter().map(|l| (l.0, l.1)))
         .chain(generic.decimals.iter().map(|l| (l.0, l.1)))
         .map(|(item, e)| {

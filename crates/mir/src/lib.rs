@@ -17,19 +17,20 @@ use moddil_sema::{Callee, Src, Ty};
 use moddil_syntax::TextRange;
 
 mod build;
+mod collect;
 mod convert;
 mod instance;
 mod intrinsic;
 mod linear;
 mod ownership;
 mod pretty;
-mod reach;
 mod runtime_op;
 mod sized;
 mod trap;
 mod validate;
 
 pub use build::{mir, mir_for, mir_of_sound_body};
+pub use collect::{Instances, Reached, collect, reached_c, reaches_c, roots, symbol};
 pub use convert::{convert, exp_text, fixed_text, float_bits, num_code, num_text};
 pub use instance::{Call, FnKind, Instance, Mono, Slot, concrete};
 pub use intrinsic::{
@@ -39,7 +40,6 @@ pub use intrinsic::{
 pub use moddil_rt::half;
 pub use moddil_rt::num::{float_f32, float_f64};
 pub use ownership::{borrowck, diagnostics, has_errors};
-pub use reach::{reached_c, reaches_c};
 pub use runtime_op::{AllocOp, CatchOp, GpuOp, OsOp, RuntimeOp, TaskOp, runtime_op};
 pub use trap::TrapClass;
 pub use validate::{Phase, Rule, Violation, report, validate, validate_all};

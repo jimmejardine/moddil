@@ -44,7 +44,8 @@ pub(crate) fn build<'db, M: Target>(
         layouts: Layouts::new(items, spec.word()),
         module,
         rt,
-        fns: HashMap::new(),
+        instances: moddil_mir::Instances::default(),
+        fns: Vec::new(),
         queue: Vec::new(),
         sites: Vec::new(),
         strs: HashMap::new(),
@@ -71,11 +72,7 @@ pub(crate) fn build<'db, M: Target>(
     let mut pending = Vec::new();
     for (k, &item) in entries.iter().enumerate() {
         let (target, params, ret) = match item {
-            Item::Test(_) => {
-                let id = c.declare_item("test", &[], &Ty::Unit, false)?;
-                c.body_of(item, &[], id, &[], &Ty::Unit)?;
-                (id, Vec::new(), Ty::Unit)
-            }
+            Item::Test(_) => c.declare(&moddil_mir::Instance::new(item, Vec::new()))?,
             Item::Fn(f) => {
                 let (id, params, ret) = c.declare_fn(f, &[])?;
                 // `main`'s root capabilities (`main.root.1`): each a struct of a stub mod, made with
@@ -95,8 +92,9 @@ pub(crate) fn build<'db, M: Target>(
         pending.push((target, params, ret, drop_result, errors));
     }
     loop {
-        if let Some(inst) = c.queue.pop() {
-            let (id, params, ret) = c.fns[&inst].clone();
+        if let Some(i) = c.queue.pop() {
+            let inst = c.instances.instance(i).clone();
+            let (id, params, ret) = c.fns[i].clone();
             c.body_of(inst.item, &inst.targs, id, &params, &ret)?;
         } else if let Some(ty) = c.glue_queue.pop() {
             c.glue_body(&ty)?;

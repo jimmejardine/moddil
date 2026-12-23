@@ -307,6 +307,60 @@ fn wasm_refuses_only_c_it_reaches() {
     assert!(stderr.contains("calls C (`abs`)"), "{stderr}");
 }
 
+/// The C a program reaches is by type (`ffi.native.1`): a trait's method called on one type does
+/// not reach the impl of another, whose C the program cannot call; made a `dyn` value, a type's
+/// impl is reached.
+#[test]
+fn wasm_refuses_only_the_c_of_the_types_it_uses() {
+    let dir = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("c-by-type"));
+    std::fs::create_dir_all(dir.join("src")).expect("a directory");
+    std::fs::write(
+        dir.join("moddil.toml"),
+        "[mod]\nname = \"bytype\"\nedition = \"2027\"\ncapabilities = [\"ffi\", \"unsafe\"]\n",
+    )
+    .expect("written");
+    let lib = |test: &str| {
+        format!(
+            "extern \"C\" {{\n    fn abs(x: i32) -> i32;\n}}\n\n\
+             trait Size {{\n    fn size(&self) -> i32;\n}}\n\n\
+             struct Native {{\n    n: i32,\n}}\n\n\
+             struct Portable {{\n    n: i32,\n}}\n\n\
+             impl Size for Native {{\n    fn size(&self) -> i32 {{\n        \
+             unsafe(\"abs reads nothing\") {{\n            abs(self.n)\n        }}\n    }}\n}}\n\n\
+             impl Size for Portable {{\n    fn size(&self) -> i32 {{\n        self.n\n    }}\n}}\n\n\
+             fn size_of(s: &dyn Size) -> i32 {{\n    s.size()\n}}\n\n\
+             test \"size\" {{\n    {test}  // => 3\n}}\n"
+        )
+    };
+    let run = |test: &str| {
+        std::fs::write(dir.join("src/lib.moddil"), lib(test)).expect("written");
+        Command::new(env!("CARGO_BIN_EXE_moddil"))
+            .args(["test", "--wasm"])
+            .arg(&dir)
+            .output()
+            .expect("moddil runs")
+    };
+    for portable in ["Portable { n: 3 }.size()", "size_of(&Portable { n: 3 })"] {
+        let out = run(portable);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if stderr.contains("no Node") {
+            eprintln!("skipped: {stderr}");
+            return;
+        }
+        assert!(
+            out.status.success() && stdout.contains("1 passed"),
+            "{portable}: {stdout}{stderr}"
+        );
+    }
+    for native in ["Native { n: 3 }.size()", "size_of(&Native { n: 3 })"] {
+        let out = run(native);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{native}: {stderr}");
+        assert!(stderr.contains("calls C (`abs`)"), "{native}: {stderr}");
+    }
+}
+
 /// A mod's C code is fetched and built only when the program may call it (`ffi.c.1`): a mod whose
 /// fetched part names an archive that is not there runs while its tests call only Moddil, and
 /// fails on the fetch once one calls its C.

@@ -17,7 +17,6 @@ mod checks;
 mod cmem;
 mod dispatch;
 mod frozen;
-mod instances;
 mod lengths;
 mod machine;
 mod natives;

@@ -678,3 +678,96 @@ fn each_built_in_function_is_an_intrinsic() {
         }
     }
 }
+
+/// The instances a program reaches (`collect`) are those its calls, closures, `dyn` values and
+/// drops run, each generic function once for each type it is used with; a trait's impl counts
+/// only for a type the program calls it on, makes a `dyn` of or drops. They come in the same
+/// order in every build, each under a symbol name of its own.
+#[test]
+fn the_instances_a_program_reaches_have_an_order_and_names_of_their_own() {
+    let text = "trait Shape { fn area(&self) -> int; }\n\
+         struct Square { side: int }\n\
+         struct Circle { r: int }\n\
+         struct Unused { n: int }\n\
+         impl Shape for Square { fn area(&self) -> int { self.side * self.side } }\n\
+         impl Shape for Circle { fn area(&self) -> int { 3 * self.r * self.r } }\n\
+         impl Shape for Unused { fn area(&self) -> int { self.n } }\n\
+         struct Guard { n: int }\n\
+         impl Drop for Guard { fn drop(self) { assert(self.n > 0); } }\n\
+         fn id<T>(x: T) -> T { x }\n\
+         fn area_of(s: &dyn Shape) -> int { s.area() }\n\
+         fn never_called() -> int { 7 }\n\
+         fn main() {\n\
+         let g = Guard { n: id(1) };\n\
+         let ok = id(true);\n\
+         let add = |a: int| a + g.n;\n\
+         let sq = Square { side: add(2) };\n\
+         let c = Circle { r: 1 };\n\
+         assert(ok && area_of(&sq) + c.area() > 0);\n\
+         }";
+    let names = || {
+        let db = Database::default();
+        let program = checked(&db, text);
+        let mono = Mono::new(&db, program, moddil_syntax::target::Target::host());
+        let reached = collect(&mono, &roots(&db, program), 10_000).expect("few instances");
+        assert!(reached.foreign.is_empty());
+        let items = mono.items();
+        let shown: Vec<(String, String)> = reached
+            .instances
+            .iter()
+            .map(|(i, symbol)| {
+                let name = match i.item {
+                    Item::Fn(f) => {
+                        let sig = &items.fns[f as usize];
+                        match sig.container {
+                            moddil_sema::Container::Impl(imp) => {
+                                format!("{}::{}", items.impls[imp as usize].self_ty, sig.name)
+                            }
+                            _ => sig.name.clone(),
+                        }
+                    }
+                    Item::Test(_) => "test".to_string(),
+                    Item::Closure(..) => "closure".to_string(),
+                };
+                let args: Vec<String> = i.targs.iter().map(ToString::to_string).collect();
+                (format!("{name}<{}>", args.join(", ")), symbol.to_string())
+            })
+            .collect();
+        let glue: Vec<String> = reached.glue.iter().map(ToString::to_string).collect();
+        (shown, glue)
+    };
+    let (shown, glue) = names();
+    let has = |n: &str| shown.iter().any(|(name, _)| name == n);
+    assert_eq!(shown[0].0, "main<>");
+    for n in [
+        "id<int>",
+        "id<bool>",
+        "closure<>",
+        "area_of<>",
+        "Square::area<>",
+        "Circle::area<>",
+        "Guard::drop<>",
+    ] {
+        assert!(has(n), "`{n}` is not among {shown:?}");
+    }
+    for n in ["Unused::area<>", "never_called<>"] {
+        assert!(!has(n), "`{n}` is among {shown:?}");
+    }
+    assert!(glue.contains(&"Guard".to_string()), "{glue:?}");
+    // Each name is one a linker takes, and no two are the same.
+    let mut symbols = std::collections::HashSet::new();
+    for (name, symbol) in &shown {
+        assert!(
+            symbol.starts_with("_M")
+                && symbol
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "_.$".contains(c)),
+            "`{symbol}`"
+        );
+        assert!(symbols.insert(symbol), "`{symbol}` twice, for `{name}`");
+    }
+    let id_int = &shown.iter().find(|(n, _)| n == "id<int>").expect("there").1;
+    assert!(id_int.contains(".id$int$"), "`{id_int}`");
+    // Another build gives the same instances, in the same order, under the same names.
+    assert_eq!(names(), (shown, glue));
+}

@@ -117,6 +117,23 @@ validated.
   method of what a borrow points to, or the built-in copy. `slots(ty, trait)` is a vtable's
   methods, `destructor(ty)` a type's own destructor and `constant(callee, targs)` the const
   item a use reads. Every runner asks these, and none selects an impl itself.
+- **The instances a program reaches** ([`src/collect.rs`](src/collect.rs)):
+  `collect(mono, roots, cap)` walks from the roots (`roots(db, program)`: `main`, the root
+  mod's tests and exports) through what each instance's body runs: its calls as `Mono`
+  resolves them, the closures it makes, the consts and `const` blocks it reads, the functions
+  whose address it takes, the vtable of each type it makes a `dyn` value of (and the
+  supertraits'), the `Error` vtable of each error it raises, and the destructors of what it
+  drops, field by field. It gives the instances in the order first reached (breadth first, a
+  body's in the body's order), the C functions and the types that need drop glue. `Instances`
+  is that set: each instance has an index and a symbol name (`symbol`: `_M`, the mod, the
+  module's path, the type and trait, the name, the type arguments, and a hash of what those
+  letters do not say), which depends on the instance alone and which no other in the set has.
+  The interpreter's check of generic code's literals (`refine.generic.1`) reads the list;
+  `reached_c` and `reaches_c` (`ffi.native.1`, `ffi.c.1`) read the C functions, so C counts
+  as reached by the types a program uses, not by every impl of a trait it calls; Cranelift's
+  lowering, which still finds what it compiles as it lowers (drop glue and vtables are its
+  own until drops are elaborated here, roadmap P116), keeps an `Instances` and declares each
+  function under its name.
 
 It is the single input to every backend: the MIR interpreter now; Cranelift, LLVM, the own WASM
 emitter and GPU backends later ([`specs/compiler.md`: Backends](../../specs/compiler.md#backends)).

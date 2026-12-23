@@ -5,7 +5,7 @@
 use moddil_sema::Lang;
 use std::sync::Arc;
 
-use cranelift_module::{DataDescription, DataId, FuncId};
+use cranelift_module::{DataDescription, DataId, FuncId, Linkage};
 use moddil_mir::{Body, FnKind, Instance, Operand, Terminator};
 use moddil_sema::{ClosureTy, Item, Ty};
 
@@ -30,6 +30,7 @@ impl<'db, M: Target> Compiler<'db, M> {
         Ok(out)
     }
 
+    /// A function of the lowering's own (drop glue), without a name.
     pub(super) fn declare_item(
         &mut self,
         name: &str,
@@ -70,21 +71,26 @@ impl<'db, M: Target> Compiler<'db, M> {
     /// Instance `inst`'s function, with its parameters' and result's types: declared (and
     /// queued to be compiled) the first time it is named.
     pub(super) fn declare(&mut self, inst: &Instance) -> Result<(FuncId, Vec<Ty>, Ty), String> {
-        if let Some(d) = self.fns.get(inst) {
-            return Ok(d.clone());
+        if let Some(i) = self.instances.index_of(inst) {
+            return Ok(self.fns[i].clone());
         }
         let closure = matches!(inst.item, Item::Closure(..));
         let body = self.mir(inst.item)?;
-        let name = body.name.clone();
         let params: Vec<Ty> = body.locals[1..=body.arg_count]
             .iter()
             .map(|l| self.mono.concrete(&l.ty, &inst.targs))
             .collect();
         let ret = self.mono.concrete(&body.locals[0].ty, &inst.targs);
-        let id = self.declare_item(&name, &params, &ret, closure)?;
-        self.fns
-            .insert(inst.clone(), (id, params.clone(), ret.clone()));
-        self.queue.push(inst.clone());
+        let sig = self.signature(&params, &ret, closure)?;
+        // Under its instance's name, which a profile, a debugger and a linker's map show: it
+        // is this module's alone.
+        let (i, _) = self.instances.reach(self.items, inst);
+        let id = self
+            .module
+            .declare_function(self.instances.symbol(i), Linkage::Local, &sig)
+            .map_err(|e| format!("{}: {e}", body.name))?;
+        self.fns.push((id, params.clone(), ret.clone()));
+        self.queue.push(i);
         Ok((id, params, ret))
     }
 
