@@ -3,7 +3,7 @@
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use moddil_ffi::CType;
-use moddil_mir::Operand;
+use moddil_mir::{FfiOp, Operand};
 use moddil_sema::Ty;
 
 use super::buf::Heap;
@@ -160,17 +160,17 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     /// box is its `Buf`: its memory's address, its length and its capacity (both 1).
     pub(super) fn ffi(
         &mut self,
-        name: &str,
+        op: FfiOp,
         targs: &[Ty],
         args: &[Operand],
         d: &PlaceRef,
     ) -> Result<(), String> {
         let flags = ir::MemFlagsData::trusted();
-        match name {
+        match op {
             // The memory `into_raw` gave, freed as the box's would be, its value already gone:
             // for a struct whose last field is a `dyn`, its size and alignment from the vtable
             // (`rc.dyn.1`).
-            "free_raw" => {
+            FfiOp::FreeRaw => {
                 let t = targs
                     .first()
                     .cloned()
@@ -210,24 +210,24 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 self.heap(Heap::Free, &[p, size, align])?;
                 Ok(())
             }
-            "slice" | "slice_mut" | "text" => {
+            FfiOp::Slice | FfiOp::SliceMut | FfiOp::Text => {
                 let p = self.value(&args[0])?;
                 let n = self.value(&args[1])?;
                 let w = self.wide(p, n);
                 self.write(d, Val::Mem(w))
             }
-            "ptr_of" | "text_ptr" => {
+            FfiOp::PtrOf | FfiOp::TextPtr => {
                 let (p, _) = self.text(&args[0])?;
                 self.write(d, Val::Scalar(p))
             }
-            "into_raw" => {
+            FfiOp::IntoRaw => {
                 let Val::Mem(b) = self.operand(&args[0])? else {
                     return Err("a box not in memory".to_string());
                 };
                 let p = self.load_word(b, 0);
                 self.write(d, Val::Scalar(p))
             }
-            "from_raw" => {
+            FfiOp::FromRaw => {
                 let p = self.value(&args[0])?;
                 let a = self.addr_of(d)?;
                 let w = self.wb();
@@ -237,7 +237,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 self.store_len(one, a, 2 * w);
                 Ok(())
             }
-            "c_len" => {
+            FfiOp::CLen => {
                 // The bytes before the first NUL.
                 let p = self.value(&args[0])?;
                 let head = self.b.create_block();
@@ -264,7 +264,6 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let n = self.int_of(n);
                 self.write(d, Val::Scalar(n))
             }
-            _ => Err(format!("the built-in function `ffi::{name}`")),
         }
     }
 }

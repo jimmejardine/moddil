@@ -2,7 +2,7 @@
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
-use moddil_mir::{GpuOp, Operand, OsOp, TrapClass};
+use moddil_mir::{AtomicOp, Builtin, GpuOp, Operand, OsOp, PtrOp, TrapClass};
 use moddil_rt::RtFn;
 use moddil_sema::{Src, Ty};
 
@@ -24,14 +24,9 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         args: &[Operand],
         d: &PlaceRef,
     ) -> Result<bool, String> {
-        let sig = &self.c.items.fns[f as usize];
-        if self.c.items.core_module(sig.module) != Some("atomic") {
+        let Some(Builtin::Atomic(op)) = moddil_mir::builtin(self.c.items, f) else {
             return Ok(false);
-        }
-        let name = sig.name.as_str();
-        if !matches!(name, "load" | "store" | "swap" | "cas") {
-            return Ok(false);
-        }
+        };
         let word = self.ptr();
         let t = match targs.first().map(|t| clif_type(t, word)) {
             Some(Ok(Some(t))) if t.is_int() && t.bits() <= 64 => t,
@@ -39,20 +34,20 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         };
         let flags = ir::MemFlagsData::trusted();
         let p = self.value(&args[0])?;
-        let v = match name {
-            "load" => self.b.ins().atomic_load(t, flags, p),
-            "store" => {
+        let v = match op {
+            AtomicOp::Load => self.b.ins().atomic_load(t, flags, p),
+            AtomicOp::Store => {
                 let v = self.value(&args[1])?;
                 self.b.ins().atomic_store(flags, v, p);
                 return Ok(true);
             }
-            "swap" => {
+            AtomicOp::Swap => {
                 let v = self.value(&args[1])?;
                 self.b
                     .ins()
                     .atomic_rmw(t, flags, ir::AtomicRmwOp::Xchg, p, v)
             }
-            _ => {
+            AtomicOp::Cas => {
                 let current = self.value(&args[1])?;
                 let new = self.value(&args[2])?;
                 self.b.ins().atomic_cas(flags, p, current, new)
@@ -66,7 +61,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     /// a pointer's distance on in values of its type, and casts, which keep the address.
     pub(super) fn ptr_op(
         &mut self,
-        name: &str,
+        op: PtrOp,
         targs: &[Ty],
         args: &[Operand],
         d: &PlaceRef,
@@ -79,13 +74,13 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 Val::Unit => return Err("a pointer without bytes".to_string()),
             })
         };
-        let v = match name {
-            "null" | "null_mut" => {
+        let v = match op {
+            PtrOp::Null | PtrOp::NullMut => {
                 let ptr = self.ptr();
                 self.b.ins().iconst(ptr, 0)
             }
             // The value dropped where it is: a `dyn` one by its vtable's drop (`core.ptr.1`).
-            "drop_in_place" => {
+            PtrOp::DropInPlace => {
                 let t = targs
                     .first()
                     .cloned()
@@ -108,17 +103,17 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 return Ok(());
             }
             // The value at the pointer, moved out (`core.ptr.1`).
-            "read" => {
+            PtrOp::Read => {
                 let t = targs.first().cloned().ok_or("`read` without its type")?;
                 let p = self.value(&args[0])?;
                 let v = self.take_at(p, &t)?;
                 return self.write(d, v);
             }
-            "is_null" => {
+            PtrOp::IsNull => {
                 let p = self.value(&args[0])?;
                 self.b.ins().icmp_imm_s(IntCC::Equal, p, 0)
             }
-            "add" | "add_mut" => {
+            PtrOp::Add | PtrOp::AddMut => {
                 let t = targs.first().ok_or("`ptr::add` without its type")?;
                 let size = i64::from(self.layout(t)?.size);
                 let p = self.value(&args[0])?;
@@ -127,13 +122,17 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let by = self.word_of(by);
                 self.b.ins().iadd(p, by)
             }
-            "addr_eq" => {
+            PtrOp::AddrEq => {
                 let a = addr(self, &args[0])?;
                 let b = addr(self, &args[1])?;
                 self.b.ins().icmp(IntCC::Equal, a, b)
             }
-            "cast" | "cast_mut_to" => self.value(&args[0])?,
-            _ => return Err(format!("the built-in function `ptr::{name}`")),
+            PtrOp::Cast | PtrOp::CastMutTo => self.value(&args[0])?,
+            // The same pointer, to change through (`core.ptr.1`).
+            PtrOp::CastMut => {
+                let v = self.operand(&args[0])?;
+                return self.write(d, v);
+            }
         };
         self.write(d, Val::Scalar(v))
     }

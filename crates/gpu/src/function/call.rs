@@ -2,26 +2,12 @@
 //! capacities, or of what the GPU has itself (a slice's length, the tile's pixels, WGSL's
 //! number functions).
 
-use moddil_mir::{Operand, Place};
-use moddil_sema::{Callee, Container, FnSig, Item, Ty};
+use moddil_mir::{Builtin, ConvertOp, FloatOp, Intrinsic, Operand, Place, SliceOp, TileOp};
+use moddil_sema::{Callee, Item, Ty};
 use naga::{Expression, Function, Handle, MathFunction, Statement as S};
 
 use super::FnLowering;
 use crate::types::SLICE_LEN;
-
-/// What a function is a method of, where the GPU may have the method itself: one of the
-/// prelude's impls of a type the GPU has. A program's own impl, of a struct of any name or of
-/// its trait for a number or a slice, is `Other`: its functions are lowered as written.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Owner {
-    /// `core::gpu::Tile` (`gpu.tile.1`).
-    Tile,
-    /// A number type.
-    Number,
-    /// A slice.
-    Slice,
-    Other,
-}
 
 impl FnLowering<'_, '_, '_> {
     /// Calls `callee` with `args`, its result into `dest`.
@@ -32,8 +18,7 @@ impl FnLowering<'_, '_, '_> {
         dest: &Place,
     ) -> Result<(), String> {
         let (f, targs) = self.callee(callee)?;
-        let sig = &self.l.items.fns[f as usize];
-        let name = sig.name.as_str();
+        let items = self.l.items;
         let dest = self.place(dest)?.map(|(p, _)| p);
         let mut vals = Vec::new();
         for a in args {
@@ -41,27 +26,68 @@ impl FnLowering<'_, '_, '_> {
                 vals.push(v);
             }
         }
-        let result = match (self.owner(sig), name) {
-            (Owner::Slice, "len") => {
-                let n = self.w.member(*vals.first().ok_or("a slice")?, SLICE_LEN);
-                Some(self.wide_of_i32(n)?)
+        let result = if let Some(which) = moddil_mir::intrinsic(items, f) {
+            // What the GPU has itself of the prelude's built-in functions.
+            let done = match which {
+                Intrinsic::Slice(SliceOp::Len) => {
+                    let n = self.w.member(*vals.first().ok_or("a slice")?, SLICE_LEN);
+                    Some(self.wide_of_i32(n)?)
+                }
+                Intrinsic::Float(_, op) => math_function(op).map(|fun| {
+                    self.w.emit(Expression::Math {
+                        fun,
+                        arg: vals[0],
+                        arg1: vals.get(1).copied(),
+                        arg2: vals.get(2).copied(),
+                        arg3: None,
+                    })
+                }),
+                Intrinsic::Convert(ConvertOp::Truncate | ConvertOp::Wrap | ConvertOp::Saturate) => {
+                    Some(self.number_to(args, &vals, &targs)?)
+                }
+                // A kernel has no `Option`, no text, no memory of its own and no runtime.
+                Intrinsic::Convert(ConvertOp::CheckedTo)
+                | Intrinsic::Slice(SliceOp::SplitAtMutUnchecked)
+                | Intrinsic::Runtime(_)
+                | Intrinsic::Ffi(_)
+                | Intrinsic::Ptr(_)
+                | Intrinsic::Mem(_)
+                | Intrinsic::Buf(_)
+                | Intrinsic::Str(_)
+                | Intrinsic::Char(_)
+                | Intrinsic::Int(_)
+                | Intrinsic::Text(..)
+                | Intrinsic::Packed(_)
+                | Intrinsic::Simd(_)
+                | Intrinsic::Log(_)
+                | Intrinsic::DropHandle(_) => None,
+            };
+            let Some(v) = done else {
+                return Err(format!(
+                    "the built-in function `{}` in a kernel",
+                    which.name()
+                ));
+            };
+            Some(v)
+        } else {
+            match moddil_mir::builtin(items, f) {
+                Some(Builtin::Tile(TileOp::Set)) => {
+                    let pixel = self.pixel_ty(&args[0])?;
+                    return self.set_pixel(&vals, &pixel);
+                }
+                Some(Builtin::Tile(TileOp::Each)) => {
+                    return self.each(&args[0], &args[1], &vals);
+                }
+                Some(Builtin::NumberTo) => Some(self.number_to(args, &vals, &targs)?),
+                // The module's own code, as any function's.
+                Some(Builtin::Atomic(_)) | None => {
+                    let sig = &items.fns[f as usize];
+                    if !sig.has_body {
+                        return Err(format!("the built-in function `{}` in a kernel", sig.name));
+                    }
+                    self.call_instance(f, &targs, args, vals)?
+                }
             }
-            (Owner::Tile, "set") => {
-                let pixel = self.pixel_ty(&args[0])?;
-                return self.set_pixel(&vals, &pixel);
-            }
-            (Owner::Tile, "each") => return self.each(&args[0], &args[1], &vals),
-            (Owner::Number, _) if sig.intrinsic || name == "to" => {
-                self.number_fn(name, args, &vals, &targs)?
-            }
-            _ => None,
-        };
-        let result = match result {
-            Some(v) => Some(v),
-            None if sig.intrinsic || !sig.has_body => {
-                return Err(format!("the built-in function `{name}` in a kernel"));
-            }
-            None => self.call_instance(f, &targs, args, vals)?,
         };
         if let (Some(p), Some(v)) = (dest, result) {
             self.w.store(p, v);
@@ -84,48 +110,16 @@ impl FnLowering<'_, '_, '_> {
         }
     }
 
-    /// What the function with signature `sig` is a method of.
-    fn owner(&self, sig: &FnSig) -> Owner {
-        let Container::Impl(k) = sig.container else {
-            return Owner::Other;
-        };
-        let of = &self.l.items.impls[k as usize];
-        // The prelude's impls are in its source, or made by its derives.
-        if of.src.file().is_some() {
-            return Owner::Other;
-        }
-        match &of.self_ty {
-            t if self.l.types.is_tile(t) => Owner::Tile,
-            Ty::Num(_) | Ty::Int => Owner::Number,
-            Ty::Slice(_) => Owner::Slice,
-            _ => Owner::Other,
-        }
-    }
-
-    /// The number function `name` of `args` (their values `vals`), if WGSL has it: one of its
-    /// built-ins, or a conversion to the call's last type argument.
-    fn number_fn(
+    /// The number `args[0]` (its value `vals[0]`) converted to the call's last type argument.
+    fn number_to(
         &mut self,
-        name: &str,
         args: &[Operand],
         vals: &[Handle<Expression>],
         targs: &[Ty],
-    ) -> Result<Option<Handle<Expression>>, String> {
-        if let Some(fun) = math_function(name) {
-            return Ok(Some(self.w.emit(Expression::Math {
-                fun,
-                arg: vals[0],
-                arg1: vals.get(1).copied(),
-                arg2: vals.get(2).copied(),
-                arg3: None,
-            })));
-        }
-        if matches!(name, "to" | "truncate" | "wrap" | "saturate") {
-            let to = targs.last().ok_or("a conversion's type")?;
-            let from = self.operand_ty(&args[0]);
-            return Ok(Some(self.convert(vals[0], &from, to)?));
-        }
-        Ok(None)
+    ) -> Result<Handle<Expression>, String> {
+        let to = targs.last().ok_or("a conversion's type")?;
+        let from = self.operand_ty(&args[0]);
+        self.convert(vals[0], &from, to)
     }
 
     /// Calls function `f` of the program, with type arguments `targs`, lowered for the
@@ -182,27 +176,32 @@ impl FnLowering<'_, '_, '_> {
     }
 }
 
-/// WGSL's built-in for the number function `name`.
-fn math_function(name: &str) -> Option<MathFunction> {
-    Some(match name {
-        "sin" => MathFunction::Sin,
-        "cos" => MathFunction::Cos,
-        "tan" => MathFunction::Tan,
-        "asin" => MathFunction::Asin,
-        "acos" => MathFunction::Acos,
-        "atan" => MathFunction::Atan,
-        "atan2" => MathFunction::Atan2,
-        "sqrt" => MathFunction::Sqrt,
-        "powf" | "pow" => MathFunction::Pow,
-        "ln" => MathFunction::Log,
-        "log2" => MathFunction::Log2,
-        "exp" => MathFunction::Exp,
-        "abs" => MathFunction::Abs,
-        "floor" => MathFunction::Floor,
-        "ceil" => MathFunction::Ceil,
-        "max" => MathFunction::Max,
-        "min" => MathFunction::Min,
-        "clamp" => MathFunction::Clamp,
-        _ => return None,
+/// WGSL's built-in for float function `op`, if it has one.
+fn math_function(op: FloatOp) -> Option<MathFunction> {
+    Some(match op {
+        FloatOp::Sin => MathFunction::Sin,
+        FloatOp::Cos => MathFunction::Cos,
+        FloatOp::Tan => MathFunction::Tan,
+        FloatOp::Asin => MathFunction::Asin,
+        FloatOp::Acos => MathFunction::Acos,
+        FloatOp::Atan => MathFunction::Atan,
+        FloatOp::Atan2 => MathFunction::Atan2,
+        FloatOp::Sqrt => MathFunction::Sqrt,
+        FloatOp::Powf => MathFunction::Pow,
+        FloatOp::Ln => MathFunction::Log,
+        FloatOp::Log2 => MathFunction::Log2,
+        FloatOp::Exp => MathFunction::Exp,
+        FloatOp::Abs => MathFunction::Abs,
+        FloatOp::Floor => MathFunction::Floor,
+        FloatOp::Ceil => MathFunction::Ceil,
+        FloatOp::Max => MathFunction::Max,
+        FloatOp::Min => MathFunction::Min,
+        FloatOp::ToBits
+        | FloatOp::FromBits
+        | FloatOp::Nearest
+        | FloatOp::IsFinite
+        | FloatOp::IsNan
+        | FloatOp::Log10
+        | FloatOp::Trunc => return None,
     })
 }

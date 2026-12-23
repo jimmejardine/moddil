@@ -2,7 +2,7 @@
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
-use moddil_mir::{Operand, TrapClass};
+use moddil_mir::{BufOp, Operand, TrapClass};
 use moddil_rt::RtFn;
 use moddil_sema::Ty;
 use moddil_syntax::TextRange;
@@ -47,15 +47,18 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     /// capacity, from a borrow of it.
     pub(super) fn buf(
         &mut self,
-        name: &str,
+        op: BufOp,
         targs: &[Ty],
         args: &[Operand],
         d: &PlaceRef,
         range: TextRange,
     ) -> Result<(), String> {
         let flags = ir::MemFlagsData::trusted();
+        let name = op.name();
         let elem = targs.first().cloned().ok_or("a `Buf` without its type")?;
-        if matches!(elem, Ty::Dyn(..)) && !matches!(name, "len" | "as_slice" | "as_mut_slice") {
+        if matches!(elem, Ty::Dyn(..))
+            && !matches!(op, BufOp::Len | BufOp::AsSlice | BufOp::AsMutSlice)
+        {
             return Err(format!("`Buf<{elem}>::{name}`"));
         }
         let (stride, align) = if let Ty::Dyn(..) = elem {
@@ -73,9 +76,9 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         // Its words: the address, the length and the capacity (`int`s, kept as words).
         let w = self.wb();
         // The new `Buf` itself, for the two that make one.
-        if name == "with_capacity" || name == "from_array" {
+        if matches!(op, BufOp::WithCapacity | BufOp::FromArray) {
             let a = self.addr_of(d)?;
-            let (n, len, src) = if name == "with_capacity" {
+            let (n, len, src) = if op == BufOp::WithCapacity {
                 let n = self.value(&args[0])?;
                 let zero = self.b.ins().iconst(types::I64, 0);
                 let neg = self.b.ins().icmp(IntCC::SignedLessThan, n, zero);
@@ -106,7 +109,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         }
         // The buffer, given up, holds exactly its array's elements (`repeat_array`): they move
         // into the array, and its storage is freed.
-        if name == "into_array" {
+        if op == BufOp::IntoArray {
             let Ty::Array(_, k) = &d.ty else {
                 return Err("`into_array` into something that is not an array".to_string());
             };
@@ -133,10 +136,10 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let p = self.load_word(b, 0);
         let n = self.load_len(b, w);
         let cap = self.load_len(b, 2 * w);
-        let out = match name {
-            "len" => Val::Scalar(n),
-            "capacity" => Val::Scalar(cap),
-            "as_slice" | "as_mut_slice" => {
+        let out = match op {
+            BufOp::Len => Val::Scalar(n),
+            BufOp::Capacity => Val::Scalar(cap),
+            BufOp::AsSlice | BufOp::AsMutSlice => {
                 let wide = self.wide(p, n);
                 if let Ty::Dyn(..) = elem {
                     // A `[dyn Trait]`: its vtable too.
@@ -155,7 +158,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     Val::Mem(wide)
                 }
             }
-            "set_capacity" => {
+            BufOp::SetCapacity => {
                 let c = self.value(&args[1])?;
                 let small = self.b.ins().icmp(IntCC::SignedLessThan, c, n);
                 let c = self.b.ins().select(small, n, c);
@@ -170,10 +173,10 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 self.store_len(c, b, 2 * w);
                 Val::Unit
             }
-            "push" | "insert" => {
+            BufOp::Push | BufOp::Insert => {
                 let room = self.b.ins().icmp(IntCC::SignedLessThan, n, cap);
                 self.check(room, TrapClass::CapacityExceeded, range)?;
-                let (i, x) = if name == "push" {
+                let (i, x) = if op == BufOp::Push {
                     (n, &args[1])
                 } else {
                     let i = self.value(&args[1])?;
@@ -195,7 +198,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 self.store_len(n1, b, w);
                 Val::Unit
             }
-            "pop" => {
+            BufOp::Pop => {
                 // An `Option<T>`: `None`, or `Some` of the last element, moved out.
                 let l = self.layout(&d.ty)?;
                 let Shape::Enum { tag, variants } = &l.shape else {
@@ -222,7 +225,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 self.b.switch_to_block(join);
                 return Ok(());
             }
-            "remove" => {
+            BufOp::Remove => {
                 let i = self.value(&args[1])?;
                 let ok = self.b.ins().icmp(IntCC::UnsignedLessThan, i, n);
                 self.check(ok, TrapClass::IndexOutOfBounds, range)?;
@@ -239,7 +242,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 self.store_len(n1, b, w);
                 return Ok(());
             }
-            "swap" => {
+            BufOp::Swap => {
                 let i = self.value(&args[1])?;
                 let j = self.value(&args[2])?;
                 let ok = self.b.ins().icmp(IntCC::UnsignedLessThan, i, n);
@@ -256,7 +259,10 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 self.copy(y, tmp, stride);
                 Val::Unit
             }
-            _ => return Err(format!("`Buf::{name}`")),
+            // Made or given up above.
+            BufOp::WithCapacity | BufOp::FromArray | BufOp::IntoArray => {
+                return Err(format!("`Buf::{name}`"));
+            }
         };
         self.write(d, out)
     }

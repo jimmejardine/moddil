@@ -7,7 +7,9 @@ use cranelift_codegen::ir::{self, InstBuilder, types};
 use moddil_sema::Lang;
 use std::collections::{HashMap, HashSet};
 
-use moddil_mir::{BinOp, Operand, Place, Rvalue, Statement, Terminator, TrapClass};
+use moddil_mir::{
+    BinOp, FloatOp, Intrinsic, Operand, Place, Rvalue, SimdOp, Statement, Terminator, TrapClass,
+};
 use moddil_rt::RtFn;
 use moddil_sema::{Num, Ty};
 use moddil_syntax::TextRange;
@@ -50,31 +52,22 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         (n > 0 && n % per == 0).then_some((vt, n / per))
     }
 
-    /// A call to one of `Simd`'s or `Mask`'s built-in functions: its name, and the lane type
+    /// A call to one of `Simd`'s or `Mask`'s built-in functions: which, and the lane type
     /// of the `Simd` it works on (`bool` for a `Mask`'s own).
-    fn simd_call(&self, callee: &moddil_sema::Callee) -> Option<(&str, Ty)> {
+    fn simd_call(&self, callee: &moddil_sema::Callee) -> Option<(SimdOp, Ty)> {
         let moddil_sema::Callee::Fn { func, args } = callee else {
             return None;
         };
         let items = self.c.items;
-        let sig = &items.fns[*func as usize];
-        let moddil_sema::Container::Impl(k) = sig.container else {
+        let Some(Intrinsic::Simd(op)) = moddil_mir::intrinsic(items, *func) else {
             return None;
         };
-        let Ty::Adt(a, ..) = &items.impls[k as usize].self_ty else {
-            return None;
-        };
-        if !sig.intrinsic
-            || (items.lang(Lang::Simd) != Some(*a) && items.lang(Lang::Mask) != Some(*a))
-        {
-            return None;
-        }
         let args: Vec<Ty> = args
             .iter()
             .map(|t| self.c.concrete(t, self.targs))
             .collect();
         let (t, _) = lane_type(&args).ok()?;
-        Some((sig.name.as_str(), t))
+        Some((op, t))
     }
 
     /// The `Mask` locals whose lanes have one width: those a comparison of a `Simd` writes,
@@ -110,22 +103,26 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             else {
                 continue;
             };
-            let Some((name, t)) = self.simd_call(callee) else {
+            let Some((op, t)) = self.simd_call(callee) else {
                 continue;
             };
             let lane = clif_type(&t, self.ptr()).ok().flatten().map(|l| l.as_int());
-            match name {
-                "eq" | "ne" | "lt" | "le" | "gt" | "ge" if dest.projection.is_empty() => {
+            match op {
+                SimdOp::Eq | SimdOp::Ne | SimdOp::Lt | SimdOp::Le | SimdOp::Gt | SimdOp::Ge
+                    if dest.projection.is_empty() =>
+                {
                     see(&mut width, dest.local.index(), lane);
                 }
-                "blend" => {
+                SimdOp::Blend => {
                     if let Some(Operand::Copy(p) | Operand::Move(p)) = args.first()
                         && p.projection.is_empty()
                     {
                         see(&mut width, p.local.index(), lane);
                     }
                 }
-                "not" | "and" | "or" if t == Ty::Bool && dest.projection.is_empty() => {
+                SimdOp::MaskNot | SimdOp::MaskAnd | SimdOp::MaskOr
+                    if t == Ty::Bool && dest.projection.is_empty() =>
+                {
                     let mut group = vec![dest.local.index()];
                     for a in args {
                         if let Operand::Copy(p) | Operand::Move(p) = a
@@ -335,14 +332,15 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         self.binary(op, t, x, y)
     }
 
-    /// The scalar float function `name` of a float lane.
+    /// The scalar float function `op` of a float lane.
     fn float_lane(
         &mut self,
         n: Num,
-        name: &str,
+        op: FloatOp,
         x: ir::Value,
         y: ir::Value,
     ) -> Result<ir::Value, String> {
+        let name = op.name();
         let Some(k) = moddil_rt::FLOAT_FNS.iter().position(|f| *f == name) else {
             return Err(format!("the float function `{name}`"));
         };
@@ -367,7 +365,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         if let Ty::Num(n) = t
             && n.is_float()
         {
-            return self.float_lane(*n, if min { "min" } else { "max" }, x, y);
+            return self.float_lane(*n, if min { FloatOp::Min } else { FloatOp::Max }, x, y);
         }
         let less = self.binary(BinOp::Lt, t, x, y)?;
         Ok(if min {
@@ -381,7 +379,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     /// eight at a time.
     fn mask_words(
         &mut self,
-        name: &str,
+        op: SimdOp,
         n: usize,
         args: &[Operand],
         d: &PlaceRef,
@@ -401,29 +399,29 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         // A word whose every byte is 1.
         let ones = |t: ir::Type| (0x0101_0101_0101_0101u64 >> (64 - t.bits())) as i64;
         let a = self.simd_addr(&args[0])?;
-        let b = match name {
-            "and" | "or" => Some(self.simd_addr(&args[1])?),
+        let b = match op {
+            SimdOp::MaskAnd | SimdOp::MaskOr => Some(self.simd_addr(&args[1])?),
             _ => None,
         };
         let mut acc: Option<ir::Value> = None;
         let mut out = Vec::new();
         for (off, t) in words {
             let x = self.load_lane(t, a, off);
-            match name {
-                "mask_not" => {
+            match op {
+                SimdOp::MaskNot => {
                     let k = self.b.ins().iconst(t, ones(t));
                     out.push((off, self.b.ins().bxor(x, k)));
                 }
-                "and" | "or" => {
+                SimdOp::MaskAnd | SimdOp::MaskOr => {
                     let y = self.load_lane(t, b.expect("two masks"), off);
-                    let v = if name == "and" {
+                    let v = if op == SimdOp::MaskAnd {
                         self.b.ins().band(x, y)
                     } else {
                         self.b.ins().bor(x, y)
                     };
                     out.push((off, v));
                 }
-                "any" => {
+                SimdOp::MaskAny => {
                     let x = if t == types::I64 {
                         x
                     } else {
@@ -434,7 +432,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                         None => x,
                     });
                 }
-                "all" => {
+                SimdOp::MaskAll => {
                     let full = self.b.ins().icmp_imm_s(IntCC::Equal, x, ones(t));
                     acc = Some(match acc {
                         Some(s) => self.b.ins().band(s, full),
@@ -455,13 +453,13 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 }
             }
         }
-        match name {
-            "any" => {
+        match op {
+            SimdOp::MaskAny => {
                 let s = acc.expect("a lane");
                 let v = self.b.ins().icmp_imm_s(IntCC::NotEqual, s, 0);
                 self.write(d, Val::Scalar(v))
             }
-            "all" | "count" => self.write(d, Val::Scalar(acc.expect("a lane"))),
+            SimdOp::MaskAll | SimdOp::MaskCount => self.write(d, Val::Scalar(acc.expect("a lane"))),
             _ => {
                 let dst = self.addr_of(d)?;
                 for (off, v) in out {
@@ -475,8 +473,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     /// `Simd`'s and `Mask`'s built-in functions.
     pub(super) fn simd(
         &mut self,
-        name: &str,
-        mask: bool,
+        op: SimdOp,
         targs: &[Ty],
         args: &[Operand],
         d: &PlaceRef,
@@ -489,45 +486,40 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let lanes = |this: &mut Self, base: ir::Value| -> Vec<ir::Value> {
             (0..n).map(|i| this.load_lane(lt, base, at(i))).collect()
         };
-        // An operator's method is the lane-wise operation; a `Mask`'s `splat` and `!` are its
-        // own.
-        let name = match (name, mask) {
-            ("add", _) => "lane_add",
-            ("sub", _) => "lane_sub",
-            ("mul", _) => "lane_mul",
-            ("div", _) => "lane_div",
-            ("rem", _) => "lane_rem",
-            ("neg", _) => "lane_neg",
-            ("splat", true) => "mask_splat",
-            ("not", true) => "mask_not",
-            (name, _) => name,
-        };
-        if matches!(name, "mask_not" | "and" | "or" | "any" | "all" | "count") {
-            if self.mask_vectors(name, args, d)? {
+        if matches!(
+            op,
+            SimdOp::MaskNot
+                | SimdOp::MaskAnd
+                | SimdOp::MaskOr
+                | SimdOp::MaskAny
+                | SimdOp::MaskAll
+                | SimdOp::MaskCount
+        ) {
+            if self.mask_vectors(op, args, d)? {
                 return Ok(());
             }
-            return self.mask_words(name, n, args, d);
+            return self.mask_words(op, n, args, d);
         }
-        if self.simd_vector(name, &t, lt, n, args, d, range)? {
+        if self.simd_vector(op, &t, lt, n, args, d, range)? {
             return Ok(());
         }
-        match name {
-            "mask_splat" => {
+        match op {
+            SimdOp::MaskSplat => {
                 let x = self.value(&args[0])?;
                 let out = self.addr_of(d)?;
                 for i in 0..n {
                     self.store_lane(x, out, i as i32);
                 }
             }
-            "splat" => {
+            SimdOp::Splat => {
                 let x = self.value(&args[0])?;
                 let out = self.addr_of(d)?;
                 for i in 0..n {
                     self.store_lane(x, out, at(i));
                 }
             }
-            "from_slice" | "write_to" => {
-                let slice = if name == "from_slice" {
+            SimdOp::FromSlice | SimdOp::WriteTo => {
+                let slice = if op == SimdOp::FromSlice {
                     &args[0]
                 } else {
                     &args[1]
@@ -538,7 +530,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     .ins()
                     .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, len, n as i64);
                 self.check(ok, TrapClass::IndexOutOfBounds, range)?;
-                let (from, to) = if name == "from_slice" {
+                let (from, to) = if op == SimdOp::FromSlice {
                     (p, self.addr_of(d)?)
                 } else {
                     (self.simd_addr(&args[0])?, p)
@@ -548,24 +540,34 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     self.store_lane(x, to, at(i));
                 }
             }
-            "lane_add" | "lane_sub" | "lane_mul" | "lane_div" | "lane_rem" | "wrapping_add"
-            | "wrapping_sub" | "wrapping_mul" | "min" | "max" => {
+            SimdOp::Add
+            | SimdOp::Sub
+            | SimdOp::Mul
+            | SimdOp::Div
+            | SimdOp::Rem
+            | SimdOp::WrappingAdd
+            | SimdOp::WrappingSub
+            | SimdOp::WrappingMul
+            | SimdOp::Min
+            | SimdOp::Max => {
                 let (a, b) = (self.simd_addr(&args[0])?, self.simd_addr(&args[1])?);
                 let xs = lanes(self, a);
                 let ys = lanes(self, b);
                 let mut out = Vec::new();
                 for (x, y) in xs.into_iter().zip(ys) {
-                    out.push(match name {
-                        "min" | "max" => self.lane_minmax(&t, name == "min", x, y)?,
+                    out.push(match op {
+                        SimdOp::Min | SimdOp::Max => {
+                            self.lane_minmax(&t, op == SimdOp::Min, x, y)?
+                        }
                         _ => {
-                            let (op, wrapping) = match name {
-                                "lane_add" => (BinOp::Add, false),
-                                "lane_sub" => (BinOp::Sub, false),
-                                "lane_mul" => (BinOp::Mul, false),
-                                "lane_div" => (BinOp::Div, false),
-                                "lane_rem" => (BinOp::Rem, false),
-                                "wrapping_add" => (BinOp::Add, true),
-                                "wrapping_sub" => (BinOp::Sub, true),
+                            let (op, wrapping) = match op {
+                                SimdOp::Add => (BinOp::Add, false),
+                                SimdOp::Sub => (BinOp::Sub, false),
+                                SimdOp::Mul => (BinOp::Mul, false),
+                                SimdOp::Div => (BinOp::Div, false),
+                                SimdOp::Rem => (BinOp::Rem, false),
+                                SimdOp::WrappingAdd => (BinOp::Add, true),
+                                SimdOp::WrappingSub => (BinOp::Sub, true),
                                 _ => (BinOp::Mul, true),
                             };
                             self.lane_op(op, &t, x, y, wrapping, range)?
@@ -577,20 +579,34 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     self.store_lane(v, dst, at(i));
                 }
             }
-            "lane_neg" | "abs" | "sqrt" | "floor" | "ceil" | "trunc" => {
+            SimdOp::Neg
+            | SimdOp::Abs
+            | SimdOp::Sqrt
+            | SimdOp::Floor
+            | SimdOp::Ceil
+            | SimdOp::Trunc => {
                 let a = self.simd_addr(&args[0])?;
                 let xs = lanes(self, a);
                 let mut out = Vec::new();
                 for x in xs {
-                    out.push(match (&t, name) {
-                        (Ty::Num(k), "lane_neg") if k.is_float() => self.b.ins().fneg(x),
-                        (Ty::Num(k), _) if k.is_float() => self.float_lane(*k, name, x, x)?,
-                        (_, "lane_neg" | "abs") => {
+                    out.push(match (&t, op) {
+                        (Ty::Num(k), SimdOp::Neg) if k.is_float() => self.b.ins().fneg(x),
+                        (Ty::Num(k), _) if k.is_float() => {
+                            let of = match op {
+                                SimdOp::Abs => FloatOp::Abs,
+                                SimdOp::Sqrt => FloatOp::Sqrt,
+                                SimdOp::Floor => FloatOp::Floor,
+                                SimdOp::Ceil => FloatOp::Ceil,
+                                _ => FloatOp::Trunc,
+                            };
+                            self.float_lane(*k, of, x, x)?
+                        }
+                        (_, SimdOp::Neg | SimdOp::Abs) => {
                             let neg = self.b.ins().ineg(x);
                             if signed(&t) {
                                 let min = self.min(&t)?;
                                 let ok = self.b.ins().icmp(IntCC::NotEqual, x, min);
-                                if name == "lane_neg" {
+                                if op == SimdOp::Neg {
                                     self.check(ok, TrapClass::Overflow, range)?;
                                     neg
                                 } else {
@@ -601,7 +617,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                                     self.check(fine, TrapClass::Overflow, range)?;
                                     self.b.ins().select(below, neg, x)
                                 }
-                            } else if name == "lane_neg" {
+                            } else if op == SimdOp::Neg {
                                 // An unsigned lane's negation overflows unless it is zero.
                                 let ok = self.b.ins().icmp_imm_s(IntCC::Equal, x, 0);
                                 self.check(ok, TrapClass::Overflow, range)?;
@@ -618,13 +634,13 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     self.store_lane(v, dst, at(i));
                 }
             }
-            "eq" | "ne" | "lt" | "le" | "gt" | "ge" => {
-                let op = match name {
-                    "eq" => BinOp::Eq,
-                    "ne" => BinOp::Ne,
-                    "lt" => BinOp::Lt,
-                    "le" => BinOp::Le,
-                    "gt" => BinOp::Gt,
+            SimdOp::Eq | SimdOp::Ne | SimdOp::Lt | SimdOp::Le | SimdOp::Gt | SimdOp::Ge => {
+                let op = match op {
+                    SimdOp::Eq => BinOp::Eq,
+                    SimdOp::Ne => BinOp::Ne,
+                    SimdOp::Lt => BinOp::Lt,
+                    SimdOp::Le => BinOp::Le,
+                    SimdOp::Gt => BinOp::Gt,
                     _ => BinOp::Ge,
                 };
                 let (a, b) = (self.simd_addr(&args[0])?, self.simd_addr(&args[1])?);
@@ -636,8 +652,13 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     self.store_lane(c, dst, i as i32);
                 }
             }
-            "sum" | "product" | "min_lane" | "max_lane" | "and_lanes" | "or_lanes"
-            | "xor_lanes" => {
+            SimdOp::Sum
+            | SimdOp::Product
+            | SimdOp::MinLane
+            | SimdOp::MaxLane
+            | SimdOp::AndLanes
+            | SimdOp::OrLanes
+            | SimdOp::XorLanes => {
                 let a = self.simd_addr(&args[0])?;
                 let mut xs = lanes(self, a);
                 // The fixed tree order (`simd.reduce.1`).
@@ -646,13 +667,13 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     let mut next = Vec::with_capacity(h + 1);
                     for i in 0..h {
                         let (x, y) = (xs[i], xs[i + h]);
-                        next.push(match name {
-                            "sum" => self.lane_op(BinOp::Add, &t, x, y, false, range)?,
-                            "product" => self.lane_op(BinOp::Mul, &t, x, y, false, range)?,
-                            "min_lane" => self.lane_minmax(&t, true, x, y)?,
-                            "max_lane" => self.lane_minmax(&t, false, x, y)?,
-                            "and_lanes" => self.b.ins().band(x, y),
-                            "or_lanes" => self.b.ins().bor(x, y),
+                        next.push(match op {
+                            SimdOp::Sum => self.lane_op(BinOp::Add, &t, x, y, false, range)?,
+                            SimdOp::Product => self.lane_op(BinOp::Mul, &t, x, y, false, range)?,
+                            SimdOp::MinLane => self.lane_minmax(&t, true, x, y)?,
+                            SimdOp::MaxLane => self.lane_minmax(&t, false, x, y)?,
+                            SimdOp::AndLanes => self.b.ins().band(x, y),
+                            SimdOp::OrLanes => self.b.ins().bor(x, y),
                             _ => self.b.ins().bxor(x, y),
                         });
                     }
@@ -663,7 +684,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 }
                 self.write(d, Val::Scalar(xs[0]))?;
             }
-            "reverse" => {
+            SimdOp::Reverse => {
                 let a = self.simd_addr(&args[0])?;
                 let xs = lanes(self, a);
                 let dst = self.addr_of(d)?;
@@ -671,7 +692,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     self.store_lane(x, dst, at(i));
                 }
             }
-            "rotate_left" | "rotate_right" => {
+            SimdOp::RotateLeft | SimdOp::RotateRight => {
                 let a = self.simd_addr(&args[0])?;
                 let k = self.value(&args[1])?;
                 let len = self.b.ins().iconst(types::I64, n as i64);
@@ -680,7 +701,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let neg = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, r, 0);
                 let up = self.b.ins().iadd(r, len);
                 let r = self.b.ins().select(neg, up, r);
-                let r = if name == "rotate_left" {
+                let r = if op == SimdOp::RotateLeft {
                     r
                 } else {
                     let back = self.b.ins().isub(len, r);
@@ -697,11 +718,11 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     self.store_lane(x, dst, at(i));
                 }
             }
-            "interleave" | "deinterleave" => {
+            SimdOp::Interleave | SimdOp::Deinterleave => {
                 let (a, b) = (self.simd_addr(&args[0])?, self.simd_addr(&args[1])?);
                 let xs = lanes(self, a);
                 let ys = lanes(self, b);
-                let all: Vec<ir::Value> = if name == "interleave" {
+                let all: Vec<ir::Value> = if op == SimdOp::Interleave {
                     xs.into_iter().zip(ys).flat_map(|(x, y)| [x, y]).collect()
                 } else {
                     let both: Vec<ir::Value> = xs.into_iter().chain(ys).collect();
@@ -715,7 +736,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     self.store_lane(x, dst, at(i));
                 }
             }
-            "blend" => {
+            SimdOp::Blend => {
                 let m = self.simd_addr(&args[0])?;
                 let (a, b) = (self.simd_addr(&args[1])?, self.simd_addr(&args[2])?);
                 let xs = lanes(self, a);
@@ -727,7 +748,13 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     self.store_lane(v, dst, at(i));
                 }
             }
-            other => return Err(format!("no built-in `{other}` for `Simd`")),
+            // A `Mask`'s, on its lanes' bytes.
+            SimdOp::MaskNot
+            | SimdOp::MaskAnd
+            | SimdOp::MaskOr
+            | SimdOp::MaskAny
+            | SimdOp::MaskAll
+            | SimdOp::MaskCount => return self.mask_words(op, n, args, d),
         }
         Ok(())
     }

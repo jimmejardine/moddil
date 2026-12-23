@@ -24,7 +24,7 @@ pub(crate) enum CallPlan {
     /// A function's body.
     Fn(Target, Vec<Value>),
     /// One of the prelude's built-in functions.
-    Intrinsic(u32, Vec<Value>, Vec<Ty>),
+    Intrinsic(moddil_mir::Intrinsic, Vec<Value>, Vec<Ty>),
     /// The built-in `Clone` of a borrow or tuple: this copy is the result.
     Copy(Value),
     /// A C function by its address, through a `fn` value (`type.fnptr.1`): its parameters'
@@ -180,7 +180,8 @@ pub(crate) fn plan(
     }
     match dispatch.target(&callee, stack.type_args()) {
         Some((f, type_args)) if dispatch.items().fns[f as usize].intrinsic => {
-            CallPlan::Intrinsic(f, values, type_args)
+            let which = moddil_mir::intrinsic(dispatch.items(), f).expect("a built-in function");
+            CallPlan::Intrinsic(which, values, type_args)
         }
         Some(target) => CallPlan::Fn(target, values),
         // Only `Clone` is built in with a method; any other method found nowhere is a bug, not

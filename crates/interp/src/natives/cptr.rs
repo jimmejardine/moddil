@@ -7,42 +7,54 @@
 
 #![allow(unsafe_code)]
 
-use moddil_mir::TrapClass;
-use moddil_sema::{Num, Ty};
+use moddil_mir::{FfiOp, PtrOp, TrapClass};
+use moddil_sema::{Lang, Num, Ty};
 
-use super::Natives;
+use super::{Natives, pointer};
 use crate::cmem::size_align;
 use crate::stack::Stack;
 use crate::value::Value;
 
 impl Natives<'_> {
-    /// Runs `core::ptr` or `core::ffi` function `name` of module `module`, if it is one this
-    /// file runs.
-    pub(super) fn c_native(
+    /// The bytes from one value of type `t` to the next, in C's memory.
+    fn stride(&self, t: &Ty) -> Result<u64, TrapClass> {
+        size_align(self.items, t)
+            .map(|(s, a)| (s.div_ceil(a) * a) as u64)
+            .map_err(|_| TrapClass::Unimplemented)
+    }
+
+    /// Runs `core::ptr`'s function `op`, but `drop_in_place`, which the machine runs.
+    pub(super) fn ptr(
         &self,
-        module: u32,
-        name: &str,
+        op: PtrOp,
         args: &[Value],
         type_args: &[Ty],
         stack: &mut Stack<'_>,
-    ) -> Option<Result<Value, TrapClass>> {
-        let module = self.items.core_module(module);
-        let (ptr, ffi) = (module == Some("ptr"), module == Some("ffi"));
+    ) -> Result<Value, TrapClass> {
         let elem = || type_args.first().cloned().unwrap_or(Ty::Unit);
-        let stride = |t: &Ty| {
-            size_align(self.items, t)
-                .map(|(s, a)| (s.div_ceil(a) * a) as u64)
-                .map_err(|_| TrapClass::Unimplemented)
-        };
-        Some(match name {
-            "null" | "null_mut" if ptr => Ok(Value::Foreign(0)),
-            "is_null" if ptr => Ok(Value::Bool(matches!(args[0], Value::Foreign(0)))),
-            "addr_eq" if ptr => Ok(Value::Bool(match (&args[0], &args[1]) {
+        let stride = |t: &Ty| self.stride(t);
+        match op {
+            PtrOp::DropInPlace => unreachable!("the machine runs `drop_in_place`"),
+            // The same pointer, to change through (`core.ptr.1`).
+            PtrOp::CastMut => Ok(match &args[0] {
+                Value::Ref(p, _) => Value::Ref(p.clone(), true),
+                other => unreachable!("a pointer: {other:?}"),
+            }),
+            // The value moved out, the place left empty (`core.ptr.1`).
+            PtrOp::Read => {
+                let p = pointer(&args[0]);
+                let v = stack.load(&p);
+                stack.store(&p, Value::Empty);
+                Ok(v)
+            }
+            PtrOp::Null | PtrOp::NullMut => Ok(Value::Foreign(0)),
+            PtrOp::IsNull => Ok(Value::Bool(matches!(args[0], Value::Foreign(0)))),
+            PtrOp::AddrEq => Ok(Value::Bool(match (&args[0], &args[1]) {
                 (Value::Ref(a, _), Value::Ref(b, _)) => a == b,
                 (a, b) => a == b,
             })),
-            "cast" | "cast_mut_to" if ptr => Ok(args[0].clone()),
-            "add" | "add_mut" if ptr => {
+            PtrOp::Cast | PtrOp::CastMutTo => Ok(args[0].clone()),
+            PtrOp::Add | PtrOp::AddMut => {
                 let n = args[1].as_int();
                 match &args[0] {
                     Value::Foreign(a) => stride(&elem())
@@ -66,7 +78,45 @@ impl Natives<'_> {
                     _ => Err(TrapClass::Unimplemented),
                 }
             }
-            "c_len" if ffi => match &args[0] {
+        }
+    }
+
+    /// Runs `core::ffi`'s function `op`.
+    pub(super) fn ffi(
+        &self,
+        op: FfiOp,
+        args: &[Value],
+        type_args: &[Ty],
+        stack: &mut Stack<'_>,
+    ) -> Result<Value, TrapClass> {
+        let elem = || type_args.first().cloned().unwrap_or(Ty::Unit);
+        let stride = |t: &Ty| self.stride(t);
+        match op {
+            // A box's value, kept on the heap behind a raw pointer, and taken back
+            // (`ffi.core.1`).
+            FfiOp::IntoRaw => Ok(match &args[0] {
+                Value::Adt { adt, fields, .. } if *adt == self.prelude_adt(Lang::Box) => {
+                    match &fields[..] {
+                        [Value::Buf(_, xs)] if xs.len() == 1 => stack.alloc(xs[0].clone()),
+                        other => unreachable!("a box's buffer: {other:?}"),
+                    }
+                }
+                other => unreachable!("a box: {other:?}"),
+            }),
+            FfiOp::FromRaw => {
+                let v = stack.free(&pointer(&args[0]));
+                Ok(Value::Adt {
+                    adt: self.prelude_adt(Lang::Box),
+                    variant: 0,
+                    fields: vec![Value::Buf(crate::value::Cap::new(1), vec![v])],
+                })
+            }
+            // Its memory freed, the value there dropped or moved out already.
+            FfiOp::FreeRaw => {
+                stack.free(&pointer(&args[0]));
+                Ok(Value::Unit)
+            }
+            FfiOp::CLen => match &args[0] {
                 // SAFETY: as the function's caller promises, a NUL-terminated string.
                 Value::Foreign(a) => Ok(Value::Int(unsafe { strlen(*a as *const u8) } as i64)),
                 Value::Ref(p, _) => {
@@ -91,29 +141,26 @@ impl Natives<'_> {
                 }
                 _ => Err(TrapClass::Unimplemented),
             },
-            "slice" | "slice_mut" | "text" if ffi => {
+            FfiOp::Slice | FfiOp::SliceMut | FfiOp::Text => {
                 let n = args[1].as_int();
-                let t = if name == "text" {
+                let t = if op == FfiOp::Text {
                     Ty::Num(Num::U8)
                 } else {
                     elem()
                 };
                 match &args[0] {
                     // A copy of C's values, kept; C's memory is not changed through it.
-                    Value::Foreign(a) if name != "slice_mut" => {
-                        let s = match stride(&t) {
-                            Ok(s) => s,
-                            Err(e) => return Some(Err(e)),
-                        };
+                    Value::Foreign(a) if op != FfiOp::SliceMut => {
+                        let s = stride(&t)?;
                         let mut xs = Vec::with_capacity(n.max(0) as usize);
                         for k in 0..n.max(0) as u64 {
                             // SAFETY: as the function's caller promises, `n` values at `a`.
                             match unsafe { stack.cmem().load(self.items, a + k * s, &t) } {
                                 Ok(v) => xs.push(v),
-                                Err(_) => return Some(Err(TrapClass::Unimplemented)),
+                                Err(_) => return Err(TrapClass::Unimplemented),
                             }
                         }
-                        if name == "text" {
+                        if op == FfiOp::Text {
                             let bytes: Vec<u8> = xs
                                 .iter()
                                 .map(|v| match v {
@@ -133,19 +180,19 @@ impl Natives<'_> {
                         }
                     }
                     // Part of a Moddil array.
-                    Value::Ref(p, _) if name != "text" => match p.path.split_last() {
+                    Value::Ref(p, _) if op != FfiOp::Text => match p.path.split_last() {
                         Some((&last, rest)) => {
                             let mut q = p.clone();
                             q.path = rest.to_vec();
                             q.span = Some((last, n.max(0) as u32));
-                            Ok(Value::Ref(q, name == "slice_mut"))
+                            Ok(Value::Ref(q, op == FfiOp::SliceMut))
                         }
                         None => Err(TrapClass::Unimplemented),
                     },
                     _ => Err(TrapClass::Unimplemented),
                 }
             }
-            "ptr_of" | "text_ptr" if ffi => {
+            FfiOp::PtrOf | FfiOp::TextPtr => {
                 // A copy in C's memory, kept for the run, which C reads.
                 let (t, values) = match stack.deref(&args[0]) {
                     Value::Str(s) => (
@@ -156,12 +203,9 @@ impl Natives<'_> {
                             .collect::<Vec<_>>(),
                     ),
                     Value::Array(xs) | Value::Buf(_, xs) => (elem(), xs),
-                    _ => return Some(Err(TrapClass::Unimplemented)),
+                    _ => return Err(TrapClass::Unimplemented),
                 };
-                let s = match stride(&t) {
-                    Ok(s) => s as usize,
-                    Err(e) => return Some(Err(e)),
-                };
+                let s = stride(&t)? as usize;
                 let mut bytes = vec![0u8; (s * values.len()).max(8)];
                 for (k, v) in values.iter().enumerate() {
                     if stack
@@ -169,13 +213,12 @@ impl Natives<'_> {
                         .write(self.items, &mut bytes, k * s, &t, v)
                         .is_err()
                     {
-                        return Some(Err(TrapClass::Unimplemented));
+                        return Err(TrapClass::Unimplemented);
                     }
                 }
                 Ok(Value::Foreign(stack.cmem().keep(&bytes)))
             }
-            _ => return None,
-        })
+        }
     }
 }
 

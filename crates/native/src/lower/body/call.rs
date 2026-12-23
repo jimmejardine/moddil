@@ -107,7 +107,8 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     return Ok(());
                 }
                 if self.c.items.fns[*func as usize].intrinsic {
-                    self.intrinsic(*func, &cargs, args, &d, range, &catch)?;
+                    let which = self.c.intrinsic_of(*func)?;
+                    self.intrinsic(which, &cargs, args, &d, range, &catch)?;
                     self.set_init(dest);
                     let b = self.block(target.index())?;
                     self.b.ins().jump(b, &[]);
@@ -263,7 +264,8 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                         })
                         .collect();
                     if self.c.items.fns[f as usize].intrinsic {
-                        self.intrinsic(f, &parent, &args, &d, range, &catch)?;
+                        let which = self.c.intrinsic_of(f)?;
+                        self.intrinsic(which, &parent, &args, &d, range, &catch)?;
                         self.set_init(dest);
                         let b = self.block(target.index())?;
                         self.b.ins().jump(b, &[]);
@@ -289,7 +291,8 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                         return Ok(());
                     };
                     if self.c.items.fns[f as usize].intrinsic {
-                        self.intrinsic(f, &parent, args, &d, range, &catch)?;
+                        let which = self.c.intrinsic_of(f)?;
+                        self.intrinsic(which, &parent, args, &d, range, &catch)?;
                         self.set_init(dest);
                         let b = self.block(target.index())?;
                         self.b.ins().jump(b, &[]);

@@ -18,6 +18,7 @@ use moddil_syntax::TextRange;
 
 mod build;
 mod convert;
+mod intrinsic;
 mod linear;
 mod ownership;
 mod pretty;
@@ -29,6 +30,10 @@ mod validate;
 
 pub use build::{mir, mir_for, mir_of_sound_body};
 pub use convert::{convert, exp_text, fixed_text, float_bits, num_code, num_text};
+pub use intrinsic::{
+    AtomicOp, BufOp, Builtin, CharOp, ConvertOp, FfiOp, FloatOp, Handle, IntOp, Intrinsic, LogOp,
+    MemOp, PackedOp, Prim, PtrOp, SimdOp, SliceOp, StrOp, TextOp, TileOp, builtin, intrinsic,
+};
 pub use moddil_rt::half;
 pub use moddil_rt::num::{float_f32, float_f64};
 pub use ownership::{borrowck, diagnostics, has_errors};

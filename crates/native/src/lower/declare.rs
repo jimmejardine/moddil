@@ -30,6 +30,16 @@ impl<M: Target> Compiler<'_, M> {
         Ok(out)
     }
 
+    /// Which built-in function `f` is.
+    pub(super) fn intrinsic_of(&self, f: u32) -> Result<moddil_mir::Intrinsic, String> {
+        moddil_mir::intrinsic(self.items, f).ok_or_else(|| {
+            format!(
+                "the built-in function `{}`",
+                self.items.fns[f as usize].name
+            )
+        })
+    }
+
     pub(super) fn declare_item(
         &mut self,
         name: &str,

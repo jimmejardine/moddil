@@ -97,10 +97,16 @@ validated.
   `fail` is a second exit edge on calls.
 - **Checks:** overflow, bounds, refinements, `?!` and contracts are `Assert` statements with a trap
   class and a source span.
-- **The runtime's operations** ([`src/runtime_op.rs`](src/runtime_op.rs)): `runtime_op` says
-  which operation a built-in function of the prelude stands for (`RuntimeOp`: the `os` and `gpu`
-  modules', the allocators', a `catch` arm's, the scheduler's), so the interpreter, which does them itself,
-  and the back ends, which call `moddil-rt` for them, match on the same names.
+- **The built-in functions** ([`src/intrinsic.rs`](src/intrinsic.rs)): `intrinsic(items, f)`
+  says which one an `#[intrinsic]` function of the prelude or of `core` is (`Intrinsic`), found
+  once from its module, the type it is a method of and its name; every runner matches on the
+  enum, and one that does not do an intrinsic says so in its match. Each of the prelude's is
+  one (a test). `Intrinsic::Runtime` holds the runtime's operations
+  ([`src/runtime_op.rs`](src/runtime_op.rs): the `os` and `gpu` modules', the allocators', a
+  `catch` arm's, the scheduler's), which the interpreter does itself and the back ends call
+  `moddil-rt` for. `builtin(items, f)` names the functions that have a body which a runner may
+  do itself (`Builtin`: the `atomic` module's as atomic instructions, `Tile`'s and a number's
+  `to` in a kernel).
 
 It is the single input to every backend: the MIR interpreter now; Cranelift, LLVM, the own WASM
 emitter and GPU backends later ([`specs/compiler.md`: Backends](../../specs/compiler.md#backends)).

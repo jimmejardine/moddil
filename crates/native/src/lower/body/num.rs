@@ -3,7 +3,7 @@
 
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{self, InstBuilder, types};
-use moddil_mir::{BinOp, Operand, Rvalue, UnOp};
+use moddil_mir::{BinOp, ConvertOp, FloatOp, IntOp, Operand, Rvalue, UnOp};
 use moddil_rt::RtFn;
 use moddil_sema::{Num, Ty};
 
@@ -439,12 +439,13 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     /// A number converted (`num.convert.1`), by `moddil_mir::convert` in the host.
     pub(super) fn convert(
         &mut self,
-        name: &str,
+        op: ConvertOp,
         targs: &[Ty],
         args: &[Operand],
         d: &PlaceRef,
     ) -> Result<Val, String> {
         let flags = ir::MemFlagsData::trusted();
+        let name = op.name();
         let from = self.operand_ty(&args[0])?;
         let to = targs.last().cloned().ok_or("the type converted to")?;
         let (Some(fc), Some(tc)) = (self.num_code(&from), self.num_code(&to)) else {
@@ -469,7 +470,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let lo = self.b.ins().load(types::I64, flags, out, 0);
         let hi = self.b.ins().load(types::I64, flags, out, 8);
         let v = self.number_of_words(lo, hi, &to)?;
-        Ok(if name != "checked_to" {
+        Ok(if op != ConvertOp::CheckedTo {
             Val::Scalar(v)
         } else {
             // An `Option`: `Some` of it, or `None`.
@@ -500,18 +501,39 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     /// nearest an `f64` (`__nearest`); its other functions are the prelude's, on `f64`s.
     pub(super) fn half_intrinsic(
         &mut self,
-        ty: &Ty,
-        name: &str,
+        n: Num,
+        op: FloatOp,
         args: &[Operand],
     ) -> Result<Val, String> {
         let x = self.value(&args[0])?;
-        Ok(match name {
-            "to_bits" | "from_bits" => Val::Scalar(x),
-            "__nearest" => {
-                let code = half_code(ty).expect("a 16-bit float");
+        Ok(match op {
+            FloatOp::ToBits | FloatOp::FromBits => Val::Scalar(x),
+            FloatOp::Nearest => {
+                let code = half_code(&Ty::Num(n)).expect("a 16-bit float");
                 Val::Scalar(self.half_from_f64(code, x))
             }
-            _ => return unsupported(name),
+            // Its other functions are the prelude's, on `f64`s.
+            FloatOp::Abs
+            | FloatOp::Acos
+            | FloatOp::Asin
+            | FloatOp::Atan
+            | FloatOp::Atan2
+            | FloatOp::Ceil
+            | FloatOp::Cos
+            | FloatOp::Exp
+            | FloatOp::Floor
+            | FloatOp::IsFinite
+            | FloatOp::IsNan
+            | FloatOp::Ln
+            | FloatOp::Log10
+            | FloatOp::Log2
+            | FloatOp::Max
+            | FloatOp::Min
+            | FloatOp::Powf
+            | FloatOp::Sin
+            | FloatOp::Sqrt
+            | FloatOp::Tan
+            | FloatOp::Trunc => return unsupported(op.name()),
         })
     }
 
@@ -519,30 +541,30 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     pub(super) fn float_intrinsic(
         &mut self,
         n: Num,
-        name: &str,
+        op: FloatOp,
         args: &[Operand],
     ) -> Result<Val, String> {
         let x = self.value(&args[0])?;
-        Ok(match name {
-            "is_nan" => Val::Scalar(self.b.ins().fcmp(FloatCC::Unordered, x, x)),
+        Ok(match op {
+            FloatOp::IsNan => Val::Scalar(self.b.ins().fcmp(FloatCC::Unordered, x, x)),
             // Exact, or correctly rounded, so the instruction gives the bits libm's does
             // (`num.float.fn.1`).
-            "floor" => Val::Scalar(self.b.ins().floor(x)),
-            "ceil" => Val::Scalar(self.b.ins().ceil(x)),
-            "trunc" => Val::Scalar(self.b.ins().trunc(x)),
-            "abs" => Val::Scalar(self.b.ins().fabs(x)),
-            "sqrt" => Val::Scalar(self.b.ins().sqrt(x)),
+            FloatOp::Floor => Val::Scalar(self.b.ins().floor(x)),
+            FloatOp::Ceil => Val::Scalar(self.b.ins().ceil(x)),
+            FloatOp::Trunc => Val::Scalar(self.b.ins().trunc(x)),
+            FloatOp::Abs => Val::Scalar(self.b.ins().fabs(x)),
+            FloatOp::Sqrt => Val::Scalar(self.b.ins().sqrt(x)),
             // The bits, either way (`num.float.bits.1`).
-            "to_bits" | "from_bits" => {
-                let to = match (n, name) {
-                    (Num::F32, "to_bits") => types::I32,
-                    (_, "to_bits") => types::I64,
+            FloatOp::ToBits | FloatOp::FromBits => {
+                let to = match (n, op) {
+                    (Num::F32, FloatOp::ToBits) => types::I32,
+                    (_, FloatOp::ToBits) => types::I64,
                     (Num::F32, _) => types::F32,
                     _ => types::F64,
                 };
                 Val::Scalar(self.b.ins().bitcast(to, ir::MemFlagsData::new(), x))
             }
-            "is_finite" => {
+            FloatOp::IsFinite => {
                 let a = self.b.ins().fabs(x);
                 let inf = if n == Num::F32 {
                     self.b.ins().f32const(f32::INFINITY)
@@ -551,7 +573,24 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 };
                 Val::Scalar(self.b.ins().fcmp(FloatCC::LessThan, a, inf))
             }
-            _ => {
+            // A 16-bit float's.
+            FloatOp::Nearest => return unsupported(op.name()),
+            // The runtime's, by its number in the runtime's table.
+            FloatOp::Acos
+            | FloatOp::Asin
+            | FloatOp::Atan
+            | FloatOp::Atan2
+            | FloatOp::Cos
+            | FloatOp::Exp
+            | FloatOp::Ln
+            | FloatOp::Log10
+            | FloatOp::Log2
+            | FloatOp::Max
+            | FloatOp::Min
+            | FloatOp::Powf
+            | FloatOp::Sin
+            | FloatOp::Tan => {
+                let name = op.name();
                 let Some(k) = moddil_rt::FLOAT_FNS.iter().position(|f| *f == name) else {
                     return unsupported(name);
                 };
@@ -571,14 +610,13 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     }
 
     /// A built-in of `int`: rotation.
-    pub(super) fn int_intrinsic(&mut self, name: &str, args: &[Operand]) -> Result<Val, String> {
-        Ok(match name {
-            "rotate_left" => {
+    pub(super) fn int_intrinsic(&mut self, op: IntOp, args: &[Operand]) -> Result<Val, String> {
+        Ok(match op {
+            IntOp::RotateLeft => {
                 let (x, y) = (self.value(&args[0])?, self.value(&args[1])?);
                 let k = self.b.ins().band_imm_s(y, 63);
                 Val::Scalar(self.b.ins().rotl(x, k))
             }
-            _ => return unsupported(name),
         })
     }
 }

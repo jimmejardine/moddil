@@ -2,9 +2,9 @@
 //! by the [`Scheduler`](crate::sched::Scheduler); suspending and resuming tasks; and unwinding
 //! one that is cancelled or traps in an isolated scope (`task.cancel.1`, `task.isolate.1`).
 
-use moddil_mir::{GpuOp, OsOp, RuntimeOp, TaskOp, TrapClass};
+use moddil_mir::{GpuOp, Handle, Intrinsic, OsOp, RuntimeOp, TaskOp, TrapClass};
 use moddil_sema::Lang;
-use moddil_sema::{Container, Item, Ty};
+use moddil_sema::{Item, Ty};
 use moddil_syntax::TextRange;
 
 use super::Machine;
@@ -85,33 +85,28 @@ impl Machine<'_> {
 
     /// A destructor the scheduler runs: of a `Task` (given up without a `join`), a `Sender` or
     /// a `Receiver`.
-    pub(super) fn native_drop(&mut self, f: u32, type_args: &[Ty], v: &Value) {
-        let items = self.dispatch.items();
-        let sig = &items.fns[f as usize];
-        let Container::Impl(k) = sig.container else {
-            return;
-        };
-        let Ty::Adt(a, ..) = &items.impls[k as usize].self_ty else {
+    pub(super) fn native_drop(&mut self, which: Intrinsic, type_args: &[Ty], v: &Value) {
+        let Intrinsic::DropHandle(handle) = which else {
             return;
         };
         let id = id_of(v);
-        let is = |key: Lang| items.lang(key) == Some(*a);
-        let (task, sender, receiver) = (is(Lang::Task), is(Lang::Sender), is(Lang::Receiver));
-        if task {
+        match handle {
             // The interpreter drops values itself, so the scheduler gives none back.
-            self.sched.detach(id);
-        } else if sender {
-            self.sched.drop_sender(id);
-        } else if receiver {
+            Handle::Task => {
+                self.sched.detach(id);
+            }
+            Handle::Sender => self.sched.drop_sender(id),
             // What the channel holds is dropped, its destructors first (`task.channel.2`).
-            let left = self.sched.drop_receiver(id);
-            if let Some(t) = type_args.first() {
-                let t = self.concrete(t);
-                let calls: Vec<_> = left
-                    .into_iter()
-                    .flat_map(|x| self.dispatch.drop_glue(x, &t, true))
-                    .collect();
-                self.stack.drops_first(calls);
+            Handle::Receiver => {
+                let left = self.sched.drop_receiver(id);
+                if let Some(t) = type_args.first() {
+                    let t = self.concrete(t);
+                    let calls: Vec<_> = left
+                        .into_iter()
+                        .flat_map(|x| self.dispatch.drop_glue(x, &t, true))
+                        .collect();
+                    self.stack.drops_first(calls);
+                }
             }
         }
     }

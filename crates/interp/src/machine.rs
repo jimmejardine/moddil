@@ -2,8 +2,8 @@
 //! stack for memory, the dispatcher for types and calls, and the natives for built-in functions.
 
 use moddil_mir::{
-    AggregateKind, Body, CatchOp, Local, Place, Projection, Rvalue, Statement, Terminator,
-    TrapClass,
+    AggregateKind, Body, CatchOp, Intrinsic, Local, MemOp, Place, Projection, PtrOp, Rvalue,
+    Statement, Terminator, TrapClass,
 };
 use moddil_sema::Lang;
 use moddil_sema::{Callee, ConstValue, Db, Item, Owner, Program, Ty};
@@ -431,8 +431,8 @@ impl<'a> Machine<'a> {
             PendingDrop::None => {}
             PendingDrop::Finished => return None,
             PendingDrop::Call((f, type_args, v)) => {
-                if self.dispatch.items().fns[f as usize].intrinsic {
-                    self.native_drop(f, &type_args, &v);
+                if let Some(which) = moddil_mir::intrinsic(self.dispatch.items(), f) {
+                    self.native_drop(which, &type_args, &v);
                     return None;
                 }
                 if self.stack.depth() >= MAX_DEPTH {
@@ -736,9 +736,9 @@ impl<'a> Machine<'a> {
                 self.stack.push(Frame::new(code, values, type_args, ret));
                 return None;
             }
-            CallPlan::Intrinsic(f, values, type_args) => {
+            CallPlan::Intrinsic(which, values, type_args) => {
                 // Compile-time code's error (`comptime.error.1`): a trap that says where.
-                if self.natives.is_compile_error(f) {
+                if which == Intrinsic::Mem(MemOp::CompileError) {
                     let mut t = self.trap(TrapClass::Unreachable, Some(range), Vec::new());
                     t.reason = match self.stack.deref(&values[0]) {
                         Value::Str(s) => Some(s.to_string()),
@@ -747,12 +747,12 @@ impl<'a> Machine<'a> {
                     t.at = Some((values[1].as_int(), values[2].as_int()));
                     return Some(Stop::Trap(t));
                 }
-                if let Some(op) = self.task_native(f) {
+                if let Intrinsic::Runtime(op) = which {
                     return self.task_call(op, &[], &values, ret, range);
                 }
                 // A value dropped where it is (`core.ptr.1`): its destructors run, then the
                 // call returns.
-                if self.natives.is_drop_in_place(f) {
+                if which == Intrinsic::Ptr(PtrOp::DropInPlace) {
                     let Value::Ref(p, _) = &values[0] else {
                         unreachable!("a pointer")
                     };
@@ -767,8 +767,11 @@ impl<'a> Machine<'a> {
                     self.stack.start_drops(calls, target);
                     return None;
                 }
-                match self.natives.call(f, &values, &type_args, &mut self.stack) {
-                    Ok(v) if self.buf_allocs(f, &values, &type_args, &v, (dest, target)) => {
+                match self
+                    .natives
+                    .call(which, &values, &type_args, &mut self.stack)
+                {
+                    Ok(v) if self.buf_allocs(which, &values, &type_args, &v, (dest, target)) => {
                         return None;
                     }
                     Ok(v) => v,
@@ -973,7 +976,8 @@ impl<'a> Machine<'a> {
             // A number as a wider type (`num.widen.1`): exact, so `checked_to` gives it.
             Rvalue::Widen(a, to) => {
                 let v = self.stack.operand(a);
-                crate::num::convert("checked_to", &v, to).expect("a widening is exact")
+                crate::num::convert(moddil_mir::ConvertOp::CheckedTo, &v, to)
+                    .expect("a widening is exact")
             }
             // An array borrow is a slice borrow as it is.
             Rvalue::Unsize(a, from) if matches!(self.concrete(from), Ty::Array(..)) => {

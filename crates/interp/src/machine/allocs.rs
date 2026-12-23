@@ -7,8 +7,8 @@
 //! buffer's allocation is `8` bytes an element, aligned to `8` (compiled code asks for its
 //! elements' real sizes).
 
-use moddil_mir::AllocOp;
-use moddil_sema::{Container, Item, Ty};
+use moddil_mir::{AllocOp, BufOp, Intrinsic};
+use moddil_sema::{Item, Ty};
 
 use super::Machine;
 use crate::stack::{Frame, Ret};
@@ -116,25 +116,21 @@ impl Machine<'_> {
         }
     }
 
-    /// After built-in function `f` of `Buf` gave `result` for `values`: the allocator calls it
+    /// After built-in function `which`, if it is `Buf`'s, gave `result` for `values`: the allocator calls it
     /// needs (`alloc.make.1`, `alloc.keep.1`), with `result` stored at `dest`, and the caller
     /// continuing at `target` once they are made. `false` if it needs none.
     pub(super) fn buf_allocs(
         &mut self,
-        f: u32,
+        which: Intrinsic,
         values: &[Value],
         type_args: &[Ty],
         result: &Value,
         (dest, target): (&Pointer, usize),
     ) -> bool {
         let items = self.dispatch.items();
-        let sig = &items.fns[f as usize];
-        let Container::Impl(k) = sig.container else {
+        let Intrinsic::Buf(op) = which else {
             return false;
         };
-        if !matches!(items.impls[k as usize].self_ty, Ty::Buf(_)) {
-            return false;
-        }
         // The bytes and alignment of each element, as native code lays it out
         // (`crate::layout_of`): the allocator is asked for what the elements take.
         let (stride, align) = match type_args.first() {
@@ -146,9 +142,9 @@ impl Machine<'_> {
             None => (8, 8),
         };
         let (stride, align) = (stride as i64, align as i64);
-        match sig.name.as_str() {
+        match op {
             // New storage, from the allocator in scope.
-            "with_capacity" | "from_array" => {
+            BufOp::WithCapacity | BufOp::FromArray => {
                 let Some(owner) = self.alloc_top(self.stack.current()) else {
                     return false;
                 };
@@ -163,7 +159,7 @@ impl Machine<'_> {
                 true
             }
             // Storage grown or shrunk, by the allocator it came from.
-            "set_capacity" => {
+            BufOp::SetCapacity => {
                 let Value::Ref(at, _) = &values[0] else {
                     return false;
                 };
@@ -184,7 +180,7 @@ impl Machine<'_> {
                 true
             }
             // The buffer given up: its storage goes back.
-            "into_array" => {
+            BufOp::IntoArray => {
                 let Value::Buf(cap, _) = &values[0] else {
                     return false;
                 };
@@ -199,7 +195,16 @@ impl Machine<'_> {
                     .start_drops(vec![(free, Vec::new(), *rec)], target);
                 true
             }
-            _ => false,
+            // No storage made, grown or given back.
+            BufOp::AsMutSlice
+            | BufOp::AsSlice
+            | BufOp::Capacity
+            | BufOp::Insert
+            | BufOp::Len
+            | BufOp::Pop
+            | BufOp::Push
+            | BufOp::Remove
+            | BufOp::Swap => false,
         }
     }
 

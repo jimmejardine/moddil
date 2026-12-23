@@ -257,10 +257,14 @@ pub(crate) fn text(n: Num, bits: u128) -> String {
 }
 
 /// A float function of the prelude (`num.float.fn.1`), on `x` and maybe `y` of float type `n`.
-pub(crate) fn float_fn(n: Num, name: &str, x: f64, y: f64) -> Option<Value> {
-    Some(match name {
-        "is_nan" => Value::Bool(x.is_nan()),
-        "is_finite" => Value::Bool(x.is_finite()),
+pub(crate) fn float_fn(n: Num, op: moddil_mir::FloatOp, x: f64, y: f64) -> Option<Value> {
+    use moddil_mir::FloatOp;
+    let name = op.name();
+    Some(match op {
+        FloatOp::IsNan => Value::Bool(x.is_nan()),
+        FloatOp::IsFinite => Value::Bool(x.is_finite()),
+        // Not functions of two floats.
+        FloatOp::ToBits | FloatOp::FromBits | FloatOp::Nearest => return None,
         // The same `libm` functions as native code's (`moddil-rt`).
         _ if n == Num::F32 => from_float(
             n,
@@ -273,7 +277,11 @@ pub(crate) fn float_fn(n: Num, name: &str, x: f64, y: f64) -> Option<Value> {
 /// `x.checked_to::<T>()` (as `Some` or `None`), `truncate`, `wrap` and `saturate`
 /// (`num.convert.1`), from the number `x` to type `to`: [`moddil_mir::convert`], which native
 /// code uses too.
-pub(crate) fn convert(how: &str, x: &Value, to: &moddil_sema::Ty) -> Option<Value> {
+pub(crate) fn convert(
+    how: moddil_mir::ConvertOp,
+    x: &Value,
+    to: &moddil_sema::Ty,
+) -> Option<Value> {
     use moddil_sema::Ty;
     let (from, bits) = match x {
         Value::Int(i) => (None, *i as u64 as u128),
@@ -285,7 +293,7 @@ pub(crate) fn convert(how: &str, x: &Value, to: &moddil_sema::Ty) -> Option<Valu
         Ty::Num(n) => Some(*n),
         _ => return None,
     };
-    let out = moddil_mir::convert(how, from, bits, to_num)?;
+    let out = moddil_mir::convert(how.name(), from, bits, to_num)?;
     Some(match to_num {
         None => Value::Int(out as u64 as i64),
         Some(n) => Value::Num(n, out),

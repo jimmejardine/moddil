@@ -13,7 +13,7 @@
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use cranelift_frontend::Variable;
-use moddil_mir::{BinOp, Operand, TrapClass};
+use moddil_mir::{BinOp, Operand, SimdOp, TrapClass};
 use moddil_sema::Ty;
 use moddil_syntax::TextRange;
 
@@ -473,7 +473,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     /// of `chunks` whole vectors of `vt` (`simd.shuffle.1`).
     fn vector_shuffle(
         &mut self,
-        name: &str,
+        op: SimdOp,
         vt: ir::Type,
         chunks: usize,
         args: &[Operand],
@@ -482,8 +482,8 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let per = vt.lane_count() as usize;
         let a = self.lanes_in(&args[0])?;
         let xs: Vec<ir::Value> = (0..chunks).map(|j| self.chunk(&a, vt, j)).collect();
-        match name {
-            "reverse" => {
+        match op {
+            SimdOp::Reverse => {
                 let back: Vec<usize> = (0..per).rev().collect();
                 let out: Vec<ir::Value> = (0..chunks)
                     .map(|j| {
@@ -496,7 +496,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     self.put_chunk(&dst, j, v);
                 }
             }
-            "rotate_left" | "rotate_right" => {
+            SimdOp::RotateLeft | SimdOp::RotateRight => {
                 // The lanes twice over, in memory: the rotation is the `N` lanes from lane `r`.
                 let n = chunks * per;
                 let ptr = self.ptr();
@@ -515,7 +515,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let neg = self.b.ins().icmp_imm_s(IntCC::SignedLessThan, r, 0);
                 let up = self.b.ins().iadd(r, len);
                 let r = self.b.ins().select(neg, up, r);
-                let r = if name == "rotate_left" {
+                let r = if op == SimdOp::RotateLeft {
                     r
                 } else {
                     let back = self.b.ins().isub(len, r);
@@ -537,7 +537,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let ys: Vec<ir::Value> = (0..chunks).map(|j| self.chunk(&b, vt, j)).collect();
                 let h = per / 2;
                 let mut out = Vec::with_capacity(2 * chunks);
-                if name == "interleave" {
+                if op == SimdOp::Interleave {
                     // `a₀ b₀ a₁ b₁ …`: each pair of chunks gives two, from its low lanes and
                     // its high ones.
                     let low: Vec<usize> = (0..per).map(|k| k / 2 + (k % 2) * per).collect();
@@ -574,7 +574,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     /// variables of one shape: whether they were.
     pub(in super::super) fn mask_vectors(
         &mut self,
-        name: &str,
+        op: SimdOp,
         args: &[Operand],
         d: &PlaceRef,
     ) -> Result<bool, String> {
@@ -592,8 +592,8 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         };
         let xs = vars.clone();
         let vt = self.var_type(xs[0]);
-        let ys = match name {
-            "and" | "or" => match self.mask_vars(&args[1], vt) {
+        let ys = match op {
+            SimdOp::MaskAnd | SimdOp::MaskOr => match self.mask_vars(&args[1], vt) {
                 Some(ys) => Some(ys),
                 None => return Ok(false),
             },
@@ -604,20 +604,20 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let mut out = Vec::new();
         for (j, x) in xs.iter().enumerate() {
             let x = self.b.use_var(*x);
-            match name {
-                "mask_not" => out.push(self.b.ins().bnot(x)),
-                "and" | "or" => {
+            match op {
+                SimdOp::MaskNot => out.push(self.b.ins().bnot(x)),
+                SimdOp::MaskAnd | SimdOp::MaskOr => {
                     let y = self.b.use_var(ys.as_ref().expect("two masks")[j]);
-                    out.push(if name == "and" {
+                    out.push(if op == SimdOp::MaskAnd {
                         self.b.ins().band(x, y)
                     } else {
                         self.b.ins().bor(x, y)
                     });
                 }
-                "any" | "all" => {
-                    acc = Some(match (acc, name) {
+                SimdOp::MaskAny | SimdOp::MaskAll => {
+                    acc = Some(match (acc, op) {
                         (None, _) => x,
-                        (Some(a), "any") => self.b.ins().bor(a, x),
+                        (Some(a), SimdOp::MaskAny) => self.b.ins().bor(a, x),
                         (Some(a), _) => self.b.ins().band(a, x),
                     });
                 }
@@ -631,16 +631,16 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 }
             }
         }
-        match name {
-            "any" => {
+        match op {
+            SimdOp::MaskAny => {
                 let v = self.b.ins().vany_true(acc.expect("a chunk"));
                 self.write(d, super::super::Val::Scalar(v))?;
             }
-            "all" => {
+            SimdOp::MaskAll => {
                 let v = self.b.ins().vall_true(acc.expect("a chunk"));
                 self.write(d, super::super::Val::Scalar(v))?;
             }
-            "count" => self.write(d, super::super::Val::Scalar(acc.expect("a chunk")))?,
+            SimdOp::MaskCount => self.write(d, super::super::Val::Scalar(acc.expect("a chunk")))?,
             _ => match d.vecs.and_then(|i| self.mask_local(i, vt)) {
                 Some(to) => {
                     for (v, x) in to.into_iter().zip(out) {
@@ -658,11 +658,11 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         Ok(true)
     }
 
-    /// `name` in vector instructions, if it is one of those that use them: whether it was.
+    /// `op` in vector instructions, if it is one of those that use them: whether it was.
     #[allow(clippy::too_many_arguments)]
     pub(in super::super) fn simd_vector(
         &mut self,
-        name: &str,
+        op: SimdOp,
         t: &Ty,
         lt: ir::Type,
         n: usize,
@@ -676,64 +676,73 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let float = is_float(t);
         let per = vt.lane_count() as usize;
         let chunks = n / per;
-        let binary = match name {
-            "lane_add" if float => Some((BinOp::Add, false)),
-            "lane_sub" if float => Some((BinOp::Sub, false)),
-            "lane_mul" if float => Some((BinOp::Mul, false)),
-            "lane_div" if float => Some((BinOp::Div, false)),
-            "lane_add" => Some((BinOp::Add, false)),
-            "lane_sub" => Some((BinOp::Sub, false)),
-            "wrapping_add" if !float => Some((BinOp::Add, true)),
-            "wrapping_sub" if !float => Some((BinOp::Sub, true)),
-            "wrapping_mul" if !float => Some((BinOp::Mul, true)),
+        let binary = match op {
+            SimdOp::Add if float => Some((BinOp::Add, false)),
+            SimdOp::Sub if float => Some((BinOp::Sub, false)),
+            SimdOp::Mul if float => Some((BinOp::Mul, false)),
+            SimdOp::Div if float => Some((BinOp::Div, false)),
+            SimdOp::Add => Some((BinOp::Add, false)),
+            SimdOp::Sub => Some((BinOp::Sub, false)),
+            SimdOp::WrappingAdd if !float => Some((BinOp::Add, true)),
+            SimdOp::WrappingSub if !float => Some((BinOp::Sub, true)),
+            SimdOp::WrappingMul if !float => Some((BinOp::Mul, true)),
             // A checked product of 64-bit lanes has no wider lanes to be found in.
-            "lane_mul" if lt.bits() < 64 => Some((BinOp::Mul, false)),
+            SimdOp::Mul if lt.bits() < 64 => Some((BinOp::Mul, false)),
             _ => None,
         };
         let unary = float
             && matches!(
-                name,
-                "lane_neg" | "abs" | "sqrt" | "floor" | "ceil" | "trunc"
+                op,
+                SimdOp::Neg
+                    | SimdOp::Abs
+                    | SimdOp::Sqrt
+                    | SimdOp::Floor
+                    | SimdOp::Ceil
+                    | SimdOp::Trunc
             );
-        let reduce = match name {
-            "sum" => Some(BinOp::Add),
-            "product" if float || lt.bits() < 64 => Some(BinOp::Mul),
+        let reduce = match op {
+            SimdOp::Sum => Some(BinOp::Add),
+            SimdOp::Product if float || lt.bits() < 64 => Some(BinOp::Mul),
             _ => None,
         };
-        let compare = match name {
-            "eq" => Some(BinOp::Eq),
-            "ne" => Some(BinOp::Ne),
-            "lt" => Some(BinOp::Lt),
-            "le" => Some(BinOp::Le),
-            "gt" => Some(BinOp::Gt),
-            "ge" => Some(BinOp::Ge),
+        let compare = match op {
+            SimdOp::Eq => Some(BinOp::Eq),
+            SimdOp::Ne => Some(BinOp::Ne),
+            SimdOp::Lt => Some(BinOp::Lt),
+            SimdOp::Le => Some(BinOp::Le),
+            SimdOp::Gt => Some(BinOp::Gt),
+            SimdOp::Ge => Some(BinOp::Ge),
             _ => None,
         };
         if matches!(
-            name,
-            "reverse" | "interleave" | "deinterleave" | "rotate_left" | "rotate_right"
+            op,
+            SimdOp::Reverse
+                | SimdOp::Interleave
+                | SimdOp::Deinterleave
+                | SimdOp::RotateLeft
+                | SimdOp::RotateRight
         ) {
             // A shuffle moves whole lanes between whole chunks.
             if chunks == 0 || !n.is_multiple_of(per) {
                 return Ok(false);
             }
-            self.vector_shuffle(name, vt, chunks, args, d)?;
+            self.vector_shuffle(op, vt, chunks, args, d)?;
             return Ok(true);
         }
-        let masked = compare.is_some() || name == "blend";
-        let minmax = matches!(name, "min" | "max");
+        let masked = compare.is_some() || op == SimdOp::Blend;
+        let minmax = matches!(op, SimdOp::Min | SimdOp::Max);
         if chunks == 0
             || (binary.is_none()
                 && !unary
                 && reduce.is_none()
                 && !masked
                 && !minmax
-                && name != "splat")
+                && op != SimdOp::Splat)
         {
             return Ok(false);
         }
         if minmax {
-            let min = name == "min";
+            let min = op == SimdOp::Min;
             let a = self.lanes_in(&args[0])?;
             let b = self.lanes_in(&args[1])?;
             let mut out = Vec::new();
@@ -758,7 +767,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             return Ok(true);
         }
         if masked {
-            let (m, a, b) = if name == "blend" {
+            let (m, a, b) = if op == SimdOp::Blend {
                 // A mask in vector variables of `vt`'s shape is used as it is; any other is
                 // read as its bytes.
                 let m = match self.mask_vars(&args[0], vt) {
@@ -831,7 +840,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             }
             return Ok(true);
         }
-        if name == "splat" {
+        if op == SimdOp::Splat {
             let x = self.value(&args[0])?;
             let v = self.b.ins().splat(vt, x);
             let dst = self.lanes_out(d)?;
@@ -906,12 +915,12 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                         (op, _) => self.vector_int(op, t, vt, x, y, wrapping, range)?,
                     }
                 }
-                _ => match name {
-                    "lane_neg" => self.b.ins().fneg(x),
-                    "abs" => self.b.ins().fabs(x),
-                    "floor" => self.b.ins().floor(x),
-                    "ceil" => self.b.ins().ceil(x),
-                    "trunc" => self.b.ins().trunc(x),
+                _ => match op {
+                    SimdOp::Neg => self.b.ins().fneg(x),
+                    SimdOp::Abs => self.b.ins().fabs(x),
+                    SimdOp::Floor => self.b.ins().floor(x),
+                    SimdOp::Ceil => self.b.ins().ceil(x),
+                    SimdOp::Trunc => self.b.ins().trunc(x),
                     _ => self.b.ins().sqrt(x),
                 },
             };
@@ -926,12 +935,12 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     let y = self.lane_at(b, vt, i);
                     self.lane_op(op, t, x, y, wrapping, range)?
                 }
-                _ => match name {
-                    "lane_neg" => self.b.ins().fneg(x),
-                    "abs" => self.b.ins().fabs(x),
-                    "floor" => self.b.ins().floor(x),
-                    "ceil" => self.b.ins().ceil(x),
-                    "trunc" => self.b.ins().trunc(x),
+                _ => match op {
+                    SimdOp::Neg => self.b.ins().fneg(x),
+                    SimdOp::Abs => self.b.ins().fabs(x),
+                    SimdOp::Floor => self.b.ins().floor(x),
+                    SimdOp::Ceil => self.b.ins().ceil(x),
+                    SimdOp::Trunc => self.b.ins().trunc(x),
                     _ => self.b.ins().sqrt(x),
                 },
             };

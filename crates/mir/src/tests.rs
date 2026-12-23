@@ -653,3 +653,28 @@ fn every_if_const_on_the_target_is_decided() {
         );
     }
 }
+
+/// Every built-in function of the prelude and of `core` is one of [`Intrinsic`], and no two
+/// are the same one, but a method each number type has.
+#[test]
+fn each_built_in_function_is_an_intrinsic() {
+    let db = Database::default();
+    let program = Program::single(&db, "t.moddil".to_string(), String::new());
+    let items = moddil_sema::item_tree(&db, program);
+    let mut seen = std::collections::HashMap::new();
+    for (f, sig) in items.fns.iter().enumerate() {
+        if !sig.intrinsic {
+            assert_eq!(intrinsic(items, f as u32), None, "`{}`", sig.name);
+            continue;
+        }
+        let found =
+            intrinsic(items, f as u32).unwrap_or_else(|| panic!("`{}` is no intrinsic", sig.name));
+        assert_eq!(found.name(), sig.name);
+        let per_type = matches!(found, Intrinsic::Convert(_));
+        if let Some(other) = seen.insert(found, f)
+            && !per_type
+        {
+            panic!("{found:?} is both function {other} and {f}");
+        }
+    }
+}

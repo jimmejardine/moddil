@@ -3,9 +3,8 @@
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
-use moddil_mir::{Operand, Place, TrapClass};
+use moddil_mir::{Intrinsic, LogOp, MemOp, Operand, PackedOp, Place, SliceOp, TrapClass};
 use moddil_rt::RtFn;
-use moddil_sema::Lang;
 use moddil_sema::{Num, Ty};
 use moddil_syntax::TextRange;
 
@@ -21,82 +20,53 @@ pub(super) fn unsupported<T>(name: &str) -> Result<T, String> {
 }
 
 impl<M: Target> Lower<'_, '_, '_, M> {
-    /// One of the prelude's built-in functions, inline: its result written to `d`.
+    /// Built-in function `which` of the prelude, inline: its result written to `d`.
     pub(super) fn intrinsic(
         &mut self,
-        f: u32,
+        which: Intrinsic,
         targs: &[Ty],
         args: &[Operand],
         d: &PlaceRef,
         range: TextRange,
         catch: &Option<(Place, moddil_mir::BlockId)>,
     ) -> Result<(), String> {
-        let items = self.c.items;
-        if let Some(op) = moddil_mir::runtime_op(items, f) {
-            return self.runtime_op(op, targs, args, d, range, catch);
-        }
-        let sig = &items.fns[f as usize];
-        let module = items.core_module(sig.module);
-        if module == Some("ffi") {
-            return self.ffi(sig.name.as_str(), targs, args, d);
-        }
-        if module == Some("ptr") && sig.name != "cast_mut" {
-            return self.ptr_op(sig.name.as_str(), targs, args, d);
-        }
-        let self_ty = match sig.container {
-            moddil_sema::Container::Impl(k) => items.impls[k as usize].self_ty.clone(),
-            // A trait's own built-in method: for its `Self`, the first type argument.
-            moddil_sema::Container::Trait(_) => targs.first().cloned().unwrap_or(Ty::Unit),
-            moddil_sema::Container::Free => Ty::Unit,
-        };
-        let name = sig.name.as_str();
-        // A packed struct's bits are the integer it is (`num.packed.1`).
-        if items.is_packed(&self_ty) && matches!(name, "to_bits" | "from_bits") {
-            let Shape::Scalar(t) = self.layout(&self_ty)?.shape else {
-                return Err("a packed struct that is not an integer".to_string());
-            };
-            let Val::Scalar(v) = self.operand(&args[0])? else {
-                return Err("a packed struct's bits".to_string());
-            };
-            let v = if name == "to_bits" {
-                self.b
-                    .ins()
-                    .load(clif(t), ir::MemFlagsData::trusted(), v, 0)
-            } else {
-                v
-            };
-            return self.write(d, Val::Scalar(v));
-        }
-        // `Simd` and `Mask` (`simd.*`).
-        if let Ty::Adt(a, ..) = &self_ty
-            && let mask = items.lang(Lang::Mask) == Some(*a)
-            && (mask || items.lang(Lang::Simd) == Some(*a))
-        {
-            return self.simd(name, mask, targs, args, d, range);
-        }
-        let out = match (&self_ty, name) {
-            (Ty::Buf(_), _) => return self.buf(name, targs, args, d, range),
-            (Ty::Int | Ty::Num(_), "checked_to" | "truncate" | "wrap" | "saturate") => {
-                self.convert(name, targs, args, d)?
+        let out = match which {
+            Intrinsic::Runtime(op) => return self.runtime_op(op, targs, args, d, range, catch),
+            Intrinsic::Ffi(op) => return self.ffi(op, targs, args, d),
+            Intrinsic::Ptr(op) => return self.ptr_op(op, targs, args, d),
+            // A packed struct's bits are the integer it is (`num.packed.1`).
+            Intrinsic::Packed(op) => {
+                let self_ty = targs.first().cloned().unwrap_or(Ty::Unit);
+                let Shape::Scalar(t) = self.layout(&self_ty)?.shape else {
+                    return Err("a packed struct that is not an integer".to_string());
+                };
+                let Val::Scalar(v) = self.operand(&args[0])? else {
+                    return Err("a packed struct's bits".to_string());
+                };
+                Val::Scalar(match op {
+                    PackedOp::ToBits => {
+                        self.b
+                            .ins()
+                            .load(clif(t), ir::MemFlagsData::trusted(), v, 0)
+                    }
+                    PackedOp::FromBits => v,
+                })
             }
-            (Ty::Int | Ty::Num(_) | Ty::Bool | Ty::Char, "text")
-            | (Ty::Char, "quoted_text")
-            | (Ty::Num(Num::F16 | Num::Bf16 | Num::F32 | Num::F64), "fixed_text" | "exp_text") => {
-                self.display_text(&self_ty, name, args)?
-            }
-            (Ty::Str, _) => self.str_intrinsic(name, args, d, range)?,
-            (Ty::Slice(_), _) => self.slice_intrinsic(name, args, d, range)?,
-            (Ty::Num(n @ (Num::F32 | Num::F64)), _) => self.float_intrinsic(*n, name, args)?,
-            (Ty::Num(Num::F16 | Num::Bf16), _) => self.half_intrinsic(&self_ty, name, args)?,
-            (Ty::Char, _) => self.char_intrinsic(name, args, d)?,
-            (Ty::Int, _) => self.int_intrinsic(name, args)?,
-            (Ty::Unit, _) => self.mem_intrinsic(name, targs, args, d)?,
-            (Ty::Adt(a, ..), "stderr_debug" | "stderr_info" | "stderr_warn" | "stderr_error")
-                if items.lang(Lang::Log) == Some(*a) =>
-            {
-                self.log(&name["stderr_".len()..], args, range)?
-            }
-            _ => return unsupported(name),
+            // `Simd` and `Mask` (`simd.*`).
+            Intrinsic::Simd(op) => return self.simd(op, targs, args, d, range),
+            Intrinsic::Buf(op) => return self.buf(op, targs, args, d, range),
+            Intrinsic::Convert(op) => self.convert(op, targs, args, d)?,
+            Intrinsic::Text(of, op) => self.display_text(of, op, args)?,
+            Intrinsic::Str(op) => self.str_intrinsic(op, args, d, range)?,
+            Intrinsic::Slice(op) => self.slice_intrinsic(op, args, d, range)?,
+            Intrinsic::Float(n @ (Num::F32 | Num::F64), op) => self.float_intrinsic(n, op, args)?,
+            Intrinsic::Float(n, op) => self.half_intrinsic(n, op, args)?,
+            Intrinsic::Char(op) => self.char_intrinsic(op, args, d)?,
+            Intrinsic::Int(op) => self.int_intrinsic(op, args)?,
+            Intrinsic::Mem(op) => self.mem_intrinsic(op, targs, args, d)?,
+            Intrinsic::Log(op) => self.log(op, args, range)?,
+            // A handle's destructor runs as its drop glue, never as a call.
+            Intrinsic::DropHandle(_) => return unsupported(which.name()),
         };
         self.write(d, out)
     }
@@ -104,21 +74,22 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     /// A built-in of a slice (`expr.slice.1`).
     fn slice_intrinsic(
         &mut self,
-        name: &str,
+        op: SliceOp,
         args: &[Operand],
         d: &PlaceRef,
         range: TextRange,
     ) -> Result<Val, String> {
         let flags = ir::MemFlagsData::trusted();
-        Ok(match name {
-            "len" => {
+        let name = op.name();
+        Ok(match op {
+            SliceOp::Len => {
                 let Val::Mem(w) = self.operand(&args[0])? else {
                     return Err("a slice without its length".to_string());
                 };
                 Val::Scalar(self.load_len(w, self.wb()))
             }
             // The two parts of an `&mut` slice borrow, disjoint (`expr.slice.1`).
-            "split_at_mut_unchecked" => {
+            SliceOp::SplitAtMutUnchecked => {
                 // The element's type as the call has it (the impl's is a parameter).
                 let Ty::Ref(_, slice) = self.operand_ty(&args[0])? else {
                     return unsupported(name);
@@ -160,20 +131,20 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 self.store_len(rest, fb, w);
                 Val::Unit
             }
-            _ => return unsupported(name),
         })
     }
 
-    /// A free built-in on memory: `swap`, `replace`, and `cast_mut` (`core.ptr.1`).
+    /// A free built-in on memory, `swap` or `replace`; or `compile_error`.
     fn mem_intrinsic(
         &mut self,
-        name: &str,
+        op: MemOp,
         targs: &[Ty],
         args: &[Operand],
         d: &PlaceRef,
     ) -> Result<Val, String> {
-        Ok(match name {
-            "swap" => {
+        let name = op.name();
+        Ok(match op {
+            MemOp::Swap => {
                 let (Val::Scalar(a), Val::Scalar(b)) =
                     (self.operand(&args[0])?, self.operand(&args[1])?)
                 else {
@@ -189,11 +160,9 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 self.copy(b, tmp, l.size);
                 Val::Unit
             }
-            // The same pointer, to change through (`core.ptr.1`).
-            "cast_mut" => self.operand(&args[0])?,
             // Compile-time code's error, reached when the program runs: a trap
             // (`comptime.error.1`).
-            "compile_error" => {
+            MemOp::CompileError => {
                 let span = self.span;
                 self.trap(TrapClass::Unreachable, span)?;
                 // What follows is never reached: in a block of its own.
@@ -201,7 +170,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 self.b.switch_to_block(dead);
                 Val::Unit
             }
-            "replace" => {
+            MemOp::Replace => {
                 let Val::Scalar(p) = self.operand(&args[0])? else {
                     return unsupported(name);
                 };
@@ -221,14 +190,14 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 self.write(&at, new)?;
                 old
             }
-            _ => return unsupported(name),
         })
     }
 
     /// The ambient log (`obs.log.1`): the message's text to standard error, then the message
     /// dropped.
-    fn log(&mut self, name: &str, args: &[Operand], range: TextRange) -> Result<Val, String> {
+    fn log(&mut self, op: LogOp, args: &[Operand], range: TextRange) -> Result<Val, String> {
         let items = self.c.items;
+        let name = op.level();
         let msg_ty = self.operand_ty(&args[1])?;
         let Val::Mem(msg) = self.operand(&args[1])? else {
             return unsupported(name);

@@ -26,9 +26,16 @@ macro_rules! ops {
             pub const DECLARED: &'static [($ty, &'static str, &'static str)] =
                 &[$(($ty::$v, ops!(@owner $($owner)?), $name),)*];
 
+            /// The name of the function that stands for it.
+            pub fn name(self) -> &'static str {
+                match self {
+                    $($ty::$v => $name,)*
+                }
+            }
+
             /// The one that method `name` of the type named `owner` (a free function if `""`)
             /// stands for.
-            fn declared_as(owner: &str, name: &str) -> Option<$ty> {
+            pub(crate) fn declared_as(owner: &str, name: &str) -> Option<$ty> {
                 match (owner, name) {
                     $((ops!(@owner $($owner)?), $name) => Some($ty::$v),)*
                     _ => None,
@@ -39,6 +46,7 @@ macro_rules! ops {
     (@owner) => { "" };
     (@owner $owner:literal) => { $owner };
 }
+pub(crate) use ops;
 
 ops! {
     /// An operation of the `core` mod's `os` module (`os.1`).
@@ -173,6 +181,19 @@ pub enum RuntimeOp {
     Catch(CatchOp),
     /// Of the scheduler.
     Task(TaskOp),
+}
+
+impl RuntimeOp {
+    /// The name of the function that stands for it.
+    pub fn name(self) -> &'static str {
+        match self {
+            RuntimeOp::Os(op) => op.name(),
+            RuntimeOp::Gpu(op) => op.name(),
+            RuntimeOp::Alloc(op) => op.name(),
+            RuntimeOp::Catch(op) => op.name(),
+            RuntimeOp::Task(op) => op.name(),
+        }
+    }
 }
 
 /// The runtime's operation that built-in function `f` of the prelude stands for, if it is one.

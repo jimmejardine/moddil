@@ -3,7 +3,7 @@
 //! and its tile (for a kernel without `Tile::each`, only the first).
 
 use moddil_mir::Terminator;
-use moddil_sema::{Callee, Container, Item, Num, Ty};
+use moddil_sema::{Callee, Item, Num, Ty};
 use naga::{
     AtomicFunction, BinaryOperator, Binding, BuiltIn, EntryPoint, Expression, Handle, Literal,
     Scalar, ScalarKind, ShaderStage, Statement as S,
@@ -80,10 +80,8 @@ impl Lowering<'_> {
                 callee: Callee::Fn { func, .. },
                 ..
             } => {
-                let f = &self.items.fns[*func as usize];
-                f.name == "each"
-                    && matches!(f.container, Container::Impl(k)
-                        if self.types.is_tile(&self.items.impls[k as usize].self_ty))
+                moddil_mir::builtin(self.items, *func)
+                    == Some(moddil_mir::Builtin::Tile(moddil_mir::TileOp::Each))
             }
             _ => false,
         }))
