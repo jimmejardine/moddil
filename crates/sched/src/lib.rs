@@ -1172,14 +1172,14 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
         self.pop_ready()
     }
 
-    /// From now on a reactor brings the OS's events and fires the timers, calling
-    /// [`Scheduler::tick`] when the OS has something or a timer is due: the scheduler never waits
-    /// for them itself, so it can be locked meanwhile (the parallel runtime).
+    /// From now on reactors bring the OS's events ([`Scheduler::bring`]) and fire the timers
+    /// ([`Scheduler::tick`], when one is due): the scheduler never asks the OS for them itself,
+    /// nor waits, so it can be locked meanwhile (the parallel runtime).
     pub fn set_reactor(&mut self) {
         self.reactor = true;
     }
 
-    /// Delivers the OS's events that have come, and fires the timers due, waiting for nothing.
+    /// Fires the timers due, waiting for nothing.
     pub fn tick(&mut self) {
         let now = self.clock();
         while let Some(at) = self.earliest()
@@ -1187,10 +1187,11 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
         {
             self.fire();
         }
-        if let Some(os) = self.os.as_mut() {
-            let events = os.poll(Some(Duration::ZERO));
-            self.deliver_os(events);
-        }
+    }
+
+    /// Puts `events`, which a reactor took from the OS, into the channels the program waits on.
+    pub fn bring(&mut self, events: Vec<Event>) {
+        self.deliver_os(events);
     }
 
     /// How long until the next timer is due, if any is: what a reactor waits at most.
@@ -1355,7 +1356,7 @@ mod tests {
     #[test]
     fn room_on_a_connection_tells_each_task_waiting_for_it_once() {
         let mut s = Scheduler::<Vec<u8>, (), (), Brings>::new();
-        s.set_os(Brings(vec![Event::Room(7), Event::Room(7)]));
+        s.set_os(Brings(Vec::new()));
         let gone = s.os_channel(OsSource::Room, 7);
         s.drop_receiver(gone);
         let (a, b) = (
@@ -1369,7 +1370,7 @@ mod tests {
             "one whose receiver is gone is left out"
         );
         assert!(!s.can_recv(a) && !s.can_recv(b));
-        s.tick();
+        s.bring(vec![Event::Room(7), Event::Room(7)]);
         // One value each, then no sender; another connection's waiter is told nothing.
         for c in [a, b] {
             assert!(s.pop(c).is_some());

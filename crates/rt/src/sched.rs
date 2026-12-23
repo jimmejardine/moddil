@@ -41,6 +41,12 @@ impl RunOs {
         self.os.clone()
     }
 
+    /// The run's sockets, for its threads to use without the OS's lock.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn net(&self) -> crate::os::Net {
+        self.os().net()
+    }
+
     fn os(&self) -> MutexGuard<'_, crate::os::Os> {
         self.os.lock().unwrap_or_else(PoisonError::into_inner)
     }

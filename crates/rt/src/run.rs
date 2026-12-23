@@ -78,6 +78,10 @@ pub(crate) struct Ctx {
     /// hold up the scheduling of the run's other tasks. The scheduler holds it too, to poll it;
     /// it may be taken while the run's lock is held, but not the other way round.
     pub(crate) os: std::sync::OnceLock<crate::sched::SharedOs>,
+    /// The sockets of a run of `main`, which need no lock of the OS's: each connection has its
+    /// own.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) net: std::sync::OnceLock<crate::os::Net>,
     /// How many allocations are not yet freed, not counting those of `const` items' values:
     /// counted without the state's lock, by whichever thread allocates.
     pub(crate) live: AtomicI64,
@@ -358,6 +362,8 @@ fn new_ctx() -> Arc<Ctx> {
             trees: std::collections::HashMap::new(),
         }),
         os: std::sync::OnceLock::new(),
+        #[cfg(not(target_arch = "wasm32"))]
+        net: std::sync::OnceLock::new(),
         turn: Condvar::new(),
         live: AtomicI64::new(0),
         ranges: crate::allocs::Ranges::default(),
@@ -409,6 +415,20 @@ pub(crate) fn with_os<R>(f: impl FnOnce(Option<&mut crate::os::Os>) -> R) -> R {
     }
 }
 
+/// The run's sockets, if it has the OS: `f` is given them, or the result is `none`. Natively
+/// they are apart from the rest of the OS, and take no lock of its.
+#[cfg(not(target_arch = "wasm32"))]
+fn with_net<R>(none: R, f: impl FnOnce(&crate::os::Net) -> R) -> R {
+    let c = ctx();
+    c.net.get().map_or(none, f)
+}
+
+/// The run's sockets, if it has the OS: the host's.
+#[cfg(target_arch = "wasm32")]
+fn with_net<R>(none: R, f: impl FnOnce(&mut crate::os::Os) -> R) -> R {
+    with_os(|os| os.map_or(none, f))
+}
+
 /// The running task's number: read afresh after a task's coroutine may have moved threads.
 #[inline(never)]
 pub(crate) fn me() -> usize {
@@ -451,6 +471,11 @@ pub(crate) extern "C" fn safe_point() {
     // no, and a task whose slice is over would not give way.
     let over = baton::slice_over();
     baton::relend();
+    // A task that runs on leaves its worker's reactor unlooked at: once a slice, it is.
+    #[cfg(not(target_arch = "wasm32"))]
+    if over {
+        crate::executors::look();
+    }
     if ABORTING.load(Ordering::Relaxed) == 0 && !over {
         return;
     }
@@ -1296,7 +1321,15 @@ pub extern "C" fn channel(capacity: u64) -> u64 {
 /// `__timer`: a timer's channel, whose one value arrives `nanos` from now (`task.timer.1`).
 #[unsafe(export_name = "moddil_rt_timer")]
 pub extern "C" fn timer(nanos: i64) -> u64 {
-    with(|s| s.sched.timer(nanos) as u64)
+    with(|s| {
+        let t = s.sched.timer(nanos) as u64;
+        // The reactor waits for the earliest timer it knew of: this one may be sooner.
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(r) = &s.reactor {
+            r.sooner(nanos);
+        }
+        t
+    })
 }
 
 /// For a run of `main`: the OS, with the program's arguments `args` (`os.1`).
@@ -1305,6 +1338,8 @@ pub fn set_os(args: Vec<String>) {
     let c = ctx();
     // A run has one OS: its first.
     if c.os.set(os.shared()).is_ok() {
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = c.net.set(os.net());
         with(|s| s.sched.set_os(os));
     }
     start_reactor();
@@ -1540,7 +1575,13 @@ pub unsafe extern "C" fn os_connect(p: *const u8, n: u64, port: u64) -> u64 {
     let host = unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(p, n as usize)) }
         .to_string();
     let port = u16::try_from(port).unwrap_or(0);
-    with_os(|os| os.map_or(-1, |os| os.connect(&host, port))) as u64
+    #[cfg(not(target_arch = "wasm32"))]
+    let id = with_net(-1, |n| {
+        n.connect(&host, port, crate::executors::reactor_here())
+    });
+    #[cfg(target_arch = "wasm32")]
+    let id = with_net(-1, |n| n.connect(&host, port));
+    id as u64
 }
 
 /// `core::os::incoming`, `arrivals`, `signals` and `room` (kinds 0 to 3): the channel the OS
@@ -1554,14 +1595,7 @@ pub extern "C" fn os_channel(kind: u64, id: u64) -> u64 {
         3 => OsSource::Room,
         _ => OsSource::Signals,
     };
-    with(|s| {
-        let c = s.sched.os_channel(kind, id as usize) as u64;
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(r) = &s.reactor {
-            r.nudge();
-        }
-        c
-    })
+    with(|s| s.sched.os_channel(kind, id as usize) as u64)
 }
 
 /// `core::os::take`: connection `conn`'s bytes into the `n` at `out`; how many.
@@ -1573,7 +1607,7 @@ pub extern "C" fn os_channel(kind: u64, id: u64) -> u64 {
 pub unsafe extern "C" fn os_take(conn: u64, out: *mut u8, n: u64) -> u64 {
     // SAFETY: the caller gives `n` bytes at `out`.
     let buf = unsafe { std::slice::from_raw_parts_mut(out, n as usize) };
-    with_os(|os| os.map_or(0, |os| os.take(conn as usize, buf))) as u64
+    with_net(0, |n| n.take(conn as usize, buf)) as u64
 }
 
 /// `core::os::send`: the `n` bytes at `p` on connection `conn`; 1 if they went.
@@ -1584,16 +1618,14 @@ pub unsafe extern "C" fn os_take(conn: u64, out: *mut u8, n: u64) -> u64 {
 #[unsafe(export_name = "moddil_rt_os_send")]
 pub unsafe extern "C" fn os_send(conn: u64, p: *const u8, n: u64) -> u8 {
     // SAFETY: the caller gives `n` bytes at `p`.
-    let bytes = unsafe { std::slice::from_raw_parts(p, n as usize) }.to_vec();
-    u8::from(with_os(|os| {
-        os.is_some_and(|os| os.write(conn as usize, &bytes))
-    }))
+    let bytes = unsafe { std::slice::from_raw_parts(p, n as usize) };
+    u8::from(with_net(false, |n| n.write(conn as usize, bytes)))
 }
 
 /// `core::os::unsent`: how many bytes written to connection `conn` its socket has not taken.
 #[unsafe(export_name = "moddil_rt_os_unsent")]
 pub extern "C" fn os_unsent(conn: u64) -> u64 {
-    with_os(|os| os.map_or(0, |os| os.unsent(conn as usize))) as u64
+    with_net(0, |n| n.unsent(conn as usize)) as u64
 }
 
 /// `core::os::web_crypto` (`os.web.1`): Web Crypto's operation `op` on the `an`, `bn` and `cn`
@@ -1772,11 +1804,7 @@ pub unsafe extern "C" fn os_file_paths(
 /// `core::os::close`.
 #[unsafe(export_name = "moddil_rt_os_close")]
 pub extern "C" fn os_close(id: u64) {
-    with_os(|os| {
-        if let Some(os) = os {
-            os.close(id as usize);
-        }
-    });
+    with_net((), |n| n.close(id as usize));
 }
 
 /// `Sender::clone`.

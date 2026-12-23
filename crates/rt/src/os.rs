@@ -32,26 +32,6 @@ mod native {
             self.0.listen(port).map_or(-1, |h| h as i64)
         }
 
-        pub(crate) fn connect(&mut self, host: &str, port: u16) -> i64 {
-            self.0.connect(host, port).map_or(-1, |h| h as i64)
-        }
-
-        pub(crate) fn take(&mut self, conn: usize, out: &mut [u8]) -> usize {
-            self.0.take(conn, out)
-        }
-
-        pub(crate) fn write(&mut self, conn: usize, bytes: &[u8]) -> bool {
-            self.0.write(conn, bytes).is_ok()
-        }
-
-        pub(crate) fn unsent(&self, conn: usize) -> usize {
-            self.0.unsent(conn)
-        }
-
-        pub(crate) fn close(&mut self, id: usize) {
-            self.0.close(id);
-        }
-
         /// The file system (`os.file.1`): `moddil-os`'s table of the files open and the roots
         /// named, which [`crate::files`] takes what it needs from, to do each operation without
         /// the OS's lock.
@@ -71,24 +51,92 @@ mod native {
             self.0.waiting()
         }
 
-        /// The wait for readiness and what wakes it, for a reactor.
-        pub(crate) fn take_waiter(&mut self) -> Option<(moddil_os::Waiter, moddil_os::Wake)> {
-            let w = self.0.take_waiter()?;
-            Some((w, self.0.waker()))
+        /// The run's sockets, for its threads to use without the OS's lock.
+        pub(crate) fn net(&self) -> Net {
+            Net(self.0.net().clone())
         }
 
         pub(crate) fn poll(&mut self, wait: Option<std::time::Duration>) -> Vec<Event> {
-            self.0
-                .poll(wait)
-                .into_iter()
-                .map(|e| match e {
-                    moddil_os::Event::Accepted(l, c) => Event::Accepted(l, c),
-                    moddil_os::Event::Data(c, n) => Event::Data(c, n),
-                    moddil_os::Event::Ended(c) => Event::Ended(c),
-                    moddil_os::Event::Signal(s) => Event::Signal(s),
-                    moddil_os::Event::Room(c) => Event::Room(c),
-                })
-                .collect()
+            events(self.0.poll(wait))
+        }
+    }
+
+    /// `moddil-os`'s events, as the scheduler's.
+    fn events(events: Vec<moddil_os::Event>) -> Vec<Event> {
+        events
+            .into_iter()
+            .map(|e| match e {
+                moddil_os::Event::Accepted(l, c) => Event::Accepted(l, c),
+                moddil_os::Event::Data(c, n) => Event::Data(c, n),
+                moddil_os::Event::Ended(c) => Event::Ended(c),
+                moddil_os::Event::Signal(s) => Event::Signal(s),
+                moddil_os::Event::Room(c) => Event::Room(c),
+            })
+            .collect()
+    }
+
+    /// The run's sockets (`moddil-os`'s [`moddil_os::net::Net`]): each connection has a lock of
+    /// its own, so a task's read or write waits for no other's, and each of the parallel
+    /// runtime's workers has a reactor ([`crate::reactor`]).
+    #[derive(Clone)]
+    pub(crate) struct Net(std::sync::Arc<moddil_os::net::Net>);
+
+    impl Net {
+        /// A connection, on reactor `prefer` if that is a worker's.
+        pub(crate) fn connect(&self, host: &str, port: u16, prefer: Option<usize>) -> i64 {
+            self.0.connect(host, port, prefer).map_or(-1, |h| h as i64)
+        }
+
+        pub(crate) fn take(&self, conn: usize, out: &mut [u8]) -> usize {
+            self.0.take(conn, out)
+        }
+
+        pub(crate) fn write(&self, conn: usize, bytes: &[u8]) -> bool {
+            self.0.write(conn, bytes).is_ok()
+        }
+
+        pub(crate) fn unsent(&self, conn: usize) -> usize {
+            self.0.unsent(conn)
+        }
+
+        pub(crate) fn close(&self, id: usize) {
+            self.0.close(id);
+        }
+
+        /// From now on there are `n` reactors for workers, numbered from 1.
+        pub(crate) fn split(&self, n: usize) {
+            self.0.split(n);
+        }
+
+        /// How many reactors there are, the run's (0) among them.
+        pub(crate) fn reactors(&self) -> usize {
+            self.0.reactors()
+        }
+
+        pub(crate) fn wake(&self, k: usize) {
+            self.0.wake(k);
+        }
+
+        /// Whether reactor `k` has connections no thread waits for, and has had no turn for
+        /// `age`.
+        pub(crate) fn stale(&self, k: usize, age: std::time::Duration) -> bool {
+            self.0.stale(k, age)
+        }
+
+        /// A turn of reactor `k`, waiting up to `wait`: `then` is given what came, with the
+        /// reactor held.
+        pub(crate) fn turn(
+            &self,
+            k: usize,
+            wait: Option<std::time::Duration>,
+            then: impl FnOnce(Vec<Event>),
+        ) {
+            self.0.turn(k, wait, |e| then(events(e)));
+        }
+
+        /// A turn of reactor `k` that waits for nothing, unless a thread has its turn.
+        pub(crate) fn try_turn(&self, k: usize, then: impl FnOnce(Vec<Event>)) -> bool {
+            self.0.try_turn(k, |e| then(events(e)))
         }
     }
 
@@ -568,5 +616,5 @@ pub(crate) use host::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use native::{
-    Os, Start, gpu_dispatch, gpu_frame, gpu_show, random, wall_clock, web_crypto, write_stderr,
+    Net, Os, Start, gpu_dispatch, gpu_frame, gpu_show, random, wall_clock, web_crypto, write_stderr,
 };

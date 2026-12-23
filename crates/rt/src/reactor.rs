@@ -1,24 +1,47 @@
-//! The parallel runtime's reactor, for a run of `main` (`os.1`): a thread that waits in the
-//! OS's wait for readiness (`moddil-os`, on `mio`) without the run's lock, until a socket is
-//! ready, a signal comes or the next timer is due, and then, with the lock, delivers what came,
-//! fires the timers due and gives the turns that frees to the ready tasks. So the OS's events
-//! come in while tasks run; the scheduler never waits for them itself ([`moddil_sched::Scheduler::
-//! set_reactor`]). Under the deterministic runtime a task that has nothing to run waits in the
-//! OS's wait itself, as before.
+//! The parallel runtime's reactors, for a run of `main` (`os.1`): the threads that wait in the
+//! OS's waits for readiness (`moddil-os`'s [`moddil_os::net`], on `mio`) without the run's lock,
+//! and then, with it, put what came into the channels the program waits on and give the turns
+//! that frees to the ready tasks. So the OS's events come in while tasks run; the scheduler
+//! never asks for them itself ([`moddil_sched::Scheduler::set_reactor`]).
+//!
+//! - **The run's reactor** has a thread of its own ([`Reactor`]). It has the listeners and the
+//!   signals, and it fires the timers: it waits until the earliest is due, and a timer set
+//!   sooner wakes it ([`Reactor::sooner`]).
+//! - **Each worker of the default executor has a reactor** once the executor has started
+//!   ([`idle`]), and the connections made from then on are spread over them. A worker with no
+//!   task waits in its reactor, where a task queued wakes it as it would wake a thread parked
+//!   ([`crate::sleepers`]); what its sockets bring, it delivers itself, and the task that makes
+//!   ready is queued on its own queue and wakes no other worker: bytes arriving for a task
+//!   asleep cost no switch between threads. A worker that has tasks looks at its reactor every
+//!   so many of them, and a task that runs on without suspending once a slice.
+//! - **The run's reactor watches the workers'**: one that has connections, no thread waiting
+//!   in it and no turn for [`STALE`] (its worker is in a call that does not return, or runs
+//!   tasks of another executor's) has a turn taken by the run's thread.
+//!
+//! Under the deterministic runtime a task that has nothing to run waits in the OS's wait
+//! itself, as before.
 
-use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::time::{Duration, Instant};
 
+use crate::os::{Event, Net};
 use crate::run::{Ctx, State};
 use std::sync::Arc;
 
 use crate::sync::AtomicBool;
 
+/// How long a worker's reactor that has connections and no thread waiting in it goes without a
+/// turn before the run's reactor takes one of it.
+const STALE: Duration = Duration::from_millis(10);
+
 /// A run's reactor: its thread, what wakes it, and whether the run has ended.
 pub(crate) struct Reactor {
     thread: std::thread::JoinHandle<()>,
-    wake: moddil_os::Wake,
+    net: Net,
     over: Arc<AtomicBool>,
+    /// When the thread's wait ends at the latest, in nanoseconds since `began`.
+    until: Arc<AtomicI64>,
+    began: Instant,
 }
 
 /// The reactor's loop, until `over` is set: what to wait for (`until`, with the run's lock),
@@ -44,55 +67,130 @@ fn serve(
     }
 }
 
+/// Puts `events` into the channels the program waits on, fires the timers due, and gives the
+/// turns that frees to the ready tasks.
+fn deliver(c: &Arc<Ctx>, events: Vec<Event>) {
+    let mut s = c.lock();
+    let st = &mut *s;
+    st.sched.bring(events);
+    st.sched.tick();
+    if st.turns.hand_out(&mut st.sched) {
+        crate::baton::pass_on(c, st);
+    }
+}
+
+/// What the worker whose reactor is `k` does when it has no task, and between tasks.
+pub(crate) fn idle(c: &Arc<Ctx>, net: &Net, k: usize) -> crate::executors::Idle {
+    let wake = {
+        let net = net.clone();
+        Arc::new(move || net.wake(k))
+    };
+    let wait = {
+        let (c, net) = (c.clone(), net.clone());
+        Box::new(move || {
+            let mut own = false;
+            net.turn(k, None, |events| {
+                if events.is_empty() {
+                    return;
+                }
+                // The first task this makes ready is this worker's next: it wakes no other.
+                crate::executors::taking_next(true);
+                deliver(&c, events);
+                own = crate::executors::took_next();
+            });
+            own
+        })
+    };
+    let look = {
+        let (c, net) = (c.clone(), net.clone());
+        Box::new(move || {
+            net.try_turn(k, |events| {
+                if !events.is_empty() {
+                    deliver(&c, events);
+                }
+            });
+        })
+    };
+    crate::executors::Idle {
+        reactor: k,
+        wake,
+        wait,
+        look,
+    }
+}
+
 impl Reactor {
     /// Starts run `c`'s reactor, if its tasks run in parallel and it has the OS, and it has none.
     pub(crate) fn start(c: &Arc<Ctx>, s: &mut State) {
         if s.reactor.is_some() || s.turns.slots() < 2 {
             return;
         }
-        let waiter = c.os.get().and_then(|o| {
-            o.lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take_waiter()
-        });
-        let Some((mut waiter, wake)) = waiter else {
+        let Some(net) = c.net.get().cloned() else {
             return;
         };
         s.sched.set_reactor();
         let over = Arc::new(AtomicBool::new(false));
-        let (c, done) = (c.clone(), over.clone());
+        let until = Arc::new(AtomicI64::new(i64::MAX));
+        let began = Instant::now();
+        let (c, done, n, at) = (c.clone(), over.clone(), net.clone(), until.clone());
         let thread = std::thread::Builder::new()
             .name("moddil-reactor".to_string())
             .spawn(move || {
                 crate::run::adopt(&c);
+                // A worker's reactor that no thread waits in is looked at again soon.
+                let unwatched = |n: &Net| (1..n.reactors()).any(|k| n.stale(k, Duration::ZERO));
                 serve(
                     &done,
-                    || c.lock().sched.until_timer(),
-                    |at| waiter.wait(at),
                     || {
-                        let mut s = c.lock();
-                        let st = &mut *s;
-                        st.sched.tick();
-                        if st.turns.hand_out(&mut st.sched) {
-                            crate::baton::pass_on(&c, st);
+                        // Under the run's lock, as a timer is set: one set after this is
+                        // compared with what is stored here.
+                        let s = c.lock();
+                        let mut wait = s.sched.until_timer();
+                        if unwatched(&n) {
+                            wait = Some(wait.map_or(STALE, |w| w.min(STALE)));
+                        }
+                        let now = i64::try_from(began.elapsed().as_nanos()).unwrap_or(i64::MAX);
+                        at.store(
+                            wait.map_or(i64::MAX, |w| {
+                                now.saturating_add(i64::try_from(w.as_nanos()).unwrap_or(i64::MAX))
+                            }),
+                            Ordering::Release,
+                        );
+                        wait
+                    },
+                    |wait| n.turn(0, wait, |events| deliver(&c, events)),
+                    || {
+                        for k in 1..n.reactors() {
+                            if n.stale(k, STALE) {
+                                n.try_turn(k, |events| deliver(&c, events));
+                            }
                         }
                     },
                 );
             })
             .expect("the reactor's thread");
-        s.reactor = Some(Reactor { thread, wake, over });
+        s.reactor = Some(Reactor {
+            thread,
+            net,
+            over,
+            until,
+            began,
+        });
     }
 
-    /// Wakes the reactor to look at what has come: a socket the program has just begun to watch
-    /// may have been ready before.
-    pub(crate) fn nudge(&self) {
-        self.wake.wake();
+    /// A timer was set, due `nanos` from now: the reactor's wait is ended if it would last
+    /// longer. Called with the run's lock held.
+    pub(crate) fn sooner(&self, nanos: i64) {
+        let now = i64::try_from(self.began.elapsed().as_nanos()).unwrap_or(i64::MAX);
+        if now.saturating_add(nanos.max(0)) < self.until.load(Ordering::Acquire) {
+            self.net.wake(0);
+        }
     }
 
     /// Stops the reactor, once the run has ended.
     pub(crate) fn stop(self) {
         self.over.store(true, Ordering::Release);
-        self.wake.wake();
+        self.net.wake(0);
         let _ = self.thread.join();
     }
 }

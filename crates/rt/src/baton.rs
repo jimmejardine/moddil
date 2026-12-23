@@ -337,6 +337,13 @@ mod workers {
             s.turns.set_slots(s.turns.slots() + n);
         }
         let c = crate::run::ctx();
+        // The default executor's workers each have a reactor, in a run that has one.
+        if e == 0
+            && s.reactor.is_some()
+            && let Some(net) = c.net.get()
+        {
+            net.split(n);
+        }
         let g = if crate::executors::grows(&spec) {
             // One for blocking calls: its threads start as its tasks need them.
             crate::executors::start_growing(e, n, &s.baton.over, move |q| work(&c, q))
@@ -384,6 +391,12 @@ mod workers {
     /// A worker: runs the tasks given turns until the run ends. It takes the run's lock for
     /// none of it: a task's slot says where the task is.
     fn work(c: &Arc<Ctx>, q: &Queues) {
+        if let Some(net) = c.net.get()
+            && let Some((0, i)) = crate::executors::worker()
+            && i + 1 < net.reactors()
+        {
+            crate::executors::set_idle(crate::reactor::idle(c, net, i + 1));
+        }
         loop {
             let Some(raw) = q.next() else { return };
             // SAFETY: the queues hold slots as `Arc::into_raw` gave them, each taken once.

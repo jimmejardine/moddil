@@ -117,9 +117,18 @@ P41's tests). In stages, each a commit with P41's suite green:
    between two tasks through rendezvous channels costs about 2 µs under `parallel` against
    0.9 µs under `sim`. A worker looking a few tens of microseconds longer before it sleeps was
    measured, one at a time an executor, and gained nothing here (`ci.py bench`, 32 cores).
-6. (A reactor a run, on `mio`, is built: `crates/os` waits in epoll, kqueue or IOCP, and under
-   the parallel runtime `crates/rt/src/reactor.rs` brings the events in while tasks run.) Still:
-   one reactor a worker rather than a run; io_uring for sockets.
+6. (Reactors on `mio` are built: `crates/os` waits in epoll, kqueue or IOCP, and under the
+   parallel runtime there is the run's and one for each worker of the default executor,
+   `crates/rt/src/reactor.rs`.) Still:
+   - io_uring for sockets.
+   - A connection stays with the reactor it was made on: a task moved by stealing does not
+     register it again, and the bytes for a task whose reactor's worker is busy wait for that
+     worker's next look (61 tasks, or a slice) though another worker is asleep.
+   - The workers of the other executors have no reactor, and a connection made before the
+     default executor's workers start (in `main`, before its first spawn) stays with the run's.
+   - Two tasks answering each other on two connections wake each other's worker through the
+     OS each way: one connection's round trips are slower under `parallel` than under `sim`
+     (5.4k against 13k a second in WSL), and only many connections gain (9.4k from 5.4k at 64).
 7. (NUMA nodes' cores, from Linux's sysfs and Windows' `GetLogicalProcessorInformationEx`, and an
    executor made for a node placed on its cores, are built: `crates/rt/src/numa.rs`; tested on
    one node only.) Still: node-local allocator arenas.

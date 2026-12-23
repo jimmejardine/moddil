@@ -11,9 +11,14 @@ the host takes it once a run ends.
   the MIR interpreter ([`moddil-sched`](../sched/src/lib.rs)): one turn under the deterministic
   runtime, so one task runs at a time; one a core under the parallel runtime (`set_workers`,
   `with Runtime = runtime::cpus::parallel(&cpus)`), so tasks run at once. A trap then stops the
-  running ones at their next safe point. A run of `main` under it has a reactor
-  ([`src/reactor.rs`](src/reactor.rs)), a thread waiting in the OS's wait for readiness without
-  the run's lock, which brings the OS's events and fires the timers while tasks run. A task
+  running ones at their next safe point. A run of `main` under it has reactors
+  ([`src/reactor.rs`](src/reactor.rs)), which wait in the OS's waits for readiness without the
+  run's lock and bring the OS's events while tasks run: the run's, on a thread of its own, with
+  the listeners and the signals, which also fires the timers; and one for each worker of the
+  default executor, with the connections, in which a worker with no task waits, so that bytes
+  arriving for a task asleep wake the worker that runs it, and no other thread. A worker with
+  tasks looks at its reactor every 61 of them and once a slice, and the run's reactor takes a
+  turn of one left for 10 ms. A task
   that has run its 10 ms slice gives its turn
   to a ready one there: a thread sets the safe-point word for the last 200 µs of each slice. What differs between targets is the baton
   ([`src/baton.rs`](src/baton.rs)):

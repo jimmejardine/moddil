@@ -102,12 +102,72 @@ std::thread_local! {
     static TAKING_NEXT: Cell<bool> = const { Cell::new(false) };
 }
 
+/// What a worker with a reactor does when it has no task, and between tasks: set by what
+/// starts the workers ([`set_idle`]), for the default executor's, in a run of `main`.
+pub(crate) struct Idle {
+    /// Which of the run's reactors is this worker's.
+    pub(crate) reactor: usize,
+    /// Ends the wait, under way or the next.
+    pub(crate) wake: crate::sleepers::Wake,
+    /// Waits in the reactor for its sockets, and brings what came: whether that queued this
+    /// worker a task that woke no other.
+    pub(crate) wait: Box<dyn Fn() -> bool>,
+    /// Brings what has come, waiting for nothing.
+    pub(crate) look: Box<dyn Fn()>,
+}
+
+/// How many tasks a worker takes between looks at its reactor, while it has tasks to run.
+const LOOK_EVERY: u32 = 61;
+
+std::thread_local! {
+    /// On a worker with a reactor: what it does when idle.
+    static IDLE: RefCell<Option<Idle>> = const { RefCell::new(None) };
+    /// On a worker: which of its executor's workers it is.
+    static INDEX: Cell<Option<usize>> = const { Cell::new(None) };
+    /// On a worker: how many tasks it has taken since it last looked at its reactor.
+    static TAKEN: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Gives this worker its reactor.
+pub(crate) fn set_idle(idle: Idle) {
+    IDLE.with(|i| *i.borrow_mut() = Some(idle));
+}
+
+/// On a worker: its executor's number, and which of its workers it is.
+pub(crate) fn worker() -> Option<(i64, usize)> {
+    let e = LOCAL.with(|l| l.borrow().as_ref().map(|(e, _)| *e))?;
+    Some((e, INDEX.with(Cell::get)?))
+}
+
+/// This worker's reactor, if it has one: where a connection its task makes goes.
+pub(crate) fn reactor_here() -> Option<usize> {
+    IDLE.with(|i| i.try_borrow().ok()?.as_ref().map(|i| i.reactor))
+}
+
+/// Has this worker look at its reactor, if it has one, waiting for nothing: what a task that
+/// runs on without suspending is given a slice for.
+pub(crate) fn look() {
+    IDLE.with(|i| {
+        if let Ok(i) = i.try_borrow()
+            && let Some(i) = i.as_ref()
+        {
+            TAKEN.with(|t| t.set(0));
+            (i.look)();
+        }
+    });
+}
+
 /// Says whether this worker is about to look for a task, its own having suspended or ended: the
 /// next one it queues on its own queue then wakes no other worker, as this one takes it (or one
 /// queued before it, whose wake then finds this one). A task that wakes another and waits for
 /// it, a `send` and a `recv` in turn, so runs on one worker with no thread woken.
 pub(crate) fn taking_next(yes: bool) {
     TAKING_NEXT.with(|x| x.set(yes));
+}
+
+/// Ends [`taking_next`]: whether a task was queued so, waking no other worker.
+pub(crate) fn took_next() -> bool {
+    !TAKING_NEXT.with(|x| x.replace(false))
 }
 
 /// Queues task `t` on this thread's worker's queue if it is a worker of executor `id`: whether
@@ -313,6 +373,10 @@ impl Queues {
             if self.over.load(Ordering::Acquire) {
                 return None;
             }
+            // A worker that always has a task still looks at its reactor, now and then.
+            if TAKEN.with(|t| t.replace(t.get() + 1)) >= LOOK_EVERY {
+                look();
+            }
             if let Some(t) = find() {
                 return Some(t);
             }
@@ -323,16 +387,20 @@ impl Queues {
             }
             // Asleep: a task queued, or the run's end, after this looks again is seen by that
             // look, or wakes this worker.
-            let seen = self.asleep.sleep(
-                || {
-                    if self.over.load(Ordering::Acquire) {
-                        Some(None)
-                    } else {
-                        find().map(Some)
-                    }
-                },
-                || self.queued(),
-            );
+            let seen = IDLE.with(|i| {
+                let i = i.borrow();
+                self.asleep.sleep(
+                    || {
+                        if self.over.load(Ordering::Acquire) {
+                            Some(None)
+                        } else {
+                            find().map(Some)
+                        }
+                    },
+                    || self.queued(),
+                    i.as_ref().map(|i| (&i.wake, &*i.wait)),
+                )
+            });
             if let Some(t) = seen {
                 return t;
             }
@@ -413,6 +481,7 @@ pub(crate) fn start(
                 }
                 enter_priority(priority);
                 q.enter(local);
+                INDEX.with(|x| x.set(Some(i)));
                 work(&q);
             })
             .expect("a worker thread");
