@@ -1,0 +1,55 @@
+// covers: comptime.config.item.1, comptime.config.check.1
+
+// Items only a configuration has, and what the others have in their place.
+if const config.TRACING {
+    struct Trace {
+        events: int,
+    }
+
+    impl Trace {
+        fn note(&mut self) {
+            self.events += 1;
+        }
+    }
+
+    fn events() -> int {
+        let mut t = Trace { events: 0 };
+        t.note();
+        t.note();
+        t.events
+    }
+} else {
+    fn events() -> int {
+        0
+    }
+}
+
+// A chain on the target and the configuration; a branch may be empty.
+if const target.arch == Arch::Wasm32 {
+    type Word = u32;
+
+    fn width() -> Word {
+        32
+    }
+} else if const config.LEVEL >= 3 {
+    fn width() -> u64 {
+        640
+    }
+} else {
+    fn width() -> u64 {
+        64
+    }
+}
+
+// Without an `else`: nothing in its place.
+if const config.LEVEL < 3 {
+    const QUIET: bool = true;
+
+    test "an item a build has runs with it" {
+        QUIET  // => true
+    }
+}
+
+test "the branch taken is the program's" {
+    (events(), width())  // => (0, 64) (on wasm32, (0, 32))
+}

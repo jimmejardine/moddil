@@ -1,0 +1,52 @@
+// covers: comptime.config.item.1, comptime.config.check.1
+
+if const config.TRACING {
+    fn events() -> int {
+        1
+    }
+}
+
+// What only one configuration has is not there in another.
+fn untraced() -> int {
+    events()  //~ E0101
+}
+
+// Each configuration's items are checked.
+if const config.TRACING {
+    fn wrong_when_traced() -> int {
+        "text"  //~ E0201
+    }
+} else {
+    fn wrong_by_default() -> int {
+        true  //~ E0201
+    }
+}
+
+// Each target's.
+if const target.os == Os::Browser {
+    fn wrong_in_a_browser() -> bool {
+        7  //~ E0201
+    }
+}
+
+// A condition is one on the target and the configuration.
+if const config.VERBOSE {  //~ E1007
+    fn verbose() {}
+}
+
+if const target.debug {  //~ E1007
+    fn checked() {}
+}
+
+// A branch no configuration the manifest declares takes, which nothing would check.
+if const config.LEVEL == 1 {
+    fn level() -> int {
+        1
+    }
+} else {  //~ E1007
+    fn level() -> int {
+        2
+    }
+}
+
+type Never = if const config.LEVEL > 0 { int } else { bool };  //~ E1007

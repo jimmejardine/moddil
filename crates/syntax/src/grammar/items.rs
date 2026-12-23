@@ -165,8 +165,42 @@ const ITEM_START: TokenSet = TokenSet::new(&[
     T![extern],
 ]);
 
-/// `item ::= outer_attr* note* vis? item_kind`
+/// `item_if ::= 'if' 'const' expr+ns item_block ( 'else' ( item_if | item_block ) )?`: the
+/// items a build has (`comptime.config.item.1`).
+fn item_if(p: &mut Parser) {
+    let m = p.start();
+    p.bump(T![if]);
+    p.expect(T![const]);
+    super::exprs::if_condition(p);
+    item_block(p);
+    if p.eat(T![else]) {
+        if p.at(T![if]) {
+            item_if(p);
+        } else {
+            item_block(p);
+        }
+    }
+    m.complete(p, K::ITEM_IF);
+}
+
+/// `item_block ::= '{' item* '}'`: a branch of an `if const` among items.
+fn item_block(p: &mut Parser) {
+    let m = p.start();
+    if p.expect(T!["{"]) {
+        while !p.at_eof() && !p.at(T!["}"]) {
+            item(p);
+        }
+        p.expect(T!["}"]);
+    }
+    m.complete(p, K::ITEM_BLOCK);
+}
+
+/// `item ::= outer_attr* note* vis? item_kind | item_if`
 fn item(p: &mut Parser) {
+    if p.at(T![if]) && p.nth_at(1, T![const]) {
+        item_if(p);
+        return;
+    }
     let m = p.start();
     outer_attrs(p);
     notes(p);

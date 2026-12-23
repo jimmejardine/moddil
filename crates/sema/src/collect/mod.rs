@@ -117,7 +117,16 @@ pub(crate) fn derived_base(db: &dyn Db, program: Program) -> (Expansion, Parse) 
     let mut files = Vec::new();
     for (f, file) in program.files(db).iter().enumerate() {
         let root = parse(db, file.source).syntax();
-        items.extend(root.children().map(|n| (f as u32, n)));
+        // The items this build has (`comptime.config.item.1`); a condition that is not one is
+        // reported where they are collected.
+        let config = program
+            .mods(db)
+            .get(file.mod_ as usize)
+            .map_or(&[][..], |m| &m.config[..]);
+        let chosen = crate::resolve::chosen_items(&root, &mut |c| {
+            crate::resolve::decide(c, program.target(db), config).ok()
+        });
+        items.extend(chosen.into_iter().map(|n| (f as u32, n)));
         paths.push(file.module.clone());
         let remote = program
             .mods(db)
@@ -328,12 +337,37 @@ fn collect(db: &dyn Db, program: Program, expansion: &Expansion, dparse: &Parse)
     let mut sources = Vec::new();
     for (f, file) in program.files(db).iter().enumerate() {
         let root = parse(db, file.source).syntax();
-        sources.push(Source::whole(Src::File(f as u32), root));
+        // The items this build has: an `if const` among them is its branch taken
+        // (`comptime.config.item.1`).
+        let config = program
+            .mods(db)
+            .get(file.mod_ as usize)
+            .map_or(&[][..], |m| &m.config[..]);
+        let mut wrong = Vec::new();
+        let items = crate::resolve::chosen_items(&root, &mut |c| match crate::resolve::decide(
+            c,
+            program.target(db),
+            config,
+        ) {
+            Ok(b) => Some(b),
+            Err((at, why)) => {
+                wrong.push(Diagnostic::error(Code::E1007, at, why));
+                None
+            }
+        });
+        c.reporter.report(Src::File(f as u32), None, wrong);
+        sources.push(Source {
+            src: Src::File(f as u32),
+            root,
+            from: 0,
+            items: Some(items),
+        });
     }
     sources.push(Source {
         src: Src::Derived,
         root: dparse.syntax(),
         from: derive::prelude().text.len() as u32,
+        items: None,
     });
     c.run(&sources);
     c.tree
@@ -348,20 +382,32 @@ struct Source {
     root: SyntaxNode,
     /// The derived source of a program starts with the prelude's, which the base holds.
     from: u32,
+    /// Its items to collect, if not every top-level node from `from`: a file's, the branches
+    /// `if const` takes among them in their place (`comptime.config.item.1`).
+    items: Option<Vec<SyntaxNode>>,
 }
 
 impl Source {
     /// A source all of whose items are collected.
     fn whole(src: Src, root: SyntaxNode) -> Source {
-        Source { src, root, from: 0 }
+        Source {
+            src,
+            root,
+            from: 0,
+            items: None,
+        }
     }
 
-    /// Its top-level nodes to collect.
-    fn items(&self) -> impl Iterator<Item = SyntaxNode> {
-        let from = self.from;
-        self.root
-            .children()
-            .filter(move |n| n.text_range().start >= from)
+    /// Its nodes to collect.
+    fn items(&self) -> Vec<SyntaxNode> {
+        match &self.items {
+            Some(items) => items.clone(),
+            None => self
+                .root
+                .children()
+                .filter(|n| n.text_range().start >= self.from)
+                .collect(),
+        }
     }
 }
 

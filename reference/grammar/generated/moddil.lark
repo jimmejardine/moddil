@@ -6,7 +6,7 @@ start: file
 file: file_1_rep file_2_rep
 inner_attr: "#![" attr_list "]" | DOC_INNER
 file_1_rep: (inner_attr file_1_rep)?
-item: item_1_rep item_2_rep item_3_opt item_kind
+item: item_1_rep item_2_rep item_3_opt item_kind | item_if
 file_2_rep: (item file_2_rep)?
 attr_list: attr attr_list_2_rep attr_list_3_opt
 outer_attr: "#[" attr_list "]" | DOC_OUTER
@@ -16,6 +16,7 @@ item_2_rep: (note item_2_rep)?
 vis: "pub" vis_2_opt
 item_3_opt: (vis)?
 item_kind: fn_item | struct_item | view_item | enum_item | trait_item | impl_item | type_item | const_item | use_item | mod_item | extern_block | test_item | property_item | bench_item | group_item | unit_item | dimension_item
+item_if: "if" "const" expr_ns item_block item_if_3_opt
 attr: attr_path attr_1_opt
 attr_list_1_grp: "," attr
 attr_list_2_rep: (attr_list_1_grp attr_list_2_rep)?
@@ -40,6 +41,11 @@ bench_item: "bench" STRING bench_item_2_opt block
 group_item: "group" IDENT STRING ";"
 unit_item: "unit" IDENT unit_item_1_grp ";"
 dimension_item: "dimension" IDENT dimension_item_2_opt ";"
+expr_ns: jump_ns | closure_ns | assign_ns
+item_block: "{" item_block_1_rep "}"
+item_if_1_grp: "else" item_if_2_grp
+item_if_2_grp: item_if | item_block
+item_if_3_opt: (item_if_1_grp)?
 attr_path: member_name attr_path_2_rep
 attr_input: "(" attr_input_1_rep ")" | "=" literal
 attr_1_opt: (attr_input)?
@@ -115,6 +121,10 @@ unit_def: scale_expr unit_def_3_opt
 dimension_item_1_grp: "=" unit_expr
 unit_expr: unit_power unit_expr_3_rep
 dimension_item_2_opt: (dimension_item_1_grp)?
+jump_ns: "escape" jump_ns_1_opt | "yield" jump_ns_2_opt | "return" jump_ns_3_opt | "break" jump_ns_4_opt jump_ns_5_opt | "continue" jump_ns_6_opt
+closure_ns: closure_ns_1_grp closure_ns_7_grp
+assign_ns: range_ns assign_ns_2_opt
+item_block_1_rep: (item item_block_1_rep)?
 attr_path_1_grp: "::" member_name
 attr_path_2_rep: (attr_path_1_grp attr_path_2_rep)?
 token_tree: "(" token_tree_1_rep ")" | "[" token_tree_2_rep "]" | "{" token_tree_3_rep "}" | any_token
@@ -205,6 +215,24 @@ unit_power: unit_atom unit_power_2_opt
 unit_expr_1_grp: unit_expr_2_grp unit_power
 unit_expr_2_grp: "*" | "/"
 unit_expr_3_rep: (unit_expr_1_grp unit_expr_3_rep)?
+jump_ns_1_opt: (expr_ns)?
+jump_ns_2_opt: (expr_ns)?
+jump_ns_3_opt: (expr_ns)?
+jump_ns_4_opt: (LABEL)?
+jump_ns_5_opt: (expr_ns)?
+jump_ns_6_opt: (LABEL)?
+closure_ns_1_grp: "||" | "|" closure_ns_6_opt "|"
+closure_ns_2_grp: closure_param closure_ns_4_rep closure_ns_5_opt
+closure_param: pattern_no_alt closure_param_2_opt
+closure_ns_3_grp: "," closure_param
+closure_ns_4_rep: (closure_ns_3_grp closure_ns_4_rep)?
+closure_ns_5_opt: (",")?
+closure_ns_6_opt: (closure_ns_2_grp)?
+closure_ns_7_grp: "->" type block | expr_ns
+range_ns: or_ns range_ns_3_opt | range_op range_ns_4_opt
+assign_ns_1_grp: assign_op expr_ns
+assign_op: "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "^=" | "&=" | "|=" | "<<=" | ">>=" | "+%=" | "-%=" | "*%="
+assign_ns_2_opt: (assign_ns_1_grp)?
 token_tree_1_rep: (token_tree token_tree_1_rep)?
 token_tree_2_rep: (token_tree token_tree_2_rep)?
 token_tree_3_rep: (token_tree token_tree_3_rep)?
@@ -274,7 +302,6 @@ jump_5_opt: (expr)?
 jump_6_opt: (LABEL)?
 closure_1_grp: "||" | "|" closure_6_opt "|"
 closure_2_grp: closure_param closure_4_rep closure_5_opt
-closure_param: pattern_no_alt closure_param_2_opt
 closure_3_grp: "," closure_param
 closure_4_rep: (closure_3_grp closure_4_rep)?
 closure_5_opt: (",")?
@@ -282,7 +309,6 @@ closure_6_opt: (closure_2_grp)?
 closure_7_grp: "->" type block | expr
 range: or range_3_opt | range_op range_4_opt
 assign_1_grp: assign_op expr
-assign_op: "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "^=" | "&=" | "|=" | "<<=" | ">>=" | "+%=" | "-%=" | "*%="
 assign_2_opt: (assign_1_grp)?
 use_segment: IDENT | "self" | "super" | "mod"
 use_path_1_grp: "::" use_segment
@@ -312,6 +338,15 @@ unit_atom: simple_path | "(" unit_expr ")" | INTEGER
 unit_power_1_grp: "^" exponent
 exponent: exponent_1_opt INTEGER | "(" exponent_2_opt INTEGER exponent_4_opt ")"
 unit_power_2_opt: (unit_power_1_grp)?
+pattern_no_alt: "_" | ".." | literal_pat pattern_no_alt_3_opt | "mut" IDENT pattern_no_alt_5_opt | pattern_path pattern_no_alt_6_opt | "&" pattern_no_alt_7_opt_opt pattern_no_alt | "(" pattern_no_alt_12_opt ")" | "[" pattern_no_alt_17_opt "]" | "{" field_pats "}"
+closure_param_1_grp: ":" type_no_set
+closure_param_2_opt: (closure_param_1_grp)?
+or_ns: and_ns or_ns_2_rep
+range_ns_1_grp: range_op range_ns_2_opt
+range_op: ".." | "..="
+range_ns_2_opt: (or_ns)?
+range_ns_3_opt: (range_ns_1_grp)?
+range_ns_4_opt: (or_ns)?
 literal_token: INTEGER | FLOAT | STRING | RAW_STRING | BYTE_STRING | BLOCK_STRING | TAGGED_STRING | CHAR | BYTE
 punct_not_delimiter: "+" | "-" | "*" | "/" | "%" | "^" | "!" | "&" | "|" | "&&" | "||" | "<<" | ">>" | "+%" | "-%" | "*%" | "@" | "\\" | "?" | "?!" | "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "^=" | "&=" | "|=" | "<<=" | ">>=" | "+%=" | "-%=" | "*%=" | "==" | "!=" | "<" | ">" | "<=" | ">=" | "." | ".." | "..=" | "," | ";" | ":" | "::" | "->" | "=>" | "#[" | "#!["
 const_arg_1_opt: ("-")?
@@ -322,7 +357,6 @@ self_param_1_opt: ("mut")?
 self_param_2_opt: ("mut")?
 self_param_3_grp: ":" type
 self_param_4_opt: (self_param_3_grp)?
-pattern_no_alt: "_" | ".." | literal_pat pattern_no_alt_3_opt | "mut" IDENT pattern_no_alt_5_opt | pattern_path pattern_no_alt_6_opt | "&" pattern_no_alt_7_opt_opt pattern_no_alt | "(" pattern_no_alt_12_opt ")" | "[" pattern_no_alt_17_opt "]" | "{" field_pats "}"
 param_1_grp: ":" type
 param_2_opt: (param_1_grp)?
 param_3_grp: "=" expr
@@ -347,7 +381,6 @@ sig_effect_1_grp: IDENT ":"
 sig_effect_2_opt: (sig_effect_1_grp)?
 contract_body_1_grp: IDENT ":"
 contract_body_2_opt: (contract_body_1_grp)?
-expr_ns: jump_ns | closure_ns | assign_ns
 statement_1_rep: (outer_attr statement_1_rep)?
 statement_2_grp: let_stmt | local_item | defer_stmt | block_like statement_3_opt
 let_stmt: "let" pattern let_stmt_2_opt let_stmt_6_opt ";"
@@ -368,11 +401,8 @@ fn_sugar_2_grp: "->" type_nb
 fn_sugar_3_opt: (fn_sugar_2_grp)?
 type_no_set_1_opt: (type_effects)?
 error_types: type_no_set error_types_2_rep
-closure_param_1_grp: ":" type_no_set
-closure_param_2_opt: (closure_param_1_grp)?
 or: and or_2_rep
 range_1_grp: range_op range_2_opt
-range_op: ".." | "..="
 range_2_opt: (or)?
 range_3_opt: (range_1_grp)?
 range_4_opt: (or)?
@@ -391,10 +421,6 @@ exponent_1_opt: ("-")?
 exponent_2_opt: ("-")?
 exponent_3_grp: "/" INTEGER
 exponent_4_opt: (exponent_3_grp)?
-pred_bound_1_grp: fn_sugar pred_bound_2_opt
-pred_effects: "with" pred_effects_1_grp
-pred_bound_2_opt: (pred_effects)?
-pred_bound_3_opt: (pred_bound_1_grp)?
 literal_pat: literal_pat_1_opt number literal_pat_2_opt_opt | STRING | CHAR | BYTE | BYTE_STRING | "true" | "false"
 pattern_no_alt_1_grp: range_op pattern_no_alt_2_opt
 pattern_no_alt_2_opt: (literal_pat)?
@@ -417,6 +443,13 @@ pattern_no_alt_15_rep: (pattern_no_alt_14_grp pattern_no_alt_15_rep)?
 pattern_no_alt_16_opt: (",")?
 pattern_no_alt_17_opt: (pattern_no_alt_13_grp)?
 field_pats: field_pats_5_opt
+and_ns: and_operand_ns and_ns_2_rep
+or_ns_1_grp: "||" and_ns
+or_ns_2_rep: (or_ns_1_grp or_ns_2_rep)?
+pred_bound_1_grp: fn_sugar pred_bound_2_opt
+pred_effects: "with" pred_effects_1_grp
+pred_bound_2_opt: (pred_effects)?
+pred_bound_3_opt: (pred_bound_1_grp)?
 unit_tail_1_grp: unit_tail_2_grp unit_power
 unit_tail_2_grp: "*" | "/"
 unit_tail_3_rep: (unit_tail_1_grp unit_tail_3_rep)?
@@ -431,9 +464,6 @@ type_list_2_rep: (type_list_1_grp type_list_2_rep)?
 type_list_3_opt: (",")?
 type_block: "{" type "}"
 if_type_1_grp: if_type | type_block
-jump_ns: "escape" jump_ns_1_opt | "yield" jump_ns_2_opt | "return" jump_ns_3_opt | "break" jump_ns_4_opt jump_ns_5_opt | "continue" jump_ns_6_opt
-closure_ns: closure_ns_1_grp closure_ns_7_grp
-assign_ns: range_ns assign_ns_2_opt
 let_stmt_1_grp: ":" type
 let_stmt_2_opt: (let_stmt_1_grp)?
 let_stmt_3_grp: "=" expr let_stmt_5_opt
@@ -454,11 +484,6 @@ or_1_grp: "||" and
 or_2_rep: (or_1_grp or_2_rep)?
 simple_path_1_grp: "::" IDENT
 simple_path_2_rep: (simple_path_1_grp simple_path_2_rep)?
-pred_effects_1_grp: pred_effect | "(" effect_atom pred_effects_3_rep pred_effects_4_opt ")"
-pred_effect: "suspend" | "spawn" | "nondet" | "fail" "(" error_types ")" | path_type
-pred_effects_2_grp: "," effect_atom
-pred_effects_3_rep: (pred_effects_2_grp pred_effects_3_rep)?
-pred_effects_4_opt: (",")?
 literal_pat_1_opt: ("-")?
 literal_pat_2_opt_opt: (unit_suffix)?
 pattern_path_1_grp: qualified_path | IDENT | "Self" | "super" | "mod"
@@ -478,22 +503,14 @@ field_pats_2_grp: "," field_pat
 field_pats_3_rep: (field_pats_2_grp field_pats_3_rep)?
 field_pats_4_opt: (",")?
 field_pats_5_opt: (field_pats_1_grp)?
-jump_ns_1_opt: (expr_ns)?
-jump_ns_2_opt: (expr_ns)?
-jump_ns_3_opt: (expr_ns)?
-jump_ns_4_opt: (LABEL)?
-jump_ns_5_opt: (expr_ns)?
-jump_ns_6_opt: (LABEL)?
-closure_ns_1_grp: "||" | "|" closure_ns_6_opt "|"
-closure_ns_2_grp: closure_param closure_ns_4_rep closure_ns_5_opt
-closure_ns_3_grp: "," closure_param
-closure_ns_4_rep: (closure_ns_3_grp closure_ns_4_rep)?
-closure_ns_5_opt: (",")?
-closure_ns_6_opt: (closure_ns_2_grp)?
-closure_ns_7_grp: "->" type block | expr_ns
-range_ns: or_ns range_ns_3_opt | range_op range_ns_4_opt
-assign_ns_1_grp: assign_op expr_ns
-assign_ns_2_opt: (assign_ns_1_grp)?
+and_operand_ns: compare_ns
+and_ns_1_grp: "&&" and_operand_ns
+and_ns_2_rep: (and_ns_1_grp and_ns_2_rep)?
+pred_effects_1_grp: pred_effect | "(" effect_atom pred_effects_3_rep pred_effects_4_opt ")"
+pred_effect: "suspend" | "spawn" | "nondet" | "fail" "(" error_types ")" | path_type
+pred_effects_2_grp: "," effect_atom
+pred_effects_3_rep: (pred_effects_2_grp pred_effects_3_rep)?
+pred_effects_4_opt: (",")?
 if_expr: "if" if_expr_1_grp block if_expr_4_opt_opt
 match_expr: "match" expr_ns "{" match_expr_1_rep arms "}"
 loop_expr: "loop" block
@@ -523,11 +540,7 @@ and_1_grp: "&&" and_operand
 and_2_rep: (and_1_grp and_2_rep)?
 field_pat_1_grp: ":" pattern
 field_pat_2_opt: (field_pat_1_grp)?
-or_ns: and_ns or_ns_2_rep
-range_ns_1_grp: range_op range_ns_2_opt
-range_ns_2_opt: (or_ns)?
-range_ns_3_opt: (range_ns_1_grp)?
-range_ns_4_opt: (or_ns)?
+compare_ns: bit_or_ns compare_ns_4_opt
 if_expr_1_grp: "const" expr_ns | expr_ns_cond
 expr_ns_cond: jump_ns_cond | closure_ns_cond | assign_ns_cond
 if_expr_2_grp: "else" if_expr_3_grp
@@ -546,9 +559,13 @@ and_stmt: and_operand_stmt and_stmt_2_rep
 or_stmt_1_grp: "||" and
 or_stmt_2_rep: (or_stmt_1_grp or_stmt_2_rep)?
 compare: bit_or compare_4_opt
-and_ns: and_operand_ns and_ns_2_rep
-or_ns_1_grp: "||" and_ns
-or_ns_2_rep: (or_ns_1_grp or_ns_2_rep)?
+bit_or_ns: bit_xor_ns bit_or_ns_2_rep
+compare_ns_1_grp: compare_ns_2_grp compare_ns_3_rep | "in" in_operand_ns
+compare_ns_2_grp: compare_op bit_or_ns
+compare_op: "==" | "!=" | "<" | ">" | "<=" | ">="
+compare_ns_3_rep: (compare_ns_2_grp compare_ns_3_rep)?
+in_operand_ns: bit_or_ns in_operand_ns_3_opt_opt | range_op in_operand_ns_4_opt
+compare_ns_4_opt: (compare_ns_1_grp)?
 jump_ns_cond: "escape" jump_ns_cond_1_opt | "yield" jump_ns_cond_2_opt | "return" jump_ns_cond_3_opt | "break" jump_ns_cond_4_opt jump_ns_cond_5_opt | "continue" jump_ns_cond_6_opt
 closure_ns_cond: closure_ns_cond_1_grp closure_ns_cond_7_grp
 assign_ns_cond: range_ns_cond assign_ns_cond_2_opt
@@ -568,13 +585,16 @@ and_stmt_2_rep: (and_stmt_1_grp and_stmt_2_rep)?
 bit_or: bit_xor bit_or_2_rep
 compare_1_grp: compare_2_grp compare_3_rep | "in" in_operand
 compare_2_grp: compare_op bit_or
-compare_op: "==" | "!=" | "<" | ">" | "<=" | ">="
 compare_3_rep: (compare_2_grp compare_3_rep)?
 in_operand: bit_or in_operand_3_opt_opt | range_op in_operand_4_opt
 compare_4_opt: (compare_1_grp)?
-and_operand_ns: compare_ns
-and_ns_1_grp: "&&" and_operand_ns
-and_ns_2_rep: (and_ns_1_grp and_ns_2_rep)?
+bit_xor_ns: bit_and_ns bit_xor_ns_2_rep
+bit_or_ns_1_grp: "|" bit_xor_ns
+bit_or_ns_2_rep: (bit_or_ns_1_grp bit_or_ns_2_rep)?
+in_operand_ns_1_grp: range_op in_operand_ns_2_opt
+in_operand_ns_2_opt: (bit_or_ns)?
+in_operand_ns_3_opt_opt: (in_operand_ns_1_grp)?
+in_operand_ns_4_opt: (bit_or_ns)?
 jump_ns_cond_1_opt: (expr_ns_cond)?
 jump_ns_cond_2_opt: (expr_ns_cond)?
 jump_ns_cond_3_opt: (expr_ns_cond)?
@@ -607,7 +627,9 @@ in_operand_1_grp: range_op in_operand_2_opt
 in_operand_2_opt: (bit_or)?
 in_operand_3_opt_opt: (in_operand_1_grp)?
 in_operand_4_opt: (bit_or)?
-compare_ns: bit_or_ns compare_ns_4_opt
+bit_and_ns: shift_ns bit_and_ns_2_rep
+bit_xor_ns_1_grp: "^" bit_and_ns
+bit_xor_ns_2_rep: (bit_xor_ns_1_grp bit_xor_ns_2_rep)?
 or_ns_cond: and_ns_cond or_ns_cond_2_rep
 range_ns_cond_1_grp: range_op range_ns_cond_2_opt
 range_ns_cond_2_opt: (or_ns_cond)?
@@ -621,12 +643,9 @@ compare_stmt_4_opt: (compare_stmt_1_grp)?
 bit_and: shift bit_and_2_rep
 bit_xor_1_grp: "^" bit_and
 bit_xor_2_rep: (bit_xor_1_grp bit_xor_2_rep)?
-bit_or_ns: bit_xor_ns bit_or_ns_2_rep
-compare_ns_1_grp: compare_ns_2_grp compare_ns_3_rep | "in" in_operand_ns
-compare_ns_2_grp: compare_op bit_or_ns
-compare_ns_3_rep: (compare_ns_2_grp compare_ns_3_rep)?
-in_operand_ns: bit_or_ns in_operand_ns_3_opt_opt | range_op in_operand_ns_4_opt
-compare_ns_4_opt: (compare_ns_1_grp)?
+shift_ns: additive_ns shift_ns_3_rep
+bit_and_ns_1_grp: "&" shift_ns
+bit_and_ns_2_rep: (bit_and_ns_1_grp bit_and_ns_2_rep)?
 and_ns_cond: and_operand_ns_cond and_ns_cond_2_rep
 or_ns_cond_1_grp: "||" and_ns_cond
 or_ns_cond_2_rep: (or_ns_cond_1_grp or_ns_cond_2_rep)?
@@ -636,13 +655,10 @@ bit_or_stmt_2_rep: (bit_or_stmt_1_grp bit_or_stmt_2_rep)?
 shift: additive shift_3_rep
 bit_and_1_grp: "&" shift
 bit_and_2_rep: (bit_and_1_grp bit_and_2_rep)?
-bit_xor_ns: bit_and_ns bit_xor_ns_2_rep
-bit_or_ns_1_grp: "|" bit_xor_ns
-bit_or_ns_2_rep: (bit_or_ns_1_grp bit_or_ns_2_rep)?
-in_operand_ns_1_grp: range_op in_operand_ns_2_opt
-in_operand_ns_2_opt: (bit_or_ns)?
-in_operand_ns_3_opt_opt: (in_operand_ns_1_grp)?
-in_operand_ns_4_opt: (bit_or_ns)?
+additive_ns: multiplicative_ns additive_ns_3_rep
+shift_ns_1_grp: shift_ns_2_grp additive_ns
+shift_ns_2_grp: "<<" | ">>"
+shift_ns_3_rep: (shift_ns_1_grp shift_ns_3_rep)?
 and_operand_ns_cond: "let" pattern "=" compare_ns_cond | compare_ns_cond
 and_ns_cond_1_grp: "&&" and_operand_ns_cond
 and_ns_cond_2_rep: (and_ns_cond_1_grp and_ns_cond_2_rep)?
@@ -653,9 +669,10 @@ additive: multiplicative additive_3_rep
 shift_1_grp: shift_2_grp additive
 shift_2_grp: "<<" | ">>"
 shift_3_rep: (shift_1_grp shift_3_rep)?
-bit_and_ns: shift_ns bit_and_ns_2_rep
-bit_xor_ns_1_grp: "^" bit_and_ns
-bit_xor_ns_2_rep: (bit_xor_ns_1_grp bit_xor_ns_2_rep)?
+multiplicative_ns: unary_ns multiplicative_ns_3_rep
+additive_ns_1_grp: additive_ns_2_grp multiplicative_ns
+additive_ns_2_grp: "+" | "-" | "+%" | "-%"
+additive_ns_3_rep: (additive_ns_1_grp additive_ns_3_rep)?
 compare_ns_cond: bit_or_ns_cond compare_ns_cond_4_opt
 shift_stmt: additive_stmt shift_stmt_3_rep
 bit_and_stmt_1_grp: "&" shift
@@ -664,9 +681,10 @@ multiplicative: unary multiplicative_3_rep
 additive_1_grp: additive_2_grp multiplicative
 additive_2_grp: "+" | "-" | "+%" | "-%"
 additive_3_rep: (additive_1_grp additive_3_rep)?
-shift_ns: additive_ns shift_ns_3_rep
-bit_and_ns_1_grp: "&" shift_ns
-bit_and_ns_2_rep: (bit_and_ns_1_grp bit_and_ns_2_rep)?
+unary_ns: unary_ns_1_grp unary_ns | "\\" type_path unary_ns_3_grp unary_ns_4_rep | postfix_ns
+multiplicative_ns_1_grp: multiplicative_ns_2_grp unary_ns
+multiplicative_ns_2_grp: "*" | "/" | "%" | "*%" | "@"
+multiplicative_ns_3_rep: (multiplicative_ns_1_grp multiplicative_ns_3_rep)?
 bit_or_ns_cond: bit_xor_ns_cond bit_or_ns_cond_2_rep
 compare_ns_cond_1_grp: compare_ns_cond_2_grp compare_ns_cond_3_rep | "in" in_operand_ns_cond
 compare_ns_cond_2_grp: compare_op bit_or_ns_cond
@@ -681,10 +699,11 @@ unary: unary_1_grp unary | "\\" type_path unary_3_grp unary_4_rep | postfix
 multiplicative_1_grp: multiplicative_2_grp unary
 multiplicative_2_grp: "*" | "/" | "%" | "*%" | "@"
 multiplicative_3_rep: (multiplicative_1_grp multiplicative_3_rep)?
-additive_ns: multiplicative_ns additive_ns_3_rep
-shift_ns_1_grp: shift_ns_2_grp additive_ns
-shift_ns_2_grp: "<<" | ">>"
-shift_ns_3_rep: (shift_ns_1_grp shift_ns_3_rep)?
+unary_ns_1_grp: "-" | "!" | "*" | "&" unary_ns_2_opt
+unary_ns_2_opt: ("mut")?
+unary_ns_3_grp: "." member_name
+unary_ns_4_rep: (unary_ns_3_grp unary_ns_4_rep)?
+postfix_ns: primary_ns postfix_ns_1_rep
 bit_xor_ns_cond: bit_and_ns_cond bit_xor_ns_cond_2_rep
 bit_or_ns_cond_1_grp: "|" bit_xor_ns_cond
 bit_or_ns_cond_2_rep: (bit_or_ns_cond_1_grp bit_or_ns_cond_2_rep)?
@@ -701,10 +720,9 @@ unary_2_opt: ("mut")?
 unary_3_grp: "." member_name
 unary_4_rep: (unary_3_grp unary_4_rep)?
 postfix: primary postfix_1_rep
-multiplicative_ns: unary_ns multiplicative_ns_3_rep
-additive_ns_1_grp: additive_ns_2_grp multiplicative_ns
-additive_ns_2_grp: "+" | "-" | "+%" | "-%"
-additive_ns_3_rep: (additive_ns_1_grp additive_ns_3_rep)?
+primary_ns: literal | expr_path | "(" primary_ns_10_opt ")" | "[" primary_ns_16_opt "]" | block_like_keyword | "impl" type impl_body | "fail" "(" expr ")"
+postfix_op: "?" postfix_op_1_opt | "?!" STRING | call_args | "." member_name postfix_op_3_opt postfix_op_4_opt_opt | "." INTEGER | "." "[" expr "]" | "[" index_arg postfix_op_6_rep postfix_op_7_opt "]"
+postfix_ns_1_rep: (postfix_op postfix_ns_1_rep)?
 bit_and_ns_cond: shift_ns_cond bit_and_ns_cond_2_rep
 bit_xor_ns_cond_1_grp: "^" bit_and_ns_cond
 bit_xor_ns_cond_2_rep: (bit_xor_ns_cond_1_grp bit_xor_ns_cond_2_rep)?
@@ -713,12 +731,32 @@ multiplicative_stmt_1_grp: multiplicative_stmt_2_grp unary
 multiplicative_stmt_2_grp: "*" | "/" | "%" | "*%" | "@"
 multiplicative_stmt_3_rep: (multiplicative_stmt_1_grp multiplicative_stmt_3_rep)?
 primary: literal | expr_path primary_1_opt | "(" primary_10_opt ")" | "[" primary_16_opt "]" | "{" member_name ":" expr primary_18_rep primary_19_opt "}" | block | "const" block | block_like_keyword | "impl" type impl_body | "fail" "(" expr ")"
-postfix_op: "?" postfix_op_1_opt | "?!" STRING | call_args | "." member_name postfix_op_3_opt postfix_op_4_opt_opt | "." INTEGER | "." "[" expr "]" | "[" index_arg postfix_op_6_rep postfix_op_7_opt "]"
 postfix_1_rep: (postfix_op postfix_1_rep)?
-unary_ns: unary_ns_1_grp unary_ns | "\\" type_path unary_ns_3_grp unary_ns_4_rep | postfix_ns
-multiplicative_ns_1_grp: multiplicative_ns_2_grp unary_ns
-multiplicative_ns_2_grp: "*" | "/" | "%" | "*%" | "@"
-multiplicative_ns_3_rep: (multiplicative_ns_1_grp multiplicative_ns_3_rep)?
+primary_ns_2_grp: expr primary_ns_9_opt
+primary_ns_3_grp: "," primary_ns_8_opt
+primary_ns_4_grp: expr primary_ns_6_rep primary_ns_7_opt
+primary_ns_5_grp: "," expr
+primary_ns_6_rep: (primary_ns_5_grp primary_ns_6_rep)?
+primary_ns_7_opt: (",")?
+primary_ns_8_opt: (primary_ns_4_grp)?
+primary_ns_9_opt: (primary_ns_3_grp)?
+primary_ns_10_opt: (primary_ns_2_grp)?
+primary_ns_11_grp: expr primary_ns_12_grp
+primary_ns_12_grp: primary_ns_14_rep primary_ns_15_opt | ";" expr
+primary_ns_13_grp: "," expr
+primary_ns_14_rep: (primary_ns_13_grp primary_ns_14_rep)?
+primary_ns_15_opt: (",")?
+primary_ns_16_opt: (primary_ns_11_grp)?
+error_context: STRING | TAGGED_STRING
+postfix_op_1_opt: (error_context)?
+call_args: "(" call_args_5_opt ")"
+postfix_op_2_grp: "::" generic_args
+postfix_op_3_opt: (postfix_op_2_grp)?
+postfix_op_4_opt_opt: (call_args)?
+index_arg: expr
+postfix_op_5_grp: "," index_arg
+postfix_op_6_rep: (postfix_op_5_grp postfix_op_6_rep)?
+postfix_op_7_opt: (",")?
 shift_ns_cond: additive_ns_cond shift_ns_cond_3_rep
 bit_and_ns_cond_1_grp: "&" shift_ns_cond
 bit_and_ns_cond_2_rep: (bit_and_ns_cond_1_grp bit_and_ns_cond_2_rep)?
@@ -747,21 +785,12 @@ primary_16_opt: (primary_11_grp)?
 primary_17_grp: "," member_name ":" expr
 primary_18_rep: (primary_17_grp primary_18_rep)?
 primary_19_opt: (",")?
-error_context: STRING | TAGGED_STRING
-postfix_op_1_opt: (error_context)?
-call_args: "(" call_args_5_opt ")"
-postfix_op_2_grp: "::" generic_args
-postfix_op_3_opt: (postfix_op_2_grp)?
-postfix_op_4_opt_opt: (call_args)?
-index_arg: expr
-postfix_op_5_grp: "," index_arg
-postfix_op_6_rep: (postfix_op_5_grp postfix_op_6_rep)?
-postfix_op_7_opt: (",")?
-unary_ns_1_grp: "-" | "!" | "*" | "&" unary_ns_2_opt
-unary_ns_2_opt: ("mut")?
-unary_ns_3_grp: "." member_name
-unary_ns_4_rep: (unary_ns_3_grp unary_ns_4_rep)?
-postfix_ns: primary_ns postfix_ns_1_rep
+call_args_1_grp: argument call_args_3_rep call_args_4_opt
+argument: argument_2_opt expr
+call_args_2_grp: "," argument
+call_args_3_rep: (call_args_2_grp call_args_3_rep)?
+call_args_4_opt: (",")?
+call_args_5_opt: (call_args_1_grp)?
 additive_ns_cond: multiplicative_ns_cond additive_ns_cond_3_rep
 shift_ns_cond_1_grp: shift_ns_cond_2_grp additive_ns_cond
 shift_ns_cond_2_grp: "<<" | ">>"
@@ -769,14 +798,8 @@ shift_ns_cond_3_rep: (shift_ns_cond_1_grp shift_ns_cond_3_rep)?
 primary_stmt: literal | expr_path primary_stmt_1_opt | "(" primary_stmt_10_opt ")" | "[" primary_stmt_16_opt "]" | "{" member_name ":" expr primary_stmt_18_rep primary_stmt_19_opt "}" | "fail" "(" expr ")"
 postfix_stmt_1_rep: (postfix_op postfix_stmt_1_rep)?
 struct_fields: struct_fields_5_opt
-call_args_1_grp: argument call_args_3_rep call_args_4_opt
-argument: argument_2_opt expr
-call_args_2_grp: "," argument
-call_args_3_rep: (call_args_2_grp call_args_3_rep)?
-call_args_4_opt: (",")?
-call_args_5_opt: (call_args_1_grp)?
-primary_ns: literal | expr_path | "(" primary_ns_10_opt ")" | "[" primary_ns_16_opt "]" | block_like_keyword | "impl" type impl_body | "fail" "(" expr ")"
-postfix_ns_1_rep: (postfix_op postfix_ns_1_rep)?
+argument_1_grp: member_name ":"
+argument_2_opt: (argument_1_grp)?
 multiplicative_ns_cond: unary_ns_cond multiplicative_ns_cond_3_rep
 additive_ns_cond_1_grp: additive_ns_cond_2_grp multiplicative_ns_cond
 additive_ns_cond_2_grp: "+" | "-" | "+%" | "-%"
@@ -807,23 +830,6 @@ struct_fields_2_grp: "," field_init
 struct_fields_3_rep: (struct_fields_2_grp struct_fields_3_rep)?
 struct_fields_4_opt: (",")?
 struct_fields_5_opt: (struct_fields_1_grp)?
-argument_1_grp: member_name ":"
-argument_2_opt: (argument_1_grp)?
-primary_ns_2_grp: expr primary_ns_9_opt
-primary_ns_3_grp: "," primary_ns_8_opt
-primary_ns_4_grp: expr primary_ns_6_rep primary_ns_7_opt
-primary_ns_5_grp: "," expr
-primary_ns_6_rep: (primary_ns_5_grp primary_ns_6_rep)?
-primary_ns_7_opt: (",")?
-primary_ns_8_opt: (primary_ns_4_grp)?
-primary_ns_9_opt: (primary_ns_3_grp)?
-primary_ns_10_opt: (primary_ns_2_grp)?
-primary_ns_11_grp: expr primary_ns_12_grp
-primary_ns_12_grp: primary_ns_14_rep primary_ns_15_opt | ";" expr
-primary_ns_13_grp: "," expr
-primary_ns_14_rep: (primary_ns_13_grp primary_ns_14_rep)?
-primary_ns_15_opt: (",")?
-primary_ns_16_opt: (primary_ns_11_grp)?
 unary_ns_cond: unary_ns_cond_1_grp unary_ns_cond | "\\" type_path unary_ns_cond_3_grp unary_ns_cond_4_rep | postfix_ns_cond
 multiplicative_ns_cond_1_grp: multiplicative_ns_cond_2_grp unary_ns_cond
 multiplicative_ns_cond_2_grp: "*" | "/" | "%" | "*%" | "@"

@@ -9,8 +9,8 @@
 | **The mod boundary is where things become explicit** | `pub` items write full signatures, belong to groups and are semver-checked; everything else is inferred. |
 | **Cycles inside a mod, a DAG between mods** | Modules of one mod may refer to each other freely; mods never form cycles. |
 | **No glob imports, except preludes** | `use a::b::{c, d}`; `use x::*` only for a mod's declared `prelude`. |
-| **Conditional code is comptime `if`** | Branches on `target` and `profile` are ordinary code, type-checked for every tier-1 target. |
-| **No feature flags** | Optional functionality ships as separate mods. |
+| **Conditional code is comptime `if`** | Branches on `target` and on the mod's own configuration are ordinary code, checked for every target and every configuration the mod declares. |
+| **No feature flags** | Optional functionality ships as separate mods; a mod's configuration is its own, chosen only by the mod being built. |
 | **Library and executables** | The manifest names the library root and any executables. |
 
 ## Problem
@@ -167,9 +167,17 @@ fn open_socket() -> Socket with Net {
   [`packages-and-supply-chain.md`](packages-and-supply-chain.md)).
 - This means:
   - **no feature unification**: nothing is switched on behind a mod's back;
-  - **no 2^n test matrix**: each mod is built and tested one way;
+  - **no 2^n test matrix**: a mod is checked in the configurations it names, not in every
+    combination of switches;
   - **capability ceilings stay per mod**: an optional networking extension is its own mod with its
     own `Net` ceiling.
+- A mod may have a **configuration** of its own (`reference/2027/comptime.md`,
+  `comptime.config.1`): values its manifest's `[config]` declares, read as `config.NAME` in
+  `if const`, and the named sets of them (`[configurations.<name>]`) it is checked and built
+  with. It is not a feature flag:
+  - only the mod itself, and the manifest of the mod being built, choose one, by name: a mod
+    others depend on cannot switch anything on in its dependencies;
+  - only a configuration the mod declares can be built, and every one it declares is checked.
 
 ### Library and executables
 
@@ -253,7 +261,7 @@ shapes = { path = "../shapes" }    # a local mod, by the name the code uses for 
 - **`crate::` and `pub(crate)`**: Moddil has mods, not crates; `mod::` and `pub(mod)` name the mod.
 - **Glob imports in general**: they make code non-local; only a declared prelude may be globbed.
 - **`#[cfg]` attributes and build tags**: excluded code is never type-checked, so platform code
-  rots; comptime `if` is checked for every tier-1 target.
+  rots; comptime `if` is checked for every target and each configuration the mod declares.
 - **Cargo-style additive features**: unification switches features on behind a mod's back and
   gives a 2^n test matrix; separate mods avoid both.
 

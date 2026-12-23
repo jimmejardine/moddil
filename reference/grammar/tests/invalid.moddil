@@ -5,613 +5,612 @@ x #![ ]
 // ---
 x ;
 // ---
-#[ x ] ] mod x ;
+if const escape { { }
+// ---
+#[ ] x mod x ;
 // ---
 /// doc
-mod x 1 ;
+mod x super ;
 // ---
-note "s" mod mod x ;
+note "s" mod x x ;
 // ---
-pub mod x ; ;
+pub mod >> x ;
 // ---
-^= fn x ( ) ;
+fn fn x ( ) ;
 // ---
 struct x x ;
 // ---
-view x { } }
+view /= x { }
 // ---
-enum && x { }
+enum x { { }
 // ---
-trait x { { }
+/= trait x { }
 // ---
-&& impl ! { }
+impl ! ! { }
 // ---
-type x = ! ! ;
+type type x = ! ;
 // ---
-const x x : ! = escape ;
+const x ! = escape ;
 // ---
-use x
+use x bench ;
 // ---
-extern { "s" }
+extern in "s" { }
 // ---
-test "s" { { }
+test "s" } {
 // ---
-property "s" for ( ) { }
+property for x ( ) { }
 // ---
-bench "s" } {
+bench "s" { ) }
 // ---
-group "s" ;
+group x x "s" ;
 // ---
-x unit : Self ;
+fail unit x : Self ;
 // ---
-dimension dimension x ;
+dimension ; x
 // ---
-#![ x x ]
+x #![ , x ]
 // ---
-#![ x , ] ]
+#![ x , , ]
 // ---
-note """
+note mod """
     text
-    """ mod x as ;
+    """ x ;
 // ---
-pub ( mod ) mod x errdefer ;
+pub ( mod mod x ;
 // ---
-#![ ( x ) ]
+if const || escape { } }
 // ---
-#![ = "s" ]
+if const .. .. { }
 // ---
-const fn x ( ) ; ;
+if const escape { } else { { }
 // ---
-unsafe fn x ( ( ) ;
+if const escape { } else if escape const { }
 // ---
-gen fn x ( ) ) ;
+#![ x ( ( ) ]
 // ---
-always fn ( ) ;
+#![ x "s" ]
 // ---
-fn x < x > ( ( ) ;
+const fn extern x ( ) ;
 // ---
-fn x ( * ;
+unsafe fn ( x ) ;
 // ---
-fn x with ( ) { }
+gen fn x ( ; )
 // ---
-struct linear x ;
+fn always ( ) ; ;
+// ---
+fn x < x > ( ; )
+// ---
+fn x ( * * ) ;
+// ---
+fn x ) ( { }
+// ---
+linear struct x return ;
 // ---
 struct x < x ; >
 // ---
-struct x ( ) ; ;
+struct x ( ; )
 // ---
-view x where ! : Self } {
+view x where while ! : Self { }
 // ---
-struct x where ! : : Self ;
+struct x yield where ! : Self ;
 // ---
-x struct { }
+struct { }
 // ---
-struct x ( ) where ! Self : ;
+struct x ? ( ) where ! : Self ;
 // ---
-view x < x { > }
+view x < x { }
 // ---
-enum x < > { }
+enum x < x > { { }
 // ---
-enum x unsafe where ! : Self { }
+enum x +% where ! : Self { }
 // ---
-x enum { x }
+enum x { x else }
 // ---
-enum x { <= x , x }
+enum x { { x , x }
 // ---
-enum x { { x , }
+enum enum x { x , }
 // ---
-unsafe unsafe trait x { }
+unsafe trait x { { }
 // ---
-trait x < x { }
+trait x x < > { }
 // ---
-trait x : Self { } }
+trait x : Self Self { }
 // ---
-trait x &= where ! : Self { }
+trait x where ! use : Self { }
 // ---
-trait { x type x ; }
+x trait { type x ; }
 // ---
-unsafe unsafe impl ! { }
+unsafe impl ! super { }
 // ---
-impl < x > ! { <<= }
+impl < x > ! { true }
 // ---
-impl impl ! for ! { }
+impl ! for ! ! { }
 // ---
-impl ! ! where : Self { }
+impl ! where ! : Self } {
 // ---
-type x x < x > = ! ;
+type x x > = ! ;
 // ---
-type x = test ! where escape ;
+type x = where ! escape ;
 // ---
-const x ! : = || escape ;
+const x : ! = = || escape ;
 // ---
-const x : ! super = .. ;
+const x x : ! = .. ;
 // ---
-{ use } ;
+use { } false ;
 // ---
-extern "s" { fn x ( ) ) ; }
+extern "s" { fn x ( ? ) ; }
 // ---
-test "s" for x { +%= }
+test for "s" x { }
 // ---
-test "s" x with x in [ ! ] { }
+test "s" for x with x in [ ! { ] }
 // ---
-test "s" for with x x in [ ! , ! ] { }
+test "s" for x with x x in [ ! , ! ] { }
 // ---
-test "s" for x with x x in [ ! , ] { }
+test "s" : with x : Self { }
 // ---
-test "s" "s" with x : Self { }
+unit x match : < ! as Self > ;
 // ---
-unit x : < from ! as Self > ;
+test with x : Self , x : Self { }
 // ---
-test "s" with -%= x : Self , x : Self { }
+property "s" for x ( * ) { { }
 // ---
-property "s" for x ( * ) } {
+bench "s" for x } {
 // ---
-bench "s" for { x }
+unit x 1 ;
 // ---
-unit x = 1 1 ;
+dimension x = 1
 // ---
-dimension x 1 ;
+if if const yield { }
 // ---
-#![ x :: x type ]
+if const return { < }
 // ---
-#![ x match ( ( ) ) ]
+\ if const break { }
 // ---
-#![ x ( [ ) ]
+if const continue { } }
 // ---
-#![ x ( { } ) ] ]
+if const escape { mod x ; == }
 // ---
-#![ x ( x ] )
+#![ #![ x :: x ]
 // ---
-#![ x 1 ]
+#![ ( ( ) ) ]
 // ---
-#![ x = r#"raw "text""#
+#![ x ( [ ] ) _ ]
 // ---
-#![ #![ x = b"s" ]
+#![ x x ( { } ) ]
 // ---
-#![ x = """
+#![ x x ( x ) ]
+// ---
+#![ @ x = 1 ]
+// ---
+#![ x r#"raw "text""# ]
+// ---
+#![ x super = b"s" ]
+// ---
+#![ x = = """
     text
-    """ < ]
+    """ ]
 // ---
-+%= #![ x = fmt"{x.f("y")}" ]
+#![ x = fmt"{x.f("y")}" &= ]
 // ---
 #![ x = 'c' ] ]
 // ---
-x #![ = b'c' ]
+#![ x = b'c' const ]
 // ---
-#![ x x = true ]
+x #![ = true ]
 // ---
-x #![ = false ]
+#![ +%= x = false ]
 // ---
-fn fn as ( ) ;
+fn as as ( ) ;
 // ---
-fn bench ( ;
+fn ( bench ) ;
 // ---
-fn break ( ( ) ;
+fn break ( ; ) ;
 // ---
-fn catch ( ) ) ;
+fn catch ) ;
 // ---
-fn >>= const ( ) ;
-// ---
-fn continue ) ;
-// ---
-fn default super ( ) ;
-// ---
-fn defer ( ( ) ;
-// ---
-fn dimension ( ) +% ;
-// ---
-fn dyn ( ) ; ;
-// ---
-fn else ( ) ; ;
-// ---
-ensures fn ( ) ;
-// ---
-fn \ enum ( ) ;
-// ---
-fn errdefer errdefer ( ) ;
-// ---
-fn ( escape ) ;
-// ---
-fn fail ) ;
-// ---
-fn false false ( ) ;
+fn const const ( ) ;
 // ---
 fn ( ) ;
 // ---
-fn for ( ) ) ;
+fn default ( ) ) ;
 // ---
-enum fn from ( ) ;
+struct fn defer ( ) ;
 // ---
-fn gen ( try ) ;
+fn dimension ( try ) ;
 // ---
-fn invariant group ( ) ;
+fn invariant dyn ( ) ;
 // ---
-try fn inline ( ) ;
+try fn errdefer ( ) ;
 // ---
-fn invariant ( ) |= ;
+fn escape ( ) -% ;
 // ---
-fn let let ( ) ;
+fn extern extern ( ) ;
 // ---
-fn linear ( ) ; ;
+fn fail ( ) ; ;
 // ---
-fn loop ( ) ) ;
+fn false ( ) ) ;
 // ---
-match fn ( ) ;
+fn for ( -= ) ;
 // ---
-fn mod ( ! ) ;
+fn from from ( ) ;
 // ---
-fn mut mut ( ) ;
+fn gen ) ( ;
 // ---
-fn nondet ) ( ;
+fn inline if ( ) ;
 // ---
-fn inline property ( ) ;
+fn impl ( ; )
 // ---
-fn pub ( ; )
+fn in loop ( ) ;
 // ---
-fn ref loop ( ) ;
+fn inline invariant ( ) ;
 // ---
-fn requires invariant ( ) ;
+fn invariant ( ) extern ;
 // ---
-fn resume ( ) with ;
+fn let ( always ) ;
 // ---
-fn return ( break ) ;
+linear fn ( ) ;
 // ---
-select fn ( ) ;
+fn ( loop ) ;
 // ---
-fn ( self ) ;
+fn mod ) ( ;
 // ---
-fn spawn ) ( ;
+fn mut ) ;
 // ---
-fn static ) ;
+fn ensures nondet ( ) ;
 // ---
-fn errdefer struct ( ) ;
+fn note ( ) /= ;
 // ---
-fn super ( ) && ;
+fn property ) ;
+// ---
+fn pub ( )
+// ---
+fn ref ( ) ) ;
+// ---
+fn requires / ( ) ;
+// ---
+fn fn resume ( ) ;
+// ---
+fn return ( )
+// ---
+fn select ( ) ; ;
+// ---
+return fn spawn ( ) ;
+// ---
+fn let static ( ) ;
+// ---
+struct ( ) ;
+// ---
+fn super ( )
 // ---
 fn suspend ) ;
 // ---
-fn test ( )
+fn test ) ;
 // ---
-fn trait ( ) ) ;
+fn fn trait ( ) ;
 // ---
-fn true / ( ) ;
+fn true ( ( ) ;
 // ---
-fn fn try ( ) ;
+fn try ) ;
 // ---
-fn type ( )
+fn type ( ) ) ;
 // ---
-fn unit ( ) ; ;
+fn unit ) ;
 // ---
-return fn view ( ) ;
+fn unsafe ( )
 // ---
-fn let where ( ) ;
+fn use ( const ) ;
 // ---
-while ( ) ;
+fn view ) ( ;
 // ---
-fn with ( )
+fn where ( ;
 // ---
-fn yield ) ;
+fn fn while ( ) ;
 // ---
-fn x < x , x > ) ;
+fn with ( ;
 // ---
-fn x < x , > ( ) ; ;
+fn yield ( ; )
+// ---
+fn x < , x x > ( ) ;
+// ---
+fn x < x , % > ( ) ;
 // ---
 fn x ( * , * ) ) ;
 // ---
-x ( * , ) ;
+fn x ( * ) , ;
 // ---
-fn x x ( ) -> ! ;
+fn x ( -> ! ;
 // ---
-impl impl { }
+impl impl Self *% { }
 // ---
-impl dyn Self {
+-%= impl dyn Self { }
 // ---
-fn x ( ) resume x ; : ! ;
+fn x ( ) resume .. x : ! ;
 // ---
-fn x ( from ) x ;
+fn x ) ( from x ;
 // ---
-fn x ( ) suspend ;
+, fn x ( ) with suspend ;
 // ---
-fn x ( ) where ! : Self ; ;
+fn ( x ) where ! : Self ;
 // ---
-fn ( ) requires escape ;
+fn x ( ) requires struct escape ;
 // ---
-fn x ( ) ensures ; escape
+fn x ( ) ensures escape
 // ---
-test "s" { } //! doc
+test { "s" //! doc
+}
 // ---
-view x where ! : Self , ! += : Self { }
+view x x where ! : Self , ! : Self { }
 // ---
-view x where ! : Self , { } }
+view x x where ! : Self , { }
 // ---
-view x { invariant escape += }
+view { x invariant escape }
 // ---
-linear view x { invariant escape , invariant escape }
+view x { invariant escape invariant escape }
 // ---
-struct x .. ( ! , ! ) ;
+view x { invariant escape , , }
 // ---
-struct x ! ( , ) ;
+struct x ( ! ! ) ;
 // ---
-enum x { , /// doc
-x }
+struct x ! ( , ! ) ;
 // ---
-enum x { x } { }
+struct x ( ^ ! , ) ;
 // ---
-enum x { x ( enum ) }
+enum x { /// doc
+x x }
 // ---
-enum x { x = escape
+enum x { x { } } }
 // ---
-x trait : Self + Self { }
+? enum x { x ( ) }
+// ---
+enum x { = x escape }
+// ---
+trait x : Self + Self }
 // ---
 trait x { /// doc
-type x x ; }
+type x ;
 // ---
-trait x x { note "s" type x ; }
+trait x { note "s" type x ; escape }
 // ---
-trait x { fn x ( ) } ;
+trait continue x { fn x ( ) ; }
 // ---
-trait x { const x ! ; }
+trait x { const #[ x : ! ; }
 // ---
-impl impl ! | ! { }
+impl ! | | ! { }
 // ---
-impl ! with suspend suspend { }
+impl ! with suspend *% { }
 // ---
-! impl { type x ; }
+impl ! { { type x ; }
 // ---
-const x : ^ ! = yield ;
+const x Self : ! = yield ;
 // ---
-const const x : ! = return ;
+const x ! = return ;
 // ---
-const x : ! = break ; ;
+const x : ! = ;
 // ---
--%= const x : ! = continue ;
+const x x : ! = continue ;
 // ---
-use :: x * ;
+use x :: *
 // ---
-use x { } ;
+use x :: { } super ;
 // ---
-use x as x
+use use x as x ;
 // ---
-extern "s" { /// doc
-fn x fail ( ) ; }
+extern "s" /// doc
+{ fn x ( ) ; }
 // ---
-extern "s" { defer note "s" fn x ( ) ; }
+extern "s" { note "s" fn x ( ) ; . }
 // ---
-extern #[ "s" { pub fn x ( ) ; }
+extern "s" { pub fn x ( ; }
 // ---
-unit x : < ! as Self > > :: x ;
+unit x : < ! as Self Self > :: x ;
 // ---
-unit <<= x = 1 + 1 ;
+unit x = 1 1 + 1 ;
 // ---
-unit x = = 1 - 1 ;
+x unit = 1 - 1 ;
 // ---
-#![ x = Self 1.5 ]
+#![ = x 1.5 ]
 // ---
-dimension x 1 * 1 ;
+dimension x = 1 * 1 1 ;
 // ---
-dimension x = 1 / ;
+dimension x = / 1 ;
 // ---
-#![ x ( ( ( x ) ) ]
+if const yield escape } {
 // ---
-#![ x ( { x } ) super ]
+if if const break 'a { }
 // ---
-#![ #![ x ( always ) ]
+if const const continue 'a { }
 // ---
-#![ x 'a ( ) ]
+if const | | | escape { }
 // ---
-. #![ x ( 1 ) ]
+if | _ | escape { }
 // ---
-#![ x = 1 [ [ 1 ] ]
+const | _ , _ | escape { }
 // ---
-fn fn x < /// doc
-x > ( ) ;
+if const _ , | escape { }
 // ---
-fn x < const x ! : > ( ) ;
+if const || -> ! { } { ref }
 // ---
-fn x < const : x ! = "s" > ( ) ;
+else if const "s" { }
+// ---
+if if const .. = escape { }
+// ---
+if const .. += @ escape { }
+// ---
+const .. -= escape { }
+// ---
+if const .. *= { escape }
+// ---
+! if const .. /= escape { }
+// ---
+if const .. .. %= escape { }
+// ---
+if const .. ^= escape { } }
+// ---
+if const .. &= escape == { }
+// ---
+if const .. escape |= { }
+// ---
+if const .. <<= escape % { }
+// ---
+if const .. +%= escape {
+// ---
+if const const .. -%= escape { }
+// ---
+if const .. *%= escape { { }
+// ---
+#![ x ( ( x ) ) trait ]
+// ---
+#![ x ( [ x ] ) > ]
+// ---
+#![ x ( { x } ) 'a ]
+// ---
+#![ x always ( ) ]
+// ---
+x ( 'a ) ]
+// ---
+#![ x ( 1 ] )
+// ---
+x #![ ( + ) ]
+// ---
+#![ x = 1 [ ] ]
+// ---
+fn x < /// doc
+x > ( ( ) ;
+// ---
+fn x < const x : ! > ( ( ) ;
+// ---
+fn x < const x : ! = > ( ) ;
 // ---
 fn x < const x : ! = 1 1 > ( ) ;
 // ---
-fn x < const x : ! = 'c' > ( ;
+fn x < < const x : ! = 'c' > ( ) ;
 // ---
-fn x < const x : = true > ( ) ;
+fn x < const x spawn : ! = false > ( ) ;
 // ---
-fn x < const x : ! = false > ( ; )
+fn x < const x : ! catch = { } > ( ) ;
 // ---
-fn x const x : ! = { } > ( ) ;
+fn x < x : Self > . ( ) ;
 // ---
-fn x < x : : Self > ( ) ;
-// ---
-fn x < x = ! > ( )
+fn x < x = const ! > ( ) ;
 // ---
 fn x ( /// doc
-* ) ) ;
+* |= ) ;
 // ---
-fn x ( ( self ) ;
+x ( self ) ;
 // ---
-fn x ( _ )
+fn x ( _ ) ; ;
 // ---
 x ( & self ) ;
 // ---
-Self { }
+impl Self { { }
 // ---
-impl ! & { }
+impl & ! from { }
 // ---
-impl >>= * const ! { }
+impl * ! { }
 // ---
-impl [ x ^ 1 ] {
+impl impl [ x ^ 1 ] { }
 // ---
-impl [ ! ] ] { }
+impl [ ! ] { break }
 // ---
-impl ( ) { { }
+*%= impl ( ) { }
 // ---
-impl { x : ! } {
+impl { x : ! } } { }
 // ---
-impl ( fn ) { }
+impl _ }
 // ---
-impl -= _ { }
+impl type {
 // ---
-impl type { { }
+impl if escape const { ! } else { ! } { }
 // ---
-impl if const escape { ! } else { { ! } { }
+x ( ) from x , x ;
 // ---
-fn x ( ) from x , == x ;
+fn x ( ) with suspend , suspend dimension ;
 // ---
-fn x ( with ) suspend , suspend ;
+test "s" { { { } }
 // ---
-+= fn x ( ) requires always escape ;
+test { escape }
 // ---
-test "s" { { } } }
+test "s" || escape }
 // ---
-"s" { escape }
+test "s" /= { .. }
 // ---
-test test "s" { || escape }
+test "s" { escape ; ; }
 // ---
-trait test "s" { .. }
+view x { /// doc
+invariant escape } }
 // ---
-test "s" { ; escape }
-// ---
-view /// doc
-x { /// doc
-invariant escape }
-// ---
-view x { x type : ! }
+x { x : ! }
 // ---
 struct x ( ! /// doc
 ) ;
 // ---
-struct x ( pub ! ; )
+struct ( x pub ! ) ;
 // ---
-x : Self ( ) { }
+trait x : Self ( ) ! { }
 // ---
-trait x type { x : Self ; }
+trait x { type x : Self ; >= }
 // ---
-trait x { type x = = ! ; }
+trait x { type = ! ; }
 // ---
-trait x { type x = ! | ; }
+trait / x { type x = ! | ! ; }
 // ---
-trait x { const x : = ! escape ; }
+trait x x { const x : ! = escape ; }
 // ---
-impl dimension ! with ( suspend ) { }
+impl with ! ( suspend ) { }
 // ---
-fn x ( ) with spawn ; ;
+fn x ( ) 'c' with spawn ;
 // ---
-fn x ( ) with with nondet ;
+fn x ( ) with ; nondet
 // ---
-fn x ( ) with fail ( ! )
+fn x ( ) ) with fail ( ! ) ;
 // ---
-fn x spawn ( ) with & ! ;
+fn x *% ( ) with & ! ;
 // ---
-default fn x ( ) with Self ;
+fn b"s" x ( ) with Self ;
 // ---
-impl ! with ( suspend , suspend . ) { }
+impl ! with suspend ( , suspend ) { }
 // ---
-impl ; ! with ( suspend , ) { }
+.. impl ! with ( suspend , ) { }
 // ---
 impl ! { /// doc
--% type x ; }
+type x test ; }
 // ---
-impl ! { note "s" type ; }
+impl ! { { note "s" type x ; }
 // ---
-impl ! { pub type x ; } }
+impl ! { pub type x ; += }
 // ---
-impl ! { { fn x ( ) ; }
+impl impl ! { default type x ; }
 // ---
-impl ! { const x : ! = if escape ; }
+impl ! { fn x ( ) ) ; }
 // ---
-const const x : ! = yield escape ;
+impl ! { const : ! = escape ; }
 // ---
-const x : = ! return escape ;
+const x : ! else = escape escape ;
+// ---
+const invariant x : ! = yield escape ;
+// ---
+const : x ! = return escape ;
 // ---
 const x ! = break 'a ;
 // ---
-const x : = break escape ;
+const x : for ! = break escape ;
 // ---
-const x : ! = continue : 'a ;
+const x : ! = continue 'a ; ;
 // ---
-const x : -= ! = | | escape ;
+const x : ! = | | | escape ;
 // ---
-const x : ! = | _ | ;
+const x x : ! = | _ | escape ;
 // ---
-const x : ! = | _ _ | escape ;
+const x : ! ! = | _ , _ | escape ;
 // ---
-const x : ! = = || -> ! { } ;
+const x == : ! = | _ , | escape ;
 // ---
-const x : ! = //! doc
-"s" ;
+const : ! = || -> ! { } ;
 // ---
-const x : ! = .. = = escape ;
+const x : ! = .. = escape
 // ---
-x const : ! = .. += escape ;
+self ;
 // ---
-const x : ! .. = -= escape ;
+use +%= super ;
 // ---
-const x : ! ! = .. *= escape ;
-// ---
-const x : : ! = .. /= escape ;
-// ---
-const x : ! = .. ^= ^= escape ;
-// ---
-const : ! = .. &= escape ;
-// ---
-const x ! : = .. |= escape ;
-// ---
-const x : ! = .. <<= ; escape
-// ---
-const x : ! = .. >>= escape -= ;
-// ---
-const x : ! = .. +%= escape >= ;
-// ---
-const x : ! .. -%= escape ;
-// ---
-const / x : ! = .. *%= escape ;
-// ---
-use self ; ;
-// ---
-use ; super
-// ---
-use 'a mod ;
-// ---
-x use :: x ;
-// ---
-use { x } } ;
-// ---
-use { x , x } <<= ;
-// ---
-use { 'c' x , } ;
-// ---
-property "s" for < ! Self as > ( ) { }
-// ---
-property "s" for self ( ) .. { }
-// ---
-property "s" for Self ( ) in { }
-// ---
-property "s" for super ( ) { } }
-// ---
-property "s" for mod ( ) { % }
-// ---
-property "s" for x :: x ( ( ) { }
-// ---
-property property "s" for x :: < > ( ) { }
-// ---
-unit x mod :: Self ;
-// ---
-linear unit x : x ;
-// ---
-invariant unit x : self ;
-// ---
-unit x : super /= ;
-// ---
-unit x : Self :: x Self ;
-// ---
-unit dyn x : Self [ 1 ] ;
-// ---
-unit x = 1 1 * 1 ;
-// ---
-unit x = = 1 / 1 ;
-// ---
-dimension x = = x ;
-// ---
-dimension x = == ( 1 ) ;
-// ---
-dimension x = 1 ^ 1
+use mod ; ;

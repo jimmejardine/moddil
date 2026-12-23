@@ -138,6 +138,9 @@ literal_token  ::= INTEGER | FLOAT | STRING | RAW_STRING | BYTE_STRING | BLOCK_S
                  | CHAR | BYTE
 
 item           ::= outer_attr* note* vis? item_kind
+                 | item_if                                            # items the build chooses
+item_if        ::= 'if' 'const' expr+ns item_block ( 'else' ( item_if | item_block ) )?
+item_block     ::= '{' item* '}'
 note           ::= 'note' ( STRING | BLOCK_STRING )                  # a maintainer note on the item
 vis            ::= 'pub' ( '(' 'mod' ')' )?
 item_kind      ::= fn_item | struct_item | view_item | enum_item | trait_item | impl_item

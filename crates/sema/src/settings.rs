@@ -42,6 +42,9 @@ pub struct Settings {
     /// The settings that differ, the one the project is read for first, each with how its
     /// conditions go.
     distinct: Vec<(Setting, Vec<bool>)>,
+    /// A branch of the mod being built that no setting takes, which nothing checks: an error
+    /// (`comptime.config.check.1`).
+    untaken: Vec<Diagnostic>,
 }
 
 impl Settings {
@@ -55,7 +58,7 @@ impl Settings {
                 continue;
             }
             let root = moddil_syntax::parse(&f.text).syntax();
-            for node in root.descendants_of(|k| k == K::IF_TYPE) {
+            for node in root.descendants_of(|k| matches!(k, K::IF_TYPE | K::ITEM_IF)) {
                 // One in a template is decided by its type, and is no predicate.
                 if let Some(Ok(p)) = node
                     .children()
@@ -70,6 +73,7 @@ impl Settings {
         let mut out = Settings {
             conditions,
             distinct: Vec::new(),
+            untaken: Vec::new(),
         };
         // This machine first, and the configuration chosen first: the first setting is the one
         // the project is read for, and each other is named by the first target that has it.
@@ -101,6 +105,7 @@ impl Settings {
                 });
             }
         }
+        out.untaken = untaken(project, &all);
         for s in all {
             let goes = out.goes(project, &s);
             if !out.distinct.iter().any(|(_, g)| *g == goes) {
@@ -108,6 +113,11 @@ impl Settings {
             }
         }
         out
+    }
+
+    /// The branches of the mod being built that no setting takes.
+    pub fn untaken(&self) -> &[Diagnostic] {
+        &self.untaken
     }
 
     /// How each condition goes under `setting`. One that is not of its mod's configuration
@@ -195,6 +205,92 @@ impl Settings {
     }
 }
 
+/// The branches of `if const` types and items in the mod being built that none of `settings`
+/// takes: each an error, since nothing checks one. A dependency's are its own to check, under
+/// its own configurations.
+fn untaken(project: &Project, settings: &[Setting]) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    let own = &project.mods[0].config;
+    for (f, file) in project.files.iter().enumerate() {
+        if file.mod_ != 0 || !file.text.contains("if const") {
+            continue;
+        }
+        let root = moddil_syntax::parse(&file.text).syntax();
+        for head in root.descendants_of(|k| matches!(k, K::IF_TYPE | K::ITEM_IF)) {
+            // A chain is taken from its first `if const`.
+            if head.parent().is_some_and(|p| p.kind() == head.kind()) {
+                continue;
+            }
+            // Its conditions in order, and its branches: one more, if it ends in an `else`.
+            let mut conditions = Vec::new();
+            let mut branches = Vec::new();
+            let mut at = Some(head.clone());
+            while let Some(n) = at.take() {
+                let Some(Ok(p)) = n
+                    .children()
+                    .find_map(ast::Expr::cast)
+                    .map(|c| Pred::from_expr(&c))
+                else {
+                    // In a template, or not a condition: reported where it is checked.
+                    conditions.clear();
+                    break;
+                };
+                // Whether a build is a debug one chooses no type or item: reported where it is.
+                if p.has_debug() {
+                    conditions.clear();
+                    break;
+                }
+                conditions.push(p);
+                let mut inner = n.children().filter(|c| {
+                    matches!(c.kind(), K::TYPE_BLOCK | K::ITEM_BLOCK) || c.kind() == n.kind()
+                });
+                branches.extend(inner.next());
+                match inner.next() {
+                    Some(next) if next.kind() == n.kind() => at = Some(next),
+                    Some(last) => branches.push(last),
+                    None => {}
+                }
+            }
+            if conditions.is_empty() {
+                continue;
+            }
+            let mut taken = vec![false; branches.len()];
+            let mut decided = true;
+            for s in settings {
+                let Some(values) = own.values_of(s.configuration.as_deref()) else {
+                    continue;
+                };
+                let holds: Option<Vec<bool>> = conditions
+                    .iter()
+                    .map(|p| p.configured(&values).ok().map(|p| p.eval(&s.target)))
+                    .collect();
+                let Some(holds) = holds else {
+                    decided = false;
+                    break;
+                };
+                let branch = holds.iter().position(|h| *h).unwrap_or(conditions.len());
+                if let Some(t) = taken.get_mut(branch) {
+                    *t = true;
+                }
+            }
+            if !decided {
+                continue;
+            }
+            for (b, _) in branches.iter().zip(&taken).filter(|(_, t)| !**t) {
+                let mut d = Diagnostic::error(
+                    crate::Code::E1007,
+                    b.text_range(),
+                    "no target and no configuration the manifest declares takes this branch, so \
+                     nothing checks it",
+                );
+                d.file = f as u32;
+                out.push(d);
+            }
+        }
+    }
+    out
+}
+
 /// A project checked for each of its settings (`comptime.config.check.1`): the program in each,
 /// sharing their files.
 #[derive(Clone, Debug)]
@@ -250,7 +346,7 @@ impl Checks {
                 }
             }
         }
-        found
+        let mut all: Vec<Diagnostic> = found
             .into_iter()
             .map(|(mut d, at)| {
                 let label = self.settings.label(&at);
@@ -259,6 +355,9 @@ impl Checks {
                 }
                 d
             })
-            .collect()
+            .collect();
+        // What no setting checks.
+        all.extend(self.settings.untaken().iter().cloned());
+        all
     }
 }

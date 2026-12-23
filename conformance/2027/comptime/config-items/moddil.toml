@@ -1,0 +1,14 @@
+[mod]
+name = "config_items"
+edition = "2027"
+
+[config]
+TRACING = false
+LEVEL = 1
+
+[configurations.traced]
+TRACING = true
+
+[configurations.loud]
+TRACING = true
+LEVEL = 3

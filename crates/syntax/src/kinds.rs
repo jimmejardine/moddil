@@ -51,6 +51,9 @@ nodes! {
     // `if const c { A } else { B }` as a type, in a template (`comptime.template.type.1`), and
     // a branch's `{ A }`
     IF_TYPE, TYPE_BLOCK,
+    // `if const c { items } else { items }` among a module's items (`comptime.config.item.1`),
+    // and a branch's `{ items }`
+    ITEM_IF, ITEM_BLOCK,
     // Patterns
     OR_PAT, WILDCARD_PAT, REST_PAT, LITERAL_PAT, RANGE_PAT, IDENT_PAT, PATH_PAT, TUPLE_STRUCT_PAT,
     STRUCT_PAT, AT_PAT, REF_PAT, TUPLE_PAT, SLICE_PAT, RECORD_PAT, FIELD_PAT, TYPED_PAT,

@@ -8,6 +8,8 @@
 // ---
 mod x ;
 // ---
+if const escape { }
+// ---
 #[ x ] mod x ;
 // ---
 /// doc
@@ -58,6 +60,14 @@ note """
     """ mod x ;
 // ---
 pub ( mod ) mod x ;
+// ---
+if const || escape { }
+// ---
+if const .. { }
+// ---
+if const escape { } else { }
+// ---
+if const escape { } else if const escape { }
 // ---
 #![ x ( ) ]
 // ---
@@ -154,6 +164,16 @@ bench "s" for x { }
 unit x = 1 ;
 // ---
 dimension x = 1 ;
+// ---
+if const yield { }
+// ---
+if const return { }
+// ---
+if const break { }
+// ---
+if const continue { }
+// ---
+if const escape { mod x ; }
 // ---
 #![ x :: x ]
 // ---
@@ -415,6 +435,58 @@ dimension x = 1 * 1 ;
 // ---
 dimension x = 1 / 1 ;
 // ---
+if const escape escape { }
+// ---
+if const yield escape { }
+// ---
+if const return escape { }
+// ---
+if const break 'a { }
+// ---
+if const break escape { }
+// ---
+if const continue 'a { }
+// ---
+if const | | escape { }
+// ---
+if const | _ | escape { }
+// ---
+if const | _ , _ | escape { }
+// ---
+if const | _ , | escape { }
+// ---
+if const || -> ! { } { }
+// ---
+if const "s" { }
+// ---
+if const .. = escape { }
+// ---
+if const .. += escape { }
+// ---
+if const .. -= escape { }
+// ---
+if const .. *= escape { }
+// ---
+if const .. /= escape { }
+// ---
+if const .. %= escape { }
+// ---
+if const .. ^= escape { }
+// ---
+if const .. &= escape { }
+// ---
+if const .. |= escape { }
+// ---
+if const .. <<= escape { }
+// ---
+if const .. >>= escape { }
+// ---
+if const .. +%= escape { }
+// ---
+if const .. -%= escape { }
+// ---
+if const .. *%= escape { }
+// ---
 #![ x ( ( x ) ) ]
 // ---
 #![ x ( [ x ] ) ]
@@ -574,32 +646,6 @@ const x : ! = "s" ;
 // ---
 const x : ! = .. = escape ;
 // ---
-const x : ! = .. += escape ;
-// ---
-const x : ! = .. -= escape ;
-// ---
-const x : ! = .. *= escape ;
-// ---
-const x : ! = .. /= escape ;
-// ---
-const x : ! = .. %= escape ;
-// ---
-const x : ! = .. ^= escape ;
-// ---
-const x : ! = .. &= escape ;
-// ---
-const x : ! = .. |= escape ;
-// ---
-const x : ! = .. <<= escape ;
-// ---
-const x : ! = .. >>= escape ;
-// ---
-const x : ! = .. +%= escape ;
-// ---
-const x : ! = .. -%= escape ;
-// ---
-const x : ! = .. *%= escape ;
-// ---
 use self ;
 // ---
 use super ;
@@ -651,6 +697,32 @@ dimension x = ( 1 ) ;
 dimension x = 1 ^ 1 ;
 // ---
 impl [ x ^ ( 1 ) ] { }
+// ---
+fn x ( .. ) ;
+// ---
+fn x ( "s" ) ;
+// ---
+fn x ( mut x ) ;
+// ---
+fn x ( x ) ;
+// ---
+fn x ( & _ ) ;
+// ---
+fn x ( ( ) ) ;
+// ---
+fn x ( [ ] ) ;
+// ---
+fn x ( { } ) ;
+// ---
+if const | _ : ! | escape { }
+// ---
+if const "s" .. { }
+// ---
+if const ..= { }
+// ---
+if const "s" .. "s" { }
+// ---
+if const .. "s" { }
 // ---
 #![ x ( 1.5 ) ]
 // ---
@@ -780,22 +852,6 @@ fn x ( mut self ) ;
 // ---
 fn x ( self : ! ) ;
 // ---
-fn x ( .. ) ;
-// ---
-fn x ( "s" ) ;
-// ---
-fn x ( mut x ) ;
-// ---
-fn x ( x ) ;
-// ---
-fn x ( & _ ) ;
-// ---
-fn x ( ( ) ) ;
-// ---
-fn x ( [ ] ) ;
-// ---
-fn x ( { } ) ;
-// ---
 fn x ( _ : ! ) ;
 // ---
 fn x ( _ = escape ) ;
@@ -827,10 +883,6 @@ impl fn ( ) -> ! { }
 fn x ( ) with x : suspend ;
 // ---
 fn x ( ) requires x : escape ;
-// ---
-fn x ( ) requires || escape ;
-// ---
-fn x ( ) requires .. ;
 // ---
 test "s" { /// doc
 { } }
@@ -879,11 +931,7 @@ trait x : Self ( ) -> ! { }
 // ---
 fn x ( ) with & ! with suspend ;
 // ---
-const x : ! = | _ : ! | escape ;
-// ---
 const x : ! = "s" .. ;
-// ---
-const x : ! = ..= ;
 // ---
 const x : ! = "s" .. "s" ;
 // ---
@@ -912,10 +960,6 @@ impl [ x ^ - 1 ] { }
 impl [ x ^ ( - 1 ) ] { }
 // ---
 impl [ x ^ ( 1 / 1 ) ] { }
-// ---
-view x where ! : Self ( ) { }
-// ---
-view x where ! : Self ( ) with suspend { }
 // ---
 fn x ( 1 ) ;
 // ---
@@ -955,6 +999,12 @@ fn x ( [ _ , _ ] ) ;
 // ---
 fn x ( [ _ , ] ) ;
 // ---
+if const "s" || "s" { }
+// ---
+view x where ! : Self ( ) { }
+// ---
+view x where ! : Self ( ) with suspend { }
+// ---
 impl [ x ^ 1 * 1 ] { }
 // ---
 impl [ x ^ 1 / 1 ] { }
@@ -976,14 +1026,6 @@ impl fn ( ! , ! ) { }
 impl fn ( ! , ) { }
 // ---
 impl if const escape { ! } else if const escape { ! } else { ! } { }
-// ---
-fn x ( ) requires yield ;
-// ---
-fn x ( ) requires return ;
-// ---
-fn x ( ) requires break ;
-// ---
-fn x ( ) requires continue ;
 // ---
 test "s" { let _ : ! ; }
 // ---
@@ -1047,20 +1089,6 @@ const x : ! = "s" || "s" ;
 // ---
 unit x = x :: x ;
 // ---
-view x where ! : Self ( ) with ( suspend ) { }
-// ---
-view x where ! : Self ( ) with spawn { }
-// ---
-view x where ! : Self ( ) with nondet { }
-// ---
-view x where ! : Self ( ) with fail ( ! ) { }
-// ---
-view x where ! : Self ( ) with Self { }
-// ---
-view x where ! : Self ( ) with ( suspend , suspend ) { }
-// ---
-view x where ! : Self ( ) with ( suspend , ) { }
-// ---
 fn x ( - 1 ) ;
 // ---
 fn x ( 1 [ 1 ] ) ;
@@ -1093,31 +1121,21 @@ fn x ( { .. , .. } ) ;
 // ---
 fn x ( { .. , } ) ;
 // ---
-fn x ( ) requires escape escape ;
+if const "s" && "s" { }
 // ---
-fn x ( ) requires yield escape ;
+view x where ! : Self ( ) with ( suspend ) { }
 // ---
-fn x ( ) requires return escape ;
+view x where ! : Self ( ) with spawn { }
 // ---
-fn x ( ) requires break 'a ;
+view x where ! : Self ( ) with nondet { }
 // ---
-fn x ( ) requires break escape ;
+view x where ! : Self ( ) with fail ( ! ) { }
 // ---
-fn x ( ) requires continue 'a ;
+view x where ! : Self ( ) with Self { }
 // ---
-fn x ( ) requires | | escape ;
+view x where ! : Self ( ) with ( suspend , suspend ) { }
 // ---
-fn x ( ) requires | _ | escape ;
-// ---
-fn x ( ) requires | _ , _ | escape ;
-// ---
-fn x ( ) requires | _ , | escape ;
-// ---
-fn x ( ) requires || -> ! { } ;
-// ---
-fn x ( ) requires "s" ;
-// ---
-fn x ( ) requires .. = escape ;
+view x where ! : Self ( ) with ( suspend , ) { }
 // ---
 test "s" { "s" .. }
 // ---
@@ -1140,12 +1158,6 @@ view x where fn ( ) -> ! : Self { }
 const x : ! = "s" && "s" ;
 // ---
 fn x ( { x : _ } ) ;
-// ---
-fn x ( ) requires "s" .. ;
-// ---
-fn x ( ) requires "s" .. "s" ;
-// ---
-fn x ( ) requires .. "s" ;
 // ---
 test "s" { if const escape { } }
 // ---
@@ -1172,7 +1184,23 @@ test "s" { with Self = escape , Self = escape { } }
 // ---
 test "s" { "s" || "s" }
 // ---
-fn x ( ) requires "s" || "s" ;
+if const "s" == "s" { }
+// ---
+if const "s" in .. { }
+// ---
+if const "s" != "s" { }
+// ---
+if const "s" < "s" { }
+// ---
+if const "s" > "s" { }
+// ---
+if const "s" <= "s" { }
+// ---
+if const "s" >= "s" { }
+// ---
+if const "s" == "s" == "s" { }
+// ---
+if const "s" in "s" { }
 // ---
 test "s" { while yield { } }
 // ---
@@ -1201,21 +1229,17 @@ const x : ! = "s" == "s" ;
 // ---
 const x : ! = "s" in .. ;
 // ---
-const x : ! = "s" != "s" ;
-// ---
-const x : ! = "s" < "s" ;
-// ---
-const x : ! = "s" > "s" ;
-// ---
-const x : ! = "s" <= "s" ;
-// ---
-const x : ! = "s" >= "s" ;
-// ---
 const x : ! = "s" == "s" == "s" ;
 // ---
 const x : ! = "s" in "s" ;
 // ---
-fn x ( ) requires "s" && "s" ;
+if const "s" | "s" { }
+// ---
+if const "s" in "s" .. { }
+// ---
+if const "s" in "s" .. "s" { }
+// ---
+if const "s" in .. "s" { }
 // ---
 test "s" { while escape escape { } }
 // ---
@@ -1261,6 +1285,8 @@ const x : ! = "s" in "s" .. "s" ;
 // ---
 const x : ! = "s" in .. "s" ;
 // ---
+if const "s" ^ "s" { }
+// ---
 test "s" { while "s" .. { } }
 // ---
 test "s" { while "s" .. "s" { } }
@@ -1275,13 +1301,7 @@ test "s" { "s" == "s" == "s" }
 // ---
 const x : ! = "s" ^ "s" ;
 // ---
-fn x ( ) requires "s" == "s" ;
-// ---
-fn x ( ) requires "s" in .. ;
-// ---
-fn x ( ) requires "s" == "s" == "s" ;
-// ---
-fn x ( ) requires "s" in "s" ;
+if const "s" & "s" { }
 // ---
 test "s" { while "s" || "s" { } }
 // ---
@@ -1289,13 +1309,9 @@ test "s" { "s" | "s" }
 // ---
 const x : ! = "s" & "s" ;
 // ---
-fn x ( ) requires "s" | "s" ;
+if const "s" << "s" { }
 // ---
-fn x ( ) requires "s" in "s" .. ;
-// ---
-fn x ( ) requires "s" in "s" .. "s" ;
-// ---
-fn x ( ) requires "s" in .. "s" ;
+if const "s" >> "s" { }
 // ---
 test "s" { while let _ = "s" { } }
 // ---
@@ -1307,7 +1323,13 @@ const x : ! = "s" << "s" ;
 // ---
 const x : ! = "s" >> "s" ;
 // ---
-fn x ( ) requires "s" ^ "s" ;
+if const "s" + "s" { }
+// ---
+if const "s" - "s" { }
+// ---
+if const "s" +% "s" { }
+// ---
+if const "s" -% "s" { }
 // ---
 test "s" { "s" & "s" }
 // ---
@@ -1319,7 +1341,19 @@ const x : ! = "s" +% "s" ;
 // ---
 const x : ! = "s" -% "s" ;
 // ---
-fn x ( ) requires "s" & "s" ;
+if const - "s" { }
+// ---
+if const \ Self . x { }
+// ---
+if const "s" * "s" { }
+// ---
+if const "s" / "s" { }
+// ---
+if const "s" % "s" { }
+// ---
+if const "s" *% "s" { }
+// ---
+if const "s" @ "s" { }
 // ---
 test "s" { while let _ = "s" == "s" { } }
 // ---
@@ -1347,9 +1381,15 @@ const x : ! = "s" *% "s" ;
 // ---
 const x : ! = "s" @ "s" ;
 // ---
-fn x ( ) requires "s" << "s" ;
+if const ! "s" { }
 // ---
-fn x ( ) requires "s" >> "s" ;
+if const * "s" { }
+// ---
+if const & "s" { }
+// ---
+if const & mut "s" { }
+// ---
+if const \ Self . x . x { }
 // ---
 test "s" { while let _ = "s" | "s" { } }
 // ---
@@ -1377,13 +1417,31 @@ const x : ! = & mut "s" ;
 // ---
 const x : ! = \ Self . x . x ;
 // ---
-fn x ( ) requires "s" + "s" ;
+if const x { }
 // ---
-fn x ( ) requires "s" - "s" ;
+if const ( ) { }
 // ---
-fn x ( ) requires "s" +% "s" ;
+if const [ ] { }
 // ---
-fn x ( ) requires "s" -% "s" ;
+if const gen { } { }
+// ---
+if const impl ! { } { }
+// ---
+if const fail ( escape ) { }
+// ---
+if const "s" ? { }
+// ---
+if const "s" ?! "s" { }
+// ---
+if const "s" ( ) { }
+// ---
+if const "s" . x { }
+// ---
+if const "s" . 1 { }
+// ---
+if const "s" . [ escape ] { }
+// ---
+if const "s" [ escape ] { }
 // ---
 test "s" { while let _ = "s" ^ "s" { } }
 // ---
@@ -1421,31 +1479,35 @@ const x : ! = fail ( escape ) ;
 // ---
 const x : ! = "s" ? ;
 // ---
-const x : ! = "s" ?! "s" ;
+if const ( escape ) { }
 // ---
-const x : ! = "s" ( ) ;
+if const ( escape , ) { }
 // ---
-const x : ! = "s" . x ;
+if const ( escape , escape ) { }
 // ---
-const x : ! = "s" . 1 ;
+if const ( escape , escape , escape ) { }
 // ---
-const x : ! = "s" . [ escape ] ;
+if const ( escape , escape , ) { }
 // ---
-const x : ! = "s" [ escape ] ;
+if const [ escape ] { }
 // ---
-fn x ( ) requires - "s" ;
+if const [ escape ; escape ] { }
 // ---
-fn x ( ) requires \ Self . x ;
+if const [ escape , escape ] { }
 // ---
-fn x ( ) requires "s" * "s" ;
+if const [ escape , ] { }
 // ---
-fn x ( ) requires "s" / "s" ;
+if const "s" ? "s" { }
 // ---
-fn x ( ) requires "s" % "s" ;
+if const "s" ? fmt"{x.f("y")}" { }
 // ---
-fn x ( ) requires "s" *% "s" ;
+if const "s" . x :: < > { }
 // ---
-fn x ( ) requires "s" @ "s" ;
+if const "s" . x ( ) { }
+// ---
+if const "s" [ escape , escape ] { }
+// ---
+if const "s" [ escape , ] { }
 // ---
 test "s" { while let _ = "s" & "s" { } }
 // ---
@@ -1483,27 +1545,11 @@ const x : ! = { x : escape , x : escape } ;
 // ---
 const x : ! = { x : escape , } ;
 // ---
-const x : ! = "s" ? "s" ;
+if const "s" ( escape ) { }
 // ---
-const x : ! = "s" ? fmt"{x.f("y")}" ;
+if const "s" ( escape , escape ) { }
 // ---
-const x : ! = "s" . x :: < > ;
-// ---
-const x : ! = "s" . x ( ) ;
-// ---
-const x : ! = "s" [ escape , escape ] ;
-// ---
-const x : ! = "s" [ escape , ] ;
-// ---
-fn x ( ) requires ! "s" ;
-// ---
-fn x ( ) requires * "s" ;
-// ---
-fn x ( ) requires & "s" ;
-// ---
-fn x ( ) requires & mut "s" ;
-// ---
-fn x ( ) requires \ Self . x . x ;
+if const "s" ( escape , ) { }
 // ---
 test "s" { while let _ = "s" << "s" { } }
 // ---
@@ -1521,25 +1567,7 @@ test "s" { fail ( escape ) }
 // ---
 test "s" { "s" ? }
 // ---
-const x : ! = "s" ( escape ) ;
-// ---
-const x : ! = "s" ( escape , escape ) ;
-// ---
-const x : ! = "s" ( escape , ) ;
-// ---
-fn x ( ) requires x ;
-// ---
-fn x ( ) requires ( ) ;
-// ---
-fn x ( ) requires [ ] ;
-// ---
-fn x ( ) requires gen { } ;
-// ---
-fn x ( ) requires impl ! { } ;
-// ---
-fn x ( ) requires fail ( escape ) ;
-// ---
-fn x ( ) requires "s" ? ;
+if const "s" ( x : escape ) { }
 // ---
 test "s" { while let _ = "s" + "s" { } }
 // ---
@@ -1584,26 +1612,6 @@ const x : ! = x { inline for _ in escape { } } ;
 const x : ! = x { x , x } ;
 // ---
 const x : ! = x { x , } ;
-// ---
-const x : ! = "s" ( x : escape ) ;
-// ---
-fn x ( ) requires ( escape ) ;
-// ---
-fn x ( ) requires ( escape , ) ;
-// ---
-fn x ( ) requires ( escape , escape ) ;
-// ---
-fn x ( ) requires ( escape , escape , escape ) ;
-// ---
-fn x ( ) requires ( escape , escape , ) ;
-// ---
-fn x ( ) requires [ escape ] ;
-// ---
-fn x ( ) requires [ escape ; escape ] ;
-// ---
-fn x ( ) requires [ escape , escape ] ;
-// ---
-fn x ( ) requires [ escape , ] ;
 // ---
 test "s" { while let _ = - "s" { } }
 // ---

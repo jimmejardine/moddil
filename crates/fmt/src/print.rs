@@ -65,7 +65,7 @@ impl Printer {
             K::STRUCT_BODY if owns_lines(n) => self.body(n, Commas::Between),
             K::VARIANT_LIST => self.body(n, Commas::Between),
             K::MATCH_ARM_LIST => self.body(n, Commas::Arms),
-            K::TRAIT_BODY | K::IMPL_BODY | K::EXTERN_BLOCK | K::MOD_ITEM => {
+            K::TRAIT_BODY | K::IMPL_BODY | K::EXTERN_BLOCK | K::MOD_ITEM | K::ITEM_BLOCK => {
                 self.body(n, Commas::None);
             }
             K::MATCH_ARM => self.match_arm(n),
@@ -439,6 +439,7 @@ fn is_lined(n: &SyntaxNode) -> bool {
         | K::TRAIT_BODY
         | K::IMPL_BODY
         | K::EXTERN_BLOCK
+        | K::ITEM_BLOCK
         | K::MOD_ITEM => n.children().any(|c| c.kind() != K::OUTER_ATTR),
         K::FN_ITEM => n
             .children()

@@ -104,8 +104,23 @@ fn page(title: &str, root: &SyntaxNode) -> String {
         out.push_str(&inner);
         out.push_str("\n\n");
     }
-    for item in root.children() {
+    for item in items(root) {
         item_section(&mut out, &item, 2);
+    }
+    out
+}
+
+/// The items among `parent`'s children, those of every branch of an `if const` among them in
+/// its place (`comptime.config.item.1`): the page shows what any build has.
+fn items(parent: &SyntaxNode) -> Vec<SyntaxNode> {
+    let mut out = Vec::new();
+    for c in parent.children() {
+        match c.kind() {
+            K::ITEM_IF | K::ITEM_BLOCK => out.extend(items(&c)),
+            // An `if const`'s condition is no item.
+            _ if parent.kind() == K::ITEM_IF => {}
+            _ => out.push(c),
+        }
     }
     out
 }

@@ -403,13 +403,15 @@ value per target (it is the host's: a const block or item under `if const` evalu
 target the program is built for); `target.family`, `profile` and `Os::Wasi` beside `os` and
 `arch`; `if const` on the target inside a template.
 
-**P100. Compile-time configuration, what is left** (`crates/syntax`, `crates/sema`,
-`crates/fmt`; M). `if const` chooses code and types by the target and a mod's configuration
-(`comptime.config.1`), each setting checked (`comptime.config.check.1`). Still to build, as
-decided:
-- `if const` around items at module level (`if const c { items } else { items }`), where only
-  the branch taken exists, its conditions among those that make a setting;
-- a type or an item branch no setting takes as an error: nothing checks it.
+**P100. Compile-time configuration, what is left** (`crates/syntax`, `crates/sema`; M each).
+`if const` chooses code, types and a module's items by the target and a mod's configuration
+(`reference/2027/comptime.md`: `comptime.config.1` and after), each setting checked.
+- `if const` around a struct's fields, an enum's variants and an impl's or a trait's members.
+- A configuration's value as an expression (`config.PRECISION` as an `int`), and text values.
+- The language server finds a program's settings when it reads it: a condition added while
+  editing is one after the next reload.
+- Each setting's check parses once but collects and checks whole: sharing what the settings
+  agree on (the mods no condition reaches) would make a program with many settings cheaper.
 
 **P104. The prelude's base, once a machine** (`crates/sema` `collect/`, `crates/syntax`; L, a
 decision first). A process parses the prelude and collects its items once (`Base`), which a

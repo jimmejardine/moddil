@@ -265,14 +265,23 @@ decides code, not a type (E1007). Only the branch taken is a type of the program
 configuration says 64, and `if const target.arch == Arch::Wasm32 { u32 } else { u64 }` is `u32`
 as WebAssembly and `u64` in native code and on the MIR interpreter.
 
-**comptime.config.check.1** A program whose types `if const` chooses is checked once for each
-*setting* that chooses any of them differently: a target (Linux, Windows and macOS on x86-64 and
-on AArch64, and a JavaScript host on WASM) and a configuration of the mod being built (its
-defaults, and each its manifest names). Every command that checks reports the diagnostics of
-every setting, each once: one that not every setting has says which do (`in configuration
+**comptime.config.item.1** Among a module's items, `if const c { … } else { … }` holds items
+in each branch, `else if const` continuing the chain and the `else` left out if there is nothing
+in its place. `c` is a condition as a type's is (**comptime.config.type.1**). Only the items of
+the branch taken are the program's: they are declared, checked and compiled as if written where
+the `if const` stands, and those of the other branches are not there, so each branch may declare
+an item of one name, and a name only one branch declares is unknown (E0101) where another is
+taken. It takes no attributes or `pub` of its own; its items have theirs.
+
+**comptime.config.check.1** A program whose types or items `if const` chooses is checked once
+for each *setting* that chooses any of them differently: a target (Linux, Windows and macOS on
+x86-64 and on AArch64, and a JavaScript host on WASM) and a configuration of the mod being built
+(its defaults, and each its manifest names). Every command that checks reports the diagnostics
+of every setting, each once: one that not every setting has says which do (`in configuration
 `double``, ``for `Os::Browser` on `Arch::Wasm32` ``), and an error in any setting is the
-program's. What runs or is built is the program for the machine or the target it is built for,
-in the configuration chosen (**comptime.config.1**).
+program's. A branch of the mod being built that no setting takes is E1007: nothing would check
+it. What runs or is built is the program for the machine or the target it is built for, in the
+configuration chosen (**comptime.config.1**).
 
 **comptime.template.variant.1** In a template instantiated for an enum, `inline for v in
 variants(t) { … }` is its block once for each of the enum's variants, in the order they are

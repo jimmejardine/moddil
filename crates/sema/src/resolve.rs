@@ -2031,23 +2031,79 @@ pub(crate) fn setting_holds(
     module: u32,
     cond: &ast::Expr,
 ) -> Result<bool, (TextRange, String)> {
+    let config = tree
+        .mods
+        .get(tree.modules[module as usize].mod_ as usize)
+        .map_or(&[][..], |m| &m.config[..]);
+    let target = tree
+        .target
+        .unwrap_or_else(moddil_syntax::target::Target::host);
+    decide(cond, &target, config)
+}
+
+/// Whether `cond`, an `if const` condition that chooses a type or items outside a template,
+/// holds for `target` and the values `config` of its mod's configuration.
+pub(crate) fn decide(
+    cond: &ast::Expr,
+    target: &moddil_syntax::target::Target,
+    config: &[(String, moddil_syntax::target::ConfigValue)],
+) -> Result<bool, (TextRange, String)> {
     let at = cond.syntax().text_range();
     let pred = moddil_syntax::target::Pred::from_expr(cond)?;
     if pred.has_debug() {
         return Err((
             at,
             "`target.debug` decides code, not a type or an item: a debug build has the types \
-             a release build has"
+             and the items a release build has"
                 .to_string(),
         ));
     }
-    let config = tree
-        .mods
-        .get(tree.modules[module as usize].mod_ as usize)
-        .map_or(&[][..], |m| &m.config[..]);
     let pred = pred.configured(config).map_err(|why| (at, why))?;
-    let target = tree
-        .target
-        .unwrap_or_else(moddil_syntax::target::Target::host);
-    Ok(pred.eval(&target))
+    Ok(pred.eval(target))
+}
+
+/// The items among `parent`'s children that a build has (`comptime.config.item.1`): each as it
+/// is, but an `if const` among them, which is the items of the branch `holds` takes, if any.
+/// A condition `holds` cannot decide takes neither branch.
+pub(crate) fn chosen_items(
+    parent: &SyntaxNode,
+    holds: &mut dyn FnMut(&ast::Expr) -> Option<bool>,
+) -> Vec<SyntaxNode> {
+    let mut out = Vec::new();
+    for c in parent.children() {
+        if c.kind() == K::ITEM_IF {
+            chosen_branch(&c, holds, &mut out);
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The items of the branch of `item_if` that `holds` takes, onto `out`.
+fn chosen_branch(
+    item_if: &SyntaxNode,
+    holds: &mut dyn FnMut(&ast::Expr) -> Option<bool>,
+    out: &mut Vec<SyntaxNode>,
+) {
+    let Some(taken) = item_if
+        .children()
+        .find_map(ast::Expr::cast)
+        .and_then(|c| holds(&c))
+    else {
+        return;
+    };
+    let mut branches = item_if
+        .children()
+        .filter(|c| matches!(c.kind(), K::ITEM_BLOCK | K::ITEM_IF));
+    let branch = if taken {
+        branches.next()
+    } else {
+        branches.nth(1)
+    };
+    match branch {
+        Some(b) if b.kind() == K::ITEM_IF => chosen_branch(&b, holds, out),
+        Some(b) => out.extend(chosen_items(&b, holds)),
+        None => {}
+    }
 }
