@@ -37,6 +37,7 @@ There are no doc tests: the examples in the crates' documentation are text, not 
 This script never installs anything; when a tool is missing it says how to install it.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -421,16 +422,19 @@ def step_tsan():
 
 
 BENCHES = ROOT / "crates" / "native" / "benches"
+# The row of the runtime's table that is the machine's measure (`HANDOFF` in benches/runtime.rs).
+HANDOFF = "a thread's hand-off by the OS"
 
 
 def budgets():
     """The ceilings of the runtime's `budgets.toml`: each benchmark's (sim, parallel), in ns an
-    operation."""
+    operation, and how many of the machine's thread hand-offs an operation may cost under the
+    parallel runtime instead (0 for a benchmark that names none)."""
     out = {}
     for line in (BENCHES / "runtime" / "budgets.toml").read_text(encoding="utf-8").splitlines():
-        m = re.match(r'^"(.+)" = \[([0-9.]+), ([0-9.]+)\]$', line.strip())
+        m = re.match(r'^"(.+)" = \[([0-9.]+), ([0-9.]+)(?:, ([0-9.]+))?\]$', line.strip())
         if m:
-            out[m.group(1)] = (float(m.group(2)), float(m.group(3)))
+            out[m.group(1)] = (float(m.group(2)), float(m.group(3)), float(m.group(4) or 0))
     return out
 
 
@@ -456,17 +460,23 @@ def bench_runtime():
                "--csv=" + str(csv)):
         return False
     ceilings = budgets()
+    rows = [line.rsplit(",", 2) for line in csv.read_text(encoding="utf-8").splitlines()[1:]
+            if line]
+    # The machine's own measure, not a benchmark: what a thread's hand-off costs on it.
+    handoff = next((float(sim) for name, sim, _ in rows if name == HANDOFF), 0.0)
     ok = True
-    for line in csv.read_text(encoding="utf-8").splitlines()[1:]:
-        if not line:
+    for name, sim, parallel in rows:
+        if name == HANDOFF:
             continue
-        name, sim, parallel = line.rsplit(",", 2)
         if name not in ceilings:
             print("bench: `{}` has no ceiling in budgets.toml".format(name))
             ok = False
             continue
-        for runtime, got, ceiling in zip(("sim", "parallel"), (float(sim), float(parallel)),
-                                         ceilings[name]):
+        sim_ceiling, parallel_ceiling, handoffs = ceilings[name]
+        # Tasks that hand off between workers cost the machine's hand-offs, whatever they are.
+        parallel_ceiling = max(parallel_ceiling, handoffs * handoff)
+        for runtime, got, ceiling in (("sim", float(sim), sim_ceiling),
+                                      ("parallel", float(parallel), parallel_ceiling)):
             if got > ceiling:
                 print("bench: `{}` under {} cost {} ns, past its ceiling of {}".format(
                     name, runtime, got, ceiling))
@@ -614,13 +624,25 @@ def wsl_path(path):
     return "/mnt/{}{}".format(drive.rstrip(":").lower(), rest.replace("\\", "/"))
 
 
+def wsl_target_name(root):
+    """The name of a checkout's target directory in WSL: its directory's name, and a hash of
+    its whole path, so that two checkouts of one name do not share one."""
+    path = str(Path(root).resolve())
+    digest = hashlib.sha256(os.path.normcase(path).encode("utf-8")).hexdigest()[:8]
+    name = re.sub(r"[^A-Za-z0-9_.-]", "-", Path(path).name) or "checkout"
+    return "{}-{}".format(name, digest)
+
+
 def run_in_wsl(steps, targets=()):
     if os.name != "nt":
         sys.exit("--wsl runs from Windows")
     # A separate target directory on the Linux file system: Windows and Linux builds never share
-    # target/, and builds avoid the slow /mnt/ file system.
-    script = ("cd '{}' && CARGO_TARGET_DIR=\"$HOME/.cache/moddil-target\" "
-              "python3 tools/ci.py {}").format(wsl_path(ROOT), " ".join(list(steps) + list(targets)))
+    # target/, and builds avoid the slow /mnt/ file system. One a checkout, named by its path:
+    # in a directory several shared, Cargo took a crate built for another checkout (a worktree
+    # since removed, say) as fresh, with that checkout's paths in it.
+    script = ("cd '{}' && CARGO_TARGET_DIR=\"$HOME/.cache/moddil-target/{}\" "
+              "python3 tools/ci.py {}").format(wsl_path(ROOT), wsl_target_name(ROOT),
+                                               " ".join(list(steps) + list(targets)))
     print("\n##### WSL ({}) #####".format(WSL_DISTRO), flush=True)
     return subprocess.call(["wsl", "-d", WSL_DISTRO, "--", "bash", "-lc", script]) == 0
 

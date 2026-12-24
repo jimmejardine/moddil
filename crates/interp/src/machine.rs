@@ -57,6 +57,8 @@ struct Machine<'a> {
     caught_notes: std::collections::HashMap<usize, Vec<Vec<String>>>,
     /// Each task's stack of loggers (`obs.log.2`), innermost last.
     loggers: std::collections::HashMap<usize, Vec<Value>>,
+    /// The bodies run so far: asking the database for one costs more than most calls do.
+    bodies: std::cell::RefCell<std::collections::HashMap<Item, &'a Body>>,
 }
 
 mod allocs;
@@ -205,6 +207,7 @@ impl<'a> Machine<'a> {
             caught: std::collections::HashMap::new(),
             caught_notes: std::collections::HashMap::new(),
             loggers: std::collections::HashMap::new(),
+            bodies: std::cell::RefCell::default(),
         }
     }
 
@@ -421,7 +424,12 @@ impl<'a> Machine<'a> {
 
     /// The MIR of `item` of the program.
     fn body(&self, item: Item) -> &'a Body {
-        body(self.db, Owner::new(self.db, self.program, item))
+        if let Some(found) = self.bodies.borrow().get(&item) {
+            return found;
+        }
+        let found = body(self.db, Owner::new(self.db, self.program, item));
+        self.bodies.borrow_mut().insert(item, found);
+        found
     }
 
     /// Runs one statement, terminator or destructor call; the result once the run has ended.
@@ -608,7 +616,7 @@ impl<'a> Machine<'a> {
                     self.stack.body().name
                 );
                 // A value holding nothing to drop (a number, a borrow) needs no type.
-                let calls = if v.holds_nothing_to_drop() {
+                let calls = if v.holds_nothing_to_drop() || self.dispatch.drops_nothing(&v) {
                     Vec::new()
                 } else {
                     let items = self.dispatch.items();

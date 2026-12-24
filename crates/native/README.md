@@ -91,14 +91,19 @@ so both are the same code.
 ## Benchmarks
 
 Two benchmark targets, each a mod of `benches/` whose tests are its benchmarks (a test's name
-ends with its count of operations), sharing how a mod is read and its tests listed
-([`benches/harness`](benches/harness/mod.rs)). `python tools/ci.py bench` runs both and holds
-each to its ceilings; `ci.py scaling` runs the first across worker counts.
+ends with its count of operations), sharing how a mod is read, its tests listed and a run's
+values compared with the benchmark's `// =>` lines ([`benches/harness`](benches/harness/mod.rs)):
+a run that gives another value fails, in either. `python tools/ci.py bench` runs both and
+holds each to its ceilings; `ci.py scaling` runs the first across worker counts.
 
 - **The runtime's** ([`benches/runtime.rs`](benches/runtime.rs),
   [`benches/runtime/`](benches/runtime/src/lib.moddil)): what a primitive of the runtime costs
   (a spawn, a task switch, a lock, a call, a trap), under the deterministic runtime and the
   parallel one. Ceilings in [`benches/runtime/budgets.toml`](benches/runtime/budgets.toml).
+  The table's last row is the machine's own measure, what a thread's hand-off to another
+  costs by the OS (0.2 µs on a machine, 25 to 50 in WSL2): a benchmark whose tasks hand off between
+  workers has its parallel ceiling in those too, so a machine whose threads wake slowly
+  passes and a runtime that hands off more often fails.
 - **The compiled code's** ([`benches/compiled.rs`](benches/compiled.rs),
   [`benches/compiled/`](benches/compiled/src/lib.moddil)): what the code a backend makes costs.
   Twenty kernels: a hash over bytes and the prelude's hash, sorting ints and strings, building
@@ -124,8 +129,8 @@ each to its ceilings; `ci.py scaling` runs the first across worker counts.
     (or of `--against=NAME`'s), and the ratios' geometric mean: `llvm/cranelift` is what P43
     reads.
   - **The interpreter's column** is one run a kernel, and is empty for the kernels named in
-    `TOO_SLOW_INTERPRETED`; a kernel it takes more than 10 s over fails, to be made smaller
-    or named there.
+    `TOO_SLOW_INTERPRETED` (none, now); a kernel it takes more than 10 s over fails, to be
+    made smaller or named there.
   - **Ceilings**, in [`benches/compiled/budgets.toml`](benches/compiled/budgets.toml): for
     each backend with a section, each kernel's cost and compile time. `ci.py bench` fails a
     kernel past either, a kernel of the section's backend without a ceiling, and a ceiling

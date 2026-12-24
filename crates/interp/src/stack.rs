@@ -524,7 +524,11 @@ impl<'a> Stack<'a> {
 
     /// How many elements the array, `Buf` or slice at `place` has, without copying them.
     pub(crate) fn len_of(&self, place: &Place) -> usize {
-        let ptr = self.resolve(place);
+        self.len_at(&self.resolve(place))
+    }
+
+    /// How many elements the array, `Buf` or slice `ptr` points to has, without copying them.
+    pub(crate) fn len_at(&self, ptr: &Pointer) -> usize {
         if let Some((_, n)) = ptr.span {
             return n as usize;
         }
@@ -533,9 +537,13 @@ impl<'a> Stack<'a> {
             other => unreachable!("the length of {other:?}"),
         };
         if ptr.frame == CMEM {
-            return len(&self.load(&ptr));
+            return len(&self.load(ptr));
         }
-        len(self.at(&ptr))
+        let mut v = self.at(ptr);
+        while let Value::Typed(o) = v {
+            v = &o.0;
+        }
+        len(v)
     }
 
     /// The struct or enum and the variant of the value at `place`, if it is one of those,

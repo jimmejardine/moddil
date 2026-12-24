@@ -90,6 +90,12 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     ) -> Result<(), String> {
         let what = self.c.mono.call(callee, &[]);
         let d = self.place(dest)?;
+        // A number's `to` between integer types: the value, where the type holds it, with no
+        // call; the prelude's function, which fails, only where it does not.
+        let join = match &*what {
+            Call::Direct(_, Some(Builtin::NumberTo)) => self.number_to(args, &d)?,
+            _ => None,
+        };
         match self.resolved(&what, args, &d, range, &catch)? {
             Resolved::Done => {}
             // What follows a call that never returns is never reached.
@@ -102,10 +108,43 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 }
             }
         }
+        if let Some(join) = join {
+            self.b.ins().jump(join, &[]);
+            self.b.switch_to_block(join);
+        }
         self.written(dest);
         let b = self.block(target.index())?;
         self.b.ins().jump(b, &[]);
         Ok(())
+    }
+
+    /// The fast path of a number's `to` (`num.convert.1`) into `d`, for integer types: the
+    /// value written and a jump to the block given, where the type converted to holds it;
+    /// what follows is built where it does not. `None`, and nothing built, for other types.
+    fn number_to(&mut self, args: &[Operand], d: &PlaceRef) -> Result<Option<ir::Block>, String> {
+        let from = self.operand_ty(&args[0])?;
+        let integer = |t: &Ty| match t {
+            Ty::Int => true,
+            Ty::Num(n) => !n.is_float(),
+            _ => false,
+        };
+        if !integer(&from) || !integer(&d.ty) {
+            return Ok(None);
+        }
+        let x = self.value(&args[0])?;
+        let (fits, v) = self.convert_int(moddil_mir::ConvertOp::CheckedTo, x, &from, &d.ty)?;
+        let (fast, slow, join) = (
+            self.b.create_block(),
+            self.b.create_block(),
+            self.b.create_block(),
+        );
+        self.b.set_cold_block(slow);
+        self.b.ins().brif(fits, fast, &[], slow, &[]);
+        self.b.switch_to_block(fast);
+        self.write(d, Val::Scalar(v))?;
+        self.b.ins().jump(join, &[]);
+        self.b.switch_to_block(slow);
+        Ok(Some(join))
     }
 
     /// Call `what` of `args` into `d`: done inline, or the function to call with its

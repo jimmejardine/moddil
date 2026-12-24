@@ -48,20 +48,22 @@ test "a sender is cloned, and the channel closes when the last goes" {
 }
 
 // Each task logs what it reached: with a capacity of 0, the sender goes on only once its value is
-// received, so it logs 3 after the receiver's 2.
+// received, so it logs 3 after the 2 the receiver logs before it receives. (What the receiver
+// does after it receives is in no order with what the sender does next, when they run on two
+// threads.)
 test "a send of a rendezvous waits for the value to be received" {
     let (tx, rx) = channel::<int>(0);
     let (log, seen) = channel::<int>(3);
+    log.send(1) ?! "alive";
     scope(|s| {
         s.spawn(|| {
             let tx = tx;
-            log.send(1) ?! "alive";
             tx.send(7) ?! "alive";
             log.send(3) ?! "alive";
         });
         s.spawn(|| {
-            rx.recv();
             log.send(2) ?! "alive";
+            rx.recv();
         });
     });
     (seen.recv(), seen.recv(), seen.recv())  // => (Some(1), Some(2), Some(3))

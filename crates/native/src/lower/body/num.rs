@@ -451,24 +451,12 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             return unsupported(name);
         };
         let x = self.value(&args[0])?;
-        let (lo, hi) = self.number_words(x, &from);
-        let how = moddil_rt::num::CONVERSIONS.iter().position(|h| *h == name);
-        let how = self.b.ins().iconst(types::I32, how.unwrap_or(0) as i64);
-        let fc = self.b.ins().iconst(types::I32, i64::from(fc));
-        let tc = self.b.ins().iconst(types::I32, i64::from(tc));
-        let l = Layout {
-            size: 16,
-            align: 8,
-            shape: Shape::Wide,
-            niche: None,
+        let floats = |t: &Ty| is_float(t) || half_code(t).is_some();
+        let (ok, v) = if floats(&from) || floats(&to) {
+            self.convert_in_host(op, x, &from, &to, (fc, tc))?
+        } else {
+            self.convert_int(op, x, &from, &to)?
         };
-        let out = self.slot(&l);
-        let ok = self
-            .rt_call(RtFn::Convert, &[how, fc, lo, hi, tc, out])
-            .expect("whether");
-        let lo = self.b.ins().load(types::I64, flags, out, 0);
-        let hi = self.b.ins().load(types::I64, flags, out, 8);
-        let v = self.number_of_words(lo, hi, &to)?;
         Ok(if op != ConvertOp::CheckedTo {
             Val::Scalar(v)
         } else {
@@ -494,6 +482,107 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             self.b.switch_to_block(join);
             Val::Unit
         })
+    }
+
+    /// An integer `x` of type `from` converted to the integer type `to`, in the function's own
+    /// code: whether `to` holds its value, and the conversion's result (for `checked_to`, the
+    /// value where `to` holds it). What `moddil_rt::num::convert` gives.
+    pub(super) fn convert_int(
+        &mut self,
+        op: ConvertOp,
+        x: ir::Value,
+        from: &Ty,
+        to: &Ty,
+    ) -> Result<(ir::Value, ir::Value), String> {
+        let ct = clif_type(to, self.ptr())?.ok_or("a number")?;
+        let cf = self.b.func.dfg.value_type(x);
+        // `truncate` and `wrap` keep the bits `to`'s width holds, of `x`'s bits read as
+        // unsigned; the others, the value `x` is, where `to` is the wider.
+        let keeps_bits = matches!(op, ConvertOp::Truncate | ConvertOp::Wrap);
+        let low = match cf.bits().cmp(&ct.bits()) {
+            std::cmp::Ordering::Less if signed(from) && !keeps_bits => self.b.ins().sextend(ct, x),
+            std::cmp::Ordering::Less => self.b.ins().uextend(ct, x),
+            std::cmp::Ordering::Equal => x,
+            std::cmp::Ordering::Greater => self.b.ins().ireduce(ct, x),
+        };
+        let low = self.canonical(to, low);
+        if keeps_bits {
+            let ok = self.b.ins().iconst(types::I8, 1);
+            return Ok((ok, low));
+        }
+        // `to` holds the value if those bits, read as a `to`, are the number `x` is: the two
+        // equal in the wider type, and of one sign where one type is signed and the other not.
+        let wide = if cf.bits() >= ct.bits() { cf } else { ct };
+        let extend = |me: &mut Self, v: ir::Value, signed: bool| {
+            if me.b.func.dfg.value_type(v) == wide {
+                v
+            } else if signed {
+                me.b.ins().sextend(wide, v)
+            } else {
+                me.b.ins().uextend(wide, v)
+            }
+        };
+        let xe = extend(self, x, signed(from));
+        let le = extend(self, low, signed(to));
+        let mut ok = self.b.ins().icmp(IntCC::Equal, xe, le);
+        if signed(from) != signed(to) {
+            let zero = self.bits_const(wide, 0);
+            let positive = self.b.ins().icmp(IntCC::SignedGreaterThanOrEqual, xe, zero);
+            ok = self.b.ins().band(ok, positive);
+        }
+        if op == ConvertOp::CheckedTo {
+            return Ok((ok, low));
+        }
+        // `saturate`: else the end of `to`'s range the value is past.
+        let bits = odd_width(to).unwrap_or(ct.bits());
+        let all = u128::MAX >> (128 - ct.bits());
+        let (least, most) = if signed(to) {
+            ((u128::MAX << (bits - 1)) & all, (1u128 << (bits - 1)) - 1)
+        } else {
+            (0, u128::MAX >> (128 - bits))
+        };
+        let (least, most) = (self.bits_const(ct, least), self.bits_const(ct, most));
+        let end = if signed(from) {
+            let zero = self.bits_const(wide, 0);
+            let negative = self.b.ins().icmp(IntCC::SignedLessThan, xe, zero);
+            self.b.ins().select(negative, least, most)
+        } else {
+            most
+        };
+        Ok((ok, self.b.ins().select(ok, low, end)))
+    }
+
+    /// A number converted by `moddil_rt::num::convert` in the host: whether it gave a value,
+    /// and the value.
+    fn convert_in_host(
+        &mut self,
+        op: ConvertOp,
+        x: ir::Value,
+        from: &Ty,
+        to: &Ty,
+        (fc, tc): (u32, u32),
+    ) -> Result<(ir::Value, ir::Value), String> {
+        let flags = ir::MemFlagsData::trusted();
+        let name = op.name();
+        let (lo, hi) = self.number_words(x, from);
+        let how = moddil_rt::num::CONVERSIONS.iter().position(|h| *h == name);
+        let how = self.b.ins().iconst(types::I32, how.unwrap_or(0) as i64);
+        let fc = self.b.ins().iconst(types::I32, i64::from(fc));
+        let tc = self.b.ins().iconst(types::I32, i64::from(tc));
+        let l = Layout {
+            size: 16,
+            align: 8,
+            shape: Shape::Wide,
+            niche: None,
+        };
+        let out = self.slot(&l);
+        let ok = self
+            .rt_call(RtFn::Convert, &[how, fc, lo, hi, tc, out])
+            .expect("whether");
+        let lo = self.b.ins().load(types::I64, flags, out, 0);
+        let hi = self.b.ins().load(types::I64, flags, out, 8);
+        let v = self.number_of_words(lo, hi, to)?;
+        Ok((ok, v))
     }
 
     /// A 16-bit float's intrinsics: its bits (`num.float.bits.1`), which it is, and the value

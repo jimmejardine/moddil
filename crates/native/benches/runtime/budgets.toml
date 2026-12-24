@@ -4,10 +4,16 @@
 # fails. A benchmark on every core is held under the parallel runtime to what it may cost on one
 # core: a machine with few cores runs it no faster than that.
 #
-# "benchmark" = [sim, parallel]
+# A third number is for a benchmark whose tasks hand off between workers under the parallel
+# runtime: how many of the machine's own thread hand-offs (the table's last row: a wake and a
+# sleep by the OS, 0.2 µs on that machine and 25 to 50 in WSL2) an operation may cost there, if
+# that is more than its ceiling in ns. A machine whose threads wake slowly passes, and a
+# runtime that hands off more often fails anywhere.
+#
+# "benchmark" = [sim, parallel] or [sim, parallel, hand-offs]
 "spawn and join" = [13000, 31000]
-"a task switch" = [3500, 4500]
-"a channel's send and receive" = [1000, 3000]
+"a task switch" = [3500, 4500, 4]
+"a channel's send and receive" = [1000, 3000, 1]
 "an uncontended lock" = [450, 450]
 "a contended lock" = [350, 1700]
 "an rc's share and drop" = [180, 220]

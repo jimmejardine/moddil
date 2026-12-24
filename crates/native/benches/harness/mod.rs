@@ -4,6 +4,7 @@
 
 use std::path::Path;
 
+use moddil_native::Observed;
 use moddil_project::Project;
 use moddil_sema::{Database, Program};
 
@@ -82,6 +83,31 @@ impl Suite {
             project,
             benchmarks,
         }
+    }
+
+    /// Why what a run `observed` is not what the benchmark's `// =>` lines say; `None` if it
+    /// is. A benchmark of a wrong result measures nothing.
+    pub(crate) fn wrong(&self, observed: &[Observed]) -> Option<String> {
+        if observed.is_empty() {
+            return Some("it has no `// =>` line that ran: nothing checks its result".to_string());
+        }
+        for (file, range, value) in observed {
+            let f = &self.project.files[*file as usize];
+            let line = moddil_syntax::line_col(&f.text, range.end).0;
+            let text = f.text.lines().nth(line as usize - 1).unwrap_or("");
+            let expected = text
+                .find("// =>")
+                .and_then(|at| moddil_syntax::expected(&text[at..]))
+                .and_then(Result::ok);
+            match expected {
+                Some(x) if x.value == value => {}
+                Some(x) => {
+                    return Some(format!("line {line}: expected {}, found {value}", x.value));
+                }
+                None => return Some(format!("line {line}: no expectation, found {value}")),
+            }
+        }
+        None
     }
 }
 

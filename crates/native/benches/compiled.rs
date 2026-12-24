@@ -78,9 +78,9 @@ const BACKENDS: &[Backend] = &[
     },
 ];
 
-/// The kernels the MIR interpreter is not given: each takes it more than [`LIMIT`].
-const TOO_SLOW_INTERPRETED: &[&str] =
-    &["a hash over bytes", "sorting strings", "loops over slices"];
+/// The kernels the MIR interpreter is not given: each takes it more than [`LIMIT`]. None
+/// now.
+const TOO_SLOW_INTERPRETED: &[&str] = &[];
 
 /// How long the MIR interpreter may take over a run of a kernel. One that runs past it fails:
 /// it is to be made smaller, or named in [`TOO_SLOW_INTERPRETED`], not left out without a word.
@@ -175,28 +175,6 @@ fn median(mut xs: Vec<f64>) -> f64 {
     }
 }
 
-/// Why what a run `observed` is not what the kernel's `// =>` lines say; `None` if it is.
-fn wrong(suite: &Suite, observed: &[Observed]) -> Option<String> {
-    if observed.is_empty() {
-        return Some("it has no `// =>` line that ran: nothing checks its result".to_string());
-    }
-    for (file, range, value) in observed {
-        let f = &suite.project.files[*file as usize];
-        let line = moddil_syntax::line_col(&f.text, range.end).0;
-        let text = f.text.lines().nth(line as usize - 1).unwrap_or("");
-        let expected = text
-            .find("// =>")
-            .and_then(|at| moddil_syntax::expected(&text[at..]))
-            .and_then(Result::ok);
-        match expected {
-            Some(x) if x.value == value => {}
-            Some(x) => return Some(format!("line {line}: expected {}, found {value}", x.value)),
-            None => return Some(format!("line {line}: no expectation, found {value}")),
-        }
-    }
-    None
-}
-
 /// Compiles and runs kernel `b` on `backend`, checking every run's value.
 ///
 /// # Panics
@@ -217,7 +195,7 @@ fn measure(suite: &Suite, b: &Benchmark, backend: &Backend) -> Measured {
             .run()
             .unwrap_or_else(|why| panic!("{} ({name}): {why}", b.title));
         let took = start.elapsed();
-        if let Some(why) = wrong(suite, &observed) {
+        if let Some(why) = suite.wrong(&observed) {
             panic!("{} ({name}): {why}", b.title);
         }
         took

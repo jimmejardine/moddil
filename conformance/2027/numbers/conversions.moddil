@@ -70,3 +70,89 @@ test "round fails out of range, and on NaN" {
     };
     s  // => -1
 }
+
+fn id<T>(x: T) -> T {
+    x
+}
+
+test "an integer is another integer type's where that holds it" {
+    let m: int = id(-1);
+    (m.checked_to::<u64>(), m.checked_to::<i8>(), m.checked_to::<u8>())  // => (None, Some(-1), None)
+    ;
+    (m.checked_to::<i128>(), m.checked_to::<u128>(), m.checked_to::<isize>())  // => (Some(-1), None, Some(-1))
+    ;
+    let top: u64 = id(18446744073709551615);
+    (top.checked_to::<int>(), top.checked_to::<u128>(), top.checked_to::<i128>())  // => (None, Some(18446744073709551615), Some(18446744073709551615))
+    ;
+    let b: u8 = id(200);
+    (b.checked_to::<i8>(), b.checked_to::<i16>(), b.checked_to::<int>())  // => (None, Some(200), Some(200))
+    ;
+    let n: i8 = id(-128);
+    (n.checked_to::<u8>(), n.checked_to::<i128>(), n.checked_to::<u128>())  // => (None, Some(-128), None)
+    ;
+    let edge: int = id(127);
+    (edge.checked_to::<i8>(), (edge + 1).checked_to::<i8>(), (-edge - 1).checked_to::<i8>(), (-edge - 2).checked_to::<i8>())  // => (Some(127), None, Some(-128), None)
+    ;
+    let half: u32 = id(2147483648);
+    (half.checked_to::<i32>(), (half - 1).checked_to::<i32>(), half.checked_to::<int>())  // => (None, Some(2147483647), Some(2147483648))
+    ;
+    let w: u128 = id(340282366920938463463374607431768211455);
+    (w.checked_to::<i128>(), w.checked_to::<u64>(), w.checked_to::<int>())  // => (None, None, None)
+    ;
+    let v: i128 = id(-170141183460469231731687303715884105727) - 1;
+    (v.checked_to::<u128>(), v.checked_to::<int>(), (v + 1).checked_to::<i128>())  // => (None, None, Some(-170141183460469231731687303715884105727))
+    ;
+    let k: i128 = id(-9223372036854775807) - 1;
+    (k.checked_to::<int>(), (k - 1).checked_to::<int>(), k.checked_to::<u64>())  // => (Some(-9223372036854775808), None, None)
+}
+
+test "`to` gives the value, or fails" {
+    let b: u8 = id(200);
+    b.to::<int>() ?! "an int holds a byte"  // => 200
+    ;
+    let r = try { b.to::<i8>()? } catch {
+        RangeError => -1,
+    };
+    r  // => -1
+    ;
+    let m: int = id(-1);
+    let s = try { m.to::<u128>()? } catch {
+        RangeError => 7,
+    };
+    s  // => 7
+    ;
+    m.to::<i128>() ?! "wider"  // => -1
+}
+
+test "an integer saturates at the end it is past" {
+    let lo: int = id(-9223372036854775807) - 1;
+    (lo.saturate::<i8>(), lo.saturate::<u8>(), lo.saturate::<i128>(), lo.saturate::<u64>())  // => (-128, 0, -9223372036854775808, 0)
+    ;
+    let top: u64 = id(18446744073709551615);
+    (top.saturate::<int>(), top.saturate::<i8>(), top.saturate::<u8>(), top.saturate::<i128>())  // => (9223372036854775807, 127, 255, 18446744073709551615)
+    ;
+    let w: u128 = id(340282366920938463463374607431768211455);
+    (w.saturate::<i128>(), w.saturate::<u64>(), w.saturate::<int>())  // => (170141183460469231731687303715884105727, 18446744073709551615, 9223372036854775807)
+    ;
+    let v: i128 = id(-170141183460469231731687303715884105727) - 1;
+    (v.saturate::<u128>(), v.saturate::<int>(), v.saturate::<u8>())  // => (0, -9223372036854775808, 0)
+    ;
+    let in_range: i16 = id(-200);
+    (in_range.saturate::<int>(), in_range.saturate::<i8>(), in_range.saturate::<u16>())  // => (-200, -128, 0)
+}
+
+test "an odd width's conversions are at its width" {
+    let s: i7 = id(-64);
+    (s.checked_to::<u8>(), s.checked_to::<i8>(), s.checked_to::<u7>())  // => (None, Some(-64), None)
+    ;
+    let t: int = id(100);
+    (t.checked_to::<i7>(), t.checked_to::<u7>(), t.saturate::<i7>(), t.saturate::<u3>())  // => (None, Some(100), 63, 7)
+    ;
+    ((-t).saturate::<i7>(), (-t).saturate::<u7>(), t.truncate::<u3>())  // => (-64, 0, 4)
+    ;
+    let big: u100 = id(1) << 99;
+    (big.checked_to::<i100>(), big.checked_to::<u128>(), big.saturate::<i100>() > 0, big.saturate::<u64>())  // => (None, Some(633825300114114700748351602688), true, 18446744073709551615)
+    ;
+    let far: i128 = id(-170141183460469231731687303715884105727);
+    (far.saturate::<i100>() < 0, far.checked_to::<i100>(), far.saturate::<u100>())  // => (true, None, 0)
+}

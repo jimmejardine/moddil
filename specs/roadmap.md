@@ -219,20 +219,18 @@ A spike on each OS comes first, with P43's LLVM: MSVC has no `.eh_frame` (funcle
 returned there, are its options). `throw` and the catching shims go behind one interface in the
 runtime.
 
-**P122. What the compiled code's benchmarks found** (`crates/native`, `crates/interp`,
-`conformance`; M). From `ci.py bench`'s second table (`crates/native/benches/compiled`):
-- a checked conversion (`b.to::<u64>() ?! "…"`) costs about 24 ns in Cranelift's code and
-  `truncate` about 15, against 1.6 for an empty loop: the hash over bytes is mostly that;
-- the MIR interpreter is over 5,000 times slower than compiled code on the hash over bytes, and
-  does not finish sorting 1,000 strings or the loops over slices in 20 s (130 to 1,400 times
-  elsewhere), so those three are kept from it (`TOO_SLOW_INTERPRETED`);
-- the runtime's benchmarks do not compare their `// =>` values, as the compiled ones do; their
-  ceilings fail in WSL (`a task switch` under `parallel`: 30 µs against 4.5); neither table's
-  ceilings are checked on a GitHub runner;
-- `concurrency/channels.moddil` line 67 names one order of two tasks' logs after a rendezvous,
-  and under `parallel` the other comes about one run in four;
-- `ci.py --wsl` builds every worktree into one directory, where a crate built for a worktree
-  since removed is taken as fresh, its path in it: a directory a checkout.
+**P122. What the benchmarks found, what is left** (`crates/rt`, `crates/native`,
+`crates/interp`; M each). From `ci.py bench`'s tables (`crates/native/benches`):
+- a call costs about 10 ns in Cranelift's code, against 2 for a loop's turn: each asks the
+  runtime to count its frame and note its site, before and after (`RtFn::Enter`, `Leave`);
+- under the parallel runtime a task made ready by one about to wait is run by another worker,
+  woken for it: a rendezvous costs two of the OS's thread hand-offs an operation (1.4 µs on
+  Windows, 30 to 50 in WSL2, where a hand-off is 25 to 50 µs), where one worker could run
+  both tasks;
+- the MIR interpreter costs about 100 ns a statement and 600 a call, 150 to 1,300 times the
+  compiled code: a value is cloned out of its place and stored back, and a call is resolved and
+  its frame made each time. A profile comes first;
+- neither table's ceilings are checked on a GitHub runner.
 
 **P43. The LLVM release backend**, beside Cranelift for release builds (XL), lowering from
 instance MIR (P116; it needs P112, P116 and P117); on one pinned LLVM major version, upgraded about

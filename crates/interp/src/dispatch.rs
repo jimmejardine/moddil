@@ -53,6 +53,24 @@ impl<'a> Dispatch<'a> {
         out
     }
 
+    /// Whether dropping `v` runs nothing, as its value alone says: a struct, an enum's variant
+    /// or a tuple with no destructor of its own whose fields hold nothing to drop (an
+    /// `Option<u64>`, an error without fields). Such a drop needs no type worked out.
+    pub(crate) fn drops_nothing(&self, v: &Value) -> bool {
+        match v {
+            Value::Adt { adt, fields, .. } => {
+                self.items().destructor_trait(*adt).is_none()
+                    && fields
+                        .iter()
+                        .all(|f| f.holds_nothing_to_drop() || self.drops_nothing(f))
+            }
+            Value::Tuple(xs) => xs
+                .iter()
+                .all(|x| x.holds_nothing_to_drop() || self.drops_nothing(x)),
+            _ => false,
+        }
+    }
+
     /// The destructor of `ty`, a type with one, found the first time it is asked for.
     fn destructor(&self, ty: &Ty) -> Target {
         if let Some(found) = self.destructors.borrow().get(ty) {

@@ -8,7 +8,7 @@
 # "kernel" = [ns an operation, ms to compile]
 
 [cranelift]
-"a hash over bytes" = [110, 27]
+"a hash over bytes" = [15, 27]
 "the prelude's hash of ints" = [390, 17]
 "sorting ints" = [5900, 94]
 "sorting strings" = [9200, 100]

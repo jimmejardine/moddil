@@ -187,7 +187,10 @@ impl<'a> Natives<'a> {
                 stack.store(&b, x);
                 Value::Unit
             }
-            Intrinsic::Slice(SliceOp::Len) => match stack.deref(&args[0]) {
+            // Read in place: copying the slice out would make a loop over it cost its length
+            // a turn.
+            Intrinsic::Slice(SliceOp::Len) => match &args[0] {
+                Value::Ref(p, _) => Value::Int(stack.len_at(p) as i64),
                 Value::Array(xs) | Value::Buf(_, xs) => Value::Int(xs.len() as i64),
                 other => unreachable!("a slice: {other:?}"),
             },
