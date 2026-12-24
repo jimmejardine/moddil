@@ -7,6 +7,7 @@ use crate::allocs::{
     range_owner, range_remove,
 };
 use crate::baton::DropFn;
+use crate::frames::frames;
 use crate::hash::hash_seed;
 use crate::host::{convert, log, text, trapped};
 use crate::run::{
@@ -22,11 +23,11 @@ use crate::run::{
 };
 use crate::unwind::{register_table, throw};
 use crate::{
-    alloc, catch_begin, catch_end, char_at_byte, char_is, enter, escape_lock, escape_unlock,
-    fail_at, float_bits, float_fn, float_fn_f32, fmod, fmodf, free, half_bits, half_from_f64,
-    half_to_f64, i128_hi, i128_lo, is_between, leave, memmove, note_at, note_count, observe,
-    realloc, static_begin, static_end, str_cmp, suppressed, suppressed_at, suppressed_count, trace,
-    trap, trap_tracked,
+    alloc, catch_begin, catch_end, char_at_byte, char_is, escape_lock, escape_unlock, fail_at,
+    float_bits, float_fn, float_fn_f32, fmod, fmodf, free, half_bits, half_from_f64, half_to_f64,
+    i128_hi, i128_lo, is_between, memmove, note_at, note_count, observe, realloc, static_begin,
+    static_end, str_cmp, suppressed, suppressed_at, suppressed_count, too_deep, trace, trap,
+    trap_tracked,
 };
 
 /// How a value crosses a call of the runtime, in the platform's C convention.
@@ -135,12 +136,14 @@ runtime_fns! {
     // Checks, calls and what a run records.
     Trap = trap(u32) -> u8;
     TrapTracked = trap_tracked(u32) -> u8;
-    Enter = enter(u32, u8, *const u8) -> u8;
+    /// The call too deep: a trap ([`crate::frames`]).
+    TooDeep = too_deep(u32, u8) -> u8;
+    /// The running task's block of frame words, for a shim that calls compiled code.
+    Frames = frames() -> *mut u8;
     /// Unwinds natively ([`crate::unwind`]): never returns.
     Throw = throw(u8, *const u8);
     /// A built program's or a library's unwinding tables, registered once.
     RegisterTable = register_table(*const u8);
-    Leave = leave();
     Observe = observe(u32, *const u8);
     FailAt = fail_at(u32);
     Trace = trace(u32, u8, *const u8, u64);
@@ -275,6 +278,39 @@ runtime_fns! {
     ) -> u64;
     GpuFrame = gpu_frame(*mut i64);
     GpuShow = gpu_show(*const u32, u64, u64, u64);
+}
+
+impl RtFn {
+    /// Whether it only computes or moves memory: it records no trap, waits for nothing and calls
+    /// no compiled code. Before a call of any other, native code stores its frame pointer in
+    /// its task's block, which is where a trap's walk of the frames begins and what a shim
+    /// called meanwhile links ([`crate::frames`]). A function added to the runtime is not one
+    /// until it is named here.
+    pub fn leaf(self) -> bool {
+        matches!(
+            self,
+            RtFn::Fmod
+                | RtFn::Fmodf
+                | RtFn::I128Lo
+                | RtFn::I128Hi
+                | RtFn::FloatFn
+                | RtFn::FloatFnF32
+                | RtFn::FloatBits
+                | RtFn::HalfBits
+                | RtFn::HalfToF64
+                | RtFn::HalfFromF64
+                | RtFn::CharAtByte
+                | RtFn::IsBetween
+                | RtFn::StrCmp
+                | RtFn::CharIs
+                | RtFn::Alloc
+                | RtFn::Free
+                | RtFn::Realloc
+                | RtFn::Memmove
+                | RtFn::HashSeed
+                | RtFn::TaskId
+        )
+    }
 }
 
 /// A word of the runtime that compiled code reads where it may run on several threads.

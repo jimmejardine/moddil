@@ -13,9 +13,9 @@
 //! - **Exceptions** are WASM's (exnref): the runtime's `throw` is a `throw` of tag [`ABORT_TAG`]
 //!   or [`UNWIND_TAG`], with the status, and a `try_call` is its call in a `try_table` that
 //!   catches the tags its handlers name. Where one lands, the frames left have not given their
-//!   shadow stack back: the landing frame's is restored, and the runtime told which calls are
-//!   over (`moddil_wasm_landed`), by the frame's address, which orders frames as frame pointers
-//!   do. A function with a handler so has a frame of its own.
+//!   shadow stack back: the landing frame's is restored, from its own address, so a function
+//!   with a handler has a frame of its own. (How deep the calls are the code writes back
+//!   itself, `moddil_rt::frames`.)
 
 use std::borrow::Cow;
 
@@ -310,8 +310,8 @@ impl Translator<'_> {
             self.frame = at + data.size;
         }
         self.frame = self.frame.div_ceil(16) * 16;
-        // A frame an exception lands in is told from those it left by its address, below its
-        // caller's: so it has one of its own.
+        // A frame an exception lands in takes its shadow stack back from those it left by its
+        // own address: so it has one.
         let catches = self.order.iter().any(|&b| {
             self.func.layout.last_inst(b).is_some_and(|i| {
                 matches!(
@@ -2085,12 +2085,9 @@ impl cfg::Emit for Translator<'_> {
         } else {
             self.e(I::Drop);
         }
-        // The frames left did not give their shadow stack back; and their calls, and this
-        // frame's, are over.
+        // The frames left did not give their shadow stack back.
         self.e(I::LocalGet(self.fp));
         self.e(I::GlobalSet(SP));
-        self.e(I::LocalGet(self.fp));
-        self.code.push(Op::CallRuntime("moddil_wasm_landed"));
         Ok(())
     }
 }

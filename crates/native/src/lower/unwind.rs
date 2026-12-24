@@ -11,6 +11,11 @@
 //!   ([`Unwinding::record`]), and written last as data, `moddil_unwind_table`, with each
 //!   function's address ([`Unwinding::define`]): the JIT registers it once the module is
 //!   finished, and a built program as it starts.
+//! - Natively the table also lists each counted call (one of a Moddil function,
+//!   [`super::frames`]): its return address, with its site's number. That is how a trap names
+//!   the calls its task is in: it reads return addresses off the frames, and keeps nothing as
+//!   the program runs. A counted call is told from any other by its source location, which is
+//!   its alone ([`Unwinding::record`]).
 
 use cranelift_codegen::ir::{
     self, BlockArg, ExceptionTableData, ExceptionTableItem, ExceptionTag, InstBuilder, types,
@@ -32,10 +37,19 @@ const TABLE: &str = "moddil_unwind_table";
 /// Each function's call sites with handlers, and the data the table is written to.
 pub(super) struct Unwinding {
     table: DataId,
-    /// Each function, its size, and its sites: the return address, the frame's size below its
-    /// frame pointer there, and the handlers for unwinding and for any exception (offsets in
-    /// it, [`NONE`] for none).
-    fns: Vec<(FuncId, u32, Vec<[u32; 4]>)>,
+    fns: Vec<Function>,
+}
+
+/// A compiled function's part of the table.
+struct Function {
+    id: FuncId,
+    size: u32,
+    /// Its call sites with handlers: the return address, the frame's size below its frame
+    /// pointer there, and the handlers for unwinding and for any exception (offsets in it,
+    /// [`NONE`] for none).
+    sites: Vec<[u32; 4]>,
+    /// Its counted calls: the return address, and the site's number.
+    calls: Vec<[u32; 2]>,
 }
 
 impl Unwinding {
@@ -53,15 +67,43 @@ impl Unwinding {
         self.table
     }
 
-    /// Records the call sites with handlers of function `id`, which `ctx` has compiled.
-    pub(super) fn record(&mut self, id: FuncId, ctx: &cranelift_codegen::Context) {
+    /// Records the call sites with handlers and the counted calls of function `id`, which
+    /// `ctx` has compiled: `counted` gives the site of the call whose instruction has a source
+    /// location (as the lowering numbers them), if it is a counted call's.
+    pub(super) fn record(
+        &mut self,
+        id: FuncId,
+        ctx: &cranelift_codegen::Context,
+        counted: impl Fn(u32) -> Option<u32>,
+    ) {
         let Some(code) = ctx.compiled_code() else {
             return;
         };
         // A finished function's handlers are at offsets in it.
         let offset = |l: &LabelOrOffset| if l.is_offset() { l.as_offset() } else { NONE };
+        // Where each source location's code is: the call instruction that returns to an
+        // address ends there, so it is in the run of code that holds the byte before.
+        let base = ctx.func.params.base_srcloc();
+        let runs = code.buffer.get_srclocs_sorted();
+        let site_of = |ret: u32| {
+            let k = runs.partition_point(|r| r.end < ret);
+            let run = runs.get(k).filter(|r| r.start < ret)?;
+            let loc = if run.loc.is_rel() {
+                run.loc.relocate(base)
+            } else {
+                run.loc.as_abs()
+            };
+            if loc.is_default() {
+                return None;
+            }
+            counted(loc.bits())
+        };
         let mut sites = Vec::new();
+        let mut calls = Vec::new();
         for site in code.buffer.call_sites() {
+            if let Some(n) = site_of(site.ret_addr) {
+                calls.push([site.ret_addr, n]);
+            }
             if site.exception_handlers.is_empty() {
                 continue;
             }
@@ -79,7 +121,12 @@ impl Unwinding {
             let below = site.frame_offset.unwrap_or(0);
             sites.push([site.ret_addr, below, unwind, any]);
         }
-        self.fns.push((id, code.code_info().total_size, sites));
+        self.fns.push(Function {
+            id,
+            size: code.code_info().total_size,
+            sites,
+            calls,
+        });
     }
 
     /// Defines the table in `module` (as [`moddil_rt::unwind`] reads it), each function's
@@ -87,15 +134,14 @@ impl Unwinding {
     pub(super) fn define<M: Module>(&mut self, module: &mut M) -> Result<(), String> {
         let mut bytes = (self.fns.len() as u64).to_le_bytes().to_vec();
         let mut starts = Vec::new();
-        for (id, size, sites) in &self.fns {
-            starts.push((bytes.len() as u32, *id));
+        for f in &self.fns {
+            starts.push((bytes.len() as u32, f.id));
             bytes.extend_from_slice(&0u64.to_le_bytes());
-            bytes.extend_from_slice(&size.to_le_bytes());
-            bytes.extend_from_slice(&(sites.len() as u32).to_le_bytes());
-            for site in sites {
-                for w in site {
-                    bytes.extend_from_slice(&w.to_le_bytes());
-                }
+            for n in [f.size, f.sites.len() as u32, f.calls.len() as u32, 0] {
+                bytes.extend_from_slice(&n.to_le_bytes());
+            }
+            for w in f.sites.iter().flatten().chain(f.calls.iter().flatten()) {
+                bytes.extend_from_slice(&w.to_le_bytes());
             }
         }
         let mut table = Data::new(bytes, 8).named(TABLE).writable();
@@ -106,9 +152,10 @@ impl Unwinding {
     }
 }
 
-/// The calling frame's address, by which unwinding tells it from the frames it leaves: its frame
+/// The calling frame's address, which the runtime's `throw` begins its walk at: its frame
 /// pointer, where the runtime walks the frames by theirs ([`Target::UNWIND_TABLES`]); on WASM,
-/// whose frames are on a shadow stack, its stack pointer there, which is the frame's address.
+/// whose engine unwinds and whose `throw` is no call, its stack pointer on the shadow stack,
+/// which nothing reads.
 pub(super) fn frame_address<M: Target>(b: &mut FunctionBuilder<'_>, ptr: ir::Type) -> ir::Value {
     if M::UNWIND_TABLES {
         b.ins().get_frame_pointer(ptr)
@@ -192,9 +239,9 @@ fn call_with(
     b.block_params(back).to_vec()
 }
 
-/// For a shim the host or the runtime calls: calls Moddil function `f` with `vals`, catching
-/// any exception. Its results, the status first: an exception's status (its payload) and zeros
-/// after a throw.
+/// For a shim the host or the runtime calls, which has entered ([`super::frames::enter`]):
+/// calls Moddil function `f` with `vals`, catching any exception. Its results, the status
+/// first: an exception's status (its payload) and zeros after a throw.
 pub(super) fn call_caught(
     b: &mut FunctionBuilder<'_>,
     f: ir::FuncRef,

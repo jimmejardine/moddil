@@ -10,9 +10,11 @@ use cranelift_codegen::ir::{self, InstBuilder, Signature, types};
 use cranelift_module::{FuncId, Linkage};
 use moddil_sema::{ClosureTy, Solver, Ty};
 
-use super::Compiler;
+use cranelift_frontend::FunctionBuilder;
+
 use super::abi::{Pass, call_into, entry_block, scratch, zero};
 use super::unwind::call_caught;
+use super::{Compiler, frames};
 use crate::backend::{Returns, Target};
 use crate::lower::clif;
 
@@ -27,6 +29,15 @@ fn entry_name(base: &str, k: usize) -> String {
 }
 
 impl<M: Target> Compiler<'_, M> {
+    /// Begins a shim the host, the runtime or C calls, before the first call of compiled
+    /// code in it: every function of Moddil code finds its task's frames by the pinned
+    /// register ([`frames`]). To be left before the shim returns.
+    pub(super) fn enter(&mut self, b: &mut FunctionBuilder<'_>) -> frames::Entered {
+        let f = self.rt.func(moddil_rt::RtFn::Frames);
+        let f = self.module.declare_func_in_func(f, b.func);
+        self.frames.enter(&mut self.module, b, f)
+    }
+
     /// `fn(out: *mut u8, err: *mut u8) -> i8`, in the platform's C convention: calls `target`,
     /// storing its result's bytes at `out`, or its error at `err`.
     pub(super) fn trampoline(
@@ -66,7 +77,9 @@ impl<M: Target> Compiler<'_, M> {
                     }
                 }
             }
+            let entered = this.enter(b);
             let status = call_into(b, f, vals, &pass, out, err);
+            entered.leave(b);
             b.ins().return_(&[status]);
             Ok(id)
         })
@@ -111,6 +124,7 @@ impl<M: Target> Compiler<'_, M> {
         self.define_fn(id, sig, Returns::Caught, |this, b| {
             let ps = entry_block(b);
             let (captures, arg, out, err) = (ps[0], ps[1], ps[2], ps[3]);
+            let entered = this.enter(b);
             if let Some(g) = rebias {
                 let f = this.module.declare_func_in_func(g, b.func);
                 // It cannot fail: claiming a bias only stores.
@@ -133,6 +147,7 @@ impl<M: Target> Compiler<'_, M> {
             }
             let f = this.module.declare_func_in_func(body, b.func);
             let status = call_into(b, f, vals, &pass, out, err);
+            entered.leave(b);
             b.ins().return_(&[status]);
             Ok(id)
         })
@@ -172,7 +187,10 @@ impl<M: Target> Compiler<'_, M> {
                     let f = this.module.declare_func_in_func(g, b.func);
                     // It cannot fail: no error has anywhere to go.
                     let null = b.ins().iconst(ptr, 0);
-                    call_caught(b, f, &[at, null])[0]
+                    let entered = this.enter(b);
+                    let status = call_caught(b, f, &[at, null])[0];
+                    entered.leave(b);
+                    status
                 }
                 None => b.ins().iconst(types::I8, 0),
             };

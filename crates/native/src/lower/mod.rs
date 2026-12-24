@@ -14,7 +14,8 @@
 //! pointer to a copy the caller makes for an argument, and a pointer to where the caller wants it
 //! for a result. A failed check calls `moddil-rt`'s `trap` with its site, then throws the trap
 //! ([`unwind`]), natively through the runtime, on WASM as WASM's exception.
-//! Each call is wrapped in `moddil-rt`'s `enter` and `leave`, which count the frames.
+//! Each call counts itself inline, in a word of its task's ([`frames`]), and calls the runtime
+//! only where it would be one too deep.
 //!
 //! **Sites.** Each check that can fail and each `// =>` observation is numbered; the number is
 //! what the runtime is given, and [`Compiled::sites`] says what each one is.
@@ -27,6 +28,7 @@ mod compile;
 mod data;
 mod declare;
 mod entry;
+mod frames;
 mod frozen;
 mod header;
 mod rt;
@@ -151,6 +153,11 @@ pub(crate) struct Compiler<'db, M: Target> {
     /// Where code finds the handlers of exceptions through a table
     /// ([`Target::UNWIND_TABLES`]): its call sites with handlers, and their table.
     unwinding: Option<unwind::Unwinding>,
+    /// How its code reaches its task's block of frame words.
+    frames: frames::Frames,
+    /// Each counted call's site, by the source location its instruction alone has: how a
+    /// return address is known for a counted call's, where a trap reads them off the frames.
+    counted: HashMap<u32, u32>,
 }
 
 /// How many threads the compiled code may run on at once (`runtime.md`: Starting a program): a

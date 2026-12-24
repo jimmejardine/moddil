@@ -34,6 +34,7 @@ pub(crate) fn build<'db, M: Target>(
     } else {
         None
     };
+    let frames = super::frames::Frames::declare(&mut module)?;
     let items = moddil_sema::item_tree(db, program);
     let mut c = Compiler {
         db,
@@ -64,6 +65,8 @@ pub(crate) fn build<'db, M: Target>(
         threads,
         uses_alloc: *moddil_sema::installs_alloc(db, program),
         unwinding,
+        frames,
+        counted: HashMap::new(),
     };
     let mut pending = Vec::new();
     for (k, &item) in entries.iter().enumerate() {
@@ -176,7 +179,8 @@ impl<M: Target> Compiler<'_, M> {
             e => format!("Cranelift: {e:?}"),
         })?;
         if let Some(u) = &mut self.unwinding {
-            u.record(id, ctx);
+            let counted = &self.counted;
+            u.record(id, ctx, |loc| counted.get(&loc).copied());
         }
         Ok(())
     }

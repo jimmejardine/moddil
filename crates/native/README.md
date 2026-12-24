@@ -44,6 +44,17 @@ so both are the same code.
   as `moddil_unwind_table`. WASM's module, built through [`backend`](src/backend.rs), writes no
   table: it translates the runtime's `throw` and each `try_call` to WASM's exceptions, whose
   handlers the engine finds (`Target::UNWIND_TABLES`).
+- **A call counts itself** ([`src/lower/frames.rs`](src/lower/frames.rs),
+  [`moddil_rt::frames`](../rt/src/frames.rs)): how deep a task's calls are is a word of a block
+  the task has, whose address every function finds in the pinned register (`r15`, `x21`),
+  which shims set and the unwinder sets again where it lands. A call of a Moddil function
+  loads the word, compares it plus one with the limit, stores it, and takes one off after it
+  returns; only the call too deep calls the runtime. A body with cleanup code reads the depth
+  as it begins, and each landing writes it back. A call of the runtime's (but its leaves,
+  `RtFn::leaf`) or of C's stores the frame pointer first, where a trap's walk of the frames
+  begins; the table lists each counted call's return address with its site, known by the
+  source location the call's instruction alone has. A call is a safe point, as a loop's
+  back-edge is.
 - **The target** is a description, `moddil_layout::TargetSpec`
   ([`src/lower/compile.rs`](src/lower/compile.rs), `isa`): Cranelift's ISA is looked up by its
   triple and given its processor. An object (`build_object`'s `Build::target`,

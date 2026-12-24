@@ -128,9 +128,25 @@ problem, which is exactly the supply-chain concern of [Package management and su
     is translated to a `throw`, and a `try_call` to its call in a `try_table` that catches the
     tags its handlers name: a frame's cleanup catches unwinding's, a shim both, and an
     exception never reaches JS. Where one lands, the frame takes its shadow stack back (the
-    frames left did not give theirs back) and tells the runtime which calls are over, by its
-    frame's address on the shadow stack, which orders frames as frame pointers do. An
-    exception thrown in a task after it suspended (JSPI) unwinds the task's own stack.
+    frames left did not give theirs back). An exception thrown in a task after it suspended
+    (JSPI) unwinds the task's own stack.
+  - **How deep the calls are** the code counts itself, in a word of its task's: a call adds
+    one, having compared it with the limit, and takes one off once it has returned, so the
+    runtime is called only for the call too deep, and every runner traps at the same call
+    (the interpreter's limit). The word is in a block each task has, whose address is in a
+    register no compiled function uses for anything else (`r15` on x86-64, `x21` on AArch64;
+    a word of a WASM module's data): a shim asks the runtime for it, a coroutine keeps the
+    register while its task waits, and the unwinder sets it where it lands. A frame an
+    exception lands in writes back the depth it began with, which it kept: nothing counts
+    the frames left, so a code generator that inlines a call, leaving no frame for it, is
+    still right.
+  - **A trap's call sites** (it is reported where untracked code made the innermost call)
+    are not kept as the program runs. Natively the frames are walked by their frame
+    pointers, from the one the code stored before it called the runtime, and each return
+    address that is a counted call's gives its site, from the module's table. A shim's frame
+    returns into Rust or C, which cannot be walked: the shim linked the compiled frame that
+    called out, and the walk goes on there. On WASM, where no return address can be read,
+    a call stores its site at its depth in the task's block.
   - **The statuses:** a function returns 0 (returned) or 2 (failed, the error written where the
     caller's error pointer says), and a call checks for 2 only where it has an error edge. The
     host, the runtime and the shims also use 1 (trapped) and 3 (unwinding).

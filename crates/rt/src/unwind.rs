@@ -13,19 +13,23 @@
 //!   frame of Moddil code handles it. Each place Rust or C calls compiled code (an entry, a
 //!   task's code, drop glue for the runtime, an `#[export]`) is a shim whose call catches either,
 //!   and returns its status as before: so the walk never reaches a frame of Rust.
-//! - **The stack of call sites** ([`crate::run::STACK`]) records the frame pointer of each call
-//!   it holds: the calls of the frames left behind are taken off it where the walk lands. On
-//!   WASM, whose engine unwinds by its own exceptions, the "frame pointer" is the frame's address
-//!   on the shadow stack, and the code says where it lands ([`landed`]).
-//! - **The tables** are each function's call sites with handlers, registered as a module's code
-//!   is ready: by the JIT when it finishes a module, and by a built program as it starts, from
-//!   the table its object holds ([`register_table`]).
+//! - **Where it lands,** the pinned register holds the task's block again
+//!   ([`crate::frames`]), as every compiled function expects, and the frame writes back the
+//!   depth of calls it began with: the walk counts nothing. (WASM's engine unwinds by its own
+//!   exceptions, and nothing here runs.)
+//! - **The tables** are each function's call sites with handlers and its counted calls,
+//!   registered as a module's code is ready: by the JIT when it finishes a module, and by a
+//!   built program as it starts, from the table its object holds ([`register_table`]). A
+//!   trap's call sites are read from the second ([`called`]): the frames are walked, and each
+//!   return address that is a counted call's names its site.
 //!
 //! The table's layout, as the code generator writes it: a count of functions (`u64`), then
-//! each function's start (a `u64` address), its size and its count of sites (`u32`s), then its
-//! sites, each four `u32`s: its return address and the frame's size below its frame pointer at
-//! the call, and its handlers' offsets, for [`UNWIND`] and for any exception ([`NONE`] for
-//! none). Offsets are from the function's start.
+//! each function's start (a `u64` address), its size, its count of sites with handlers, its
+//! count of counted calls and a zero (`u32`s); then those sites, each four `u32`s: its return
+//! address and the frame's size below its frame pointer at the call, and its handlers'
+//! offsets, for [`UNWIND`] and for any exception ([`NONE`] for none); then the counted calls,
+//! each two `u32`s: its return address and its site's number. Offsets are from the function's
+//! start.
 
 #![allow(unsafe_code)]
 
@@ -51,13 +55,15 @@ struct Site {
     any: usize,
 }
 
-/// One module's code: its functions' ranges, by start, and its sites, by return address.
+/// One module's code: its functions' ranges, by start, its sites with handlers and its counted
+/// calls (each with its site's number), by return address.
 struct Code {
     id: u64,
     /// The table it was read from: a built program's or a library's is read once.
     table: usize,
     fns: Vec<(usize, usize)>,
     sites: Vec<Site>,
+    calls: Vec<(usize, u32)>,
 }
 
 /// What a return address is.
@@ -66,6 +72,17 @@ enum Found {
     Site(Site),
     /// A call in compiled code without one: the walk goes on.
     Through,
+    /// Not compiled code's.
+    Unknown,
+}
+
+/// What a return address is to a trap, which lists the calls its task is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Called {
+    /// A counted call's: its site.
+    Site(u32),
+    /// Compiled code's, of a call that is not counted (a thunk's, a shim's).
+    Uncounted,
     /// Not compiled code's.
     Unknown,
 }
@@ -81,6 +98,32 @@ impl Code {
             _ => Found::Unknown,
         }
     }
+
+    fn called(&self, pc: usize) -> Called {
+        if let Ok(k) = self.calls.binary_search_by_key(&pc, |&(ret, _)| ret) {
+            return Called::Site(self.calls[k].1);
+        }
+        match self.find(pc) {
+            Found::Unknown => Called::Unknown,
+            Found::Site(_) | Found::Through => Called::Uncounted,
+        }
+    }
+}
+
+/// What return address `pc` is: a counted call's, with its site, or another of compiled code's,
+/// or not compiled code's.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) fn called(pc: usize) -> Called {
+    let code = CODE
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for c in code.iter() {
+        match c.called(pc) {
+            Called::Unknown => {}
+            found => return found,
+        }
+    }
+    Called::Unknown
 }
 
 static CODE: RwLock<Vec<Code>> = RwLock::new(Vec::new());
@@ -106,7 +149,7 @@ impl Drop for Registration {
 /// # Safety
 ///
 /// `table` is a table in the layout the module says, whose functions are where it says.
-unsafe fn read(table: *const u8) -> (Vec<(usize, usize)>, Vec<Site>) {
+unsafe fn read(table: *const u8) -> Read {
     // SAFETY: as the caller promises, each read is inside the table.
     unsafe {
         let word = |at: usize| table.add(at).cast::<u64>().read_unaligned() as usize;
@@ -115,11 +158,13 @@ unsafe fn read(table: *const u8) -> (Vec<(usize, usize)>, Vec<Site>) {
         let mut at = 8;
         let mut fns = Vec::with_capacity(count);
         let mut sites = Vec::new();
+        let mut calls = Vec::new();
         for _ in 0..count {
             let start = word(at);
             let size = half(at + 8) as usize;
             let n = half(at + 12) as usize;
-            at += 16;
+            let counted = half(at + 16) as usize;
+            at += 24;
             fns.push((start, start + size));
             for _ in 0..n {
                 let [ret, below, unwind, any] = [0, 4, 8, 12].map(|k| half(at + k));
@@ -132,14 +177,22 @@ unsafe fn read(table: *const u8) -> (Vec<(usize, usize)>, Vec<Site>) {
                 });
                 at += 16;
             }
+            for _ in 0..counted {
+                calls.push((start + half(at) as usize, half(at + 4)));
+                at += 8;
+            }
         }
         fns.sort_unstable();
         sites.sort_unstable_by_key(|s| s.ret);
-        (fns, sites)
+        calls.sort_unstable();
+        (fns, sites, calls)
     }
 }
 
-fn add(table: usize, fns: Vec<(usize, usize)>, sites: Vec<Site>) -> u64 {
+/// A table read: its functions' ranges, its sites with handlers and its counted calls.
+type Read = (Vec<(usize, usize)>, Vec<Site>, Vec<(usize, u32)>);
+
+fn add(table: usize, (fns, sites, calls): Read) -> u64 {
     let id = {
         let mut next = NEXT
             .lock()
@@ -155,6 +208,7 @@ fn add(table: usize, fns: Vec<(usize, usize)>, sites: Vec<Site>) -> u64 {
         table,
         fns,
         sites,
+        calls,
     });
     id
 }
@@ -168,8 +222,7 @@ fn add(table: usize, fns: Vec<(usize, usize)>, sites: Vec<Site>) -> u64 {
 /// dropped.
 pub unsafe fn register(table: *const u8) -> Registration {
     // SAFETY: as the caller promises.
-    let (fns, sites) = unsafe { read(table) };
-    Registration(add(table as usize, fns, sites))
+    Registration(add(table as usize, unsafe { read(table) }))
 }
 
 /// Registers, for as long as the process runs, the module whose table is at `table`, unless it
@@ -196,17 +249,8 @@ pub unsafe extern "C" fn register_table(table: *const u8) {
         .any(|c| c.table == at);
     if !known {
         // SAFETY: as the caller promises.
-        let (fns, sites) = unsafe { read(table) };
-        add(at, fns, sites);
+        add(at, unsafe { read(table) });
     }
-}
-
-/// Unwinding has landed in the frame whose frame pointer is `fp`: the calls of the frames it
-/// left, and the one that frame made, are over. Where the engine finds the handlers (WASM's
-/// exception handling, whose frames' pointers are on its shadow stack), the code says so as it
-/// lands; natively, [`throw`] does.
-pub fn landed(fp: usize) {
-    crate::run::left_frames(fp);
 }
 
 /// Where a walk lands: the handler, and the frame it is in.
@@ -301,27 +345,31 @@ pub unsafe extern "C" fn throw(status: u8, fp: *const u8) {
             std::process::abort();
         }
     };
-    // The calls of the frames left, and the one the landing frame made, are over.
-    crate::run::left_frames(landing.fp);
+    #[cfg(not(target_arch = "wasm32"))]
+    let pinned = crate::frames::pinned();
+    #[cfg(target_arch = "wasm32")]
+    let pinned = 0;
     // SAFETY: the landing is a handler of a frame above, of code Cranelift made for it, and
     // nothing of this frame needs dropping.
-    unsafe { resume(&landing, usize::from(status)) }
+    unsafe { resume(&landing, usize::from(status), pinned) }
 }
 
-/// Goes on at `landing`, `payload` in the first payload register.
+/// Goes on at `landing`, `payload` in the first payload register and `pinned` in the pinned
+/// one, which the frames left may have used as any other.
 ///
 /// # Safety
 ///
 /// `landing` is a `try_call`'s handler, in a frame above this one, of a callee of Cranelift's
 /// `tail` convention.
 #[cfg(target_arch = "x86_64")]
-unsafe fn resume(landing: &Landing, payload: usize) -> ! {
+unsafe fn resume(landing: &Landing, payload: usize, pinned: usize) -> ! {
     // SAFETY: as the caller promises; the payload registers are the tail convention's.
     unsafe {
         std::arch::asm!(
             "mov rsp, rcx",
             "mov rbp, rsi",
             "jmp rdi",
+            in("r15") pinned,
             in("rax") payload,
             in("rdx") 0usize,
             in("rcx") landing.sp,
@@ -338,13 +386,14 @@ unsafe fn resume(landing: &Landing, payload: usize) -> ! {
 ///
 /// As on x86-64.
 #[cfg(target_arch = "aarch64")]
-unsafe fn resume(landing: &Landing, payload: usize) -> ! {
+unsafe fn resume(landing: &Landing, payload: usize, pinned: usize) -> ! {
     // SAFETY: as the caller promises; the payload registers are the tail convention's.
     unsafe {
         std::arch::asm!(
             "mov sp, x2",
             "mov fp, x3",
             "br x4",
+            in("x21") pinned as u64,
             in("x0") payload as u64,
             in("x1") 0u64,
             in("x2") landing.sp as u64,
@@ -361,7 +410,7 @@ unsafe fn resume(landing: &Landing, payload: usize) -> ! {
 ///
 /// None needed.
 #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-unsafe fn resume(_: &Landing, _: usize) -> ! {
+unsafe fn resume(_: &Landing, _: usize, _: usize) -> ! {
     std::process::abort()
 }
 
@@ -455,11 +504,13 @@ mod tests {
         t.extend_from_slice(&0x5000u64.to_le_bytes());
         t.extend_from_slice(&0x80u32.to_le_bytes());
         t.extend_from_slice(&1u32.to_le_bytes());
-        for w in [0x20u32, 0x30, 0x60, NONE] {
+        t.extend_from_slice(&2u32.to_le_bytes());
+        t.extend_from_slice(&0u32.to_le_bytes());
+        for w in [0x20u32, 0x30, 0x60, NONE, 0x48, 9, 0x20, 7] {
             t.extend_from_slice(&w.to_le_bytes());
         }
         // SAFETY: the table is in the layout `read` reads.
-        let (fns, sites) = unsafe { read(t.as_ptr()) };
+        let (fns, sites, calls) = unsafe { read(t.as_ptr()) };
         assert_eq!(fns, [(0x5000, 0x5080)]);
         assert_eq!(
             (
@@ -475,7 +526,12 @@ mod tests {
             table: 0,
             fns,
             sites,
+            calls,
         };
+        assert_eq!(code.called(0x5020), Called::Site(7));
+        assert_eq!(code.called(0x5048), Called::Site(9));
+        assert_eq!(code.called(0x5040), Called::Uncounted);
+        assert_eq!(code.called(0x5080), Called::Unknown);
         assert!(matches!(code.find(0x5020), Found::Site(_)));
         assert!(matches!(code.find(0x5040), Found::Through));
         assert!(matches!(code.find(0x5080), Found::Unknown));

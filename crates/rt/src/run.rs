@@ -11,8 +11,7 @@
 //! The statuses these functions return to the code, and the code's shims to them: 0 returned,
 //! 1 trapped (the run ends), 2 failed (an error), 3 unwinding (cancelled, or a trap in an
 //! isolated scope). The code throws 1 and 3 as exceptions between its own frames: natively
-//! through [`crate::unwind`], on WASM as WASM's exceptions, which tell the runtime where they
-//! land ([`crate::unwind::landed`]).
+//! through [`crate::unwind`], on WASM as WASM's exceptions.
 
 #![allow(unsafe_code)]
 
@@ -108,9 +107,6 @@ impl Ctx {
 
 thread_local! {
     static CTX: RefCell<Option<Arc<Ctx>>> = const { RefCell::new(None) };
-    /// The call sites this thread's task is in, innermost last, each with the frame pointer of
-    /// the frame that made the call (which unwinding natively reads, [`left_frames`]).
-    pub(crate) static STACK: RefCell<Vec<(u32, usize)>> = const { RefCell::new(Vec::new()) };
     /// The task this thread runs.
     static TASK: Cell<usize> = const { Cell::new(0) };
     /// The `const` items' values this thread's task is computing, one inside another, by the
@@ -262,11 +258,12 @@ pub(crate) fn take_trace() -> Trace {
     TRACE.with(|t| std::mem::take(&mut *t.borrow_mut()))
 }
 
-/// What a task keeps of its thread's state while another runs on the thread: its call sites,
-/// the `const` values it is computing, its allocators in scope, and its error's trace.
+/// What a task keeps of its thread's state while another runs on the thread: its frames (how
+/// deep its calls are, and where a trap finds their sites), the `const` values it is
+/// computing, its allocators in scope, and its error's trace.
 #[derive(Default)]
 pub(crate) struct TaskLocals {
-    stack: Vec<(u32, usize)>,
+    frames: crate::frames::Saved,
     computing: Vec<usize>,
     allocs: Vec<[u64; 2]>,
     loggers: Vec<[u64; 2]>,
@@ -279,7 +276,7 @@ pub(crate) struct TaskLocals {
 /// The running task's [`TaskLocals`], taken from its thread.
 pub(crate) fn save_locals() -> TaskLocals {
     TaskLocals {
-        stack: STACK.with(|s| std::mem::take(&mut *s.borrow_mut())),
+        frames: crate::frames::save(),
         computing: COMPUTING.with(|c| std::mem::take(&mut *c.borrow_mut())),
         allocs: ALLOCS.with(|a| std::mem::take(&mut *a.borrow_mut())),
         loggers: LOGGERS.with(|a| std::mem::take(&mut *a.borrow_mut())),
@@ -292,7 +289,7 @@ pub(crate) fn save_locals() -> TaskLocals {
 
 /// Gives the thread the [`TaskLocals`] of the task about to run on it.
 pub(crate) fn restore_locals(l: TaskLocals) {
-    STACK.with(|s| *s.borrow_mut() = l.stack);
+    crate::frames::restore(l.frames);
     COMPUTING.with(|c| *c.borrow_mut() = l.computing);
     ALLOCS.with(|a| *a.borrow_mut() = l.allocs);
     LOGGERS.with(|a| *a.borrow_mut() = l.loggers);
@@ -672,7 +669,7 @@ pub fn last_trapped() -> Option<Trapped> {
 /// fails with it, and the task unwinds), else 1, the trap ending the run; `waits` is what each
 /// task waits for, for a deadlock.
 pub(crate) fn record_trap(site: u32, tracked: bool, waits: Option<String>) -> u8 {
-    let stack = STACK.with(|s| s.borrow().iter().map(|&(site, _)| site).collect());
+    let stack = crate::frames::call_sites();
     let t = Trapped {
         site,
         tracked,
@@ -693,18 +690,6 @@ pub(crate) fn record_trap(site: u32, tracked: bool, waits: Option<String>) -> u8
         }
         1
     })
-}
-
-/// Unwinding has left the frames below the one whose frame pointer is `fp`, and lands in it: the
-/// calls they made, and the one it made, are over. (The stack grows down: a frame made later is
-/// lower.)
-pub(crate) fn left_frames(fp: usize) {
-    STACK.with(|s| {
-        let mut s = s.borrow_mut();
-        while s.last().is_some_and(|&(_, at)| at <= fp) {
-            s.pop();
-        }
-    });
 }
 
 /// Gives up the running task's turn, the turns free going to the ready tasks, and waits for its

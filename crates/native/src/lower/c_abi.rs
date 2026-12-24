@@ -242,7 +242,9 @@ impl<M: Target> Compiler<'_, M> {
             // Room for an error, which an export cannot give.
             vals.push(scratch(b, 64, ptr));
             let target = this.module.declare_func_in_func(target, b.func);
+            let entered = this.enter(b);
             let results = call_caught(b, target, &vals);
+            entered.leave(b);
             let ok = b.create_block();
             let bad = b.create_block();
             b.ins().brif(results[0], bad, &[], ok, &[]);

@@ -28,7 +28,7 @@ the host takes it once a run ends.
   - natively, a coroutine per task (`corosensei`), each with a 256 MiB stack reserved and
     committed as it is used, resumed by a worker thread (one a turn) once it has a turn: each executor has its workers and queues ([`src/executors.rs`](src/executors.rs)): a worker takes from its own queue, then its executor's shared one, then steals, then, in a pool, from the other pools, and sleeps when there is nothing; a task queued wakes a worker asleep, but for the first a worker queues as its own task suspends or ends, which it takes itself; a pinned executor's workers are pinned to its cores; an executor for blocking calls (the run's own, for `#[blocking]` functions, or one the program makes) starts its workers as its tasks need them, each taking one task at a time, and a task moves to the run's for the call, holding no turn, and back after; a worker running a task that holds a sync cell a more urgent task is parked at runs at that task's OS priority (`task.park.2`); under the deterministic runtime there is the default executor's one worker; the
     run's own task runs on the thread that began the run, waiting on a condition variable. What
-    a task keeps of its thread's locals (its call sites, its `const` depth) goes with it, and the
+    a task keeps of its thread's locals (its frames' block, its `const` depth) goes with it, and the
     runtime reads its thread's locals afresh after a switch. Each task has a slot, whose state
     (waiting, queued, running, or given a turn again while it runs,
     [`src/whereabouts.rs`](src/whereabouts.rs)) changes atomically, so a
@@ -66,10 +66,18 @@ the host takes it once a run ends.
   by their frame pointers, each return address looked up in the tables registered for the
   JIT's modules and a built program's, and execution goes on at the first handler (a frame's
   cleanup, or a shim's catch), its stack and frame pointers restored, in inline assembly for
-  x86-64 and AArch64. The stack of call sites records each call's frame pointer, so the calls
-  of the frames left are taken off it where the walk lands. On WASM the engine unwinds, by its
-  own exceptions; the frame pointer is the frame's address on the shadow stack, and the code
-  says where it lands (`unwind::landed`).
+  x86-64 and AArch64, with the pinned register pointing at the task's block again. On WASM
+  the engine unwinds, by its own exceptions.
+- **A task's frames** ([`src/frames.rs`](src/frames.rs)): each task has a block of words that
+  compiled code reaches by a register no function uses for anything else (`r15`, `x21`; a
+  word of a WASM module's data). The code counts how deep its calls are there, inline, and
+  calls the runtime only for the call past `MAX_DEPTH`, which every runner traps at. A trap's
+  call sites are not kept as the program runs: natively the frames are walked from the frame
+  pointer the code stored before it called the runtime, each return address looked up in the
+  module's table of counted calls, and a shim's frame (whose caller is Rust or C) goes on at
+  the compiled frame that called out, which the shim linked; on WASM each call stores its
+  site at its depth in the block. A frame an exception lands in writes back the depth it
+  began with. The block goes with its task when another runs on the thread.
 - **Site tables** ([`src/sites.rs`](src/sites.rs)): the text of a trap for a program run without
   the compiler, shared by `moddil-rt-main` and `moddil-rt-wasm`.
 - **The table of what compiled code calls** ([`src/symbols.rs`](src/symbols.rs)): `RtFn` names

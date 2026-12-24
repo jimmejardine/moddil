@@ -34,9 +34,13 @@ which translates each function to core WebAssembly with our own emitter, on `was
     reaches JS. The block holds the code the call returns to, as an `if` holds a branch's, and
     the code the exception lands at follows it ([`cfg.rs`](src/cfg.rs));
   - where one lands, the frames left have not given their shadow stack back: the frame takes
-    its own back, and tells the runtime which calls are over (`moddil_wasm_landed`), by its
-    frame's address, which orders frames as frame pointers do. A function with a handler so
-    has a frame of its own.
+    its own back, from its own address, so a function with a handler has a frame of its own.
+- **How deep the calls are** is counted by the code, in a block of words the runtime gives
+  each shim ([`moddil_rt::frames`](../rt/src/frames.rs)); the module keeps the block's address
+  in a word of its data, WASM having no register to pin. A call stores its site there at its
+  depth before it counts itself, which is what a trap's call sites are read from (no return
+  address can be read here), and a frame an exception lands in writes back the depth it began
+  with. The runtime is called only for the call too deep.
 - **Control flow** is structured from the dominator tree ([`cfg.rs`](src/cfg.rs), after Ramsey's
   "Beyond Relooper"): a `loop` for each loop header, a `block` for each merge node, and each
   branch either the code it goes to or a `br` to the label that leads there. A branch's

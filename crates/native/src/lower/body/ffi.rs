@@ -76,6 +76,8 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             self.passed_on(status)?;
         }
         let fref = self.c.module.declare_func_in_func(id, self.b.func);
+        // C may call back into Moddil code, whose trap lists this frame's calls too.
+        self.c.frames.calls_out(&mut self.c.module, &mut self.b);
         let call = self.b.ins().call(fref, &vals);
         let results = self.b.inst_results(call).to_vec();
         if blocking {
@@ -144,6 +146,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         }
         let sig = self.c.c_sig(params, ret)?;
         let sref = self.b.import_signature(sig);
+        self.c.frames.calls_out(&mut self.c.module, &mut self.b);
         let call = self.b.ins().call_indirect(sref, f, &vals);
         if let Some(&r) = self.b.inst_results(call).first() {
             let r = match clif_type(ret, self.ptr())? {

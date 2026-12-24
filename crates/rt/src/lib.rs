@@ -8,9 +8,11 @@
 //!   (`specs/compiler.md`: Traps in compiled code).
 //! - A test's `// =>` expression calls [`observe`] with its value's address, which hands it to
 //!   the observer the host installed ([`set_observer`]) while the value is still there to read.
-//! - Each call goes through [`enter`] and [`leave`], which keep the stack of call sites: so
-//!   recursion without end traps as the interpreter's does, rather than overflowing the native
-//!   stack, and a trap in tracked code can be reported where untracked code called it.
+//! - Compiled code counts how deep its calls are in a word of its task's ([`frames`]) and calls
+//!   [`too_deep`] for the call past [`MAX_DEPTH`]: so recursion without end traps as the
+//!   interpreter's does, rather than overflowing the native stack. A trap finds the sites of the
+//!   calls it is in from the frames, so one in tracked code can be reported where untracked code
+//!   called it.
 //! - Text and float functions the code needs and Cranelift has no instruction for.
 //!
 //! - Tasks, scopes and channels ([`run`]): each task is a thread, and one runs at a time.
@@ -23,6 +25,7 @@ mod deferred;
 #[cfg(not(target_arch = "wasm32"))]
 mod executors;
 mod files;
+pub mod frames;
 pub mod half;
 mod hash;
 pub mod host;
@@ -347,41 +350,23 @@ pub extern "C" fn observe(site: u32, addr: *const u8) {
     }
 }
 
-/// Before the call at `site`: 0 if it may go a frame deeper; if it may not, the status of the
-/// stack overflow recorded as a trap at `site` (1, or 3 in an isolated scope). `tracked` says
-/// whether the calling code is, and `fp` is its frame pointer (natively; null where code does
-/// not unwind), by which unwinding takes the call off the stack ([`unwind`]).
+/// The call at `site` would go a frame deeper than [`MAX_DEPTH`] lets a task (compiled code
+/// counts its calls itself, [`frames`], and calls the runtime only for this one): the status
+/// of the stack overflow recorded as a trap at `site` (1, or 3 in an isolated scope).
+/// `tracked` says whether the calling code is.
 #[allow(unsafe_code)]
-#[unsafe(export_name = "moddil_rt_enter")]
-pub extern "C" fn enter(site: u32, tracked: u8, fp: *const u8) -> u8 {
-    let full = run::STACK.with(|r| r.borrow().len() as u32 + 1 >= MAX_DEPTH);
-    if full {
-        return run::record_trap(site, tracked != 0, None);
-    }
-    run::STACK.with(|r| r.borrow_mut().push((site, fp as usize)));
-    // A call is a safe point too.
-    if run::PREEMPT.load(std::sync::atomic::Ordering::Relaxed) != 0 {
-        run::safe_point();
-    }
-    0
-}
-
-/// After a call returns, however it returns.
-#[allow(unsafe_code)]
-#[unsafe(export_name = "moddil_rt_leave")]
-pub extern "C" fn leave() {
-    run::STACK.with(|r| {
-        r.borrow_mut().pop();
-    });
+#[unsafe(export_name = "moddil_rt_too_deep")]
+pub extern "C" fn too_deep(site: u32, tracked: u8) -> u8 {
+    run::record_trap(site, tracked != 0, None)
 }
 
 /// The frame of the call the running task made last has no room on its stack: the status of the
-/// stack overflow recorded as a trap at that call, as [`enter`] records a call too deep (so it
+/// stack overflow recorded as a trap at that call, as [`too_deep`] records a call too deep (so it
 /// is reported there if untracked code made the call, and else at the innermost call untracked
 /// code made). If the task has made no call (the frame is an entry's own, or the task's
 /// first), the stack overflow has no place: [`Trapped::NO_ROOM`].
 pub fn no_room() -> u8 {
-    match run::STACK.with(|r| r.borrow().last().map(|&(site, _)| site)) {
+    match frames::call_sites().last().copied() {
         Some(site) => run::record_trap(site, true, None),
         None => run::record_trap(Trapped::NO_ROOM, false, None),
     }
@@ -707,7 +692,6 @@ mod tests {
         set_observer(None);
         assert_eq!(SEEN.with(Cell::get), 7);
         take();
-        assert_eq!(enter(5, 0, std::ptr::null()), 0);
         trap_tracked(3);
         trap(4);
         let r = take();
@@ -716,12 +700,19 @@ mod tests {
             Some(Trapped {
                 site: 3,
                 tracked: true,
-                stack: vec![5]
+                stack: Vec::new()
             })
         );
         assert_eq!(take(), Record::default());
         assert_eq!(fmod(7.5, 2.0), 1.5);
         assert_eq!(float_fn(0, 9.0, 0.0), 3.0);
+    }
+
+    #[test]
+    fn a_call_too_deep_is_a_trap_at_the_call() {
+        take();
+        assert_eq!(too_deep(9, 0), 1);
+        assert_eq!(take().trap.map(|t| (t.site, t.tracked)), Some((9, false)));
     }
 
     #[test]
@@ -746,18 +737,6 @@ mod tests {
         set_workers(Some(5));
         assert_eq!(run::with(|s| s.turns.slots()), 5);
         end_run();
-    }
-
-    #[test]
-    fn counts_frames() {
-        take();
-        for _ in 1..MAX_DEPTH {
-            assert_eq!(enter(0, 0, std::ptr::null()), 0);
-        }
-        assert_eq!(enter(9, 0, std::ptr::null()), 1);
-        leave();
-        assert_eq!(enter(0, 0, std::ptr::null()), 0);
-        assert_eq!(take().trap.map(|t| t.site), Some(9));
     }
 
     #[allow(unsafe_code)]

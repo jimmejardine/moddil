@@ -3,8 +3,9 @@
 //! LLVM's pass does for the runtime's Rust:
 //! - A plain load or store first calls `__tsan_readN` or `__tsan_writeN` with its address,
 //!   unless that address is one of the function's own stack slots (the slot's address, moved by
-//!   a constant or an index): a frame is its task's alone, and most of the code's accesses are to
-//!   its slots. A slot another task borrows is seen where that task reads or writes it, through
+//!   a constant or an index) or in its task's block of frame words (the pinned register's
+//!   address, `moddil_rt::frames`): a frame is its task's alone, as the block is, and most of
+//!   the code's accesses are to its slots. A slot another task borrows is seen where that task reads or writes it, through
 //!   an address that came as a parameter, an indirect result's place or from memory; the frame's
 //!   own accesses to it are not, so a race between those and the borrower's goes unreported.
 //! - A load of one of the runtime's words (`RtData`), which the runtime writes atomically and the
@@ -210,14 +211,17 @@ fn call_for(func: &ir::Function, inst: ir::Inst, words: &[DataId]) -> Result<Opt
     }
 }
 
-/// Whether `addr` is in one of the function's stack slots: a slot's address, moved by a constant
-/// or by an index.
+/// Whether `addr` is in one of the function's stack slots, or in its task's block of frame
+/// words: a slot's address or the pinned register's, moved by a constant or by an index.
 fn in_frame(dfg: &ir::DataFlowGraph, addr: ir::Value) -> bool {
     let ValueDef::Result(inst, _) = dfg.value_def(dfg.resolve_aliases(addr)) else {
         return false;
     };
     match dfg.insts[inst] {
-        InstructionData::StackAddr { .. } => true,
+        InstructionData::StackAddr { .. }
+        | InstructionData::NullAry {
+            opcode: Opcode::GetPinnedReg,
+        } => true,
         InstructionData::Binary {
             opcode: Opcode::Iadd,
             args: [a, b],

@@ -46,6 +46,11 @@ pub(crate) fn isa(
     flags
         .set("preserve_frame_pointers", "true")
         .map_err(|e| e.to_string())?;
+    // A register no function saves or allocates holds the running task's block of frame words
+    // (`moddil_rt::frames`): `r15` on x86-64, `x21` on AArch64.
+    flags
+        .set("enable_pinned_reg", "true")
+        .map_err(|e| e.to_string())?;
     // A frame larger than a page touches each page in order, so it cannot step over the guard
     // page below a stack (a large array local, `[u8; 65536]`).
     flags

@@ -1,0 +1,13 @@
+// covers: expr.call.1
+
+fn down(n: int) -> int {
+    if n == 0 { 0 } else { 1 + down(n - 1) }  //~ trap
+}
+
+test "calls nest as deep as the limit lets them" {
+    down(9998)  // => 9998
+}
+
+test "the call one deeper traps, where it is made" {
+    down(9999);
+}

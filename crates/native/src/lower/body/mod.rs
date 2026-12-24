@@ -120,12 +120,20 @@ struct Lower<'a, 'c, 'db, M: Target> {
     safe_points: bool,
     /// Where the terminator being lowered is.
     span: TextRange,
+    /// The source location of the statement or terminator being lowered.
+    loc: ir::SourceLoc,
     b: FunctionBuilder<'c>,
     locs: Vec<Loc>,
     /// Each MIR block's Cranelift block (`None` for one nothing reaches).
     blocks: Vec<Option<ir::Block>>,
     /// Where an error this body raises goes.
     err_ptr: Option<ir::Value>,
+    /// How deep the task's calls were as this frame began, in a body with cleanup code: what
+    /// an exception that lands in the frame writes back ([`crate::lower::frames`]).
+    depth: Option<ir::Value>,
+    /// For each cleanup block an exception lands at, the block it lands in first, which
+    /// writes the depth back and goes on there.
+    landings: Vec<(ir::Block, ir::Block)>,
     /// The block and statement being lowered (the statement past the last: the terminator),
     /// which says where unwinding from here goes.
     point: (usize, usize),
@@ -192,6 +200,15 @@ impl<M: Target> Compiler<'_, M> {
         Ok(())
     }
 
+    /// A source location for the counted call at site `site`, from offset `offset` of file
+    /// `file`: the call's alone, so that its return address names the site.
+    fn call_srcloc(&mut self, file: u32, offset: u32, site: u32) -> ir::SourceLoc {
+        self.places.push((file, offset));
+        let loc = ir::SourceLoc::new(self.places.len() as u32);
+        self.counted.insert(loc.bits(), site);
+        loc
+    }
+
     /// The source location of the code from offset `offset` of file `file`.
     fn srcloc(&mut self, file: u32, offset: u32) -> ir::SourceLoc {
         let n = self.places.len() as u32;
@@ -224,10 +241,13 @@ impl<'a, 'c, 'db, M: Target> Lower<'a, 'c, 'db, M> {
             closure,
             safe_points,
             span: TextRange::default(),
+            loc: ir::SourceLoc::default(),
             b,
             locs: Vec::new(),
             blocks: Vec::new(),
             err_ptr: None,
+            depth: None,
+            landings: Vec::new(),
             point: (0, 0),
             through_slot: Default::default(),
         }
@@ -410,6 +430,9 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             self.locs[0] = Loc::Mem(params[params.len() - 2]);
         }
         self.err_ptr = params.last().copied();
+        if !self.body.cleanups.is_empty() {
+            self.depth = Some(self.c.frames.depth(&mut self.c.module, &mut self.b));
+        }
         let reachable = self.reachable();
         for r in reachable {
             self.blocks.push(r.then(|| self.b.create_block()));
@@ -424,21 +447,44 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             for (k, s) in bb.statements.iter().enumerate() {
                 self.point = (i, k);
                 if let Some(span) = bb.spans.get(k) {
-                    let loc = self.c.srcloc(self.file, span.start);
-                    self.b.set_srcloc(loc);
+                    self.loc = self.c.srcloc(self.file, span.start);
+                    self.b.set_srcloc(self.loc);
                 }
                 self.statement(s)?;
             }
             self.point = (i, bb.statements.len());
-            let loc = self.c.srcloc(self.file, bb.terminator_span.start);
-            self.b.set_srcloc(loc);
+            self.loc = self.c.srcloc(self.file, bb.terminator_span.start);
+            self.b.set_srcloc(self.loc);
             self.terminator(&bb.terminator, bb.terminator_span)?;
             // A write through a slot that `written` did not read back is on an edge that
             // left the value unwritten.
             self.through_slot.borrow_mut().clear();
         }
+        // Where an exception lands: the calls of the frames it left are over.
+        for (cleanup, landing) in std::mem::take(&mut self.landings) {
+            self.b.switch_to_block(landing);
+            self.b.set_cold_block(landing);
+            let depth = self.depth.ok_or("cleanup code in a body without any")?;
+            self.c
+                .frames
+                .set_depth(&mut self.c.module, &mut self.b, depth);
+            self.b.ins().jump(cleanup, &[]);
+        }
         self.b.seal_all_blocks();
         Ok(())
+    }
+
+    /// Where an exception from a call at the point being lowered lands: a block that writes
+    /// back the depth of calls this frame began with, then runs the point's cleanup code; or
+    /// nowhere in this frame, if the point has none.
+    fn landing(&mut self) -> Option<ir::Block> {
+        let cleanup = self.cleanup()?;
+        if let Some(&(_, landing)) = self.landings.iter().find(|(c, _)| *c == cleanup) {
+            return Some(landing);
+        }
+        let landing = self.b.create_block();
+        self.landings.push((cleanup, landing));
+        Some(landing)
     }
 
     /// Which blocks control can reach, or unwinding (cleanup code): not those the instance's
@@ -463,8 +509,13 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         self.blocks[b].ok_or_else(|| "unwinding".to_string())
     }
 
-    /// Calls the runtime's function `f` with `args`: its result, if it gives one.
+    /// Calls the runtime's function `f` with `args`: its result, if it gives one. A function
+    /// that may record a trap, wait, or call compiled code is told where this frame is
+    /// ([`crate::lower::frames`]).
     fn rt_call(&mut self, f: RtFn, args: &[ir::Value]) -> Option<ir::Value> {
+        if !f.leaf() {
+            self.c.frames.calls_out(&mut self.c.module, &mut self.b);
+        }
         let f = self.c.rt.func(f);
         let f = self.c.module.declare_func_in_func(f, self.b.func);
         let call = self.b.ins().call(f, args);
@@ -608,11 +659,22 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     /// this one), a check of the preemption word, calling the runtime to give way when it is set
     /// (`runtime.md`: a long CPU loop never yields).
     fn safe_point(&mut self, targets: &[usize]) -> Result<(), String> {
+        if targets.iter().all(|&t| t > self.point.0) {
+            return Ok(());
+        }
+        self.give_way();
+        Ok(())
+    }
+
+    /// A safe point, in a body that has them: a check of the preemption word, calling the
+    /// runtime to give way when it is set. A loop's back-edge is one, and a call of a Moddil
+    /// function, so that neither a loop nor recursion keeps a turn past its slice.
+    fn give_way(&mut self) {
         let Some(word) = self.c.rt.preempt() else {
-            return Ok(());
+            return;
         };
-        if !self.safe_points || targets.iter().all(|&t| t > self.point.0) {
-            return Ok(());
+        if !self.safe_points {
+            return;
         }
         let ptr = self.ptr();
         let gv = self.c.module.declare_data_in_func(word, self.b.func);
@@ -631,7 +693,6 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         self.b.seal_block(slow);
         self.b.switch_to_block(on);
         self.b.seal_block(on);
-        Ok(())
     }
 
     fn terminator(&mut self, t: &Terminator, span: TextRange) -> Result<(), String> {

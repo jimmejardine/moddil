@@ -382,21 +382,30 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             }
         };
         vals.push(err);
-        // Count the frame, so that recursion without end traps, with this frame's address, by
-        // which unwinding knows the call is over.
-        let site = self.site(Site::Call(self.file, range, self.tracked));
-        let tracked = self.b.ins().iconst(types::I8, i64::from(self.tracked));
-        let ptr = self.ptr();
-        let frame = unwind::frame_address::<M>(&mut self.b, ptr);
-        let deep = self
-            .rt_call(RtFn::Enter, &[site, tracked, frame])
-            .expect("a status");
+        // Count the call, so that recursion without end traps: inline, in a word of the
+        // task's, the runtime called only for the call too deep.
+        self.c
+            .sites
+            .push(Site::Call(self.file, range, self.tracked));
+        let site = (self.c.sites.len() - 1) as u32;
+        let count = self.c.frames.count(&mut self.c.module, &mut self.b);
         let call_block = self.b.create_block();
         let too_deep = self.b.create_block();
-        self.b.ins().brif(deep, too_deep, &[], call_block, &[]);
+        self.b.set_cold_block(too_deep);
+        self.b
+            .ins()
+            .brif(count.too_deep, too_deep, &[], call_block, &[]);
         self.b.switch_to_block(too_deep);
-        self.not_returned(deep)?;
+        let at = self.b.ins().iconst(types::I32, i64::from(site));
+        let tracked = self.b.ins().iconst(types::I8, i64::from(self.tracked));
+        let status = self
+            .rt_call(RtFn::TooDeep, &[at, tracked])
+            .expect("a status");
+        self.not_returned(status)?;
         self.b.switch_to_block(call_block);
+        count.enter(&mut self.c.module, &mut self.b, site);
+        // A call is a safe point too.
+        self.give_way();
         let callee = match run {
             Run::Direct(id, _) => {
                 unwind::Callee::Direct(self.c.module.declare_func_in_func(id, self.b.func))
@@ -408,9 +417,14 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         };
         // An exception from the call runs this point's cleanup, if it has any, or passes
         // through; the status says only whether it failed.
-        let cleanup = self.cleanup();
-        let results = try_call(&mut self.b, callee, &vals, cleanup);
-        self.rt_call(RtFn::Leave, &[]);
+        let landing = self.landing();
+        // The call's instruction has a source location of its own, by which its return
+        // address is known for this site's.
+        let here = self.c.call_srcloc(self.file, range.start, site);
+        self.b.set_srcloc(here);
+        let results = try_call(&mut self.b, callee, &vals, landing);
+        self.b.set_srcloc(self.loc);
+        count.leave(&mut self.c.module, &mut self.b);
         let ok = self.b.create_block();
         match (catch, buffer) {
             (Some((p, edge)), Some(buf)) => {

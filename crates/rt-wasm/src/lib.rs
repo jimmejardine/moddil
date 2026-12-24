@@ -183,14 +183,6 @@ pub extern "C" fn no_room() -> u32 {
     u32::from(moddil_rt::no_room())
 }
 
-/// An exception has landed in the frame whose shadow-stack frame is at `fp`, at a handler of a
-/// call it made ([`moddil_rt::unwind::landed`]): the calls of the frames it left, and that one,
-/// are over.
-#[unsafe(export_name = "moddil_wasm_landed")]
-pub extern "C" fn landed(fp: u32) {
-    moddil_rt::unwind::landed(fp as usize);
-}
-
 /// `i128` operation `op` on `a` and `b` (each as its low and high words): its result at `out`
 /// (two words), and, for the overflow checks, whether it overflowed.
 ///
