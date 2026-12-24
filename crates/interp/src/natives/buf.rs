@@ -50,6 +50,8 @@ impl Natives<'_> {
             BufOp::AsSlice => Value::Ref(pointer(&args[0]), false),
             BufOp::AsMutSlice => Value::Ref(pointer(&args[0]), true),
             BufOp::SetCapacity
+            | BufOp::ExtendFromSlice
+            | BufOp::ExtendRepeat
             | BufOp::Push
             | BufOp::Pop
             | BufOp::Insert
@@ -58,22 +60,32 @@ impl Natives<'_> {
                 // Changed in place where the buffer lives on the stack or the heap; copied out
                 // and back where it is in C's memory.
                 let p = pointer(&args[0]);
+                // The slice's elements, read before the buffer is borrowed to change.
+                let items = match op {
+                    BufOp::ExtendFromSlice => match stack.deref(&args[1]) {
+                        Value::Array(ys) | Value::Buf(_, ys) => ys,
+                        other => unreachable!("a slice: {other:?}"),
+                    },
+                    _ => Vec::new(),
+                };
                 if let Some(Value::Buf(cap, xs)) = stack.at_mut(&p) {
-                    return self.change(op, args, cap, xs);
+                    return self.change(op, args, items, cap, xs);
                 }
                 let (mut cap, mut xs) = load(stack, &args[0]);
-                let out = self.change(op, args, &mut cap, &mut xs)?;
+                let out = self.change(op, args, items, &mut cap, &mut xs)?;
                 stack.store(&p, Value::Buf(cap, xs));
                 out
             }
         })
     }
 
-    /// Buffer operation `op`, one that changes it, on `cap` and `xs`, with the call's `args`.
+    /// Buffer operation `op`, one that changes it, on `cap` and `xs`, with the call's `args`
+    /// (and, for `extend_from_slice`, the slice's `items`).
     fn change(
         &self,
         op: BufOp,
         args: &[Value],
+        items: Vec<Value>,
         cap: &mut Cap,
         xs: &mut Vec<Value>,
     ) -> Result<Value, TrapClass> {
@@ -88,6 +100,21 @@ impl Natives<'_> {
             }
             BufOp::Push => {
                 xs.push(args[1].clone());
+                Value::Unit
+            }
+            BufOp::ExtendFromSlice => {
+                if items.len() > cap.n - xs.len() {
+                    return Err(TrapClass::CapacityExceeded);
+                }
+                xs.extend(items);
+                Value::Unit
+            }
+            BufOp::ExtendRepeat => {
+                let n = usize::try_from(args[2].as_int()).unwrap_or(0);
+                if n > cap.n - xs.len() {
+                    return Err(TrapClass::CapacityExceeded);
+                }
+                xs.resize(xs.len() + n, args[1].clone());
                 Value::Unit
             }
             BufOp::Pop => self.option(xs.pop()),

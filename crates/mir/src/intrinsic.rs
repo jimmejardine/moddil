@@ -57,6 +57,8 @@ ops! {
         AsMutSlice = "as_mut_slice",
         AsSlice = "as_slice",
         Capacity = "capacity",
+        ExtendFromSlice = "extend_from_slice",
+        ExtendRepeat = "extend_repeat",
         FromArray = "from_array",
         Insert = "insert",
         IntoArray = "into_array",

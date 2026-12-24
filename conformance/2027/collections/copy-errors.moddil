@@ -1,0 +1,22 @@
+// covers: coll.vec.1, coll.buf.1
+
+struct Owned {
+    name: String,
+}
+
+// Copied as one operation, a slice's elements are ones a copy of their bytes copies.
+fn of_owned(items: &[Owned]) -> Vec<Owned> {
+    Vec::from_slice(items)  //~ E0402
+}
+
+fn filled(x: Owned) -> Vec<Owned> {
+    Vec::filled(x, 3)  //~ E0402
+}
+
+fn extended(v: &mut Vec<Owned>, items: &[Owned]) {
+    v.extend_from_slice(items);  //~ E0402
+}
+
+fn buffer(b: &mut Buf<Owned>, items: &[Owned]) {
+    b.extend_from_slice(items);  //~ E0402
+}

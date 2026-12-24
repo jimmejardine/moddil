@@ -381,15 +381,6 @@ or a server with one certificate:
   servers that lack 1.3;
 - `https` as WASM, through the host's `fetch`: making a `TlsConn` there fails.
 
-**P121. A connection's bytes copied at once** (`mods/net`, the prelude, `crates/interp`; M).
-`moddil/net`'s `Conn::read` and its simulated `write` copy a byte a turn of a loop (`taken`,
-`copy_of`, `bytes_of`), for want of a `Vec` filled or copied from a slice in one operation: the
-MIR interpreter takes a megabyte from a connection in some twenty seconds (native code in 0.1
-s), so the test of `os.net.2` has it take 64 KiB only
-(`a_peer_writing_faster_than_a_program_reads_is_slowed_everywhere`). Give the prelude the
-operation (a `Vec` of `n` copies of a value, a `Vec` from a slice, as one copy on every
-backend), use it in `net`, and have the test take it all on the interpreter too.
-
 **P76. The lockfile, further** (`crates/project`, `crates/moddil`; M): `moddil.lock` records each
 mod's capabilities, C code and tree hash, and `moddil audit` flags a new capability or C code
 (`mod.caps.2`), but nothing checks a build against it: a build whose mod's tree or C code differs

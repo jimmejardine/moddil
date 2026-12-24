@@ -9,7 +9,7 @@ use moddil_syntax::TextRange;
 
 use super::{Lower, PlaceRef, Val};
 use crate::backend::Target;
-use moddil_layout::{Layout, Shape};
+use moddil_layout::{Layout, Shape, wide};
 
 /// What is done to a `Buf`'s storage.
 #[derive(Clone, Copy)]
@@ -212,6 +212,54 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 self.write(&place, v)?;
                 let n1 = self.b.ins().iadd_imm_s(n, 1);
                 self.store_len(n1, b, w);
+                Val::Unit
+            }
+            // The slice's elements' bytes, after the buffer's: one copy.
+            BufOp::ExtendFromSlice => {
+                let Val::Mem(items) = self.operand(&args[1])? else {
+                    return Err("a slice without its length".to_string());
+                };
+                let from = self.load_word(items, self.wide_at(wide::DATA));
+                let k = self.load_len(items, self.wide_at(wide::META));
+                let room = self.b.ins().isub(cap, n);
+                let fits = self.b.ins().icmp(IntCC::SignedLessThanOrEqual, k, room);
+                self.check(fits, TrapClass::CapacityExceeded, range)?;
+                let to = elem_at(self, p, n);
+                let bytes = self.b.ins().imul_imm_s(k, i64::from(stride));
+                self.rt_call(RtFn::Memmove, &[to, from, bytes]);
+                let n1 = self.b.ins().iadd(n, k);
+                self.store_len(n1, b, w);
+                Val::Unit
+            }
+            // The value, written `k` times after the buffer's elements.
+            BufOp::ExtendRepeat => {
+                let k = self.value(&args[2])?;
+                let zero = self.b.ins().iconst(types::I64, 0);
+                let none = self.b.ins().icmp(IntCC::SignedLessThan, k, zero);
+                let k = self.b.ins().select(none, zero, k);
+                let room = self.b.ins().isub(cap, n);
+                let fits = self.b.ins().icmp(IntCC::SignedLessThanOrEqual, k, room);
+                self.check(fits, TrapClass::CapacityExceeded, range)?;
+                let v = self.operand(&args[1])?;
+                let end = self.b.ins().iadd(n, k);
+                let (head, body, done) = (
+                    self.b.create_block(),
+                    self.b.create_block(),
+                    self.b.create_block(),
+                );
+                let i = self.b.append_block_param(head, types::I64);
+                self.b.ins().jump(head, &[n.into()]);
+                self.b.switch_to_block(head);
+                let more = self.b.ins().icmp(IntCC::SignedLessThan, i, end);
+                self.b.ins().brif(more, body, &[], done, &[]);
+                self.b.switch_to_block(body);
+                let at = elem_at(self, p, i);
+                let place = PlaceRef::at(at, elem.clone());
+                self.write(&place, v)?;
+                let next = self.b.ins().iadd_imm_s(i, 1);
+                self.b.ins().jump(head, &[next.into()]);
+                self.b.switch_to_block(done);
+                self.store_len(end, b, w);
                 Val::Unit
             }
             BufOp::Pop => {

@@ -155,7 +155,7 @@ impl Stream for Conn {
         }
         match &self.link {
             Link::Sim { out, .. } => {
-                try { out.send(copy_of(bytes))? } catch {
+                try { out.send(Vec::from_slice(bytes))? } catch {
                     Closed => fail(NetError::new("the connection is closed")),
                 }
             }
@@ -231,40 +231,14 @@ impl Drop for Conn {
 
 /// The `n` bytes OS connection `id` has received.
 fn taken(id: int, n: int) -> Vec<u8> {
-    let mut buf: Vec<u8> = Vec::with_capacity(n);
-    let mut i = 0;
-    while i < n {
-        buf.push(0);
-        i += 1;
-    }
+    let mut buf: Vec<u8> = Vec::filled(0, n);
     let got = os::take(id, buf.as_mut_slice());
-    let mut out: Vec<u8> = Vec::with_capacity(got);
-    let mut i = 0;
-    while i < got {
-        out.push(buf[i]);
-        i += 1;
-    }
-    out
-}
-
-/// A copy of `bytes`.
-fn copy_of(bytes: &[u8]) -> Vec<u8> {
-    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
-    for b in bytes {
-        out.push(*b);
-    }
-    out
+    if got == n { buf } else { Vec::from_slice(&buf.as_slice()[..got]) }
 }
 
 /// The bytes of `text`.
 pub fn bytes_of(text: &str) -> Vec<u8> {
-    let mut out: Vec<u8> = Vec::with_capacity(text.len());
-    let mut i = 0;
-    while i < text.len() {
-        out.push(text.byte_at(i));
-        i += 1;
-    }
-    out
+    Vec::from_slice(text.as_bytes())
 }
 
 /// A socket listening for connections: their numbers arrive on `incoming`, and a simulated

@@ -63,15 +63,21 @@ traps if either is out of bounds.
 **coll.buf.1** `Buf<T>` is built-in storage with a fixed capacity, of which a prefix holds
 elements: `Buf::with_capacity(n)` is empty, `Buf::from_array(a)` holds an array's elements, and
 `len`, `capacity`, `set_capacity` (to its length if given less), `push`, `pop`, `insert`, `remove`,
-`swap`, `as_slice` and `as_mut_slice` are its methods. Pushing or inserting into a full buffer
-traps (capacity exceeded), as do `insert`, `remove` and `swap` at an index out of bounds
-([Traps](traps.md)). Its elements are dropped with it, first to last.
+`swap`, `as_slice` and `as_mut_slice` are its methods. For `T: Copy`, `extend_from_slice(items)`
+adds copies of a slice's elements at the end and `extend_repeat(x, n)` `n` copies of `x` (none
+for an `n` below 1), each as one operation, not one an element. Pushing or inserting into a full
+buffer traps (capacity exceeded), as does extending one past its capacity, and `insert`,
+`remove` and `swap` at an index out of bounds ([Traps](traps.md)). Its elements are dropped
+with it, first to last.
 
 **coll.vec.1** `Vec<T>` is a growable array over a `Buf`: `Vec::new()` and
 `Vec::with_capacity(n)` are empty, and `push`, `pop`, `insert`, `remove`, `swap`, `truncate`,
 `clear`, `len`, `is_empty`, `capacity`, `reserve`, `get`, `get_mut`, `first`, `last`, `as_slice`,
 `as_mut_slice`, `iter` and (for `T: PartialEq`) `contains` are its methods. Pushing into a full
-`Vec` gives it more room, at least twice as much.
+`Vec` gives it more room, at least twice as much. For `T: Copy`, `Vec::from_slice(items)` is a
+vector of copies of a slice's elements, `Vec::filled(x, n)` one of `n` copies of `x` (empty for
+an `n` below 1), and `v.extend_from_slice(items)` adds copies of a slice's elements at the end,
+making room for them: each copies its elements as one operation, on every implementation.
 
 **coll.vec.2** A `Vec` is `Clone` if `T` is, and `PartialEq` and `Eq` element by element.
 

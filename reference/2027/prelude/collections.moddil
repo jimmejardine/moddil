@@ -39,6 +39,16 @@ impl<T> Buf<T> {
     fn remove(&mut self, i: int) -> T;
     #[intrinsic]
     fn swap(&mut self, i: int, j: int);
+    // Adds copies of `items` at the end, as one copy of them all; traps if it has no room for
+    // them.
+    #[intrinsic]
+    fn extend_from_slice(&mut self, items: &[T])
+        where T: Copy;
+    // Adds `n` copies of `x` at the end (none for an `n` below 1); traps if it has no room for
+    // them.
+    #[intrinsic]
+    fn extend_repeat(&mut self, x: T, n: int)
+        where T: Copy;
     #[intrinsic]
     fn as_slice(&self) -> &[T];
     #[intrinsic]
@@ -160,6 +170,28 @@ impl<T> Vec<T> {
 
     fn iter_mut(&mut self) -> IterMut<T> {
         self.buf.as_mut_slice().iter_mut()
+    }
+}
+
+impl<T: Copy> Vec<T> {
+    // A vector of copies of `items`, made as one copy of them all.
+    fn from_slice(items: &[T]) -> Vec<T> {
+        let mut v = Vec::with_capacity(items.len());
+        v.buf.extend_from_slice(items);
+        v
+    }
+
+    // A vector of `n` copies of `x` (empty for an `n` below 1).
+    fn filled(x: T, n: int) -> Vec<T> {
+        let mut v = Vec::with_capacity(n);
+        v.buf.extend_repeat(x, n);
+        v
+    }
+
+    // Adds copies of `items` at the end, as one copy of them all.
+    fn extend_from_slice(&mut self, items: &[T]) {
+        self.reserve(items.len());
+        self.buf.extend_from_slice(items);
     }
 }
 

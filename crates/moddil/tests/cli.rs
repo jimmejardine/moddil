@@ -508,9 +508,8 @@ impl Drop for Stopped {
 /// A connection the program takes nothing from is left unread once it holds its bound
 /// (`os.net.2`), so its peer finds no room to write: the program takes nothing from its first
 /// connection until its second says to, and the peer, writing 32 MiB, is stopped before it has
-/// written half. Told to, the program takes it all; the MIR interpreter, which takes a
-/// megabyte in some twenty seconds, 64 KiB of it. Under the parallel runtime the connection is
-/// a worker's reactor's: on Linux, an `io_uring`'s.
+/// written half. Told to, the program takes it all. Under the parallel runtime the connection
+/// is a worker's reactor's: on Linux, an `io_uring`'s.
 #[test]
 fn a_peer_writing_faster_than_a_program_reads_is_slowed_everywhere() {
     use std::io::{ErrorKind, Write};
@@ -531,8 +530,7 @@ fn a_peer_writing_faster_than_a_program_reads_is_slowed_everywhere() {
             continue;
         }
         let port = free_port();
-        let all = how.len() == 1 || how[1] != "--interp";
-        let kib = if all { ALL >> 10 } else { 64 };
+        let kib = ALL >> 10;
         let mut child = Stopped(
             Command::new(env!("CARGO_BIN_EXE_moddil"))
                 .args(how)
@@ -564,7 +562,7 @@ fn a_peer_writing_faster_than_a_program_reads_is_slowed_everywhere() {
         // Written until there is no room for half a second: then the program is told to read.
         let (mut written, mut told, mut full) = (0, false, None::<Instant>);
         let began = Instant::now();
-        while written < ALL && (all || !told) {
+        while written < ALL {
             assert!(began.elapsed() < Duration::from_secs(120), "{how:?}: stuck");
             match data.write(&chunk[..chunk.len().min(ALL - written)]) {
                 Ok(n) => {
@@ -584,9 +582,7 @@ fn a_peer_writing_faster_than_a_program_reads_is_slowed_everywhere() {
             }
         }
         assert!(told, "{how:?}: the peer was never slowed");
-        if all {
-            drop(data);
-        }
+        drop(data);
         assert_eq!(child.wait().expect("it ends").code(), Some(0), "{how:?}");
     }
 }

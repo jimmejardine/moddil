@@ -198,6 +198,8 @@ impl Machine<'_> {
             | BufOp::Free
             | BufOp::AsSlice
             | BufOp::Capacity
+            | BufOp::ExtendFromSlice
+            | BufOp::ExtendRepeat
             | BufOp::Insert
             | BufOp::Len
             | BufOp::Pop

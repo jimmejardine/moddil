@@ -70,3 +70,23 @@ impl Drop for Noted {
 test "its elements are dropped with it, first to last" {
     let b = Buf::from_array([Noted { id: 1 }, Noted { id: 2 }]);
 }
+
+test "elements added as one operation" {
+    let mut b: Buf<u8> = Buf::with_capacity(5);
+    b.extend_repeat(1, 2);
+    b.extend_from_slice(&[7, 8, 9]);
+    b.extend_repeat(4, 0);
+    b.extend_repeat(4, -1);
+    (b.len(), b.as_slice()[1], b.as_slice()[2], b.as_slice()[4])  // => (5, 1, 7, 9)
+}
+
+test "a slice past a buffer's capacity traps" {
+    let mut b: Buf<u8> = Buf::with_capacity(2);
+    b.push(1);
+    b.extend_from_slice(&[8, 9]);  //~ trap
+}
+
+test "copies past a buffer's capacity trap" {
+    let mut b: Buf<int> = Buf::with_capacity(2);
+    b.extend_repeat(1, 3);  //~ trap
+}
