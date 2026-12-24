@@ -205,9 +205,7 @@ second lowering would still work out for itself:
 - the validator's `DropInit` following a part dropped and assigned again, a move out of an
   array's element, and unwinding out of a part's drop; when the destructor of one part
   unwinds, the parts after it are not dropped;
-- `__rebias` and `Buf::__free`, which only glue calls, are `unreachable!` in the MIR
-  interpreter: a mod with the `runtime` capability naming one should be refused or run; drop
-  glue for a slice behind a wide pointer, which the lowering refuses;
+- drop glue for a slice behind a wide pointer, which the lowering refuses;
 - an error set's member aligned to 16 is read at an address that is 8 past a multiple of 16
   through loads marked aligned: not run on AArch64.
 

@@ -44,7 +44,8 @@ impl Natives<'_> {
                 Value::Int(if op == BufOp::Len { n } else { cap } as i64)
             }
             // Drop glue's, which gives a compiled `Buf`'s storage back: the interpreter walks
-            // a value to drop it, and frees a `Buf`'s storage there.
+            // a value to drop it, and frees a `Buf`'s storage there. No mod names it
+            // (`names.reserved.2`).
             BufOp::Free => unreachable!("`Buf::__free`, which only drop glue calls"),
             BufOp::AsSlice => Value::Ref(pointer(&args[0]), false),
             BufOp::AsMutSlice => Value::Ref(pointer(&args[0]), true),

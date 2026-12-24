@@ -32,6 +32,11 @@ anywhere else naming one is an error too (E0114). `__prelude`, `__core` and `__d
 start the paths of the code the compiler writes (at the prelude's module, at the built-in `core`
 mod, and at the dependencies of the mod it is written in), are not a program's to write (E0114).
 
+**names.reserved.2** Two of the prelude's reserved names are for the glue the compiler makes for
+a type alone, and no mod names them, whatever its capabilities (E0114): `__rebias`, which hands
+a task the `Rc`s a value it is moved owns (**rc.task.2**), and `Buf`'s `__free`, which gives a
+buffer's storage back once its elements are dropped.
+
 **names.type.1** A type name must name a type (E0102). The built-in types are `int` and `bool`
 ([Types](types.md)); the structs and enums the module can name and the prelude's are types too
 (written with a path through modules if need be: `mod::shapes::Point`), as are the type

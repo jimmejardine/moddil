@@ -1,0 +1,15 @@
+// covers: names.reserved.2
+
+// What only the compiler's glue calls is no mod's to name, with the `runtime` capability too.
+fn claims(x: &mut Rc<int>) {
+    __rebias(x)  //~ E0114
+}
+
+fn frees(b: &mut Buf<int>) {
+    b.__free()  //~ E0114
+}
+
+// Another of the prelude's reserved names is this mod's to name.
+fn at_once() -> bool {
+    __parallel()
+}

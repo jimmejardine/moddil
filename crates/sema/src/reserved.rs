@@ -1,6 +1,7 @@
 //! Reserved names (`names.reserved.1`): a name that starts with `__` is the compiler's and the
 //! prelude's to declare, and only a mod with the `runtime` capability may name one the prelude
-//! declares; the roots the code the compiler writes starts its paths at
+//! declares, but for those that are for the glue the compiler makes alone
+//! (`names.reserved.2`, [`GLUE_ONLY`]); the roots the code the compiler writes starts its paths at
 //! ([`moddil_syntax::is_reserved_root`]) are its own to write.
 //!
 //! The check is on a program's files as they are parsed, so it is by where a name is written:
@@ -15,7 +16,8 @@ use crate::{Code, Db, Diagnostic};
 /// The reserved names a file writes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Reserved {
-    /// E0114 wherever it is: a reserved name declared, or a path through a reserved root.
+    /// E0114 wherever it is: a reserved name declared, a path through a reserved root, or a
+    /// name that is the glue's alone.
     pub(crate) always: Vec<Diagnostic>,
     /// E0114 unless the file's mod has the `runtime` capability: a reserved name named.
     pub(crate) named: Vec<Diagnostic>,
@@ -38,6 +40,12 @@ pub(crate) fn reserved_names(db: &dyn Db, file: SourceFile) -> Reserved {
     }
     out
 }
+
+/// The prelude's built-in functions that only the glue the compiler makes for a type calls
+/// (`names.reserved.2`): `__rebias`, which rebias glue runs on a part of a value a task is
+/// moved, and `Buf`'s `__free`, which drop glue runs once a buffer's elements are dropped. A
+/// runner that drops and moves values itself has neither.
+const GLUE_ONLY: [&str; 2] = ["__rebias", "__free"];
 
 /// How code writes a reserved name.
 enum Use {
@@ -82,6 +90,14 @@ fn check(root: &SyntaxNode, out: &mut Reserved) {
                 ),
             )),
             Use::Names if own.contains(name) => {}
+            Use::Names if GLUE_ONLY.contains(&name) => out.always.push(error(
+                &tok,
+                format!(
+                    "`{name}` is reserved for the glue the compiler makes for a type (what \
+                     drops a value, and what hands a task the `Rc`s it is moved): no mod \
+                     names it"
+                ),
+            )),
             Use::Names => out.named.push(error(
                 &tok,
                 format!(

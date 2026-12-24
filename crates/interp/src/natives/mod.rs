@@ -169,7 +169,8 @@ impl<'a> Natives<'a> {
                 };
                 crate::num::float_fn(n, op, x(0), x(1)).expect("a float function")
             }
-            // Rebias glue's: only compiled code claims an `Rc`'s bias where it is moved.
+            // Rebias glue's: only compiled code claims an `Rc`'s bias where it is moved. No
+            // mod names it (`names.reserved.2`).
             Intrinsic::Mem(MemOp::Rebias) => {
                 unreachable!("`__rebias`, which only rebias glue calls")
             }
