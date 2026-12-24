@@ -405,6 +405,43 @@ fn an_anonymous_impls_method_through_a_vtable_is_a_body() {
     insta::assert_snapshot!(format!("{:?}", mono.code(thunk).expect("no errors")));
 }
 
+/// A local only ever used whole is one a back end may keep as a value with no parts in
+/// memory: not one borrowed, projected into, looked into, or assigned but by a copy or a call.
+#[test]
+fn a_body_says_which_locals_are_only_used_whole() {
+    let db = Database::default();
+    let text = "fn two() -> (int, int) { (1, 2) }\n\
+         fn f(a: (int, int), n: int) -> int {\n\
+         let made = two();\n\
+         let copied = made;\n\
+         let built = (n, n);\n\
+         let borrowed = a;\n\
+         let r = &borrowed;\n\
+         let read = copied;\n\
+         read.0 + r.1 + built.0\n\
+         }";
+    let program = Program::checked(&db, text, moddil_sema::diagnostics);
+    let items = moddil_sema::item_tree(&db, program);
+    let f = (items.fns.iter())
+        .position(|f| f.name == "f" && f.src == Src::File(0))
+        .expect("it");
+    let owner = Owner::new(&db, program, Item::Fn(f as u32));
+    let body = mir(&db, owner).as_ref().expect("no errors");
+    let whole = body.used_whole();
+    let of = |name: &str| {
+        let i = body
+            .locals
+            .iter()
+            .position(|l| l.name.as_deref() == Some(name))
+            .unwrap_or_else(|| panic!("a local `{name}`"));
+        whole[i]
+    };
+    // A call's result, and a copy of it, moved on whole.
+    assert!(of("made") && of("copied"));
+    // Built from its parts, borrowed, and read by a field.
+    assert!(!of("built") && !of("borrowed") && !of("read"));
+}
+
 #[test]
 fn no_mir_for_files_with_errors() {
     let db = Database::default();

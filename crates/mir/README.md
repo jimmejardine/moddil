@@ -236,8 +236,11 @@ its error again.
   `Body::can_fail()` (whether it raises anything), and `Body::address_taken()`, for each local
   whether something other than the body's statements may read or write it through a pointer:
   a local borrowed itself or in part (not what a borrow it holds points to), and one a
-  `select` writes for an arm. Cranelift's lowering keeps the others in variables. Whether a
-  body can trap, suspend or unwind is not said yet: no back end asks, each assumes it can.
+  `select` writes for an arm. Cranelift's lowering keeps the others in variables.
+  `Body::used_whole()` is, for each local, whether it is only ever used whole: its address
+  not taken, never projected into, dropped or looked into, and assigned only by a copy, a
+  move or a call's result; Cranelift's lowering keeps a `Simd` that is in vector variables.
+  Whether a body can trap, suspend or unwind is not said yet: no back end asks, each assumes it can.
 - **Effects:** handlers are hidden parameters (evidence passing); known handlers become direct calls;
   `fail` is a second exit edge on calls.
 - **Checks:** overflow, bounds, refinements, `?!` and contracts are `Assert` statements with a trap

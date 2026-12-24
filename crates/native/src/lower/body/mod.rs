@@ -313,7 +313,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let params = entry_block(&mut self.b);
         // The locals something else may write through a pointer live in memory.
         let borrowed = self.body.address_taken();
-        let vectors = self.vector_locals(&borrowed);
+        let vectors = self.vector_locals();
         let mut k = 0;
         for i in 0..self.body.locals.len() {
             let layout = self.c.layouts.of(&self.body.locals[i].ty)?;

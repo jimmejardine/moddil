@@ -195,8 +195,9 @@ second lowering would still work out for itself:
   its result and its error written where it is told;
 - frozen consts, static slots, the site tables and the unwind table, which are `Data` but
   built in `crates/native`;
-- whether a body can trap, suspend or unwind (`Body::can_fail` and `address_taken` are
-  there), and which locals are vectors (`vector_locals`);
+- whether a body can trap, suspend or unwind (`Body::can_fail`, `address_taken` and
+  `used_whole` are there), and how wide a `Mask` local's lanes are, which the lowering
+  finds from the `Simd`s it is compared from or blends (`mask_shapes`);
 - a variable's location for debug info (a body has its scopes and each local's span; the
   DWARF writer emits lines only);
 - layouts as a table a body, not a lookup by type on each use; a type too large as a

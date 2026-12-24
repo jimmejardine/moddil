@@ -5,11 +5,10 @@
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use moddil_sema::Lang;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use moddil_mir::{
-    BinOp, FloatOp, FnKind, Intrinsic, Operand, Place, Rvalue, SimdOp, Statement, Terminator,
-    TrapClass,
+    BinOp, FloatOp, FnKind, Intrinsic, Operand, Rvalue, SimdOp, Statement, Terminator, TrapClass,
 };
 use moddil_rt::RtFn;
 use moddil_sema::{Num, Ty};
@@ -177,108 +176,25 @@ impl<M: Target> Lower<'_, '_, '_, M> {
 
     /// The `Simd` and `Mask` locals kept in vector variables: those whose lanes fill whole
     /// vectors (a `Mask`'s as wide as the `Simd`s it is compared from or blends), that are not
-    /// the result, and that are only ever used whole: never borrowed, projected into, dropped,
-    /// or assigned but by a copy or a call. Each, with its vectors' type, how many, and whether
-    /// it is a `Mask`.
-    pub(super) fn vector_locals(
-        &self,
-        borrowed: &[bool],
-    ) -> HashMap<usize, (ir::Type, usize, bool)> {
+    /// the result, and that are only ever used whole, as the body says ([`Body::used_whole`]):
+    /// never borrowed, projected into, dropped, or assigned but by a copy or a call. Each,
+    /// with its vectors' type, how many, and whether it is a `Mask`.
+    pub(super) fn vector_locals(&self) -> HashMap<usize, (ir::Type, usize, bool)> {
+        let whole = self.body.used_whole();
+        let kept = |i: usize| whole[i] && !(self.closure && i == 1);
         let mut out = HashMap::new();
         for i in 1..self.body.locals.len() {
-            if !borrowed[i]
-                && !(self.closure && i == 1)
+            if kept(i)
                 && let Some((vt, chunks)) = self.vector_shape(&self.body.locals[i].ty)
             {
                 out.insert(i, (vt, chunks, false));
             }
         }
         for (i, (vt, chunks)) in self.mask_shapes() {
-            if !borrowed[i] && !(self.closure && i == 1) {
+            if kept(i) {
                 out.insert(i, (vt, chunks, true));
             }
         }
-        if out.is_empty() {
-            return out;
-        }
-        let mut bad: HashSet<usize> = HashSet::new();
-        let part = |p: &Place, bad: &mut HashSet<usize>| {
-            if !p.projection.is_empty() {
-                bad.insert(p.local.index());
-            }
-        };
-        let operand = |o: &Operand, bad: &mut HashSet<usize>| {
-            if let Operand::Copy(p) | Operand::Move(p) = o {
-                part(p, bad);
-            }
-        };
-        for bb in &self.body.blocks {
-            for st in &bb.statements {
-                match st {
-                    Statement::Assign(p, r) => {
-                        part(p, &mut bad);
-                        if !matches!(r, Rvalue::Use(_)) {
-                            bad.insert(p.local.index());
-                        }
-                        r.each_operand(&mut |o| operand(o, &mut bad));
-                        match r {
-                            Rvalue::Discriminant(q)
-                            | Rvalue::ErrorIs(q, _)
-                            | Rvalue::Ref(_, q)
-                            | Rvalue::InBounds(_, q)
-                            | Rvalue::Len(q)
-                            | Rvalue::SpanOk(_, _, q) => {
-                                bad.insert(q.local.index());
-                            }
-                            _ => {}
-                        }
-                    }
-                    Statement::Assert { cond, parts, .. } => {
-                        operand(cond, &mut bad);
-                        for p in parts {
-                            part(&p.value, &mut bad);
-                        }
-                    }
-                    Statement::Observe { value, .. } | Statement::Suppressed(value) => {
-                        operand(value, &mut bad);
-                    }
-                    Statement::Read(p) | Statement::AllocTaint { place: p, .. } => {
-                        bad.insert(p.local.index());
-                    }
-                    Statement::StorageDead(_)
-                    | Statement::Destructure(_)
-                    | Statement::Trace { .. } => {}
-                }
-            }
-            match &bb.terminator {
-                Terminator::SwitchBool { cond, .. } => operand(cond, &mut bad),
-                Terminator::Fail(o) => operand(o, &mut bad),
-                Terminator::Call {
-                    args,
-                    dest,
-                    on_error,
-                    ..
-                } => {
-                    for a in args {
-                        operand(a, &mut bad);
-                    }
-                    part(dest, &mut bad);
-                    if let Some((p, _)) = on_error {
-                        bad.insert(p.local.index());
-                    }
-                }
-                Terminator::Drop { place, .. } => {
-                    bad.insert(place.local.index());
-                }
-                Terminator::Select { arms, .. } => {
-                    for arm in arms {
-                        operand(&arm.handle, &mut bad);
-                    }
-                }
-                _ => {}
-            }
-        }
-        out.retain(|i, _| !bad.contains(i));
         out
     }
 

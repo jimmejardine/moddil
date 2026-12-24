@@ -228,6 +228,92 @@ impl Body {
         taken
     }
 
+    /// For each local, whether it is only ever used whole: its address is not taken
+    /// ([`Body::address_taken`]), no place projects into it, it is not dropped, read for a
+    /// borrow check or an allocator's taint, or looked into (its discriminant, its length, a
+    /// bound), and it is assigned only by a copy or a move, or as a call's result (not a
+    /// call's error). A back end may keep such a local as a value of its own kind that has
+    /// no parts in memory: a `Simd`'s lanes in vector registers.
+    pub fn used_whole(&self) -> Vec<bool> {
+        let mut whole: Vec<bool> = self.address_taken().iter().map(|t| !t).collect();
+        let mut not = |l: Local| {
+            if let Some(w) = whole.get_mut(l.index()) {
+                *w = false;
+            }
+        };
+        fn part(p: &Place, not: &mut impl FnMut(Local)) {
+            if !p.projection.is_empty() {
+                not(p.local);
+            }
+        }
+        fn operand(o: &Operand, not: &mut impl FnMut(Local)) {
+            if let Operand::Copy(p) | Operand::Move(p) = o {
+                part(p, not);
+            }
+        }
+        for block in &self.blocks {
+            for s in &block.statements {
+                match s {
+                    Statement::Assign(p, r) => {
+                        part(p, &mut not);
+                        if !matches!(r, Rvalue::Use(_)) {
+                            not(p.local);
+                        }
+                        r.each_operand(&mut |o| operand(o, &mut not));
+                        match r {
+                            Rvalue::Discriminant(q)
+                            | Rvalue::ErrorIs(q, _)
+                            | Rvalue::Ref(_, q)
+                            | Rvalue::InBounds(_, q)
+                            | Rvalue::Len(q)
+                            | Rvalue::SpanOk(_, _, q) => not(q.local),
+                            _ => {}
+                        }
+                    }
+                    Statement::Assert { cond, parts, .. } => {
+                        operand(cond, &mut not);
+                        for p in parts {
+                            part(&p.value, &mut not);
+                        }
+                    }
+                    Statement::Observe { value, .. } | Statement::Suppressed(value) => {
+                        operand(value, &mut not);
+                    }
+                    Statement::Read(p) | Statement::AllocTaint { place: p, .. } => not(p.local),
+                    Statement::StorageDead(_)
+                    | Statement::Destructure(_)
+                    | Statement::Trace { .. } => {}
+                }
+            }
+            match &block.terminator {
+                Terminator::SwitchBool { cond, .. } => operand(cond, &mut not),
+                Terminator::Fail(o) => operand(o, &mut not),
+                Terminator::Call {
+                    args,
+                    dest,
+                    on_error,
+                    ..
+                } => {
+                    for a in args {
+                        operand(a, &mut not);
+                    }
+                    part(dest, &mut not);
+                    if let Some((p, _)) = on_error {
+                        not(p.local);
+                    }
+                }
+                Terminator::Drop { place, .. } => not(place.local),
+                Terminator::Select { arms, .. } => {
+                    for arm in arms {
+                        operand(&arm.handle, &mut not);
+                    }
+                }
+                _ => {}
+            }
+        }
+        whole
+    }
+
     /// The cleanup block that unwinding from statement `stmt` of `block` (its terminator, if
     /// `stmt` is past the statements) runs.
     pub fn cleanup_at(&self, block: usize, stmt: usize) -> BlockId {

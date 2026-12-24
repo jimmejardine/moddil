@@ -15,7 +15,8 @@ so both are the same code.
   types are the instance's: the lowering reads a local's, a conversion's and a callee's types
   off the body and substitutes nothing. What a call runs is `Mono`'s answer, and a call has an
   error edge only if it can fail. Which locals live in memory is the body's answer too
-  (`Body::address_taken`), and a `select`'s arms are the terminator's. Each is declared under its symbol name (`moddil-mir`'s
+  (`Body::address_taken`), as is which are only ever used whole (`Body::used_whole`), which a
+  `Simd` kept in vector variables must be, and a `select`'s arms are the terminator's. Each is declared under its symbol name (`moddil-mir`'s
   `Instances`: `_M`, the mod, the module, the item and the type arguments), local to the
   module, so an object file's symbols, a profile and a linker's map name the program's
   functions. A type's drop glue and rebias glue, and an anonymous impl's method as a vtable
