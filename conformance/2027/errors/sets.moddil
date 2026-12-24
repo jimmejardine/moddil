@@ -45,3 +45,18 @@ test "a member's pattern binds it as itself" {
         _         => 0,
     }  // => 7
 }
+
+struct Late {
+    by: int,
+}
+
+fn who(p: Denied | Late) -> int {
+    match p {
+        Denied { who, .. } => who,
+        Late { by }        => by,
+    }
+}
+
+test "each member's own pattern, with its fields" {
+    who(Denied { who: 4 }) + who(Late { by: 30 })  // => 34
+}

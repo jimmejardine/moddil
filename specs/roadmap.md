@@ -208,9 +208,7 @@ second lowering would still work out for itself:
   interpreter: a mod with the `runtime` capability naming one should be refused or run; drop
   glue for a slice behind a wide pointer, which the lowering refuses;
 - an error set's member aligned to 16 is read at an address that is 8 past a multiple of 16
-  through loads marked aligned: not run on AArch64;
-- matching an error set with `Member { field, .. }` as the first arm warns W0201 "no value
-  reaches this arm" of that arm (`crates/sema`).
+  through loads marked aligned: not run on AArch64.
 
 **P117. How LLVM's code unwinds** (`crates/rt`; a decision, then M). The unwinder
 (`rt/src/unwind.rs`) reads Cranelift's call-site records and lands with the `tail` convention's

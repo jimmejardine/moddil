@@ -20,3 +20,26 @@ fn foreign(p: NotFound | Denied) -> int {
 fn not_an_error(x: int | Denied) -> int {  //~ E0508
     0
 }
+
+struct Held {
+    who: int,
+}
+
+struct Late {
+    by: int,
+}
+
+fn twice(p: Late | Held) -> int {
+    match p {
+        Held { who, .. } => who,
+        Late { by }      => by,
+        Held { who }     => who,  //~ W0201
+    }
+}
+
+fn some(p: Late | Held) -> int {
+    match p {  //~ E0208
+        Held { who: 1 } => 1,
+        Late { .. }     => 0,
+    }
+}

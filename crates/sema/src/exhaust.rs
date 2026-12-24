@@ -142,7 +142,9 @@ impl Cx<'_> {
             let k = ms.iter().position(|m| m.adt() == adt).unwrap_or(0);
             let inner = match &self.body.pats[p].kind {
                 &PatKind::OfType { pat, .. } => self.lower(pat),
-                _ => self.lower_as_is(p),
+                // The member's own pattern (`Member { field, .. }`), of the member's type:
+                // the pattern's type is the set's.
+                _ => self.lower_as(p, ms.get(k).cloned().unwrap_or(Ty::Error)),
             };
             return DPat {
                 ctor: Ctor::Variant(k as u32),
@@ -155,7 +157,11 @@ impl Cx<'_> {
 
     /// `p` as it is: not as a member of an error set.
     fn lower_as_is(&self, p: PatId) -> DPat {
-        let ty = self.types.pat(p);
+        self.lower_as(p, self.types.pat(p))
+    }
+
+    /// `p` as a pattern of a value of type `ty`.
+    fn lower_as(&self, p: PatId, ty: Ty) -> DPat {
         match &self.body.pats[p].kind {
             PatKind::Missing | PatKind::Wild | PatKind::Bind { sub: None, .. } => DPat::wild(ty),
             &PatKind::Bind { sub: Some(s), .. }
