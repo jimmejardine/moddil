@@ -26,11 +26,16 @@ pub enum Helper {
     /// `__decimal_fits`: whether a literal fits a decimal type, for the check of generic
     /// code's literals (`refine.generic.1`).
     DecimalFits,
+    /// `String::from_str`: the texts of the `Trapped` an isolated scope that trapped fails
+    /// with, in compiled code (`task.isolate.1`).
+    StringFromStr,
+    /// `String::as_str`: the text of a message logged, in compiled code (`obs.log.1`).
+    StringAsStr,
 }
 
 impl Helper {
     /// Every one.
-    pub const ALL: [Helper; 8] = [
+    pub const ALL: [Helper; 10] = [
         Helper::HeapAlloc,
         Helper::HeapRealloc,
         Helper::HeapFree,
@@ -39,9 +44,11 @@ impl Helper {
         Helper::FreeBy,
         Helper::RcClaim,
         Helper::DecimalFits,
+        Helper::StringFromStr,
+        Helper::StringAsStr,
     ];
 
-    /// The name of the prelude's function.
+    /// The name of the prelude's function: a `String`'s method's, for the last two.
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
@@ -53,12 +60,19 @@ impl Helper {
             Helper::FreeBy => "__free_by",
             Helper::RcClaim => "__rc_claim",
             Helper::DecimalFits => "__decimal_fits",
+            Helper::StringFromStr => "from_str",
+            Helper::StringAsStr => "as_str",
         }
     }
 
     /// The function, in `items`: `None` without the prelude.
     #[must_use]
     pub fn func(self, items: &ItemTree) -> Option<u32> {
-        items.prelude_fn(self.name())
+        match self {
+            Helper::StringFromStr | Helper::StringAsStr => {
+                items.builtin_method(&items.string_ty(), self.name())
+            }
+            _ => items.prelude_fn(self.name()),
+        }
     }
 }

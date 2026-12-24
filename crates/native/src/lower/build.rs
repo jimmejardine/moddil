@@ -46,6 +46,7 @@ pub(crate) fn build<'db, M: Target>(
         rt,
         instances: moddil_mir::Instances::default(),
         fns: Vec::new(),
+        roots: Vec::new(),
         queue: Vec::new(),
         sites: Vec::new(),
         strs: HashMap::new(),
@@ -66,6 +67,7 @@ pub(crate) fn build<'db, M: Target>(
     };
     let mut pending = Vec::new();
     for (k, &item) in entries.iter().enumerate() {
+        c.roots.push(moddil_mir::Instance::new(item, Vec::new()));
         let (target, params, ret) = match item {
             Item::Test(_) => c.declare(&moddil_mir::Instance::new(item, Vec::new()))?,
             Item::Fn(f) => {
@@ -97,8 +99,12 @@ pub(crate) fn build<'db, M: Target>(
             errors,
         });
     }
+    c.reached_all();
     Ok(Built { c, entries })
 }
+
+/// The most instances walked for [`Compiler::reached_all`]'s check.
+const CHECKED: usize = 100_000;
 
 impl<M: Target> Compiler<'_, M> {
     /// Compiles what is declared and not yet compiled, and what that declares in turn, until
@@ -110,6 +116,29 @@ impl<M: Target> Compiler<'_, M> {
             self.body_of(&code, id, &params, &ret)?;
         }
         Ok(())
+    }
+
+    /// A debug build's check that every function declared is one [`moddil_mir::collect`]
+    /// reaches from the entry points: so what a program compiles to is in that list, which
+    /// another lowering can go by. (Not all of the list is declared: a call done inline, a
+    /// const whose value was computed, a vtable nothing made.)
+    pub(super) fn reached_all(&self) {
+        if !cfg!(debug_assertions) {
+            return;
+        }
+        let Some(reached) = moddil_mir::collect(&self.mono, &self.roots, CHECKED) else {
+            return;
+        };
+        let outside: Vec<&str> = self
+            .instances
+            .iter()
+            .filter(|(code, _)| reached.instances.index_of(code).is_none())
+            .map(|(_, name)| name)
+            .collect();
+        assert!(
+            outside.is_empty(),
+            "the lowering declared what `moddil_mir::collect` does not reach: {outside:?}"
+        );
     }
 
     /// Builds function `id`, of signature `sig`, with `build`, and defines it in the module:

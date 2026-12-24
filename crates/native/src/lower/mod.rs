@@ -110,6 +110,9 @@ pub(crate) struct Compiler<'db, M: Target> {
     /// Each of them, by its index in `instances`: its id, and its parameters' and result's
     /// types.
     fns: Vec<(FuncId, Vec<Ty>, Ty)>,
+    /// The entry points it compiles for, which [`moddil_mir::collect`] finds what the program
+    /// reaches from.
+    roots: Vec<moddil_mir::Instance>,
     /// Those declared and not yet compiled.
     queue: Vec<usize>,
     pub(crate) sites: Vec<Site>,

@@ -2,21 +2,27 @@
 //! body's calls ([`Mono::call`]), closures, consts, function pointers, `dyn` conversions (the
 //! vtable's slots, [`Mono::slots`]), errors and drops run. A drop reaches the type's drop glue
 //! ([`Code::Drop`]), whose body ([`Mono::code`]) is walked like any other: its
-//! destructor's call, and the drops of its parts.
+//! destructor's call, and the drops of its parts. What a runner does for a form no call names
+//! is reached too: the prelude's functions it calls itself ([`Helper`]), and the glue the
+//! runtime is handed for a value a task is moved or a channel holds.
 //!
 //! [`Instances`] is the set, in the order its members were first reached, each with the name
 //! of its symbol; [`collect`] fills one, with the C functions the program reaches. A back end
-//! that still finds what it compiles as it lowers keeps an [`Instances`] of its own, so its
-//! functions have the same names.
+//! that finds what it compiles as it lowers keeps an [`Instances`] of its own, so its
+//! functions have the same names: it declares none that [`collect`] did not reach, but not
+//! all of them (a call it does inline, a const whose value it computed, a vtable nothing
+//! made).
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 use moddil_sema::{Container, Db, Item, ItemTree, Lang, PRELUDE_MOD, Program, Solver, Ty};
 
+use crate::helper::Helper;
 use crate::instance::{Call, Code, FnKind, Instance, Mono, Rebias, Slot};
 use crate::intrinsic::{Intrinsic, MemOp, PtrOp};
-use crate::{AggregateKind, Body, Operand, Rvalue, Statement, Terminator};
+use crate::runtime_op::{RuntimeOp, TaskOp};
+use crate::{AggregateKind, Body, Operand, Rvalue, SelectOp, Statement, Terminator};
 
 /// A set of functions to compile (instances, and the glue made for types), in the order they
 /// were first reached: each has an index and the name of its symbol, which no other has.
@@ -232,8 +238,9 @@ pub fn roots(db: &dyn Db, program: Program) -> Vec<Instance> {
     out
 }
 
-/// What `mono`'s program reaches from `roots`. `None` if it reaches more than `cap` instances
-/// of its items (a program whose instances have no end: `f::<T>` calling `f::<Box<T>>`).
+/// What `mono`'s program reaches from `roots`, each an entry point: its code, and the drop of
+/// the result it gives its host. `None` if it reaches more than `cap` instances of its items
+/// (a program whose instances have no end: `f::<T>` calling `f::<Box<T>>`).
 pub fn collect(mono: &Mono<'_>, roots: &[Instance], cap: usize) -> Option<Reached> {
     let mut c = Collector {
         mono,
@@ -246,6 +253,17 @@ pub fn collect(mono: &Mono<'_>, roots: &[Instance], cap: usize) -> Option<Reache
     };
     for r in roots {
         c.instance(r);
+    }
+    for r in roots {
+        if let Some(body) = mono.code(&Code::Item(r.clone())) {
+            c.drop(&body.locals[0].ty);
+        }
+    }
+    // A `Buf`'s storage, where the program installs an allocator (`alloc.with.1`).
+    if mono.installs_alloc() {
+        for helper in [Helper::HeapAlloc, Helper::HeapRealloc, Helper::HeapFree] {
+            c.helper(helper);
+        }
     }
     let (mut next, mut walked) = (0, 0);
     while next < c.out.instances.len() {
@@ -329,6 +347,50 @@ impl Collector<'_, '_> {
         }
     }
 
+    /// A function of the prelude a runner calls itself.
+    fn helper(&mut self, helper: Helper) {
+        if let Some(f) = helper.func(self.mono.items()) {
+            self.function(f, Vec::new());
+        }
+    }
+
+    /// A value of `ty` a task is moved, which takes the bias of the `Rc`s it owns
+    /// (`rc.task.2`): `__rc_claim` for an `Rc`, the type's rebias glue otherwise.
+    fn moved(&mut self, ty: &Ty) {
+        match self.mono.rebias(ty) {
+            Some(Rebias::Claim(claim)) => self.instance(&claim),
+            Some(Rebias::Glue(code)) => {
+                self.out.instances.reach(self.mono.items(), &code);
+            }
+            None => {}
+        }
+    }
+
+    /// A closure of type `ty` run as a task: the runtime is handed the drop of its result,
+    /// and of an error it fails with, which may be suppressed (`err.suppressed.1`).
+    fn task(&mut self, ty: &Ty) {
+        let Ty::Closure(c) = ty else { return };
+        let body = Instance::closure(c);
+        self.instance(&body);
+        if let Some(body) = self.mono.code(&Code::Item(body)) {
+            self.drop(&body.locals[0].ty);
+        }
+        let fails = self.mono.concrete(&c.fails, &[]);
+        self.raised(&fails);
+    }
+
+    /// An error of type `ty` (or of an error set) the runtime keeps: it is handed the drop
+    /// of an error set, whatever the type, and the members' `Error` vtables.
+    fn raised(&mut self, ty: &Ty) {
+        let set = match ty {
+            Ty::Never => return,
+            t @ Ty::Errors(_) => t.clone(),
+            t => Ty::Errors(std::sync::Arc::from([t.clone()])),
+        };
+        self.drop(&set);
+        self.error(&set);
+    }
+
     /// Function `f`, named with type arguments `targs` and not called: a C function, or one
     /// with a body.
     fn function(&mut self, f: u32, targs: Vec<Ty>) {
@@ -344,6 +406,12 @@ impl Collector<'_, '_> {
         let items = self.mono.items();
         for block in &body.blocks {
             for s in &block.statements {
+                // An error suppressed is the runtime's to keep, and to drop
+                // (`err.suppressed.1`).
+                if let Statement::Suppressed(Operand::Move(p) | Operand::Copy(p)) = s {
+                    let ty = self.mono.concrete(&body.place_ty(items, p), targs);
+                    self.raised(&ty);
+                }
                 let Statement::Assign(place, r) = s else {
                     continue;
                 };
@@ -390,6 +458,29 @@ impl Collector<'_, '_> {
                         self.drop(&ty);
                     }
                 }
+                // What an arm is moved from another task: a received value, a joined task's
+                // result.
+                Terminator::Select { arms, .. } => {
+                    for arm in arms {
+                        let ty = self
+                            .mono
+                            .concrete(&body.place_ty(items, &arm.result), targs);
+                        match (arm.op, &ty) {
+                            (SelectOp::Recv, Ty::Adt(_, _, args)) => {
+                                if let Some(t) = args.first() {
+                                    self.moved(t);
+                                }
+                            }
+                            (SelectOp::Join, _) => self.moved(&ty),
+                            _ => {}
+                        }
+                        // A value not sent is dropped by the runtime.
+                        if let Some(p) = &arm.send {
+                            let held = body.place_ty(items, &p.clone().downcast(1).field(0));
+                            self.drop(&self.mono.concrete(&held, targs));
+                        }
+                    }
+                }
                 // An error raised is shown, and dropped, by whoever catches it: through its
                 // `Error` vtable (`error.set.1`).
                 Terminator::Fail(Operand::Move(p) | Operand::Copy(p)) => {
@@ -415,24 +506,32 @@ impl Collector<'_, '_> {
             Call::Intrinsic(which, targs) => match which {
                 // What the type arguments' values hold is dropped: in place, or by the
                 // runtime (a channel's values, a task's result and its errors).
-                Intrinsic::Ptr(PtrOp::DropInPlace)
-                | Intrinsic::DropHandle(_)
-                | Intrinsic::Runtime(_) => {
+                Intrinsic::Ptr(PtrOp::DropInPlace) | Intrinsic::DropHandle(_) => {
                     for t in targs {
                         self.drop(t);
-                        if matches!(which, Intrinsic::Runtime(_)) {
-                            self.error(t);
-                        }
                     }
                 }
+                // And what a task is moved takes its `Rc`s' bias: a task's closure, a
+                // received value, a joined task's result.
+                Intrinsic::Runtime(op) => {
+                    for t in targs {
+                        self.drop(t);
+                        self.error(t);
+                        self.moved(t);
+                        self.task(t);
+                    }
+                    // An isolated scope that trapped fails with a `Trapped`, whose texts
+                    // are made (`task.isolate.1`).
+                    if *op == RuntimeOp::Task(TaskOp::ScopeRun) {
+                        self.helper(Helper::StringFromStr);
+                    }
+                }
+                // A message logged is written as text (`obs.log.1`).
+                Intrinsic::Log(_) => self.helper(Helper::StringAsStr),
                 // Rebias glue's: `__rc_claim` for an `Rc`, the type's rebias glue otherwise.
                 Intrinsic::Mem(MemOp::Rebias) => {
-                    match targs.first().and_then(|t| self.mono.rebias(t)) {
-                        Some(Rebias::Claim(claim)) => self.instance(&claim),
-                        Some(Rebias::Glue(code)) => {
-                            self.out.instances.reach(self.mono.items(), &code);
-                        }
-                        None => {}
+                    if let Some(t) = targs.first() {
+                        self.moved(t);
                     }
                 }
                 _ => {}

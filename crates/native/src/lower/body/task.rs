@@ -236,8 +236,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         };
         let fs = fs.clone();
         let items = self.c.items;
-        let from_str = items
-            .builtin_method(&items.string_ty(), "from_str")
+        let from_str = (moddil_mir::Helper::StringFromStr.func(items))
             .ok_or("the prelude's `String::from_str`")?;
         let (id, params, ret) = self.c.declare_fn(from_str, &[])?;
         let tag = self

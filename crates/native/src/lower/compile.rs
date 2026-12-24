@@ -243,6 +243,8 @@ pub(crate) fn compile_library(
     let mut c = b.c;
     let mut targets = Vec::new();
     for &f in exports {
+        c.roots
+            .push(moddil_mir::Instance::new(Item::Fn(f), Vec::new()));
         let (id, params, ret) = c.declare_fn(f, &[])?;
         targets.push((f, id, params, ret));
     }
@@ -250,6 +252,7 @@ pub(crate) fn compile_library(
     for (f, id, params, ret) in targets {
         c.export_wrapper(f, id, &params, &ret)?;
     }
+    c.reached_all();
     let files = files_of(db, program);
     c.site_tables(&files)?;
     c.unwind_table()?;

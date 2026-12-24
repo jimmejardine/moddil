@@ -229,6 +229,13 @@ impl<'db> Mono<'db> {
         .as_ref()
     }
 
+    /// Whether the program installs an allocator (`alloc.with.1`): compiled code then makes,
+    /// grows and frees a `Buf`'s storage through the prelude's `__heap_*`
+    /// ([`crate::Helper`]).
+    pub fn installs_alloc(&self) -> bool {
+        *moddil_sema::installs_alloc(self.db, self.program)
+    }
+
     /// The body of `code` for the target, as a back end lowers it, built the first time it
     /// is asked for and kept: an instance's ([`Mono::instance`]), or a type's drop or rebias
     /// glue (`crate::glue`). Its types are its own: none holds a type parameter or an

@@ -343,6 +343,41 @@ fn rebias_glue_is_a_body() {
     insta::assert_snapshot!(out);
 }
 
+/// What a runner does for a form no call names is reached: the text of an isolated scope's
+/// `Trapped`, the claim of an `Rc` a task is moved (a joined task's result), and the drop of an error
+/// set that the runtime is handed for a task's error, whatever its type.
+#[test]
+fn what_a_runner_calls_itself_is_reached() {
+    let db = Database::default();
+    let text = "struct Boom { why: String }\n\
+         fn boom(n: int) -> int with fail(Boom) {\n\
+         if n > 0 { fail(Boom { why: \"why\".to_string() }) }\n\
+         n\n\
+         }\n\
+         test \"t\" {\n\
+         let r = try {\n\
+         scope(|s| { let t = s.spawn(|| { boom(1)?; 7.to_rc() })?; *t.join()? })?\n\
+         };\n\
+         match r { Ok(v) => v, Err(_) => -1 }\n\
+         }";
+    let program = checked(&db, text);
+    let mono = Mono::new(&db, program, moddil_syntax::target::Target::host());
+    let reached = collect(&mono, &roots(&db, program), 10_000).expect("few instances");
+    let names: Vec<&str> = reached.instances.iter().map(|(_, name)| name).collect();
+    for start in ["_Mprelude.String.from_str", "_Mprelude.__rc_claim$int"] {
+        assert!(names.iter().any(|n| n.starts_with(start)), "{start}");
+    }
+    assert!(
+        reached
+            .instances
+            .iter()
+            .any(|(code, _)| matches!(code, Code::Drop(Ty::Errors(_)))),
+        "the drop of an error set"
+    );
+    // No allocator is installed: a `Buf`'s storage is the runtime's.
+    assert!(!names.iter().any(|n| n.starts_with("_Mprelude.__heap_")));
+}
+
 #[test]
 fn no_mir_for_files_with_errors() {
     let db = Database::default();

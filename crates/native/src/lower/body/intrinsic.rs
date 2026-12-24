@@ -216,8 +216,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let Val::Mem(msg) = self.operand(&args[1])? else {
             return unsupported(name);
         };
-        let as_str = items
-            .builtin_method(&items.string_ty(), "as_str")
+        let as_str = (moddil_mir::Helper::StringAsStr.func(items))
             .ok_or("the prelude's `String::as_str`")?;
         let (id, params, ret) = self.c.declare_fn(as_str, &[])?;
         let l = self.layout(&ret)?;

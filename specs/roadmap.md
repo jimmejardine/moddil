@@ -184,13 +184,12 @@ lowers an instance's body in its own types (`Mono::code`), with its calls resolv
 elaborated, glue as bodies, `select` a terminator and data as bytes (`moddil_layout::Data`). A
 second lowering would still work out for itself:
 - what to compile: the lowering finds instances as it lowers, not from the collector's list
-  (with a debug check that it declares nothing outside it). The collector does not hold the
-  prelude's helpers (`moddil_mir::Helper` keys them; `String::from_str` and what it calls, the
-  allocator's, `__rc_claim`), the rebias glue and claims of what a runtime operation moves to a
-  task (captures, received values, a join's result), some error types' drop glue asked for
-  with no `needs_drop`, or a dependency's tests; and it reaches much the lowering never
-  declares (calls lowered inline). The GPU backend keeps its own walk, whose key has a
-  slice's capacity;
+  (`moddil_mir::collect`, from the entry points), which holds each one it declares (a debug
+  build checks) and more that it never does: a call it lowers inline (an atomic's), a const
+  whose value it computed when compiling, the methods and glue of a vtable nothing makes (an
+  error type's, where nothing keeps the error), the allocator's helpers where no `Buf` is
+  made, the drop and rebias glue of every type argument of a runtime operation. The GPU
+  backend keeps its own walk, whose key has a slice's capacity;
 - vtable thunks (an anonymous impl's method, `DataRef::AnonThunk`), task trampolines, C
   wrappers and `c_drop` wrappers, written in Cranelift IR by hand and unnamed: a `Code` each;
 - frozen consts, static slots, the site tables and the unwind table, which are `Data` but
