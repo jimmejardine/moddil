@@ -88,14 +88,15 @@ runners; M each)
     (`alloc.self.1`), not the one below it in the stack: popping and re-pushing breaks when the
     buffer's allocator is not the innermost one.
 
-**P112. What a call costs** (`crates/native`, `crates/wasm`, `crates/rt`; M). Traps and
-unwinding leave frames through exception tables natively and exnref on WASM, so a call's status
-byte is 0 or 2 (failed) alone:
-- it leaves the signatures of functions that cannot fail;
-- a call's `enter`/`leave` runtime calls, now most of what an ordinary call costs, give way to
-  a depth counted inline in a word of the task's (the runtime called only at the limit, so
-  every runner still traps at the same call, `MAX_DEPTH`), and a trap's call sites are found
-  from return addresses through a table, not kept on a stack as the program runs.
+**P112. What a call costs, what is left** (`crates/native`, `crates/wasm`, `crates/rt`; M). A
+call counts its depth inline in a word of the task's, a trap's call sites are read from the
+frames, and a function that cannot fail returns no status. Left:
+- the lowering took about a quarter longer on the compiled benchmarks' kernels, and a built
+  program is about 6% larger (the counting inline, and the table of counted calls): where the
+  time goes is not measured; the count's cold path out of line, the table packed;
+- a closure's body and an anonymous impl's method keep the status when they cannot fail
+  (`Fn::call` is declared to, and a vtable is shared): a vtable a `dyn` type, or a thunk;
+- not run: AArch64 (the block's register is `x21`), macOS, and a ThreadSanitizer build.
 
 The parallel runtime is P38's stages, with P41's benchmarks as each lands (`runtime.md`).
 
@@ -162,7 +163,7 @@ their curves show only what idle workers cost.)
 
 The LLVM backend lowers from MIR, not from the Cranelift IR
 ([`compiler.md`: Backends](compiler.md#backends)). What a backend must know about Moddil is
-in `crates/mir` (an instance's body, its calls, drops, glue and data); P112, P116 and P117
+in `crates/mir` (an instance's body, its calls, drops, glue and data); P116 and P117
 are what is left of it before LLVM selects instructions and no more:
 
 **P120. Building for another target** (`crates/moddil`, `crates/ffi`, `crates/native`,
@@ -217,7 +218,11 @@ such records and keeps values in callee-saved registers across an `invoke`. Deci
 LSDA after code generation, so one unwinder serves both backends and works on a task's stack.
 A spike on each OS comes first, with P43's LLVM: MSVC has no `.eh_frame` (funclets, or statuses
 returned there, are its options). `throw` and the catching shims go behind one interface in the
-runtime.
+runtime. LLVM's code keeps the conventions the Cranelift lowering has
+(`crates/native/README.md`): the task's block in its register (`r15`, `x21`), frame pointers,
+the depth saved at entry and stored at each landing pad, the frame pointer stored before a
+runtime or C call, and each counted call's return address in the table; a call LLVM inlines
+has no return address of its own, so a trap's sites need its inlining records.
 
 **P122. What the benchmarks found, what is left** (`crates/rt`, `crates/native`,
 `crates/interp`; M each). From `ci.py bench`'s tables (`crates/native/benches`):
@@ -233,7 +238,7 @@ runtime.
 - neither table's ceilings are checked on a GitHub runner.
 
 **P43. The LLVM release backend**, beside Cranelift for release builds (XL), lowering from
-instance MIR (P116; it needs P112, P116 and P117); on one pinned LLVM major version, upgraded about
+instance MIR (P116; it needs P116 and P117); on one pinned LLVM major version, upgraded about
 once a year in one change ([`compiler.md`: Backends](compiler.md#backends)).
 - `crates/llvm`, behind a feature of `moddil` that is off by default, with a pinned prebuilt
   LLVM an OS that CI caches: building and checking the compiler without it stays as fast.
