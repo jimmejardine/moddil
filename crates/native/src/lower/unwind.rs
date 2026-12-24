@@ -241,28 +241,29 @@ fn call_with(
 
 /// For a shim the host or the runtime calls, which has entered ([`super::frames::enter`]):
 /// calls Moddil function `f` with `vals`, catching any exception. Its results, the status
-/// first: an exception's status (its payload) and zeros after a throw.
+/// first: the function's own if it returns one (`status`) and 0 if not, or an exception's
+/// status (its payload) and zeros after a throw. A pointer is a `word`.
 pub(super) fn call_caught(
     b: &mut FunctionBuilder<'_>,
     f: ir::FuncRef,
     vals: &[ir::Value],
+    word: ir::Type,
+    status: bool,
 ) -> Vec<ir::Value> {
     let caught = b.create_block();
     // The payload is a word, as the tail convention's payload registers are.
-    let sig = b.func.dfg.ext_funcs[f].signature;
-    let word = b.func.dfg.signatures[sig]
-        .params
-        .last()
-        .map_or(types::I64, |p| p.value_type);
     let exn = CallConv::Tail.exception_payload_types(word)[0];
     b.append_block_param(caught, exn);
     let handler = b.func.dfg.block_call(caught, &[BlockArg::TryCallExn(0)]);
-    let rets = call_with(
+    let mut rets = call_with(
         b,
         Callee::Direct(f),
         vals,
         ExceptionTableItem::Default(handler),
     );
+    if !status {
+        rets.insert(0, b.ins().iconst(types::I8, 0));
+    }
     let done = b.create_block();
     let types: Vec<ir::Type> = rets.iter().map(|&v| b.func.dfg.value_type(v)).collect();
     for t in &types {

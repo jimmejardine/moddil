@@ -8,7 +8,10 @@
 //! borrow it goes through.
 //!
 //! **The ABI.** Internal functions use Cranelift's `tail` convention, which returns several values
-//! in registers. Each returns a status (`i8`: 0 for a return, 2 for an error) and then its result.
+//! in registers. One that can fail returns a status (`i8`: 0 for a return, 2 for an error) and
+//! then its result, and takes where its error goes as its last parameter; one that cannot has
+//! neither ([`Compiler::returns_status`], and [`Compiler::slot_fails`] for a call through a
+//! vtable).
 //! A value crosses a call as nothing (`()`), as a scalar, as up to two words (an aggregate of up
 //! to 16 bytes whose size splits into at most two 8-, 4-, 2- or 1-byte pieces), or indirectly: a
 //! pointer to a copy the caller makes for an argument, and a pointer to where the caller wants it
@@ -158,6 +161,9 @@ pub(crate) struct Compiler<'db, M: Target> {
     /// Each counted call's site, by the source location its instruction alone has: how a
     /// return address is known for a counted call's, where a trap reads them off the frames.
     counted: HashMap<u32, u32>,
+    /// The functions with a MIR body that return a status and take where their error goes
+    /// ([`Compiler::returns_status`]).
+    fallible: std::collections::HashSet<FuncId>,
 }
 
 /// How many threads the compiled code may run on at once (`runtime.md`: Starting a program): a

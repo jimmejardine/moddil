@@ -669,7 +669,7 @@ fn only_a_function_said_to_return_a_status_returns_the_overflow_s() {
             .iter()
             .any(|op| matches!(op, Op::CallRuntime("moddil_wasm_no_room")))
     };
-    assert!(asks(Returns::Status));
+    assert!(asks(Returns::Moddil));
     assert!(!asks(Returns::Value));
 }
 

@@ -19,11 +19,12 @@ use crate::lower::unwind::{self, try_call};
 use crate::lower::{ERROR_VALUE, Site, Threads};
 use moddil_layout::{Layout, Shape, vtable, wide};
 
-/// What a call runs: a function, or one through a pointer (a vtable's), with its parameters;
-/// and its result type.
+/// What a call runs: a function, or one through a pointer (a vtable's), with its parameters
+/// and whether it returns a status ([`Compiler::slot_fails`]; a function's own says); and its
+/// result type.
 pub(super) enum Run {
     Direct(FuncId, Ty),
-    Indirect(ir::Value, Vec<Ty>, Ty),
+    Indirect(ir::Value, Vec<Ty>, Ty, bool),
 }
 
 /// How a resolved call was lowered.
@@ -196,7 +197,12 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 self.fn_ptr_call(params, ret, args, d)?;
                 Resolved::Done
             }
-            Call::Dyn { slot, closure, .. } => {
+            Call::Dyn {
+                slot,
+                closure,
+                method,
+                ..
+            } => {
                 let k = slot.ok_or("a method missing from its vtable")?;
                 let self_ty = self.operand_ty(&args[0])?;
                 let Val::Mem(w) = self.operand(&args[0])? else {
@@ -230,7 +236,12 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 }
                 let mut vals = vec![thin];
                 vals.extend(self.arguments(rest, &params[1..])?);
-                Resolved::Run(Run::Indirect(fp, params, d.ty.clone()), vals, free_after)
+                let fails = self.c.slot_fails(*method);
+                Resolved::Run(
+                    Run::Indirect(fp, params, d.ty.clone(), fails),
+                    vals,
+                    free_after,
+                )
             }
             // A closure called: its body, with its captures (by pointer) and its arguments.
             Call::Closure(instance) => {
@@ -345,8 +356,9 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         range: TextRange,
         catch: Option<(Place, moddil_mir::BlockId)>,
     ) -> Result<(), String> {
-        let ret = match &run {
-            Run::Direct(_, r) | Run::Indirect(_, _, r) => r.clone(),
+        let (ret, fails) = match &run {
+            Run::Direct(id, r) => (r.clone(), self.c.returns_status(*id)),
+            Run::Indirect(_, _, r, fails) => (r.clone(), *fails),
         };
         let pass = self.c.pass(&ret)?;
         if pass == Pass::Indirect {
@@ -361,6 +373,8 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         }
         // Where its error goes: a buffer with room for any it can fail with, or nowhere.
         let buffer = match &catch {
+            // An edge that is never taken: the function cannot fail.
+            Some(_) if !fails => None,
             Some((p, _)) => {
                 let ty = self.place(p)?.ty;
                 let size = self.error_room(&ty)?;
@@ -381,37 +395,39 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 self.b.ins().iconst(ptr, 0)
             }
         };
-        vals.push(err);
+        if fails {
+            vals.push(err);
+        }
         // Count the call, so that recursion without end traps: inline, in a word of the
         // task's, the runtime called only for the call too deep.
         self.c
             .sites
             .push(Site::Call(self.file, range, self.tracked));
         let site = (self.c.sites.len() - 1) as u32;
-        let count = self.c.frames.count(&mut self.c.module, &mut self.b);
-        let call_block = self.b.create_block();
-        let too_deep = self.b.create_block();
-        self.b.set_cold_block(too_deep);
-        self.b
-            .ins()
-            .brif(count.too_deep, too_deep, &[], call_block, &[]);
-        self.b.switch_to_block(too_deep);
-        let at = self.b.ins().iconst(types::I32, i64::from(site));
-        let tracked = self.b.ins().iconst(types::I8, i64::from(self.tracked));
-        let status = self
-            .rt_call(RtFn::TooDeep, &[at, tracked])
-            .expect("a status");
+        let (frames, rt) = (self.c.frames, self.c.rt.func(RtFn::TooDeep));
+        let (counting, status) = frames.call(
+            &mut self.c.module,
+            &mut self.b,
+            site,
+            self.tracked,
+            |module, b, args| {
+                // The runtime records the trap: its walk begins at this frame.
+                frames.calls_out(module, b);
+                let f = module.declare_func_in_func(rt, b.func);
+                let call = b.ins().call(f, args);
+                b.inst_results(call)[0]
+            },
+        );
         self.not_returned(status)?;
-        self.b.switch_to_block(call_block);
-        count.enter(&mut self.c.module, &mut self.b, site);
+        let count = counting.made(&mut self.c.module, &mut self.b);
         // A call is a safe point too.
         self.give_way();
         let callee = match run {
             Run::Direct(id, _) => {
                 unwind::Callee::Direct(self.c.module.declare_func_in_func(id, self.b.func))
             }
-            Run::Indirect(fp, params, ret) => {
-                let sig = self.c.signature(&params, &ret, false)?;
+            Run::Indirect(fp, params, ret, fails) => {
+                let sig = self.c.signature(&params, &ret, false, fails)?;
                 unwind::Callee::Indirect(self.b.import_signature(sig), fp)
             }
         };
@@ -425,12 +441,17 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let results = try_call(&mut self.b, callee, &vals, landing);
         self.b.set_srcloc(self.loc);
         count.leave(&mut self.c.module, &mut self.b);
+        // The status first, of a function that returns one: 0, or 2.
+        let (status, results) = match fails {
+            true => (Some(results[0]), &results[1..]),
+            false => (None, &results[..]),
+        };
         let ok = self.b.create_block();
-        match (catch, buffer) {
-            (Some((p, edge)), Some(buf)) => {
+        match (catch, buffer, status) {
+            (Some((p, edge)), Some(buf), Some(status)) => {
                 // Status 2: the error, into its place, then the error edge.
                 let failed = self.b.create_block();
-                self.b.ins().brif(results[0], failed, &[], ok, &[]);
+                self.b.ins().brif(status, failed, &[], ok, &[]);
                 self.b.switch_to_block(failed);
                 self.read_error(buf, &p)?;
                 let e = self.block(edge.index())?;
@@ -445,10 +466,10 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             return Ok(());
         };
         match pass {
-            Pass::Scalar(_) => self.write(d, Val::Scalar(results[1]))?,
+            Pass::Scalar(_) => self.write(d, Val::Scalar(results[0]))?,
             Pass::Words(_) => {
                 let a = self.addr_of(d)?;
-                store_pass(&mut self.b, &pass, &results[1..], a);
+                store_pass(&mut self.b, &pass, results, a);
             }
             Pass::Nothing | Pass::Indirect => {}
         }

@@ -115,9 +115,9 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         Ok(())
     }
 
-    /// Returns `status`, with a zero result (the caller does not read it).
-    pub(super) fn return_status(&mut self, status: i64) -> Result<(), String> {
-        let s = self.b.ins().iconst(types::I8, status);
+    /// Returns status 2, failed, with a zero result (the caller does not read it).
+    pub(super) fn return_failed(&mut self) -> Result<(), String> {
+        let s = self.b.ins().iconst(types::I8, 2);
         let mut rets = vec![s];
         let ret = self.body.locals[0].ty.clone();
         match self.c.pass(&ret)? {

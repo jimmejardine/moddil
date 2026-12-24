@@ -146,10 +146,26 @@ problem, which is exactly the supply-chain concern of [Package management and su
     address that is a counted call's gives its site, from the module's table. A shim's frame
     returns into Rust or C, which cannot be walked: the shim linked the compiled frame that
     called out, and the walk goes on there. On WASM, where no return address can be read,
-    a call stores its site at its depth in the task's block.
-  - **The statuses:** a function returns 0 (returned) or 2 (failed, the error written where the
-    caller's error pointer says), and a call checks for 2 only where it has an error edge. The
-    host, the runtime and the shims also use 1 (trapped) and 3 (unwinding).
+    a call stores its site at its depth in the task's block; the counting there is two
+    functions of the program's module, which each call calls, since inline it is many
+    times the bytes it is natively.
+  - **The statuses:** a function that can fail returns one before its result, 0 (returned) or
+    2 (failed, the error written where its last parameter, the caller's error pointer, says),
+    and a call checks for 2 only where it has an error edge. A function that cannot fail (its
+    body in the instance raises nothing) returns its result alone and takes no error pointer:
+    it leaves by returning, or by an exception. A call through a pointer cannot ask the body:
+      - a call through a `dyn` value's vtable has the status if the trait declares that the
+        method can fail (`with fail(…)`, whatever the errors are for the type), so a method
+        declared to fail keeps the status whatever its body does, and a method that still
+        differs from its slot (one that declares no errors, of a trait's method that does)
+        is in the vtable through a thunk;
+      - a closure's body always has it, since `Fn`'s methods are declared to fail with the
+        closure's errors, and so has an anonymous impl's method; that method as a vtable
+        calls it (a body of its own) has it as its slot does;
+      - drop and rebias glue never has it;
+      - a function pointer, an `#[export]` and a task's code are shims in C's convention,
+        each made for the one function it calls.
+    The host, the runtime and the shims also use 1 (trapped) and 3 (unwinding).
 - **`moddil build`.** The same lowering writes an object file with
   `cranelift-object`.
   - **Linking:** the object is linked with `moddil-rt-main`, the runtime as a static library,

@@ -240,10 +240,13 @@ impl<M: Target> Compiler<'_, M> {
                 vals.push(r);
             }
             // Room for an error, which an export cannot give.
-            vals.push(scratch(b, 64, ptr));
+            let fails = this.returns_status(target);
+            if fails {
+                vals.push(scratch(b, 64, ptr));
+            }
             let target = this.module.declare_func_in_func(target, b.func);
             let entered = this.enter(b);
-            let results = call_caught(b, target, &vals);
+            let results = call_caught(b, target, &vals, ptr, fails);
             entered.leave(b);
             let ok = b.create_block();
             let bad = b.create_block();

@@ -34,7 +34,7 @@ pub(crate) fn build<'db, M: Target>(
     } else {
         None
     };
-    let frames = super::frames::Frames::declare(&mut module)?;
+    let frames = super::frames::Frames::declare(&mut module, rt.func(moddil_rt::RtFn::TooDeep))?;
     let items = moddil_sema::item_tree(db, program);
     let mut c = Compiler {
         db,
@@ -67,6 +67,7 @@ pub(crate) fn build<'db, M: Target>(
         unwinding,
         frames,
         counted: HashMap::new(),
+        fallible: std::collections::HashSet::new(),
     };
     let mut pending = Vec::new();
     for (k, &item) in entries.iter().enumerate() {
@@ -145,8 +146,8 @@ impl<M: Target> Compiler<'_, M> {
     }
 
     /// Builds function `id`, of signature `sig`, with `build`, and defines it in the module:
-    /// `returns` is `Status` for a signature [`Compiler::signature`] or
-    /// [`Compiler::status_sig`] made, whose first result is one.
+    /// `returns` is `Moddil` for a signature [`Compiler::signature`] made, and `Caught` for
+    /// one [`Compiler::status_sig`] made, whose first result is a status.
     pub(super) fn define_fn<T>(
         &mut self,
         id: FuncId,

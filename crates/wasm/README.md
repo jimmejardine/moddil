@@ -40,7 +40,9 @@ which translates each function to core WebAssembly with our own emitter, on `was
   in a word of its data, WASM having no register to pin. A call stores its site there at its
   depth before it counts itself, which is what a trap's call sites are read from (no return
   address can be read here), and a frame an exception lands in writes back the depth it began
-  with. The runtime is called only for the call too deep.
+  with. The counting is two functions of the program's module (`moddil_count`,
+  `moddil_uncount`) that each call calls: inline it made the modules two fifths larger, and
+  the engine inlines what is worth it. The runtime is called only for the call too deep.
 - **Control flow** is structured from the dominator tree ([`cfg.rs`](src/cfg.rs), after Ramsey's
   "Beyond Relooper"): a `loop` for each loop header, a `block` for each merge node, and each
   branch either the code it goes to or a `br` to the label that leads there. A branch's

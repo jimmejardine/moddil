@@ -67,7 +67,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let params = vec![Ty::reference(true, Ty::Unit)];
         let span = self.span;
         self.emit_call(
-            Run::Indirect(glue, params, Ty::Unit),
+            Run::Indirect(glue, params, Ty::Unit, false),
             vec![addr],
             None,
             span,

@@ -357,7 +357,7 @@ impl Translator<'_> {
     /// value), the engine stops the run.
     fn no_room(&mut self) -> Result<(), String> {
         let results = match self.returns {
-            Returns::Status => {
+            Returns::Moddil => {
                 self.code.push(Op::CallRuntime("moddil_wasm_no_room"));
                 let status = self.local(ValType::I32);
                 self.e(I::LocalSet(status));

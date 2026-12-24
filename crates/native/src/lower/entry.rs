@@ -78,7 +78,8 @@ impl<M: Target> Compiler<'_, M> {
                 }
             }
             let entered = this.enter(b);
-            let status = call_into(b, f, vals, &pass, out, err);
+            let fails = this.returns_status(target);
+            let status = call_into(b, f, vals, &pass, out, err, fails);
             entered.leave(b);
             b.ins().return_(&[status]);
             Ok(id)
@@ -127,9 +128,8 @@ impl<M: Target> Compiler<'_, M> {
             let entered = this.enter(b);
             if let Some(g) = rebias {
                 let f = this.module.declare_func_in_func(g, b.func);
-                // It cannot fail: claiming a bias only stores.
-                let null = b.ins().iconst(ptr, 0);
-                b.ins().call(f, &[captures, null]);
+                // Claiming a bias only stores.
+                b.ins().call(f, &[captures]);
             }
             let mut vals = vec![captures];
             match arg_pass {
@@ -146,7 +146,8 @@ impl<M: Target> Compiler<'_, M> {
                 _ => return Err("a task's argument".to_string()),
             }
             let f = this.module.declare_func_in_func(body, b.func);
-            let status = call_into(b, f, vals, &pass, out, err);
+            let fails = this.returns_status(body);
+            let status = call_into(b, f, vals, &pass, out, err, fails);
             entered.leave(b);
             b.ins().return_(&[status]);
             Ok(id)
@@ -185,10 +186,9 @@ impl<M: Target> Compiler<'_, M> {
             let status = match glue {
                 Some(g) => {
                     let f = this.module.declare_func_in_func(g, b.func);
-                    // It cannot fail: no error has anywhere to go.
-                    let null = b.ins().iconst(ptr, 0);
+                    // Glue cannot fail: its status is an exception's, or 0.
                     let entered = this.enter(b);
-                    let status = call_caught(b, f, &[at, null])[0];
+                    let status = call_caught(b, f, &[at], ptr, false)[0];
                     entered.leave(b);
                     status
                 }

@@ -67,11 +67,45 @@ impl<'db, M: Target> Compiler<'db, M> {
             .map(|l| l.ty.clone())
             .collect();
         let ret = body.locals[0].ty.clone();
-        let id = self.declare_code(code, &params, &ret, closure)?;
+        // What a `dyn` value's vtable may hold returns a status wherever a call through the
+        // vtable expects one ([`Compiler::slot_fails`]), which is not for its body to say: a
+        // closure's body, a method declared to fail, and an anonymous impl's method as a
+        // vtable calls it, of a trait's method declared to.
+        let status = closure
+            || body.can_fail()
+            || match code {
+                Code::Item(Instance {
+                    item: Item::Fn(f), ..
+                }) => {
+                    let sig = &self.items.fns[*f as usize];
+                    sig.self_kind.is_some() && sig.fails != Ty::Never
+                }
+                Code::AnonThunk(Ty::Anon(a), k) => {
+                    a.methods.get(*k).is_some_and(|(m, _)| self.slot_fails(*m))
+                }
+                _ => false,
+            };
+        let id = self.declare_code(code, &params, &ret, closure, status)?;
         Ok((id, params, ret))
     }
 
-    /// `ty`'s drop glue (`moddil-mir`'s, a body like any other), `fn(*mut T) -> i8`: declared
+    /// Whether function `id`, one with a MIR body, returns a status (0, or 2 with its error
+    /// written where its last parameter says): one that can fail, a closure's body, and a
+    /// method declared to fail. Any other, and a type's glue, returns its result alone, and
+    /// leaves only by returning or by an exception.
+    pub(super) fn returns_status(&self, id: FuncId) -> bool {
+        self.fallible.contains(&id)
+    }
+
+    /// Whether a call of trait method `method` through a `dyn` value's vtable is of a function
+    /// that returns a status: whether the trait declares that the method can fail (with
+    /// whatever errors, as a closure's `call` is declared to). The vtable does not say what
+    /// each slot's code can do, so the caller and the code agree by the declaration.
+    pub(super) fn slot_fails(&self, method: u32) -> bool {
+        self.items.fns[method as usize].fails != Ty::Never
+    }
+
+    /// `ty`'s drop glue (`moddil-mir`'s, a body like any other), `fn(*mut T)`: declared
     /// (and queued to be compiled) the first time it is needed.
     pub(in crate::lower) fn glue(&mut self, ty: &Ty) -> Result<FuncId, String> {
         // Its argument is a pointer to the value: not a wide one.
@@ -81,13 +115,19 @@ impl<'db, M: Target> Compiler<'db, M> {
         self.glue_fn(&Code::Drop(ty.clone()))
     }
 
-    /// The function of `code`, a type's glue, `fn(*mut T) -> i8`: declared (and queued to be
+    /// The function of `code`, a type's glue, `fn(*mut T)`: declared (and queued to be
     /// compiled) the first time it is needed.
     pub(in crate::lower) fn glue_fn(&mut self, code: &Code) -> Result<FuncId, String> {
         if let Some(i) = self.instances.index_of(code) {
             return Ok(self.fns[i].0);
         }
-        self.declare_code(code, &[Ty::reference(true, Ty::Unit)], &Ty::Unit, false)
+        self.declare_code(
+            code,
+            &[Ty::reference(true, Ty::Unit)],
+            &Ty::Unit,
+            false,
+            false,
+        )
     }
 
     /// Declares `code`, a function of `params` giving a `ret`, and queues it to be compiled.
@@ -97,8 +137,9 @@ impl<'db, M: Target> Compiler<'db, M> {
         params: &[Ty],
         ret: &Ty,
         closure: bool,
+        status: bool,
     ) -> Result<FuncId, String> {
-        let sig = self.signature(params, ret, closure)?;
+        let sig = self.signature(params, ret, closure, status)?;
         // Under its own name, which a profile, a debugger and a linker's map show: it is this
         // module's alone.
         let (i, _) = self.instances.reach(self.items, code);
@@ -106,6 +147,9 @@ impl<'db, M: Target> Compiler<'db, M> {
             .module
             .declare_function(self.instances.symbol(i), Linkage::Local, &sig)
             .map_err(|e| format!("{}: {e}", self.instances.symbol(i)))?;
+        if status {
+            self.fallible.insert(id);
+        }
         self.fns.push((id, params.to_vec(), ret.clone()));
         self.queue.push(i);
         Ok(id)

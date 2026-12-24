@@ -154,8 +154,9 @@ pub(super) fn store_pass(
 }
 
 /// For a shim the host or the runtime calls: calls Moddil function `f` with `vals`, its result
-/// (which crosses as `pass` says) to be at `out` and an error at `err`, catching any exception:
-/// its status. A result it gives in registers is stored at `out`.
+/// (which crosses as `pass` says) to be at `out` and an error (if it can fail: `status`) at
+/// `err`, catching any exception: its status. A result it gives in registers is stored at
+/// `out`.
 pub(super) fn call_into(
     b: &mut FunctionBuilder<'_>,
     f: ir::FuncRef,
@@ -163,12 +164,16 @@ pub(super) fn call_into(
     pass: &Pass,
     out: ir::Value,
     err: ir::Value,
+    status: bool,
 ) -> ir::Value {
     if *pass == Pass::Indirect {
         vals.push(out);
     }
-    vals.push(err);
-    let results = super::unwind::call_caught(b, f, &vals);
+    if status {
+        vals.push(err);
+    }
+    let word = b.func.dfg.value_type(err);
+    let results = super::unwind::call_caught(b, f, &vals, word, status);
     store_pass(b, pass, &results[1..], out);
     results[0]
 }
@@ -226,11 +231,15 @@ impl<M: Target> Compiler<'_, M> {
     /// The signature of a function with these parameters and result. A closure's body takes its
     /// captures (its first parameter) by pointer, whatever their size: so a call through a
     /// borrow works on the closure in place, and a `dyn` borrow's address is its captures'.
+    /// One that can fail (`status`, as [`Compiler::declare`] and [`Compiler::slot_fails`]
+    /// say) returns a status first, 0 or 2, and takes where its error goes last; one that
+    /// cannot has neither.
     pub(super) fn signature(
         &mut self,
         params: &[Ty],
         ret: &Ty,
         closure: bool,
+        status: bool,
     ) -> Result<Signature, String> {
         let ptr = self.module.target_config().pointer_type();
         let mut sig = self.module.make_signature();
@@ -249,7 +258,9 @@ impl<M: Target> Compiler<'_, M> {
                 Pass::Indirect => sig.params.push(AbiParam::new(ptr)),
             }
         }
-        sig.returns.push(AbiParam::new(types::I8));
+        if status {
+            sig.returns.push(AbiParam::new(types::I8));
+        }
         match self.pass(ret)? {
             Pass::Nothing => {}
             Pass::Scalar(t) => sig.returns.push(AbiParam::new(clif(t))),
@@ -259,8 +270,10 @@ impl<M: Target> Compiler<'_, M> {
             // Where the caller wants the result.
             Pass::Indirect => sig.params.push(AbiParam::new(ptr)),
         }
-        // Where an error goes, last (null for a call that cannot fail).
-        sig.params.push(AbiParam::new(ptr));
+        // Where an error goes, last (null for a call whose error has no edge).
+        if status {
+            sig.params.push(AbiParam::new(ptr));
+        }
         Ok(sig)
     }
 

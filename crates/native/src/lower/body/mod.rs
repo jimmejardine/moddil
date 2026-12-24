@@ -128,6 +128,8 @@ struct Lower<'a, 'c, 'db, M: Target> {
     blocks: Vec<Option<ir::Block>>,
     /// Where an error this body raises goes.
     err_ptr: Option<ir::Value>,
+    /// Whether the function returns a status ([`Compiler::returns_status`]).
+    status: bool,
     /// How deep the task's calls were as this frame began, in a body with cleanup code: what
     /// an exception that lands in the frame writes back ([`crate::lower::frames`]).
     depth: Option<ir::Value>,
@@ -164,14 +166,16 @@ impl<M: Target> Compiler<'_, M> {
         };
         let safe_points = self.rt.preempt().is_some() && !bounded;
         let mut ctx = self.module.make_context();
-        ctx.func.signature = self.signature(params, ret, closure)?;
+        let status = self.returns_status(id);
+        ctx.func.signature = self.signature(params, ret, closure, status)?;
         let mut fctx = FunctionBuilderContext::new();
         let b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
         let mut lw = Lower::new(self, &body, targs, b, closure, safe_points);
+        lw.status = status;
         lw.function()?;
         let config = lw.c.module.target_config();
         lw.b.finalize(config);
-        self.define(id, &mut ctx, Returns::Status)?;
+        self.define(id, &mut ctx, Returns::Moddil)?;
         if let (Code::Item(_), Some(lines), Some(code)) =
             (code, &mut self.lines, ctx.compiled_code())
         {
@@ -246,6 +250,7 @@ impl<'a, 'c, 'db, M: Target> Lower<'a, 'c, 'db, M> {
             locs: Vec::new(),
             blocks: Vec::new(),
             err_ptr: None,
+            status: false,
             depth: None,
             landings: Vec::new(),
             point: (0, 0),
@@ -330,7 +335,11 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     }
 
     fn function(&mut self) -> Result<(), String> {
-        let params = entry_block(&mut self.b);
+        let mut params = entry_block(&mut self.b);
+        // Where an error goes, the last parameter of a function that returns a status.
+        if self.status {
+            self.err_ptr = params.pop();
+        }
         // The locals something else may write through a pointer live in memory.
         let borrowed = self.body.address_taken();
         let vectors = self.vector_locals();
@@ -427,9 +436,8 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         // A result returned indirectly is written where the caller says, the last parameter.
         let ret_layout = self.c.layouts.of(&self.body.locals[0].ty)?;
         if pass_of(&ret_layout) == Pass::Indirect {
-            self.locs[0] = Loc::Mem(params[params.len() - 2]);
+            self.locs[0] = Loc::Mem(params[params.len() - 1]);
         }
-        self.err_ptr = params.last().copied();
         if !self.body.cleanups.is_empty() {
             self.depth = Some(self.c.frames.depth(&mut self.c.module, &mut self.b));
         }
@@ -756,7 +764,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 self.write_error(to, v, &ty)?;
                 let site = self.site(Site::Fail(self.file, span));
                 self.rt_call(RtFn::FailAt, &[site]);
-                self.return_status(2)?;
+                self.return_failed()?;
             }
             // Unwinding goes on in the caller.
             Terminator::Resume => self.give_up(moddil_rt::unwind::UNWIND)?,
@@ -784,8 +792,10 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     }
 
     fn ret(&mut self) -> Result<(), String> {
-        let s = self.b.ins().iconst(types::I8, 0);
-        let mut rets = vec![s];
+        let mut rets = Vec::new();
+        if self.status {
+            rets.push(self.b.ins().iconst(types::I8, 0));
+        }
         let ty = self.body.locals[0].ty.clone();
         let pass = self.c.pass(&ty)?;
         let r = self.place(&Place::local(Local(0)))?;

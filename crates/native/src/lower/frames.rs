@@ -7,7 +7,9 @@
 //! - **A call of a Moddil function** counts itself ([`Count`]): the depth plus one, compared
 //!   with the limit before it is stored, and one taken off after the call returns. Where a
 //!   module's handlers are not found through a table (WASM), no return address names the
-//!   call's site, so the call stores it at its depth.
+//!   call's site, so the call stores it at its depth; and the counting is two functions of
+//!   the module's own that each call calls, as it is several times the bytes there that it
+//!   is in native code, and the engine inlines what is worth it.
 //! - **A frame an exception lands in** writes back the depth it began with
 //!   ([`Frames::set_depth`]), which it read as it began ([`Frames::depth`]): the calls of the
 //!   frames left are over, however many there were, and however a code generator laid them
@@ -21,14 +23,14 @@
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, MemFlagsData, types};
-use cranelift_frontend::FunctionBuilder;
-use cranelift_module::{DataId, Module};
+use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
+use cranelift_module::{DataId, FuncId, Linkage, Module};
 use moddil_layout::Data;
 use moddil_rt::frames::{DEPTH, FRAME, LINK, SITES};
 
 use super::abi::stack_slot;
 use super::data;
-use crate::backend::Target;
+use crate::backend::{Returns, Target};
 
 /// How a module's code reaches its task's block.
 #[derive(Clone, Copy)]
@@ -36,17 +38,81 @@ pub(super) struct Frames {
     /// Where there is no pinned register, the word of the module's data that holds the
     /// block's address.
     word: Option<DataId>,
+    /// Where the counting is not inline: the module's functions that count a call
+    /// (`fn(site: i32, tracked: i8) -> i8`, the status of a call too deep or 0) and that take
+    /// it off (`fn()`).
+    counting: Option<(FuncId, FuncId)>,
 }
 
 impl Frames {
-    /// For `module`'s code.
-    pub(super) fn declare<M: Target>(module: &mut M) -> Result<Frames, String> {
-        let word = if M::UNWIND_TABLES {
-            None
-        } else {
-            Some(data::emit(module, &Data::zeroed(8, 8).writable())?)
+    /// For `module`'s code; `too_deep` is the runtime's function for a call too deep.
+    pub(super) fn declare<M: Target>(module: &mut M, too_deep: FuncId) -> Result<Frames, String> {
+        if M::UNWIND_TABLES {
+            return Ok(Frames {
+                word: None,
+                counting: None,
+            });
+        }
+        let mut frames = Frames {
+            word: Some(data::emit(module, &Data::zeroed(8, 8).writable())?),
+            counting: None,
         };
-        Ok(Frames { word })
+        let mut sig = module.make_signature();
+        sig.params.push(ir::AbiParam::new(types::I32));
+        sig.params.push(ir::AbiParam::new(types::I8));
+        sig.returns.push(ir::AbiParam::new(types::I8));
+        let count = frames.define(module, "moddil_count", sig, |frames, module, b| {
+            let params = b
+                .block_params(b.current_block().expect("its entry"))
+                .to_vec();
+            let (site, tracked) = (params[0], params[1]);
+            let counted = frames.count(module, b);
+            let (deep, room) = (b.create_block(), b.create_block());
+            b.ins().brif(counted.too_deep, deep, &[], room, &[]);
+            b.switch_to_block(deep);
+            let f = module.declare_func_in_func(too_deep, b.func);
+            let call = b.ins().call(f, &[site, tracked]);
+            let status = b.inst_results(call)[0];
+            b.ins().return_(&[status]);
+            b.switch_to_block(room);
+            counted.enter(module, b, Some(site));
+            let zero = b.ins().iconst(types::I8, 0);
+            b.ins().return_(&[zero]);
+        })?;
+        let sig = module.make_signature();
+        let uncount = frames.define(module, "moddil_uncount", sig, |frames, module, b| {
+            frames.leave(module, b);
+            b.ins().return_(&[]);
+        })?;
+        frames.counting = Some((count, uncount));
+        Ok(frames)
+    }
+
+    /// Defines a function of `module`'s own, `name`, of signature `sig`.
+    fn define<M: Target>(
+        self,
+        module: &mut M,
+        name: &str,
+        sig: ir::Signature,
+        build: impl FnOnce(Frames, &mut M, &mut FunctionBuilder<'_>),
+    ) -> Result<FuncId, String> {
+        let id = module
+            .declare_function(name, Linkage::Local, &sig)
+            .map_err(|e| e.to_string())?;
+        let mut ctx = module.make_context();
+        ctx.func.signature = sig;
+        let mut fctx = FunctionBuilderContext::new();
+        let mut b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
+        let entry = b.create_block();
+        b.append_block_params_for_function_params(entry);
+        b.switch_to_block(entry);
+        build(self, module, &mut b);
+        b.seal_all_blocks();
+        b.finalize(module.target_config());
+        module
+            .define(id, &mut ctx, Returns::Value)
+            .map_err(|e| format!("Cranelift: {e:?}"))?;
+        Ok(id)
     }
 
     /// Where the block's address is kept, if in memory.
@@ -97,7 +163,7 @@ impl Frames {
     }
 
     /// Reads the depth and compares a call's with the limit.
-    pub(super) fn count<M: Module>(self, module: &mut M, b: &mut FunctionBuilder<'_>) -> Count {
+    fn count<M: Module>(self, module: &mut M, b: &mut FunctionBuilder<'_>) -> Counted {
         let depth = self.depth(module, b);
         let next = b.ins().iadd_imm_s(depth, 1);
         let too_deep = b.ins().icmp_imm_u(
@@ -105,11 +171,62 @@ impl Frames {
             next,
             i64::from(moddil_rt::MAX_DEPTH),
         );
-        Count {
+        Counted {
             frames: self,
             too_deep,
             depth,
         }
+    }
+
+    /// Takes a call that has returned off the count.
+    fn leave<M: Module>(self, module: &mut M, b: &mut FunctionBuilder<'_>) {
+        let flags = MemFlagsData::trusted();
+        let at = self.block(module, b);
+        let depth = b.ins().load(types::I32, flags, at, DEPTH);
+        let before = b.ins().iadd_imm_s(depth, -1);
+        b.ins().store(flags, before, at, DEPTH);
+    }
+
+    /// Begins counting a call of a Moddil function at site `site` (in tracked code, if
+    /// `tracked`). The code goes on where the call is one frame too deep, so not to be made
+    /// and not counted, with the status of the trap recorded for it, which the runtime's
+    /// function gave (`too_deep` calls it, where the counting is inline); once that path is
+    /// ended, [`Counting::made`] goes on where the call is made.
+    pub(super) fn call<M: Target>(
+        self,
+        module: &mut M,
+        b: &mut FunctionBuilder<'_>,
+        site: u32,
+        tracked: bool,
+        too_deep: impl FnOnce(&mut M, &mut FunctionBuilder<'_>, &[ir::Value]) -> ir::Value,
+    ) -> (Counting, ir::Value) {
+        let made = b.create_block();
+        let refused = b.create_block();
+        b.set_cold_block(refused);
+        let at = b.ins().iconst(types::I32, i64::from(site));
+        let tracked = b.ins().iconst(types::I8, i64::from(tracked));
+        let (counted, status) = match self.counting {
+            Some((count, _)) => {
+                let f = module.declare_func_in_func(count, b.func);
+                let call = b.ins().call(f, &[at, tracked]);
+                let status = b.inst_results(call)[0];
+                b.ins().brif(status, refused, &[], made, &[]);
+                b.switch_to_block(refused);
+                (None, status)
+            }
+            None => {
+                let counted = self.count(module, b);
+                b.ins().brif(counted.too_deep, refused, &[], made, &[]);
+                b.switch_to_block(refused);
+                (Some(counted), too_deep(module, b, &[at, tracked]))
+            }
+        };
+        let counting = Counting {
+            frames: self,
+            made,
+            counted,
+        };
+        (counting, status)
     }
 
     /// Begins a shim: `frames` is the runtime's function that gives the running task's block.
@@ -155,21 +272,26 @@ impl Frames {
     }
 }
 
-/// A call of a Moddil function, counted.
-pub(super) struct Count {
+/// The depth read, and a call's compared with the limit.
+struct Counted {
     frames: Frames,
-    /// Whether it is one frame too deep: the call is not made, and nothing is counted.
-    pub(super) too_deep: ir::Value,
+    /// Whether the call is one frame too deep.
+    too_deep: ir::Value,
     depth: ir::Value,
 }
 
-impl Count {
-    /// Counts the call, about to be made at site `site`.
-    pub(super) fn enter<M: Target>(&self, module: &mut M, b: &mut FunctionBuilder<'_>, site: u32) {
+impl Counted {
+    /// Counts the call; with its `site` where the sites are kept in the block, at its depth.
+    fn enter<M: Module>(
+        &self,
+        module: &mut M,
+        b: &mut FunctionBuilder<'_>,
+        site: Option<ir::Value>,
+    ) {
         let flags = MemFlagsData::trusted();
         let ptr = module.target_config().pointer_type();
         let at = self.frames.block(module, b);
-        if !M::UNWIND_TABLES {
+        if let Some(site) = site {
             let k = if ptr == types::I32 {
                 self.depth
             } else {
@@ -177,20 +299,50 @@ impl Count {
             };
             let off = b.ins().ishl_imm_u(k, 2);
             let to = b.ins().iadd(at, off);
-            let site = b.ins().iconst(types::I32, i64::from(site));
             b.ins().store(flags, site, to, SITES);
         }
         let next = b.ins().iadd_imm_s(self.depth, 1);
         b.ins().store(flags, next, at, DEPTH);
     }
+}
 
+/// A call of a Moddil function being counted ([`Frames::call`]), the path of one too deep
+/// under way.
+pub(super) struct Counting {
+    frames: Frames,
+    made: ir::Block,
+    /// Where the counting is inline: what was read.
+    counted: Option<Counted>,
+}
+
+impl Counting {
+    /// Goes on where the call is made, counted.
+    pub(super) fn made<M: Module>(self, module: &mut M, b: &mut FunctionBuilder<'_>) -> Count {
+        b.switch_to_block(self.made);
+        if let Some(counted) = self.counted {
+            counted.enter(module, b, None);
+        }
+        Count {
+            frames: self.frames,
+        }
+    }
+}
+
+/// A call of a Moddil function, counted ([`Counting::made`]).
+pub(super) struct Count {
+    frames: Frames,
+}
+
+impl Count {
     /// The call has returned.
     pub(super) fn leave<M: Module>(self, module: &mut M, b: &mut FunctionBuilder<'_>) {
-        let flags = MemFlagsData::trusted();
-        let at = self.frames.block(module, b);
-        let depth = b.ins().load(types::I32, flags, at, DEPTH);
-        let before = b.ins().iadd_imm_s(depth, -1);
-        b.ins().store(flags, before, at, DEPTH);
+        match self.frames.counting {
+            Some((_, uncount)) => {
+                let f = module.declare_func_in_func(uncount, b.func);
+                b.ins().call(f, &[]);
+            }
+            None => self.frames.leave(module, b),
+        }
     }
 }
 

@@ -1,0 +1,105 @@
+// covers: type.dyn.1, err.set.1, expr.anon-impl.2
+
+struct Bad {
+    n: int,
+}
+
+trait Reads {
+    fn read(&self, n: int) -> int with fail(Bad);
+    fn twice(&self, n: int) -> int with fail(Bad) {
+        self.read(n)? * 2
+    }
+}
+
+struct Sure {}
+
+struct Even {}
+
+// Declared to fail by the trait alone: it never does.
+impl Reads for Sure {
+    #[track_caller]
+    fn read(&self, n: int) -> int {
+        assert(n < 100);
+        n + 1
+    }
+}
+
+impl Reads for Even {
+    fn read(&self, n: int) -> int with fail(Bad) {
+        if n % 2 == 1 {
+            fail(Bad { n: n });
+        }
+        n
+    }
+}
+
+fn through(r: &dyn Reads, n: int) -> int {
+    match try { r.twice(n)? } {
+        Ok(v)  => v,
+        Err(e) => -e.n,
+    }
+}
+
+fn once(r: &dyn Reads, n: int) -> int {
+    match try { r.read(n)? } {  //~ trap
+        Ok(v)  => v,
+        Err(e) => -e.n,
+    }
+}
+
+test "a method that never fails, where its trait's can" {
+    let sure = Sure {};
+    let even = Even {};
+    sure.read(1) ?! "it never fails"  // => 2
+    ;
+    through(&sure, 1)  // => 4
+    ;
+    through(&even, 2)  // => 4
+    ;
+    through(&even, 3)  // => -3
+    ;
+    once(&sure, 1)  // => 2
+    ;
+    once(&even, 3)  // => -3
+}
+
+test "its trap, through a `dyn` value, is reported where it was called" {
+    let sure = Sure {};
+    once(&sure, 100);
+}
+
+trait Plain {
+    fn get(&self, n: int) -> int;
+}
+
+fn plain(r: &dyn Plain, n: int) -> int {
+    r.get(n)
+}
+
+test "an anonymous impl's methods through a vtable, failing or not" {
+    let sure = impl Reads {
+        fn read(&self, n: int) -> int {
+            n + 1
+        }
+    };
+    let odd = impl Reads {
+        fn read(&self, n: int) -> int with fail(Bad) {
+            if n % 2 == 1 {
+                fail(Bad { n: n });
+            }
+            n
+        }
+    };
+    let p = impl Plain {
+        fn get(&self, n: int) -> int {
+            n * 3
+        }
+    };
+    once(&sure, 1)  // => 2
+    ;
+    once(&odd, 2)  // => 2
+    ;
+    once(&odd, 3)  // => -3
+    ;
+    plain(&p, 2)  // => 6
+}

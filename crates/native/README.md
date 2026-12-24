@@ -38,7 +38,9 @@ so both are the same code.
   where; a trap that ends the run throws one no Moddil code handles, and unwinding (a cancelled
   task, or a trap an isolated scope takes) runs each frame's cleanup, a `try_call`'s handler,
   then throws on. A call at a point without cleanup is a plain call, and one that returns
-  checks its status only for an error. The shims the host and the runtime call catch any
+  checks its status only for an error, where the function returns one: only a function that
+  can fail does (`Compiler::returns_status`; a call through a vtable goes by the trait's
+  declaration, `Compiler::slot_fails`), and takes where its error goes. The shims the host and the runtime call catch any
   exception and return its status, so a trap in a test never takes the process down. Each
   module's table of handlers is registered as the JIT finishes it, or written into the object
   as `moddil_unwind_table`. WASM's module, built through [`backend`](src/backend.rs), writes no
@@ -54,7 +56,9 @@ so both are the same code.
   `RtFn::leaf`) or of C's stores the frame pointer first, where a trap's walk of the frames
   begins; the table lists each counted call's return address with its site, known by the
   source location the call's instruction alone has. A call is a safe point, as a loop's
-  back-edge is.
+  back-edge is. A module that is translated (WASM) has no such register: its code finds the
+  block through a word of its data, a call stores its site in the block, and the counting
+  is two functions of the module's own, for its size.
 - **The target** is a description, `moddil_layout::TargetSpec`
   ([`src/lower/compile.rs`](src/lower/compile.rs), `isa`): Cranelift's ISA is looked up by its
   triple and given its processor. An object (`build_object`'s `Build::target`,

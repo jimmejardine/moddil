@@ -15,9 +15,9 @@ use crate::show::{Memory, Show};
 /// What a function the lowering defines returns first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Returns {
-    /// A status, before its result's values: 0, or that it failed (a trap and unwinding are
-    /// thrown, as exceptions). Each function of Moddil code does.
-    Status,
+    /// What a function of Moddil code does: its result's values, after a status (0, or 2:
+    /// it failed) if it is one that can fail. A trap and unwinding are thrown, as exceptions.
+    Moddil,
     /// A status, before its result's values, from a function the host or the runtime calls for
     /// one of Moddil code (an entry's trampoline, a task's code, drop glue): 0, or that it
     /// trapped, failed or unwinds, as it catches any exception from the code it calls.
