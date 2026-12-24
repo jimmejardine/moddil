@@ -267,7 +267,7 @@ fn drop_glue_is_a_body() {
                 assert!(symbol.starts_with("_M$drop."), "`{symbol}`");
                 mono.code(code).expect("no errors")
             }
-            Code::Rebias(_) => continue,
+            Code::Rebias(_) | Code::AnonThunk(..) => continue,
             Code::Item(i) => match i.item {
                 Item::Fn(f)
                     if items.fns[f as usize].name == "drop"
@@ -376,6 +376,33 @@ fn what_a_runner_calls_itself_is_reached() {
     );
     // No allocator is installed: a `Buf`'s storage is the runtime's.
     assert!(!names.iter().any(|n| n.starts_with("_Mprelude.__heap_")));
+}
+
+/// An anonymous impl's method as a vtable calls it is a body: the method's call with the
+/// arguments it was given, which raises the method's error again.
+#[test]
+fn an_anonymous_impls_method_through_a_vtable_is_a_body() {
+    let db = Database::default();
+    let text = "struct Odd;\n\
+         trait Halve { fn halve(&self, n: int) -> int with fail(Odd); }\n\
+         fn half(h: &dyn Halve, n: int) -> int with fail(Odd) { h.halve(n)? }\n\
+         fn main() {\n\
+         let by = 2;\n\
+         let h = impl Halve {\n\
+         fn halve(&self, n: int) -> int with fail(Odd) { if n % by != 0 { fail(Odd) } n / by }\n\
+         };\n\
+         let r = try { half(&h, 8)? };\n\
+         }";
+    let program = checked(&db, text);
+    let mono = Mono::new(&db, program, moddil_syntax::target::Target::host());
+    let reached = collect(&mono, &roots(&db, program), 10_000).expect("few instances");
+    let (thunk, symbol) = reached
+        .instances
+        .iter()
+        .find(|(code, _)| matches!(code, Code::AnonThunk(..)))
+        .expect("the vtable's thunk is reached");
+    assert!(symbol.starts_with("_M$thunk0."), "`{symbol}`");
+    insta::assert_snapshot!(format!("{:?}", mono.code(thunk).expect("no errors")));
 }
 
 #[test]
@@ -1042,7 +1069,7 @@ fn the_instances_a_program_reaches_have_an_order_and_names_of_their_own() {
             .iter()
             .filter_map(|(code, symbol)| match code {
                 Code::Drop(ty) => Some((ty.to_string(), symbol.to_string())),
-                Code::Item(_) | Code::Rebias(_) => None,
+                Code::Item(_) | Code::Rebias(_) | Code::AnonThunk(..) => None,
             })
             .collect();
         (shown, glue)

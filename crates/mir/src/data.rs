@@ -13,12 +13,9 @@ use crate::instance::{Code, Mono, Slot};
 /// What a word of a datum is the address of.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum DataRef {
-    /// A function with a body: an instance, or a type's glue.
+    /// A function with a body: an instance, a type's glue, or the thunk a vtable calls an
+    /// anonymous impl's method through ([`Slot::AnonMethod`], [`Code::AnonThunk`]).
     Code(Code),
-    /// The thunk a vtable calls method `k` of an anonymous impl's type through
-    /// ([`Slot::AnonMethod`]): given `self` and the method's other arguments, it calls the
-    /// method's closure with its captures and the arguments as a tuple. A back end writes it.
-    AnonThunk(Ty, usize),
     /// The vtable of a type for a trait.
     Vtable(Ty, TraitRef),
 }
@@ -57,7 +54,7 @@ impl Mono<'_> {
                 Slot::Method(instance) | Slot::Closure(instance) => {
                     DataRef::Code(Code::Item(instance))
                 }
-                Slot::AnonMethod(j, _) => DataRef::AnonThunk(ty.clone(), j),
+                Slot::AnonMethod(j, _) => DataRef::Code(Code::AnonThunk(ty.clone(), j)),
             };
             data.point(at(vtable::method(k)), of);
         }

@@ -202,6 +202,12 @@ part. What that call runs, and what a back end runs on the value itself, is
 type that can own one, nothing otherwise. It calls no destructor, frees nothing, and does
 not look into what an `Rc` shares, a `dyn` value or a borrow.
 
+**An anonymous impl's method as a vtable calls it** (`Mono::code(&Code::AnonThunk(ty, k))`;
+`expr.anon-impl.2`) is a body too: given `self` by borrow and the method's other arguments,
+as any method through a `dyn` value is, it calls the method for the type (`Call::AnonMethod`:
+its closure, given the impl's value as its captures and the arguments as a tuple) and raises
+its error again.
+
 ## What it makes explicit
 
 - **Ownership:** moves, drops, linear consumption and second-class borrows are checked here.
@@ -248,8 +254,9 @@ not look into what an `Rc` shares, a `dyn` value or a borrow.
   `to` in a kernel).
 - **Instances** ([`src/instance.rs`](src/instance.rs)): `Mono` is a program for one target as
   its instances see it. A `Code` is a function a back end compiles: an `Instance` (a
-  function, test or closure with its type arguments), a type's drop glue (`Code::Drop`) or
-  its rebias glue (`Code::Rebias`), and `code(code)` is its body, built the first time it is
+  function, test or closure with its type arguments), a type's drop glue (`Code::Drop`), its
+  rebias glue (`Code::Rebias`) or an anonymous impl's method as a vtable calls it
+  (`Code::AnonThunk`), and `code(code)` is its body, built the first time it is
   asked for and kept ([Instances](#instances)). `concrete(ty, targs)` is a type in an instance (its parameters
   replaced, its associated types worked out, an opaque type shown), and `call(callee, targs)`
   is what a call runs there, resolved once: a `Call` is a function's body (`Direct`), an
@@ -258,7 +265,7 @@ not look into what an `Rc` shares, a `dyn` value or a borrow.
   method of what a borrow points to, or the built-in copy. `slots(ty, trait)` is a vtable's
   methods, `vtable(ty, trait, …)` the vtable itself and `error_vtables(set, …)` an error set's
   table of `Error` vtables, each as bytes and the addresses in them (`moddil-layout`'s `Data`,
-  of `DataRef`s: a `Code`, an anonymous impl's method thunk, another vtable), for a back end
+  of `DataRef`s: a `Code` or another vtable), for a back end
   to write out ([`src/data.rs`](src/data.rs)), `destructor(ty)` a type's own destructor and `constant(callee, targs)` the const
   item a use reads. Every runner asks these, and none selects an impl itself.
 - **The instances a program reaches** ([`src/collect.rs`](src/collect.rs)):
@@ -267,12 +274,15 @@ not look into what an `Rc` shares, a `dyn` value or a borrow.
   resolves them, the closures it makes, the consts and `const` blocks it reads, the functions
   whose address it takes, the vtable of each type it makes a `dyn` value of (and the
   supertraits'), the `Error` vtable of each error it raises, and the drop glue of what it
-  drops, whose body it walks like any other (the destructor it calls, the parts it drops).
+  drops, whose body it walks like any other (the destructor it calls, the parts it drops);
+  and what a runner does for a form no call names: the prelude's functions it calls itself
+  (`Helper`), the claim or rebias glue of what a task is moved, and the drops the runtime is
+  handed (a task's result and error, a suppressed error, an entry point's result).
   It gives the code in the order first reached (breadth first, a body's in the body's
   order) and the C functions. `Instances` is that set of `Code`: each has an index and a
   symbol name (`symbol`: `_M`, the mod, the module's path, the type and trait, the name, the
-  type arguments, and a hash of what those letters do not say; `_M$drop.` or `_M$rebias.`
-  and the type for glue), which depends on the function alone and which no other in the set has.
+  type arguments, and a hash of what those letters do not say; `_M$drop.`, `_M$rebias.` or
+  `_M$thunk` and the method's number, and the type, for what is made for a type), which depends on the function alone and which no other in the set has.
   The interpreter's check of generic code's literals (`refine.generic.1`) reads the list;
   `reached_c` and `reaches_c` (`ffi.native.1`, `ffi.c.1`) read the C functions, so C counts
   as reached by the types a program uses, not by every impl of a trait it calls; Cranelift's

@@ -23,6 +23,9 @@
 //! with a borrow of the part, which is `__rc_claim` for an `Rc` and the part's own rebias
 //! glue otherwise ([`Mono::rebias`]). It calls no destructor, frees no storage, and does not
 //! look into what an `Rc` shares or a `dyn` value holds.
+//!
+//! An anonymous impl's method as a vtable calls it ([`anon_thunk`], `expr.anon-impl.2`) is a
+//! body here too: the method's call, with the arguments it was given.
 
 use std::sync::Arc;
 
@@ -58,6 +61,70 @@ pub(crate) fn rebias_glue(mono: &Mono<'_>, ty: &Ty) -> Body {
         .prelude_fn(crate::intrinsic::MemOp::Rebias.name());
     g.parts(&Place::local(ARG).deref(), ty);
     g.finish()
+}
+
+/// What a vtable calls method `k` of anonymous impl type `anon` through
+/// ([`crate::Code::AnonThunk`]): a body of `self`, by borrow as the trait's method takes it,
+/// and the method's other arguments, which calls the trait's method for the type with them
+/// ([`crate::Call::AnonMethod`]: its closure, given the impl's value and the arguments as a
+/// tuple) and gives its result, or fails with its error. `None` if the program has errors.
+pub(crate) fn anon_thunk(mono: &Mono<'_>, anon: &Ty, k: usize) -> Option<Body> {
+    let Ty::Anon(a) = anon else { return None };
+    let (method, Ty::Closure(c)) = a.methods.get(k)? else {
+        return None;
+    };
+    // The closure's body takes its captures, then the arguments' tuple.
+    let closure = mono.code(&crate::Code::Item(crate::Instance::closure(c)))?;
+    let elems: Vec<Ty> = match &closure.locals.get(2)?.ty {
+        Ty::Tuple(ts) => ts.to_vec(),
+        Ty::Unit => Vec::new(),
+        t => vec![t.clone()],
+    };
+    let ret = closure.locals[0].ty.clone();
+    let sig = &mono.items().fns[*method as usize];
+    let mutable = sig.self_kind == Some(moddil_sema::SelfKind::RefMut);
+    let name = format!("`{}` of `{anon}` through its vtable", sig.name);
+    let mut body = Body::new(name, Src::Prelude, false, ret, 1 + elems.len());
+    body.locals
+        .push(LocalDecl::temp(Ty::reference(mutable, anon.clone())));
+    body.locals.extend(elems.into_iter().map(LocalDecl::temp));
+    let mut g = Glue {
+        mono,
+        body,
+        cur: 0,
+        rebias: None,
+    };
+    g.block();
+    let mut targs = vec![anon.clone()];
+    targs.extend(a.trait_ref.args.iter().cloned());
+    let callee = Callee::Trait {
+        func: *method,
+        args: targs,
+    };
+    let args = (1..=g.body.arg_count)
+        .map(|i| Operand::Move(Place::local(Local(i as u32))))
+        .collect();
+    // Its error, if it can fail, is raised again as it is.
+    let fails = mono.fails(&callee);
+    let on_error = (fails != Ty::Never).then(|| {
+        let error = g.temp(fails.clone());
+        let failed = g.block();
+        g.body.blocks[failed.index()].terminator =
+            Terminator::Fail(Operand::Move(Place::local(error)));
+        (Place::local(error), failed)
+    });
+    g.goes_on(|target| Terminator::Call {
+        callee,
+        name: sig.name.clone(),
+        args,
+        dest: Place::local(Local::RETURN),
+        target,
+        on_error,
+        range: TextRange::default(),
+    });
+    let mut body = g.finish();
+    body.fails = body.raised(mono.items());
+    Some(body)
 }
 
 /// The glue's argument: the borrow of the value.

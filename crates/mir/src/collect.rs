@@ -87,7 +87,7 @@ impl Instances {
     pub fn items(&self) -> impl Iterator<Item = (&Instance, &str)> {
         self.iter().filter_map(|(code, name)| match code {
             Code::Item(i) => Some((i, name)),
-            Code::Drop(_) | Code::Rebias(_) => None,
+            Code::Drop(_) | Code::Rebias(_) | Code::AnonThunk(..) => None,
         })
     }
 }
@@ -104,6 +104,7 @@ pub fn symbol(items: &ItemTree, code: &Code) -> String {
         Code::Item(instance) => instance,
         Code::Drop(ty) => return of_type("drop", ty),
         Code::Rebias(ty) => return of_type("rebias", ty),
+        Code::AnonThunk(ty, k) => return of_type(&format!("thunk{k}"), ty),
     };
     let mut out = String::from("_M");
     let mut exact = String::new();
@@ -280,7 +281,7 @@ pub fn collect(mono: &Mono<'_>, roots: &[Instance], cap: usize) -> Option<Reache
                 }
             }
             // Its glue's body, like any other: the destructor it calls, the parts it drops.
-            glue @ (Code::Drop(_) | Code::Rebias(_)) => {
+            glue @ (Code::Drop(_) | Code::Rebias(_) | Code::AnonThunk(..)) => {
                 if let Some(body) = mono.code(&glue) {
                     c.body(&body, &[]);
                 }
@@ -556,7 +557,13 @@ impl Collector<'_, '_> {
         }
         for slot in self.mono.slots(ty, tr) {
             match slot {
-                Slot::Method(i) | Slot::Closure(i) | Slot::AnonMethod(_, i) => self.instance(&i),
+                Slot::Method(i) | Slot::Closure(i) => self.instance(&i),
+                // The method's closure, and the thunk the vtable calls it through.
+                Slot::AnonMethod(k, i) => {
+                    self.instance(&i);
+                    let thunk = Code::AnonThunk(ty.clone(), k);
+                    self.out.instances.reach(self.mono.items(), &thunk);
+                }
                 Slot::None => {}
             }
         }

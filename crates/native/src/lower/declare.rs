@@ -50,19 +50,24 @@ impl<'db, M: Target> Compiler<'db, M> {
     /// Instance `inst`'s function, with its parameters' and result's types: declared (and
     /// queued to be compiled) the first time it is named.
     pub(super) fn declare(&mut self, inst: &Instance) -> Result<(FuncId, Vec<Ty>, Ty), String> {
-        let code = Code::Item(inst.clone());
-        if let Some(i) = self.instances.index_of(&code) {
+        self.declare_body(&Code::Item(inst.clone()))
+    }
+
+    /// `code`'s function, with the parameters' and the result's types its body has: declared
+    /// (and queued to be compiled) the first time it is named.
+    pub(super) fn declare_body(&mut self, code: &Code) -> Result<(FuncId, Vec<Ty>, Ty), String> {
+        if let Some(i) = self.instances.index_of(code) {
             return Ok(self.fns[i].clone());
         }
-        let closure = matches!(inst.item, Item::Closure(..));
-        // The instance's own body, which is kept for when it is compiled.
-        let body = self.mono.code(&code).ok_or("a program with errors")?;
+        let closure = matches!(code, Code::Item(inst) if matches!(inst.item, Item::Closure(..)));
+        // Its own body, which is kept for when it is compiled.
+        let body = self.mono.code(code).ok_or("a program with errors")?;
         let params: Vec<Ty> = body.locals[1..=body.arg_count]
             .iter()
             .map(|l| l.ty.clone())
             .collect();
         let ret = body.locals[0].ty.clone();
-        let id = self.declare_code(&code, &params, &ret, closure)?;
+        let id = self.declare_code(code, &params, &ret, closure)?;
         Ok((id, params, ret))
     }
 

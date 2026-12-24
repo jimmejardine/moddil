@@ -190,8 +190,9 @@ second lowering would still work out for itself:
   error type's, where nothing keeps the error), the allocator's helpers where no `Buf` is
   made, the drop and rebias glue of every type argument of a runtime operation. The GPU
   backend keeps its own walk, whose key has a slice's capacity;
-- vtable thunks (an anonymous impl's method, `DataRef::AnonThunk`), task trampolines, C
-  wrappers and `c_drop` wrappers, written in Cranelift IR by hand and unnamed: a `Code` each;
+- task trampolines, C wrappers and `c_drop` wrappers, written in Cranelift IR by hand and
+  unnamed: a `Code` each, whose body says it is called in the platform's C convention, with
+  its result and its error written where it is told;
 - frozen consts, static slots, the site tables and the unwind table, which are `Data` but
   built in `crates/native`;
 - whether a body can trap, suspend or unwind (`Body::can_fail` and `address_taken` are

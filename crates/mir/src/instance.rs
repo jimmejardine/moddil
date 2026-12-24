@@ -6,7 +6,8 @@
 //! by its name itself.
 //!
 //! [`Code`] is a function a back end compiles: an instance, or one the compiler makes for a
-//! type (its drop glue), whose body [`Mono::code`] gives like any other.
+//! type (its drop glue, an anonymous impl's method as a vtable calls it), whose body
+//! [`Mono::code`] gives like any other.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -58,6 +59,12 @@ pub enum Code {
     /// value a task was moved, it hands the task the bias of each `Rc` the value owns
     /// (`rc.task.2`; [`Mono::code`]).
     Rebias(Ty),
+    /// What a vtable calls method `k` of an anonymous impl's type through
+    /// ([`Slot::AnonMethod`], `expr.anon-impl.2`): given `self` by borrow and the method's
+    /// other arguments, as any method through a `dyn` value is, it calls the method, whose
+    /// body is a closure taking the impl's value as its captures and the arguments as a tuple
+    /// ([`Call::AnonMethod`]).
+    AnonThunk(Ty, usize),
 }
 
 /// What hands the running task the bias of the `Rc`s a value of some type owns (`rc.task.2`),
@@ -249,6 +256,7 @@ impl<'db> Mono<'db> {
             Code::Item(instance) => self.instance(instance),
             Code::Drop(ty) => Some(crate::glue::drop_glue(self, ty)),
             Code::Rebias(ty) => Some(crate::glue::rebias_glue(self, ty)),
+            Code::AnonThunk(ty, k) => crate::glue::anon_thunk(self, ty, *k),
         };
         if let Some(body) = &body {
             crate::validate::debug_validate(self.db, self.program, body, crate::Phase::Instance);

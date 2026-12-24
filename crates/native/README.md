@@ -18,9 +18,10 @@ so both are the same code.
   (`Body::address_taken`), and a `select`'s arms are the terminator's. Each is declared under its symbol name (`moddil-mir`'s
   `Instances`: `_M`, the mod, the module, the item and the type arguments), local to the
   module, so an object file's symbols, a profile and a linker's map name the program's
-  functions. A type's drop glue and rebias glue are declared the same way, under `_M$drop.`
-  or `_M$rebias.` and the type. Vtable thunks, trampolines and C-ABI wrappers have no name
-  yet.
+  functions. A type's drop glue and rebias glue, and an anonymous impl's method as a vtable
+  calls it, are bodies declared the same way, under `_M$drop.`, `_M$rebias.` or `_M$thunk` and
+  the type. Trampolines and C-ABI wrappers have no name yet. A debug build checks that each
+  function declared is one `moddil_mir::collect` reaches from the entry points.
 - **Drops** are the MIR's: an instance's body has its drops elaborated for
   the instance's own types, so a `Drop` is a call of the type's drop glue where the MIR says
   the place holds a value, and a drop flag is a local like any other. The lowering keeps no
