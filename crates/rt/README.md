@@ -18,7 +18,10 @@ the host takes it once a run ends.
   default executor, with the connections, in which a worker with no task waits, so that bytes
   arriving for a task asleep wake the worker that runs it, and no other thread. A worker with
   tasks looks at its reactor every 61 of them and once a slice, and the run's reactor takes a
-  turn of one left for 10 ms. A task
+  turn of one left for 10 ms. On Linux a worker's reactor is an `io_uring`, where the kernel
+  has one: what the worker's tasks write, and the connections it is to receive for, go to the
+  kernel in one call when it next looks at its reactor, and a thread with no reactor hands
+  over what it wrote at once (`MODDIL_NET_IO=epoll` in the environment: no `io_uring`). A task
   that has run its 10 ms slice gives its turn
   to a ready one there: a thread sets the safe-point word for the last 200 µs of each slice. What differs between targets is the baton
   ([`src/baton.rs`](src/baton.rs)):

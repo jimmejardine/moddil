@@ -13,10 +13,14 @@
 //!   ([`crate::sleepers`]); what its sockets bring, it delivers itself, and the task that makes
 //!   ready is queued on its own queue and wakes no other worker: bytes arriving for a task
 //!   asleep cost no switch between threads. A worker that has tasks looks at its reactor every
-//!   so many of them, and a task that runs on without suspending once a slice.
-//! - **The run's reactor watches the workers'**: one that has connections, no thread waiting
-//!   in it and no turn for [`STALE`] (its worker is in a call that does not return, or runs
-//!   tasks of another executor's) has a turn taken by the run's thread.
+//!   so many of them, and a task that runs on without suspending once a slice. Where the
+//!   reactors wait for completions (`io_uring`), what a worker's tasks write is handed to the
+//!   kernel when the worker looks at its reactor, all of it in one call; a thread that has no
+//!   reactor hands over what it wrote at once.
+//! - **The run's reactor watches the workers'**, every [`STALE`] while they have connections:
+//!   one with no thread waiting in it and no turn for that long (its worker is in a call that
+//!   does not return, or runs tasks of another executor's) has a turn taken by the run's
+//!   thread, and what a worker left to be handed to the kernel is.
 //!
 //! Under the deterministic runtime a task that has nothing to run waits in the OS's wait
 //! itself, as before.
@@ -89,6 +93,8 @@ pub(crate) fn idle(c: &Arc<Ctx>, net: &Net, k: usize) -> crate::executors::Idle 
         let (c, net) = (c.clone(), net.clone());
         Box::new(move || {
             let mut own = false;
+            // What its tasks left for the kernel on other reactors; its own's goes with the wait.
+            net.submit_but(k);
             net.turn(k, None, |events| {
                 if events.is_empty() {
                     return;
@@ -104,11 +110,16 @@ pub(crate) fn idle(c: &Arc<Ctx>, net: &Net, k: usize) -> crate::executors::Idle 
     let look = {
         let (c, net) = (c.clone(), net.clone());
         Box::new(move || {
-            net.try_turn(k, |events| {
+            net.submit_but(k);
+            let turned = net.try_turn(k, |events| {
                 if !events.is_empty() {
                     deliver(&c, events);
                 }
             });
+            // Another thread has its turn: what is this reactor's is not left to that.
+            if !turned {
+                net.submit();
+            }
         })
     };
     crate::executors::Idle {
@@ -137,8 +148,10 @@ impl Reactor {
             .name("moddil-reactor".to_string())
             .spawn(move || {
                 crate::run::adopt(&c);
-                // A worker's reactor that no thread waits in is looked at again soon.
-                let unwatched = |n: &Net| (1..n.reactors()).any(|k| n.stale(k, Duration::ZERO));
+                // While the workers' reactors have connections they are looked at every so
+                // often: for one whose worker has stopped looking (a call that does not return),
+                // and for what a worker left to be handed to the kernel.
+                let watching = |n: &Net| (1..n.reactors()).any(|k| n.busy(k));
                 serve(
                     &done,
                     || {
@@ -146,7 +159,7 @@ impl Reactor {
                         // compared with what is stored here.
                         let s = c.lock();
                         let mut wait = s.sched.until_timer();
-                        if unwatched(&n) {
+                        if watching(&n) {
                             wait = Some(wait.map_or(STALE, |w| w.min(STALE)));
                         }
                         let now = i64::try_from(began.elapsed().as_nanos()).unwrap_or(i64::MAX);
@@ -160,6 +173,7 @@ impl Reactor {
                     },
                     |wait| n.turn(0, wait, |events| deliver(&c, events)),
                     || {
+                        n.submit();
                         for k in 1..n.reactors() {
                             if n.stale(k, STALE) {
                                 n.try_turn(k, |events| deliver(&c, events));

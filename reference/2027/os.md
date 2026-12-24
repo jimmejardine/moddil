@@ -31,6 +31,12 @@ on every runtime.
 it is a megabyte the connection is left unread, so the OS's buffers fill and TCP slows the peer,
 and it is read again once the program has taken all but half of that.
 
+Under the parallel runtime on Linux the connections of the default executor's workers are read
+and written through `io_uring`, where the kernel has it (5.11 or later, and does not refuse it,
+as a container's seccomp filter may): what a worker's tasks write goes to the kernel in one call
+when the worker has no task left to run, and after 61 tasks, or 10 ms, at the latest.
+`MODDIL_NET_IO=epoll` in the environment has no `io_uring` used for them.
+
 **os.clock.1** `wall_clock()` is the system's real time, which the system can set back, so two
 readings need not be in order; the root capability `Clock` reads it (`unix_nanos()`, and `now()`
 as a `time::Timestamp`). It is not a task's time (**task.timer.1**), which timers measure.

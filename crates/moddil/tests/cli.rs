@@ -434,7 +434,15 @@ fn a_task_writing_faster_than_its_peer_reads_waits_everywhere() {
     use std::io::{BufRead, Read};
     runtime::ensure();
     let project = repo().join("conformance/2027/main/unsent");
-    for how in [&["run"][..], &["run", "--interp"], &["run", "--wasm"]] {
+    for how in [
+        &["run"][..],
+        &["run", "--runtime", "parallel"],
+        &["run", "--interp"],
+        &["run", "--wasm"],
+    ] {
+        if how.contains(&"--wasm") && node_with_jspi().is_none() {
+            continue;
+        }
         let port = free_port();
         let mut child = Command::new(env!("CARGO_BIN_EXE_moddil"))
             .args(how)
@@ -499,18 +507,29 @@ impl Drop for Stopped {
 
 /// A connection the program takes nothing from is left unread once it holds its bound
 /// (`os.net.2`), so its peer finds no room to write: the program takes nothing from its first
-/// connection until its second says to, and the peer, writing 8 MiB, is stopped before it has
+/// connection until its second says to, and the peer, writing 32 MiB, is stopped before it has
 /// written half. Told to, the program takes it all; the MIR interpreter, which takes a
-/// megabyte in some twenty seconds, 64 KiB of it.
+/// megabyte in some twenty seconds, 64 KiB of it. Under the parallel runtime the connection is
+/// a worker's reactor's: on Linux, an `io_uring`'s.
 #[test]
 fn a_peer_writing_faster_than_a_program_reads_is_slowed_everywhere() {
     use std::io::{ErrorKind, Write};
     use std::time::{Duration, Instant};
     runtime::ensure();
     let project = repo().join("conformance/2027/main/unread");
-    const ALL: usize = 8 << 20;
+    // More than twice what Linux keeps for a connection nothing is taken from: some 5 MiB, in
+    // the two sockets' buffers and the program's megabyte.
+    const ALL: usize = 32 << 20;
     let chunk = vec![7u8; 1 << 16];
-    for how in [&["run"][..], &["run", "--interp"], &["run", "--wasm"]] {
+    for how in [
+        &["run"][..],
+        &["run", "--runtime", "parallel"],
+        &["run", "--interp"],
+        &["run", "--wasm"],
+    ] {
+        if how.contains(&"--wasm") && node_with_jspi().is_none() {
+            continue;
+        }
         let port = free_port();
         let all = how.len() == 1 || how[1] != "--interp";
         let kib = if all { ALL >> 10 } else { 64 };

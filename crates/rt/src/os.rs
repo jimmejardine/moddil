@@ -88,11 +88,39 @@ mod native {
         }
 
         pub(crate) fn take(&self, conn: usize, out: &mut [u8]) -> usize {
-            self.0.take(conn, out)
+            let n = self.0.take(conn, out);
+            self.did();
+            n
         }
 
         pub(crate) fn write(&self, conn: usize, bytes: &[u8]) -> bool {
-            self.0.write(conn, bytes).is_ok()
+            let sent = self.0.write(conn, bytes).is_ok();
+            self.did();
+            sent
+        }
+
+        /// After what may have left the kernel something to be handed (`io_uring`): a worker
+        /// with a reactor hands it over when it next looks at that, with what its other tasks
+        /// leave till then, in one call; any other thread now.
+        fn did(&self) {
+            if crate::executors::reactor_here().is_none() {
+                self.0.submit();
+            }
+        }
+
+        /// Hands the kernel what waits to be.
+        pub(crate) fn submit(&self) {
+            self.0.submit();
+        }
+
+        /// As [`Net::submit`], but for reactor `k`, whose turn the caller takes next.
+        pub(crate) fn submit_but(&self, k: usize) {
+            self.0.submit_but(k);
+        }
+
+        /// Whether reactor `k` has connections.
+        pub(crate) fn busy(&self, k: usize) -> bool {
+            self.0.busy(k)
         }
 
         pub(crate) fn unsent(&self, conn: usize) -> usize {
@@ -101,6 +129,7 @@ mod native {
 
         pub(crate) fn close(&self, id: usize) {
             self.0.close(id);
+            self.did();
         }
 
         /// From now on there are `n` reactors for workers, numbered from 1.

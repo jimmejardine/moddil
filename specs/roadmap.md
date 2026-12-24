@@ -117,10 +117,18 @@ P41's tests). In stages, each a commit with P41's suite green:
    between two tasks through rendezvous channels costs about 2 µs under `parallel` against
    0.9 µs under `sim`. A worker looking a few tens of microseconds longer before it sleeps was
    measured, one at a time an executor, and gained nothing here (`ci.py bench`, 32 cores).
-6. (Reactors on `mio` are built: `crates/os` waits in epoll, kqueue or IOCP, and under the
+6. (Reactors are built: `crates/os` waits in epoll, kqueue or IOCP (`mio`), and under the
    parallel runtime there is the run's and one for each worker of the default executor,
-   `crates/rt/src/reactor.rs`.) Still:
-   - io_uring for sockets.
+   `crates/rt/src/reactor.rs`; on Linux a worker's is an `io_uring`, which is handed its
+   connections' reads and writes in one call.) Still:
+   - The run's reactor waits for readiness, so the deterministic runtime and the interpreter
+     make a call for each read and each write. A ring there that was handed each write at once
+     was slower (12k to 14k round trips a second against 13k to 18k in WSL); one that is handed
+     them when the scheduler next waits needs a bound on how long a write waits for a task that
+     computes on, and that runtime has no slices.
+   - A ring receives into 4 KiB of the connection's own, and reads on with a call each when
+     that fills. Not used: buffers the kernel picks, receives and accepts that stay asked for,
+     sends without a copy, and a wake from ring to ring in place of a byte through a socket.
    - A connection stays with the reactor it was made on: a task moved by stealing does not
      register it again, and the bytes for a task whose reactor's worker is busy wait for that
      worker's next look (61 tasks, or a slice) though another worker is asleep.
@@ -128,7 +136,7 @@ P41's tests). In stages, each a commit with P41's suite green:
      default executor's workers start (in `main`, before its first spawn) stays with the run's.
    - Two tasks answering each other on two connections wake each other's worker through the
      OS each way: one connection's round trips are slower under `parallel` than under `sim`
-     (5.4k against 13k a second in WSL), and only many connections gain (9.4k from 5.4k at 64).
+     (5k against 13k a second in WSL), and only many connections gain.
 7. (NUMA nodes' cores, from Linux's sysfs and Windows' `GetLogicalProcessorInformationEx`, and an
    executor made for a node placed on its cores, are built: `crates/rt/src/numa.rs`; tested on
    one node only.) Still: node-local allocator arenas.
