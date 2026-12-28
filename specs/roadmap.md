@@ -230,12 +230,6 @@ once a year in one change ([`compiler.md`: Backends](compiler.md#backends)).
   will be most of a release build's.
 - A conformance runner, and P108's differential half before it.
 
-**P119. The front end's costs that grow with the program** (`crates/sema`, `crates/mir`; M).
-`effects` checks each function whose effects are inferred at least three times
-(`check/needs.rs`: rounds over the whole program, then `infer` again); `known_consts` (every
-body) and `revealed` (every body and closure) scan all the program's functions. As queries a
-program, and the rounds a call graph's component.
-
 **P44. Python beyond the first bindings** (`crates/py`, `crates/moddil`; L)
 - `async` functions as `asyncio` awaitables, on Moddil's executor.
 - More than one call into Moddil at a time (free-threaded CPython's separate pools).
@@ -482,12 +476,14 @@ step. Left:
 - the suite run with `MODDIL_VERIFY_ELIDED` as a step of CI.
 
 **P131. Tests that cannot have changed are not run** (`crates/moddil`, `crates/sema`; L; after
-P119 and P104; [`testing.md`: Test impact and caching](testing.md#test-impact-and-caching),
+P104; [`testing.md`: Test impact and caching](testing.md#test-impact-and-caching),
 [`build-times.md`: Cached builds](build-times.md#cached-builds)). The queries are a function
 each and live in one process: every `moddil check` starts from nothing and `moddil test` runs
 every test. A cache on disk of what a function's checking and a test's run depended on (the
 bodies and signatures it reached, its seed, the runner), so a change to a body rechecks that
-body and reruns the tests that reach it.
+body and reruns the tests that reach it. In one process too, the functions whose effects are
+inferred are checked by one query of the program (`settled`, `check/needs.rs`): a change to
+one's body checks them all again, where a query a call graph's component would check its own.
 
 **P132. Mods a program expects to find** (`mods/`; each M, one an agent;
 [`stdlib.md`](stdlib.md), [`data.md`](data.md)):

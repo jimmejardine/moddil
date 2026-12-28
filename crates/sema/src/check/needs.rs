@@ -3,9 +3,10 @@
 //! A call needs the effects its callee's signature lists, and those inferred for it; each need
 //! is met by the innermost `with` around the call that installs a handler for exactly that
 //! effect, or else by the calling function's own effects. A private function's effects and
-//! errors are inferred: the [`effects`] query checks the file's private functions over and over,
-//! starting from what they write, until what they need stops growing. A `pub` function, a trait's
-//! method and an entry point write theirs out, and a need they do not list is an error.
+//! errors are inferred: the [`settled`] query checks the program's private functions, starting
+//! from what they write, and checks one again when what a function it calls needs has grown
+//! since, until nothing grows. A `pub` function, a trait's method and an entry point write
+//! theirs out, and a need they do not list is an error.
 
 use crate::items::Lang;
 use std::collections::HashMap;
@@ -17,7 +18,7 @@ use crate::hir::{ExprId, Handler};
 use crate::items::{Container, ItemTree, Vis};
 use crate::{Code, Db, Diagnostic, Item, Owner, Ty};
 
-use super::{Checker, check_body, index};
+use super::{Checker, Inference, check_body, index};
 
 /// Every function's effects and errors: as written, or as inferred for a private function.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -152,13 +153,93 @@ fn param_index(t: &Ty) -> usize {
     }
 }
 
-/// How many times the private functions are checked, at most, before their effects are taken
-/// not to settle.
-const ROUNDS: usize = 64;
+/// How many times a private function is checked, at most, before its effects are taken not to
+/// settle.
+const ROUNDS: u32 = 64;
 
-/// Every function's effects and errors (`eff.infer.1`).
+/// What checking the functions whose effects are inferred gives.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub(crate) struct Settled {
+    /// Every function's effects and errors.
+    fx: Effects,
+    /// The types of each function whose effects are inferred, as its last check gave them:
+    /// with the effects of every function it calls as they are in `fx`.
+    pub(super) bodies: HashMap<u32, Inference>,
+}
+
+/// One function's last check.
+struct Checked {
+    types: Inference,
+    /// The functions whose effects it read, and how often each had grown by then.
+    read: Vec<(u32, u32)>,
+    /// How many times it has been checked.
+    times: u32,
+}
+
+/// For each function of `open`, a number that is no greater than that of any function it
+/// reads (`reads`, of the functions of `open` only): the functions of one cycle of calls have
+/// one number, and a function called has a smaller number than its caller outside its cycle.
+fn components(count: usize, open: &[u32], reads: &dyn Fn(u32) -> Vec<u32>) -> Vec<u32> {
+    // Tarjan's strongly connected components, without recursion: a component is numbered as
+    // it is closed, after every component it reaches.
+    const NONE: u32 = u32::MAX;
+    let mut index = vec![NONE; count];
+    let mut low = vec![0u32; count];
+    let mut rank = vec![NONE; count];
+    let mut stack: Vec<u32> = Vec::new();
+    let (mut next, mut closed) = (0u32, 0u32);
+    for &root in open {
+        if index[root as usize] != NONE {
+            continue;
+        }
+        // The functions being visited, each with the functions it reads still to visit.
+        let mut visiting: Vec<(u32, Vec<u32>)> = Vec::new();
+        let mut enter = Some(root);
+        loop {
+            if let Some(f) = enter.take() {
+                index[f as usize] = next;
+                low[f as usize] = next;
+                next += 1;
+                stack.push(f);
+                visiting.push((f, reads(f)));
+            }
+            let Some((f, rest)) = visiting.last_mut() else {
+                break;
+            };
+            let f = *f;
+            match rest.pop() {
+                Some(g) if index[g as usize] == NONE => enter = Some(g),
+                // One still on the stack is of a cycle with `f`.
+                Some(g) if rank[g as usize] == NONE => {
+                    low[f as usize] = low[f as usize].min(index[g as usize]);
+                }
+                Some(_) => {}
+                None => {
+                    visiting.pop();
+                    if let Some((caller, _)) = visiting.last() {
+                        let caller = *caller as usize;
+                        low[caller] = low[caller].min(low[f as usize]);
+                    }
+                    if low[f as usize] == index[f as usize] {
+                        while let Some(g) = stack.pop() {
+                            rank[g as usize] = closed;
+                            if g == f {
+                                break;
+                            }
+                        }
+                        closed += 1;
+                    }
+                }
+            }
+        }
+    }
+    rank
+}
+
+/// The functions whose effects are inferred, checked until what each needs has stopped growing
+/// (`eff.infer.1`).
 #[salsa::tracked(returns(ref))]
-pub fn effects(db: &dyn Db, program: Program) -> Effects {
+pub(crate) fn settled(db: &dyn Db, program: Program) -> Settled {
     let items = crate::typed_item_tree(db, program);
     let mut fx = Effects {
         fns: items
@@ -172,39 +253,102 @@ pub fn effects(db: &dyn Db, program: Program) -> Effects {
             .collect(),
         diagnostics: Vec::new(),
     };
-    let open: Vec<u32> = (0..items.fns.len() as u32)
-        .filter(|&i| inferred(items, i))
+    let count = items.fns.len();
+    let open: Vec<u32> = (0..count as u32).filter(|&i| inferred(items, i)).collect();
+    let mut checked: HashMap<u32, Checked> = HashMap::new();
+    // How often each function's effects have grown, and the functions whose check read them.
+    let mut grown = vec![0u32; count];
+    let mut readers: Vec<Vec<u32>> = vec![Vec::new(); count];
+    // The functions whose effects grew at their last check allowed.
+    let mut unsettled: Vec<u32> = Vec::new();
+    let check = |i: u32,
+                 fx: &mut Effects,
+                 checked: &mut HashMap<u32, Checked>,
+                 grown: &mut Vec<u32>,
+                 readers: &mut Vec<Vec<u32>>,
+                 unsettled: &mut Vec<u32>|
+     -> bool {
+        let times = checked.get(&i).map_or(0, |c| c.times) + 1;
+        let (out, read) = check_body(db, Owner::new(db, program, Item::Fn(i)), fx);
+        for &g in &read {
+            if !readers[g as usize].contains(&i) {
+                readers[g as usize].push(i);
+            }
+        }
+        let read = read.iter().map(|&g| (g, grown[g as usize])).collect();
+        let f = &fx.fns[i as usize];
+        let mut next = f.clone();
+        let mut needs = f.needs.clone();
+        needs.extend(out.escaping_needs.iter().cloned());
+        next.needs = canonical(needs);
+        let mut fails = f.fails.members();
+        fails.extend(out.escaping_errors.iter().cloned());
+        fails.retain(|t| !t.has_error());
+        next.fails = Ty::errors(fails);
+        next.control |= out.escaping_control;
+        let types = out;
+        checked.insert(i, Checked { types, read, times });
+        if next == *f {
+            return false;
+        }
+        if times >= ROUNDS {
+            // It grows without end: it is left as it is.
+            if !unsettled.contains(&i) {
+                unsettled.push(i);
+            }
+            return false;
+        }
+        fx.fns[i as usize] = next;
+        grown[i as usize] += 1;
+        true
+    };
+    // Each once, which finds what each reads; then again those that read what has grown since,
+    // the functions called before their callers, so a function outside a cycle of calls is
+    // checked again once at most for what it calls, and once for what it then needs itself.
+    for &i in &open {
+        check(
+            i,
+            &mut fx,
+            &mut checked,
+            &mut grown,
+            &mut readers,
+            &mut unsettled,
+        );
+    }
+    let rank = components(count, &open, &|f| {
+        let read = checked.get(&f).map(|c| c.read.iter());
+        read.into_iter()
+            .flatten()
+            .map(|&(g, _)| g)
+            .filter(|g| checked.contains_key(g))
+            .collect()
+    });
+    let stale = |i: u32, checked: &HashMap<u32, Checked>, grown: &[u32]| {
+        let read = &checked[&i].read;
+        read.iter().any(|&(g, at)| grown[g as usize] != at)
+    };
+    let mut todo: std::collections::BTreeSet<(u32, u32)> = open
+        .iter()
+        .filter(|&&i| stale(i, &checked, &grown))
+        .map(|&i| (rank[i as usize], i))
         .collect();
-    if open.is_empty() {
-        return fx;
-    }
-    let mut changed: Vec<u32> = Vec::new();
-    for _ in 0..ROUNDS {
-        let mut next = fx.fns.clone();
-        for &i in &open {
-            let out = check_body(db, Owner::new(db, program, Item::Fn(i)), &fx);
-            let f = &mut next[i as usize];
-            let mut needs = f.needs.clone();
-            needs.extend(out.escaping_needs.iter().cloned());
-            f.needs = canonical(needs);
-            let mut fails = f.fails.members();
-            fails.extend(out.escaping_errors.iter().cloned());
-            fails.retain(|t| !t.has_error());
-            f.fails = Ty::errors(fails);
-            f.control |= out.escaping_control;
+    while let Some((_, i)) = todo.pop_first() {
+        if !stale(i, &checked, &grown) {
+            continue;
         }
-        if next == fx.fns {
-            return fx;
+        if check(
+            i,
+            &mut fx,
+            &mut checked,
+            &mut grown,
+            &mut readers,
+            &mut unsettled,
+        ) {
+            todo.extend(readers[i as usize].iter().map(|&r| (rank[r as usize], r)));
         }
-        changed = open
-            .iter()
-            .copied()
-            .filter(|&i| next[i as usize] != fx.fns[i as usize])
-            .collect();
-        fx.fns = next;
     }
-    // Only the functions whose effects still grow: those whose needs settled are not at fault.
-    for &i in &changed {
+    unsettled.sort_unstable();
+    for &i in &unsettled {
         let f = &items.fns[i as usize];
         fx.diagnostics.push(Diagnostic::error(
             Code::E0607,
@@ -216,12 +360,20 @@ pub fn effects(db: &dyn Db, program: Program) -> Effects {
             ),
         ));
     }
-    fx
+    let bodies = checked.into_iter().map(|(i, c)| (i, c.types)).collect();
+    Settled { fx, bodies }
+}
+
+/// Every function's effects and errors (`eff.infer.1`).
+#[salsa::tracked(returns(ref))]
+pub fn effects(db: &dyn Db, program: Program) -> Effects {
+    settled(db, program).fx.clone()
 }
 
 impl Checker<'_> {
     /// Records what a call of `func` with type arguments `args` needs.
     pub(super) fn needs_of_call(&mut self, e: ExprId, func: u32, args: &[Ty], range: TextRange) {
+        self.fx_read.push(func);
         let control = self.fx.fns[func as usize].control;
         let needs: Vec<Ty> = self.fx.fns[func as usize]
             .needs
@@ -695,3 +847,25 @@ impl Checker<'_> {
 
 /// For each call that needs effects: where each is met.
 pub(super) type EvidenceMap = HashMap<ExprId, Vec<Evidence>>;
+
+#[cfg(test)]
+mod tests {
+    use super::components;
+
+    /// A function called has a smaller number than its caller, and the functions of a cycle
+    /// of calls have one number: what orders the checks again of [`super::settled`].
+    #[test]
+    fn a_function_called_is_numbered_before_its_caller() {
+        // 0 calls 1 and 4; 1, 2 and 3 call each other in a ring; 3 calls 4 too; 5 itself.
+        let calls: [&[u32]; 6] = [&[1, 4], &[2], &[3], &[1, 4], &[], &[5]];
+        let rank = components(6, &[0, 1, 2, 3, 4, 5], &|f| calls[f as usize].to_vec());
+        assert_eq!(rank[1], rank[2]);
+        assert_eq!(rank[2], rank[3]);
+        assert!(rank[4] < rank[1], "{rank:?}");
+        assert!(rank[1] < rank[0], "{rank:?}");
+        let mut all = rank.clone();
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), 4, "{rank:?}");
+    }
+}

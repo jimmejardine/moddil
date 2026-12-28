@@ -14,7 +14,8 @@ Moddil source and checked like it), destructors and the prelude, inference by un
 solving and the one-impl-per-trait-and-type check (S3); error sets, `fail`, `?`, `?!`, `try` and
 `catch`, `errdefer`, unused `Result`s and entry points (S4); effects in signatures, `with`
 handlers, where each call's needs are met, the inference of private functions' effects and errors
-(the `effects` query, which checks them until they settle), and `dyn` borrows (S5); programs of
+(the `effects` query: each is checked once, and again when what a function it calls needs has
+grown since, the functions called before their callers; `infer` gives the last check's types), and `dyn` borrows (S5); programs of
 several files and mods (a `Program` input), the module tree, names per module with `use` and
 paths, visibility and what `pub` items may expose (S6); closures (checked with their enclosing
 body, their captures and kind found at its end), `impl Fn` parameters, closure bounds, anonymous

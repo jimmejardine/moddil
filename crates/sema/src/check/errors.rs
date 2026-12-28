@@ -203,6 +203,7 @@ impl Checker<'_> {
     /// Whether a call of `func` with type arguments `args` can fail, and so must be marked: the
     /// errors it can fail with, recorded for the `?` or `?!` around it (E0501 if there is none).
     pub(super) fn fallible_call(&mut self, e: ExprId, func: u32, args: &[Ty], range: TextRange) {
+        self.fx_read.push(func);
         let fails = self.fx.fns[func as usize].fails.subst(args);
         let mut fails = self.solver.deep(&fails);
         // Only an isolated scope's call can fail with `Trapped` (`task.isolate.1`).
@@ -567,9 +568,9 @@ impl Checker<'_> {
             return false;
         };
         match self.out.arg_order.get(&e).and_then(|o| o.get(1)) {
-            Some(super::ArgSlot::Arg(i)) => args.get(*i).is_some_and(|&a| {
-                super::known_bool(self.body, &self.known_bools, a) == Some(false)
-            }),
+            Some(super::ArgSlot::Arg(i)) => args
+                .get(*i)
+                .is_some_and(|&a| super::known_bool(self.body, self.known_bools, a) == Some(false)),
             _ => true,
         }
     }

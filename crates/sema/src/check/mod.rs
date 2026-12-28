@@ -470,7 +470,14 @@ pub(crate) fn index<T>(id: la_arena::Idx<T>) -> usize {
 /// Type checks the body of `owner`.
 #[salsa::tracked(returns(ref))]
 pub fn infer<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Inference {
-    check_body(db, owner, effects(db, owner.program(db)))
+    let program = owner.program(db);
+    // A function whose effects are inferred was checked to infer them.
+    if let Item::Fn(i) = owner.item(db)
+        && let Some(types) = needs::settled(db, program).bodies.get(&i)
+    {
+        return types.clone();
+    }
+    check_body(db, owner, effects(db, program)).0
 }
 
 /// Type checks the body of `owner`, with the effects and errors of the functions `fx` says.
@@ -511,7 +518,9 @@ pub(crate) fn known_bool(body: &Body, consts: &HashMap<u32, bool>, e: ExprId) ->
 
 /// The `bool` const items of `program` whose values [`known_bool`] knows, each from its
 /// initialiser (and the consts it names), by passes until nothing more is learned.
-fn known_consts(db: &dyn Db, program: crate::Program, items: &ItemTree) -> HashMap<u32, bool> {
+#[salsa::tracked(returns(ref))]
+pub(crate) fn known_consts(db: &dyn Db, program: crate::Program) -> HashMap<u32, bool> {
+    let items = crate::typed_item_tree(db, program);
     let consts: Vec<u32> = (0..items.fns.len() as u32)
         .filter(|&f| items.fns[f as usize].const_item && items.fns[f as usize].ret == Ty::Bool)
         .collect();
@@ -538,13 +547,18 @@ fn known_consts(db: &dyn Db, program: crate::Program, items: &ItemTree) -> HashM
 }
 
 /// The types of `owner`'s body and the problems in it, every function's effects and errors
-/// being `fx`.
-pub(crate) fn check_body<'db>(db: &'db dyn Db, owner: Owner<'db>, fx: &Effects) -> Inference {
+/// being `fx`; and the functions whose effects and errors it read there, which are all of
+/// `fx` the types depend on.
+pub(crate) fn check_body<'db>(
+    db: &'db dyn Db,
+    owner: Owner<'db>,
+    fx: &Effects,
+) -> (Inference, Vec<u32>) {
     let lowered = body(db, owner);
     let items = crate::typed_item_tree(db, owner.program(db));
     let body = &lowered.body;
     let item = owner.item(db);
-    let known_bools = known_consts(db, owner.program(db), items);
+    let known_bools = known_consts(db, owner.program(db));
     let mut cx = Checker::new(items, body, fx, item, known_bools);
     let hidden = match item {
         Item::Fn(i) if matches!(&cx.fn_ret, Ty::Opaque(o) if o.func == i) => {
@@ -575,7 +589,13 @@ pub(crate) fn check_body<'db>(db: &'db dyn Db, owner: Owner<'db>, fx: &Effects) 
     if let Some(h) = hidden {
         cx.hidden_result(&h);
     }
-    cx.out
+    // Its own, too: what it may need and fail with.
+    if let Item::Fn(i) = item {
+        cx.fx_read.push(i);
+    }
+    cx.fx_read.sort_unstable();
+    cx.fx_read.dedup();
+    (cx.out, cx.fx_read)
 }
 
 /// Where the errors of `owner`'s body go (`err.set.1`, `err.entry.1`), its result being `ret`.
@@ -630,7 +650,7 @@ impl<'a> Checker<'a> {
         body: &'a Body,
         fx: &'a Effects,
         owner: Item,
-        known_bools: HashMap<u32, bool>,
+        known_bools: &'a HashMap<u32, bool>,
     ) -> Checker<'a> {
         let sig = match owner {
             Item::Fn(i) => Some((&items.fns[i as usize], &fx.fns[i as usize])),
@@ -654,6 +674,7 @@ impl<'a> Checker<'a> {
             marked: None,
             call_fails: None,
             fx,
+            fx_read: Vec::new(),
             mode: mode(items, owner),
             own: sig.map_or_else(Vec::new, |(_, f)| f.needs.clone()),
             installs: Vec::new(),
@@ -1027,7 +1048,7 @@ struct LoopCx {
 
 struct Checker<'a> {
     /// The `bool` const items whose values are known when checking ([`known_bool`]).
-    known_bools: HashMap<u32, bool>,
+    known_bools: &'a HashMap<u32, bool>,
     body: &'a Body,
     items: &'a ItemTree,
     solver: Solver<'a>,
@@ -1049,6 +1070,8 @@ struct Checker<'a> {
     call_fails: Option<Ty>,
     /// Every function's effects and errors.
     fx: &'a Effects,
+    /// The functions whose effects and errors the body's calls read from `fx`.
+    fx_read: Vec<u32>,
     /// How the body's needs are met.
     mode: Mode,
     /// The function's own effects, in order.

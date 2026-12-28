@@ -194,8 +194,7 @@ fn build<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Body> {
     }
     let items = moddil_sema::item_tree(db, file);
     let hir = &moddil_sema::body(db, owner).body;
-    let types = revealed(db, file, moddil_sema::infer(db, owner));
-    let types = &*types;
+    let types = revealed(db, owner);
     let fx = moddil_sema::effects(db, file);
     // The function's effects, which its callers pass as hidden parameters after the others.
     let needs: Vec<Ty> = match owner.item(db) {
@@ -299,28 +298,40 @@ fn build<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Body> {
     Some(b.cfg.finish())
 }
 
-/// `types` with the opaque result types (`type.impl.ret.1`) replaced by their functions'
-/// hidden types, if the program has any.
-fn revealed<'a>(
-    db: &dyn Db,
-    program: moddil_sema::Program,
-    types: &'a Inference,
-) -> std::borrow::Cow<'a, Inference> {
+/// Whether a function of `program` has an opaque result type (`type.impl.ret.1`).
+#[salsa::tracked]
+fn has_opaque(db: &dyn Db, program: moddil_sema::Program) -> bool {
     let items = moddil_sema::item_tree(db, program);
-    let opaque = items.fns.iter().any(|f| matches!(f.ret, Ty::Opaque(_)));
+    items.fns.iter().any(|f| matches!(f.ret, Ty::Opaque(_)))
+}
+
+/// The types of `owner`'s body (a function's or a test's) as MIR has them, if they are not
+/// the types as inferred: with the opaque result types (`type.impl.ret.1`) replaced by their
+/// functions' hidden types, if the program has any, and without units.
+#[salsa::tracked(returns(ref))]
+fn revealed_types<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Inference> {
+    let program = owner.program(db);
+    let types = moddil_sema::infer(db, owner);
+    let opaque = *has_opaque(db, program);
     // Units are erased (`unit.erase.1`): MIR's types have none.
     let units = types.has_units();
-    if opaque || units {
-        std::borrow::Cow::Owned(types.map_types(&mut |t| {
+    (opaque || units).then(|| {
+        types.map_types(&mut |t| {
             let t = if opaque {
                 moddil_sema::reveal(db, program, t)
             } else {
                 t.clone()
             };
             t.erase_units()
-        }))
-    } else {
-        std::borrow::Cow::Borrowed(types)
+        })
+    })
+}
+
+/// The types of `owner`'s body as MIR has them ([`revealed_types`]).
+fn revealed<'db>(db: &'db dyn Db, owner: Owner<'db>) -> &'db Inference {
+    match revealed_types(db, owner) {
+        Some(types) => types,
+        None => moddil_sema::infer(db, owner),
     }
 }
 
@@ -331,8 +342,7 @@ fn closure_mir<'db>(db: &'db dyn Db, owner: Owner<'db>, expr: u32) -> Body {
     let base = Owner::new(db, program, owner.item(db).owner());
     let items = moddil_sema::item_tree(db, program);
     let hir = &moddil_sema::body(db, base).body;
-    let types = revealed(db, program, moddil_sema::infer(db, base));
-    let types = &*types;
+    let types = revealed(db, base);
     let e = ExprId::from_raw(la_arena::RawIdx::from_u32(expr));
     // A `const { }` block computed when compiling (`comptime.block.2`): a body of no
     // parameters giving its value.
