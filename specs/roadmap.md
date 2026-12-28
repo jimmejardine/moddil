@@ -73,9 +73,8 @@ Python teams and backend teams come before the browser
 its depth inline in a word of the task's, a trap's call sites are read from the frames, and a
 function that cannot fail returns no status. Left:
 - a debugger's line for the runtime call of a trap or a throw, in a function whose checks are
-  in several places, is none (line 0: the block is shared), not the failing statement's: the
-  site's number is in the call's argument, which a debugger's script could read; not tried in
-  a debugger (WSL has none);
+  in several places, is the function's (the block is shared), not the failing statement's:
+  the site's number is the call's argument, which a debugger's script could read;
 - not run: AArch64 (the block's register is `x21`; WSL has no emulator or target for it) and
   macOS.
 

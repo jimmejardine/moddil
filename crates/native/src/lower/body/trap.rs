@@ -33,18 +33,20 @@ pub(super) enum ColdPath {
 ///
 /// A block's code has the source location of the code that jumps to it, where all of it is
 /// from one place: a debugger then shows the failing statement's line for the frame that
-/// called the runtime. A block jumped to from several places has none (line 0 in a line
-/// table, code of no one line), not the line of whichever statement was lowered last.
+/// called the runtime. A block jumped to from several places has the function's own, not
+/// the line of whichever statement was lowered last.
 #[derive(Default)]
 pub(super) struct ColdPaths {
     blocks: Vec<Shared>,
+    /// The function's own source location (its name's), or the default one.
+    pub(super) own: ir::SourceLoc,
 }
 
 /// A shared path's block.
 struct Shared {
     path: ColdPath,
     block: ir::Block,
-    /// Where the code that jumps to it is from; no place's once two places differ.
+    /// Where the code that jumps to it is from; the function's own once two places differ.
     loc: ir::SourceLoc,
     filled: bool,
 }
@@ -60,7 +62,7 @@ impl ColdPaths {
     ) -> ir::Block {
         if let Some(s) = self.blocks.iter_mut().find(|s| s.path == path) {
             if s.loc != loc {
-                s.loc = super::no_line();
+                s.loc = self.own;
             }
             return s.block;
         }

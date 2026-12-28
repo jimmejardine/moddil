@@ -6,8 +6,9 @@
 //! index into the run's table of places (a file and an offset in it). Once Cranelift has compiled
 //! a function, its code's runs and their locations are kept ([`FnLines`]). The block a
 //! function's failed checks share, which calls the runtime, has the check's location where one
-//! place jumps to it, and else line 0, as a landing has: code of no one line ([`Origin`]). With
-//! the object
+//! place jumps to it, and else the function's own, its name's: a debugger then shows no
+//! statement that did not fail. (Line 0, code of no line, would say so better, but `gdb` reads
+//! such a row as the line before going on.) With the object
 //! written, this writes `.debug_abbrev`, `.debug_info` (a compile unit, and a subprogram for each
 //! function), `.debug_line`, `.debug_ranges` and `.debug_str`, their addresses relocated against
 //! the functions' symbols. An ELF object's sections name each other by relocated offsets; a
@@ -24,25 +25,12 @@ use object::write::{Object, Relocation, SymbolId};
 use object::{BinaryFormat, RelocationEncoding, RelocationFlags, RelocationKind, SectionKind};
 
 /// A compiled function's lines: its name, its code's size, and each run of its code (from its
-/// offset) with where it comes from.
+/// offset) with the place it comes from (an index into the places, or `None`).
 pub(crate) struct FnLines {
     pub(crate) id: FuncId,
     pub(crate) name: String,
     pub(crate) size: u32,
-    pub(crate) runs: Vec<(u32, Origin)>,
-}
-
-/// Where a run of a function's code comes from.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Origin {
-    /// A place: an index into the places.
-    Place(u32),
-    /// Nowhere said (code the code generator put between instructions): it has the line of
-    /// the code before it.
-    Unsaid,
-    /// No one line: a path that statements of several lines share, or a landing. Line 0 in
-    /// the table, so the line of the code before it does not go on over it.
-    Shared,
+    pub(crate) runs: Vec<(u32, Option<u32>)>,
 }
 
 /// What a relocation in a debug section points to.
@@ -193,21 +181,7 @@ pub(crate) fn write(
         program.begin_sequence(Some(start));
         let mut decl = None;
         for &(offset, place) in &f.runs {
-            let place = match place {
-                Origin::Place(p) => line_of(p),
-                Origin::Unsaid => None,
-                Origin::Shared => {
-                    if decl.is_some() && program.row().line != 0 {
-                        let row = program.row();
-                        row.address_offset = u64::from(offset);
-                        row.line = 0;
-                        row.column = 0;
-                        program.generate_row();
-                    }
-                    None
-                }
-            };
-            let Some((file, line, col)) = place else {
+            let Some((file, line, col)) = place.and_then(line_of) else {
                 continue;
             };
             decl.get_or_insert((file, line));

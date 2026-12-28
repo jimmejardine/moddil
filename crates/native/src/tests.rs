@@ -697,12 +697,13 @@ fn a_release_object_has_line_tables() {
 
 /// The runtime's call for a failed check is in a block its function's checks share. In a
 /// function with one check the block's code has that check's line; in one with checks in
-/// several places it has none (line 0), not the line of the function's last statement.
+/// several places it has the line of the function's name, not that of whichever statement
+/// was lowered last. A return the body's end makes has the line of the code before it.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_shared_trap_path_has_its_one_line_or_none() {
     use object::{Object, ObjectSection};
-    let text = "fn one(a: int, b: int) -> int {\n    a - b\n}\n\
+    let text = "// Lines.\nfn one(a: int, b: int) -> int {\n    a - b\n}\n\
                 fn two(a: int, b: int) -> int {\n    let x = a - b;\n    let y = b - a;\n    \
                 x - y\n}\nfn main() {\n    let x = one(4, 2) + two(4, 2);\n}\n";
     let db = Database::default();
@@ -751,12 +752,13 @@ fn a_shared_trap_path_has_its_one_line_or_none() {
             .find(|f| f.contains(&line))
             .unwrap_or_else(|| panic!("no function has line {line}: {fns:?}"))
     };
-    let (one, two) = (of(2), of(5));
-    // The function's return has its first line; the check's block, which is cold and so
-    // after it, the check's.
-    let ret = one.iter().position(|&l| l == 1).expect("its return");
-    assert!(one[ret..].contains(&2), "{one:?}");
-    assert!(two.contains(&6) && two.contains(&0), "{two:?}");
+    let (one, two) = (of(3), of(6));
+    // Its check's block has the check's line; the path that unwinds, which a cleanup shares,
+    // may have the function's.
+    assert!(one.iter().all(|&l| l == 2 || l == 3), "{one:?}");
+    assert!(two.contains(&5) && two.contains(&8), "{two:?}");
+    // No code is of the file's first line, as code of no place was.
+    assert!(two.iter().all(|l| (5..=9).contains(l)), "{two:?}");
 }
 
 /// An object's functions have their instances' names (`moddil-mir`'s `symbol`): a function,

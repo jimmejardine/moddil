@@ -33,7 +33,6 @@ use moddil_syntax::TextRange;
 use super::abi::{Pass, entry_block, pass_of, stack_slot, store_pass, zero};
 use super::{Compiler, Site};
 use crate::backend::{Returns, Target};
-use crate::dwarf::Origin;
 use crate::lower::clif;
 use moddil_layout::{Layout, Shape};
 
@@ -175,8 +174,20 @@ impl<M: Target> Compiler<'_, M> {
         ctx.func.signature = self.signature(params, ret, closure, status)?;
         let mut fctx = FunctionBuilderContext::new();
         let b = FunctionBuilder::new(&mut ctx.func, &mut fctx);
+        // Where the function's name is, for its code that is of no one statement.
+        let own = match code {
+            Code::Item(Instance {
+                item: Item::Fn(f), ..
+            }) => {
+                let sig = &self.items.fns[*f as usize];
+                let at = sig.name_range.start;
+                sig.src.file().map(|file| self.srcloc(file, at))
+            }
+            _ => None,
+        };
         let mut lw = Lower::new(self, &body, targs, b, closure, safe_points);
         lw.status = status;
+        lw.cold.own = own.unwrap_or_default();
         lw.function()?;
         let config = lw.c.module.target_config();
         lw.b.finalize(config);
@@ -195,14 +206,7 @@ impl<M: Target> Compiler<'_, M> {
                     } else {
                         r.loc.as_abs()
                     };
-                    let from = if loc.is_default() {
-                        Origin::Unsaid
-                    } else if loc == no_line() {
-                        Origin::Shared
-                    } else {
-                        Origin::Place(loc.bits() - 1)
-                    };
-                    (r.start, from)
+                    (r.start, (!loc.is_default()).then(|| loc.bits() - 1))
                 })
                 .collect();
             lines.push(crate::dwarf::FnLines {
@@ -234,12 +238,6 @@ impl<M: Target> Compiler<'_, M> {
         }
         ir::SourceLoc::new(id + 1)
     }
-}
-
-/// The source location of code that is of no one line ([`Origin::Shared`]): no place's. (A
-/// location has 31 bits, the last of which is the default one's, code from nowhere said.)
-fn no_line() -> ir::SourceLoc {
-    ir::SourceLoc::new(0x7fff_fffe)
 }
 
 impl<'a, 'c, 'db, M: Target> Lower<'a, 'c, 'db, M> {
@@ -356,6 +354,11 @@ impl<M: Target> Lower<'_, '_, '_, M> {
 
     fn function(&mut self) -> Result<(), String> {
         let mut params = entry_block(&mut self.b);
+        // The code it begins with is the function's own. (And its location is the first set:
+        // the code generator keeps each as its distance from the first, and reads the one
+        // before the first as none.)
+        self.loc = self.cold.own;
+        self.b.set_srcloc(self.loc);
         // Where an error goes, the last parameter of a function that returns a status.
         if self.status {
             self.err_ptr = params.pop();
@@ -474,15 +477,23 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             self.b.switch_to_block(block);
             for (k, s) in bb.statements.iter().enumerate() {
                 self.point = (i, k);
-                if let Some(span) = bb.spans.get(k) {
+                // A statement of no place of its own (what the body's end makes before it
+                // returns) has the place of the code before it.
+                if let Some(span) = bb.spans.get(k)
+                    && *span != TextRange::default()
+                {
                     self.loc = self.c.srcloc(self.file, span.start);
                     self.b.set_srcloc(self.loc);
                 }
                 self.statement(s)?;
             }
             self.point = (i, bb.statements.len());
-            self.loc = self.c.srcloc(self.file, bb.terminator_span.start);
-            self.b.set_srcloc(self.loc);
+            // A terminator of no place of its own (a return the body's end makes) has the
+            // place of the code before it.
+            if bb.terminator_span != TextRange::default() {
+                self.loc = self.c.srcloc(self.file, bb.terminator_span.start);
+                self.b.set_srcloc(self.loc);
+            }
             self.terminator(&bb.terminator, bb.terminator_span)?;
             // A write through a slot that `written` did not read back is on an edge that
             // left the value unwritten.
@@ -490,8 +501,8 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         }
         self.cold_paths()?;
         // Where an exception lands: the calls of the frames it left are over. (Code of no
-        // source line.)
-        self.loc = no_line();
+        // one statement.)
+        self.loc = self.cold.own;
         self.b.set_srcloc(self.loc);
         for (cleanup, landing) in std::mem::take(&mut self.landings) {
             self.b.switch_to_block(landing);
