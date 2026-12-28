@@ -1,7 +1,7 @@
 //! The attributes a derive reads (`comptime.derive.reads.1`): a derive function declares one
-//! and its keys, `#[reads(serde(rename, omit_none))]`, and a field or a variant of a type that
-//! derives it carries `#[serde(rename = "id", omit_none)]`, which the template asks for
-//! (`comptime.template.field.4`).
+//! and its keys, `#[reads(serde(rename, omit_none))]`, and a type that derives it, a field or
+//! a variant of one carries `#[serde(rename = "id", omit_none)]`, which the template asks for
+//! (`comptime.template.field.4`, `comptime.template.attrs.1`).
 
 use moddil_syntax::SyntaxNode;
 use moddil_syntax::ast::{self, AstNode};
@@ -80,7 +80,7 @@ fn value(text: &str) -> Result<AttrValue, String> {
     ))
 }
 
-/// The attribute `attr` on a field or a variant, if it is written as one a derive reads:
+/// The attribute `attr` on a type, a field or a variant, if it is written as one a derive reads:
 /// a name and its keys in parentheses. What is wrong in it goes to `ds` (E1013).
 pub(super) fn attr_use(attr: &ast::Attr, ds: &mut Vec<Diagnostic>) -> Option<AttrUse> {
     let [name] = attr.path().try_into().ok()?;
@@ -163,8 +163,8 @@ pub(super) fn reads_of(node: &SyntaxNode, ds: &mut Vec<Diagnostic>) -> Vec<(Stri
             ds.push(Diagnostic::error(
                 Code::E1006,
                 range,
-                "`#[reads(name(key, …))]` names an attribute this derive reads on a type's \
-                 fields and variants, and its keys",
+                "`#[reads(name(key, …))]` names an attribute this derive reads on a type, its \
+                 fields and its variants, and its keys",
             ));
         };
         let input = attr.input().map(|i| i.text().to_string());
@@ -198,17 +198,21 @@ impl Collector<'_> {
             .unwrap_or_default()
     }
 
-    /// Each attribute on a field or a variant of the structs and enums `adts`, the first of
-    /// them number `first`, is one a derive of its type reads, with keys that derive declares
-    /// (E1013).
+    /// Each attribute on the structs and enums `adts`, the first of them number `first`, and
+    /// on their fields and variants, is one a derive of its type reads, with keys that derive
+    /// declares (E1013).
     pub(super) fn check_attr_uses(&mut self, first: usize, adts: &[Site]) {
         for (i, (src, module, node)) in adts.iter().enumerate() {
             let def = &self.tree.adts[first + i];
             let name = def.name.clone();
             let uses: Vec<AttrUse> = def
-                .variants
+                .attrs
                 .iter()
-                .flat_map(|v| v.attrs.iter().chain(v.fields.iter().flat_map(|f| &f.attrs)))
+                .chain(
+                    def.variants
+                        .iter()
+                        .flat_map(|v| v.attrs.iter().chain(v.fields.iter().flat_map(|f| &f.attrs))),
+                )
                 .cloned()
                 .collect();
             if uses.is_empty() {

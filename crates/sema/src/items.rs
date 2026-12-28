@@ -671,6 +671,8 @@ pub struct AdtDef {
     pub placements: Vec<Placement>,
     /// Whether it is declared `linear` (`lin.1`): its values must be consumed, never dropped.
     pub linear: bool,
+    /// The attributes written on it for its derives to read (`comptime.derive.reads.2`).
+    pub attrs: Vec<AttrUse>,
 }
 
 /// A `dimension` item (`unit.dim.1`): a base dimension (`dimension Length;`), or a name for a

@@ -786,7 +786,11 @@ impl Lowerer<'_> {
             return self.missing(range);
         };
         let attrs = self.items.variant(adt, k).attrs.clone();
-        let what = format!("the variant `{}`", self.items.variant(adt, k).name);
+        let what = format!(
+            "the variant `{}` of `{}`",
+            self.items.variant(adt, k).name,
+            self.template.map(|t| t.ty.to_string()).unwrap_or_default()
+        );
         if let Some(e) = self.attr_call(&attrs, &what, method, args, range) {
             return e;
         }
@@ -908,9 +912,40 @@ impl Lowerer<'_> {
         crate::items::attr_key(attrs, reads, key).cloned()
     }
 
+    /// The attributes written on the type the template is instantiated for
+    /// (`comptime.derive.reads.2`): none on a built-in type.
+    fn type_attrs(&self) -> Vec<crate::items::AttrUse> {
+        self.template
+            .and_then(|t| t.adt)
+            .map(|adt| self.items.adts[adt as usize].attrs.clone())
+            .unwrap_or_default()
+    }
+
+    /// `t.has_attr("key")`, `t.attr("key")`, `t.attr_or("key", e)` and `t.error("why")`, for
+    /// `receiver` the template's parameter: the attributes of the type it is instantiated for
+    /// (`comptime.template.attrs.1`). `None` if the call is none of them.
+    pub(super) fn type_attr_call(
+        &mut self,
+        receiver: &SyntaxNode,
+        method: &str,
+        args: &[ast::Expr],
+        range: TextRange,
+    ) -> Option<ExprId> {
+        if !self.names_template(receiver) {
+            return None;
+        }
+        let attrs = self.type_attrs();
+        let what = format!(
+            "`{}`",
+            self.template.map(|t| t.ty.to_string()).unwrap_or_default()
+        );
+        self.attr_call(&attrs, &what, method, args, range)
+    }
+
     /// `x.has_attr("key")`, `x.attr("key")`, `x.attr_or("key", e)` and `x.error("why")` of a
-    /// reflected field or variant, `what` (``the field `n` ``), whose attributes are `attrs`
-    /// (`comptime.template.field.4`); `None` if `method` is none of them.
+    /// reflected field or variant, or of the type, `what` (``the field `n` of `T` ``), whose
+    /// attributes are `attrs` (`comptime.template.field.4`); `None` if `method` is none of
+    /// them.
     fn attr_call(
         &mut self,
         attrs: &[crate::items::AttrUse],
@@ -930,9 +965,8 @@ impl Lowerer<'_> {
                     .and_then(|t| crate::lower::text::string_value(t.text()).ok()),
                 _ => None,
             };
-            let ty = self.template.map(|t| t.ty.to_string()).unwrap_or_default();
             match message {
-                Some(m) => self.report(Code::E1013, range, format!("{what} of `{ty}`: {m}")),
+                Some(m) => self.report(Code::E1013, range, format!("{what}: {m}")),
                 None => self.report(
                     Code::E1007,
                     range,
@@ -1002,7 +1036,11 @@ impl Lowerer<'_> {
             .field_def(k)
             .map(|f| f.attrs.clone())
             .unwrap_or_default();
-        let what = format!("the field `{}`", self.field_of(k).0);
+        let what = format!(
+            "the field `{}` of `{}`",
+            self.field_of(k).0,
+            self.template.map(|t| t.ty.to_string()).unwrap_or_default()
+        );
         if let Some(e) = self.attr_call(&attrs, &what, method, args, range) {
             return e;
         }
@@ -1099,13 +1137,13 @@ impl Lowerer<'_> {
                 self.compare_names(node, &subs, op == Some(K::EQ_EQ))
             }
             ast::Expr::Bin(_) if matches!(op, Some(K::AMP_AMP | K::PIPE_PIPE)) => {
+                // What the left side decides, the right is not asked: `f.has_attr("k") &&
+                // f.attr("k") == "…"`.
                 let a = subs.first().and_then(|s| self.comptime_bool(s))?;
-                let b = subs.get(1).and_then(|s| self.comptime_bool(s))?;
-                Some(if op == Some(K::AMP_AMP) {
-                    a && b
-                } else {
-                    a || b
-                })
+                if a != (op == Some(K::AMP_AMP)) {
+                    return Some(a);
+                }
+                subs.get(1).and_then(|s| self.comptime_bool(s))
             }
             ast::Expr::MethodCall(_) => {
                 let method = ast::member_name(node)?.text().to_string();
@@ -1125,6 +1163,12 @@ impl Lowerer<'_> {
                 if self.names_template(receiver.syntax()) {
                     match method.as_str() {
                         "is_enum" => Some(self.template_enum().is_some()),
+                        // Whether a key is written on the type (`comptime.template.attrs.1`).
+                        "has_attr" => {
+                            let attrs = self.type_attrs();
+                            let key = self.attr_key(&first_arg(node)?)?;
+                            Some(self.attr_value(&attrs, &key).is_some())
+                        }
                         _ => match self.template.and_then(|t| t.adt) {
                             Some(adt) if self.template_enum().is_none() => shape(self, adt, 0),
                             _ => None,
@@ -1179,7 +1223,9 @@ impl Lowerer<'_> {
                 Code::E1007,
                 node.text_range(),
                 "`if const` decides by reflection: `f.is_refined()`, `f.is_pub()`, \
-                 `f.implements(Trait)`, `f.name == \"…\"`, `f.type_name == \"…\"`, `t.is_enum()`, \
+                 `f.implements(Trait)`, `f.name == \"…\"`, `f.type_name == \"…\"`, \
+                 `has_attr(\"k\")`, an attribute's text compared (`t.attr(\"k\") == \"…\"`), \
+                 `t.is_enum()`, \
                  `t.variant_count()` compared with an integer, `is_unit()` and \
                  `is_positional()` of `t` or a variant `v`, `true` and `false`, with `!`, `&&` \
                  and `||`",
@@ -1221,20 +1267,6 @@ impl Lowerer<'_> {
         ) {
             return Some((v == w) == eq);
         }
-        let name = |this: &Self, x: &ast::Expr| -> Option<String> {
-            if let ast::Expr::Field(_) = x {
-                let base = x.sub_exprs().into_iter().next()?;
-                let k = this.reflected(base.syntax())?;
-                let m = ast::member_name(x.syntax())?;
-                if m.text() == "name" {
-                    return Some(this.field_of(k).0);
-                }
-                if m.text() == "type_name" {
-                    return Some(this.field_of(k).1.to_string());
-                }
-            }
-            None
-        };
         let text = |x: &ast::Expr| -> Option<String> {
             let t = x.syntax().text();
             let t = t.trim();
@@ -1242,12 +1274,65 @@ impl Lowerer<'_> {
                 .and_then(|s| s.strip_suffix('"'))
                 .map(str::to_string)
         };
-        let (l, r) = match (name(self, a), name(self, b)) {
+        let (l, r) = match (self.comptime_text(a), self.comptime_text(b)) {
             (Some(l), _) => (l, text(b)?),
             (_, Some(r)) => (text(a)?, r),
             _ => return None,
         };
         Some((l == r) == eq)
+    }
+
+    /// The text `x` is, for `if const` to compare with a string literal: `f.name`,
+    /// `f.type_name`, or the text an attribute's key gives, `x.attr("k")` or
+    /// `x.attr_or("k", "…")` of the type, a field or a variant (`comptime.template.if.1`).
+    fn comptime_text(&mut self, x: &ast::Expr) -> Option<String> {
+        match x {
+            ast::Expr::Field(_) => {
+                let base = x.sub_exprs().into_iter().next()?;
+                let k = self.reflected(base.syntax())?;
+                let m = ast::member_name(x.syntax())?;
+                match m.text() {
+                    "name" => Some(self.field_of(k).0),
+                    "type_name" => Some(self.field_of(k).1.to_string()),
+                    _ => None,
+                }
+            }
+            ast::Expr::MethodCall(_) => {
+                let method = ast::member_name(x.syntax())?.text().to_string();
+                if method != "attr" && method != "attr_or" {
+                    return None;
+                }
+                let receiver = x.sub_exprs().into_iter().next()?;
+                let attrs = if self.names_template(receiver.syntax()) {
+                    self.type_attrs()
+                } else if let Some(v) = self.reflected_variant(receiver.syntax()) {
+                    let adt = self.template_enum()?;
+                    self.items.variant(adt, v).attrs.clone()
+                } else {
+                    let k = self.reflected(receiver.syntax())?;
+                    self.field_def(k)
+                        .map(|f| f.attrs.clone())
+                        .unwrap_or_default()
+                };
+                let args: Vec<ast::Expr> = x
+                    .syntax()
+                    .child(K::ARG_LIST)
+                    .and_then(ast::ArgList::cast)
+                    .map(|l| l.args().filter_map(|a| a.expr()).collect())
+                    .unwrap_or_default();
+                let key = self.attr_key(args.first()?)?;
+                match (self.attr_value(&attrs, &key), args.get(1)) {
+                    (Some(Some(crate::items::AttrValue::Str(s))), _) => Some(s),
+                    (None, Some(or)) if method == "attr_or" => or
+                        .syntax()
+                        .child_tokens()
+                        .find(|t| t.kind() == K::STRING)
+                        .and_then(|t| crate::lower::text::string_value(t.text()).ok()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
     }
 
     /// `if const c { … } else { … }`: in a template, the branch `c` chooses by reflection;

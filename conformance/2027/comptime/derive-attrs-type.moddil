@@ -1,0 +1,115 @@
+// covers: comptime.derive.reads.2, comptime.template.attrs.1, comptime.template.if.1
+
+/// A type that says what it holds, as its attributes ask.
+#[derive_by(describe)]
+trait Describe {
+    fn describe(&self) -> String;
+    fn width() -> int;
+}
+
+/// `name` with each `_` as `-`, if `style` is `"dash"`.
+const fn styled(style: &str, name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if c == '_' && style == "dash" {
+            out.push('-');
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+#[reads(show(label, style, sep, wide, loud))]
+const fn describe(t: type) -> Impl<Describe> {
+    impl Describe for t {
+        fn describe(&self) -> String {
+            let mut out = String::new();
+            out.push_str(t.attr_or("label", t.name));
+            if const t.has_attr("loud") {
+                out.push_str("!");
+            }
+            if const t.is_enum() {
+                inline for v in variants(t) {
+                    if v.is(self) {
+                        out.push_str(t.attr_or("sep", ":"));
+                        // A variant's own label, or its name in the type's style.
+                        let name: &str = v.attr_or("label", &const { styled(t.attr_or("style", "plain"), v.name) });
+                        out.push_str(name);
+                    }
+                }
+            } else {
+                inline for f in fields(t) {
+                    out.push_str(t.attr_or("sep", ":"));
+                    let name: &str = f.attr_or("label", &const { styled(t.attr_or("style", "plain"), f.name) });
+                    out.push_str(name);
+                }
+            }
+            out
+        }
+
+        fn width() -> int {
+            // An attribute's text decides a branch.
+            if const t.attr_or("style", "plain") == "dash" { t.attr_or("wide", 2) } else if const t.has_attr("style") && t.attr("style") != "dots" { t.attr_or("wide", 1) } else { 0 }
+        }
+    }
+}
+
+#[derive(Describe)]
+#[show(style = "dash", sep = "/", loud)]
+struct Reading {
+    first_seen: int,
+    #[show(label = "mag")]
+    magnitude: int,
+    last_seen: int,
+}
+
+#[derive(Describe)]
+struct Plain {
+    first_seen: int,
+}
+
+#[derive(Describe)]
+#[show(label = "pair", wide = 7, style = "plain")]
+struct Pair(int, int);
+
+#[derive(Describe, Debug)]
+#[show(style = "dash", label = "phase")]
+enum Phase {
+    New_Moon,
+    #[show(label = "full")]
+    Full_Moon,
+}
+
+#[derive(Describe)]
+#[show(style = "dots")]
+struct Dotted {
+    only_one: int,
+}
+
+test "a type's attribute, read by the derive" {
+    let r = Reading { first_seen: 1, magnitude: 2, last_seen: 3 };
+    r.describe()  // => "Reading!/first-seen/mag/last-seen"
+    ;
+    Plain { first_seen: 1 }.describe()  // => "Plain:first_seen"
+}
+
+test "on a positional struct and an enum" {
+    Pair(1, 2).describe()  // => "pair:0:1"
+    ;
+    Phase::New_Moon.describe()  // => "phase:New-Moon"
+    ;
+    Phase::Full_Moon.describe()  // => "phase:full"
+    ;
+    Dotted { only_one: 1 }.describe()  // => "Dotted:only_one"
+}
+
+test "an attribute's text chooses a branch" {
+    Reading::width()  // => 2
+    ;
+    Pair::width()  // => 7
+    ;
+    Plain::width()  // => 0
+    ;
+    Dotted::width()  // => 0
+}

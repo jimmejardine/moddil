@@ -1,0 +1,119 @@
+// covers: comptime.derive.reads.2, comptime.template.attrs.1
+
+#[derive_by(describe)]
+trait Describe {
+    fn describe(&self) -> int;
+}
+
+#[reads(show(label, width, only_struct))]
+const fn describe(t: type) -> Impl<Describe> {
+    impl Describe for t {
+        fn describe(&self) -> int {
+            if const t.has_attr("only_struct") {
+                if const t.is_enum() {
+                    t.error("`only_struct` is for a struct");  //~ E1013
+                }
+            }
+            t.attr_or("width", 1)
+        }
+    }
+}
+
+#[derive_by(plain)]
+trait Plain {
+    fn plain(&self) -> int;
+}
+
+// A derive that reads nothing.
+const fn plain(t: type) -> Impl<Plain> {
+    impl Plain for t {
+        fn plain(&self) -> int {
+            0
+        }
+    }
+}
+
+#[derive(Describe)]
+#[show(lable = "x")]  //~ E1013
+struct Misspelt {
+    a: int,
+}
+
+#[derive(Describe)]
+#[show(width = 1, width = 2)]  //~ E1013
+struct Twice {
+    a: int,
+}
+
+#[derive(Describe)]
+#[show(width = 1 + 2)]  //~ E1013
+struct Computed {
+    a: int,
+}
+
+#[derive(Describe)]
+#[show(width = 1)]
+#[show(label = "x")]  //~ E1013
+struct Split {
+    a: int,
+}
+
+#[derive(Describe)]
+#[other(width = 1)]  //~ E1013
+struct Other {
+    a: int,
+}
+
+// No derive of this type reads `show`.
+#[derive(Plain)]
+#[show(width = 1)]  //~ E1013
+struct Unread {
+    a: int,
+}
+
+#[show(width = 1)]  //~ E1013
+struct Underived {
+    a: int,
+}
+
+#[derive(Plain)]
+#[show(width = 1)]  //~ E1013
+enum Kind {
+    One,
+    Two,
+}
+
+#[derive(Describe)]
+#[show(only_struct)]
+enum Refused {
+    One,
+}
+
+#[derive_by(strict)]
+trait Strict {
+    fn strict(&self) -> int;
+}
+
+// What a template may not ask of the type.
+#[reads(rule(max, flag))]
+const fn strict(t: type) -> Impl<Strict> {
+    impl Strict for t {
+        fn strict(&self) -> int {
+            let key = "max";
+            let mut n = t.attr_or("min", 0);  //~ E1007
+            n += t.attr(key);                 //~ E1007
+            n += t.attr("max");               //~ E1007
+            n += t.attr("flag");              //~ E1007
+            if const t.attr("flag") == "x" {  //~ E1007
+                n += 1;
+            }
+            n
+        }
+    }
+}
+
+#[derive(Strict)]
+#[rule(flag)]
+struct Checked {
+    a: int,
+}

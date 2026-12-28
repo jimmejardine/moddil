@@ -55,8 +55,9 @@ so the rule above, that every field implement the trait, does not apply to it. I
 the traits of **attr.derive.1**, whose templates are the prelude's.
 
 **attr.reads.1** `#[reads(name(k₁, …))]` before a derive function names the attributes its
-template reads, and `#[name(key = literal, flag)]` on a field or a variant of a type that derives
-its trait gives them (**comptime.derive.reads.1**, [Compile-time evaluation](comptime.md)). A
+template reads, and `#[name(key = literal, flag)]` on a type that derives its trait, or on a
+field or a variant of one, gives them (**comptime.derive.reads.1**,
+**comptime.derive.reads.2**, [Compile-time evaluation](comptime.md)). A
 field has no other attribute but `#[default]` and `#[deprecated]`, and a variant none but
 `#[default]` (E1013).
 

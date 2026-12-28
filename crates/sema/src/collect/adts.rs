@@ -4,7 +4,7 @@ use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
 use crate::derive;
-use crate::items::{AdtDef, Def, FieldDef, Generics, Shape, Src, VariantDef, Vis};
+use crate::items::{AdtDef, AttrUse, Def, FieldDef, Generics, Shape, Src, VariantDef, Vis};
 use crate::resolve::{Scope, preds_of, resolve_type};
 use crate::{Code, Diagnostic, Ty};
 
@@ -58,6 +58,7 @@ impl Collector<'_> {
             shown: None,
             placements,
             linear: node.token(K::LINEAR_KW).is_some(),
+            attrs: Vec::new(),
         });
     }
 
@@ -161,6 +162,7 @@ impl Collector<'_> {
         // Attributes: derives, and `#[root_capability]` on the struct of a stub mod or of one
         // with the `os` capability (`main.root.1`).
         let mut copy = false;
+        let mut attrs: Vec<AttrUse> = Vec::new();
         let stub = src.is_file()
             && self
                 .tree
@@ -202,13 +204,41 @@ impl Collector<'_> {
                 // How the expansion's hidden struct is shown (`attr.around.args.1`).
                 self.tree.adts[i].shown = Some(s.to_string());
             } else if path != ["derive"] && path != ["placement"] {
-                // `#[placement(…)]` is read with the struct (`dist.placement.1`).
-                ds.push(Diagnostic::unsupported(
-                    attr.syntax().text_range(),
-                    "this attribute",
-                ));
+                // `#[placement(…)]` is read with the struct (`dist.placement.1`). Another with
+                // keys is for a derive to read (`comptime.derive.reads.2`), if it is none of
+                // the compiler's own.
+                let own = [
+                    "repr",
+                    "export",
+                    "shown",
+                    "root_capability",
+                    "default",
+                    "deprecated",
+                ]
+                .iter()
+                .any(|n| attr.is(n));
+                let read = if own || attr.input().is_none() {
+                    None
+                } else {
+                    super::attrs::attr_use(&attr, &mut ds)
+                };
+                match read {
+                    Some(a) if attrs.iter().any(|b: &AttrUse| b.name == a.name) => {
+                        ds.push(Diagnostic::error(
+                            Code::E1013,
+                            a.range,
+                            format!("`#[{}(…)]` is written twice: its keys go in one", a.name),
+                        ));
+                    }
+                    Some(a) => attrs.push(a),
+                    None => ds.push(Diagnostic::unsupported(
+                        attr.syntax().text_range(),
+                        "this attribute",
+                    )),
+                }
             }
         }
+        self.tree.adts[i].attrs = attrs;
         for (range, names) in derive::derive_attrs(node) {
             for n in &names {
                 if !derive::derivable(n) && !self.stub_trait(n) && self.derive_fn(n).is_none() {

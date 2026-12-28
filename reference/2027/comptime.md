@@ -216,10 +216,21 @@ function declares (E1007 otherwise):
   `why` and naming the field, for an attribute on a field it cannot apply to. It is written in
   the `if const` branch that finds so.
 
+**comptime.template.attrs.1** A template reads the attributes written on the type it is
+instantiated for (**comptime.derive.reads.2**) through its parameter `t`, as it reads a field's:
+`t.has_attr("k")`, `t.attr("k")`, `t.attr_or("k", e)` and `t.error("why")`, under the rules of
+**comptime.template.field.4**, the error naming the type. A built-in type has none. They are
+read in compile-time code too, so a `const { }` block in a template computes with them: a name
+in the style the type asks for, `const { styled(t.attr_or("style", "plain"), f.name) }`, is
+static data of the impl (**comptime.static.1**).
+
 **comptime.template.if.1** In a template, `if const c { a } else { b }` is `a` if `c` holds and `b`
 if not (`()` without `else`). Only the branch taken is part of the impl, so only it is checked. `c`
 is reflection: `f.is_refined()`, `f.is_pub()`, `f.is_option()`, `f.is_default()`,
-`f.has_attr("k")` or `v.has_attr("k")` (**comptime.template.field.4**),
+`f.has_attr("k")`, `v.has_attr("k")` or `t.has_attr("k")` (**comptime.template.field.4**,
+**comptime.template.attrs.1**), the text of an attribute's key compared with a string literal by
+`==` or `!=` (`t.attr("k") == "…"`, or `attr_or("k", "…")` with the text it is where the key is
+not written; of `t`, a field or a variant),
 `f.implements(Trait)` (whether the field's type, as
 declared, implements `Trait`, by an impl or a derive; a type parameter does only where every type
 does), `f.name == "…"` or `f.type_name == "…"` (or `!=`), `t.is_enum()` (whether the template is
@@ -228,7 +239,8 @@ integer by `==`, `!=`, `<`, `<=`, `>` or `>=` (E1007 for a struct), `t.is_unit()
 `t.is_positional()` (whether a struct `t` has no fields, or positional ones), the same of a
 variant `v`, `v.is_default()` (whether `v` is marked
 `#[default]`), `v == w` or `!=` of two reflected variants, `true` and `false`, joined by `!`, `&&`
-and `||` (E1007). Outside a template, `if const` decides by the target (**comptime.target.1**).
+and `||` (E1007). The right side of `&&` or `||` is asked only if the left does not decide, so
+`f.has_attr("k") && f.attr("k") == "…"` asks for no value of a key that is not written. Outside a template, `if const` decides by the target (**comptime.target.1**).
 
 **comptime.template.type.1** In a template, `if const c { A } else { B }` is a type, wherever
 a type is written: `A` if `c` holds and `B` if not, `else if const` continuing the chain. `c`
@@ -343,6 +355,22 @@ struct Observation {
     name: String,
     #[serde(omit_none)]
     crater: Option<String>,
+}
+```
+
+**comptime.derive.reads.2** A struct or an enum that derives the trait carries the attribute
+too, before its declaration: `#[name(key = literal, flag, …)]`, with the keys the derive
+function declares and under the same rules (E1013), read through `t`
+(**comptime.template.attrs.1**). The keys are one set: the function's `#[reads]` does not say
+which are for a type, a field or a variant, and its template refuses one where it has no meaning
+(`t.error("why")`). An attribute on a type that is written without keys in parentheses, or
+under one of the compiler's own names (`repr`, `export`), is not one a derive reads (I0001).
+
+```rust
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Observation {
+    first_seen: int,                   // written as "firstSeen"
 }
 ```
 

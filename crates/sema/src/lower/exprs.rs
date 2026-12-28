@@ -575,6 +575,22 @@ impl Lowerer<'_> {
                 .unwrap_or_default();
             return self.variant_call(k, &method.unwrap_or_default(), &args, range);
         }
+        // The attributes of the type a template is instantiated for, `t.attr("k")`.
+        if self.template.is_some()
+            && let Some(r) = e.sub_exprs().first()
+        {
+            let method = ast::member_name(node).map(|t| t.text().to_string());
+            let args: Vec<ast::Expr> = node
+                .child(K::ARG_LIST)
+                .and_then(ast::ArgList::cast)
+                .map(|l| l.args().filter_map(|a| a.expr()).collect())
+                .unwrap_or_default();
+            if let Some(x) =
+                self.type_attr_call(r.syntax(), &method.unwrap_or_default(), &args, range)
+            {
+                return x;
+            }
+        }
         // A reflected field's `is_refined()` and `new(e)`, in a template.
         if let Some(k) = e
             .sub_exprs()
