@@ -18,7 +18,7 @@ behaviour are as written there. The files are one source, joined in this order:
 | [`pointers.moddil`](prelude/pointers.moddil) | `Index`, `Deref`, `Box`, `Rc` |
 | [`collections.moddil`](prelude/collections.moddil) | collection literals, `Buf`, `Vec`, `replace` and `swap`, `int`'s `rotate_left`, `Wrapping` and `WrappingInt` (**num.wrap.2**) |
 | [`hash.moddil`](prelude/hash.moddil) | `Hash` and `Hasher` |
-| [`program.moddil`](prelude/program.moddil) | `ExitCode`, `Error` (**err.suppressed.2**), `Log`, `Logger` and `LogLevel` (**obs.log.2**), `RefinementError` and `Refined`, `FnInfo` and `ParamInfo`, `compile_error`, `TagFields` |
+| [`program.moddil`](prelude/program.moddil) | `ExitCode`, `Error` (**err.suppressed.2**), `Log`, `Logger` and `LogLevel` (**obs.log.2**), `RefinementError` and `Refined`, `FnInfo`, `ParamInfo` and `DebugArgs`, `compile_error`, `TagFields` |
 | [`concurrency.moddil`](prelude/concurrency.moddil) | scopes and tasks, channels, `Duration` and timers, and tasks run together (`all`, `race`, `first_ok`, `timeout`, `parallel_map`) |
 | [`derives.moddil`](prelude/derives.moddil) | the templates `#[derive]` instantiates for `Clone`, `PartialEq`, `PartialOrd`, `Ord`, `Hash`, `Debug` and `Default` (**attr.derive.1**) |
 | [`alloc.moddil`](prelude/alloc.moddil) | `Alloc`, `OutOfMemory` and `System`, and how storage is made from the allocator in scope ([The allocator in scope](alloc.md)) |
@@ -38,7 +38,7 @@ It also holds `Index`, `IndexMut`, `FromArrayLiteral` and `FromDecimalLiteral`
 `Vec`, and `Hash` and `Hasher` ([Collections](collections.md)), and `Debug` and `Default`
 (**expr.fmt.debug.1**, **attr.derive.default.1**), with `Default` for `int` (0), `bool`
 (`false`), `String`, `()`, `Vec` and `Option` (`None`); `RefinementError` and
-`Refined` ([Refinements](refinements.md)); `FnInfo` and `ParamInfo` ([Attributes](attributes.md)); `scope`, `Scope`, `Task`, `yield_now`, `stop_requested`, `Trapped`, `channel`, `Sender`,
+`Refined` ([Refinements](refinements.md)); `FnInfo`, `ParamInfo` and `DebugArgs` ([Attributes](attributes.md)); `scope`, `Scope`, `Task`, `yield_now`, `stop_requested`, `Trapped`, `channel`, `Sender`,
 `Receiver`, `Closed`, `Duration`, `timer` and `sleep`, and `all`, `all3`, `race`, `first_ok`, `timeout`,
 `TimedOut`, `AllFailed` and the slices' `parallel_map`, `race` and `first_ok` ([Concurrency](concurrency.md)); `ExitCode` (**main.exit.1**); `Log` and
 `log` (**obs.log.1**); `Pattern` (**text.pattern.1**); `Option::map`; the impls and methods of

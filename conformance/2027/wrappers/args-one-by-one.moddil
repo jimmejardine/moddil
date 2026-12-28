@@ -1,0 +1,75 @@
+// covers: attr.around.args.3, attr.around.info.2
+
+// A wrapper that shows its arguments but for the ones marked `#[secret]`.
+fn redacted<A: DebugArgs>(f: &FnInfo, args: A, inner: impl FnOnce(A) -> String) -> String {
+    let mut shown = String::new();
+    let mut i = 0;
+    for p in &f.params {
+        if i > 0 {
+            shown.push_str(", ");
+        }
+        shown.push_str(&p.name);
+        shown.push_str(": ");
+        if p.attrs.iter().any(|a| a.as_str() == "secret") {
+            shown.push_str("…");
+        } else {
+            args.fmt_arg(i, &mut shown);
+        }
+        i += 1;
+    }
+    // An index that is no parameter's writes nothing.
+    args.fmt_arg(i, &mut shown);
+    args.fmt_arg(-1, &mut shown);
+    let r = inner(args);
+    fmt"{f.path}({shown}) = {r}"
+}
+
+#[around(redacted)]
+fn login(user: &str, #[secret] password: &str, tries: int) -> String {
+    if user.len() < password.len() && tries > 0 { "in".to_string() } else { "out".to_string() }
+}
+
+#[around(redacted)]
+fn ping() -> String {
+    "pong".to_string()
+}
+
+#[derive(Debug)]
+struct Card {
+    digits: int,
+}
+
+#[around(redacted)]
+fn pay<T: Debug>(#[secret] card: Card, to: Vec<T>, memo: Option<&str>) -> String {
+    fmt"{card.digits + to.len()}"
+}
+
+struct Vault {
+    opened: int,
+}
+
+impl Debug for Vault {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        out.write_str("a vault");
+    }
+}
+
+impl Vault {
+    #[around(redacted)]
+    fn open(&self, #[secret] key: int, by: &str) -> String {
+        fmt"{self.opened + key} {by}"
+    }
+}
+
+test "the arguments shown one by one, but for the secret ones" {
+    login("ada", "hunter2", 3)  // => "login(user: \"ada\", password: …, tries: 3) = in"
+    ;
+    ping()  // => "ping() = pong"
+    ;
+    let to: Vec<int> = [1, 2];
+    pay(Card { digits: 40 }, to, Some("rent"))  // => "pay(card: …, to: [1, 2], memo: Some(\"rent\")) = 42"
+}
+
+test "a method's `self` is argument 0" {
+    Vault { opened: 1 }.open(2, "ada")  // => "Vault::open(self: a vault, key: …, by: \"ada\") = 3 ada"
+}

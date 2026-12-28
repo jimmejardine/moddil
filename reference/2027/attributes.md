@@ -111,7 +111,8 @@ it: `fn login(user: &str, #[secret] password: &str)`. The compiler gives them no
 checks nothing of them: `INFO.params` gives each parameter's, in `attrs`, each as written inside
 `#[…]` (`secret`, `log(level = "debug")`), in the order written, for the function's wrappers to
 read as they read the function's own. A receiver has none. An attribute on a parameter of a
-function that is not wrapped, which nothing would read, is not supported (I0001).
+function that is not wrapped, which nothing would read, is not supported (I0001). A wrapper
+shows the arguments of the parameters it chooses with `DebugArgs` (**attr.around.args.3**).
 
 ```rust
 fn audited<A, R>(f: &FnInfo, args: A, inner: impl FnOnce(A) -> R) -> R {
@@ -139,6 +140,28 @@ such a value by reference. One that traps when compiling is an error at the attr
 **attr.around.args.2** `f::Args { p₁: e₁, … }` makes the arguments by that name, and
 `f::Args { p₁, … }` matches them, as a struct's name does ([Patterns](patterns.md)); a generic
 function's take its type arguments, `f::Args::<T> { … }`.
+
+**attr.around.args.3** `f::Args` implements the prelude's `DebugArgs` when every parameter's
+type is `Debug`: `args.fmt_arg(i, out)` writes the argument of parameter `i`, counted from 0 as
+`INFO.params` lists them (a method's `self` is 0), as `Debug` writes it, and nothing for an `i`
+that is no parameter's. A wrapper bounded by it (`A: DebugArgs`) shows its arguments one by one,
+and so leaves out the ones a parameter's attribute marks (**attr.around.info.2**), which
+`Debug` of all the arguments cannot.
+
+```rust
+fn redacted<A: DebugArgs, R>(f: &FnInfo, args: A, inner: impl FnOnce(A) -> R) -> R {
+    let mut shown = String::new();
+    for (i, p) in f.params.iter().enumerate() {
+        if p.attrs.iter().any(|a| a.as_str() == "secret") {
+            shown.push_str("…");
+        } else {
+            args.fmt_arg(i, &mut shown);
+        }
+    }
+    log(&shown);
+    inner(args)
+}
+```
 
 **attr.around.method.1** A method of an inherent impl may be wrapped: its `self` is the field
 `this` of its arguments, of the type `Self`, `&Self` or `&mut Self` its receiver has, and in the

@@ -1,0 +1,23 @@
+// covers: attr.around.args.3
+
+fn shown<A: DebugArgs>(f: &FnInfo, args: A, inner: impl FnOnce(A) -> int) -> int {
+    let mut out = String::new();
+    args.fmt_arg(0, &mut out);
+    let _ = f;
+    inner(args) + out.len()
+}
+
+struct Opaque {
+    n: int,
+}
+
+// `f::Args` is `DebugArgs` only when every parameter's type is `Debug`.
+#[around(shown)]  //~ E0402
+fn hidden(o: Opaque, n: int) -> int {
+    o.n + n
+}
+
+#[around(shown)]
+fn plain(n: int) -> int {
+    n
+}

@@ -4,7 +4,7 @@
 //!
 //! The two items the expansion names are generated as Moddil source, with the derived impls
 //! (`derive`): `struct __Args_f<P₁, …> { p₁: P₁, … }`, generic so that it holds borrows and has
-//! `Debug`, `Clone` and `PartialEq` exactly when the parameters do, and the const item
+//! `Debug` (and `DebugArgs`), `Clone` and `PartialEq` exactly when the parameters do, and the const item
 //! `__INFO_f: FnInfo`. The call itself is built in HIR when the body is lowered.
 
 use moddil_syntax::ast::{self, AstNode};
@@ -422,6 +422,31 @@ pub(crate) fn items(
             tr, &args, shown, &generics, &names,
         ));
     }
+    // `DebugArgs` (`attr.around.args.3`): each argument shown by its place among the
+    // parameters, when every parameter's type is `Debug`.
+    let header = if generics.is_empty() {
+        format!("impl {PRELUDE_ROOT}::DebugArgs for {args}")
+    } else {
+        let bounded: Vec<String> = generics
+            .iter()
+            .map(|g| format!("{g}: {PRELUDE_ROOT}::Debug"))
+            .collect();
+        format!(
+            "impl<{}> {PRELUDE_ROOT}::DebugArgs for {args}<{}>",
+            bounded.join(", "),
+            generics.join(", ")
+        )
+    };
+    let each: Vec<String> = names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| format!("if index == {i} {{ {PRELUDE_ROOT}::Debug::fmt(&self.{n}, out); }}"))
+        .collect();
+    out.push(format!(
+        "{header} {{ fn fmt_arg(&self, index: int, out: &mut dyn {PRELUDE_ROOT}::TextWrite) {{ \
+         let _ = (index, &out); {} }} }}",
+        each.join(" ")
+    ));
     // `f::Args` as a type (`attr.around.args.1`): the struct at the parameters' types, generic
     // over the function's type parameters. A parameter of type `impl Trait` has no type to name.
     let types: Vec<String> = params
