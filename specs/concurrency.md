@@ -169,6 +169,9 @@ needs no new language features: structured scopes ([Tasks and borrowing](#tasks-
 ([`memory.md`: Borrowing](memory.md#borrowing)), closure parameter modes
 ([`closures.md`: Closure parameters: `Fn`, `FnMut`, `FnOnce`](closures.md#closure-parameters-fn-fnmut-fnonce)) and effect polymorphism
 ([`error-handling.md`: Results and effects](error-handling.md#results-and-effects)) are enough.
+`parallel_map` runs on the CPU's workers only: a lambda that would be safe as a GPU kernel does not
+make the call dispatch to a GPU, which a program asks for through `gpu` itself
+([`accelerators.md`](accelerators.md)), so where code runs stays visible.
 
 ```rust
 let thumbs = photos.parallel_map(|p| render_thumbnail(p));            // CPU-bound
@@ -282,11 +285,6 @@ ecosystems into "sync" and "async" halves.
   as the only model.
 - Deterministic scheduling mode for tests (see [Determinism and reproducibility](determinism.md)).
 - Lints for holding a lock across a suspension point.
-
-## Open questions
-
-- **`parallel_map` on a GPU.** Whether a lambda that is safe to run as a GPU kernel lets the same
-  call dispatch to a GPU ([`accelerators.md`](accelerators.md)).
 
 ## Alternatives considered
 

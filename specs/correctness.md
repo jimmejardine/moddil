@@ -234,6 +234,8 @@ D7) and index safety, and generalises [Validated newtypes (lightweight refinemen
 Kani (Rust, via CBMC) proves a property for *all* inputs up to a bound. Its proof harnesses look like
 tests, so engineers adopt it easily. Moddil's bounded model checking takes the same form: harnesses
 attached to their subject like tests ([`testing.md`](testing.md#correctness-tools-in-the-same-place)).
+It works on instance MIR, as Kani works on Rust's MIR through CBMC, so what it checks is what
+every backend compiles ([`mir.md`](mir.md)).
 
 ### Protocol and distributed verification
 
@@ -309,8 +311,6 @@ The problem and the state of the art behind this design.
 
 ## Open questions
 
-- **Bounded model checking on MIR.** Whether Moddil's model checker works on MIR, as Kani works on
-  Rust's MIR through CBMC, is not settled.
 - **Exporting choreographies.** Whether Moddil choreographies are exported to a protocol model
   checker such as TLA+ or P is not settled.
 

@@ -90,6 +90,6 @@ mods the example would create.
 | `moddil/timeseries` | | | | | ● | | | |
 | `moddil/web` | ● | ● | ○ | ● | | ● | ● | |
 | `moddil/storage` | | | | | | ○ | ● | |
-| **new** | `mandelbulb/render` | `fumoca/formula`, `fumoca/sim`, `fumoca/gpu` | `talk/g2p`, `talk/kokoro` | `game/netcode`, `game/chat` | `hft/marketdata`, `hft/risk`, `hft/fix` | `store/catalog`, `store/payments` | `hashiverse/protocol`, `moddil/dht`?, `moddil/pow`? | `sensor/hal`, `sensor/frames` |
+| **new** | `mandelbulb/render` | `fumoca/formula`, `fumoca/sim`, `fumoca/gpu` | `talk/g2p`, `talk/kokoro` | `game/netcode`, `game/chat` | `hft/marketdata`, `hft/risk`, `hft/fix` | `store/catalog`, `store/payments` | `hashiverse/protocol`, `hashiverse/dht`, `hashiverse/pow` | `sensor/hal`, `sensor/frames` |
 
 The order in which the examples are built is in [`roadmap.md`: Order of the reference examples](../roadmap.md#order-of-the-reference-examples).

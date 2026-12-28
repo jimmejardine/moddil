@@ -64,9 +64,11 @@ canonical AST ──► typed HIR ──► MIR (built) ──► MIR (analysed)
   source of truth for formatting, semantic diffs and cache keys.
 - **MIR is built per item** (function, closure, constant, comptime block) from the HIR, on demand,
   through the same query system.
-- **Phases**, after Rust's: *built*, as lowered from HIR; *analysed*, after ownership
-  checking and drop elaboration; *runtime*, after checks, handlers, reference counting and generics
-  are made explicit. The interpreter runs analysed or runtime MIR; it never needs target lowering
+- **Phases**, after Rust's: *built*, as lowered from HIR, its target conditions undecided and its
+  types naming its type parameters; *for a target*, with no target condition left and its drops
+  elaborated; and *instance*, a body for one set of concrete type arguments, which every runner
+  lowers or runs. The interpreter runs instances as the backends compile them; it never needs
+  target lowering
   ([`compiler.md`: The interpreter and differential testing](compiler.md#the-interpreter-and-differential-testing)).
 - **Lowered MIR** is per target: suspension, layouts and calling conventions are made concrete for
   native, JSPI, WASM stack switching or GPU.
@@ -107,7 +109,7 @@ The lowering of [`effects-and-capabilities.md`: Compilation](effects-and-capabil
 
 - **Handlers are hidden parameters** (evidence passing): a function `with Net, Time` receives one
   evidence argument per effect trait, as a `&dyn Trait`. Context data is a hidden `&T` parameter.
-- **Devirtualisation** is a runtime-phase pass: where the handler is known statically (production
+- **Devirtualisation** is a pass on instances: where the handler is known statically (production
   `main`), calls through evidence become direct calls and the parameter disappears.
 - **`fail` is a second exit edge**: a call to a function that may fail has `[ok: bbA, err: bbB]`
   targets, compiled to the ordinary return channel. A body says what it can fail with (its
@@ -271,12 +273,9 @@ The lowering of [`effects-and-capabilities.md`: Compilation](effects-and-capabil
 
 ## Open questions
 
-- **Which lowerings are confirmed.** The core shape, the pipeline, ownership checking on MIR,
-  `Suspend` as a terminator, unwind edges only in isolated scopes, reuse analysis on MIR and the
-  canonical text form are settled. The rest is confirmed as each is built: the three phases,
-  evidence passing and devirtualisation, `Assert` statements, the task-scope terminators,
-  polymorphic bodies with a monomorphisation pass, and the GPU
-  kernel subset.
+- **The lowerings not yet built.** Devirtualisation, and task scopes as `ScopeEnter`, `Spawn`
+  and `ScopeExit` terminators (a spawn is a call into the runtime today), are confirmed only when
+  they are built.
 
 ## Alternatives considered
 

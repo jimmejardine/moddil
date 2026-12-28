@@ -256,11 +256,14 @@ kernels through a `dyn_kernel` shader-builder mod with bindings typed and checke
 **P50. Swift, Kotlin and TypeScript bindings** ([`ui.md`](ui.md); XL).
 
 **P51. WASI components with stack switching**, once Wasmtime's support leaves Tier 3; and JSPI's
-per-switch cost measured on the game client ([`compiler.md`](compiler.md); L).
+per-switch cost measured on the game client; then a task's shadow stacks growable on WASM, in
+place of today's fixed ones (4 MiB and 256 KiB, pooled) ([`compiler.md`](compiler.md); L).
 
 **P52. moddil.com** with the playground, once `/play` runs real programs: Cloudflare Pages, with
 Astro (Starlight) for the site and, after P23, `moddil doc`'s API pages and checked code blocks
-([`web.md`: Hosting](web.md#hosting); L).
+([`web.md`: Hosting](web.md#hosting); L). The compiler's download for the playground (estimated
+in the tens of MB) and its compile speed in the browser are measured against
+[`toolchain.md`](toolchain.md#playground-learning-without-a-repl)'s budget.
 
 **P53. The semantic diff** (with each mod's capability changes, which `moddil audit` already
 reports against the lockfile, `mod.caps.2`) and per-definition content hashes, which give

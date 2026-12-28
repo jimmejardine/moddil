@@ -195,7 +195,7 @@ Scheduling is a core **effect**; runtimes are mods that provide handlers ([R2](r
 | A task blocks its OS thread | All I/O goes through effects, so safe code cannot block. FFI functions are declared `blocking` and run on the `blocking` executor automatically. |
 | A long CPU loop never yields | Preemption at compiler-inserted safe points at loop back-edges and function entries (a cheap flag check), as in Go 1.14+ and Erlang, guaranteed on `default` executors. `pinned` executors and `#[no_lock]`/`#[bounded]` hot paths can turn the checks off. The same safe points serve live update and cancellation. They are compiled in under every runtime and never fire under `runtime-sim`; a one-thread build and WASM leave them out ([Starting a program](#starting-a-program)). |
 | Thread identity, thread-local storage | Tasks migrate, so safe code has no thread-local storage. Task-local context comes from effects and handlers. Thread-affine resources require the `affine` executor (a capability). |
-| Stack memory | Native: large virtual reservations, committed lazily, with guard pages, switched by the `corosensei` crate. Stacks are never copied, since borrows point into frames. **wasm32:** small initial stacks (around 16 KiB) that grow in segments, never by copying; the task limit is documented, and programs needing very many tasks target wasm64 (memory64). |
+| Stack memory | Native: large virtual reservations, committed lazily, with guard pages, switched by the `corosensei` crate. Stacks are never copied, since borrows point into frames. **WASM:** each task has its own shadow stacks of a fixed size (4 MiB for the program, 256 KiB for the runtime), pooled, and JSPI's stack, which the host makes growable; growable shadow stacks wait for WASM stack switching ([`roadmap.md`: P51](roadmap.md#on-the-horizon)). |
 | Biased RC after migration | Counts are biased to tasks ([`memory.md`: Biased reference counting](memory.md#biased-reference-counting)), so migration costs nothing. `pinned` executors never migrate anyway. |
 | Switch cost | Task switch: tens of nanoseconds. OS thread switch: microseconds. |
 | Priorities, real time | Priority lives on executors only (OS thread priority per pool); tasks within an executor are scheduled fairly, so latency-critical work gets its own executor. Moddil's `Mutex` uses priority inheritance across executors where the OS supports it. Guarantees of `pinned`: [`performance.md`: Real-time guarantees](performance.md#real-time-guarantees). |
@@ -219,11 +219,6 @@ thread; executor placement is recorded and simulated ([`determinism.md`](determi
 | Browsers (JSPI) | `moddil/runtime-wasm`; each task is a promising entry; one thread unless cross-origin isolated |
 | Deterministic simulation | `moddil/runtime-sim`: one deterministic thread, virtual time ([`determinism.md`](determinism.md)) |
 | Freestanding (embedded) | `moddil/rt-embedded`: a static scheduler with fixed task slots ([`freestanding.md`: Concurrency without a runtime](freestanding.md#concurrency-without-a-runtime)) |
-
-## Open questions
-
-- **wasm32 stacks once growable stacks are standard.** Segmented stacks are the answer until WASM
-  stack switching standardises growable stacks; the choice is to be revisited then.
 
 ## Alternatives considered
 

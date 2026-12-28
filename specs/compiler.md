@@ -431,8 +431,6 @@ probes on Node v24.16.0 (V8 13.6).
 
 - **Whether to self-host at all.** Self-hosting waits until after v1, and the bootstrap above
   applies once it happens; whether the compiler is rewritten in Moddil after v1 is not settled.
-- **A C backend** for odd platforms ([Backends](#backends)): none is built while self-hosting
-  waits, and whether one comes later is not decided.
 
 ## Alternatives considered
 

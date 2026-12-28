@@ -86,7 +86,8 @@ Units of measure are in [`units.md`](units.md).
   So `+` means the same thing in every file. Overflow is not undefined behaviour even inside
   `unsafe` ([`unsafe.md`: The closed list of undefined behaviour](unsafe.md#the-closed-list-of-undefined-behaviour)).
   `moddil perf checks` reports the checks that remain
-  ([`performance.md`: Checks and their elision](performance.md#checks-and-their-elision)).
+  ([`performance.md`: Checks and their elision](performance.md#checks-and-their-elision));
+  `moddil explain` does not repeat them.
 
 ### Indices and lengths are signed
 
@@ -233,14 +234,10 @@ arguments ([`units.md`: Why square brackets](units.md#why-square-brackets)).
 | [Web store](examples/web-store.md) | `Fixed<2>` or `BigDecimal` for money; exact literals for prices |
 | [Hashiverse](examples/hashiverse.md) | `Wrapping<u64>` hashes; `u32be` wire formats; `BigInt` where cryptography needs it |
 
-## Open questions
-
-- Whether `moddil explain` also shows the overflow checks that range analysis and refinements
-  leave in place, alongside `moddil perf checks`.
-- Whether to add an `f128` type.
-
 ## Alternatives considered
 
+- **An `f128` type:** none of the reference examples needs one, and few targets have it in
+  hardware, so Moddil has none.
 - **Wrapping in release builds, as Rust does:** `+` would mean different things in different
   builds, so overflow traps in every build.
 - **An opt-out (`unchecked` regions, or turning checks off per build or mod):** `+` would no

@@ -162,7 +162,8 @@ let post = hashiverse::Post::decode(bytes)?;   // Result<Post, DecodeError> → 
 - C++ exceptions must not cross the shim: catch them and return error codes, which the overlay maps
   to `fail(E)`.
 - A **shim generator** for a subset of C++ (plain classes, non-template functions, explicit
-  instantiations) is optional tooling, not part of the language or compiler.
+  instantiations) is a community tool, not part of the language, the compiler or the standard
+  tools.
 
 ## As built (M3a)
 
@@ -227,11 +228,6 @@ codebases, and a growing Rust ecosystem must be reachable with low friction and 
 - C++ interop is hard: templates, overloading, exceptions, ABI differences between compilers.
 - **Rust has no stable ABI**; interop goes through `extern "C"`, losing generics, traits, and ownership.
 - Each FFI boundary is a hole in safety guarantees.
-
-## Open questions
-
-- Whether a C++ shim generator is written at all, and whether it is a standard tool or a community
-  one.
 
 ## Alternatives considered
 

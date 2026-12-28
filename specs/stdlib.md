@@ -143,7 +143,6 @@ Legend: G = multiplayer game, H = HFT platform, W = web store, X = Hashiverse.
 | `moddil/storage` | Key-value storage: SQLite, IndexedDB, files | W X |
 | `moddil/audio` | The `Audio` effect: playing and capturing samples, with handlers for CoreAudio, WASAPI, ALSA/PipeWire and Web Audio, and a simulated handler that captures what is played for tests ([Audio](#audio)) | G, Talk |
 | `moddil/reflect` | `#[derive(Reflect)]`: opt-in runtime type information for editors and inspectors ([Runtime type information](#runtime-type-information)) | G |
-| `moddil/dht`, `moddil/pow` | Kademlia DHT, proof-of-work | X |
 
 ## Distribution and versioning
 
@@ -545,10 +544,6 @@ reader. An enum's variants' fields are as visible as the enum, so all are.
 
 - **The exact core list.** The table in [The core / mod boundary](#the-core--mod-boundary) is the
   current candidate list; which items belong in the core may still be argued over.
-- **`moddil/verify`: a core tool or a mod.** The verifier front end is catalogued as a mod, but
-  whether it ships as a core tool instead is not settled.
-- **`moddil/dht` and `moddil/pow`.** The Kademlia DHT and proof-of-work are catalogued, but are
-  probably better as community mods than standard ones.
 
 ## Alternatives considered
 
