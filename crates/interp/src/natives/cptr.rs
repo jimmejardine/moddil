@@ -69,7 +69,7 @@ impl Natives<'_> {
                         Some((&last, rest)) => {
                             let at = i64::from(last) + n;
                             let mut q = p.clone();
-                            q.path = rest.to_vec();
+                            q.path = rest.into();
                             q.path.push(at as u32);
                             if at < 0 {
                                 Err(TrapClass::IndexOutOfBounds)
@@ -137,7 +137,7 @@ impl Natives<'_> {
                     let (start, parent) = match p.path.split_last() {
                         Some((&last, rest)) => {
                             let mut q = p.clone();
-                            q.path = rest.to_vec();
+                            q.path = rest.into();
                             (last as usize, q)
                         }
                         None => (0, p.clone()),
@@ -196,7 +196,7 @@ impl Natives<'_> {
                     Value::Ref(p, _) if op != FfiOp::Text => match p.path.split_last() {
                         Some((&last, rest)) => {
                             let mut q = p.clone();
-                            q.path = rest.to_vec();
+                            q.path = rest.into();
                             q.span = Some((last, n.max(0) as u32));
                             Ok(Value::Ref(q, op == FfiOp::SliceMut))
                         }

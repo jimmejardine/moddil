@@ -23,7 +23,7 @@ use moddil_layout::c_abi::{CLayout, Part};
 use moddil_layout::{Layouts, NATIVE_WORD, Scalar, Shape};
 use moddil_sema::{ItemTree, Num, Ty};
 
-use crate::value::{Pointer, Value};
+use crate::value::{Path, Pointer, Value};
 
 /// The frame of a pointer into C's memory: its local is the place's index in [`CMem`].
 pub(crate) const CMEM: usize = usize::MAX - 2;
@@ -335,7 +335,7 @@ impl CMem {
             task: 0,
             frame: CMEM,
             local: at,
-            path: Vec::new(),
+            path: Path::new(),
             span: None,
         }
     }

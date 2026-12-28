@@ -143,6 +143,18 @@ impl Machine<'_> {
         let Intrinsic::Buf(op) = which else {
             return false;
         };
+        // Most of `Buf`'s functions make, grow and give back no storage: an element's layout
+        // is not asked for them.
+        if !matches!(
+            op,
+            BufOp::WithCapacity
+                | BufOp::FromArray
+                | BufOp::SetCapacity
+                | BufOp::TrySetCapacity
+                | BufOp::IntoArray
+        ) {
+            return false;
+        }
         // The bytes and alignment of each element, as native code lays it out
         // (`crate::layout_of`): the allocator is asked for what the elements take.
         let (stride, align) = match type_args.first() {

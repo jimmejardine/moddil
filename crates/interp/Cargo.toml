@@ -20,6 +20,7 @@ moddil-syntax.workspace = true
 moddil-os.workspace = true
 moddil-ffi.workspace = true
 la-arena.workspace = true
+smallvec.workspace = true
 
 
 [lints]

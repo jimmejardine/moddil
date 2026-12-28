@@ -5,6 +5,7 @@ use moddil_mir::{BinOp, FloatOp, SimdOp, TrapClass, UnOp};
 use moddil_sema::Ty;
 
 use super::{Natives, pointer};
+use crate::cmem::CMEM;
 use crate::stack::Stack;
 use crate::value::Value;
 
@@ -65,16 +66,20 @@ impl Natives<'_> {
 
     /// A `Simd`'s or `Mask`'s lanes, through any borrow.
     fn lanes_of(v: &Value, stack: &Stack<'_>) -> Vec<Value> {
-        let v = match v {
-            Value::Ref(..) => stack.deref(v),
-            v => v.clone(),
-        };
-        match v {
-            Value::Adt { fields, .. } => match fields.into_iter().next() {
-                Some(Value::Array(xs)) => xs,
+        let lanes = |v: &Value| match v {
+            Value::Adt { fields, .. } => match fields.first() {
+                Some(Value::Array(xs)) => xs.clone(),
                 other => unreachable!("lanes: {other:?}"),
             },
             other => unreachable!("a `Simd`: {other:?}"),
+        };
+        // Read where it is: only the lanes are copied.
+        match v {
+            Value::Ref(p, _) => match stack.at_ref(p) {
+                Some(v) => lanes(v),
+                None => lanes(&stack.deref(v)),
+            },
+            v => lanes(v),
         }
     }
 
@@ -157,27 +162,41 @@ impl Natives<'_> {
             SimdOp::Splat => self.simd_value(vec![args[0].clone(); n]),
             SimdOp::MaskSplat => self.mask_value(vec![args[0] == Value::Bool(true); n]),
             SimdOp::FromSlice => {
-                let xs = match stack.deref(&args[0]) {
-                    Value::Array(xs) | Value::Buf(_, xs) => xs,
-                    other => unreachable!("a slice: {other:?}"),
-                };
-                if xs.len() < n {
+                // The slice's first lanes only: the rest of it is not copied.
+                let mut p = pointer(&args[0]);
+                if stack.len_at(&p) < n {
                     return Err(TrapClass::IndexOutOfBounds);
                 }
-                self.simd_value(xs[..n].to_vec())
+                if p.frame != CMEM {
+                    p.span = Some((p.span.map_or(0, |(start, _)| start), n as u32));
+                }
+                match stack.load(&p) {
+                    Value::Array(mut xs) | Value::Buf(_, mut xs) => {
+                        xs.truncate(n);
+                        self.simd_value(xs)
+                    }
+                    other => unreachable!("a slice: {other:?}"),
+                }
             }
             SimdOp::WriteTo => {
+                // The slice's first lanes only are written.
                 let src = lanes(0, stack);
-                let p = pointer(&args[1]);
-                let mut xs = match stack.deref(&args[1]) {
-                    Value::Array(xs) | Value::Buf(_, xs) => xs,
-                    other => unreachable!("a slice: {other:?}"),
-                };
-                if xs.len() < src.len() {
+                let mut p = pointer(&args[1]);
+                if stack.len_at(&p) < src.len() {
                     return Err(TrapClass::IndexOutOfBounds);
                 }
-                xs[..src.len()].clone_from_slice(&src);
-                stack.store(&p, Value::Array(xs));
+                if p.frame == CMEM {
+                    // C's memory is written as the whole array it is.
+                    let mut xs = match stack.load(&p) {
+                        Value::Array(xs) | Value::Buf(_, xs) => xs,
+                        other => unreachable!("a slice: {other:?}"),
+                    };
+                    xs[..src.len()].clone_from_slice(&src);
+                    stack.store(&p, Value::Array(xs));
+                } else {
+                    p.span = Some((p.span.map_or(0, |(start, _)| start), src.len() as u32));
+                    stack.store(&p, Value::Array(src));
+                }
                 Value::Unit
             }
             SimdOp::Add => map2(stack, &mut |x, y| lane(BinOp::Add, x, y, false))?,

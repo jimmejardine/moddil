@@ -215,7 +215,7 @@ impl Machine<'_> {
         let place = match p.path.split_last() {
             Some((&last, rest)) => {
                 let parent = Pointer {
-                    path: rest.to_vec(),
+                    path: rest.into(),
                     span: None,
                     ..p.clone()
                 };

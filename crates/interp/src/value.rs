@@ -100,6 +100,10 @@ impl std::hash::Hash for Cap {
     }
 }
 
+/// The field and element indices from a local to a place in it. A path of a few steps, as
+/// most are, is kept in the pointer: making or copying one allocates nothing.
+pub(crate) type Path = smallvec::SmallVec<[u32; 4]>;
+
 /// Where a borrow points: a local of a frame of a task, and a path of field indices into it.
 /// Only the frame stack makes one.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -107,7 +111,7 @@ pub struct Pointer {
     pub(crate) task: usize,
     pub(crate) frame: usize,
     pub(crate) local: u32,
-    pub(crate) path: Vec<u32>,
+    pub(crate) path: Path,
     /// For a borrow of part of an array or slice (`expr.slice.1`): where the part starts in
     /// the array at `path`, and how long it is.
     pub(crate) span: Option<(u32, u32)>,

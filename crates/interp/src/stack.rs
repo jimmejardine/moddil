@@ -6,7 +6,7 @@ use moddil_sema::{Db, ItemTree, Program, Src, Ty};
 use moddil_syntax::TextRange;
 
 use crate::cmem::{CMEM, CMem};
-use crate::value::{Pointer, Value};
+use crate::value::{Path, Pointer, Value};
 
 /// Where a call's result goes.
 pub(crate) enum Ret {
@@ -162,7 +162,7 @@ impl<'a> Stack<'a> {
                 task: 0,
                 frame: HEAP,
                 local: slot,
-                path: Vec::new(),
+                path: Path::new(),
                 span: None,
             },
             true,
@@ -225,7 +225,7 @@ impl<'a> Stack<'a> {
                     task: 0,
                     frame: STATIC,
                     local: f,
-                    path: Vec::new(),
+                    path: Path::new(),
                     span: None,
                 },
                 false,
@@ -465,7 +465,7 @@ impl<'a> Stack<'a> {
             task: self.current,
             frame: self.top_index(),
             local: place.local.0,
-            path: Vec::new(),
+            path: Path::new(),
             span: None,
         };
         for (k, p) in place.projection.iter().enumerate() {
@@ -487,9 +487,10 @@ impl<'a> Stack<'a> {
                 }
                 Projection::Field(i) => ptr.path.push(*i),
                 Projection::Downcast(_) => {}
-                Projection::Deref => match self.load(&ptr) {
-                    Value::Ref(target, _) | Value::Dyn(target, _, _) => ptr = target,
-                    Value::Foreign(addr) => ptr = self.c_place(place, k, addr),
+                // The borrow is read where it is: only where it points is copied.
+                Projection::Deref => match untyped(self.at(&ptr)) {
+                    Value::Ref(target, _) | Value::Dyn(target, _, _) => ptr = target.clone(),
+                    Value::Foreign(addr) => ptr = self.c_place(place, k, *addr),
                     other => unreachable!("dereferencing {other:?}"),
                 },
                 // An index into part of an array is one into the array.
@@ -512,7 +513,17 @@ impl<'a> Stack<'a> {
         }
         ptr
     }
+}
 
+/// `v` without its [`Value::Typed`] wrapping, if it has one.
+fn untyped(v: &Value) -> &Value {
+    match v {
+        Value::Typed(o) => &o.0,
+        v => v,
+    }
+}
+
+impl<'a> Stack<'a> {
     /// The value `ptr` points to, in place: not C's memory, and its span (if any) not applied.
     fn at(&self, ptr: &Pointer) -> &Value {
         let mut v = if ptr.frame == STATIC {
@@ -686,7 +697,21 @@ impl<'a> Stack<'a> {
     }
 
     pub(crate) fn read(&self, place: &Place) -> Value {
+        // A whole local of the running frame, as most operands are, needs no pointer.
+        if place.projection.is_empty() {
+            return untyped(self.local(place.local)).clone();
+        }
         self.load(&self.resolve(place))
+    }
+
+    /// Stores `value` at `place` of the top frame.
+    pub(crate) fn write(&mut self, place: &Place, value: Value) {
+        if place.projection.is_empty() {
+            self.top_mut().locals[place.local.index()] = value;
+            return;
+        }
+        let ptr = self.resolve(place);
+        self.store(&ptr, value);
     }
 
     pub(crate) fn operand(&self, o: &Operand) -> Value {
@@ -709,6 +734,16 @@ impl<'a> Stack<'a> {
 
     /// Like [`Stack::operand`], but a moved value leaves its place empty.
     pub(crate) fn take(&mut self, o: &Operand) -> Value {
+        // A whole local moved is taken out of its place, not copied.
+        if let Operand::Move(p) = o
+            && p.projection.is_empty()
+        {
+            let slot = &mut self.top_mut().locals[p.local.index()];
+            return match std::mem::replace(slot, Value::Empty) {
+                Value::Typed(o) => o.0,
+                v => v,
+            };
+        }
         let v = self.operand(o);
         if let Operand::Move(p) = o
             && !p.is_indirect()

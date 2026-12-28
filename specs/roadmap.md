@@ -206,9 +206,12 @@ has no return address of its own, so a trap's sites need its inlining records.
 
 **P122. What the benchmarks found, what is left** (`crates/interp`, `crates/rt`; M each).
 From `ci.py bench`'s tables (`crates/native/benches`):
-- the MIR interpreter costs about 100 ns a statement and 600 a call, 220 to 1,800 times the
-  compiled code (790 the geometric mean of the kernels): a value is cloned out of its place
-  and stored back, and a call is resolved and its frame made each time. A profile comes first;
+- the MIR interpreter takes 140 to 1,000 times the compiled code (370 the geometric mean of
+  the kernels). A profile (`samply`, with the linker's map for names) now shows no one cost:
+  a statement's operands are found by matching on the MIR each time, a struct or an array
+  read is copied whole out of its place (a `Value` is a tree), each call makes a `Vec` of
+  its frame's locals, and the pending destructors are asked about before every statement.
+  Next is a form of a body decoded once (operands as slots, a place's steps laid out);
 - "a box's allocation and free" costs 77 ns run alone and 246 in a whole run of the table on
   Windows, past its ceiling of 220 there (not on GitHub's runner): what the benchmarks before
   it leave in the process is not looked at.

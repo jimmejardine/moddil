@@ -59,7 +59,14 @@ struct Machine<'a> {
     loggers: std::collections::HashMap<usize, Vec<Value>>,
     /// The bodies run so far: asking the database for one costs more than most calls do.
     bodies: std::cell::RefCell<std::collections::HashMap<Item, &'a Body>>,
+    /// What each call run so far runs ([`moddil_mir::Mono::call`]), by where its callee is in
+    /// its body (which lives as long as the machine) and the type arguments of the frame that
+    /// made it: resolving one costs more than most calls do.
+    calls: std::collections::HashMap<usize, Vec<Resolved>>,
 }
+
+/// What a call runs in a frame with these type arguments.
+type Resolved = (Vec<Ty>, std::rc::Rc<moddil_mir::Call>);
 
 mod allocs;
 mod ffi;
@@ -208,6 +215,7 @@ impl<'a> Machine<'a> {
             caught_notes: std::collections::HashMap::new(),
             loggers: std::collections::HashMap::new(),
             bodies: std::cell::RefCell::default(),
+            calls: std::collections::HashMap::new(),
         }
     }
 
@@ -524,8 +532,7 @@ impl<'a> Machine<'a> {
             }
             Statement::Assign(place, r) => {
                 let v = self.rvalue(r);
-                let ptr = self.stack.resolve(place);
-                self.stack.store(&ptr, v);
+                self.stack.write(place, v);
             }
             Statement::Assert {
                 cond,
@@ -714,18 +721,35 @@ impl<'a> Machine<'a> {
         None
     }
 
+    /// What a call of `callee`, of the running frame's body, runs: found once for the frame's
+    /// type arguments.
+    fn resolved(&mut self, callee: &'a Callee) -> std::rc::Rc<moddil_mir::Call> {
+        let targs = self.stack.type_args();
+        let known = self
+            .calls
+            .entry(std::ptr::from_ref(callee) as usize)
+            .or_default();
+        if let Some((_, call)) = known.iter().find(|(of, _)| of == targs) {
+            return call.clone();
+        }
+        let call = self.dispatch.mono().call(callee, targs);
+        known.push((targs.to_vec(), call.clone()));
+        call
+    }
+
     /// Calls `callee` with `values`: pushes the frame it runs in, or, for a built-in function or
     /// a copy, stores the result at `dest` and continues at `target`.
     fn call(
         &mut self,
-        callee: &Callee,
+        callee: &'a Callee,
         values: Vec<Value>,
         dest: &Pointer,
         target: usize,
         ret: Ret,
         range: TextRange,
     ) -> Option<Stop> {
-        let result = match plan(callee, values, &self.stack, self.dispatch.mono()) {
+        let what = self.resolved(callee);
+        let result = match plan(&what, values, &self.stack, self.dispatch.mono()) {
             CallPlan::Closure {
                 instance,
                 args,

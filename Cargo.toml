@@ -64,6 +64,7 @@ moddil-test-support = { path = "crates/test-support", version = "0.0.0" }  # dev
 salsa = "0.28.5"            # query-based incremental compilation
 ariadne = "0.6.0"           # diagnostics rendering
 la-arena = "0.3.1"          # index-based arenas for AST, HIR and MIR nodes
+smallvec = { version = "1.16.6", features = ["union"] }  # short lists kept in place (the interpreter's pointers)
 clap = { version = "4.6.9", features = ["derive"] }
 insta = "1.49.0"            # snapshot tests
 unicode-ident = "1.0.27"     # UAX #31 identifier classes (the lexer)

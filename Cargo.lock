@@ -1207,6 +1207,7 @@ dependencies = [
  "moddil-sema",
  "moddil-syntax",
  "salsa",
+ "smallvec",
 ]
 
 [[package]]

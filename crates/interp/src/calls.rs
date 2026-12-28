@@ -4,7 +4,7 @@
 //! errors of a set and `fn` values.
 
 use moddil_mir::{Call, Instance, Intrinsic, Mono};
-use moddil_sema::{Callee, Lang, Ty};
+use moddil_sema::{Lang, Ty};
 
 use crate::stack::Stack;
 use crate::value::Value;
@@ -35,19 +35,15 @@ pub(crate) enum CallPlan {
     CFn(u64, Vec<Ty>, Ty, Vec<Value>),
 }
 
-/// The plan for calling `callee` with `values`, from the top frame of `stack`.
+/// The plan for call `what` (what [`Mono::call`] gives for a callee and the calling frame's
+/// type arguments) with `values`: what the types leave to the values (the type a `dyn` value
+/// holds, which member an error is, what a `fn` value names) is decided here.
 pub(crate) fn plan(
-    callee: &Callee,
-    values: Vec<Value>,
+    what: &Call,
+    mut values: Vec<Value>,
     stack: &Stack<'_>,
     mono: &Mono<'_>,
 ) -> CallPlan {
-    planned(&mono.call(callee, stack.type_args()), values, stack, mono)
-}
-
-/// The plan for call `what` with `values`: what the types leave to the values (the type a
-/// `dyn` value holds, which member an error is, what a `fn` value names) is decided here.
-fn planned(what: &Call, mut values: Vec<Value>, stack: &Stack<'_>, mono: &Mono<'_>) -> CallPlan {
     match what {
         Call::Direct(instance, _) => CallPlan::Fn(instance.clone(), values),
         Call::Foreign(f) => CallPlan::Foreign(*f, values),
@@ -62,7 +58,7 @@ fn planned(what: &Call, mut values: Vec<Value>, stack: &Stack<'_>, mono: &Mono<'
                 Some(v) => vec![v],
             };
             match stack.deref(&values[0]) {
-                Value::FnPtr(f) => planned(&mono.function(f, Vec::new()), arguments, stack, mono),
+                Value::FnPtr(f) => plan(&mono.function(f, Vec::new()), arguments, stack, mono),
                 Value::Foreign(a) => CallPlan::CFn(a, params.clone(), ret.clone(), arguments),
                 other => unreachable!("a `fn` value: {other:?}"),
             }
@@ -104,10 +100,10 @@ fn planned(what: &Call, mut values: Vec<Value>, stack: &Stack<'_>, mono: &Mono<'
                 Some(t) => {
                     let mut targs = targs.clone();
                     targs[0] = t;
-                    planned(&mono.method(*method, targs), values, stack, mono)
+                    plan(&mono.method(*method, targs), values, stack, mono)
                 }
                 // The value does not say: the `dyn` type's own impl, if it has one.
-                None => planned(&mono.of_impl(*method, targs), values, stack, mono),
+                None => plan(&mono.of_impl(*method, targs), values, stack, mono),
             }
         }
         // A method called on an error (`F::Fails: Answer`) is the one of the error's own type:
@@ -121,7 +117,7 @@ fn planned(what: &Call, mut values: Vec<Value>, stack: &Stack<'_>, mono: &Mono<'
                 .iter()
                 .find(|(m, _)| m.adt() == Some(adt))
                 .expect("the error is one of its set");
-            planned(of, values, stack, mono)
+            plan(of, values, stack, mono)
         }
         // A borrow compares as what it points to (`trait.borrow.eq.1`): the method of the type
         // it borrows, each argument (a borrow of a borrow) read once.
@@ -129,7 +125,7 @@ fn planned(what: &Call, mut values: Vec<Value>, stack: &Stack<'_>, mono: &Mono<'
             for v in &mut values {
                 *v = stack.deref(v);
             }
-            planned(inner, values, stack, mono)
+            plan(inner, values, stack, mono)
         }
         // An anonymous impl's method is a closure whose captures are the impl's value
         // (`expr.anon-impl.2`), called through `self` so what it changes stays in the impl; the
