@@ -27,6 +27,7 @@ mod instance;
 mod intrinsic;
 mod lengths;
 mod linear;
+mod masks;
 mod ownership;
 mod pretty;
 mod proven;

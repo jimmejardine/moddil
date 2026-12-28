@@ -175,6 +175,15 @@ fn align_up(n: u32, a: u32) -> u32 {
     n.div_ceil(a) * a
 }
 
+/// What a size too large to count is refused with, before [`Layouts::of`] names its type.
+const HUGE: &str = "more bytes than a `u32` counts";
+
+/// `n` rounded up to the alignment `a`, as a size: sizes are added up as `u64`s, which those of
+/// a type's parts do not overflow, and one a `u32` does not count is refused.
+fn sized(n: u64, a: u32) -> Result<u32, String> {
+    u32::try_from(n.div_ceil(u64::from(a)) * u64::from(a)).map_err(|_| HUGE.to_string())
+}
+
 /// Every type's layout for a target whose pointers are `word`s ([`NATIVE_WORD`] natively,
 /// [`WASM32_WORD`] on wasm32), computed once.
 pub struct Layouts<'a> {
@@ -208,7 +217,11 @@ impl<'a> Layouts<'a> {
         if let Some(l) = self.cache.get(ty) {
             return Ok(l.clone());
         }
-        let l = Arc::new(self.compute(ty)?);
+        let l = self.compute(ty).map_err(|e| match e.as_str() {
+            HUGE => format!("a `{ty}`, of {HUGE}"),
+            _ => e,
+        })?;
+        let l = Arc::new(l);
         self.cache.insert(ty.clone(), l.clone());
         Ok(l)
     }
@@ -268,7 +281,7 @@ impl<'a> Layouts<'a> {
                     size = size.max(self.of(m)?.size);
                 }
                 Ok(Layout {
-                    size: ERROR_VALUE + align_up(size, 8),
+                    size: sized(u64::from(ERROR_VALUE) + u64::from(size), 8)?,
                     align: 8,
                     shape: Shape::Errors(ms.to_vec()),
                     niche: None,
@@ -303,8 +316,8 @@ impl<'a> Layouts<'a> {
                     return Err(format!("an array of length `{n}`"));
                 };
                 let e = self.of(elem)?;
-                let stride = align_up(e.size, e.align);
-                let huge = || format!("a `{ty}`, of more bytes than a `u32` counts");
+                let stride = sized(u64::from(e.size), e.align)?;
+                let huge = || HUGE.to_string();
                 let len = u32::try_from(n).map_err(|_| huge())?;
                 Ok(Layout {
                     size: stride.checked_mul(len).ok_or_else(huge)?,
@@ -365,7 +378,7 @@ impl<'a> Layouts<'a> {
             return Err("a struct's fields".to_string());
         };
         let l = self.of(last)?;
-        let at = align_up(head.size, l.align);
+        let at = sized(u64::from(head.size), l.align)?;
         fs.push((at, last.clone()));
         let align = head.align.max(l.align);
         let niche = match (head.niche, l.niche) {
@@ -381,7 +394,7 @@ impl<'a> Layouts<'a> {
             (None, None) => None,
         };
         Ok(Layout {
-            size: align_up(at + l.size, align),
+            size: sized(u64::from(at) + u64::from(l.size), align)?,
             align,
             niche,
             shape: Shape::Fields(fs),
@@ -426,9 +439,8 @@ impl<'a> Layouts<'a> {
         let mut align = 1;
         for &i in &order {
             let l = &layouts[i];
-            at = align_up(at, l.align);
-            offsets[i] = at;
-            at += l.size;
+            offsets[i] = sized(at, l.align)?;
+            at = u64::from(offsets[i]) + u64::from(l.size);
             align = align.max(l.align);
         }
         // The roomiest niche among the fields.
@@ -443,7 +455,7 @@ impl<'a> Layouts<'a> {
             })
             .max_by_key(|n| n.count);
         Ok(Layout {
-            size: align_up(at, align),
+            size: sized(at, align)?,
             align,
             niche,
             shape: Shape::Fields(offsets.into_iter().zip(ts.iter().cloned()).collect()),
@@ -510,7 +522,7 @@ impl<'a> Layouts<'a> {
         let start = align_up(tag_size, payload_align);
         let align = payload_align.max(tag_size);
         Ok(Layout {
-            size: align_up(start + payload_size, align),
+            size: sized(u64::from(start) + u64::from(payload_size), align)?,
             align,
             niche: Some(Niche {
                 offset: 0,

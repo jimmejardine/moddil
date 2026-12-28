@@ -13,18 +13,18 @@
 //!   the ways that agree with it, so a drop behind a flag is checked for the flag having
 //!   been set and cleared with the place.
 //!
-//! What is followed is each local a drop names, and each part of one that has a flag or is
-//! moved out of. A place holds a value once it is assigned (a call's result or error too, and
-//! its parts with it), and none once it is moved out of or dropped; what a part holds counts
-//! only while what it is inside holds a value. (A part that is only dropped and assigned
-//! again, as an assignment to a field does, is not followed.) A drop of a place needs the place, what it is inside, and its
-//! fields to hold theirs; a part of another variant of an enum, or of an error set's member,
-//! is not asked, the body having tested which it holds. Unwinding may begin at any statement
-//! but a flag's assignment, and at any terminator: from a `Drop` of a local itself, with the
-//! local emptied. A move out of an element of an array is not followed (the array is one a
-//! pattern took apart, which nothing drops), nor is unwinding out of the drop of a part, which
-//! is taken to leave the part there: no destructor is known to unwind, and what one that did
-//! would leave of a value half dropped is not settled.
+//! What is followed is each local a drop names, and each part of one that has a flag, is moved
+//! out of or is dropped. A place holds a value once it is assigned (a call's result or error
+//! too, and its parts with it), and none once it is moved out of or dropped; what a part holds
+//! counts only while what it is inside holds a value. So a part an assignment to a field drops
+//! holds nothing until the assignment fills it. A drop of a place needs the place, what it is
+//! inside, and its fields to hold theirs; a part of another variant of an enum, or of an error
+//! set's member, is not asked, the body having tested which it holds. Unwinding may begin at
+//! any statement but a flag's assignment or a value's being stored, and at any terminator: from a `Drop` of a local
+//! itself, with the local emptied. A move out of an element of an array is not followed (the
+//! array is one a pattern took apart, which nothing drops), nor is unwinding out of the drop of
+//! a part, which is taken to leave the part there: no destructor is known to unwind, and what
+//! one that did would leave of a value half dropped is not settled.
 
 use std::collections::HashMap;
 
@@ -173,6 +173,15 @@ impl<'a> Drops<'a> {
                 .iter()
                 .for_each(|s| s.each_operand(&mut note));
             block.terminator.each_operand(&mut note);
+        }
+        // And each part that is dropped: it holds nothing until it is assigned again.
+        for block in &body.blocks {
+            if let Terminator::Drop { place, .. } = &block.terminator
+                && path_of(place) == *place
+                && !place.projection.is_empty()
+            {
+                moved.push(place.clone());
+            }
         }
         for p in moved {
             if d.of_local.contains_key(&p.local) {
@@ -377,7 +386,10 @@ impl<'a> Drops<'a> {
                 }
                 self.moves(&mut st, |f| s.each_operand(f));
                 let node = block.nodes.get(k).copied().unwrap_or(block.terminator_node);
-                if let Some(c) = cleanup(node) {
+                // A value moved, copied or written into a place does not unwind: what was
+                // dropped to make room for it is not seen empty by the cleanup.
+                let stores = matches!(s, Statement::Assign(_, Rvalue::Use(_)));
+                if !stores && let Some(c) = cleanup(node) {
                     join(&mut entry, &mut work, c, &st);
                 }
                 if let Statement::Assign(place, _) = s

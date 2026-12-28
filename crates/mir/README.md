@@ -330,6 +330,9 @@ its error again.
   `Body::used_whole()` is, for each local, whether it is only ever used whole: its address
   not taken, never projected into, dropped or looked into, and assigned only by a copy, a
   move or a call's result; Cranelift's lowering keeps a `Simd` that is in vector variables.
+  `Mono::mask_lanes(body, word)` is how wide each `Mask` local's lanes are, in bits (as wide
+  as the `Simd`s it is compared from or blends, where they agree), which a `Mask<N>` does not
+  say: Cranelift's lowering keeps such a mask in vector variables too.
   Whether a body can trap, suspend or unwind is not said yet: no back end asks, each assumes it can.
 - **Effects:** handlers are hidden parameters (evidence passing); known handlers become direct calls;
   `fail` is a second exit edge on calls.

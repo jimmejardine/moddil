@@ -408,6 +408,71 @@ fn what_a_runner_calls_itself_is_reached() {
     assert!(!names.iter().any(|n| n.starts_with("_Mprelude.__heap_")));
 }
 
+/// The instances `text`'s tests reach, by name.
+fn reached_names(text: &str) -> Vec<String> {
+    let db = Database::default();
+    let program = checked(&db, text);
+    let mono = Mono::new(&db, program, moddil_syntax::target::Target::host());
+    let reached = collect(&mono, &roots(&db, program), 10_000).expect("few instances");
+    reached
+        .instances
+        .iter()
+        .map(|(_, name)| name.to_string())
+        .collect()
+}
+
+/// Where the program installs an allocator, the prelude's helpers a `Buf`'s storage goes
+/// through are reached where a `Buf` is made, grown or freed, and each only where it is.
+#[test]
+fn an_allocators_helpers_are_reached_where_storage_is_used() {
+    let pool = "";
+    let heap = |names: &[String]| -> Vec<String> {
+        let mut found: Vec<String> = names
+            .iter()
+            .filter_map(|n| n.strip_prefix("_Mprelude.__heap_"))
+            .map(|n| n.split('$').next().unwrap_or(n).to_string())
+            .collect();
+        found.sort();
+        found.dedup();
+        found
+    };
+    // No storage is made under it: none of them.
+    let none = format!("{pool}test \"t\" {{ let p = System; with Alloc = &p {{ 1 + 1 }} }}");
+    assert_eq!(heap(&reached_names(&none)), Vec::<String>::new());
+    // A `Vec` made, grown and dropped: made, grown and freed.
+    let grows = format!(
+        "{pool}test \"t\" {{ let p = System; with Alloc = &p {{ let mut v: Vec<int> = Vec::new(); v.push(1); v.len() }} }}"
+    );
+    let found = heap(&reached_names(&grows));
+    assert!(found.contains(&"free".to_string()), "{found:?}");
+    assert!(found.iter().any(|n| n != "free"), "{found:?}");
+}
+
+/// An error that is only raised and matched has no `Error` vtable made, so what the vtable
+/// would hold is not reached for it; one kept as a `dyn Error` has.
+#[test]
+fn an_errors_vtable_is_reached_where_it_is_made() {
+    let shown = "struct Boom { n: int }\n\
+         impl Display for Boom {\n\
+         fn fmt(&self, out: &mut dyn TextWrite) { out.write_str(\"boom\"); }\n\
+         }\n\
+         fn boom(n: int) -> int with fail(Boom) { if n > 0 { fail(Boom { n }) } n }\n";
+    let display = |names: &[String]| names.iter().any(|n| n.contains("Error.suppressed$Boom"));
+    let raised =
+        format!("{shown}test \"t\" {{ match try {{ boom(1)? }} {{ Ok(v) => v, Err(e) => e.n }} }}");
+    assert!(!display(&reached_names(&raised)), "only raised");
+    let kept = format!(
+        "{shown}test \"t\" {{\n\
+         let r: Option<Box<dyn Error>> = match try {{ boom(1)? }} {{\n\
+         Ok(_) => None,\n\
+         Err(e) => {{ let kept: Box<dyn Error> = Box::new(e); Some(kept) }}\n\
+         }};\n\
+         r.is_some()\n\
+         }}"
+    );
+    assert!(display(&reached_names(&kept)), "kept as a `dyn Error`");
+}
+
 /// An anonymous impl's method as a vtable calls it is a body: the method's call with the
 /// arguments it was given, which raises the method's error again.
 #[test]
@@ -470,6 +535,52 @@ fn a_body_says_which_locals_are_only_used_whole() {
     assert!(of("made") && of("copied"));
     // Built from its parts, borrowed, and read by a field.
     assert!(!of("built") && !of("borrowed") && !of("read"));
+}
+
+/// A `Mask` local is as wide as the `Simd`s it is compared from or blends, and so is one
+/// copied from it or combined with it; one of two widths has none (`simd.mask.1`).
+#[test]
+fn a_body_says_how_wide_a_masks_lanes_are() {
+    let db = Database::default();
+    let text = "fn f(a: Simd<i32, 8>, b: Simd<f64, 8>, w: Simd<f32, 8>, given: Mask<8>) -> int {\n\
+         let narrow = a.lt(Simd::splat(2));\n\
+         let wide = b.gt(Simd::splat(0.0));\n\
+         let copied = narrow;\n\
+         let both = copied.and(!copied);\n\
+         let float = w.gt(Simd::splat(0.0));\n\
+         let mixed = if both.any() { a.gt(Simd::splat(0)) } else { b.lt(Simd::splat(0.0)) };\n\
+         let unused: Mask<8> = Mask::splat(true);\n\
+         given.blend(b, Simd::splat(1.0));\n\
+         both.count() + wide.count() + float.count() + mixed.count() + unused.count()\n\
+         }\n\
+         test \"t\" { f(Simd::splat(1), Simd::splat(1.0), Simd::splat(1.0), Mask::splat(true)) }";
+    let program = checked(&db, text);
+    let items = moddil_sema::item_tree(&db, program);
+    let f = (items.fns.iter())
+        .position(|f| f.name == "f" && f.src == Src::File(0))
+        .expect("it");
+    let mono = Mono::new(&db, program, moddil_syntax::target::Target::host());
+    let code = Code::Item(Instance {
+        item: Item::Fn(f as u32),
+        targs: Vec::new(),
+    });
+    let body = mono.code(&code).expect("no errors");
+    let lanes = mono.mask_lanes(&body, moddil_layout::NATIVE_WORD);
+    let of = |name: &str| {
+        let i = body
+            .locals
+            .iter()
+            .position(|l| l.name.as_deref() == Some(name))
+            .unwrap_or_else(|| panic!("a local `{name}`"));
+        lanes.get(&i).copied()
+    };
+    assert_eq!(
+        (of("narrow"), of("copied"), of("both"), of("float")),
+        (Some(32), Some(32), Some(32), Some(32))
+    );
+    // One a `blend` reads is as wide as what it blends, an argument too.
+    assert_eq!((of("wide"), of("given")), (Some(64), Some(64)));
+    assert_eq!((of("mixed"), of("unused")), (None, None));
 }
 
 #[test]

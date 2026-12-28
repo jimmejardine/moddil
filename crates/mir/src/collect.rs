@@ -10,8 +10,8 @@
 //! of its symbol; [`collect`] fills one, with the C functions the program reaches. A back end
 //! that finds what it compiles as it lowers keeps an [`Instances`] of its own, so its
 //! functions have the same names: it declares none that [`collect`] did not reach, but not
-//! all of them (a call it does inline, a const whose value it computed, a vtable nothing
-//! made).
+//! all of them (a call it does inline, a const whose value it computed, what a runtime
+//! operation is not handed of its type arguments).
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -20,7 +20,7 @@ use moddil_sema::{Container, Db, Item, ItemTree, Lang, PRELUDE_MOD, Program, Sol
 
 use crate::helper::Helper;
 use crate::instance::{Call, Code, FnKind, Instance, Mono, Rebias, Slot};
-use crate::intrinsic::{Intrinsic, MemOp, PtrOp};
+use crate::intrinsic::{BufOp, FfiOp, Intrinsic, MemOp, PtrOp};
 use crate::runtime_op::{RuntimeOp, TaskOp};
 use crate::{AggregateKind, Body, Operand, Rvalue, SelectOp, Statement, Terminator};
 
@@ -260,17 +260,6 @@ pub fn collect(mono: &Mono<'_>, roots: &[Instance], cap: usize) -> Option<Reache
             c.drop(&body.locals[0].ty);
         }
     }
-    // A `Buf`'s storage, where the program installs an allocator (`alloc.with.1`).
-    if mono.installs_alloc() {
-        for helper in [
-            Helper::HeapAlloc,
-            Helper::HeapRealloc,
-            Helper::HeapTryRealloc,
-            Helper::HeapFree,
-        ] {
-            c.helper(helper);
-        }
-    }
     let (mut next, mut walked) = (0, 0);
     while next < c.out.instances.len() {
         let code = c.out.instances.code(next).clone();
@@ -354,6 +343,15 @@ impl Collector<'_, '_> {
     }
 
     /// A function of the prelude a runner calls itself.
+    /// The prelude's `helper`, one of those a `Buf`'s storage is made, grown and freed
+    /// through where the program installs an allocator; the runtime's are called where it
+    /// installs none.
+    fn heap(&mut self, helper: Helper) {
+        if self.mono.installs_alloc() {
+            self.helper(helper);
+        }
+    }
+
     fn helper(&mut self, helper: Helper) {
         if let Some(f) = helper.func(self.mono.items()) {
             self.function(f, Vec::new());
@@ -487,12 +485,9 @@ impl Collector<'_, '_> {
                         }
                     }
                 }
-                // An error raised is shown, and dropped, by whoever catches it: through its
-                // `Error` vtable (`error.set.1`).
-                Terminator::Fail(Operand::Move(p) | Operand::Copy(p)) => {
-                    let ty = self.mono.concrete(&body.place_ty(items, p), targs);
-                    self.error(&ty);
-                }
+                // An error raised is written where its caller reads it: what shows and drops
+                // it is reached where it is kept (a `suppressed` note, a task's errors) or
+                // made a `dyn`.
                 _ => {}
             }
         }
@@ -532,6 +527,16 @@ impl Collector<'_, '_> {
                         self.helper(Helper::StringFromStr);
                     }
                 }
+                // A `Buf`'s storage, where the program installs an allocator
+                // (`alloc.with.1`): made, grown and freed through the prelude.
+                Intrinsic::Buf(op) => match op {
+                    BufOp::WithCapacity | BufOp::FromArray => self.heap(Helper::HeapAlloc),
+                    BufOp::SetCapacity => self.heap(Helper::HeapRealloc),
+                    BufOp::TrySetCapacity => self.heap(Helper::HeapTryRealloc),
+                    BufOp::Free | BufOp::IntoArray => self.heap(Helper::HeapFree),
+                    _ => {}
+                },
+                Intrinsic::Ffi(FfiOp::FreeRaw) => self.heap(Helper::HeapFree),
                 // A message logged is written as text (`obs.log.1`).
                 Intrinsic::Log(_) => self.helper(Helper::StringAsStr),
                 // Rebias glue's: `__rc_claim` for an `Rc`, the type's rebias glue otherwise.
@@ -543,8 +548,10 @@ impl Collector<'_, '_> {
                 _ => {}
             },
             // What a `dyn` value's method runs is in its vtable, reached where a value was
-            // made a `dyn`; a `fn` value's function, where its address was taken.
-            Call::Dyn { .. } | Call::FnPtr(..) | Call::Stub(_) | Call::Copy { .. } => {}
+            // made a `dyn`; a `Box<dyn FnOnce>` called is given up, and its storage freed.
+            Call::Dyn { .. } => self.heap(Helper::HeapFree),
+            // A `fn` value's function is reached where its address was taken.
+            Call::FnPtr(..) | Call::Stub(_) | Call::Copy { .. } => {}
         }
     }
 

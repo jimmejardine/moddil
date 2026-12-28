@@ -25,6 +25,8 @@ impl Drop for G { fn drop(self) {} }
 fn sink(g: G) {}
 fn maybe(g: G, c: bool) { if c { sink(g); } }
 fn kept(g: G) -> int { g.n }
+struct H { g: G, n: int }
+fn refit(mut h: H) -> int { h.g = G { n: 2 }; h.n }
 fn picks(a: &Receiver<int>, b: Sender<int>) -> int with suspend, fail(Closed) {
     select { x = a.recv() => x.unwrap_or(0), _ = b.send(1)? => 2 }
 }
@@ -533,6 +535,27 @@ fn a_drop_runs_only_where_its_place_holds_a_value() {
         let at = (b.blocks.iter())
             .position(|block| matches!(block.terminator, Terminator::Drop { .. }) && !block.cleanup)
             .expect("a drop");
+        let mut again = b.blocks[at].clone();
+        again.statements.clear();
+        again.spans.clear();
+        again.nodes.clear();
+        b.blocks.push(again);
+        let second = BlockId(b.blocks.len() as u32 - 1);
+        let Terminator::Drop { target, .. } = &mut b.blocks[at].terminator else {
+            unreachable!("a drop")
+        };
+        *target = second;
+    });
+    assert_eq!(rules, [Rule::DropInit]);
+    // A part dropped twice before it is assigned again: an assignment to a field drops what
+    // the field held, once.
+    let rules = broken("refit", Phase::ForTarget, |b| {
+        let at = (b.blocks.iter())
+            .position(|block| {
+                matches!(&block.terminator, Terminator::Drop { place, .. } if !place.projection.is_empty())
+                    && !block.cleanup
+            })
+            .expect("the drop of a field");
         let mut again = b.blocks[at].clone();
         again.statements.clear();
         again.spans.clear();

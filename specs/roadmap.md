@@ -167,24 +167,22 @@ second lowering would still work out for itself:
 - what to compile: the lowering finds instances as it lowers, not from the collector's list
   (`moddil_mir::collect`, from the entry points), which holds each one it declares (a debug
   build checks) and more that it never does: a call it lowers inline (an atomic's), a const
-  whose value it computed when compiling, the methods and glue of a vtable nothing makes (an
-  error type's, where nothing keeps the error), the allocator's helpers where no `Buf` is
-  made, the drop and rebias glue of every type argument of a runtime operation. The GPU
-  backend keeps its own walk, whose key has a slice's capacity;
+  whose value it computed when compiling, the drop and rebias glue of every type argument of
+  a runtime operation. The GPU backend keeps its own walk, whose key has a slice's capacity;
 - task trampolines, C wrappers and `c_drop` wrappers, written in Cranelift IR by hand and
   unnamed: a `Code` each, whose body says it is called in the platform's C convention, with
   its result and its error written where it is told;
 - frozen consts, static slots, the site tables and the unwind table, which are `Data` but
   built in `crates/native`;
-- whether a body can trap, suspend or unwind (`Body::can_fail`, `address_taken` and
-  `used_whole` are there), and how wide a `Mask` local's lanes are, which the lowering
-  finds from the `Simd`s it is compared from or blends (`mask_shapes`);
+- whether a body can trap, suspend or unwind (`Body::can_fail`, `address_taken`,
+  `used_whole` and `Mono::mask_lanes` are there);
 - a variable's location for debug info (a body has its scopes and each local's span; the
   DWARF writer emits lines only);
-- layouts as a table a body, not a lookup by type on each use; a type too large as a
-  diagnostic before lowering, not a runner's refusal;
-- the validator's `DropInit` following a part dropped and assigned again, a move out of an
-  array's element, and unwinding out of a part's drop; when the destructor of one part
+- layouts as a table a body, not a lookup by type on each use; a type too large (its size
+  is refused, not wrapped, however its parts add up) as a diagnostic before lowering, with a
+  code and the limit in the reference, not a runner's refusal that `moddil run` calls a bug;
+- the validator's `DropInit` following a move out of an array's element, and unwinding out
+  of a part's drop; when the destructor of one part
   unwinds, the parts after it are not dropped;
 - drop glue for a slice behind a wide pointer, which the lowering refuses;
 - an error set's member aligned to 16 is read at an address that is 8 past a multiple of 16

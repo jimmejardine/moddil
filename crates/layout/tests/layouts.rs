@@ -94,3 +94,68 @@ fn wasm32_layouts_have_4_byte_words() {
         "and 64 natively"
     );
 }
+
+/// A type whose parts add up to more bytes than a `u32` counts is refused, by name, and not
+/// laid out with a size that wrapped.
+#[test]
+fn a_type_of_more_bytes_than_are_counted_is_refused() {
+    let text = "struct Pair { a: [u8; 3000000000], b: [u8; 3000000000] }
+        enum Either { A([u8; 4294967295]), B([u8; 4294967295]) }
+        struct Padded { a: [u8; 4294967295], b: int }
+        fn main() {
+            let p: Option<&Pair> = None;
+            let e: Option<&Either> = None;
+            let d: Option<&Padded> = None;
+            let t: Option<&([u8; 3000000000], [u8; 3000000000])> = None;
+            let a: Option<&[[u8; 65536]; 65536]> = None;
+            let fits: Option<&[u8; 4294967295]> = None;
+        }";
+    let db = Database::default();
+    let file = Program::single(&db, "t.moddil".to_string(), text.to_string());
+    let items = moddil_sema::item_tree(&db, file);
+    let main = items.main_fn().expect("a main");
+    let owner = moddil_sema::Owner::new(&db, file, Item::Fn(main));
+    let body = moddil_mir::mir(&db, owner).as_ref().expect("checked");
+    for word in [NATIVE_WORD, WASM32_WORD] {
+        let mut layouts = Layouts::new(items, word);
+        let mut refused = Vec::new();
+        for l in &body.locals {
+            let text = l.ty.to_string();
+            let Some(inner) = text
+                .strip_prefix("Option<&")
+                .and_then(|t| t.strip_suffix('>'))
+            else {
+                continue;
+            };
+            let moddil_sema::Ty::Adt(_, _, args) = &l.ty else {
+                panic!("an `Option`");
+            };
+            let moddil_sema::Ty::Ref(_, ty) = &args[0] else {
+                panic!("a borrow");
+            };
+            match layouts.of(ty) {
+                Ok(l) => assert_eq!((inner, l.size), ("[u8; 4294967295]", u32::MAX)),
+                Err(why) => {
+                    assert_eq!(
+                        why,
+                        format!("a `{inner}`, of more bytes than a `u32` counts")
+                    );
+                    refused.push(inner.to_string());
+                }
+            }
+        }
+        refused.sort();
+        // A local and the temporary it is made from have the type.
+        refused.dedup();
+        assert_eq!(
+            refused,
+            [
+                "([u8; 3000000000], [u8; 3000000000])",
+                "Either",
+                "Padded",
+                "Pair",
+                "[[u8; 65536]; 65536]"
+            ]
+        );
+    }
+}
