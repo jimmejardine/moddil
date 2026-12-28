@@ -373,10 +373,23 @@ keys once mods come from git (`packages-and-supply-chain.md`: Lockfile and vendo
 specifies, for the Moddil code around the C calls that handles secrets (comparisons, encodings,
 padding).
 
-**P79. A file operation cancelled** (`crates/os`, `crates/rt`; M). `runtime.md` has every
-pending I/O operation cancellable at the OS level, a result that completes in a race kept; a
-task waiting on a file is not cancelled until the operation ends (`os.file.5`), where the ring's
-cancel and `CancelIoEx` could end it sooner. Not run: FreeBSD (macOS is CI's alone).
+**P79. A file operation cancelled, what is left** (`crates/os`, `crates/rt`, `mods/sim`; M)
+- A call on the blocking executor is not interrupted (`os.file.cancel.3`): every file call on
+  macOS and FreeBSD (a read of a pipe there ends only with its data), sync and open on Windows,
+  the path functions everywhere, the run's own task and a task on an affine executor.
+- `MemFs` is not a cancellation point; `SimDisk` does not model a cancelled write partly written.
+- Untested: the position after a write cancelled partway on a file with a cursor; a write
+  cancelled partway on Windows; a walk blocked in the kernel (its steps are fed and raced instead).
+- Not run: macOS (CI's alone; `moddil-os`, `moddil-sched` and `moddil-rt` are checked for it),
+  FreeBSD, OPFS and a browser.
+- `a_task_writing_faster_than_its_peer_reads_waits_everywhere` hangs in WSL under plain `run`
+  (`main/unsent`); not confirmed whether main does too.
+- `cargo clippy --target aarch64-apple-darwin -p moddil-os` fails on dead code (`len`, `ptr`,
+  `open`).
+
+**P139. A `try` in a `defer` in a closure overflows the compiler's stack** (`crates/sema` or
+`crates/mir`; S). `moddil check` of a closure holding
+`defer { try { f()? } catch { _ => 0 }; }` does not return; the same in a function is fine.
 
 **P98. Per-target code, further** (`crates/syntax`, `crates/mir`, `crates/interp`; M). A const's
 value per target (it is the host's: a const block or item under `if const` evaluated once per
