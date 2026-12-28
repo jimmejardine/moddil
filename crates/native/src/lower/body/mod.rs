@@ -33,6 +33,7 @@ use moddil_syntax::TextRange;
 use super::abi::{Pass, entry_block, pass_of, stack_slot, store_pass, zero};
 use super::{Compiler, Site};
 use crate::backend::{Returns, Target};
+use crate::dwarf::Origin;
 use crate::lower::clif;
 use moddil_layout::{Layout, Shape};
 
@@ -194,7 +195,14 @@ impl<M: Target> Compiler<'_, M> {
                     } else {
                         r.loc.as_abs()
                     };
-                    (r.start, (!loc.is_default()).then(|| loc.bits() - 1))
+                    let from = if loc.is_default() {
+                        Origin::Unsaid
+                    } else if loc == no_line() {
+                        Origin::Shared
+                    } else {
+                        Origin::Place(loc.bits() - 1)
+                    };
+                    (r.start, from)
                 })
                 .collect();
             lines.push(crate::dwarf::FnLines {
@@ -226,6 +234,12 @@ impl<M: Target> Compiler<'_, M> {
         }
         ir::SourceLoc::new(id + 1)
     }
+}
+
+/// The source location of code that is of no one line ([`Origin::Shared`]): no place's. (A
+/// location has 31 bits, the last of which is the default one's, code from nowhere said.)
+fn no_line() -> ir::SourceLoc {
+    ir::SourceLoc::new(0x7fff_fffe)
 }
 
 impl<'a, 'c, 'db, M: Target> Lower<'a, 'c, 'db, M> {
@@ -475,7 +489,10 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             self.through_slot.borrow_mut().clear();
         }
         self.cold_paths()?;
-        // Where an exception lands: the calls of the frames it left are over.
+        // Where an exception lands: the calls of the frames it left are over. (Code of no
+        // source line.)
+        self.loc = no_line();
+        self.b.set_srcloc(self.loc);
         for (cleanup, landing) in std::mem::take(&mut self.landings) {
             self.b.switch_to_block(landing);
             self.b.set_cold_block(landing);

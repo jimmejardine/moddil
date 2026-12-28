@@ -72,8 +72,10 @@ Python teams and backend teams come before the browser
 **P112. What a call costs, what is left** (`crates/native`, `crates/rt`; S). A call counts
 its depth inline in a word of the task's, a trap's call sites are read from the frames, and a
 function that cannot fail returns no status. Left:
-- a debugger's line for the runtime call of a trap or a throw is the function's shared block's,
-  not the failing statement's: not looked at in the line tables;
+- a debugger's line for the runtime call of a trap or a throw, in a function whose checks are
+  in several places, is none (line 0: the block is shared), not the failing statement's: the
+  site's number is in the call's argument, which a debugger's script could read; not tried in
+  a debugger (WSL has none);
 - not run: AArch64 (the block's register is `x21`; WSL has no emulator or target for it) and
   macOS.
 

@@ -30,36 +30,66 @@ pub(super) enum ColdPath {
 
 /// The shared paths out of the function being lowered: each one's block, made the first time
 /// it is jumped to and filled once the body is lowered.
+///
+/// A block's code has the source location of the code that jumps to it, where all of it is
+/// from one place: a debugger then shows the failing statement's line for the frame that
+/// called the runtime. A block jumped to from several places has none (line 0 in a line
+/// table, code of no one line), not the line of whichever statement was lowered last.
 #[derive(Default)]
 pub(super) struct ColdPaths {
-    blocks: Vec<(ColdPath, ir::Block)>,
-    filled: usize,
+    blocks: Vec<Shared>,
+}
+
+/// A shared path's block.
+struct Shared {
+    path: ColdPath,
+    block: ir::Block,
+    /// Where the code that jumps to it is from; no place's once two places differ.
+    loc: ir::SourceLoc,
+    filled: bool,
 }
 
 impl ColdPaths {
-    /// The block of `path`, to jump to (with the site, for a path that takes one).
+    /// The block of `path`, to jump to (with the site, for a path that takes one) from code
+    /// whose source location is `loc`.
     fn block(
         &mut self,
         b: &mut cranelift_frontend::FunctionBuilder<'_>,
         path: ColdPath,
+        loc: ir::SourceLoc,
     ) -> ir::Block {
-        if let Some(&(_, block)) = self.blocks.iter().find(|(p, _)| *p == path) {
-            return block;
+        if let Some(s) = self.blocks.iter_mut().find(|s| s.path == path) {
+            if s.loc != loc {
+                s.loc = super::no_line();
+            }
+            return s.block;
         }
         let block = b.create_block();
         b.set_cold_block(block);
         if !matches!(path, ColdPath::Throw(_)) {
             b.append_block_param(block, types::I32);
         }
-        self.blocks.push((path, block));
+        self.blocks.push(Shared {
+            path,
+            block,
+            loc,
+            filled: false,
+        });
         block
     }
 
-    /// A path whose block is still to fill.
-    fn unfilled(&mut self) -> Option<(ColdPath, ir::Block)> {
-        let next = self.blocks.get(self.filled).copied()?;
-        self.filled += 1;
-        Some(next)
+    /// A path whose block is still to fill, with where its code is from. The paths that
+    /// throw are last: filling another jumps to them, and so says where they are from.
+    fn unfilled(&mut self) -> Option<(ColdPath, ir::Block, ir::SourceLoc)> {
+        let throws = |s: &Shared| matches!(s.path, ColdPath::Throw(_));
+        let k = self
+            .blocks
+            .iter()
+            .position(|s| !s.filled && !throws(s))
+            .or_else(|| self.blocks.iter().position(|s| !s.filled))?;
+        let s = &mut self.blocks[k];
+        s.filled = true;
+        Some((s.path, s.block, s.loc))
     }
 }
 
@@ -69,8 +99,10 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     /// Fills the blocks of the shared paths the body's code jumps to ([`ColdPaths`]), once it
     /// is lowered.
     pub(super) fn cold_paths(&mut self) -> Result<(), String> {
-        while let Some((path, block)) = self.cold.unfilled() {
+        while let Some((path, block, loc)) = self.cold.unfilled() {
             self.b.switch_to_block(block);
+            self.loc = loc;
+            self.b.set_srcloc(loc);
             match path {
                 ColdPath::Throw(status) => {
                     let s = self.b.ins().iconst(types::I8, i64::from(status));
@@ -103,9 +135,13 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     fn left(&mut self, status: ir::Value, cleanup: Option<ir::Block>) {
         let unwind = match cleanup {
             Some(block) => block,
-            None => self.cold.block(&mut self.b, ColdPath::Throw(UNWIND)),
+            None => self
+                .cold
+                .block(&mut self.b, ColdPath::Throw(UNWIND), self.loc),
         };
-        let abort = self.cold.block(&mut self.b, ColdPath::Throw(ABORT));
+        let abort = self
+            .cold
+            .block(&mut self.b, ColdPath::Throw(ABORT), self.loc);
         let is = self.b.ins().icmp_imm_s(IntCC::Equal, status, 3);
         self.b.ins().brif(is, unwind, &[], abort, &[]);
     }
@@ -114,7 +150,9 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     /// trap, and the frame is left as its status says.
     pub(super) fn too_deep(&mut self, site: u32) {
         let cleanup = self.cleanup();
-        let block = self.cold.block(&mut self.b, ColdPath::TooDeep(cleanup));
+        let block = self
+            .cold
+            .block(&mut self.b, ColdPath::TooDeep(cleanup), self.loc);
         let site = self.b.ins().iconst(types::I32, i64::from(site));
         self.b.ins().jump(block, &[ir::BlockArg::Value(site)]);
     }
@@ -146,7 +184,9 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             RtFn::Trap
         };
         let cleanup = self.cleanup();
-        let block = self.cold.block(&mut self.b, ColdPath::Trap(rt, cleanup));
+        let block = self
+            .cold
+            .block(&mut self.b, ColdPath::Trap(rt, cleanup), self.loc);
         self.b.ins().jump(block, &[ir::BlockArg::Value(site)]);
         Ok(())
     }
@@ -206,7 +246,9 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     /// run, which runs no cleanup; or [`UNWIND`], unwinding on in the caller. (The runtime's
     /// `throw`: natively it walks the frames; WASM's translation throws WASM's exception.)
     pub(super) fn give_up(&mut self, status: u8) -> Result<(), String> {
-        let block = self.cold.block(&mut self.b, ColdPath::Throw(status));
+        let block = self
+            .cold
+            .block(&mut self.b, ColdPath::Throw(status), self.loc);
         self.b.ins().jump(block, &[]);
         Ok(())
     }

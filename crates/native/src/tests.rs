@@ -695,6 +695,70 @@ fn a_release_object_has_line_tables() {
     assert!(lines.contains(&2) && lines.contains(&5), "{lines:?}");
 }
 
+/// The runtime's call for a failed check is in a block its function's checks share. In a
+/// function with one check the block's code has that check's line; in one with checks in
+/// several places it has none (line 0), not the line of the function's last statement.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_shared_trap_path_has_its_one_line_or_none() {
+    use object::{Object, ObjectSection};
+    let text = "fn one(a: int, b: int) -> int {\n    a - b\n}\n\
+                fn two(a: int, b: int) -> int {\n    let x = a - b;\n    let y = b - a;\n    \
+                x - y\n}\nfn main() {\n    let x = one(4, 2) + two(4, 2);\n}\n";
+    let db = Database::default();
+    let file = Program::single(&db, "lines.moddil".to_string(), text.to_string());
+    let items = moddil_sema::item_tree(&db, file);
+    let main = items.main_fn().expect("a main");
+    let bytes = build_object(
+        &db,
+        file,
+        main,
+        Build {
+            release: true,
+            ..Build::default()
+        },
+    )
+    .expect("an object");
+    let obj = object::File::parse(&*bytes).expect("an object to read");
+    let load = |id: gimli::SectionId| -> Result<std::borrow::Cow<'_, [u8]>, gimli::Error> {
+        Ok(obj
+            .section_by_name(id.name())
+            .and_then(|s| s.uncompressed_data().ok())
+            .unwrap_or_default())
+    };
+    let dwarf = gimli::DwarfSections::load(load).expect("its DWARF");
+    let dwarf = dwarf.borrow(|s| gimli::EndianSlice::new(s, gimli::RunTimeEndian::Little));
+    // Each function's rows' lines, in the order of its code (0 for none).
+    let mut fns: Vec<Vec<u64>> = Vec::new();
+    let mut units = dwarf.units();
+    while let Some(header) = units.next().expect("a unit") {
+        let unit = dwarf.unit(header).expect("a unit");
+        let Some(program) = unit.line_program.clone() else {
+            continue;
+        };
+        let mut rows = program.rows();
+        let mut lines = Vec::new();
+        while let Some((_, row)) = rows.next_row().expect("a row") {
+            if row.end_sequence() {
+                fns.push(std::mem::take(&mut lines));
+            } else {
+                lines.push(row.line().map_or(0, std::num::NonZero::get));
+            }
+        }
+    }
+    let of = |line: u64| {
+        fns.iter()
+            .find(|f| f.contains(&line))
+            .unwrap_or_else(|| panic!("no function has line {line}: {fns:?}"))
+    };
+    let (one, two) = (of(2), of(5));
+    // The function's return has its first line; the check's block, which is cold and so
+    // after it, the check's.
+    let ret = one.iter().position(|&l| l == 1).expect("its return");
+    assert!(one[ret..].contains(&2), "{one:?}");
+    assert!(two.contains(&6) && two.contains(&0), "{two:?}");
+}
+
 /// An object's functions have their instances' names (`moddil-mir`'s `symbol`): a function,
 /// and a generic one once for each type it is used with.
 #[test]
