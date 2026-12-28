@@ -31,6 +31,11 @@ jobs:
       # elsewhere the C compiler does.
       - uses: ilammy/setup-nasm@v1
         if: runner.os == 'Windows'
+      # Programs with tasks run as WASM through JSPI, which Node has from 26: the images' Node
+      # is older, and the tests of such programs leave their WASM runs out without it.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26"
       - name: Install the pinned toolchain (rust-toolchain.toml)
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
