@@ -21,8 +21,9 @@ so both are the same code.
   module, so an object file's symbols, a profile and a linker's map name the program's
   functions. A type's drop glue and rebias glue, and an anonymous impl's method as a vtable
   calls it, are bodies declared the same way, under `_M$drop.`, `_M$rebias.` or `_M$thunk` and
-  the type. Trampolines and C-ABI wrappers have no name yet. A debug build checks that each
-  function declared is one `moddil_mir::collect` reaches from the entry points.
+  the type. Trampolines and C-ABI wrappers have no name yet. A debug build checks that the
+  functions declared are those `moddil_mir::collect_for` reaches from the entry points, each
+  and no other.
 - **Drops** are the MIR's: an instance's body has its drops elaborated for
   the instance's own types, so a `Drop` is a call of the type's drop glue where the MIR says
   the place holds a value, and a drop flag is a local like any other. The lowering keeps no

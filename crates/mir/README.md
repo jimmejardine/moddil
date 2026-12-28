@@ -390,11 +390,17 @@ its error again.
   `_M$thunk` and the method's number, and the type, for what is made for a type), which depends on the function alone and which no other in the set has.
   The interpreter's check of generic code's literals (`refine.generic.1`) reads the list;
   `reached_c` and `reaches_c` (`ffi.native.1`, `ffi.c.1`) read the C functions, so C counts
-  as reached by the types a program uses, not by every impl of a trait it calls; Cranelift's
-  lowering, which still finds what it compiles as it lowers (vtables, trampolines and what
-  the runtime's operations need, the rebias glue of what a task is moved among it, are its
-  own, roadmap P116), keeps an
-  `Instances` and declares each function under its name. The prelude's functions a runner
+  as reached by the types a program uses, not by every impl of a trait it calls.
+  `collect_for(mono, roots, cap, lowering)` is the list for a back end that compiles: it
+  walks each instance's own body (`Mono::code`), which is without the calls its types prove
+  away, and asks the back end (`Lowering`) what it does itself, so that the list is what it
+  compiles and no more: a call it does in place reaches no instance (an atomic's), a const
+  whose value it computed when compiling reaches only the functions the value points to, a
+  closure is reached where it is called, put in a vtable or run as a task, and the runtime
+  is handed the glue of what each operation gives it (a sent value's drop, a received
+  value's and a joined result's rebias), not every type argument's. Cranelift's lowering
+  still finds what it compiles as it lowers, keeps an `Instances` and declares each function
+  under its name; a debug build checks that the two sets are the same. The prelude's functions a runner
   calls for a form no call names have keys (`Helper`: a `Buf`'s storage from an installed
   allocator, an `Rc`'s bias claimed, a decimal literal's check), which the runners find them
   by; the list does not hold them yet.

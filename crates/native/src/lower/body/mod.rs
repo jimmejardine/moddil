@@ -4,6 +4,7 @@
 mod buf;
 mod call;
 mod core_mod;
+pub(in crate::lower) use core_mod::atomic_type;
 mod drop;
 mod error;
 mod ffi;

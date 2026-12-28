@@ -165,11 +165,10 @@ by name. A cross build needs:
 lowers an instance's body in its own types (`Mono::code`), with its calls resolved, its drops
 elaborated, glue as bodies, `select` a terminator and data as bytes (`moddil_layout::Data`). A
 second lowering would still work out for itself:
-- what to compile: the lowering finds instances as it lowers, not from the collector's list
-  (`moddil_mir::collect`, from the entry points), which holds each one it declares (a debug
-  build checks) and more that it never does: a call it lowers inline (an atomic's), a const
-  whose value it computed when compiling, the drop and rebias glue of every type argument of
-  a runtime operation. The GPU backend keeps its own walk, whose key has a slice's capacity;
+- what to compile: the lowering finds instances as it lowers, where it could go down the
+  collector's list (`moddil_mir::collect_for`, which a debug build checks is the set it
+  declares): the frozen values the list asks for are then computed twice. The GPU backend
+  keeps its own walk, whose key has a slice's capacity;
 - task trampolines, C wrappers and `c_drop` wrappers, written in Cranelift IR by hand and
   unnamed: a `Code` each, whose body says it is called in the platform's C convention, with
   its result and its error written where it is told;

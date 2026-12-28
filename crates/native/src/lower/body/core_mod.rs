@@ -11,6 +11,16 @@ use crate::backend::Target;
 use crate::lower::abi::clif_type;
 use moddil_layout::{Shape, wide};
 
+/// The type an atomic's one instruction reads and writes, for a call of one of the `atomic`
+/// module's functions with the type arguments `targs`: a number's (not a float's), a `bool`'s,
+/// a `char`'s or a pointer's. `None` if the call runs the module's code.
+pub(in crate::lower) fn atomic_type(targs: &[Ty], word: ir::Type) -> Option<ir::Type> {
+    match targs.first().map(|t| clif_type(t, word)) {
+        Some(Ok(Some(t))) if t.is_int() && t.bits() <= 64 => Some(t),
+        _ => None,
+    }
+}
+
 impl<M: Target> Lower<'_, '_, '_, M> {
     /// The `core` mod's `atomic` module's `load`, `store`, `swap` or `cas` (`op`), as one
     /// atomic instruction (`core.atomic.1`), into `d`: whether it is one, for a value of a number
@@ -23,10 +33,8 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         args: &[Operand],
         d: &PlaceRef,
     ) -> Result<bool, String> {
-        let word = self.ptr();
-        let t = match targs.first().map(|t| clif_type(t, word)) {
-            Some(Ok(Some(t))) if t.is_int() && t.bits() <= 64 => t,
-            _ => return Ok(false),
+        let Some(t) = atomic_type(targs, self.ptr()) else {
+            return Ok(false);
         };
         let flags = ir::MemFlagsData::trusted();
         let p = self.value(&args[0])?;

@@ -7,11 +7,12 @@
 //! runtime is handed for a value a task is moved or a channel holds.
 //!
 //! [`Instances`] is the set, in the order its members were first reached, each with the name
-//! of its symbol; [`collect`] fills one, with the C functions the program reaches. A back end
-//! that finds what it compiles as it lowers keeps an [`Instances`] of its own, so its
-//! functions have the same names: it declares none that [`collect`] did not reach, but not
-//! all of them (a call it does inline, a const whose value it computed, what a runtime
-//! operation is not handed of its type arguments).
+//! of its symbol; [`collect`] fills one, with the C functions the program reaches: what a
+//! runner of the bodies every instance shares may run. [`collect_for`] is the list for a back
+//! end that compiles, which says what it does itself ([`Lowering`]): the functions it
+//! compiles, each and no other. A back end that finds what it compiles as it lowers keeps an
+//! [`Instances`] of its own, so its functions have the same names, and checks its set
+//! against that list.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -20,7 +21,7 @@ use moddil_sema::{Container, Db, Item, ItemTree, Lang, PRELUDE_MOD, Program, Sol
 
 use crate::helper::Helper;
 use crate::instance::{Call, Code, FnKind, Instance, Mono, Rebias, Slot};
-use crate::intrinsic::{BufOp, FfiOp, Intrinsic, MemOp, PtrOp};
+use crate::intrinsic::{BufOp, Builtin, FfiOp, Handle, Intrinsic, MemOp, PtrOp};
 use crate::runtime_op::{RuntimeOp, TaskOp};
 use crate::{AggregateKind, Body, Operand, Rvalue, SelectOp, Statement, Terminator};
 
@@ -243,8 +244,48 @@ pub fn roots(db: &dyn Db, program: Program) -> Vec<Instance> {
 /// the result it gives its host. `None` if it reaches more than `cap` instances of its items
 /// (a program whose instances have no end: `f::<T>` calling `f::<Box<T>>`).
 pub fn collect(mono: &Mono<'_>, roots: &[Instance], cap: usize) -> Option<Reached> {
+    collect_with(mono, roots, cap, None)
+}
+
+/// What a back end that compiles does itself, where a runner of the bodies every instance
+/// shares runs a function: so what [`collect_for`] leaves out.
+pub trait Lowering {
+    /// Whether a call of the function a runner may do itself, `does`, with the type arguments
+    /// `targs`, is done in place: no instance of it is called.
+    fn inlines(&self, does: Builtin, targs: &[Ty]) -> bool;
+
+    /// If the value of const `f`, for the type arguments `targs`, is computed when compiling
+    /// and is data (`comptime.static.1`): the functions the value points to
+    /// (`comptime.static.2`). Otherwise the const is an instance, run when it is first used.
+    fn frozen_const(&self, f: u32, targs: &[Ty]) -> Option<Vec<u32>>;
+
+    /// The functions the value of the `const { }` block `item` points to, for the type
+    /// arguments `targs` (`comptime.block.2`): it is always computed when compiling.
+    fn frozen_block(&self, item: Item, targs: &[Ty]) -> Vec<u32>;
+}
+
+/// As [`collect`], for a back end that compiles each instance's own body ([`Mono::code`]),
+/// which `lowering` speaks for: the functions it compiles, no more. An instance's body is
+/// without the calls its types prove away; a call done in place, and a const whose value is
+/// data, reach no instance.
+pub fn collect_for(
+    mono: &Mono<'_>,
+    roots: &[Instance],
+    cap: usize,
+    lowering: &dyn Lowering,
+) -> Option<Reached> {
+    collect_with(mono, roots, cap, Some(lowering))
+}
+
+fn collect_with(
+    mono: &Mono<'_>,
+    roots: &[Instance],
+    cap: usize,
+    lowering: Option<&dyn Lowering>,
+) -> Option<Reached> {
     let mut c = Collector {
         mono,
+        lowering,
         out: Reached {
             instances: Instances::default(),
             foreign: Vec::new(),
@@ -270,7 +311,12 @@ pub fn collect(mono: &Mono<'_>, roots: &[Instance], cap: usize) -> Option<Reache
                     return None;
                 }
                 walked += 1;
-                if let Some(body) = mono.body(instance.item) {
+                if lowering.is_some() {
+                    // Its own body, in its own types.
+                    if let Some(body) = mono.code(&Code::Item(instance.clone())) {
+                        c.body(&body, &instance.targs);
+                    }
+                } else if let Some(body) = mono.body(instance.item) {
                     c.body(body, &instance.targs);
                 }
             }
@@ -323,6 +369,8 @@ pub fn reaches_c(
 /// A walk of what a program reaches.
 struct Collector<'a, 'db> {
     mono: &'a Mono<'db>,
+    /// The back end collected for, if it is one that compiles instances.
+    lowering: Option<&'a dyn Lowering>,
     out: Reached,
     foreign: HashSet<u32>,
     /// The vtables walked: a type's, for a trait.
@@ -405,6 +453,13 @@ impl Collector<'_, '_> {
         }
     }
 
+    /// The functions a value computed when compiling points to (`comptime.static.2`).
+    fn pointed_to(&mut self, fns: &[u32]) {
+        for &f in fns {
+            self.function(f, Vec::new());
+        }
+    }
+
     /// What `body` reaches as an instance with type arguments `targs`.
     fn body(&mut self, body: &Body, targs: &[Ty]) {
         let items = self.mono.items();
@@ -425,13 +480,21 @@ impl Collector<'_, '_> {
                     // A const's value, for its instance (`comptime.static.1`).
                     Rvalue::StaticRef(callee) => {
                         if let Some((f, args)) = self.mono.constant(callee, targs) {
-                            self.function(f, args);
+                            match self.lowering.and_then(|l| l.frozen_const(f, &args)) {
+                                Some(fns) => self.pointed_to(&fns),
+                                None => self.function(f, args),
+                            }
                         }
                     }
                     // A `const { }` block's, for this instance (`comptime.block.2`).
-                    Rvalue::StaticBlock(b) => self.instance(&Instance::new(*b, targs.to_vec())),
+                    Rvalue::StaticBlock(b) => match self.lowering {
+                        Some(l) => self.pointed_to(&l.frozen_block(*b, targs)),
+                        None => self.instance(&Instance::new(*b, targs.to_vec())),
+                    },
                     // A closure made here runs with this instance's type arguments.
-                    Rvalue::Aggregate(AggregateKind::Closure(t), _) => {
+                    // A lowering compiles it where it is called, put in a vtable or run as
+                    // a task: one made and never run is no code.
+                    Rvalue::Aggregate(AggregateKind::Closure(t), _) if self.lowering.is_none() => {
                         if let Ty::Closure(c) = self.mono.concrete(t, targs) {
                             self.instance(&Instance::closure(&c));
                         }
@@ -448,9 +511,18 @@ impl Collector<'_, '_> {
                 }
             }
             match &block.terminator {
-                Terminator::Call { callee, .. } => {
+                Terminator::Call { callee, dest, .. } => {
                     let what = self.mono.call(callee, targs);
-                    self.call(&what);
+                    let handed = match &*what {
+                        Call::Intrinsic(which, of) if self.lowering.is_some() => {
+                            let to = self.mono.concrete(&body.place_ty(items, dest), targs);
+                            self.handed(*which, of, &to)
+                        }
+                        _ => false,
+                    };
+                    if !handed {
+                        self.call(&what);
+                    }
                 }
                 Terminator::Drop {
                     place, glue_only, ..
@@ -493,9 +565,66 @@ impl Collector<'_, '_> {
         }
     }
 
+    /// What a lowering hands the runtime for a call of the built-in `which`, with the type
+    /// arguments `targs`, whose result is a `to`: the glue of the values the runtime may drop
+    /// or a task is moved, where a runner of the shared bodies takes every type argument's.
+    /// Whether `which` is one of those it knows.
+    fn handed(&mut self, which: Intrinsic, targs: &[Ty], to: &Ty) -> bool {
+        let first = targs.first();
+        match which {
+            // What a channel still holds is dropped with its receiver (`task.channel.2`).
+            Intrinsic::DropHandle(handle) => {
+                if let (Handle::Receiver, Some(t)) = (handle, first) {
+                    self.drop(t);
+                }
+            }
+            Intrinsic::Runtime(op) => {
+                match op {
+                    // A value the runtime may be left holding.
+                    RuntimeOp::Task(TaskOp::Send | TaskOp::DropIn) => {
+                        if let Some(t) = first {
+                            self.drop(t);
+                        }
+                    }
+                    // A result moved from another task takes its `Rc`s' bias (`rc.task.2`).
+                    RuntimeOp::Task(TaskOp::Join) => self.moved(to),
+                    RuntimeOp::Task(TaskOp::ScopeRun) => {
+                        self.moved(to);
+                        // An isolated scope that trapped fails with a `Trapped`, whose
+                        // texts are made (`task.isolate.1`).
+                        self.helper(Helper::StringFromStr);
+                    }
+                    // So does a value received: the `Option`'s.
+                    RuntimeOp::Task(TaskOp::Recv) => {
+                        if let Ty::Adt(_, _, args) = to
+                            && let Some(t) = args.first()
+                        {
+                            self.moved(t);
+                        }
+                    }
+                    _ => {}
+                }
+                // A closure run as a task, which takes its captures' bias. (A kernel named
+                // for its source is not run.)
+                if matches!(op, RuntimeOp::Task(_)) {
+                    for t in targs {
+                        if matches!(t, Ty::Closure(_)) {
+                            self.moved(t);
+                        }
+                        self.task(t);
+                    }
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
     /// What call `what` may run.
     fn call(&mut self, what: &Call) {
         match what {
+            Call::Direct(i, Some(does))
+                if self.lowering.is_some_and(|l| l.inlines(*does, &i.targs)) => {}
             Call::Direct(i, _) | Call::Closure(i) | Call::AnonMethod(i) => self.instance(i),
             Call::Foreign(f) => self.c(*f),
             Call::ErrorSet(members) => {

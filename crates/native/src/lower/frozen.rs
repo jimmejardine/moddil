@@ -4,14 +4,80 @@
 
 use std::collections::HashMap;
 
+use cranelift_codegen::ir;
 use cranelift_module::DataId;
 use moddil_interp::{Frozen, FrozenValue};
-use moddil_sema::{Item, Ty};
+use moddil_mir::Builtin;
+use moddil_sema::{Db, Item, Program, Ty};
 
-use super::Compiler;
+use super::body::atomic_type;
 use super::data::{self, Addr};
+use super::{Compiler, Threads};
 use crate::backend::Target;
 use moddil_layout::{Data, Shape, Tag};
+
+/// What the lowering does itself, for [`moddil_mir::collect_for`]: the atomics it lowers as
+/// one instruction, and the consts whose values it writes as data.
+pub(super) struct Does<'db> {
+    pub(super) db: &'db dyn Db,
+    pub(super) program: Program,
+    pub(super) threads: Threads,
+    pub(super) word: ir::Type,
+}
+
+impl Does<'_> {
+    /// The functions the value of `item`, for `targs`, points to, if compiling computes it.
+    fn pointed_to(&self, item: Item, targs: &[Ty]) -> Option<Vec<u32>> {
+        let Ok(Ok(v)) = moddil_interp::frozen_instance(self.db, self.program, item, targs.to_vec())
+        else {
+            return None;
+        };
+        let mut fns = Vec::new();
+        fns_of(&v.root, &mut fns);
+        for p in &v.pointees {
+            fns_of(p, &mut fns);
+        }
+        Some(fns)
+    }
+}
+
+/// The functions `v` points to (`comptime.static.2`), added to `fns`.
+fn fns_of(v: &Frozen, fns: &mut Vec<u32>) {
+    match v {
+        Frozen::Fn(f) => fns.push(*f),
+        Frozen::Tuple(xs)
+        | Frozen::Array(xs)
+        | Frozen::Buf(xs)
+        | Frozen::Adt { fields: xs, .. } => {
+            for x in xs {
+                fns_of(x, fns);
+            }
+        }
+        _ => {}
+    }
+}
+
+impl moddil_mir::Lowering for Does<'_> {
+    fn inlines(&self, does: Builtin, targs: &[Ty]) -> bool {
+        matches!(does, Builtin::Atomic(_))
+            && self.threads == Threads::Many
+            && atomic_type(targs, self.word).is_some()
+    }
+
+    fn frozen_const(&self, f: u32, targs: &[Ty]) -> Option<Vec<u32>> {
+        let items = moddil_sema::item_tree(self.db, self.program);
+        // A const that is not generic is frozen or it is not; a generic one is where its
+        // value is one static data can hold.
+        if targs.is_empty() && !items.is_frozen_const(f) {
+            return None;
+        }
+        self.pointed_to(Item::Fn(f), targs)
+    }
+
+    fn frozen_block(&self, item: Item, targs: &[Ty]) -> Vec<u32> {
+        self.pointed_to(item, targs).unwrap_or_default()
+    }
+}
 
 /// The data being written for one const: its pointees' data, by index, made once each.
 struct Writer<'v> {

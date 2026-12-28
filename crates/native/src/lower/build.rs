@@ -130,17 +130,36 @@ impl<M: Target> Compiler<'_, M> {
         }
     }
 
-    /// A debug build's check that every function declared is one [`moddil_mir::collect`]
-    /// reaches from the entry points: so what a program compiles to is in that list, which
-    /// another lowering can go by. (Not all of the list is declared: a call done inline, a
-    /// const whose value was computed, a vtable nothing made.)
+    /// A debug build's check that the functions declared are those
+    /// [`moddil_mir::collect_for`] reaches from the entry points, each of them and no other: so
+    /// what a program compiles to is that list, which another lowering can go by.
     pub(super) fn reached_all(&self) {
         if !cfg!(debug_assertions) {
             return;
         }
-        let Some(reached) = moddil_mir::collect(&self.mono, &self.roots, CHECKED) else {
+        let does = super::frozen::Does {
+            db: self.db,
+            program: self.program,
+            threads: self.threads,
+            word: self.module.target_config().pointer_type(),
+        };
+        let Some(reached) = moddil_mir::collect_for(&self.mono, &self.roots, CHECKED, &does) else {
             return;
         };
+        let unused: Vec<&str> = reached
+            .instances
+            .iter()
+            // One compiled only as a vtable's slot calls it is under another name
+            // ([`Compiler::declare_for_slot`]).
+            .filter(|(code, _)| {
+                self.instances.index_of(code).is_none() && !self.in_slots.contains_key(code)
+            })
+            .map(|(_, name)| name)
+            .collect();
+        assert!(
+            unused.is_empty(),
+            "`moddil_mir::collect_for` reaches what the lowering does not declare: {unused:?}"
+        );
         let outside: Vec<&str> = self
             .instances
             .iter()
@@ -149,7 +168,7 @@ impl<M: Target> Compiler<'_, M> {
             .collect();
         assert!(
             outside.is_empty(),
-            "the lowering declared what `moddil_mir::collect` does not reach: {outside:?}"
+            "the lowering declared what `moddil_mir::collect_for` does not reach: {outside:?}"
         );
     }
 
