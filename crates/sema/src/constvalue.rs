@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use moddil_syntax::ast::{self, AstNode};
-use moddil_syntax::{SyntaxKind as K, SyntaxNode};
+use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
 use crate::constfold::Name;
 use crate::items::{Def, ItemTree, Shape};
@@ -18,6 +18,14 @@ pub(crate) trait Consts {
     fn int(&mut self, name: Name<'_>) -> Option<Result<i64, String>>;
     /// The value of const item `f`, if it holds one of another type a const parameter may have.
     fn item(&mut self, f: u32) -> Option<Result<ConstValue, String>>;
+    /// The value of the call at `range`, if it was evaluated before the program was collected.
+    fn call(&mut self, range: TextRange) -> Option<Result<crate::Evaluated, String>>;
+}
+
+/// The type a call of function `f` gives, if it is a value's other than an `int`.
+fn call_ty(tree: &ItemTree, f: u32) -> Option<Ty> {
+    let ret = &tree.fns[f as usize].ret;
+    (*ret != Ty::Int && valued(tree, ret, &mut Vec::new()).is_ok()).then(|| ret.clone())
 }
 
 /// Where a value is folded: the tree and the module its names are looked up in.
@@ -79,11 +87,13 @@ pub(crate) fn is_value(e: &ast::Expr, at: At<'_>, c: &mut dyn Consts) -> bool {
             .child_tokens()
             .any(|t| matches!(t.kind(), K::STRING | K::CHAR | K::TRUE_KW | K::FALSE_KW)),
         ast::Expr::StructLit(_) => true,
-        ast::Expr::Call(_) => callee(node).is_some_and(|segs| {
-            matches!(
-                named(&segs, at),
-                Some(Named::Variant(..) | Named::Struct(_))
-            )
+        ast::Expr::Call(_) => callee(node).is_some_and(|segs| match named(&segs, at) {
+            Some(Named::Variant(..) | Named::Struct(_)) => true,
+            // A function's call that was run for its value.
+            Some(Named::Const(f)) => {
+                call_ty(at.tree, f).is_some() && c.call(node.text_range()).is_some()
+            }
+            None => false,
         }),
         ast::Expr::Path(_) => match named(&expr_segments(node), at) {
             Some(Named::Variant(..) | Named::Struct(_)) => true,
@@ -198,13 +208,17 @@ fn value_of(
             let (a, v) = match named(&segs, at) {
                 Some(Named::Variant(a, v)) => (a, v),
                 Some(Named::Struct(a)) => (a, 0),
-                Some(Named::Const(_)) => {
-                    return Err(
-                        "a call that gives such a value is written as a const item's \
-                                initialiser (`const P: Point = made();`), and the item named \
-                                here"
-                            .to_string(),
-                    );
+                Some(Named::Const(f)) => {
+                    let (Some(ty), Some(v)) = (call_ty(at.tree, f), c.call(node.text_range()))
+                    else {
+                        return Err("a call that gives such a value is all of a const \
+                                    argument (`at::<{ made() }>()`), or a const item's \
+                                    initialiser (`const P: Point = made();`)"
+                            .to_string());
+                    };
+                    return v
+                        .and_then(|v| ran(at.tree, &ty, &v))
+                        .map_err(|why| format!("`{}`: {why}", node.text().to_string().trim()));
                 }
                 None => {
                     return Err(format!(

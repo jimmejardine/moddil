@@ -773,14 +773,7 @@ pub(crate) fn const_name(
     match name {
         crate::constfold::Name::Path(segs) => const_named(scope, segs),
         crate::constfold::Name::Call(_) if scope.derived => None,
-        crate::constfold::Name::Call(range) => {
-            let file = scope.tree.modules[scope.module as usize].file?;
-            scope
-                .tree
-                .length_calls
-                .get(&(file, range.start, range.end))
-                .cloned()
-        }
+        crate::constfold::Name::Call(range) => scope.tree.call_length(scope.module, range),
     }
 }
 
@@ -841,6 +834,13 @@ impl crate::constvalue::Consts for ScopeConsts<'_, '_> {
 
     fn item(&mut self, f: u32) -> Option<Result<ConstValue, String>> {
         self.0.tree.const_data.get(&f).cloned()
+    }
+
+    fn call(&mut self, range: TextRange) -> Option<Result<crate::Evaluated, String>> {
+        if self.0.derived {
+            return None;
+        }
+        self.0.tree.call_value(self.0.module, range)
     }
 }
 

@@ -48,7 +48,10 @@ moddil_interp::run_test(&db, file, index, TestOptions::default(), &mut |file, ra
   the calls in lengths (`generic.const.4`, [`src/lengths.rs`](src/lengths.rs)), each run as a
   const item in a copy of the program, in rounds until the ones whose code needs another's are
   known; with them, the const items whose code gives a const argument's value
-  (`generic.const.5`), each run as it is written.
+  (`generic.const.5`), each run as it is written, and the calls that are all of a const
+  argument, each in a function whose observed value it is. The copy is built for the program's
+  target, and is told the values found so far (`Known`), for the code that names them.
+  Compile-time code is run for the program's target, not the host's.
 - The **Miri-style `unsafe` checker** ([`specs/unsafe.md`: Checking](../../specs/unsafe.md#checking)).
 - The **playground** ([`specs/toolchain.md`](../../specs/toolchain.md)).
 - A deterministic scheduler for tasks (slice S9), the start of `moddil/runtime-sim`.

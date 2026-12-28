@@ -53,7 +53,7 @@ pub(crate) fn tag_items(db: &dyn Db, program: Program) -> TagItems {
             }
         }
     }
-    if literals.is_empty() || db.evaluator().is_none() {
+    if literals.is_empty() || db.evaluator().is_none_or(|e| !e.evaluates_tags()) {
         return out;
     }
     let Some(evaluator) = db.evaluator() else {

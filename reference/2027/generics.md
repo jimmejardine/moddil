@@ -95,8 +95,11 @@ function called, in a struct it uses, or in a function that one gives its length
 **generic.const.4** A call in a const expression (`[int; table_size()]`, `Grid<{side(2) * 2}>`,
 `const DOUBLE: int = table_size() * 2;`) is compile-time code
 ([Compile-time evaluation](comptime.md)), run before the program is checked, and its value, an
-`int`, is the length. It names no const parameter or local. A `const fn`'s own code may need such
-a length, which is then worked out first. One that cannot be (calling a function that is not a
+`int`, is the length. It names no const parameter or local. It is run for the target and the
+configuration the program is checked for (**comptime.config.check.1**), so an `if const` in the
+code it runs goes as it does in the program built. A `const fn`'s own code may need such a
+length, or a const item that is run for its value (**generic.const.5**), which is then worked
+out first. One that cannot be (calling a function that is not a
 `const fn`, trapping, running out of steps, or needing a length that needs it) is an error at
 the length (E0201).
 
@@ -112,13 +115,13 @@ run (`area::<{Shape::Circle(size())}>()`). Such values are worked out when compi
 they are written. A const item whose initialiser is code, a call of a `const fn`, an `if` or a
 `match` (`const MADE: Point = made();`), is run for its value instead, before the program is
 checked as a length's call is (**generic.const.4**), and gives the value it would have been
-written as. A call that gives a value of another type than `int` is written so, as a const
-item's initialiser, and not in the argument itself. Two arguments are the same when their values are equal, so `Format<"utf-8">` is one
+written as. A call of a `const fn` that is all of the argument's block gives its value too, of
+whatever type the function gives (`at::<{ made() }>()`); a call in a field gives an `int`. Two
+arguments are the same when their values are equal, so `Format<"utf-8">` is one
 type wherever it is written and `File<UTF8>` is `File<{Encoding { bits: 8, bom: false }}>` when
 `UTF8` is that value, and each value gives an instance of its own. In the item, the parameter
 named in an expression is its value, of the type it declares. An argument of another type, a value
 given for a type parameter or an `int` one, a type given for such a parameter, or a value that
-cannot be worked out (a field missing or given twice, a call that gives a struct written in the
-argument, a const item whose code traps, runs out of steps or calls a function that is not a
-`const fn`) is an error (E0201). For now a const parameter of another type (a float, or a
+cannot be worked out (a field missing or given twice, a call or a const item whose code traps,
+runs out of steps or calls a function that is not a `const fn`) is an error (E0201). For now a const parameter of another type (a float, or a
 struct or enum with type parameters or with a field of another type) is not supported (I0001).

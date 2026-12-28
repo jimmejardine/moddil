@@ -25,14 +25,6 @@ each area's document ([index](README.md)); what was built is in the git history,
 Python teams and backend teams come before the browser
 ([`adoption.md`: First audiences](adoption.md#first-audiences)).
 
-**P123. Const values by running code, the rest** (`crates/sema`, `crates/interp`; M)
-- A call that gives a struct, written in the const argument itself (`at::<{ made() }>()`):
-  today it is a const item's initialiser, as the calls are found in the syntax before the
-  parameter's type is known.
-- The copy of the program a length's call or a const item runs in evaluates none itself, and is
-  built for the host with the default configuration: a `const fn` whose own code names a const
-  item that was run (`File<MADE>`), or switches on `target` or `config`, has no value there.
-
 **P19. Standard collections** (`mods/collections`, the prelude's `pointers`, `core::collections`; L)
 - Perceus-style counting on MIR (`mir.md`: Reference counting), past the reuse of an
   allocation between an `Rc::try_unwrap` and a `to_rc()` of one function (`rc.reuse.1`):
@@ -427,6 +419,8 @@ target the program is built for); `target.family`, `profile` and `Os::Wasi` besi
 (`reference/2027/comptime.md`: `comptime.config.1` and after), each setting checked.
 - `if const` around a struct's fields, an enum's variants and an impl's or a trait's members.
 - A configuration's value as an expression (`config.PRECISION` as an `int`), and text values.
+- Compile-time code that reads `target.debug` is run as a debug build's whatever is built: a
+  program is checked as one, and whether a build is a debug one makes no setting.
 - The language server finds a program's settings when it reads it: a condition added while
   editing is one after the next reload.
 - Each setting's check parses once but collects and checks whole: sharing what the settings

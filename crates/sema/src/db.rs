@@ -272,14 +272,21 @@ pub trait Evaluator: Send + Sync + std::panic::RefUnwindSafe {
     /// item's initialiser at the end of its file: an `int`, or why there is none. And the
     /// values of the const items it names, each run as it is (`generic.const.5`).
     fn lengths(&self, request: &LengthRequest) -> Lengths;
+
+    /// Whether it evaluates tags: one that does not leaves a tagged literal without fields, as
+    /// a database without an evaluator does.
+    fn evaluates_tags(&self) -> bool {
+        true
+    }
 }
 
 /// What an [`Evaluator`] found for a [`LengthRequest`]: a value for each of its calls and each
 /// of its items, in their order, or why there is none.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Lengths {
-    /// Each call's value.
-    pub calls: Vec<Result<i64, String>>,
+    /// Each call's value: an `int`, unless the call may give another (a const argument's
+    /// whole value).
+    pub calls: Vec<Result<Evaluated, String>>,
     /// Each item's value.
     pub items: Vec<Result<Evaluated, String>>,
 }
@@ -317,8 +324,13 @@ pub struct LengthRequest {
     pub files: Vec<(String, String, u32, Vec<String>)>,
     /// Its mods.
     pub mods: Vec<ModInfo>,
+    /// The target the program is built for.
+    pub target: Target,
     /// The calls: each one's file, by its index in `files`, and where it starts and ends there.
     pub calls: Vec<(u32, u32, u32)>,
+    /// For each call, whether its value may be of another type than `int`: it is all of a const
+    /// argument (`at::<{ made() }>()`, `generic.const.5`).
+    pub whole: Vec<bool>,
     /// The const items to run for their values (`generic.const.5`): each one's file and name.
     pub items: Vec<(u32, String)>,
 }

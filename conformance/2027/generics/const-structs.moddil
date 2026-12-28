@@ -60,6 +60,15 @@ const MADE_UTF8: Encoding = encoding(8);
 const GREETING: &str = greeting();
 const EVEN: bool = is_even(SIDE + 1);
 
+// Compile-time code that names such a value.
+const fn first<const P: Point>() -> int {
+    P.x
+}
+
+const fn total() -> int {
+    first::<MADE>() + first::<{ made() }>()
+}
+
 fn said<const S: &str>() -> &str {
     S
 }
@@ -139,6 +148,19 @@ test "a const item's value worked out by running code" {
     // The same value, however it was made.
     let f: File<MADE_UTF8> = File::<UTF8> { size: 2 };
     bits(&f)  // => 8
+}
+
+test "a call that is all of a const argument" {
+    x_of::<{ made() }>()  // => 3
+    ;
+    area::<{ (picked(true)) }>()  // => 196
+    ;
+    said::<{ greeting() }>()  // => "made"
+    ;
+    let f: File<{ encoding(8) }> = File::<UTF8> { size: 3 };
+    bits(&f) + f.size  // => 11
+    ;
+    [0; total()].len()  // => 6
 }
 
 test "equal values are one type" {

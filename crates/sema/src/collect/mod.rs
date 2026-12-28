@@ -1914,12 +1914,7 @@ fn fold_const(
                 _ => None,
             }
         }
-        crate::constfold::Name::Call(range) => {
-            let file = tree.modules[*module as usize].file?;
-            tree.length_calls
-                .get(&(file, range.start, range.end))
-                .cloned()
-        }
+        crate::constfold::Name::Call(range) => tree.call_length(*module, range),
     });
     seen.pop();
     done.insert(f, v.clone());
@@ -1995,14 +1990,12 @@ impl crate::constvalue::Consts for ItemConsts<'_> {
                     _ => None,
                 }
             }
-            crate::constfold::Name::Call(range) => {
-                let file = self.tree.modules[self.module as usize].file?;
-                self.tree
-                    .length_calls
-                    .get(&(file, range.start, range.end))
-                    .cloned()
-            }
+            crate::constfold::Name::Call(range) => self.tree.call_length(self.module, range),
         }
+    }
+
+    fn call(&mut self, range: TextRange) -> Option<Result<crate::Evaluated, String>> {
+        self.tree.call_value(self.module, range)
     }
 
     fn item(&mut self, f: u32) -> Option<Result<crate::ty::ConstValue, String>> {

@@ -37,3 +37,12 @@ test "a chosen type is a type anywhere one is written" {
     let big: Option<Count> = Some(s.counts[0]);
     (s.value == third(), big)  // => (true, Some(30000))
 }
+
+// A length the configuration chooses, through compile-time code.
+const fn digits() -> int {
+    if const config.PRECISION == 64 { 15 } else { 6 }
+}
+
+test "compile-time code is run for the configuration" {
+    [0; digits()].len()  // => 6
+}

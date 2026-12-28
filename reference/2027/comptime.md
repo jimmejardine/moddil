@@ -273,8 +273,10 @@ the `if const` stands, and those of the other branches are not there, so each br
 an item of one name, and a name only one branch declares is unknown (E0101) where another is
 taken. It takes no attributes or `pub` of its own; its items have theirs.
 
-**comptime.config.check.1** A program whose types or items `if const` chooses is checked once
-for each *setting* that chooses any of them differently: a target (Linux, Windows and macOS on
+**comptime.config.check.1** A program whose types or items `if const` chooses, or whose
+compile-time code (a `const fn`, a const item, a `const { }` block) has an `if const`, whose
+value may be a length or a const argument, is checked once for each *setting* that decides any
+of these differently: a target (Linux, Windows and macOS on
 x86-64 and on AArch64, and a JavaScript host on WASM) and a configuration of the mod being built
 (its defaults, and each its manifest names). Every command that checks reports the diagnostics
 of every setting, each once: one that not every setting has says which do (`in configuration

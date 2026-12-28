@@ -189,7 +189,21 @@ impl TagEvaluator {
 /// The program of `files` and `mods`, and an empty file for the extra module, in mod 0. What
 /// is added to a file's text afterwards is the compiler's.
 pub(crate) fn build(files: &[(String, String, u32, Vec<String>)], mods: &[ModInfo]) -> Probe {
-    let db = Database::default();
+    build_for(
+        files,
+        mods,
+        moddil_syntax::target::Target::host(),
+        Database::default(),
+    )
+}
+
+/// As [`build`], for `target`, in the database `db`.
+pub(crate) fn build_for(
+    files: &[(String, String, u32, Vec<String>)],
+    mods: &[ModInfo],
+    target: moddil_syntax::target::Target,
+    db: Database,
+) -> Probe {
     let mut list: Vec<ProgramFile> = files
         .iter()
         .map(|(path, text, mod_, module)| ProgramFile {
@@ -208,12 +222,7 @@ pub(crate) fn build(files: &[(String, String, u32, Vec<String>)], mods: &[ModInf
         exe: false,
         compiler_from: Some(0),
     });
-    let program = Program::new(
-        &db,
-        list,
-        mods.to_vec(),
-        moddil_syntax::target::Target::host(),
-    );
+    let program = Program::new(&db, list, mods.to_vec(), target);
     Probe { db, program, file }
 }
 

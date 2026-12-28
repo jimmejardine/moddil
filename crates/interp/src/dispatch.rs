@@ -23,7 +23,7 @@ pub(crate) struct Dispatch<'a> {
 impl<'a> Dispatch<'a> {
     pub(crate) fn new(db: &'a dyn moddil_sema::Db, program: moddil_sema::Program) -> Self {
         Dispatch {
-            mono: Mono::new(db, program, moddil_syntax::target::Target::host()),
+            mono: Mono::new(db, program, *program.target(db)),
             destructors: RefCell::default(),
         }
     }

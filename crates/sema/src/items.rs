@@ -50,7 +50,7 @@ pub struct ItemTree {
     pub const_data: std::collections::BTreeMap<u32, Result<crate::ty::ConstValue, String>>,
     /// The value of each call in a length (`generic.const.4`), by its file and where it starts
     /// and ends there, evaluated before the program is collected, or why it has none.
-    pub length_calls: std::collections::BTreeMap<(u32, u32, u32), Result<i64, String>>,
+    pub length_calls: std::collections::BTreeMap<(u32, u32, u32), Result<crate::Evaluated, String>>,
     /// The value of each free const item whose initialiser is code and which a const argument
     /// may name (`generic.const.5`), by its file and name, as running it gave it before the
     /// program is collected, or why it has none.
@@ -1246,6 +1246,27 @@ impl ItemTree {
     /// The variant of struct or enum `adt`.
     pub fn variant(&self, adt: u32, variant: u32) -> &VariantDef {
         &self.adts[adt as usize].variants[variant as usize]
+    }
+
+    /// The value of the call at `range` of the file of module `module`, if it was evaluated
+    /// before the program was collected (`generic.const.4`).
+    pub(crate) fn call_value(
+        &self,
+        module: u32,
+        range: TextRange,
+    ) -> Option<Result<crate::Evaluated, String>> {
+        let file = self.modules[module as usize].file?;
+        self.length_calls
+            .get(&(file, range.start, range.end))
+            .cloned()
+    }
+
+    /// As [`ItemTree::call_value`], for a call in a length: its value is an `int`.
+    pub(crate) fn call_length(&self, module: u32, range: TextRange) -> Option<Result<i64, String>> {
+        Some(self.call_value(module, range)?.and_then(|v| match v {
+            crate::Evaluated::Int(n) => Ok(n),
+            _ => Err("it is not an `int`".to_string()),
+        }))
     }
 
     /// Whether `ty`, with its parameters given, has an array without a length

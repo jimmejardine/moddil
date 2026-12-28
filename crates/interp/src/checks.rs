@@ -324,7 +324,7 @@ fn check_instances(db: &dyn Db, program: Program, generic: &Generic) -> Vec<Diag
     if generic.refined.is_empty() && generic.decimals.is_empty() && values.is_empty() {
         return Vec::new();
     }
-    let mono = moddil_mir::Mono::new(db, program, moddil_syntax::target::Target::host());
+    let mono = moddil_mir::Mono::new(db, program, *program.target(db));
     // From the code that is not generic: each function and test of the program's files.
     let roots: Vec<moddil_mir::Instance> = moddil_sema::reported_owners(db, program)
         .into_iter()

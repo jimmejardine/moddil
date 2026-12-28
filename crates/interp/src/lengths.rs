@@ -11,6 +11,7 @@
 //! The const items the request names (`generic.const.5`) are in the copy as they are written,
 //! and are run there each round until they have a value.
 
+use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
 
 use moddil_sema::{Evaluated, Item, LengthRequest, Lengths, Src};
@@ -26,26 +27,55 @@ fn name(k: usize) -> String {
 
 /// The value of each of `request`'s calls and items, or why it has none.
 pub(crate) fn evaluate(request: &LengthRequest) -> Lengths {
-    let mut out: Vec<Option<Result<i64, String>>> = vec![None; request.calls.len()];
-    let mut items: Vec<Option<Result<Evaluated, String>>> = vec![None; request.items.len()];
+    let mut found = Lengths {
+        calls: vec![Err(UNKNOWN.to_string()); request.calls.len()],
+        items: vec![Err(UNKNOWN.to_string()); request.items.len()],
+    };
     loop {
-        let found = round(request, &mut out, &mut items);
-        if !found
-            || (out.iter().all(|v| matches!(v, Some(Ok(_))))
-                && items.iter().all(|v| matches!(v, Some(Ok(_)))))
+        let more = round(request, &mut found);
+        if !more || (found.calls.iter().all(Result::is_ok) && found.items.iter().all(Result::is_ok))
         {
             break;
         }
     }
-    fn all<T>(found: Vec<Option<Result<T, String>>>) -> Vec<Result<T, String>> {
-        found
-            .into_iter()
-            .map(|v| v.unwrap_or_else(|| Err("it could not be evaluated".to_string())))
-            .collect()
+    found
+}
+
+/// Why a call or an item has no value before it is run.
+const UNKNOWN: &str = "it could not be evaluated";
+
+/// What the copy of the program a round runs in is told: the values found so far, for the code
+/// that needs them (a `const fn` naming a const item that was run, `File<MADE>`).
+struct Known {
+    /// The calls' values, by where each is in the copy.
+    calls: HashMap<(u32, u32, u32), Evaluated>,
+    /// The items' values.
+    items: HashMap<(u32, String), Evaluated>,
+}
+
+impl moddil_sema::Evaluator for Known {
+    fn tag_fields(&self, _: &moddil_sema::TagRequest) -> moddil_sema::TagAnswer {
+        moddil_sema::TagAnswer::Failed("no tag is evaluated here".to_string())
     }
-    Lengths {
-        calls: all(out),
-        items: all(items),
+
+    fn evaluates_tags(&self) -> bool {
+        false
+    }
+
+    fn lengths(&self, request: &LengthRequest) -> Lengths {
+        let not_yet = || Err("it is not known yet".to_string());
+        Lengths {
+            calls: request
+                .calls
+                .iter()
+                .map(|c| self.calls.get(c).cloned().map_or_else(not_yet, Ok))
+                .collect(),
+            items: request
+                .items
+                .iter()
+                .map(|i| self.items.get(i).cloned().map_or_else(not_yet, Ok))
+                .collect(),
+        }
     }
 }
 
@@ -54,6 +84,7 @@ fn run<T>(
     db: &dyn moddil_sema::Db,
     program: moddil_sema::Program,
     item: Item,
+    observer: crate::Observer<'_>,
     value: impl FnOnce(Value) -> Result<T, String>,
 ) -> Result<T, String> {
     let fuel = crate::fuel_of(db, program, item);
@@ -65,7 +96,7 @@ fn run<T>(
                 program,
                 item,
                 &[],
-                &mut |_, _, _| {},
+                observer,
                 crate::machine::Run {
                     fuel: Some(fuel),
                     ..Default::default()
@@ -111,50 +142,93 @@ fn parts(v: &Value) -> Result<Evaluated, String> {
     }
 }
 
-/// One round: the values found so far written in place of their calls, and the others run,
-/// with the items that have no value yet. Whether it found a value.
-fn round(
-    request: &LengthRequest,
-    out: &mut [Option<Result<i64, String>>],
-    items: &mut [Option<Result<Evaluated, String>>],
-) -> bool {
+/// One round: the values found so far written in place of their calls, or told to the copy of
+/// the program, and the others run, with the items that have no value yet. Whether it found a
+/// value.
+fn round(request: &LengthRequest, found: &mut Lengths) -> bool {
     let mut files = request.files.clone();
-    // The known values, from the end of each file, so the earlier ranges stay where they are.
-    let mut known: Vec<(usize, &(u32, u32, u32))> = request
+    // The known `int`s, from the end of each file, so the earlier ranges stay where they are.
+    let mut known: Vec<(i64, &(u32, u32, u32))> = request
         .calls
         .iter()
-        .enumerate()
-        .filter(|(k, _)| matches!(out[*k], Some(Ok(_))))
+        .zip(&found.calls)
+        .filter_map(|(c, v)| match v {
+            Ok(Evaluated::Int(v)) => Some((*v, c)),
+            _ => None,
+        })
         .collect();
     known.sort_by_key(|(_, c)| (c.0, std::cmp::Reverse(c.1)));
+    // What was written: each one's file, where it was, and how much longer the text is for it.
+    let mut written: Vec<(u32, u32, u32, i64)> = Vec::new();
     let mut last_start: Option<(u32, u32)> = None;
-    for (k, &(f, s, e)) in known {
+    for (v, &(f, s, e)) in known {
         // A call inside one already written is gone with it.
         if last_start.is_some_and(|(lf, ls)| lf == f && e > ls) {
             continue;
         }
-        if let Some(Ok(v)) = &out[k] {
-            files[f as usize]
-                .1
-                .replace_range(s as usize..e as usize, &format!("({v})"));
-        }
+        let text = format!("({v})");
+        written.push((f, s, e, text.len() as i64 - i64::from(e - s)));
+        files[f as usize]
+            .1
+            .replace_range(s as usize..e as usize, &text);
         last_start = Some((f, s));
     }
-    // The others, each as a const item at the end of its file: added to the program built, as
-    // the compiler's own.
-    let mut probe = crate::tags::build(&files, &request.mods);
+    // The other known values, by where their calls now are.
+    let moved = |f: u32, at: u32| -> u32 {
+        let by: i64 = written
+            .iter()
+            .filter(|w| w.0 == f && w.2 <= at)
+            .map(|w| w.3)
+            .sum();
+        (i64::from(at) + by) as u32
+    };
+    let mut told = Known {
+        calls: HashMap::new(),
+        items: HashMap::new(),
+    };
+    for (&(f, s, e), v) in request.calls.iter().zip(&found.calls) {
+        let inside = written.iter().any(|w| w.0 == f && w.1 <= s && e <= w.2);
+        if let Ok(v) = v
+            && !inside
+        {
+            told.calls.insert((f, moved(f, s), moved(f, e)), v.clone());
+        }
+    }
+    for (i, v) in request.items.iter().zip(&found.items) {
+        if let Ok(v) = v {
+            told.items.insert(i.clone(), v.clone());
+        }
+    }
+    // The others, each as an item at the end of its file: added to the program built, as the
+    // compiler's own. One whose value may be of any type is a function that only has it, the
+    // value read as an observed one's is.
+    // What is added after this is the compiler's.
+    let written_files = files.clone();
     let mut ranges = Vec::new();
     for (k, &(f, s, e)) in request.calls.iter().enumerate() {
-        if matches!(out[k], Some(Ok(_))) {
+        if found.calls[k].is_ok() {
             continue;
         }
         let call = request.files[f as usize].1[s as usize..e as usize].to_string();
         let text = &mut files[f as usize].1;
         text.push('\n');
         let start = text.len() as u32;
-        text.push_str(&format!("const {}: int = {call};", name(k)));
+        if request.whole[k] {
+            text.push_str(&format!(
+                "const fn {}() {{\n    {call}  // =>\n    ;\n}}",
+                name(k)
+            ));
+        } else {
+            text.push_str(&format!("const {}: int = {call};", name(k)));
+        }
         ranges.push((k, f, start, text.len() as u32));
     }
+    let mut probe = crate::tags::build_for(
+        &written_files,
+        &request.mods,
+        request.target,
+        moddil_sema::Database::with_evaluator(std::sync::Arc::new(told)),
+    );
     for (f, file) in files.iter().enumerate() {
         let source = probe.program.files(&probe.db)[f].source;
         if *source.text(&probe.db) != file.1 {
@@ -164,7 +238,7 @@ fn round(
     let (db, program) = (&probe.db, probe.program);
     let errors = moddil_mir::diagnostics(db, program);
     let tree = moddil_sema::item_tree(db, program);
-    let mut found = false;
+    let mut more = false;
     for (k, f, start, end) in ranges {
         if let Some(d) = errors.iter().find(|d| {
             d.severity == moddil_sema::Severity::Error
@@ -172,7 +246,7 @@ fn round(
                 && d.range.start >= start
                 && d.range.start <= end
         }) {
-            out[k] = Some(Err(d.message.clone()));
+            found.calls[k] = Err(d.message.clone());
             continue;
         }
         let Some(i) = tree
@@ -180,19 +254,36 @@ fn round(
             .iter()
             .position(|g| g.name == name(k) && g.src == Src::File(f))
         else {
-            out[k] = Some(Err("it could not be evaluated".to_string()));
+            found.calls[k] = Err(UNKNOWN.to_string());
             continue;
         };
         let item = Item::Fn(i as u32);
-        let value = run(db, program, item, |v| match v {
-            Value::Int(v) => Ok(v),
-            _ => Err("it is not an `int`".to_string()),
-        });
-        found |= value.is_ok();
-        out[k] = Some(value);
+        let value = if request.whole[k] {
+            let mut seen = None;
+            run(
+                db,
+                program,
+                item,
+                &mut |file, range, v| {
+                    if file == f && range.start >= start && range.start <= end {
+                        seen = Some(v);
+                    }
+                },
+                |_| Ok(()),
+            )
+            .and_then(|()| seen.ok_or_else(|| UNKNOWN.to_string()))
+            .and_then(|v| parts(&v))
+        } else {
+            run(db, program, item, &mut |_, _, _| {}, |v| match v {
+                Value::Int(v) => Ok(Evaluated::Int(v)),
+                _ => Err("it is not an `int`".to_string()),
+            })
+        };
+        more |= value.is_ok();
+        found.calls[k] = value;
     }
     for (k, (f, name)) in request.items.iter().enumerate() {
-        if matches!(items[k], Some(Ok(_))) {
+        if found.items[k].is_ok() {
             continue;
         }
         let item = tree.fns.iter().position(|g| {
@@ -208,12 +299,14 @@ fn round(
                         && d.range.start <= tree.fns[i].node.end
                 }) =>
             {
-                run(db, program, Item::Fn(i as u32), |v| parts(&v))
+                run(db, program, Item::Fn(i as u32), &mut |_, _, _| {}, |v| {
+                    parts(&v)
+                })
             }
-            _ => Err("it could not be evaluated".to_string()),
+            _ => Err(UNKNOWN.to_string()),
         };
-        found |= value.is_ok();
-        items[k] = Some(value);
+        more |= value.is_ok();
+        found.items[k] = value;
     }
-    found
+    more
 }

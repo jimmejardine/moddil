@@ -45,8 +45,9 @@ fn wrong() {
     let b = at::<{ Point { x: 1, y: 2, z: 3 } }>();  //~ E0201
     let c = at::<{ Point { x: true, y: 2 } }>();     //~ E0201
     let d = at::<TRAPPED>();                         //~ E0201
-    // A call that gives a struct is a const item's initialiser, and the item named.
-    let i = at::<{ made() }>();                                                            //~ E0201
+    // A call that gives no value.
+    let i = at::<{ trapped() }>();                                                         //~ E0201
+    let k = at::<{ not_const() }>();                                                       //~ E0201
     let j = at::<NOT_CONST>();                                                             //~ E0201
     let e = at::<ASCII>();                                                                 //~ E0201
     let f = at::<Shape::Circle>();                                                         //~ E0201

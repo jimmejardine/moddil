@@ -20,7 +20,7 @@ use super::parse;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Evaluations {
     /// The value of each call in a length, by its file and range, or why it has none.
-    pub calls: BTreeMap<(u32, u32, u32), Result<i64, String>>,
+    pub calls: BTreeMap<(u32, u32, u32), Result<crate::Evaluated, String>>,
     /// The value of each const item that was run, by its file and name, or why it has none.
     pub items: BTreeMap<(u32, String), Result<crate::Evaluated, String>>,
 }
@@ -34,14 +34,16 @@ pub(crate) fn length_calls(db: &dyn Db, program: Program) -> Evaluations {
     };
     let files = program.files(db);
     let mut found = Vec::new();
+    let mut whole = Vec::new();
     let roots: Vec<SyntaxNode> = files
         .iter()
         .map(|file| parse(db, file.source).syntax())
         .collect();
     for (f, root) in roots.iter().enumerate() {
-        for c in calls(root) {
+        for (c, all) in calls(root) {
             let r = c.text_range();
             found.push((f as u32, r.start, r.end));
+            whole.push(all);
         }
     }
     let items = run_items(&roots);
@@ -61,7 +63,9 @@ pub(crate) fn length_calls(db: &dyn Db, program: Program) -> Evaluations {
             })
             .collect(),
         mods: program.mods(db).clone(),
+        target: *program.target(db),
         calls: found.clone(),
+        whole,
         items: items.clone(),
     };
     let answer = evaluator.lengths(&request);
@@ -140,11 +144,29 @@ fn run_items(roots: &[SyntaxNode]) -> Vec<(u32, String)> {
         .collect()
 }
 
+/// The call that is all of the const argument's block `block`, in parentheses or not.
+fn whole_of(block: &SyntaxNode) -> Option<SyntaxNode> {
+    let mut e = ast::Expr::cast(block.clone())?;
+    loop {
+        let node = e.syntax().clone();
+        match e {
+            ast::Expr::Call(_) => return Some(node),
+            ast::Expr::Paren(_) => e = node.children().find_map(ast::Expr::cast)?,
+            ast::Expr::Block(_)
+                if ast::Block::cast(node.clone()).is_some_and(|b| b.stmts().is_empty()) =>
+            {
+                e = node.children().filter_map(ast::Expr::cast).last()?;
+            }
+            _ => return None,
+        }
+    }
+}
+
 /// The calls in the lengths of the file `root`: the outermost ones of each array type's length,
 /// each `[x; n]`'s and each free `int` const item's initialiser, and every one of each const
-/// argument's block.
-fn calls(root: &SyntaxNode) -> Vec<SyntaxNode> {
-    let mut out = Vec::new();
+/// argument's block; with each, whether it is all of such a block.
+fn calls(root: &SyntaxNode) -> Vec<(SyntaxNode, bool)> {
+    let mut out: Vec<(SyntaxNode, bool)> = Vec::new();
     let holds_length = |k| {
         matches!(
             k,
@@ -177,16 +199,20 @@ fn calls(root: &SyntaxNode) -> Vec<SyntaxNode> {
         // A const argument's block may be a value (`{ Shape::Circle(size()) }`), whose call is
         // a variant's or a struct's with the calls to run in it: there each call is one.
         let nested = node.kind() == K::CONST_ARG;
+        // The call that is all of a const argument's block may give a value of another type.
+        let all = nested.then(|| whole_of(&root)).flatten();
         for n in root.descendants_of(|k| matches!(k, K::CALL_EXPR | K::METHOD_CALL_EXPR)) {
-            if (nested
-                || !n
-                    .ancestors()
+            // Inside another call of the length: up to the length itself, and no further (the
+            // array may be a call's argument or receiver, `[0; size()].len()`).
+            let inner = n != root
+                && n.ancestors()
                     .skip(1)
                     .take_while(|a| *a != root)
-                    .any(|a| matches!(a.kind(), K::CALL_EXPR | K::METHOD_CALL_EXPR)))
-                && !out.contains(&n)
-            {
-                out.push(n);
+                    .chain([root.clone()])
+                    .any(|a| matches!(a.kind(), K::CALL_EXPR | K::METHOD_CALL_EXPR));
+            if (nested || !inner) && !out.iter().any(|(o, _)| *o == n) {
+                let whole = all.as_ref() == Some(&n);
+                out.push((n, whole));
             }
         }
     }

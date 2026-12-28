@@ -90,7 +90,7 @@ fn body<'db>(db: &'db dyn Db, owner: Owner<'db>) -> &'db Body {
             .as_ref()
             .unwrap_or_else(|| std::panic::resume_unwind(Box::new("code with errors")));
     }
-    moddil_mir::mir_for(db, owner, moddil_syntax::target::Target::host())
+    moddil_mir::mir_for(db, owner, *owner.program(db).target(db))
         .as_ref()
         .expect("the interpreter only runs files without errors")
 }

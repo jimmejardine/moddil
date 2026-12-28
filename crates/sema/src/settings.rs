@@ -3,8 +3,10 @@
 //! A type or an item `if const` chooses outside a template exists for one target and one
 //! configuration, so a program that has any is not one program: it is checked once for each
 //! *setting*, a target and a configuration of the mod being built, that decides some such
-//! condition differently. The conditions are read from the files' syntax, before anything is
-//! collected, so a program with none is checked once, as it always was.
+//! condition differently. An `if const` expression in compile-time code (a `const fn`, a const
+//! item, a `const { }` block) counts too: its value may be a length or a const argument. The
+//! conditions are read from the files' syntax, before anything is collected, so a program with
+//! none is checked once, as it always was.
 
 use moddil_project::Project;
 
@@ -58,7 +60,14 @@ impl Settings {
                 continue;
             }
             let root = moddil_syntax::parse(&f.text).syntax();
-            for node in root.descendants_of(|k| matches!(k, K::IF_TYPE | K::ITEM_IF)) {
+            for node in root.descendants_of(|k| matches!(k, K::IF_TYPE | K::ITEM_IF | K::IF_EXPR)) {
+                // An expression's chooses no type or item, unless compile-time code has it:
+                // its value may be a length or a const argument (`generic.const.4`).
+                if node.kind() == K::IF_EXPR
+                    && !(node.token(K::CONST_KW).is_some() && comptime(&node))
+                {
+                    continue;
+                }
                 // One in a template is decided by its type, and is no predicate.
                 if let Some(Ok(p)) = node
                     .children()
@@ -203,6 +212,18 @@ impl Settings {
         }
         parts.join(", ")
     }
+}
+
+/// Whether `node` is in compile-time code: a `const fn`, a const item or a `const { }` block.
+fn comptime(node: &moddil_syntax::SyntaxNode) -> bool {
+    node.ancestors().any(|a| match a.kind() {
+        K::CONST_ITEM | K::CONST_BLOCK => true,
+        K::FN_ITEM => a
+            .child_tokens()
+            .take_while(|t| t.kind() != K::FN_KW)
+            .any(|t| t.kind() == K::CONST_KW),
+        _ => false,
+    })
 }
 
 /// The branches of `if const` types and items in the mod being built that none of `settings`
