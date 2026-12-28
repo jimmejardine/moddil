@@ -1325,6 +1325,12 @@ pub extern "C" fn timer(nanos: i64) -> u64 {
     })
 }
 
+/// `__elapsed`: the nanoseconds of the run's time that have passed (`task.timer.2`).
+#[unsafe(export_name = "moddil_rt_elapsed")]
+pub extern "C" fn elapsed() -> i64 {
+    with(|s| s.sched.clock())
+}
+
 /// For a run of `main`: the OS, with the program's arguments `args` (`os.1`).
 pub fn set_os(args: Vec<String>) {
     let os = crate::sched::RunOs::new(args);

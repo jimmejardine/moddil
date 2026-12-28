@@ -127,6 +127,8 @@ pub const NO_FS: int = -6;
 pub const OTHER: int = -7;
 // The path leads out of the directory it is resolved beneath, by its text or a symbolic link.
 pub const OUTSIDE: int = -8;
+// The device has no room left, or the quota is used up.
+pub const FULL: int = -9;
 
 // The root a path is resolved at as the OS resolves it.
 pub const AMBIENT: int = 0;

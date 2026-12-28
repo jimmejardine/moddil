@@ -1,8 +1,10 @@
 //! Time without a clock (`stdlib.md`: Initial standard-mod catalogue): dates in the proleptic
 //! Gregorian calendar, times of day, instants as nanoseconds since the Unix epoch, with ISO 8601
 //! and RFC 3339 text, and time zones from the IANA database, which the mod carries. Reading the
-//! clock is the runtime's root capability `Clock`, whose `now()` is a `Timestamp`.
+//! clock is the `Time` effect (`now()`): the runtime's root capability `Clock` handles it with
+//! the system's time, `Fixed` with one instant, `Virtual` with the run's own time.
 
 pub use mod::date::{Date, Weekday, days_in_month, is_leap_year};
+pub use mod::clock::{Fixed, Time, Virtual, now};
 pub use mod::instant::{DateTime, Instant, TimeOfDay, Timestamp, duration, nanoseconds};
 pub use mod::zone::{LocalTime, Offset, Zone, ZonedDateTime, tzdata_version, zones};

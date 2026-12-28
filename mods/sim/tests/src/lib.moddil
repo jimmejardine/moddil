@@ -1,6 +1,8 @@
-use net::Net;
+use fs::{File, Fs, FsError, FsErrorKind, Writer};
+use net::{Net, Stream};
+use time::Time;
 use net::http::{self, Handler, Request, Response, Router, Status};
-use sim::{Sim, drop_messages};
+use sim::{Sim, SimDisk, drop_messages};
 
 fn echo(req: &Request) -> Response with suspend {
     Response::text(Status::Ok, req.body().to_string())
@@ -71,4 +73,239 @@ test "with every message lost, post gives up" {
         }
     };
     r  // => 0
+}
+
+/// What kind `r` failed with.
+fn kind_of(r: Result<(), FsError>) -> Option<FsErrorKind> {
+    match r {
+        Ok(()) => None,
+        Err(e) => Some(e.kind),
+    }
+}
+
+/// Writes `text` to `path`, synced if `synced`.
+fn put(path: &str, text: &str, synced: bool) with fs: Fs, suspend, fail(FsError) {
+    let mut w = Writer::create(path)?;
+    errdefer {
+        w.abort();
+    }
+    w.write_all(text.as_bytes())?;
+    if synced {
+        w.sync()?;
+    }
+    w.close()?;
+}
+
+/// Appends `text` to `path`, not synced.
+fn add(path: &str, text: &str) with fs: Fs, suspend, fail(FsError) {
+    let mut w = Writer::append(path)?;
+    errdefer {
+        w.abort();
+    }
+    w.write_all(text.as_bytes())?;
+    w.close()?;
+}
+
+test "a crash leaves what was synced" {
+    let sim = Sim::new(seed: 7);
+    let disk = sim.disk(&sim.node());
+    with Fs = &disk {
+        put("kept", "durable", true)?;
+        put("lost", "never synced", false)?;
+        add("kept", " and more")?;
+        assert(fs::read_to_string("kept")?.as_str() == "durable and more");
+    }
+    disk.crash()?;
+    with Fs = &disk {
+        // The bytes synced are there; a name is durable at once, its bytes are not.
+        assert(fs::read_to_string("kept")?.as_str() == "durable");
+        assert(fs::exists("lost")? && fs::size("lost")? == 0);
+        // A file removed stays removed.
+        fs::remove("lost")?;
+    }
+    disk.crash()?;
+    with Fs = &disk {
+        assert(!fs::exists("lost")? && fs::size("kept")? == 7);
+    }
+    disk.used()  // => 7
+}
+
+test "a crash closes the files open" {
+    let disk = SimDisk::new(1);
+    with Fs = &disk {
+        put("f", "x", true)?;
+        let mut f = File::open("f")?;
+        disk.crash()?;
+        let mut buf: [u8; 4] = [0; 4];
+        assert(kind_of(try {
+            f.read(&mut buf)?;
+        }) == Some(FsErrorKind::Other));
+    }
+}
+
+test "a torn write leaves some of its first bytes, the same for a seed" {
+    let mut lens: Vec<int> = Vec::new();
+    let mut round = 0;
+    while round < 2 {
+        let disk = SimDisk::new(42);
+        disk.tear_writes(true);
+        let mut i = 0;
+        while i < 8 {
+            let path = fmt"f{i}";
+            with Fs = &disk {
+                put(&path, "0123456789", true)?;
+                add(&path, "abcdefghij")?;
+            }
+            i += 1;
+        }
+        disk.crash()?;
+        i = 0;
+        while i < 8 {
+            let text = with Fs = &disk { fs::read_to_string(&fmt"f{i}")? };
+            // The first bytes as they were written since, then the rest as it was synced.
+            let whole = "0123456789abcdefghij";
+            let kept = text.len();
+            assert(kept >= 10 && kept <= 20 && text.as_str() == (whole.slice_bytes(0..kept) ?! "ASCII"));
+            lens.push(kept);
+            i += 1;
+        }
+        round += 1;
+    }
+    // Some writes tore part of the way, and both rounds tore alike.
+    let mut torn = false;
+    let mut i = 0;
+    while i < 8 {
+        assert(lens[i] == lens[i + 8]);
+        torn = torn || (lens[i] > 10 && lens[i] < 20);
+        i += 1;
+    }
+    torn  // => true
+}
+
+test "a write torn over what was synced keeps the rest of it" {
+    let disk = SimDisk::new(5);
+    disk.tear_writes(true);
+    with Fs = &disk {
+        put("f", "aaaaaaaaaaaaaaaa", true)?;
+        // Written over, not synced.
+        let mut w = Writer::create("f")?;
+        errdefer {
+            w.abort();
+        }
+        w.write_all("bbbbbbbbbbbbbbbb".as_bytes())?;
+        w.close()?;
+    }
+    disk.crash()?;
+    let text = with Fs = &disk { fs::read_to_string("f")? };
+    // Some `b`s, then `a`s: never a byte of neither.
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() && bytes[i] == 98 {
+        i += 1;
+    }
+    while i < bytes.len() && bytes[i] == 97 {
+        i += 1;
+    }
+    (bytes.len(), i)  // => (16, 16)
+}
+
+test "a sync that lies keeps nothing" {
+    let disk = SimDisk::new(1);
+    with Fs = &disk {
+        put("a", "true sync", true)?;
+        disk.lying_sync(true);
+        put("b", "lied to", true)?;
+        disk.lying_sync(false);
+        put("c", "true again", true)?;
+    }
+    disk.crash()?;
+    with Fs = &disk { (fs::size("a")?, fs::size("b")?, fs::size("c")?) }  // => (9, 0, 10)
+}
+
+test "a full disk takes no more, until there is room" {
+    let disk = SimDisk::new(1);
+    disk.capacity(10);
+    with Fs = &disk {
+        put("a", "123456", false)?;
+        assert(kind_of(try { put("b", "12345", false)? }) == Some(FsErrorKind::Full));
+        // The write that did not fit wrote nothing.
+        assert(fs::size("b")? == 0 && disk.used() == 6);
+        put("b", "1234", false)?;
+        assert(kind_of(try { add("a", "x")? }) == Some(FsErrorKind::Full));
+        // Removed, a file gives its room back.
+        fs::remove("b")?;
+        add("a", "7890")?;
+        assert(fs::read_to_string("a")?.as_str() == "1234567890");
+        // Emptied to be written anew, it holds nothing.
+        put("a", "0123456789", false)?;
+    }
+    disk.used()  // => 10
+}
+
+test "the nth call fails, and only it" {
+    let disk = SimDisk::new(1);
+    with Fs = &disk {
+        put("f", "x", false)?;
+        // Of a read's calls (open, read to the end, close), the second.
+        disk.fail_at(2, FsErrorKind::Other);
+        assert(kind_of(try {
+            fs::read("f")?;
+        }) == Some(FsErrorKind::Other));
+        assert(fs::read_to_string("f")?.as_str() == "x");
+        // The failed call did nothing: a file not made.
+        disk.fail_at(1, FsErrorKind::Denied);
+        assert(kind_of(try { put("g", "y", false)? }) == Some(FsErrorKind::Denied));
+        assert(!fs::exists("g")?);
+    }
+}
+
+test "a partition stops what passes, until it is healed" {
+    let sim = Sim::new(seed: 3);
+    let (a, b, c) = (sim.node(), sim.node(), sim.node());
+    let listener = sim.net
+        .endpoint(&b)
+        .listen(7)?;
+    let net = sim.net.endpoint(&a);
+    let got = scope(|s| {
+        let t = s.spawn(|| {
+            // What the first connection brings: one message before the cut, one after it heals.
+            let conn = listener.accept();
+            let first = conn.read()
+                .map(|m| m.len())
+                .unwrap_or(0);
+            let second = conn.read()
+                .map(|m| m.len())
+                .unwrap_or(0);
+            (first, second)
+        });
+        let conn = net.connect(&b.addr(), 7)?;
+        conn.write("one".as_bytes())?;
+        sim.net.partition(&a, &b);
+        // Lost, and a new connection is not made; another pair is not cut.
+        conn.write("lost!".as_bytes())?;
+        assert(try { net.connect(&b.addr(), 7)? }.is_err());
+        assert(try {
+            sim.net
+                .endpoint(&c)
+                .connect(&b.addr(), 9)?
+        }.is_err());
+        sim.net.heal(&b, &a);
+        conn.write("healed".as_bytes())?;
+        t.join()
+    })?;
+    got  // => (3, 6)
+}
+
+test "a node's clock can be wrong" {
+    let sim = Sim::new(seed: 3);
+    let (a, b) = (sim.node(), sim.node());
+    let right = sim.clock(&a);
+    let behind = sim
+        .clock(&b)
+        .skewed(Duration::seconds(-5));
+    sleep(Duration::seconds(60));
+    let now = with Time = right { time::now() };
+    let then = with Time = behind { time::now() };
+    // A minute into 2030, and five seconds short of it.
+    (now.unix_seconds() - 1_893_456_000, now.nanos_since(&then) / 1_000_000_000)  // => (60, 5)
 }

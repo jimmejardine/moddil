@@ -56,8 +56,9 @@ leaves the data to the OS to write to the device. The root capability `FsRoot` h
 `NOT_FOUND` (-1), `DENIED` (-2), `EXISTS` (-3), `IS_DIR` (-4), `NOT_DIR` (-5), `NO_FS` (-6, under
 `moddil test`, where there is no file system, and for what a browser's cannot do,
 **os.file.web.1**), `OTHER` (-7, any other failure,
-such as a directory not empty) or `OUTSIDE` (-8, a path that leads out of the directory it is
-resolved beneath, **os.file.root.1**). `moddil/fs` reads them as an `FsError`.
+such as a directory not empty), `OUTSIDE` (-8, a path that leads out of the directory it is
+resolved beneath, **os.file.root.1**) or `FULL` (-9, the device has no room left, or the quota
+is used up). `moddil/fs` reads them as an `FsError`.
 
 **os.file.3** A file open has a position, where `file_read` and `file_write` go on from:
 `file_seek(file, offset, whence)` moves it to `offset` from the start (`START`), from where it is

@@ -55,8 +55,8 @@ pub use baton::{DropFn, TaskFn};
 pub use hash::set_hash_seed;
 pub use run::{
     NO_TASK, TaskSpec, begin_run, channel, clone_sender, detach, drop_in, drop_receiver,
-    drop_sender, end_run, host, join, join_now, keep_text, last_trapped, park, recv, recv_now,
-    scope_open, scope_run, select, send, send_now, set_cores, set_host, set_os, set_seed,
+    drop_sender, elapsed, end_run, host, join, join_now, keep_text, last_trapped, park, recv,
+    recv_now, scope_open, scope_run, select, send, send_now, set_cores, set_host, set_os, set_seed,
     set_trap_text, set_workers, spawn, stop, stop_requested, task_id, timer, unpark, yield_now,
 };
 pub use run::{

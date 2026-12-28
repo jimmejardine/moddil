@@ -136,9 +136,16 @@ impl Conn {
         Conn { link: Link::Os { id, arrivals: os::arrivals(id) }, keep: None }
     }
 
-    /// From now on, sends only the writes `keep` says to; the rest are lost.
+    /// From now on, sends only the writes `keep` says to; the rest are lost. With a `keep`
+    /// already, a write is sent only if both say to.
     pub fn lose(&mut self, keep: Box<dyn Fn() -> bool>) {
-        self.keep = Some(keep);
+        match replace(&mut self.keep, None) {
+            Some(first) => {
+                let both: Box<dyn Fn() -> bool> = Box::new(|| (*first)() && (*keep)());
+                self.keep = Some(both);
+            }
+            None => self.keep = Some(keep),
+        }
     }
 }
 

@@ -1,0 +1,349 @@
+//! A simulated disk (`determinism.md`: Deterministic simulation testing): a file system in
+//! memory that fails as a disk does. What a file holds is **durable** only once it is synced:
+//! `crash` leaves each file as its last sync had it, and, where writes tear, with some of what
+//! was written since, a seeded count of its first bytes. A `sync` can lie, saying it is done
+//! and leaving the file as it was for a crash. The disk can be given a size, past which a write
+//! is `Full` and writes nothing; and one call can be made to fail, the nth from now.
+//!
+//! Names are durable at once (a file made, renamed or removed is so after a crash), bytes at a
+//! sync. A crash closes every file open. There are no links. It is installed by borrow
+//! (`with Fs = &disk { … }`), so the test that crashes it still has it.
+
+use collections::TreeMap;
+use fs::{Fs, FsError, FsErrorKind, MemFs, Metadata, Mode, SeekFrom};
+use rand::{Rand, Seeded, seeded};
+use sync::Mutex;
+
+/// A file open: its path, and whether it appends.
+#[derive(Clone)]
+pub struct Open {
+    path: String,
+    appends: bool,
+}
+
+pub struct State {
+    /// What each file held when it was last synced.
+    durable: TreeMap<String, Vec<u8>>,
+    /// The files opened to be written since their last sync.
+    dirty: TreeMap<String, bool>,
+    open: TreeMap<int, Open>,
+    /// The bytes its files hold, and the most it holds.
+    used: int,
+    capacity: Option<int>,
+    /// The calls made, and the one that fails: which, and with what.
+    calls: int,
+    failing: Option<int>,
+    failure: FsErrorKind,
+    lies: bool,
+    tears: bool,
+    rng: Seeded,
+}
+
+/// A disk in memory, with a disk's faults.
+pub struct SimDisk {
+    inner: MemFs,
+    state: Mutex<State>,
+}
+
+impl SimDisk {
+    /// An empty disk with no faults, whose torn writes are seeded by `seed`.
+    pub fn new(seed: int) -> SimDisk {
+        SimDisk { inner: MemFs::new(), state: Mutex::new(State { durable: TreeMap::new(), dirty: TreeMap::new(), open: TreeMap::new(), used: 0, capacity: None, calls: 0, failing: None, failure: FsErrorKind::Other, lies: false, tears: false, rng: seeded(seed) }) }
+    }
+
+    /// From now on it holds `bytes` at most: a write that would take it past is `Full`, and
+    /// writes nothing.
+    pub fn capacity(&self, bytes: int) with suspend
+        requires bytes >= 0
+    {
+        let mut st = self.state.lock();
+        st.capacity = Some(bytes);
+    }
+
+    /// The `n`th call from now (the next is 1) fails with `kind`, and does nothing.
+    pub fn fail_at(&self, n: int, kind: FsErrorKind) with suspend
+        requires n >= 1
+    {
+        let mut st = self.state.lock();
+        st.failing = Some(st.calls + n);
+        st.failure = kind;
+    }
+
+    /// From now on a `sync` lies, or not: it says it is done, and a crash loses what it was to
+    /// keep.
+    pub fn lying_sync(&self, lies: bool) with suspend {
+        let mut st = self.state.lock();
+        st.lies = lies;
+    }
+
+    /// From now on writes tear, or not: a crash leaves a file some of what was written since
+    /// its last sync, its first bytes, where otherwise it leaves none of it.
+    pub fn tear_writes(&self, tears: bool) with suspend {
+        let mut st = self.state.lock();
+        st.tears = tears;
+    }
+
+    /// How many bytes its files hold.
+    pub fn used(&self) -> int with suspend {
+        self.state.lock().used
+    }
+
+    /// The machine loses power: every file open is closed, and each file written since its
+    /// last sync is left as that sync had it (empty, if it had none), with, where writes tear,
+    /// a seeded count of its first bytes as they were written since.
+    pub fn crash(&self) with suspend, fail(FsError) {
+        let (open, dirty) = {
+            let mut st = self.state.lock();
+            let mut open: Vec<int> = Vec::new();
+            for (id, _) in st.open.iter() {
+                open.push(*id);
+            }
+            let mut dirty: Vec<String> = Vec::new();
+            for (path, _) in st.dirty.iter() {
+                dirty.push(path.clone());
+            }
+            st.open = TreeMap::new();
+            st.dirty = TreeMap::new();
+            (open, dirty)
+        };
+        let mut i = 0;
+        while i < open.len() {
+            self.inner.close(open[i])?;
+            i += 1;
+        }
+        i = 0;
+        while i < dirty.len() {
+            let path = &dirty[i];
+            i += 1;
+            // Removed since: its name is gone, which is durable at once.
+            if !exists(&self.inner, path)? {
+                continue;
+            }
+            let live = slurp(&self.inner, path)?;
+            let left = {
+                let mut st = self.state.lock();
+                let kept = if st.tears { st.rng.below(live.len() + 1) } else { 0 };
+                let mut left = Vec::from_slice(&live.as_slice()[..kept]);
+                if let Some(base) = st.durable.get(path) {
+                    if kept < base.len() {
+                        left.extend_from_slice(&base.as_slice()[kept..]);
+                    }
+                }
+                st.used += left.len() - live.len();
+                st.durable.insert(path.clone(), left.clone());
+                left
+            };
+            let id = self.inner.open(path, Mode::Write)?;
+            self.inner.write(id, left.as_slice())?;
+            self.inner.close(id)?;
+        }
+    }
+
+    /// Counts a call, which fails if it is the one to.
+    fn enter(&self, path: &str) with suspend, fail(FsError) {
+        let mut st = self.state.lock();
+        st.calls += 1;
+        if st.failing == Some(st.calls) {
+            st.failing = None;
+            fail(FsError::new(st.failure, path));
+        }
+    }
+
+    /// File `file`, open.
+    fn opened(&self, file: int) -> Open with suspend, fail(FsError) {
+        match self.state.lock().open.get(&file) {
+            Some(o) => o.clone(),
+            None    => fail(FsError::new(FsErrorKind::Other, "")),
+        }
+    }
+
+    /// Takes `growth` more bytes for a write to `path`, or fails if there is no room; the file
+    /// is then one written since its last sync.
+    fn grow(&self, path: &str, growth: int) with suspend, fail(FsError) {
+        let mut st = self.state.lock();
+        if let Some(most) = st.capacity {
+            if st.used + growth > most {
+                fail(FsError::new(FsErrorKind::Full, path));
+            }
+        }
+        st.used += growth;
+        st.dirty.insert(path.to_string(), true);
+    }
+}
+
+/// Whether a file is at `path` of `m`.
+fn exists(m: &MemFs, path: &str) -> bool with suspend, fail(FsError) {
+    match try { m.metadata(path, true)? } {
+        Ok(d)                                     => d.is_file(),
+        Err(e) if e.kind == FsErrorKind::NotFound => false,
+        Err(e)                                    => fail(e),
+    }
+}
+
+/// The size of the file at `path` of `m`: 0 if nothing is there.
+fn size_or_none(m: &MemFs, path: &str) -> int with suspend, fail(FsError) {
+    if exists(m, path)? { m.size(path)? } else { 0 }
+}
+
+/// Everything the file at `path` of `m` holds.
+fn slurp(m: &MemFs, path: &str) -> Vec<u8> with suspend, fail(FsError) {
+    let id = m.open(path, Mode::Read)?;
+    let mut all: Vec<u8> = Vec::new();
+    let mut buf: [u8; 4096] = [0; 4096];
+    loop {
+        let n = m.read(id, &mut buf)?;
+        if n == 0 {
+            break;
+        }
+        all.extend_from_slice(&buf[..n]);
+    }
+    m.close(id)?;
+    all
+}
+
+impl Fs for SimDisk {
+    fn open(&self, path: &str, mode: Mode) -> int with suspend, fail(FsError) {
+        self.enter(path)?;
+        let before = if mode.writes() { size_or_none(&self.inner, path)? } else { 0 };
+        let id = self.inner.open(path, mode)?;
+        let mut st = self.state.lock();
+        if mode.writes() {
+            // Emptied, it holds nothing; and it is one written since its last sync.
+            if mode == Mode::Write {
+                st.used -= before;
+            }
+            st.dirty.insert(path.to_string(), true);
+        }
+        st.open.insert(id, Open { path: path.to_string(), appends: mode == Mode::Append });
+        id
+    }
+
+    fn read(&self, file: int, out: &mut [u8]) -> int with suspend, fail(FsError) {
+        self.enter(&self.opened(file)?.path)?;
+        self.inner.read(file, out)?
+    }
+
+    fn write(&self, file: int, bytes: &[u8]) with suspend, fail(FsError) {
+        let o = self.opened(file)?;
+        self.enter(&o.path)?;
+        let size = self.inner.metadata_open(file)?.size;
+        let at = if o.appends { size } else { self.inner.seek(file, SeekFrom::Current(0))? };
+        let end = at + bytes.len();
+        self.grow(&o.path, if end > size { end - size } else { 0 })?;
+        self.inner.write(file, bytes)?;
+    }
+
+    fn close(&self, file: int) with suspend, fail(FsError) {
+        self.enter(&self.opened(file)?.path)?;
+        self.inner.close(file)?;
+        self.state.lock().open.remove(&file);
+    }
+
+    fn seek(&self, file: int, to: SeekFrom) -> int with suspend, fail(FsError) {
+        self.enter(&self.opened(file)?.path)?;
+        self.inner.seek(file, to)?
+    }
+
+    // What the file holds is durable from here, unless the sync lies.
+    fn sync(&self, file: int, data_only: bool) with suspend, fail(FsError) {
+        let o = self.opened(file)?;
+        self.enter(&o.path)?;
+        self.inner.sync(file, data_only)?;
+        if self.state.lock().lies {
+            return;
+        }
+        let held = slurp(&self.inner, &o.path)?;
+        let mut st = self.state.lock();
+        st.durable.insert(o.path.clone(), held);
+        st.dirty.remove(&o.path);
+    }
+
+    fn read_at(&self, file: int, offset: int, out: &mut [u8]) -> int with suspend, fail(FsError) {
+        self.enter(&self.opened(file)?.path)?;
+        self.inner.read_at(file, offset, out)?
+    }
+
+    fn write_at(&self, file: int, offset: int, bytes: &[u8]) with suspend, fail(FsError) {
+        let o = self.opened(file)?;
+        self.enter(&o.path)?;
+        let size = self.inner.metadata_open(file)?.size;
+        let end = offset + bytes.len();
+        self.grow(&o.path, if end > size { end - size } else { 0 })?;
+        self.inner.write_at(file, offset, bytes)?;
+    }
+
+    fn size(&self, path: &str) -> int with suspend, fail(FsError) {
+        self.enter(path)?;
+        self.inner.size(path)?
+    }
+
+    fn remove(&self, path: &str) with suspend, fail(FsError) {
+        self.enter(path)?;
+        let held = size_or_none(&self.inner, path)?;
+        self.inner.remove(path)?;
+        let mut st = self.state.lock();
+        st.used -= held;
+        st.durable.remove(&path.to_string());
+        st.dirty.remove(&path.to_string());
+    }
+
+    // A file's name moves at once, and what was durable of it with it. A directory is renamed
+    // only while no file in it has been written: it is `Unsupported` otherwise.
+    fn rename(&self, path: &str, to: &str) with suspend, fail(FsError) {
+        self.enter(path)?;
+        if !exists(&self.inner, path)? {
+            let below = fmt"{path}/";
+            let st = self.state.lock();
+            for (name, _) in st.durable.iter() {
+                if name.starts_with(below.as_str()) {
+                    fail(FsError::new(FsErrorKind::Unsupported, path));
+                }
+            }
+            for (name, _) in st.dirty.iter() {
+                if name.starts_with(below.as_str()) {
+                    fail(FsError::new(FsErrorKind::Unsupported, path));
+                }
+            }
+        }
+        let over = size_or_none(&self.inner, to)?;
+        self.inner.rename(path, to)?;
+        let mut st = self.state.lock();
+        st.used -= over;
+        st.durable.remove(&to.to_string());
+        if let Some(held) = st.durable.remove(&path.to_string()) {
+            st.durable.insert(to.to_string(), held);
+        }
+        st.dirty.remove(&to.to_string());
+        if st.dirty.remove(&path.to_string()).is_some() {
+            st.dirty.insert(to.to_string(), true);
+        }
+    }
+
+    fn create_dir(&self, path: &str) with suspend, fail(FsError) {
+        self.enter(path)?;
+        self.inner.create_dir(path)?;
+    }
+
+    fn list(&self, path: &str) -> Vec<String> with suspend, fail(FsError) {
+        self.enter(path)?;
+        self.inner.list(path)?
+    }
+
+    fn metadata(&self, path: &str, follow: bool) -> Metadata with suspend, fail(FsError) {
+        self.enter(path)?;
+        self.inner.metadata(path, follow)?
+    }
+
+    fn metadata_open(&self, file: int) -> Metadata with suspend, fail(FsError) {
+        self.enter(&self.opened(file)?.path)?;
+        self.inner.metadata_open(file)?
+    }
+
+    fn symlink(&self, _target: &str, path: &str) with suspend, fail(FsError) {
+        fail(FsError::new(FsErrorKind::Unsupported, path))
+    }
+
+    fn read_link(&self, path: &str) -> String with suspend, fail(FsError) {
+        fail(FsError::new(FsErrorKind::Unsupported, path))
+    }
+}

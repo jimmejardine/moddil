@@ -1,7 +1,8 @@
 //! Deterministic simulation (`determinism.md`: The `Sim` API): nodes, seeded randomness for
-//! each, and a simulated network between them. Time is the runtime's, which is virtual
-//! (`task.timer.1`), so a run that loses messages and waits out timeouts takes no real time, and
-//! the same seed replays it exactly.
+//! each, a simulated network between them, which can lose messages and be partitioned, a disk
+//! for each with a disk's faults (`SimDisk`), and a clock for each, which can be wrong. Time is
+//! the runtime's, which is virtual (`task.timer.1`), so a run that loses messages and waits out
+//! timeouts takes no real time, and the same seed replays it exactly.
 //!
 //! Its cells are changed with plain reads and writes: the simulation runs under `runtime-sim`,
 //! where one task runs at a time (`task.sched.1`).
@@ -9,6 +10,13 @@
 use core::cell::UnsafeCell;
 use net::{Conn, Listener, Net, NetError, Port, Roots};
 use rand::{Rand, Seeded, seeded};
+use time::{Timestamp, Virtual};
+
+pub use mod::disk::SimDisk;
+
+/// What every node's clock said when the simulation began, unless it is wrong: the start of
+/// 2030, in UTC.
+const EPOCH: int = 1_893_456_000;
 
 /// A simulated world: seeded randomness and a simulated network.
 pub struct Sim {
@@ -34,7 +42,7 @@ impl Sim {
     /// its cells assume.
     pub fn new(seed: int) -> Sim {
         assert(!__parallel());
-        Sim { seed, nodes: UnsafeCell::new(0), net: SimNet { listening: UnsafeCell::new(Vec::new()), seed } }
+        Sim { seed, nodes: UnsafeCell::new(0), net: SimNet { listening: UnsafeCell::new(Vec::new()), cut: UnsafeCell::new(Vec::new()).to_rc(), seed } }
     }
 
     /// A new node.
@@ -51,6 +59,19 @@ impl Sim {
     pub fn rng(&self, node: &Node) -> Seeded {
         seeded(self.seed * 1000 + node.id)
     }
+
+    /// A disk for `node`: empty, with no faults until it is given some, its torn writes
+    /// seeded by the simulation's seed.
+    pub fn disk(&self, node: &Node) -> SimDisk {
+        SimDisk::new(self.seed * 1000 + node.id)
+    }
+
+    /// `node`'s clock, a handler for `Time`: the run's time, from the start of 2030. Every
+    /// node's is the same until one is set wrong: `sim.clock(&n).skewed(Duration::seconds(-5))`
+    /// is five seconds behind.
+    pub fn clock(&self, _node: &Node) -> Virtual {
+        Virtual::from(Timestamp::from_unix_seconds(EPOCH))
+    }
 }
 
 /// The simulated network: who listens where.
@@ -58,10 +79,52 @@ pub struct SimNet {
     /// Each listener: its address, its port, and where its connections' numbers and the
     /// connections themselves go.
     listening: UnsafeCell<Vec<(String, int, Sender<int>, Sender<Conn>)>>,
+    /// The pairs of addresses nothing passes between, shared with the connections made.
+    cut: Rc<UnsafeCell<Vec<(String, String)>>>,
     seed: int,
 }
 
+/// Whether nothing passes between `a` and `b`.
+fn is_cut(cut: &Rc<UnsafeCell<Vec<(String, String)>>>, a: &str, b: &str) -> bool {
+    let all = cut.get();
+    unsafe("one task runs at a time, and nothing else borrows the pairs") {
+        for (x, y) in &*all {
+            if (x.as_str() == a && y.as_str() == b) || (x.as_str() == b && y.as_str() == a) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 impl SimNet {
+    /// Cuts the network between `a` and `b`: from now on a connection between them is not
+    /// made, and one already made loses everything written to it, until `heal`.
+    pub fn partition(&self, a: &Node, b: &Node) {
+        if is_cut(&self.cut, &a.addr(), &b.addr()) {
+            return;
+        }
+        let all = self.cut.get();
+        unsafe("one task runs at a time, and nothing else borrows the pairs") {
+            (*all).push((a.addr(), b.addr()));
+        }
+    }
+
+    /// Mends the network between `a` and `b`.
+    pub fn heal(&self, a: &Node, b: &Node) {
+        let (x, y) = (a.addr(), b.addr());
+        let all = self.cut.get();
+        unsafe("one task runs at a time, and nothing else borrows the pairs") {
+            let mut kept: Vec<(String, String)> = Vec::new();
+            for (p, q) in &*all {
+                if !((*p == x && *q == y) || (*p == y && *q == x)) {
+                    kept.push((p.clone(), q.clone()));
+                }
+            }
+            *all = kept;
+        }
+    }
+
     /// `node`'s view of the network: a handler for `Net`.
     pub fn endpoint(&self, node: &Node) -> Endpoint {
         Endpoint { net: self, addr: node.addr() }
@@ -95,8 +158,16 @@ impl Net for Endpoint {
     }
 
     fn connect(&self, addr: &str, port: int) -> Conn with suspend, fail(NetError) {
+        if is_cut(&self.net.cut, &self.addr, addr) {
+            fail(NetError::new("the network is partitioned"));
+        }
         let all = self.net.listening.get();
-        let (mine, theirs) = Conn::pair();
+        let (mut mine, mut theirs) = Conn::pair();
+        // Cut later, each end loses what it writes.
+        let (cut, a, b) = (self.net.cut.share(), self.addr.clone(), addr.to_string());
+        mine.lose(Box::new(|| !is_cut(&cut, &a, &b)));
+        let (cut, a, b) = (self.net.cut.share(), self.addr.clone(), addr.to_string());
+        theirs.lose(Box::new(|| !is_cut(&cut, &a, &b)));
         let to = unsafe("one task runs at a time, and nothing else borrows the listeners") {
             let mut found = None;
             for (a, p, ids, conns) in &*all {

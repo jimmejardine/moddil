@@ -92,6 +92,10 @@ whose one value arrives once `d` has passed, after which it has no sender, so a 
 `_ = timer(d).recv()` is a timeout; `sleep(d)` waits until `d` has passed. Timers that fire at the
 same time fire in the order they were made.
 
+**task.timer.2** `elapsed()` is how much of the run's time has passed, a `Duration`: virtual
+time, which a `sleep` moves on by exactly what it waited; in a run of `main`, whose timers are
+the wall clock's, the time since the run began.
+
 **task.select.1** `select { p = op => body, … }` waits on several operations, each an arm's `op`:
 `rx.recv()`, `tx.send(v)`, `t.join()` or `stop_requested()` (E0217), maybe marked with `?`. Every
 arm's handle and value to send are evaluated first, in order; then the first arm, in written

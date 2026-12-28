@@ -1,0 +1,62 @@
+//! Reading the time, as an effect (`determinism.md`: Sources of nondeterminism): code that asks
+//! what time it is says `with time: Time`, and whoever calls it says whose time that is. The
+//! root's `Clock` (`moddil/runtime`) is the system's; `Fixed` stands still; `Virtual` is the
+//! run's own time, which a simulation moves (`task.timer.2`).
+
+use mod::instant::Timestamp;
+
+/// What time it is, as a handler has it.
+pub trait Time {
+    /// The instant now.
+    fn now(&self) -> Timestamp;
+}
+
+/// The instant now, as the handler in scope has it.
+pub fn now() -> Timestamp with time: Time {
+    time.now()
+}
+
+/// A clock that stands still.
+#[derive(Clone, Copy, Debug)]
+pub struct Fixed {
+    at: Timestamp,
+}
+
+impl Fixed {
+    /// A clock that always says `at`.
+    pub fn at(at: Timestamp) -> Fixed {
+        Fixed { at }
+    }
+}
+
+impl Time for Fixed {
+    fn now(&self) -> Timestamp {
+        self.at
+    }
+}
+
+/// The run's time (`elapsed()`), on from a start: under a test or a simulation it moves only
+/// when every task waits, so a run that sleeps an hour reads an hour later at once.
+#[derive(Clone, Copy, Debug)]
+pub struct Virtual {
+    start: Timestamp,
+}
+
+impl Virtual {
+    /// A clock that said `start` when the run began.
+    pub fn from(start: Timestamp) -> Virtual {
+        Virtual { start }
+    }
+
+    /// The same clock set `by` ahead, or behind if `by` is negative: a machine whose clock is
+    /// wrong.
+    pub fn skewed(self, by: Duration) -> Virtual {
+        Virtual { start: self.start.plus(by) }
+    }
+}
+
+impl Time for Virtual {
+    fn now(&self) -> Timestamp {
+        self.start.plus(elapsed())
+    }
+}

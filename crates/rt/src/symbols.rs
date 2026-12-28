@@ -12,9 +12,9 @@ use crate::hash::hash_seed;
 use crate::host::{convert, log, text, trapped};
 use crate::run::{
     TaskSpec, call_begin, call_end, callback_trapped, channel, clone_sender, detach, drop_in,
-    drop_receiver, drop_sender, executor_new, executor_of_task, executor_workers, export_begin,
-    export_trapped, gpu_dispatch, gpu_frame, gpu_show, install_runtime, join, join_now,
-    os_arg_copy, os_arg_count, os_arg_len, os_channel, os_close, os_connect, os_file_at,
+    drop_receiver, drop_sender, elapsed, executor_new, executor_of_task, executor_workers,
+    export_begin, export_trapped, gpu_dispatch, gpu_frame, gpu_show, install_runtime, join,
+    join_now, os_arg_copy, os_arg_count, os_arg_len, os_channel, os_close, os_connect, os_file_at,
     os_file_close, os_file_ctl, os_file_open, os_file_path, os_file_paths, os_file_read,
     os_file_set, os_file_write, os_listen, os_random, os_send, os_take, os_task_tree_copy,
     os_task_tree_len, os_unsent, os_wall_clock, os_web_crypto, os_write_stderr, parallel, park,
@@ -233,6 +233,7 @@ runtime_fns! {
     Unpark = unpark(*const i64, i64) -> i64;
     Channel = channel(u64) -> u64;
     Timer = timer(i64) -> u64;
+    Elapsed = elapsed() -> i64;
     CloneSender = clone_sender(u64);
     DropSender = drop_sender(u64);
     DropReceiver = drop_receiver(u64, Option<DropFn>) -> u8;

@@ -46,6 +46,8 @@ pub const OTHER: i64 = -7;
 /// The path leads out of the directory it is resolved beneath: by its text, or by a symbolic
 /// link in it.
 pub const OUTSIDE: i64 = -8;
+/// The device has no room left, or the quota is used up.
+pub const FULL: i64 = -9;
 
 /// The root a path is resolved at as the OS resolves it: the working directory's, for one
 /// relative.
@@ -88,6 +90,7 @@ pub fn code(e: &std::io::Error) -> i64 {
         ErrorKind::AlreadyExists => EXISTS,
         ErrorKind::IsADirectory => IS_DIR,
         ErrorKind::NotADirectory => NOT_DIR,
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => FULL,
         _ if cfg!(windows) && e.raw_os_error() == Some(ERROR_PRIVILEGE_NOT_HELD) => DENIED,
         _ => OTHER,
     }
@@ -1359,5 +1362,20 @@ mod tests {
         assert_eq!(f.symlink(at, &top, &format!("{top}/box/abs")), OUTSIDE);
         assert_eq!(f.remove(at, &format!("{top}/box/out")), 0);
         assert!(std::path::Path::new(&format!("{top}/secret")).exists());
+    }
+
+    #[test]
+    fn a_device_with_no_room_left_has_its_own_code() {
+        use std::io::{Error, ErrorKind};
+        assert_eq!(
+            super::code(&Error::from(ErrorKind::StorageFull)),
+            super::FULL
+        );
+        assert_eq!(
+            super::code(&Error::from(ErrorKind::QuotaExceeded)),
+            super::FULL
+        );
+        #[cfg(unix)]
+        assert_eq!(super::code(&Error::from_raw_os_error(28)), super::FULL);
     }
 }

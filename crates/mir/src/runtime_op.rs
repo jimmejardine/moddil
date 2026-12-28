@@ -170,6 +170,7 @@ ops! {
         Join = "join" in "Task",
         Channel = "channel",
         Timer = "__timer",
+        Elapsed = "__elapsed",
         Send = "send" in "Sender",
         Clone = "clone" in "Sender",
         Recv = "recv" in "Receiver",

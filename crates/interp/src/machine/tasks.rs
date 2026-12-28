@@ -232,6 +232,10 @@ impl Machine<'_> {
                 ]);
                 return self.deliver(ret, Ok(pair));
             }
+            TaskOp::Elapsed => {
+                let now = self.sched.clock();
+                return self.deliver(ret, Ok(Value::Int(now)));
+            }
             TaskOp::Timer => {
                 let c = self.sched.timer(values[0].as_int());
                 let rx = self.natives.handle(Lang::Receiver, c);

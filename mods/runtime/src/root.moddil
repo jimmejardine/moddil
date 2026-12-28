@@ -368,6 +368,13 @@ impl Clock {
     }
 }
 
+// The system's time handles `Time`: `with Time = clock { … }`.
+impl time::Time for Clock {
+    fn now(&self) -> time::Timestamp {
+        time::Timestamp::from_unix_nanos(self.unix_nanos())
+    }
+}
+
 /// The operating system's randomness: its CSPRNG (`getrandom`, `BCryptGenRandom`, `getentropy`,
 /// or Web Crypto's `getRandomValues` as WASM).
 #[root_capability]

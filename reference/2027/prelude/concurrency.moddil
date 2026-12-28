@@ -280,6 +280,14 @@ fn timer(after: Duration) -> Receiver<()> {
 #[intrinsic]
 fn __timer(nanos: int) -> Receiver<()>;
 
+// How much of the run's time has passed (`task.timer.2`).
+fn elapsed() -> Duration {
+    Duration { nanos: __elapsed() }
+}
+
+#[intrinsic]
+fn __elapsed() -> int;
+
 // Waits until `d` has passed.
 fn sleep(d: Duration) with suspend {
     timer(d).recv();

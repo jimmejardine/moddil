@@ -5,3 +5,5 @@ edition = "2027"
 [dependencies]
 sim = { path = ".." }
 net = { path = "../../net" }
+fs = { path = "../../fs" }
+time = { path = "../../time" }

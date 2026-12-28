@@ -651,6 +651,10 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let woken = self.rt_call(RtFn::Unpark, &[p, n]).expect("a count");
                 self.write(d, Val::Scalar(woken))
             }
+            TaskOp::Elapsed => {
+                let now = self.rt_call(RtFn::Elapsed, &[]).expect("a time");
+                self.write(d, Val::Scalar(now))
+            }
             // A timer's channel (`task.timer.1`): its id is the `Receiver`'s.
             TaskOp::Timer => {
                 let n = self.value(&args[0])?;

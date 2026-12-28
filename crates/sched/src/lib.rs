@@ -481,8 +481,10 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
         c
     }
 
-    /// The time since the run began: the wall clock's for a run of `main`, else virtual.
-    fn clock(&self) -> i64 {
+    /// The time since the run began, in nanoseconds: the wall clock's for a run of `main`, else
+    /// virtual (`task.timer.2`).
+    #[must_use]
+    pub fn clock(&self) -> i64 {
         match &self.os {
             Some(os) => os.elapsed(),
             None => self.now,

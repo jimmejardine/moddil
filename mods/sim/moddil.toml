@@ -4,5 +4,9 @@ edition = "2027"
 capabilities = ["runtime", "unsafe"]
 
 [dependencies]
+collections = { path = "../collections" }
+fs = { path = "../fs" }
+sync = { path = "../sync" }
+time = { path = "../time" }
 net = { path = "../net" }
 rand = { path = "../rand" }

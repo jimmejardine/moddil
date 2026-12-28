@@ -120,6 +120,8 @@ pub enum FsErrorKind {
     ReadOnly,
     /// A file's bytes are not UTF-8, where text is wanted.
     NotText,
+    /// The device has no room left, or the quota is used up.
+    Full,
     /// Any other failure: the device's, a directory not empty, a bad name.
     Other,
 }
@@ -146,6 +148,7 @@ impl FsError {
             -5 => FsErrorKind::NotDir,
             -6 => FsErrorKind::Unsupported,
             -8 => FsErrorKind::Outside,
+            -9 => FsErrorKind::Full,
             _  => FsErrorKind::Other,
         };
         FsError::new(kind, path)
@@ -169,6 +172,7 @@ impl Display for FsError {
             FsErrorKind::Outside     => "outside the directories allowed",
             FsErrorKind::ReadOnly    => "read-only",
             FsErrorKind::NotText     => "not UTF-8 text",
+            FsErrorKind::Full        => "no room left",
             FsErrorKind::Other       => "failed",
         };
         out.write_str(fmt"{self.path}: {what}".as_str());

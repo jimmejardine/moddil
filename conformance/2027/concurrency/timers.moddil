@@ -1,4 +1,4 @@
-// covers: task.timer.1
+// covers: task.timer.1, task.timer.2
 
 test "sleeps wake in time order" {
     let (tx, rx) = channel(8);
@@ -26,4 +26,12 @@ test "a timer ends a select" {
         x = rx.recv() => x.unwrap_or(-1),
         _ = timer(Duration::millis(5)).recv() => 0,
     }  // => 0
+}
+
+test "the run's time moves by what a sleep waits" {
+    let before = elapsed();
+    sleep(Duration::seconds(90));
+    let after = elapsed();
+    sleep(Duration::millis(0));
+    ((after - before).nanos(), (elapsed() - after).nanos())  // => (90000000000, 0)
 }

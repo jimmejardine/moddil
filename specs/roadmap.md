@@ -451,12 +451,14 @@ every state reached from the first, breadth first; the shortest run to a state t
 rule, which a test replays; a bound on states. Harnesses over a program's own code
 (`proof` blocks, task interleavings) come after it.
 
-**P128. A simulated disk and clock** (`mods/sim`, `mods/fs`, `mods/runtime`; M;
+**P128. Simulation's faults, what is left** (`mods/sim`, `mods/net`; M;
 [`determinism.md`: Deterministic simulation testing](determinism.md#deterministic-simulation-testing)).
-`sim` drops a network's messages and no more. A disk whose writes tear, whose `sync` lies,
-that fills, that fails at its nth call; a network's partition; a node's clock ahead or behind;
-and a `Time` effect with handlers for the root's clock and a fixed one (`Clock` is the root's
-capability alone, so code that reads the time cannot be given another).
+`sim` drops a network's messages and partitions it; its disk loses what is not synced, tears
+writes, lies about a sync, fills, and fails at its nth call; a node's clock is ahead or behind.
+Left: a network's delay, duplicates and reordering; a clock that jumps; a node crashed and
+restarted as one step (its tasks cancelled, its disk crashed, its connections gone); fault
+points in a program's own code (`BUGGIFY`, an effect that does nothing in production); a
+`SimDisk`'s directory renamed once a file in it is written, and its links.
 
 **P129. A CLI's arguments from a struct** (a mod; M). `Args` gives the strings. A
 derive that makes a struct's fields flags and positions (a `bool` a switch, an `Option` one

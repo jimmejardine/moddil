@@ -1,6 +1,6 @@
 // Dates and instants, checked against Python's `datetime`.
 
-use time::{Date, DateTime, Instant, TimeOfDay, Timestamp, Weekday, days_in_month, duration, is_leap_year, nanoseconds};
+use time::{Date, DateTime, Instant, Time, TimeOfDay, Timestamp, Weekday, days_in_month, duration, is_leap_year, nanoseconds};
 use units::si::{ms, s};
 
 fn date(y: int, m: int, d: int) -> Date {
@@ -111,4 +111,31 @@ test "durations meet quantities of time" {
     assert(duration(2[s]) + Duration::millis(250) == Duration::millis(2250));
     let q: int[ms] = nanoseconds(Duration::seconds(3)).to_unit::<[ms]>(Round::Down);
     assert(q == 3000[ms]);
+}
+
+/// How many seconds from `since` it is now, by the clock in scope.
+fn seconds_since(since: &Timestamp) -> int with time: Time {
+    time::now().nanos_since(since) / 1_000_000_000
+}
+
+test "the time is whose the handler says" {
+    let start = Timestamp::from_unix_seconds(1_600_000_000);
+    // A clock that stands still, however long the run sleeps.
+    let fixed = with Time = time::Fixed::at(start) {
+        sleep(Duration::seconds(30));
+        seconds_since(&start)
+    };
+    // The run's own time: a sleep moves it by what it waited.
+    let before = elapsed();
+    let moved = with Time = time::Virtual::from(start) {
+        let was = seconds_since(&start);
+        sleep(Duration::seconds(3600));
+        seconds_since(&start) - was
+    };
+    // A clock five minutes behind, and one ahead.
+    let behind = time::Virtual::from(start).skewed(Duration::seconds(-300));
+    let ahead = time::Virtual::from(start).skewed(Duration::seconds(300));
+    let apart = with Time = ahead { time::now() }.nanos_since(&with Time = behind { time::now() });
+    assert(fixed == 0 && moved == 3600 && apart == 600_000_000_000);
+    assert((elapsed() - before).nanos() == 3_600_000_000_000);
 }

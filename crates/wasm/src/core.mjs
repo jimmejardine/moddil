@@ -482,11 +482,11 @@ function osImports(ctx) {
 // mode, and nothing read-only. In a dedicated worker a file open for writing is written through
 // a synchronous access handle, which OPFS gives one at a time (a second gives `DENIED`); in a
 // page, through a writable stream, whose bytes reach the file when it is synced or closed.
-const FS = { NOT_FOUND: -1, DENIED: -2, EXISTS: -3, IS_DIR: -4, NOT_DIR: -5, NO_FS: -6, OTHER: -7, OUTSIDE: -8 };
+const FS = { NOT_FOUND: -1, DENIED: -2, EXISTS: -3, IS_DIR: -4, NOT_DIR: -5, NO_FS: -6, OTHER: -7, OUTSIDE: -8, FULL: -9 };
 const fsCode = (e) =>
   typeof e === 'number'
     ? e
-    : ({ ENOENT: FS.NOT_FOUND, EACCES: FS.DENIED, EPERM: FS.DENIED, EEXIST: FS.EXISTS, EISDIR: FS.IS_DIR, ENOTDIR: FS.NOT_DIR })[
+    : ({ ENOENT: FS.NOT_FOUND, EACCES: FS.DENIED, EPERM: FS.DENIED, EEXIST: FS.EXISTS, EISDIR: FS.IS_DIR, ENOTDIR: FS.NOT_DIR, ENOSPC: FS.FULL, EDQUOT: FS.FULL })[
         e?.code
       ] ?? FS.OTHER;
 // A path's parts, as `moddil/fs`'s `parts` makes them.
@@ -594,6 +594,7 @@ function opfsDriver({ root, sync }) {
   const fail = (code) => Object.assign(new Error(code), { code });
   const CODES = {
     NotFoundError: 'ENOENT',
+    QuotaExceededError: 'ENOSPC',
     TypeMismatchError: 'ENOTDIR',
     NotAllowedError: 'EACCES',
     NoModificationAllowedError: 'EACCES',
