@@ -462,6 +462,82 @@ and gets a test. Run when asked, not on every CI run.
 - Any input, valid or not, must never make the compiler panic.
 - Failures shrunk to a small program, which joins the conformance suite.
 
+**P124. Tasks run together and raced** (the prelude or `mods/`, `conformance`; M;
+[`concurrency.md`](concurrency.md)). `scope`, `select` and timers are the parts; a program
+writes the rest each time. Over them: `all` (every result, the first failure stopping the
+rest), `race` (the first result, the others cancelled and their cleanup waited for), the first
+success, a scope that runs no more than `n` of its tasks at once, and a time limit on a block.
+Tests on every runner, with seeds.
+
+**P125. Attributes a derive reads** (`crates/sema`, `crates/syntax`, `mods/serde`; M;
+[`comptime.md`: Static reflection](comptime.md#static-reflection)). A field takes `#[default]`
+and `#[deprecated]` alone, and a template cannot read an attribute: `#[serde(rename = "px")]`
+is the spec's example and is not built. A mod declares the attributes its derive takes, with
+their arguments' types; a template reads them (`f.attr(…)`), and one no derive declares is an
+error. `serde` takes a field's name on the wire, a field left out when empty, and a variant's
+tag.
+
+**P126. Property tests** (`crates/sema`, `crates/moddil`, a mod `prop`; L;
+[`correctness.md`: Property-based testing](correctness.md#property-based-testing-with-contracts-as-free-oracles)).
+The grammar has `property "…" for f(…) { }` and nothing checks or runs it. Generators derived
+from types (`#[derive(Arbitrary)]`, a refinement's values within it), a failing input shrunk
+to a small one, the seed printed and replayed (`--seed`), a function's contracts as what is
+tested where the body says nothing; on every runner.
+
+**P127. A model's states explored** (a mod `verify`; M;
+[`correctness.md`: Bounded model checking](correctness.md#bounded-model-checking)). A library
+first, with nothing of the compiler's: a state, its actions and what must hold in every state;
+every state reached from the first, breadth first; the shortest run to a state that breaks the
+rule, which a test replays; a bound on states. Harnesses over a program's own code
+(`proof` blocks, task interleavings) come after it.
+
+**P128. A simulated disk and clock** (`mods/sim`, `mods/fs`, `mods/runtime`; M;
+[`determinism.md`: Deterministic simulation testing](determinism.md#deterministic-simulation-testing)).
+`sim` drops a network's messages and no more. A disk whose writes tear, whose `sync` lies,
+that fills, that fails at its nth call; a network's partition; a node's clock ahead or behind;
+and a `Time` effect with handlers for the root's clock and a fixed one (`Clock` is the root's
+capability alone, so code that reads the time cannot be given another).
+
+**P129. A CLI's arguments from a struct** (a mod; M; after P125). `Args` gives the strings. A
+derive that makes a struct's fields flags and positions (a `bool` a switch, an `Option` one
+that may be left out, a default, an enum a subcommand), with `--help` from the doc comments and
+errors that name the argument.
+
+**P130. Checks a loop's condition proves** (`crates/mir`; M;
+[`performance.md`: Checks and their elision](performance.md#checks-and-their-elision)). The
+spec promises a loop over `0..xs.len()` no bounds check, and no pass removes one. On instance
+MIR, so every backend has it: an index below a length the loop's condition compares it with,
+a slice's range within one already checked, a division by a value a branch showed not zero.
+The compiled benchmarks' "loops over slices" and "a hash over bytes" measure it.
+
+**P131. Tests that cannot have changed are not run** (`crates/moddil`, `crates/sema`; L; after
+P119 and P104; [`testing.md`: Test impact and caching](testing.md#test-impact-and-caching),
+[`build-times.md`: Cached builds](build-times.md#cached-builds)). The queries are a function
+each and live in one process: every `moddil check` starts from nothing and `moddil test` runs
+every test. A cache on disk of what a function's checking and a test's run depended on (the
+bodies and signatures it reached, its seed, the runner), so a change to a body rechecks that
+body and reruns the tests that reach it.
+
+**P132. Mods a program expects to find** (`mods/`; each M, one an agent;
+[`stdlib.md`](stdlib.md), [`data.md`](data.md)):
+- compression written in Moddil (deflate and gzip, then zstd; `examples/zlib` wraps C's), and
+  `tar` and `zip` over it;
+- `serde`'s other formats: TOML (the manifest's is parsed in Rust), CSV, CBOR;
+- a terminal: its size, raw mode, keys and colours, and a text UI over it (the one UI library
+  Moddil has: [`ui.md`](ui.md) leaves windows to the platform);
+- images decoded and encoded (PNG, JPEG) into `gpu::Image`; a diff of two texts.
+
+**P133. Tools a project expects to find** (`crates/moddil`, `editors/`; each M;
+[`toolchain.md`](toolchain.md)):
+- `moddil lint` and `moddil fix` ([Linter](toolchain.md#linter)); a profiler
+  ([Profiler](toolchain.md#profiler));
+- the toolchain's version in the manifest, fetched when it is not the one running, and
+  `moddil update`;
+- `moddil guide`: the language's rules and the prelude's surface as text sized for an agent's
+  context, generated from the reference
+  ([`agent-interface.md`: Solving the cold start](agent-interface.md#solving-the-cold-start));
+- Zed, Neovim and Sublime Text beside VS Code, on the tree-sitter grammar and `moddil lsp`.
+
 ## Known limits, with no package yet
 - On Linux, the CLI's test of the tour serving natively has its connection reset about one run
   in five (`cli.rs`, `the_tour_serves_natively`), before and after the OS layer moved to `mio`;
