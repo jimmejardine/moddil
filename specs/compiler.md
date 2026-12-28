@@ -153,7 +153,10 @@ problem, which is exactly the supply-chain concern of [Package management and su
     fails, a call too deep and a throw each jump, with the site, to one block of the
     function for that way out and that cleanup, which calls the runtime. A function has a
     check or a call at most of its statements, and each way out is a call and a few
-    instructions: inline at each, they were a third of the code.
+    instructions: inline at each, they were a third of the code. In an object with line
+    tables, the block that records a trap is one for each statement that can trap, not one
+    for the function: about 1% more code at most (measured on the examples), so that the
+    call's address is the statement's.
   - **The statuses:** a function that can fail returns one before its result, 0 (returned) or
     2 (failed, the error written where its last parameter, the caller's error pointer, says),
     and a call checks for 2 only where it has an error edge. A function that cannot fail (its
@@ -183,6 +186,13 @@ problem, which is exactly the supply-chain concern of [Package management and su
     with `lld`, the toolchain's `rust-lld` (or `mold` where it is installed). It writes DWARF
     line tables, from the source location the lowering gives each statement's code: split into
     `name.debug` on Linux, left for `dsymutil` on macOS, and none yet on Windows (PDB).
+    - **A trap in a debugger:** a trap ends the program by unwinding, not by a signal, so a
+      debugger stops at one with a breakpoint where it is recorded: `break moddil_rt_trap`
+      (in code that reports at its caller, `moddil_rt_trap_tracked`; for a call too deep,
+      `moddil_rt_too_deep`). The frame above is the function that trapped, at the line of
+      the statement that failed, and the frames above it are at their calls' lines. Code the
+      function shares between statements (a throw that follows the trap, the landing of an
+      exception) has the line of the function's name.
   - **`moddil build --wasm`:** core modules plus generated
     JS glue, as below. The glue is an ES module that runs `main` in a browser or in Node, and it
     shares its core with the test host.

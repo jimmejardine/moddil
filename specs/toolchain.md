@@ -121,6 +121,9 @@ Desugarings, effect sets, error sets and handler stacks come later.
 - **Time travel** through record and replay ([`determinism.md`: Record and replay](determinism.md#record-and-replay)).
 - Works across live update ([`build-times.md`: Live update (debug builds)](build-times.md#live-update-debug-builds)).
 - Bare metal: through the GDB stubs of QEMU and Renode ([`freestanding.md`](freestanding.md)).
+- **As built:** a release build's line tables, which `gdb` reads as they are (Linux; macOS
+  through `dsymutil`, Windows none yet). A breakpoint where a trap is recorded shows the
+  statement that failed ([`compiler.md`](compiler.md), "A trap in a debugger").
 
 ## Profiler
 

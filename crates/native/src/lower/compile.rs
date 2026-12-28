@@ -178,7 +178,9 @@ pub(crate) fn compile_object(
     item: Item,
     how: crate::Build,
 ) -> Result<Vec<u8>, String> {
-    let (lines, threads) = (how.release, how.threads);
+    // Lines are kept only for an object that gets line tables: the code is not the same.
+    let lines = how.release && crate::dwarf::written_for(how.target.object_format());
+    let threads = how.threads;
     // A release build is not a debug one (`target.debug`).
     let spec = if how.release {
         how.target.release()

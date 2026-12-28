@@ -719,6 +719,67 @@ fn a_release_build_runs_and_splits_its_line_tables() {
     }
 }
 
+/// A debugger stopped where a release build records a trap shows the statement that failed,
+/// in a function with checks of one class at several lines: `gdb`'s frame for the function
+/// that trapped (on Linux, where `gdb` is installed: a build's line tables are DWARF).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_debugger_shows_the_line_of_the_statement_that_trapped() {
+    runtime::ensure();
+    if Command::new("gdb").arg("--version").output().is_err() {
+        eprintln!("skipped: no gdb");
+        return;
+    }
+    // Three overflow checks at lines 2 to 4, and the second fails.
+    let path = file(
+        "debugged.moddil",
+        "fn pick(a: int, b: int) -> int {
+    let x = a - b;
+    let y = a * b;
+    x + y
+}
+fn main() -> ExitCode {
+    if pick(4000000000, 4000000000) == 0 { ExitCode::Config } else { ExitCode::Ok }
+}\n",
+    );
+    let exe = path.with_extension("debugged");
+    let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+        .args(["build", "--release"])
+        .arg(&path)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .expect("moddil runs");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if stderr.contains("the runtime library") || stderr.contains("rust-lld is not in") {
+        eprintln!("skipped: {stderr}");
+        return;
+    }
+    assert!(out.status.success(), "{stderr}");
+    let out = Command::new("gdb")
+        .args(["-nx", "-batch"])
+        .args([
+            "-ex",
+            "break moddil_rt_trap",
+            "-ex",
+            "run",
+            "-ex",
+            "backtrace 3",
+        ])
+        .arg(&exe)
+        .output()
+        .expect("gdb runs");
+    let shown = String::from_utf8_lossy(&out.stdout);
+    let frame = shown
+        .lines()
+        .find(|l| l.starts_with("#1 "))
+        .unwrap_or_else(|| panic!("no frame of the caller: {shown}"));
+    assert!(
+        frame.contains("pick ()") && frame.ends_with("debugged.moddil:3"),
+        "{shown}"
+    );
+}
+
 /// Sends `request` to `port` on this machine, and gives the whole response.
 fn exchange(port: u16, request: &str) -> String {
     use std::io::{Read, Write};

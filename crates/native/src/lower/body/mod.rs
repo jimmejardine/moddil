@@ -189,6 +189,7 @@ impl<M: Target> Compiler<'_, M> {
         let mut lw = Lower::new(self, &body, targs, b, closure, safe_points);
         lw.status = status;
         lw.cold.own = own.unwrap_or_default();
+        lw.cold.by_line = lw.c.lines.is_some() && matches!(code, Code::Item(_));
         lw.function()?;
         let config = lw.c.module.target_config();
         lw.b.finalize(config);

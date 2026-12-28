@@ -761,6 +761,140 @@ fn a_shared_trap_path_has_its_one_line_or_none() {
     assert!(two.iter().all(|l| (5..=9).contains(l)), "{two:?}");
 }
 
+/// The lines of the calls that record a trap (`moddil_rt_trap` and its like) in the function
+/// whose symbol is `name`, in an ELF object `bytes` with line tables: for each call, the line
+/// of the row its address is in, which is the line a debugger shows for the frame that
+/// trapped. With how many such calls the function has.
+fn trap_calls(bytes: &[u8], name: &str) -> (Vec<u64>, usize) {
+    use object::{Object, ObjectSection, ObjectSymbol, RelocationTarget};
+    let obj = object::File::parse(bytes).expect("an object to read");
+    let named = |target: RelocationTarget| match target {
+        RelocationTarget::Symbol(k) => obj
+            .symbol_by_index(k)
+            .ok()
+            .filter(|s| s.kind() != object::SymbolKind::Section)
+            .and_then(|s| s.name().ok().map(str::to_string)),
+        _ => None,
+    };
+    // Each sequence of the line table begins at a function's symbol: which, in their order.
+    let lines = obj.section_by_name(".debug_line").expect("line tables");
+    let mut starts: Vec<(u64, String)> = lines
+        .relocations()
+        .filter_map(|(at, r)| Some((at, named(r.target())?)))
+        .collect();
+    starts.sort();
+    let load = |id: gimli::SectionId| -> Result<std::borrow::Cow<'_, [u8]>, gimli::Error> {
+        Ok(obj
+            .section_by_name(id.name())
+            .and_then(|s| s.uncompressed_data().ok())
+            .unwrap_or_default())
+    };
+    let dwarf = gimli::DwarfSections::load(load).expect("its DWARF");
+    let dwarf = dwarf.borrow(|s| gimli::EndianSlice::new(s, gimli::RunTimeEndian::Little));
+    // Each sequence's rows: an offset in its function, and the line from there.
+    let mut fns: Vec<Vec<(u64, u64)>> = Vec::new();
+    let mut units = dwarf.units();
+    while let Some(header) = units.next().expect("a unit") {
+        let unit = dwarf.unit(header).expect("a unit");
+        let Some(program) = unit.line_program.clone() else {
+            continue;
+        };
+        let mut rows = program.rows();
+        let mut seq = Vec::new();
+        while let Some((_, row)) = rows.next_row().expect("a row") {
+            if row.end_sequence() {
+                fns.push(std::mem::take(&mut seq));
+            } else {
+                seq.push((row.address(), row.line().map_or(0, std::num::NonZero::get)));
+            }
+        }
+    }
+    assert_eq!(fns.len(), starts.len(), "a sequence a function");
+    let k = starts
+        .iter()
+        .position(|(_, n)| n == name)
+        .unwrap_or_else(|| panic!("no lines for `{name}`: {starts:?}"));
+    let rows = &fns[k];
+    let f = obj
+        .symbols()
+        .find(|s| s.name() == Ok(name))
+        .expect("the function's symbol");
+    let text = obj
+        .section_by_index(f.section_index().expect("its section"))
+        .expect("its section");
+    let mut found = Vec::new();
+    for (at, r) in text.relocations() {
+        let inside = at >= f.address() && at < f.address() + f.size();
+        if inside && named(r.target()).is_some_and(|n| n.starts_with("moddil_rt_trap")) {
+            let offset = at - f.address();
+            let row = rows.iter().rev().find(|(from, _)| *from <= offset);
+            found.push(row.expect("a row for the call").1);
+        }
+    }
+    let calls = found.len();
+    found.sort_unstable();
+    found.dedup();
+    (found, calls)
+}
+
+/// In an object with line tables, each statement that can trap has its own call of the
+/// runtime, at its own line: a debugger stopped there (`break moddil_rt_trap`) shows the
+/// statement that failed, not another of the function's. Without line tables a function's
+/// checks share one call. (An ELF object, for Linux, whatever this machine is.)
+#[test]
+fn a_trap_is_recorded_from_its_statements_line() {
+    let text = "// Lines.\nfn one(a: int, b: int) -> int {\n    a - b\n}\n\
+                fn two(a: int, b: int) -> int {\n    let x = a - b;\n    let y = b - a;\n    \
+                x - y\n}\nfn main() {\n    let x = one(4, 2) + two(4, 2);\n}\n";
+    let db = Database::default();
+    let file = Program::single(&db, "lines.moddil".to_string(), text.to_string());
+    let items = moddil_sema::item_tree(&db, file);
+    let main = items.main_fn().expect("a main");
+    let mut target = TargetSpec::host();
+    target.target.os = moddil_syntax::target::Os::Linux;
+    target.env = target::Env::Gnu;
+    let build = |release: bool| {
+        build_object(
+            &db,
+            file,
+            main,
+            Build {
+                target,
+                release,
+                ..Build::default()
+            },
+        )
+        .expect("an object")
+    };
+    let bytes = build(true);
+    assert_eq!(trap_calls(&bytes, "_M.one"), (vec![3], 1));
+    assert_eq!(trap_calls(&bytes, "_M.two"), (vec![6, 7, 8], 3));
+    assert_eq!(trap_calls(&bytes, "_M.main"), (vec![11], 1));
+    // Without line tables, one call for the three checks.
+    use object::{Object, ObjectSection, ObjectSymbol};
+    let bytes = build(false);
+    let obj = object::File::parse(&*bytes).expect("an object to read");
+    let two = obj
+        .symbols()
+        .find(|s| s.name() == Ok("_M.two"))
+        .expect("its symbol");
+    let text = obj
+        .section_by_index(two.section_index().expect("its section"))
+        .expect("its section");
+    let calls = text
+        .relocations()
+        .filter(|(at, r)| {
+            let object::RelocationTarget::Symbol(k) = r.target() else {
+                return false;
+            };
+            let name = obj.symbol_by_index(k).ok().and_then(|s| s.name().ok());
+            (two.address()..two.address() + two.size()).contains(at)
+                && name.is_some_and(|n| n.starts_with("moddil_rt_trap"))
+        })
+        .count();
+    assert_eq!(calls, 1);
+}
+
 /// An object's functions have their instances' names (`moddil-mir`'s `symbol`): a function,
 /// and a generic one once for each type it is used with.
 #[test]

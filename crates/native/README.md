@@ -45,7 +45,10 @@ so both are the same code.
   second time for it, `Compiler::declare_for_slot`), and takes where its error goes. A check
   that fails, a call too deep and a throw jump to a block their function shares for each
   (`ColdPaths`, [`src/lower/body/trap.rs`](src/lower/body/trap.rs)), so each costs a constant
-  and a jump where it is. The shims the host and the runtime call catch any
+  and a jump where it is. Where the function's lines are kept for a line table (a release
+  object, ELF or Mach-O), the block that records a trap is shared by the checks of one
+  statement only, so a debugger stopped at `moddil_rt_trap` shows the statement that failed
+  in the frame above. The shims the host and the runtime call catch any
   exception and return its status, so a trap in a test never takes the process down. Each
   module's table of handlers is registered as the JIT finishes it, or written into the object
   as `moddil_unwind_table`. WASM's module, built through [`backend`](src/backend.rs), writes no

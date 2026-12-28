@@ -4,11 +4,12 @@
 //!
 //! The lowering sets a source location on the code of each MIR statement and terminator: an
 //! index into the run's table of places (a file and an offset in it). Once Cranelift has compiled
-//! a function, its code's runs and their locations are kept ([`FnLines`]). The block a
-//! function's failed checks share, which calls the runtime, has the check's location where one
-//! place jumps to it, and else the function's own, its name's: a debugger then shows no
-//! statement that did not fail. (Line 0, code of no line, would say so better, but `gdb` reads
-//! such a row as the line before going on.) With the object
+//! a function, its code's runs and their locations are kept ([`FnLines`]). In a function whose
+//! lines are kept, the checks of each statement have their own block that calls the runtime to
+//! record a trap (`ColdPaths`), with the statement's location: a debugger stopped at that call
+//! shows the statement that failed. What the function's code still shares (its throws, a
+//! landing) has the function's own location, its name's. (Line 0, code of no line, would say
+//! so better, but `gdb` reads such a row as the line before going on.) With the object
 //! written, this writes `.debug_abbrev`, `.debug_info` (a compile unit, and a subprogram for each
 //! function), `.debug_line`, `.debug_ranges` and `.debug_str`, their addresses relocated against
 //! the functions' symbols. An ELF object's sections name each other by relocated offsets; a
@@ -102,6 +103,12 @@ impl Writer for Section {
             .push((offset as u64, size, Target::Section(section), val as i64));
         self.write_udata_at(offset, val as u64, size)
     }
+}
+
+/// Whether an object of `format` gets line tables: an ELF or a Mach-O one.
+pub(crate) fn written_for(format: moddil_layout::target::ObjectFormat) -> bool {
+    use moddil_layout::target::ObjectFormat;
+    matches!(format, ObjectFormat::Elf | ObjectFormat::MachO)
 }
 
 /// Writes the line tables of `fns` into `obj`: `symbol` gives each function's symbol, `places`
