@@ -451,7 +451,7 @@ impl<K: Ord + Clone, V: Clone> FromArrayLiteral<(K, V)> for PersistentTreeMap<K,
     fn from_array<const N: int>(items: [(K, V); N]) -> PersistentTreeMap<K, V> {
         let mut m = PersistentTreeMap::new();
         for (k, v) in items {
-            m = m.insert(k, v);
+            m = m.insert_owned(k, v);
         }
         m
     }
@@ -588,7 +588,7 @@ impl<T: Ord + Clone> FromArrayLiteral<T> for PersistentTreeSet<T> {
     fn from_array<const N: int>(items: [T; N]) -> PersistentTreeSet<T> {
         let mut s = PersistentTreeSet::new();
         for x in items {
-            s = s.insert(x);
+            s = s.insert_owned(x);
         }
         s
     }

@@ -353,7 +353,7 @@ impl<T: Clone> FromArrayLiteral<T> for PersistentVec<T> {
     fn from_array<const N: int>(items: [T; N]) -> PersistentVec<T> {
         let mut v = PersistentVec::new();
         for x in items {
-            v = v.push(x);
+            v = v.push_owned(x);
         }
         v
     }
@@ -363,7 +363,7 @@ impl<T: Clone> FromArrayLiteral<T> for PersistentVec<T> {
     {
         let mut v = PersistentVec::new();
         for _ in 0..n {
-            v = v.push(x.clone());
+            v = v.push_owned(x.clone());
         }
         v
     }

@@ -377,7 +377,7 @@ impl<K: Hash + Eq + Clone, V: Clone> FromArrayLiteral<(K, V)> for PersistentMap<
     fn from_array<const N: int>(items: [(K, V); N]) -> PersistentMap<K, V> {
         let mut m = PersistentMap::new();
         for (k, v) in items {
-            m = m.insert(k, v);
+            m = m.insert_owned(k, v);
         }
         m
     }
@@ -494,7 +494,7 @@ impl<T: Hash + Eq + Clone> FromArrayLiteral<T> for PersistentSet<T> {
     fn from_array<const N: int>(items: [T; N]) -> PersistentSet<T> {
         let mut s = PersistentSet::new();
         for x in items {
-            s = s.insert(x);
+            s = s.insert_owned(x);
         }
         s
     }
