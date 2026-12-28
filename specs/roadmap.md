@@ -447,13 +447,6 @@ and gets a test. Run when asked, not on every CI run.
 - Any input, valid or not, must never make the compiler panic.
 - Failures shrunk to a small program, which joins the conformance suite.
 
-**P124. Tasks run together and raced** (the prelude or `mods/`, `conformance`; M;
-[`concurrency.md`](concurrency.md)). `scope`, `select` and timers are the parts; a program
-writes the rest each time. Over them: `all` (every result, the first failure stopping the
-rest), `race` (the first result, the others cancelled and their cleanup waited for), the first
-success, a scope that runs no more than `n` of its tasks at once, and a time limit on a block.
-Tests on every runner, with seeds.
-
 **P125. Attributes a derive reads, what is left** (`crates/sema`, `mods/serde`; M;
 [`comptime.md`: Static reflection](comptime.md#static-reflection)). A derive function names the
 attributes its template reads on fields and variants, with literal values
@@ -524,6 +517,21 @@ body and reruns the tests that reach it.
   context, generated from the reference
   ([`agent-interface.md`: Solving the cold start](agent-interface.md#solving-the-cold-start));
 - Zed, Neovim and Sublime Text beside VS Code, on the tree-sitter grammar and `moddil lsp`.
+
+**P134. Tasks run together, what is left** (the prelude, `crates/sema`; M;
+[`concurrency.md`](concurrency.md)). `all`, `race`, `first_ok`, `timeout` and `parallel_map`
+are the prelude's. Left:
+- `parallel_map` as the spec has it: a slice split in halves that workers steal, results
+  written to their places (a task an item or `limit` tasks today, over a queue of indices);
+  `parallel_map_all`, `parallel_for_each_mut`, `parallel_reduce` and `Split`; a `limit` on
+  `race` and `first_ok`;
+- what the library went around: an error of a set's member does not widen to the set where a
+  value is expected (`Option<EA | EB>` takes no `EA`); a task cannot capture a loop body's
+  local, a `Copy` one either (E0308); `first_ok` of closures that cannot fail still fails with
+  `AllFailed<!>`; `int` has no `MAX`;
+- `moddil test --seeds` with `--wasm` is refused, and whether a seed changes a run's order
+  under `--runtime parallel` is not shown; a tie (a body ending at its limit, two racers at one
+  instant) is either's, and not tested.
 
 ## Known limits, with no package yet
 - On Linux, the CLI's test of the tour serving natively has its connection reset about one run
