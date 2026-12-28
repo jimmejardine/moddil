@@ -135,12 +135,12 @@ fn c_calls_back_into_the_handler() {
     let cmp = callback(&hold, 7, &[CType::Ptr, CType::Ptr], &CType::I32).expect("a callback");
     let mut xs: [i32; 5] = [5, 1, 4, 2, 3];
     let mut calls = 0;
-    let mut handler = |id: u64, args: &[u64]| {
+    let mut handler = |id: u64, args: &[u64], out: &mut [u64]| {
         assert_eq!(id, 7);
         calls += 1;
         // SAFETY: qsort passes pointers to two of the elements.
         let (a, b) = unsafe { (*(args[0] as *const i32), *(args[1] as *const i32)) };
-        a.cmp(&b) as i32 as u32 as u64
+        out[0] = a.cmp(&b) as i32 as u32 as u64;
     };
     let args = [xs.as_mut_ptr() as u64, 5, 4, cmp as u64];
     // SAFETY: `void qsort(void *base, size_t n, size_t size, int (*cmp)(const void *, const void *))`.

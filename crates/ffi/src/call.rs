@@ -482,58 +482,70 @@ unsafe fn call_shaped(
     Ok(out)
 }
 
-/// What a callback hands its arguments to: the callback's id and its arguments' words, giving
-/// the result's word.
-type Handler = dyn FnMut(u64, &[u64]) -> u64;
+/// What a callback hands its arguments to: the callback's id, its arguments' words (a
+/// struct's is the address of its padded copy) and room for its result's (a scalar's one word,
+/// a struct's padded bytes).
+pub type Handler<'a> = dyn FnMut(u64, &[u64], &mut [u64]) + 'a;
 
 thread_local! {
     /// The handler [`with_callbacks`] installed on this thread, while it runs.
-    static HANDLER: Cell<Option<*mut Handler>> = const { Cell::new(None) };
+    static HANDLER: Cell<Option<*mut Handler<'static>>> = const { Cell::new(None) };
 }
 
 /// Runs `f` with `handler` answering the callbacks C makes on this thread meanwhile.
-pub fn with_callbacks<R>(handler: &mut dyn FnMut(u64, &[u64]) -> u64, f: impl FnOnce() -> R) -> R {
-    let p: *mut (dyn FnMut(u64, &[u64]) -> u64 + '_) = handler;
+pub fn with_callbacks<R>(handler: &mut Handler<'_>, f: impl FnOnce() -> R) -> R {
+    let p: *mut Handler<'_> = handler;
     // SAFETY: the pointer is used only while `f` runs, while `handler` is borrowed.
-    let p = unsafe {
-        std::mem::transmute::<
-            *mut (dyn FnMut(u64, &[u64]) -> u64 + '_),
-            *mut (dyn FnMut(u64, &[u64]) -> u64 + 'static),
-        >(p)
-    };
+    let p = unsafe { std::mem::transmute::<*mut Handler<'_>, *mut Handler<'static>>(p) };
     let before = HANDLER.with(|h| h.replace(Some(p)));
     let r = f();
     HANDLER.with(|h| h.set(before));
     r
 }
 
-/// Where every callback's code goes: to the handler installed, or 0 with none.
-extern "C" fn dispatch(id: u64, n: u64, args: *const u64, out: *mut u64) {
-    // SAFETY: the callback's code passes its `n` argument words and room for its result.
-    let words = unsafe { std::slice::from_raw_parts(args, n as usize) };
-    let r = HANDLER
-        .with(Cell::get)
+/// Where every callback's code goes: to the handler installed, which fills the `m` words at
+/// `out`; they stay zero with none.
+extern "C" fn dispatch(id: u64, n: u64, args: *const u64, out: *mut u64, m: u64) {
+    // SAFETY: the callback's code passes its `n` argument words and room for its result's `m`.
+    let (words, out) = unsafe {
+        (
+            std::slice::from_raw_parts(args, n as usize),
+            std::slice::from_raw_parts_mut(out, m as usize),
+        )
+    };
+    if let Some(h) = HANDLER.with(Cell::get) {
         // SAFETY: installed by `with_callbacks`, which is still running.
-        .map_or(0, |h| unsafe { (*h)(id, words) });
-    // SAFETY: as above.
-    unsafe { *out = r };
+        unsafe { (*h)(id, words, out) };
+    }
 }
 
-/// A C function taking `params` and giving `ret`, C's scalar types only, that hands its
-/// arguments to the handler installed with `id` when C calls it: its address, which lives as
-/// long as `hold`.
+/// A stack slot of `words` words, zeroed: its address.
+fn zeroed(b: &mut FunctionBuilder<'_>, words: u32) -> cranelift_codegen::ir::Value {
+    let slot = b.create_sized_stack_slot(cranelift_codegen::ir::StackSlotData::new(
+        cranelift_codegen::ir::StackSlotKind::ExplicitSlot,
+        8 * words,
+        3,
+    ));
+    let at = b.ins().stack_addr(types::I64, slot, 0);
+    let zero = b.ins().iconst(types::I64, 0);
+    for k in 0..words {
+        b.ins()
+            .store(MemFlagsData::trusted(), zero, at, (k * 8) as i32);
+    }
+    at
+}
+
+/// A C function taking `params` and giving `ret` that hands its arguments to the handler
+/// installed with `id` when C calls it (a struct by value as the address of a padded copy,
+/// `ffi.types.2`), and gives C what the handler put in the result's room: its address, which
+/// lives as long as `hold`.
 ///
 /// # Errors
 ///
-/// A struct in the signature, or why the code could not be made.
+/// A `void` parameter, or why the code could not be made.
 pub fn callback(hold: &Hold, id: u64, params: &[CType], ret: &CType) -> Result<*const u8, String> {
-    if params
-        .iter()
-        .chain([ret])
-        .any(|t| matches!(t, CType::Struct(_)))
-        || params.contains(&CType::Void)
-    {
-        return Err("a callback takes and gives C's scalar types only".to_string());
+    if params.contains(&CType::Void) {
+        return Err("a callback's `void` parameter".to_string());
     }
     let key = (id, params.to_vec(), ret.clone());
     let code = with_made(hold, |made| {
@@ -542,43 +554,88 @@ pub fn callback(hold: &Hold, id: u64, params: &[CType], ret: &CType) -> Result<*
         }
         let m = &mut made.module;
         let cc = m.isa().default_call_conv();
-        let sig = c_signature(cc, host_abi(), params, ret);
+        let target = host_abi();
+        let sig = c_signature(cc, target, params, ret);
         let name = format!("moddil_ffi_callback_{}", made.callbacks.len());
         let code = define(m, &name, sig, |b, ps| {
             let flags = MemFlagsData::trusted();
-            let n = ps.len().max(1) as u32;
-            let slot = b.create_sized_stack_slot(cranelift_codegen::ir::StackSlotData::new(
-                cranelift_codegen::ir::StackSlotKind::ExplicitSlot,
-                8 * (n + 1),
-                3,
-            ));
-            let args = b.ins().stack_addr(types::I64, slot, 0);
-            let zero = b.ins().iconst(types::I64, 0);
-            for k in 0..=n {
-                b.ins().store(flags, zero, args, (k * 8) as i32);
+            let mut given = ps.iter().copied();
+            // A struct result given through a hidden pointer: the first parameter.
+            let sret = match ret {
+                CType::Struct(l) if abi::ret(target, l) == abi::Ret::Indirect => given.next(),
+                _ => None,
+            };
+            let n = params.len() as u32;
+            let args = zeroed(b, n.max(1));
+            for (k, p) in params.iter().enumerate() {
+                let word = (k * 8) as i32;
+                let v = match p {
+                    // The struct, assembled in a slot of its own, or where C put it.
+                    CType::Struct(l) => match abi::arg(target, l) {
+                        abi::Arg::Parts(parts) => {
+                            let at = zeroed(b, (l.padded() / 8).max(1));
+                            for (off, _) in parts {
+                                let v = given.next().expect("a struct's part");
+                                b.ins().store(flags, v, at, off as i32);
+                            }
+                            at
+                        }
+                        abi::Arg::Pointer | abi::Arg::Stack => {
+                            given.next().expect("a struct's address")
+                        }
+                    },
+                    _ => given.next().expect("a parameter"),
+                };
+                b.ins().store(flags, v, args, word);
             }
-            for (k, v) in ps.iter().enumerate() {
-                b.ins().store(flags, *v, args, (k * 8) as i32);
-            }
-            let out = b.ins().stack_addr(types::I64, slot, (n * 8) as i32);
+            let words = match ret {
+                CType::Struct(l) => (l.padded() / 8).max(1),
+                _ => 1,
+            };
+            let out = zeroed(b, words);
             let mut dsig = Signature::new(cc);
-            dsig.params.extend([AbiParam::new(types::I64); 4]);
+            dsig.params.extend([AbiParam::new(types::I64); 5]);
             let dref = b.import_signature(dsig);
-            let target = b
+            let to = b
                 .ins()
                 .iconst(types::I64, dispatch as *const () as usize as i64);
             let idv = b.ins().iconst(types::I64, id as i64);
-            let count = b.ins().iconst(types::I64, ps.len() as i64);
+            let count = b.ins().iconst(types::I64, i64::from(n));
+            let room = b.ins().iconst(types::I64, i64::from(words));
             b.ins()
-                .call_indirect(dref, target, &[idv, count, args, out]);
-            match ret.clif() {
-                Some(t) => {
-                    let r = b.ins().load(t, flags, out, 0);
-                    b.ins().return_(&[r]);
-                }
-                None => {
-                    b.ins().return_(&[]);
-                }
+                .call_indirect(dref, to, &[idv, count, args, out, room]);
+            match ret {
+                CType::Struct(l) => match abi::ret(target, l) {
+                    abi::Ret::Parts(parts) => {
+                        let rs: Vec<_> = parts
+                            .iter()
+                            .map(|(off, t)| b.ins().load(clif(*t), flags, out, *off as i32))
+                            .collect();
+                        b.ins().return_(&rs);
+                    }
+                    abi::Ret::Indirect => {
+                        // Its bytes, and no more: the caller's room is the struct's size.
+                        let to = sret.expect("the hidden result pointer");
+                        let mut off = 0;
+                        for t in [types::I64, types::I32, types::I16, types::I8] {
+                            while off + t.bytes() <= l.size {
+                                let v = b.ins().load(t, flags, out, off as i32);
+                                b.ins().store(flags, v, to, off as i32);
+                                off += t.bytes();
+                            }
+                        }
+                        b.ins().return_(&[]);
+                    }
+                },
+                _ => match ret.clif() {
+                    Some(t) => {
+                        let r = b.ins().load(t, flags, out, 0);
+                        b.ins().return_(&[r]);
+                    }
+                    None => {
+                        b.ins().return_(&[]);
+                    }
+                },
             }
         })?;
         made.callbacks.insert(key, code);

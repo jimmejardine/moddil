@@ -1371,9 +1371,13 @@ impl Checker<'_> {
             && sig.params.iter().zip(ps.iter()).all(|(p, t)| p.ty == *t)
             && sig.ret == *r;
         let plain = sig.effects.is_empty() && sig.control == 0 && sig.fails == Ty::Never;
-        if !fits || !plain {
+        // A struct in the pointer's type is one of C's (`ffi.types.2`).
+        let c_types = self.items.is_c_scalar(&Ty::FnPtr(ps.clone(), r.clone()));
+        if !fits || !plain || !c_types {
             let name = sig.name.clone();
-            let why = if fits {
+            let why = if !c_types {
+                "takes and gives C's types, a struct being `#[repr(C)]` with fields of C's types"
+            } else if fits {
                 "needs no handlers, cannot fail, and does not suspend or spawn"
             } else {
                 "is a free function, not generic, with the pointer's parameters and result"

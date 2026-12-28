@@ -29,21 +29,9 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             sig.ret.clone(),
         );
         let on = self.c.c_target()?;
-        let flags = ir::MemFlagsData::trusted();
         let cret = self.c.c_type(&ret)?;
         let mut vals = Vec::new();
-        // Room for a struct result; given as the hidden pointer if C writes it there.
-        let rslot = match &cret {
-            CType::Struct(l) => {
-                let ptr = self.ptr();
-                let r = scratch(&mut self.b, l.padded() + 8, ptr);
-                if c_abi::ret(on, l) == c_abi::Ret::Indirect {
-                    vals.push(r);
-                }
-                Some(r)
-            }
-            _ => None,
-        };
+        let rslot = self.c_result_room(&cret, on, &mut vals);
         // The arguments after a variadic function's parameters (`ffi.variadic.1`), of the types
         // they have.
         let mut tys = params.clone();
@@ -52,21 +40,10 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         }
         for (a, ty) in args.iter().zip(&tys) {
             if let CType::Struct(l) = self.c.c_type(ty)? {
-                // A copy, padded, which the parts are read from or C is given.
                 let Val::Mem(at) = self.operand(a)? else {
                     return Err("a struct not in memory".to_string());
                 };
-                let ptr = self.ptr();
-                let copy = scratch(&mut self.b, l.padded() + 8, ptr);
-                copy_bytes(&mut self.b, copy, at, l.size);
-                match c_abi::arg(on, &l) {
-                    c_abi::Arg::Parts(parts) => {
-                        for (off, t) in parts {
-                            vals.push(self.b.ins().load(clif(t), flags, copy, off as i32));
-                        }
-                    }
-                    c_abi::Arg::Pointer | c_abi::Arg::Stack => vals.push(copy),
-                }
+                self.c_struct_arg(at, &l, on, &mut vals);
                 continue;
             }
             let v = self.value(a)?;
@@ -95,9 +72,66 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             let status = self.rt_call(RtFn::CallEnd, &[]).expect("a status");
             self.passed_on(status)?;
         }
-        if let (CType::Struct(l), Some(r)) = (&cret, rslot) {
+        self.c_result(&results, &ret, &cret, rslot, d)
+    }
+
+    /// Room for the struct result of a C call, if `cret` is one: given C as the hidden pointer,
+    /// the first of `vals`, if C writes it there.
+    fn c_result_room(
+        &mut self,
+        cret: &CType,
+        on: c_abi::Target,
+        vals: &mut Vec<ir::Value>,
+    ) -> Option<ir::Value> {
+        let CType::Struct(l) = cret else {
+            return None;
+        };
+        let ptr = self.ptr();
+        let r = scratch(&mut self.b, l.padded() + 8, ptr);
+        if c_abi::ret(on, l) == c_abi::Ret::Indirect {
+            vals.push(r);
+        }
+        Some(r)
+    }
+
+    /// The struct at `at`, of layout `l`, as an argument of a C call, onto `vals`: a padded
+    /// copy, which the parts are read from or C is given.
+    fn c_struct_arg(
+        &mut self,
+        at: ir::Value,
+        l: &c_abi::CLayout,
+        on: c_abi::Target,
+        vals: &mut Vec<ir::Value>,
+    ) {
+        let flags = ir::MemFlagsData::trusted();
+        let ptr = self.ptr();
+        let copy = scratch(&mut self.b, l.padded() + 8, ptr);
+        copy_bytes(&mut self.b, copy, at, l.size);
+        match c_abi::arg(on, l) {
+            c_abi::Arg::Parts(parts) => {
+                for (off, t) in parts {
+                    vals.push(self.b.ins().load(clif(t), flags, copy, off as i32));
+                }
+            }
+            c_abi::Arg::Pointer | c_abi::Arg::Stack => vals.push(copy),
+        }
+    }
+
+    /// The `results` of a C call giving `ret` (as C's `cret`), into `d`: a struct from its
+    /// parts or from the room C wrote it in (`rslot`), a small integer narrowed again.
+    fn c_result(
+        &mut self,
+        results: &[ir::Value],
+        ret: &Ty,
+        cret: &CType,
+        rslot: Option<ir::Value>,
+        d: &PlaceRef,
+    ) -> Result<(), String> {
+        let flags = ir::MemFlagsData::trusted();
+        if let (CType::Struct(l), Some(r)) = (cret, rslot) {
+            let on = self.c.c_target()?;
             if let c_abi::Ret::Parts(parts) = c_abi::ret(on, l) {
-                for ((off, _), v) in parts.iter().zip(&results) {
+                for ((off, _), v) in parts.iter().zip(results) {
                     self.b.ins().store(flags, *v, r, *off as i32);
                 }
             }
@@ -106,7 +140,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             return Ok(());
         }
         if let Some(&r) = results.first() {
-            let r = match clif_type(&ret, self.ptr())? {
+            let r = match clif_type(ret, self.ptr())? {
                 Some(t) if t == types::I8 || t == types::I16 => self.b.ins().ireduce(t, r),
                 _ => r,
             };
@@ -168,46 +202,61 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     ) -> Result<(), String> {
         let flags = ir::MemFlagsData::trusted();
         let f = self.value(&args[0])?;
-        // The arguments: the tuple's fields, or its one scalar.
+        let on = self.c.c_target()?;
+        let cret = self.c.c_type(ret)?;
         let mut vals = Vec::new();
-        if !params.is_empty() {
+        let rslot = self.c_result_room(&cret, on, &mut vals);
+        // The arguments: the tuple's fields, or the one there is.
+        let mut given: Vec<(Ty, Val)> = Vec::new();
+        if let [only] = params {
+            given.push((only.clone(), self.operand(&args[1])?));
+        } else if !params.is_empty() {
             let tuple = Ty::tuple(params.to_vec());
             let l = self.layout(&tuple)?;
-            match (self.operand(&args[1])?, &l.shape) {
-                (Val::Scalar(v), _) => vals.push(v),
-                (Val::Mem(at), Shape::Fields(fs)) => {
-                    for (off, t) in fs.clone() {
-                        let ct =
-                            clif_type(&t, self.ptr())?.ok_or("a `()` argument of a `fn` value")?;
-                        vals.push(self.b.ins().load(ct, flags, at, off as i32));
+            let (Val::Mem(at), Shape::Fields(fs)) = (self.operand(&args[1])?, &l.shape) else {
+                return Err("the arguments of a `fn` value".to_string());
+            };
+            for (off, t) in fs.clone() {
+                let v = match clif_type(&t, self.ptr()) {
+                    Ok(Some(ct)) if !matches!(t, Ty::Adt(..)) => {
+                        Val::Scalar(self.b.ins().load(ct, flags, at, off as i32))
                     }
-                }
-                _ => return Err("the arguments of a `fn` value".to_string()),
+                    _ => Val::Mem(self.b.ins().iadd_imm_s(at, i64::from(off))),
+                };
+                given.push((t, v));
             }
         }
-        for (v, ty) in vals.iter_mut().zip(params) {
-            let small =
-                matches!(clif_type(ty, self.ptr())?, Some(t) if t == types::I8 || t == types::I16);
-            if small {
-                *v = if signed(ty) {
-                    self.b.ins().sextend(types::I32, *v)
-                } else {
-                    self.b.ins().uextend(types::I32, *v)
-                };
+        for (ty, v) in given {
+            // The one argument of a tuple of one, in memory.
+            let v = match (v, clif_type(&ty, self.ptr())) {
+                (Val::Mem(at), Ok(Some(ct))) if !matches!(ty, Ty::Adt(..)) => {
+                    Val::Scalar(self.b.ins().load(ct, flags, at, 0))
+                }
+                (v, _) => v,
+            };
+            match (self.c.c_type(&ty)?, v) {
+                (CType::Struct(l), Val::Mem(at)) => self.c_struct_arg(at, &l, on, &mut vals),
+                (CType::Struct(_) | CType::Void, _) => {
+                    return Err("an argument of a `fn` value".to_string());
+                }
+                (_, Val::Scalar(v)) => {
+                    let small = matches!(clif_type(&ty, self.ptr())?,
+                        Some(t) if t == types::I8 || t == types::I16);
+                    vals.push(match (small, signed(&ty)) {
+                        (true, true) => self.b.ins().sextend(types::I32, v),
+                        (true, false) => self.b.ins().uextend(types::I32, v),
+                        (false, _) => v,
+                    });
+                }
+                _ => return Err("a scalar argument of a `fn` value".to_string()),
             }
         }
         let sig = self.c.c_sig(params, ret)?;
         let sref = self.b.import_signature(sig);
         self.c.frames.calls_out(&mut self.c.module, &mut self.b);
         let call = self.b.ins().call_indirect(sref, f, &vals);
-        if let Some(&r) = self.b.inst_results(call).first() {
-            let r = match clif_type(ret, self.ptr())? {
-                Some(t) if t == types::I8 || t == types::I16 => self.b.ins().ireduce(t, r),
-                _ => r,
-            };
-            self.write(d, Val::Scalar(r))?;
-        }
-        Ok(())
+        let results = self.b.inst_results(call).to_vec();
+        self.c_result(&results, ret, &cret, rslot, d)
     }
 
     /// A call of the `core` mod's `ffi` module, `name`, into `d` (`ffi.core.1`): a borrow made

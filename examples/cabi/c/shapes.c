@@ -132,3 +132,33 @@ double shape_mix(const char *kinds, ...) {
     va_end(args);
     return sum;
 }
+
+/* Each calls `f` with structs by value, in each shape, and gives what it gives. */
+Point shape_with_points(Point (*f)(Point, Point), Point a, Point b) {
+    return f(a, b);
+}
+
+Pair shape_with_pair(Pair (*f)(Pair), Pair p) {
+    return f(p);
+}
+
+Mixed shape_with_mixed(Mixed (*f)(Mixed), Mixed m) {
+    return f(m);
+}
+
+Triple shape_with_triple(Triple (*f)(Triple), Triple t) {
+    return f(t);
+}
+
+Halves shape_with_halves(Halves (*f)(Halves), Halves h) {
+    return f(h);
+}
+
+/* Function pointers C gives back, which take and give structs by value. */
+Point (*shape_midpoint_fn(void))(Point, Point) {
+    return shape_midpoint;
+}
+
+Triple (*shape_rotate_fn(void))(Triple) {
+    return shape_rotate;
+}

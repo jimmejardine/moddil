@@ -192,8 +192,7 @@ The C ABI's completions (slice M3c; reference `interop.md`):
   `void *` user data.
 - **C's memory** (`core.ptr.2`, `ffi.core.2`, `ffi.native.2`): null pointers, pointer
   arithmetic, casts, and C strings; the MIR interpreter reads and writes through C's pointers.
-- **Not yet:** struct values in callbacks, and C strings or arrays given back to C on the
-  interpreter other than as copies.
+- **Not yet:** C strings or arrays given back to C on the interpreter other than as copies.
 
 ## Fit check against the reference examples
 

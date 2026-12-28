@@ -1,4 +1,4 @@
-// covers: ffi.types.1, ffi.export.1, ffi.extern.1, ffi.types.2, ffi.variadic.1
+// covers: ffi.types.1, ffi.export.1, ffi.extern.1, ffi.types.2, ffi.variadic.1, type.fnptr.1
 
 /// Not `#[repr(C)]`, so its layout is the compiler's: it does not cross C by value.
 pub struct Loose {
@@ -45,4 +45,19 @@ fn variadic(text: &str, l: Loose) -> i32 {
         sum(1, n: 2);  //~ E0215
         sum(3, 1, 2.5, &l)
     }
+}
+
+// A `fn` type's structs are C's: checked where a value of the type is made or called.
+fn loosely(l: Loose) -> Loose {
+    l
+}
+
+fn calls(f: fn(Loose) -> Loose, l: Loose) -> Loose {
+    unsafe("`f` takes any `Loose`") {
+        f(l)  //~ E0222
+    }
+}
+
+fn gives(l: Loose) -> Loose {
+    calls(loosely, l)  //~ E0222
 }

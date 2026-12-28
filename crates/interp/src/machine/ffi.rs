@@ -162,9 +162,9 @@ impl Machine<'_> {
         let hold = self.stack.cmem().hold().clone();
         let this: *mut Self = self;
         let mut stopped: Option<Stop> = None;
-        let mut handler = |id: u64, args: &[u64]| {
+        let mut handler = |id: u64, args: &[u64], out: &mut [u64]| {
             // SAFETY: the machine is waiting in this call, and C calls back on this thread.
-            unsafe { (*this).callback(id as u32, args, &mut stopped) }
+            unsafe { (*this).callback(id as u32, args, out, &mut stopped) }
         };
         // SAFETY: the address is the C function the `extern` block (or a `fn` value) names,
         // called with the signature it gives; pointer arguments point into `marshalled` and
@@ -191,31 +191,52 @@ impl Machine<'_> {
         })
     }
 
-    /// Runs the callback C made to function `f` with `args`, while a C call runs: its result's
-    /// word. A trap is kept in `stopped`, and C gets zeros from then on.
-    fn callback(&mut self, f: u32, args: &[u64], stopped: &mut Option<Stop>) -> u64 {
+    /// Runs the callback C made to function `f` with `args` (a struct's is the address of its
+    /// bytes), while a C call runs: its result into `out`, a scalar's word or a struct's
+    /// bytes. A trap is kept in `stopped`, and C gets zeros from then on.
+    fn callback(&mut self, f: u32, args: &[u64], out: &mut [u64], stopped: &mut Option<Stop>) {
         if stopped.is_some() {
-            return 0;
+            return;
         }
         let items = self.dispatch.items();
         let sig = &items.fns[f as usize];
-        let values: Vec<Value> = sig
-            .params
-            .iter()
-            .zip(args)
-            .map(|(p, w)| self.stack.cmem().value(items, &p.ty, *w))
-            .collect();
+        let mut values = Vec::new();
+        for (p, w) in sig.params.iter().zip(args) {
+            values.push(match &p.ty {
+                Ty::Adt(..) => {
+                    let read = size_align(items, &p.ty).and_then(|(size, _)| {
+                        // SAFETY: the callback's code gives the address of the struct's bytes,
+                        // which C passed, alive while it runs.
+                        let bytes = unsafe { std::slice::from_raw_parts(*w as *const u8, size) };
+                        self.stack.cmem().read(items, bytes, 0, &p.ty)
+                    });
+                    match read {
+                        Ok(v) => v,
+                        Err(why) => {
+                            eprintln!("moddil: a callback's struct: {why}");
+                            return;
+                        }
+                    }
+                }
+                ty => self.stack.cmem().value(items, ty, *w),
+            });
+        }
         let ret = sig.ret.clone();
         match self.run_callback(f, values) {
-            Ok(v) if ret == Ty::Unit => {
-                drop(v);
-                0
+            Ok(v) if ret == Ty::Unit => drop(v),
+            Ok(v) if matches!(ret, Ty::Adt(..)) => {
+                let mut bytes = vec![0u8; out.len() * 8];
+                if self
+                    .stack
+                    .cmem()
+                    .write(items, &mut bytes, 0, &ret, &v)
+                    .is_ok()
+                {
+                    out.copy_from_slice(&cmem::to_words(&bytes)[..out.len()]);
+                }
             }
-            Ok(v) => self.stack.cmem().word(items, &ret, &v).unwrap_or(0),
-            Err(stop) => {
-                *stopped = Some(stop);
-                0
-            }
+            Ok(v) => out[0] = self.stack.cmem().word(items, &ret, &v).unwrap_or(0),
+            Err(stop) => *stopped = Some(stop),
         }
     }
 

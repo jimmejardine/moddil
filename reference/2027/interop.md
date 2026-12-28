@@ -44,8 +44,10 @@ compiler passes them: in the parameters' registers and then on the stack, with t
 vector registers where the callee wants it (System V x86-64), a float's bits where an integer's
 would be (Windows x64), or all on the stack (Apple's AArch64).
 
-**type.fnptr.1** `fn(A, B) -> R` is the type of a C function pointer: C's scalar types only (sized
-numbers, `int`, `bool`, raw pointers and `fn` types; E0222 otherwise), and no result for `void`.
+**type.fnptr.1** `fn(A, B) -> R` is the type of a C function pointer: C's types only (sized
+numbers, `int`, `bool`, raw pointers, `fn` types, and structs by value, **ffi.types.2**; E0222
+otherwise, for a struct that is not one of C's where a value of the type is made or called), and
+no result for `void`.
 Its values are C functions' addresses, and functions named where one is wanted: a free function,
 not generic, with the pointer's parameters and result, which needs no handlers, cannot fail and
 does not suspend or spawn (E0222 otherwise). C calls a Moddil function so given through a C-ABI

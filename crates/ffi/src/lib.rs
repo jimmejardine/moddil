@@ -20,5 +20,7 @@ mod libs;
 pub mod variadic;
 
 pub use build::{Built, CMake, CSpec, Part, PartKind, build};
-pub use call::{CType, Hold, c_signature, call, call_variadic, callback, clif, with_callbacks};
+pub use call::{
+    CType, Handler, Hold, c_signature, call, call_variadic, callback, clif, with_callbacks,
+};
 pub use libs::{load, lookup};

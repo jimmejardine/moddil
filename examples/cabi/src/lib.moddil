@@ -161,6 +161,13 @@ extern "C" {
     fn shape_fold(xs: *const int, n: int, f: fn(int, int) -> int, init: int) -> int;
     fn shape_each(n: i32, f: fn(i32, *mut ()), data: *mut ());
     fn shape_op(which: i32) -> fn(int, int) -> int;
+    fn shape_with_points(f: fn(Point, Point) -> Point, a: Point, b: Point) -> Point;
+    fn shape_with_pair(f: fn(Pair) -> Pair, p: Pair) -> Pair;
+    fn shape_with_mixed(f: fn(Mixed) -> Mixed, m: Mixed) -> Mixed;
+    fn shape_with_triple(f: fn(Triple) -> Triple, t: Triple) -> Triple;
+    fn shape_with_halves(f: fn(Halves) -> Halves, h: Halves) -> Halves;
+    fn shape_midpoint_fn() -> fn(Point, Point) -> Point;
+    fn shape_rotate_fn() -> fn(Triple) -> Triple;
     fn shape_sum(n: i32, ...) -> int;
     fn shape_total(scale: f64, n: i32, ...) -> f64;
     fn shape_mix(kinds: *const u8, ...) -> f64;
@@ -215,6 +222,27 @@ test "Moddil calls the fn values C gives" {
         let mul = shape_op(1);
         let sub = shape_op(0);
         assert(mul(6, 7) == 42 && sub(6, 7) == -1);
+    }
+}
+
+test "C calls Moddil back with structs by value" {
+    unsafe("each C function calls the function it is given, with the structs it is given") {
+        let a = Point { x: 0.0, y: 0.0 };
+        let b = Point { x: 4.0, y: 2.0 };
+        assert(shape_with_points(moddil_midpoint, a, b) == Point { x: 2.0, y: 1.0 });
+        assert(shape_with_pair(moddil_swap, Pair { a: 1, b: 2 }) == Pair { a: 2, b: 1 });
+        assert(shape_with_mixed(moddil_bump, Mixed { d: 1.0, i: 7 }) == Mixed { d: 1.5, i: 8 });
+        let t = Triple { a: 1, b: 2, c: 3 };
+        assert(shape_with_triple(moddil_rotate, t) == Triple { a: 2, b: 3, c: 1 });
+        let h = Halves { lo: 1.5, hi: 2.5 };
+        assert(shape_with_halves(moddil_halves, h) == Halves { lo: 2.5, hi: 1.5 });
+        // The fn values C gives take and give structs too, and so does C's own function given
+        // back to C.
+        let mid = shape_midpoint_fn();
+        let rotate = shape_rotate_fn();
+        assert(mid(a, b) == Point { x: 2.0, y: 1.0 });
+        assert(rotate(t) == Triple { a: 2, b: 3, c: 1 });
+        assert(shape_with_triple(rotate, t) == Triple { a: 2, b: 3, c: 1 });
     }
 }
 

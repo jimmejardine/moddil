@@ -354,6 +354,16 @@ impl Checker<'_> {
                              nothing checks what it runs",
                         );
                     }
+                    if !self.items.is_c_scalar(&t) {
+                        self.report(
+                            Code::E0222,
+                            range,
+                            format!(
+                                "a `fn` value takes and gives C's types, a struct being \
+                                 `#[repr(C)]` with fields of C's types: `{t}` does not"
+                            ),
+                        );
+                    }
                     let tuple = Ty::tuple(ps.to_vec());
                     (ps.to_vec(), (**r).clone(), Ty::Never, tuple)
                 }

@@ -1902,10 +1902,14 @@ impl ItemTree {
 
     /// Whether `ty` is a C scalar: a sized number but the 128-bit ones and the 16-bit floats (whose
     /// C types not every compiler and target has), `int` (C's `int64_t`),
-    /// `bool`, a raw pointer (to anything), or a C function pointer (`type.fnptr.1`).
+    /// `bool`, a raw pointer (to anything), or a C function pointer (`type.fnptr.1`), whose
+    /// parameters and result are C's types.
     pub fn is_c_scalar(&self, ty: &Ty) -> bool {
         match ty {
-            Ty::Int | Ty::Bool | Ty::Ptr(..) | Ty::FnPtr(..) => true,
+            Ty::Int | Ty::Bool | Ty::Ptr(..) => true,
+            Ty::FnPtr(ps, r) => {
+                ps.iter().all(|p| self.is_c_type(p)) && (**r == Ty::Unit || self.is_c_type(r))
+            }
             Ty::Num(n) => !matches!(
                 n,
                 crate::Num::I128
