@@ -259,6 +259,85 @@ test "the nth call fails, and only it" {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+struct Halt;
+
+fn halt() -> int with fail(Halt) {
+    fail(Halt)
+}
+
+/// Writes `text` to the file at `path`, emptied first: whether it did.
+fn wrote(path: &str, text: &str) -> bool with fs: Fs, suspend {
+    try {
+        put(path, text, false)?;
+        true
+    } catch {
+        _ => false,
+    }
+}
+
+// A call that asks the disk is pending while the other tasks run (`os.file.cancel.2`): its task,
+// cancelled by then, unwinds there, and the call is not made.
+test "a call cancelled while it is pending is not made" {
+    let disk = SimDisk::new(1);
+    let mut reached = false;
+    let mut cleaned = false;
+    with Fs = &disk {
+        put("f", "before", true)?;
+        let r = try {
+            scope(|s| {
+                s.spawn(|| {
+                    defer {
+                        cleaned = true;
+                    }
+                    // Pending at its first call, the open that would empty the file.
+                    wrote("f", "after");
+                    reached = true;
+                });
+                yield_now();
+                halt()?
+            })?
+        };
+        assert(r == Err(Halt) && cleaned && !reached);
+        assert(fs::read_to_string("f")?.as_str() == "before");
+    }
+    disk.used()  // => 6
+}
+
+// One the disk has done is done, whatever cancels its task afterwards; and what a cancelled
+// task's cleanup asks is done, and its files are closed, as the OS's are.
+test "a call done before its task is cancelled is kept, and its cleanup's are made" {
+    let disk = SimDisk::new(1);
+    let (tx, rx) = channel::<int>(1);
+    let mut reached = false;
+    with Fs = &disk {
+        let r = try {
+            scope(|s| {
+                s.spawn(|| {
+                    defer {
+                        wrote("cleanup", "made");
+                    }
+                    wrote("f", "kept");
+                    rx.recv();  // waits: nothing is ever sent
+                    reached = true;
+                });
+                // Until the task has written, and waits.
+                while !fs::exists("f")? || fs::size("f")? == 0 {
+                    yield_now();
+                }
+                yield_now();
+                halt()?
+            })?
+        };
+        assert(!reached);
+        assert(fs::read_to_string("f")?.as_str() == "kept");
+        assert(fs::read_to_string("cleanup")?.as_str() == "made");
+    }
+    // Each file was closed: a crash finds none open, and the bytes never synced go.
+    disk.crash()?;
+    disk.used()  // => 0
+}
+
 test "a partition stops what passes, until it is healed" {
     let sim = Sim::new(seed: 3);
     let (a, b, c) = (sim.node(), sim.node(), sim.node());

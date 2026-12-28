@@ -173,10 +173,13 @@ the OS did is what the function says, and only an operation the OS did not do is
 Where the OS cannot end a call, the call ends first, with its result, and the task unwinds at
 its next suspension point: each function the blocking executor does (**os.file.5**: every one
 where there is no asynchronous I/O, as on macOS and FreeBSD, and everywhere each not named
-here), and one a task does where it is (the run's own task, and a task on an affine executor). Under the deterministic runtime, in the MIR
-interpreter and as WASM no file function is ever waited for by a task another could cancel:
-each is done at once, or with the whole run suspended, so a task there finds out at its next
-file function only.
+here), and one a task does where it is (the run's own task, and a task on an affine executor).
+Under the deterministic runtime, in the MIR interpreter and as WASM no file function is ever
+waited for by a task another could cancel: each is done at once, or with the whole run
+suspended, so a task there finds out at its next file function only. `moddil/sim`'s `SimDisk`
+has a call that asks the disk wait as the parallel runtime's does: its task gives way first,
+the ready tasks run, and, cancelled by then, it unwinds with the call not made; one made is
+made in full.
 
 **os.file.cancel.3** Nothing the OS may still use is freed, reused or closed before the
 operation's own completion has come, cancelled or not. The bytes it reads into or writes from,

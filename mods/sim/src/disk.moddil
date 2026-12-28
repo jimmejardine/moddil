@@ -8,6 +8,12 @@
 //! Names are durable at once (a file made, renamed or removed is so after a crash), bytes at a
 //! sync. A crash closes every file open. There are no links. It is installed by borrow
 //! (`with Fs = &disk { … }`), so the test that crashes it still has it.
+//!
+//! A call that asks the disk is **pending** first, as one the OS does is while its task waits
+//! (`os.file.cancel.2`): its task gives way, so the tasks that are ready run before it is done,
+//! and one cancelled by then unwinds there, the call not made (and not counted). Closing a
+//! file and moving its position ask nothing, as the OS's do not: they are done at once, by a
+//! cancelled task too.
 
 use collections::TreeMap;
 use fs::{Fs, FsError, FsErrorKind, MemFs, Metadata, Mode, SeekFrom};
@@ -139,8 +145,15 @@ impl SimDisk {
         }
     }
 
-    /// Counts a call, which fails if it is the one to.
+    /// A call that asks the disk begins: it is pending while the ready tasks run, and its task,
+    /// if cancelled by then, unwinds here. Then it is counted.
     fn enter(&self, path: &str) with suspend, fail(FsError) {
+        yield_now();
+        self.count(path)?;
+    }
+
+    /// Counts a call, which fails if it is the one to.
+    fn count(&self, path: &str) with suspend, fail(FsError) {
         let mut st = self.state.lock();
         st.calls += 1;
         if st.failing == Some(st.calls) {
@@ -234,13 +247,13 @@ impl Fs for SimDisk {
     }
 
     fn close(&self, file: int) with suspend, fail(FsError) {
-        self.enter(&self.opened(file)?.path)?;
+        self.count(&self.opened(file)?.path)?;
         self.inner.close(file)?;
         self.state.lock().open.remove(&file);
     }
 
     fn seek(&self, file: int, to: SeekFrom) -> int with suspend, fail(FsError) {
-        self.enter(&self.opened(file)?.path)?;
+        self.count(&self.opened(file)?.path)?;
         self.inner.seek(file, to)?
     }
 
