@@ -23,6 +23,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let id = self.c.foreign_fn(f)?;
         let sig = &self.c.items.fns[f as usize];
         let blocking = sig.blocking && self.c.rt.preempt().is_some();
+        let variadic = sig.variadic;
         let (params, ret): (Vec<Ty>, Ty) = (
             sig.params.iter().map(|p| p.ty.clone()).collect(),
             sig.ret.clone(),
@@ -43,7 +44,13 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             }
             _ => None,
         };
-        for (a, ty) in args.iter().zip(&params) {
+        // The arguments after a variadic function's parameters (`ffi.variadic.1`), of the types
+        // they have.
+        let mut tys = params.clone();
+        for a in args.iter().skip(params.len()) {
+            tys.push(self.number_ty(a)?);
+        }
+        for (a, ty) in args.iter().zip(&tys) {
             if let CType::Struct(l) = self.c.c_type(ty)? {
                 // A copy, padded, which the parts are read from or C is given.
                 let Val::Mem(at) = self.operand(a)? else {
@@ -75,10 +82,14 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             let status = self.rt_call(RtFn::CallBegin, &[]).expect("a status");
             self.passed_on(status)?;
         }
-        let fref = self.c.module.declare_func_in_func(id, self.b.func);
         // C may call back into Moddil code, whose trap lists this frame's calls too.
         self.c.frames.calls_out(&mut self.c.module, &mut self.b);
-        let call = self.b.ins().call(fref, &vals);
+        let call = if variadic {
+            self.variadic_call(f, id, &tys, params.len(), &cret, vals)?
+        } else {
+            let fref = self.c.module.declare_func_in_func(id, self.b.func);
+            self.b.ins().call(fref, &vals)
+        };
         let results = self.b.inst_results(call).to_vec();
         if blocking {
             let status = self.rt_call(RtFn::CallEnd, &[]).expect("a status");
@@ -102,6 +113,47 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             self.write(d, Val::Scalar(r))?;
         }
         Ok(())
+    }
+
+    /// The call of variadic C function `f` (`ffi.variadic.1`), imported as `id`, with `vals`:
+    /// the values of its arguments, of types `tys`, the first `fixed` its parameters' (with a
+    /// struct result's hidden pointer before them). Cranelift has no variadic call: it is an
+    /// indirect one, of the signature the arguments make, arranged as the target's C passes
+    /// them (`moddil_ffi::variadic`).
+    fn variadic_call(
+        &mut self,
+        f: u32,
+        id: cranelift_module::FuncId,
+        tys: &[Ty],
+        fixed: usize,
+        cret: &CType,
+        mut vals: Vec<ir::Value>,
+    ) -> Result<ir::Inst, String> {
+        let ctys = tys
+            .iter()
+            .map(|t| self.c.c_type(t))
+            .collect::<Result<Vec<_>, _>>()?;
+        let (on, how) = (self.c.c_target()?, self.c.c_varargs()?);
+        let cc = self.c.module.isa().default_call_conv();
+        let (own, extras) = ctys.split_at(fixed);
+        let plan = moddil_ffi::variadic::variadic(cc, on, how, own, cret, extras)?;
+        let given = vals.split_off(vals.len() - extras.len());
+        for t in &plan.fill {
+            vals.push(moddil_ffi::variadic::zero(&mut self.b, *t));
+        }
+        for (v, t) in given.into_iter().zip(&plan.extras) {
+            vals.push(moddil_ffi::variadic::pass(&mut self.b, v, *t));
+        }
+        let target = if plan.al {
+            self.c.variadic_thunk(f, id)?
+        } else {
+            id
+        };
+        let fref = self.c.module.declare_func_in_func(target, self.b.func);
+        let ptr = self.ptr();
+        let at = self.b.ins().func_addr(ptr, fref);
+        let sref = self.b.import_signature(plan.sig);
+        Ok(self.b.ins().call_indirect(sref, at, &vals))
     }
 
     /// A call of a C function pointer (`type.fnptr.1`), `args` its value and its arguments'

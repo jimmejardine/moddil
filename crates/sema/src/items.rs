@@ -431,6 +431,9 @@ pub struct FnSig {
     /// Whether it is a C function, declared in an `extern "C"` block (`ffi.extern.1`): its name
     /// is its symbol, and it has no body.
     pub foreign: bool,
+    /// Whether it is such a C function that takes more arguments than its parameters, its last
+    /// parameter `...` (`ffi.variadic.1`).
+    pub variadic: bool,
     /// Whether it is such a C function marked `#[blocking]`: its call may block its thread, so
     /// the parallel runtime makes it on a thread of its own (`ffi.blocking.1`).
     pub blocking: bool,
@@ -566,6 +569,7 @@ impl FnSig {
             select_part: None,
             kernel: false,
             foreign: false,
+            variadic: false,
             blocking: false,
             export: false,
             export_status: false,

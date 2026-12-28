@@ -66,7 +66,7 @@ pub enum CType {
 
 impl CType {
     /// The type of a scalar's word in Cranelift's terms; `None` for `void` and structs.
-    fn clif(&self) -> Option<types::Type> {
+    pub(crate) fn clif(&self) -> Option<types::Type> {
         Some(match self {
             // C's callers widen 8- and 16-bit integers to 32 bits; the word holds them widened.
             CType::I8 | CType::I16 | CType::I32 => types::I32,
@@ -81,10 +81,16 @@ impl CType {
 /// `fn(f, args, ret)`: calls `f` with the words at `args`, its result into the words at `ret`.
 type Trampoline = unsafe extern "C" fn(*const u8, *const u64, *mut u64);
 
-/// The code made so far, by signature (and for callbacks, by id), and the module that holds it.
+/// A trampoline's signature: its parameters, its result and, for a call of a variadic function,
+/// how many of the parameters are the function's own.
+type Shape = (Vec<CType>, CType, Option<usize>);
+
+/// The code made so far, by signature (and for callbacks, by id; for the thunks of variadic
+/// functions, by address), and the module that holds it.
 struct Made {
     module: JITModule,
-    trampolines: HashMap<(Vec<CType>, CType), usize>,
+    trampolines: HashMap<Shape, usize>,
+    thunks: HashMap<usize, usize>,
     callbacks: HashMap<(u64, Vec<CType>, CType), usize>,
 }
 
@@ -177,6 +183,7 @@ fn with_made<R>(_hold: &Hold, f: impl FnOnce(&mut Made) -> Result<R, String>) ->
         code.made = Some(Made {
             module: new_module()?,
             trampolines: HashMap::new(),
+            thunks: HashMap::new(),
             callbacks: HashMap::new(),
         });
     }
@@ -263,9 +270,15 @@ fn define(
     Ok(m.get_finalized_function(id) as usize)
 }
 
-/// The trampoline for C functions taking `params` and giving `ret`.
-fn trampoline(made: &mut Made, params: &[CType], ret: &CType) -> Result<Trampoline, String> {
-    let key = (params.to_vec(), ret.clone());
+/// The trampoline for C functions taking `params` and giving `ret`: for a call of a variadic
+/// one, the first `fixed` are its parameters, and the rest the arguments after them.
+fn trampoline(
+    made: &mut Made,
+    params: &[CType],
+    ret: &CType,
+    fixed: Option<usize>,
+) -> Result<Trampoline, String> {
+    let key = (params.to_vec(), ret.clone(), fixed);
     if let Some(&p) = made.trampolines.get(&key) {
         // SAFETY: made below with this signature.
         return Ok(unsafe { std::mem::transmute::<usize, Trampoline>(p) });
@@ -276,7 +289,17 @@ fn trampoline(made: &mut Made, params: &[CType], ret: &CType) -> Result<Trampoli
     let m = &mut made.module;
     let cc = m.isa().default_call_conv();
     let target = host_abi();
-    let callee = c_signature(cc, target, params, ret);
+    let (own, extras) = params.split_at(fixed.unwrap_or(params.len()));
+    let (callee, fill, passed) = match fixed {
+        None => (c_signature(cc, target, params, ret), Vec::new(), Vec::new()),
+        Some(_) => {
+            let how = moddil_layout::TargetSpec::host()
+                .c_varargs()
+                .expect("a native host has a C ABI");
+            let v = crate::variadic::variadic(cc, target, how, own, ret, extras)?;
+            (v.sig, v.fill, v.extras)
+        }
+    };
     let mut sig = Signature::new(cc);
     sig.params.extend([
         AbiParam::new(types::I64),
@@ -294,6 +317,15 @@ fn trampoline(made: &mut Made, params: &[CType], ret: &CType) -> Result<Trampoli
         if indirect {
             vals.push(out);
         }
+        // What fills the registers the parameters left, before the arguments after them.
+        let filled = |b: &mut FunctionBuilder<'_>, vals: &mut Vec<_>| {
+            for t in &fill {
+                vals.push(crate::variadic::zero(b, *t));
+            }
+        };
+        if own.is_empty() {
+            filled(b, &mut vals);
+        }
         for (i, p) in params.iter().enumerate() {
             let word = (i * 8) as i32;
             match p {
@@ -310,8 +342,16 @@ fn trampoline(made: &mut Made, params: &[CType], ret: &CType) -> Result<Trampoli
                 }
                 p => {
                     let ty = p.clif().expect("checked above");
-                    vals.push(b.ins().load(ty, flags, args, word));
+                    let v = b.ins().load(ty, flags, args, word);
+                    // An argument after the parameters, as the target's C passes it.
+                    vals.push(match i.checked_sub(own.len()) {
+                        Some(k) => crate::variadic::pass(b, v, passed[k]),
+                        None => v,
+                    });
                 }
+            }
+            if i + 1 == own.len() {
+                filled(b, &mut vals);
             }
         }
         let sref = b.import_signature(callee);
@@ -357,10 +397,80 @@ pub unsafe fn call(
     ret: &CType,
     args: &[u64],
 ) -> Result<Vec<u64>, String> {
+    // SAFETY: as the caller promises.
+    unsafe { call_shaped(hold, f, params, ret, args, None) }
+}
+
+/// As [`call`], of a variadic C function (`ffi.variadic.1`) whose parameters are the first
+/// `fixed` of `params`, the rest being the arguments given after them: scalars, each after C's
+/// promotions (a `float` as a `double`'s bits).
+///
+/// # Errors
+///
+/// As [`call`]'s, or an argument after the parameters that is no scalar.
+///
+/// # Safety
+///
+/// As [`call`]'s: `f` takes these parameters, and reads the further arguments as these types.
+pub unsafe fn call_variadic(
+    hold: &Hold,
+    f: *const u8,
+    fixed: usize,
+    params: &[CType],
+    ret: &CType,
+    args: &[u64],
+) -> Result<Vec<u64>, String> {
+    if fixed > params.len() {
+        return Err("a variadic C call with too few arguments".to_string());
+    }
+    // SAFETY: as the caller promises.
+    unsafe { call_shaped(hold, f, params, ret, args, Some(fixed)) }
+}
+
+/// The thunk through which variadic function `f` is called where a call must set `al` (System
+/// V x86-64); `f` itself elsewhere.
+fn al_thunk(made: &mut Made, f: *const u8) -> Result<*const u8, String> {
+    if moddil_layout::TargetSpec::host().c_varargs() != Some(abi::VarArgs::SysV) {
+        return Ok(f);
+    }
+    if let Some(&p) = made.thunks.get(&(f as usize)) {
+        return Ok(p as *const u8);
+    }
+    let m = &mut made.module;
+    let sig = Signature::new(m.isa().default_call_conv());
+    let name = format!("moddil_ffi_thunk_{}", made.thunks.len());
+    let id = m
+        .declare_function(&name, Linkage::Local, &sig)
+        .map_err(|e| e.to_string())?;
+    let code = crate::variadic::sysv_thunk_to(f as u64);
+    m.define_function_bytes(id, 16, &code, &[])
+        .map_err(|e| e.to_string())?;
+    m.finalize_definitions().map_err(|e| e.to_string())?;
+    let p = m.get_finalized_function(id);
+    made.thunks.insert(f as usize, p as usize);
+    Ok(p)
+}
+
+/// [`call`], or with `fixed` [`call_variadic`].
+unsafe fn call_shaped(
+    hold: &Hold,
+    f: *const u8,
+    params: &[CType],
+    ret: &CType,
+    args: &[u64],
+    fixed: Option<usize>,
+) -> Result<Vec<u64>, String> {
     if args.len() != params.len() {
         return Err("a C call with the wrong number of arguments".to_string());
     }
-    let tramp = with_made(hold, |made| trampoline(made, params, ret))?;
+    let (tramp, f) = with_made(hold, |made| {
+        let t = trampoline(made, params, ret, fixed)?;
+        let f = match fixed {
+            Some(_) => al_thunk(made, f)?,
+            None => f,
+        };
+        Ok((t, f))
+    })?;
     let words = match ret {
         CType::Struct(l) => (l.padded() / 8).max(1) as usize,
         _ => 1,

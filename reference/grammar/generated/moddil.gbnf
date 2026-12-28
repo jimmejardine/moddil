@@ -253,7 +253,7 @@ generic-param-6-opt ::= ( generic-param-5-grp )?
 generic-param-7-grp ::= "=" ws type
 generic-param-8-opt ::= ( generic-param-7-grp )?
 param-entry-1-rep ::= ( outer-attr param-entry-1-rep )?
-param-entry-2-grp ::= self-param | "*" ws | param
+param-entry-2-grp ::= self-param | "*" ws | "..." ws | param
 self-param ::= "&" ws self-param-1-opt "self" ws | self-param-2-opt "self" ws self-param-4-opt
 param ::= pattern-no-alt param-2-opt param-4-opt
 type-core ::= path-type | "&" ws type-core-1-opt type-nb | "*" ws type-core-2-grp type-nb | "[" ws type-core-3-grp unit-tail "]" ws | "[" ws type type-core-5-opt "]" ws | "(" ws paren-type-rest | "{" ws member-name ":" ws type type-core-7-rep type-core-8-opt "}" ws | "fn" ws "(" ws type-core-9-opt ")" ws type-core-11-opt | "!" ws | "_" ws | "type" ws | if-type
@@ -351,7 +351,7 @@ range-ns-2-opt ::= ( or-ns )?
 range-ns-3-opt ::= ( range-ns-1-grp )?
 range-ns-4-opt ::= ( or-ns )?
 literal-token ::= tok-integer ws | tok-float ws | tok-string ws | tok-raw-string ws | tok-byte-string ws | tok-block-string ws | tok-tagged-string ws | tok-char ws | tok-byte ws
-PUNCT-NOT-DELIMITER ::= "+" ws | "-" ws | "*" ws | "/" ws | "%" ws | "^" ws | "!" ws | "&" ws | "|" ws | "&&" ws | "||" ws | "<<" ws | ">>" ws | "+%" ws | "-%" ws | "*%" ws | "@" ws | "\\" ws | "?" ws | "?!" ws | "=" ws | "+=" ws | "-=" ws | "*=" ws | "/=" ws | "%=" ws | "^=" ws | "&=" ws | "|=" ws | "<<=" ws | ">>=" ws | "+%=" ws | "-%=" ws | "*%=" ws | "==" ws | "!=" ws | "<" ws | ">" ws | "<=" ws | ">=" ws | "." ws | ".." ws | "..=" ws | "," ws | ";" ws | ":" ws | "::" ws | "->" ws | "=>" ws | "#[" ws | "#![" ws
+PUNCT-NOT-DELIMITER ::= "+" ws | "-" ws | "*" ws | "/" ws | "%" ws | "^" ws | "!" ws | "&" ws | "|" ws | "&&" ws | "||" ws | "<<" ws | ">>" ws | "+%" ws | "-%" ws | "*%" ws | "@" ws | "\\" ws | "?" ws | "?!" ws | "=" ws | "+=" ws | "-=" ws | "*=" ws | "/=" ws | "%=" ws | "^=" ws | "&=" ws | "|=" ws | "<<=" ws | ">>=" ws | "+%=" ws | "-%=" ws | "*%=" ws | "==" ws | "!=" ws | "<" ws | ">" ws | "<=" ws | ">=" ws | "." ws | ".." ws | "..=" ws | "..." ws | "," ws | ";" ws | ":" ws | "::" ws | "->" ws | "=>" ws | "#[" ws | "#![" ws
 const-arg-1-opt ::= ( "-" ws )?
 pred-bound ::= type-path pred-bound-3-opt
 pred-bounds-1-grp ::= "+" ws pred-bound

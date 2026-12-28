@@ -66,20 +66,19 @@ fn system() -> Vec<Library> {
 }
 
 /// The address of C function `name`: in the libraries loaded (the newest first), then in the C
-/// runtime's.
+/// runtime's, in [`system`]'s order (the C runtime's `sprintf` before `ntdll.dll`'s, which
+/// formats no floats).
 pub fn lookup(name: &str) -> Option<*const u8> {
-    let find = |libs: &[Library]| {
-        libs.iter().rev().find_map(|l| {
-            // SAFETY: only the address is taken; it is called with the signature its `extern`
-            // declaration gives.
-            unsafe { l.get::<*const u8>(name.as_bytes()) }
-                .ok()
-                .map(|s| *s)
-        })
+    let get = |l: &Library| {
+        // SAFETY: only the address is taken; it is called with the signature its `extern`
+        // declaration gives.
+        unsafe { l.get::<*const u8>(name.as_bytes()) }
+            .ok()
+            .map(|s| *s)
     };
-    if let Some(p) = LIBS.lock().ok().and_then(|l| find(&l)) {
+    if let Some(p) = LIBS.lock().ok().and_then(|l| l.iter().rev().find_map(get)) {
         return Some(p);
     }
     let mut sys = SYSTEM.lock().ok()?;
-    find(sys.get_or_insert_with(system))
+    sys.get_or_insert_with(system).iter().find_map(get)
 }

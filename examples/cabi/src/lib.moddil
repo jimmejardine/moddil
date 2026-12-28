@@ -144,6 +144,14 @@ pub fn moddil_along(len: f64) -> Point {
     Point { x: len, y: 0.0 }
 }
 
+/// `scale` times the sum of `a`, `b` and `c`, added up by C's variadic `shape_total`.
+#[export]
+pub fn moddil_total(scale: f64, a: f64, b: f32, c: f64) -> f64 {
+    unsafe("shape_total reads the three `double`s its count says") {
+        shape_total(scale, 3, a, b, c)
+    }
+}
+
 extern "C" {
     fn shape_midpoint(a: Point, b: Point) -> Point;
     fn shape_swap(p: Pair) -> Pair;
@@ -153,6 +161,9 @@ extern "C" {
     fn shape_fold(xs: *const int, n: int, f: fn(int, int) -> int, init: int) -> int;
     fn shape_each(n: i32, f: fn(i32, *mut ()), data: *mut ());
     fn shape_op(which: i32) -> fn(int, int) -> int;
+    fn shape_sum(n: i32, ...) -> int;
+    fn shape_total(scale: f64, n: i32, ...) -> f64;
+    fn shape_mix(kinds: *const u8, ...) -> f64;
 }
 
 /// What `count` adds up, through the pointer C hands back to it.
@@ -207,6 +218,27 @@ test "Moddil calls the fn values C gives" {
     }
 }
 
+test "Moddil calls variadic C functions" {
+    let small: i8 = -3;
+    let half: f32 = 0.5;
+    // `i`, `d` and `l` four times over, then `p`, and C's end of a string.
+    let kinds: [u8; 14] = [105, 100, 108, 105, 100, 108, 105, 100, 108, 105, 100, 108, 112, 0];
+    let n: [i32; 9] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+    let mut cell: int = 1000;
+    unsafe("each function reads as many arguments, of the types, as its first ones say") {
+        assert(shape_sum(0) == 0);
+        // A narrow integer crosses as C's `int`, and a `float` as a `double`.
+        assert(shape_sum(10, n[0], n[1], n[2], n[3], n[4], n[5], n[6], n[7], n[8], small) == 42);
+        assert(shape_total(2.0, 10, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, half) == 91.0);
+        let total = shape_mix(&kinds[0], n[0], 0.25, 1 << 40, n[1], 0.25, 2, n[2], 0.25, 3, n[3], 0.25, 4, &mut cell);
+        assert(total == 1099511627776.0 + 1000.0 + 10.0 + 1.0 + 9.0);
+        // A raw pointer crosses as it is, and a borrow as a pointer to its value.
+        let p: *mut int = &mut cell;
+        assert(shape_mix(&kinds[12], p) == 2000.0);
+    }
+    assert(cell == 4000);
+}
+
 test "the exports, called from Moddil" {
     assert(moddil_gcd(84, -36) == 12);
     assert(moddil_is_even(4) && !moddil_is_even(7));
@@ -217,4 +249,5 @@ test "the exports, called from Moddil" {
     assert(b == Point { x: 6.0, y: 8.0 });
     assert(moddil_midpoint(a, b) == Point { x: 3.0, y: 4.0 });
     assert(moddil_swap(Pair { a: 1, b: 2 }) == Pair { a: 2, b: 1 });
+    assert(moddil_total(2.0, 1.0, 0.5, 4.0) == 11.0);
 }

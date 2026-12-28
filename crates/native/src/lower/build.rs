@@ -60,6 +60,7 @@ pub(crate) fn build<'db, M: Target>(
         tramps: HashMap::new(),
         c_drops: HashMap::new(),
         foreigns: HashMap::new(),
+        va_thunks: HashMap::new(),
         callbacks: HashMap::new(),
         places: Vec::new(),
         place_ids: HashMap::new(),

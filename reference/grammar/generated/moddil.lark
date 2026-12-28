@@ -250,7 +250,7 @@ generic_param_6_opt: (generic_param_5_grp)?
 generic_param_7_grp: "=" type
 generic_param_8_opt: (generic_param_7_grp)?
 param_entry_1_rep: (outer_attr param_entry_1_rep)?
-param_entry_2_grp: self_param | "*" | param
+param_entry_2_grp: self_param | "*" | "..." | param
 self_param: "&" self_param_1_opt "self" | self_param_2_opt "self" self_param_4_opt
 param: pattern_no_alt param_2_opt param_4_opt
 type_core: path_type | "&" type_core_1_opt type_nb | "*" type_core_2_grp type_nb | "[" type_core_3_grp unit_tail "]" | "[" type type_core_5_opt "]" | "(" paren_type_rest | "{" member_name ":" type type_core_7_rep type_core_8_opt "}" | "fn" "(" type_core_9_opt ")" type_core_11_opt | "!" | "_" | "type" | if_type
@@ -348,7 +348,7 @@ range_ns_2_opt: (or_ns)?
 range_ns_3_opt: (range_ns_1_grp)?
 range_ns_4_opt: (or_ns)?
 literal_token: INTEGER | FLOAT | STRING | RAW_STRING | BYTE_STRING | BLOCK_STRING | TAGGED_STRING | CHAR | BYTE
-punct_not_delimiter: "+" | "-" | "*" | "/" | "%" | "^" | "!" | "&" | "|" | "&&" | "||" | "<<" | ">>" | "+%" | "-%" | "*%" | "@" | "\\" | "?" | "?!" | "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "^=" | "&=" | "|=" | "<<=" | ">>=" | "+%=" | "-%=" | "*%=" | "==" | "!=" | "<" | ">" | "<=" | ">=" | "." | ".." | "..=" | "," | ";" | ":" | "::" | "->" | "=>" | "#[" | "#!["
+punct_not_delimiter: "+" | "-" | "*" | "/" | "%" | "^" | "!" | "&" | "|" | "&&" | "||" | "<<" | ">>" | "+%" | "-%" | "*%" | "@" | "\\" | "?" | "?!" | "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "^=" | "&=" | "|=" | "<<=" | ">>=" | "+%=" | "-%=" | "*%=" | "==" | "!=" | "<" | ">" | "<=" | ">=" | "." | ".." | "..=" | "..." | "," | ";" | ":" | "::" | "->" | "=>" | "#[" | "#!["
 const_arg_1_opt: ("-")?
 pred_bound: type_path pred_bound_3_opt
 pred_bounds_1_grp: "+" pred_bound

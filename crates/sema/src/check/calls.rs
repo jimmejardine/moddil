@@ -389,6 +389,46 @@ impl Checker<'_> {
         }
     }
 
+    /// Checks the arguments of a call of variadic C function `func` (`ffi.variadic.1`): one for
+    /// each of `params`, in their order, and after them any number of C's scalars.
+    fn variadic_args(&mut self, range: TextRange, func: u32, params: &[Ty], args: &[ExprId]) {
+        let sig = &self.items.fns[func as usize];
+        if args.len() < params.len() {
+            let d = Diagnostic::error(
+                Code::E0202,
+                range,
+                format!(
+                    "`{}` takes at least {} argument{}, but {} {} given",
+                    sig.name,
+                    params.len(),
+                    if params.len() == 1 { "" } else { "s" },
+                    args.len(),
+                    if args.len() == 1 { "was" } else { "were" },
+                ),
+            )
+            .with_label(sig.name_range, "defined here");
+            self.out.diagnostics.push(d);
+        }
+        for (i, &a) in args.iter().enumerate() {
+            if let Some((name, at)) = self.body.labels.get(&a).cloned() {
+                self.report(
+                    Code::E0215,
+                    at,
+                    format!("a variadic C function's arguments are by position, not `{name}:`"),
+                );
+            }
+            match params.get(i) {
+                Some(t) => {
+                    self.check(a, t);
+                }
+                None => {
+                    self.infer(a);
+                    self.deferred.push(super::finish::Deferred::Variadic(a));
+                }
+            }
+        }
+    }
+
     /// Checks the arguments of a call of `func` with parameter types `params`.
     pub(super) fn args(
         &mut self,
@@ -400,6 +440,10 @@ impl Checker<'_> {
     ) {
         let sig = &self.items.fns[func as usize];
         let offset = sig.params.len().saturating_sub(params.len());
+        if sig.variadic {
+            self.variadic_args(range, func, params, args);
+            return;
+        }
         let named = args.iter().any(|a| self.body.labels.contains_key(a));
         let defaults = (offset..sig.params.len()).any(|k| self.items.default_of(func, k).is_some());
         if named || defaults {

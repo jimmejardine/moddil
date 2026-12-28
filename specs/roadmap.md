@@ -39,7 +39,6 @@ Python teams and backend teams come before the browser
   own for each launch in flight.
 
 **P22. C interop, the next steps** (`crates/ffi`, `crates/native`, `crates/interp`; L)
-- Variadic C functions, in each platform's convention.
 - Struct values in callbacks.
 - On the MIR interpreter: `slice_mut` over C memory, borrows of it without copies, hooks C keeps
   past the call (zlib's `zalloc`), and a trap in a callback raised where it happens. Borrows

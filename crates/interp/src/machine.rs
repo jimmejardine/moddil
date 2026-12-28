@@ -850,7 +850,7 @@ impl<'a> Machine<'a> {
             CallPlan::Copy(v) => v,
             // A C function through a `fn` value (`type.fnptr.1`).
             CallPlan::CFn(addr, params, ret, values) => {
-                match self.c_call_at(addr as *const u8, &params, &ret, &values) {
+                match self.c_call_at(addr as *const u8, &params, &ret, &values, None) {
                     Ok(v) => v,
                     Err(ffi::CallStop::Stopped(stop)) => return Some(stop),
                     Err(ffi::CallStop::Failed(why)) => {

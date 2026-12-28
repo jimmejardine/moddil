@@ -114,7 +114,7 @@ PUNCT         ::= '+' | '-' | '*' | '/' | '%' | '^' | '!' | '&' | '|' | '&&' | '
                 | '+%' | '-%' | '*%' | '@' | '\' | '?' | '?!'
                 | '=' | '+=' | '-=' | '*=' | '/=' | '%=' | '^=' | '&=' | '|=' | '<<=' | '>>='
                 | '+%=' | '-%=' | '*%='
-                | '==' | '!=' | '<' | '>' | '<=' | '>=' | '.' | '..' | '..=' | ',' | ';' | ':'
+                | '==' | '!=' | '<' | '>' | '<=' | '>=' | '.' | '..' | '..=' | '...' | ',' | ';' | ':'
                 | '::' | '->' | '=>' | '#[' | '#![' | '(' | ')' | '[' | ']' | '{' | '}'
 PUNCT_NOT_DELIMITER ::= PUNCT - ( '(' | ')' | '[' | ']' | '{' | '}' )
 # Splitting: in generic arguments '>>', '>=' and '>>=' close with their first '>'; where a '&'
@@ -165,7 +165,7 @@ contract       ::= 'requires' 'always'? contract_body | 'ensures' contract_body
 contract_body  ::= ( IDENT ':' )? expr+ns                         # an optional name, cited by unsafe("name: …")
 
 params         ::= param_entry ( ',' param_entry )* ','?
-param_entry    ::= outer_attr* ( self_param | '*' | param )        # '*': later parameters are name-only
+param_entry    ::= outer_attr* ( self_param | '*' | '...' | param )  # '*': later parameters are name-only; '...': a C function takes more arguments
 self_param     ::= '&' 'mut'? 'self' | 'mut'? 'self' ( ':' type )?
 param          ::= pattern_no_alt ( ':' type )? ( '=' expr )?      # private functions may omit types
 

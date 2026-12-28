@@ -142,6 +142,8 @@ pub(crate) struct Compiler<'db, M: Target> {
     c_drops: HashMap<Ty, FuncId>,
     /// Each C function called (`ffi.extern.1`), imported by its symbol.
     foreigns: HashMap<u32, FuncId>,
+    /// The thunks variadic C functions are called through where a call must set `al`.
+    va_thunks: HashMap<u32, FuncId>,
     /// Each Moddil function given C as a function pointer (`type.fnptr.1`): its C-ABI wrapper.
     callbacks: HashMap<u32, FuncId>,
     /// The places code comes from: a file and an offset in it, numbered by the source location

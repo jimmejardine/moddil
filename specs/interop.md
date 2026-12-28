@@ -174,8 +174,8 @@ The first slice of the C ABI (slice M3a; reference `interop.md`):
   directories kept in the repository, or the mod's own sources, each built by its own CMake,
   compiled by the system's C compiler (MSVC, or `cc`), or built already; not yet by a fetched clang
   component. zlib and aws-lc are fetched (`examples/zlib`, `mods/aws-lc`).
-- **`#[repr(C)]` structs** cross behind pointers only. No variadic calls or callbacks yet (structs
-  by value and callbacks came in M3c, below).
+- **`#[repr(C)]` structs** cross behind pointers only. No callbacks yet (structs by value and
+  callbacks came in M3c, below; variadic calls after it, `ffi.variadic.1`).
 - **Exports:** `#[export]` functions, a generated header, and `moddil build --lib` for a shared
   library (`--static` for a static one). The generated Rust crate comes later.
 - **Runners:** native code and the MIR interpreter (marshalling pointer arguments); not WASM.
@@ -192,8 +192,8 @@ The C ABI's completions (slice M3c; reference `interop.md`):
   `void *` user data.
 - **C's memory** (`core.ptr.2`, `ffi.core.2`, `ffi.native.2`): null pointers, pointer
   arithmetic, casts, and C strings; the MIR interpreter reads and writes through C's pointers.
-- **Not yet:** variadic functions, struct values in callbacks, calling a `fn` value from Moddil,
-  and C strings or arrays given back to C on the interpreter other than as copies.
+- **Not yet:** struct values in callbacks, and C strings or arrays given back to C on the
+  interpreter other than as copies.
 
 ## Fit check against the reference examples
 

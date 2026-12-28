@@ -86,6 +86,9 @@ pub(super) enum Deferred {
     Irrefutable(PatId, &'static str),
     /// A name bound by copying out of a borrow (`&x`), which must be `Copy`.
     CopyOut(LocalId, TextRange),
+    /// An argument after a variadic C function's parameters (`ffi.variadic.1`), which is one of
+    /// C's scalars, or a borrow of a sized value (a pointer to it).
+    Variadic(ExprId),
 }
 
 /// The checks that need the body's types resolved, run at the end in the order found.
@@ -134,6 +137,22 @@ impl DeferredChecks {
                             format!(
                                 "{what} needs a pattern that always matches, but `{missing}` is \
                                  not matched"
+                            ),
+                        ));
+                    }
+                }
+                Deferred::Variadic(e) => {
+                    let t = out.expr(e);
+                    let pointer = matches!(&t, Ty::Ref(_, to)
+                        if !matches!(**to, Ty::Str | Ty::Slice(_) | Ty::Dyn(..)));
+                    if !t.has_error() && !pointer && !items.is_c_scalar(&t) {
+                        ds.push(Diagnostic::error(
+                            Code::E0222,
+                            body.exprs[e].range,
+                            format!(
+                                "an argument after a C function's parameters is a sized number, \
+                                 `int`, `bool`, a raw pointer, a borrow of a sized value or a \
+                                 `fn` value, not `{t}`"
                             ),
                         ));
                     }

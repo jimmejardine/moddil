@@ -31,6 +31,19 @@ suspends or spawns (E0222).
 registers, split into parts, or through a hidden pointer, by its size and its fields' types), and
 the header declares it so. `*const ()` and `*mut ()` are C's `const void *` and `void *`.
 
+**ffi.variadic.1** A C function whose last parameter is `...` is **variadic**, as C's
+`int printf(const char *format, ...)`: `fn printf(format: *const u8, ...) -> i32;`. Only a C
+function takes `...`, and only last (E0222). A call gives its parameters their arguments, by
+position (fewer is E0202, a named one E0215), and after them any number of further ones, each one
+of C's scalars (a sized number, `int`, `bool`, a raw pointer, a `fn` value) or a borrow of a sized
+value, which crosses as a pointer to it (E0222 otherwise: a struct is not passed so). Nothing says
+what types the function reads them as: each crosses as its own type after C's promotions, an
+integer narrower than 32 bits as an `int` of its value and an `f32` as a `double`, so an `int`
+(64 bits) is read as a `long long` and an `i32` as an `int`. They are passed as the platform's C
+compiler passes them: in the parameters' registers and then on the stack, with the count of
+vector registers where the callee wants it (System V x86-64), a float's bits where an integer's
+would be (Windows x64), or all on the stack (Apple's AArch64).
+
 **type.fnptr.1** `fn(A, B) -> R` is the type of a C function pointer: C's scalar types only (sized
 numbers, `int`, `bool`, raw pointers and `fn` types; E0222 otherwise), and no result for `void`.
 Its values are C functions' addresses, and functions named where one is wanted: a free function,

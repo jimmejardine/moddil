@@ -293,6 +293,18 @@ impl TargetSpec {
         }
     }
 
+    /// How its C passes a variadic function's further arguments, or `None` as [`Self::c_abi`].
+    #[must_use]
+    pub fn c_varargs(&self) -> Option<c_abi::VarArgs> {
+        match (self.target.arch, self.target.os) {
+            (Arch::Aarch64, Os::Macos) => Some(c_abi::VarArgs::Apple),
+            (Arch::Aarch64, _) => Some(c_abi::VarArgs::AArch64),
+            (Arch::X86_64, Os::Windows) => Some(c_abi::VarArgs::Win64),
+            (Arch::X86_64, _) => Some(c_abi::VarArgs::SysV),
+            (Arch::Wasm32, _) => None,
+        }
+    }
+
     /// The format of its object files.
     #[must_use]
     pub fn object_format(&self) -> ObjectFormat {

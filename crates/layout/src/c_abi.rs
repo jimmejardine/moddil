@@ -107,6 +107,23 @@ pub enum Target {
     AArch64,
 }
 
+/// How a target's C passes the arguments after a variadic function's parameters
+/// (`ffi.variadic.1`), each a scalar after C's promotions (an integer of 32 or 64 bits, a
+/// pointer, or a `double`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VarArgs {
+    /// As the parameters, by position, but a float's bits in its position's integer register
+    /// (or its stack word), where the callee's `va_arg` looks (Windows on x86-64).
+    Win64,
+    /// As the parameters, with `al` an upper bound on the vector registers used (System V on
+    /// x86-64).
+    SysV,
+    /// As the parameters (AAPCS64: Linux on AArch64).
+    AArch64,
+    /// On the stack, a word each, whatever registers are free (Apple's AArch64).
+    Apple,
+}
+
 /// A homogeneous float aggregate (AArch64): one to four floats of one kind, and nothing else.
 fn hfa(l: &CLayout) -> Option<Scalar> {
     let first = l.fields.first()?.1;

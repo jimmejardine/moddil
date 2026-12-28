@@ -1,11 +1,11 @@
-//! Calls into the C runtime through the trampolines, by symbol: scalars, structs by value, and
-//! a callback C calls back through.
+//! Calls into the C runtime through the trampolines, by symbol: scalars, structs by value, a
+//! variadic function, and a callback C calls back through.
 
 #![allow(unsafe_code)]
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use moddil_ffi::{CType, Hold, call, callback, lookup, with_callbacks};
+use moddil_ffi::{CType, Hold, call, call_variadic, callback, lookup, with_callbacks};
 use moddil_layout::Scalar;
 use moddil_layout::c_abi::CLayout;
 
@@ -58,6 +58,42 @@ fn the_c_runtime_is_called_by_symbol() {
         )
     };
     assert_eq!(r.map(|w| f64::from_bits(w[0])), Ok(2.5));
+}
+
+/// `sprintf` formats integers, doubles and a string given after its two parameters: more of
+/// each than the registers hold, so some are read from the stack.
+#[test]
+fn a_variadic_function_reads_what_follows_its_parameters() {
+    let _alone = alone();
+    let hold = Hold::new();
+    let sprintf = lookup("sprintf").expect("the C runtime's sprintf");
+    let mut out = [0u8; 128];
+    let format = b"%d %d %d %d %d %d %d %lld|%.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f|%s\0";
+    let text = b"end\0";
+    let ints = (1..=7).map(|k: i32| (CType::I32, k as u32 as u64));
+    let long = [(CType::I64, (-(1i64 << 40)) as u64)];
+    let doubles = (1..=8).map(|k| (CType::F64, (f64::from(k) + 0.5).to_bits()));
+    // A `float` is given as one, and crosses as a `double`.
+    let float = [(CType::F32, u64::from(9.5f32.to_bits()))];
+    let string = [(CType::Ptr, text.as_ptr() as u64)];
+    let own = [
+        (CType::Ptr, out.as_mut_ptr() as u64),
+        (CType::Ptr, format.as_ptr() as u64),
+    ];
+    let (types, words): (Vec<CType>, Vec<u64>) = own
+        .into_iter()
+        .chain(ints)
+        .chain(long)
+        .chain(doubles)
+        .chain(float)
+        .chain(string)
+        .unzip();
+    // SAFETY: `int sprintf(char *, const char *, ...)`, its format reading the arguments
+    // given, into a buffer with room for them.
+    let r = unsafe { call_variadic(&hold, sprintf, 2, &types, &CType::I32, &words) };
+    let want = "1 2 3 4 5 6 7 -1099511627776|1.5 2.5 3.5 4.5 5.5 6.5 7.5 8.5 9.5|end";
+    assert_eq!(r.map(|w| w[0] as u32 as usize), Ok(want.len()));
+    assert_eq!(std::str::from_utf8(&out[..want.len()]), Ok(want));
 }
 
 #[test]

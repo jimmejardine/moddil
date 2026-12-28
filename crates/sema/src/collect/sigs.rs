@@ -97,6 +97,7 @@ impl Collector<'_> {
         };
         let mut ds = Vec::new();
         let (params, self_kind, mut names) = value_params(f, &scope, self_ty.as_ref(), &mut ds);
+        let variadic = variadic(f, foreign, &mut ds);
         let ret = self.ret_sig(f, &generics, &scope, &mut ds);
         let ret_from = ret_sources(&self.tree, node, &params, &ret.ty, &mut ds);
         let effects = match node.child(K::EFFECT_CLAUSE) {
@@ -189,6 +190,7 @@ impl Collector<'_> {
             select_part: None,
             kernel: attrs.kernel_at.is_some(),
             foreign,
+            variadic,
             blocking: foreign && attrs.blocking_at.is_some(),
             export: attrs.export,
             export_status: attrs.export_status,
@@ -833,6 +835,46 @@ fn impl_params(
 }
 
 /// The value parameters, `self` among them, with `self`'s kind and where each name is declared.
+/// Whether `f` takes more arguments than its parameters: its last parameter is `...`, which
+/// only a C function's is (`ffi.variadic.1`; E0222 elsewhere, or before another parameter).
+fn variadic(f: &ast::FnItem, foreign: bool, ds: &mut Vec<Diagnostic>) -> bool {
+    let Some(list) = f.params() else {
+        return false;
+    };
+    let entries: Vec<_> = list
+        .syntax()
+        .children()
+        .filter(|c| {
+            matches!(
+                c.kind(),
+                K::PARAM | K::SELF_PARAM | K::NAMED_ONLY_MARKER | K::VARIADIC_MARKER
+            )
+        })
+        .collect();
+    let mut found = false;
+    for (k, c) in entries.iter().enumerate() {
+        if c.kind() != K::VARIADIC_MARKER {
+            continue;
+        }
+        if !foreign {
+            ds.push(Diagnostic::error(
+                Code::E0222,
+                c.text_range(),
+                "only a C function, in an `extern \"C\"` block, takes `...`",
+            ));
+        } else if k + 1 != entries.len() {
+            ds.push(Diagnostic::error(
+                Code::E0222,
+                c.text_range(),
+                "`...` is a C function's last parameter",
+            ));
+        } else {
+            found = true;
+        }
+    }
+    found
+}
+
 fn value_params(
     f: &ast::FnItem,
     scope: &Scope,

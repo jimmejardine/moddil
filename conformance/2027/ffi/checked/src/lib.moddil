@@ -1,4 +1,4 @@
-// covers: ffi.types.1, ffi.export.1, ffi.extern.1, ffi.types.2
+// covers: ffi.types.1, ffi.export.1, ffi.extern.1, ffi.types.2, ffi.variadic.1
 
 /// Not `#[repr(C)]`, so its layout is the compiler's: it does not cross C by value.
 pub struct Loose {
@@ -24,3 +24,25 @@ pub fn suspends() with suspend {}
 
 #[export]
 pub fn text(s: &str) {}  //~ E0222
+
+// A variadic C function: `...` is its last parameter, and only a C function's.
+extern "C" {
+    fn sum(n: i32, ...) -> i32;
+    fn early(..., n: i32) -> i32;  //~ E0222
+}
+
+fn not_c(n: i32, ...) -> i32 {  //~ E0222
+    n
+}
+
+fn variadic(text: &str, l: Loose) -> i32 {
+    unsafe("`sum` reads the `int`s its count says") {
+        // Its parameters are needed; after them come any number of C's scalars and borrows of
+        // sized values, by position.
+        sum();         //~ E0202
+        sum(1, text);  //~ E0222
+        sum(1, l);     //~ E0222
+        sum(1, n: 2);  //~ E0215
+        sum(3, 1, 2.5, &l)
+    }
+}

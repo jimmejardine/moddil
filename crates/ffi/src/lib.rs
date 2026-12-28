@@ -9,13 +9,16 @@
 //!   trampoline per signature built with Cranelift: how the MIR interpreter calls C. How C
 //!   passes a struct by value is `moddil_layout::c_abi`'s to say; [`c_signature`] makes
 //!   Cranelift's signature of it.
+//! - [`variadic`]: how a variadic C function is called on each target, which Cranelift has no
+//!   call for: what [`call_variadic`] and native code's calls are made from.
 
 #![allow(unsafe_code)]
 
 mod build;
 mod call;
 mod libs;
+pub mod variadic;
 
 pub use build::{Built, CMake, CSpec, Part, PartKind, build};
-pub use call::{CType, Hold, c_signature, call, callback, clif, with_callbacks};
+pub use call::{CType, Hold, c_signature, call, call_variadic, callback, clif, with_callbacks};
 pub use libs::{load, lookup};

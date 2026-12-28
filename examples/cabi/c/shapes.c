@@ -1,6 +1,7 @@
 /* C functions the Moddil library `cabi` calls, compiled with it (its manifest's `[c]`): structs
  * by value in each shape the C conventions treat differently, and functions that call back
- * through a function pointer Moddil gives. */
+ * through a function pointer Moddil gives, and variadic functions. */
+#include <stdarg.h>
 #include <stdint.h>
 
 /* 16 bytes of floats: SSE registers (SysV), float registers (AArch64), a pointer (Windows). */
@@ -82,4 +83,52 @@ static int64_t shape_sub(int64_t a, int64_t b) {
 /* A function pointer C gives back: multiplication, or subtraction for 0. */
 int64_t (*shape_op(int32_t which))(int64_t, int64_t) {
     return which ? shape_mul : shape_sub;
+}
+
+/* The sum of the `n` `int`s after it: more than the registers hold, so some are on the stack. */
+int64_t shape_sum(int32_t n, ...) {
+    va_list args;
+    int64_t sum = 0;
+    va_start(args, n);
+    for (int32_t k = 0; k < n; k++) {
+        sum += va_arg(args, int);
+    }
+    va_end(args);
+    return sum;
+}
+
+/* `scale` times the sum of the `n` `double`s after it: a `double` among the parameters, and
+ * more after them than the vector registers hold. */
+double shape_total(double scale, int32_t n, ...) {
+    va_list args;
+    double sum = 0.0;
+    va_start(args, n);
+    for (int32_t k = 0; k < n; k++) {
+        sum += va_arg(args, double);
+    }
+    va_end(args);
+    return scale * sum;
+}
+
+/* The sum of the arguments after `kinds`, one for each of its characters: `i` an `int`, `l` an
+ * `int64_t`, `d` a `double`, `p` a pointer to an `int64_t`, which is also doubled in place. */
+double shape_mix(const char *kinds, ...) {
+    va_list args;
+    double sum = 0.0;
+    va_start(args, kinds);
+    for (const char *k = kinds; *k; k++) {
+        if (*k == 'i') {
+            sum += va_arg(args, int);
+        } else if (*k == 'l') {
+            sum += (double)va_arg(args, int64_t);
+        } else if (*k == 'd') {
+            sum += va_arg(args, double);
+        } else if (*k == 'p') {
+            int64_t *p = va_arg(args, int64_t *);
+            sum += (double)*p;
+            *p *= 2;
+        }
+    }
+    va_end(args);
+    return sum;
 }

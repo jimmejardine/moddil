@@ -146,149 +146,151 @@ impl SyntaxKind {
     pub const DOT_DOT: SyntaxKind = SyntaxKind(70);
     /// '..='
     pub const DOT_DOT_EQ: SyntaxKind = SyntaxKind(71);
+    /// '...'
+    pub const DOT_DOT_DOT: SyntaxKind = SyntaxKind(72);
     /// '::'
-    pub const COLON_COLON: SyntaxKind = SyntaxKind(72);
+    pub const COLON_COLON: SyntaxKind = SyntaxKind(73);
     /// '->'
-    pub const MINUS_GT: SyntaxKind = SyntaxKind(73);
+    pub const MINUS_GT: SyntaxKind = SyntaxKind(74);
     /// '=>'
-    pub const EQ_GT: SyntaxKind = SyntaxKind(74);
+    pub const EQ_GT: SyntaxKind = SyntaxKind(75);
     /// 'Self'
-    pub const SELF_TYPE_KW: SyntaxKind = SyntaxKind(75);
+    pub const SELF_TYPE_KW: SyntaxKind = SyntaxKind(76);
     /// 'always'
-    pub const ALWAYS_KW: SyntaxKind = SyntaxKind(76);
+    pub const ALWAYS_KW: SyntaxKind = SyntaxKind(77);
     /// 'as'
-    pub const AS_KW: SyntaxKind = SyntaxKind(77);
+    pub const AS_KW: SyntaxKind = SyntaxKind(78);
     /// 'bench'
-    pub const BENCH_KW: SyntaxKind = SyntaxKind(78);
+    pub const BENCH_KW: SyntaxKind = SyntaxKind(79);
     /// 'break'
-    pub const BREAK_KW: SyntaxKind = SyntaxKind(79);
+    pub const BREAK_KW: SyntaxKind = SyntaxKind(80);
     /// 'catch'
-    pub const CATCH_KW: SyntaxKind = SyntaxKind(80);
+    pub const CATCH_KW: SyntaxKind = SyntaxKind(81);
     /// 'const'
-    pub const CONST_KW: SyntaxKind = SyntaxKind(81);
+    pub const CONST_KW: SyntaxKind = SyntaxKind(82);
     /// 'continue'
-    pub const CONTINUE_KW: SyntaxKind = SyntaxKind(82);
+    pub const CONTINUE_KW: SyntaxKind = SyntaxKind(83);
     /// 'default'
-    pub const DEFAULT_KW: SyntaxKind = SyntaxKind(83);
+    pub const DEFAULT_KW: SyntaxKind = SyntaxKind(84);
     /// 'defer'
-    pub const DEFER_KW: SyntaxKind = SyntaxKind(84);
+    pub const DEFER_KW: SyntaxKind = SyntaxKind(85);
     /// 'dimension'
-    pub const DIMENSION_KW: SyntaxKind = SyntaxKind(85);
+    pub const DIMENSION_KW: SyntaxKind = SyntaxKind(86);
     /// 'dyn'
-    pub const DYN_KW: SyntaxKind = SyntaxKind(86);
+    pub const DYN_KW: SyntaxKind = SyntaxKind(87);
     /// 'else'
-    pub const ELSE_KW: SyntaxKind = SyntaxKind(87);
+    pub const ELSE_KW: SyntaxKind = SyntaxKind(88);
     /// 'ensures'
-    pub const ENSURES_KW: SyntaxKind = SyntaxKind(88);
+    pub const ENSURES_KW: SyntaxKind = SyntaxKind(89);
     /// 'enum'
-    pub const ENUM_KW: SyntaxKind = SyntaxKind(89);
+    pub const ENUM_KW: SyntaxKind = SyntaxKind(90);
     /// 'errdefer'
-    pub const ERRDEFER_KW: SyntaxKind = SyntaxKind(90);
+    pub const ERRDEFER_KW: SyntaxKind = SyntaxKind(91);
     /// 'escape'
-    pub const ESCAPE_KW: SyntaxKind = SyntaxKind(91);
+    pub const ESCAPE_KW: SyntaxKind = SyntaxKind(92);
     /// 'extern'
-    pub const EXTERN_KW: SyntaxKind = SyntaxKind(92);
+    pub const EXTERN_KW: SyntaxKind = SyntaxKind(93);
     /// 'fail'
-    pub const FAIL_KW: SyntaxKind = SyntaxKind(93);
+    pub const FAIL_KW: SyntaxKind = SyntaxKind(94);
     /// 'false'
-    pub const FALSE_KW: SyntaxKind = SyntaxKind(94);
+    pub const FALSE_KW: SyntaxKind = SyntaxKind(95);
     /// 'fn'
-    pub const FN_KW: SyntaxKind = SyntaxKind(95);
+    pub const FN_KW: SyntaxKind = SyntaxKind(96);
     /// 'for'
-    pub const FOR_KW: SyntaxKind = SyntaxKind(96);
+    pub const FOR_KW: SyntaxKind = SyntaxKind(97);
     /// 'from'
-    pub const FROM_KW: SyntaxKind = SyntaxKind(97);
+    pub const FROM_KW: SyntaxKind = SyntaxKind(98);
     /// 'gen'
-    pub const GEN_KW: SyntaxKind = SyntaxKind(98);
+    pub const GEN_KW: SyntaxKind = SyntaxKind(99);
     /// 'group'
-    pub const GROUP_KW: SyntaxKind = SyntaxKind(99);
+    pub const GROUP_KW: SyntaxKind = SyntaxKind(100);
     /// 'if'
-    pub const IF_KW: SyntaxKind = SyntaxKind(100);
+    pub const IF_KW: SyntaxKind = SyntaxKind(101);
     /// 'impl'
-    pub const IMPL_KW: SyntaxKind = SyntaxKind(101);
+    pub const IMPL_KW: SyntaxKind = SyntaxKind(102);
     /// 'in'
-    pub const IN_KW: SyntaxKind = SyntaxKind(102);
+    pub const IN_KW: SyntaxKind = SyntaxKind(103);
     /// 'inline'
-    pub const INLINE_KW: SyntaxKind = SyntaxKind(103);
+    pub const INLINE_KW: SyntaxKind = SyntaxKind(104);
     /// 'invariant'
-    pub const INVARIANT_KW: SyntaxKind = SyntaxKind(104);
+    pub const INVARIANT_KW: SyntaxKind = SyntaxKind(105);
     /// 'let'
-    pub const LET_KW: SyntaxKind = SyntaxKind(105);
+    pub const LET_KW: SyntaxKind = SyntaxKind(106);
     /// 'linear'
-    pub const LINEAR_KW: SyntaxKind = SyntaxKind(106);
+    pub const LINEAR_KW: SyntaxKind = SyntaxKind(107);
     /// 'loop'
-    pub const LOOP_KW: SyntaxKind = SyntaxKind(107);
+    pub const LOOP_KW: SyntaxKind = SyntaxKind(108);
     /// 'match'
-    pub const MATCH_KW: SyntaxKind = SyntaxKind(108);
+    pub const MATCH_KW: SyntaxKind = SyntaxKind(109);
     /// 'mod'
-    pub const MOD_KW: SyntaxKind = SyntaxKind(109);
+    pub const MOD_KW: SyntaxKind = SyntaxKind(110);
     /// 'mut'
-    pub const MUT_KW: SyntaxKind = SyntaxKind(110);
+    pub const MUT_KW: SyntaxKind = SyntaxKind(111);
     /// 'nondet'
-    pub const NONDET_KW: SyntaxKind = SyntaxKind(111);
+    pub const NONDET_KW: SyntaxKind = SyntaxKind(112);
     /// 'note'
-    pub const NOTE_KW: SyntaxKind = SyntaxKind(112);
+    pub const NOTE_KW: SyntaxKind = SyntaxKind(113);
     /// 'property'
-    pub const PROPERTY_KW: SyntaxKind = SyntaxKind(113);
+    pub const PROPERTY_KW: SyntaxKind = SyntaxKind(114);
     /// 'pub'
-    pub const PUB_KW: SyntaxKind = SyntaxKind(114);
+    pub const PUB_KW: SyntaxKind = SyntaxKind(115);
     /// 'ref'
-    pub const REF_KW: SyntaxKind = SyntaxKind(115);
+    pub const REF_KW: SyntaxKind = SyntaxKind(116);
     /// 'requires'
-    pub const REQUIRES_KW: SyntaxKind = SyntaxKind(116);
+    pub const REQUIRES_KW: SyntaxKind = SyntaxKind(117);
     /// 'resume'
-    pub const RESUME_KW: SyntaxKind = SyntaxKind(117);
+    pub const RESUME_KW: SyntaxKind = SyntaxKind(118);
     /// 'return'
-    pub const RETURN_KW: SyntaxKind = SyntaxKind(118);
+    pub const RETURN_KW: SyntaxKind = SyntaxKind(119);
     /// 'select'
-    pub const SELECT_KW: SyntaxKind = SyntaxKind(119);
+    pub const SELECT_KW: SyntaxKind = SyntaxKind(120);
     /// 'self'
-    pub const SELF_KW: SyntaxKind = SyntaxKind(120);
+    pub const SELF_KW: SyntaxKind = SyntaxKind(121);
     /// 'spawn'
-    pub const SPAWN_KW: SyntaxKind = SyntaxKind(121);
+    pub const SPAWN_KW: SyntaxKind = SyntaxKind(122);
     /// 'static'
-    pub const STATIC_KW: SyntaxKind = SyntaxKind(122);
+    pub const STATIC_KW: SyntaxKind = SyntaxKind(123);
     /// 'struct'
-    pub const STRUCT_KW: SyntaxKind = SyntaxKind(123);
+    pub const STRUCT_KW: SyntaxKind = SyntaxKind(124);
     /// 'super'
-    pub const SUPER_KW: SyntaxKind = SyntaxKind(124);
+    pub const SUPER_KW: SyntaxKind = SyntaxKind(125);
     /// 'suspend'
-    pub const SUSPEND_KW: SyntaxKind = SyntaxKind(125);
+    pub const SUSPEND_KW: SyntaxKind = SyntaxKind(126);
     /// 'test'
-    pub const TEST_KW: SyntaxKind = SyntaxKind(126);
+    pub const TEST_KW: SyntaxKind = SyntaxKind(127);
     /// 'trait'
-    pub const TRAIT_KW: SyntaxKind = SyntaxKind(127);
+    pub const TRAIT_KW: SyntaxKind = SyntaxKind(128);
     /// 'true'
-    pub const TRUE_KW: SyntaxKind = SyntaxKind(128);
+    pub const TRUE_KW: SyntaxKind = SyntaxKind(129);
     /// 'try'
-    pub const TRY_KW: SyntaxKind = SyntaxKind(129);
+    pub const TRY_KW: SyntaxKind = SyntaxKind(130);
     /// 'type'
-    pub const TYPE_KW: SyntaxKind = SyntaxKind(130);
+    pub const TYPE_KW: SyntaxKind = SyntaxKind(131);
     /// 'unit'
-    pub const UNIT_KW: SyntaxKind = SyntaxKind(131);
+    pub const UNIT_KW: SyntaxKind = SyntaxKind(132);
     /// 'unsafe'
-    pub const UNSAFE_KW: SyntaxKind = SyntaxKind(132);
+    pub const UNSAFE_KW: SyntaxKind = SyntaxKind(133);
     /// 'use'
-    pub const USE_KW: SyntaxKind = SyntaxKind(133);
+    pub const USE_KW: SyntaxKind = SyntaxKind(134);
     /// 'view'
-    pub const VIEW_KW: SyntaxKind = SyntaxKind(134);
+    pub const VIEW_KW: SyntaxKind = SyntaxKind(135);
     /// 'where'
-    pub const WHERE_KW: SyntaxKind = SyntaxKind(135);
+    pub const WHERE_KW: SyntaxKind = SyntaxKind(136);
     /// 'while'
-    pub const WHILE_KW: SyntaxKind = SyntaxKind(136);
+    pub const WHILE_KW: SyntaxKind = SyntaxKind(137);
     /// 'with'
-    pub const WITH_KW: SyntaxKind = SyntaxKind(137);
+    pub const WITH_KW: SyntaxKind = SyntaxKind(138);
     /// 'yield'
-    pub const YIELD_KW: SyntaxKind = SyntaxKind(138);
+    pub const YIELD_KW: SyntaxKind = SyntaxKind(139);
     /// '_'
-    pub const UNDERSCORE: SyntaxKind = SyntaxKind(139);
+    pub const UNDERSCORE: SyntaxKind = SyntaxKind(140);
 }
 
 /// The number of token kinds; node kinds follow.
-pub(crate) const TOKEN_COUNT: u16 = 140;
+pub(crate) const TOKEN_COUNT: u16 = 141;
 
 /// Each token kind's name, as in the grammar.
-pub(crate) const TOKEN_NAMES: [&str; 140] = [
+pub(crate) const TOKEN_NAMES: [&str; 141] = [
     "EOF",
     "ERROR",
     "WHITESPACE",
@@ -361,6 +363,7 @@ pub(crate) const TOKEN_NAMES: [&str; 140] = [
     "GT_EQ",
     "DOT_DOT",
     "DOT_DOT_EQ",
+    "DOT_DOT_DOT",
     "COLON_COLON",
     "MINUS_GT",
     "EQ_GT",
@@ -432,7 +435,7 @@ pub(crate) const TOKEN_NAMES: [&str; 140] = [
 ];
 
 /// Each token kind's fixed text (punctuation, keywords, `_`), or "".
-pub(crate) const TOKEN_TEXT: [&str; 140] = [
+pub(crate) const TOKEN_TEXT: [&str; 141] = [
     "",
     "",
     "",
@@ -505,6 +508,7 @@ pub(crate) const TOKEN_TEXT: [&str; 140] = [
     ">=",
     "..",
     "..=",
+    "...",
     "::",
     "->",
     "=>",
@@ -682,6 +686,7 @@ pub(crate) const COMPOUNDS: &[(&str, SyntaxKind)] = &[
     ("-%=", SyntaxKind::MINUS_PERCENT_EQ),
     ("*%=", SyntaxKind::STAR_PERCENT_EQ),
     ("..=", SyntaxKind::DOT_DOT_EQ),
+    ("...", SyntaxKind::DOT_DOT_DOT),
     ("&&", SyntaxKind::AMP_AMP),
     ("||", SyntaxKind::PIPE_PIPE),
     ("<<", SyntaxKind::LT_LT),
@@ -765,6 +770,7 @@ macro_rules! T {
     [">="] => { $crate::SyntaxKind::GT_EQ };
     [".."] => { $crate::SyntaxKind::DOT_DOT };
     ["..="] => { $crate::SyntaxKind::DOT_DOT_EQ };
+    ["..."] => { $crate::SyntaxKind::DOT_DOT_DOT };
     ["::"] => { $crate::SyntaxKind::COLON_COLON };
     ["->"] => { $crate::SyntaxKind::MINUS_GT };
     ["=>"] => { $crate::SyntaxKind::EQ_GT };

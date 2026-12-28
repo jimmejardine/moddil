@@ -300,10 +300,14 @@ fn param_list(p: &mut Parser, open: K, close: K) {
 }
 
 fn at_param(p: &mut Parser) -> bool {
-    at_outer_attr(p) || p.at(T![self]) || p.at(T!["*"]) || super::patterns::at_pattern(p)
+    at_outer_attr(p)
+        || p.at(T![self])
+        || p.at(T!["*"])
+        || p.at(T!["..."])
+        || super::patterns::at_pattern(p)
 }
 
-/// `param_entry ::= outer_attr* ( self_param | '*' | param )`
+/// `param_entry ::= outer_attr* ( self_param | '*' | '...' | param )`
 fn param_entry(p: &mut Parser) {
     let m = p.start();
     outer_attrs(p);
@@ -326,6 +330,8 @@ fn param_entry(p: &mut Parser) {
         m.complete(p, K::SELF_PARAM);
     } else if p.eat(T!["*"]) {
         m.complete(p, K::NAMED_ONLY_MARKER);
+    } else if p.eat(T!["..."]) {
+        m.complete(p, K::VARIADIC_MARKER);
     } else {
         // param ::= pattern_no_alt ( ':' type )? ( '=' expr )?
         pattern_no_alt(p);

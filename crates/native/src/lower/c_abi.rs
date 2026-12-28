@@ -85,6 +85,38 @@ impl<M: Target> Compiler<'_, M> {
             .ok_or_else(|| format!("C code on {}", self.spec.name()))
     }
 
+    /// How the target's C passes a variadic function's further arguments.
+    pub(super) fn c_varargs(&self) -> Result<c_abi::VarArgs, String> {
+        self.spec
+            .c_varargs()
+            .ok_or_else(|| format!("C code on {}", self.spec.name()))
+    }
+
+    /// The thunk a call of variadic C function `f`, imported as `id`, goes through where the
+    /// call must set `al` (System V x86-64, `moddil_ffi::variadic`): made the first time.
+    pub(super) fn variadic_thunk(&mut self, f: u32, id: FuncId) -> Result<FuncId, String> {
+        if let Some(&thunk) = self.va_thunks.get(&f) {
+            return Ok(thunk);
+        }
+        let name = format!("moddil_va_{}", self.items.fns[f as usize].name);
+        let sig = Signature::new(self.module.isa().default_call_conv());
+        let thunk = self
+            .module
+            .declare_function(&name, Linkage::Local, &sig)
+            .map_err(|e| format!("Cranelift: {e:?}"))?;
+        let reloc = cranelift_module::ModuleReloc {
+            offset: moddil_ffi::variadic::SYSV_THUNK_GOT,
+            kind: cranelift_codegen::binemit::Reloc::X86GOTPCRel4,
+            name: cranelift_module::ModuleRelocTarget::user(0, id.as_u32()),
+            addend: -4,
+        };
+        self.module
+            .define_function_bytes(thunk, 16, &moddil_ffi::variadic::SYSV_THUNK, &[reloc])
+            .map_err(|e| format!("Cranelift: {e:?}"))?;
+        self.va_thunks.insert(f, thunk);
+        Ok(thunk)
+    }
+
     /// C function `f` (`ffi.extern.1`), imported by its symbol with the platform's C signature
     /// (8- and 16-bit integers as 32, structs as [`moddil_ffi::abi`] says), the first time it is
     /// called.

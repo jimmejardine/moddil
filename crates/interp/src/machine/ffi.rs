@@ -73,9 +73,32 @@ impl Machine<'_> {
         let sig = &items.fns[f as usize];
         let addr = moddil_ffi::lookup(&sig.name)
             .ok_or_else(|| format!("no C library this run has loaded defines `{}`", sig.name))?;
-        let params: Vec<Ty> = sig.params.iter().map(|p| p.ty.clone()).collect();
+        let mut params: Vec<Ty> = sig.params.iter().map(|p| p.ty.clone()).collect();
         let ret = sig.ret.clone();
-        self.c_call_at(addr, &params, &ret, values)
+        if !sig.variadic {
+            return self.c_call_at(addr, &params, &ret, values, None);
+        }
+        // The arguments after its parameters (`ffi.variadic.1`), of the types their values
+        // have: a pointer to a Moddil value crosses as a `void *` does.
+        let fixed = params.len();
+        for v in values.iter().skip(fixed) {
+            params.push(match v {
+                Value::Int(_) => Ty::Int,
+                Value::Bool(_) => Ty::Bool,
+                Value::Num(n, _) => Ty::Num(*n),
+                Value::Foreign(_) => Ty::Ptr(false, Ty::Unit.into()),
+                Value::Ref(_, mutable) => Ty::Ptr(*mutable, Ty::Unit.into()),
+                Value::FnPtr(f) => {
+                    let sig = &items.fns[*f as usize];
+                    Ty::FnPtr(
+                        sig.params.iter().map(|p| p.ty.clone()).collect(),
+                        sig.ret.clone().into(),
+                    )
+                }
+                _ => return Err("an argument of a variadic C function".to_string().into()),
+            });
+        }
+        self.c_call_at(addr, &params, &ret, values, Some(fixed))
     }
 
     /// The value of `Rvalue::FnPtr(f)` (`type.fnptr.1`): a C function's address, or the
@@ -89,13 +112,15 @@ impl Machine<'_> {
         }
     }
 
-    /// Calls the C function at `addr`, taking `params` and giving `ret`, with `values`.
+    /// Calls the C function at `addr`, taking `params` and giving `ret`, with `values`: a
+    /// variadic one's own parameters are the first `fixed`.
     pub(super) fn c_call_at(
         &mut self,
         addr: *const u8,
         params: &[Ty],
         ret: &Ty,
         values: &[Value],
+        fixed: Option<usize>,
     ) -> Result<Value, CallStop> {
         let items = self.dispatch.items();
         let mut marshalled = Vec::new();
@@ -145,7 +170,10 @@ impl Machine<'_> {
         // called with the signature it gives; pointer arguments point into `marshalled` and
         // `structs`, alive across the call.
         let out = moddil_ffi::with_callbacks(&mut handler, || unsafe {
-            moddil_ffi::call(&hold, addr, &types, &rt, &words)
+            match fixed {
+                Some(n) => moddil_ffi::call_variadic(&hold, addr, n, &types, &rt, &words),
+                None => moddil_ffi::call(&hold, addr, &types, &rt, &words),
+            }
         })?;
         drop(structs);
         for m in marshalled {

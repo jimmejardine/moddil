@@ -36,6 +36,8 @@ int main(void) {
     if (moddil_gcd(6, 4) != 2 || moddil_trapped()) return 15;
     size_t n = 10;
     if (moddil_back(n, 4) != -6) return 16;
+    /* Moddil calls a variadic C function. */
+    if (moddil_total(2.0, 1.0, 0.5f, 4.0) != 11.0) return 17;
     puts("C called Moddil: every result is right");
     return 0;
 }
