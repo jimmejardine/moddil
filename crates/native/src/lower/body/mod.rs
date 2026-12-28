@@ -480,7 +480,8 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         }
         let first = self.block(0)?;
         self.b.ins().jump(first, &[]);
-        for (i, bb) in self.body.blocks.iter().enumerate() {
+        for i in self.laid_out() {
+            let bb = &self.body.blocks[i];
             let Some(block) = self.blocks[i] else {
                 continue;
             };
@@ -722,6 +723,39 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 self.b.ins().iconst(ptr, 0)
             }
         })
+    }
+
+    /// The body's blocks in the order their code is laid out: as they are in the body, but
+    /// the blocks of a call put in place after the block that goes to the call, where the
+    /// call was, and not at the body's end, where a pass put them.
+    fn laid_out(&self) -> Vec<usize> {
+        let body = self.body;
+        let n = body.blocks.len();
+        let mut order = Vec::with_capacity(n);
+        let mut done = vec![false; n];
+        let mut todo: Vec<usize> = (0..n).rev().filter(|&b| self.put_in[b].is_none()).collect();
+        while let Some(b) = todo.pop() {
+            if std::mem::replace(&mut done[b], true) {
+                continue;
+            }
+            order.push(b);
+            // The call this block goes to, if it is where one begins.
+            if let Terminator::Goto(to) = &body.blocks[b].terminator
+                && let Some(k) = self.put_in[to.index()]
+                && body.inlined[k as usize].entry() == to.index()
+            {
+                todo.extend(
+                    body.inlined[k as usize]
+                        .blocks
+                        .clone()
+                        .rev()
+                        .map(|b| b as usize),
+                );
+            }
+        }
+        // (A call's blocks nothing goes to are not reached, and have no code.)
+        order.extend((0..n).filter(|&b| !done[b]));
+        order
     }
 
     /// Hands the value at `addr` to the run's observer, for `site`.
