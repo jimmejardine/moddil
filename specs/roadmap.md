@@ -482,19 +482,29 @@ errors that name the argument.
 
 **P130. Checks a condition proves, what is left** (`crates/mir`; M;
 [`performance.md`: Checks and their elision](performance.md#checks-and-their-elision)). A pass
-on instance MIR removes the checks a function's own conditions prove: an index or a part of a
-slice or an array under a comparison with its length, a divisor shown not zero, a counter's
-step. Left:
-- small bodies of the prelude put into their callers, which is what the rest waits on: an
-  index into a `Vec` (the check is in `Vec`'s `index`), `len` of a `Vec`, and the `to` a loop
-  over bytes calls ("a hash over bytes" kept its cost);
-- a slice's iterator: nothing tells `Iter::next` its position is not negative;
-- a refinement's range (`u8 where self <= 100`) as a fact, and the number types other than
-  `int`;
-- `moddil perf checks`, which lists the checks left in a function and why;
-- the pass's own time (about 3 ms of "sorting ints"' 20): the facts' graph kept between
-  queries, and the blocks visited in reverse postorder;
-- the suite run with `MODDIL_VERIFY_ELIDED` as a step of CI.
+on instance MIR removes the checks a function's own conditions prove, small tracked bodies of
+the prelude are put into their callers first (a `Vec`'s index and `len`, a slice's iterator),
+`moddil perf checks` lists the checks left and why, and `ci.py verify` runs the suite with the
+proven checks kept. Left:
+- a refinement's range (`u8 where self <= 100`) as a fact. A decision first: MIR holds a
+  refined value as its base and puts it in its place before `refine.base.2`'s check, so a
+  place of the type is not known to satisfy its predicate, and assuming so would prove the
+  refinement's own check. MIR needs a mark where a value is validated (a conversion after the
+  check, the unvalidated value in a place of the base), and a type for `self` in the
+  predicate's body;
+- the number types other than `int`: each type's bounds at the pass's uses of the least and
+  greatest `int`, a `u64` constant above `int`'s greatest, and conversions as known calls;
+- a `Vec`'s length after a write to an element or a call given the `Vec` by `&mut` alone
+  (`while i < v.len() { v[i] = …; i += 1 }` keeps the step's overflow check);
+- a user's function put into its caller (a debugger then needs inlining records), and a
+  callee that can fail, loops or has cleanup; `to` folded in MIR (the back end lowers it in
+  place, and "a hash over bytes" kept its cost);
+- `perf checks` for a library's function no test reaches and for closures, and in the
+  language server; `moddil explain` adds 1 to a line that is 1-based already;
+- the pass's time, not profiled (about 2.7 ms of "sorting ints"' 19), and the inliner's
+  (0.6 ms); "matching enums and options" was about 2% slower with inlining in a run side by
+  side, the cause not found;
+- `CLAUDE.md`'s steps before a commit do not name `verify`.
 
 **P131. Tests that cannot have changed are not run** (`crates/moddil`, `crates/sema`; L; after
 P104; [`testing.md`: Test impact and caching](testing.md#test-impact-and-caching),
