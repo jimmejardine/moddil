@@ -6,7 +6,7 @@
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode};
 
-use crate::Ty;
+use crate::{LenOpKind, Ty};
 
 /// A name in a const expression, or a call, by its range in its file.
 #[derive(Clone, Copy)]
@@ -67,7 +67,7 @@ pub(crate) fn fold(e: &ast::Expr, names: &mut Names<'_>) -> Result<i64, String> 
                 K::STAR => a.checked_mul(b),
                 K::SLASH => a.checked_div(b),
                 K::PERCENT => a.checked_rem(b),
-                K::LT_LT => u32::try_from(b).ok().and_then(|b| a.checked_shl(b)),
+                K::LT_LT => LenOpKind::Shl.apply(a, b),
                 K::GT_GT => u32::try_from(b).ok().and_then(|b| a.checked_shr(b)),
                 K::AMP => Some(a & b),
                 K::PIPE => Some(a | b),
@@ -112,7 +112,8 @@ pub(crate) type Params<'a> = dyn Fn(&str) -> Option<Ty> + 'a;
 
 /// The length const expression `e` gives, where it may name const parameters
 /// (`generic.const.3`): a [`Ty::Len`] if it names none, else a normal form of `+`, `-` and an
-/// integer times them ([`Ty::len_sum`]). Other operations on a parameter are the error.
+/// integer times them ([`Ty::len_sum`]), with the other operations on a parameter kept as
+/// they are written ([`Ty::len_op`]).
 pub(crate) fn fold_len(
     e: &ast::Expr,
     names: &mut Names<'_>,
@@ -153,12 +154,25 @@ pub(crate) fn fold_len(
                 (_, Ty::Len(_), Ty::Len(_)) => fold(e, names).map(Ty::Len),
                 (K::PLUS, ..) => sum(vec![(a, 1), (b, 1)]),
                 (K::MINUS, ..) => sum(vec![(a, 1), (b, -1)]),
-                (K::STAR, Ty::Len(k), _) => sum(vec![(b.clone(), *k)]),
-                (K::STAR, _, Ty::Len(k)) => sum(vec![(a.clone(), *k)]),
-                _ => Err(
-                    "only `+`, `-` and an integer times one apply to a const parameter in a type"
-                        .to_string(),
-                ),
+                _ => {
+                    let op = match op {
+                        K::STAR => LenOpKind::Mul,
+                        K::SLASH => LenOpKind::Div,
+                        K::PERCENT => LenOpKind::Rem,
+                        K::LT_LT => LenOpKind::Shl,
+                        K::GT_GT => LenOpKind::Shr,
+                        K::AMP => LenOpKind::And,
+                        K::PIPE => LenOpKind::Or,
+                        K::CARET => LenOpKind::Xor,
+                        _ => {
+                            return Err("only `+ - * / % << >> & | ^` fold in a type".to_string());
+                        }
+                    };
+                    match Ty::len_op(op, a, b) {
+                        Ty::Error => Err(overflow()),
+                        t => Ok(t),
+                    }
+                }
             }
         }
         _ => fold(e, names).map(Ty::Len),

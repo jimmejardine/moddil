@@ -41,6 +41,11 @@ pub enum Ty {
     /// `2 * N`, in a normal form compared by structure. Make one with [`Ty::len_sum`], which
     /// gives a [`Ty::Len`] once no parameter is left.
     LenSum(LenSum),
+    /// A length that is another operation on const parameters (`generic.const.3`): `N * M`,
+    /// `N / 2`, `N << 1`. It is kept as it is written, and is the same length as another only
+    /// when that is the same operation on the same lengths. Make one with [`Ty::len_op`], which
+    /// gives a [`Ty::Len`] once no parameter is left.
+    LenOp(Arc<LenOp>),
     /// The argument of a const parameter of a type other than `int` (`generic.const.5`): a
     /// `bool`, a `char`, a string or an enum's variant, compared by value.
     Value(Arc<ConstValue>),
@@ -216,6 +221,83 @@ pub struct LenSum {
     pub terms: Arc<[(Ty, i64)]>,
 }
 
+/// An operation on lengths that a [`LenSum`] cannot hold: its operands are lengths, one of them
+/// at least with a const parameter or a length being inferred in it.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct LenOp {
+    /// The operation.
+    pub op: LenOpKind,
+    /// Its left side.
+    pub a: Ty,
+    /// Its right side.
+    pub b: Ty,
+}
+
+/// What a [`LenOp`] does.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum LenOpKind {
+    /// `*`
+    Mul,
+    /// `/`
+    Div,
+    /// `%`
+    Rem,
+    /// `<<`
+    Shl,
+    /// `>>`
+    Shr,
+    /// `&`
+    And,
+    /// `|`
+    Or,
+    /// `^`
+    Xor,
+}
+
+impl LenOpKind {
+    /// The operator as written.
+    pub fn text(self) -> &'static str {
+        match self {
+            LenOpKind::Mul => "*",
+            LenOpKind::Div => "/",
+            LenOpKind::Rem => "%",
+            LenOpKind::Shl => "<<",
+            LenOpKind::Shr => ">>",
+            LenOpKind::And => "&",
+            LenOpKind::Or => "|",
+            LenOpKind::Xor => "^",
+        }
+    }
+
+    /// The operation on two known lengths: `None` if it overflows, divides by zero or shifts
+    /// by a count that is not one.
+    pub fn apply(self, a: i64, b: i64) -> Option<i64> {
+        match self {
+            LenOpKind::Mul => a.checked_mul(b),
+            LenOpKind::Div => a.checked_div(b),
+            LenOpKind::Rem => a.checked_rem(b),
+            // A shift that loses bits overflows.
+            LenOpKind::Shl => u32::try_from(b)
+                .ok()
+                .and_then(|b| a.checked_shl(b).filter(|v| v >> b == a)),
+            LenOpKind::Shr => u32::try_from(b).ok().and_then(|b| a.checked_shr(b)),
+            LenOpKind::And => Some(a & b),
+            LenOpKind::Or => Some(a | b),
+            LenOpKind::Xor => Some(a ^ b),
+        }
+    }
+}
+
+/// An operation as written: `N * M`, `(N + 1) / 2`.
+fn len_op_text(o: &LenOp) -> String {
+    let side = |t: &Ty| match t {
+        Ty::LenSum(s) => format!("({})", len_sum_text(s)),
+        Ty::LenOp(o) => format!("({})", len_op_text(o)),
+        t => format!("{t:?}"),
+    };
+    format!("{} {} {}", side(&o.a), o.op.text(), side(&o.b))
+}
+
 /// A sum as written: `N + 1`, `2 * S - T`.
 fn len_sum_text(s: &LenSum) -> String {
     let mut out = String::new();
@@ -227,9 +309,16 @@ fn len_sum_text(s: &LenSum) -> String {
         } else {
             out.push_str(if *c < 0 { " - " } else { " + " });
         }
+        let atom = match t {
+            Ty::LenOp(o) if c.unsigned_abs() == 1 && s.terms.len() == 1 && s.k == 0 => {
+                len_op_text(o)
+            }
+            Ty::LenOp(o) => format!("({})", len_op_text(o)),
+            t => format!("{t:?}"),
+        };
         match c.unsigned_abs() {
-            1 => out.push_str(&format!("{t:?}")),
-            n => out.push_str(&format!("{n} * {t:?}")),
+            1 => out.push_str(&atom),
+            n => out.push_str(&format!("{n} * {atom}")),
         }
     }
     match s.k {
@@ -240,12 +329,13 @@ fn len_sum_text(s: &LenSum) -> String {
     out
 }
 
-/// Where a term's atom sorts in a [`LenSum`]: parameters by index, then variables by number.
-fn len_atom_key(t: &Ty) -> (u8, u32) {
+/// Where a term's atom sorts in a [`LenSum`]: parameters by index, then variables by number,
+/// then the other operations by how they are written.
+fn len_atom_key(t: &Ty) -> (u8, u32, String) {
     match t {
-        Ty::Param(i, _) => (0, *i),
-        Ty::Infer(v) => (1, *v),
-        _ => (2, 0),
+        Ty::Param(i, _) => (0, *i, String::new()),
+        Ty::Infer(v) => (1, *v, String::new()),
+        t => (2, 0, format!("{t:?}")),
     }
 }
 
@@ -656,6 +746,7 @@ impl Ty {
             Ty::Quantity(b, u) => b.any(f) || unit_any(u, f),
             Ty::Units(u) => unit_any(u, f),
             Ty::LenSum(s) => s.terms.iter().any(|(t, _)| t.any(f)),
+            Ty::LenOp(o) => o.a.any(f) || o.b.any(f),
             _ => false,
         }
     }
@@ -705,6 +796,8 @@ impl Ty {
                 let terms: Vec<(Ty, i64)> = s.terms.iter().map(|(t, c)| (f(t), *c)).collect();
                 Ty::len_sum(s.k, terms)
             }
+            // Worked out once both sides are known.
+            Ty::LenOp(o) => Ty::len_op(o.op, f(&o.a), f(&o.b)),
             t => t.clone(),
         }
     }
@@ -718,10 +811,7 @@ impl Ty {
         let mut k = Some(k);
         let mut out: Vec<(Ty, i64)> = Vec::new();
         let add = |out: &mut Vec<(Ty, i64)>, t: Ty, c: i64| -> bool {
-            match out
-                .iter_mut()
-                .find(|(a, _)| len_atom_key(a) == len_atom_key(&t))
-            {
+            match out.iter_mut().find(|(a, _)| *a == t) {
                 Some((_, d)) => match d.checked_add(c) {
                     Some(n) => {
                         *d = n;
@@ -749,7 +839,7 @@ impl Ty {
                         }
                     }
                 }
-                t @ (Ty::Param(..) | Ty::Infer(_)) => {
+                t @ (Ty::Param(..) | Ty::Infer(_) | Ty::LenOp(_)) => {
                     if !add(&mut out, t, c) {
                         return Ty::Error;
                     }
@@ -761,7 +851,7 @@ impl Ty {
             return Ty::Error;
         };
         out.retain(|(_, c)| *c != 0);
-        out.sort_by_key(|(t, _)| len_atom_key(t));
+        out.sort_by_cached_key(|(t, _)| len_atom_key(t));
         match out.as_slice() {
             [] => Ty::Len(k),
             [(t, 1)] if k == 0 => t.clone(),
@@ -769,6 +859,41 @@ impl Ty {
                 k,
                 terms: out.into(),
             }),
+        }
+    }
+
+    /// The length `a op b` (`generic.const.3`): a [`Ty::Len`] if both are known, a sum for a
+    /// known length times another, else a [`Ty::LenOp`], with the sides of an operation whose
+    /// order does not matter in one order. [`Ty::Error`] if a side is not a length, or the
+    /// operation on known lengths has no value.
+    pub fn len_op(op: LenOpKind, a: Ty, b: Ty) -> Ty {
+        let is_len = |t: &Ty| {
+            matches!(
+                t,
+                Ty::Len(_) | Ty::Param(..) | Ty::Infer(_) | Ty::LenSum(_) | Ty::LenOp(_)
+            )
+        };
+        if !is_len(&a) || !is_len(&b) {
+            return Ty::Error;
+        }
+        match (op, &a, &b) {
+            (_, Ty::Len(x), Ty::Len(y)) => op.apply(*x, *y).map_or(Ty::Error, Ty::Len),
+            (LenOpKind::Mul, Ty::Len(k), t) | (LenOpKind::Mul, t, Ty::Len(k)) => {
+                Ty::len_sum(0, [(t.clone(), *k)])
+            }
+            (LenOpKind::Div | LenOpKind::Rem, _, Ty::Len(0)) => Ty::Error,
+            _ => {
+                let commutes = matches!(
+                    op,
+                    LenOpKind::Mul | LenOpKind::And | LenOpKind::Or | LenOpKind::Xor
+                );
+                let (a, b) = if commutes && len_atom_key(&b) < len_atom_key(&a) {
+                    (b, a)
+                } else {
+                    (a, b)
+                };
+                Ty::LenOp(Arc::new(LenOp { op, a, b }))
+            }
         }
     }
 
@@ -1011,6 +1136,7 @@ impl fmt::Debug for Ty {
             // An array's length is written without braces: `[int; N + 1]`.
             Ty::Array(t, n) => match &**n {
                 Ty::LenSum(s) => write!(f, "[{t:?}; {}]", len_sum_text(s)),
+                Ty::LenOp(o) => write!(f, "[{t:?}; {}]", len_op_text(o)),
                 n => write!(f, "[{t:?}; {n:?}]"),
             },
             Ty::Slice(t) => write!(f, "[{t:?}]"),
@@ -1018,6 +1144,7 @@ impl fmt::Debug for Ty {
             Ty::Len(n) => write!(f, "{n}"),
             Ty::Value(v) => write!(f, "{v}"),
             Ty::LenSum(s) => write!(f, "{{{}}}", len_sum_text(s)),
+            Ty::LenOp(o) => write!(f, "{{{}}}", len_op_text(o)),
             Ty::Ref(true, t) => write!(f, "&mut {t:?}"),
             Ty::Ref(false, t) => write!(f, "&{t:?}"),
             Ty::Ptr(true, t) => write!(f, "*mut {t:?}"),

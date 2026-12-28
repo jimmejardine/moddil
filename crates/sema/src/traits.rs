@@ -494,8 +494,8 @@ impl<'a> Solver<'a> {
                 self.unify(&Ty::Infer(*x), &b) && self.unify_units(&u, &UnitTy::one())
             }
             (Ty::Infer(x), t) | (t, Ty::Infer(x)) => self.table.bind(*x, t.clone()),
-            // Lengths that are sums on const parameters (`generic.const.3`).
-            (Ty::LenSum(_), _) | (_, Ty::LenSum(_)) => {
+            // Lengths that are arithmetic on const parameters (`generic.const.3`).
+            (Ty::LenSum(_) | Ty::LenOp(_), _) | (_, Ty::LenSum(_) | Ty::LenOp(_)) => {
                 let (a, b) = (a.clone(), b.clone());
                 self.unify_lens(&a, &b)
             }
@@ -1200,6 +1200,7 @@ impl<'a> Solver<'a> {
             | Ty::Units(_)
             | Ty::Len(_)
             | Ty::LenSum(_)
+            | Ty::LenOp(_)
             | Ty::Value(_) => false,
             Ty::Array(t, _) | Ty::Slice(t) | Ty::Quantity(t, _) => {
                 self.needs_drop_inner(t, depth + 1)

@@ -54,8 +54,8 @@ pub use check::{
 };
 pub use collect::{item_tree, parse, typed_item_tree};
 pub use db::{
-    Database, Db, Evaluator, FileId, Item, LengthRequest, ModInfo, Owner, Program, ProgramFile,
-    SourceFile, TagAnswer, TagRequest,
+    Database, Db, Evaluated, Evaluator, FileId, Item, LengthRequest, Lengths, ModInfo, Owner,
+    Program, ProgramFile, SourceFile, TagAnswer, TagRequest,
 };
 pub use diag::{CODES, Code, Diagnostic, Severity};
 pub use explain::{Explained, explain};
@@ -70,8 +70,8 @@ pub use modules::{Member, PathError};
 pub use settings::{Checks, Setting, Settings};
 pub use traits::{Adjust, Answer, Lit, Pick, Solver, Source, Table, elaborate};
 pub use ty::{
-    AdtValue, AnonTy, AssocTy, ClosureKind, ClosureTy, ConstValue, LenSum, Num, OpaqueTy, TraitRef,
-    Ty,
+    AdtValue, AnonTy, AssocTy, ClosureKind, ClosureTy, ConstValue, LenOp, LenOpKind, LenSum, Num,
+    OpaqueTy, TraitRef, Ty,
 };
 
 /// The prelude's source (`reference/2027/prelude/`), followed by the `core` mod's.

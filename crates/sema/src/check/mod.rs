@@ -1565,6 +1565,7 @@ impl Checker<'_> {
             self.out.diagnostics.push(d);
         }
         self.out.resolve_all(&mut self.solver);
+        self.check_lengths();
         self.finish_unit_convs();
         self.check_literals();
         self.check_type_bounds();
@@ -1592,6 +1593,71 @@ impl Checker<'_> {
     /// The types of the body's expressions and patterns meet the bounds of the structs and
     /// enums they name (E0402, `generic.bound.2`): each such type reported once, where it is
     /// first.
+    /// Each call gives lengths for which the function's types have one, and each type here has
+    /// its fields' (E0201, `generic.const.3`): a length that is arithmetic on const parameters
+    /// is worked out for each instance, and may overflow, divide by zero or be negative.
+    fn check_lengths(&mut self) {
+        if self
+            .out
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == crate::Severity::Error)
+        {
+            return;
+        }
+        const WHY: &str = "it overflows `int`, divides by zero or is negative";
+        let mut found: Vec<(TextRange, String)> = Vec::new();
+        let mut calls: Vec<(&ExprId, &Callee)> = self.out.calls.iter().collect();
+        calls.sort_by_key(|(e, _)| index(**e));
+        for (e, callee) in calls {
+            let (Callee::Fn { func, args } | Callee::Trait { func, args }) = callee;
+            if args.iter().any(Ty::has_error) {
+                continue;
+            }
+            let sig = &self.items.fns[*func as usize];
+            let written = sig.params.iter().map(|p| &p.ty).chain([&sig.ret]);
+            if let Some(t) = written
+                .into_iter()
+                .find(|t| !t.has_error() && self.items.no_length(&t.subst(args)))
+            {
+                found.push((
+                    self.body.exprs[*e].range,
+                    format!(
+                        "with the lengths this call gives `{}`, `{t}` has no length: {WHY}",
+                        sig.name
+                    ),
+                ));
+            }
+        }
+        if found.is_empty() {
+            let mut seen: Vec<&Ty> = Vec::new();
+            let types = self
+                .out
+                .expr_types
+                .iter()
+                .zip(self.body.exprs.iter().map(|(_, e)| e.range))
+                .chain(
+                    self.out
+                        .pat_types
+                        .iter()
+                        .zip(self.body.pats.iter().map(|(_, p)| p.range)),
+                );
+            for (t, range) in types {
+                if seen.contains(&t) || !t.any(&|x| matches!(x, Ty::Adt(..) | Ty::Array(..))) {
+                    continue;
+                }
+                seen.push(t);
+                if self.items.no_length_within(t) {
+                    found.push((range, format!("`{t}` has a length that has none: {WHY}")));
+                    break;
+                }
+            }
+        }
+        for (range, message) in found {
+            self.report(Code::E0201, range, message);
+        }
+    }
+
     fn check_type_bounds(&mut self) {
         if self.items.adts.iter().all(|a| a.generics.preds.is_empty()) {
             return;

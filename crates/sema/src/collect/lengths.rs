@@ -3,8 +3,11 @@
 //! collected, before any body is checked, so the calls are evaluated before that: found in the
 //! files' syntax, and run by the [`Evaluator`](crate::Evaluator), each as a const item's
 //! initialiser at the end of its file.
+//!
+//! A const item of another type whose initialiser is code (`const MADE: Point = made();`) is run
+//! too, as it is, if a const argument may name it (`generic.const.5`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode};
@@ -13,26 +16,37 @@ use crate::db::{Db, LengthRequest, Program};
 
 use super::parse;
 
-/// The value of each call in a length of `program`'s files, by its file and range, or why it
-/// has none: empty if nothing evaluates calls.
+/// What was evaluated before `program` is collected.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Evaluations {
+    /// The value of each call in a length, by its file and range, or why it has none.
+    pub calls: BTreeMap<(u32, u32, u32), Result<i64, String>>,
+    /// The value of each const item that was run, by its file and name, or why it has none.
+    pub items: BTreeMap<(u32, String), Result<crate::Evaluated, String>>,
+}
+
+/// The value of each call in a length of `program`'s files, and of each const item a const
+/// argument may name whose initialiser is code: empty if nothing evaluates them.
 #[salsa::tracked(returns(ref))]
-pub(crate) fn length_calls(
-    db: &dyn Db,
-    program: Program,
-) -> BTreeMap<(u32, u32, u32), Result<i64, String>> {
+pub(crate) fn length_calls(db: &dyn Db, program: Program) -> Evaluations {
     let Some(evaluator) = db.evaluator() else {
-        return BTreeMap::new();
+        return Evaluations::default();
     };
     let files = program.files(db);
     let mut found = Vec::new();
-    for (f, file) in files.iter().enumerate() {
-        for c in calls(&parse(db, file.source).syntax()) {
+    let roots: Vec<SyntaxNode> = files
+        .iter()
+        .map(|file| parse(db, file.source).syntax())
+        .collect();
+    for (f, root) in roots.iter().enumerate() {
+        for c in calls(root) {
             let r = c.text_range();
             found.push((f as u32, r.start, r.end));
         }
     }
-    if found.is_empty() {
-        return BTreeMap::new();
+    let items = run_items(&roots);
+    if found.is_empty() && items.is_empty() {
+        return Evaluations::default();
     }
     let request = LengthRequest {
         files: files
@@ -48,12 +62,87 @@ pub(crate) fn length_calls(
             .collect(),
         mods: program.mods(db).clone(),
         calls: found.clone(),
+        items: items.clone(),
     };
-    found.into_iter().zip(evaluator.lengths(&request)).collect()
+    let answer = evaluator.lengths(&request);
+    Evaluations {
+        calls: found.into_iter().zip(answer.calls).collect(),
+        items: items.into_iter().zip(answer.items).collect(),
+    }
+}
+
+/// The free const items of the files `roots` to run for their values: those of a type other
+/// than `int` whose initialiser has a call, an `if` or a `match`, and whose name is written in
+/// a const or type argument, or in the initialiser of a const item that is.
+fn run_items(roots: &[SyntaxNode]) -> Vec<(u32, String)> {
+    let idents = |node: &SyntaxNode, into: &mut BTreeSet<String>| {
+        for s in node.descendants_of(|k| k == K::PATH_SEGMENT) {
+            if let Some(t) = s.token(K::IDENT) {
+                into.insert(t.text().to_string());
+            }
+        }
+    };
+    // Each candidate: its file, name, initialiser, and whether that is code.
+    let mut consts = Vec::new();
+    let mut named = BTreeSet::new();
+    for (f, root) in roots.iter().enumerate() {
+        for args in root.descendants_of(|k| k == K::GENERIC_ARGS) {
+            idents(&args, &mut named);
+        }
+        for node in root.descendants_of(|k| k == K::CONST_ITEM) {
+            let free = node
+                .ancestors()
+                .skip(1)
+                .all(|a| !matches!(a.kind(), K::IMPL_ITEM | K::TRAIT_ITEM));
+            let int = node
+                .children()
+                .find_map(ast::Type::cast)
+                .is_none_or(|t| t.syntax().text() == "int");
+            let Some(init) = node.children().find_map(ast::Expr::cast) else {
+                continue;
+            };
+            let name = super::name_of(&node).0;
+            if !free || int || name.is_empty() {
+                continue;
+            }
+            let init = init.syntax().clone();
+            let is_code = |k| {
+                matches!(
+                    k,
+                    K::CALL_EXPR | K::METHOD_CALL_EXPR | K::IF_EXPR | K::MATCH_EXPR
+                )
+            };
+            let code = is_code(init.kind()) || !init.descendants_of(is_code).is_empty();
+            consts.push((f as u32, name, init, code));
+        }
+    }
+    if !consts.iter().any(|c| c.3) {
+        return Vec::new();
+    }
+    // The names written in the initialisers of those named, until there are no more.
+    let mut followed = BTreeSet::new();
+    loop {
+        let mut more = BTreeSet::new();
+        for (f, name, init, _) in &consts {
+            if named.contains(name) && followed.insert((*f, name.clone())) {
+                idents(init, &mut more);
+            }
+        }
+        if more.is_subset(&named) {
+            break;
+        }
+        named.extend(more);
+    }
+    consts
+        .into_iter()
+        .filter(|(_, name, _, code)| *code && named.contains(name))
+        .map(|(f, name, ..)| (f, name))
+        .collect()
 }
 
 /// The calls in the lengths of the file `root`: the outermost ones of each array type's length,
-/// each `[x; n]`'s, each const argument's block, and each free `int` const item's initialiser.
+/// each `[x; n]`'s and each free `int` const item's initialiser, and every one of each const
+/// argument's block.
 fn calls(root: &SyntaxNode) -> Vec<SyntaxNode> {
     let mut out = Vec::new();
     let holds_length = |k| {
@@ -85,12 +174,16 @@ fn calls(root: &SyntaxNode) -> Vec<SyntaxNode> {
         };
         let Some(length) = length else { continue };
         let root = length.syntax().clone();
+        // A const argument's block may be a value (`{ Shape::Circle(size()) }`), whose call is
+        // a variant's or a struct's with the calls to run in it: there each call is one.
+        let nested = node.kind() == K::CONST_ARG;
         for n in root.descendants_of(|k| matches!(k, K::CALL_EXPR | K::METHOD_CALL_EXPR)) {
-            if !n
-                .ancestors()
-                .skip(1)
-                .take_while(|a| *a != root)
-                .any(|a| matches!(a.kind(), K::CALL_EXPR | K::METHOD_CALL_EXPR))
+            if (nested
+                || !n
+                    .ancestors()
+                    .skip(1)
+                    .take_while(|a| *a != root)
+                    .any(|a| matches!(a.kind(), K::CALL_EXPR | K::METHOD_CALL_EXPR)))
                 && !out.contains(&n)
             {
                 out.push(n);

@@ -1,0 +1,43 @@
+// covers: generic.const.3
+
+// A length in a function's body that has no value for the lengths a call gives.
+fn big<const N: int>(a: &[int; N]) -> int {
+    let x = [0; N << 62];
+    x.len()
+}
+
+fn most<const N: int>(a: &[int; N]) -> int {
+    let x = [0; N + 9223372036854775800];
+    x.len()
+}
+
+fn short<const N: int>(a: &[int; N]) -> int {
+    let x = [0; N - 3];
+    x.len()
+}
+
+// Found through the functions a function gives its lengths to.
+fn through<const N: int>(a: &[int; N]) -> int {
+    short(a)
+}
+
+struct Matrix<const R: int, const C: int> {
+    cells: [int; R * C],
+}
+
+// In a field of a struct too.
+fn count<const R: int, const C: int>() -> int {
+    let m: Option<Matrix<R, C>> = None;
+    R
+}
+
+fn calls() {
+    big(&[1]);
+    big(&[1, 2, 3, 4]);  //~ E0201
+    most(&[1, 2, 3, 4]);
+    most(&[1, 2, 3, 4, 5, 6, 7, 8]);  //~ E0201
+    through(&[1, 2, 3]);
+    through(&[1, 2]);  //~ E0201
+    count::<4, 4>();
+    count::<4611686018427387904, 4>();  //~ E0201
+}

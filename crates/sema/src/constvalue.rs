@@ -1,6 +1,7 @@
 //! The values of const arguments of types other than `int` (`generic.const.5`), folded from their
 //! syntax as an `int` const's are ([`crate::constfold`]): literals, struct literals, variants, and
-//! the const items that hold such values.
+//! the const items that hold such values. A const item whose initialiser is code was run before
+//! the program was collected ([`ran`]).
 
 use std::sync::Arc;
 
@@ -199,7 +200,10 @@ fn value_of(
                 Some(Named::Struct(a)) => (a, 0),
                 Some(Named::Const(_)) => {
                     return Err(
-                        "a call is evaluated only where its value is an `int`, for now".to_string(),
+                        "a call that gives such a value is written as a const item's \
+                                initialiser (`const P: Point = made();`), and the item named \
+                                here"
+                            .to_string(),
                     );
                 }
                 None => {
@@ -286,6 +290,41 @@ fn build(
         positional: variant.shape == Shape::Tuple,
         fields: out,
     })))
+}
+
+/// The value of type `ty` that running a const item's code gave, `ran` (`generic.const.5`).
+pub(crate) fn ran(tree: &ItemTree, ty: &Ty, ran: &crate::Evaluated) -> Result<ConstValue, String> {
+    use crate::Evaluated as E;
+    let not = || format!("its value is not a `{ty}`");
+    match (ty, ran) {
+        (Ty::Int, E::Int(n)) => Ok(ConstValue::Int(*n)),
+        (Ty::Bool, E::Bool(b)) => Ok(ConstValue::Bool(*b)),
+        (Ty::Char, E::Char(c)) => Ok(ConstValue::Char(*c)),
+        (Ty::Ref(false, t), E::Str(s)) if **t == Ty::Str => Ok(ConstValue::Str(s.as_str().into())),
+        (Ty::Adt(a, ..), E::Adt(v, fields)) => {
+            let def = &tree.adts[*a as usize];
+            let variant = def.variants.get(*v as usize).ok_or_else(not)?;
+            if variant.fields.len() != fields.len() {
+                return Err(not());
+            }
+            let mut out = Vec::new();
+            for (f, value) in variant.fields.iter().zip(fields) {
+                out.push((
+                    Arc::<str>::from(f.name.as_str()),
+                    self::ran(tree, &f.ty, value)?,
+                ));
+            }
+            Ok(ConstValue::Adt(Arc::new(AdtValue {
+                adt: *a,
+                name: def.name.as_str().into(),
+                variant: *v,
+                variant_name: def.is_enum.then(|| variant.name.as_str().into()),
+                positional: variant.shape == Shape::Tuple,
+                fields: out,
+            })))
+        }
+        _ => Err(not()),
+    }
 }
 
 /// What a path in a value names.

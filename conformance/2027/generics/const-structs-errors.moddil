@@ -22,7 +22,18 @@ const fn made() -> Point {
     Point { x: 1, y: 2 }
 }
 
-const MADE: Point = made();
+const fn trapped() -> Point {
+    let zero = 0;
+    Point { x: 1 / zero, y: 2 }
+}
+
+fn not_const() -> Point {
+    Point { x: 1, y: 2 }
+}
+
+// A const item whose code gives no value.
+const TRAPPED: Point = trapped();
+const NOT_CONST: Point = not_const();  //~ E1001
 const ASCII: Encoding = Encoding { bits: 7 };
 
 fn at<const P: Point>() -> int {
@@ -30,10 +41,13 @@ fn at<const P: Point>() -> int {
 }
 
 fn wrong() {
-    let a = at::<{ Point { x: 1 } }>();                                                    //~ E0201
-    let b = at::<{ Point { x: 1, y: 2, z: 3 } }>();                                        //~ E0201
-    let c = at::<{ Point { x: true, y: 2 } }>();                                           //~ E0201
-    let d = at::<MADE>();                                                                  //~ E0201
+    let a = at::<{ Point { x: 1 } }>();              //~ E0201
+    let b = at::<{ Point { x: 1, y: 2, z: 3 } }>();  //~ E0201
+    let c = at::<{ Point { x: true, y: 2 } }>();     //~ E0201
+    let d = at::<TRAPPED>();                         //~ E0201
+    // A call that gives a struct is a const item's initialiser, and the item named.
+    let i = at::<{ made() }>();                                                            //~ E0201
+    let j = at::<NOT_CONST>();                                                             //~ E0201
     let e = at::<ASCII>();                                                                 //~ E0201
     let f = at::<Shape::Circle>();                                                         //~ E0201
     let g = File::<{ Shape::Circle(1) }> { size: 1 };                                      //~ E0201

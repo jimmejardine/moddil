@@ -51,6 +51,10 @@ pub struct ItemTree {
     /// The value of each call in a length (`generic.const.4`), by its file and where it starts
     /// and ends there, evaluated before the program is collected, or why it has none.
     pub length_calls: std::collections::BTreeMap<(u32, u32, u32), Result<i64, String>>,
+    /// The value of each free const item whose initialiser is code and which a const argument
+    /// may name (`generic.const.5`), by its file and name, as running it gave it before the
+    /// program is collected, or why it has none.
+    pub const_evals: std::collections::BTreeMap<(u32, String), Result<crate::Evaluated, String>>,
     /// The structs and enums.
     pub adts: Vec<AdtDef>,
     /// The `type` items: aliases and refinements.
@@ -1244,6 +1248,51 @@ impl ItemTree {
         &self.adts[adt as usize].variants[variant as usize]
     }
 
+    /// Whether `ty`, with its parameters given, has an array without a length
+    /// (`generic.const.3`): an error where a length is, or a negative one, in it or in a field
+    /// of a struct or enum in it.
+    pub fn no_length(&self, ty: &Ty) -> bool {
+        self.no_length_in(ty, true, &mut Vec::new())
+    }
+
+    /// As [`ItemTree::no_length`], for a type whose own errors were reported: only a negative
+    /// length, or a struct's or enum's field without one.
+    pub fn no_length_within(&self, ty: &Ty) -> bool {
+        self.no_length_in(ty, false, &mut Vec::new())
+    }
+
+    fn no_length_in(&self, ty: &Ty, errors: bool, seen: &mut Vec<Ty>) -> bool {
+        match ty {
+            Ty::Error => errors,
+            Ty::Array(_, n) if matches!(**n, Ty::Len(n) if n < 0) => true,
+            Ty::Adt(a, _, args) => {
+                if args.iter().any(|a| self.no_length_in(a, errors, seen)) {
+                    return true;
+                }
+                if args.is_empty() || args.iter().any(|a| a.has_error()) || seen.contains(ty) {
+                    return false;
+                }
+                seen.push(ty.clone());
+                let variants = self.adts[*a as usize].variants.len() as u32;
+                (0..variants).any(|v| {
+                    self.adts[*a as usize].variants[v as usize]
+                        .fields
+                        .iter()
+                        .zip(self.field_types(ty, v))
+                        .any(|(f, t)| !f.ty.has_error() && self.no_length_in(&t, true, seen))
+                })
+            }
+            t => {
+                let mut found = false;
+                let _ = t.map(&mut |x| {
+                    found |= self.no_length_in(x, errors, seen);
+                    x.clone()
+                });
+                found
+            }
+        }
+    }
+
     /// The types of the fields of a variant of `ty` (a struct or enum with its arguments).
     pub fn field_types(&self, ty: &Ty, variant: u32) -> Vec<Ty> {
         match ty {
@@ -1748,6 +1797,7 @@ impl ItemTree {
             | Ty::Slice(_)
             | Ty::Len(_)
             | Ty::LenSum(_)
+            | Ty::LenOp(_)
             | Ty::Value(_)
             | Ty::Units(_)
             | Ty::Unit

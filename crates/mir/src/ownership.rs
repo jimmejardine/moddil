@@ -54,6 +54,12 @@ pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
                 owner.item(db),
                 crate::sized::dyn_args(db, owner),
             ));
+            // The calls that give lengths for which a type has none (`generic.const.3`).
+            out.extend(moddil_sema::in_file(
+                items,
+                owner.item(db),
+                crate::lengths::bad_lengths(db, owner),
+            ));
             // The linear values it may drop without consuming them (`lin.consume.1`), and those
             // it gives code that may drop them (`lin.generic.1`).
             out.extend(moddil_sema::in_file(

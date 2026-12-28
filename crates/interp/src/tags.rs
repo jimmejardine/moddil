@@ -17,8 +17,8 @@ use std::hash::{Hash, Hasher};
 use std::sync::Mutex;
 
 use moddil_sema::{
-    Database, Evaluator, Item, LengthRequest, ModInfo, Program, ProgramFile, SourceFile, Src,
-    TagAnswer, TagRequest,
+    Database, Evaluator, Item, LengthRequest, Lengths, ModInfo, Program, ProgramFile, SourceFile,
+    Src, TagAnswer, TagRequest,
 };
 use salsa::Setter;
 
@@ -38,7 +38,7 @@ const PROBE_AT: (i64, i64) = (-1, -2);
 pub struct TagEvaluator {
     programs: Mutex<HashMap<u64, Probe>>,
     answers: Mutex<HashMap<TagRequest, TagAnswer>>,
-    lengths: Mutex<HashMap<LengthRequest, Vec<Result<i64, String>>>>,
+    lengths: Mutex<HashMap<LengthRequest, Lengths>>,
 }
 
 /// A program of a tag's mod and its dependencies, and the extra module's file.
@@ -49,7 +49,7 @@ pub(crate) struct Probe {
 }
 
 impl Evaluator for TagEvaluator {
-    fn lengths(&self, request: &LengthRequest) -> Vec<Result<i64, String>> {
+    fn lengths(&self, request: &LengthRequest) -> Lengths {
         self.lengths_of(request)
     }
 
@@ -77,8 +77,8 @@ impl Evaluator for TagEvaluator {
 
 impl TagEvaluator {
     /// The calls of `request`, each run as a const item's initialiser at the end of its file
-    /// (`generic.const.4`), on a thread of its own as a tag is.
-    fn lengths_of(&self, request: &LengthRequest) -> Vec<Result<i64, String>> {
+    /// (`generic.const.4`), and its items, on a thread of its own as a tag is.
+    fn lengths_of(&self, request: &LengthRequest) -> Lengths {
         if let Some(a) = self.lengths.lock().expect("lengths").get(request) {
             return a.clone();
         }
@@ -89,7 +89,7 @@ impl TagEvaluator {
                 .expect("a thread")
                 .join()
         })
-        .unwrap_or_else(|_| vec![Err("evaluating it panicked".to_string()); request.calls.len()]);
+        .unwrap_or_else(|_| Lengths::failed(request, "evaluating it panicked"));
         self.lengths
             .lock()
             .expect("lengths")

@@ -362,6 +362,7 @@ impl Cx<'_> {
             | Ty::Infer(_)
             | Ty::Len(_)
             | Ty::LenSum(_)
+            | Ty::LenOp(_)
             | Ty::Value(_)
             | Ty::Units(_) => {
                 return None;

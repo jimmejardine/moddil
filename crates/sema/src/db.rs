@@ -269,8 +269,45 @@ pub trait Evaluator: Send + Sync + std::panic::RefUnwindSafe {
     fn tag_fields(&self, request: &TagRequest) -> TagAnswer;
 
     /// The values of the calls in a program's lengths (`generic.const.4`), each as a const
-    /// item's initialiser at the end of its file: an `int`, or why there is none.
-    fn lengths(&self, request: &LengthRequest) -> Vec<Result<i64, String>>;
+    /// item's initialiser at the end of its file: an `int`, or why there is none. And the
+    /// values of the const items it names, each run as it is (`generic.const.5`).
+    fn lengths(&self, request: &LengthRequest) -> Lengths;
+}
+
+/// What an [`Evaluator`] found for a [`LengthRequest`]: a value for each of its calls and each
+/// of its items, in their order, or why there is none.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Lengths {
+    /// Each call's value.
+    pub calls: Vec<Result<i64, String>>,
+    /// Each item's value.
+    pub items: Vec<Result<Evaluated, String>>,
+}
+
+impl Lengths {
+    /// Every call and item of `request` without a value, for the reason `why`.
+    pub fn failed(request: &LengthRequest, why: &str) -> Lengths {
+        Lengths {
+            calls: vec![Err(why.to_string()); request.calls.len()],
+            items: vec![Err(why.to_string()); request.items.len()],
+        }
+    }
+}
+
+/// A value a const item's code gave when it was run (`generic.const.5`), as its parts: the
+/// type the item declares says which struct or enum they are of.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Evaluated {
+    /// An `int`.
+    Int(i64),
+    /// A `bool`.
+    Bool(bool),
+    /// A `char`.
+    Char(char),
+    /// A string.
+    Str(String),
+    /// A struct (variant 0) or an enum's variant, with its fields in their declared order.
+    Adt(u32, Vec<Evaluated>),
 }
 
 /// The calls in a program's lengths to evaluate (`generic.const.4`).
@@ -282,6 +319,8 @@ pub struct LengthRequest {
     pub mods: Vec<ModInfo>,
     /// The calls: each one's file, by its index in `files`, and where it starts and ends there.
     pub calls: Vec<(u32, u32, u32)>,
+    /// The const items to run for their values (`generic.const.5`): each one's file and name.
+    pub items: Vec<(u32, String)>,
 }
 
 /// A tag to evaluate for its literal's fields: the program of the tag's mod (mod 0) and its

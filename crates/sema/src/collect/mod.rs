@@ -331,7 +331,9 @@ fn collect(db: &dyn Db, program: Program, expansion: &Expansion, dparse: &Parse)
     c.core_modules.clone_from(&base.core_modules);
     c.derivers.clone_from(&base.derivers);
     c.derive_for.clone_from(&base.derive_for);
-    c.tree.length_calls = lengths::length_calls(db, program).clone();
+    let evaluated = lengths::length_calls(db, program);
+    c.tree.length_calls.clone_from(&evaluated.calls);
+    c.tree.const_evals.clone_from(&evaluated.items);
     c.tree.target = Some(*program.target(db));
     c.program_modules(program.files(db), program.mods(db));
     let mut sources = Vec::new();
@@ -1961,7 +1963,19 @@ impl ItemConsts<'_> {
             tree: self.tree,
             module,
         };
-        let v = crate::constvalue::value(&init, Some(&ty), at, self);
+        let mut v = crate::constvalue::value(&init, Some(&ty), at, self);
+        // One whose initialiser is code was run before the program was collected.
+        if v.is_err()
+            && let Some(file) = self.tree.modules[module as usize].file
+            && let Some(ran) = self
+                .tree
+                .const_evals
+                .get(&(file, self.tree.fns[f as usize].name.clone()))
+        {
+            v = ran
+                .clone()
+                .and_then(|ran| crate::constvalue::ran(self.tree, &ty, &ran));
+        }
         self.module = outer;
         self.seen.pop();
         self.done.insert(f, v.clone());

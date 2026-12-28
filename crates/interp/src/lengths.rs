@@ -7,10 +7,13 @@
 //! errors in those items count, for the lengths that call are errors there. A `const fn` whose
 //! own code needs such a length runs once the call is known: each round writes the values found
 //! so far in place of their calls, until a round finds none.
+//!
+//! The const items the request names (`generic.const.5`) are in the copy as they are written,
+//! and are run there each round until they have a value.
 
 use std::panic::AssertUnwindSafe;
 
-use moddil_sema::{Item, LengthRequest, Src};
+use moddil_sema::{Evaluated, Item, LengthRequest, Lengths, Src};
 use salsa::Setter;
 
 use crate::value::Value;
@@ -21,23 +24,100 @@ fn name(k: usize) -> String {
     format!("__LEN_{k}")
 }
 
-/// The value of each of `request`'s calls, or why it has none.
-pub(crate) fn evaluate(request: &LengthRequest) -> Vec<Result<i64, String>> {
+/// The value of each of `request`'s calls and items, or why it has none.
+pub(crate) fn evaluate(request: &LengthRequest) -> Lengths {
     let mut out: Vec<Option<Result<i64, String>>> = vec![None; request.calls.len()];
+    let mut items: Vec<Option<Result<Evaluated, String>>> = vec![None; request.items.len()];
     loop {
-        let found = round(request, &mut out);
-        if !found || out.iter().all(|v| matches!(v, Some(Ok(_)))) {
+        let found = round(request, &mut out, &mut items);
+        if !found
+            || (out.iter().all(|v| matches!(v, Some(Ok(_))))
+                && items.iter().all(|v| matches!(v, Some(Ok(_)))))
+        {
             break;
         }
     }
-    out.into_iter()
-        .map(|v| v.unwrap_or_else(|| Err("it could not be evaluated".to_string())))
-        .collect()
+    fn all<T>(found: Vec<Option<Result<T, String>>>) -> Vec<Result<T, String>> {
+        found
+            .into_iter()
+            .map(|v| v.unwrap_or_else(|| Err("it could not be evaluated".to_string())))
+            .collect()
+    }
+    Lengths {
+        calls: all(out),
+        items: all(items),
+    }
 }
 
-/// One round: the values found so far written in place of their calls, and the others run.
-/// Whether it found a value.
-fn round(request: &LengthRequest, out: &mut [Option<Result<i64, String>>]) -> bool {
+/// What running `item` for a value when compiling gave, as `value` reads it.
+fn run<T>(
+    db: &dyn moddil_sema::Db,
+    program: moddil_sema::Program,
+    item: Item,
+    value: impl FnOnce(Value) -> Result<T, String>,
+) -> Result<T, String> {
+    let fuel = crate::fuel_of(db, program, item);
+    // A body it reaches with errors (one needing a length not yet known) cannot run.
+    let run = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        crate::machine::with_sound_bodies(|| {
+            crate::machine::run(
+                db,
+                program,
+                item,
+                &[],
+                &mut |_, _, _| {},
+                crate::machine::Run {
+                    fuel: Some(fuel),
+                    ..Default::default()
+                },
+            )
+        })
+    }));
+    match run {
+        Err(_) => Err(
+            "code it runs has errors, or needs a length that cannot be worked out \
+             before this one"
+                .to_string(),
+        ),
+        Ok(Ok(v)) => value(v),
+        Ok(Err(Stop::Trap(t))) if t.class == TrapClass::OutOfFuel => Err(format!(
+            "evaluating it when compiling takes more than {fuel} steps (`#[fuel(n)]` on the \
+             `const fn` allows more)"
+        )),
+        Ok(Err(Stop::Trap(t))) => Err(match t.reason {
+            Some(r) => format!("evaluating it when compiling traps: {r}"),
+            None => format!("evaluating it when compiling traps: {}", t.class.name()),
+        }),
+        Ok(Err(Stop::Failed { .. })) => Err("evaluating it when compiling fails".to_string()),
+        Ok(Err(Stop::TimedOut)) => Err("evaluating it when compiling runs out of time".to_string()),
+    }
+}
+
+/// The parts of `v`, a value a const parameter may have.
+fn parts(v: &Value) -> Result<Evaluated, String> {
+    match v {
+        Value::Int(n) => Ok(Evaluated::Int(*n)),
+        Value::Bool(b) => Ok(Evaluated::Bool(*b)),
+        Value::Char(c) => Ok(Evaluated::Char(*c)),
+        Value::Str(s) => Ok(Evaluated::Str(s.to_string())),
+        Value::Borrowed(v, false) => parts(v),
+        Value::Adt {
+            variant, fields, ..
+        } => Ok(Evaluated::Adt(
+            *variant,
+            fields.iter().map(parts).collect::<Result<_, _>>()?,
+        )),
+        _ => Err("its value is not one a const parameter may have".to_string()),
+    }
+}
+
+/// One round: the values found so far written in place of their calls, and the others run,
+/// with the items that have no value yet. Whether it found a value.
+fn round(
+    request: &LengthRequest,
+    out: &mut [Option<Result<i64, String>>],
+    items: &mut [Option<Result<Evaluated, String>>],
+) -> bool {
     let mut files = request.files.clone();
     // The known values, from the end of each file, so the earlier ranges stay where they are.
     let mut known: Vec<(usize, &(u32, u32, u32))> = request
@@ -104,47 +184,36 @@ fn round(request: &LengthRequest, out: &mut [Option<Result<i64, String>>]) -> bo
             continue;
         };
         let item = Item::Fn(i as u32);
-        let fuel = crate::fuel_of(db, program, item);
-        // A body it reaches with errors (one needing a length not yet known) cannot run.
-        let run = std::panic::catch_unwind(AssertUnwindSafe(|| {
-            crate::machine::with_sound_bodies(|| {
-                crate::machine::run(
-                    db,
-                    program,
-                    item,
-                    &[],
-                    &mut |_, _, _| {},
-                    crate::machine::Run {
-                        fuel: Some(fuel),
-                        ..Default::default()
-                    },
-                )
-            })
-        }));
-        out[k] = Some(match run {
-            Err(_) => Err(
-                "code it runs has errors, or needs a length that cannot be worked out \
-                 before this one"
-                    .to_string(),
-            ),
-            Ok(Ok(Value::Int(v))) => {
-                found = true;
-                Ok(v)
-            }
-            Ok(Ok(_)) => Err("it is not an `int`".to_string()),
-            Ok(Err(Stop::Trap(t))) if t.class == TrapClass::OutOfFuel => Err(format!(
-                "evaluating it when compiling takes more than {fuel} steps (`#[fuel(n)]` on the \
-                 `const fn` allows more)"
-            )),
-            Ok(Err(Stop::Trap(t))) => Err(match t.reason {
-                Some(r) => format!("evaluating it when compiling traps: {r}"),
-                None => format!("evaluating it when compiling traps: {}", t.class.name()),
-            }),
-            Ok(Err(Stop::Failed { .. })) => Err("evaluating it when compiling fails".to_string()),
-            Ok(Err(Stop::TimedOut)) => {
-                Err("evaluating it when compiling runs out of time".to_string())
-            }
+        let value = run(db, program, item, |v| match v {
+            Value::Int(v) => Ok(v),
+            _ => Err("it is not an `int`".to_string()),
         });
+        found |= value.is_ok();
+        out[k] = Some(value);
+    }
+    for (k, (f, name)) in request.items.iter().enumerate() {
+        if matches!(items[k], Some(Ok(_))) {
+            continue;
+        }
+        let item = tree.fns.iter().position(|g| {
+            g.name == *name && g.src == Src::File(*f) && g.container == moddil_sema::Container::Free
+        });
+        let value = match item {
+            // An error in the item itself is reported where it is written.
+            Some(i)
+                if !errors.iter().any(|d| {
+                    d.severity == moddil_sema::Severity::Error
+                        && d.file == *f
+                        && tree.fns[i].node.start <= d.range.start
+                        && d.range.start <= tree.fns[i].node.end
+                }) =>
+            {
+                run(db, program, Item::Fn(i as u32), |v| parts(&v))
+            }
+            _ => Err("it could not be evaluated".to_string()),
+        };
+        found |= value.is_ok();
+        items[k] = Some(value);
     }
     found
 }

@@ -79,12 +79,18 @@ literal, a const parameter, or a const expression: the name of a free `int` cons
 block for a const argument (`[int; SIZE * 2]`, `Grid<SIZE>`, `f::<{SIZE + 1}>()`). The const
 items' initialisers are themselves such expressions, worked out when compiling, before the
 program is checked. A
-const expression may name const parameters too, with `+`, `-` and an integer times one
-(`[T; N + 1]`, `Fixed<{S + T}>`, `[int; 2 * N]`): such lengths are the same when they are as
-sums (`N + 1` is `1 + N`), are worked out for each instance, and inference finds a parameter
-from them (`[int; N + 1]` given a `[int; 3]` has `N` 2). A length that is not (overflowing,
-dividing by zero, or applying another operation to a const parameter, `N * M` or `N / 2`) is an
-error (E0201).
+const expression may name const parameters too. With `+`, `-` and an integer times one
+(`[T; N + 1]`, `Fixed<{S + T}>`, `[int; 2 * N]`) such lengths are the same when they are as
+sums (`N + 1` is `1 + N`), and inference finds a parameter from them (`[int; N + 1]` given a
+`[int; 3]` has `N` 2). Another operation on a const parameter (`[int; N * M]`, `[T; N / 2]`,
+`Bits<{N << 3}>`) is kept as it is written: it is the same length as another only when that is
+the same operation on the same lengths (`N * M` is `M * N`, as the sides of `*`, `&`, `|` and
+`^` may be swapped, but `N / 2` is not `(N + N) / 4`), and inference finds no parameter from
+it, so the parameters are found from other arguments or written (`f::<2, 3>(a)`). Each is
+worked out for each instance. A length that overflows, divides by zero, shifts bits out or is
+negative is an error (E0201): where it is written if it names no const parameter, and else at
+the call that gives the lengths for which it has no value, whether the length is in the
+function called, in a struct it uses, or in a function that one gives its lengths to.
 
 **generic.const.4** A call in a const expression (`[int; table_size()]`, `Grid<{side(2) * 2}>`,
 `const DOUBLE: int = table_size() * 2;`) is compile-time code
@@ -101,13 +107,18 @@ without type parameters whose fields are all `int`s or of these types (`const LO
 by its path, the name of a const item holding such a value, or, in a block, a struct literal or a
 variant with its fields (`pick::<true>()`, `Format<"utf-8">`, `Queue<Mode::Safe>`,
 `File<UTF8>`, `at::<{Point { x: 1, y: 2 }}>()`, `area::<{Shape::Circle(2)}>()`). A field's
-value is such a value too, or an `int` const expression (**generic.const.3**); a call is worked
-out only where its value is an `int`. Such values are worked out when compiling, from how they
-are written. Two arguments are the same when their values are equal, so `Format<"utf-8">` is one
+value is such a value too, or an `int` const expression (**generic.const.3**), whose calls are
+run (`area::<{Shape::Circle(size())}>()`). Such values are worked out when compiling, from how
+they are written. A const item whose initialiser is code, a call of a `const fn`, an `if` or a
+`match` (`const MADE: Point = made();`), is run for its value instead, before the program is
+checked as a length's call is (**generic.const.4**), and gives the value it would have been
+written as. A call that gives a value of another type than `int` is written so, as a const
+item's initialiser, and not in the argument itself. Two arguments are the same when their values are equal, so `Format<"utf-8">` is one
 type wherever it is written and `File<UTF8>` is `File<{Encoding { bits: 8, bom: false }}>` when
 `UTF8` is that value, and each value gives an instance of its own. In the item, the parameter
 named in an expression is its value, of the type it declares. An argument of another type, a value
 given for a type parameter or an `int` one, a type given for such a parameter, or a value that
-cannot be worked out (a field missing or given twice, a call, a const item whose value is not
-written this way) is an error (E0201). For now a const parameter of another type (a float, or a
+cannot be worked out (a field missing or given twice, a call that gives a struct written in the
+argument, a const item whose code traps, runs out of steps or calls a function that is not a
+`const fn`) is an error (E0201). For now a const parameter of another type (a float, or a
 struct or enum with type parameters or with a field of another type) is not supported (I0001).

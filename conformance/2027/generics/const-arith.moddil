@@ -64,3 +64,66 @@ test "lengths that are sums on const parameters" {
     ;
     same([9, 9])  // => [9, 9]
 }
+
+struct Matrix<const R: int, const C: int> {
+    cells: [int; R * C],
+}
+
+fn cells<const R: int, const C: int>(m: &Matrix<R, C>) -> int {
+    m.cells.len()
+}
+
+fn products<const N: int, const M: int>(a: &[int; N], b: &[int; M]) -> [int; N * M] {
+    let mut out = [0; N * M];
+    for i in 0..N {
+        for j in 0..M {
+            out[i * M + j] = a[i] * b[j];
+        }
+    }
+    out
+}
+
+// The same length, whichever side each parameter is written on.
+fn swapped<const N: int, const M: int>(a: &[int; N], b: &[int; M]) -> [int; M * N] {
+    products(a, b)
+}
+
+fn first_half<const N: int>(a: &[int; N]) -> [int; N / 2] {
+    let mut out = [0; N / 2];
+    for i in 0..N / 2 {
+        out[i] = a[i];
+    }
+    out
+}
+
+fn doubled<const N: int>(a: &[int; N]) -> [int; N << 1] {
+    [a[0]; N << 1]
+}
+
+// Rounded up to fours, and one more.
+fn padded<const N: int>(a: &[int; N]) -> [int; (N + 3) / 4 * 4 + 1] {
+    [0; (N + 3) / 4 * 4 + 1]
+}
+
+fn masked<const N: int>(a: &[int; N]) -> [int; (N & 6) + (N % 4) + (N >> 2) + (N | 1) + (N ^ 3)] {
+    [1; (N & 6) + (N % 4) + (N >> 2) + (N | 1) + (N ^ 3)]
+}
+
+test "lengths that are other operations on const parameters" {
+    products(&[1, 2], &[1, 2, 3])  // => [1, 2, 3, 2, 4, 6]
+    ;
+    let six: [int; 6] = swapped(&[1, 2], &[1, 2, 3]);
+    six[4]  // => 4
+    ;
+    first_half(&[5, 6, 7, 8, 9])  // => [5, 6]
+    ;
+    doubled(&[4, 0, 0])  // => [4, 4, 4, 4, 4, 4]
+    ;
+    padded(&[1, 2, 3, 4, 5]).len()  // => 9
+    ;
+    // 4 + 1 + 1 + 5 + 6
+    masked(&[1, 2, 3, 4, 5]).len()  // => 17
+    ;
+    let m = Matrix::<2, 3> { cells: [1; 6] };
+    cells(&m)  // => 6
+}

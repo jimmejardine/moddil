@@ -25,12 +25,13 @@ each area's document ([index](README.md)); what was built is in the git history,
 Python teams and backend teams come before the browser
 ([`adoption.md`: First audiences](adoption.md#first-audiences)).
 
-**P11. Compile-time evaluation** (`crates/sema`, the MIR interpreter as evaluator; XL)
-- A const value with fields worked out by running code, not only from how it is written: a
-  `const fn` call giving a struct (`const MADE: Point = made();`) or in a field of one
-  (`Shape::Circle(size())`), through the evaluator `generic.const.4` uses for lengths.
-- Const arithmetic on parameters beyond `+`, `-` and an integer times one (`N * M`, `N / 2`,
-  shifts), if a use needs it: kept as an expression, equal only when the same.
+**P123. Const values by running code, the rest** (`crates/sema`, `crates/interp`; M)
+- A call that gives a struct, written in the const argument itself (`at::<{ made() }>()`):
+  today it is a const item's initialiser, as the calls are found in the syntax before the
+  parameter's type is known.
+- The copy of the program a length's call or a const item runs in evaluates none itself, and is
+  built for the host with the default configuration: a `const fn` whose own code names a const
+  item that was run (`File<MADE>`), or switches on `target` or `config`, has no value there.
 
 **P19. Standard collections** (`mods/collections`, the prelude's `pointers`, `core::collections`; L)
 - Perceus-style reuse of a node no one else holds, as a pass on MIR (`mir.md`: Reference

@@ -28,6 +28,42 @@ const SIDE: int = 3;
 const SQUARE: Shape = Shape::Rect { w: SIDE, h: SIDE };
 const LOUD: bool = true;
 
+const fn size() -> int {
+    7
+}
+
+const fn made() -> Point {
+    Point { x: 3, y: size() + 1 }
+}
+
+const fn picked(big: bool) -> Shape {
+    if big { Shape::Rect { w: size() * 2, h: size() * 2 } } else { Shape::Dot }
+}
+
+const fn encoding(bits: int) -> Encoding {
+    Encoding { bits, bom: bits > 8 }
+}
+
+const fn greeting() -> &str {
+    "made"
+}
+
+const fn is_even(n: int) -> bool {
+    n % 2 == 0
+}
+
+// Values worked out by running code.
+const MADE: Point = made();
+const CORNER: Point = if LOUD { Point { x: 8, y: 0 } } else { made() };
+const PICKED: Shape = picked(true);
+const MADE_UTF8: Encoding = encoding(8);
+const GREETING: &str = greeting();
+const EVEN: bool = is_even(SIDE + 1);
+
+fn said<const S: &str>() -> &str {
+    S
+}
+
 fn x_of<const P: Point>() -> int {
     P.x
 }
@@ -83,6 +119,26 @@ test "a const item's value" {
     marked(&f)  // => false
     ;
     pick::<LOUD>()  // => 10
+}
+
+test "a const item's value worked out by running code" {
+    x_of::<MADE>()  // => 3
+    ;
+    x_of::<CORNER>()  // => 8
+    ;
+    area::<PICKED>()  // => 196
+    ;
+    area::<{ Shape::Circle(size()) }>()  // => 147
+    ;
+    x_of::<{ Point { x: size(), y: 1 } }>()  // => 7
+    ;
+    said::<GREETING>()  // => "made"
+    ;
+    pick::<EVEN>()  // => 10
+    ;
+    // The same value, however it was made.
+    let f: File<MADE_UTF8> = File::<UTF8> { size: 2 };
+    bits(&f)  // => 8
 }
 
 test "equal values are one type" {
