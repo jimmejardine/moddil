@@ -49,7 +49,7 @@ jobs:
           path: ${{ runner.temp }}/moddil-cache
           key: moddil-cache-${{ inputs.os }}-${{ hashFiles('**/moddil.toml', '**/CMakeLists.txt') }}
           restore-keys: moddil-cache-${{ inputs.os }}-
-      - run: python tools/ci.py test tour examples
+      - run: python tools/ci.py test verify tour examples
         env:
           # The cache step's directory, the same on every OS. Set here, not for the workflow:
           # `runner` is not known until a step runs.

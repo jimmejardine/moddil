@@ -9,7 +9,14 @@ step, and the same script runs locally, so the two cannot drift.
     python tools/ci.py --wsl           every step inside WSL (Linux), on this same checkout
     python tools/ci.py --all           here, then inside WSL
 
-Steps: fmt, clippy, deny, test, tour, examples, links, grammars. Compatible with Python 3.8 (WSL's Ubuntu 20.04).
+Steps: fmt, clippy, deny, test, verify, tour, examples, links, grammars. Compatible with Python 3.8 (WSL's Ubuntu 20.04).
+
+`verify` runs the tests that run compiled code (the conformance suite, and the native and WASM
+back ends' own) with `MODDIL_VERIFY_ELIDED` set, in a debug build: each check the compiler
+proved and would leave out is kept, and traps as a bug in moddil if it fails
+(`crates/mir/README.md`: Checks a condition proves). The other crates' tests are not run so:
+they run no compiled code, or (`moddil-mir`'s) show the bodies the pass leaves, which differ
+by design when the checks are kept.
 
 Four more run only when named: `loom`, the runtime's protocols between threads (each module's
 `model` tests) checked under `loom` (every order) and `shuttle` (random orders); `tsan`, the
@@ -151,6 +158,18 @@ def step_test():
         return run("cargo", "nextest", "run", "--workspace")
     # The tests, not the benchmark `--all-targets` would run with them.
     return run("cargo", "test", "--workspace", "--lib", "--bins", "--tests")
+
+
+# The packages whose tests run compiled code, for `verify`.
+VERIFIED = ["moddil-conformance", "moddil-native", "moddil-wasm"]
+
+
+def step_verify():
+    packages = [arg for p in VERIFIED for arg in ("-p", p)]
+    env = {"MODDIL_VERIFY_ELIDED": "1"}
+    if nextest():
+        return run("cargo", "nextest", "run", *packages, env=env)
+    return run("cargo", "test", *packages, "--lib", "--bins", "--tests", env=env)
 
 
 # What `quick` cannot see the reach of: a change to these crates can affect any area.
@@ -575,6 +594,7 @@ STEPS = {
     "clippy": step_clippy,
     "deny": step_deny,
     "test": step_test,
+    "verify": step_verify,
     "tour": step_tour,
     "examples": step_examples,
     "links": step_links,

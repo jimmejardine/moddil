@@ -248,7 +248,8 @@ Its limits, each of which keeps the check:
 (`cargo bench -p moddil-native --bench compiled -- --checks` shows them for each kernel). In a
 debug build of the compiler with `MODDIL_VERIFY_ELIDED` set, the proven checks are kept
 instead, with the trap class `Proven`: a run traps with "a check proven to pass failed (a bug
-in moddil)" where the pass was wrong. The conformance suite passes that way.
+in moddil)" where the pass was wrong. `python tools/ci.py verify` runs the conformance suite
+and the native and WASM back ends' tests that way, as CI does.
 
 ## Small bodies put into their callers
 
