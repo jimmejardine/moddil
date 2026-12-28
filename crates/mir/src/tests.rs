@@ -118,6 +118,131 @@ fn a_member_of_an_error_set_is_a_place_of_its_type() {
     assert_eq!(member(1), Ty::Bool);
 }
 
+/// An instance views an error set as the member its item's body does (`err.set.2`): the set
+/// of a generic function, `F::Fails | Denied`, is in an instance `Denied` alone (a closure that
+/// cannot fail, or fails with `Denied`), which is viewed as it is, or a set with its members
+/// in another order, or more of them, where the view is of `Denied` wherever it is.
+#[test]
+fn an_instance_views_an_error_set_as_the_member_its_item_does() {
+    let db = Database::default();
+    let text = "#[derive(Debug)] struct Before;\n\
+         #[derive(Debug)] struct Denied { who: int }\n\
+         #[derive(Debug)] struct After;\n\
+         fn before() with fail(Before) { fail(Before) }\n\
+         fn deny() with fail(Denied) { fail(Denied { who: 1 }) }\n\
+         fn after() with fail(After) { fail(After) }\n\
+         fn pick<F: Fn()>(body: &F) -> int where F::Fails: Debug {\n\
+             match try { (*body)()?; deny()? } { Err(Denied { who }) => who, _ => 0 }\n\
+         }\n\
+         test \"t\" {\n\
+             let none = || {}; pick(&none);\n\
+             let same = || deny()?; pick(&same);\n\
+             let first = || before()?; pick(&first);\n\
+             let last = || after()?; pick(&last);\n\
+             let both = || { before()?; after()?; }; pick(&both);\n\
+         }";
+    let program = checked(&db, text);
+    let items = moddil_sema::item_tree(&db, program);
+    let denied = (items.adts.iter())
+        .position(|a| a.name == "Denied")
+        .expect("it") as u32;
+    let mono = Mono::new(&db, program, moddil_syntax::target::Target::host());
+    let reached = collect(&mono, &roots(&db, program), 10_000).expect("few instances");
+    // For each instance of `pick`: how many members its set has, and how many steps lead from
+    // the set to the member.
+    let mut seen = Vec::new();
+    for (code, name) in reached.instances.iter() {
+        if !name.to_string().contains("pick$") {
+            continue;
+        }
+        let body = mono.code(code).expect("no errors");
+        let statements = || body.blocks.iter().flat_map(|b| &b.statements);
+        let set = statements()
+            .find_map(|s| match s {
+                Statement::Assign(_, Rvalue::ErrorIs(p, adt)) if *adt == denied => Some(p.clone()),
+                _ => None,
+            })
+            .expect("the test of the member");
+        // `who`, read from the member.
+        let who = statements()
+            .find_map(|s| match s {
+                Statement::Assign(_, Rvalue::Use(Operand::Copy(q)))
+                    if q.local == set.local
+                        && q.projection.len() > set.projection.len()
+                        && q.projection.starts_with(&set.projection) =>
+                {
+                    Some(q.clone())
+                }
+                _ => None,
+            })
+            .expect("the field's read");
+        assert_eq!(body.place_ty(items, &who), Ty::Int, "{body:?}");
+        let member = body.prefix_ty(items, &who, who.projection.len() - 1);
+        assert_eq!(member.adt(), Some(denied), "{body:?}");
+        seen.push((
+            body.place_ty(items, &set).members().len(),
+            who.projection.len() - 1 - set.projection.len(),
+        ));
+    }
+    seen.sort();
+    assert_eq!(seen, [(1, 0), (1, 0), (2, 1), (2, 1), (3, 1)]);
+}
+
+/// A member of an error set with a part moved out of it is dropped by its parts, while the
+/// set holds that member: the set is not dropped whole there, which would drop the part
+/// again.
+#[test]
+fn a_member_with_a_part_moved_out_is_dropped_by_its_parts() {
+    let text = "struct Denied { why: String, by: String }\n\
+         struct Late;\n\
+         fn f(e: Denied | Late) -> String {\n\
+             match e { Denied { why, .. } => why, _ => String::new() }\n\
+         }";
+    let db = Database::default();
+    let program = checked(&db, text);
+    let items = moddil_sema::item_tree(&db, program);
+    let f = (items.fns.iter())
+        .position(|f| f.name == "f" && f.src == Src::File(0))
+        .expect("it");
+    let denied = (items.adts.iter())
+        .position(|a| a.name == "Denied")
+        .expect("it") as u32;
+    let mono = Mono::new(&db, program, moddil_syntax::target::Target::host());
+    let code = Code::Item(Instance::new(Item::Fn(f as u32), Vec::new()));
+    let body = mono.code(&code).expect("no errors");
+    let e = Place::local(Local(1));
+    let drops: Vec<&Place> = (body.blocks.iter())
+        .filter(|b| !b.cleanup)
+        .filter_map(|b| match &b.terminator {
+            Terminator::Drop { place, .. } => Some(place),
+            _ => None,
+        })
+        .collect();
+    // Where the set holds a `Denied`, `by` and then `why`, which a flag says is there or not;
+    // the set whole where it does not.
+    let field = |k: u32| {
+        let p = drops
+            .iter()
+            .find(|p| p.projection.last() == Some(&Projection::Field(k)))
+            .unwrap_or_else(|| panic!("the drop of field {k}: {body:?}"));
+        assert_eq!(p.projection.len(), 2, "{body:?}");
+        assert_eq!(body.prefix_ty(items, p, 1).adt(), Some(denied));
+    };
+    field(0);
+    field(1);
+    assert!(drops.contains(&&e), "{body:?}");
+    assert_eq!(drops.len(), 3, "{body:?}");
+    assert_eq!(body.flags.len(), 2, "{body:?}");
+    let tested = (body.blocks.iter().filter(|b| !b.cleanup))
+        .flat_map(|b| &b.statements)
+        .filter(
+            |s| matches!(s, Statement::Assign(_, Rvalue::ErrorIs(p, a)) if *p == e && *a == denied),
+        )
+        .count();
+    // The pattern's test, and the drop's.
+    assert_eq!(tested, 2, "{body:?}");
+}
+
 /// A shared borrow of a packed struct's field borrows a copy of it, in a local made after the
 /// body was built: not one of the cleanup's, which the validator would find used outside it.
 #[test]

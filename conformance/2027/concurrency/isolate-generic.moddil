@@ -1,0 +1,116 @@
+// covers: task.isolate.1, err.set.2
+// In generic code, an isolated scope's error is its body's errors and `Trapped`: a set
+// matched by `Trapped`'s pattern, whatever the body fails with.
+
+#[derive(Debug)]
+struct Missing {
+    at: int,
+}
+
+#[derive(Debug)]
+struct Zebra;
+
+fn overflow(x: int) -> int {
+    x * 9223372036854775807
+}
+
+fn class_of<F: Fn()>(body: &F) -> String with spawn
+    where F::Fails: Debug
+{
+    match try { scope(|s| (*body)()?, isolate: true)? } {
+        Err(Trapped { class, at }) if at.len() > 0 => class,
+        Err(Trapped { class, .. })                 => fmt"nowhere: {class}",
+        Ok(_)                                      => "fine".to_string(),
+        Err(e)                                     => fmt"{e:?}",
+    }
+}
+
+test "a body that cannot fail" {
+    let fine = || {};
+    class_of(&fine)  // => "fine"
+    ;
+    let traps = || {
+        overflow(3);
+    };
+    class_of(&traps)  // => "overflow"
+}
+
+fn missing(n: int) with fail(Missing) {
+    if n > 0 { fail(Missing { at: n }) }
+}
+
+fn zebra(n: int) with fail(Zebra) {
+    if n > 0 { fail(Zebra) }
+}
+
+test "a body that fails with another type, before and after `Trapped` in the set" {
+    let fails = || missing(4)?;
+    class_of(&fails)  // => "Missing { at: 4 }"
+    ;
+    let traps = || {
+        missing(0)?;
+        overflow(3);
+    };
+    class_of(&traps)  // => "overflow"
+    ;
+    let z = || zebra(1)?;
+    class_of(&z)  // => "Zebra"
+    ;
+    let later = || {
+        zebra(0)?;
+        overflow(2);
+    };
+    class_of(&later)  // => "overflow"
+}
+
+test "a body that fails with a set" {
+    let run = |n: int| {
+        let body = || {
+            missing(n)?;
+            zebra(n + 1)?;
+            overflow(2);
+        };
+        class_of(&body)
+    };
+    run(1)  // => "Missing { at: 1 }"
+    ;
+    run(0)  // => "Zebra"
+    ;
+    run(-1)  // => "overflow"
+}
+
+fn inner(n: int) with spawn, fail(Trapped) {
+    scope(|s| {
+        overflow(n);
+    }, isolate: true)?
+}
+
+test "a body that fails with `Trapped` itself" {
+    let body = || inner(2)?;
+    class_of(&body)  // => "overflow"
+    ;
+    let fine = || inner(0)?;
+    class_of(&fine)  // => "fine"
+}
+
+fn unguarded<F: Fn()>(body: &F) -> int with spawn
+    where F::Fails: Debug
+{
+    let r = try { scope(|s| (*body)()?, isolate: true)? };
+    let Err(Trapped { class, .. }) = &r else {
+        return 0;
+    };
+    class.len()
+}
+
+test "through a borrow, and a trap outside the scope is the test's" {
+    let traps = || {
+        overflow(3);
+    };
+    unguarded(&traps)  // => 8
+    ;
+    let fails = || missing(1)?;
+    unguarded(&fails)  // => 0
+    ;
+    8 / unguarded(&fails);  //~ trap
+}

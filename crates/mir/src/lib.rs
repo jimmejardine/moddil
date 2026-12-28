@@ -574,6 +574,111 @@ impl Body {
     }
 }
 
+impl Body {
+    /// Gives `f` each place the body's statements and terminators name, to change.
+    pub(crate) fn each_place_mut(&mut self, f: &mut dyn FnMut(&mut Place)) {
+        fn operand(o: &mut Operand, f: &mut dyn FnMut(&mut Place)) {
+            match o {
+                Operand::Copy(p) | Operand::Move(p) => f(p),
+                Operand::Const(_) => {}
+            }
+        }
+        fn rvalue(r: &mut Rvalue, f: &mut dyn FnMut(&mut Place)) {
+            match r {
+                Rvalue::Use(a)
+                | Rvalue::Unary(_, a)
+                | Rvalue::NegOverflows(a)
+                | Rvalue::Unsize(a, _)
+                | Rvalue::Widen(a, _)
+                | Rvalue::Repeat(a, _) => operand(a, f),
+                Rvalue::Binary(_, a, b) | Rvalue::Overflows(_, a, b) => {
+                    operand(a, f);
+                    operand(b, f);
+                }
+                Rvalue::Aggregate(_, xs) => xs.iter_mut().for_each(|x| operand(x, f)),
+                Rvalue::InBounds(a, p) => {
+                    operand(a, f);
+                    f(p);
+                }
+                Rvalue::SpanOk(a, b, p) => {
+                    operand(a, f);
+                    operand(b, f);
+                    f(p);
+                }
+                Rvalue::Discriminant(p)
+                | Rvalue::ErrorIs(p, _)
+                | Rvalue::Ref(_, p)
+                | Rvalue::Len(p)
+                | Rvalue::Holds(p) => f(p),
+                Rvalue::ConstArg(_)
+                | Rvalue::StaticRef(_)
+                | Rvalue::StaticBlock(_)
+                | Rvalue::FnPtr(_) => {}
+            }
+        }
+        for (_, p) in &mut self.flags {
+            f(p);
+        }
+        for block in &mut self.blocks {
+            for s in &mut block.statements {
+                match s {
+                    Statement::Assign(p, r) => {
+                        f(p);
+                        rvalue(r, f);
+                    }
+                    Statement::Assert { cond, parts, .. } => {
+                        operand(cond, f);
+                        parts.iter_mut().for_each(|part| f(&mut part.value));
+                    }
+                    Statement::Suppressed(o) | Statement::Observe { value: o, .. } => {
+                        operand(o, f);
+                    }
+                    Statement::Trace { note, .. } => note.iter_mut().for_each(|o| operand(o, f)),
+                    Statement::Read(p)
+                    | Statement::Destructure(p)
+                    | Statement::AllocTaint { place: p, .. } => f(p),
+                    Statement::StorageDead(_) => {}
+                }
+            }
+            match &mut block.terminator {
+                Terminator::Call {
+                    args,
+                    dest,
+                    on_error,
+                    ..
+                } => {
+                    args.iter_mut().for_each(|a| operand(a, f));
+                    f(dest);
+                    if let Some((e, _)) = on_error {
+                        f(e);
+                    }
+                }
+                Terminator::Select { arms, chosen, .. } => {
+                    for arm in arms {
+                        operand(&mut arm.handle, f);
+                        arm.send.iter_mut().for_each(&mut *f);
+                        f(&mut arm.result);
+                        f(&mut arm.error);
+                        f(&mut arm.failed);
+                    }
+                    f(chosen);
+                }
+                Terminator::SwitchBool { cond: o, .. } | Terminator::Fail(o) => operand(o, f),
+                Terminator::Escape { slot, value } => {
+                    f(slot);
+                    operand(value, f);
+                }
+                Terminator::Drop { place, .. } => f(place),
+                Terminator::Goto(_)
+                | Terminator::Trap(..)
+                | Terminator::Return
+                | Terminator::Resume
+                | Terminator::Unreachable => {}
+            }
+        }
+    }
+}
+
 impl From<Local> for Place {
     fn from(l: Local) -> Place {
         Place::local(l)

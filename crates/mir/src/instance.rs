@@ -19,7 +19,7 @@ use moddil_sema::{
 use moddil_syntax::target::Target;
 
 use crate::intrinsic::{Builtin, Intrinsic, builtin, intrinsic};
-use crate::{Body, Const, Operand, Rvalue, Statement, Terminator, mir_for};
+use crate::{Body, Const, Operand, Projection, Rvalue, Statement, Terminator, mir_for};
 
 /// A function, test or closure with the type arguments it runs with: those of its type
 /// parameters (an impl's, then its own), concrete. A closure's are those of the body it is
@@ -292,11 +292,21 @@ impl<'db> Mono<'db> {
         let owner = Owner::new(self.db, self.program, instance.item);
         let mut body = crate::mir(self.db, owner).clone()?;
         crate::build::decide_targets(&mut body, &self.target);
+        // The locals as the item's instances share them, for the members its places view
+        // their error sets as.
+        let shared: Option<Vec<Ty>> = body
+            .locals
+            .iter()
+            .any(|l| l.ty.has_param() && l.ty.any(&|t| matches!(t, Ty::Errors(_))))
+            .then(|| body.locals.iter().map(|l| l.ty.clone()).collect());
         body.each_type_mut(&mut |t| {
             if t.has_param() {
                 *t = self.concrete(t, &instance.targs);
             }
         });
+        if let Some(shared) = shared {
+            self.view_members(&mut body, &shared, &instance.targs);
+        }
         // What a trait's function left is of its type where the type is no refinement
         // (`refine.base.2`): nothing is asked.
         let inherited = self.items.prelude_fn("__inherited");
@@ -348,6 +358,67 @@ impl<'db> Mono<'db> {
         crate::elaborate::elaborate(self.items, &mut body, &mut needs_drop, true);
         crate::reuse::reuse(self.items, &mut body, &mut || self.installs_alloc());
         Some(body)
+    }
+
+    /// Has each place of `body`, an instance's whose locals had the types `shared` before
+    /// they were made concrete for `targs`, view an error set as the member it viewed it as
+    /// there (`err.set.2`). A set that names an associated type (`F::Fails | Trapped`) is
+    /// another set in an instance: its members are in another order, there are more of them
+    /// (`F::Fails` is a set), or it is the member alone (`F::Fails` is `!`, or that member),
+    /// which is then viewed as it is.
+    fn view_members(&self, body: &mut Body, shared: &[Ty], targs: &[Ty]) {
+        let own: Vec<Ty> = body.locals.iter().map(|l| l.ty.clone()).collect();
+        body.each_place_mut(&mut |place| {
+            let local = place.local.index();
+            if !shared[local].has_param()
+                || !place
+                    .projection
+                    .iter()
+                    .any(|p| matches!(p, Projection::Downcast(_)))
+            {
+                return;
+            }
+            // The place's type so far, there and here.
+            let (mut was, mut is) = (shared[local].clone(), own[local].clone());
+            let (mut was_variant, mut is_variant) = (0, 0);
+            let mut k = 0;
+            while k < place.projection.len() {
+                let proj = place.projection[k];
+                if let (Projection::Downcast(m), Ty::Errors(members)) = (proj, &was)
+                    && let Some(member) = members.get(m as usize).cloned()
+                {
+                    let here = self.concrete(&member, targs);
+                    match &is {
+                        Ty::Errors(members) => {
+                            let Some(at) = members
+                                .iter()
+                                .position(|t| *t == here)
+                                .or_else(|| members.iter().position(|t| t.adt() == here.adt()))
+                            else {
+                                return;
+                            };
+                            place.projection[k] = Projection::Downcast(at as u32);
+                            is = members[at].clone();
+                            k += 1;
+                        }
+                        // The set is its one member here.
+                        _ => {
+                            place.projection.remove(k);
+                        }
+                    }
+                    was = member;
+                    continue;
+                }
+                let (Some(a), Some(b)) = (
+                    Body::project(self.items, &was, &mut was_variant, &proj),
+                    Body::project(self.items, &is, &mut is_variant, &proj),
+                ) else {
+                    return;
+                };
+                (was, is) = (a, b);
+                k += 1;
+            }
+        });
     }
 
     /// What hands the running task the bias of the `Rc`s a value of concrete type `ty` owns

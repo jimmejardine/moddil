@@ -1,0 +1,204 @@
+// covers: err.set.2
+// A member's pattern moves parts out of the member: what it leaves is dropped, once.
+
+#[derive(Debug)]
+struct Denied {
+    who: int,
+    why: String,
+}
+
+struct Name {
+    first: String,
+    last: String,
+}
+
+struct Late {
+    by: Name,
+    why: String,
+}
+
+enum Broken {
+    Half(String),
+    Whole,
+    Both { left: String, right: String },
+}
+
+type Problem = Denied | Late | Broken;
+
+fn long(s: &str) -> String {
+    fmt"{s}, said at more length than a short string has room for"
+}
+
+fn check(n: int) -> int with fail(Problem) {
+    if n == 1 { fail(Denied { who: n, why: long("denied") }) }
+    if n == 2 { fail(Late { by: Name { first: long("first"), last: long("last") }, why: long("late") }) }
+    if n == 3 { fail(Broken::Half(long("half"))) }
+    if n == 4 { fail(Broken::Whole) }
+    if n == 5 { fail(Broken::Both { left: long("left"), right: long("right") }) }
+    n
+}
+
+fn start(s: String) -> String {
+    match s.as_str().split_once(",") {
+        Some((word, _)) => word.to_string(),
+        None            => s,
+    }
+}
+
+fn field(n: int) -> String {
+    match try { check(n)? } {
+        Err(Denied { why, .. }) => start(why),
+        Ok(_)                   => "fine".to_string(),
+        Err(_)                  => "else".to_string(),
+    }
+}
+
+test "a field moved out of a member" {
+    field(1)  // => "denied"
+    ;
+    field(2)  // => "else"
+    ;
+    field(5)  // => "else"
+    ;
+    field(0)  // => "fine"
+}
+
+fn guarded(n: int, most: int) -> String {
+    match try { check(n)? } {
+        Err(Denied { who, why }) if who > most => start(why),
+        Err(Denied { why, .. })                => fmt"{start(why)}!",
+        Ok(_)                                  => "fine".to_string(),
+        Err(_)                                 => "else".to_string(),
+    }
+}
+
+fn sided(n: int, most: int) -> String {
+    match try { check(n)? } {
+        Err(Broken::Both { left, right }) if left.len() < most => right,
+        Err(Broken::Both { right, .. })                        => start(right),
+        Ok(_)                                                  => "fine".to_string(),
+        Err(_)                                                 => "else".to_string(),
+    }
+}
+
+test "a guard that fails puts back what its pattern moved" {
+    guarded(1, 0)  // => "denied"
+    ;
+    guarded(1, 5)  // => "denied!"
+    ;
+    guarded(3, 0)  // => "else"
+    ;
+    sided(5, 0)  // => "right"
+    ;
+    sided(5, 1000).len() > 5  // => true
+    ;
+    sided(3, 0)  // => "else"
+}
+
+fn nested(n: int) -> String {
+    match try { check(n)? } {
+        Err(Late { by: Name { last, .. }, .. }) => start(last),
+        Err(Broken::Half(s))                    => start(s),
+        Err(Broken::Both { left, .. })          => start(left),
+        Err(Broken::Whole)                      => "whole".to_string(),
+        Err(Denied(d))                          => start(d.why),
+        Ok(_)                                   => "fine".to_string(),
+    }
+}
+
+test "a part of a part, a variant's, and the member whole" {
+    nested(1)  // => "denied"
+    ;
+    nested(2)  // => "last"
+    ;
+    nested(3)  // => "half"
+    ;
+    nested(4)  // => "whole"
+    ;
+    nested(5)  // => "left"
+    ;
+    nested(0)  // => "fine"
+}
+
+fn of_set(p: Problem) -> String {
+    match p {
+        Denied { why, .. } | Late { why, .. } => start(why),
+        Broken::Half(s)                       => start(s),
+        _                                     => "else".to_string(),
+    }
+}
+
+test "of a set itself, the same name from two members" {
+    of_set(Denied { who: 1, why: long("denied") })  // => "denied"
+    ;
+    of_set(Late { by: Name { first: long("first"), last: long("last") }, why: long("late") })  // => "late"
+    ;
+    of_set(Broken::Half(long("half")))  // => "half"
+    ;
+    of_set(Broken::Both { left: long("left"), right: long("right") })  // => "else"
+}
+
+fn caught(n: int) -> String with fail(Late | Broken) {
+    let v = try { check(n)? } catch {
+        Denied { why, .. }              => return start(why),
+        Broken::Both { left, right: _ } => return start(left),
+    };
+    fmt"{v}"
+}
+
+test "a `catch` arm's" {
+    try { caught(1)? } catch {
+        _ => "failed".to_string(),
+    }  // => "denied"
+    ;
+    try { caught(5)? } catch {
+        _ => "failed".to_string(),
+    }  // => "left"
+    ;
+    try { caught(3)? } catch {
+        _ => "failed".to_string(),
+    }  // => "failed"
+    ;
+    try { caught(9)? } catch {
+        _ => "failed".to_string(),
+    }  // => "9"
+}
+
+fn lets(n: int) -> String {
+    let r = try { check(n)? };
+    if let Err(Denied { who, why }) = &r {
+        if *who > 5 {
+            return why.clone();
+        }
+    }
+    let Err(Late { by: Name { first, .. }, why }) = r else {
+        return "not late".to_string();
+    };
+    fmt"{start(first)} {start(why)}"
+}
+
+test "in `if let` through a borrow, and `let … else`" {
+    lets(2)  // => "first late"
+    ;
+    lets(1)  // => "not late"
+    ;
+    lets(5)  // => "not late"
+    ;
+    lets(0)  // => "not late"
+}
+
+fn drained(first: int) -> String {
+    let mut n = first;
+    let mut out = String::new();
+    while let Err(Denied { why, .. } | Late { why, .. }) = try { check(n)? } {
+        out.push_str(start(why).as_str());
+        n += 1;
+    }
+    out
+}
+
+test "in `while let`" {
+    drained(1)  // => "deniedlate"
+    ;
+    drained(3)  // => ""
+}

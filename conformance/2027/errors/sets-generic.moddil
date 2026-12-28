@@ -1,0 +1,339 @@
+// covers: err.set.2
+// A set that names a closure's errors (`F::Fails | Denied`) is matched by its members'
+// patterns, whatever the closure fails with.
+
+#[derive(Debug)]
+struct NotFound;
+#[derive(Debug)]
+struct Denied {
+    who: int,
+    why: String,
+}
+
+#[derive(Debug)]
+struct Zebra(int);
+
+#[derive(Debug)]
+enum Broken {
+    Half(int),
+    Whole,
+}
+
+fn deny(n: int) with fail(Denied) {
+    if n < 0 { fail(Denied { who: n, why: "below zero, where nothing may ever be at".to_string() }) }
+}
+
+fn find(n: int) with fail(NotFound) {
+    if n == 0 { fail(NotFound) }
+}
+
+fn zebra(n: int) with fail(Zebra) {
+    if n > 100 { fail(Zebra(n)) }
+}
+
+fn broken(n: int) with fail(Broken) {
+    if n == 50 { fail(Broken::Half(n)) }
+    if n == 51 { fail(Broken::Whole) }
+}
+
+fn fields<F: Fn()>(body: &F, n: int) -> int
+    where F::Fails: Debug
+{
+    match try {
+        (*body)()?;
+        deny(n)?
+    } {
+        Err(Denied { who, why }) if who < -5 => who * 100 + why.len(),
+        Err(Denied { who, .. })              => who,
+        Ok(_)                                => 1,
+        _                                    => 2,
+    }
+}
+
+test "a struct pattern of a member, of a closure that cannot fail" {
+    let f = || {};
+    fields(&f, -3)  // => -3
+    ;
+    fields(&f, -7)  // => -660
+    ;
+    fields(&f, 3)  // => 1
+}
+
+test "of a closure that fails with another type" {
+    let before = || find(0)?;
+    fields(&before, -3)  // => 2
+    ;
+    let after = || zebra(101)?;
+    fields(&after, -3)  // => 2
+    ;
+    let fine = || zebra(1)?;
+    fields(&fine, -3)  // => -3
+    ;
+    fields(&fine, -9)  // => -860
+}
+
+test "of a closure that fails with the member itself" {
+    let f = || deny(-20)?;
+    fields(&f, 3)  // => -1960
+    ;
+    let g = || deny(-2)?;
+    fields(&g, -30)  // => -2
+}
+
+test "of a closure that fails with a set" {
+    let f = |n: int| {
+        let g = || {
+            find(n)?;
+            zebra(n)?;
+            broken(n)?;
+        };
+        fields(&g, n - 200)
+    };
+    f(0)  // => 2
+    ;
+    f(101)  // => 2
+    ;
+    f(50)  // => 2
+    ;
+    f(7)  // => -19260
+    ;
+    f(207)  // => 2
+    ;
+    f(60)  // => -13960
+}
+
+fn whole<F: Fn()>(body: &F, n: int) -> String
+    where F::Fails: Debug
+{
+    let r = try {
+        (*body)()?;
+        deny(n)?;
+        broken(n)?
+    };
+    match r {
+        Err(Denied(d))       => fmt"{d:?}",
+        Err(Broken::Half(k)) => fmt"half {k}",
+        Err(Broken::Whole)   => "whole".to_string(),
+        Ok(_)                => "fine".to_string(),
+        Err(_)               => "other".to_string(),
+    }
+}
+
+test "a member bound whole, and a variant of one" {
+    let f = || {};
+    whole(&f, -1)  // => "Denied { who: -1, why: \"below zero, where nothing may ever be at\" }"
+    ;
+    whole(&f, 50)  // => "half 50"
+    ;
+    whole(&f, 51)  // => "whole"
+    ;
+    whole(&f, 5)  // => "fine"
+    ;
+    let z = || zebra(500)?;
+    whole(&z, 51)  // => "other"
+    ;
+    let n = || find(1)?;
+    whole(&n, 51)  // => "whole"
+    ;
+    let b = || broken(50)?;
+    whole(&b, 51)  // => "half 50"
+}
+
+fn caught<F: Fn()>(body: &F, n: int) -> int with fail(F::Fails | Broken) {
+    try {
+        (*body)()?;
+        deny(n)?;
+        broken(n)?;
+        0
+    } catch {
+        Denied { who, .. } => who,
+        Broken::Whole      => 51,
+    }
+}
+
+test "a `catch` arm of a member" {
+    let f = || {};
+    try { caught(&f, -4)? }  // => Ok(-4)
+    ;
+    try { caught(&f, 51)? }  // => Ok(51)
+    ;
+    try { caught(&f, 50)? }  // => Err(Broken::Half(50))
+    ;
+    let z = || zebra(500)?;
+    try { caught(&z, -4)? }  // => Err(Zebra(500))
+    ;
+    let d = || deny(-8)?;
+    try { caught(&d, 1)? }  // => Ok(-8)
+}
+
+fn by_ref<F: Fn()>(body: &F, n: int) -> int
+    where F::Fails: Debug
+{
+    let r = try {
+        (*body)()?;
+        deny(n)?
+    };
+    let mut total = 0;
+    if let Err(Denied { who, why }) = &r {
+        total += *who + why.len();
+    }
+    if let Err(Denied { who: -1 | -2, .. }) = &r {
+        total += 1000;
+    }
+    let Err(Denied { why, .. }) = r else {
+        return total + 7;
+    };
+    total * 10 + why.len()
+}
+
+test "through a borrow, in `if let` and `let … else`" {
+    let f = || {};
+    by_ref(&f, -1)  // => 10430
+    ;
+    by_ref(&f, -6)  // => 380
+    ;
+    by_ref(&f, 2)  // => 7
+    ;
+    let z = || zebra(500)?;
+    by_ref(&z, -1)  // => 7
+    ;
+    let a = || find(0)?;
+    by_ref(&a, -1)  // => 7
+}
+
+fn either<F: Fn(), G: Fn()>(first: &F, second: &G, n: int) -> int
+    where F::Fails: Debug, G::Fails: Debug
+{
+    let r = try {
+        (*first)()?;
+        (*second)()?;
+        deny(n)?;
+        find(n)?
+    };
+    match r {
+        Err(Denied { who: 0, .. } | NotFound) => 10,
+        Err(Denied { who, .. })               => who,
+        Ok(_)                                 => 1,
+        Err(_)                                => 2,
+    }
+}
+
+test "an or-pattern across two members, in a set of two closures' errors" {
+    let f = || {};
+    let z = || zebra(500)?;
+    let a = || find(0)?;
+    let d = || deny(-12)?;
+    either(&f, &f, 0)  // => 10
+    ;
+    either(&f, &f, -3)  // => -3
+    ;
+    either(&f, &f, 3)  // => 1
+    ;
+    either(&f, &z, 0)  // => 2
+    ;
+    either(&z, &f, 0)  // => 2
+    ;
+    either(&a, &z, 5)  // => 10
+    ;
+    either(&f, &d, 5)  // => -12
+    ;
+    either(&d, &a, 0)  // => -12
+    ;
+    either(&z, &z, 0)  // => 2
+}
+
+fn counted<F: Fn(int)>(body: &F) -> int
+    where F::Fails: Debug
+{
+    let mut n = -3;
+    let mut seen = 0;
+    while let Err(Denied { who, .. }) = try {
+        (*body)(n)?;
+        deny(n)?
+    } {
+        seen += who;
+        n += 1;
+    }
+    seen
+}
+
+test "in `while let`" {
+    let f = |n: int| {};
+    counted(&f)  // => -6
+    ;
+    let z = |n: int| zebra(n + 102)?;
+    counted(&z)  // => -5
+    ;
+    let d = |n: int| deny(n + 1)?;
+    counted(&d)  // => -4
+}
+
+#[derive(Debug)]
+struct Pair(int, String);
+
+fn pair(n: int) with fail(Denied | Pair) {
+    deny(n)?;
+    if n == 0 { fail(Pair(7, "a pair of things, the second of them long".to_string())) }
+}
+
+fn inside<F: Fn()>(body: &F, n: int) -> int
+    where F::Fails: Debug
+{
+    let run = |k: int| {
+        match try {
+            (*body)()?;
+            pair(k)?
+        } {
+            Err(Denied { who, why }) => who + why.len(),
+            Err(Pair(k, s))          => k + s.len(),
+            Ok(_)                    => 1,
+            Err(_)                   => 2,
+        }
+    };
+    run(n)
+}
+
+test "in a closure of the generic function, a member with positional fields" {
+    let f = || {};
+    inside(&f, -2)  // => 38
+    ;
+    inside(&f, 0)  // => 48
+    ;
+    inside(&f, 3)  // => 1
+    ;
+    let a = || find(0)?;
+    inside(&a, -2)  // => 2
+    ;
+    let z = || zebra(1)?;
+    inside(&z, 0)  // => 48
+}
+
+struct Runner<F> {
+    body: F,
+}
+
+impl<F: Fn()> Runner<F> {
+    fn run(&self, n: int) -> String
+        where F::Fails: Debug
+    {
+        match try {
+            (self.body)()?;
+            pair(n)?
+        } {
+            Err(Denied { why, .. }) => why,
+            Err(e)                  => fmt"{e:?}",
+            Ok(_)                   => String::new(),
+        }
+    }
+}
+
+test "in a method of a generic type" {
+    let r = Runner { body: || {} };
+    r.run(-1)  // => "below zero, where nothing may ever be at"
+    ;
+    let s = Runner { body: || find(0)? };
+    s.run(-1)  // => "NotFound"
+    ;
+    let d = Runner { body: || deny(-3)? };
+    d.run(1).len()  // => 40
+}

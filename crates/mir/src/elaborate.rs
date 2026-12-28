@@ -90,8 +90,8 @@ enum Shape {
     Fields(u32),
     /// An enum, of so many variants.
     Variants(u32),
-    /// An error set: for each member, whether it is a struct or enum.
-    Errors(Vec<bool>),
+    /// An error set: for each member, the struct or enum it is, if it is one.
+    Errors(Vec<Option<u32>>),
     /// As a whole.
     Whole,
 }
@@ -111,6 +111,9 @@ enum Plan {
     /// By the discriminant of the enum at the place: a variant's plan, or the last for the
     /// others.
     Variants(Place, Vec<(u32, Plan)>, Box<Plan>),
+    /// By the member the error set at the place holds: the plan of a member (a struct or
+    /// enum, by its number), or the last for the others.
+    Members(Place, Vec<(u32, Plan)>, Box<Plan>),
 }
 
 impl Plan {
@@ -141,7 +144,7 @@ impl Plan {
                 f(*id);
                 inner.tested(f);
             }
-            Plan::Variants(_, arms, rest) => {
+            Plan::Variants(_, arms, rest) | Plan::Members(_, arms, rest) => {
                 arms.iter().for_each(|(_, p)| p.tested(f));
                 rest.tested(f);
             }
@@ -600,6 +603,13 @@ impl Pass<'_> {
                     .collect(),
                 Box::new(self.opened(body, *rest)),
             ),
+            Plan::Members(place, arms, rest) => Plan::Members(
+                place,
+                arms.into_iter()
+                    .map(|(a, arm)| (a, self.opened(body, arm)))
+                    .collect(),
+                Box::new(self.opened(body, *rest)),
+            ),
             plan @ (Plan::Nothing | Plan::Drop(_, false) | Plan::Clear(_)) => plan,
         }
     }
@@ -706,23 +716,36 @@ impl Pass<'_> {
                 }
                 // It holds one member: if that one was moved out whole (a caught error,
                 // `err as Missing`), nothing is left (`err.catch.1`). A member's flag is
-                // clear only while the set holds that member, moved out.
+                // clear only while the set holds that member, moved out. A member with parts
+                // moved out of it (`Err(Denied { why, .. })`, `err.set.2`) is dropped by
+                // its own parts, while the set holds that member.
                 Shape::Errors(members) => {
                     let mut plan = Plan::Drop(place.clone(), false);
-                    for (k, is_adt) in members.into_iter().enumerate() {
-                        let Some(id) = self.exact(&place.downcast(k as u32)) else {
+                    let mut arms = Vec::new();
+                    for (k, adt) in members.into_iter().enumerate() {
+                        let Some(adt) = adt else {
                             continue;
                         };
-                        if !is_adt {
+                        let down = place.downcast(k as u32);
+                        let id = self.exact(&down);
+                        if self.within(&down).into_iter().any(|p| Some(p) != id) {
+                            arms.push((adt, self.path(body, &down, false, st)));
                             continue;
                         }
+                        let Some(id) = id else {
+                            continue;
+                        };
                         plan = match st[id] {
                             Holds::No => Plan::Nothing,
                             Holds::Yes => plan,
                             Holds::Maybe => Plan::If(id, Box::new(plan)),
                         };
                     }
-                    plan
+                    if arms.is_empty() {
+                        plan
+                    } else {
+                        Plan::Members(place.clone(), arms, Box::new(plan))
+                    }
                 }
                 Shape::Whole => whole(),
             }
@@ -764,7 +787,7 @@ impl Pass<'_> {
                     Shape::Fields(def.variants.first().map_or(0, |v| v.fields.len()) as u32)
                 }
             }
-            Ty::Errors(ms) => Shape::Errors(ms.iter().map(|m| m.adt().is_some()).collect()),
+            Ty::Errors(ms) => Shape::Errors(ms.iter().map(|m| m.adt()).collect()),
             _ => Shape::Whole,
         }
     }
@@ -1084,6 +1107,35 @@ impl Pass<'_> {
                             Operand::Copy(Place::local(d)),
                             Operand::Const(Const::Int(i64::from(v))),
                         ),
+                    ));
+                    let no = out.block();
+                    let cond = Operand::Copy(Place::local(is));
+                    if matches!(plan, Plan::Nothing) {
+                        out.end(Terminator::SwitchBool {
+                            cond,
+                            then: next,
+                            else_: no,
+                        });
+                    } else {
+                        let yes = out.block();
+                        out.end(Terminator::SwitchBool {
+                            cond,
+                            then: yes,
+                            else_: no,
+                        });
+                        out.cur = yes.index();
+                        self.emit(plan, next, out, after);
+                    }
+                    out.cur = no.index();
+                }
+                self.emit(*rest, next, out, after);
+            }
+            Plan::Members(place, arms, rest) => {
+                for (adt, plan) in arms {
+                    let is = out.temp(Ty::Bool);
+                    out.push(Statement::Assign(
+                        Place::local(is),
+                        Rvalue::ErrorIs(place.clone(), adt),
                     ));
                     let no = out.block();
                     let cond = Operand::Copy(Place::local(is));

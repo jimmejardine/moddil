@@ -121,7 +121,8 @@ runs it, so that no runner keeps track of what was moved:
   is taken out again.
 - A place with parts moved out of is dropped part by part: a struct's or tuple's fields last
   first, an enum's by its discriminant in the variants that have such parts, an error set
-  whole unless the member it holds was moved out. Its own destructor does not run.
+  whole unless the member it holds was moved out, or has such parts: that member is dropped
+  by its parts where the set holds it (`ErrorIs`). Its own destructor does not run.
 - A statement whose scope node's cleanup would begin by dropping places that hold nothing
   there gets the node of the cleanup after those. So unwinding from past a local's last move,
   or past its drop, does not pass by its drop, the cleanup that drops a local is reached only
@@ -247,6 +248,11 @@ in moddil)" where the pass was wrong. The conformance suite passes that way.
   function's `Call` at once, a trait's method by one lookup `Mono` keeps), and
   `mono.fails(callee)` is what it can fail with. Only a field's type, which the items give in
   terms of its struct's arguments, may still name an associated type (`concrete(ty, &[])`);
+- **its error sets viewed as the member the item's body views them as** (`err.set.2`): a set
+  that names an associated type (`F::Fails | Trapped`) is another set in an instance (its
+  members in another order, more of them where `F::Fails` is a set), or the member alone
+  (`F::Fails` is `!`, or that member), so a place's `Downcast` of the set is to the member
+  where it is in the instance's set, or goes where there is no set;
 - **an error edge only where the call can fail**: a call whose callee's errors are `!` for
   these types (a closure that does not fail, given to a function that lets one) has none,
   and the blocks only that edge reached are emptied;
