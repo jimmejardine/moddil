@@ -71,11 +71,15 @@ Python teams and backend teams come before the browser
   allocates, is not decided.
 
 **P112. What a call costs, what is left** (`crates/native`, `crates/rt`; S). A call counts
-its depth inline in a word of the task's, a trap's call sites are read from the frames, and a
-function that cannot fail returns no status. Left:
-- a debugger's line for the runtime call of a trap or a throw, in a function whose checks are
-  in several places, is the function's (the block is shared), not the failing statement's:
-  the site's number is the call's argument, which a debugger's script could read;
+its depth inline in a word of the task's, a trap's call sites are read from the frames, a
+function that cannot fail returns no status, and gdb stopped at a trap in a release build
+shows the statement that failed. Left:
+- a throw's runtime call (`moddil_rt_throw`) has its function's line where several statements
+  reach it, and a closure's code has no line rows; a debugger stops at a trap only where a
+  breakpoint is set (`moddil_rt_trap`), which a gdb or lldb init file could set;
+- not looked at: lldb and macOS's Mach-O through `dsymutil` (the same lines are kept); Windows
+  has no line table until there is a PDB, and the lines are then kept for COFF too; CI's Linux
+  runner skips the gdb test where gdb is not installed;
 - not run: AArch64 on Linux (the block's register is `x21`; WSL has no emulator or target
   for it). macOS's CI runs it on AArch64.
 
