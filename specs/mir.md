@@ -11,7 +11,7 @@ Expands [`compiler.md`: Backends](compiler.md#backends).
 | **Ownership** | Moves, drops, linear consumption and second-class borrows are **checked on MIR**, and drops are elaborated there |
 | **Suspension** | `suspend` is an **explicit terminator in every body**, so every suspension point is visible to checks, lints and lowerings |
 | **Effects** | Handlers are hidden parameters (evidence passing); a pass turns statically known handlers into direct calls; `fail` is a second exit edge on calls |
-| **Checks** | Overflow, bounds, refinements, `?!` and contracts are explicit `Assert` statements with a trap class and a source span |
+| **Checks** | Overflow, bounds, refinements, `?!` and contracts are explicit `Assert` statements with a trap class and a source span; those a function's own conditions prove are removed from its instances |
 | **Reference counting** | `Rc`'s counting is prelude code, called; a reuse pass on MIR keeps the allocation of an `Rc` taken apart for the next one made (Perceus's reuse tokens) |
 | **Generics** | Bodies stay polymorphic with witness tables; monomorphisation is a pass |
 | **Identity** | A canonical, deterministic text form and a hash per body; never a stable public format |
@@ -201,6 +201,19 @@ The lowering of [`effects-and-capabilities.md`: Compilation](effects-and-capabil
   ([`correctness.md`: Checking policy](correctness.md#checking-policy-the-contracts-handler)).
 - Optimisation may remove an assert only when it is proven redundant (bounds-check elimination);
   `moddil verify` reads the same asserts as proof obligations.
+- **Proven asserts are removed on an instance's body.** As built: a pass follows what a
+  function's branches, assertions and earlier checks say of its `int` values and its slices'
+  lengths, and removes each assert they prove (an index below a length the loop's condition
+  compares it with, a divisor a branch showed is not zero, a counter's step under a bound:
+  [`performance.md`: Checks and their elision](performance.md#checks-and-their-elision)).
+  It knows two functions of the prelude by what they do, a slice's `len` and `Range`'s `next`
+  (a `for` over `a..b`), and looks into no other call. The body every instance shares, which
+  the interpreter runs, keeps every assert. *Why on MIR:* every compiled backend then has the
+  same checks, and what is known here is not known lower down: the length of a slice cannot
+  change while its borrow is held, and a local whose address is not taken is the function's
+  alone. *Why the interpreter keeps them:* it is what the compiled code's results are
+  compared with. A debug build of the compiler can keep the proven asserts instead, as traps
+  that say the compiler is wrong.
 
 ### Memory model
 

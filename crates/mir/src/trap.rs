@@ -39,6 +39,9 @@ pub enum TrapClass {
     /// What waits for a runtime: a `select` on an operation other than the prelude's
     /// (`task.select.3`).
     Unimplemented,
+    /// A check the compiler proved cannot fail, kept to be checked (`crate::proven`): it
+    /// failing is a bug in the compiler.
+    Proven,
 }
 
 impl TrapClass {
@@ -59,6 +62,7 @@ impl TrapClass {
             TrapClass::Unexpected => "unexpected error",
             TrapClass::Unreachable => "unreachable",
             TrapClass::Unimplemented => "not implemented yet",
+            TrapClass::Proven => "a check proven to pass failed (a bug in moddil)",
         }
     }
 }

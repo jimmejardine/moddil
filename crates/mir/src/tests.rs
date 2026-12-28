@@ -1180,3 +1180,269 @@ fn the_instances_a_program_reaches_have_an_order_and_names_of_their_own() {
     // Another build gives the same instances, in the same order, under the same names.
     assert_eq!(names(), (shown, glue));
 }
+
+/// The bodies of the instances `text`'s `main` reaches that are the file's own functions,
+/// as a back end lowers them ([`Mono::code`]), and those of the prelude's functions `also`
+/// names.
+fn instances(text: &str, also: &[&str]) -> String {
+    let db = Database::default();
+    let program = checked(&db, text);
+    let mono = Mono::new(&db, program, moddil_syntax::target::Target::host());
+    let items = mono.items();
+    let reached = collect(&mono, &roots(&db, program), 10_000).expect("few instances");
+    let mut out = String::new();
+    for (code, _) in reached.instances.iter() {
+        let Code::Item(i) = code else { continue };
+        let Item::Fn(f) = i.item else { continue };
+        let sig = &items.fns[f as usize];
+        if sig.name == "main" || !(sig.src == Src::File(0) || also.contains(&sig.name.as_str())) {
+            continue;
+        }
+        out.push_str(&format!("{:?}\n", mono.code(code).expect("no errors")));
+    }
+    out
+}
+
+/// The checks left in the instances `text`'s `main` reaches that are the file's own
+/// functions, after those their conditions prove are removed (`crate::proven`): under each
+/// function's name, each `Assert` with its class and what it checks in the source.
+fn checks_left(text: &str) -> String {
+    let db = Database::default();
+    let program = checked(&db, text);
+    let mono = Mono::new(&db, program, moddil_syntax::target::Target::host());
+    let items = mono.items();
+    let reached = collect(&mono, &roots(&db, program), 10_000).expect("few instances");
+    let mut out = String::new();
+    for (code, _) in reached.instances.iter() {
+        let Code::Item(i) = code else { continue };
+        let Item::Fn(f) = i.item else { continue };
+        let sig = &items.fns[f as usize];
+        if sig.name == "main" || sig.src != Src::File(0) {
+            continue;
+        }
+        let body = mono.code(code).expect("no errors");
+        out.push_str(&format!("{}:\n", sig.name));
+        for block in &body.blocks {
+            for s in &block.statements {
+                if let Statement::Assert { trap, range, .. } = s {
+                    let source = &text[range.start as usize..range.end as usize];
+                    let cleanup = if block.cleanup { " (cleanup)" } else { "" };
+                    out.push_str(&format!("    {trap}: `{source}`{cleanup}\n"));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A loop whose condition compares its counter with a slice's length has no check left on
+/// the index or on the counter's step: the whole body, as a back end lowers it.
+#[test]
+fn a_loop_below_a_length_has_no_checks() {
+    insta::assert_snapshot!(instances(
+        "fn sum(xs: &[int]) -> int {\n\
+         let mut sum = 0;\n\
+         let mut i = 0;\n\
+         while i < xs.len() { sum = sum +% xs[i]; i += 1; }\n\
+         sum\n\
+         }\n\
+         fn main() { sum(&[1, 2, 3]); }",
+        &[],
+    ));
+}
+
+/// The checks a body's own conditions prove are removed from its instance
+/// (`specs/performance.md`: Checks and their elision): each function here keeps only the
+/// checks listed under it.
+#[test]
+fn checks_a_condition_proves_are_removed() {
+    insta::assert_snapshot!(checks_left(
+        "fn for_range(xs: &[int]) -> int {\n\
+         let mut sum = 0;\n\
+         for i in 0..xs.len() { sum = sum +% xs[i]; }\n\
+         sum\n\
+         }\n\
+         fn array(a: [int; 4]) -> int {\n\
+         let mut sum = 0;\n\
+         let mut k = 0;\n\
+         while k < 4 { sum = sum +% a[k]; k += 1; }\n\
+         sum\n\
+         }\n\
+         fn neighbours(src: &[int], dst: &mut [int])\n\
+         requires src.len() == dst.len()\n\
+         {\n\
+         let mut i = 1;\n\
+         while i + 1 < src.len() { dst[i] = src[i - 1] +% src[i + 1]; i += 1; }\n\
+         }\n\
+         fn blocks(data: &[u8]) -> int {\n\
+         let mut n = 0;\n\
+         let mut pos = 0;\n\
+         while pos + 32 <= data.len() { n = n +% data[pos..pos + 32].len(); pos += 32; }\n\
+         while pos < data.len() { n = n +% data[pos..].len(); pos += 1; }\n\
+         n\n\
+         }\n\
+         fn compared(xs: &[int], i: int) -> int {\n\
+         if 0 <= i && i < xs.len() { xs[i] +% xs[i] } else { 0 }\n\
+         }\n\
+         fn twice(xs: &[int], i: int) -> int {\n\
+         xs[i] +% xs[i]\n\
+         }\n\
+         fn part(xs: &[int], a: int, b: int) -> int {\n\
+         let s = &xs[a..b];\n\
+         let t = &xs[a..b];\n\
+         let u = &xs[2..6];\n\
+         s.len() +% t.len() +% u[3]\n\
+         }\n\
+         fn divided(n: int, d: int) -> int {\n\
+         if d > 0 { n / d + n % d } else { 0 }\n\
+         }\n\
+         fn not_zero(n: int, d: int) -> int {\n\
+         if d != 0 { n % d } else { 0 }\n\
+         }\n\
+         fn stepped(i: int, n: int) -> int {\n\
+         if 0 < i && i < n { (i + 1) * 2 - (i - 1) } else { 0 }\n\
+         }\n\
+         fn asserted(xs: &[int], ys: &[int]) -> int {\n\
+         assert(xs.len() == ys.len());\n\
+         let mut sum = 0;\n\
+         let mut i = 0;\n\
+         while i < xs.len() { sum = sum +% xs[i] *% ys[i]; i += 1; }\n\
+         sum\n\
+         }\n\
+         fn by_next(xs: &[int]) -> int {\n\
+         let mut r = 0..xs.len();\n\
+         let mut sum = 0;\n\
+         loop { match r.next() { Some(i) => sum = sum +% xs[i], None => break } }\n\
+         sum\n\
+         }\n\
+         fn either(xs: &[int], i: int) -> int {\n\
+         if i < 0 || i >= xs.len() { return 0; }\n\
+         xs[i]\n\
+         }\n\
+         fn main() {\n\
+         let mut a = [1, 2, 3, 4, 5, 6, 7, 8];\n\
+         let b = [1, 2, 3, 4, 5, 6, 7, 8];\n\
+         for_range(&a[..]);\n\
+         array([1, 2, 3, 4]);\n\
+         neighbours(&b[..], &mut a[..]);\n\
+         let d: [u8; 2] = [1, 2];\n\
+         blocks(&d[..]);\n\
+         compared(&a[..], 1);\n\
+         twice(&a[..], 1);\n\
+         part(&a[..], 1, 2);\n\
+         divided(7, 2);\n\
+         not_zero(7, 2);\n\
+         stepped(1, 2);\n\
+         asserted(&a[..], &b[..]);\n\
+         by_next(&a[..]);\n\
+         either(&a[..], 1);\n\
+         }",
+    ));
+}
+
+/// A check stays where the facts do not reach it: each function here is a near miss, and
+/// keeps the check a condition does not prove.
+#[test]
+fn checks_no_condition_proves_are_kept() {
+    insta::assert_snapshot!(checks_left(
+        "fn bump(i: &mut int) { *i = *i -% 9; }\n\
+         fn seen(x: int) {}\n\
+         fn may_be_negative(xs: &[int], i: int) -> int {\n\
+         if i < xs.len() { xs[i] } else { 0 }\n\
+         }\n\
+         fn one_past(xs: &[int]) -> int {\n\
+         let mut sum = 0;\n\
+         let mut i = 0;\n\
+         while i <= xs.len() { sum = sum +% xs[i]; i += 1; }\n\
+         sum\n\
+         }\n\
+         fn another_type(a: u8, b: u8) -> u8 {\n\
+         if a < b { a + 1 } else { 0 }\n\
+         }\n\
+         fn wrapped(xs: &[int], i: int) -> int {\n\
+         let j = i +% 1;\n\
+         if 0 <= i && i < xs.len() { xs[j -% 1] } else { 0 }\n\
+         }\n\
+         fn another_slice(xs: &[int], i: int) -> int {\n\
+         let mut s = xs;\n\
+         let n = s.len();\n\
+         s = &s[1..];\n\
+         if 0 <= i && i < n { s[i] } else { 0 }\n\
+         }\n\
+         fn written_through(xs: &[int], i: &mut int, j: &mut int) -> int {\n\
+         if 0 <= *i && *i < xs.len() { *j = 100; xs[*i] } else { 0 }\n\
+         }\n\
+         fn called_between(xs: &[int]) -> int {\n\
+         let mut i = 0;\n\
+         let mut sum = 0;\n\
+         while i < xs.len() { bump(&mut i); sum = sum +% xs[i]; i += 10; }\n\
+         sum\n\
+         }\n\
+         fn on_one_path(xs: &[int], i: int, sure: bool) -> int {\n\
+         if sure { if i < 0 || i >= xs.len() { return 0; } }\n\
+         xs[i]\n\
+         }\n\
+         fn changed_in_the_body(xs: &[int]) -> int {\n\
+         let mut sum = 0;\n\
+         let mut i = 0;\n\
+         while i < xs.len() { i -= 2; sum = sum +% xs[i]; i += 3; }\n\
+         sum\n\
+         }\n\
+         fn while_unwinding(xs: &[int]) {\n\
+         let mut i = 0;\n\
+         while i < xs.len() { { defer { seen(xs[i]); } seen(i); } i += 1; }\n\
+         }\n\
+         fn by_another(n: int, d: int, e: int) -> int {\n\
+         if e != 0 { n / d } else { 0 }\n\
+         }\n\
+         fn least_by_minus_one(n: int, d: int) -> int {\n\
+         if d != 0 { n / d } else { 0 }\n\
+         }\n\
+         fn to_the_last(i: int, n: int) -> int {\n\
+         if i <= n { i + 1 } else { 0 }\n\
+         }\n\
+         fn longer_range(xs: &[int]) -> int {\n\
+         let mut sum = 0;\n\
+         for i in 0..xs.len() + 1 { sum = sum +% xs[i]; }\n\
+         for i in -1..xs.len() { sum = sum +% xs[i]; }\n\
+         sum\n\
+         }\n\
+         fn a_range_borrowed(xs: &[int]) -> int {\n\
+         let mut r = 0..xs.len();\n\
+         let mut sum = 0;\n\
+         let p = &mut r;\n\
+         loop { match p.next() { Some(i) => sum = sum +% xs[i], None => break } }\n\
+         sum\n\
+         }\n\
+         fn main() {\n\
+         let a = [1, 2, 3, 4];\n\
+         let (mut i, mut j) = (0, 0);\n\
+         may_be_negative(&a[..], 1);\n\
+         one_past(&a[..]);\n\
+         let (x, y): (u8, u8) = (1, 2);\n\
+         another_type(x, y);\n\
+         wrapped(&a[..], 1);\n\
+         another_slice(&a[..], 1);\n\
+         written_through(&a[..], &mut i, &mut j);\n\
+         called_between(&a[..]);\n\
+         on_one_path(&a[..], 1, true);\n\
+         changed_in_the_body(&a[..]);\n\
+         while_unwinding(&a[..]);\n\
+         by_another(1, 2, 3);\n\
+         least_by_minus_one(1, 2);\n\
+         to_the_last(1, 2);\n\
+         longer_range(&a[..]);\n\
+         a_range_borrowed(&a[..]);\n\
+         }",
+    ));
+}
+
+/// What the pass takes `Range`'s `next` to do (`crate::proven`: `Known::RangeNext`) is what
+/// the prelude's does: `Some(start)` and one more in `start` while `start < end`, and `None`.
+#[test]
+fn a_ranges_next_is_as_the_pass_knows_it() {
+    insta::assert_snapshot!(instances(
+        "fn main() { for i in 0..3 {} }",
+        &["next", "into_iter"],
+    ));
+}

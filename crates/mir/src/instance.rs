@@ -194,6 +194,8 @@ pub struct Mono<'db> {
     holds_rc: RefCell<HashMap<Ty, bool>>,
     /// Each body asked for ([`Mono::code`]).
     bodies: RefCell<HashMap<Code, Option<Rc<Body>>>>,
+    /// The checks removed from those bodies, and those left ([`Mono::elided`]).
+    elided: std::cell::Cell<crate::Elided>,
 }
 
 impl<'db> Mono<'db> {
@@ -211,6 +213,7 @@ impl<'db> Mono<'db> {
             buf_fns: std::cell::OnceCell::new(),
             holds_rc: RefCell::default(),
             bodies: RefCell::default(),
+            elided: std::cell::Cell::default(),
         }
     }
 
@@ -243,6 +246,12 @@ impl<'db> Mono<'db> {
         *moddil_sema::installs_alloc(self.db, self.program)
     }
 
+    /// The checks the bodies given so far ([`Mono::code`]) had that their own conditions
+    /// prove, which were removed, and those left (`crate::proven`).
+    pub fn elided(&self) -> crate::Elided {
+        self.elided.get()
+    }
+
     /// The body of `code` for the target, as a back end lowers it, built the first time it
     /// is asked for and kept: an instance's ([`Mono::instance`]), or a type's drop or rebias
     /// glue (`crate::glue`). Its types are its own: none holds a type parameter or an
@@ -252,12 +261,17 @@ impl<'db> Mono<'db> {
         if let Some(known) = self.bodies.borrow().get(code) {
             return known.clone();
         }
-        let body = match code {
+        let mut body = match code {
             Code::Item(instance) => self.instance(instance),
             Code::Drop(ty) => Some(crate::glue::drop_glue(self, ty)),
             Code::Rebias(ty) => Some(crate::glue::rebias_glue(self, ty)),
             Code::AnonThunk(ty, k) => crate::glue::anon_thunk(self, ty, *k),
         };
+        if let Some(body) = &mut body {
+            let mut elided = self.elided.get();
+            elided += crate::proven::elide(self, body);
+            self.elided.set(elided);
+        }
         if let Some(body) = &body {
             crate::validate::debug_validate(self.db, self.program, body, crate::Phase::Instance);
         }

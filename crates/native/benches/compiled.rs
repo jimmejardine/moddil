@@ -8,13 +8,15 @@
 //! `benches/compiled/budgets.toml`.
 //!
 //! `cargo bench -p moddil-native --bench compiled [filter] [--csv=PATH] [--backends=a,b]
-//! [--against=NAME]`
+//! [--against=NAME] [--checks]`
 //!
 //! - `--csv=PATH` writes the table to `PATH` too:
 //!   `benchmark,backend,ns_per_op,median,most,compile_ms`.
 //! - `--backends=a,b` runs only the backends named.
 //! - `--against=NAME` is the backend the others' costs are shown as ratios of: by default the
 //!   first.
+//! - `--checks` runs nothing: it shows, for each kernel, how many checks of the code it reaches
+//!   their own conditions proved, which every backend's code is without, and how many are left.
 //!
 //! A backend is an entry of [`BACKENDS`]: its column, its ratio to the baseline and its rows of
 //! the CSV follow from that.
@@ -229,6 +231,27 @@ fn measure(suite: &Suite, b: &Benchmark, backend: &Backend) -> Measured {
     }
 }
 
+/// Shows, for each kernel, the checks of the code it reaches that were removed as proven, and
+/// those left (`moddil_mir::Elided`).
+///
+/// # Panics
+///
+/// If a kernel reaches instances without end.
+fn checks(suite: &Suite) {
+    println!("{:<44} | {:>8} {:>8}", "kernel (checks)", "removed", "left");
+    for b in &suite.benchmarks {
+        let target = moddil_syntax::target::Target::host();
+        let mono = moddil_mir::Mono::new(&suite.db, suite.program, target);
+        let root = moddil_mir::Instance::new(moddil_sema::Item::Test(b.test), Vec::new());
+        let reached = moddil_mir::collect(&mono, &[root], 100_000).expect("an end to it");
+        for (code, _) in reached.instances.iter() {
+            mono.code(code);
+        }
+        let elided = mono.elided();
+        println!("{:<44} | {:>8} {:>8}", b.name, elided.removed, elided.kept);
+    }
+}
+
 fn main() {
     let args = Args::read();
     let backends: Vec<&Backend> = match args.value("backends") {
@@ -251,6 +274,10 @@ fn main() {
             .unwrap_or_else(|| panic!("no backend `{n}` among those run")),
     };
     let suite = Suite::load("compiled", args.filter());
+    if args.flag("checks") {
+        checks(&suite);
+        return;
+    }
 
     // The header: a backend's columns are its cost, how far above it the runs' median was and,
     // if it compiles, its compile time; then each other backend's cost as a ratio of the

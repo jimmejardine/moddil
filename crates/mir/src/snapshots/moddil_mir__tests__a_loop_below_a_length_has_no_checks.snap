@@ -1,0 +1,88 @@
+---
+source: crates/mir/src/tests.rs
+expression: "instances(\"fn sum(xs: &[int]) -> int {\\n\\\n         let mut sum = 0;\\n\\\n         let mut i = 0;\\n\\\n         while i < xs.len() { sum = sum +% xs[i]; i += 1; }\\n\\\n         sum\\n\\\n         }\\n\\\n         fn main() { sum(&[1, 2, 3]); }\",\n&[],)"
+---
+fn sum(_1: &[int]) -> int {
+    // _1: xs
+    let _2: int;
+    let _3: int; // sum
+    let _4: int;
+    let _5: int; // i
+    let _6: ();
+    let _7: bool;
+    let _8: int;
+    let _9: ();
+    let _10: ();
+    let _11: int;
+    let _12: int;
+    let _13: int;
+    let _14: bool;
+    let _15: ();
+    let _16: bool;
+
+    bb0: {
+        _2 = const 0;
+        _3 = _2;
+        _4 = const 0;
+        _5 = _4;
+        goto -> bb1;
+    }
+
+    bb1: {
+        _8 = [T]::len::<int>(_1) -> bb3 @ 70..78;
+    }
+
+    bb2: {
+        _6 = const ();
+        _0 = _3;
+        StorageDead(_5);
+        StorageDead(_3);
+        StorageDead(_1);
+        return;
+    }
+
+    bb3: {
+        _7 = Lt(_5, _8);
+        switch(_7) -> [true: bb4, false: bb5];
+    }
+
+    bb4: {
+        _13 = _5;
+        _12 = (*_1)[_13];
+        _11 = Add(_3, _12);
+        _3 = _11;
+        _10 = const ();
+        _5 = Add(_5, const 1);
+        _15 = const ();
+        _9 = const ();
+        goto -> bb1;
+    }
+
+    bb5: {
+        goto -> bb2;
+    }
+
+    bb6 (cleanup): {
+        resume;
+    }
+
+    bb7 (cleanup): {
+        unreachable;
+    }
+
+    bb8 (cleanup): {
+        unreachable;
+    }
+
+    bb9 (cleanup): {
+        unreachable;
+    }
+
+    bb10 (cleanup): {
+        unreachable;
+    }
+
+    bb11 (cleanup): {
+        unreachable;
+    }
+}

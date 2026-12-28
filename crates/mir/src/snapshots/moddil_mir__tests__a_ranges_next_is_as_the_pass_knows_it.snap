@@ -1,0 +1,81 @@
+---
+source: crates/mir/src/tests.rs
+expression: "instances(\"fn main() { for i in 0..3 {} }\", &[\"next\", \"into_iter\"],)"
+---
+fn <I as IntoIterator>::into_iter(_1: Range) -> Range {
+    // _1: self
+
+    bb0: {
+        _0 = move _1;
+        goto -> bb1;
+    }
+
+    bb1: {
+        StorageDead(_1);
+        return;
+    }
+
+    bb2 (cleanup): {
+        resume;
+    }
+
+    bb3 (cleanup): {
+        unreachable;
+    }
+
+    bb4 (cleanup): {
+        unreachable;
+    }
+}
+
+fn <Range as Iterator>::next(_1: &mut Range) -> Option<int> {
+    // _1: self
+    let _2: bool;
+    let _3: int;
+    let _4: int; // x
+    let _5: ();
+    let _6: int;
+    let _7: bool;
+
+    bb0: {
+        _2 = Lt((*_1).0, (*_1).1);
+        switch(_2) -> [true: bb1, false: bb3];
+    }
+
+    bb1: {
+        _3 = (*_1).0;
+        _4 = _3;
+        _6 = Add(_4, const 1);
+        (*_1).0 = _6;
+        _5 = const ();
+        _0 = Some(_4);
+        StorageDead(_4);
+        goto -> bb2;
+    }
+
+    bb2: {
+        StorageDead(_1);
+        return;
+    }
+
+    bb3: {
+        _0 = None();
+        goto -> bb2;
+    }
+
+    bb4 (cleanup): {
+        resume;
+    }
+
+    bb5 (cleanup): {
+        unreachable;
+    }
+
+    bb6 (cleanup): {
+        unreachable;
+    }
+
+    bb7 (cleanup): {
+        unreachable;
+    }
+}

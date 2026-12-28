@@ -1,0 +1,26 @@
+---
+source: crates/mir/src/tests.rs
+expression: "checks_left(\"fn for_range(xs: &[int]) -> int {\\n\\\n         let mut sum = 0;\\n\\\n         for i in 0..xs.len() { sum = sum +% xs[i]; }\\n\\\n         sum\\n\\\n         }\\n\\\n         fn array(a: [int; 4]) -> int {\\n\\\n         let mut sum = 0;\\n\\\n         let mut k = 0;\\n\\\n         while k < 4 { sum = sum +% a[k]; k += 1; }\\n\\\n         sum\\n\\\n         }\\n\\\n         fn neighbours(src: &[int], dst: &mut [int])\\n\\\n         requires src.len() == dst.len()\\n\\\n         {\\n\\\n         let mut i = 1;\\n\\\n         while i + 1 < src.len() { dst[i] = src[i - 1] +% src[i + 1]; i += 1; }\\n\\\n         }\\n\\\n         fn blocks(data: &[u8]) -> int {\\n\\\n         let mut n = 0;\\n\\\n         let mut pos = 0;\\n\\\n         while pos + 32 <= data.len() { n = n +% data[pos..pos + 32].len(); pos += 32; }\\n\\\n         while pos < data.len() { n = n +% data[pos..].len(); pos += 1; }\\n\\\n         n\\n\\\n         }\\n\\\n         fn compared(xs: &[int], i: int) -> int {\\n\\\n         if 0 <= i && i < xs.len() { xs[i] +% xs[i] } else { 0 }\\n\\\n         }\\n\\\n         fn twice(xs: &[int], i: int) -> int {\\n\\\n         xs[i] +% xs[i]\\n\\\n         }\\n\\\n         fn part(xs: &[int], a: int, b: int) -> int {\\n\\\n         let s = &xs[a..b];\\n\\\n         let t = &xs[a..b];\\n\\\n         let u = &xs[2..6];\\n\\\n         s.len() +% t.len() +% u[3]\\n\\\n         }\\n\\\n         fn divided(n: int, d: int) -> int {\\n\\\n         if d > 0 { n / d + n % d } else { 0 }\\n\\\n         }\\n\\\n         fn not_zero(n: int, d: int) -> int {\\n\\\n         if d != 0 { n % d } else { 0 }\\n\\\n         }\\n\\\n         fn stepped(i: int, n: int) -> int {\\n\\\n         if 0 < i && i < n { (i + 1) * 2 - (i - 1) } else { 0 }\\n\\\n         }\\n\\\n         fn asserted(xs: &[int], ys: &[int]) -> int {\\n\\\n         assert(xs.len() == ys.len());\\n\\\n         let mut sum = 0;\\n\\\n         let mut i = 0;\\n\\\n         while i < xs.len() { sum = sum +% xs[i] *% ys[i]; i += 1; }\\n\\\n         sum\\n\\\n         }\\n\\\n         fn by_next(xs: &[int]) -> int {\\n\\\n         let mut r = 0..xs.len();\\n\\\n         let mut sum = 0;\\n\\\n         loop { match r.next() { Some(i) => sum = sum +% xs[i], None => break } }\\n\\\n         sum\\n\\\n         }\\n\\\n         fn either(xs: &[int], i: int) -> int {\\n\\\n         if i < 0 || i >= xs.len() { return 0; }\\n\\\n         xs[i]\\n\\\n         }\\n\\\n         fn main() {\\n\\\n         let mut a = [1, 2, 3, 4, 5, 6, 7, 8];\\n\\\n         let b = [1, 2, 3, 4, 5, 6, 7, 8];\\n\\\n         for_range(&a[..]);\\n\\\n         array([1, 2, 3, 4]);\\n\\\n         neighbours(&b[..], &mut a[..]);\\n\\\n         let d: [u8; 2] = [1, 2];\\n\\\n         blocks(&d[..]);\\n\\\n         compared(&a[..], 1);\\n\\\n         twice(&a[..], 1);\\n\\\n         part(&a[..], 1, 2);\\n\\\n         divided(7, 2);\\n\\\n         not_zero(7, 2);\\n\\\n         stepped(1, 2);\\n\\\n         asserted(&a[..], &b[..]);\\n\\\n         by_next(&a[..]);\\n\\\n         either(&a[..], 1);\\n\\\n         }\",)"
+---
+for_range:
+array:
+neighbours:
+    precondition broken: `src.len() == dst.len()`
+blocks:
+    overflow: `pos + 32`
+compared:
+twice:
+    index out of bounds: `xs[i]`
+part:
+    index out of bounds: `xs[a..b]`
+    index out of bounds: `xs[2..6]`
+divided:
+    overflow: `n / d + n % d`
+not_zero:
+stepped:
+    overflow: `(i + 1) * 2`
+    overflow: `(i + 1) * 2 - (i - 1)`
+asserted:
+    assertion failed: `assert(xs.len() == ys.len())`
+by_next:
+either:

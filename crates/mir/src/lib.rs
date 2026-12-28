@@ -29,6 +29,7 @@ mod lengths;
 mod linear;
 mod ownership;
 mod pretty;
+mod proven;
 mod reuse;
 mod runtime_op;
 mod sized;
@@ -48,6 +49,7 @@ pub use intrinsic::{
 pub use moddil_rt::half;
 pub use moddil_rt::num::{float_f32, float_f64};
 pub use ownership::{borrowck, diagnostics, has_errors};
+pub use proven::Elided;
 pub use runtime_op::{AllocOp, CatchOp, GpuOp, OsOp, RuntimeOp, TaskOp, runtime_op};
 pub use trap::TrapClass;
 pub use validate::{Phase, Rule, Violation, report, validate, validate_all};

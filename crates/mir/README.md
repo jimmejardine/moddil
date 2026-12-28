@@ -175,6 +175,67 @@ drop elaboration's do. It is by type, not by value: the `Rc` made need not hold 
 taken. `moddil/collections`' persistent collections are written for it: an update takes a
 node out of its `Rc` and puts it back in one function.
 
+## Checks a condition proves
+
+[`src/proven.rs`](src/proven.rs) is a pass over an instance's body and over glue (`Mono::code`),
+so every compiled back end lowers what it leaves
+([`specs/performance.md`: Checks and their elision](../../specs/performance.md#checks-and-their-elision)).
+It removes each `Assert` whose condition must hold wherever control reaches it, with the
+statement that computed the condition if nothing else reads it. The body `mir_for` gives, which
+the interpreter runs, keeps every check.
+
+It follows **facts** through the blocks that are not cleanup code, each holding on every path
+to a point:
+
+- A **term** is the `int` at a place or the length of the slice a borrow at a place points to;
+  the place is a local or a part of one reached by fields, variants and borrows. A term is
+  **in memory** if its place is reached through a borrow or is in a local whose address is
+  taken (`Body::address_taken`), and the body's own otherwise.
+- A fact is `x - y <= c` for two terms (or zero), `x = y + c` for a term of the body's own, or
+  `x != c`. For a `bool` local that a later block branches on (an `&&`'s or an `||`'s) there
+  are the facts that hold where it is true and where it is false.
+- Facts come from assignments (`a = b`, `a = b + 1` where that cannot wrap, a length read, a
+  borrow or a part of a slice of known length, a tuple's or a struct's fields), from the side
+  of a branch taken, and from each `Assert` passed, of any class: an index in bounds, a sum
+  that did not overflow, an `assert`, a `requires`.
+- A write ends the facts of what it may change. An assignment ends those of the place
+  assigned, and, if it is through a borrow or to a local whose address is taken, those of
+  every term in memory but another field of the same value. A call, a drop or a `select` ends
+  those of every term in memory. The length of a slice is in its borrow, so that of a borrow
+  in a local of the body's own outlives calls and writes to the slice's elements.
+  `x = x + c` that cannot wrap moves `x`'s facts by `c`.
+- Where paths meet, what both give is kept, with the weaker constant: a counter that starts
+  at 0 and only grows is not negative at its loop's head. A fact that weakens each time
+  around is dropped, and then each block's facts are made once more from what its
+  predecessors give, which finds again what holds all the same (a counter below a length is
+  below the greatest `int`).
+
+What is proven: an index (`0 <= i < len`), a part (`0 <= a <= b <= len`), a divisor that is
+not zero, the overflow check of a sum, a difference or a product whose operands' ranges keep
+it an `int` (of a division: not `MIN / -1`), and any other comparison of `int`s asserted.
+
+Its limits, each of which keeps the check:
+
+- **`int` only.** No other number type is followed (their comparisons are unsigned or
+  narrower), and nothing through a raw pointer or an element of a slice.
+- **One function.** A call is not looked into, but two the pass knows by what they do, found
+  in the prelude by their traits and types, not by name: a slice's `len` (`SliceOp::Len`),
+  and `Range`'s `next` with an iterator's `into_iter`, for a `for` over `a..b`: the `int` in
+  the `Some` it gives is at least what `start` was and less than `end`. A `Range` in a local
+  only such calls borrow is the body's own. A test holds the pass to what the prelude's
+  `next` does (`a_ranges_next_is_as_the_pass_knows_it`). So an index into a `Vec` keeps its
+  check (it is in `Vec`'s `index`), and the one in a slice's iterator stays (nothing says its
+  position is not negative).
+- **Cleanup code** is not followed and keeps its checks: unwinding may begin anywhere.
+- A point keeps a bounded number of facts, so the pass's cost is the body's size times a
+  constant; a body with more loses facts, not soundness.
+
+`Mono::elided()` counts the checks removed and left in the bodies given so far
+(`cargo bench -p moddil-native --bench compiled -- --checks` shows them for each kernel). In a
+debug build of the compiler with `MODDIL_VERIFY_ELIDED` set, the proven checks are kept
+instead, with the trap class `Proven`: a run traps with "a check proven to pass failed (a bug
+in moddil)" where the pass was wrong. The conformance suite passes that way.
+
 ## Instances
 
 `Mono::code(&Code::Item(instance))` is an instance's own body: the item's body as built, with
@@ -189,7 +250,8 @@ node out of its `Rc` and puts it back in one function.
 - **an error edge only where the call can fail**: a call whose callee's errors are `!` for
   these types (a closure that does not fail, given to a function that lets one) has none,
   and the blocks only that edge reached are emptied;
-- its drops elaborated for those types ([Drop elaboration](#drop-elaboration)).
+- its drops elaborated for those types ([Drop elaboration](#drop-elaboration));
+- the checks its own conditions prove removed ([Checks a condition proves](#checks-a-condition-proves)).
 
 `Mono` builds it the first time it is asked for and keeps it (an `Rc<Body>`), as it keeps a
 type's glue, so declaring a function, compiling it and lowering a kernel once for each of its
@@ -272,7 +334,8 @@ its error again.
 - **Effects:** handlers are hidden parameters (evidence passing); known handlers become direct calls;
   `fail` is a second exit edge on calls.
 - **Checks:** overflow, bounds, refinements, `?!` and contracts are `Assert` statements with a trap
-  class and a source span.
+  class and a source span. An instance's body is without those its own conditions prove
+  ([Checks a condition proves](#checks-a-condition-proves)).
 - **The built-in functions** ([`src/intrinsic.rs`](src/intrinsic.rs)): `intrinsic(items, f)`
   says which one an `#[intrinsic]` function of the prelude or of `core` is (`Intrinsic`), found
   once from its module, the type it is a method of and its name; every runner matches on the

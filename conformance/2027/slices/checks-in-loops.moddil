@@ -1,0 +1,231 @@
+// covers: expr.index.1, expr.slice.1, expr.arith.overflow.1, expr.arith.div-zero.1, trap.1
+
+// A check a condition proves may be left out by a compiler, and one it does not prove still
+// traps: each loop here either stays in bounds, or leaves them by one step.
+
+fn total(xs: &[int]) -> int {
+    let mut sum = 0;
+    let mut i = 0;
+    while i < xs.len() {
+        sum += xs[i];
+        i += 1;
+    }
+    sum
+}
+
+fn total_for(xs: &[int]) -> int {
+    let mut sum = 0;
+    for i in 0..xs.len() {
+        sum += xs[i];
+    }
+    sum
+}
+
+fn neighbours(src: &[int], dst: &mut [int])
+    requires src.len() == dst.len()
+{
+    let mut i = 1;
+    while i + 1 < src.len() {
+        dst[i] = src[i - 1] + src[i + 1];
+        i += 1;
+    }
+}
+
+fn blocks(data: &[int], n: int) -> int {
+    let mut sum = 0;
+    let mut pos = 0;
+    while pos + n <= data.len() {
+        sum = sum * 10 + total(&data[pos..pos + n]);
+        pos += n;
+    }
+    sum * 10 + total(&data[pos..])
+}
+
+fn one_past(xs: &[int]) -> int {
+    let mut sum = 0;
+    let mut i = 0;
+    while i <= xs.len() {
+        sum += xs[i];  //~ trap
+        i += 1;
+    }
+    sum
+}
+
+fn from_before(xs: &[int]) -> int {
+    let mut sum = 0;
+    for i in -1..xs.len() {
+        sum += xs[i];  //~ trap
+    }
+    sum
+}
+
+fn to_after(xs: &[int]) -> int {
+    let mut sum = 0;
+    for i in 0..xs.len() + 1 {
+        sum += xs[i];  //~ trap
+    }
+    sum
+}
+
+fn below(xs: &[int], i: int) -> int {
+    if i < xs.len() {
+        xs[i]  //~ trap
+    } else {
+        0
+    }
+}
+
+fn stepped_back(xs: &[int]) -> int {
+    let mut sum = 0;
+    let mut i = 0;
+    while i < xs.len() {
+        i -= 2;
+        sum += xs[i];  //~ trap
+        i += 3;
+    }
+    sum
+}
+
+fn back(i: &mut int) {
+    *i -= 5;
+}
+
+fn changed_by_a_call(xs: &[int]) -> int {
+    let mut sum = 0;
+    let mut i = 0;
+    while i < xs.len() {
+        back(&mut i);
+        sum += xs[i];  //~ trap
+        i += 6;
+    }
+    sum
+}
+
+fn shorter(xs: &[int], i: int) -> int {
+    let mut s = xs;
+    let n = s.len();
+    s = &s[2..];
+    if 0 <= i && i < n {
+        s[i]  //~ trap
+    } else {
+        0
+    }
+}
+
+fn parts(xs: &[int], a: int, b: int) -> int {
+    if a <= b {
+        total(&xs[a..b])  //~ trap
+    } else {
+        0
+    }
+}
+
+fn divided(n: int, d: int, e: int) -> int {
+    if e != 0 {
+        n / d  //~ trap
+    } else {
+        0
+    }
+}
+
+fn least() -> int {
+    -9223372036854775807 - 1
+}
+
+fn divided_by_other_than_zero(n: int, d: int) -> int {
+    if d != 0 {
+        n / d  //~ trap
+    } else {
+        0
+    }
+}
+
+fn next_up_to(i: int, n: int) -> int {
+    if i <= n {
+        i + 1  //~ trap
+    } else {
+        0
+    }
+}
+
+test "loops in bounds" {
+    let a = [1, 2, 3, 4, 5, 6, 7];
+    total(&a[..])  // => 28
+    ;
+    total_for(&a[..])  // => 28
+    ;
+    total(&a[..0]) + total_for(&a[3..3])  // => 0
+    ;
+    let mut b = [0, 0, 0, 0, 0, 0, 0];
+    neighbours(&a[..], &mut b[..]);
+    b  // => [0, 4, 6, 8, 10, 12, 0]
+    ;
+    blocks(&a[..], 3)  // => 757
+    ;
+    below(&a[..], 6) + below(&a[..], 7)  // => 7
+    ;
+    shorter(&a[..], 4)  // => 7
+    ;
+    parts(&a[..], 2, 4) + parts(&a[..], 7, 7) + parts(&a[..], 4, 2)  // => 7
+    ;
+    divided(7, 2, 1) + divided(7, 0, 0) + divided_by_other_than_zero(7, -1)  // => -4
+    ;
+    next_up_to(1, 2) + next_up_to(3, 2)  // => 2
+}
+
+test "a loop to one past the end traps" {
+    let a = [1, 2, 3];
+    one_past(&a[..]);
+}
+
+test "a range from before the start traps" {
+    let a = [1, 2, 3];
+    from_before(&a[..]);
+}
+
+test "a range to after the end traps" {
+    let a = [1, 2, 3];
+    to_after(&a[..]);
+}
+
+test "a negative index below the length traps" {
+    let a = [1, 2, 3];
+    below(&a[..], 0 - 1);
+}
+
+test "a counter stepped back in the loop traps" {
+    let a = [1, 2, 3];
+    stepped_back(&a[..]);
+}
+
+test "a counter a call changes traps" {
+    let a = [1, 2, 3];
+    changed_by_a_call(&a[..]);
+}
+
+test "an index within the slice a shorter one came from traps" {
+    let a = [1, 2, 3, 4, 5, 6, 7];
+    shorter(&a[..], 5);
+}
+
+test "a part in order and past the end traps" {
+    let a = [1, 2, 3];
+    parts(&a[..], 2, 4);
+}
+
+test "a part in order from before the start traps" {
+    let a = [1, 2, 3];
+    parts(&a[..], 0 - 1, 2);
+}
+
+test "a division by zero behind a test of another value traps" {
+    divided(7, 0, 1);
+}
+
+test "the least int divided by minus one traps" {
+    divided_by_other_than_zero(least(), 0 - 1);
+}
+
+test "one more than the greatest int traps" {
+    next_up_to(9223372036854775807, 9223372036854775807);
+}

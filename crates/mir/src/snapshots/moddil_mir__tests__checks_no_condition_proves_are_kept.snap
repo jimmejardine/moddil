@@ -1,0 +1,41 @@
+---
+source: crates/mir/src/tests.rs
+expression: "checks_left(\"fn bump(i: &mut int) { *i = *i -% 9; }\\n\\\n         fn seen(x: int) {}\\n\\\n         fn may_be_negative(xs: &[int], i: int) -> int {\\n\\\n         if i < xs.len() { xs[i] } else { 0 }\\n\\\n         }\\n\\\n         fn one_past(xs: &[int]) -> int {\\n\\\n         let mut sum = 0;\\n\\\n         let mut i = 0;\\n\\\n         while i <= xs.len() { sum = sum +% xs[i]; i += 1; }\\n\\\n         sum\\n\\\n         }\\n\\\n         fn another_type(a: u8, b: u8) -> u8 {\\n\\\n         if a < b { a + 1 } else { 0 }\\n\\\n         }\\n\\\n         fn wrapped(xs: &[int], i: int) -> int {\\n\\\n         let j = i +% 1;\\n\\\n         if 0 <= i && i < xs.len() { xs[j -% 1] } else { 0 }\\n\\\n         }\\n\\\n         fn another_slice(xs: &[int], i: int) -> int {\\n\\\n         let mut s = xs;\\n\\\n         let n = s.len();\\n\\\n         s = &s[1..];\\n\\\n         if 0 <= i && i < n { s[i] } else { 0 }\\n\\\n         }\\n\\\n         fn written_through(xs: &[int], i: &mut int, j: &mut int) -> int {\\n\\\n         if 0 <= *i && *i < xs.len() { *j = 100; xs[*i] } else { 0 }\\n\\\n         }\\n\\\n         fn called_between(xs: &[int]) -> int {\\n\\\n         let mut i = 0;\\n\\\n         let mut sum = 0;\\n\\\n         while i < xs.len() { bump(&mut i); sum = sum +% xs[i]; i += 10; }\\n\\\n         sum\\n\\\n         }\\n\\\n         fn on_one_path(xs: &[int], i: int, sure: bool) -> int {\\n\\\n         if sure { if i < 0 || i >= xs.len() { return 0; } }\\n\\\n         xs[i]\\n\\\n         }\\n\\\n         fn changed_in_the_body(xs: &[int]) -> int {\\n\\\n         let mut sum = 0;\\n\\\n         let mut i = 0;\\n\\\n         while i < xs.len() { i -= 2; sum = sum +% xs[i]; i += 3; }\\n\\\n         sum\\n\\\n         }\\n\\\n         fn while_unwinding(xs: &[int]) {\\n\\\n         let mut i = 0;\\n\\\n         while i < xs.len() { { defer { seen(xs[i]); } seen(i); } i += 1; }\\n\\\n         }\\n\\\n         fn by_another(n: int, d: int, e: int) -> int {\\n\\\n         if e != 0 { n / d } else { 0 }\\n\\\n         }\\n\\\n         fn least_by_minus_one(n: int, d: int) -> int {\\n\\\n         if d != 0 { n / d } else { 0 }\\n\\\n         }\\n\\\n         fn to_the_last(i: int, n: int) -> int {\\n\\\n         if i <= n { i + 1 } else { 0 }\\n\\\n         }\\n\\\n         fn longer_range(xs: &[int]) -> int {\\n\\\n         let mut sum = 0;\\n\\\n         for i in 0..xs.len() + 1 { sum = sum +% xs[i]; }\\n\\\n         for i in -1..xs.len() { sum = sum +% xs[i]; }\\n\\\n         sum\\n\\\n         }\\n\\\n         fn a_range_borrowed(xs: &[int]) -> int {\\n\\\n         let mut r = 0..xs.len();\\n\\\n         let mut sum = 0;\\n\\\n         let p = &mut r;\\n\\\n         loop { match p.next() { Some(i) => sum = sum +% xs[i], None => break } }\\n\\\n         sum\\n\\\n         }\\n\\\n         fn main() {\\n\\\n         let a = [1, 2, 3, 4];\\n\\\n         let (mut i, mut j) = (0, 0);\\n\\\n         may_be_negative(&a[..], 1);\\n\\\n         one_past(&a[..]);\\n\\\n         let (x, y): (u8, u8) = (1, 2);\\n\\\n         another_type(x, y);\\n\\\n         wrapped(&a[..], 1);\\n\\\n         another_slice(&a[..], 1);\\n\\\n         written_through(&a[..], &mut i, &mut j);\\n\\\n         called_between(&a[..]);\\n\\\n         on_one_path(&a[..], 1, true);\\n\\\n         changed_in_the_body(&a[..]);\\n\\\n         while_unwinding(&a[..]);\\n\\\n         by_another(1, 2, 3);\\n\\\n         least_by_minus_one(1, 2);\\n\\\n         to_the_last(1, 2);\\n\\\n         longer_range(&a[..]);\\n\\\n         a_range_borrowed(&a[..]);\\n\\\n         }\",)"
+---
+may_be_negative:
+    index out of bounds: `xs[i]`
+one_past:
+    index out of bounds: `xs[i]`
+another_type:
+    overflow: `a + 1`
+wrapped:
+    index out of bounds: `xs[j -% 1]`
+another_slice:
+    index out of bounds: `s[1..]`
+    index out of bounds: `s[i]`
+written_through:
+    index out of bounds: `xs[*i]`
+called_between:
+    index out of bounds: `xs[i]`
+    overflow: `i += 10`
+on_one_path:
+    index out of bounds: `xs[i]`
+changed_in_the_body:
+    index out of bounds: `xs[i]`
+while_unwinding:
+    index out of bounds: `xs[i]` (cleanup)
+by_another:
+    division by zero: `n / d`
+    overflow: `n / d`
+least_by_minus_one:
+    overflow: `n / d`
+to_the_last:
+    overflow: `i + 1`
+longer_range:
+    overflow: `xs.len() + 1`
+    index out of bounds: `xs[i]`
+    index out of bounds: `xs[i]`
+a_range_borrowed:
+    index out of bounds: `xs[i]`
+bump:
+seen:
