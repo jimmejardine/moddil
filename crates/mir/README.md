@@ -308,7 +308,7 @@ its error again.
 
 - **Ownership:** moves, drops, linear consumption and second-class borrows are checked here.
 - **Suspension:** a suspension point is a call of a runtime operation that suspends
-  (`runtime_op.rs`), or a `select`; the `Suspend` terminator of `specs/mir.md` is not built.
+  (`runtime_op.rs`), or a `select`: each ends its block (`specs/mir.md`: Concurrency).
 - **`select`** is a terminator (`Terminator::Select`) that names its arms (`SelectArm`): each
   one's operation (`SelectOp`: a receive, a send, a join, a request to stop, a receiver only
   waited on, a stub), the borrow of the handle it is on, the place of the `Option` holding the

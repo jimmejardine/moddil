@@ -356,7 +356,7 @@ are target-independent. The backend chooses how to implement suspension:
 | 1 | Native stacks | Native targets | Always available |
 | 2 | **WASM + JSPI** | All major browsers, Node ≥ 26, every OS | **Built first.** Each Moddil task is a separate `WebAssembly.promising` entry with its own suspended WASM stack; switching goes through a JS-side scheduler promise. Slower per switch, but works everywhere now. |
 | 3 | **WASM stack switching** (`cont.new` / `resume` / `suspend`) | Wasmtime (Tier 3, x86_64 Linux), Wasmer; browsers when shipped | **Preferred long-term** lowering; added for WASI hosts once Wasmtime's support leaves Tier 3 |
-| 4 | CPS / Asyncify-style transform | WASI runtimes without stack switching | **Not built.** WASI concurrency waits for stack switching; MIR's explicit `Suspend` terminator keeps this lowering possible if a host never gets it. |
+| 4 | CPS / Asyncify-style transform | WASI runtimes without stack switching | **Not built.** WASI concurrency waits for stack switching; MIR's suspension points, each ending its block, keep this lowering possible if a host never gets it. |
 
 The dependency on the stack-switching proposal stays isolated in the task/continuation runtime, so
 changes to the proposal stay local.
@@ -449,7 +449,7 @@ probes on Node v24.16.0 (V8 13.6).
 - **The MIR interpreter as the reference:** a front-end or lowering bug would change the compiler
   and the reference at the same time, and nothing would notice.
 - **A CPS / Asyncify-style transform** for WASI concurrency: WASI concurrency waits for stack
-  switching instead; MIR's explicit `Suspend` terminator keeps the transform possible.
+  switching instead; MIR's suspension points, each ending its block, keep the transform possible.
 - **MLIR export** for tensors: tensors go through `moddil/tensor`; it is reconsidered only for an
   NPU or vendor graph compiler target.
 - **Native backends of Moddil's own:** Go and Zig did this at great cost, and Cranelift and LLVM

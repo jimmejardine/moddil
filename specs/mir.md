@@ -9,7 +9,7 @@ Expands [`compiler.md`: Backends](compiler.md#backends).
 | **Pipeline** | Canonical AST → **typed HIR** → **MIR** (built → analysed → runtime) → per-target lowering → backends |
 | **Form** | **Places and a control-flow graph**, as Rust's MIR: locals, places, statements and terminators in basic blocks; not SSA |
 | **Ownership** | Moves, drops, linear consumption and second-class borrows are **checked on MIR**, and drops are elaborated there |
-| **Suspension** | `suspend` is an **explicit terminator in every body**, so every suspension point is visible to checks, lints and lowerings |
+| **Suspension** | Every suspension point **ends a block**: a call that may suspend, or a `select`, so every suspension point is visible to checks, lints and lowerings |
 | **Effects** | Handlers are hidden parameters (evidence passing); a pass turns statically known handlers into direct calls; `fail` is a second exit edge on calls |
 | **Checks** | Overflow, bounds, refinements, `?!` and contracts are explicit `Assert` statements with a trap class and a source span; those a function's own conditions prove are removed from its instances |
 | **Reference counting** | `Rc`'s counting is prelude code, called; a reuse pass on MIR keeps the allocation of an `Rc` taken apart for the next one made (Perceus's reuse tokens) |
@@ -82,10 +82,13 @@ canonical AST ──► typed HIR ──► MIR (built) ──► MIR (analysed)
 ### Core shape
 
 - **Places and a CFG, not SSA.** A body has typed **locals** (parameters, temporaries,
-  user variables), **places** (`_3.field[_5]`), **statements** (assign, `Assert`, `dup`/`drop`,
-  storage markers) and one **terminator** per basic block (goto, switch, call, return, `Suspend`,
-  trap). *Why:* Cranelift and LLVM build SSA themselves, so optimisations that need SSA stay in the
-  backends.
+  user variables), **places** (`_3.field[_5]`), **statements** (assign, `Assert`, a place read
+  without using its value, a pattern taking a value apart, a step of an error's trace, storage
+  markers) and one **terminator** per basic block (goto, a switch on a `bool`, call, `select`,
+  drop, fail, trap, return, resume, escape). Dropping a value is a terminator, since it runs
+  code that may fail or unwind; counting an `Rc` is a call
+  ([Reference counting](#reference-counting)). *Why:* Cranelift and LLVM build SSA themselves, so
+  optimisations that need SSA stay in the backends.
 - **Types in MIR** are Moddil types with layouts available on demand. Units of measure and
   refinements are **erased to their base types** ([`units.md`](units.md), [`correctness.md`](correctness.md)); what they
   checked becomes explicit `Assert`s or disappears.
@@ -122,11 +125,15 @@ The lowering of [`effects-and-capabilities.md`: Compilation](effects-and-capabil
 
 ### Concurrency
 
-- **`Suspend` is an explicit terminator.** Every call that may suspend ends its block,
-  with the resume block as its target. The cancellation check sits on that edge, the lint for locks
-  held across suspension reads it, and any CPS lowering
+- **A suspension point is a terminator.** It is a call that may suspend (a runtime operation
+  that suspends, or a function that may, through its callees) or a `select`, and either one ends
+  its block, with the block it resumes in as its target. A task cancelled while it waits there
+  unwinds from that terminator through its cleanup chain; the lint for locks held across
+  suspension reads the same points, and any CPS lowering
   ([`compiler.md`: WASM concurrency lowering](compiler.md#wasm-concurrency-lowering), lowering 4)
-  starts from it. On native targets it lowers to an ordinary call into the runtime.
+  starts from them. On native targets a suspending call is an ordinary call into the runtime.
+  *Why not a `Suspend` terminator of its own:* a call already ends its block, so a second kind
+  would only repeat what the callee says.
 - **Task scopes are structured regions**: `ScopeEnter`, `Spawn` and `ScopeExit`
   terminators, so ownership checking knows which borrows children hold and that they end at
   `ScopeExit` ([`concurrency.md`: Tasks and borrowing](concurrency.md#tasks-and-borrowing)). `select`
@@ -246,7 +253,7 @@ The lowering of [`effects-and-capabilities.md`: Compilation](effects-and-capabil
 
 ### GPU kernels
 
-- `#[kernel]` bodies are a **restricted MIR subset**: no `dyn`, no `Suspend`, no
+- `#[kernel]` bodies are a **restricted MIR subset**: no `dyn`, no suspension point, no
   allocation, no unwind edges, statically known handlers only
   ([`accelerators.md`: Race freedom inside kernels](accelerators.md#race-freedom-inside-kernels)).
   The subset is checked on MIR and lowered to `naga` or LLVM NVPTX/AMDGPU.
@@ -267,8 +274,8 @@ The lowering of [`effects-and-capabilities.md`: Compilation](effects-and-capabil
 | Example | What the MIR must do |
 |---|---|
 | [Tour](tour.md) | Evidence parameters for `Links` and `Rand`; `?!` as a trap edge; isolated scopes with unwind edges per connection |
-| [HFT](examples/hft-platform.md) | Devirtualise every handler on the hot path; no `dup`/`drop` or allocation left where `#[no_alloc]` is checked |
-| [Firmware](examples/sensor-firmware.md) | Static tasks: the `Suspend` terminators let the compiler size every task's stack at compile time |
+| [HFT](examples/hft-platform.md) | Devirtualise every handler on the hot path; no `Rc` count or allocation left where `#[no_alloc]` is checked |
+| [Firmware](examples/sensor-firmware.md) | Static tasks: the suspension points let the compiler size every task's stack at compile time |
 | [Game](examples/multiplayer-game.md) | Kernels in the GPU subset; strict floats for bit-identical simulation on WASM and native |
 
 ## Open questions
