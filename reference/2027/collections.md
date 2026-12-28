@@ -62,7 +62,8 @@ traps if either is out of bounds.
 
 **coll.buf.1** `Buf<T>` is built-in storage with a fixed capacity, of which a prefix holds
 elements: `Buf::with_capacity(n)` is empty, `Buf::from_array(a)` holds an array's elements, and
-`len`, `capacity`, `set_capacity` (to its length if given less), `push`, `pop`, `insert`, `remove`,
+`len`, `capacity`, `set_capacity` (to its length if given less), `try_set_capacity` (the same, or
+`false` and the buffer as it was where there is no room, **alloc.try.1**), `push`, `pop`, `insert`, `remove`,
 `swap`, `as_slice` and `as_mut_slice` are its methods. For `T: Copy`, `extend_from_slice(items)`
 adds copies of a slice's elements at the end and `extend_repeat(x, n)` `n` copies of `x` (none
 for an `n` below 1), each as one operation, not one an element. Pushing or inserting into a full
@@ -78,6 +79,8 @@ with it, first to last.
 vector of copies of a slice's elements, `Vec::filled(x, n)` one of `n` copies of `x` (empty for
 an `n` below 1), and `v.extend_from_slice(items)` adds copies of a slice's elements at the end,
 making room for them: each copies its elements as one operation, on every implementation.
+`Vec::try_with_capacity`, `try_reserve`, `try_push` and `try_extend_from_slice` fail where
+there is no room (**alloc.try.1**, [The allocator in scope](alloc.md)).
 
 **coll.vec.2** A `Vec` is `Clone` if `T` is, and `PartialEq` and `Eq` element by element.
 

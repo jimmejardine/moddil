@@ -112,7 +112,11 @@ impl Natives<'_> {
             }),
             FfiOp::FromRaw => {
                 let (v, owner) = stack.free(&pointer(&args[0]));
-                let cap = crate::value::Cap { n: 1, owner };
+                let cap = crate::value::Cap {
+                    n: 1,
+                    owner,
+                    unmade: false,
+                };
                 Ok(Value::Adt {
                     adt: self.prelude_adt(Lang::Box),
                     variant: 0,

@@ -60,19 +60,14 @@ Python teams and backend teams come before the browser
   for duplication, dead paths and limits missing from this list; fix what is small, and add the
   rest here as packages.
 
-**P29. The allocator in scope, what is left** (`mods/alloc`, `crates/sema`, `crates/mir`, the
-runners; M each)
-- Running out of room: growth traps today (`alloc.oom.1`); in freestanding profiles it should fail
-  with `OutOfMemory` to the caller (`freestanding.md`).
-- Decisions to revisit:
-  - In a `with Alloc` block, every place borrowed `&mut` whose type may own heap memory holds
-    the allocator's loan, not only types like `Vec<String>`: a call given `&mut v` of a
-    `Vec<int>` could replace it with arena memory (`*v = Vec::new()`). So pushing onto an outer
-    `Vec<int>` in the block is allowed, but the `Vec` then cannot outlive the arena, and a place
-    the caller lent cannot be changed there at all (E0317).
-  - While an allocator's own `alloc` or `free` runs, the default allocator is in scope
-    (`alloc.self.1`), not the one below it in the stack: popping and re-pushing breaks when the
-    buffer's allocator is not the innermost one.
+**P29. Running out of memory, what is left** (the prelude, `mods/collections`, `crates/sema`; M)
+`try_` forms fail with `OutOfMemory` where an allocator has no room (`alloc.try.1`): `Vec`'s,
+`String`'s and `Box::try_new`, and `mods/alloc` has a bounded arena. Left:
+- `try_` forms for `Rc` (`to_rc`), `String::push` and formatting into a `String`, `Vec::insert`,
+  and the collections of `mods/collections`.
+- In freestanding profiles, of which none is built, allocation is to fail by default rather
+  than trap (`freestanding.md`): what a plain `push` means there, and how a function says it
+  allocates, is not decided.
 
 **P112. What a call costs, what is left** (`crates/native`, `crates/rt`; S). A call counts
 its depth inline in a word of the task's, a trap's call sites are read from the frames, and a

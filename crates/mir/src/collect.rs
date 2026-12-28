@@ -262,7 +262,12 @@ pub fn collect(mono: &Mono<'_>, roots: &[Instance], cap: usize) -> Option<Reache
     }
     // A `Buf`'s storage, where the program installs an allocator (`alloc.with.1`).
     if mono.installs_alloc() {
-        for helper in [Helper::HeapAlloc, Helper::HeapRealloc, Helper::HeapFree] {
+        for helper in [
+            Helper::HeapAlloc,
+            Helper::HeapRealloc,
+            Helper::HeapTryRealloc,
+            Helper::HeapFree,
+        ] {
             c.helper(helper);
         }
     }

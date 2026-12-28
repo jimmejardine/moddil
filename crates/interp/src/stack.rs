@@ -25,6 +25,10 @@ pub(crate) enum Ret {
     /// buffer's place, where the caller continues, and the allocator, size and alignment the
     /// allocation it is given came from.
     Buf(Pointer, usize, Box<Value>, i64, i64),
+    /// To a buffer whose room an allocator was asked for and may not have had
+    /// (`alloc.try.1`): as [`Ret::Buf`], then the capacity the buffer has if the allocator gave
+    /// the room, and where whether it did goes.
+    TryBuf(Pointer, usize, Box<Value>, (i64, i64), usize, Pointer),
 }
 
 /// A destructor call waiting to run: the function, its type arguments, and the value.

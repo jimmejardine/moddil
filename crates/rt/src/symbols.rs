@@ -27,7 +27,7 @@ use crate::{
     float_bits, float_fn, float_fn_f32, fmod, fmodf, free, half_bits, half_from_f64, half_to_f64,
     i128_hi, i128_lo, is_between, memmove, note_at, note_count, observe, realloc, static_begin,
     static_end, str_cmp, suppressed, suppressed_at, suppressed_count, too_deep, trace, trap,
-    trap_tracked,
+    trap_tracked, try_alloc, try_realloc,
 };
 
 /// How a value crosses a call of the runtime, in the platform's C convention.
@@ -188,6 +188,8 @@ runtime_fns! {
     Alloc = alloc(u64, u64) -> *mut u8;
     Free = free(*mut u8, u64, u64);
     Realloc = realloc(*mut u8, u64, u64, u64) -> *mut u8;
+    TryAlloc = try_alloc(u64, u64) -> *mut u8;
+    TryRealloc = try_realloc(*mut u8, u64, u64, u64) -> *mut u8;
     Memmove = memmove(*mut u8, *const u8, u64);
     AllocPush = alloc_push(u64, u64);
     AllocPop = alloc_pop();
@@ -306,6 +308,8 @@ impl RtFn {
                 | RtFn::Alloc
                 | RtFn::Free
                 | RtFn::Realloc
+                | RtFn::TryAlloc
+                | RtFn::TryRealloc
                 | RtFn::Memmove
                 | RtFn::HashSeed
                 | RtFn::TaskId

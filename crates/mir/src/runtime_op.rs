@@ -120,6 +120,7 @@ ops! {
         LoggerPop = "__logger_pop",
         LoggerTop = "__logger_top",
         RawAlloc = "__raw_alloc",
+        RawTryAlloc = "__raw_try_alloc",
         RawFree = "__raw_free",
         RawMove = "__raw_move",
     }

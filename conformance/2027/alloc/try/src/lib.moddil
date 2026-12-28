@@ -1,0 +1,205 @@
+// covers: alloc.try.1
+//
+// The forms that fail with `OutOfMemory` where an allocator has no room, and leave what they
+// were asked to grow as it was.
+
+use core::atomic::{self, Ordering};
+use core::cell::UnsafeCell;
+
+/// An allocator with a fixed number of bytes to give, taken from the default.
+struct Limited {
+    left: UnsafeCell<int>,
+}
+
+impl Limited {
+    fn new(bytes: int) -> Limited {
+        Limited { left: UnsafeCell::new(bytes) }
+    }
+
+    fn left(&self) -> int {
+        atomic::load(self.left.get(), Ordering::SeqCst)
+    }
+}
+
+impl Alloc for Limited {
+    fn alloc(&self, size: int, align: int) -> *mut u8 with fail(OutOfMemory) {
+        if size > self.left() {
+            fail(OutOfMemory);
+        }
+        atomic::fetch_add(self.left.get(), -size, Ordering::SeqCst);
+        System.alloc(size, align)?
+    }
+
+    fn free(&self, p: *mut u8, size: int, align: int) {
+        atomic::fetch_add(self.left.get(), size, Ordering::SeqCst);
+        System.free(p, size, align)
+    }
+}
+
+/// A value that counts when it is dropped.
+struct Noted {
+    drops: *mut int,
+}
+
+impl Drop for Noted {
+    fn drop(self) {
+        atomic::fetch_add(self.drops, 1, Ordering::SeqCst);
+    }
+}
+
+test "a vector made where there is room, and where there is not" {
+    let a = Limited::new(64);
+    with Alloc = &a {
+        let r = try {
+            let mut v: Vec<int> = Vec::try_with_capacity(4)?;
+            v.try_push(1)?;
+            v.len()
+        };
+        assert(r == Ok(1));
+        let r = try {
+            let v: Vec<int> = Vec::try_with_capacity(100)?;
+            v.len()
+        };
+        assert(r == Err(OutOfMemory));
+    }
+    // What was made is given back, and nothing was taken for what was not.
+    assert(a.left() == 64);
+}
+
+test "a vector pushed onto until there is no room keeps what it has" {
+    let a = Limited::new(64);
+    with Alloc = &a {
+        let mut v: Vec<int> = Vec::new();
+        let mut n = 0;
+        loop {
+            let r = try { v.try_push(n)? };
+            if r.is_err() {
+                break;
+            }
+            n += 1;
+        }
+        assert(n > 0 && n <= 8);
+        assert(v.len() == n);
+        let mut i = 0;
+        while i < n {
+            assert(v[i] == i);
+            i += 1;
+        }
+        // It still fails, and is still as it was.
+        let r = try { v.try_reserve(100)? };
+        assert(r == Err(OutOfMemory));
+        assert(v.len() == n && v[0] == 0);
+    }
+    assert(a.left() == 64);
+}
+
+test "where twice as much does not fit, what is needed is asked for" {
+    // Four `int`s are 32 bytes; eight more need 64 beside them, five 40.
+    let a = Limited::new(72);
+    with Alloc = &a {
+        let mut v: Vec<int> = Vec::try_with_capacity(4)?;
+        v.try_extend_from_slice(&[1, 2, 3, 4])?;
+        v.try_push(5)?;
+        assert(v.capacity() == 5 && v.len() == 5 && v[4] == 5);
+        let r = try { v.try_extend_from_slice(&[6, 7])? };
+        assert(r == Err(OutOfMemory));
+        assert(v.len() == 5);
+    }
+}
+
+test "no room for an empty one either: it has an address of its own" {
+    let a = Limited::new(0);
+    with Alloc = &a {
+        let r = try {
+            let v: Vec<int> = Vec::try_with_capacity(0)?;
+            v.len()
+        };
+        assert(r == Err(OutOfMemory));
+    }
+}
+
+test "a buffer grows by the allocator it was made with" {
+    let a = Limited::new(0);
+    let mut v: Vec<int> = Vec::new();
+    with Alloc = &a {
+        // The default allocator's, which has room.
+        v.try_push(1)?;
+        v.try_reserve(100)?;
+    }
+    assert(v.len() == 1 && v.capacity() >= 101);
+    let b = Limited::new(16);
+    let mut w: Vec<int> = with Alloc = &b { Vec::try_with_capacity(2)? };
+    // `b`'s, outside its block: it has no more.
+    w.try_push(1)?;
+    w.try_push(2)?;
+    let r = try { w.try_push(3)? };
+    assert(r == Err(OutOfMemory));
+    assert(w.len() == 2);
+}
+
+test "with no allocator installed" {
+    let mut v: Vec<int> = Vec::try_with_capacity(2)?;
+    v.try_push(1)?;
+    v.try_push(2)?;
+    v.try_push(3)?;
+    v.try_extend_from_slice(&[4, 5])?;
+    assert(v.len() == 5 && v[4] == 5);
+    let b = Box::try_new(7)?;
+    assert(*b == 7);
+    let mut s = String::try_from_str("hello")?;
+    s.try_push_str(", a longer text than fits inline")?;
+    assert(s.len() == 37);
+    let mut units: Vec<()> = Vec::try_with_capacity(3)?;
+    units.try_push(())?;
+    assert(units.len() == 1);
+}
+
+test "text keeps what it holds" {
+    let a = Limited::new(46);
+    with Alloc = &a {
+        let mut s = String::new();
+        s.try_push_str("short")?;
+        // Inline: nothing asked for yet.
+        assert(a.left() == 46);
+        let r = try { s.try_push_str("a text that is much longer than the bytes there are")? };
+        assert(r == Err(OutOfMemory));
+        assert(s.as_str() == "short");
+        s.try_push_str(", then onto the heap")?;
+        assert(s.as_str() == "short, then onto the heap");
+        assert(a.left() == 0);
+        let r = try { s.try_reserve(100)? };
+        assert(r == Err(OutOfMemory));
+        assert(s.as_str() == "short, then onto the heap");
+        let r = try { String::try_from_str("another text too long to be kept inline")? };
+        assert(r.is_err());
+    }
+    assert(a.left() == 46);
+}
+
+test "a value that finds no room is dropped" {
+    let drops = UnsafeCell::new(0);
+    let a = Limited::new(8);
+    with Alloc = &a {
+        let r = try { Box::try_new((Noted { drops: drops.get() }, [0; 100]))? };
+        assert(r.is_err());
+        assert(atomic::load(drops.get(), Ordering::SeqCst) == 1);
+        let mut v: Vec<Noted> = Vec::try_with_capacity(1)?;
+        v.try_push(Noted { drops: drops.get() })?;
+        let r = try { v.try_push(Noted { drops: drops.get() })? };
+        assert(r == Err(OutOfMemory));
+        assert(atomic::load(drops.get(), Ordering::SeqCst) == 2);
+        assert(v.len() == 1);
+    }
+    assert(atomic::load(drops.get(), Ordering::SeqCst) == 3);
+}
+
+test "a box made where there is room" {
+    let a = Limited::new(8);
+    with Alloc = &a {
+        let b = Box::try_new(3)?;
+        assert(*b == 3 && a.left() == 0);
+        let r = try { Box::try_new(4)? };
+        assert(r.is_err());
+    }
+    assert(a.left() == 8);
+}

@@ -16,6 +16,9 @@ use moddil_layout::{Layout, Shape, wide};
 pub(super) enum Heap {
     Alloc,
     Realloc,
+    /// Made (from a null address), grown or shrunk: null where there is no room
+    /// (`alloc.try.1`).
+    TryRealloc,
     Free,
 }
 
@@ -34,6 +37,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let (prelude, rt) = match op {
             Heap::Alloc => (Helper::HeapAlloc, RtFn::Alloc),
             Heap::Realloc => (Helper::HeapRealloc, RtFn::Realloc),
+            Heap::TryRealloc => (Helper::HeapTryRealloc, RtFn::TryRealloc),
             Heap::Free => (Helper::HeapFree, RtFn::Free),
         };
         if self.c.uses_alloc {
@@ -108,6 +112,15 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             self.b.ins().store(flags, p, a, 0);
             self.store_len(len, a, w);
             self.store_len(n, a, 2 * w);
+            return Ok(());
+        }
+        // One whose storage is not made yet: no address, and no room.
+        if op == BufOp::Unmade {
+            let a = self.addr_of(d)?;
+            let zero = self.b.ins().iconst(types::I64, 0);
+            self.store_len(zero, a, 0);
+            self.store_len(zero, a, w);
+            self.store_len(zero, a, 2 * w);
             return Ok(());
         }
         // The buffer, given up, holds exactly its array's elements (`repeat_array`): they move
@@ -188,6 +201,25 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 self.b.ins().store(flags, q, b, 0);
                 self.store_len(c, b, 2 * w);
                 Val::Unit
+            }
+            // As `set_capacity`, but the buffer is left as it is where there is no room.
+            BufOp::TrySetCapacity => {
+                let c = self.value(&args[1])?;
+                let small = self.b.ins().icmp(IntCC::SignedLessThan, c, n);
+                let c = self.b.ins().select(small, n, c);
+                let s = stride_v(self);
+                let old = self.b.ins().imul(cap, s);
+                let new = self.b.ins().imul(c, s);
+                let al = self.b.ins().iconst(types::I64, i64::from(align));
+                let q = self
+                    .heap(Heap::TryRealloc, &[p, old, new, al])?
+                    .ok_or("new storage without an address")?;
+                let made = self.b.ins().icmp_imm_s(IntCC::NotEqual, q, 0);
+                let q = self.b.ins().select(made, q, p);
+                let c = self.b.ins().select(made, c, cap);
+                self.b.ins().store(flags, q, b, 0);
+                self.store_len(c, b, 2 * w);
+                Val::Scalar(made)
             }
             BufOp::Push | BufOp::Insert => {
                 let room = self.b.ins().icmp(IntCC::SignedLessThan, n, cap);
@@ -324,7 +356,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 Val::Unit
             }
             // Made or given up above.
-            BufOp::WithCapacity | BufOp::FromArray | BufOp::IntoArray => {
+            BufOp::WithCapacity | BufOp::FromArray | BufOp::IntoArray | BufOp::Unmade => {
                 return Err(format!("`Buf::{name}`"));
             }
         };

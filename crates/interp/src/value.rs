@@ -69,12 +69,19 @@ pub enum Value {
 pub struct Cap {
     pub(crate) n: usize,
     pub(crate) owner: Option<Box<Value>>,
+    /// Whether its storage is not made yet (`Buf::__unmade`): the first room it is given comes
+    /// from the allocator in scope then, not from the one it was made with (`alloc.try.1`).
+    pub(crate) unmade: bool,
 }
 
 impl Cap {
     /// A capacity of `n`, from the default allocator.
     pub(crate) fn new(n: usize) -> Cap {
-        Cap { n, owner: None }
+        Cap {
+            n,
+            owner: None,
+            unmade: false,
+        }
     }
 }
 

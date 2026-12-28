@@ -87,6 +87,10 @@ fn __alloc_top() -> Option<&dyn Alloc>;
 #[intrinsic]
 fn __raw_alloc(size: int, align: int) -> *mut u8;
 
+// The default allocator's, or null where there is no memory for it (`alloc.try.1`).
+#[intrinsic]
+fn __raw_try_alloc(size: int, align: int) -> *mut u8;
+
 #[intrinsic]
 fn __raw_free(p: *mut u8, size: int, align: int);
 
@@ -220,6 +224,79 @@ fn __heap_realloc(p: *mut u8, old: int, new: int, align: int) -> *mut u8 {
             __record(a, q, new);
             __raw_move(q, p, kept);
             __heap_free(p, old, align);
+            q
+        }
+    }
+}
+
+// `size` bytes aligned to `align` from allocator `a`, as `__alloc_by` gives them, or null where
+// it has no room (`alloc.try.1`).
+fn __try_alloc_by(a: &dyn Alloc, size: int, align: int) -> *mut u8 {
+    __alloc_push_none();
+    let got = try { a.alloc(size, align)? };
+    __alloc_pop();
+    match got {
+        Ok(p)  => p,
+        Err(_) => core::ptr::null_mut(),
+    }
+}
+
+// `r`'s allocation made `size` bytes by the same allocator, as `__realloc_by` does, or null
+// where the allocator has no room, the allocation then left as it is (`alloc.try.1`).
+fn __try_realloc_by(r: (&dyn Alloc, *mut u8, int, int), size: int) -> *mut u8 {
+    let (a, p, old, align) = r;
+    if __resize_by(a, p, old, size, align) {
+        return p;
+    }
+    let q = __try_alloc_by(a, size, align);
+    if !core::ptr::is_null(q) {
+        __free_by(r);
+    }
+    q
+}
+
+// The allocation `p` of `old` bytes made `new` bytes as `__heap_realloc` does, or, for a null
+// `p`, a new allocation as `__heap_alloc` makes one: null where the allocator has no room, `p`
+// then left as it is (`alloc.try.1`).
+fn __heap_try_realloc(p: *mut u8, old: int, new: int, align: int) -> *mut u8 {
+    if core::ptr::is_null(p) {
+        return match __alloc_top() {
+            None    => __raw_try_alloc(new, align),
+            Some(a) => {
+                let new = __asked(new);
+                let q = __try_alloc_by(a, new, align);
+                if !core::ptr::is_null(q) {
+                    __record(a, q, new);
+                }
+                q
+            }
+        };
+    }
+    let kept = if old < new { old } else { new };
+    match __range_owner(p) {
+        None => {
+            let q = __raw_try_alloc(new, align);
+            if !core::ptr::is_null(q) {
+                __raw_move(q, p, kept);
+                __raw_free(p, old, align);
+            }
+            q
+        }
+        Some(a) => {
+            let (old, new) = (__asked(old), __asked(new));
+            if __resize_by(a, p, old, new, align) {
+                if !a.claims() {
+                    __range_remove(p);
+                    __range_add(p, new, a);
+                }
+                return p;
+            }
+            let q = __try_alloc_by(a, new, align);
+            if !core::ptr::is_null(q) {
+                __record(a, q, new);
+                __raw_move(q, p, kept);
+                __heap_free(p, old, align);
+            }
             q
         }
     }

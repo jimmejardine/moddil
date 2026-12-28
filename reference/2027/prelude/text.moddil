@@ -334,6 +334,55 @@ impl String {
         self.repr = StringRepr::Heap(buf);
     }
 
+    // Makes room for `extra` more bytes, failing where its allocator has no room: it is then
+    // as it was (`alloc.try.1`). After it, `extra` more bytes are added without allocating.
+    fn try_reserve(&mut self, extra: int) with fail(OutOfMemory) {
+        let want = self.len() + extra;
+        match &mut self.repr {
+            StringRepr::Inline(_, _) => {
+                if want <= 23 {
+                    return;
+                }
+            }
+            StringRepr::Heap(buf) => {
+                if want > buf.capacity() {
+                    let mut cap = buf.capacity() * 2;
+                    if cap < want {
+                        cap = want;
+                    }
+                    if !buf.try_set_capacity(cap) && (cap == want || !buf.try_set_capacity(want)) {
+                        fail(OutOfMemory);
+                    }
+                }
+                return;
+            }
+        }
+        let mut buf: Buf<u8> = Buf::__unmade();
+        if !buf.try_set_capacity(if want < 46 { 46 } else { want }) {
+            fail(OutOfMemory);
+        }
+        let mut i = 0;
+        while i < self.len() {
+            buf.push(self.byte(i));
+            i += 1;
+        }
+        self.repr = StringRepr::Heap(buf);
+    }
+
+    // `push_str`, failing where its allocator has no room: it is then as it was
+    // (`alloc.try.1`).
+    fn try_push_str(&mut self, s: &str) with fail(OutOfMemory) {
+        self.try_reserve(s.len())?;
+        self.push_str(s);
+    }
+
+    // `from_str`, failing where the allocator in scope has no room (`alloc.try.1`).
+    fn try_from_str(s: &str) -> String with fail(OutOfMemory) {
+        let mut out = String::new();
+        out.try_push_str(s)?;
+        out
+    }
+
     fn push_str(&mut self, s: &str) {
         let mut i = 0;
         while i < s.len() {

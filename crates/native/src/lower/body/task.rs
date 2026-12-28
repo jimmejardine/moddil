@@ -392,6 +392,14 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     .expect("an address");
                 return self.write(d, Val::Scalar(p));
             }
+            AllocOp::RawTryAlloc => {
+                let size = self.value(&args[0])?;
+                let align = self.value(&args[1])?;
+                let p = self
+                    .rt_call(RtFn::TryAlloc, &[size, align])
+                    .expect("an address");
+                return self.write(d, Val::Scalar(p));
+            }
             AllocOp::RawFree => {
                 let p = self.value(&args[0])?;
                 let size = self.value(&args[1])?;

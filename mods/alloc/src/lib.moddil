@@ -22,6 +22,8 @@ pub const POISON: u8 = 0xCD;
 pub struct Arena {
     /// The size of the blocks it takes (a request larger than that gets a block of its size).
     block: int,
+    /// Whether it takes one block only, and has no room once that is full.
+    bounded: bool,
     /// The blocks it took from the default allocator (each one's address, size and alignment),
     /// the current one last.
     blocks: UnsafeCell<Vec<(*mut u8, int, int)>>,
@@ -37,7 +39,16 @@ pub struct Arena {
 impl Arena {
     /// An arena taking blocks of `block` bytes, the first when it is first asked for memory.
     pub fn new(block: int) -> Arena {
-        Arena { block: if block > 0 { block } else { 1 }, blocks: UnsafeCell::new(Vec::new()), at: UnsafeCell::new(0), used: UnsafeCell::new(0), count: UnsafeCell::new(0), lock: UnsafeCell::new(0) }
+        Arena { block: if block > 0 { block } else { 1 }, bounded: false, blocks: UnsafeCell::new(Vec::new()), at: UnsafeCell::new(0), used: UnsafeCell::new(0), count: UnsafeCell::new(0), lock: UnsafeCell::new(0) }
+    }
+
+    /// An arena of one block of `bytes` bytes, taken when it is first asked for memory. Once
+    /// that is full it has no room: what asks it for more traps (`alloc.oom.1`), or fails with
+    /// `OutOfMemory` if it is asked with a `try_` form (`alloc.try.1`).
+    pub fn bounded(bytes: int) -> Arena {
+        let mut a = Arena::new(bytes);
+        a.bounded = true;
+        a
     }
 
     /// The bytes handed out since it was made or last reset.
@@ -102,6 +113,10 @@ impl Arena {
                 _                                                           => core::ptr::null_mut(),
             };
             if core::ptr::is_null(current) {
+                // A bounded one has its one block, which every request comes from.
+                if self.bounded && (blocks.len() > 0 || size > self.block || align > BLOCK_ALIGN) {
+                    return Err(OutOfMemory);
+                }
                 let n = if size > self.block { size } else { self.block };
                 let al = if align > BLOCK_ALIGN { align } else { BLOCK_ALIGN };
                 current = match try { System.alloc(n, al)? } {

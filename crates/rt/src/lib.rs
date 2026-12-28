@@ -626,6 +626,46 @@ pub unsafe extern "C" fn realloc(ptr: *mut u8, old: u64, new: u64, align: u64) -
     q
 }
 
+/// [`alloc`], but null where there is no memory for it (`alloc.try.1`).
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_try_alloc")]
+pub extern "C" fn try_alloc(size: u64, align: u64) -> *mut u8 {
+    if size == 0 {
+        return std::ptr::without_provenance_mut(align.max(1) as usize);
+    }
+    let Ok(l) = std::alloc::Layout::from_size_align(size as usize, align.max(1) as usize) else {
+        return std::ptr::null_mut();
+    };
+    // SAFETY: `l` has a size other than zero.
+    let p = unsafe { std::alloc::alloc(l) };
+    if !p.is_null() {
+        run::count_live(1);
+    }
+    p
+}
+
+/// [`realloc`], but null where there is no memory for it, `ptr` then left as it is; a null
+/// `ptr` is storage not made yet (`alloc.try.1`).
+///
+/// # Safety
+///
+/// As [`free`]'s, for `ptr` of `old` bytes, unless `ptr` is null.
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_try_realloc")]
+pub unsafe extern "C" fn try_realloc(ptr: *mut u8, old: u64, new: u64, align: u64) -> *mut u8 {
+    let q = try_alloc(new, align);
+    if q.is_null() || ptr.is_null() {
+        return q;
+    }
+    // SAFETY: `ptr` holds `old` bytes and `q` room for `new`; they do not overlap. Then `ptr`
+    // is freed as the caller says it may be.
+    unsafe {
+        std::ptr::copy_nonoverlapping(ptr, q, old.min(new) as usize);
+        free(ptr, old, align);
+    }
+    q
+}
+
 /// Copies `n` bytes from `src` to `dst`, which may overlap.
 ///
 /// # Safety

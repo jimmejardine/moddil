@@ -69,6 +69,8 @@ ops! {
         Remove = "remove",
         SetCapacity = "set_capacity",
         Swap = "swap",
+        TrySetCapacity = "try_set_capacity",
+        Unmade = "__unmade",
         WithCapacity = "with_capacity",
     }
 }

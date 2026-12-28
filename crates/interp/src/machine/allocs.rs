@@ -75,7 +75,9 @@ impl Machine<'_> {
                 let top = self.loggers.get(&me).and_then(|v| v.last()).cloned();
                 self.natives.option_of(top)
             }
-            AllocOp::RawAlloc => Value::Foreign(crate::cmem::raw_alloc(
+            // The interpreter's own memory does not run out before the host's does, so the one
+            // that may give null gives what the other does.
+            AllocOp::RawAlloc | AllocOp::RawTryAlloc => Value::Foreign(crate::cmem::raw_alloc(
                 values[0].as_int(),
                 values[1].as_int(),
             )),
@@ -189,6 +191,51 @@ impl Machine<'_> {
                 self.call_prelude(Helper::ReallocBy, vec![*rec, Value::Int(size)], ret);
                 true
             }
+            // Storage made, grown or shrunk if its allocator has the room (`alloc.try.1`): the
+            // buffer's capacity changes once it is known to.
+            BufOp::TrySetCapacity => {
+                let Value::Ref(at, _) = &values[0] else {
+                    return false;
+                };
+                let Value::Buf(cap, xs) = self.stack.load(at) else {
+                    return false;
+                };
+                let n = usize::try_from(values[1].as_int())
+                    .unwrap_or(0)
+                    .max(xs.len());
+                let size = asked(n as i64 * stride);
+                let owner = if cap.unmade {
+                    self.alloc_top(self.stack.current())
+                } else {
+                    cap.owner.as_ref().and_then(|rec| match &**rec {
+                        Value::Tuple(r) => Some(r[0].clone()),
+                        _ => None,
+                    })
+                };
+                // The default allocator's: the interpreter keeps values, so there is room.
+                let Some(owner) = owner else {
+                    self.buf_room(at, n);
+                    return false;
+                };
+                let ret = Ret::TryBuf(
+                    at.clone(),
+                    target,
+                    Box::new(owner.clone()),
+                    (size, align),
+                    n,
+                    dest.clone(),
+                );
+                match cap.owner {
+                    Some(rec) if !cap.unmade => {
+                        self.call_prelude(Helper::TryReallocBy, vec![*rec, Value::Int(size)], ret);
+                    }
+                    _ => {
+                        let args = vec![owner, Value::Int(size), Value::Int(align)];
+                        self.call_prelude(Helper::TryAllocBy, args, ret);
+                    }
+                }
+                true
+            }
             // The buffer given up: its storage goes back.
             BufOp::IntoArray => {
                 let Value::Buf(cap, _) = &values[0] else {
@@ -215,7 +262,8 @@ impl Machine<'_> {
             | BufOp::Pop
             | BufOp::Push
             | BufOp::Remove
-            | BufOp::Swap => false,
+            | BufOp::Swap
+            | BufOp::Unmade => false,
         }
     }
 
@@ -230,6 +278,16 @@ impl Machine<'_> {
 
     /// `__alloc_by` or `__realloc_by` gave `p` for the buffer at `at`: what it came from, kept
     /// in the buffer for when it goes back.
+    /// The buffer at `at` has room for `n` elements, and its storage is made.
+    pub(super) fn buf_room(&mut self, at: &Pointer, n: usize) {
+        let mut b = self.stack.load(at);
+        if let Value::Buf(cap, _) = &mut b {
+            cap.n = n;
+            cap.unmade = false;
+        }
+        self.stack.store(at, b);
+    }
+
     pub(super) fn buf_allocated(
         &mut self,
         at: &Pointer,

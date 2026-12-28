@@ -77,7 +77,20 @@ block (E0610): it allocates from the block's allocator, so it may not outlive it
 **alloc.self.1** While an allocator's own `alloc` or `free` runs, the default allocator is in
 scope: what the allocator itself makes, a list of its blocks say, does not come from it.
 
-**alloc.oom.1** Storage an allocator has no room for traps, where it is asked for.
+**alloc.oom.1** Storage an allocator has no room for traps, where it is asked for, unless it is
+asked for with a `try_` form (**alloc.try.1**).
+
+**alloc.try.1** The prelude's `try_` forms ask for storage and fail with `OutOfMemory` where
+the allocator has no room: `Vec::try_with_capacity(n)`, `v.try_reserve(extra)`, `v.try_push(x)`
+and, for `T: Copy`, `v.try_extend_from_slice(items)`; `String::try_from_str(s)`,
+`s.try_reserve(extra)` and `s.try_push_str(text)`; and `Box::try_new(x)`. Each asks the
+allocator its other form does: the one in scope for new storage (**alloc.make.1**), and the one
+a buffer was made with to grow it (**alloc.keep.1**). One that fails leaves what it was asked
+to grow as it was, with its elements and its storage, and drops a value it was given
+(`try_push`'s `x`, `try_new`'s). `try_reserve` asks for twice the room, as `reserve` does, and
+then for only what is needed if there is no room for that; after it, `extra` more elements, or
+bytes, are added without storage being asked for. With the default allocator they fail where
+the host gives no memory; the interpreter's default allocator always has room.
 
 **alloc.ambient.1** The allocator in scope is ambient: `Alloc` is not named after `with` in a
 signature (E0612), and no function's signature says it allocates.

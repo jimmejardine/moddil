@@ -649,6 +649,15 @@ impl<'a> Machine<'a> {
                         self.buf_allocated(&at, *owner, (size, align), value);
                         self.stack.goto(target);
                     }
+                    Ret::TryBuf(at, target, owner, layout, n, dest) => {
+                        let made = !matches!(value, Value::Foreign(0));
+                        if made {
+                            self.buf_allocated(&at, *owner, layout, value);
+                            self.buf_room(&at, n);
+                        }
+                        self.stack.store(&dest, Value::Bool(made));
+                        self.stack.goto(target);
+                    }
                     Ret::Task => {
                         self.sched.end(self.stack.current(), Outcome::Value(value));
                         return self.switch_next().map(Err);

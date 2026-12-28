@@ -350,6 +350,10 @@ loop {
 - **Running out of room** grows the arena by chaining another block in hosted profiles. In
   freestanding profiles it fails with `OutOfMemory`
   ([`freestanding.md`: Memory without an operating system](freestanding.md#memory-without-an-operating-system)).
+  *Status:* `Arena::bounded` is one block that then has no room, and the prelude's `try_` forms
+  (`Vec::try_push`, `Box::try_new`, …) fail with `OutOfMemory` where a plain one traps
+  ([`reference/2027/alloc.md`](../reference/2027/alloc.md), `alloc.try.1`); no freestanding
+  profile is built.
 - `scope` takes `&mut self`, so scopes cannot overlap on one `Scratch`. Each task that needs one
   has its own.
 - Debug builds (`if const target.debug`) poison reset memory with `0xCD` and record what each

@@ -15,6 +15,14 @@ pub enum Helper {
     HeapRealloc,
     /// `__heap_free`: its storage freed, by the allocator it came from.
     HeapFree,
+    /// `__heap_try_realloc`: its storage made, grown or shrunk, or null where there is no room
+    /// (`alloc.try.1`).
+    HeapTryRealloc,
+    /// `__try_alloc_by`: storage from an allocator, or null, in the interpreter.
+    TryAllocBy,
+    /// `__try_realloc_by`: storage grown or shrunk by its allocator, or null, in the
+    /// interpreter.
+    TryReallocBy,
     /// `__alloc_by`: storage from an allocator, in the interpreter.
     AllocBy,
     /// `__realloc_by`: storage grown or shrunk by its allocator, in the interpreter.
@@ -35,10 +43,13 @@ pub enum Helper {
 
 impl Helper {
     /// Every one.
-    pub const ALL: [Helper; 10] = [
+    pub const ALL: [Helper; 13] = [
         Helper::HeapAlloc,
         Helper::HeapRealloc,
         Helper::HeapFree,
+        Helper::HeapTryRealloc,
+        Helper::TryAllocBy,
+        Helper::TryReallocBy,
         Helper::AllocBy,
         Helper::ReallocBy,
         Helper::FreeBy,
@@ -55,6 +66,9 @@ impl Helper {
             Helper::HeapAlloc => "__heap_alloc",
             Helper::HeapRealloc => "__heap_realloc",
             Helper::HeapFree => "__heap_free",
+            Helper::HeapTryRealloc => "__heap_try_realloc",
+            Helper::TryAllocBy => "__try_alloc_by",
+            Helper::TryReallocBy => "__try_realloc_by",
             Helper::AllocBy => "__alloc_by",
             Helper::ReallocBy => "__realloc_by",
             Helper::FreeBy => "__free_by",

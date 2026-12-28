@@ -49,6 +49,16 @@ impl Natives<'_> {
             BufOp::Free => unreachable!("`Buf::__free`, which only drop glue calls"),
             BufOp::AsSlice => Value::Ref(pointer(&args[0]), false),
             BufOp::AsMutSlice => Value::Ref(pointer(&args[0]), true),
+            // Its room changes once its allocator is known to have it
+            // (`Machine::buf_allocs`): `true` is what the default allocator's gives.
+            BufOp::TrySetCapacity => Value::Bool(true),
+            BufOp::Unmade => Value::Buf(
+                Cap {
+                    unmade: true,
+                    ..Cap::new(0)
+                },
+                Vec::new(),
+            ),
             BufOp::SetCapacity
             | BufOp::ExtendFromSlice
             | BufOp::ExtendRepeat
@@ -140,7 +150,9 @@ impl Natives<'_> {
             | BufOp::Capacity
             | BufOp::Free
             | BufOp::AsSlice
-            | BufOp::AsMutSlice => unreachable!("`Buf::{}` changes no buffer", op.name()),
+            | BufOp::AsMutSlice
+            | BufOp::TrySetCapacity
+            | BufOp::Unmade => unreachable!("`Buf::{}` changes no buffer", op.name()),
         })
     }
 }

@@ -837,7 +837,7 @@ impl Machine<'_> {
     /// closure has unwound, and the task ends, cancelled.
     pub(super) fn resume(&mut self) -> Option<Stop> {
         match self.stack.pop() {
-            Ret::To(..) | Ret::Buf(..) | Ret::Drop => {
+            Ret::To(..) | Ret::Buf(..) | Ret::TryBuf(..) | Ret::Drop => {
                 self.stack.unwind_top(true);
                 None
             }

@@ -25,6 +25,14 @@ impl<T> Buf<T> {
     // Changes its capacity: to its length if given less.
     #[intrinsic]
     fn set_capacity(&mut self, capacity: int);
+    // Changes its capacity as `set_capacity` does, or says `false` and leaves it as it is where
+    // the allocator has no room (`alloc.try.1`). One not made yet takes its storage from the
+    // allocator in scope.
+    #[intrinsic]
+    fn try_set_capacity(&mut self, capacity: int) -> bool;
+    // An empty buffer whose storage is not made yet: `try_set_capacity` makes it.
+    #[intrinsic]
+    fn __unmade() -> Buf<T>;
     // Adds `x` at the end; traps if it is full.
     #[intrinsic]
     fn push(&mut self, x: T);
@@ -104,6 +112,38 @@ impl<T> Vec<T> {
         if self.buf.len() == self.buf.capacity() {
             self.reserve(1);
         }
+        self.buf.push(x);
+    }
+
+    // `with_capacity`, failing where the allocator in scope has no room (`alloc.try.1`).
+    fn try_with_capacity(capacity: int) -> Vec<T> with fail(OutOfMemory) {
+        let mut buf = Buf::__unmade();
+        if !buf.try_set_capacity(capacity) {
+            fail(OutOfMemory);
+        }
+        Vec { buf }
+    }
+
+    // `reserve`, failing where its allocator has no room: it is then as it was
+    // (`alloc.try.1`). After it, `extra` more elements are added without allocating.
+    fn try_reserve(&mut self, extra: int) with fail(OutOfMemory) {
+        let want = self.buf.len() + extra;
+        if want > self.buf.capacity() {
+            let mut cap = self.buf.capacity() * 2;
+            if cap < want {
+                cap = want;
+            }
+            // As much again is asked for first, then only what is needed.
+            if !self.buf.try_set_capacity(cap) && (cap == want || !self.buf.try_set_capacity(want)) {
+                fail(OutOfMemory);
+            }
+        }
+    }
+
+    // `push`, failing where its allocator has no room: it is then as it was, and `x` is
+    // dropped (`alloc.try.1`).
+    fn try_push(&mut self, x: T) with fail(OutOfMemory) {
+        self.try_reserve(1)?;
         self.buf.push(x);
     }
 
@@ -191,6 +231,13 @@ impl<T: Copy> Vec<T> {
     // Adds copies of `items` at the end, as one copy of them all.
     fn extend_from_slice(&mut self, items: &[T]) {
         self.reserve(items.len());
+        self.buf.extend_from_slice(items);
+    }
+
+    // `extend_from_slice`, failing where its allocator has no room: it is then as it was
+    // (`alloc.try.1`).
+    fn try_extend_from_slice(&mut self, items: &[T]) with fail(OutOfMemory) {
+        self.try_reserve(items.len())?;
         self.buf.extend_from_slice(items);
     }
 }

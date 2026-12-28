@@ -174,3 +174,30 @@ test "a scope gives back what holds no borrow" {
     });
     assert(names.len() == 1);
 }
+
+test "a bounded arena has no room once its block is full" {
+    let mut arena = Arena::bounded(64);
+    with Alloc = &arena {
+        let mut v: Vec<int> = Vec::try_with_capacity(4)?;
+        let mut n = 0;
+        loop {
+            let r = try { v.try_push(n)? };
+            if r.is_err() {
+                break;
+            }
+            n += 1;
+        }
+        // It grew where it was, to the end of the block.
+        assert(n == 8 && v.len() == 8 && v[7] == 7);
+        let r = try { Box::try_new(1)? };
+        assert(r.is_err());
+    }
+    assert(arena.blocks() == 1 && arena.used() == 64);
+    arena.reset();
+    with Alloc = &arena {
+        let b = Box::try_new(1)?;
+        assert(*b == 1);
+        let r = try { String::try_from_str("a text that is much longer than the sixty-four bytes there are in it")? };
+        assert(r.is_err());
+    }
+}

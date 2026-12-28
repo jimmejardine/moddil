@@ -38,6 +38,17 @@ impl<T> Box<T> {
         Box { buf }
     }
 
+    // `new`, failing where the allocator in scope has no room: `x` is then dropped
+    // (`alloc.try.1`).
+    fn try_new(x: T) -> Box<T> with fail(OutOfMemory) {
+        let mut buf = Buf::__unmade();
+        if !buf.try_set_capacity(1) {
+            fail(OutOfMemory);
+        }
+        buf.push(x);
+        Box { buf }
+    }
+
     // Its value, out of the box.
     fn into_inner(self) -> T {
         let mut buf = self.buf;
