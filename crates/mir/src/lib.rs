@@ -23,6 +23,7 @@ mod data;
 mod elaborate;
 mod glue;
 mod helper;
+mod inline;
 mod instance;
 mod intrinsic;
 mod lengths;
@@ -147,6 +148,43 @@ pub struct Body {
     /// whether the place holds a value to drop, which the body's own statements set and its
     /// branches test. A place without one is dropped where it is known to hold a value.
     pub flags: Vec<(Local, Place)>,
+    /// The calls whose callee's body stands in their place (`crate::inline`), in an
+    /// instance's body alone: each with the blocks that are its callee's.
+    pub inlined: Vec<Inlined>,
+}
+
+/// A call of an instance's body whose callee's body was put in its place (`crate::inline`).
+/// The call is counted as any other is (`specs/compiler.md`: how deep the calls are), and a
+/// trap in the callee's code is reported where the call is, as one in tracked code is: the
+/// code put in is tracked code alone, and has the call's source for its own.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Inlined {
+    /// The callee's name, for printing.
+    pub name: String,
+    /// The call's source in the body's own code: of a call in a callee put in, the source of
+    /// the call that put that one in.
+    pub call: TextRange,
+    /// The call it is inside ([`Body::inlined`]), for a call in a callee put in.
+    pub parent: Option<u32>,
+    /// The blocks made for it, one after the other. The first is where the call begins: it
+    /// is counted there, and its arguments given. The last is where it returns: it is taken
+    /// off the count there, and its result given. Control enters the others from the first
+    /// alone, and leaves them for the rest of the body through the last alone.
+    pub blocks: std::ops::Range<u32>,
+}
+
+impl Inlined {
+    /// The block the call begins in.
+    #[must_use]
+    pub fn entry(&self) -> usize {
+        self.blocks.start as usize
+    }
+
+    /// The block it returns in.
+    #[must_use]
+    pub fn exit(&self) -> usize {
+        self.blocks.end as usize - 1
+    }
 }
 
 impl Body {
@@ -178,6 +216,7 @@ impl Body {
             late: Vec::new(),
             escape: None,
             flags: Vec::new(),
+            inlined: Vec::new(),
         }
     }
 
@@ -194,6 +233,21 @@ impl Body {
             }
         }
         Ty::errors(raised)
+    }
+
+    /// For each block, the call put in place that it is of ([`Body::inlined`]), if it is of
+    /// one: the innermost.
+    #[must_use]
+    pub fn inlined_at(&self) -> Vec<Option<u32>> {
+        let mut at = vec![None; self.blocks.len()];
+        for (k, call) in self.inlined.iter().enumerate() {
+            for b in call.blocks.clone() {
+                if let Some(of) = at.get_mut(b as usize) {
+                    *of = Some(k as u32);
+                }
+            }
+        }
+        at
     }
 
     /// Whether the body can fail: whether a `Fail` of it raises anything ([`Body::fails`]). A
@@ -218,7 +272,7 @@ impl Body {
         for block in &self.blocks {
             for s in &block.statements {
                 if let Statement::Assign(_, Rvalue::Ref(_, p)) = s
-                    && p.projection.first() != Some(&Projection::Deref)
+                    && !p.is_indirect()
                 {
                     take(p);
                 }

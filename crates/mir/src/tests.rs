@@ -1682,3 +1682,184 @@ fn a_ranges_next_is_as_the_pass_knows_it() {
         &["next", "into_iter"],
     ));
 }
+
+/// A small body of the prelude stands in the place of its call (`crate::inline`): the
+/// blocks of `Vec`'s `len` and `index` are the loop's own, each call still counted where it
+/// begins and returns, and the borrow of the `Vec` made for `index` alone is not made. The
+/// index's check, under the comparison with `len`, is gone with the counter's.
+#[test]
+fn a_small_body_is_put_into_its_caller() {
+    insta::assert_snapshot!(instances(
+        "fn sum(v: &Vec<int>) -> int {\n\
+         let mut sum = 0;\n\
+         let mut i = 0;\n\
+         while i < v.len() { sum = sum +% v[i]; i += 1; }\n\
+         sum\n\
+         }\n\
+         fn main() { let v: Vec<int> = [1, 2, 3]; sum(&v); }",
+        &[],
+    ));
+}
+
+/// A slice's iterator in a local that only its `next` borrows is a local whose address is
+/// not taken, once `next` is put in: its position starts at 0 and only grows, so its check
+/// is gone.
+#[test]
+fn an_iterator_put_into_its_loop_has_no_checks() {
+    insta::assert_snapshot!(instances(
+        "fn each(xs: &[int]) -> int {\n\
+         let mut sum = 0;\n\
+         for x in xs { sum = sum +% *x; }\n\
+         sum\n\
+         }\n\
+         fn main() { each(&[1, 2, 3]); }",
+        &[],
+    ));
+}
+
+/// The checks of a small body put into its caller that the caller's conditions prove are
+/// removed: each function here keeps only the checks listed under it.
+#[test]
+fn checks_of_calls_put_in_are_removed() {
+    insta::assert_snapshot!(checks_left(
+        "fn below_len(v: &Vec<int>) -> int {\n\
+         let mut sum = 0;\n\
+         let mut i = 0;\n\
+         while i < v.len() { sum = sum +% v[i]; i += 1; }\n\
+         sum\n\
+         }\n\
+         fn for_range(v: &Vec<int>) -> int {\n\
+         let mut sum = 0;\n\
+         for i in 0..v.len() { sum = sum +% v[i]; }\n\
+         sum\n\
+         }\n\
+         fn written(v: &mut Vec<int>) {\n\
+         let mut i = 0;\n\
+         while i < v.len() { v[i] = v[i] *% 2; i += 1; }\n\
+         }\n\
+         fn own() -> int {\n\
+         let v: Vec<int> = [1, 2, 3];\n\
+         let mut sum = 0;\n\
+         let mut i = 0;\n\
+         while i < v.len() { sum = sum +% v[i]; i += 1; }\n\
+         sum\n\
+         }\n\
+         fn compared(v: &Vec<int>, i: int) -> int {\n\
+         if 0 <= i && i < v.len() { v[i] } else { 0 }\n\
+         }\n\
+         fn iterated(xs: &[int]) -> int {\n\
+         let mut sum = 0;\n\
+         for x in xs { sum = sum +% *x; }\n\
+         sum\n\
+         }\n\
+         fn iterated_mut(xs: &mut [int]) {\n\
+         for x in xs { *x = *x *% 2; }\n\
+         }\n\
+         fn by_next(xs: &[int]) -> int {\n\
+         let mut it = xs.iter();\n\
+         let mut sum = 0;\n\
+         loop { match it.next() { Some(x) => sum = sum +% *x, None => break } }\n\
+         sum\n\
+         }\n\
+         fn main() {\n\
+         let mut v: Vec<int> = [1, 2, 3];\n\
+         below_len(&v);\n\
+         for_range(&v);\n\
+         written(&mut v);\n\
+         own();\n\
+         compared(&v, 1);\n\
+         iterated(v.as_slice());\n\
+         iterated_mut(v.as_mut_slice());\n\
+         by_next(v.as_slice());\n\
+         }",
+    ));
+}
+
+/// A check of a call put in stays where the caller's facts do not reach it: each function
+/// here is a near miss, and keeps the check under its name (shown as the call it is of).
+#[test]
+fn checks_of_calls_put_in_that_nothing_proves_are_kept() {
+    insta::assert_snapshot!(checks_left(
+        "fn seen(x: int) {}\n\
+         fn one_past(v: &Vec<int>) -> int {\n\
+         let mut sum = 0;\n\
+         let mut i = 0;\n\
+         while i <= v.len() { sum = sum +% v[i]; i += 1; }\n\
+         sum\n\
+         }\n\
+         fn may_be_negative(v: &Vec<int>, i: int) -> int {\n\
+         if i < v.len() { v[i] } else { 0 }\n\
+         }\n\
+         fn another(v: &Vec<int>, w: &Vec<int>) -> int {\n\
+         let mut sum = 0;\n\
+         let mut i = 0;\n\
+         while i < v.len() { sum = sum +% w[i]; i += 1; }\n\
+         sum\n\
+         }\n\
+         fn popped(v: &mut Vec<int>) -> int {\n\
+         let mut sum = 0;\n\
+         let mut i = 0;\n\
+         while i < v.len() { v.pop(); sum = sum +% v[i]; i += 1; }\n\
+         sum\n\
+         }\n\
+         fn own_popped() -> int {\n\
+         let mut v: Vec<int> = [1, 2, 3];\n\
+         let n = v.len();\n\
+         v.pop();\n\
+         if n > 0 { v[n - 1] } else { 0 }\n\
+         }\n\
+         fn called_between(v: &Vec<int>) -> int {\n\
+         let mut sum = 0;\n\
+         let mut i = 0;\n\
+         let n = v.len();\n\
+         while i < n { seen(i); sum = sum +% v[i]; i += 1; }\n\
+         sum\n\
+         }\n\
+         fn replaced(a: &Vec<int>, b: &Vec<int>) -> int {\n\
+         let mut v = a;\n\
+         let n = v.len();\n\
+         v = b;\n\
+         if n > 0 { v[n - 1] } else { 0 }\n\
+         }\n\
+         fn longer_range(v: &Vec<int>) -> int {\n\
+         let mut sum = 0;\n\
+         for i in 0..v.len() + 1 { sum = sum +% v[i]; }\n\
+         sum\n\
+         }\n\
+         fn main() {\n\
+         let mut v: Vec<int> = [1, 2, 3];\n\
+         let w: Vec<int> = [1, 2, 3];\n\
+         one_past(&v);\n\
+         may_be_negative(&v, 1);\n\
+         another(&v, &w);\n\
+         popped(&mut v);\n\
+         own_popped();\n\
+         called_between(&v);\n\
+         replaced(&v, &w);\n\
+         longer_range(&v);\n\
+         }",
+    ));
+}
+
+/// Which calls are put in is a rule on the callee's body (`crate::inline`): the program's
+/// own function stays a call, as one that can fail does; a small `#[track_caller]` function,
+/// whose traps are its caller's, is put in, and one that calls itself is put in once, the
+/// call of itself in it left a call.
+#[test]
+fn only_small_tracked_bodies_are_put_in() {
+    insta::assert_snapshot!(instances(
+        "struct Missing;\n\
+         fn own(x: int) -> int { x +% 1 }\n\
+         #[track_caller]\n\
+         fn tracked(x: int) -> int { x +% 2 }\n\
+         #[track_caller]\n\
+         fn again(x: int) -> int { if x > 0 { again(x -% 1) } else { 0 } }\n\
+         #[track_caller]\n\
+         fn failing(x: int) -> int with fail(Missing) { if x > 0 { x } else { fail(Missing) } }\n\
+         fn caller(x: int) -> int {\n\
+         own(x) +% tracked(x) +% again(x) +% (failing(x) ?! \"it is there\")\n\
+         }\n\
+         fn main() { caller(1); }",
+        &[],
+    ));
+}

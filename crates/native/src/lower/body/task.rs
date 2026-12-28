@@ -33,6 +33,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
 
     /// The site a suspending operation deadlocks at, and whether its code is tracked.
     fn task_site(&mut self, range: TextRange) -> (ir::Value, ir::Value) {
+        let range = self.in_call.unwrap_or(range);
         let site = self.site(Site::Trap(TrapClass::Deadlock, self.file, range));
         let tracked = self.b.ins().iconst(types::I8, i64::from(self.tracked));
         (site, tracked)

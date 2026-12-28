@@ -121,6 +121,12 @@ pub enum Rule {
     /// drop flag, which the body set and cleared with the place. Nothing is left for a runner
     /// to find out.
     DropInit,
+    /// The blocks of a call put in place ([`Body::inlined`]) are blocks of the body that are
+    /// not cleanup code and no other call's; the call it is inside is one before it. Control
+    /// comes into them at the first alone, from outside or from where a call put in inside
+    /// it returns, and leaves them from the last alone, or for a call put in inside it: so
+    /// what counts the call in the first takes it off in the last.
+    Inlined,
 }
 
 /// A broken invariant of a body.
@@ -347,6 +353,7 @@ impl Validator<'_> {
             self.local(slot);
         }
         self.cleanup_table();
+        self.inlined();
         for (b, block) in body.blocks.iter().enumerate() {
             self.at = (Some(BlockId(b as u32)), None);
             self.cleanup = block.cleanup;
@@ -389,6 +396,65 @@ impl Validator<'_> {
     }
 
     /// The cleanup table: an entry for node 0 at least, each a cleanup block.
+    fn inlined(&mut self) {
+        let body = self.body;
+        let n = body.blocks.len();
+        let mut of: Vec<Option<usize>> = vec![None; n];
+        for (k, call) in body.inlined.iter().enumerate() {
+            let (from, to) = (call.blocks.start as usize, call.blocks.end as usize);
+            if from + 2 > to || to > n {
+                self.fail(
+                    Rule::Inlined,
+                    format!("call {k} put in has the blocks {:?}, of {n}", call.blocks),
+                );
+                return;
+            }
+            if call.parent.is_some_and(|p| p as usize >= k) {
+                self.fail(
+                    Rule::Inlined,
+                    format!("call {k} put in is inside a later one"),
+                );
+            }
+            for b in from..to {
+                if body.blocks[b].cleanup || of[b].is_some() {
+                    self.fail(
+                        Rule::Inlined,
+                        format!("bb{b} of call {k} put in is cleanup code or another call's"),
+                    );
+                }
+                of[b] = Some(k);
+            }
+        }
+        if body.inlined.is_empty() {
+            return;
+        }
+        let inside = |inner: Option<usize>, outer: Option<usize>| {
+            inner.is_some_and(|k| body.inlined[k].parent.map(|p| p as usize) == outer)
+        };
+        for (b, block) in body.blocks.iter().enumerate() {
+            for to in block.terminator.successors() {
+                let to = to.index();
+                if to >= n || of[b] == of[to] {
+                    continue;
+                }
+                // Into a call: at its first block, from the code it is in. Out of one: from
+                // its last, to the code it is in.
+                let enters =
+                    of[to].is_some_and(|k| body.inlined[k].entry() == to) && inside(of[to], of[b]);
+                let returns =
+                    of[b].is_some_and(|k| body.inlined[k].exit() == b) && inside(of[b], of[to]);
+                if !enters && !returns {
+                    self.at = (Some(BlockId(b as u32)), None);
+                    self.fail(
+                        Rule::Inlined,
+                        format!("bb{b} goes to bb{to}, across the blocks of a call put in"),
+                    );
+                }
+            }
+        }
+        self.at = (None, None);
+    }
+
     fn cleanup_table(&mut self) {
         let body = self.body;
         if body.cleanups.is_empty() {

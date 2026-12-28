@@ -147,6 +147,12 @@ struct Lower<'a, 'c, 'db, M: Target> {
     /// The `Simd` locals in vector variables just written through their slots, to read back
     /// once the write is done.
     through_slot: std::cell::RefCell<HashSet<usize>>,
+    /// For each block, the call put in place that it is of ([`Body::inlined`]), if any.
+    put_in: Vec<Option<u32>>,
+    /// Where the call is, if the block being lowered is of a call put in place: its code is
+    /// the callee's, tracked code, with the call's source for its own, so that is where a
+    /// check of it fails and where a call it makes is made.
+    in_call: Option<TextRange>,
 }
 
 impl<M: Target> Compiler<'_, M> {
@@ -275,6 +281,8 @@ impl<'a, 'c, 'db, M: Target> Lower<'a, 'c, 'db, M> {
             imported: HashMap::new(),
             point: (0, 0),
             through_slot: Default::default(),
+            put_in: body.inlined_at(),
+            in_call: None,
         }
     }
 }
@@ -477,6 +485,19 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 continue;
             };
             self.b.switch_to_block(block);
+            // A call put in place is counted as any call is: where it begins, and taken off
+            // where it returns (`crates/mir`: `inline`).
+            let call = self.put_in[i].map(|k| &self.body.inlined[k as usize]);
+            self.in_call = call.map(|c| c.call);
+            if let Some(call) = call.filter(|c| c.entry() == i) {
+                self.point = (i, 0);
+                self.loc = self.c.srcloc(self.file, call.call.start);
+                self.b.set_srcloc(self.loc);
+                self.count_call(call.call)?;
+            } else if call.is_some_and(|c| c.exit() == i) {
+                let frames = self.c.frames;
+                frames.counted().leave(&mut self.c.module, &mut self.b);
+            }
             for (k, s) in bb.statements.iter().enumerate() {
                 self.point = (i, k);
                 // A statement of no place of its own (what the body's end makes before it
@@ -714,7 +735,10 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     /// this one), a check of the preemption word, calling the runtime to give way when it is set
     /// (`runtime.md`: a long CPU loop never yields).
     fn safe_point(&mut self, targets: &[usize]) -> Result<(), String> {
-        if targets.iter().all(|&t| t > self.point.0) {
+        // No edge from the blocks of a call put in place is a loop's, wherever they are in
+        // the body: its callee has no loop, and a loop of the body's that goes through the
+        // call goes through where it is counted, which is a safe point.
+        if self.in_call.is_some() || targets.iter().all(|&t| t > self.point.0) {
             return Ok(());
         }
         self.give_way();

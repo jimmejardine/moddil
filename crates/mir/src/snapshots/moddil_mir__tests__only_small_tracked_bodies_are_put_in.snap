@@ -1,0 +1,218 @@
+---
+source: crates/mir/src/tests.rs
+expression: "instances(\"struct Missing;\\n\\\n         fn own(x: int) -> int { x +% 1 }\\n\\\n         #[track_caller]\\n\\\n         fn tracked(x: int) -> int { x +% 2 }\\n\\\n         #[track_caller]\\n\\\n         fn again(x: int) -> int { if x > 0 { again(x -% 1) } else { 0 } }\\n\\\n         #[track_caller]\\n\\\n         fn failing(x: int) -> int with fail(Missing) { if x > 0 { x } else { fail(Missing) } }\\n\\\n         fn caller(x: int) -> int {\\n\\\n         own(x) +% tracked(x) +% again(x) +% (failing(x) ?! \\\"it is there\\\")\\n\\\n         }\\n\\\n         fn main() { caller(1); }\",\n&[],)"
+---
+fn caller(_1: int) -> int {
+    // _1: x
+    let _2: int;
+    let _3: int;
+    let _4: int;
+    let _5: int;
+    let _6: int;
+    let _7: int;
+    let _8: Missing;
+    let _9: int;
+    let _10: int;
+    let _11: int;
+    let _12: int;
+    let _13: bool;
+    let _14: int;
+
+    bb0: {
+        _4 = own(_1) -> bb1 @ 314..320;
+    }
+
+    bb1: {
+        goto -> bb8;
+    }
+
+    bb2: {
+        _3 = Add(_4, _5);
+        goto -> bb11;
+    }
+
+    bb3: {
+        _2 = Add(_3, _6);
+        _7 = failing(_1) -> bb4, error _8 -> bb5 @ 351..361;
+    }
+
+    bb4: {
+        _0 = Add(_2, _7);
+        StorageDead(_1);
+        return;
+    }
+
+    bb5: {
+        trap(unexpected error, "it is there");
+    }
+
+    bb6 (cleanup): {
+        resume;
+    }
+
+    bb7 (cleanup): {
+        unreachable;
+    }
+
+    bb8 (the call of tracked): {
+        _10 = _1;
+        goto -> bb9;
+    }
+
+    bb9 (in tracked): {
+        _9 = Add(_10, const 2);
+        StorageDead(_10);
+        goto -> bb10;
+    }
+
+    bb10 (the return of tracked): {
+        _5 = move _9;
+        goto -> bb2;
+    }
+
+    bb11 (the call of again): {
+        _12 = _1;
+        goto -> bb12;
+    }
+
+    bb12 (in again): {
+        _13 = Gt(_12, const 0);
+        switch(_13) -> [true: bb13, false: bb15];
+    }
+
+    bb13 (in again): {
+        _14 = Sub(_12, const 1);
+        _11 = again(_14) -> bb16 @ 338..346;
+    }
+
+    bb14 (in again): {
+        StorageDead(_12);
+        goto -> bb17;
+    }
+
+    bb15 (in again): {
+        _11 = const 0;
+        goto -> bb14;
+    }
+
+    bb16 (in again): {
+        goto -> bb14;
+    }
+
+    bb17 (the return of again): {
+        _6 = move _11;
+        goto -> bb3;
+    }
+}
+
+fn own(_1: int) -> int {
+    // _1: x
+
+    bb0: {
+        _0 = Add(_1, const 1);
+        StorageDead(_1);
+        return;
+    }
+
+    bb1 (cleanup): {
+        resume;
+    }
+
+    bb2 (cleanup): {
+        unreachable;
+    }
+}
+
+fn tracked(_1: int) -> int {
+    // _1: x
+
+    bb0: {
+        _0 = Add(_1, const 2);
+        StorageDead(_1);
+        return;
+    }
+
+    bb1 (cleanup): {
+        resume;
+    }
+
+    bb2 (cleanup): {
+        unreachable;
+    }
+}
+
+fn again(_1: int) -> int {
+    // _1: x
+    let _2: bool;
+    let _3: int;
+
+    bb0: {
+        _2 = Gt(_1, const 0);
+        switch(_2) -> [true: bb1, false: bb3];
+    }
+
+    bb1: {
+        _3 = Sub(_1, const 1);
+        _0 = again(_3) -> bb4 @ 155..168;
+    }
+
+    bb2: {
+        StorageDead(_1);
+        return;
+    }
+
+    bb3: {
+        _0 = const 0;
+        goto -> bb2;
+    }
+
+    bb4: {
+        goto -> bb2;
+    }
+
+    bb5 (cleanup): {
+        resume;
+    }
+
+    bb6 (cleanup): {
+        unreachable;
+    }
+}
+
+fn failing(_1: int) -> int fails Missing {
+    // _1: x
+    let _2: bool;
+    let _3: Missing;
+    let _4: Missing;
+
+    bb0: {
+        _2 = Gt(_1, const 0);
+        switch(_2) -> [true: bb1, false: bb3];
+    }
+
+    bb1: {
+        _0 = _1;
+        goto -> bb2;
+    }
+
+    bb2: {
+        StorageDead(_1);
+        return;
+    }
+
+    bb3: {
+        _3 = Missing();
+        Trace(Raise);
+        _4 = move _3;
+        StorageDead(_1);
+        fail(move _4);
+    }
+
+    bb4 (cleanup): {
+        resume;
+    }
+
+    bb5 (cleanup): {
+        unreachable;
+    }
+}

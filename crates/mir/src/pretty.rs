@@ -367,8 +367,15 @@ impl fmt::Debug for Body {
         // Unwinding from a point with nothing to undo.
         let outer = self.unwinds_to(0);
         let mut forwards = false;
+        let inlined = self.inlined_at();
         for (i, block) in self.blocks.iter().enumerate() {
-            let mark = if block.cleanup { " (cleanup)" } else { "" };
+            let mark = match inlined[i].map(|k| &self.inlined[k as usize]) {
+                _ if block.cleanup => " (cleanup)".to_string(),
+                Some(call) if call.entry() == i => format!(" (the call of {})", call.name),
+                Some(call) if call.exit() == i => format!(" (the return of {})", call.name),
+                Some(call) => format!(" (in {})", call.name),
+                None => String::new(),
+            };
             // A cleanup block that only goes on to the next: on one line, in a run of them.
             let forward = block.cleanup
                 && block.statements.is_empty()

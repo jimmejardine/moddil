@@ -192,9 +192,14 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         file: u32,
         range: TextRange,
     ) -> Result<(), String> {
+        let (file, range) = match self.in_call {
+            Some(call) => (self.file, call),
+            None => (file, range),
+        };
         let site = self.site(Site::Trap(class, file, range));
-        // A broken precondition is the caller's, wherever it is checked.
-        let rt = if self.tracked || class == TrapClass::Precondition {
+        // A broken precondition is the caller's, wherever it is checked: but the code of a
+        // call put in place has its caller's place already, the call's.
+        let rt = if self.tracked || (class == TrapClass::Precondition && self.in_call.is_none()) {
             RtFn::TrapTracked
         } else {
             RtFn::Trap

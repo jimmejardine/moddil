@@ -196,6 +196,13 @@ pub struct Mono<'db> {
     bodies: RefCell<HashMap<Code, Option<Rc<Body>>>>,
     /// The checks removed from those bodies, and those left ([`Mono::elided`]).
     elided: std::cell::Cell<crate::Elided>,
+    /// Whether small bodies are put into their callers (`crate::inline`).
+    inlines: bool,
+    /// For each instance asked whether it is one put into its callers ([`Mono::small`]): its
+    /// body as it is before anything is put into it, if it is.
+    small: RefCell<HashMap<Instance, Option<Rc<Body>>>>,
+    /// The bodies made to ask that which are not, until [`Mono::code`] takes them.
+    made: RefCell<HashMap<Instance, Body>>,
 }
 
 impl<'db> Mono<'db> {
@@ -214,7 +221,19 @@ impl<'db> Mono<'db> {
             holds_rc: RefCell::default(),
             bodies: RefCell::default(),
             elided: std::cell::Cell::default(),
+            inlines: true,
+            small: RefCell::default(),
+            made: RefCell::default(),
         }
+    }
+
+    /// The same, with every call left a call: no body is put into its callers
+    /// (`crate::inline`). For a back end that lowers each function as one of its own and
+    /// tells a trap's place by the function it is in.
+    #[must_use]
+    pub fn with_calls_kept(mut self) -> Self {
+        self.inlines = false;
+        self
     }
 
     /// The program's items.
@@ -262,7 +281,12 @@ impl<'db> Mono<'db> {
             return known.clone();
         }
         let mut body = match code {
-            Code::Item(instance) => self.instance(instance),
+            Code::Item(instance) => self.own(instance).map(|mut body| {
+                if self.inlines {
+                    crate::inline::inline(self, instance, &mut body);
+                }
+                body
+            }),
             Code::Drop(ty) => Some(crate::glue::drop_glue(self, ty)),
             Code::Rebias(ty) => Some(crate::glue::rebias_glue(self, ty)),
             Code::AnonThunk(ty, k) => crate::glue::anon_thunk(self, ty, *k),
@@ -278,6 +302,46 @@ impl<'db> Mono<'db> {
         let body = body.map(Rc::new);
         self.bodies.borrow_mut().insert(code.clone(), body.clone());
         body
+    }
+
+    /// The body of `instance` as it is before anything is put into it, if it is one put into
+    /// its callers (`crate::inline`: a rule on the body), found once.
+    pub(crate) fn small(&self, instance: &Instance) -> Option<Rc<Body>> {
+        if let Some(known) = self.small.borrow().get(instance) {
+            return known.clone();
+        }
+        // The body its instances share says enough of most: whose code it is, and that it
+        // is too long (an instance's has the blocks of its drops besides).
+        let tracked = |b: &Body| b.track_caller || !b.src.is_file();
+        let short = |b: &Body| {
+            b.blocks.iter().filter(|b| !b.cleanup).count() <= 4 * crate::inline::MAX_BLOCKS
+        };
+        let may = (self.body(instance.item)).is_some_and(|b| tracked(b) && short(b));
+        let body = if may { self.instance(instance) } else { None };
+        let small = match body {
+            Some(body) if crate::inline::small(&body) => Some(Rc::new(body)),
+            Some(body) => {
+                self.made.borrow_mut().insert(instance.clone(), body);
+                None
+            }
+            None => None,
+        };
+        self.small
+            .borrow_mut()
+            .insert(instance.clone(), small.clone());
+        small
+    }
+
+    /// The body of `instance` as [`Mono::instance`] gives it, made once where it was made
+    /// to ask whether it is small.
+    fn own(&self, instance: &Instance) -> Option<Body> {
+        if let Some(Some(body)) = self.small.borrow().get(instance) {
+            return Some((**body).clone());
+        }
+        if let Some(body) = self.made.borrow_mut().remove(instance) {
+            return Some(body);
+        }
+        self.instance(instance)
     }
 
     /// The MIR of `instance`'s body for the target, written in its own types: each type the

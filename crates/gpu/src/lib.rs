@@ -210,7 +210,8 @@ fn lower(
     let mut types = Types::new(db, program, items);
     let bindings = Bindings::declare(&mut module, &mut types);
     let mut l = Lowering {
-        mono: Mono::new(db, program, moddil_syntax::target::Target::host()),
+        // Each function is a function of the module: a check's site is its function's.
+        mono: Mono::new(db, program, moddil_syntax::target::Target::host()).with_calls_kept(),
         items,
         offsets,
         module,

@@ -265,6 +265,12 @@ impl Frames {
         (counting, status)
     }
 
+    /// A call counted earlier ([`Counting::made`]), to take off where it returns: one whose
+    /// callee's code is in its caller's, so that it returns in another block of that.
+    pub(super) fn counted(self) -> Count {
+        Count { frames: self }
+    }
+
     /// Begins a shim: `frames` is the runtime's function that gives the running task's block.
     pub(super) fn enter<M: Target>(
         self,

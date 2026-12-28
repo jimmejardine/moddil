@@ -67,6 +67,7 @@ broken one. The phase says what the body may still hold: `Built` (what `mir` giv
 | `Concrete` | On an instance, no type holds a `Param` or an `Assoc`, and an array's length is a number |
 | `DropFlag` | For a target, no `Holds` is left, and a drop flag is a `bool` local after the arguments, for a path of fields and variants into a local, assigned `bool` constants only |
 | `DropInit` | For a target, a `Drop` of a place not reached through a borrow runs only where the place holds a value on every path there, or behind a branch on its drop flag, which the body set and cleared with the place |
+| `Inlined` | The blocks of a call put in place (`Body::inlined`) are the body's, not cleanup code and no other call's; control comes into them at the first alone and leaves from the last alone, but for a call put in inside it, which is one after it in the table |
 
 It checks what is certain on the body of a generic function and guesses nothing: types that
 hold an associated type are not compared, and a call whose errors depend on a type parameter
@@ -188,13 +189,17 @@ the interpreter runs, keeps every check.
 It follows **facts** through the blocks that are not cleanup code, each holding on every path
 to a point:
 
-- A **term** is the `int` at a place or the length of the slice a borrow at a place points to;
-  the place is a local or a part of one reached by fields, variants and borrows. A term is
+- A **term** is the `int` at a place, the length of the slice a borrow at a place points to,
+  or the length of a `Buf` at a place (what `Buf`'s `len` gives, and the length of the slice
+  its `as_slice` gives); the place is a local or a part of one reached by fields, variants
+  and borrows. A term is
   **in memory** if its place is reached through a borrow or is in a local whose address is
   taken (`Body::address_taken`), and the body's own otherwise.
 - A fact is `x - y <= c` for two terms (or zero), `x = y + c` for a term of the body's own, or
   `x != c`. For a `bool` local that a later block branches on (an `&&`'s or an `||`'s) there
-  are the facts that hold where it is true and where it is false.
+  are the facts that hold where it is true and where it is false; for an enum's local that
+  paths gave different variants (the `Option` a `next` put in place gives), the facts that
+  hold where it is each variant, which the branch on its discriminant lets out.
 - Facts come from assignments (`a = b`, `a = b + 1` where that cannot wrap, a length read, a
   borrow or a part of a slice of known length, a tuple's or a struct's fields), from the side
   of a branch taken, and from each `Assert` passed, of any class: an index in bounds, a sum
@@ -206,10 +211,12 @@ to a point:
   in a local of the body's own outlives calls and writes to the slice's elements.
   `x = x + c` that cannot wrap moves `x`'s facts by `c`.
 - Where paths meet, what both give is kept, with the weaker constant: a counter that starts
-  at 0 and only grows is not negative at its loop's head. A fact that weakens each time
-  around is dropped, and then each block's facts are made once more from what its
-  predecessors give, which finds again what holds all the same (a counter below a length is
-  below the greatest `int`).
+  at 0 and only grows is not negative at its loop's head. The blocks are followed in
+  reverse postorder, so each after those that go to it, wherever a pass put it in the body.
+  A fact that weakens each time around a loop (on an edge that goes back in that order) is
+  dropped, and then each block's facts are made again from what its predecessors give, which
+  finds again what holds all the same (a counter below a length is below the greatest
+  `int`).
 
 What is proven: an index (`0 <= i < len`), a part (`0 <= a <= b <= len`), a divisor that is
 not zero, the overflow check of a sum, a difference or a product whose operands' ranges keep
@@ -219,14 +226,20 @@ Its limits, each of which keeps the check:
 
 - **`int` only.** No other number type is followed (their comparisons are unsigned or
   narrower), and nothing through a raw pointer or an element of a slice.
-- **One function.** A call is not looked into, but two the pass knows by what they do, found
-  in the prelude by their traits and types, not by name: a slice's `len` (`SliceOp::Len`),
-  and `Range`'s `next` with an iterator's `into_iter`, for a `for` over `a..b`: the `int` in
-  the `Some` it gives is at least what `start` was and less than `end`. A `Range` in a local
-  only such calls borrow is the body's own. A test holds the pass to what the prelude's
-  `next` does (`a_ranges_next_is_as_the_pass_knows_it`). So an index into a `Vec` keeps its
-  check (it is in `Vec`'s `index`), and the one in a slice's iterator stays (nothing says its
-  position is not negative).
+- **One function, with the small ones put into it** ([Small bodies put into their
+  callers](#small-bodies-put-into-their-callers)): an index into a `Vec` under a comparison
+  with its `len`, and the position of a slice's iterator, are checks of the caller's body by
+  the time the pass runs. A call left a call is not looked into, but those the pass knows by
+  what they do, found in the prelude by their traits and types or as intrinsics, not by
+  name: a slice's `len` (`SliceOp::Len`); a `Buf`'s `len` and `as_slice` (`BufOp`), which
+  write nothing; and `Range`'s `next` with an iterator's `into_iter`, for a `for` over
+  `a..b` in a body nothing is put into (a GPU kernel's): the `int` in the `Some` it gives is
+  at least what `start` was and less than `end`. A test holds the pass to what the prelude's
+  `next` does (`a_ranges_next_is_as_the_pass_knows_it`).
+- **A length in memory ends with a call or a write.** A `Vec` is reached through a borrow, or
+  is a local whose address its methods take, so its length is a term in memory: a call
+  between the comparison and the index (a `push`, or any function left a call), or a write
+  to an element, ends what was known of it, and the check stays.
 - **Cleanup code** is not followed and keeps its checks: unwinding may begin anywhere.
 - A point keeps a bounded number of facts, so the pass's cost is the body's size times a
   constant; a body with more loses facts, not soundness.
@@ -236,6 +249,48 @@ Its limits, each of which keeps the check:
 debug build of the compiler with `MODDIL_VERIFY_ELIDED` set, the proven checks are kept
 instead, with the trap class `Proven`: a run traps with "a check proven to pass failed (a bug
 in moddil)" where the pass was wrong. The conformance suite passes that way.
+
+## Small bodies put into their callers
+
+[`src/inline.rs`](src/inline.rs) runs on an item's instance (`Mono::code`) before the checks
+are removed, so what a caller knows reaches the checks of what it calls. `Mono::with_calls_kept`
+turns it off (the GPU back end, which lowers its own subset, keeps its calls).
+
+**Which calls** is a rule on the callee's body as its instance has it, not on its name:
+
+- it is **tracked code** (`#[track_caller]`, the prelude's or derived code). A trap in such
+  code is reported where untracked code called it, so the code put in takes the call's
+  source for its own (each statement's, each assert's, each call's) and every report is what
+  it was. The program's own functions stay calls: their lines are theirs, for a trap's
+  report and for a debugger;
+- it **cannot fail**, and has no cleanup code that does anything, no drop flag, no loop, no
+  `select`, no `escape`, and nothing with a site of its own (an error's trace, an
+  observation, an `assert` that shows its parts, a `const { }` block);
+- it is at most 8 blocks and 24 statements, with at most 2 calls.
+
+A call in a callee put in may be put in too, three deep; an instance is never put into
+itself, directly or through the calls around it. A `#[bounded]` body takes only such bodies.
+
+**What stands in the call's place** (`Body::inlined`, one `Inlined` for each): a block that
+gives the arguments to locals made for the callee's parameters, the callee's blocks with their
+locals and blocks renamed, and a block that gives the result to the call's place and goes on
+where the call did. The printed MIR names them (`bb24 (the call of Vec<T>::len)`,
+`(in Vec<T>::len)`, `(the return of Vec<T>::len)`). The compiled back ends **still count the
+call**, in the first block and the last, so a run is as deep as it was, a call too deep
+traps where it did, and the count is a loop's safe point as a call's is. Unwinding from the
+code put in is unwinding from the call: the callee had nothing to clean up.
+
+**An argument that is a borrow** need not become a local:
+
+- a borrow in a local of the caller's whose address is not taken *is* that local, in a callee
+  that only reads its parameter (`Vec::len(v)` reads `(*v).buf`);
+- a borrow made just before the call for the call alone (`_9 = &mut _6; next(move _9)`), in a
+  callee that only looks through its parameter, is not made: what the callee reaches through
+  it is the place (`(*_1).pos` is `_6.pos`). The place is a local's or a part of one by
+  fields, or what a borrow in a local whose address is not taken points to. So an iterator in
+  a local that only its `next` borrowed is a local nothing borrows, which the pass that
+  removes checks follows as the body's own: a slice's iterator's position starts at 0, only
+  grows, and is below the length where `next` reads the element.
 
 ## Instances
 
@@ -257,6 +312,8 @@ in moddil)" where the pass was wrong. The conformance suite passes that way.
   these types (a closure that does not fail, given to a function that lets one) has none,
   and the blocks only that edge reached are emptied;
 - its drops elaborated for those types ([Drop elaboration](#drop-elaboration));
+- the small bodies it calls put into it
+  ([Small bodies put into their callers](#small-bodies-put-into-their-callers));
 - the checks its own conditions prove removed ([Checks a condition proves](#checks-a-condition-proves)).
 
 `Mono` builds it the first time it is asked for and keeps it (an `Rc<Body>`), as it keeps a

@@ -41,8 +41,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use moddil_sema::{ItemTree, Ty};
 
 use crate::{
-    AggregateKind, BinOp, Body, Const, FnKind, Intrinsic, Local, Mono, Operand, Place, Projection,
-    Rvalue, SliceOp, Statement, Terminator, TrapClass, UnOp,
+    AggregateKind, BinOp, Body, BufOp, Const, FnKind, Intrinsic, Local, Mono, Operand, Place,
+    Projection, Rvalue, SliceOp, Statement, Terminator, TrapClass, UnOp,
 };
 
 /// The least and the greatest `int`.
@@ -64,6 +64,9 @@ const FLAG_ROOM: usize = 12;
 /// dropped, and how many before none is kept there.
 const WIDEN: u8 = 2;
 const GIVE_UP: u8 = 12;
+/// How many times at most the starts are made again of what the edges give, once the facts
+/// have settled ([`Pass::run`]).
+const AGAIN: usize = 4;
 
 /// What the pass did to a body.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -160,12 +163,22 @@ impl Lin {
     }
 }
 
+/// What a term is the value of, at its place.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Kind {
+    /// The `int` there.
+    Int,
+    /// The length of the slice the borrow there points to.
+    Len,
+    /// The length of the `Buf` there: how many elements it holds.
+    BufLen,
+}
+
 /// What a term is of.
 struct TermData {
-    /// Whether it is the length of the slice the borrow at `place` points to, not the `int`
-    /// there.
-    len: bool,
-    /// Where the `int` or the borrow is.
+    /// Which value of its place it is.
+    kind: Kind,
+    /// Where the `int`, the borrow or the `Buf` is.
     place: Place,
     /// Whether that is in memory: reached through a borrow, or in a local whose address is
     /// taken.
@@ -175,7 +188,7 @@ struct TermData {
 /// The terms of a body, each made the first time a place is asked about.
 struct Terms {
     data: Vec<TermData>,
-    ids: HashMap<(bool, Place), Option<Term>>,
+    ids: HashMap<(Kind, Place), Option<Term>>,
 }
 
 impl Terms {
@@ -183,7 +196,7 @@ impl Terms {
     fn least(&self, t: Term) -> i128 {
         match t {
             ZERO => 0,
-            t if self.data[t.0 as usize].len => 0,
+            t if self.data[t.0 as usize].kind == Kind::Len => 0,
             _ => MIN,
         }
     }
@@ -208,6 +221,10 @@ struct State {
     /// What more holds where a `bool` local is true and where it is false: the local of an
     /// `&&` or an `||`, which a later block branches on.
     flags: BTreeMap<Local, Flag>,
+    /// For a local of the body's own that holds an enum: the variants it may hold, each
+    /// with what more holds where it holds that one (of its fields, too). It holds no
+    /// other.
+    cases: BTreeMap<Local, Vec<(u32, Vec<Le>)>>,
 }
 
 /// A fact `x - y <= c`.
@@ -485,6 +502,9 @@ impl State {
                 facts.retain(|&(x, y, _)| !dead(x) && !dead(y));
             }
         }
+        for (_, facts) in self.cases.values_mut().flatten() {
+            facts.retain(|&(x, y, _)| !dead(x) && !dead(y));
+        }
     }
 
     /// The facts of the terms, without what is known by a local: what a `bool` local being
@@ -558,6 +578,9 @@ impl State {
                 facts.retain(|&(x, y, _)| x != t && y != t);
             }
         }
+        for (_, facts) in self.cases.values_mut().flatten() {
+            facts.retain(|&(x, y, _)| x != t && y != t);
+        }
     }
 
     /// Whether every fact of `other` holds here too.
@@ -577,6 +600,10 @@ impl State {
                 .flags
                 .iter()
                 .all(|(l, f)| self.flags.get(l) == Some(f))
+            && other
+                .cases
+                .iter()
+                .all(|(l, c)| self.cases.get(l) == Some(c))
     }
 
     /// What both `self` and `other` give, where two paths meet. A fact weaker than `self`'s
@@ -618,6 +645,22 @@ impl State {
         }
         // Where a `bool` local is true, the paths on which it is are those that hold: what
         // they give together, beyond what every path does.
+        let side = |out: &State, a: Option<&Vec<Le>>, b: Option<&Vec<Le>>| {
+            let with = |s: &State, facts: Option<&Vec<Le>>| {
+                facts.map(|facts| {
+                    let mut s = s.of_terms();
+                    for &(x, y, c) in facts {
+                        s.note_le(terms, x, y, c);
+                    }
+                    s
+                })
+            };
+            match (with(self, a), with(other, b)) {
+                (None, None) => None,
+                (Some(one), None) | (None, Some(one)) => Some(one.beyond(terms, out)),
+                (Some(a), Some(b)) => Some(a.meet(terms, &b, false).beyond(terms, out)),
+            }
+        };
         for (l, mine) in &self.flags {
             let Some(theirs) = other.flags.get(l) else {
                 continue;
@@ -625,27 +668,31 @@ impl State {
             if mine == theirs {
                 out.flags.insert(*l, mine.clone());
             } else if !widen {
-                let side = |a: &Option<Vec<Le>>, b: &Option<Vec<Le>>| {
-                    let with = |s: &State, facts: &Option<Vec<Le>>| {
-                        facts.as_ref().map(|facts| {
-                            let mut s = s.of_terms();
-                            for &(x, y, c) in facts {
-                                s.note_le(terms, x, y, c);
-                            }
-                            s
-                        })
-                    };
-                    match (with(self, a), with(other, b)) {
-                        (None, None) => None,
-                        (Some(one), None) | (None, Some(one)) => Some(one.beyond(terms, &out)),
-                        (Some(a), Some(b)) => Some(a.meet(terms, &b, false).beyond(terms, &out)),
-                    }
-                };
                 let flag = Flag {
-                    yes: side(&mine.yes, &theirs.yes),
-                    no: side(&mine.no, &theirs.no),
+                    yes: side(&out, mine.yes.as_ref(), theirs.yes.as_ref()),
+                    no: side(&out, mine.no.as_ref(), theirs.no.as_ref()),
                 };
                 out.flags.insert(*l, flag);
+            }
+        }
+        // Where an enum's local holds a variant, likewise: the paths on which it does.
+        for (l, mine) in &self.cases {
+            let Some(theirs) = other.cases.get(l) else {
+                continue;
+            };
+            if mine == theirs {
+                out.cases.insert(*l, mine.clone());
+            } else if !widen {
+                fn of(cases: &[(u32, Vec<Le>)], v: u32) -> Option<&Vec<Le>> {
+                    cases.iter().find(|(w, _)| *w == v).map(|(_, facts)| facts)
+                }
+                let mut variants: Vec<u32> = mine.iter().chain(theirs).map(|(v, _)| *v).collect();
+                variants.sort_unstable();
+                variants.dedup();
+                let cases = (variants.into_iter())
+                    .filter_map(|v| Some((v, side(&out, of(mine, v), of(theirs, v))?)))
+                    .collect();
+                out.cases.insert(*l, cases);
             }
         }
         out
@@ -690,6 +737,9 @@ struct InBlock {
     conds: HashMap<Local, (Cond, usize)>,
     discriminants: HashMap<Local, Local>,
     borrows: HashMap<Local, Local>,
+    /// The locals that hold a borrow of a place that stays where it is while its local is
+    /// not written ([`Pass::stays`]).
+    points: HashMap<Local, Place>,
 }
 
 impl InBlock {
@@ -703,6 +753,7 @@ impl InBlock {
             self.discriminants
                 .retain(|&l, of| l != local && *of != local);
             self.borrows.retain(|&l, of| l != local && *of != local);
+            self.points.retain(|&l, of| l != local && of.local != local);
         }
     }
 }
@@ -720,11 +771,17 @@ enum Known {
     RangeNext,
     /// `into_iter` of an iterator: its argument.
     IntoIterSelf,
+    /// A `Buf`'s `len` ([`BufOp::Len`]): how many elements the `Buf` its argument borrows
+    /// holds, and nothing written.
+    BufLen,
+    /// A `Buf`'s `as_slice` or `as_mut_slice`: a borrow of its elements, as many as its
+    /// `len` gives, and nothing written.
+    BufSlice,
 }
 
 /// Where each local is named: in one block alone, or in more.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Named {
+pub(crate) enum Named {
     Nowhere,
     In(usize, u32),
     Widely,
@@ -760,7 +817,7 @@ impl<'a, 'db> Pass<'a, 'db> {
             body,
             terms: Terms {
                 data: vec![TermData {
-                    len: false,
+                    kind: Kind::Int,
                     place: Place::local(Local(u32::MAX)),
                     memory: false,
                 }],
@@ -786,27 +843,35 @@ impl<'a, 'db> Pass<'a, 'db> {
     fn address_taken(&self) -> Vec<bool> {
         let mut taken = vec![false; self.body.locals.len()];
         for (b, block) in self.body.blocks.iter().enumerate() {
-            let next_of = match &block.terminator {
-                Terminator::Call { callee, args, .. }
-                    if self.known(callee, args) == Some(Known::RangeNext) =>
-                {
-                    match &args[0] {
-                        Operand::Move(p) if p.projection.is_empty() => Some(p.local),
+            // The borrow a call the pass knows is given: of a `Range`, or of a `Buf`.
+            let (next_of, buf_of) = match &block.terminator {
+                Terminator::Call { callee, args, .. } => {
+                    let given = match args.first() {
+                        Some(Operand::Move(p) | Operand::Copy(p)) if p.projection.is_empty() => {
+                            Some(p.local)
+                        }
                         _ => None,
+                    };
+                    match self.known(callee, args) {
+                        Some(Known::RangeNext) => (given, None),
+                        Some(Known::BufLen | Known::BufSlice) => (None, given),
+                        _ => (None, None),
                     }
                 }
-                _ => None,
+                _ => (None, None),
             };
             for s in &block.statements {
                 let Statement::Assign(to, Rvalue::Ref(mutable, p)) = s else {
                     continue;
                 };
-                let for_next = *mutable
-                    && p.projection.is_empty()
-                    && to.projection.is_empty()
-                    && Some(to.local) == next_of
-                    && self.named[to.local.index()] == Named::In(b, 2);
-                if p.projection.first() != Some(&Projection::Deref) && !for_next {
+                let alone =
+                    to.projection.is_empty() && self.named[to.local.index()] == Named::In(b, 2);
+                // A `Buf`'s `len` reads its length and keeps no borrow, and the slice its
+                // `as_slice` gives is of its elements, which are no part the pass follows.
+                let for_next = alone
+                    && ((*mutable && p.projection.is_empty() && Some(to.local) == next_of)
+                        || Some(to.local) == buf_of);
+                if !p.is_indirect() && !for_next {
                     taken[p.local.index()] = true;
                 }
             }
@@ -832,6 +897,10 @@ impl<'a, 'db> Pass<'a, 'db> {
         match callee {
             moddil_sema::Callee::Fn { func, .. } => match self.mono.kind(*func) {
                 FnKind::Intrinsic(Intrinsic::Slice(SliceOp::Len)) => Some(Known::SliceLen),
+                FnKind::Intrinsic(Intrinsic::Buf(BufOp::Len)) => Some(Known::BufLen),
+                FnKind::Intrinsic(Intrinsic::Buf(BufOp::AsSlice | BufOp::AsMutSlice)) => {
+                    Some(Known::BufSlice)
+                }
                 _ => None,
             },
             moddil_sema::Callee::Trait { .. } => {
@@ -874,27 +943,27 @@ impl<'a, 'db> Pass<'a, 'db> {
         Some((ty, memory))
     }
 
-    /// The term of `place`, of the kind `len` says, if the place holds such a value.
-    fn term(&mut self, len: bool, place: &Place) -> Option<Term> {
-        if let Some(known) = self.terms.ids.get(&(len, place.clone())) {
+    /// The term of `place`, of kind `kind`, if the place holds such a value.
+    fn term(&mut self, kind: Kind, place: &Place) -> Option<Term> {
+        if let Some(known) = self.terms.ids.get(&(kind, place.clone())) {
             return *known;
         }
         let found = self.storage(place).and_then(|(ty, memory)| {
-            let fits = match &ty {
-                Ty::Int => !len,
-                Ty::Ref(_, t) => len && matches!(**t, Ty::Slice(_)),
+            let fits = match (&ty, kind) {
+                (Ty::Int, Kind::Int) | (Ty::Buf(_), Kind::BufLen) => true,
+                (Ty::Ref(_, t), Kind::Len) => matches!(**t, Ty::Slice(_)),
                 _ => false,
             };
             fits.then(|| {
                 self.terms.data.push(TermData {
-                    len,
+                    kind,
                     place: place.clone(),
                     memory,
                 });
                 Term((self.terms.data.len() - 1) as u32)
             })
         });
-        self.terms.ids.insert((len, place.clone()), found);
+        self.terms.ids.insert((kind, place.clone()), found);
         found
     }
 
@@ -903,7 +972,7 @@ impl<'a, 'db> Pass<'a, 'db> {
         match o {
             Operand::Const(Const::Int(c)) => Some(Lin::constant(i128::from(*c))),
             Operand::Const(_) => None,
-            Operand::Copy(p) | Operand::Move(p) => self.term(false, p).map(|t| st.canon(t)),
+            Operand::Copy(p) | Operand::Move(p) => self.term(Kind::Int, p).map(|t| st.canon(t)),
         }
     }
 
@@ -935,7 +1004,7 @@ impl<'a, 'db> Pass<'a, 'db> {
                     local: place.local,
                     projection: before.to_vec(),
                 };
-                self.term(true, &borrow).map(|t| st.canon(t))
+                self.term(Kind::Len, &borrow).map(|t| st.canon(t))
             }
             // A part was checked to be one where it was taken: `0 <= from <= to`.
             Projection::Subslice(from, to) => {
@@ -1005,6 +1074,7 @@ impl<'a, 'db> Pass<'a, 'db> {
         st.forget(&dead);
         st.given.retain(|&l, _| l != w.local);
         st.flags.remove(&w.local);
+        st.cases.remove(&w.local);
         here.forget(Some(w.local), &dead);
     }
 
@@ -1050,13 +1120,65 @@ impl<'a, 'db> Pass<'a, 'db> {
             place
                 .projection
                 .extend_from_slice(&d.place.projection[from.projection.len()..]);
-            let (len, value) = (d.len, st.canon(t));
-            if let Some(new) = self.term(len, &place)
+            let (kind, value) = (d.kind, st.canon(t));
+            if let Some(new) = self.term(kind, &place)
                 && !self.terms.data[new.0 as usize].memory
             {
                 self.define(st, new, value);
             }
         }
+    }
+
+    /// Whether `place` stays where it is while its local is not written: a local or a part
+    /// of one by fields, or what a borrow in a local whose address is not taken points to,
+    /// or a part of that by fields.
+    fn stays(&self, place: &Place) -> bool {
+        let fields = |path: &[Projection]| path.iter().all(|p| matches!(p, Projection::Field(_)));
+        match place.projection.split_first() {
+            Some((Projection::Deref, rest)) => {
+                fields(rest)
+                    && !self.taken[place.local.index()]
+                    && matches!(self.body.locals[place.local.index()].ty, Ty::Ref(..))
+            }
+            _ => fields(&place.projection),
+        }
+    }
+
+    /// The enum at the local `to` is now the one at the local `from`: the variants that one
+    /// may hold, with what holds where it holds each, of the fields of `to` for those of
+    /// `from`.
+    fn copy_cases(&mut self, st: &mut State, from: Local, to: Local) {
+        let Some(cases) = st.cases.get(&from).cloned() else {
+            return;
+        };
+        // A term of `from` as the one of `to`, the way the facts speak of that one.
+        let renamed = |pass: &mut Self, st: &State, t: Term| {
+            let same = Lin { term: t, add: 0 };
+            if t == ZERO {
+                return Some(same);
+            }
+            let d = &pass.terms.data[t.0 as usize];
+            if d.place.local != from {
+                return Some(same);
+            }
+            let (kind, mut place) = (d.kind, d.place.clone());
+            place.local = to;
+            pass.term(kind, &place)
+                .filter(|new| !pass.terms.data[new.0 as usize].memory)
+                .map(|new| st.canon(new))
+        };
+        let cases = (cases.into_iter())
+            .map(|(v, facts)| {
+                let facts = (facts.into_iter())
+                    .filter_map(|(x, y, c)| {
+                        let (x, y) = (renamed(self, st, x)?, renamed(self, st, y)?);
+                        (x.term != y.term).then_some((x.term, y.term, c - x.add + y.add))
+                    })
+                    .collect();
+                (v, facts)
+            })
+            .collect();
+        st.cases.insert(to, cases);
     }
 
     /// `to = value`.
@@ -1066,20 +1188,23 @@ impl<'a, 'db> Pass<'a, 'db> {
             Int(Lin),
             Slice(Lin),
             Parts(Place),
-            Fields(Vec<(Place, Option<Lin>, bool)>),
+            /// The fields' values, each at its place of `to`, and the variant of an enum.
+            Fields(Vec<(Place, Option<Lin>, Kind)>, Option<u32>),
             Cond(Cond),
             Bool(bool),
             Discriminant(Local),
             Borrow(Local),
+            /// A borrow of this place, which stays where it is.
+            Points(Place),
             Unknown,
         }
         let value = match r {
             Rvalue::Use(Operand::Const(Const::Int(c))) => Value::Int(Lin::constant(i128::from(*c))),
             Rvalue::Use(Operand::Const(Const::Bool(v))) => Value::Bool(*v),
             Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) => {
-                if let Some(t) = self.term(false, p) {
+                if let Some(t) = self.term(Kind::Int, p) {
                     Value::Int(st.canon(t))
-                } else if let Some(t) = self.term(true, p) {
+                } else if let Some(t) = self.term(Kind::Len, p) {
                     Value::Slice(st.canon(t))
                 } else if matches!(self.storage(p), Some((_, false))) {
                     Value::Parts(p.clone())
@@ -1134,40 +1259,48 @@ impl<'a, 'db> Pass<'a, 'db> {
             Rvalue::Ref(mutable, p) => match self.len_of(st, p) {
                 Some(len) => Value::Slice(len),
                 None if *mutable && p.projection.is_empty() => Value::Borrow(p.local),
+                None if self.stays(p) => Value::Points(p.clone()),
                 None => Value::Unknown,
             },
             Rvalue::ConstArg(Ty::Len(n)) => Value::Int(Lin::constant(i128::from(*n))),
             Rvalue::Discriminant(p) if p.projection.is_empty() => Value::Discriminant(p.local),
-            // A tuple's or a struct's fields.
-            Rvalue::Aggregate(kind, fields)
-                if match kind {
-                    AggregateKind::Tuple => true,
-                    AggregateKind::Adt { adt, .. } => !self.items.adts[*adt as usize].is_enum,
-                    _ => false,
-                } =>
-            {
+            // A tuple's or a struct's fields, or those of an enum's variant.
+            Rvalue::Aggregate(
+                kind @ (AggregateKind::Tuple | AggregateKind::Adt { .. }),
+                fields,
+            ) => {
+                let variant = match kind {
+                    AggregateKind::Adt { adt, variant, .. }
+                        if self.items.adts[*adt as usize].is_enum =>
+                    {
+                        Some(*variant)
+                    }
+                    _ => None,
+                };
+                let of = variant.map_or_else(|| to.clone(), |v| to.downcast(v));
                 Value::Fields(
                     (fields.iter().enumerate())
                         .filter_map(|(i, o)| {
-                            let place = to.field(i as u32);
+                            let place = of.field(i as u32);
                             match o {
                                 Operand::Copy(p) | Operand::Move(p)
-                                    if self.term(false, p).is_none() =>
+                                    if self.term(Kind::Int, p).is_none() =>
                                 {
-                                    let len = self.term(true, p)?;
-                                    Some((place, Some(st.canon(len)), true))
+                                    let len = self.term(Kind::Len, p)?;
+                                    Some((place, Some(st.canon(len)), Kind::Len))
                                 }
-                                o => Some((place, self.lin(st, o), false)),
+                                o => Some((place, self.lin(st, o), Kind::Int)),
                             }
                         })
                         .collect(),
+                    variant,
                 )
             }
             _ => Value::Unknown,
         };
         // `x = x + c`: what is known of `x` moves with it.
         if let Value::Int(l) = &value
-            && let Some(t) = self.term(false, to)
+            && let Some(t) = self.term(Kind::Int, to)
             && l.term == t
         {
             self.write(st, here, to, Some(t));
@@ -1179,29 +1312,41 @@ impl<'a, 'db> Pass<'a, 'db> {
         let whole = to.projection.is_empty() && !self.taken[to.local.index()];
         match value {
             Value::Int(l) if !self.changes(to, l.term) => {
-                if let Some(t) = self.term(false, to) {
+                if let Some(t) = self.term(Kind::Int, to) {
                     self.define(st, t, l);
                 }
             }
             Value::Slice(l) if !self.changes(to, l.term) => {
-                if let Some(t) = self.term(true, to) {
+                if let Some(t) = self.term(Kind::Len, to) {
                     self.define(st, t, l);
                 }
             }
             Value::Parts(from) if from.local != to.local => {
                 if matches!(self.storage(to), Some((_, false))) {
                     self.copy(st, &from, to);
+                    if whole && from.projection.is_empty() {
+                        self.copy_cases(st, from.local, to.local);
+                    }
                 }
             }
-            Value::Fields(fields) => {
-                for (place, value, len) in fields {
+            Value::Fields(fields, variant) => {
+                for (place, value, kind) in fields {
                     if let Some(l) = value
                         && !self.changes(to, l.term)
-                        && let Some(t) = self.term(len, &place)
+                        && let Some(t) = self.term(kind, &place)
                     {
                         self.define(st, t, l);
                     }
                 }
+                // It holds this variant, and no other.
+                if let Some(v) = variant
+                    && whole
+                {
+                    st.cases.insert(to.local, vec![(v, Vec::new())]);
+                }
+            }
+            Value::Points(of) if whole && of.local != to.local => {
+                here.points.insert(to.local, of);
             }
             Value::Cond(c) if whole && !c.names(&|t| self.changes(to, t)) => {
                 if !matches!(c, Cond::Variant(..)) {
@@ -1279,15 +1424,26 @@ impl<'a, 'db> Pass<'a, 'db> {
                 st.note_lin_le(terms, x.plus(c), Lin::constant(MAX));
                 st.note_lin_le(terms, Lin::constant(MIN), x.plus(c));
             }
-            (Cond::Variant(of, v), true) => {
-                let Some(some) = self.some.filter(|&s| i64::from(s) == *v) else {
+            (Cond::Variant(of, v), holds) => {
+                // What holds where the local holds the variant it is now known to: the one
+                // asked about, or the one left where it is not that one.
+                if let Some(cases) = st.cases.get_mut(of) {
+                    cases.retain(|(w, _)| (i64::from(*w) == *v) == holds);
+                    if let [(_, facts)] = &cases[..] {
+                        for (x, y, c) in facts.clone() {
+                            let (x, y) = (st.canon(x), st.canon(y));
+                            st.note_le(&self.terms, x.term, y.term, c - x.add + y.add);
+                        }
+                    }
+                }
+                let Some(some) = self.some.filter(|&s| holds && i64::from(s) == *v) else {
                     return;
                 };
                 let Some(given) = st.given.remove(of) else {
                     return;
                 };
                 let place = Place::local(*of).downcast(some).field(0);
-                let Some(x) = self.term(false, &place) else {
+                let Some(x) = self.term(Kind::Int, &place) else {
                     return;
                 };
                 let x = Lin { term: x, add: 0 };
@@ -1429,11 +1585,11 @@ impl<'a, 'db> Pass<'a, 'db> {
                 let known = self.known(callee, args);
                 match (known, &args[..]) {
                     (Some(Known::SliceLen), [Operand::Copy(p) | Operand::Move(p)]) => {
-                        let len = self.term(true, p).map(|t| st.canon(t));
+                        let len = self.term(Kind::Len, p).map(|t| st.canon(t));
                         self.write(&mut st, &mut here, dest, None);
                         if let Some(len) = len
                             && !self.changes(dest, len.term)
-                            && let Some(t) = self.term(false, dest)
+                            && let Some(t) = self.term(Kind::Int, dest)
                         {
                             self.define(&mut st, t, len);
                         }
@@ -1445,6 +1601,29 @@ impl<'a, 'db> Pass<'a, 'db> {
                     {
                         self.write(&mut st, &mut here, dest, None);
                         self.copy(&mut st, p, dest);
+                    }
+                    (Some(Known::BufLen | Known::BufSlice), [o]) => {
+                        // The `Buf` whose borrow it is given, if that is known here.
+                        let buf = match o {
+                            Operand::Move(p) | Operand::Copy(p) if p.projection.is_empty() => {
+                                here.points.get(&p.local).cloned()
+                            }
+                            _ => None,
+                        };
+                        let len = buf
+                            .and_then(|buf| self.term(Kind::BufLen, &buf))
+                            .map(|t| st.canon(t));
+                        self.write(&mut st, &mut here, dest, None);
+                        let kind = match known {
+                            Some(Known::BufLen) => Kind::Int,
+                            _ => Kind::Len,
+                        };
+                        if let Some(len) = len
+                            && !self.changes(dest, len.term)
+                            && let Some(t) = self.term(kind, dest)
+                        {
+                            self.define(&mut st, t, len);
+                        }
                     }
                     (Some(Known::RangeNext), [o]) => {
                         let range = match o {
@@ -1511,8 +1690,8 @@ impl<'a, 'db> Pass<'a, 'db> {
         let fields = range.filter(|l| !self.taken[l.index()]).and_then(|l| {
             let range = Place::local(l);
             Some((
-                self.term(false, &range.field(0))?,
-                self.term(false, &range.field(1))?,
+                self.term(Kind::Int, &range.field(0))?,
+                self.term(Kind::Int, &range.field(1))?,
             ))
         });
         let Some((start, end)) = fields else {
@@ -1585,9 +1764,18 @@ impl<'a, 'db> Pass<'a, 'db> {
         let mut edges: Vec<Vec<(usize, State)>> = vec![Vec::new(); n];
         let mut weakened = vec![0u8; n];
         starts[0] = Some(State::default());
+        // The blocks in an order that has each before those it goes to, but for a loop's
+        // way back: a block is followed once what comes to it is known, wherever a pass
+        // put it in the body.
+        let order = order(self.body);
+        let mut place = vec![usize::MAX; n];
+        for (k, &b) in order.iter().enumerate() {
+            place[b] = k;
+        }
         let mut todo = BTreeSet::from([0]);
         let mut unused = Vec::new();
-        while let Some(b) = todo.pop_first() {
+        while let Some(next) = todo.pop_first() {
+            let b = order[next];
             let st = starts[b].clone().expect("reached");
             let left = self.leave(b, st, &mut unused);
             unused.clear();
@@ -1602,8 +1790,13 @@ impl<'a, 'db> Pass<'a, 'db> {
                     Some(known) if st == *known || st.gives(&self.terms, known) => None,
                     Some(_) if weakened[to] >= GIVE_UP => Some(State::default()),
                     Some(known) => {
-                        weakened[to] += 1;
-                        Some(known.meet(&self.terms, &st, weakened[to] > WIDEN))
+                        // Only a way back counts, and only it drops what weakens: every
+                        // loop has one, in this order, so the facts still settle; and what
+                        // comes into a loop from the loop around it, a time for each of
+                        // that one's, is not taken for the loop's own doing.
+                        let back = place[b] >= place[to];
+                        weakened[to] += u8::from(back);
+                        Some(known.meet(&self.terms, &st, back && weakened[to] > WIDEN))
                     }
                 };
                 match edges[to].iter_mut().find(|(from, _)| *from == b) {
@@ -1614,7 +1807,7 @@ impl<'a, 'db> Pass<'a, 'db> {
                     && starts[to].as_ref() != Some(&new)
                 {
                     starts[to] = Some(new);
-                    todo.insert(to);
+                    todo.insert(place[to]);
                 }
             }
         }
@@ -1622,19 +1815,24 @@ impl<'a, 'db> Pass<'a, 'db> {
         // weakening may hold all the same (a counter below a length is below the greatest
         // `int`, though no constant it was seen under bounds it). So each start is made
         // again of what the edges into it give, which the starts they came from still
-        // give, twice over the blocks in order; the second time says what is proven.
+        // give, over the blocks in order: twice, and again while that still changed what an
+        // edge gives (a loop inside a loop gets back what its own start dropped a time after
+        // the loop around it does), [`AGAIN`] times at most. Each time's starts hold on every
+        // path, as the ones before did; the last time says what is proven.
         let mut proven = Vec::new();
         if weakened.iter().all(|&w| w <= WIDEN) {
             // No fact was dropped so: the starts are what the edges give already.
-            for (b, start) in starts.into_iter().enumerate() {
-                if let Some(start) = start {
+            for &b in &order {
+                if let Some(start) = starts[b].take() {
                     self.leave(b, start, &mut proven);
                 }
             }
             return proven;
         }
-        for last in [false, true] {
-            for b in 0..n {
+        for time in 1..=AGAIN {
+            let mut changed = false;
+            proven.clear();
+            for &b in &order {
                 if starts[b].is_none() {
                     continue;
                 }
@@ -1645,18 +1843,52 @@ impl<'a, 'db> Pass<'a, 'db> {
                     }
                     _ => State::default(),
                 };
-                let found = if last { &mut proven } else { &mut unused };
-                for (to, st) in self.leave(b, st, found) {
+                for (to, st) in self.leave(b, st, &mut proven) {
                     match edges[to].iter_mut().find(|(from, _)| *from == b) {
-                        Some((_, known)) => *known = st,
-                        None => edges[to].push((b, st)),
+                        Some((_, known)) => {
+                            changed |= *known != st;
+                            *known = st;
+                        }
+                        None => {
+                            changed = true;
+                            edges[to].push((b, st));
+                        }
                     }
                 }
-                unused.clear();
+            }
+            if time >= 2 && !changed {
+                break;
             }
         }
         proven
     }
+}
+
+/// The blocks of `body` control reaches from its entry, each after the blocks that go to it
+/// but for those a loop's way back comes from (reverse postorder).
+fn order(body: &Body) -> Vec<usize> {
+    let mut seen = vec![false; body.blocks.len()];
+    let mut done = Vec::new();
+    let mut path: Vec<(usize, usize)> = vec![(0, 0)];
+    seen[0] = true;
+    while let Some((b, k)) = path.last_mut() {
+        let next = body.blocks[*b].terminator.successors();
+        // The last way out first, so that the first is followed first in the order.
+        match next.len().checked_sub(*k + 1).map(|at| next[at].index()) {
+            Some(to) => {
+                *k += 1;
+                if !std::mem::replace(&mut seen[to], true) {
+                    path.push((to, 0));
+                }
+            }
+            None => {
+                done.push(*b);
+                path.pop();
+            }
+        }
+    }
+    done.reverse();
+    done
 }
 
 /// The comparison that holds where `op` does not.
@@ -1733,7 +1965,7 @@ fn prelude(items: &ItemTree) -> (Option<u32>, Option<u32>, Option<u32>) {
 /// Where each local of `body` is named: in the statements and the terminator of one block,
 /// and how many times, or more widely (an argument, the result, a local the body's own
 /// tables name).
-fn named(body: &Body) -> Vec<Named> {
+pub(crate) fn named(body: &Body) -> Vec<Named> {
     let mut named = vec![Named::Nowhere; body.locals.len()];
     for n in named.iter_mut().take(body.arg_count + 1) {
         *n = Named::Widely;

@@ -1,0 +1,231 @@
+// covers: expr.index.1, expr.index.trait.1, coll.vec.index.1, iter.slice.1, attr.track-caller.1, expr.call.1, trap.1
+
+// A check inside a small function of the prelude's (a `Vec`'s index, the `next` of an
+// iterator) may be left out by a compiler that sees the function's code where it is called,
+// and one the caller's conditions do not prove still traps, where the call is.
+
+fn total(v: &Vec<int>) -> int {
+    let mut sum = 0;
+    let mut i = 0;
+    while i < v.len() {
+        sum += v[i];
+        i += 1;
+    }
+    sum
+}
+
+fn total_for(v: &Vec<int>) -> int {
+    let mut sum = 0;
+    for i in 0..v.len() {
+        sum += v[i];
+    }
+    sum
+}
+
+fn doubled(v: &mut Vec<int>) {
+    let mut i = 0;
+    while i < v.len() {
+        v[i] = v[i] * 2;
+        i += 1;
+    }
+}
+
+fn each(xs: &[int]) -> int {
+    let mut sum = 0;
+    for x in xs {
+        sum = sum * 10 + *x;
+    }
+    sum
+}
+
+fn each_mut(xs: &mut [int]) {
+    for x in xs {
+        *x = *x + 1;
+    }
+}
+
+fn by_next(xs: &[int]) -> int {
+    let mut it = xs.iter();
+    let mut sum = 0;
+    loop {
+        match it.next() {
+            Some(x) => sum = sum * 10 + *x,
+            None    => break,
+        }
+    }
+    sum
+}
+
+fn one_past(v: &Vec<int>) -> int {
+    let mut sum = 0;
+    let mut i = 0;
+    while i <= v.len() {
+        sum += v[i];  //~ trap
+        i += 1;
+    }
+    sum
+}
+
+fn range_past(v: &Vec<int>) -> int {
+    let mut sum = 0;
+    for i in 0..v.len() + 1 {
+        sum += v[i];  //~ trap
+    }
+    sum
+}
+
+// Below the length, and perhaps below zero.
+fn may_be_negative(v: &Vec<int>, i: int) -> int {
+    if i < v.len() {
+        v[i]  //~ trap
+    } else {
+        0
+    }
+}
+
+// The length compared with is another `Vec`'s.
+fn of_another(v: &Vec<int>, w: &Vec<int>) -> int {
+    let mut sum = 0;
+    let mut i = 0;
+    while i < v.len() {
+        sum += w[i];  //~ trap
+        i += 1;
+    }
+    sum
+}
+
+// The `Vec` shortens each time around: the length compared with is not the one indexed.
+fn popped(v: &mut Vec<int>) -> int {
+    let mut sum = 0;
+    let mut i = 0;
+    while i < v.len() {
+        v.pop();
+        sum += v[i];  //~ trap
+        i += 1;
+    }
+    sum
+}
+
+// A length read before the `Vec` was shortened.
+fn stale(v: &mut Vec<int>) -> int {
+    let n = v.len();
+    v.truncate(1);
+    if n > 1 {
+        v[n - 1]  //~ trap
+    } else {
+        0
+    }
+}
+
+// The length is of the `Vec` the borrow named when it was read.
+fn replaced(a: &Vec<int>, b: &Vec<int>) -> int {
+    let mut v = a;
+    let n = v.len();
+    v = b;
+    if n > 0 {
+        v[n - 1]  //~ trap
+    } else {
+        0
+    }
+}
+
+// A tracked function, small enough to be seen where it is called: its trap is its caller's.
+#[track_caller]
+fn at(xs: &[int], i: int) -> int {
+    xs[i]
+}
+
+#[track_caller]
+fn never(n: int) -> int {
+    assert(n < 0);
+    unreachable("it is below zero")
+}
+
+// The call of `at` is a call, as deep as any other, wherever its code is.
+fn deep(xs: &[int], n: int) -> int {
+    if n == 0 { at(xs, 0) } else { deep(xs, n - 1) }  //~ trap
+}
+
+test "in bounds" {
+    let mut v: Vec<int> = [1, 2, 3];
+    total(&v) + total_for(&v)  // => 12
+    ;
+    doubled(&mut v);
+    total(&v)  // => 12
+    ;
+    each(v.as_slice())  // => 246
+    ;
+    each_mut(v.as_mut_slice());
+    by_next(v.as_slice())  // => 357
+    ;
+    may_be_negative(&v, 2) + may_be_negative(&v, 3)  // => 7
+    ;
+    let w: Vec<int> = [1, 2, 3, 4];
+    of_another(&v, &w)  // => 6
+    ;
+    replaced(&v, &w)  // => 3
+    ;
+    at(w.as_slice(), 3)  // => 4
+    ;
+    let empty: Vec<int> = [];
+    total(&empty) + total_for(&empty) + each(empty.as_slice()) + by_next(empty.as_slice())  // => 0
+    ;
+    let mut none: Vec<int> = [];
+    popped(&mut none)  // => 0
+}
+
+test "one past a Vec's length traps" {
+    let v: Vec<int> = [1, 2, 3];
+    one_past(&v);
+}
+
+test "a range one longer than a Vec traps" {
+    let v: Vec<int> = [1, 2, 3];
+    range_past(&v);
+}
+
+test "an index below zero traps" {
+    let v: Vec<int> = [1, 2, 3];
+    may_be_negative(&v, 0 - 1);
+}
+
+test "the length of a longer Vec bounds nothing" {
+    let v: Vec<int> = [1, 2, 3];
+    let w: Vec<int> = [1, 2];
+    of_another(&v, &w);
+}
+
+test "a Vec shortened in its loop traps" {
+    let mut v: Vec<int> = [1, 2, 3];
+    popped(&mut v);
+}
+
+test "a length read before the Vec shortened traps" {
+    let mut v: Vec<int> = [1, 2, 3];
+    stale(&mut v);
+}
+
+test "the length of the Vec a borrow named before traps" {
+    let v: Vec<int> = [1, 2, 3];
+    let w: Vec<int> = [1, 2];
+    replaced(&v, &w);
+}
+
+test "a tracked function's index traps where it is called" {
+    let a = [1, 2, 3];
+    at(&a[..], 3);  //~ trap
+}
+
+test "a tracked function that never returns traps where it is called" {
+    never(0 - 1);  //~ trap
+}
+
+test "a call seen where it is made is as deep as any" {
+    let a = [1, 2, 3];
+    deep(&a[..], 9997)  // => 1
+}
+
+test "and one deeper traps, where it is made" {
+    let a = [1, 2, 3];
+    deep(&a[..], 9998);
+}

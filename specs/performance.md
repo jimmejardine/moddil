@@ -205,11 +205,19 @@ in debug and release, on every target ([`numerics.md`: Overflow traps](numerics.
   (`u8 where self <= 100`); slices whose lengths are asserted once before a loop.
 - **As built:** a pass over each function as compiled ([`mir.md`: Explicit checks](mir.md#explicit-checks)),
   so every compiled backend's code is without the checks it removes; the MIR interpreter keeps
-  them all. It follows `int` values and the lengths of slices and arrays through one function,
-  and removes a check that the function's own branches, assertions and earlier checks prove:
+  them all. It follows `int` values and the lengths of slices, arrays and `Vec`s through one
+  function, into which the small functions of the prelude it calls are put first (a `Vec`'s
+  index and `len`, an iterator's `next`: each still counted as a call, and a trap in one
+  reported where it was), and removes a check that the function's own branches, assertions
+  and earlier checks prove:
   - an index or a part of a slice or an array, under a condition that bounds it:
     `while i < xs.len()`, `for i in 0..xs.len()`, `if 0 <= i && i < xs.len()`,
     `while pos + 32 <= data.len()` with `data[pos..pos + 32]`, and `xs[i]` a second time;
+  - an index into a `Vec` under such a condition on its `len`, while nothing between the two
+    is a call left a call or a write through a borrow (a `push`, or a store to an element,
+    ends what is known of the length: it is read from memory);
+  - the check inside a slice's iterator (`for x in xs`, `xs.iter()` and its `next`), whose
+    position starts at 0 and only grows;
   - an index into a part just taken whose length is known (`xs[a..a + 4]`, `xs[2..6]`), and
     both slices' indices after their lengths are asserted or required equal once;
   - a division or remainder by a value a branch showed is not zero (the check of
@@ -217,10 +225,6 @@ in debug and release, on every target ([`numerics.md`: Overflow traps](numerics.
   - the overflow check of a counter's step under a bound (`i += 1` where `i < n`), and of
     sums, differences and products of values whose ranges the conditions give.
 - **Not built yet:**
-  - an index into a `Vec`: its check is in `Vec`'s `index`, a call away from the loop's
-    condition, so it waits for that call to be inlined;
-  - the check inside a slice's iterator: `next` compares its position with the length, and
-    nothing says the position is not negative;
   - a refinement's range (`u8 where self <= 100`), and any number type other than `int`;
   - `moddil perf checks`.
 - **Visibility:** `moddil perf checks` lists the checks that remain in each function, with the reason

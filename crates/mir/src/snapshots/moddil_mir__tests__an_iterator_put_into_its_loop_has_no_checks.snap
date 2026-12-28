@@ -1,0 +1,192 @@
+---
+source: crates/mir/src/tests.rs
+expression: "instances(\"fn each(xs: &[int]) -> int {\\n\\\n         let mut sum = 0;\\n\\\n         for x in xs { sum = sum +% *x; }\\n\\\n         sum\\n\\\n         }\\n\\\n         fn main() { each(&[1, 2, 3]); }\",\n&[],)"
+---
+fn each(_1: &[int]) -> int {
+    // _1: xs
+    let _2: int;
+    let _3: int; // sum
+    let _4: ();
+    let _5: Iter<int>;
+    let _6: Iter<int>; // {iterator}
+    let _7: ();
+    let _8: Option<&int>;
+    let _9: &mut Iter<int>;
+    let _10: int;
+    let _11: bool;
+    let _12: &int; // x
+    let _13: ();
+    let _14: int;
+    let _15: int;
+    let _16: bool;
+    let _17: Iter<int>;
+    let _18: &[int];
+    let _19: Option<&int>;
+    let _20: &mut Iter<int>;
+    let _21: bool;
+    let _22: int;
+    let _23: &int;
+    let _24: int;
+    let _25: bool;
+    let _26: &int;
+    let _27: ();
+    let _28: bool;
+    let _29: Iter<int>;
+    let _30: &[int];
+
+    bb0: {
+        _2 = const 0;
+        _3 = _2;
+        goto -> bb17;
+    }
+
+    bb1: {
+        _6 = move _5;
+        goto -> bb2;
+    }
+
+    bb2: {
+        goto -> bb21;
+    }
+
+    bb3: {
+        StorageDead(_6);
+        _0 = _3;
+        StorageDead(_3);
+        StorageDead(_1);
+        return;
+    }
+
+    bb4: {
+        _10 = discriminant(_8);
+        _11 = Eq(_10, const 1);
+        switch(_11) -> [true: bb7, false: bb6];
+    }
+
+    bb5: {
+        StorageDead(_12);
+        goto -> bb2;
+    }
+
+    bb6: {
+        _15 = discriminant(_8);
+        _16 = Eq(_15, const 0);
+        switch(_16) -> [true: bb9, false: bb8];
+    }
+
+    bb7: {
+        _12 = (_8 as #1).0;
+        _14 = Add(_3, (*_12));
+        _3 = _14;
+        _13 = const ();
+        _7 = const ();
+        goto -> bb5;
+    }
+
+    bb8: {
+        unreachable;
+    }
+
+    bb9: {
+        _4 = const ();
+        StorageDead(_12);
+        goto -> bb3;
+    }
+
+    bb10 (cleanup): {
+        resume;
+    }
+
+    bb11 (cleanup): {
+        unreachable;
+    }
+
+    bb12 (cleanup): {
+        unreachable;
+    }
+
+    bb13 (cleanup): {
+        unreachable;
+    }
+
+    bb14 (cleanup): {
+        unreachable;
+    }
+
+    bb15 (cleanup): {
+        unreachable;
+    }
+
+    bb16 (cleanup): {
+        unreachable;
+    }
+
+    bb17 (the call of <&[T] as IntoIterator>::into_iter): {
+        goto -> bb18;
+    }
+
+    bb18 (in <&[T] as IntoIterator>::into_iter): {
+        goto -> bb28;
+    }
+
+    bb19 (in <&[T] as IntoIterator>::into_iter): {
+        goto -> bb20;
+    }
+
+    bb20 (the return of <&[T] as IntoIterator>::into_iter): {
+        _5 = move _17;
+        goto -> bb1;
+    }
+
+    bb21 (the call of <Iter<T> as Iterator>::next): {
+        goto -> bb22;
+    }
+
+    bb22 (in <Iter<T> as Iterator>::next): {
+        _22 = [T]::len::<int>(_6.0) -> bb23 @ 46..78;
+    }
+
+    bb23 (in <Iter<T> as Iterator>::next): {
+        _21 = Lt(_6.1, _22);
+        switch(_21) -> [true: bb24, false: bb26];
+    }
+
+    bb24 (in <Iter<T> as Iterator>::next): {
+        _24 = _6.1;
+        _23 = &(*_6.0)[_24];
+        _26 = _23;
+        _6.1 = Add(_6.1, const 1);
+        _27 = const ();
+        _19 = Some(_26);
+        StorageDead(_26);
+        goto -> bb25;
+    }
+
+    bb25 (in <Iter<T> as Iterator>::next): {
+        goto -> bb27;
+    }
+
+    bb26 (in <Iter<T> as Iterator>::next): {
+        _19 = None();
+        goto -> bb25;
+    }
+
+    bb27 (the return of <Iter<T> as Iterator>::next): {
+        _8 = move _19;
+        goto -> bb4;
+    }
+
+    bb28 (the call of [T]::iter): {
+        goto -> bb29;
+    }
+
+    bb29 (in [T]::iter): {
+        _29 = Iter(_1, const 0);
+        goto -> bb30;
+    }
+
+    bb30 (the return of [T]::iter): {
+        _17 = move _29;
+        goto -> bb19;
+    }
+}

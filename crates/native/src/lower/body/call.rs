@@ -348,6 +348,37 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         self.emit_call_catching(run, vals, dest, range, None)
     }
 
+    /// Counts a call of a Moddil function at `range`, so that recursion without end traps:
+    /// inline, in a word of the task's, the runtime called only for the call too deep. Gives
+    /// the call's site and the count to take it off, where the call is made.
+    pub(super) fn count_call(
+        &mut self,
+        range: TextRange,
+    ) -> Result<(u32, crate::lower::frames::Count), String> {
+        let range = self.in_call.unwrap_or(range);
+        self.c
+            .sites
+            .push(Site::Call(self.file, range, self.tracked));
+        let site = (self.c.sites.len() - 1) as u32;
+        let frames = self.c.frames;
+        let tracked = self.tracked;
+        // A call is a safe point too: where the body has them, its depth is compared with
+        // the limit word, which is 0 when the task is to give way, and the runtime says which.
+        let limit = match self.limit() {
+            Some(at) => Some((at, self.import(self.c.rt.func(moddil_rt::RtFn::AtLimit)))),
+            None => None,
+        };
+        let (counting, refused) =
+            frames.call(&mut self.c.module, &mut self.b, site, tracked, limit);
+        match refused {
+            // The runtime was called for it already (by the module's function that counts,
+            // or at the limit word), and recorded a trap.
+            Some(status) => self.not_returned(status)?,
+            None => self.too_deep(site),
+        }
+        Ok((site, counting.made(&mut self.c.module, &mut self.b)))
+    }
+
     /// As [`Lower::emit_call`], for a call whose error (if `catch` says where) goes to an error
     /// place and on to a block.
     fn emit_call_catching(
@@ -399,29 +430,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 }
             });
         }
-        // Count the call, so that recursion without end traps: inline, in a word of the
-        // task's, the runtime called only for the call too deep.
-        self.c
-            .sites
-            .push(Site::Call(self.file, range, self.tracked));
-        let site = (self.c.sites.len() - 1) as u32;
-        let frames = self.c.frames;
-        let tracked = self.tracked;
-        // A call is a safe point too: where the body has them, its depth is compared with
-        // the limit word, which is 0 when the task is to give way, and the runtime says which.
-        let limit = match self.limit() {
-            Some(at) => Some((at, self.import(self.c.rt.func(moddil_rt::RtFn::AtLimit)))),
-            None => None,
-        };
-        let (counting, refused) =
-            frames.call(&mut self.c.module, &mut self.b, site, tracked, limit);
-        match refused {
-            // The runtime was called for it already (by the module's function that counts,
-            // or at the limit word), and recorded a trap.
-            Some(status) => self.not_returned(status)?,
-            None => self.too_deep(site),
-        }
-        let count = counting.made(&mut self.c.module, &mut self.b);
+        let (site, count) = self.count_call(range)?;
         let callee = match run {
             Run::Direct(id, _) => unwind::Callee::Direct(self.import(id)),
             Run::Indirect(fp, params, ret, fails) => {

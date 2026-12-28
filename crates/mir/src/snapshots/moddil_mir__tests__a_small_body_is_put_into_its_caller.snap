@@ -1,0 +1,141 @@
+---
+source: crates/mir/src/tests.rs
+expression: "instances(\"fn sum(v: &Vec<int>) -> int {\\n\\\n         let mut sum = 0;\\n\\\n         let mut i = 0;\\n\\\n         while i < v.len() { sum = sum +% v[i]; i += 1; }\\n\\\n         sum\\n\\\n         }\\n\\\n         fn main() { let v: Vec<int> = [1, 2, 3]; sum(&v); }\",\n&[],)"
+---
+fn sum(_1: &Vec<int>) -> int {
+    // _1: v
+    let _2: int;
+    let _3: int; // sum
+    let _4: int;
+    let _5: int; // i
+    let _6: ();
+    let _7: bool;
+    let _8: int;
+    let _9: ();
+    let _10: ();
+    let _11: int;
+    let _12: int;
+    let _13: &Vec<int>;
+    let _14: &int;
+    let _15: ();
+    let _16: bool;
+    let _17: int;
+    let _18: &Vec<int>;
+    let _19: &Buf<int>;
+    let _20: &int;
+    let _21: &Vec<int>;
+    let _22: int;
+    let _23: &[int];
+    let _24: &Buf<int>;
+    let _25: int;
+    let _26: bool;
+
+    bb0: {
+        _2 = const 0;
+        _3 = _2;
+        _4 = const 0;
+        _5 = _4;
+        goto -> bb1;
+    }
+
+    bb1: {
+        goto -> bb13;
+    }
+
+    bb2: {
+        _6 = const ();
+        _0 = _3;
+        StorageDead(_5);
+        StorageDead(_3);
+        StorageDead(_1);
+        return;
+    }
+
+    bb3: {
+        _7 = Lt(_5, _8);
+        switch(_7) -> [true: bb4, false: bb5];
+    }
+
+    bb4: {
+        goto -> bb17;
+    }
+
+    bb5: {
+        goto -> bb2;
+    }
+
+    bb6: {
+        _12 = (*_14);
+        _11 = Add(_3, _12);
+        _3 = _11;
+        _10 = const ();
+        _5 = Add(_5, const 1);
+        _15 = const ();
+        _9 = const ();
+        goto -> bb1;
+    }
+
+    bb7 (cleanup): {
+        resume;
+    }
+
+    bb8 (cleanup): {
+        unreachable;
+    }
+
+    bb9 (cleanup): {
+        unreachable;
+    }
+
+    bb10 (cleanup): {
+        unreachable;
+    }
+
+    bb11 (cleanup): {
+        unreachable;
+    }
+
+    bb12 (cleanup): {
+        unreachable;
+    }
+
+    bb13 (the call of Vec<T>::len): {
+        goto -> bb14;
+    }
+
+    bb14 (in Vec<T>::len): {
+        _19 = &(*_1).0;
+        _17 = Buf<T>::len::<int>(move _19) -> bb15 @ 72..79;
+    }
+
+    bb15 (in Vec<T>::len): {
+        goto -> bb16;
+    }
+
+    bb16 (the return of Vec<T>::len): {
+        _8 = move _17;
+        goto -> bb3;
+    }
+
+    bb17 (the call of <Vec<T> as Index>::index): {
+        _22 = _5;
+        goto -> bb18;
+    }
+
+    bb18 (in <Vec<T> as Index>::index): {
+        _24 = &(*_1).0;
+        _23 = Buf<T>::as_slice::<int>(move _24) -> bb19 @ 95..99;
+    }
+
+    bb19 (in <Vec<T> as Index>::index): {
+        _25 = _22;
+        _20 = &(*_23)[_25];
+        StorageDead(_22);
+        goto -> bb20;
+    }
+
+    bb20 (the return of <Vec<T> as Index>::index): {
+        _14 = move _20;
+        goto -> bb6;
+    }
+}

@@ -215,8 +215,11 @@ The lowering of [`effects-and-capabilities.md`: Compilation](effects-and-capabil
   lengths, and removes each assert they prove (an index below a length the loop's condition
   compares it with, a divisor a branch showed is not zero, a counter's step under a bound:
   [`performance.md`: Checks and their elision](performance.md#checks-and-their-elision)).
-  It knows two functions of the prelude by what they do, a slice's `len` and `Range`'s `next`
-  (a `for` over `a..b`), and looks into no other call. The body every instance shares, which
+  Before it, the small bodies of tracked code an instance calls are put into it (a `Vec`'s
+  `index` and `len`, an iterator's `next`), each still counted as a call and with the call's
+  source for its own, so that what a caller knows reaches their checks and a trap's report
+  is what it was. A call left a call is not looked into, but a few the pass knows by what
+  they do (a slice's `len`, a `Buf`'s `len`). The body every instance shares, which
   the interpreter runs, keeps every assert. *Why on MIR:* every compiled backend then has the
   same checks, and what is known here is not known lower down: the length of a slice cannot
   change while its borrow is held, and a local whose address is not taken is the function's
