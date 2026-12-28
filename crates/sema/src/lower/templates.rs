@@ -432,9 +432,13 @@ impl Lowerer<'_> {
         });
         let yes = self.expr(then);
         let known = self.known.pop().expect("pushed above");
+        // An enum's only variant is every value of it: with no `else` written there is no arm
+        // for the others, which no value would reach (W0201, reported in the template).
+        let only = self.items.adts[adt as usize].variants.len() == 1;
         let no = match subs.get(2) {
-            Some(other) => self.expr(other),
-            None => self.alloc(ExprKind::Unit, range),
+            Some(other) => Some(self.expr(other)),
+            None if only => None,
+            None => Some(self.alloc(ExprKind::Unit, range)),
         };
         let fields = known
             .locals
@@ -455,25 +459,20 @@ impl Lowerer<'_> {
             },
             range,
         );
-        let wild = self.alloc_pat(PatKind::Wild, range);
-        Some(self.alloc(
-            ExprKind::Match {
-                scrutinee,
-                arms: vec![
-                    Arm {
-                        pat,
-                        guard: None,
-                        body: yes,
-                    },
-                    Arm {
-                        pat: wild,
-                        guard: None,
-                        body: no,
-                    },
-                ],
-            },
-            range,
-        ))
+        let mut arms = vec![Arm {
+            pat,
+            guard: None,
+            body: yes,
+        }];
+        if let Some(no) = no {
+            let wild = self.alloc_pat(PatKind::Wild, range);
+            arms.push(Arm {
+                pat: wild,
+                guard: None,
+                body: no,
+            });
+        }
+        Some(self.alloc(ExprKind::Match { scrutinee, arms }, range))
     }
 
     /// For `x.[f]` in an arm of such a match, where `x` is that arm's variant: the local field
@@ -827,27 +826,24 @@ impl Lowerer<'_> {
                     },
                     range,
                 );
-                let wild = self.alloc_pat(PatKind::Wild, range);
                 let yes = self.alloc(ExprKind::Bool(true), range);
-                let no = self.alloc(ExprKind::Bool(false), range);
-                self.alloc(
-                    ExprKind::Match {
-                        scrutinee,
-                        arms: vec![
-                            Arm {
-                                pat,
-                                guard: None,
-                                body: yes,
-                            },
-                            Arm {
-                                pat: wild,
-                                guard: None,
-                                body: no,
-                            },
-                        ],
-                    },
-                    range,
-                )
+                let mut arms = vec![Arm {
+                    pat,
+                    guard: None,
+                    body: yes,
+                }];
+                // An enum's only variant is every value of it: an arm for the others would be
+                // one no value reaches (W0201), reported in the template.
+                if self.items.adts[adt as usize].variants.len() > 1 {
+                    let wild = self.alloc_pat(PatKind::Wild, range);
+                    let no = self.alloc(ExprKind::Bool(false), range);
+                    arms.push(Arm {
+                        pat: wild,
+                        guard: None,
+                        body: no,
+                    });
+                }
+                self.alloc(ExprKind::Match { scrutinee, arms }, range)
             }
             _ => {
                 self.report(

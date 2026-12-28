@@ -1,0 +1,54 @@
+// covers: comptime.template.variant.1
+
+#[derive_by(named)]
+trait Named {
+    fn named(&self) -> String;
+}
+
+// `v.is(x)` of an enum's only variant holds for every value: nothing is reported in the
+// template for the variants it is not.
+const fn named(t: type) -> Impl<Named> {
+    impl Named for t {
+        fn named(&self) -> String {
+            let mut out = String::new();
+            inline for v in variants(t) {
+                if const v.is_unit() {
+                    if v.is(self) {
+                        out.push_str(v.name);
+                    }
+                } else {
+                    if v.is(self) {
+                        out.push_str("with fields");
+                    }
+                }
+            }
+            out
+        }
+    }
+}
+
+#[derive(Named)]
+enum Alone {
+    One,
+}
+
+#[derive(Named)]
+enum Holding {
+    Held { n: int },
+}
+
+#[derive(Named)]
+enum Two {
+    Left,
+    Right(int),
+}
+
+test "an enum of one variant" {
+    Alone::One.named()  // => "One"
+    ;
+    Holding::Held { n: 1 }.named()  // => "with fields"
+    ;
+    Two::Left.named()  // => "Left"
+    ;
+    Two::Right(1).named()  // => "with fields"
+}
