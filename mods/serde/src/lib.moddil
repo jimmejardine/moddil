@@ -30,7 +30,7 @@ pub trait Serialize {
 /// - `skip` on a field leaves it out always;
 /// - `serialize_with = f` on a field writes its value by `fn f(value: &T, out: &mut Encoder)`,
 ///   for `T` the field's type, which then needs no `Serialize`.
-#[reads(serde(rename: str, rename_all: str, tag: str, omit_none: (), omit_empty: (), skip: (), default: fn() -> Self, serialize_with: fn(&Self, &mut Encoder), deserialize_with: fn(Decoder) -> Self with fail(DecodeError)))]
+#[reads(serde(rename: str on field | variant, rename_all: str on type, tag: str on enum, omit_none: () on field, omit_empty: () on field, skip: () on field, default: fn() -> Self on field, serialize_with: fn(&Self, &mut Encoder) on field, deserialize_with: fn(Decoder) -> Self with fail(DecodeError) on field))]
 pub const fn serialize(t: type) -> Impl<Serialize> {
     impl Serialize for t {
         fn serialize(&self, out: &mut Encoder) {
@@ -87,9 +87,6 @@ pub const fn serialize(t: type) -> Impl<Serialize> {
                     }
                 }
             } else {
-                if const t.has_attr("tag") {
-                    t.error("`#[serde(tag = \"…\")]` is for an enum");
-                }
                 out.begin_object();
                 inline for f in fields(t) {
                     if const f.has_attr("skip") {} else {
@@ -144,7 +141,7 @@ pub trait Deserialize {
 /// - `deserialize_with = f` on a field reads its member by
 ///   `fn f(d: Decoder) -> T with fail(DecodeError)`, for `T` the field's type, which then needs
 ///   no `Deserialize`.
-#[reads(serde(rename: str, rename_all: str, tag: str, omit_none: (), omit_empty: (), skip: (), default: fn() -> Self, serialize_with: fn(&Self, &mut Encoder), deserialize_with: fn(Decoder) -> Self with fail(DecodeError)))]
+#[reads(serde(rename: str on field | variant, rename_all: str on type, tag: str on enum, omit_none: () on field, omit_empty: () on field, skip: () on field, default: fn() -> Self on field, serialize_with: fn(&Self, &mut Encoder) on field, deserialize_with: fn(Decoder) -> Self with fail(DecodeError) on field))]
 pub const fn deserialize(t: type) -> Impl<Deserialize> {
     impl Deserialize for t {
         fn deserialize(d: Decoder) -> Self with fail(DecodeError) {
@@ -202,9 +199,6 @@ pub const fn deserialize(t: type) -> Impl<Deserialize> {
                     fail(DecodeError::unknown(name))
                 }
             } else {
-                if const t.has_attr("tag") {
-                    t.error("`#[serde(tag = \"…\")]` is for an enum");
-                }
                 d.object()?;
                 t { inline for f in fields(t) { [f]: if const f.has_attr("skip") {
                     if const f.has_attr("default") { f.attr("default")() } else { Default::default() }

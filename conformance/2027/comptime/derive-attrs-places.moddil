@@ -1,0 +1,82 @@
+// covers: comptime.derive.reads.5, comptime.derive.reads.2, attr.reads.1
+
+#[derive_by(label)]
+trait Label {
+    fn label(&self) -> String;
+}
+
+// Each key says what it is written on: `title` a type, `as` a field or a variant, `quiet` a
+// field, `open` a struct, `closed` an enum, and `on` anything, as a key that does not say.
+#[reads(tag(title: str on type, as: str on field | variant, quiet: () on field, each: str on type | variant, on: bool, plain on variant, open: () on struct, closed: () on enum))]
+const fn label(t: type) -> Impl<Label> {
+    impl Label for t {
+        fn label(&self) -> String {
+            let mut out = String::new();
+            out.push_str(t.attr_or("title", t.name));
+            if const t.has_attr("on") {
+                out.push_str("!");
+            }
+            if const t.has_attr("open") || t.has_attr("closed") {
+                out.push_str("?");
+            }
+            if const t.is_enum() {
+                inline for v in variants(t) {
+                    if v.is(self) {
+                        out.push_str(" ");
+                        out.push_str(v.attr_or("as", v.name));
+                        out.push_str(v.attr_or("each", t.attr_or("each", "")));
+                        if const v.has_attr("plain") {
+                            out.push_str(".");
+                        }
+                        inline for f in fields(v) {
+                            if const f.has_attr("quiet") {} else {
+                                out.push_str(" ");
+                                out.push_str(f.attr_or("as", f.name));
+                            }
+                        }
+                    }
+                }
+            } else {
+                inline for f in fields(t) {
+                    if const f.has_attr("quiet") {} else {
+                        out.push_str(" ");
+                        out.push_str(f.attr_or("as", f.name));
+                        if const f.has_attr("on") {
+                            out.push_str("!");
+                        }
+                    }
+                }
+            }
+            out
+        }
+    }
+}
+
+#[derive(Label)]
+#[tag(title = "reading", on = true, open)]
+struct Reading {
+    #[tag(as = "n", on = false)]
+    count: int,
+    #[tag(quiet)]
+    who: String,
+    rest: int,
+}
+
+#[derive(Label)]
+#[tag(each = "+", closed)]
+enum Shape {
+    #[tag(as = "dot", plain, on = true)]
+    Point,
+    #[tag(each = "*")]
+    Line { #[tag(as = "len")]
+    length: int, #[tag(quiet)]
+    colour: int },
+}
+
+test "a key written where it is declared for" {
+    Reading { count: 1, who: String::new(), rest: 2 }.label()  // => "reading!? n! rest"
+    ;
+    Shape::Point.label()  // => "Shape? dot+."
+    ;
+    Shape::Line { length: 1, colour: 2 }.label()  // => "Shape? Line* len"
+}

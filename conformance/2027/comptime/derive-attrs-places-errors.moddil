@@ -1,0 +1,115 @@
+// covers: comptime.derive.reads.5, attr.reads.1
+
+#[derive_by(label)]
+trait Label {
+    fn label(&self) -> String;
+}
+
+#[reads(tag(title: str on type, as: str on field | variant, quiet: () on field, plain on variant, open: () on struct, closed: () on enum, on: bool))]
+const fn label(t: type) -> Impl<Label> {
+    impl Label for t {
+        fn label(&self) -> String {
+            // A key that is refused is read as not written.
+            t.attr_or("title", t.name).to_string()
+        }
+    }
+}
+
+// A key written on what it is not declared for is refused where it is written.
+#[derive(Label)]
+#[tag(as = "reading")]  //~ E1013
+struct Reading {
+    #[tag(title = "n")]  //~ E1013
+    count: int,
+    #[tag(plain)]  //~ E1013
+    who: String,
+    #[tag(as = "rest", quiet, on = true)]
+    rest: int,
+}
+
+#[derive(Label)]
+#[tag(quiet)]  //~ E1013
+enum Shape {
+    #[tag(title = "dot")]  //~ E1013
+    Point,
+    #[tag(quiet)]  //~ E1013
+    Line {
+        #[tag(plain)]  //~ E1013
+        length: int,
+    },
+    // The place is looked at before the value.
+    #[tag(title = 3)]  //~ E1013
+    Other,
+}
+
+// A key for a struct is not an enum's, nor one for an enum a struct's or a field's.
+#[derive(Label)]
+#[tag(closed)]  //~ E1013
+struct Open {
+    #[tag(open)]  //~ E1013
+    a: int,
+}
+
+#[derive(Label)]
+#[tag(open)]  //~ E1013
+enum Closed {
+    One,
+}
+
+// What a key is written on is `type`, `struct`, `enum`, `field` or `variant`, each once:
+// `type` is already a struct.
+#[derive_by(elsewhere)]
+trait Elsewhere {
+    fn elsewhere(&self) -> int;
+}
+
+#[reads(rule(max: int on method))]  //~ E1006
+const fn elsewhere(t: type) -> Impl<Elsewhere> {
+    impl Elsewhere for t {
+        fn elsewhere(&self) -> int {
+            0
+        }
+    }
+}
+
+#[derive_by(twice)]
+trait Twice {
+    fn twice(&self) -> int;
+}
+
+#[reads(rule(max: int on field | field))]  //~ E1006
+const fn twice(t: type) -> Impl<Twice> {
+    impl Twice for t {
+        fn twice(&self) -> int {
+            0
+        }
+    }
+}
+
+#[derive_by(nowhere)]
+trait Nowhere {
+    fn nowhere(&self) -> int;
+}
+
+#[reads(rule(max on))]  //~ E1006
+const fn nowhere(t: type) -> Impl<Nowhere> {
+    impl Nowhere for t {
+        fn nowhere(&self) -> int {
+            0
+        }
+    }
+}
+
+#[derive_by(both)]
+trait Both {
+    fn both(&self) -> int;
+}
+
+#[reads(rule(max: int on type | struct))]  //~ E1006
+const fn both(t: type) -> Impl<Both> {
+    impl Both for t {
+        fn both(&self) -> int {
+            0
+        }
+    }
+}

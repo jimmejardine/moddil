@@ -7,7 +7,7 @@ use moddil_syntax::ast::{self, AstNode};
 use moddil_syntax::{SyntaxKind as K, SyntaxNode, TextRange};
 
 use crate::diag::{Code, Diagnostic};
-use crate::items::{AdtDef, AttrUse, AttrValue, Def, FnShape, KeyTy, ReadKey, Reads, Src};
+use crate::items::{AdtDef, AttrUse, AttrValue, Def, FnShape, KeyTy, Place, ReadKey, Reads, Src};
 use crate::resolve::{Scope, resolve_type};
 use crate::ty::Ty;
 
@@ -178,6 +178,7 @@ fn split_word<'a>(text: &'a str, word: &str) -> Option<(&'a str, &'a str)> {
         }
         let rest = &text[i..];
         if depth == 0
+            && i > 0
             && before.is_whitespace()
             && rest.starts_with(word)
             && rest[word.len()..].starts_with(char::is_whitespace)
@@ -191,8 +192,27 @@ fn split_word<'a>(text: &'a str, word: &str) -> Option<(&'a str, &'a str)> {
 
 /// A key as a `#[reads]` declares it: `name`, or `name: ty` with `ty` one of `str`, `int`,
 /// `bool`, `char`, `fn` and `()` (`comptime.derive.reads.3`), or a function's signature, which
-/// `shape` reads (`comptime.derive.reads.4`).
+/// `shape` reads (`comptime.derive.reads.4`); and after it `on` and what the key is written
+/// on, `type`, `field` or `variant`, or several with `|` between (`comptime.derive.reads.5`).
 fn read_key(text: &str, shape: &mut dyn FnMut(&str) -> Option<FnShape>) -> Option<ReadKey> {
+    let (text, places) = match split_word(text, "on") {
+        Some((text, places)) => {
+            let places: Vec<Place> = places
+                .split('|')
+                .map(|p| Place::named(p.trim()))
+                .collect::<Option<_>>()?;
+            // Each once, and `type` is already a struct and an enum.
+            let distinct = places
+                .iter()
+                .enumerate()
+                .all(|(i, p)| !places[..i].iter().any(|q| q.allows(*p) || p.allows(*q)));
+            if !distinct {
+                return None;
+            }
+            (text, Some(places))
+        }
+        None => (text, None),
+    };
     let (name, ty, sig) = match text.split_once(':') {
         Some((name, ty)) => {
             let ty = ty.trim();
@@ -212,6 +232,7 @@ fn read_key(text: &str, shape: &mut dyn FnMut(&str) -> Option<FnShape>) -> Optio
         name: name.to_string(),
         ty,
         sig,
+        places,
     })
 }
 
@@ -236,7 +257,9 @@ pub(super) fn reads_of(
                 "`#[reads(name(key, key: ty, …))]` names an attribute this derive reads on a \
                  type, its fields and its variants, and its keys, each once, with the type of \
                  its value if it declares one: `str`, `int`, `bool`, `char`, `()`, `fn`, or a \
-                 function's signature, `fn(&Self) -> int`, of types this module names",
+                 function's signature, `fn(&Self) -> int`, of types this module names; and \
+                 what it is written on if it says, `key: ty on field | variant`, of `type`, \
+                 `struct`, `enum`, `field` and `variant`",
             ));
         };
         let input = attr.input().map(|i| i.text().to_string());
@@ -431,8 +454,14 @@ impl Collector<'_> {
                     (_, Some(v), Some(f)) => self.tree.adts[at].variants[v].fields[f].ty.clone(),
                     _ => own.clone(),
                 };
+                let place = match site {
+                    (_, Some(_), Some(_)) => Place::Field,
+                    (_, Some(_), None) => Place::Variant,
+                    _ if self.tree.adts[at].is_enum => Place::Enum,
+                    _ => Place::Struct,
+                };
                 for a in &mut attrs {
-                    let found = self.check_attr_use(a, &name, &reads, &mut ds);
+                    let found = self.check_attr_use(a, &name, place, &reads, &mut ds);
                     fns.extend(found.into_iter().map(|(key, path, func, shape)| AttrFn {
                         src: *src,
                         range: a.range,
@@ -500,13 +529,14 @@ impl Collector<'_> {
         }
     }
 
-    /// Attribute `a` of the type `name`, whose derives read `reads`: what is wrong in it goes
-    /// to `ds`, and its paths become the functions they name here. Gives each key that names a
+    /// Attribute `a`, written on a `place` of the type `name`, whose derives read `reads`:
+    /// what is wrong in it goes to `ds`, and its paths become the functions they name here. Gives each key that names a
     /// function a signature is declared for: the key, the path, the function and the signature.
     fn check_attr_use(
         &self,
         a: &mut AttrUse,
         name: &str,
+        place: Place,
         reads: &Reads,
         ds: &mut Vec<Diagnostic>,
     ) -> Vec<(String, String, u32, FnShape)> {
@@ -551,9 +581,21 @@ impl Collector<'_> {
                 ));
                 continue;
             }
-            // Every derive of the type that declares the key says what its value is.
+            // Every derive of the type that declares the key says what it is written on, and
+            // what its value is.
             let mut wrong: Option<String> = None;
             for k in &declared {
+                if let Some(places) = &k.places
+                    && !places.iter().any(|p| p.allows(place))
+                {
+                    wrong = Some(format!(
+                        "`{key}` is a key of `#[{}(…)]` on {}, and this is {}",
+                        a.name,
+                        Place::any_of(places),
+                        place.what()
+                    ));
+                    break;
+                }
                 let is_path = matches!(value, Some(AttrValue::Path(_) | AttrValue::Fn(_)));
                 let Some(ty) = k.ty else {
                     // No type declared: any literal, or none.

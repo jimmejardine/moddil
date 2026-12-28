@@ -369,8 +369,9 @@ struct Observation {
 **comptime.derive.reads.2** A struct or an enum that derives the trait carries the attribute
 too, before its declaration: `#[name(key = literal, flag, …)]`, with the keys the derive
 function declares and under the same rules (E1013), read through `t`
-(**comptime.template.attrs.1**). The keys are one set: the function's `#[reads]` does not say
-which are for a type, a field or a variant, and its template refuses one where it has no meaning
+(**comptime.template.attrs.1**). The keys are one set for the type, its fields and its
+variants: a key is written on any of them unless the function's `#[reads]` says which
+(**comptime.derive.reads.5**), and the template refuses one where it has no meaning
 (`t.error("why")`). An attribute on a type that is written without keys in parentheses, or
 under one of the compiler's own names (`repr`, `export`), is not one a derive reads (I0001).
 
@@ -447,6 +448,27 @@ struct Server {
     #[serde(default = standard_host)]
     host: String,
     #[serde(default = standard_host)]  // E1013: `fn() -> int` is declared, for this field
+    port: int,
+}
+```
+
+**comptime.derive.reads.5** A key in `#[reads]` may say what it is written on, after its type
+if it declares one: `key: ty on place`, or `key on place`, with `place` one of `type` (a struct
+or an enum), `struct`, `enum`, `field` (a field of a struct or of a variant) and `variant`, or
+several with `|` between, `rename: str on field | variant`, each once, and `type` not beside
+`struct` or `enum`, which it already is (E1006). A key so declared written on anything else is
+an error where it is written (E1013), found before its value is looked at, and is read as not
+written. A key that does not say is written on any of them. Where several derives of a type
+declare a key, it is written on what each allows.
+
+```rust
+#[reads(serde(tag: str on enum, rename: str on field | variant, skip: () on field))]
+pub const fn serialize(t: type) -> Impl<Serialize> { … }
+
+#[derive(Serialize)]
+#[serde(tag = "kind")]             // E1013: `tag` is a key on an enum, and this is a struct
+struct Server {
+    #[serde(skip)]
     port: int,
 }
 ```

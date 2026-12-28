@@ -855,6 +855,9 @@ pub struct ReadKey {
     /// The signature of the function a `fn` key names, if the function declares one
     /// (`comptime.derive.reads.4`).
     pub sig: Option<FnShape>,
+    /// What the key is written on, if the function says (`comptime.derive.reads.5`): else a
+    /// type, a field or a variant.
+    pub places: Option<Vec<Place>>,
 }
 
 /// The signature a derive function declares for a `fn` key, `fn(&Self) -> int with fail(E)`
@@ -904,6 +907,64 @@ impl std::fmt::Display for FnShape {
             write!(f, " with fail({})", self.fails)?;
         }
         Ok(())
+    }
+}
+
+/// What an attribute's key is written on (`comptime.derive.reads.5`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Place {
+    /// A struct or an enum.
+    Type,
+    /// A struct.
+    Struct,
+    /// An enum.
+    Enum,
+    /// A field, of a struct or of a variant.
+    Field,
+    /// An enum's variant.
+    Variant,
+}
+
+impl Place {
+    /// The place `text` names in a `#[reads]`.
+    pub(crate) fn named(text: &str) -> Option<Place> {
+        Some(match text {
+            "type" => Place::Type,
+            "struct" => Place::Struct,
+            "enum" => Place::Enum,
+            "field" => Place::Field,
+            "variant" => Place::Variant,
+            _ => return None,
+        })
+    }
+
+    /// How it is said in a message.
+    pub(crate) fn what(self) -> &'static str {
+        match self {
+            Place::Type => "a type",
+            Place::Struct => "a struct",
+            Place::Enum => "an enum",
+            Place::Field => "a field",
+            Place::Variant => "a variant",
+        }
+    }
+
+    /// Whether a key declared for this place is written on `at`, a struct, an enum, a field
+    /// or a variant: `type` is a struct or an enum.
+    pub(crate) fn allows(self, at: Place) -> bool {
+        self == at || (self == Place::Type && matches!(at, Place::Struct | Place::Enum))
+    }
+
+    /// How `places` are said in a message: "a field or a variant".
+    pub(crate) fn any_of(places: &[Place]) -> String {
+        match places {
+            [] => String::new(),
+            [one] => one.what().to_string(),
+            [first @ .., last] => {
+                let first: Vec<&str> = first.iter().map(|p| p.what()).collect();
+                format!("{} or {}", first.join(", "), last.what())
+            }
+        }
     }
 }
 

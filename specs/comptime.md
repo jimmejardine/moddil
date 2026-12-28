@@ -175,7 +175,9 @@ struct Order {
     f.name)`, `t.attr("rename_all")`). A key may declare the type of its value (`rename: str`),
     and one declared `fn` takes a function's path, which the template calls
     (`f.attr("default")()`); with its signature declared (`default: fn() -> Self`, `Self` the
-    field's type), a function of another is an error where the attribute is written.
+    field's type), a function of another is an error where the attribute is written. A key
+    may say what it is written on (`tag: str on enum`, `rename: str on field | variant`), and
+    is refused anywhere else.
     *Status:* literals and free functions.
   - Instantiation: names resolve where the template is written, `t` and `Self` are the struct,
     and the result is checked like hand-written code.

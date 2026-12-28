@@ -1381,7 +1381,7 @@ fn serde_refuses_attributes_it_cannot_apply() {
         "[E1013] Error: `#[serde(…)]` has no key `nonsense`",
         "[E1013] Error: the value of `skip` is nothing: the key is written alone",
         "[E1013] Error: `Styled`: `rename_all` is `camelCase`",
-        "[E1013] Error: `Tagged`: `#[serde(tag = \"…\")]` is for an enum",
+        "[E1013] Error: `tag` is a key of `#[serde(…)]` on an enum, and this is a struct",
         "[E1013] Error: the variant `One` of `Positional`: a variant of an enum with a `tag`",
         "[E1013] Error: the variant `One` of `Untagged`: a variant with fields is written under",
         "[E1013] Error: the field `a` of `Fields`: `#[serde(omit_none)]` is for an `Option`",
