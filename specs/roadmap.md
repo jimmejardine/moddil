@@ -204,18 +204,14 @@ the depth saved at entry and stored at each landing pad, the frame pointer store
 runtime or C call, and each counted call's return address in the table; a call LLVM inlines
 has no return address of its own, so a trap's sites need its inlining records.
 
-**P122. What the benchmarks found, what is left** (`crates/rt`, `crates/native`,
-`crates/interp`; M each). From `ci.py bench`'s tables (`crates/native/benches`):
-- a call costs about 10 ns in Cranelift's code, against 2 for a loop's turn: each asks the
-  runtime to count its frame and note its site, before and after (`RtFn::Enter`, `Leave`);
-- under the parallel runtime a task made ready by one about to wait is run by another worker,
-  woken for it: a rendezvous costs two of the OS's thread hand-offs an operation (1.4 µs on
-  Windows, 30 to 50 in WSL2, where a hand-off is 25 to 50 µs), where one worker could run
-  both tasks;
-- the MIR interpreter costs about 100 ns a statement and 600 a call, 150 to 1,300 times the
-  compiled code: a value is cloned out of its place and stored back, and a call is resolved and
-  its frame made each time. A profile comes first;
-- neither table's ceilings are checked on a GitHub runner.
+**P122. What the benchmarks found, what is left** (`crates/interp`, `crates/rt`; M each).
+From `ci.py bench`'s tables (`crates/native/benches`):
+- the MIR interpreter costs about 100 ns a statement and 600 a call, 220 to 1,800 times the
+  compiled code (790 the geometric mean of the kernels): a value is cloned out of its place
+  and stored back, and a call is resolved and its frame made each time. A profile comes first;
+- "a box's allocation and free" costs 77 ns run alone and 246 in a whole run of the table on
+  Windows, past its ceiling of 220 there (not on GitHub's runner): what the benchmarks before
+  it leave in the process is not looked at.
 
 **P43. The LLVM release backend**, beside Cranelift for release builds (XL), lowering from
 instance MIR (P116; it needs P116 and P117); on one pinned LLVM major version, upgraded about
