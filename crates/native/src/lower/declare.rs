@@ -73,19 +73,14 @@ impl<'db, M: Target> Compiler<'db, M> {
     }
 
     /// Whether `code`'s function, whose body is `body`, returns a status. One that can fail
-    /// does. So does a method declared to fail, whatever its body does, as a call through a
-    /// `dyn` value's vtable expects of it ([`Compiler::slot_fails`]), and an anonymous impl's
-    /// method as a vtable calls it, of a trait's method declared to. A closure's body goes by
-    /// what it does: a call that names it is the common one.
+    /// does; a function, a method or a closure that cannot does not, whatever it is declared
+    /// to do: a call that names it is the common one, and a vtable's slot whose calls expect
+    /// a status has the body's second form ([`Compiler::declare_for_slot`]). An anonymous
+    /// impl's method is only ever called through a vtable, so it has its slot's convention:
+    /// a status, of a trait's method declared to fail.
     fn status_of(&self, code: &Code, body: &moddil_mir::Body) -> bool {
         body.can_fail()
             || match code {
-                Code::Item(Instance {
-                    item: Item::Fn(f), ..
-                }) => {
-                    let sig = &self.items.fns[*f as usize];
-                    sig.self_kind.is_some() && sig.fails != Ty::Never
-                }
                 Code::AnonThunk(Ty::Anon(a), k) => {
                     a.methods.get(*k).is_some_and(|(m, _)| self.slot_fails(*m))
                 }

@@ -160,11 +160,11 @@ problem, which is exactly the supply-chain concern of [Package management and su
     body in the instance raises nothing) returns its result alone and takes no error pointer:
     it leaves by returning, or by an exception. A call through a pointer cannot ask the body:
       - a call through a `dyn` value's vtable has the status if the trait declares that the
-        method can fail (`with fail(…)`, whatever the errors are for the type), so a method
-        declared to fail keeps the status whatever its body does. A function that still
-        differs from its slot is compiled a second time for the vtable, with a status that
-        is always 0 (its name with `$status`): an impl's method that declares no errors, of
-        a trait's method that does, and a closure;
+        method can fail (`with fail(…)`, whatever the errors are for the type). A function
+        that differs from its slot is compiled a second time for the vtable, with a status
+        that is always 0 (its name with `$status`): a method whose body cannot fail, of a
+        trait's method declared to (whether or not it declares errors itself), and a
+        closure. A call that names the method has no status to check;
       - a closure's body, and an anonymous impl's method, goes by what it does, as a call
         that names it is the common one; `Fn`'s methods are declared to fail with the
         closure's errors, so a `dyn Fn`'s vtable holds the second form of one that cannot

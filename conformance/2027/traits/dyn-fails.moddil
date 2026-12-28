@@ -103,3 +103,45 @@ test "an anonymous impl's methods through a vtable, failing or not" {
     ;
     plain(&p, 2)  // => 6
 }
+
+struct Never {}
+
+// Declared to fail, as its trait's is, with a body that cannot: called by name it returns its
+// result alone, and through a vtable as the trait's method says.
+impl Reads for Never {
+    fn read(&self, n: int) -> int with fail(Bad) {
+        n + 7
+    }
+}
+
+impl Never {
+    fn own(&self, n: int) -> int with fail(Bad) {
+        n - 1
+    }
+}
+
+fn named<R: Reads>(r: &R, n: int) -> int {
+    match try { r.read(n)? + r.twice(n)? } {
+        Ok(v)  => v,
+        Err(e) => -e.n,
+    }
+}
+
+test "a method declared to fail whose body cannot, by name and through a vtable" {
+    let never = Never {};
+    let by_name = match try { never.read(1)? } {
+        Ok(v)  => v,
+        Err(e) => -e.n,
+    };
+    by_name  // => 8
+    ;
+    never.own(1) ?! "it never fails"  // => 0
+    ;
+    named(&never, 1)  // => 24
+    ;
+    named(&Even {}, 3)  // => -3
+    ;
+    once(&never, 1)  // => 8
+    ;
+    through(&never, 3)  // => 20
+}
