@@ -391,6 +391,11 @@ fn a_main_reads_and_writes_files_through_fs_root() {
         .into_iter()
         .enumerate()
     {
+        // As WASM the program's simulated disk and time need tasks, so JSPI.
+        if how.contains(&"--wasm") && node_with_jspi().is_none() {
+            eprintln!("skipped: no Node with JSPI");
+            continue;
+        }
         let dir = fresh_dir(
             Path::new(env!("CARGO_TARGET_TMPDIR"))
                 .join("cli")
