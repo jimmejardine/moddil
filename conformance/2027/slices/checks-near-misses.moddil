@@ -1,0 +1,182 @@
+// covers: expr.index.1, expr.slice.1, expr.arith.overflow.1, trap.1
+
+// What a condition seems to prove and does not: each function here holds a check a compiler
+// that leaves out the proven ones must keep.
+
+fn count(xs: &[int]) -> int {
+    xs.len()
+}
+
+// A range replaced inside its own loop: the next `Some` is below the new end only.
+fn range_replaced(xs: &[int]) -> int {
+    let mut r = 0..xs.len();
+    let mut sum = 0;
+    let mut once = true;
+    loop {
+        match r.next() {
+            Some(i) => {
+                sum += xs[i];  //~ trap
+                if once {
+                    once = false;
+                    r = i..xs.len() + 1;
+                }
+            }
+            None => break,
+        }
+    }
+    sum
+}
+
+// A flag's facts are of the value compared, not of the counter stepped since.
+fn flag_then_step(xs: &[int], start: int) -> int {
+    let mut i = start;
+    let ok = 0 <= i && i < xs.len();
+    if ok {
+        i += 1;
+    }
+    if ok {
+        xs[i]  //~ trap
+    } else {
+        0
+    }
+}
+
+// The slice shortens each time around: the length at the loop's head is not the one indexed.
+fn shrinking(xs: &[int]) -> int {
+    let mut s = xs;
+    let mut sum = 0;
+    let mut i = 0;
+    while i < s.len() {
+        s = &s[1..];
+        sum += s[i];  //~ trap
+        i += 1;
+    }
+    sum
+}
+
+// `!=` bounds nothing when the step passes the length.
+fn by_two(xs: &[int]) -> int {
+    let mut sum = 0;
+    let mut i = 0;
+    while i != xs.len() {
+        sum += xs[i];  //~ trap
+        i += 2;
+    }
+    sum
+}
+
+// A part's length is `n - 2`: its last index is `n - 3`, which is negative for an empty part.
+fn part_last(xs: &[int], n: int) -> int {
+    let t = &xs[2..n];
+    t[n - 3]  //~ trap
+}
+
+fn part_past(xs: &[int], n: int) -> int {
+    let t = &xs[2..n];
+    t[n - 2]  //~ trap
+}
+
+// A counter in memory, stepped where it is: its facts move with it.
+fn bumped(xs: &[int], i: &mut int) -> int {
+    if 0 <= *i && *i < xs.len() {
+        *i += 1;
+        xs[*i]  //~ trap
+    } else {
+        0
+    }
+}
+
+// The greatest operand whose double is an `int` is 2^62 - 1.
+fn doubled(a: int) -> int {
+    if 0 <= a && a < 4611686018427387905 {
+        a * 2  //~ trap
+    } else {
+        0
+    }
+}
+
+fn below_least(a: int) -> int {
+    if a < 0 {
+        a - 9223372036854775807  //~ trap
+    } else {
+        0
+    }
+}
+
+// `..=` to the greatest int: the end wraps, and the part is refused.
+fn through(xs: &[int], last: int) -> int {
+    if 0 <= last {
+        count(&xs[0..=last])  //~ trap
+    } else {
+        0
+    }
+}
+
+test "in bounds" {
+    let a = [1, 2, 3, 4, 5, 6, 7];
+    flag_then_step(&a[..3], 1) + flag_then_step(&a[..3], 0 - 1) + flag_then_step(&a[..3], 3)  // => 3
+    ;
+    shrinking(&a[..2])  // => 2
+    ;
+    by_two(&a[..4])  // => 4
+    ;
+    part_last(&a[..], 5)  // => 5
+    ;
+    let mut k = 1;
+    bumped(&a[..3], &mut k)  // => 3
+    ;
+    doubled(4611686018427387903)  // => 9223372036854775806
+    ;
+    through(&a[..], 2) + through(&a[..], 0 - 1)  // => 3
+    ;
+    below_least(0 - 1) + 9223372036854775807  // => -1
+}
+
+test "a range replaced in its loop traps past the end" {
+    let a = [1, 2, 3];
+    range_replaced(&a[..]);
+}
+
+test "a flag of the counter before its step traps" {
+    let a = [1, 2, 3];
+    flag_then_step(&a[..], 2);
+}
+
+test "a slice shortened in its loop traps" {
+    let a = [1, 2, 3];
+    shrinking(&a[..]);
+}
+
+test "a step past the length traps" {
+    let a = [1, 2, 3];
+    by_two(&a[..]);
+}
+
+test "the last of an empty part traps" {
+    let a = [1, 2, 3];
+    part_last(&a[..], 2);
+}
+
+test "one past a part traps" {
+    let a = [1, 2, 3, 4, 5, 6, 7];
+    part_past(&a[..], 5);
+}
+
+test "a counter in memory stepped to the length traps" {
+    let a = [1, 2, 3];
+    let mut k = 2;
+    bumped(&a[..], &mut k);
+}
+
+test "twice two to the sixty-second traps" {
+    doubled(4611686018427387904);
+}
+
+test "one below the least int traps" {
+    below_least(0 - 2);
+}
+
+test "a part through the greatest int traps" {
+    let a = [1, 2, 3];
+    through(&a[..], 9223372036854775807);
+}
