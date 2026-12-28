@@ -1,17 +1,21 @@
 //! A file system in memory: for tests and simulations, where a run must not touch the OS's. It
 //! starts empty but for its root directory; paths are normalised (`parts`), and a `..` in one
-//! is refused. It keeps no times, permissions or hard links (`Unsupported`). A symbolic link is
-//! text, read relative to the link's directory when a path goes through it; narrowed to a
-//! directory (`Beneath`), it follows none that leads out of it (`Outside`).
+//! is refused. A file is there while it has a name (`hard_link` gives it another) or is open. It
+//! has no clock: a file's times are those `set_times` gave it, and none before. A file can be
+//! read-only; it keeps no Unix mode, and nothing of a directory's (`Unsupported`). A symbolic
+//! link is text, read relative to the link's directory when a path goes through it; narrowed to
+//! a directory (`Beneath`), it follows none that leads out of it (`Outside`).
 
 use collections::TreeMap;
 use sync::Mutex;
+use time::Timestamp;
 
 use mod::path::{climbs, parts, within};
 use mod::{Beneath, Fs, FsError, FsErrorKind, Kind, Metadata, Mode, SeekFrom};
 
 pub enum Entry {
-    File(Vec<u8>),
+    /// A name of a file: the file's number.
+    File(int),
     Dir,
     /// A symbolic link, and its target as it was made.
     Link(String),
@@ -20,10 +24,21 @@ pub enum Entry {
 /// How many links one path may go through: more is a loop.
 const HOPS: int = 40;
 
-/// A file open: the path it was opened at, where it reads or writes next, and whether it
-/// writes.
+/// A file: its bytes and what is kept of it, under each of its names and while it is open.
+pub struct Node {
+    data: Vec<u8>,
+    names: int,
+    opens: int,
+    modified: Option<Timestamp>,
+    accessed: Option<Timestamp>,
+    read_only: bool,
+}
+
+/// A file open: which, the path it was opened at, where it reads or writes next, and whether
+/// it writes.
 #[derive(Clone)]
 pub struct Open {
+    node: int,
     path: String,
     pos: int,
     writes: bool,
@@ -32,6 +47,7 @@ pub struct Open {
 
 pub struct State {
     entries: TreeMap<String, Entry>,
+    nodes: Vec<Option<Node>>,
     open: Vec<Option<Open>>,
 }
 
@@ -44,7 +60,7 @@ pub struct MemFs {
 
 impl MemFs {
     pub fn new() -> MemFs {
-        MemFs { state: Mutex::new(State { entries: TreeMap::new(), open: Vec::new() }), confine: None }
+        MemFs { state: Mutex::new(State { entries: TreeMap::new(), nodes: Vec::new(), open: Vec::new() }), confine: None }
     }
 
     /// The key of what `path` names: each symbolic link in it followed, the last part's only
@@ -97,6 +113,37 @@ impl MemFs {
             }
         }
         joined(cur.as_slice())
+    }
+}
+
+impl MemFs {
+    /// The file key `k` names, or why there is none to link or to set something of: nothing
+    /// there, or a directory or a link, which keep nothing.
+    fn named(&self, st: &State, k: &str, path: &str) -> Result<int, FsError> {
+        match file_at(st, k) {
+            Some(n)                                                          => Ok(n),
+            None if is_dir(st, k) || st.entries.contains_key(&k.to_string()) => Err(FsError::new(FsErrorKind::Unsupported, path)),
+            None                                                             => Err(FsError::new(FsErrorKind::NotFound, path)),
+        }
+    }
+}
+
+/// Sets the times of file `n`, each that is given.
+fn set_node_times(st: &mut State, n: int, modified: Option<Timestamp>, accessed: Option<Timestamp>) {
+    if let Some(Some(node)) = st.nodes.get_mut(n) {
+        if modified.is_some() {
+            node.modified = modified;
+        }
+        if accessed.is_some() {
+            node.accessed = accessed;
+        }
+    }
+}
+
+/// Makes file `n` read-only, or not.
+fn set_node_read_only(st: &mut State, n: int, read_only: bool) {
+    if let Some(Some(node)) = st.nodes.get_mut(n) {
+        node.read_only = read_only;
     }
 }
 
@@ -172,23 +219,68 @@ fn opened(st: &State, file: int) -> Open with fail(FsError) {
     }
 }
 
-/// The size of the file at key `k`.
-fn size_of(st: &State, k: &str) -> int {
+/// The file key `k` names.
+fn file_at(st: &State, k: &str) -> Option<int> {
     match st.entries.get(&k.to_string()) {
-        Some(Entry::File(data)) => data.len(),
-        _                       => 0,
+        Some(Entry::File(n)) => Some(*n),
+        _                    => None,
+    }
+}
+
+/// A new, empty file with no name yet: its number.
+fn new_node(st: &mut State) -> int {
+    let node = Node { data: Vec::new(), names: 0, opens: 0, modified: None, accessed: None, read_only: false };
+    let mut i = 0;
+    while i < st.nodes.len() {
+        if st.nodes[i].is_none() {
+            st.nodes[i] = Some(node);
+            return i;
+        }
+        i += 1;
+    }
+    st.nodes.push(Some(node));
+    st.nodes.len() - 1
+}
+
+/// Counts `names` more names and `opens` more openings of file `n`, which is let go once it has
+/// neither.
+fn counted(st: &mut State, n: int, names: int, opens: int) {
+    let mut gone = false;
+    if let Some(Some(node)) = st.nodes.get_mut(n) {
+        node.names += names;
+        node.opens += opens;
+        gone = node.names == 0 && node.opens == 0;
+    }
+    if gone {
+        st.nodes[n] = None;
+    }
+}
+
+/// The size of file `n`.
+fn size_of(st: &State, n: int) -> int {
+    match st.nodes.get(n) {
+        Some(Some(node)) => node.data.len(),
+        _                => 0,
+    }
+}
+
+/// What file `n` is.
+fn described(st: &State, n: int) -> Metadata {
+    match st.nodes.get(n) {
+        Some(Some(node)) => Metadata { kind: Kind::File, size: node.data.len(), modified: node.modified, accessed: node.accessed, created: None, read_only: node.read_only, mode: None },
+        _                => Metadata { kind: Kind::File, size: 0, modified: None, accessed: None, created: None, read_only: false, mode: None },
     }
 }
 
 /// Reads into `out` from file `file` at `pos`: how many bytes.
 fn read_from(st: &State, file: int, pos: int, out: &mut [u8]) -> int with fail(FsError) {
     let o = opened(st, file)?;
-    match st.entries.get(&o.path) {
-        Some(Entry::File(data)) if pos < data.len() => {
-            let n = if data.len() - pos < out.len() { data.len() - pos } else { out.len() };
+    match st.nodes.get(o.node) {
+        Some(Some(node)) if pos < node.data.len() => {
+            let n = if node.data.len() - pos < out.len() { node.data.len() - pos } else { out.len() };
             let mut i = 0;
             while i < n {
-                out[i] = data[pos + i];
+                out[i] = node.data[pos + i];
                 i += 1;
             }
             n
@@ -203,16 +295,16 @@ fn write_to(st: &mut State, file: int, pos: int, bytes: &[u8]) with fail(FsError
     if !o.writes {
         fail(FsError::new(FsErrorKind::Denied, &o.path));
     }
-    if let Some(Entry::File(data)) = st.entries.get_mut(&o.path) {
-        while data.len() < pos {
-            data.push(0);
+    if let Some(Some(node)) = st.nodes.get_mut(o.node) {
+        while node.data.len() < pos {
+            node.data.push(0);
         }
         let mut i = 0;
         while i < bytes.len() {
-            if pos + i < data.len() {
-                data[pos + i] = bytes[i];
+            if pos + i < node.data.len() {
+                node.data[pos + i] = bytes[i];
             } else {
-                data.push(bytes[i]);
+                node.data.push(bytes[i]);
             }
             i += 1;
         }
@@ -232,15 +324,15 @@ impl Fs for MemFs {
     fn open(&self, path: &str, mode: Mode) -> int with suspend, fail(FsError) {
         let mut st = self.state.lock();
         let k = self.at(&st, path, true)?;
-        let size = match st.entries.get(&k) {
+        let found = match st.entries.get(&k) {
             Some(Entry::Dir) => fail(FsError::new(FsErrorKind::IsDir, path)),
             // One whose target is missing, followed as far as it goes.
-            Some(Entry::Link(_))    => fail(FsError::new(FsErrorKind::Other, path)),
-            Some(Entry::File(data)) => {
+            Some(Entry::Link(_)) => fail(FsError::new(FsErrorKind::Other, path)),
+            Some(Entry::File(n)) => {
                 if mode == Mode::CreateNew {
                     fail(FsError::new(FsErrorKind::Exists, path));
                 }
-                data.len()
+                *n
             }
             None if mode == Mode::Read => fail(FsError::new(FsErrorKind::NotFound, path)),
             None                       => {
@@ -251,11 +343,26 @@ impl Fs for MemFs {
         if is_dir(&st, &k) {
             fail(FsError::new(FsErrorKind::IsDir, path));
         }
-        if size < 0 || mode == Mode::Write {
-            st.entries.insert(k.clone(), Entry::File(Vec::new()));
+        if found >= 0 && mode.writes() && described(&st, found).read_only {
+            fail(FsError::new(FsErrorKind::Denied, path));
         }
-        let pos = if mode == Mode::Append && size > 0 { size } else { 0 };
-        let open = Open { path: k, pos, writes: mode.writes(), appends: mode == Mode::Append };
+        let node = if found < 0 {
+            let n = new_node(&mut st);
+            st.entries.insert(k.clone(), Entry::File(n));
+            counted(&mut st, n, 1, 0);
+            n
+        } else {
+            found
+        };
+        // Opened to be written anew, it is emptied under each of its names.
+        if mode == Mode::Write {
+            if let Some(Some(nd)) = st.nodes.get_mut(node) {
+                nd.data.clear();
+            }
+        }
+        counted(&mut st, node, 0, 1);
+        let pos = if mode == Mode::Append { size_of(&st, node) } else { 0 };
+        let open = Open { node, path: k, pos, writes: mode.writes(), appends: mode == Mode::Append };
         let mut i = 0;
         while i < st.open.len() {
             if st.open[i].is_none() {
@@ -281,7 +388,7 @@ impl Fs for MemFs {
     fn write(&self, file: int, bytes: &[u8]) with suspend, fail(FsError) {
         let mut st = self.state.lock();
         let o = opened(&st, file)?;
-        let pos = if o.appends { size_of(&st, &o.path) } else { o.pos };
+        let pos = if o.appends { size_of(&st, o.node) } else { o.pos };
         write_to(&mut st, file, pos, bytes)?;
         if let Some(Some(o)) = st.open.get_mut(file) {
             o.pos = pos + bytes.len();
@@ -294,7 +401,7 @@ impl Fs for MemFs {
         let at = match to {
             SeekFrom::Start(n)   => n,
             SeekFrom::Current(n) => o.pos + n,
-            SeekFrom::End(n)     => size_of(&st, &o.path) + n,
+            SeekFrom::End(n)     => size_of(&st, o.node) + n,
         };
         if at < 0 {
             fail(FsError::new(FsErrorKind::Other, &o.path));
@@ -330,14 +437,9 @@ impl Fs for MemFs {
 
     fn close(&self, file: int) with suspend, fail(FsError) {
         let mut st = self.state.lock();
-        let open = match st.open.get(file) {
-            Some(Some(_)) => true,
-            _             => false,
-        };
-        if !open {
-            fail(FsError::new(FsErrorKind::Other, ""));
-        }
+        let node = opened(&st, file)?.node;
         st.open[file] = None;
+        counted(&mut st, node, 0, -1);
     }
 
     fn size(&self, path: &str) -> int with suspend, fail(FsError) {
@@ -346,9 +448,9 @@ impl Fs for MemFs {
         if is_dir(&st, &k) {
             fail(FsError::new(FsErrorKind::IsDir, path));
         }
-        match st.entries.get(&k) {
-            Some(Entry::File(data)) => data.len(),
-            _                       => fail(FsError::new(FsErrorKind::NotFound, path)),
+        match file_at(&st, &k) {
+            Some(n) => size_of(&st, n),
+            None    => fail(FsError::new(FsErrorKind::NotFound, path)),
         }
     }
 
@@ -368,6 +470,10 @@ impl Fs for MemFs {
             Some(Entry::File(_)) => {}
             Some(Entry::Link(_)) => {}
         }
+        // A file loses this name, and is there while it has another or is open.
+        if let Some(n) = file_at(&st, &k) {
+            counted(&mut st, n, -1, 0);
+        }
         st.entries.remove(&k);
     }
 
@@ -381,6 +487,13 @@ impl Fs for MemFs {
             fail(FsError::new(FsErrorKind::IsDir, to));
         }
         in_dir(&st, &t, to)?;
+        if k == t {
+            return;
+        }
+        // A file that was at `to` loses that name.
+        if let Some(n) = file_at(&st, &t) {
+            counted(&mut st, n, -1, 0);
+        }
         // The entry and, for a directory, everything below it.
         let mut moved: Vec<String> = Vec::new();
         let below = fmt"{k}/";
@@ -432,7 +545,7 @@ impl Fs for MemFs {
         out
     }
 
-    // No times are kept. A link not followed is itself, as long as its target's text.
+    // A link not followed is itself, as long as its target's text.
     fn metadata(&self, path: &str, follow: bool) -> Metadata with suspend, fail(FsError) {
         let st = self.state.lock();
         let k = self.at(&st, path, follow)?;
@@ -440,7 +553,7 @@ impl Fs for MemFs {
             (Kind::Dir, 0)
         } else {
             match st.entries.get(&k) {
-                Some(Entry::File(data))         => (Kind::File, data.len()),
+                Some(Entry::File(n))            => return described(&st, *n),
                 Some(Entry::Link(t)) if !follow => (Kind::Symlink, t.len()),
                 _                               => fail(FsError::new(FsErrorKind::NotFound, path)),
             }
@@ -450,8 +563,54 @@ impl Fs for MemFs {
 
     fn metadata_open(&self, file: int) -> Metadata with suspend, fail(FsError) {
         let st = self.state.lock();
-        let o = opened(&st, file)?;
-        Metadata { kind: Kind::File, size: size_of(&st, &o.path), modified: None, accessed: None, created: None, read_only: false, mode: None }
+        described(&st, opened(&st, file)?.node)
+    }
+
+    fn hard_link(&self, path: &str, to: &str) with suspend, fail(FsError) {
+        let mut st = self.state.lock();
+        let (k, t) = (self.at(&st, path, false)?, self.at(&st, to, false)?);
+        let n = match self.named(&st, &k, path) {
+            Ok(n)  => n,
+            Err(e) => fail(e),
+        };
+        if is_dir(&st, &t) || st.entries.contains_key(&t) {
+            fail(FsError::new(FsErrorKind::Exists, to));
+        }
+        in_dir(&st, &t, to)?;
+        st.entries.insert(t, Entry::File(n));
+        counted(&mut st, n, 1, 0);
+    }
+
+    fn set_times(&self, path: &str, modified: Option<Timestamp>, accessed: Option<Timestamp>) with suspend, fail(FsError) {
+        let mut st = self.state.lock();
+        let k = self.at(&st, path, true)?;
+        let n = match self.named(&st, &k, path) {
+            Ok(n)  => n,
+            Err(e) => fail(e),
+        };
+        set_node_times(&mut st, n, modified, accessed);
+    }
+
+    fn set_read_only(&self, path: &str, read_only: bool) with suspend, fail(FsError) {
+        let mut st = self.state.lock();
+        let k = self.at(&st, path, true)?;
+        let n = match self.named(&st, &k, path) {
+            Ok(n)  => n,
+            Err(e) => fail(e),
+        };
+        set_node_read_only(&mut st, n, read_only);
+    }
+
+    fn set_times_open(&self, file: int, modified: Option<Timestamp>, accessed: Option<Timestamp>) with suspend, fail(FsError) {
+        let mut st = self.state.lock();
+        let n = opened(&st, file)?.node;
+        set_node_times(&mut st, n, modified, accessed);
+    }
+
+    fn set_read_only_open(&self, file: int, read_only: bool) with suspend, fail(FsError) {
+        let mut st = self.state.lock();
+        let n = opened(&st, file)?.node;
+        set_node_read_only(&mut st, n, read_only);
     }
 
     fn symlink(&self, target: &str, path: &str) with suspend, fail(FsError) {

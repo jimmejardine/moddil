@@ -1798,7 +1798,8 @@ pub unsafe extern "C" fn os_file_paths(
 
 /// `core::os::file_set_times`, `file_set_read_only` and `file_set_mode` (`what` 0 to 2), of the
 /// path in the `n` bytes of text at `p`, resolved at root `at`: the times modified and accessed
-/// `a` and `b`, whether it is read-only `a`, or the mode `a`.
+/// `a` and `b`, whether it is read-only `a`, or the mode `a`. And the three of an open file
+/// (`what` 3 to 5), `at` its number, with no path.
 ///
 /// # Safety
 ///
@@ -1812,9 +1813,12 @@ pub unsafe extern "C" fn os_file_set(
     a: u64,
     b: u64,
 ) -> u64 {
+    let (at, a, b) = (at as i64, a as i64, b as i64);
+    if what >= 3 {
+        return crate::files::set_open(what - 3, at, a, b) as u64;
+    }
     // SAFETY: as the caller says.
     let path = unsafe { text_at(p, n) };
-    let (at, a, b) = (at as i64, a as i64, b as i64);
     crate::files::on_paths(|fs| match what {
         0 => fs.set_times(at, &path, a, b),
         1 => fs.set_read_only(at, &path, a != 0),

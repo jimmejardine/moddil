@@ -78,6 +78,12 @@ test "a test has no file system" {
     os::file_set_read_only(os::AMBIENT, "a.txt", 1) == os::NO_FS  // => true
     ;
     os::file_set_mode(os::AMBIENT, "a.txt", 0o644) == os::NO_FS  // => true
+    ;
+    os::file_set_times_open(0, 0, os::NO_TIME) == os::NO_FS  // => true
+    ;
+    os::file_set_read_only_open(0, 1) == os::NO_FS  // => true
+    ;
+    os::file_set_mode_open(0, 0o644) == os::NO_FS  // => true
 }
 
 test "Web Crypto as WASM, and none elsewhere" {

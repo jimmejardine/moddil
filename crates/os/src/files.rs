@@ -97,6 +97,71 @@ fn status(r: std::io::Result<()>) -> i64 {
     r.map_or_else(|e| code(&e), |()| 0)
 }
 
+/// Sets the times `f` was modified and accessed, each in nanoseconds since 1970 or [`NO_TIME`]
+/// for one left as it is: 0, or an error code.
+fn set_times(f: &File, modified: i64, accessed: i64) -> i64 {
+    let time = |n: i64| {
+        let d = std::time::Duration::from_nanos(n.unsigned_abs());
+        if n < 0 {
+            SystemTime::UNIX_EPOCH.checked_sub(d)
+        } else {
+            SystemTime::UNIX_EPOCH.checked_add(d)
+        }
+    };
+    let mut times = std::fs::FileTimes::new();
+    for (n, set) in [
+        (modified, std::fs::FileTimes::set_modified as fn(_, _) -> _),
+        (accessed, std::fs::FileTimes::set_accessed),
+    ] {
+        if n != NO_TIME {
+            match time(n) {
+                Some(t) => times = set(times, t),
+                None => return OTHER,
+            }
+        }
+    }
+    status(f.set_times(times))
+}
+
+/// Makes `f` read-only, or not: 0, or an error code.
+fn set_read_only(f: &File, read_only: bool) -> i64 {
+    let r = f.metadata().and_then(|m| {
+        #[allow(unused_mut)]
+        let mut p = m.permissions();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let bits = p.mode();
+            p.set_mode(if read_only {
+                bits & !0o222
+            } else {
+                bits | 0o200
+            });
+        }
+        #[cfg(not(unix))]
+        p.set_readonly(read_only);
+        f.set_permissions(p)
+    });
+    status(r)
+}
+
+/// Sets `f`'s Unix mode bits: 0, or an error code; where there are none (Windows), `NO_FS`.
+fn set_mode(f: &File, mode: i64) -> i64 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        match u32::try_from(mode) {
+            Ok(bits) => status(f.set_permissions(std::fs::Permissions::from_mode(bits & 0o7777))),
+            Err(_) => OTHER,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (f, mode);
+        NO_FS
+    }
+}
+
 /// A file opened for reading.
 pub const READ: i64 = 0;
 /// For writing: created, or emptied.
@@ -149,6 +214,25 @@ impl Handle {
     #[must_use]
     pub fn appends(&self) -> bool {
         self.0.appends
+    }
+
+    /// [`Paths::set_times`], of this file. On Windows one opened for reading cannot be set
+    /// (`DENIED`): its handle has no right to.
+    #[must_use]
+    pub fn set_times(&self, modified: i64, accessed: i64) -> i64 {
+        set_times(&self.0.file, modified, accessed)
+    }
+
+    /// [`Paths::set_read_only`], of this file.
+    #[must_use]
+    pub fn set_read_only(&self, read_only: bool) -> i64 {
+        set_read_only(&self.0.file, read_only)
+    }
+
+    /// [`Paths::set_mode`], of this file.
+    #[must_use]
+    pub fn set_mode(&self, mode: i64) -> i64 {
+        set_mode(&self.0.file, mode)
     }
 
     /// What the file is now, as [`Paths::stat`] writes it to `out`: 0, or an error code.
@@ -675,28 +759,8 @@ impl Paths {
     /// 1970, or [`NO_TIME`] for one left as it is: 0, or an error code.
     #[must_use]
     pub fn set_times(&self, at: i64, path: &str, modified: i64, accessed: i64) -> i64 {
-        let time = |n: i64| {
-            let d = std::time::Duration::from_nanos(n.unsigned_abs());
-            if n < 0 {
-                SystemTime::UNIX_EPOCH.checked_sub(d)
-            } else {
-                SystemTime::UNIX_EPOCH.checked_add(d)
-            }
-        };
-        let mut times = std::fs::FileTimes::new();
-        for (n, set) in [
-            (modified, std::fs::FileTimes::set_modified as fn(_, _) -> _),
-            (accessed, std::fs::FileTimes::set_accessed),
-        ] {
-            if n != NO_TIME {
-                match time(n) {
-                    Some(t) => times = set(times, t),
-                    None => return OTHER,
-                }
-            }
-        }
         match self.attrs(at, path) {
-            Ok(f) => status(f.set_times(times)),
+            Ok(f) => set_times(&f, modified, accessed),
             Err(c) => c,
         }
     }
@@ -705,52 +769,25 @@ impl Paths {
     /// write bits: all cleared, or its owner's set.
     #[must_use]
     pub fn set_read_only(&self, at: i64, path: &str, read_only: bool) -> i64 {
-        let f = match self.attrs(at, path) {
-            Ok(f) => f,
-            Err(c) => return c,
-        };
-        let r = f.metadata().and_then(|m| {
-            #[allow(unused_mut)]
-            let mut p = m.permissions();
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let bits = p.mode();
-                p.set_mode(if read_only {
-                    bits & !0o222
-                } else {
-                    bits | 0o200
-                });
-            }
-            #[cfg(not(unix))]
-            p.set_readonly(read_only);
-            f.set_permissions(p)
-        });
-        status(r)
+        match self.attrs(at, path) {
+            Ok(f) => set_read_only(&f, read_only),
+            Err(c) => c,
+        }
     }
 
     /// Sets the Unix mode bits of what is at `path`: 0, or an error code; where there are none
     /// (Windows), `NO_FS`.
     #[must_use]
     pub fn set_mode(&self, at: i64, path: &str, mode: i64) -> i64 {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let Ok(bits) = u32::try_from(mode) else {
-                return OTHER;
-            };
-            match self.attrs(at, path) {
-                Ok(f) => status(f.set_permissions(std::fs::Permissions::from_mode(bits & 0o7777))),
-                Err(c) => c,
-            }
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = mode;
-            match self.locate(at, path) {
+        if cfg!(not(unix)) {
+            return match self.locate(at, path) {
                 Ok(_) => NO_FS,
                 Err(c) => c,
-            }
+            };
+        }
+        match self.attrs(at, path) {
+            Ok(f) => set_mode(&f, mode),
+            Err(c) => c,
         }
     }
 

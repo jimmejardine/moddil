@@ -236,6 +236,24 @@ pub trait Fs {
     fn set_mode(&self, path: &str, mode: int) with suspend, fail(FsError) {
         fail(FsError::new(FsErrorKind::Unsupported, path))
     }
+    /// `set_times`, of file `file`, open.
+    fn set_times_open(&self, file: int, modified: Option<Timestamp>, accessed: Option<Timestamp>) with suspend, fail(FsError) {
+        fail(FsError::new(FsErrorKind::Unsupported, ""))
+    }
+    /// `set_read_only`, of file `file`, open.
+    fn set_read_only_open(&self, file: int, read_only: bool) with suspend, fail(FsError) {
+        fail(FsError::new(FsErrorKind::Unsupported, ""))
+    }
+    /// `set_mode`, of file `file`, open.
+    fn set_mode_open(&self, file: int, mode: int) with suspend, fail(FsError) {
+        fail(FsError::new(FsErrorKind::Unsupported, ""))
+    }
+    /// The OS's number of file `file`, where the OS holds it open (`core::os`), and none for a
+    /// handler whose open files go with it. A `File` dropped unclosed, or a `Writer` a trap
+    /// abandons, can reach no handler: it closes the OS's file by this.
+    fn os_file(&self, file: int) -> Option<int> {
+        None
+    }
 }
 
 /// A handler a `Narrowed` can be made of: it is given the directory the narrowed one allows.

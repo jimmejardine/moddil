@@ -1,6 +1,8 @@
 [mod]
 name = "moddil.com/fs"
 edition = "2027"
+# `core::os`: closing the OS's file of a `File` dropped unclosed.
+capabilities = ["os"]
 
 [dependencies]
 collections = { path = "../collections" }

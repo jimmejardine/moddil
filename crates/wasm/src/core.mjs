@@ -552,6 +552,8 @@ function nodeDriver(fs, async) {
       link: fs.linkSync,
       utimes: fs.utimesSync,
       chmod: fs.chmodSync,
+      futimes: fs.futimesSync,
+      fchmod: fs.fchmodSync,
     };
   }
   const p =
@@ -580,6 +582,8 @@ function nodeDriver(fs, async) {
     link: p(fs.link),
     utimes: p(fs.utimes),
     chmod: p(fs.chmod),
+    futimes: p(fs.futimes),
+    fchmod: p(fs.fchmod),
   };
 }
 
@@ -1021,6 +1025,24 @@ function fsImports(ctx, opfs) {
       } else {
         if (a < 0n) return FS.OTHER;
         yield D.chmod(path, Number(a & 0o7777n));
+      }
+      return 0;
+    }),
+    moddil_host_fs_fset: fsOp(function* (what, id, ab) {
+      const v = new DataView(memory.buffer, ab >>> 0, 16);
+      const [a, b] = [v.getBigInt64(0, true), v.getBigInt64(8, true)];
+      if (!D.futimes || (what === 2 && win)) return FS.NO_FS;
+      const fd = file(id).fd;
+      const s = yield D.fstatAll(fd);
+      if (what === 0) {
+        const secs = (t, now) => Number(t === NO_TIME ? now : t) / 1e9;
+        yield D.futimes(fd, secs(b, s.atimeNs), secs(a, s.mtimeNs));
+      } else if (what === 1) {
+        const mode = Number(s.mode & 0o7777n);
+        yield D.fchmod(fd, a !== 0n ? mode & ~0o222 : mode | 0o200);
+      } else {
+        if (a < 0n) return FS.OTHER;
+        yield D.fchmod(fd, Number(a & 0o7777n));
       }
       return 0;
     }),

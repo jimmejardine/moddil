@@ -445,11 +445,47 @@ fn a_built_program_keeps_its_files_in_an_origin_private_file_system() {
 /// through writable streams), and OPFS's `move` for a rename.
 #[test]
 fn a_built_program_keeps_its_files_in_a_browsers_file_system() {
+    in_chrome("opfs-page", "opfs.html");
+}
+
+/// And in a dedicated worker of a page there, where a file open for writing is written through
+/// OPFS's synchronous access handles: the worker runs the program and gives the page its exit
+/// code.
+#[test]
+fn a_built_program_keeps_its_files_in_a_browsers_worker() {
+    in_chrome("opfs-worker", "worker.html");
+}
+
+/// Builds the program that works with files into a directory named `name`, and has a headless
+/// Chrome open `page` of it: the program exits with 0 there.
+fn in_chrome(name: &str, page: &str) {
     let Some(chrome) = chrome() else {
         eprintln!("skipped: no Chrome to run the page in");
         return;
     };
-    let dir = built_opfs("opfs-page");
+    let dir = built_opfs(name);
+    std::fs::write(
+        dir.join("worker.mjs"),
+        "import { run } from './opfs.mjs';\n\
+         const lines = [];\n\
+         const code = await run({ error: (s) => lines.push(s) });\n\
+         postMessage({ code, lines });\n",
+    )
+    .expect("written");
+    std::fs::write(
+        dir.join("worker.html"),
+        "<!doctype html>\n<meta charset=\"utf-8\">\n<pre id=\"out\"></pre>\n\
+         <script type=\"module\">\n\
+         const w = new Worker('./worker.mjs', { type: 'module' });\n\
+         const end = (code, text) => {\n\
+           document.getElementById('out').textContent = text;\n\
+           document.body.dataset.exit = String(code);\n\
+         };\n\
+         w.onmessage = (e) => end(e.data.code, e.data.lines.join('\\n'));\n\
+         w.onerror = (e) => end('error', e.message);\n\
+         </script>\n",
+    )
+    .expect("written");
     let (port, done) = serve(&dir);
     let profile = dir.join("chrome-profile");
     let _browser = Browser(
@@ -461,7 +497,7 @@ fn a_built_program_keeps_its_files_in_a_browsers_file_system() {
                 "--no-sandbox",
             ])
             .arg(format!("--user-data-dir={}", profile.display()))
-            .arg(format!("http://127.0.0.1:{port}/opfs.html"))
+            .arg(format!("http://127.0.0.1:{port}/{page}"))
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()

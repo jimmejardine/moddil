@@ -387,6 +387,22 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let r = self.rt_call(f, &[what, at, p, n, a, b]).expect("a number");
                 self.write(d, Val::Scalar(r))
             }
+            OsOp::FileSetTimesOpen | OsOp::FileSetReadOnlyOpen | OsOp::FileSetModeOpen => {
+                let what = self.b.ins().iconst(types::I64, file_what(op));
+                let file = self.value(&args[0])?;
+                let zero = self.b.ins().iconst(types::I64, 0);
+                let ptr = self.ptr();
+                let null = self.b.ins().iconst(ptr, 0);
+                let a = self.value(&args[1])?;
+                let b = match args.get(2) {
+                    Some(b) => self.value(b)?,
+                    None => zero,
+                };
+                let r = self
+                    .rt_call(f, &[what, file, null, zero, a, b])
+                    .expect("a number");
+                self.write(d, Val::Scalar(r))
+            }
             OsOp::FileSize | OsOp::FileRemove | OsOp::DirCreate | OsOp::FileRoot => {
                 let what = self.b.ins().iconst(types::I64, file_what(op));
                 let at = self.value(&args[0])?;
@@ -454,7 +470,12 @@ fn os_fn(op: OsOp) -> RtFn {
         OsOp::FileClose => RtFn::OsFileClose,
         OsOp::FileSeek | OsOp::FileSync | OsOp::FileSyncData => RtFn::OsFileCtl,
         OsOp::FileReadAt | OsOp::FileWriteAt | OsOp::FileStatOpen => RtFn::OsFileAt,
-        OsOp::FileSetTimes | OsOp::FileSetReadOnly | OsOp::FileSetMode => RtFn::OsFileSet,
+        OsOp::FileSetTimes
+        | OsOp::FileSetReadOnly
+        | OsOp::FileSetMode
+        | OsOp::FileSetTimesOpen
+        | OsOp::FileSetReadOnlyOpen
+        | OsOp::FileSetModeOpen => RtFn::OsFileSet,
         OsOp::FileSize | OsOp::FileRemove | OsOp::DirCreate | OsOp::FileRoot => RtFn::OsFilePath,
         OsOp::FileRename
         | OsOp::DirList
@@ -480,9 +501,9 @@ fn file_what(op: OsOp) -> i64 {
         | OsOp::FileStat
         | OsOp::FileStatOpen
         | OsOp::FileSetMode => 2,
-        OsOp::FileRoot | OsOp::LinkStat => 3,
-        OsOp::Symlink => 4,
-        OsOp::ReadLink => 5,
+        OsOp::FileRoot | OsOp::LinkStat | OsOp::FileSetTimesOpen => 3,
+        OsOp::Symlink | OsOp::FileSetReadOnlyOpen => 4,
+        OsOp::ReadLink | OsOp::FileSetModeOpen => 5,
         OsOp::HardLink => 6,
         _ => 0,
     }

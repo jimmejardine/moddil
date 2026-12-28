@@ -505,6 +505,19 @@ impl Machine<'_> {
                 }
                 Value::Int(r)
             }
+            OsOp::FileSetTimesOpen | OsOp::FileSetReadOnlyOpen | OsOp::FileSetModeOpen => {
+                let (file, a) = (int(&values[0]), int(&values[1]));
+                let r = match self.sched.os() {
+                    None => moddil_os::files::NO_FS,
+                    Some(os) => match (os.files().handle(file), op) {
+                        (None, _) => moddil_os::files::OTHER,
+                        (Some(h), OsOp::FileSetTimesOpen) => h.set_times(a, int(&values[2])),
+                        (Some(h), OsOp::FileSetReadOnlyOpen) => h.set_read_only(a != 0),
+                        (Some(h), _) => h.set_mode(a),
+                    },
+                };
+                Value::Int(r)
+            }
             OsOp::FileSetTimes | OsOp::FileSetReadOnly | OsOp::FileSetMode => {
                 let at = int(&values[0]);
                 let path = match self.stack.deref(&values[1]) {

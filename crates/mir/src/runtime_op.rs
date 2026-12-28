@@ -94,6 +94,9 @@ ops! {
         FileSetTimes = "file_set_times",
         FileSetReadOnly = "file_set_read_only",
         FileSetMode = "file_set_mode",
+        FileSetTimesOpen = "file_set_times_open",
+        FileSetReadOnlyOpen = "file_set_read_only_open",
+        FileSetModeOpen = "file_set_mode_open",
     }
 }
 

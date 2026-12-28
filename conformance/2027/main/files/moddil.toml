@@ -1,6 +1,8 @@
 [mod]
 name = "files"
 edition = "2027"
+# `core::os`: counting the files the OS holds open.
+capabilities = ["os"]
 
 [dependencies]
 moddil = { path = "../../../../mods/moddil" }

@@ -2,6 +2,7 @@
 // narrowed to a directory and to reading.
 
 use fs::{File, Fs, FsError, FsErrorKind, Kind, MemFs, Mode, Narrowed, SeekFrom, Writer, join, parts};
+use time::Timestamp;
 
 /// Writes `text` at `path` of `m`, through its `Fs` methods.
 fn put(m: &MemFs, path: &str, text: &str) with suspend, fail(FsError) {
@@ -140,11 +141,10 @@ test "what is at a path is a file or a directory" {
         assert(kind_of(try {
             fs::metadata("none")?;
         }) == Some(FsErrorKind::NotFound));
-        // It keeps no second names, times or permissions.
-        assert(kind_of(try { fs::hard_link("d/f", "d/g")? }) == Some(FsErrorKind::Unsupported));
-        assert(kind_of(try { fs::set_read_only("d/f", true)? }) == Some(FsErrorKind::Unsupported));
+        // It keeps no Unix mode, and nothing of a directory's.
         assert(kind_of(try { fs::set_mode("d/f", 0o600)? }) == Some(FsErrorKind::Unsupported));
-        assert(kind_of(try { fs::set_times("d/f", None, None)? }) == Some(FsErrorKind::Unsupported));
+        assert(kind_of(try { fs::set_read_only("d", true)? }) == Some(FsErrorKind::Unsupported));
+        assert(kind_of(try { fs::hard_link("d", "e")? }) == Some(FsErrorKind::Unsupported));
         assert(kind_of(try {
             fs::read_link("d/f")?;
         }) == Some(FsErrorKind::Other));
@@ -335,5 +335,81 @@ test "narrowed, no link leads out" {
         // The link itself is within, and can be read and removed.
         assert(fs::read_link("data/out")?.as_str() == "../secret");
         fs::remove("data/out")?;
+    }
+}
+
+test "a file is there while it has a name or is open" {
+    let mem = MemFs::new();
+    with Fs = mem {
+        fs::write("a", "one".as_bytes())?;
+        fs::hard_link("a", "b")?;
+        assert(kind_of(try { fs::hard_link("a", "b")? }) == Some(FsErrorKind::Exists));
+        assert(kind_of(try { fs::hard_link("none", "c")? }) == Some(FsErrorKind::NotFound));
+        // What one name is given, the other has; written anew, both are.
+        let mut w = Writer::append("b")?;
+        errdefer {
+            w.abort();
+        }
+        w.write_all("+two".as_bytes())?;
+        w.close()?;
+        assert(fs::read_to_string("a")?.as_str() == "one+two");
+        fs::write("a", "anew".as_bytes())?;
+        assert(fs::read_to_string("b")?.as_str() == "anew");
+        fs::remove("a")?;
+        assert(!fs::exists("a")? && fs::read_to_string("b")?.as_str() == "anew");
+        // Open, it outlives its last name, and a new file at the path is another.
+        let mut f = File::open("b")?;
+        fs::remove("b")?;
+        fs::write("b", "other".as_bytes())?;
+        assert(f.metadata()?.size == 4);
+        let all = f.read_to_end()?;
+        f.close()?;
+        assert(all.len() == 4 && all[0] == 97);
+        // Renamed over, a file loses that name.
+        fs::write("c", "c".as_bytes())?;
+        fs::rename("c", "b")?;
+        assert(fs::read_to_string("b")?.as_str() == "c" && !fs::exists("c")?);
+    }
+}
+
+test "a file's times are those it was given, and it can be read-only" {
+    let mem = MemFs::new();
+    with Fs = mem {
+        fs::write("f", "x".as_bytes())?;
+        assert(fs::metadata("f")?.modified.is_none());
+        let then = Timestamp::from_unix_nanos(1_600_000_000_000_000_000);
+        let later = Timestamp::from_unix_nanos(1_700_000_000_000_000_000);
+        fs::set_times("f", Some(then), None)?;
+        let m = fs::metadata("f")?;
+        assert(m.modified == Some(then) && m.accessed.is_none());
+        // Of an open file, one given and the other left.
+        let f = File::open("f")?;
+        f.set_times(None, Some(later))?;
+        let m = f.metadata()?;
+        assert(m.modified == Some(then) && m.accessed == Some(later));
+        f.set_read_only(true)?;
+        assert(kind_of(try { f.set_mode(0o600)? }) == Some(FsErrorKind::Unsupported));
+        f.close()?;
+        assert(fs::metadata("f")?.read_only);
+        // Read-only, it is read and not written.
+        assert(fs::read_to_string("f")?.as_str() == "x");
+        assert(kind_of(try { fs::write("f", "y".as_bytes())? }) == Some(FsErrorKind::Denied));
+        fs::set_read_only("f", false)?;
+        fs::write("f", "y".as_bytes())?;
+        assert(kind_of(try { fs::set_times("none", Some(then), None)? }) == Some(FsErrorKind::NotFound));
+    }
+}
+
+test "a narrowed handler that only reads sets nothing of an open file" {
+    let mem = MemFs::new();
+    mem.create_dir("data")?;
+    put(&mem, "data/in", "i")?;
+    let ro = Narrowed::new(mem, "data", true);
+    with Fs = ro {
+        let f = File::open("data/in")?;
+        assert(kind_of(try { f.set_read_only(true)? }) == Some(FsErrorKind::ReadOnly));
+        assert(kind_of(try { f.set_times(None, None)? }) == Some(FsErrorKind::ReadOnly));
+        assert(f.metadata()?.is_file());
+        f.close()?;
     }
 }

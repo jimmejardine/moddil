@@ -92,12 +92,24 @@ accessed)` sets the times what is at `path` was modified and accessed, each in n
 1970, or `NO_TIME` for one left as it is. `file_set_read_only(at, path, read_only)` makes it
 read-only (1) or not (0): on Unix its write bits, all cleared or its owner's set; on Windows the
 read-only attribute, of a file. `file_set_mode(at, path, mode)` sets its Unix mode bits, and is
-`NO_FS` where there are none (Windows). Each follows a symbolic link at the path. `moddil/fs`
-gives them as `File::metadata` and `Writer::metadata` (which first writes what it has gathered),
-`hard_link`, `set_times`, `set_read_only` and `set_mode`; a handler that has none of one says
-`Unsupported`, as `MemFs` does of all but an open file's metadata. As WASM under Node a file's two
-times are set at once, so one left as it is is set to what it was, to the microsecond; in a
+`NO_FS` where there are none (Windows). Each follows a symbolic link at the path.
+`file_set_times_open(file, modified, accessed)`, `file_set_read_only_open(file, read_only)` and
+`file_set_mode_open(file, mode)` set the same of a file open, whatever its path is now; on
+Windows the times of one opened for reading are not set so (`DENIED`: its handle has no right
+to). `moddil/fs` gives them as `File::metadata` and `Writer::metadata` (which first writes what
+it has gathered), `hard_link`, `set_times`, `set_read_only` and `set_mode`, the last three of a
+`File` and a `Writer` too; a handler that has none of one says `Unsupported`. Its `MemFs` has no
+clock: a file's times are those it was given, and none before; a file there has second names
+and can be read-only (opening it to write is `Denied`), is there while it has a name or is
+open, and keeps no mode, and a directory nothing (`Unsupported`). As WASM under Node a file's
+two times are set at once, so one left as it is is set to what it was, to the microsecond; in a
 browser (OPFS) there are no second names and nothing of these to set (`NO_FS`).
+
+**os.file.7** A file the OS holds open is closed by `file_close`, and not when the number that
+names it is forgotten: `moddil/fs` closes a `File` that is dropped unclosed, and a `Writer` a
+trap abandons (**lin.abandon.1**), whose gathered bytes are lost, where its handler says the OS
+holds the file (`Fs::os_file`, as `FsRoot`'s does, and a `Narrowed` one of it). A handler that
+keeps its open files itself, as `MemFs`, lets them go with it.
 
 **os.file.5** A file function gives way while the OS does it: under the parallel runtime the
 task gives up its turn, and other tasks run, until the OS is done. A read, a write (at an offset
@@ -134,7 +146,8 @@ where the browser cannot move one. Without JSPI a browser has no file system (`N
 **os.file.root.1** A path is resolved **at a root**: `AMBIENT` (0), as the OS resolves it (a
 relative one from the working directory), or a number `file_root(at, dir)` gives, which names the
 directory `dir` resolved at `at`. Nothing is opened when it is named, so the directory need not
-exist yet. At a root, a path is the directory's own path (by its parts, as `moddil/fs`'s `parts`
+exist yet; a directory named again has the number it had, and a root stays named until the run
+ends, one record a distinct directory. At a root, a path is the directory's own path (by its parts, as `moddil/fs`'s `parts`
 makes them) and then parts below it; one that is not, or that has a `..` part, is `OUTSIDE`, and
 so is a root named at another one outside that one's directory. The directory itself is resolved
 as it was named; each part below it is opened from it so that the OS keeps the path beneath it:

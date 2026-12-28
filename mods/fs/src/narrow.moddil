@@ -2,7 +2,7 @@
 //! only paths in one directory, and, if read-only, no writes. Code given a narrowed `Fs` cannot
 //! reach past it. A path is checked as text: one with a `..` part is refused. The handler
 //! narrowed is given the directory (`Beneath`), so one the OS confines there, as `FsRoot`'s is,
-//! follows no symbolic link out of it either (`os.file.root.1`); `MemFs` has no links.
+//! follows no symbolic link out of it either (`os.file.root.1`), and nor does `MemFs`.
 
 use mod::path::{climbs, parts, within};
 use time::Timestamp;
@@ -34,6 +34,13 @@ impl<F: Fs + Beneath> Narrowed<F> {
 }
 
 impl<F> Narrowed<F> {
+    /// Fails unless writes are allowed.
+    fn writes(&self) with fail(FsError) {
+        if self.read_only {
+            fail(FsError::new(FsErrorKind::ReadOnly, ""));
+        }
+    }
+
     /// Fails unless `path` is within the directory, and, for a write, writes are allowed.
     fn allow(&self, path: &str, writes: bool) with fail(FsError) {
         let p = parts(path);
@@ -145,6 +152,26 @@ impl<F: Fs> Fs for Narrowed<F> {
     fn set_mode(&self, path: &str, mode: int) with suspend, fail(FsError) {
         self.allow(path, true)?;
         self.inner.set_mode(path, mode)?;
+    }
+
+    // An open file's are writes too, though it be open for reading.
+    fn set_times_open(&self, file: int, modified: Option<Timestamp>, accessed: Option<Timestamp>) with suspend, fail(FsError) {
+        self.writes()?;
+        self.inner.set_times_open(file, modified, accessed)?;
+    }
+
+    fn set_read_only_open(&self, file: int, read_only: bool) with suspend, fail(FsError) {
+        self.writes()?;
+        self.inner.set_read_only_open(file, read_only)?;
+    }
+
+    fn set_mode_open(&self, file: int, mode: int) with suspend, fail(FsError) {
+        self.writes()?;
+        self.inner.set_mode_open(file, mode)?;
+    }
+
+    fn os_file(&self, file: int) -> Option<int> {
+        self.inner.os_file(file)
     }
 }
 

@@ -1,5 +1,6 @@
-// covers: os.file.1, os.file.2, os.file.3, os.file.4, os.file.5, os.file.6, os.file.root.1, os.file.web.1
+// covers: os.file.1, os.file.2, os.file.3, os.file.4, os.file.5, os.file.6, os.file.7, os.file.root.1, os.file.web.1
 
+use core::os;
 use moddil::fs;
 use moddil::fs::{File, Fs, FsError, FsErrorKind, Kind, SeekFrom, Writer};
 use moddil::root::FsRoot;
@@ -48,7 +49,7 @@ fn exercise() -> bool with fs: Fs, suspend, fail(FsError) {
     ok = ok && failed_with(try { File::open("out/missing")?.close()? }, FsErrorKind::NotFound);
     ok = ok && failed_with(try { Writer::create_new("out/big.bin")?.close()? }, FsErrorKind::Exists);
     ok = ok && failed_with(try { fs::remove("out/sub")? }, FsErrorKind::Other);
-    ok = ok && at_offsets()? && described()? && attributes()?;
+    ok = ok && at_offsets()? && described()? && attributes()? && unclosed()?;
     fs::remove("out/sub/b.txt")?;
     fs::remove("out/sub")?;
     fs::remove("out/big.bin")?;
@@ -135,6 +136,23 @@ fn attributes() -> bool with fs: Fs, suspend, fail(FsError) {
     ok = ok && fs::metadata("out/big.bin")?.read_only;
     fs::set_read_only("out/big.bin", false)?;
     ok = ok && !fs::metadata("out/big.bin")?.read_only;
+    // Of an open file: its times, one given and one left, and read-only though it is written.
+    let later = Timestamp::from_unix_nanos(1_700_000_000_000_000_000);
+    let mut w = Writer::append("out/big.bin")?;
+    errdefer {
+        w.abort();
+    }
+    w.set_times(None, Some(later))?;
+    w.set_read_only(true)?;
+    let m = w.metadata()?;
+    ok = ok && nanos(&m.accessed) == later.unix_nanos() && close(nanos(&m.modified), then.unix_nanos()) && m.read_only;
+    match try { w.set_mode(0o600)? } {
+        Ok(())                                       => ok = ok && w.metadata()?.mode == Some(0o600),
+        Err(e) if e.kind == FsErrorKind::Unsupported => {}
+        Err(e)                                       => fail(e),
+    }
+    w.close()?;
+    fs::set_read_only("out/big.bin", false)?;
     // Mode bits, where the OS has them.
     match try { fs::set_mode("out/big.bin", 0o640)? } {
         Ok(())                                       => ok = ok && fs::metadata("out/big.bin")?.mode == Some(0o640),
@@ -149,6 +167,57 @@ fn attributes() -> bool with fs: Fs, suspend, fail(FsError) {
 fn close(a: int, b: int) -> bool {
     let d = if a > b { a - b } else { b - a };
     d < 1_000_000
+}
+
+/// How many files the OS holds open for the run.
+fn open_files() -> int {
+    let mut buf: [u8; 56] = [0; 56];
+    let (mut n, mut i) = (0, 0);
+    while i < 64 {
+        if os::file_stat_open(i, &mut buf) == 0 {
+            n += 1;
+        }
+        i += 1;
+    }
+    n
+}
+
+/// A `File` dropped unclosed, and a `Writer` a trap abandons, are closed (`os.file.7`).
+fn unclosed() -> bool with fs: Fs, suspend, fail(FsError) {
+    let before = open_files();
+    let mut ok = true;
+    {
+        let f = File::open("out/big.bin")?;
+        ok = open_files() == before + 1;
+    }
+    ok = ok && open_files() == before;
+    let r = try {
+        scope(|s| {
+            s.spawn(|| trapped(0));
+            0
+        }, isolate: true)?
+    };
+    ok = ok && r.is_err() && open_files() == before && fs::size("out/abandoned.txt")? == 0;
+    fs::remove("out/abandoned.txt")?;
+    ok
+}
+
+/// Traps while it holds a writer with bytes gathered: dividing by `d`, zero.
+fn trapped(d: int) -> int with fs: Fs, suspend {
+    let r = try {
+        let mut w = Writer::create("out/abandoned.txt")?;
+        errdefer {
+            w.abort();
+        }
+        w.write_all("lost".as_bytes())?;
+        let x = 10 / d;
+        w.close()?;
+        x
+    };
+    match r {
+        Ok(x)  => x,
+        Err(_) => 0,
+    }
 }
 
 /// A time's nanoseconds since 1970, or -1 for none.

@@ -268,6 +268,8 @@ mod host {
         /// Sets what is at a path's times (`what` 0), whether it is read-only (1) or its mode
         /// (2), from the two numbers at `ab`, each 8 bytes.
         fn moddil_host_fs_set(what: u32, at: f64, p: *const u8, n: u32, ab: *const i64) -> f64;
+        /// As `moddil_host_fs_set`, of the open file `id`.
+        fn moddil_host_fs_fset(what: u32, id: u32, ab: *const i64) -> f64;
         fn moddil_host_os_watch(id: u32);
         fn moddil_host_os_watch_signals();
         fn moddil_host_os_waiting() -> u32;
@@ -514,6 +516,11 @@ mod host {
                     to.len() as u32,
                 ) as i64
             }
+        }
+
+        pub(crate) fn file_set_open(&self, what: u32, id: i64, ab: [i64; 2]) -> i64 {
+            // SAFETY: `ab` is two numbers.
+            unsafe { moddil_host_fs_fset(what, id as u32, ab.as_ptr()) as i64 }
         }
 
         fn file_set(&self, what: u32, at: i64, path: &str, ab: [i64; 2]) -> i64 {

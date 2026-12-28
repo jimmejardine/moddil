@@ -13,6 +13,9 @@
 //! w.close()?;
 //! ```
 
+use core::os;
+use time::Timestamp;
+
 use mod::{Fs, FsError, Metadata, Mode, SeekFrom};
 
 /// How many bytes a `Writer` gathers before it writes them, unless told otherwise.
@@ -22,13 +25,25 @@ const BUFFER: int = 65536;
 pub struct File {
     id: int,
     path: String,
+    /// The OS's file to close if this is dropped unclosed (`Fs::os_file`); none once it is
+    /// closed.
+    os: Option<int>,
+}
+
+// Dropped unclosed, it is closed where the OS holds it open.
+impl Drop for File {
+    fn drop(self) {
+        if let Some(file) = self.os {
+            os::file_close(file);
+        }
+    }
 }
 
 impl File {
     /// The file at `path`, open for reading.
     pub fn open(path: &str) -> File with fs: Fs, suspend, fail(FsError) {
         let id = fs.open(path, Mode::Read)?;
-        File { id, path: path.to_string() }
+        File { id, path: path.to_string(), os: fs.os_file(id) }
     }
 
     /// Reads into `out`: how many bytes, 0 at the end.
@@ -86,10 +101,36 @@ impl File {
         all
     }
 
+    /// Sets the times it was modified and accessed; `None` leaves one as it is. On Windows a
+    /// file open for reading refuses (`Denied`): `fs::set_times` sets it by its path.
+    pub fn set_times(&self, modified: Option<Timestamp>, accessed: Option<Timestamp>) with fs: Fs, suspend, fail(FsError) {
+        try { fs.set_times_open(self.id, modified, accessed)? } catch {
+            e => fail(e.at(&self.path)),
+        }
+    }
+
+    /// Makes it read-only, or not: what it is open for, it stays open for.
+    pub fn set_read_only(&self, read_only: bool) with fs: Fs, suspend, fail(FsError) {
+        try { fs.set_read_only_open(self.id, read_only)? } catch {
+            e => fail(e.at(&self.path)),
+        }
+    }
+
+    /// Sets its Unix mode bits. Windows has none (`Unsupported`).
+    pub fn set_mode(&self, mode: int) with fs: Fs, suspend, fail(FsError)
+        requires mode >= 0 && mode <= 0o7777
+    {
+        try { fs.set_mode_open(self.id, mode)? } catch {
+            e => fail(e.at(&self.path)),
+        }
+    }
+
     /// Closes it.
     pub fn close(self) with fs: Fs, suspend, fail(FsError) {
-        try { fs.close(self.id)? } catch {
-            e => fail(e.at(&self.path)),
+        let mut f = self;
+        f.os = None;
+        try { fs.close(f.id)? } catch {
+            e => fail(e.at(&f.path)),
         }
     }
 }
@@ -101,12 +142,14 @@ pub linear struct Writer {
     path: String,
     buf: Vec<u8>,
     limit: int,
+    /// The OS's file to close if a trap abandons this (`Fs::os_file`).
+    os: Option<int>,
 }
 
 impl Writer {
     fn opened(path: &str, mode: Mode) -> Writer with fs: Fs, suspend, fail(FsError) {
         let id = fs.open(path, mode)?;
-        Writer { id, path: path.to_string(), buf: Vec::new(), limit: BUFFER }
+        Writer { id, path: path.to_string(), buf: Vec::new(), limit: BUFFER, os: fs.os_file(id) }
     }
 
     /// The file at `path`, created or emptied.
@@ -189,6 +232,31 @@ impl Writer {
         }
     }
 
+    /// Writes what it has gathered, and sets the times the file was modified and accessed;
+    /// `None` leaves one as it is. What it writes after sets the time modified again.
+    pub fn set_times(&mut self, modified: Option<Timestamp>, accessed: Option<Timestamp>) with fs: Fs, suspend, fail(FsError) {
+        self.flush()?;
+        try { fs.set_times_open(self.id, modified, accessed)? } catch {
+            e => fail(e.at(&self.path)),
+        }
+    }
+
+    /// Makes the file read-only, or not: this writer still writes to it.
+    pub fn set_read_only(&mut self, read_only: bool) with fs: Fs, suspend, fail(FsError) {
+        try { fs.set_read_only_open(self.id, read_only)? } catch {
+            e => fail(e.at(&self.path)),
+        }
+    }
+
+    /// Sets the file's Unix mode bits. Windows has none (`Unsupported`).
+    pub fn set_mode(&mut self, mode: int) with fs: Fs, suspend, fail(FsError)
+        requires mode >= 0 && mode <= 0o7777
+    {
+        try { fs.set_mode_open(self.id, mode)? } catch {
+            e => fail(e.at(&self.path)),
+        }
+    }
+
     /// Writes what it has gathered, and has the file's data and metadata reach the device, which
     /// closing leaves to the OS.
     pub fn sync(&mut self) with fs: Fs, suspend, fail(FsError) {
@@ -209,7 +277,7 @@ impl Writer {
     /// Writes what it has gathered, and closes it: a write that fails, fails here at the latest.
     /// The file is closed even then.
     pub fn close(self) with fs: Fs, suspend, fail(FsError) {
-        let Writer { id, path, buf, limit } = self;
+        let Writer { id, path, buf, limit, os } = self;
         if buf.len() > 0 {
             if let Err(e) = try { fs.write(id, buf.as_slice())? } {
                 discard(try { fs.close(id)? }, "the write's error is the one to give");
@@ -224,15 +292,18 @@ impl Writer {
     /// Closes it, dropping what it gathered and did not write yet. It cannot fail: what closing
     /// would fail with is lost with those bytes.
     pub fn abort(self) with fs: Fs, suspend {
-        let Writer { id, path, buf, limit } = self;
+        let Writer { id, path, buf, limit, os } = self;
         discard(try { fs.close(id)? }, "what was not written is dropped anyway");
     }
 }
 
-// A writer a trap abandons (`lin.abandon.1`) drops what it gathered; its file stays open in its
-// handler, which cannot be reached here, until the run ends.
+// A writer a trap abandons (`lin.abandon.1`) drops what it gathered, and its file is closed
+// where the OS holds it open (`Fs::os_file`): no handler can be reached here.
 impl Abandon for Writer {
     fn abandon(self) {
-        let Writer { id, path, buf, limit } = self;
+        let Writer { id, path, buf, limit, os } = self;
+        if let Some(file) = os {
+            os::file_close(file);
+        }
     }
 }

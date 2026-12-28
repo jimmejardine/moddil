@@ -260,3 +260,15 @@ pub fn file_set_read_only(at: int, path: &str, read_only: int) -> int;
 // browser).
 #[intrinsic]
 pub fn file_set_mode(at: int, path: &str, mode: int) -> int;
+
+/// As `file_set_times`, of the open file `file`. On Windows one opened for reading is `DENIED`.
+#[intrinsic]
+pub fn file_set_times_open(file: int, modified: int, accessed: int) -> int;
+
+/// As `file_set_read_only`, of the open file `file`.
+#[intrinsic]
+pub fn file_set_read_only_open(file: int, read_only: int) -> int;
+
+/// As `file_set_mode`, of the open file `file`.
+#[intrinsic]
+pub fn file_set_mode_open(file: int, mode: int) -> int;

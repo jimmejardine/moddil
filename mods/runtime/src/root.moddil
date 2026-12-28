@@ -287,6 +287,22 @@ impl Fs for FsRoot {
         checked(os::file_set_mode(self.at, path, mode), path)?;
     }
 
+    fn set_times_open(&self, file: int, modified: Option<time::Timestamp>, accessed: Option<time::Timestamp>) with suspend, fail(FsError) {
+        checked(os::file_set_times_open(file, time_or_none(modified), time_or_none(accessed)), "")?;
+    }
+
+    fn set_read_only_open(&self, file: int, read_only: bool) with suspend, fail(FsError) {
+        checked(os::file_set_read_only_open(file, if read_only { 1 } else { 0 }), "")?;
+    }
+
+    fn set_mode_open(&self, file: int, mode: int) with suspend, fail(FsError) {
+        checked(os::file_set_mode_open(file, mode), "")?;
+    }
+
+    fn os_file(&self, file: int) -> Option<int> {
+        Some(file)
+    }
+
     fn symlink(&self, target: &str, path: &str) with suspend, fail(FsError) {
         checked(os::symlink(self.at, target, path), path)?;
     }
