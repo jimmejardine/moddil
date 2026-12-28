@@ -191,3 +191,229 @@ test "a renamed variant" {
     };
     assert(r.is_err());
 }
+
+test "a list round trips" {
+    let v: Vec<int> = json::decode(" [1, 2 ,3] ")?;
+    assert(v.len() == 3 && v[2] == 3);
+    let text = json::encode(&v);
+    let written: &str = &text;
+    assert(written == "[1,2,3]");
+    let none: Vec<String> = json::decode("[]")?;
+    assert(none.is_empty());
+    let text = json::encode(&none);
+    let written: &str = &text;
+    assert(written == "[]");
+    let r = try {
+        let v: Vec<int> = json::decode(r#"{"a": 1}"#)?;
+        v
+    };
+    assert(r.is_err());
+}
+
+test "a name in each style" {
+    assert(serde::cased("camelCase", "first_seen_at").as_str() == "firstSeenAt");
+    assert(serde::cased("PascalCase", "first_seen_at").as_str() == "FirstSeenAt");
+    assert(serde::cased("snake_case", "FirstSeenAt").as_str() == "first_seen_at");
+    assert(serde::cased("SCREAMING_SNAKE_CASE", "firstSeen").as_str() == "FIRST_SEEN");
+    assert(serde::cased("kebab-case", "NewMoon").as_str() == "new-moon");
+    assert(serde::cased("lowercase", "NewMoon").as_str() == "newmoon");
+    assert(serde::cased("UPPERCASE", "new_moon").as_str() == "NEWMOON");
+    assert(serde::cased("", "New_moon").as_str() == "New_moon");
+    assert(serde::cased("camelCase", "id2").as_str() == "id2");
+    assert(serde::is_case("kebab-case") && !serde::is_case("camelcase"));
+}
+
+/// Every field's name in one style, but the one that names its own
+/// (`comptime.derive.reads.2`).
+#[derive(Serialize, Deserialize, PartialEq, Debug)]
+#[serde(rename_all = "camelCase")]
+struct Sighting {
+    first_seen: int,
+    #[serde(rename = "by")]
+    seen_by: String,
+    #[serde(omit_none)]
+    last_seen_at: Option<int>,
+    crater: String,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Debug)]
+#[serde(rename_all = "kebab-case")]
+enum Moon {
+    NewMoon,
+    FirstQuarter,
+    #[serde(rename = "FULL")]
+    FullMoon,
+}
+
+test "`rename_all` round trips a struct's fields" {
+    let s = Sighting { first_seen: 3, seen_by: "Ada".to_string(), last_seen_at: Some(9), crater: "Tycho".to_string() };
+    let text = json::encode(&s);
+    let written: &str = &text;
+    assert(written == r#"{"firstSeen":3,"by":"Ada","lastSeenAt":9,"crater":"Tycho"}"#);
+    let back: Sighting = json::decode(written)?;
+    assert(back == s);
+    let r = try {
+        let s: Sighting = json::decode(r#"{"first_seen":3,"by":"Ada","crater":"Tycho"}"#)?;
+        s
+    };
+    match r {
+        Ok(_)  => assert(false),
+        Err(e) => assert(e.reason().contains("firstSeen")),
+    }
+}
+
+test "`rename_all` round trips an enum's variants" {
+    let text = json::encode(&Moon::FirstQuarter);
+    let written: &str = &text;
+    assert(written == r#""first-quarter""#);
+    let m: Moon = json::decode(written)?;
+    assert(m == Moon::FirstQuarter);
+    let text = json::encode(&Moon::FullMoon);
+    let written: &str = &text;
+    assert(written == r#""FULL""#);
+    let m: Moon = json::decode(written)?;
+    assert(m == Moon::FullMoon);
+    let m: Moon = json::decode(r#""new-moon""#)?;
+    assert(m == Moon::NewMoon);
+    let r = try {
+        let m: Moon = json::decode(r#""NewMoon""#)?;
+        m
+    };
+    assert(r.is_err());
+}
+
+/// An enum whose variants have fields, written as an object its `tag` member names the variant
+/// of.
+#[derive(Serialize, Deserialize, PartialEq, Debug)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Event {
+    Opened,
+    Moved { x: int, #[serde(rename = "why")]
+    reason: String },
+    #[serde(rename = "closed!")]
+    Closed { #[serde(omit_none)]
+    code: Option<int>, #[serde(omit_empty)]
+    notes: Vec<String>, #[default]
+    late: bool, name: Short },
+    LostFocus { #[serde(skip)]
+    seen: int, at: int },
+}
+
+test "an enum with a `tag` round trips, its variants' fields as members" {
+    let e = Event::Moved { x: 4, reason: "wind".to_string() };
+    let text = json::encode(&e);
+    let written: &str = &text;
+    assert(written == r#"{"type":"moved","x":4,"why":"wind"}"#);
+    let back: Event = json::decode(written)?;
+    assert(back == e);
+
+    let text = json::encode(&Event::Opened);
+    let written: &str = &text;
+    assert(written == r#"{"type":"opened"}"#);
+    let back: Event = json::decode(written)?;
+    assert(back == Event::Opened);
+
+    let e = Event::Closed { code: None, notes: Vec::new(), late: true, name: Short::new("abc".to_string())? };
+    let text = json::encode(&e);
+    let written: &str = &text;
+    assert(written == r#"{"type":"closed!","late":true,"name":"abc"}"#);
+    let back: Event = json::decode(written)?;
+    assert(back == e);
+    // A member in any place, and the ones a variant's fields may lack.
+    let back: Event = json::decode(r#"{"name":"ab","notes":["a","b"],"type":"closed!","code":7}"#)?;
+    let notes: Vec<String> = ["a".to_string(), "b".to_string()];
+    assert(back == Event::Closed { code: Some(7), notes, late: false, name: Short::new("ab".to_string())? });
+
+    let e = Event::LostFocus { seen: 5, at: 2 };
+    let text = json::encode(&e);
+    let written: &str = &text;
+    assert(written == r#"{"type":"lost_focus","at":2}"#);
+    let back: Event = json::decode(written)?;
+    assert(back == Event::LostFocus { seen: 0, at: 2 });
+}
+
+test "an object that is no variant of an enum with a `tag` is refused" {
+    let r = try {
+        let e: Event = json::decode(r#"{"type":"Opened"}"#)?;
+        e
+    };
+    match r {
+        Ok(_)  => assert(false),
+        Err(e) => assert(e.reason().contains("Opened")),
+    }
+    // No tag, a variant's member missing, a refinement broken, and no object.
+    let r = try {
+        let e: Event = json::decode(r#"{"x":4,"why":"wind"}"#)?;
+        e
+    };
+    match r {
+        Ok(_)  => assert(false),
+        Err(e) => assert(e.reason().contains("type")),
+    }
+    let r = try {
+        let e: Event = json::decode(r#"{"type":"moved","x":4}"#)?;
+        e
+    };
+    match r {
+        Ok(_)  => assert(false),
+        Err(e) => assert(e.reason().contains("why")),
+    }
+    let r = try {
+        let e: Event = json::decode(r#"{"type":"closed!","name":"abcd"}"#)?;
+        e
+    };
+    match r {
+        Ok(_)  => assert(false),
+        Err(e) => assert(e.reason().contains("name")),
+    }
+    let r = try {
+        let e: Event = json::decode(r#""opened""#)?;
+        e
+    };
+    assert(r.is_err());
+}
+
+/// Members left out when they are empty, and a field that is never written.
+#[derive(Serialize, Deserialize, PartialEq, Debug)]
+struct Note {
+    id: int,
+    #[serde(omit_empty)]
+    title: String,
+    #[serde(omit_empty, rename = "labels")]
+    tags: Vec<String>,
+    #[serde(skip)]
+    cached: int,
+    #[serde(skip)]
+    scratch: Vec<int>,
+    body: String,
+}
+
+test "`omit_empty` leaves out empty text and an empty list, and round trips" {
+    let n = Note { id: 1, title: String::new(), tags: Vec::new(), cached: 0, scratch: Vec::new(), body: String::new() };
+    let text = json::encode(&n);
+    let written: &str = &text;
+    assert(written == r#"{"id":1,"body":""}"#);
+    let back: Note = json::decode(written)?;
+    assert(back == n);
+
+    let tags: Vec<String> = ["a".to_string()];
+    let n = Note { id: 2, title: "t".to_string(), tags, cached: 0, scratch: Vec::new(), body: "b".to_string() };
+    let text = json::encode(&n);
+    let written: &str = &text;
+    assert(written == r#"{"id":2,"title":"t","labels":["a"],"body":"b"}"#);
+    let back: Note = json::decode(written)?;
+    assert(back == n);
+}
+
+test "`skip` neither writes a field nor reads it" {
+    let scratch: Vec<int> = [1, 2];
+    let n = Note { id: 3, title: String::new(), tags: Vec::new(), cached: 41, scratch, body: "b".to_string() };
+    let text = json::encode(&n);
+    let written: &str = &text;
+    assert(written == r#"{"id":3,"body":"b"}"#);
+    let back: Note = json::decode(written)?;
+    assert(back.cached == 0 && back.scratch.is_empty() && back.id == 3);
+    // A member of its name is not read.
+    let back: Note = json::decode(r#"{"id":3,"body":"b","cached":9,"scratch":"no list"}"#)?;
+    assert(back.cached == 0 && back.scratch.is_empty());
+}

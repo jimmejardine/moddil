@@ -3,7 +3,8 @@
 //! `Serialize` and `Deserialize` are derived by derive functions written here, in Moddil
 //! (`comptime.md`: Generation): each is a template, an impl for the type `t`, whose
 //! `inline for f in fields(t)` is written once for each of the struct's fields, and for an enum
-//! of unit variants `inline for v in variants(t)` once for each variant. Decoding is
+//! `inline for v in variants(t)` once for each variant. The attribute `#[serde(…)]` on a type,
+//! a field or a variant says how it is written (`comptime.derive.reads.1`). Decoding is
 //! validation: a refined field's value is made with its refinement's `new`, and a value that
 //! breaks the refinement is a `DecodeError`, like any other bad input.
 
@@ -17,33 +18,90 @@ pub trait Serialize {
 }
 
 /// `Serialize`'s derive: a struct as an object of its fields, by name, in declared order; an
-/// enum of unit variants as its variant's name. `#[serde(rename = "key")]` on a field or a
-/// variant gives the name written instead, and `#[serde(omit_none)]` on an `Option` field
-/// leaves its member out when it is `None`.
-#[reads(serde(rename, omit_none))]
+/// enum of unit variants as its variant's name. What `#[serde(…)]` changes:
+///
+/// - `rename = "key"` on a field or a variant gives the name written instead, and
+///   `rename_all = "camelCase"` on a struct or an enum the style its fields' or its variants'
+///   names are written in ([`cased`] has the styles);
+/// - `tag = "type"` on an enum writes it as an object: the member `type` is the variant's name,
+///   and the variant's named fields are the other members, so a variant may have fields;
+/// - `omit_none` on an `Option` field leaves its member out when it is `None`, and
+///   `omit_empty` on a field with an `is_empty()`, text or a collection, when it is empty;
+/// - `skip` on a field leaves it out always.
+#[reads(serde(rename, rename_all, tag, omit_none, omit_empty, skip))]
 pub const fn serialize(t: type) -> Impl<Serialize> {
     impl Serialize for t {
         fn serialize(&self, out: &mut Encoder) {
+            if const t.has_attr("rename_all") && t.attr("rename_all") != "camelCase" && t.attr("rename_all") != "PascalCase" && t.attr("rename_all") != "snake_case" && t.attr("rename_all") != "SCREAMING_SNAKE_CASE" && t.attr("rename_all") != "kebab-case" && t.attr("rename_all") != "lowercase" && t.attr("rename_all") != "UPPERCASE" {
+                t.error("`rename_all` is `camelCase`, `PascalCase`, `snake_case`, `SCREAMING_SNAKE_CASE`, `kebab-case`, `lowercase` or `UPPERCASE`");
+            }
             if const t.is_enum() {
-                inline for v in variants(t) {
-                    if v.is(self) {
-                        out.text(v.attr_or("rename", v.name));
+                if const t.has_attr("tag") {
+                    out.begin_object();
+                    inline for v in variants(t) {
+                        if v.is(self) {
+                            out.key(t.attr("tag"));
+                            out.text(v.attr_or("rename", const { cased(t.attr_or("rename_all", ""), v.name) }.as_str()));
+                            if const v.is_positional() {
+                                v.error("a variant of an enum with a `tag` has named fields, or none");
+                            } else {
+                                inline for f in fields(v) {
+                                    if const f.has_attr("skip") {} else if const f.has_attr("omit_none") {
+                                        if const f.is_option() {
+                                            if self.[f].is_some() {
+                                                out.key(f.attr_or("rename", f.name));
+                                                self.[f].serialize(out);
+                                            }
+                                        } else {
+                                            f.error("`#[serde(omit_none)]` is for an `Option` field");
+                                        }
+                                    } else if const f.has_attr("omit_empty") {
+                                        if !self.[f].is_empty() {
+                                            out.key(f.attr_or("rename", f.name));
+                                            self.[f].serialize(out);
+                                        }
+                                    } else {
+                                        out.key(f.attr_or("rename", f.name));
+                                        self.[f].serialize(out);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    out.end_object();
+                } else {
+                    inline for v in variants(t) {
+                        if const v.is_unit() {
+                            if v.is(self) {
+                                out.text(v.attr_or("rename", const { cased(t.attr_or("rename_all", ""), v.name) }.as_str()));
+                            }
+                        } else {
+                            v.error("a variant with fields is written under its enum's `#[serde(tag = \"…\")]`");
+                        }
                     }
                 }
             } else {
+                if const t.has_attr("tag") {
+                    t.error("`#[serde(tag = \"…\")]` is for an enum");
+                }
                 out.begin_object();
                 inline for f in fields(t) {
-                    if const f.has_attr("omit_none") {
+                    if const f.has_attr("skip") {} else if const f.has_attr("omit_none") {
                         if const f.is_option() {
                             if self.[f].is_some() {
-                                out.key(f.attr_or("rename", f.name));
+                                out.key(f.attr_or("rename", const { cased(t.attr_or("rename_all", ""), f.name) }.as_str()));
                                 self.[f].serialize(out);
                             }
                         } else {
                             f.error("`#[serde(omit_none)]` is for an `Option` field");
                         }
+                    } else if const f.has_attr("omit_empty") {
+                        if !self.[f].is_empty() {
+                            out.key(f.attr_or("rename", const { cased(t.attr_or("rename_all", ""), f.name) }.as_str()));
+                            self.[f].serialize(out);
+                        }
                     } else {
-                        out.key(f.attr_or("rename", f.name));
+                        out.key(f.attr_or("rename", const { cased(t.attr_or("rename_all", ""), f.name) }.as_str()));
                         self.[f].serialize(out);
                     }
                 }
@@ -65,35 +123,122 @@ pub trait Deserialize {
 /// member an object lacks is `None` for an `Option` field and the type's default for a field
 /// marked `#[default]`, so a field so declared can be added to a component's contract
 /// (`dist.contract.2`); for any other field it is refused. An enum of unit variants from its
-/// variant's name: any other text is refused. `#[serde(rename = "key")]` on a field or a
-/// variant gives the name read instead.
-#[reads(serde(rename, omit_none))]
+/// variant's name: any other text is refused. `#[serde(…)]` is read as [`serialize`] reads it:
+/// the names are those written, an enum with a `tag` is read from an object by the variant its
+/// tag member names, a field marked `omit_empty` is its type's default where the object lacks
+/// its member, and one marked `skip` is its type's default always.
+#[reads(serde(rename, rename_all, tag, omit_none, omit_empty, skip))]
 pub const fn deserialize(t: type) -> Impl<Deserialize> {
     impl Deserialize for t {
         fn deserialize(d: Decoder) -> Self with fail(DecodeError) {
+            if const t.has_attr("rename_all") && t.attr("rename_all") != "camelCase" && t.attr("rename_all") != "PascalCase" && t.attr("rename_all") != "snake_case" && t.attr("rename_all") != "SCREAMING_SNAKE_CASE" && t.attr("rename_all") != "kebab-case" && t.attr("rename_all") != "lowercase" && t.attr("rename_all") != "UPPERCASE" {
+                t.error("`rename_all` is `camelCase`, `PascalCase`, `snake_case`, `SCREAMING_SNAKE_CASE`, `kebab-case`, `lowercase` or `UPPERCASE`");
+            }
             if const t.is_enum() {
-                let text = d.text()?;
-                let name: &str = &text;
-                inline for v in variants(t) {
-                    if name == v.attr_or("rename", v.name) {
-                        return v.make();
+                if const t.has_attr("tag") {
+                    let text: String = d.field(t.attr("tag"))?;
+                    let name: &str = &text;
+                    inline for v in variants(t) {
+                        if const v.is_positional() {
+                            v.error("a variant of an enum with a `tag` has named fields, or none");
+                        } else {
+                            if name == v.attr_or("rename", const { cased(t.attr_or("rename_all", ""), v.name) }.as_str()) {
+                                return v { inline for f in fields(v) { [f]: if const f.has_attr("skip") {
+                                    Default::default()
+                                } else if const f.is_refined() {
+                                    let value = d.field(f.attr_or("rename", f.name))?;
+                                    try { f.new(value)? } catch {
+                                        e => fail(DecodeError::refused(f.attr_or("rename", f.name), e)),
+                                    }
+                                } else if const f.is_option() || f.is_default() || f.has_attr("omit_empty") {
+                                    d.field_or_default(f.attr_or("rename", f.name))?
+                                } else {
+                                    d.field(f.attr_or("rename", f.name))?
+                                }, } };
+                            }
+                        }
                     }
-                }
-                fail(DecodeError::unknown(name))
-            } else {
-                t { inline for f in fields(t) { [f]: if const f.is_refined() {
-                    let value = d.field(f.attr_or("rename", f.name))?;
-                    try { f.new(value)? } catch {
-                        e => fail(DecodeError::refused(f.attr_or("rename", f.name), e)),
-                    }
-                } else if const f.is_option() || f.is_default() {
-                    if d.has(f.attr_or("rename", f.name)) { d.field(f.attr_or("rename", f.name))? } else { Default::default() }
+                    fail(DecodeError::unknown(name))
                 } else {
-                    d.field(f.attr_or("rename", f.name))?
+                    let text = d.text()?;
+                    let name: &str = &text;
+                    inline for v in variants(t) {
+                        if const v.is_unit() {
+                            if name == v.attr_or("rename", const { cased(t.attr_or("rename_all", ""), v.name) }.as_str()) {
+                                return v.make();
+                            }
+                        } else {
+                            v.error("a variant with fields is read under its enum's `#[serde(tag = \"…\")]`");
+                        }
+                    }
+                    fail(DecodeError::unknown(name))
+                }
+            } else {
+                if const t.has_attr("tag") {
+                    t.error("`#[serde(tag = \"…\")]` is for an enum");
+                }
+                t { inline for f in fields(t) { [f]: if const f.has_attr("skip") {
+                    Default::default()
+                } else if const f.is_refined() {
+                    let key: &str = f.attr_or("rename", const { cased(t.attr_or("rename_all", ""), f.name) }.as_str());
+                    let value = d.field(key)?;
+                    try { f.new(value)? } catch {
+                        e => fail(DecodeError::refused(key, e)),
+                    }
+                } else if const f.is_option() || f.is_default() || f.has_attr("omit_empty") {
+                    d.field_or_default(f.attr_or("rename", const { cased(t.attr_or("rename_all", ""), f.name) }.as_str()))?
+                } else {
+                    d.field(f.attr_or("rename", const { cased(t.attr_or("rename_all", ""), f.name) }.as_str()))?
                 }, } }
             }
         }
     }
+}
+
+/// Whether `style` is one [`cased`] writes a name in.
+pub const fn is_case(style: &str) -> bool {
+    style == "camelCase" || style == "PascalCase" || style == "snake_case" || style == "SCREAMING_SNAKE_CASE" || style == "kebab-case" || style == "lowercase" || style == "UPPERCASE"
+}
+
+/// `name` in `style`, as `#[serde(rename_all = "…")]` writes a field's or a variant's name:
+/// `camelCase`, `PascalCase`, `snake_case`, `SCREAMING_SNAKE_CASE`, `kebab-case`, `lowercase`
+/// or `UPPERCASE`; and as it is for `""`. Its words are what `_` parts, and what a capital
+/// after a small letter or a digit starts (`first_seen` and `FirstSeen` are `first`, `seen`).
+pub const fn cased(style: &str, name: &str) -> String
+    requires style == "" || is_case(style)
+{
+    if style == "" {
+        return String::from_str(name);
+    }
+    let mut out = String::new();
+    let mut first = true;
+    let mut start = true;
+    let mut small = false;
+    for c in name.chars() {
+        if c == '_' {
+            start = true;
+            small = false;
+            continue;
+        }
+        if c.is_uppercase() && small {
+            start = true;
+        }
+        small = !c.is_uppercase();
+        if start && !first {
+            if style == "snake_case" || style == "SCREAMING_SNAKE_CASE" {
+                out.push('_');
+            } else if style == "kebab-case" {
+                out.push('-');
+            }
+        }
+        let capital = if style == "SCREAMING_SNAKE_CASE" || style == "UPPERCASE" { true } else if style == "PascalCase" { start } else if style == "camelCase" { start && !first } else { false };
+        let one = c.to_string();
+        let text: &str = &one;
+        out.push_str(&if capital { text.to_uppercase() } else { text.to_lowercase() });
+        start = false;
+        first = false;
+    }
+    out
 }
 
 impl Serialize for String {
@@ -149,6 +294,25 @@ impl<T: Deserialize> Deserialize for Option<T> {
             return None;
         }
         Some(T::deserialize(d)?)
+    }
+}
+
+/// A list of each element.
+impl<T: Serialize> Serialize for Vec<T> {
+    fn serialize(&self, out: &mut Encoder) {
+        out.begin_list();
+        for x in self {
+            out.item();
+            x.serialize(out);
+        }
+        out.end_list();
+    }
+}
+
+/// A list's elements, each decoded.
+impl<T: Deserialize> Deserialize for Vec<T> {
+    fn deserialize(d: Decoder) -> Vec<T> with fail(DecodeError) {
+        d.items()?
     }
 }
 

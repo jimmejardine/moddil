@@ -80,6 +80,26 @@ impl Encoder {
         self.fresh = false;
     }
 
+    /// Starts a list.
+    pub fn begin_list(&mut self) {
+        self.text.push_str("[");
+        self.fresh = true;
+    }
+
+    /// The list's next element, whose value is written next.
+    pub fn item(&mut self) {
+        if !self.fresh {
+            self.text.push_str(",");
+        }
+        self.fresh = false;
+    }
+
+    /// Ends the list.
+    pub fn end_list(&mut self) {
+        self.text.push_str("]");
+        self.fresh = false;
+    }
+
     /// A string.
     pub fn text(&mut self, s: &str) {
         self.quote(s);
@@ -139,6 +159,26 @@ impl Decoder {
             i += 1;
         }
         fail(DecodeError::new(fmt"no field `{name}`"))
+    }
+
+    /// The member `name` of the object, decoded as a `T`, or `T`'s default if the object has
+    /// none.
+    pub fn field_or_default<T: Deserialize + Default>(&self, name: &str) -> T with fail(DecodeError) {
+        if self.has(name) { self.field(name)? } else { Default::default() }
+    }
+
+    /// The elements of the list, each decoded as a `T`.
+    pub fn items<T: Deserialize>(&self) -> Vec<T> with fail(DecodeError) {
+        let Json::List(items) = &self.value else {
+            fail(DecodeError::new(String::from_str("expected a list")));
+        };
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < items.len() {
+            out.push(T::deserialize(Decoder { value: items[i].clone() })?);
+            i += 1;
+        }
+        out
     }
 
     /// Whether the object has a member `name`: a value sent before its type had the field has
