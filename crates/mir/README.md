@@ -242,7 +242,9 @@ Its limits, each of which keeps the check:
   to an element, ends what was known of it, and the check stays.
 - **Cleanup code** is not followed and keeps its checks: unwinding may begin anywhere.
 - A point keeps a bounded number of facts, so the pass's cost is the body's size times a
-  constant; a body with more loses facts, not soundness.
+  constant; a body with more loses facts, not soundness. A point's facts are a graph, kept
+  with what was asked of it (how far each term is from the terms asked from) until a fact
+  changes: the facts are changed through one function, which ends what was kept.
 
 `Mono::elided()` counts the checks removed and left in the bodies given so far
 (`cargo bench -p moddil-native --bench compiled -- --checks` shows them for each kernel). In a

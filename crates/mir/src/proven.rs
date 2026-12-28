@@ -36,7 +36,9 @@
 //! One function of the prelude is known by what it does: a slice's `len`. A `for` over
 //! `a..b` is known too, by what `Range`'s `next` gives ([`Known`]).
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
 
 use moddil_sema::{ItemTree, Ty};
 
@@ -300,7 +302,7 @@ struct State {
     /// `x = y + c`, for an `x` that is the body's own: no other fact names `x`.
     same: BTreeMap<Term, Lin>,
     /// `x - y <= c`.
-    le: BTreeMap<(Term, Term), i128>,
+    le: Facts,
     /// `x != c`.
     not: BTreeSet<(Term, i128)>,
     /// What a `Range`'s `next` gave into a local, if it gave a `Some` ([`Known::RangeNext`]).
@@ -316,6 +318,74 @@ struct State {
 
 /// A fact `x - y <= c`.
 type Le = (Term, Term, i128);
+
+/// The facts `x - y <= c` of a state, with what was worked out of them ([`Reach`]) kept for
+/// the next question, until they change: they are read as the map they are, and changed
+/// through [`Facts::change`] alone, which ends what was worked out.
+#[derive(Clone, Default)]
+struct Facts {
+    map: BTreeMap<(Term, Term), i128>,
+    reach: RefCell<Option<Rc<Reach>>>,
+}
+
+impl Facts {
+    /// The facts, to change.
+    fn change(&mut self) -> &mut BTreeMap<(Term, Term), i128> {
+        *self.reach.get_mut() = None;
+        &mut self.map
+    }
+
+    /// What is worked out of the facts as they are.
+    fn reach(&self, terms: &Terms) -> Rc<Reach> {
+        (self.reach.borrow_mut())
+            .get_or_insert_with(|| {
+                Rc::new(Reach {
+                    steps: Steps::new(&self.map, terms),
+                    from: RefCell::new(Vec::new()),
+                })
+            })
+            .clone()
+    }
+}
+
+impl std::ops::Deref for Facts {
+    type Target = BTreeMap<(Term, Term), i128>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.map
+    }
+}
+
+impl PartialEq for Facts {
+    fn eq(&self, other: &Facts) -> bool {
+        self.map == other.map
+    }
+}
+
+impl std::fmt::Debug for Facts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.map.fmt(f)
+    }
+}
+
+/// Some facts as a graph, and what was asked of it so far: for each term asked from, how far
+/// every term is.
+struct Reach {
+    steps: Steps,
+    from: RefCell<Vec<Rc<From>>>,
+}
+
+impl Reach {
+    /// The least `c` for `x - t <= c`, for each term `t`.
+    fn from(&self, x: Term) -> Rc<From> {
+        if let Some(known) = self.from.borrow().iter().find(|f| f.of == x) {
+            return known.clone();
+        }
+        let from = Rc::new(self.steps.from(x));
+        self.from.borrow_mut().push(from.clone());
+        from
+    }
+}
 
 /// What more holds where a `bool` local is true, and where it is false: `None` where it
 /// never is.
@@ -349,9 +419,9 @@ struct Steps {
 }
 
 impl Steps {
-    fn new(st: &State, terms: &Terms) -> Steps {
+    fn new(le: &BTreeMap<(Term, Term), i128>, terms: &Terms) -> Steps {
         let mut nodes = vec![ZERO];
-        for &(a, b) in st.le.keys() {
+        for &(a, b) in le.keys() {
             nodes.push(a);
             nodes.push(b);
         }
@@ -359,9 +429,7 @@ impl Steps {
         nodes.dedup();
         let at = |t: Term| nodes.binary_search(&t).expect("a node") as u32;
         Steps {
-            steps: (st.le.iter())
-                .map(|(&(a, b), &c)| (at(a), at(b), c))
-                .collect(),
+            steps: (le.iter()).map(|(&(a, b), &c)| (at(a), at(b), c)).collect(),
             bounds: (nodes.iter())
                 .map(|&t| (Terms::greatest(t), -terms.least(t)))
                 .collect(),
@@ -434,8 +502,8 @@ impl From {
 struct Gaps<'a> {
     st: &'a State,
     terms: &'a Terms,
-    steps: Steps,
-    last: Option<From>,
+    reach: Rc<Reach>,
+    last: Option<Rc<From>>,
 }
 
 impl<'a> Gaps<'a> {
@@ -443,7 +511,7 @@ impl<'a> Gaps<'a> {
         Gaps {
             st,
             terms,
-            steps: Steps::new(st, terms),
+            reach: st.le.reach(terms),
             last: None,
         }
     }
@@ -452,10 +520,10 @@ impl<'a> Gaps<'a> {
     fn gap_of(&mut self, x: Term, y: Term) -> i128 {
         let (a, b) = (self.st.canon(x), self.st.canon(y));
         if self.last.as_ref().is_none_or(|l| l.of != a.term) {
-            self.last = Some(self.steps.from(a.term));
+            self.last = Some(self.reach.from(a.term));
         }
         let from = self.last.as_ref().expect("made");
-        from.to(&self.steps, self.terms, b.term) + a.add - b.add
+        from.to(&self.reach.steps, self.terms, b.term) + a.add - b.add
     }
 }
 
@@ -473,13 +541,12 @@ impl State {
         if x == y || c >= Terms::greatest(x) - terms.least(y) {
             return;
         }
-        let room = self.le.len() < ROOM;
-        match self.le.get_mut(&(x, y)) {
-            Some(known) => *known = c.min(*known),
-            None if room => {
-                self.le.insert((x, y), c);
+        match self.le.get(&(x, y)) {
+            Some(&known) if known <= c => {}
+            None if self.le.len() >= ROOM => {}
+            _ => {
+                self.le.change().insert((x, y), c);
             }
-            None => {}
         }
     }
 
@@ -521,8 +588,8 @@ impl State {
         if self.le.is_empty() {
             return Terms::greatest(x) - terms.least(y);
         }
-        let steps = Steps::new(self, terms);
-        steps.from(x).to(&steps, terms, y)
+        let reach = self.le.reach(terms);
+        reach.from(x).to(&reach.steps, terms, y)
     }
 
     /// The least `c` the facts give for `a - b <= c`.
@@ -543,9 +610,9 @@ impl State {
         if self.le.is_empty() {
             return (terms.least(a.term) + a.add, Terms::greatest(a.term) + a.add);
         }
-        let steps = Steps::new(self, terms);
-        let least = -steps.from(ZERO).to(&steps, terms, a.term);
-        let greatest = steps.from(a.term).to(&steps, terms, ZERO);
+        let reach = self.le.reach(terms);
+        let least = -reach.from(ZERO).to(&reach.steps, terms, a.term);
+        let greatest = reach.from(a.term).to(&reach.steps, terms, ZERO);
         (least + a.add, greatest + a.add)
     }
 
@@ -575,7 +642,9 @@ impl State {
     /// Ends every fact of a term `dead` names.
     fn forget(&mut self, dead: &dyn Fn(Term) -> bool) {
         self.same.retain(|&k, v| !dead(k) && !dead(v.term));
-        self.le.retain(|&(x, y), _| !dead(x) && !dead(y));
+        if self.le.keys().any(|&(x, y)| dead(x) || dead(y)) {
+            self.le.change().retain(|&(x, y), _| !dead(x) && !dead(y));
+        }
         self.not.retain(|&(x, _)| !dead(x));
         self.given.retain(|_, g| {
             g.least.retain(|l| !dead(l.term));
@@ -641,7 +710,7 @@ impl State {
                 v.add -= by;
             }
         }
-        for (&(x, y), c) in &mut self.le {
+        for (&(x, y), c) in self.le.change() {
             if x == t {
                 *c += by;
             }
@@ -1472,7 +1541,7 @@ impl<'a, 'db> Pass<'a, 'db> {
     fn adds(&mut self, cond: &Cond, holds: bool) -> Vec<Le> {
         let mut st = State::default();
         self.assume(&mut st, cond, holds);
-        (st.le.into_iter().map(|((x, y), c)| (x, y, c)))
+        (st.le.iter().map(|(&(x, y), &c)| (x, y, c)))
             .take(FLAG_ROOM)
             .collect()
     }
@@ -1826,7 +1895,7 @@ impl<'a, 'db> Pass<'a, 'db> {
         let was = st.canon(start);
         let mut least = vec![];
         if was.term == start {
-            for (&(x, y), &c) in &st.le {
+            for (&(x, y), &c) in st.le.iter() {
                 if y == start {
                     least.push(Lin { term: x, add: -c });
                 }
