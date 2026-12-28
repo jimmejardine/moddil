@@ -50,7 +50,7 @@ export async function instantiate({ runtime, shim, program, layout, observe, log
     net: node ? await import('node:net') : null,
     fs: node ? await import('node:fs') : null,
     promising: !!(layout.tasks || promisingAlways),
-    os: { args: [], handles: [], events: [], last: [], signals: false, wake: null },
+    os: { args: [], handles: [], closing: [], events: [], last: [], signals: false, wake: null },
     tasks: { all: new Map(), current: 0, aborted: false, crashed: null, pool: [], start: null },
     rt: null,
     prog: null,
@@ -128,6 +128,9 @@ function entries(ctx) {
         if (h.kind === 'conn') h.socket.destroy();
         else if (h.kind === 'listener') h.server.close();
       }
+      // What the connections the program closed still hold goes to the OS before the run is
+      // over: its host may end the process then, and their bytes with it.
+      await sent(os.closing);
       return s;
     },
     /** A signal for the run of `main`: 1 an interrupt, 2 a request to end (`os.1`). */
@@ -299,6 +302,31 @@ function osEvent(os, kind, a, b) {
   }
 }
 
+// Resolves once each of `sockets`, ended by the program, has given the OS what it held, or has
+// failed, or its peer has taken nothing for ten seconds.
+async function sent(sockets) {
+  await Promise.all(
+    sockets.splice(0).map(
+      (socket) =>
+        new Promise((done) => {
+          if (socket.writableFinished || socket.destroyed) return done();
+          let left = socket.writableLength;
+          const over = () => {
+            clearInterval(stalled);
+            done();
+          };
+          const stalled = setInterval(() => {
+            if (socket.writableLength < left) left = socket.writableLength;
+            else over();
+          }, 10000);
+          socket.once('finish', over);
+          socket.once('close', over);
+          socket.once('error', over);
+        }),
+    ),
+  );
+}
+
 function osImports(ctx) {
   const { os, memory, bytes, text, node, net } = ctx;
   const event = (kind, a, b) => osEvent(os, kind, a, b);
@@ -413,8 +441,10 @@ function osImports(ctx) {
     moddil_host_os_close: (id) => {
       const h = os.handles[id];
       if (!h) return;
-      if (h.kind === 'conn') h.socket.end();
-      else if (h.kind === 'listener') h.server.close();
+      if (h.kind === 'conn') {
+        h.socket.end();
+        if (!h.ended && h.socket.writableLength > 0) os.closing.push(h.socket);
+      } else if (h.kind === 'listener') h.server.close();
       os.handles[id] = { kind: 'closed' };
     },
     moddil_host_os_watch: (id) => {

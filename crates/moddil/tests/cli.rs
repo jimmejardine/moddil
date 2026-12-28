@@ -432,7 +432,8 @@ fn a_main_reads_and_writes_files_through_fs_root() {
 /// A task that writes to a connection whose other end does not read waits, once the connection
 /// holds its bound unsent (`os.net.1`): the program writes 64 MiB to a peer that reads nothing
 /// until the program says, half a second on, and exits with 0 only if its writer had not
-/// finished by then. Then the peer reads it all.
+/// finished by then. Then the peer reads it all, the end of it more slowly than the program
+/// ends: what a connection closed still held is sent before the run is over.
 #[test]
 fn a_task_writing_faster_than_its_peer_reads_waits_everywhere() {
     use std::io::{BufRead, Read};
@@ -488,6 +489,11 @@ fn a_task_writing_faster_than_its_peer_reads_waits_everywhere() {
                         "{how:?}: the bytes arrived changed"
                     );
                     got += n;
+                    // The last of it is read slowly, so the program has closed the connection
+                    // and ended with bytes still unsent: they arrive all the same.
+                    if got > 56 << 20 {
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
                 }
             }
         }
