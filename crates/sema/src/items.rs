@@ -981,6 +981,8 @@ pub enum KeyTy {
     Char,
     /// `fn`: the path of a function.
     Fn,
+    /// `const`: the path of a const.
+    Const,
     /// `()`: no value, the key written alone.
     Flag,
 }
@@ -994,6 +996,7 @@ impl KeyTy {
             "bool" => KeyTy::Bool,
             "char" => KeyTy::Char,
             "fn" => KeyTy::Fn,
+            "const" => KeyTy::Const,
             "()" => KeyTy::Flag,
             _ => return None,
         })
@@ -1007,6 +1010,7 @@ impl KeyTy {
             KeyTy::Bool => "`true` or `false`",
             KeyTy::Char => "a character",
             KeyTy::Fn => "the path of a function",
+            KeyTy::Const => "the path of a const",
             KeyTy::Flag => "nothing: the key is written alone",
         }
     }
@@ -1018,9 +1022,14 @@ pub enum AttrValue {
     /// A path as written, `mod::codec::date`: the function it names once the type's derives
     /// are known to read one ([`AttrValue::Fn`]), and nothing a template reads otherwise.
     Path(String),
-    /// A function, by its index in the item tree: what the path of a key declared `fn` names
-    /// where the attribute is written (`comptime.derive.reads.3`).
-    Fn(u32),
+    /// A function or a const, by its index in the item tree: what the path of a key declared
+    /// `fn` or `const` names where the attribute is written (`comptime.derive.reads.3`), with
+    /// the type arguments the path gives it, if it gives any.
+    Fn(u32, Option<Vec<Ty>>),
+    /// A function of a type, `String::new`: the type as the path writes it, with holes for
+    /// what it leaves out, the function's name, and the type arguments the path gives it
+    /// (`comptime.derive.reads.6`).
+    Assoc(Ty, String, Option<Vec<Ty>>),
     /// A string.
     Str(String),
     /// An integer.

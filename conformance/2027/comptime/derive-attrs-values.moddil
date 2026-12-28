@@ -1,0 +1,128 @@
+// covers: comptime.derive.reads.6, comptime.derive.reads.4, comptime.template.field.4
+
+#[derive_by(fallback)]
+trait Fallback {
+    fn fallback() -> Self;
+    fn limits(&self) -> int;
+}
+
+// A key takes a function of a type, a function with its type arguments, or a const.
+#[reads(make(by: fn() -> Self, plain: fn, most: const int, named: const, with: fn(&Self) -> int))]
+const fn fallback(t: type) -> Impl<Fallback> {
+    impl Fallback for t {
+        fn fallback() -> Self {
+            t { inline for f in fields(t) { [f]: if const f.has_attr("by") { f.attr("by")() } else if const f.has_attr("plain") { f.attr("plain")() } else { Default::default() }, } }
+        }
+
+        fn limits(&self) -> int {
+            let mut total = 0;
+            inline for f in fields(t) {
+                total += f.attr_or("most", 0);
+                if const f.has_attr("named") {
+                    let name: &str = f.attr("named");
+                    total += name.len();
+                }
+                if const f.has_attr("with") {
+                    total += f.attr("with")(&self.[f]);
+                }
+            }
+            total
+        }
+    }
+}
+
+const MOST: int = 40;
+const NAME: &str = "abc";
+
+const LEAST: int = 2;
+
+struct Port {
+    number: int,
+}
+
+impl Port {
+    fn standard() -> Port {
+        Port { number: 8080 }
+    }
+
+    fn weight(p: &Port) -> int {
+        p.number / 1000
+    }
+}
+
+struct Held<T> {
+    items: Vec<T>,
+}
+
+impl<T> Held<T> {
+    fn none() -> Held<T> {
+        Held { items: Vec::new() }
+    }
+}
+
+fn empty<T>() -> Vec<T> {
+    Vec::new()
+}
+
+fn pair<A: Default, B: Default>() -> (A, B) {
+    (A::default(), B::default())
+}
+
+#[derive(Fallback)]
+struct Reading {
+    // A function of a type, the prelude's or this module's.
+    #[make(by = String::new)]
+    who: String,
+    #[make(by = Port::standard, with = Port::weight)]
+    port: Port,
+    // The type's arguments are written, or left to be what fits.
+    #[make(by = Vec::new)]
+    marks: Vec<int>,
+    #[make(by = Vec<String>::new)]
+    names: Vec<String>,
+    #[make(by = Held::none)]
+    held: Held<int>,
+    #[make(by = Held::<bool>::none)]
+    other: Held<bool>,
+    // A function with its type arguments.
+    #[make(by = empty::<bool>)]
+    flags: Vec<bool>,
+    #[make(plain = pair::<int, String>)]
+    both: (int, String),
+    // A const, of the type its key declares or of any.
+    #[make(most = MOST, named = NAME)]
+    count: int,
+    #[make(most = mod::LEAST, named = NAME)]
+    rest: int,
+}
+
+// `Self` in a path is the type the attribute is written on or in.
+#[derive(Fallback)]
+struct Own {
+    #[make(by = Self::start)]
+    at: int,
+}
+
+impl Own {
+    fn start() -> int {
+        5
+    }
+}
+
+test "a function of a type, and one with its type arguments" {
+    let r = Reading::fallback();
+    r.who.len()  // => 0
+    ;
+    r.port.number  // => 8080
+    ;
+    r.marks.len() + r.names.len() + r.held.items.len() + r.other.items.len() + r.flags.len()  // => 0
+    ;
+    r.both.0  // => 0
+    ;
+    Own::fallback().at  // => 5
+}
+
+test "a const" {
+    // 40 and 3, 2 and 3, and the port's 8
+    Reading::fallback().limits()  // => 56
+}

@@ -59,9 +59,69 @@ fn is_name(text: &str) -> bool {
         && chars.all(|c| c.is_alphanumeric() || c == '_')
 }
 
-/// Whether `text` is a path of names, `mod::codec::date`.
-fn is_path(text: &str) -> bool {
-    text.split("::").all(|seg| is_name(seg.trim()))
+/// The segments of the path `text`, each a name and the type arguments written after it, if
+/// any: `mod::codec::date`, `Vec<int>::new`, `empty::<int>`. `None` if it is no path.
+fn path_parts(text: &str) -> Option<Vec<(String, Option<String>)>> {
+    let mut segs: Vec<&str> = Vec::new();
+    let (mut depth, mut start) = (0, 0);
+    let mut before = ' ';
+    for (i, c) in text.char_indices() {
+        match c {
+            '(' | '<' => depth += 1,
+            ')' => depth -= 1,
+            '>' if before != '-' => depth -= 1,
+            ':' if depth == 0 && before == ':' => {
+                segs.push(&text[start..i - 1]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+        before = c;
+    }
+    segs.push(&text[start..]);
+    let mut out: Vec<(String, Option<String>)> = Vec::new();
+    for seg in segs {
+        let seg = seg.trim();
+        let (name, args) = match seg.split_once('<') {
+            Some((name, args)) => (name.trim(), Some(args.strip_suffix('>')?.to_string())),
+            None => (seg, None),
+        };
+        match (name.is_empty(), args, out.last_mut()) {
+            // `f::<T>`: the arguments of the name before.
+            (true, Some(args), Some((_, slot @ None))) => *slot = Some(args),
+            (false, args, _) if is_name(name) => out.push((name.to_string(), args)),
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+/// The type `text` writes, as syntax: parsed as a type alias's.
+fn written(text: &str) -> Option<SyntaxNode> {
+    let parse = moddil_syntax::parse(&format!("type K = {text};"));
+    if !parse.errors().is_empty() {
+        return None;
+    }
+    let alias = parse.syntax().descendants_of(|k| k == K::TYPE_ITEM);
+    alias
+        .first()?
+        .children()
+        .find(|c| ast::Type::cast(c.clone()).is_some())
+}
+
+/// The type `node` writes, as `scope` names it: `None` if it names none.
+fn resolved(node: &SyntaxNode, scope: &Scope) -> Option<Ty> {
+    let mut ds = Vec::new();
+    let t = resolve_type(&ast::Type::cast(node.clone())?, scope, &mut ds);
+    (ds.is_empty() && t != Ty::Error).then_some(t)
+}
+
+/// The type arguments `text` writes between `<` and `>`, as `scope` names them.
+fn type_args(text: &str, scope: &Scope) -> Option<Vec<Ty>> {
+    parts(text)
+        .into_iter()
+        .map(|t| resolved(&written(t)?, scope))
+        .collect()
 }
 
 /// A key's value: a string, a character, an integer (with `-`), `true` or `false`, or a path.
@@ -86,11 +146,17 @@ fn value(text: &str) -> Result<AttrValue, String> {
             .map(|v| AttrValue::Int(if negative { -v } else { v }))
             .map_err(|_| format!("`{text}` does not fit in `int`"));
     }
-    if is_path(text) {
-        return Ok(AttrValue::Path(text.replace(char::is_whitespace, "")));
+    if let Some(segs) = path_parts(text) {
+        // As it is written, but for the spaces of a path of names.
+        let plain = segs.iter().all(|(_, args)| args.is_none());
+        return Ok(AttrValue::Path(if plain {
+            text.replace(char::is_whitespace, "")
+        } else {
+            text.to_string()
+        }));
     }
     Err(format!(
-        "`{text}` is not a string, a character, an integer, `true`, `false` or a function's path"
+        "`{text}` is not a string, a character, an integer, `true`, `false` or a path"
     ))
 }
 
@@ -130,7 +196,7 @@ pub(super) fn attr_use(attr: &ast::Attr, ds: &mut Vec<Diagnostic>) -> Option<Att
                 ds.push(Diagnostic::error(
                     Code::E1013,
                     range,
-                    format!("the value of `{key}` is a literal or a function's path: {why}"),
+                    format!("the value of `{key}` is a literal or a path: {why}"),
                 ));
                 continue;
             }
@@ -191,8 +257,9 @@ fn split_word<'a>(text: &'a str, word: &str) -> Option<(&'a str, &'a str)> {
 }
 
 /// A key as a `#[reads]` declares it: `name`, or `name: ty` with `ty` one of `str`, `int`,
-/// `bool`, `char`, `fn` and `()` (`comptime.derive.reads.3`), or a function's signature, which
-/// `shape` reads (`comptime.derive.reads.4`); and after it `on` and what the key is written
+/// `bool`, `char`, `fn`, `const` and `()` (`comptime.derive.reads.3`), or a function's
+/// signature or a const's type (`const int`), which `shape` reads as the signature of a
+/// function that gives it (`comptime.derive.reads.4`); and after it `on` and what the key is written
 /// on, `type`, `field` or `variant`, or several with `|` between (`comptime.derive.reads.5`).
 fn read_key(text: &str, shape: &mut dyn FnMut(&str) -> Option<FnShape>) -> Option<ReadKey> {
     let (text, places) = match split_word(text, "on") {
@@ -219,6 +286,12 @@ fn read_key(text: &str, shape: &mut dyn FnMut(&str) -> Option<FnShape>) -> Optio
             match ty.strip_prefix("fn").map(str::trim_start) {
                 Some(rest) if rest.starts_with('(') => {
                     (name.trim(), Some(KeyTy::Fn), Some(shape(ty)?))
+                }
+                // `const T`: a const of that type.
+                _ if ty.starts_with("const") && ty["const".len()..].starts_with(' ') => {
+                    let of = ty["const".len()..].trim();
+                    let sig = shape(&format!("fn() -> {of}"))?;
+                    (name.trim(), Some(KeyTy::Const), Some(sig))
                 }
                 _ => {
                     let ty: String = ty.split_whitespace().collect();
@@ -256,8 +329,9 @@ pub(super) fn reads_of(
                 range,
                 "`#[reads(name(key, key: ty, …))]` names an attribute this derive reads on a \
                  type, its fields and its variants, and its keys, each once, with the type of \
-                 its value if it declares one: `str`, `int`, `bool`, `char`, `()`, `fn`, or a \
-                 function's signature, `fn(&Self) -> int`, of types this module names; and \
+                 its value if it declares one: `str`, `int`, `bool`, `char`, `()`, `fn`, \
+                 `const`, or a function's signature, `fn(&Self) -> int`, or a const's type, \
+                 `const int`, of types this module names; and \
                  what it is written on if it says, `key: ty on field | variant`, of `type`, \
                  `struct`, `enum`, `field` and `variant`",
             ));
@@ -299,12 +373,13 @@ fn found(v: &Option<AttrValue>) -> &'static str {
         Some(AttrValue::Int(_)) => "an integer",
         Some(AttrValue::Bool(_)) => "`true` or `false`",
         Some(AttrValue::Char(_)) => "a character",
-        Some(AttrValue::Path(_) | AttrValue::Fn(_)) => "a path",
+        Some(AttrValue::Path(_) | AttrValue::Fn(..) | AttrValue::Assoc(..)) => "a path",
     }
 }
 
-/// A function an attribute's key names, to be checked against the signature the key is
-/// declared with once the functions' signatures are known (`comptime.derive.reads.4`).
+/// What an attribute's key names, a function or a const, to be checked once the functions'
+/// signatures are known: that it is what its key takes, and has the signature the key is
+/// declared with (`comptime.derive.reads.4`, `comptime.derive.reads.6`).
 pub(super) struct AttrFn {
     /// The source the attribute is in, and where.
     src: Src,
@@ -312,14 +387,31 @@ pub(super) struct AttrFn {
     /// The struct or enum, and the variant and the field of it the attribute is on, if it is
     /// on one.
     at: (usize, Option<usize>, Option<usize>),
-    /// The attribute's name, and the key.
+    /// The attribute's name.
     attr: String,
+    /// What is named.
+    named: Named,
+    /// The signatures declared, each for what the attribute is on.
+    shapes: Vec<FnShape>,
+}
+
+/// What a key's path names where it is written.
+struct Named {
+    /// The key, and the path as written.
     key: String,
-    /// The path as written, and the function it names.
     path: String,
-    func: u32,
-    /// The signature declared, for what the attribute is on.
-    shape: FnShape,
+    /// The function or the const, or the type and the name of a function of it.
+    target: Target,
+    /// The type arguments the path gives it.
+    given: Option<Vec<Ty>>,
+    /// Whether the key takes a const, not a function.
+    konst: bool,
+}
+
+/// A function or a const, or a type and the name of a function of it.
+enum Target {
+    Free(u32),
+    Assoc(Ty, String),
 }
 
 /// The attributes of `d` itself, of its variant `v`, or of that variant's field `f`.
@@ -359,23 +451,7 @@ impl Collector<'_> {
             self_ty: Some(FnShape::subject()),
             ..Scope::new(&self.tree)
         };
-        // The type `text` writes: parsed as a type alias's.
-        let written = |text: &str| -> Option<SyntaxNode> {
-            let parse = moddil_syntax::parse(&format!("type K = {text};"));
-            if !parse.errors().is_empty() {
-                return None;
-            }
-            let alias = parse.syntax().descendants_of(|k| k == K::TYPE_ITEM);
-            alias
-                .first()?
-                .children()
-                .find(|c| ast::Type::cast(c.clone()).is_some())
-        };
-        let resolved = |node: &SyntaxNode| -> Option<Ty> {
-            let mut ds = Vec::new();
-            let t = resolve_type(&ast::Type::cast(node.clone())?, &scope, &mut ds);
-            (ds.is_empty() && t != Ty::Error).then_some(t)
-        };
+        let resolved = |node: &SyntaxNode| resolved(node, &scope);
         let node = written(head)?;
         let Some(ast::Type::Fn(_)) = ast::Type::cast(node.clone()) else {
             return None;
@@ -461,16 +537,14 @@ impl Collector<'_> {
                     _ => Place::Struct,
                 };
                 for a in &mut attrs {
-                    let found = self.check_attr_use(a, &name, place, &reads, &mut ds);
-                    fns.extend(found.into_iter().map(|(key, path, func, shape)| AttrFn {
+                    let found = self.check_attr_use(a, (at, &own), place, &reads, &mut ds);
+                    fns.extend(found.into_iter().map(|(named, shapes)| AttrFn {
                         src: *src,
                         range: a.range,
                         at: site,
                         attr: a.name.clone(),
-                        key,
-                        path,
-                        func,
-                        shape: shape.of(&subject),
+                        named,
+                        shapes: shapes.iter().map(|s| s.of(&subject)).collect(),
                     }));
                 }
                 *attrs_at(&mut self.tree.adts[at], site) = attrs;
@@ -480,67 +554,169 @@ impl Collector<'_> {
         fns
     }
 
-    /// Each function of `fns`, which an attribute's key names, has the signature the key is
-    /// declared with (E1013, `comptime.derive.reads.4`): its own type parameters are whatever
-    /// makes it so. A key whose function is refused is read as not written.
+    /// Each of `fns`, which an attribute's key names, is what the key takes, a function or a
+    /// const, with as many type arguments as the path gives it, and has the signature the key
+    /// is declared with (E1013, `comptime.derive.reads.4`, `comptime.derive.reads.6`): its
+    /// type parameters that the path does not give are whatever makes it so. A key whose value
+    /// is refused is read as not written.
     pub(super) fn check_attr_fns(&mut self, fns: Vec<AttrFn>) {
         for a in fns {
-            let sig = &self.tree.fns[a.func as usize];
-            let mut solver = crate::traits::Solver::new(&self.tree, &[]);
-            let args = solver.fresh_n(sig.generics.params.len());
-            let is = FnShape {
-                params: sig.params.iter().map(|p| p.ty.clone()).collect(),
-                ret: sig.ret.clone(),
-                fails: sig.fails.clone(),
-            };
-            let fits = sig.self_kind.is_none()
-                && sig.effects.is_empty()
-                && is.params.len() == a.shape.params.len()
-                && is
-                    .params
-                    .iter()
-                    .zip(&a.shape.params)
-                    .all(|(p, q)| solver.unify(&p.subst(&args), q))
-                && solver.unify(&is.ret.subst(&args), &a.shape.ret)
-                && solver.unify(&is.fails.subst(&args), &a.shape.fails);
-            if fits {
+            let Some(why) = self.attr_fn_refused(&a) else {
                 continue;
-            }
-            let effects = if sig.effects.is_empty() {
-                ""
-            } else {
-                ", with effects"
             };
             let d = Diagnostic::error(
                 Code::E1013,
                 a.range,
-                format!(
-                    "the value of `{}` is a function `{}`: `{}` is `{is}`{effects}",
-                    a.key, a.shape, a.path
-                ),
+                format!("the value of `{}`{why}", a.named.key),
             );
             self.reporter.report(a.src, None, vec![d]);
             if let Some(attr) = attrs_at(&mut self.tree.adts[a.at.0], a.at)
                 .iter_mut()
                 .find(|u| u.name == a.attr)
             {
-                attr.args.retain(|(key, _)| *key != a.key);
+                attr.args.retain(|(key, _)| *key != a.named.key);
             }
         }
     }
 
-    /// Attribute `a`, written on a `place` of the type `name`, whose derives read `reads`:
-    /// what is wrong in it goes to `ds`, and its paths become the functions they name here. Gives each key that names a
-    /// function a signature is declared for: the key, the path, the function and the signature.
+    /// Why what `a` names is not what its key takes, if it is not: what follows "the value of
+    /// `key`" in the message.
+    fn attr_fn_refused(&self, a: &AttrFn) -> Option<String> {
+        let Named {
+            path,
+            target,
+            given,
+            konst,
+            ..
+        } = &a.named;
+        let mut solver = crate::traits::Solver::new(&self.tree, &[]);
+        // The function, and the type arguments of the impl it is in.
+        let (func, mut args) = match target {
+            Target::Free(f) => (*f, Vec::new()),
+            Target::Assoc(ty, name) => {
+                // The type as written, what it leaves out to be inferred.
+                fn open(t: &Ty, solver: &mut crate::traits::Solver) -> Ty {
+                    match t {
+                        Ty::Infer(Ty::HOLE) => solver.table.fresh(),
+                        t => t.map(&mut |x| open(x, solver)),
+                    }
+                }
+                let ty = open(ty, &mut solver);
+                let mut found = None;
+                for &i in self.tree.impls.inherent() {
+                    let imp = &self.tree.impls[i as usize];
+                    let named = |f: &&u32| self.tree.fns[**f as usize].name == *name;
+                    let Some(&f) = imp
+                        .methods
+                        .iter()
+                        .filter(named)
+                        .find(|&&f| self.tree.fns[f as usize].self_kind.is_none())
+                    else {
+                        continue;
+                    };
+                    let saved = solver.table.clone();
+                    let args = solver.fresh_n(imp.generics.params.len());
+                    if solver.unify(&imp.self_ty.subst(&args), &ty) {
+                        found = Some((f, args));
+                        break;
+                    }
+                    solver.table = saved;
+                }
+                match found {
+                    Some(found) => found,
+                    None => {
+                        return Some(format!(
+                            " is the path of a function: `{path}` names no function of an \
+                             impl of that type"
+                        ));
+                    }
+                }
+            }
+        };
+        let sig = &self.tree.fns[func as usize];
+        match (konst, sig.const_item) {
+            (true, false) => {
+                return Some(format!(" is the path of a const: `{path}` is a function"));
+            }
+            (false, true) => {
+                return Some(format!(" is the path of a function: `{path}` is a const"));
+            }
+            _ => {}
+        }
+        let own = sig.generics.params.len() - args.len();
+        match given {
+            Some(given) if given.len() != own => {
+                return Some(format!(
+                    ": `{path}` is given {} type argument{}, and it takes {own}",
+                    given.len(),
+                    if given.len() == 1 { "" } else { "s" }
+                ));
+            }
+            Some(given) => args.extend(given.iter().cloned()),
+            None => args.extend(solver.fresh_n(own)),
+        }
+        let is = FnShape {
+            params: sig.params.iter().map(|p| p.ty.clone()).collect(),
+            ret: sig.ret.clone(),
+            fails: sig.fails.clone(),
+        };
+        for shape in &a.shapes {
+            let fits = sig.self_kind.is_none()
+                && sig.effects.is_empty()
+                && is.params.len() == shape.params.len()
+                && is
+                    .params
+                    .iter()
+                    .zip(&shape.params)
+                    .all(|(p, q)| solver.unify(&p.subst(&args), q))
+                && solver.unify(&is.ret.subst(&args), &shape.ret)
+                && solver.unify(&is.fails.subst(&args), &shape.fails);
+            if fits {
+                continue;
+            }
+            if *konst {
+                return Some(format!(
+                    " is a const of type `{}`: `{path}` is a `{}`",
+                    shape.ret, is.ret
+                ));
+            }
+            let effects = if sig.effects.is_empty() {
+                ""
+            } else {
+                ", with effects"
+            };
+            return Some(format!(
+                " is a function `{shape}`: `{path}` is `{is}`{effects}"
+            ));
+        }
+        None
+    }
+
+    /// Attribute `a`, written on a `place` of struct or enum `adt`, the type `own`, whose
+    /// derives read `reads`: what is wrong in it goes to `ds`, and its paths become what they
+    /// name here. Gives each key that names a function or a const, with the signatures
+    /// declared for it.
     fn check_attr_use(
         &self,
         a: &mut AttrUse,
-        name: &str,
+        (adt, own): (usize, &Ty),
         place: Place,
         reads: &Reads,
         ds: &mut Vec<Diagnostic>,
-    ) -> Vec<(String, String, u32, FnShape)> {
+    ) -> Vec<(Named, Vec<FnShape>)> {
         let mut fns = Vec::new();
+        let def = &self.tree.adts[adt];
+        let name = def.name.as_str();
+        // What a path's types mean where the attribute is written: the type's parameters are
+        // named, `Self` is the type, and a generic type's arguments may be left out.
+        let scope = Scope {
+            module: self.module,
+            params: &def.generics.params,
+            preds: &def.generics.preds,
+            self_ty: Some(own.clone()),
+            holes: true,
+            ..Scope::new(&self.tree)
+        };
         let keys: Vec<&ReadKey> = reads
             .iter()
             .filter(|(n, _)| *n == a.name)
@@ -596,13 +772,13 @@ impl Collector<'_> {
                     ));
                     break;
                 }
-                let is_path = matches!(value, Some(AttrValue::Path(_) | AttrValue::Fn(_)));
+                let is_path = matches!(value, Some(AttrValue::Path(_)));
                 let Some(ty) = k.ty else {
                     // No type declared: any literal, or none.
                     if is_path {
                         wrong = Some(format!(
-                            "the value of `{key}` is a literal: a key that takes a function is \
-                             declared so, `#[reads({}({key}: fn))]`",
+                            "the value of `{key}` is a literal: a key that takes a function or a \
+                             const is declared so, `#[reads({}({key}: fn))]`",
                             a.name
                         ));
                     }
@@ -614,7 +790,7 @@ impl Collector<'_> {
                     KeyTy::Int => matches!(value, Some(AttrValue::Int(_))),
                     KeyTy::Bool => matches!(value, Some(AttrValue::Bool(_))),
                     KeyTy::Char => matches!(value, Some(AttrValue::Char(_))),
-                    KeyTy::Fn => is_path,
+                    KeyTy::Fn | KeyTy::Const => is_path,
                 };
                 if !fits {
                     wrong = Some(format!(
@@ -629,32 +805,91 @@ impl Collector<'_> {
                 mistyped.push(key.clone());
                 continue;
             }
-            // A function's path means what it means here, where the attribute is written.
+            // A path means what it means here, where the attribute is written.
             if let Some(AttrValue::Path(path)) = value {
-                let segs: Vec<&str> = path.split("::").collect();
-                match self.tree.path(self.module, &segs) {
-                    Ok((Def::Fn(f), n)) if n == segs.len() => {
-                        for shape in declared.iter().filter_map(|k| k.sig.as_ref()) {
-                            fns.push((key.clone(), path.clone(), f, shape.clone()));
+                let path = path.clone();
+                let path = &path;
+                let konst = declared.iter().any(|k| k.ty == Some(KeyTy::Const));
+                let what = if konst { "a const" } else { "a function" };
+                let none = || {
+                    Diagnostic::error(
+                        Code::E1013,
+                        a.range,
+                        format!(
+                            "the value of `{key}` is the path of {what}: `{path}` names none here"
+                        ),
+                    )
+                };
+                let Some(segs) = path_parts(path) else {
+                    ds.push(none());
+                    continue;
+                };
+                let names: Vec<&str> = segs.iter().map(|(n, _)| n.as_str()).collect();
+                let (last, before) = segs.split_last().expect("a path has a segment");
+                let given = match &last.1 {
+                    Some(args) => match type_args(args, &scope) {
+                        Some(given) => Some(given),
+                        None => {
+                            ds.push(Diagnostic::error(
+                                Code::E1013,
+                                a.range,
+                                format!("the value of `{key}`: `{path}` has type arguments that name no types here"),
+                            ));
+                            continue;
                         }
-                        *value = Some(AttrValue::Fn(f));
-                    }
+                    },
+                    None => None,
+                };
+                let free = before.iter().all(|(_, args)| args.is_none());
+                let target = match self.tree.path(self.module, &names) {
+                    Ok((Def::Fn(f), n)) if free && n == names.len() => Target::Free(f),
                     Err(crate::modules::PathError::Private(..)) => {
                         ds.push(Diagnostic::error(
                             Code::E1013,
                             a.range,
                             format!("the value of `{key}`: `{path}` is private"),
                         ));
+                        continue;
                     }
-                    _ => ds.push(Diagnostic::error(
-                        Code::E1013,
-                        a.range,
-                        format!(
-                            "the value of `{key}` is the path of a function: `{path}` names \
-                             none here"
-                        ),
-                    )),
-                }
+                    // `Type::name`: a function of the type its first segments write.
+                    _ if !before.is_empty() && !konst => {
+                        let ty: Vec<String> = before
+                            .iter()
+                            .map(|(n, args)| match args {
+                                Some(args) => format!("{n}<{args}>"),
+                                None => n.clone(),
+                            })
+                            .collect();
+                        match written(&ty.join("::")).and_then(|t| resolved(&t, &scope)) {
+                            Some(ty) => Target::Assoc(ty, last.0.clone()),
+                            None => {
+                                ds.push(none());
+                                continue;
+                            }
+                        }
+                    }
+                    _ => {
+                        ds.push(none());
+                        continue;
+                    }
+                };
+                *value = Some(match &target {
+                    Target::Free(f) => AttrValue::Fn(*f, given.clone()),
+                    Target::Assoc(ty, name) => {
+                        AttrValue::Assoc(ty.clone(), name.clone(), given.clone())
+                    }
+                });
+                let shapes = declared.iter().filter_map(|k| k.sig.clone()).collect();
+                fns.push((
+                    Named {
+                        key: key.clone(),
+                        path: path.clone(),
+                        target,
+                        given,
+                        konst,
+                    },
+                    shapes,
+                ));
             }
         }
         a.args.retain(|(key, _)| !mistyped.contains(key));

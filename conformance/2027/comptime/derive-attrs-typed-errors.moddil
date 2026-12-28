@@ -53,7 +53,7 @@ struct Unnamed {
     b: int,
     #[make(by = Mistyped)]  //~ E1013
     c: int,
-    #[make(by = String::new)]  //~ E1013
+    #[make(by = String::nothing)]  //~ E1013
     d: String,
 }
 

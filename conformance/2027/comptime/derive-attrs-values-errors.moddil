@@ -1,0 +1,90 @@
+// covers: comptime.derive.reads.6, comptime.derive.reads.3
+
+#[derive_by(fallback)]
+trait Fallback {
+    fn fallback() -> Self;
+}
+
+#[reads(make(by: fn() -> Self, plain: fn, most: const int, named: const, scale: int))]
+const fn fallback(t: type) -> Impl<Fallback> {
+    impl Fallback for t {
+        fn fallback() -> Self {
+            t { inline for f in fields(t) { [f]: if const f.has_attr("by") { f.attr("by")() } else { Default::default() }, } }
+        }
+    }
+}
+
+const MOST: int = 40;
+const NAME: &str = "abc";
+
+fn seven() -> int {
+    7
+}
+
+fn empty<T>() -> Vec<T> {
+    Vec::new()
+}
+
+struct Port {
+    number: int,
+}
+
+impl Port {
+    fn standard() -> Port {
+        Port { number: 8080 }
+    }
+
+    fn number(&self) -> int {
+        self.number
+    }
+}
+
+enum Colour {
+    Red,
+}
+
+#[derive(Fallback)]
+struct Reading {
+    // A type with no such function, a method, a variant, and a function of a trait.
+    #[make(by = Port::nothing)]  //~ E1013
+    a: int,
+    #[make(plain = Port::number)]  //~ E1013
+    b: int,
+    #[make(plain = Colour::Red)]  //~ E1013
+    c: int,
+    #[make(by = int::default)]  //~ E1013
+    d: int,
+    // A function of a type has the signature its key declares, for the type as written.
+    #[make(by = Port::standard)]  //~ E1013
+    e: int,
+    #[make(by = Vec<String>::new)]  //~ E1013
+    f: Vec<int>,
+    // Type arguments that name no type, too many of them, and ones that do not fit.
+    #[make(by = empty::<Nothing>)]  //~ E1013
+    g: Vec<int>,
+    #[make(by = empty::<int, int>)]  //~ E1013
+    h: Vec<int>,
+    #[make(by = empty::<String>)]  //~ E1013
+    i: Vec<int>,
+    #[make(by = seven::<int>)]  //~ E1013
+    j: int,
+    // A const where a function is taken, and a function where a const is.
+    #[make(by = MOST)]  //~ E1013
+    k: int,
+    #[make(most = seven)]  //~ E1013
+    l: int,
+    #[make(named = Port::standard)]  //~ E1013
+    m: int,
+    // A const of another type than its key declares, one that is none, and a literal.
+    #[make(most = NAME)]  //~ E1013
+    n: int,
+    #[make(most = LEAST)]  //~ E1013
+    o: int,
+    #[make(most = 40)]  //~ E1013
+    p: int,
+    // A key that takes a literal does not take a const.
+    #[make(scale = MOST)]  //~ E1013
+    q: int,
+    #[make(by = seven, plain = Vec::new, most = MOST, named = NAME, scale = 2)]
+    r: int,
+}

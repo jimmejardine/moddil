@@ -995,14 +995,31 @@ impl Lowerer<'_> {
                 let kind = match v {
                     // A function, as its path names it where the attribute is written
                     // (`comptime.derive.reads.3`).
-                    AttrValue::Fn(func) => {
+                    AttrValue::Fn(func, given) => {
                         let sig = &self.items.fns[func as usize];
                         let own = sig.generics.params.len() - sig.generics.parent as usize;
-                        ExprKind::Fn {
+                        let callee = ExprKind::Fn {
                             func,
-                            args: vec![Ty::Infer(Ty::HOLE); own],
+                            args: given.unwrap_or_else(|| vec![Ty::Infer(Ty::HOLE); own]),
+                        };
+                        // A const's value: a call of it (`comptime.derive.reads.6`).
+                        if sig.const_item {
+                            let callee = self.alloc(callee, range);
+                            ExprKind::Call {
+                                callee,
+                                args: Vec::new(),
+                            }
+                        } else {
+                            callee
                         }
                     }
+                    // A function of a type, found as one written `Type::name` is.
+                    AttrValue::Assoc(ty, name, args) => ExprKind::AssocFn {
+                        ty,
+                        name,
+                        name_range: range,
+                        args,
+                    },
                     // A path that names no function, reported where it is written.
                     AttrValue::Path(_) => ExprKind::Missing,
                     AttrValue::Str(s) => ExprKind::Str(s),

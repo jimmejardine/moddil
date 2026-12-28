@@ -178,7 +178,8 @@ struct Order {
     field's type), a function of another is an error where the attribute is written. A key
     may say what it is written on (`tag: str on enum`, `rename: str on field | variant`), and
     is refused anywhere else.
-    *Status:* literals and free functions.
+    *Status:* literals, functions (free, of a type, with type arguments) and consts (`limit:
+    const int`); a type as a value is not built.
   - Instantiation: names resolve where the template is written, `t` and `Self` are the struct,
     and the result is checked like hand-written code.
   - In the template, `inline for f in fields(t) { … }` unrolls over the struct's fields, and

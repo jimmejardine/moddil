@@ -215,8 +215,9 @@ function declares (E1007 otherwise):
 - `f.has_attr("k")`, in `if const` or as a `bool`, is whether key `k` is written on the field,
   with a value or without;
 - `f.attr("k")` is the key's value, a literal of the type it was written as (text, an `int`, a
-  `bool` or a `char`), or the function its path names (**comptime.derive.reads.3**), which the
-  template calls: `f.attr("default")()`; a field without the key, or with it written without
+  `bool` or a `char`), the function its path names (**comptime.derive.reads.3**), which the
+  template calls, `f.attr("default")()`, or the value of the const its path names
+  (**comptime.derive.reads.6**); a field without the key, or with it written without
   a value, is E1007;
 - `f.attr_or("k", e)` is the key's value if it is written, and `e` if not, so
   `f.attr_or("rename", f.name)` is the name a field is written under;
@@ -390,15 +391,16 @@ struct Observation {
 |---|---|
 | `str`, `int`, `bool`, `char` | a literal of that type |
 | `fn` | the path of a function, `default = mod::defaults::port` |
+| `const` | the path of a const, `limit = MAX_PORT` (**comptime.derive.reads.6**) |
 | `()` | none: the key is written alone |
 
 A key so declared is written with a value of that type, and no other way (E1013); a key with no
 type declared is written with any literal, or alone, as **comptime.derive.reads.1** says, and
 not with a path (E1013). Where several derives of a type declare a key, its value is of the type
 each declares. A function's path means what it means where the attribute is written, in the
-type's module, and names a function that module can name, a private one of its own too: one
-that names nothing, something that is no function, or an associated function (`String::new`),
-is an error (E1013). The template's `attr("k")` is that function
+type's module, and names a function that module can name, a private one of its own too, or a
+function of a type (**comptime.derive.reads.6**): one that names nothing, or something that is
+no function, is an error (E1013). The template's `attr("k")` is that function
 (**comptime.template.field.4**), generic or not, and the call is checked with the impl: a
 function of a key declared `fn` and no more that does not take what the template gives it, or
 give what the template uses it as, is an error in the template, as any other the impl has
@@ -449,6 +451,41 @@ struct Server {
     host: String,
     #[serde(default = standard_host)]  // E1013: `fn() -> int` is declared, for this field
     port: int,
+}
+```
+
+**comptime.derive.reads.6** The path a `fn` key takes is also:
+
+- a function of a type, `default = String::new`: the type as the attribute's module names it,
+  `Self` the type the attribute is written on or in, and its type arguments written
+  (`Vec<String>::new`) or left to be what fits (`Vec::new`), then the name of a function of an
+  inherent impl of it that takes no `self`. A type with no such function, a method, an enum's
+  variant, or a function a trait gives the type (`int::default`) is E1013;
+- a function with type arguments for its own parameters, `default = empty::<int>`, of a type
+  too (`Port::of::<int>`): each a type as the attribute's module names it, with the type's own
+  parameters, and as many as the function has (E1013).
+
+A key declared `const` takes the path of a const item, `limit = MAX_PORT`, and the template's
+`attr("k")` is its value. `key: const T` declares its type, written as a signature's types are
+(**comptime.derive.reads.4**, `Self` among them), and a const of another type is E1013 where
+the attribute is written; with `const` alone the template's use of it is what is checked. A
+function where a const is taken, or a const where a function is, is E1013, and a key declared
+with a literal's type takes no const. A signature a key declares is checked for each of these
+as for a function's path, with the type arguments given. The value of such a key is not known
+to `if const` (**comptime.template.if.1**).
+
+```rust
+#[reads(make(by: fn() -> Self, most: const int))]
+const fn fallback(t: type) -> Impl<Fallback> { … }
+
+const MOST: int = 40;
+
+#[derive(Fallback)]
+struct Reading {
+    #[make(by = String::new)]
+    who: String,
+    #[make(by = empty::<bool>, most = MOST)]
+    flags: Vec<bool>,
 }
 ```
 
