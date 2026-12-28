@@ -1,144 +1,136 @@
 # Moddil specifications
 
-Each area has its own document: its specification, with a short reason where one is not
-obvious, then its open questions, the alternatives considered and the prior art. Start with [Why Moddil](vision.md) for the thesis and
+These documents are Moddil's design, one per area. Each holds the area's specification, with a
+short reason where one is not obvious, then its open questions, the alternatives considered and
+the prior art. Start with [Why Moddil](vision.md) for the thesis and
 [A tour of Moddil](tour.md) for a complete program.
+
+What is built is defined by the [reference](../reference/README.md): normative rules with stable
+paragraph IDs, generated in part from the Lean core model, against which the conformance suite
+(`conformance/`) checks every implementation ([`definition.md`](definition.md)). A spec says what
+Moddil is and why; once a rule is built, the reference states it exactly, and the spec links to it
+rather than restating it. What is still to build is in the [roadmap](roadmap.md).
 
 ## Index
 
 Status legend:
 
-| Marker                 | Meaning                                                                                                                    |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| ⚪ **not started**     | No content beyond a heading                                                                                                |
-| 🔴 **superficial**     | A brainstorm or stub; little is specified                                                                                  |
-| 🟠 **major questions** | A direction exists, but open questions could still change the core design, or the document is a proposal not yet confirmed |
-| 🟡 **minor questions** | Specified; the remaining questions are details                                                                             |
-| 🟢 **complete**        | Specified, with no open questions                                                                                          |
+| Marker                 | Meaning                                                                                                |
+| ---------------------- | ------------------------------------------------------------------------------------------------------ |
+| 🟠 **major questions** | Open questions could still change the core design, or the document is a proposal not yet confirmed     |
+| 🟡 **minor questions** | Specified; the questions left are details, in the document's *Open questions* (the marker links there) |
+| 🟢 **complete**        | Specified, with no open questions                                                                      |
+| **reference**          | Supports the specs without specifying anything: a tour, a glossary, the thesis, plans, sources         |
 
 Rule of thumb: 🟠 if an open question could change language semantics or a requirement, or the
 document is still a proposal; 🟡 if what is left is detail, tooling or operations.
 
 The table is in reading order for someone new to Moddil: **start here** for the thesis, the
-fixed requirements, five concrete programs and the syntax; then **the language** itself; how
+fixed requirements, the reference programs and the syntax; then **the language** itself; how
 **running programs** are placed and coordinated; the **library and ecosystem**; the **tools and
 workflow**; and last **the project**. The order is for reading, not priority.
 
-| Area                                                               | Status             | Documents                                                                                                            |
-| ------------------------------------------------------------------ | ------------------ | -------------------------------------------------------------------------------------------------------------------- |
-| **Start here**                                                     |                    |                                                                                                                      |
-| [Why Moddil](vision.md)                                            | —                  | [`vision.md`](vision.md): preamble, thesis, cross-cutting themes, tensions                                           |
-| [A tour of Moddil](tour.md)                                        | reference          | [`tour.md`](tour.md): one small service and its simulated tests; becomes the `tour/shorty` mod at M0                 |
-| [Requirements and non-goals](requirements.md)                      | 🟡 minor questions | [`requirements.md`](requirements.md): R1–R4 and non-goals                                                            |
-| [Reference examples](examples/README.md)                           | 🟢 complete        | [`examples/`](examples/README.md): game, HFT, web store, Hashiverse, firmware; showcases Mandelbulb, fumoca and Talk |
-| [Surface syntax](syntax.md)                                        | 🟢 complete        | [`syntax.md`](syntax.md)                                                                                             |
-| [Language definition and conformance](definition.md)               | 🟢 complete        | [`definition.md`](definition.md)                                                                                     |
-| [Glossary](glossary.md)                                            | reference          | [`glossary.md`](glossary.md): one line per Moddil term, linked to its definition                                     |
-| **The language**                                                   |                    |                                                                                                                      |
-| [Effects and capabilities](effects-and-capabilities.md)            | 🟡 minor questions | [`effects-and-capabilities.md`](effects-and-capabilities.md)                                                         |
-| [Memory: ownership, borrowing and sharing](memory.md)              | 🟡 minor questions | [`memory.md`](memory.md)                                                                                             |
-| [Resources: drop, cleanup and linear types](resources.md)          | 🟢 complete        | [`resources.md`](resources.md)                                                                                       |
-| [Values: copy, clone and equality](values.md)                      | 🟢 complete        | [`values.md`](values.md)                                                                                             |
-| [Error handling](error-handling.md)                                | 🟢 complete        | [`error-handling.md`](error-handling.md)                                                                             |
-| [Type system core](types.md)                                       | 🟡 minor questions | [`types.md`](types.md): traits, generics, optional values, paradigms                                                 |
-| [Functions and closures](closures.md)                              | 🟢 complete        | [`closures.md`](closures.md)                                                                                         |
-| [Modules, visibility and program structure](modules.md)            | 🟢 complete        | [`modules.md`](modules.md)                                                                                           |
-| [`unsafe` and the safety boundary](unsafe.md)                      | 🟢 complete        | [`unsafe.md`](unsafe.md)                                                                                             |
-| [Security model](security.md)                                      | 🟢 complete        | [`security.md`](security.md)                                                                                         |
-| [Numerics and data](numerics.md)                                   | 🟡 minor questions | [`numerics.md`](numerics.md), [`units.md`](units.md)                                                                 |
-| [Text and strings](text.md)                                        | 🟢 complete        | [`text.md`](text.md)                                                                                                 |
-| [Metaprogramming](comptime.md)                                     | 🟡 minor questions | [`comptime.md`](comptime.md)                                                                                         |
-| [Contracts and verification](correctness.md)                       | 🟡 minor questions | [`correctness.md`](correctness.md)                                                                                   |
-| **Running programs**                                               |                    |                                                                                                                      |
-| [Concurrency across CPUs](concurrency.md)                          | 🟡 minor questions | [`concurrency.md`](concurrency.md)                                                                                   |
-| [Runtime: scheduling, executors and I/O](runtime.md)               | 🟡 minor questions | [`runtime.md`](runtime.md)                                                                                           |
-| [Performance model](performance.md)                                | 🟢 complete        | [`performance.md`](performance.md)                                                                                   |
-| [GPUs and accelerators](accelerators.md)                           | 🟡 minor questions | [`accelerators.md`](accelerators.md)                                                                                 |
-| [Distributed and multi-tier programs](distribution.md)             | 🟡 minor questions | [`distribution.md`](distribution.md)                                                                                 |
-| [Determinism and reproducibility](determinism.md)                  | 🟢 complete        | [`determinism.md`](determinism.md)                                                                                   |
-| [Program lifecycle](lifecycle.md)                                  | 🟢 complete        | [`lifecycle.md`](lifecycle.md)                                                                                       |
-| [Observability and debuggability](observability.md)                | 🟢 complete        | [`observability.md`](observability.md)                                                                               |
-| **Library and ecosystem**                                          |                    |                                                                                                                      |
-| [Standard library and mods (R2)](stdlib.md)                        | 🟡 minor questions | [`stdlib.md`](stdlib.md): small core, tiers, catalogue, core interfaces                                              |
-| [Packages and supply-chain security](packages-and-supply-chain.md) | 🟡 minor questions | [`packages-and-supply-chain.md`](packages-and-supply-chain.md)                                                       |
-| [Interoperability with C and Rust](interop.md)                     | 🟡 minor questions | [`interop.md`](interop.md)                                                                                           |
-| [Data interchange and persistence](data.md)                        | 🟢 complete        | [`data.md`](data.md)                                                                                                 |
-| [UI, mobile and the browser](ui.md)                                | 🟢 complete        | [`ui.md`](ui.md)                                                                                                     |
-| **Tools and workflow**                                             |                    |                                                                                                                      |
-| [Tooling uniformity](toolchain.md)                                 | 🟡 minor questions | [`toolchain.md`](toolchain.md), [`docs.md`](docs.md)                                                                 |
-| [Testing](testing.md)                                              | 🟢 complete        | [`testing.md`](testing.md)                                                                                           |
-| [Build times](build-times.md)                                      | 🟢 complete        | [`build-times.md`](build-times.md)                                                                                   |
-| [Cross-compilation and deployment](targets.md)                     | 🟢 complete        | [`targets.md`](targets.md), [`freestanding.md`](freestanding.md)                                                     |
-| [LLMs as first-class programmers](agent-interface.md)              | 🟢 complete        | [`agent-interface.md`](agent-interface.md)                                                                           |
-| [Diffs, code review and version control](semantic-vcs.md)          | 🟢 complete        | [`semantic-vcs.md`](semantic-vcs.md)                                                                                 |
-| [Language evolution](evolution.md)                                 | 🟢 complete        | [`evolution.md`](evolution.md)                                                                                       |
-| [Adoption](adoption.md)                                            | 🟢 complete        | [`adoption.md`](adoption.md)                                                                                         |
-| [Governance](governance.md)                                        | 🟡 minor questions | [`governance.md`](governance.md)                                                                                     |
-| **The project**                                                    |                    |                                                                                                                      |
-| [Compiler and bootstrap](compiler.md)                              | 🟡 minor questions | [`compiler.md`](compiler.md) (R1)                                                                                    |
-| [MIR: the mid-level IR](mir.md)                                    | 🟡 minor questions | [`mir.md`](mir.md): pipeline, form, and how each feature lowers                                                      |
-| [The website and services: moddil.com](web.md)                     | 🟡 minor questions | [`web.md`](web.md): what moddil.com serves, and what it deliberately does not                                        |
-| [Roadmap: the work on the horizon](roadmap.md)                     | 🟢 complete        | [`roadmap.md`](roadmap.md)                                                                                           |
-| [Prior art](prior-art.md)                                          | reference          | [`prior-art.md`](prior-art.md)                                                                                       |
-
-## Open questions
-
-What is still undecided is in each document's own **Open questions** section, near its end, after
-the specification and before the alternatives considered and the prior art. A document marked 🟡 or
-🟠 in the index has open questions; one marked 🟢 has none. These documents have them:
-
-- [Requirements and non-goals](requirements.md#open-questions)
-- [Type system core](types.md#open-questions)
-- [Numerics](numerics.md#open-questions)
-- [Memory](memory.md#open-questions)
-- [Effects and capabilities](effects-and-capabilities.md#open-questions)
-- [Metaprogramming](comptime.md#open-questions)
-- [Contracts and verification](correctness.md#open-questions)
-- [Concurrency across CPUs](concurrency.md#open-questions)
-- [Runtime](runtime.md#open-questions)
-- [GPUs and accelerators](accelerators.md#open-questions)
-- [Distributed and multi-tier programs](distribution.md#open-questions)
-- [Standard library and mods](stdlib.md#open-questions)
-- [Packages and supply-chain security](packages-and-supply-chain.md#open-questions)
-- [Interoperability with C and Rust](interop.md#open-questions)
-- [Tooling](toolchain.md#open-questions)
-- [Compiler and bootstrap](compiler.md#open-questions)
-- [MIR](mir.md#open-questions)
-- [moddil.com](web.md#open-questions)
-- [Governance](governance.md#open-questions)
+| Area                                                               | Status                                                            | Covers                                                                                                   |
+| ------------------------------------------------------------------ | ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| **Start here**                                                     |                                                                   |                                                                                                          |
+| [Why Moddil](vision.md)                                            | reference                                                         | What Moddil builds on, why it should exist, the themes that recur, where its goals pull apart            |
+| [A tour of Moddil](tour.md)                                        | reference                                                         | One small service and its simulated tests, as the `tour/shorty` mod, and the gaps it exposed             |
+| [Requirements and non-goals](requirements.md)                      | [🟡 minor questions](requirements.md#open-questions)              | The firm requirements R1–R4, and what Moddil does not try to be                                          |
+| [Reference examples](examples/README.md)                           | 🟢 complete                                                       | The programs the design answers to: game, HFT, web store, Hashiverse, firmware; Mandelbulb, fumoca, Talk |
+| [Surface syntax](syntax.md)                                        | 🟢 complete                                                       | Rust's syntax, and each place Moddil departs from it and why                                             |
+| [Language definition and conformance](definition.md)               | 🟢 complete                                                       | The reference, the core model and the conformance suite, and how they agree                              |
+| [Glossary](glossary.md)                                            | reference                                                         | One line per Moddil term, linked to its definition                                                       |
+| **The language**                                                   |                                                                   |                                                                                                          |
+| [Effects and capabilities](effects-and-capabilities.md)            | [🟡 minor questions](effects-and-capabilities.md#open-questions)  | Effects as traits passed implicitly, handlers, and capabilities from `main`                              |
+| [Memory: ownership, borrowing and sharing](memory.md)              | [🟡 minor questions](memory.md#open-questions)                    | Ownership, second-class borrows, view types, `Rc` sharing, the allocator in scope                        |
+| [Resources: drop, cleanup and linear types](resources.md)          | 🟢 complete                                                       | Destruction, cleanup that can fail, and linear types                                                     |
+| [Values: copy, clone and equality](values.md)                      | 🟢 complete                                                       | What copies, what clones, and what equality means                                                        |
+| [Error handling](error-handling.md)                                | 🟢 complete                                                       | R3: errors as values, `?`, error sets, traps, suppressed errors                                          |
+| [Type system core](types.md)                                       | [🟡 minor questions](types.md#open-questions)                     | Traits, generics, optional values and paradigms, with no lifetimes                                       |
+| [Functions and closures](closures.md)                              | 🟢 complete                                                       | Functions, lambdas and what they capture                                                                 |
+| [Modules, visibility and program structure](modules.md)            | 🟢 complete                                                       | The file tree as the module tree, visibility, mods                                                       |
+| [`unsafe` and the safety boundary](unsafe.md)                      | 🟢 complete                                                       | What needs `unsafe`, its contracts, and the undefined behaviour it can reach                             |
+| [Security model](security.md)                                      | 🟢 complete                                                       | The guarantee the security mechanisms of the other areas add up to                                       |
+| [Numerics and data](numerics.md)                                   | [🟡 minor questions](numerics.md#open-questions)                  | Integers, floats, overflow and conversions                                                               |
+| [Units of measure](units.md)                                       | 🟢 complete                                                       | Quantities with units, checked at compile time and erased at run time                                    |
+| [Text and strings](text.md)                                        | 🟢 complete                                                       | UTF-8 strings, bytes, paths and formatting                                                               |
+| [Compile-time evaluation](comptime.md)                             | [🟡 minor questions](comptime.md#open-questions)                  | Metaprogramming as ordinary code run by the compiler, reflection and derives, with no macros             |
+| [Correctness: contracts, testing and verification](correctness.md) | [🟡 minor questions](correctness.md#open-questions)               | Contracts, refinements, property tests, the verifier and the assurance levels                            |
+| **Running programs**                                               |                                                                   |                                                                                                          |
+| [Concurrency across CPUs](concurrency.md)                          | [🟡 minor questions](concurrency.md#open-questions)               | Structured tasks, data-race freedom by construction, cancellation                                        |
+| [Runtime: scheduling, executors and I/O](runtime.md)               | [🟡 minor questions](runtime.md#open-questions)                   | The runtimes, executors and I/O reactor that run tasks, by target                                        |
+| [Performance model](performance.md)                                | 🟢 complete                                                       | Hot paths, checks and their elision, optimisation and benchmarks                                         |
+| [GPUs and accelerators](accelerators.md)                           | [🟡 minor questions](accelerators.md#open-questions)              | The concurrency rules extended from CPUs to devices                                                      |
+| [Distributed and multi-tier programs](distribution.md)             | [🟡 minor questions](distribution.md#open-questions)              | Components, placement, the `Remote` effect, wire contracts and version skew                              |
+| [Determinism and reproducibility](determinism.md)                  | 🟢 complete                                                       | R4: bit-identical results, simulation testing, record and replay                                         |
+| [Program lifecycle](lifecycle.md)                                  | 🟢 complete                                                       | Start-up, shutdown and signals, with no life before `main`                                               |
+| [Observability and debuggability](observability.md)                | 🟢 complete                                                       | Logging, tracing, metrics and debugging, through effects and handlers                                    |
+| **Library and ecosystem**                                          |                                                                   |                                                                                                          |
+| [Standard library and mods (R2)](stdlib.md)                        | [🟡 minor questions](stdlib.md#open-questions)                    | A small core, tiers of standard mods, their catalogue and shared interfaces                              |
+| [Packages and supply-chain security](packages-and-supply-chain.md) | [🟡 minor questions](packages-and-supply-chain.md#open-questions) | Mods from plain git, capabilities, the lockfile and audits                                               |
+| [Interoperability with C and Rust](interop.md)                     | [🟡 minor questions](interop.md#open-questions)                   | The C ABI and Rust, the only two foreign worlds                                                          |
+| [Data interchange and persistence](data.md)                        | 🟢 complete                                                       | Types as the schema, serde-style derives, formats as mods, data contracts                                |
+| [UI, mobile and the browser](ui.md)                                | 🟢 complete                                                       | A shared Moddil core under each platform's own UI toolkit                                                |
+| **Tools and workflow**                                             |                                                                   |                                                                                                          |
+| [The toolchain](toolchain.md)                                      | [🟡 minor questions](toolchain.md#open-questions)                 | One `moddil` command: build, run, test, fmt, lint, the language server                                   |
+| [Docs next to the code](docs.md)                                   | 🟢 complete                                                       | Documentation written beside the code and checked with it                                                |
+| [Testing](testing.md)                                              | 🟢 complete                                                       | Tests, examples, property tests, fuzzing, simulation and benchmarks under `moddil test`                  |
+| [Build times](build-times.md)                                      | 🟢 complete                                                       | Language rules that keep builds fast, cached builds and live update                                      |
+| [Targets, cross-compilation and static builds](targets.md)         | 🟢 complete                                                       | Every toolchain a cross-compiler; tier-1 targets and static builds                                       |
+| [The freestanding profile](freestanding.md)                        | 🟢 complete                                                       | Kernels, bootloaders and firmware: code with no operating system underneath                              |
+| [LLMs as first-class programmers](agent-interface.md)              | 🟢 complete                                                       | The agent interface: views over explicit code, and structured answers from the tools                     |
+| [Diffs, code review and version control](semantic-vcs.md)          | 🟢 complete                                                       | Semantic diffs that show effects, error paths and capability changes                                     |
+| [Language evolution](evolution.md)                                 | 🟢 complete                                                       | Editions and migration, without freezing or breaking the ecosystem                                       |
+| [Adoption](adoption.md)                                            | 🟢 complete                                                       | Positioning, first audiences, and adopting Moddil inside existing codebases                              |
+| [Governance](governance.md)                                        | [🟡 minor questions](governance.md#open-questions)                | Staged decision making, from founder-led to a steering council                                           |
+| **The project**                                                    |                                                                   |                                                                                                          |
+| [Compiler and bootstrap](compiler.md)                              | [🟡 minor questions](compiler.md#open-questions)                  | R1: how the compiler is built, structured and bootstrapped, and its backends                             |
+| [MIR: the mid-level IR](mir.md)                                    | [🟡 minor questions](mir.md#open-questions)                       | The pipeline, MIR's form, and how each feature lowers                                                    |
+| [The website and services: moddil.com](web.md)                     | [🟡 minor questions](web.md#open-questions)                       | What moddil.com serves, and what it deliberately does not                                                |
+| [Roadmap](roadmap.md)                                              | reference                                                         | One numbered list of the work on the horizon                                                             |
+| [Prior art](prior-art.md)                                          | reference                                                         | The prior-art matrix and the reference list                                                              |
 
 ## Working on these specs
 
 For people and LLM agents editing the specs:
 
-- **Each area's document is authoritative.** It holds the area's specification, open questions,
-  alternatives considered and prior art in full; this index only points to it.
+- **Each area's document is authoritative** for its design. It holds the specification, open
+  questions, alternatives considered and prior art in full; this index only points to it.
 - **Respect what is settled.** A document's specification, and the firm requirements **R1–R4**,
   are settled: don't reopen them unless asked. Only its **Open questions** are still open. Write
   the specification as it stands, in the present tense, without marking rules as decided or
   dating them: git keeps the history.
+- **What is built is the reference's to state.** Once a rule is implemented, its exact wording
+  lives in [`reference/`](../reference/README.md), with paragraph IDs the conformance tests cite.
+  A spec links to those rules rather than restating them.
 - **The [reference examples](examples/README.md) are the yardstick:** a feature that none of them
   needs is a candidate for removal.
-
-- **Link by heading name, not by number.** Sections are not numbered, so they can be reordered and
-  rewritten freely. Cross-reference with a heading link: `[Live update (debug builds)](build-times.md#live-update-debug-builds)`
-  in another document, or `[Index](#index)` within the same document. Anchors follow
-  GitHub's slug rules (lower-case, punctuation removed, spaces become hyphens). Stable identifiers
-  that are not positions (R1–R4, D1–D10, example file numbers) stay as they are.
+- **The roadmap is a list, not a history.** Remove what is built and add what is left for later,
+  as [How work is built](roadmap.md#how-work-is-built) says.
+- **Link by heading name, not by number.** Sections are not numbered, so they can be reordered
+  and rewritten freely. Cross-reference with a heading link:
+  `[Live update (debug builds)](build-times.md#live-update-debug-builds)` in another document, or
+  `[Index](#index)` within the same one. Anchors follow GitHub's slug rules (lower-case,
+  punctuation removed, spaces become hyphens). Stable identifiers that are not positions (R1–R4,
+  D1–D22 in `error-handling.md`, reference paragraph IDs) stay as they are.
 - **Run the link checker after every edit:**
 
   ```text
   python tools/check_spec_links.py            # check only; exit code 1 on any problem
   python tools/check_spec_links.py --align    # also re-align the index table
+  python tools/ci.py links                    # the same check, as CI runs it
   ```
 
-  It checks that every relative link (file and heading anchor) in `specs/` resolves, and that every
-  document is listed in the [index](#index). Renaming a heading breaks the links to it; the checker
-  lists them.
+  On Windows, run the checker as `python -X utf8 …`. It checks that every relative link (file and
+  heading anchor) in `specs/` resolves, and that every document is listed in the
+  [index](#index). Renaming a heading breaks the links to it; the checker lists them.
 - **Statuses live only in the index table** above; documents carry no status line of their own.
-  **Open questions live only in their area's document**, under an *Open questions* section, which
-  a document has only while some are open; nothing is copied here.
-- **A new document needs an index row**, with a status from the legend.
-- **House style:** sections run *problem → state of the art → decision → directions → open
-  questions (if any)*; code blocks are illustration only and follow [`syntax.md`](syntax.md) (Rust-based
-  syntax); spelling is British.
+  **Open questions live only in their area's document**, under an *Open questions* section,
+  which a document has only while some are open; its status in the index links there.
+- **A new document needs an index row**, with a status from the legend (linked to its *Open
+  questions* while it has some) and a line on what it covers.
+- **House style:** a document opens with a summary (often a table of its rules, one line each),
+  then the specification, then a fit check against the reference examples where one helps; it
+  closes with *Open questions* (while any are open), *Alternatives considered* and *Prior art*,
+  in that order. Code blocks are illustration only and follow [`syntax.md`](syntax.md)
+  (Rust-based syntax). Lines wrap at 100 columns, outside tables. Spelling is British.
