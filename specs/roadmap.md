@@ -426,22 +426,19 @@ and gets a test. Run when asked, not on every CI run.
 
 **P125. Attributes a derive reads, what is left** (`crates/sema`, `mods/serde`; M;
 [`comptime.md`: Static reflection](comptime.md#static-reflection)). A derive function names the
-attributes its template reads on a type, its fields and its variants, each key with the type
-of its value, a function's path among them (`comptime.derive.reads.1` to `.3`); a wrapper
-reads its function's parameters' (`attr.around.info.2`); `serde` has `rename`, `rename_all`,
-`tag`, `omit_none`, `omit_empty`, `skip`, `default = f` and `serialize_with`. Left:
-- A `fn` key's signature declared, so a function of the wrong one is refused at the attribute
-  and not in the template (E0201 at the template's call today); an error in a template's
-  instance does not name the type it was made for.
-- A key declared for a type, a field or a variant only (`serde` refuses a misplaced `tag`
-  itself); an associated function, a path with type arguments, a const or a type as a value.
-- `serde`: a variant with positional fields under a `tag`, an enum written beside its tag or
-  with none, `rename_all` for a variant's fields, maps and floats.
-- A wrapper shows all of its arguments or none: one that reads `#[secret]` cannot leave that
-  argument out of `Args`' `Debug`.
-- No conformance marker takes an I-code, so I0001 for an attribute nothing reads (on a
-  parameter of a function not wrapped, on a type without keys) is tested in `crates/sema`
-  only, and the second not at all.
+attributes its template reads, each key with what it is written on and the type of its value:
+a literal, a function with its signature, or a const (`comptime.derive.reads.1` to `.6`).
+Left:
+- A type as a value: a template has no way to use what `attr(…)` gives where a type or the
+  start of a path is written. A trait's function (`int::default`) and a const of a type as
+  values; effects other than `fail(E)` in a key's signature.
+- A variant's number of fields in reflection, so `serde` writes a variant of one positional
+  field as that value and not a list of one.
+- `serde`: `f32` (the prelude has no `f64` to `f32` that may lose digits), and an enum with
+  fields written under its variant's name, with no `tag` and no `untagged` (refused today).
+- `if v.is(x) { } else { }` in a template still warns (W0201) for an enum of one variant; the
+  error for a wrapper's bound names `__Args_f<…>` and not `f::Args`; the interpreter's own
+  checks report a template's error once for each type.
 
 **P126. Property tests, what is left** (`mods/prop`, `crates/sema`, `crates/moddil`; M;
 [`correctness.md`: Property-based testing](correctness.md#property-based-testing-with-contracts-as-free-oracles)).
