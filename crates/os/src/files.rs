@@ -840,7 +840,8 @@ impl Paths {
 
     /// The target of the symbolic link at `path`, as much as fits in `out`: how many bytes it is
     /// (more than `out` holds, if it did not fit), or an error code. Beneath a root, a link to
-    /// an absolute path is `OUTSIDE`.
+    /// an absolute path is `OUTSIDE`. On Windows a relative target is given with `/` for each
+    /// `\`: as it was written, of a link made here ([`windows_target`]).
     pub fn read_link(&self, at: i64, path: &str, out: &mut [u8]) -> i64 {
         let target = match self.locate(at, path) {
             Ok((Base::Ambient, p)) => std::fs::read_link(p),
@@ -848,6 +849,10 @@ impl Paths {
             Err(c) => return c,
         };
         match target {
+            #[cfg(windows)]
+            Ok(t) if t.is_relative() => {
+                give(t.to_string_lossy().replace('\\', "/").as_bytes(), out)
+            }
             Ok(t) => give(t.to_string_lossy().as_bytes(), out),
             Err(e) => code(&e),
         }
@@ -1034,21 +1039,30 @@ fn to_dir(path: &Path, target: &str, is_dir: impl Fn(&Path) -> bool) -> bool {
     is_dir(&full)
 }
 
+/// `target` as Windows keeps a link's: with `\` for each `/`, which it does not follow a
+/// link's target through.
+#[cfg(windows)]
+fn windows_target(target: &str) -> String {
+    target.replace('/', "\\")
+}
+
 #[cfg(windows)]
 fn symlink_ambient(target: &str, path: &Path) -> std::io::Result<()> {
+    let kept = windows_target(target);
     if to_dir(path, target, Path::is_dir) {
-        std::os::windows::fs::symlink_dir(target, path)
+        std::os::windows::fs::symlink_dir(kept, path)
     } else {
-        std::os::windows::fs::symlink_file(target, path)
+        std::os::windows::fs::symlink_file(kept, path)
     }
 }
 
 #[cfg(windows)]
 fn symlink_beneath(d: &Dir, target: &str, path: &Path) -> std::io::Result<()> {
+    let kept = windows_target(target);
     if to_dir(path, target, |p| d.metadata(p).is_ok_and(|m| m.is_dir())) {
-        d.symlink_dir(target, path)
+        d.symlink_dir(kept, path)
     } else {
-        d.symlink_file(target, path)
+        d.symlink_file(kept, path)
     }
 }
 
