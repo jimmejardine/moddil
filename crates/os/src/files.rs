@@ -48,6 +48,9 @@ pub const OTHER: i64 = -7;
 pub const OUTSIDE: i64 = -8;
 /// The device has no room left, or the quota is used up.
 pub const FULL: i64 = -9;
+/// The task that asked is cancelled: the operation was not done, or, a write, not to its end
+/// (`os.file.cancel.1`).
+pub const CANCELLED: i64 = -10;
 
 /// The root a path is resolved at as the OS resolves it: the working directory's, for one
 /// relative.
@@ -225,6 +228,13 @@ impl Handle {
 
     pub(crate) fn open(&self) -> &Open {
         &self.0
+    }
+
+    /// How many hold the file open: the table, each operation under way, and whoever else has
+    /// the handle.
+    #[cfg(all(test, any(target_os = "linux", windows)))]
+    pub(crate) fn holders(&self) -> usize {
+        Arc::strong_count(&self.0)
     }
 
     /// The handle of `file`, which was opened in `mode`.

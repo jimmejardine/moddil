@@ -2,6 +2,14 @@
 //! completions a thread of its own waits for. Each operation is filed by a number, its entry's
 //! `user_data`, until its completion comes; a write the kernel took only some of is submitted
 //! again for the rest.
+//!
+//! An operation is cancelled by an `IORING_OP_ASYNC_CANCEL` of its number, once it is marked as
+//! asked to end. What says how it went is its own completion: one the kernel had not begun, or
+//! that waited (a pipe with nothing in it), comes with `ECANCELED`; one a worker of the kernel's
+//! was at is interrupted (`EINTR`, or the kernel's own `ERESTARTSYS`), or goes on to its end and
+//! completes as if nothing had asked. Whoever submits a further step (the rest of a write, a
+//! walk's next directory) looks at the mark after it has, and cancels that step if it is set:
+//! so, whichever comes first, no step stays under way that nothing has asked to end.
 
 use std::collections::HashMap;
 use std::os::fd::AsRawFd;
@@ -12,7 +20,7 @@ use io_uring::{IoUring, Probe, opcode, squeue, types};
 
 use super::walk::WalkShared;
 use super::{CHUNK, Kind, Shared};
-use crate::files::{OTHER, code};
+use crate::files::{CANCELLED, OTHER, code};
 
 /// The `user_data` of a cancellation, whose own completion says nothing.
 const CANCEL: u64 = u64::MAX;
@@ -204,9 +212,14 @@ impl Ring {
             None => return,
             Some(Job::File(s)) => s,
             Some(Job::Walk(w)) => {
-                // Interrupted before it did anything, or on to the next step: an entry again.
-                if r == -libc_eintr() || w.stepped(r) {
+                // Interrupted before it did anything, or on to the next step: an entry again,
+                // unless it was asked to end, which the step just pushed may have missed.
+                let again = (r == -libc_eintr() && !w.cancelling()) || w.stepped(r);
+                if again {
                     self.push(&w.entry(id));
+                    if w.cancelling() {
+                        self.push(&opcode::AsyncCancel::new(id).build().user_data(CANCEL));
+                    }
                 } else {
                     self.ops
                         .lock()
@@ -216,9 +229,13 @@ impl Ring {
                 return;
             }
         };
-        let result = if r == -libc_eintr() {
+        let cancelling = s.cancelling();
+        let result = if interrupted(r) && cancelling {
+            // Ended as asked, with nothing done by this step.
+            CANCELLED
+        } else if r == -libc_eintr() {
             // Interrupted before it did anything: again.
-            self.push(&entry(&s, id));
+            self.again(&s, id);
             return;
         } else if r < 0 {
             let e = std::io::Error::from_raw_os_error(-r);
@@ -228,17 +245,21 @@ impl Ring {
                 code(&e)
             }
         } else {
+            // Done, though it may have been asked to end meanwhile: it has happened.
             match s.kind {
                 Kind::Read => i64::from(r),
                 Kind::Write => {
                     let done = s.written.fetch_add(r as usize, Ordering::AcqRel) + r as usize;
                     if r == 0 {
                         OTHER
-                    } else if done < s.len() {
-                        self.push(&entry(&s, id));
-                        return;
-                    } else {
+                    } else if done == s.len() {
                         0
+                    } else if cancelling {
+                        // The first of its bytes are written, and the rest are not asked for.
+                        CANCELLED
+                    } else {
+                        self.again(&s, id);
+                        return;
                     }
                 }
                 Kind::Sync { .. } => 0,
@@ -250,6 +271,23 @@ impl Ring {
             .remove(&id);
         s.finish(result);
     }
+
+    /// Submits operation `s`'s next step, and cancels it if the operation was asked to end
+    /// while none was under way: the asking's own cancel found nothing then.
+    fn again(&self, s: &Shared, id: u64) {
+        self.push(&entry(s, id));
+        if s.cancelling() {
+            self.push(&opcode::AsyncCancel::new(id).build().user_data(CANCEL));
+        }
+    }
+}
+
+/// Whether `r` is how the kernel completes a step it ended before the step did anything: one it
+/// cancelled (`ECANCELED`), or one a worker of its was at, interrupted (`EINTR`, and the
+/// kernel's own `ERESTARTSYS`, `ERESTARTNOINTR`, `ERESTARTNOHAND` and `ERESTART_RESTARTBLOCK`,
+/// which an open that waited is completed with as it is).
+pub(super) fn interrupted(r: i32) -> bool {
+    matches!(-r, 4 | 125 | 512 | 513 | 514 | 516)
 }
 
 /// `EINTR`.

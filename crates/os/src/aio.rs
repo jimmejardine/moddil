@@ -19,13 +19,35 @@
 //!
 //! The bytes a read gives and a write takes are the operation's own ([`Pending`]): the OS reads
 //! and writes them, never the caller's buffer, so a task abandoned while the OS is at work (its
-//! run ended by a trap) leaves the OS nothing freed to write to. A [`Pending`] can be
-//! [cancelled](Pending::cancel), where the OS can: the operation then ends sooner, with an error.
+//! run ended by a trap) leaves the OS nothing freed to write to.
+//!
+//! # Cancelling
+//!
+//! A [`Pending`], or a [`Walked`], can be cancelled ([`Pending::cancel`], or through its
+//! [`Canceller`], from any thread): the OS is asked to end the operation soon
+//! (`IORING_OP_ASYNC_CANCEL`, `CancelIoEx`), and what the caller is woken with is still the
+//! operation's own completion, whichever way it went:
+//!
+//! - The OS had done it, or does it all the same (a file on a disk is seldom interrupted): it
+//!   has happened, and its result is the one it would have had. A read's bytes are given and the
+//!   position is past them; a write is written.
+//! - The OS ended it with nothing done: [`CANCELLED`](crate::files::CANCELLED). No byte left
+//!   what was read from (a pipe's are there for the next read), and the position is where it was.
+//! - A write the OS took some of, and was then cancelled, is `CANCELLED` too: the first bytes
+//!   of it are written, in order, and the position is past them, as a write that failed part of
+//!   the way leaves it. A read cancelled after it took bytes gives them.
+//! - A walk cancelled between two steps, or in one, ends `CANCELLED`, and what it had opened is
+//!   closed; one whose last step the kernel had done has opened its file.
+//!
+//! Nothing of an operation is freed, and its file is not closed, before its own completion has
+//! come: the ring and the port each hold every operation under way (its bytes, its `OVERLAPPED`
+//! and its file's [`Handle`]) until then, whatever its caller does meanwhile: cancels it, drops
+//! its [`Pending`], closes the file's number, or ends.
 
 #![allow(unsafe_code)]
 
 use std::cell::UnsafeCell;
-use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::files::Handle;
@@ -38,6 +60,9 @@ mod walk;
 
 #[cfg(windows)]
 mod iocp;
+
+#[cfg(all(test, any(target_os = "linux", windows)))]
+mod cancel_tests;
 
 /// The most bytes one read, or one step of a write, asks the OS for.
 const CHUNK: usize = 1 << 30;
@@ -88,6 +113,9 @@ pub(crate) struct Shared {
     pub(crate) buf: UnsafeCell<Vec<u8>>,
     /// How many of a write's bytes are written.
     pub(crate) written: AtomicUsize,
+    /// Whether it has been asked to end ([`cancel`]): set before the OS is asked, and read by
+    /// the OS's side after it submits a step, so that no step is left under way uncancelled.
+    cancelling: AtomicBool,
     result: AtomicI64,
     wake: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
@@ -115,6 +143,12 @@ impl Shared {
         }
     }
 
+    /// Whether the operation has been asked to end.
+    #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+    pub(crate) fn cancelling(&self) -> bool {
+        self.cancelling.load(Ordering::SeqCst)
+    }
+
     /// The buffer's length.
     pub(crate) fn len(&self) -> usize {
         // SAFETY: its length does not change while the operation is under way.
@@ -138,7 +172,8 @@ pub struct Pending {
 
 impl Pending {
     /// Its result, once it has completed: how many bytes a read gave, 0 for a write or a sync,
-    /// or an error code (`os.file.2`).
+    /// or an error code (`os.file.2`), [`CANCELLED`](crate::files::CANCELLED) for one cancelled
+    /// before the OS had done it.
     #[must_use]
     pub fn result(&self) -> Option<i64> {
         let r = self.shared.result.load(Ordering::Acquire);
@@ -159,16 +194,62 @@ impl Pending {
         r
     }
 
-    /// Asks the OS to end the operation soon, if it has not completed: it then completes with
-    /// an error, and its bytes stay the operation's until it has.
+    /// Asks the OS to end the operation soon, if it has not completed: it then completes as the
+    /// module says (cancelled with nothing done, or done all the same), and its bytes stay the
+    /// operation's until it has.
     pub fn cancel(&self) {
-        if self.result().is_some() {
-            return;
+        cancel(&self.shared, self.id);
+    }
+
+    /// What cancels it, for another thread to keep.
+    #[must_use]
+    pub fn canceller(&self) -> Canceller {
+        Canceller(Target::File(self.shared.clone(), self.id))
+    }
+}
+
+/// Asks the OS to end operation `s`, number `id`, if it has not completed.
+fn cancel(s: &Arc<Shared>, id: u64) {
+    if s.result.load(Ordering::Acquire) != UNDONE {
+        return;
+    }
+    s.cancelling.store(true, Ordering::SeqCst);
+    let _ = id;
+    #[cfg(target_os = "linux")]
+    uring::cancel(id);
+    #[cfg(windows)]
+    iocp::cancel(s);
+}
+
+/// What cancels an operation or a walk under way, as [`Pending::cancel`] and [`Walked::cancel`]
+/// do: kept by whoever may have to end it while its caller waits. Cancelling one that has
+/// completed does nothing.
+#[derive(Clone)]
+pub struct Canceller(Target);
+
+#[derive(Clone)]
+enum Target {
+    File(Arc<Shared>, u64),
+    #[cfg(target_os = "linux")]
+    Walk(Arc<walk::WalkShared>, u64),
+}
+
+impl Canceller {
+    /// Asks the OS to end it soon.
+    pub fn cancel(&self) {
+        match &self.0 {
+            Target::File(s, id) => cancel(s, *id),
+            #[cfg(target_os = "linux")]
+            Target::Walk(w, id) => cancel_walk(w, *id),
         }
-        #[cfg(target_os = "linux")]
-        uring::cancel(self.id);
-        #[cfg(windows)]
-        iocp::cancel(&self.shared);
+    }
+}
+
+/// Asks the kernel to end walk `w`, number `id`, if it has not ended.
+#[cfg(target_os = "linux")]
+fn cancel_walk(w: &walk::WalkShared, id: u64) {
+    if w.cancel() {
+        uring::cancel(id);
     }
 }
 
@@ -209,10 +290,17 @@ impl Walked {
         self.shared.take()
     }
 
-    /// Asks the kernel to end the step under way soon: the walk then ends with an error, and
-    /// what it had opened is closed.
+    /// Asks the kernel to end the step under way soon: the walk then ends
+    /// [`CANCELLED`](crate::files::CANCELLED), what it had opened closed, unless the kernel had
+    /// done its last step, whose file it then gives.
     pub fn cancel(&self) {
-        uring::cancel(self.id);
+        cancel_walk(&self.shared, self.id);
+    }
+
+    /// What cancels it, for another thread to keep.
+    #[must_use]
+    pub fn canceller(&self) -> Canceller {
+        Canceller(Target::Walk(self.shared.clone(), self.id))
     }
 }
 
@@ -285,6 +373,7 @@ pub fn submit(file: &Handle, op: Op, wake: Box<dyn FnOnce() + Send>) -> Pending 
         at,
         buf: UnsafeCell::new(buf),
         written: AtomicUsize::new(0),
+        cancelling: AtomicBool::new(false),
         result: AtomicI64::new(UNDONE),
         wake: Mutex::new(Some(wake)),
     });

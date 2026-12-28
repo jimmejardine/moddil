@@ -3,7 +3,14 @@
 //! operation's `OVERLAPPED` is the first field of its [`Shared`], kept in `ops` by its address
 //! until its completion comes. A file opened for overlapped I/O has no position of the OS's: a
 //! read or write at the position uses the one [`crate::files`] keeps, and moves it on once it
-//! has completed.
+//! has completed, past the bytes it read or wrote, those of a write that failed or was cancelled
+//! part of the way too.
+//!
+//! An operation is cancelled by `CancelIoEx` of its `OVERLAPPED`, once it is marked as asked to
+//! end. What says how it went is its own completion: `ERROR_OPERATION_ABORTED` for one the OS
+//! ended, with the bytes it had moved by then, or the completion it would have had anyway. The
+//! thread that issues the rest of a write looks at the mark after it has, and cancels that step
+//! if it is set: so no step stays under way that nothing has asked to end.
 
 use std::collections::HashMap;
 use std::os::windows::io::AsRawHandle;
@@ -21,7 +28,7 @@ use windows_sys::Win32::System::IO::{
 use windows_sys::Win32::System::Threading::INFINITE;
 
 use super::{CHUNK, Kind, Shared};
-use crate::files::{OTHER, code};
+use crate::files::{CANCELLED, OTHER, code};
 use crate::win::{END, overlapped};
 
 pub(super) struct Port {
@@ -127,7 +134,7 @@ impl Port {
             let e = unsafe { GetLastError() };
             if e != ERROR_IO_PENDING {
                 // Failed to start: no completion comes.
-                self.complete(ov as usize, Err(e));
+                self.complete(ov as usize, 0, Some(e));
             }
         }
     }
@@ -149,18 +156,15 @@ impl Port {
             if ov.is_null() {
                 continue;
             }
-            let r = if ok == 0 {
-                // SAFETY: the calling thread's last error.
-                Err(unsafe { GetLastError() })
-            } else {
-                Ok(n as usize)
-            };
-            self.complete(ov as usize, r);
+            // SAFETY: the calling thread's last error.
+            let failed = (ok == 0).then(|| unsafe { GetLastError() });
+            self.complete(ov as usize, n as usize, failed);
         }
     }
 
-    /// The operation whose `OVERLAPPED` is at `key` has completed with `r`.
-    fn complete(&self, key: usize, r: Result<usize, u32>) {
+    /// The step of the operation whose `OVERLAPPED` is at `key` has completed, having moved
+    /// `n` bytes, with the error `failed` if it did not succeed.
+    fn complete(&self, key: usize, n: usize, failed: Option<u32>) {
         let Some(s) = self
             .ops
             .lock()
@@ -172,32 +176,52 @@ impl Port {
         };
         let open = s.file.open();
         let positional = s.at.is_none();
-        let result = match (s.kind, r) {
-            (Kind::Read, Ok(n)) => {
-                if positional {
-                    *open.pos.lock().unwrap_or_else(PoisonError::into_inner) += n as u64;
-                }
-                n as i64
+        let cancelling = s.cancelling();
+        // What the OS ended as asked is cancelled; ended by anything else, a failure.
+        let aborted = if cancelling { CANCELLED } else { OTHER };
+        let error = |e: u32| match e {
+            ERROR_OPERATION_ABORTED => aborted,
+            e => code(&std::io::Error::from_raw_os_error(e as i32)),
+        };
+        let result = if s.kind == Kind::Read {
+            // The bytes it read are given, though it was asked to end: they have left the file.
+            if positional {
+                *open.pos.lock().unwrap_or_else(PoisonError::into_inner) += n as u64;
             }
-            (Kind::Read, Err(ERROR_HANDLE_EOF)) => 0,
-            (_, Err(ERROR_OPERATION_ABORTED) | Ok(0)) => OTHER,
-            (_, Err(e)) => code(&std::io::Error::from_raw_os_error(e as i32)),
-            (_, Ok(n)) => {
-                let done = s.written.fetch_add(n, Ordering::AcqRel) + n;
-                if done < s.len() {
+            match failed {
+                Some(ERROR_OPERATION_ABORTED) if n > 0 => n as i64,
+                Some(ERROR_HANDLE_EOF) => 0,
+                Some(e) => error(e),
+                None => n as i64,
+            }
+        } else {
+            let done = s.written.fetch_add(n, Ordering::AcqRel) + n;
+            let result = match failed {
+                Some(e) => error(e),
+                None if n == 0 => OTHER,
+                None if done == s.len() => 0,
+                // The first of its bytes are written, and the rest are not asked for.
+                None if cancelling => CANCELLED,
+                None => {
                     self.issue(&s);
+                    // Asked to end while no step was under way: the asking's own cancel found
+                    // nothing then.
+                    if s.cancelling() {
+                        cancel(&s);
+                    }
                     return;
                 }
-                if positional {
-                    let mut pos = open.pos.lock().unwrap_or_else(PoisonError::into_inner);
-                    *pos = if open.appends {
-                        open.file.metadata().map_or(*pos, |m| m.len())
-                    } else {
-                        *pos + done as u64
-                    };
-                }
-                0
+            };
+            // The position is past what was written, whether or not that is all of it.
+            if positional {
+                let mut pos = open.pos.lock().unwrap_or_else(PoisonError::into_inner);
+                *pos = if open.appends {
+                    open.file.metadata().map_or(*pos, |m| m.len())
+                } else {
+                    *pos + done as u64
+                };
             }
+            result
         };
         self.ops
             .lock()

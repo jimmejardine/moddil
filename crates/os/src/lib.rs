@@ -14,7 +14,10 @@
 //! The **files** ([`files`]) are a table of open files and the roots paths are resolved at, whose
 //! operations can be done without it ([`files::Handle`], [`files::Paths`]), on another thread or
 //! by the OS's asynchronous I/O ([`aio`]: `io_uring` on Linux, a completion port on Windows, none
-//! on macOS and FreeBSD), while a runtime's task waits without its turn (`os.file.5`).
+//! on macOS and FreeBSD), while a runtime's task waits without its turn (`os.file.5`). One the
+//! OS does so can be cancelled ([`aio::Canceller`]: `IORING_OP_ASYNC_CANCEL`, `CancelIoEx`): its
+//! own completion says whether the OS did it or ended it undone, and its bytes and its file are
+//! kept until that completion has come (`os.file.cancel.2`, `os.file.cancel.3`).
 //!
 //! A write never waits for its socket: what the socket cannot take yet waits in the connection,
 //! which is then watched for room, and a turn of its reactor writes on once it has some. A
