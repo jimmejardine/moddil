@@ -579,12 +579,11 @@ What replaces it:
 3. **Default methods act as mixins:** a trait can supply reusable behaviour to every type that
    implements its required methods.
 
-## Open questions
-
-- **Restricted unions.** Union types limited to named nominal types and matched only by `match`
-  could be added later without breaking code; whether to add them is open.
-
 ## Alternatives considered
+
+- **Restricted unions** (`Circle | Square`: named nominal types only, matched only by `match`,
+  never inferred): not taken. They would be a second way to write a sum type and bring back a
+  subtype relation, for what an enum's wrapper costs; error sets remain the one open union.
 
 - **Scoped or named impls** (Scala's `given`s, Haskell's local-instance proposals), letting parts
   of a program use different impls of one trait for one type. Not taken: a `HashMap` built where
