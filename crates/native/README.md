@@ -60,7 +60,9 @@ so both are the same code.
   `RtFn::leaf`) or of C's stores the frame pointer first, where a trap's walk of the frames
   begins; the table lists each counted call's return address with its site, known by the
   source location the call's instruction alone has. A call is a safe point, as a loop's
-  back-edge is. A module that is translated (WASM) has no such register: its code finds the
+  back-edge is, by that one comparison: in code that may run on several threads the limit
+  is a word of the runtime's, which it makes 0 to ask the running task to give way, and the
+  call whose depth is not below it asks the runtime which it is (`RtFn::AtLimit`). A module that is translated (WASM) has no such register: its code finds the
   block through a word of its data, a call stores its site in the block, and the counting
   is two functions of the module's own, for its size.
 - **The target** is a description, `moddil_layout::TargetSpec`

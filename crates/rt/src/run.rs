@@ -16,7 +16,7 @@
 #![allow(unsafe_code)]
 
 use std::cell::{Cell, RefCell};
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use crate::baton::{self, Baton, DropFn, TaskFn};
@@ -453,14 +453,22 @@ pub(crate) fn enter_task(c: &Arc<Ctx>, t: usize) {
 #[unsafe(export_name = "moddil_rt_task")]
 pub(crate) static RUNNING: AtomicI64 = AtomicI64::new(0);
 
-/// Set when the running task is to give way to others at its next safe point: a loop's
-/// back-edge or a call (`runtime.md`: a long CPU loop never yields). Nothing sets it under
-/// `runtime-sim`, whose tasks give way only where they suspend; a parallel runtime's timer
-/// thread sets a worker's.
-#[unsafe(export_name = "moddil_rt_preempt")]
-pub(crate) static PREEMPT: AtomicU8 = AtomicU8::new(0);
+/// How deep a task's calls may go, which compiled code that may run on several threads compares
+/// each call's depth with: [`crate::MAX_DEPTH`], or 0 when the running task is to give way to
+/// others at its next safe point, a loop's back-edge or a call (`runtime.md`: a long CPU loop
+/// never yields). So a call makes one comparison for both, and calls the runtime
+/// ([`crate::at_limit`]) when it fails; a back-edge looks whether the word is 0. Nothing
+/// lowers it under `runtime-sim`, whose tasks give way only where they suspend; a parallel
+/// runtime's timer thread does.
+#[unsafe(export_name = "moddil_rt_limit")]
+pub(crate) static LIMIT: AtomicU32 = AtomicU32::new(crate::MAX_DEPTH);
 
-/// At a safe point, with [`PREEMPT`] set: gives way.
+/// Asks each running task to give way at its next safe point (`on`), or stops asking.
+fn ask(on: bool) {
+    LIMIT.store(if on { 0 } else { crate::MAX_DEPTH }, Ordering::Relaxed);
+}
+
+/// At a safe point, with [`LIMIT`] lowered: gives way.
 #[unsafe(export_name = "moddil_rt_safe_point")]
 pub(crate) extern "C" fn safe_point() {
     // Most calls, while the word is set: a task within its slice, in no run that is ending.
@@ -530,7 +538,7 @@ pub(crate) extern "C" fn call_end() -> u8 {
 /// its next window.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn nudge() {
-    PREEMPT.store(1, Ordering::Relaxed);
+    ask(true);
 }
 
 /// How many runs are ending after a trap: while any is, the preemption word stays set, so that
@@ -571,10 +579,10 @@ fn start_preempting() {
                 loop {
                     std::thread::sleep(SLICE - WINDOW);
                     WINDOWS.fetch_add(1, Ordering::Relaxed);
-                    PREEMPT.store(1, Ordering::Relaxed);
+                    ask(true);
                     std::thread::sleep(WINDOW);
                     if ABORTING.load(Ordering::Relaxed) == 0 {
-                        PREEMPT.store(0, Ordering::Relaxed);
+                        ask(false);
                     }
                 }
             })
@@ -602,7 +610,7 @@ pub(crate) fn running(t: usize) {
 fn abort(c: &Ctx, s: &mut State) {
     if !s.aborted && s.turns.slots() > 1 {
         ABORTING.fetch_add(1, Ordering::Relaxed);
-        PREEMPT.store(1, Ordering::Relaxed);
+        ask(true);
     }
     s.aborted = true;
     baton::pass_on(c, s);
@@ -634,7 +642,7 @@ pub fn end_run() {
         let _ = t.join();
     }
     if aborting && ABORTING.fetch_sub(1, Ordering::Relaxed) == 1 {
-        PREEMPT.store(0, Ordering::Relaxed);
+        ask(false);
     }
 }
 

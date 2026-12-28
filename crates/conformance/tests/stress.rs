@@ -406,6 +406,47 @@ fn spinning_tasks_give_way_in_parallel() {
     );
 }
 
+/// As the spinners, with no loop: each task is in a recursion that would take years, so it
+/// gives way only at its calls, each of which is a safe point (the depth's comparison is with a
+/// limit the runtime lowers to ask for one).
+#[test]
+fn recursing_tasks_give_way_in_parallel() {
+    let cores = std::thread::available_parallelism().map_or(4, usize::from);
+    let spinners: String = (0..cores * 2)
+        .map(|_| "        s.spawn(|| spin(&stop, 80));\n")
+        .collect();
+    let text = format!(
+        "use core::atomic::{{self, Ordering}};\nuse core::cell::UnsafeCell;\n\n\
+         fn spin(stop: &UnsafeCell<int>, n: int) -> int {{\n    \
+         if n == 0 || atomic::load(stop.get(), Ordering::Acquire) != 0 {{\n        return 0;\n    }}\n    \
+         spin(stop, n - 1) + spin(stop, n - 1)\n}}\n\n\
+         test \"recursions give way\" {{\n    let stop = UnsafeCell::new(0);\n    scope(|s| {{\n\
+         {spinners}        s.spawn(|| atomic::store(stop.get(), 1, Ordering::Release));\n    \
+         }});\n    1  // => 1\n}}\n"
+    );
+    let mut p = project(&text);
+    p.mods[0].unsafe_ok = true;
+    let db = moddil_interp::database();
+    let program = Program::of_project(&db, &p);
+    let diagnostics = moddil_interp::diagnostics(&db, program);
+    assert!(diagnostics.is_empty(), "{diagnostics:?}\n{text}");
+    let options = moddil_native::Options {
+        parallel: true,
+        ..Default::default()
+    };
+    let start = std::time::Instant::now();
+    let runs = moddil_native::run_test_runs(&db, program, 0, &[options; 5]);
+    let took = start.elapsed();
+    for (k, (observed, r)) in runs.into_iter().enumerate() {
+        assert!(r.is_ok(), "run {k}: {r:?}");
+        assert_eq!(observed.len(), 1, "run {k}");
+    }
+    assert!(
+        took < std::time::Duration::from_secs(60),
+        "the recursions took {took:?} to give way five times"
+    );
+}
+
 /// A task traps while its scope's body spins, never waiting, under the parallel runtime: the run
 /// ends with the trap, the body left at a safe point (`task.runtime.1`).
 #[test]

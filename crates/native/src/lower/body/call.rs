@@ -404,15 +404,21 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         let site = (self.c.sites.len() - 1) as u32;
         let frames = self.c.frames;
         let tracked = self.tracked;
-        let (counting, refused) = frames.call(&mut self.c.module, &mut self.b, site, tracked);
+        // A call is a safe point too: where the body has them, its depth is compared with
+        // the limit word, which is 0 when the task is to give way, and the runtime says which.
+        let limit = match self.limit() {
+            Some(at) => Some((at, self.import(self.c.rt.func(moddil_rt::RtFn::AtLimit)))),
+            None => None,
+        };
+        let (counting, refused) =
+            frames.call(&mut self.c.module, &mut self.b, site, tracked, limit);
         match refused {
-            // Counted by the module's function, which called the runtime's for it.
+            // The runtime was called for it already (by the module's function that counts,
+            // or at the limit word), and recorded a trap.
             Some(status) => self.not_returned(status)?,
             None => self.too_deep(site),
         }
         let count = counting.made(&mut self.c.module, &mut self.b);
-        // A call is a safe point too.
-        self.give_way();
         let callee = match run {
             Run::Direct(id, _) => unwind::Callee::Direct(self.import(id)),
             Run::Indirect(fp, params, ret, fails) => {

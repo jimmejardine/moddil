@@ -691,33 +691,40 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         Ok(())
     }
 
-    /// A safe point, in a body that has them: a check of the preemption word, calling the
-    /// runtime to give way when it is set. A loop's back-edge is one, and a call of a Moddil
-    /// function, so that neither a loop nor recursion keeps a turn past its slice.
+    /// A loop's safe point, in a body that has them: a look at the limit word, calling the
+    /// runtime to give way when it is 0, so that a loop does not keep a turn past its slice.
+    /// (A call of a Moddil function is one too, by the comparison that counts it:
+    /// [`Lower::limit`].)
     fn give_way(&mut self) {
-        let Some(word) = self.c.rt.preempt() else {
+        let Some(at) = self.limit() else {
             return;
         };
-        if !self.safe_points {
-            return;
-        }
-        let ptr = self.ptr();
-        let gv = self.c.module.declare_data_in_func(word, self.b.func);
-        let at = self.b.ins().symbol_value(ptr, gv);
-        let set = self
+        let limit = self
             .b
             .ins()
-            .load(types::I8, ir::MemFlagsData::trusted(), at, 0);
+            .load(types::I32, ir::MemFlagsData::trusted(), at, 0);
         let slow = self.b.create_block();
         let on = self.b.create_block();
         self.b.set_cold_block(slow);
-        self.b.ins().brif(set, slow, &[], on, &[]);
+        self.b.ins().brif(limit, on, &[], slow, &[]);
         self.b.switch_to_block(slow);
         self.rt_call(RtFn::SafePoint, &[]);
         self.b.ins().jump(on, &[]);
         self.b.seal_block(slow);
         self.b.switch_to_block(on);
         self.b.seal_block(on);
+    }
+
+    /// In a body that has safe points: the address of the word its calls compare their depth
+    /// with, which the runtime makes 0 to ask the running task to give way.
+    pub(super) fn limit(&mut self) -> Option<ir::Value> {
+        let word = self.c.rt.preempt()?;
+        if !self.safe_points {
+            return None;
+        }
+        let ptr = self.ptr();
+        let gv = self.c.module.declare_data_in_func(word, self.b.func);
+        Some(self.b.ins().symbol_value(ptr, gv))
     }
 
     fn terminator(&mut self, t: &Terminator, span: TextRange) -> Result<(), String> {

@@ -360,6 +360,19 @@ pub extern "C" fn too_deep(site: u32, tracked: u8) -> u8 {
     run::record_trap(site, tracked != 0, None)
 }
 
+/// The call at `site` found its depth not below the limit compiled code compares it with
+/// (`run::LIMIT`): one frame too deep, as [`too_deep`] says, or else the limit is lowered to
+/// ask the task to give way, which it does here before the call is made (0).
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_at_limit")]
+pub extern "C" fn at_limit(site: u32, tracked: u8) -> u8 {
+    if frames::depth() + 1 >= MAX_DEPTH {
+        return too_deep(site, tracked);
+    }
+    run::safe_point();
+    0
+}
+
 /// The frame of the call the running task made last has no room on its stack: the status of the
 /// stack overflow recorded as a trap at that call, as [`too_deep`] records a call too deep (so it
 /// is reported there if untracked code made the call, and else at the innermost call untracked
@@ -752,6 +765,24 @@ mod tests {
     fn a_call_too_deep_is_a_trap_at_the_call() {
         take();
         assert_eq!(too_deep(9, 0), 1);
+        assert_eq!(take().trap.map(|t| (t.site, t.tracked)), Some((9, false)));
+    }
+
+    /// A call whose depth is not below the limit word asks the runtime which it is: below
+    /// [`MAX_DEPTH`], the word was lowered to ask for a safe point, and the call is made; at
+    /// it, the call is too deep.
+    #[test]
+    #[allow(unsafe_code)]
+    fn a_call_at_the_limit_gives_way_or_is_too_deep() {
+        take();
+        let block = frames::frames().cast::<u32>();
+        assert_eq!(at_limit(9, 0), 0);
+        assert_eq!(take(), Record::default());
+        // SAFETY: the thread's block, whose first word is the depth.
+        unsafe { block.write(MAX_DEPTH - 1) };
+        assert_eq!(at_limit(9, 0), 1);
+        // SAFETY: as above.
+        unsafe { block.write(0) };
         assert_eq!(take().trap.map(|t| (t.site, t.tracked)), Some((9, false)));
     }
 

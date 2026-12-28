@@ -5,7 +5,9 @@
 //!   translated (WASM, which has no such register), in a word of the module's data
 //!   ([`Frames::block`]).
 //! - **A call of a Moddil function** counts itself ([`Count`]): the depth plus one, compared
-//!   with the limit before it is stored, and one taken off after the call returns. Where a
+//!   with the limit before it is stored, and one taken off after the call returns. In code
+//!   with safe points the limit is read from the runtime's word, which is 0 when the task is
+//!   to give way: the one comparison is the call's safe point too. Where a
 //!   module's handlers are not found through a table (WASM), no return address names the
 //!   call's site, so the call stores it at its depth; and the counting is two functions of
 //!   the module's own that each call calls, as it is several times the bytes there that it
@@ -66,7 +68,7 @@ impl Frames {
                 .block_params(b.current_block().expect("its entry"))
                 .to_vec();
             let (site, tracked) = (params[0], params[1]);
-            let counted = frames.count(module, b);
+            let counted = frames.count(module, b, None);
             let (deep, room) = (b.create_block(), b.create_block());
             b.ins().brif(counted.too_deep, deep, &[], room, &[]);
             b.switch_to_block(deep);
@@ -162,15 +164,27 @@ impl Frames {
         b.ins().store(MemFlagsData::trusted(), fp, at, FRAME);
     }
 
-    /// Reads the depth and compares a call's with the limit.
-    fn count<M: Module>(self, module: &mut M, b: &mut FunctionBuilder<'_>) -> Counted {
+    /// Reads the depth and compares a call's with the limit: the runtime's word at `limit`,
+    /// which is the limit or 0, or the limit itself.
+    fn count<M: Module>(
+        self,
+        module: &mut M,
+        b: &mut FunctionBuilder<'_>,
+        limit: Option<ir::Value>,
+    ) -> Counted {
         let depth = self.depth(module, b);
         let next = b.ins().iadd_imm_s(depth, 1);
-        let too_deep = b.ins().icmp_imm_u(
-            IntCC::UnsignedGreaterThanOrEqual,
-            next,
-            i64::from(moddil_rt::MAX_DEPTH),
-        );
+        let too_deep = match limit {
+            Some(at) => {
+                let limit = b.ins().load(types::I32, MemFlagsData::trusted(), at, 0);
+                b.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, next, limit)
+            }
+            None => b.ins().icmp_imm_u(
+                IntCC::UnsignedGreaterThanOrEqual,
+                next,
+                i64::from(moddil_rt::MAX_DEPTH),
+            ),
+        };
         Counted {
             frames: self,
             too_deep,
@@ -194,12 +208,18 @@ impl Frames {
     /// function counts and has called the runtime's; with none, where the counting is inline
     /// and the runtime's function for it is still to call. Once that path is ended,
     /// [`Counting::made`] goes on where the call is made.
+    ///
+    /// `limit`, in code whose calls are safe points: the address of the runtime's word the
+    /// depth is compared with, which is 0 when the task is to give way, and the runtime's
+    /// function a call whose depth is not below it calls. That one gives way and lets the
+    /// call be made, or records the trap of a call too deep: the code goes on with its status.
     pub(super) fn call<M: Target>(
         self,
         module: &mut M,
         b: &mut FunctionBuilder<'_>,
         site: u32,
         tracked: bool,
+        limit: Option<(ir::Value, ir::FuncRef)>,
     ) -> (Counting, Option<ir::Value>) {
         let made = b.create_block();
         let refused = b.create_block();
@@ -214,11 +234,27 @@ impl Frames {
                 b.ins().brif(status, refused, &[], made, &[]);
                 (None, Some(status))
             }
-            None => {
-                let counted = self.count(module, b);
-                b.ins().brif(counted.too_deep, refused, &[], made, &[]);
-                (Some(counted), None)
-            }
+            None => match limit {
+                Some((word, at_limit)) => {
+                    let counted = self.count(module, b, Some(word));
+                    let asked = b.create_block();
+                    b.set_cold_block(asked);
+                    b.ins().brif(counted.too_deep, asked, &[], made, &[]);
+                    b.switch_to_block(asked);
+                    self.calls_out(module, b);
+                    let at = b.ins().iconst(types::I32, i64::from(site));
+                    let tracked = b.ins().iconst(types::I8, i64::from(tracked));
+                    let call = b.ins().call(at_limit, &[at, tracked]);
+                    let status = b.inst_results(call)[0];
+                    b.ins().brif(status, refused, &[], made, &[]);
+                    (Some(counted), Some(status))
+                }
+                None => {
+                    let counted = self.count(module, b, None);
+                    b.ins().brif(counted.too_deep, refused, &[], made, &[]);
+                    (Some(counted), None)
+                }
+            },
         };
         b.switch_to_block(refused);
         let counting = Counting {

@@ -23,11 +23,11 @@ use crate::run::{
 };
 use crate::unwind::{register_table, throw};
 use crate::{
-    alloc, catch_begin, catch_end, char_at_byte, char_is, escape_lock, escape_unlock, fail_at,
-    float_bits, float_fn, float_fn_f32, fmod, fmodf, free, half_bits, half_from_f64, half_to_f64,
-    i128_hi, i128_lo, is_between, memmove, note_at, note_count, observe, realloc, static_begin,
-    static_end, str_cmp, suppressed, suppressed_at, suppressed_count, too_deep, trace, trap,
-    trap_tracked, try_alloc, try_realloc,
+    alloc, at_limit, catch_begin, catch_end, char_at_byte, char_is, escape_lock, escape_unlock,
+    fail_at, float_bits, float_fn, float_fn_f32, fmod, fmodf, free, half_bits, half_from_f64,
+    half_to_f64, i128_hi, i128_lo, is_between, memmove, note_at, note_count, observe, realloc,
+    static_begin, static_end, str_cmp, suppressed, suppressed_at, suppressed_count, too_deep,
+    trace, trap, trap_tracked, try_alloc, try_realloc,
 };
 
 /// How a value crosses a call of the runtime, in the platform's C convention.
@@ -138,6 +138,8 @@ runtime_fns! {
     TrapTracked = trap_tracked(u32) -> u8;
     /// The call too deep: a trap ([`crate::frames`]).
     TooDeep = too_deep(u32, u8) -> u8;
+    /// A call whose depth is not below [`RtData::Limit`]: too deep, or to give way first.
+    AtLimit = at_limit(u32, u8) -> u8;
     /// The running task's block of frame words, for a shim that calls compiled code.
     Frames = frames() -> *mut u8;
     /// Unwinds natively ([`crate::unwind`]): never returns.
@@ -209,7 +211,7 @@ runtime_fns! {
     ExecutorOfTask = executor_of_task() -> i64;
     ExecutorNew = executor_new(i64, i64, i64, i64, i64, u8, i64) -> i64;
     ExecutorWorkers = executor_workers(i64) -> i64;
-    /// The running task gives way, if it is asked to ([`RtData::Preempt`]).
+    /// The running task gives way, if it is asked to ([`RtData::Limit`]).
     SafePoint = safe_point();
     /// Around a `#[blocking]` C function's call (`ffi.blocking.1`).
     CallBegin = call_begin() -> u8;
@@ -322,19 +324,20 @@ impl RtFn {
 pub enum RtData {
     /// The running task's number.
     Task,
-    /// Set when the running task is to give way ([`RtFn::SafePoint`]).
-    Preempt,
+    /// How deep calls may go, 0 when the running task is to give way ([`RtFn::AtLimit`],
+    /// [`RtFn::SafePoint`]).
+    Limit,
 }
 
 impl RtData {
     /// Both.
-    pub const ALL: &'static [RtData] = &[RtData::Task, RtData::Preempt];
+    pub const ALL: &'static [RtData] = &[RtData::Task, RtData::Limit];
 
     /// The name it is exported as.
     pub fn symbol(self) -> &'static str {
         match self {
             RtData::Task => "moddil_rt_task",
-            RtData::Preempt => "moddil_rt_preempt",
+            RtData::Limit => "moddil_rt_limit",
         }
     }
 
@@ -342,7 +345,7 @@ impl RtData {
     pub fn address(self) -> *const u8 {
         match self {
             RtData::Task => (&raw const crate::run::RUNNING).cast(),
-            RtData::Preempt => (&raw const crate::run::PREEMPT).cast(),
+            RtData::Limit => (&raw const crate::run::LIMIT).cast(),
         }
     }
 }

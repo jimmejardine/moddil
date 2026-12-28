@@ -46,7 +46,7 @@ impl Rt {
         };
         let words = match threads {
             Threads::One => None,
-            Threads::Many => Some((word(RtData::Task)?, word(RtData::Preempt)?)),
+            Threads::Many => Some((word(RtData::Task)?, word(RtData::Limit)?)),
         };
         Ok(Rt { fns, words })
     }
@@ -62,9 +62,10 @@ impl Rt {
         self.words.map(|(task, _)| task)
     }
 
-    /// In code that may run on several threads, the word set when the running task is to give
-    /// way (by a call of [`RtFn::SafePoint`]).
+    /// In code that may run on several threads, the word a call compares its depth with
+    /// ([`RtFn::AtLimit`]), which is 0 when the running task is to give way (at a loop's
+    /// back-edge, by a call of [`RtFn::SafePoint`]).
     pub(super) fn preempt(&self) -> Option<DataId> {
-        self.words.map(|(_, preempt)| preempt)
+        self.words.map(|(_, limit)| limit)
     }
 }

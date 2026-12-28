@@ -9,7 +9,9 @@
 //!   returns; a coroutine keeps the register with its others while its task waits.
 //! - **The depth** ([`DEPTH`]) is the count of calls of Moddil functions the task is in. A call
 //!   adds one inline, having compared it with [`crate::MAX_DEPTH`], and takes one off once it
-//!   has returned; the runtime is called only for the call too deep ([`crate::too_deep`]). A
+//!   has returned; the runtime is called only for the call too deep ([`crate::too_deep`]). In
+//!   code that may run on several threads the limit compared with is a word of the runtime's,
+//!   lowered to 0 to ask the running task to give way ([`crate::at_limit`]). A
 //!   frame an exception lands in writes back the depth it began with, which it kept: nothing
 //!   here counts the frames left.
 //! - **The call sites, natively,** are not kept as the program runs. Before compiled code calls
@@ -70,6 +72,11 @@ impl Block {
 thread_local! {
     /// The block of the task this thread runs, once something asked for it.
     static BLOCK: RefCell<Option<Box<Block>>> = const { RefCell::new(None) };
+}
+
+/// How deep the running task's calls are, as its block has it.
+pub(crate) fn depth() -> u32 {
+    BLOCK.with(|b| b.borrow().as_ref().map_or(0, |b| b.depth))
 }
 
 /// The address of the running task's block, for a shim that is about to call compiled code.
