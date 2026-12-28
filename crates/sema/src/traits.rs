@@ -679,14 +679,28 @@ impl<'a> Solver<'a> {
         a
     }
 
-    /// An impl of `trait_ref` written for the refinement `ty` itself (`refine.own.1`), which
-    /// comes before its base's.
+    /// Whether the refinement `ty` has `trait_ref` from its base (`refine.base.1`), and not by
+    /// an impl of its own: what a function of the trait then makes of a `Self` is the base's
+    /// to make, and is checked (`refine.base.2`).
+    pub fn inherits(&mut self, ty: &Ty, trait_ref: &TraitRef) -> bool {
+        let ty = self.norm(ty);
+        matches!(ty, Ty::Refined(..))
+            && !self.is_lang(trait_ref.trait_, Lang::Refined)
+            && self.own_impl(&ty, trait_ref).is_none()
+    }
+
+    /// An impl of `trait_ref` written for the refinement `ty` itself (`refine.own.1`), or for
+    /// every refinement (`impl<T: Refined> Tr for T`), which comes before its base's.
     fn own_impl(&mut self, ty: &Ty, trait_ref: &TraitRef) -> Option<Answer> {
         let Ty::Refined(k, ..) = ty else { return None };
+        let refined = self.tree.lang(Lang::Refined);
         for &i in self.tree.impls.of_trait(trait_ref.trait_) {
             let imp = &self.tree.impls[i as usize];
             let Some(itr) = &imp.trait_ref else { continue };
-            if !matches!(&imp.self_ty, Ty::Refined(j, ..) if j == k) {
+            let every = matches!(&imp.self_ty, Ty::Param(..))
+                && (imp.generics.preds.iter())
+                    .any(|p| p.ty == imp.self_ty && Some(p.trait_ref.trait_) == refined);
+            if !every && !matches!(&imp.self_ty, Ty::Refined(j, ..) if j == k) {
                 continue;
             }
             let saved = self.table.clone();
@@ -1417,14 +1431,17 @@ impl<'a> Solver<'a> {
         trait_ref: &TraitRef,
     ) -> Option<(u32, Vec<Ty>)> {
         let name = self.tree.fns[func as usize].name.clone();
-        // A refinement's `refine` is its `new` (`refine.trait.1`).
+        // A refinement's `refine` is its `new` (`refine.trait.1`), and its `__keeps` its
+        // predicate of what a borrow points to.
         if let Ty::Refined(k, _, args) = self.deep(self_ty)
             && self.is_lang(trait_ref.trait_, Lang::Refined)
         {
-            return self.tree.types[k as usize]
-                .refinement
-                .as_ref()
-                .map(|r| (r.new, args.to_vec()));
+            return self.tree.types[k as usize].refinement.as_ref().map(|r| {
+                (
+                    if name == "__keeps" { r.check } else { r.new },
+                    args.to_vec(),
+                )
+            });
         }
         match self.implements(self_ty, trait_ref) {
             Answer::Yes(Source::Impl(i, args)) => {

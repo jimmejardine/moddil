@@ -190,3 +190,16 @@ test "a property that fails names the smallest value found" {
         Err(f) => (f.input, f.why.starts_with("postcondition broken at ")),
     }  // => ("1", true)
 }
+
+test "a refinement inside a collection is within its type" {
+    prop::check("evens", |(xs, x): (Vec<Even>, Option<Even>)| {
+        for e in xs.iter() {
+            let n: int = *e;
+            assert(n % 2 == 0);
+        }
+        if let Some(e) = x {
+            let n: int = e;
+            assert(n % 2 == 0);
+        }
+    })?;
+}

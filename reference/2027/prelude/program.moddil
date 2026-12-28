@@ -216,10 +216,25 @@ struct RefinementError {
 }
 
 // Every refinement implements `Refined`, built in, and nothing else does (`refine.trait.1`):
-// generic code makes a value of a refined type with it. `refine` is the type's `new`.
+// generic code makes a value of a refined type with it. `refine` is the type's `new`, and
+// `__keeps` whether its predicate holds of what `v` points to.
 trait Refined {
     type Base;
     fn refine(v: Self::Base) -> Self with fail(RefinementError);
+    fn __keeps(v: &Self::Base) -> bool;
+}
+
+// Whether the value at `v`, which a function of a trait made or changed, is one of its type
+// (`refine.base.2`): the compiler asks after a call of a trait's function that a refinement
+// may have from its base. Of a refinement it is `__refined`, and of any other type `true`.
+fn __inherited<T>(v: &T) -> bool {
+    true
+}
+
+// Whether `T`'s predicate holds of what `v` points to, and its base's, if that is a
+// refinement too.
+fn __refined<T: Refined>(v: &T::Base) -> bool {
+    T::__keeps(v) && __inherited::<T::Base>(v)
 }
 
 // What a wrapper is told of the function it wraps (`attr.around.info.1`): its path, each

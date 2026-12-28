@@ -82,7 +82,9 @@ impl FnLowering<'_, '_, '_> {
                 }
                 Some(Builtin::NumberTo) => Some(self.number_to(args, &vals, &instance.targs)?),
                 // The module's own code, as any function's.
-                Some(Builtin::Atomic(_)) | None => self.call_instance(instance, args, vals)?,
+                Some(Builtin::Atomic(_) | Builtin::Kept) | None => {
+                    self.call_instance(instance, args, vals)?
+                }
             },
             // A kernel calls no C, and a function without a body is not there to lower.
             Call::Foreign(f) | Call::Stub(f) => {

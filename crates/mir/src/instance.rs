@@ -19,7 +19,7 @@ use moddil_sema::{
 use moddil_syntax::target::Target;
 
 use crate::intrinsic::{Builtin, Intrinsic, builtin, intrinsic};
-use crate::{Body, Terminator, mir_for};
+use crate::{Body, Const, Operand, Rvalue, Statement, Terminator, mir_for};
 
 /// A function, test or closure with the type arguments it runs with: those of its type
 /// parameters (an impl's, then its own), concrete. A closure's are those of the body it is
@@ -297,6 +297,29 @@ impl<'db> Mono<'db> {
                 *t = self.concrete(t, &instance.targs);
             }
         });
+        // What a trait's function left is of its type where the type is no refinement
+        // (`refine.base.2`): nothing is asked.
+        let inherited = self.items.prelude_fn("__inherited");
+        for block in &mut body.blocks {
+            if let Terminator::Call {
+                callee: Callee::Fn { func, args },
+                dest,
+                target,
+                ..
+            } = &block.terminator
+                && Some(*func) == inherited
+                && !matches!(args.first(), Some(Ty::Refined(..)))
+            {
+                let (dest, target) = (dest.clone(), *target);
+                block.statements.push(Statement::Assign(
+                    dest,
+                    Rvalue::Use(Operand::Const(Const::Bool(true))),
+                ));
+                block.spans.push(block.terminator_span);
+                block.nodes.push(block.terminator_node);
+                block.terminator = Terminator::Goto(target);
+            }
+        }
         // A call that cannot fail here (its callee's errors are `!` for these types, or
         // where its error goes is) has no error edge: it goes, with the blocks only it reached.
         let mut pruned = false;
@@ -473,6 +496,14 @@ impl<'db> Mono<'db> {
     /// What a call of function `f` (not a trait's method to resolve) with the concrete type
     /// arguments `targs` runs.
     pub fn function(&self, f: u32, targs: Vec<Ty>) -> Call {
+        // What a trait's function left of a refinement is asked its predicate
+        // (`refine.base.2`): the prelude's `__inherited` of one is its `__refined`.
+        if matches!(targs.first(), Some(Ty::Refined(..)))
+            && self.items.prelude_fn("__inherited") == Some(f)
+            && let Some(refined) = self.items.prelude_fn("__refined")
+        {
+            return Call::Direct(Instance::new(Item::Fn(refined), targs), None);
+        }
         match self.kind(f) {
             FnKind::Foreign => Call::Foreign(f),
             FnKind::Stub => Call::Stub(f),

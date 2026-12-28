@@ -43,7 +43,8 @@ that leaves out ten times the values it is to hold for fails.
 
 **test.property.3** A parameter of a refined type ([Refinements](../refinements.md)) is a value
 of its base that is within it; one that is not is left out (**test.property.2**). So is a field
-of a refined type in a derived `Arbitrary`.
+of a refined type in a derived `Arbitrary`, and a refinement inside another type (a
+`Vec<Even>`): every refinement whose base is `Arbitrary` is.
 
 **test.property.4** A property whose block is empty calls `subject` with its parameters, in
 order, its receiver first, each borrowed as `subject` takes it (`&` or `&mut`). So there are as

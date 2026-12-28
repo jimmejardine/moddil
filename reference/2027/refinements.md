@@ -34,6 +34,16 @@ methods and operators apply to it and give values of the base (`p + 1` is an `in
 every trait its base has, unless it has an impl of its own of it (**refine.own.1**). An `X` is
 not made from a `T` by conversion (E0201): only as the rules below say.
 
+**refine.base.2** A trait an `X` has from its base has functions written for the base, which do
+not know `p`. So what such a function makes of an `X` is checked when it returns: its result, if
+the trait declares the result `Self`, and what an argument the trait declares `&mut Self` borrows.
+If `p` does not hold of it the call traps, `refinement broken`, at the call: with `type Pos = int
+where self > 0;`, `Pos::default()` traps, where `int`'s is `0`. So does the call in generic code
+whose `T` is the refinement (`T::default()`), and in a function the trait itself gives a body. A
+refinement of a refinement is asked each predicate. `Clone` and `Copy` are not asked, a copy
+being the value it is of; nor is an impl of the refinement's own (`refine.own.1`), which makes
+its values as any code does.
+
 **refine.new.1** `X::new(v)` is `v` as an `X` if `p` holds for it, and otherwise fails with the
 prelude's `RefinementError { ty, clause, value }`: `X`'s name, `p` as written, and `v` as its
 `Debug` shows it, all `String`s. So the base must implement `Debug` (E0402).
@@ -47,7 +57,9 @@ no longer than what `r` borrows (E0308). A refinement of a borrow is dereference
 **refine.trait.1** Every refinement implements the prelude's trait `Refined`, built in: its
 `Base` is the refinement's base, and `refine(v)` is its `new(v)`. So generic code makes a value of
 a refined type: `fn make<T: Refined>(v: T::Base) -> T with fail(RefinementError) { T::refine(v)? }`.
-Nothing else implements it, and an impl of it is an error (E0406).
+Nothing else implements it, and an impl of it is an error (E0406). An impl of another trait for
+every refinement (`impl<T: Refined> Named for T`) is each refinement's own (`refine.own.1`): it
+comes before its base's.
 
 **refine.trait.2** A refinement may implement a trait its base does not (`impl Named for
 Weekday`): its values then have that impl's methods, as well as the base's.

@@ -45,6 +45,8 @@ pub(crate) fn plan(
     mono: &Mono<'_>,
 ) -> CallPlan {
     match what {
+        // Nothing is asked of a value that is of no refinement (`refine.base.2`).
+        Call::Direct(_, Some(moddil_mir::Builtin::Kept)) => CallPlan::Copy(Value::Bool(true)),
         Call::Direct(instance, _) => CallPlan::Fn(instance.clone(), values),
         Call::Foreign(f) => CallPlan::Foreign(*f, values),
         Call::Stub(_) => CallPlan::Stub,

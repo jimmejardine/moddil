@@ -483,6 +483,8 @@ pub enum Builtin {
     Tile(TileOp),
     /// A number's `to`, the conversion that fails if it is not exact (`num.convert.1`).
     NumberTo,
+    /// The prelude's `__inherited` of a type that is no refinement (`refine.base.2`): `true`.
+    Kept,
 }
 
 /// Which function with a body a runner may do itself `f` is, if it is one.
@@ -492,6 +494,9 @@ pub fn builtin(items: &ItemTree, f: u32) -> Option<Builtin> {
         return None;
     }
     let name = sig.name.as_str();
+    if name == "__inherited" && items.prelude_fn(name) == Some(f) {
+        return Some(Builtin::Kept);
+    }
     if items.core_module(sig.module) == Some("atomic") {
         return AtomicOp::declared_as("", name).map(Builtin::Atomic);
     }

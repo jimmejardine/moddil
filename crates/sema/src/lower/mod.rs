@@ -427,6 +427,20 @@ impl<'a> Lowerer<'a> {
     fn refinement_holds(&mut self, sig: &FnSig, root: &SyntaxNode) -> ExprId {
         let range = sig.name_range;
         let this = self.out.body.params[0];
+        // `check` of a scalar is `{ let self = *at; p }`.
+        let copied = (sig.name == "check").then(|| {
+            let at = self.alloc(ExprKind::Local(this), range);
+            let value = self.alloc(ExprKind::Deref(at), range);
+            let local = self.hidden_local("self", range);
+            self.names.bind("self".to_string(), local);
+            let pat = self.alloc_pat(PatKind::Bind { local, sub: None }, range);
+            Stmt::Let {
+                pat,
+                ty: None,
+                init: Some(value),
+                else_: None,
+            }
+        });
         let pred = node_at(root, K::TYPE_ITEM, sig.node)
             .and_then(|n| n.children().find_map(ast::Expr::cast));
         let pred = match pred {
@@ -434,7 +448,16 @@ impl<'a> Lowerer<'a> {
             None => self.missing(range),
         };
         // `holds_ref` is `p` of what `self`, a borrow, points to (`refine.pat.2`).
-        if sig.name == "holds_ref" {
+        if let Some(copied) = copied {
+            self.alloc(
+                ExprKind::Block {
+                    stmts: vec![copied],
+                    tail: Some(pred),
+                    observe_tail: false,
+                },
+                range,
+            )
+        } else if sig.name == "holds_ref" {
             pred
         } else {
             let back = self.alloc(ExprKind::Local(this), range);

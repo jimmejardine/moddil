@@ -336,7 +336,9 @@ its error again.
   Whether a body can trap, suspend or unwind is not said yet: no back end asks, each assumes it can.
 - **Effects:** handlers are hidden parameters (evidence passing); known handlers become direct calls;
   `fail` is a second exit edge on calls.
-- **Checks:** overflow, bounds, refinements, `?!` and contracts are `Assert` statements with a trap
+- **Checks:** overflow, bounds, refinements (what a function of its base's trait made or
+  changed of one, `refine.base.2`: a call of the prelude's `__inherited` after the call, which
+  an instance whose type is no refinement does not have), `?!` and contracts are `Assert` statements with a trap
   class and a source span. An instance's body is without those its own conditions prove
   ([Checks a condition proves](#checks-a-condition-proves)).
 - **The built-in functions** ([`src/intrinsic.rs`](src/intrinsic.rs)): `intrinsic(items, f)`

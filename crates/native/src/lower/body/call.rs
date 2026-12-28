@@ -184,7 +184,10 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     {
                         return Ok(Resolved::Done);
                     }
-                    Some(Builtin::Atomic(_) | Builtin::Tile(_) | Builtin::NumberTo) | None => {}
+                    Some(
+                        Builtin::Atomic(_) | Builtin::Tile(_) | Builtin::NumberTo | Builtin::Kept,
+                    )
+                    | None => {}
                 }
                 let (id, params, ret) = self.c.declare(instance)?;
                 let vals = self.arguments(args, &params)?;

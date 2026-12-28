@@ -776,6 +776,10 @@ pub struct Refinement {
     /// For a base that is not a scalar: whether `p` holds of what a `&T` points to, so a value
     /// matched through a borrow is tested where it is (`refine.pat.2`).
     pub holds_ref: Option<u32>,
+    /// `X::check(self: &T) -> bool`: whether `p` holds of what the borrow points to, whatever
+    /// the base is (`holds_ref`, where there is one), which is asked of a value a function of
+    /// the base's trait made or changed (`refine.base.2`).
+    pub check: u32,
 }
 
 /// One variant of an enum, or a struct's shape.

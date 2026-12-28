@@ -1692,11 +1692,20 @@ impl Collector<'_> {
             self.tree.fns.push(s);
             holds + 2
         });
+        // A scalar is copied out of the borrow for `p`, which is written of a value.
+        let check = holds_ref.unwrap_or_else(|| {
+            let mut s = sig("check", Ty::Bool, Ty::Never, false);
+            s.params[0].ty = Ty::reference(false, ty.clone());
+            s.params[0].name = Some("{at}".to_string());
+            self.tree.fns.push(s);
+            holds + 2
+        });
         self.tree.types[k].refinement = Some(crate::items::Refinement {
             clause: pred.syntax().text().to_string().trim().to_string(),
             holds,
             new: holds + 1,
             holds_ref,
+            check,
         });
     }
 }

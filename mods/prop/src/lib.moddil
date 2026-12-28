@@ -336,6 +336,18 @@ impl<T: Arbitrary + Clone> Arbitrary for Option<T> {
     }
 }
 
+/// A refinement's values are its base's that are within it (`within`): one that is not is
+/// left out, as `assume` leaves it. They are made no smaller.
+impl<T: Refined> Arbitrary for T where T::Base: Arbitrary, {
+    fn arbitrary(g: &mut Gen) -> T {
+        within(Arbitrary::arbitrary(g))
+    }
+
+    fn shrink(&self) -> Vec<T> {
+        Vec::new()
+    }
+}
+
 impl<A: Arbitrary + Clone, B: Arbitrary + Clone> Arbitrary for (A, B) {
     fn arbitrary(g: &mut Gen) -> (A, B) {
         let a = A::arbitrary(g);

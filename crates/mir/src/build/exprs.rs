@@ -1839,6 +1839,7 @@ impl Builder<'_> {
     ) {
         let name = fn_name(self.items, callee.func());
         let dest_taint = dest.clone();
+        let inherited = self.inherited(&callee, &args, &dest);
         let fails = self.fx.fns[callee.func() as usize]
             .fails
             .subst(callee.args());
@@ -1877,6 +1878,103 @@ impl Builder<'_> {
             self.cfg.alloc_result(&Place::local(err));
             self.on_error_block(err, action);
             self.cfg.continue_in(target);
+        }
+        if let Some((ty, borrows)) = inherited {
+            self.kept(&ty, borrows, range);
+        }
+    }
+
+    /// What a call of `callee` may leave that is not of its type (`refine.base.2`): `Self`,
+    /// if it may be a refinement that has the trait from its base, with a borrow of each
+    /// value of it the function makes (its result, `dest`) or may change (what an argument
+    /// that is a `&mut Self` borrows).
+    fn inherited(
+        &mut self,
+        callee: &Callee,
+        args: &[Operand],
+        dest: &Place,
+    ) -> Option<(Ty, Vec<Place>)> {
+        let Callee::Trait { func, args: targs } = callee else {
+            return None;
+        };
+        let items = self.items;
+        let sig = &items.fns[*func as usize];
+        let this = |t: &Ty| matches!(t, Ty::Param(0, _));
+        let changed: Vec<usize> = (0..sig.params.len().min(args.len()))
+            .filter(|&k| matches!(&sig.params[k].ty, Ty::Ref(true, t) if this(t)))
+            .collect();
+        if !this(&sig.ret) && changed.is_empty() {
+            return None;
+        }
+        let tr = items.trait_ref_of(*func, targs)?;
+        // A clone is the value it is of, `refine` checks what it makes, and no refinement is
+        // of a closure.
+        let exempt = [
+            Lang::Clone,
+            Lang::Copy,
+            Lang::Refined,
+            Lang::Fn,
+            Lang::FnMut,
+            Lang::FnOnce,
+        ];
+        if exempt.iter().any(|&l| items.lang(l) == Some(tr.trait_)) {
+            return None;
+        }
+        let ty = self.solver.deep(targs.first()?);
+        let may = match &ty {
+            Ty::Refined(..) => self.solver.inherits(&ty, &tr),
+            Ty::Param(..) | Ty::Assoc(_) | Ty::Opaque(_) => true,
+            _ => false,
+        };
+        if !may {
+            return None;
+        }
+        let mut borrows = Vec::new();
+        for k in changed {
+            // The argument is a temporary holding the `&mut` borrow just taken: what it
+            // borrowed is borrowed again once the call has given the borrow up.
+            let (Operand::Copy(p) | Operand::Move(p)) = &args[k] else {
+                continue;
+            };
+            if p.projection.is_empty()
+                && let Some(of) = self.cfg.mut_borrow_of(p.local)
+            {
+                borrows.push(of);
+            }
+        }
+        if this(&sig.ret) {
+            borrows.push(dest.clone());
+        }
+        Some((ty, borrows))
+    }
+
+    /// Traps unless each of `borrows` points to a value of `ty` (`refine.base.2`): the
+    /// prelude's `__inherited` of it, which is its predicate if it is a refinement.
+    fn kept(&mut self, ty: &Ty, places: Vec<Place>, range: TextRange) {
+        let Some(func) = self.items.prelude_fn("__inherited") else {
+            return;
+        };
+        for place in places {
+            let r = self.temp(Ty::reference(false, ty.clone()));
+            self.cfg.assign(r, Rvalue::Ref(false, place));
+            let ok = self.temp(Ty::Bool);
+            self.call_into(
+                None,
+                Callee::Fn {
+                    func,
+                    args: vec![ty.clone()],
+                },
+                Place::local(ok),
+                vec![Operand::Move(Place::local(r))],
+                range,
+            );
+            self.cfg.push(Statement::Assert {
+                cond: Operand::Copy(Place::local(ok)),
+                expected: true,
+                trap: TrapClass::Refinement,
+                range,
+                parts: Vec::new(),
+            });
         }
     }
 

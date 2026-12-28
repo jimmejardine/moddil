@@ -32,6 +32,9 @@ pub enum TrapClass {
     /// A struct's `invariant` that does not hold, after a literal made it or a method taking
     /// `&mut self` changed it (`contract.invariant.1`).
     Invariant,
+    /// A refinement's predicate that does not hold of a value a function of its base's trait
+    /// made or changed (`refine.base.2`).
+    Refinement,
     /// An error that `?!` said cannot happen.
     Unexpected,
     /// `unreachable("reason")` reached: a broken invariant (`expr.unreachable.1`).
@@ -59,6 +62,7 @@ impl TrapClass {
             TrapClass::Precondition => "precondition broken",
             TrapClass::Postcondition => "postcondition broken",
             TrapClass::Invariant => "invariant broken",
+            TrapClass::Refinement => "refinement broken",
             TrapClass::Unexpected => "unexpected error",
             TrapClass::Unreachable => "unreachable",
             TrapClass::Unimplemented => "not implemented yet",

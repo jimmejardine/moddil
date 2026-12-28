@@ -1,0 +1,148 @@
+// covers: refine.base.2
+
+type Pos = int where self > 0;
+type Big = Pos where self > 100;
+type Even = int where self % 2 == 0;
+type Short = String where self.len() <= 4;
+
+trait Make {
+    fn make() -> Self;
+    fn less(self) -> Self;
+    fn drop_by(&mut self, n: int);
+    fn made_twice() -> Self {
+        Self::make()  //~ trap
+    }
+}
+
+impl Make for int {
+    fn make() -> int {
+        0
+    }
+    fn less(self) -> int {
+        self - 10
+    }
+    fn drop_by(&mut self, n: int) {
+        *self = *self - n;
+    }
+}
+
+impl Make for String {
+    fn make() -> String {
+        "made".to_string()
+    }
+    fn less(self) -> String {
+        self
+    }
+    fn drop_by(&mut self, n: int) {
+        self.push_str("longer");
+    }
+}
+
+// Its own impl comes first, and is not asked again.
+impl Make for Even {
+    fn make() -> Even {
+        2
+    }
+    fn less(self) -> Even {
+        self
+    }
+    fn drop_by(&mut self, n: int) {}
+}
+
+// Every refinement has this impl before its base's.
+trait Named {
+    fn named() -> String;
+}
+
+impl Named for int {
+    fn named() -> String {
+        "a base".to_string()
+    }
+}
+
+impl<T: Refined> Named for T {
+    fn named() -> String {
+        "a refinement".to_string()
+    }
+}
+
+fn made<T: Make>() -> T {
+    T::make()  //~ trap
+}
+
+fn lessened<T: Make>(v: T) -> T {
+    v.less()
+}
+
+fn dropped<T: Make>(v: &mut T) {
+    v.drop_by(1);
+}
+
+fn as_int(p: Pos) -> int {
+    p
+}
+
+test "what its base's function makes is checked" {
+    let p: Pos = 30;
+    as_int(p.less())  // => 20
+    ;
+    let s: Short = Short::make();
+    s.len()  // => 4
+    ;
+    lessened(p).less()  // => 10
+    ;
+    let q: Pos = Pos::make();  //~ trap
+}
+
+test "a value that is not the refinement's traps" {
+    let p: Pos = 5;
+    p.less();  //~ trap
+}
+
+test "in generic code too" {
+    let n: int = made();
+    n  // => 0
+    ;
+    let p: Pos = made();
+}
+
+test "what its base's function changes is checked" {
+    let mut p: Pos = 5;
+    p.drop_by(2);
+    as_int(p)  // => 3
+    ;
+    dropped(&mut p);
+    as_int(p)  // => 2
+    ;
+    let mut s = Short::new("ab".to_string()) ?! "two letters are short";
+    s.drop_by(0);  //~ trap
+}
+
+test "a trait's own function is the base's as well" {
+    let p: Pos = Pos::made_twice();
+}
+
+test "each refinement it is of is asked" {
+    let p: Pos = 105;
+    let b = Big::new(p) ?! "it is over a hundred";
+    let c: Big = b.less();  //~ trap
+}
+
+test "its own impl is not the base's" {
+    let e: Even = Even::make();
+    let n: int = e;
+    n  // => 2
+    ;
+    let mut f: Even = made();
+    f.drop_by(1);
+    let m: int = f.less();
+    m  // => 2
+}
+
+test "an impl for every refinement comes before its base's" {
+    Pos::named()  // => "a refinement"
+    ;
+    int::named()  // => "a base"
+    ;
+    Short::named()  // => "a refinement"
+}

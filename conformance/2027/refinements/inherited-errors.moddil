@@ -1,0 +1,14 @@
+// covers: refine.base.2
+
+type Pos = int where self > 0;
+
+const fn made() -> Pos {
+    Default::default()
+}
+
+// What its base's function makes is checked when compiling too.
+const NONE: Pos = made();  //~ E1004
+
+fn main() {
+    let n: int = NONE;
+}

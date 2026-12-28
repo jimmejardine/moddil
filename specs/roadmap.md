@@ -454,7 +454,6 @@ small, drawn again under `--hash-seed`, and with no block the function's own con
   only `Failed`'s text; the value left as `Debug` shows it;
 - a property for every function with contracts, without one written
   ([`testing.md`](testing.md): Contracts as implicit tests), listed in the docs;
-- a refinement inside a collection (`Vec<Even>`) is made as its base, unchecked (P135).
 
 **P127. A model's states explored** (a mod `verify`; M;
 [`correctness.md`: Bounded model checking](correctness.md#bounded-model-checking)). A library
@@ -538,15 +537,15 @@ are the prelude's. Left:
   under `--runtime parallel` is not shown; a tie (a body ending at its limit, two racers at one
   instant) is either's, and not tested.
 
-**P135. A refinement made by its base's trait** (`crates/sema`; M, after a decision;
-[`correctness.md`: Refinement types](correctness.md)). A refinement has every trait its base
-has (`refine.base.1`), and a trait's function that returns `Self` then gives a value of the
-refinement that was never checked: with `type Pos = int where self > 0;`, `Pos::default()`,
-`Default::default()` where a `Pos` is expected, and generic code's `T::make()` with `T = Pos`
-are all `0`. To decide: such a function is not the refinement's (E0402 at the use, the
-refinement writing its own impl), or its result is checked as `new` checks it. A blanket impl
-over `T: Refined` does not come before the base's impl either, so a library cannot give
-refinements their own.
+**P135. A refinement made by its base's trait, what is left** (`crates/sema`, `crates/mir`; M;
+[`correctness.md`: Refinement types](correctness.md)). What a function of its base's trait
+makes or changes of a refinement is checked where it is called (`refine.base.2`), but not:
+- a result that holds a `Self` inside another type (`fn pair() -> Option<Self>`, a
+  `Result<Self, E>`, a tuple, a `Vec<Self>`): the walk into the result is the type's, as drop
+  glue's is;
+- a `&mut self` function called through a `dyn` value (`let d: &mut dyn Tr = &mut pos;
+  d.change()`): the call does not know the type; the vtable's slot for a refinement is then a
+  body that calls the base's and asks.
 
 **P136. A struct pattern on a set of errors** (`crates/mir`; M). In generic code, `match try {
 scope(|s| (*body)(), isolate: true)? } { Err(Trapped { class, at }) if … => …, _ => … }` with
