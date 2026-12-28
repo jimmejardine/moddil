@@ -49,6 +49,8 @@ pub(crate) fn build<'db, M: Target>(
         fns: Vec::new(),
         roots: Vec::new(),
         queue: Vec::new(),
+        in_slots: HashMap::new(),
+        slot_queue: Vec::new(),
         sites: Vec::new(),
         strs: HashMap::new(),
         vtables: HashMap::new(),
@@ -114,12 +116,17 @@ impl<M: Target> Compiler<'_, M> {
     /// Compiles what is declared and not yet compiled, and what that declares in turn, until
     /// nothing is left: the instances and the glue, each a MIR body.
     pub(super) fn compile_queued(&mut self) -> Result<(), String> {
-        while let Some(i) = self.queue.pop() {
-            let code = self.instances.code(i).clone();
-            let (id, params, ret) = self.fns[i].clone();
-            self.body_of(&code, id, &params, &ret)?;
+        loop {
+            if let Some(i) = self.queue.pop() {
+                let code = self.instances.code(i).clone();
+                let (id, params, ret) = self.fns[i].clone();
+                self.body_of(&code, id, &params, &ret)?;
+            } else if let Some((code, id, params, ret)) = self.slot_queue.pop() {
+                self.body_of(&code, id, &params, &ret)?;
+            } else {
+                return Ok(());
+            }
         }
-        Ok(())
     }
 
     /// A debug build's check that every function declared is one [`moddil_mir::collect`]

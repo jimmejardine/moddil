@@ -1,17 +1,16 @@
 //! Vtables: a type's for a trait (its methods and supertraits in order) and an error set's,
-//! as `moddil-mir` describes them.
+//! as `moddil-mir` describes them, each slot's code returning a status if a call through the
+//! slot expects one.
 
 use std::collections::HashMap;
 
-use cranelift_codegen::ir::{self, InstBuilder};
-use cranelift_module::{DataId, FuncId};
+use cranelift_module::DataId;
 use moddil_mir::{Code, DataRef, Slot};
-use moddil_sema::{Item, TraitRef, Ty};
+use moddil_sema::{TraitRef, Ty};
 
 use super::Compiler;
-use super::abi::entry_block;
 use super::data::{self, Addr};
-use crate::backend::{Returns, Target};
+use crate::backend::Target;
 
 impl<M: Target> Compiler<'_, M> {
     /// The methods of `tr` and its supertraits, in vtable order
@@ -55,19 +54,14 @@ impl<M: Target> Compiler<'_, M> {
         let n = self.dyn_types.len() as u64;
         self.dyn_types.push(ty.clone());
         // A slot's code returns a status if a call through the slot expects one
-        // ([`Compiler::slot_fails`]). A method that does otherwise (one that cannot fail, of a
-        // trait's method declared to) is there through a thunk.
-        let mut through = HashMap::new();
+        // ([`Compiler::slot_fails`], [`Compiler::declare_for_slot`]).
+        let mut slots = HashMap::new();
         let methods = self.dyn_methods(ty, tr);
         for ((m, _), slot) in methods.iter().zip(self.mono.slots(ty, tr)) {
             if let Slot::Method(instance) | Slot::Closure(instance) = slot {
-                let fails = self.slot_fails(*m);
-                let (f, params, ret) = self.declare(&instance)?;
-                if self.returns_status(f) != fails {
-                    let closure = matches!(instance.item, Item::Closure(..));
-                    let thunk = self.status_thunk(f, &params, &ret, closure, fails)?;
-                    through.insert(instance, thunk);
-                }
+                let code = Code::Item(instance);
+                let f = self.declare_for_slot(&code, self.slot_fails(*m))?;
+                slots.insert(code, f);
             }
         }
         let l = self.layouts.of(ty)?;
@@ -75,9 +69,7 @@ impl<M: Target> Compiler<'_, M> {
             .mono
             .vtable(ty, tr, n, &l, self.layouts.word_bytes())
             .map(|of| match of {
-                DataRef::Code(Code::Item(instance)) if through.contains_key(&instance) => {
-                    Ok(Addr::Func(through[&instance]))
-                }
+                DataRef::Code(code) if slots.contains_key(&code) => Ok(Addr::Func(slots[&code])),
                 of => self.addr_of(of),
             })?;
         data::define(&mut self.module, id, &table)?;
@@ -93,43 +85,6 @@ impl<M: Target> Compiler<'_, M> {
             DataRef::Code(code @ Code::Rebias(_)) => Addr::Func(self.glue_fn(&code)?),
             // An anonymous impl's own method, through its thunk: a body like any other.
             DataRef::Code(code @ Code::AnonThunk(..)) => Addr::Func(self.declare_body(&code)?.0),
-        })
-    }
-
-    /// Function `f` (of `params` giving a `ret`) as a vtable's slot calls it, where the two do
-    /// not agree on a status: with one and the error's place if `fails`, which `f` has not
-    /// (it returns 0); without, if not, for an `f` that has them and never fails.
-    fn status_thunk(
-        &mut self,
-        f: FuncId,
-        params: &[Ty],
-        ret: &Ty,
-        closure: bool,
-        fails: bool,
-    ) -> Result<FuncId, String> {
-        let sig = self.signature(params, ret, closure, fails)?;
-        let id = self
-            .module
-            .declare_anonymous_function(&sig)
-            .map_err(|e| e.to_string())?;
-        self.define_fn(id, sig, Returns::Moddil, |this, b| {
-            let mut vals = entry_block(b);
-            if fails {
-                vals.pop();
-            } else {
-                let ptr = this.module.target_config().pointer_type();
-                vals.push(b.ins().iconst(ptr, 0));
-            }
-            let f = this.module.declare_func_in_func(f, b.func);
-            let call = b.ins().call(f, &vals);
-            let mut results = b.inst_results(call).to_vec();
-            if fails {
-                results.insert(0, b.ins().iconst(ir::types::I8, 0));
-            } else {
-                results.remove(0);
-            }
-            b.ins().return_(&results);
-            Ok(id)
         })
     }
 }

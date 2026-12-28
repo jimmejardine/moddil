@@ -40,7 +40,11 @@ so both are the same code.
   then throws on. A call at a point without cleanup is a plain call, and one that returns
   checks its status only for an error, where the function returns one: only a function that
   can fail does (`Compiler::returns_status`; a call through a vtable goes by the trait's
-  declaration, `Compiler::slot_fails`), and takes where its error goes. The shims the host and the runtime call catch any
+  declaration, `Compiler::slot_fails`, and a function that differs from its slot is compiled a
+  second time for it, `Compiler::declare_for_slot`), and takes where its error goes. A check
+  that fails, a call too deep and a throw jump to a block their function shares for each
+  (`ColdPaths`, [`src/lower/body/trap.rs`](src/lower/body/trap.rs)), so each costs a constant
+  and a jump where it is. The shims the host and the runtime call catch any
   exception and return its status, so a trap in a test never takes the process down. Each
   module's table of handlers is registered as the JIT finishes it, or written into the object
   as `moddil_unwind_table`. WASM's module, built through [`backend`](src/backend.rs), writes no

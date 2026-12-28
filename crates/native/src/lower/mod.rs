@@ -120,6 +120,11 @@ pub(crate) struct Compiler<'db, M: Target> {
     roots: Vec<moddil_mir::Instance>,
     /// Those declared and not yet compiled.
     queue: Vec<usize>,
+    /// The functions compiled a second time as a vtable's slot calls them
+    /// ([`Compiler::declare_for_slot`]): each one's function, and those still to compile,
+    /// with their parameters' and result's types.
+    in_slots: HashMap<moddil_mir::Code, FuncId>,
+    slot_queue: Vec<(moddil_mir::Code, FuncId, Vec<Ty>, Ty)>,
     pub(crate) sites: Vec<Site>,
     /// Each text constant's data.
     strs: HashMap<String, DataId>,

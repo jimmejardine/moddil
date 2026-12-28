@@ -149,6 +149,11 @@ problem, which is exactly the supply-chain concern of [Package management and su
     a call stores its site at its depth in the task's block; the counting there is two
     functions of the program's module, which each call calls, since inline it is many
     times the bytes it is natively.
+  - **The ways out of a function that are not a return** are shared in it: a check that
+    fails, a call too deep and a throw each jump, with the site, to one block of the
+    function for that way out and that cleanup, which calls the runtime. A function has a
+    check or a call at most of its statements, and each way out is a call and a few
+    instructions: inline at each, they were a third of the code.
   - **The statuses:** a function that can fail returns one before its result, 0 (returned) or
     2 (failed, the error written where its last parameter, the caller's error pointer, says),
     and a call checks for 2 only where it has an error edge. A function that cannot fail (its
@@ -156,12 +161,15 @@ problem, which is exactly the supply-chain concern of [Package management and su
     it leaves by returning, or by an exception. A call through a pointer cannot ask the body:
       - a call through a `dyn` value's vtable has the status if the trait declares that the
         method can fail (`with fail(…)`, whatever the errors are for the type), so a method
-        declared to fail keeps the status whatever its body does, and a method that still
-        differs from its slot (one that declares no errors, of a trait's method that does)
-        is in the vtable through a thunk;
-      - a closure's body always has it, since `Fn`'s methods are declared to fail with the
-        closure's errors, and so has an anonymous impl's method; that method as a vtable
-        calls it (a body of its own) has it as its slot does;
+        declared to fail keeps the status whatever its body does. A function that still
+        differs from its slot is compiled a second time for the vtable, with a status that
+        is always 0 (its name with `$status`): an impl's method that declares no errors, of
+        a trait's method that does, and a closure;
+      - a closure's body, and an anonymous impl's method, goes by what it does, as a call
+        that names it is the common one; `Fn`'s methods are declared to fail with the
+        closure's errors, so a `dyn Fn`'s vtable holds the second form of one that cannot
+        fail. An anonymous impl's method as a vtable calls it (a body of its own) has the
+        status as its slot does;
       - drop and rebias glue never has it;
       - a function pointer, an `#[export]` and a task's code are shims in C's convention,
         each made for the one function it calls.

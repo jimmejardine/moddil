@@ -67,12 +67,18 @@ impl<'db, M: Target> Compiler<'db, M> {
             .map(|l| l.ty.clone())
             .collect();
         let ret = body.locals[0].ty.clone();
-        // What a `dyn` value's vtable may hold returns a status wherever a call through the
-        // vtable expects one ([`Compiler::slot_fails`]), which is not for its body to say: a
-        // closure's body, a method declared to fail, and an anonymous impl's method as a
-        // vtable calls it, of a trait's method declared to.
-        let status = closure
-            || body.can_fail()
+        let status = self.status_of(code, &body);
+        let id = self.declare_code(code, &params, &ret, closure, status)?;
+        Ok((id, params, ret))
+    }
+
+    /// Whether `code`'s function, whose body is `body`, returns a status. One that can fail
+    /// does. So does a method declared to fail, whatever its body does, as a call through a
+    /// `dyn` value's vtable expects of it ([`Compiler::slot_fails`]), and an anonymous impl's
+    /// method as a vtable calls it, of a trait's method declared to. A closure's body goes by
+    /// what it does: a call that names it is the common one.
+    fn status_of(&self, code: &Code, body: &moddil_mir::Body) -> bool {
+        body.can_fail()
             || match code {
                 Code::Item(Instance {
                     item: Item::Fn(f), ..
@@ -84,14 +90,51 @@ impl<'db, M: Target> Compiler<'db, M> {
                     a.methods.get(*k).is_some_and(|(m, _)| self.slot_fails(*m))
                 }
                 _ => false,
-            };
-        let id = self.declare_code(code, &params, &ret, closure, status)?;
-        Ok((id, params, ret))
+            }
+    }
+
+    /// `code`'s function as a vtable's slot calls it, one whose calls expect a status if
+    /// `fails` ([`Compiler::slot_fails`]): its own function, where the two agree. Where
+    /// they do not (a closure that cannot fail, in a `dyn Fn`'s vtable; an impl's method
+    /// that declares no errors, of a trait's method that does), the body is compiled a
+    /// second time, returning a status that is always 0, under its name with `$status`: so
+    /// a call through the vtable costs what any does, and a call that names the function
+    /// passes no error pointer.
+    pub(super) fn declare_for_slot(&mut self, code: &Code, fails: bool) -> Result<FuncId, String> {
+        let body = self.mono.code(code).ok_or("a program with errors")?;
+        if self.status_of(code, &body) == fails {
+            return Ok(self.declare_body(code)?.0);
+        }
+        if !fails {
+            return Err(format!(
+                "`{}`, which can fail, in a vtable's slot for a method that cannot",
+                body.name
+            ));
+        }
+        if let Some(&f) = self.in_slots.get(code) {
+            return Ok(f);
+        }
+        let closure = matches!(code, Code::Item(inst) if matches!(inst.item, Item::Closure(..)));
+        let params: Vec<Ty> = body.locals[1..=body.arg_count]
+            .iter()
+            .map(|l| l.ty.clone())
+            .collect();
+        let ret = body.locals[0].ty.clone();
+        let sig = self.signature(&params, &ret, closure, true)?;
+        let name = format!("{}$status", moddil_mir::symbol(self.items, code));
+        let id = self
+            .module
+            .declare_function(&name, Linkage::Local, &sig)
+            .map_err(|e| format!("{name}: {e}"))?;
+        self.fallible.insert(id);
+        self.in_slots.insert(code.clone(), id);
+        self.slot_queue.push((code.clone(), id, params, ret));
+        Ok(id)
     }
 
     /// Whether function `id`, one with a MIR body, returns a status (0, or 2 with its error
-    /// written where its last parameter says): one that can fail, a closure's body, and a
-    /// method declared to fail. Any other, and a type's glue, returns its result alone, and
+    /// written where its last parameter says): one that can fail, and a method declared
+    /// to fail. Any other, and a type's glue, returns its result alone, and
     /// leaves only by returning or by an exception.
     pub(super) fn returns_status(&self, id: FuncId) -> bool {
         self.fallible.contains(&id)
