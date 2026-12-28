@@ -1,0 +1,87 @@
+// covers: iter.lend.1, item.fn.ret-borrow.2, view.borrow.1
+struct Lines {
+    left: int,
+    line: String,
+}
+
+impl Lender for Lines {
+    type Item = &str;
+    fn next(&mut self) -> Option<&str> {
+        if self.left == 0 {
+            return None;
+        }
+        self.left -= 1;
+        self.line.push_str("x");
+        Some(self.line.as_str())
+    }
+}
+
+// The lender stays borrowed while an item is used.
+fn two() -> bool {
+    let mut l = Lines { left: 3, line: String::new() };
+    let a = l.next();
+    let b = l.next();  //~ E0305
+    a.is_some() && b.is_some()
+}
+
+fn generic<L: Lender>(l: &mut L) -> bool {
+    let a = l.next();
+    let b = l.next();  //~ E0305
+    a.is_some() && b.is_some()
+}
+
+fn dropped() -> bool {
+    let mut l = Lines { left: 3, line: String::new() };
+    let a = l.next();
+    drop(l);  //~ E0306
+    a.is_some()
+}
+
+fn changed() -> bool {
+    let mut l = Lines { left: 3, line: String::new() };
+    let a = l.next();
+    l.left = 0;  //~ E0306
+    a.is_some()
+}
+
+// An iterator's items are what it holds, which a value of its own is not: its callers may
+// keep two, or drop the iterator while they use one.
+struct Owned {
+    line: String,
+}
+
+impl Iterator for Owned {
+    type Item = &str;
+    fn next(&mut self) -> Option<&str> {
+        self.line.push_str("x");
+        Some(self.line.as_str())  //~ E0308
+    }
+}
+
+struct Boxed {
+    n: Box<int>,
+}
+
+impl Iterator for Boxed {
+    type Item = &int;
+    fn next(&mut self) -> Option<&int> {
+        Some(&*self.n)  //~ E0308
+    }
+}
+
+// An impl returns a borrow only of the parameters the trait's `from` names.
+trait Pick {
+    type Out;
+    fn pick(&self, other: &int) -> Self::Out from self;
+}
+
+struct Num {
+    n: int,
+}
+
+impl Pick for Num {
+    type Out = &int;
+    fn pick(&self, other: &int) -> &int {
+        other  //~ E0310
+    }
+}

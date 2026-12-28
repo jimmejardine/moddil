@@ -558,17 +558,11 @@ dropped once. Left:
   with a `Wrapper<U>`): an instance's places find their member by its type, and `ErrorIs`
   tests the struct or enum alone. Not tested.
 
-**P137. Lending iterators** (the prelude, `crates/syntax`, `crates/sema`; M). A trait whose `next`
-gives `Option<&Self::Item>` lends today: its result borrows the receiver, and a second `next`
-while an item is used is E0305, in generic code too. Left
-([`stdlib.md`: Iteration](stdlib.md#iteration)):
-- the prelude's `Lender`, with the adaptors that keep one item at a time (`for_each`, `find`,
-  `fold`, `count`), and `for x in lender`;
-- an unsized `Item` (`[T]`, `str`), so that windows and lines are `&[T]` and `&str`;
-- `from self` on a method's result: the grammar's `from` takes a name, not `self`, and a result
-  declared with no borrow (`Option<Self::Item>`) gives only what the receiver holds
-  (`view.borrow.1`). With it an item may be a view;
-- a lender of `&mut` items.
+**P137. Lending iterators, what is left** (the prelude, `crates/sema`; M). `Lender`, `from self`
+and `for` over a lender are built ([`stdlib.md`: Iteration](stdlib.md#iteration)). Left:
+- lazy adaptors of a lender (`map`, `filter`), whose own `next` lends what the inner one lent;
+- `&mut L` as a lender, so that `for x in &mut lender` leaves the lender to its owner;
+- the prelude's own lenders: a reader's lines, a slice's `windows_mut`.
 
 **P138. Generic associated types** (`crates/syntax`, `crates/sema`, `crates/mir`; L). `type Of<T>;`
 in a trait, over types and consts, with bounds, defined by each impl and named `F::Of<int>`

@@ -154,7 +154,8 @@ fn_qualifier   ::= 'const' | 'unsafe' | 'gen'
 signature_tail ::= ( '->' type_ne )? resume_clause? from_clause? effect_clause? where_clause? contract*
 # The clause order is fixed; the formatter enforces it.
 resume_clause  ::= 'resume' IDENT ':' type_ne                    # coroutines: gen fn … -> Y resume r: R
-from_clause    ::= 'from' IDENT ( ',' IDENT )*                   # which borrowed parameter a result derives from
+from_clause    ::= 'from' from_source ( ',' from_source )*       # which borrowed parameter a result derives from
+from_source    ::= IDENT | 'self'
 effect_clause  ::= 'with' sig_effect ( ',' sig_effect )*
 sig_effect     ::= ( IDENT ':' )? effect_atom                     # `time: Time` names the handle
 effect_atom    ::= 'suspend' | 'spawn' | 'nondet' | 'fail' '(' error_types ')' | '&' type_no_set | path_type

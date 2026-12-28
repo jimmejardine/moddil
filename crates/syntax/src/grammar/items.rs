@@ -415,9 +415,15 @@ fn signature_tail(p: &mut Parser) {
     if p.at(T![from]) {
         let m = p.start();
         p.bump(T![from]);
-        p.expect(K::IDENT);
+        // A parameter's name, or `self`.
+        let source = |p: &mut Parser| {
+            if !p.eat(T![self]) {
+                p.expect(K::IDENT);
+            }
+        };
+        source(p);
         while p.eat(T![","]) {
-            p.expect(K::IDENT);
+            source(p);
         }
         m.complete(p, K::FROM_CLAUSE);
     }

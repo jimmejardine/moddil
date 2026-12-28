@@ -22,5 +22,7 @@ A call whose result type, as the function declares it, holds no borrow, gives a 
 what its arguments hold, not the borrows passed for them: `it.next()` gives what the iterator
 borrows. The rules of [Borrows](borrows.md) apply to all of these (E0305 to E0308). So a method
 of an impl whose trait's result holds no borrow (`fn next(&mut self) -> Option<Self::Item>`)
-returns only borrows the view holds, not a borrow of the view itself or of its own fields
-(`&self.at`, E0308): its callers may drop the view while they use the result.
+returns only borrows the value it is called on holds, not a borrow of that value itself or of
+what it owns (`&self.at`, a `String` field's text, what a `Box` field points to: E0308), for a
+parameter the trait takes as a borrow: its callers may drop the value while they use the result.
+A trait says otherwise with `from` ([Functions](items/functions.md), **item.fn.ret-borrow.2**).

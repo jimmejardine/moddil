@@ -29,6 +29,11 @@ is `()`. `break` and `continue` (and labels) work in it as in the other loops.
 
 **expr.for.2** `e`'s type implements `IntoIterator` (E0402), and `p` matches every item (E0208).
 
+**expr.for.lend.1** If `e`'s type implements `Lender` and not `IntoIterator`
+([Collections](../collections.md), **iter.lend.1**), the loop takes `e` itself and calls
+`Lender::next` of it: each item borrows the lender and ends with its turn of the block, so `p`'s
+names are not kept past it (E0305). **expr.for.3** holds of a lender's `next` too.
+
 **expr.for.3** If the iterator's `next` can fail ([Collections](../collections.md), `iter.fails.1`),
 the loop marks it with `?` after `e`: `for p in e? block` is the loop, with each call of `next`
 marked as `next()?` is ([Errors](../errors.md), `err.question.1`), so an error it fails with goes on to

@@ -934,6 +934,7 @@ impl Lowerer<'_> {
             range,
         );
         self.out.body.for_nexts.insert(call);
+        self.out.body.for_inits.insert(init, call);
         // Marked, the call's errors pass on, and its `Option` is still the loop's to take apart.
         let scrutinee = if marked {
             let pass = self.alloc(ExprKind::Pass(call), range);

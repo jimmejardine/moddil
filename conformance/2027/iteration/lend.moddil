@@ -1,0 +1,136 @@
+// covers: iter.lend.1, expr.for.lend.1, item.fn.ret-borrow.2
+
+// Lines of a buffer it refills: "xxx", "xx", "x" from `left` 3, each lent from the one buffer.
+struct Lines {
+    left: int,
+    line: String,
+}
+
+impl Lender for Lines {
+    type Item = &str;
+    fn next(&mut self) -> Option<&str> {
+        if self.left == 0 {
+            return None;
+        }
+        self.line.clear();
+        for _ in 0..self.left {
+            self.line.push_str("x");
+        }
+        self.left -= 1;
+        Some(self.line.as_str())
+    }
+}
+
+fn lines(n: int) -> Lines {
+    Lines { left: n, line: String::new() }
+}
+
+// The windows of two of a buffer it owns, each a `&mut` of part of it.
+struct Pairs {
+    xs: Vec<int>,
+    at: int,
+}
+
+impl Lender for Pairs {
+    type Item = &mut [int];
+    fn next(&mut self) -> Option<&mut [int]> {
+        if self.at + 2 > self.xs.len() {
+            return None;
+        }
+        let i = self.at;
+        self.at += 1;
+        Some(&mut self.xs[i..i + 2])
+    }
+}
+
+test "a lender's item borrows the lender, and ends before the next" {
+    let mut l = lines(3);
+    let mut total = 0;
+    while let Some(s) = l.next() {
+        total += s.len();
+    }
+    total  // => 6
+}
+
+test "for takes a lender's items in turn" {
+    let mut total = 0;
+    for line in lines(3) {
+        total += line.len();
+    }
+    total  // => 6
+}
+
+fn longest<L: Lender<Item = &str>>(l: L) -> int {
+    let mut most = 0;
+    for s in l {
+        if s.len() > most {
+            most = s.len();
+        }
+    }
+    most
+}
+
+fn items<L: Lender>(l: &mut L) -> int {
+    let mut n = 0;
+    while let Some(_) = l.next() {
+        n += 1;
+    }
+    n
+}
+
+test "a lender of a type parameter" {
+    let mut l = lines(4);
+    (longest(lines(3)), items(&mut l))  // => (3, 4)
+}
+
+test "the methods that keep one item at a time" {
+    let mut seen = 0;
+    lines(2).for_each(|s| seen += s.len());
+    let sum = lines(2).fold(0, |n, s| n + s.len());
+    (lines(3).count(), seen, sum, lines(2).all(|s| s.len() > 1), lines(2).any(|s| s == "xx"))  // => (3, 3, 3, false, true)
+}
+
+test "items borrowed with &mut change the lender's own values" {
+    let xs: Vec<int> = [1, 2, 3, 4];
+    let mut p = Pairs { xs, at: 0 };
+    while let Some(w) = p.next() {
+        w[1] += w[0];
+    }
+    let ys: Vec<int> = [1, 2, 3];
+    let mut sum = 0;
+    let q = Pairs { xs: ys, at: 0 };
+    for w in q {
+        w[0] = 0;
+        sum += w[1];
+    }
+    (p.xs[3], sum)  // => (10, 5)
+}
+
+// `from self` on a result declared with no borrow: it borrows what `self` points to.
+trait Slot {
+    type Out;
+    fn slot(&mut self) -> Self::Out from self;
+}
+
+struct Cell {
+    n: int,
+}
+
+impl Slot for Cell {
+    type Out = &mut int;
+    fn slot(&mut self) -> &mut int {
+        &mut self.n
+    }
+}
+
+fn set<S: Slot<Out = &mut int>>(s: &mut S, n: int) {
+    let at = s.slot();
+    *at = n;
+}
+
+test "from self on a method's result" {
+    let mut c = Cell { n: 1 };
+    set(&mut c, 7);
+    *c.slot() += 1;
+    c.n  // => 8
+}

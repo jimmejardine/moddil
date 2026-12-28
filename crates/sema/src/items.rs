@@ -388,6 +388,9 @@ pub struct FnSig {
     /// The parameters a returned borrow comes from: those named by `from`, or else every
     /// borrowed parameter.
     pub ret_from: Vec<u32>,
+    /// Whether a `from` clause says the result borrows what those parameters point to, its
+    /// type as declared holding no borrow (`item.fn.ret-borrow.2`): a lender's `next`.
+    pub ret_lends: bool,
     /// Whether it has a body (a trait's required methods do not).
     pub has_body: bool,
     /// For a derived method: what it comes from.
@@ -551,6 +554,7 @@ impl FnSig {
             ret: Ty::Unit,
             ret_range: None,
             ret_from: Vec::new(),
+            ret_lends: false,
             has_body: false,
             origin: None,
             fails: Ty::Never,
@@ -1339,6 +1343,7 @@ lang! {
     TextWrite = "TextWrite",
     Iterator = "Iterator",
     IntoIterator = "IntoIterator",
+    Lender = "Lender",
     Range = "Range",
     RangeInclusive = "RangeInclusive",
     RangeFrom = "RangeFrom",

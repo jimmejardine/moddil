@@ -144,7 +144,7 @@ type_ne: "impl" bounds | "dyn" bounds | type_core
 signature_tail_2_opt: (signature_tail_1_grp)?
 resume_clause: "resume" IDENT ":" type_ne
 signature_tail_3_opt: (resume_clause)?
-from_clause: "from" IDENT from_clause_2_rep
+from_clause: "from" from_source from_clause_2_rep
 signature_tail_4_opt: (from_clause)?
 effect_clause: "with" sig_effect effect_clause_2_rep
 signature_tail_5_opt: (effect_clause)?
@@ -254,7 +254,8 @@ param_entry_2_grp: self_param | "*" | "..." | param
 self_param: "&" self_param_1_opt "self" | self_param_2_opt "self" self_param_4_opt
 param: pattern_no_alt param_2_opt param_4_opt
 type_core: path_type | "&" type_core_1_opt type_nb | "*" type_core_2_grp type_nb | "[" type_core_3_grp unit_tail "]" | "[" type type_core_5_opt "]" | "(" paren_type_rest | "{" member_name ":" type type_core_7_rep type_core_8_opt "}" | "fn" "(" type_core_9_opt ")" type_core_11_opt | "!" | "_" | "type" | if_type
-from_clause_1_grp: "," IDENT
+from_source: IDENT | "self"
+from_clause_1_grp: "," from_source
 from_clause_2_rep: (from_clause_1_grp from_clause_2_rep)?
 sig_effect: sig_effect_2_opt effect_atom
 effect_clause_1_grp: "," sig_effect

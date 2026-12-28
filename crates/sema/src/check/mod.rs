@@ -690,6 +690,7 @@ impl<'a> Checker<'a> {
             closure_calls: Vec::new(),
             stored: Vec::new(),
             boxed_hint: None,
+            lending: HashSet::new(),
             stored_ctx: Vec::new(),
             bound_control: Vec::new(),
             opaque_hint: None,
@@ -1107,6 +1108,8 @@ struct Checker<'a> {
     /// A closure passed to a call whose result is expected to be a `Box<dyn Fn…>`, and that
     /// `dyn` type, which gives the closure's parameters their types.
     boxed_hint: Option<(ExprId, Ty)>,
+    /// The calls of `next` of the `for` loops over a lender (`expr.for.lend.1`).
+    lending: HashSet<ExprId>,
     /// The closures being checked whose control effects are met by their type or bound,
     /// innermost last: stored closures (`expr.closure.stored.1`) and closures passed for a bound
     /// that lists control effects (`expr.closure.control.1`). Each closure, the control effects

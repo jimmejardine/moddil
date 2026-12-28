@@ -60,6 +60,66 @@ trait Iterator {
     }
 }
 
+// An iterator that lends its items (`iter.lend.1`): each borrows the lender itself, which
+// stays borrowed while the item is used, so an item ends before the next is asked for. The
+// lines of a reader's own buffer are such items, and the windows of a buffer it refills.
+trait Lender {
+    type Item;
+    // What `next` can fail with (`iter.fails.1`): nothing, unless the impl says.
+    type Fails = !;
+    fn next(&mut self) -> Option<Self::Item> from self with fail(Self::Fails);
+
+    // How many items are left, using them up.
+    fn count(self) -> int with fail(Self::Fails) {
+        let mut it = self;
+        let mut n = 0;
+        while let Some(_) = it.next() {
+            n += 1;
+        }
+        n
+    }
+
+    // `f` of each item left, in order.
+    fn for_each(self, f: impl FnMut(Self::Item)) with fail(Self::Fails) {
+        let mut it = self;
+        while let Some(x) = it.next() {
+            f(x);
+        }
+    }
+
+    // `f` of `init` and the first item, then of that result and the next, to the last.
+    fn fold<B>(self, init: B, f: impl FnMut(B, Self::Item) -> B) -> B with fail(Self::Fails) {
+        let mut it = self;
+        let mut acc = init;
+        while let Some(x) = it.next() {
+            acc = f(acc, x);
+        }
+        acc
+    }
+
+    // Whether `f` holds for every item left, stopping at the first it does not hold for.
+    fn all(self, f: impl FnMut(Self::Item) -> bool) -> bool with fail(Self::Fails) {
+        let mut it = self;
+        while let Some(x) = it.next() {
+            if !f(x) {
+                return false;
+            }
+        }
+        true
+    }
+
+    // Whether `f` holds for some item left, stopping at the first it holds for.
+    fn any(self, f: impl FnMut(Self::Item) -> bool) -> bool with fail(Self::Fails) {
+        let mut it = self;
+        while let Some(x) = it.next() {
+            if f(x) {
+                return true;
+            }
+        }
+        false
+    }
+}
+
 // `it.map(f)` (`iter.adapt.1`): it holds the closure, so it is a view of what that borrows.
 struct Map<I, F> {
     iter: I,

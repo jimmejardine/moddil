@@ -478,9 +478,88 @@ impl Checker<'_> {
         }
     }
 
+    /// The trait's method `name` of lang trait `l`.
+    fn lang_method(&self, l: Lang, name: &str) -> Option<(u32, u32)> {
+        let t = self.items.lang(l)?;
+        let f = self.items.traits[t as usize]
+            .methods
+            .iter()
+            .copied()
+            .find(|&f| self.items.fns[f as usize].name == name)?;
+        Some((t, f))
+    }
+
+    /// Whether a `for` over a value of type `ty` lends its items (`expr.for.lend.1`): `ty` is
+    /// a `Lender`, and nothing `IntoIterator` makes an iterator of.
+    fn lends(&mut self, ty: &Ty) -> bool {
+        let items = self.items;
+        let (Some(lender), Some(into)) = (items.lang(Lang::Lender), items.lang(Lang::IntoIterator))
+        else {
+            return false;
+        };
+        let of = |t: u32| TraitRef {
+            trait_: t,
+            name: items.traits[t as usize].name.as_str().into(),
+            args: Vec::new().into(),
+        };
+        let saved = self.solver.table.clone();
+        let is = matches!(self.solver.implements(ty, &of(lender)), Answer::Yes(_));
+        self.solver.table = saved.clone();
+        let iterates = !matches!(self.solver.implements(ty, &of(into)), Answer::No);
+        self.solver.table = saved;
+        is && !iterates
+    }
+
+    /// The call that makes a `for` loop's iterator, of `arg`: `IntoIterator::into_iter`, or
+    /// of a lender the lender itself, whose `Lender::next` call `next` is then
+    /// (`expr.for.lend.1`). Which it is depends on `arg`'s type, so that is inferred first.
+    fn for_init(&mut self, e: ExprId, callee: ExprId, arg: ExprId, next: ExprId) -> Ty {
+        let range = self.range(e);
+        let t = self.infer(arg);
+        let t = self.norm(&t);
+        let lend = self.items.prelude_fn("__lend");
+        let target = match lend {
+            Some(func) if self.lends(&t) => {
+                self.lending.insert(next);
+                Callee::Fn {
+                    func,
+                    args: vec![t.clone()],
+                }
+            }
+            _ => match self.callee(callee) {
+                Some(c) => c,
+                None => return Ty::Error,
+            },
+        };
+        self.out.expr_types[index(callee)] = Ty::Unit;
+        let func = target.func();
+        let (params, ret) = self.instantiate_sig(func, target.args(), range);
+        self.needs_of_call(e, func, target.args(), range);
+        let targs = target.args().to_vec();
+        self.out.calls.insert(e, target);
+        // The parameter is `Self`, which is the argument's type.
+        if let Some(p) = params.first() {
+            self.solver.unify(p, &t);
+        }
+        self.settle_assoc_eqs();
+        self.fallible_call(e, func, &targs, range);
+        self.norm(&ret)
+    }
+
     pub(super) fn call(&mut self, e: ExprId, callee: ExprId, args: &[ExprId]) -> Ty {
         let range = self.range(e);
-        let Some(target) = self.callee(callee) else {
+        if let (Some(&next), [arg]) = (self.body.for_inits.get(&e), args) {
+            return self.for_init(e, callee, *arg, next);
+        }
+        // A lender's `next`, in a `for` over one.
+        let lent = match self.lang_method(Lang::Lender, "next") {
+            Some((_, func)) if self.lending.contains(&e) => Some(Callee::Trait {
+                func,
+                args: vec![self.fresh()],
+            }),
+            _ => None,
+        };
+        let Some(target) = lent.or_else(|| self.callee(callee)) else {
             if !matches!(
                 self.body.exprs[callee].kind,
                 ExprKind::AssocFn { .. } | ExprKind::Missing

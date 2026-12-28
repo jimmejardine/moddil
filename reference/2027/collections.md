@@ -38,6 +38,17 @@ names (`let v: Vec<int> = it.collect();`), one that implements `FromIterator<Ite
 (borrowing each with `&mut`, **iter.slice.2**), `[T; N]` and `Vec<T>` (giving up each element),
 `&Vec<T>`, `&HashMap<K, V>` (each entry, a `(&K, &V)`) and `&HashSet<T>`.
 
+**iter.lend.1** A **lender** implements `Lender`, with `type Item`, `type Fails` (as an
+iterator's, **iter.fails.1**) and
+`fn next(&mut self) -> Option<Self::Item> from self with fail(Self::Fails)`: an iterator whose
+items borrow the lender itself (**item.fn.ret-borrow.2**), as the lines of a buffer a reader
+refills do, or `&mut` windows of a `Vec` it owns. `Item` is the borrow or view lent (`&str`,
+`&mut [T]`). The lender stays borrowed while an item is used, so an item ends before the next is
+asked for (E0305), and before the lender is changed, moved or dropped (E0306). `count`,
+`for_each`, `fold`, `all` and `any` use one up, an item at a time; there is no `collect`, as the
+items cannot be held together. An iterator's own items are what it holds, not parts of itself
+(**view.borrow.1**).
+
 **iter.slice.1** `xs.iter()`, for a slice, an array or a `Vec`, is a view of type `Iter<T>` that
 gives a borrow of each element in order ([Views](views.md)). `s.chars()`, for a `str` or `String`,
 gives its characters in order.

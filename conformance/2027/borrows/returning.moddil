@@ -58,3 +58,28 @@ test "returning borrows taken out of a tuple" {
     last[0] = 40;
     xs  // => [10, 20, 3, 40]
 }
+
+trait Counter {
+    fn count(&mut self) -> &mut int;
+}
+
+struct Tally {
+    n: int,
+}
+
+impl Counter for Tally {
+    fn count(&mut self) -> &mut int {
+        &mut self.n
+    }
+}
+
+fn bump<C: Counter>(c: &mut C) {
+    let n = c.count();
+    *n += 1;
+}
+
+test "a borrow a trait's method returns, of a type parameter's value" {
+    let mut t = Tally { n: 1 };
+    bump(&mut t);
+    t.n  // => 2
+}

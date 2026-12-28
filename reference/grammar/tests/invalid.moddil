@@ -526,93 +526,93 @@ impl type {
 // ---
 impl if escape const { ! } else { ! } { }
 // ---
-x ( ) from x , x ;
+fn x ( ) from self
 // ---
-fn x ( ) with suspend , suspend else ;
+fn x ( ) from x , x else ;
 // ---
-test "s" { { { } }
+fn x ( ( ) with suspend , suspend ;
 // ---
-test { escape }
+fn x x ( ) requires always escape ;
 // ---
-test "s" || escape }
+test "s" { { }
 // ---
-test "s" use { .. }
+test "s" { escape
 // ---
-test "s" { escape ; ; }
+test "s" { || escape use }
 // ---
-view x { /// doc
-invariant escape } }
+test "s" "s" { .. }
 // ---
-x { x : ! }
+test test "s" { escape ; }
 // ---
-struct x ( ! /// doc
-) ;
+x { /// doc
+invariant escape }
 // ---
-struct ( x pub ! ) ;
+view x { : x ! }
 // ---
-trait x : Self ( ) escape { }
+struct ( x /// doc
+! ) ;
 // ---
-trait x { type x : Self ; unsafe }
+struct escape x ( pub ! ) ;
 // ---
-trait x { type = ! ; }
+trait x : Self ( ) { unsafe }
 // ---
-trait continue x { type x = ! | ! ; }
+trait x { type : Self ; }
 // ---
-trait x x { const x : ! = escape ; }
+trait continue x { type x = ! ; }
 // ---
-impl with ! ( suspend ) { }
+trait x x { type x = ! | ! ; }
 // ---
-fn x ( ) fn with spawn ;
+trait x { const x ! : = escape ; }
 // ---
-fn x ( ) with ; nondet
+impl ! with ( suspend ) fn { }
 // ---
-fn x ( ) ) with fail ( ! ) ;
+fn x ( ) with ; spawn
 // ---
-fn x ( ( ) with & ! ;
+fn x ( ) with with nondet ;
 // ---
-fn r#"raw "text""# x ( ) with Self ;
+fn x ( ) ( with fail ( ! ) ;
 // ---
-impl ! with suspend ( , suspend ) { }
+fn x r#"raw "text""# ( ) with & ! ;
 // ---
-& impl ! with ( suspend , ) { }
+x fn ( ) with Self ;
+// ---
+impl ! & with ( suspend , suspend ) { }
+// ---
+impl ! with ( suspend break , ) { }
 // ---
 impl ! { /// doc
-type x break ; }
+type x ; } }
 // ---
-impl ! { { note "s" type x ; }
+impl ! { note "s" type x ; default }
 // ---
-impl ! { pub type x ; default }
+impl impl ! { pub type x ; }
 // ---
-impl impl ! { default type x ; }
+impl ! { default default type x ; }
 // ---
-impl ! { fn x ( ) ) ; }
+impl ! { fn x ) ; }
 // ---
-impl ! { const : ! = escape ; }
+match impl ! { const x : ! = escape ; }
 // ---
-const x : ! match = escape escape ;
+const select x : ! = escape escape ;
 // ---
-const select x : ! = yield escape ;
+const : x ! = yield escape ;
 // ---
-const : x ! = return escape ;
+const x ! = return escape ;
 // ---
-const x ! = break 'a ;
+const x : Self ! = break 'a ;
 // ---
-const x : Self ! = break escape ;
+const x : ! = break escape ; ;
 // ---
-const x : ! = continue 'a ; ;
+const x : ! = continue 'a 'a ;
 // ---
-const x : ! = | | | escape ;
+const x : ! = | | escape ; ;
 // ---
-const x x : ! = | _ | escape ;
+const x : ! = | _ | | escape ;
 // ---
-const x : ! ! = | _ , _ | escape ;
+always const x : ! = | _ , _ | escape ;
 // ---
-const x always : ! = | _ , | escape ;
+const : ! = | _ , | escape ;
 // ---
 const : ! = || -> ! { } ;
 // ---
-const x : ! = .. = escape
-// ---
-self ;
-// ---
-use mut super ;
+const x : = .. = escape ;

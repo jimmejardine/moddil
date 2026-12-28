@@ -100,6 +100,9 @@ impl Collector<'_> {
         let variadic = variadic(f, foreign, &mut ds);
         let ret = self.ret_sig(f, &generics, &scope, &mut ds);
         let ret_from = ret_sources(&self.tree, node, &params, &ret.ty, &mut ds);
+        let ret_lends = node.child(K::FROM_CLAUSE).is_some()
+            && !self.tree.is_view(&ret.ty)
+            && !matches!(ret.ty, Ty::Opaque(_));
         let effects = match node.child(K::EFFECT_CLAUSE) {
             Some(c) => {
                 let (fails, fails_range, effects, control) = effect_clause(&c, &scope, &mut ds);
@@ -173,6 +176,7 @@ impl Collector<'_> {
             ret: ret.ty,
             ret_range: ret.range,
             ret_from,
+            ret_lends,
             has_body,
             origin,
             fails: effects.fails,

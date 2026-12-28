@@ -37,7 +37,7 @@ fn valid_cases_parse_without_errors() {
         .into_iter()
         .chain(corpus_cases("samples.moddil"))
         .collect();
-    assert_eq!(cases.len(), 830);
+    assert_eq!(cases.len(), 831);
     let mut failures = Vec::new();
     for (i, case) in cases.iter().enumerate() {
         if let Some(e) = lossless(case).errors().first() {

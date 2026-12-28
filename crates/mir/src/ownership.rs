@@ -104,6 +104,20 @@ pub fn has_errors(db: &dyn Db, program: Program) -> bool {
         .any(|d| d.severity == Severity::Error)
 }
 
+/// The trait's method that function `f`, of an impl of the trait, defines.
+fn trait_method(items: &ItemTree, f: u32) -> Option<u32> {
+    let sig = &items.fns[f as usize];
+    let Container::Impl(k) = sig.container else {
+        return None;
+    };
+    let t = items.impls[k as usize].trait_ref.as_ref()?;
+    items.traits[t.trait_ as usize]
+        .methods
+        .iter()
+        .copied()
+        .find(|&m| items.fns[m as usize].name == sig.name)
+}
+
 /// The ownership and borrow errors in `owner`.
 #[salsa::tracked(returns(ref))]
 pub fn borrowck<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Vec<Diagnostic> {
@@ -111,6 +125,13 @@ pub fn borrowck<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Vec<Diagnostic> {
         return Vec::new();
     };
     let items = moddil_sema::item_tree(db, owner.program(db));
+    // The parameters function `i`'s result may come from: for an impl's method, what the
+    // trait's `from` names, which is what its callers take the result to borrow
+    // (`item.fn.ret-borrow.2`).
+    let written = |i: u32| match trait_method(items, i) {
+        Some(t) if items.fns[t as usize].ret_lends => items.fns[t as usize].ret_from.clone(),
+        _ => items.fns[i as usize].ret_from.clone(),
+    };
     let ret_from = match owner.item(db) {
         // An `impl Trait` result, or a view, may keep the handlers the function was given, after
         // its parameters (`type.impl.ret.2`, `eff.capture.1`): a handler built with others.
@@ -119,11 +140,11 @@ pub fn borrowck<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Vec<Diagnostic> {
                 || items.is_view(&items.fns[i as usize].ret) =>
         {
             let sig = &items.fns[i as usize];
-            let mut from = sig.ret_from.clone();
+            let mut from = written(i);
             from.extend(sig.params.len() as u32..body.arg_count as u32);
             from
         }
-        Item::Fn(i) => items.fns[i as usize].ret_from.clone(),
+        Item::Fn(i) => written(i),
         Item::Test(_) => Vec::new(),
         // A closure may return a borrow of what it captures or is given.
         Item::Closure(..) => vec![0, 1],
@@ -140,27 +161,24 @@ pub fn borrowck<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Vec<Diagnostic> {
         },
         _ => false,
     };
-    // An impl's method whose trait's declared result holds no borrow (`view.borrow.1`).
+    // An impl's method whose trait's declared result holds no borrow (`view.borrow.1`), and
+    // is not said to borrow a parameter (`item.fn.ret-borrow.2`).
     let returns_held = match owner.item(db) {
-        Item::Fn(i) => {
-            let sig = &items.fns[i as usize];
-            match sig.container {
-                Container::Impl(k) => items.impls[k as usize].trait_ref.as_ref().is_some_and(|t| {
-                    items.traits[t.trait_ as usize]
-                        .methods
-                        .iter()
-                        .find(|&&f| items.fns[f as usize].name == sig.name)
-                        .is_some_and(|&f| !items.is_view(&items.fns[f as usize].ret))
-                        && items.is_view(&sig.ret)
-                }),
-                _ => false,
-            }
-        }
+        Item::Fn(i) => trait_method(items, i).is_some_and(|f| {
+            let of_trait = &items.fns[f as usize];
+            !items.is_view(&of_trait.ret)
+                && !of_trait.ret_lends
+                && items.is_view(&items.fns[i as usize].ret)
+        }),
         _ => false,
     };
     let mut cx = Checker::new(body, items, ret_from);
     cx.destructor = destructor;
     cx.returns_held = returns_held;
+    cx.of_trait = match owner.item(db) {
+        Item::Fn(i) => trait_method(items, i),
+        _ => None,
+    };
     // A const computed when compiling: what its value borrows is frozen with it, as static
     // data (`comptime.static.3`).
     cx.static_result = matches!(owner.item(db), Item::Fn(i) if items.is_frozen_const(i));
@@ -211,6 +229,8 @@ struct Checker<'a> {
     /// (`fn next(&mut self) -> Option<Self::Item>`): its callers take a borrow it returns as one
     /// of what its arguments hold (`view.borrow.1`), so it may return only those.
     returns_held: bool,
+    /// The trait's method the body defines, if it is an impl's of one.
+    of_trait: Option<u32>,
     /// How many of its parameters are written: the handlers it is given come after them.
     written_params: u32,
     /// Whether the body is a destructor, which may move fields out of its `self` (`_1`).
@@ -395,6 +415,7 @@ impl<'a> Checker<'a> {
             diagnostics: Vec::new(),
             reported: HashSet::new(),
             returns_held: false,
+            of_trait: None,
             written_params: u32::MAX,
             destructor: false,
             static_result: false,
@@ -758,6 +779,21 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Whether statement `s` of block `b`, a borrow into `dest`, is the one a check that a
+    /// value is still of its refinement reads it through (`refine.base.2`), after a call that
+    /// may have changed it. The check is the compiler's own, made before the program goes on:
+    /// it does not conflict with a borrow the call gave back (`v.get()`'s `&mut` of part of
+    /// `*v`, an item a lender lent).
+    fn is_kept_check(&self, b: usize, s: usize, dest: &Place) -> bool {
+        let block = &self.body.blocks[b];
+        let Terminator::Call { callee, args, .. } = &block.terminator else {
+            return false;
+        };
+        s + 1 == block.statements.len()
+            && self.items.prelude_fn("__inherited") == Some(callee.func())
+            && matches!(args.as_slice(), [Operand::Move(p)] if p == dest)
+    }
+
     fn step(
         &mut self,
         b: usize,
@@ -822,7 +858,7 @@ impl<'a> Checker<'a> {
                     }
                     Rvalue::Ref(mutable, p) => {
                         let loan = self.loan_at[&at];
-                        if check {
+                        if check && !self.is_kept_check(b, s, dest) {
                             self.access((at, span), p, Access::Borrow(*mutable), h, m, Some(loan));
                         }
                         flowing.insert(loan);
@@ -1000,7 +1036,19 @@ impl<'a> Checker<'a> {
                 let flows: Vec<BTreeSet<usize>> = args.iter().map(|a| self.flows(a, h)).collect();
                 // A result whose type, as the body has it, holds no borrow keeps none: a
                 // closure's `int` result, whose signature's type is the closure's `Output`.
-                let dest_view = self.items.is_view(&self.body.place_ty(self.items, dest));
+                let dest_ty = self.body.place_ty(self.items, dest);
+                let dest_view = self.items.is_view(&dest_ty);
+                // A `from` on a result declared with no borrow says it borrows what those
+                // parameters point to (`item.fn.ret-borrow.2`): a lender's `next` gives a
+                // borrow of the lender, which stays borrowed while the item is used. So it is
+                // for a result of a type not known here, which may hold one.
+                if sig.ret_lends && (dest_view || dest_ty.has_param()) {
+                    for &i in &sig.ret_from {
+                        if let Some(f) = flows.get(i as usize) {
+                            flowing.extend(f.iter().copied());
+                        }
+                    }
+                }
                 if !dest_view {
                     // Nothing flows into it.
                 } else if matches!(sig.ret, Ty::Opaque(_)) || self.items.is_view(&sig.ret) {
@@ -1238,6 +1286,42 @@ impl<'a> Checker<'a> {
             && !place.projection[1..].contains(&Projection::Deref)
     }
 
+    /// Whether `place` is part of the value a borrowed parameter points to, reached without
+    /// going through a borrow that value holds: `(*self).buf`, and what a `Box` of it owns, not
+    /// `*(*self).xs` for a field `xs: &[T]`.
+    fn of_borrowed_value(&self, place: &Place) -> bool {
+        let l = place.local.index();
+        if l == 0 || l > self.body.arg_count {
+            return false;
+        }
+        // A parameter the trait takes as a borrow: one it takes by value (`self`, of an impl
+        // for `&Vec<T>`) is itself what its callers hold.
+        let lent = self.of_trait.is_some_and(|t| {
+            matches!(
+                self.items.fns[t as usize].params.get(l - 1),
+                Some(p) if matches!(p.ty, Ty::Ref(..))
+            )
+        });
+        if !lent
+            || !matches!(self.body.locals[l].ty, Ty::Ref(..))
+            || place.projection.first() != Some(&Projection::Deref)
+        {
+            return false;
+        }
+        (1..place.projection.len()).all(|k| {
+            place.projection[k] != Projection::Deref || {
+                let through = Place {
+                    local: place.local,
+                    projection: place.projection[..k].to_vec(),
+                };
+                !matches!(
+                    self.body.place_ty(self.items, &through),
+                    Ty::Ref(..) | Ty::Ptr(..)
+                )
+            }
+        })
+    }
+
     /// A returned borrow must come from a parameter the signature allows.
     fn returned(&mut self, span: TextRange, h: &Holders) {
         if self.static_result {
@@ -1266,14 +1350,14 @@ impl<'a> Checker<'a> {
             let from_param = loan.place.is_indirect();
             // A borrow of the view a parameter borrows, not of what it holds: `&self.spare`
             // where the trait's result holds no borrow (`view.borrow.1`).
-            if self.returns_held && loan.param.is_none() && self.of_borrowed_view(&loan.place) {
+            if self.returns_held && loan.param.is_none() && self.of_borrowed_value(&loan.place) {
                 found.push(Diagnostic::error(
                     Code::E0308,
                     loan.span,
                     format!(
-                        "this returns a borrow of the view {} points to, not of what it holds: \
-                         the trait's result holds no borrow, so callers take it as one the view \
-                         holds, and may drop the view while using it",
+                        "this returns a borrow of the value {} points to, not of what it holds: \
+                         the trait's result holds no borrow, so callers take it as one the value \
+                         holds, and may drop the value while using it",
                         self.name(&Place::local(loan.place.local))
                     ),
                 ));

@@ -28,6 +28,15 @@ passed for those parameters, for as long as the result is used ([Borrows](../bor
 result of a type parameter may hold a borrow too, for type arguments that do (`fn id<T>(x: T) -> T`
 given `&x` keeps `x` borrowed), and may be written with `from`.
 
+**item.fn.ret-borrow.2** `from` may name `self`. On a result whose type, as declared, holds no
+borrow (an associated type, a type parameter), `from p` for a parameter `p` declared a borrow says
+the result borrows what `p` points to, as a result declared `&T` does: a trait's
+`fn next(&mut self) -> Option<Self::Item> from self;` gives items that borrow the receiver. A
+caller keeps what it passed for `p` borrowed while the result is used, where the result's type
+there holds a borrow or is not known (it has a type parameter); an impl of the method may return
+a borrow of what `p` points to, and only of the parameters the trait's `from` names (E0310).
+Without the `from`, such a result gives only what the arguments hold (**view.borrow.1**).
+
 **main.root.1** `main`, the program's entry point (a free function of the root module), takes as
 its parameters the **root capabilities** the program uses, each at most once, and nothing else
 (E0608): structs marked `#[root_capability]`, which only a stub mod or one with the `os`

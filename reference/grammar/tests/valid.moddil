@@ -557,6 +557,8 @@ impl type { }
 // ---
 impl if const escape { ! } else { ! } { }
 // ---
+fn x ( ) from self ;
+// ---
 fn x ( ) from x , x ;
 // ---
 fn x ( ) with suspend , suspend ;
