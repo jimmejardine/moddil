@@ -1,0 +1,94 @@
+// covers: own.drop.trap.1
+
+use core::cell::UnsafeCell;
+
+/// Counts its drop in a cell outside it; one whose `id` is 1 traps when dropped, after it.
+struct Noisy {
+    id: int,
+    drops: *mut int,
+    text: String,
+}
+
+impl Drop for Noisy {
+    fn drop(self) {
+        unsafe("drops points to a count that outlives the value") {
+            *self.drops += 1;
+        }
+        assert(self.id != 1);  //~ trap
+    }
+}
+
+fn noisy(id: int, drops: *mut int) -> Noisy {
+    Noisy { id, drops, text: "some text on the heap".to_string() }
+}
+
+struct Three {
+    a: Noisy,
+    b: Noisy,
+    c: Noisy,
+}
+
+enum Either {
+    Left(Noisy, Noisy, Noisy),
+    Right,
+}
+
+/// How many values were dropped when `make`'s value was, in an isolated scope a trap fails.
+fn dropped<T>(make: impl Fn(*mut int) -> T) -> int {
+    let count = UnsafeCell::new(0);
+    let at = count.get();
+    let r = try {
+        scope(|s| {
+            let v = make(at);
+            0
+        }, isolate: true)?
+    };
+    assert(r.is_err());
+    unsafe("count outlives the values") {
+        *count.get()
+    }
+}
+
+test "its other fields are dropped still" {
+    dropped(|d| Three { a: noisy(0, d), b: noisy(1, d), c: noisy(2, d) })  // => 3
+}
+
+test "a tuple's" {
+    dropped(|d| (noisy(1, d), noisy(0, d), noisy(2, d)))  // => 3
+}
+
+test "an enum's" {
+    dropped(|d| Either::Left(noisy(0, d), noisy(1, d), noisy(2, d)))  // => 3
+}
+
+test "an array's" {
+    dropped(|d| [noisy(0, d), noisy(1, d), noisy(2, d)])  // => 3
+}
+
+test "a vec's" {
+    dropped(|d| {
+        let mut v = Vec::new();
+        v.push(noisy(1, d));
+        v.push(noisy(0, d));
+        v.push(noisy(2, d));
+        v
+    })  // => 3
+}
+
+test "a box's" {
+    dropped(|d| Box::new(Three { a: noisy(0, d), b: noisy(1, d), c: noisy(2, d) }))  // => 3
+}
+
+test "the block's other values" {
+    dropped(|d| {
+        let a = noisy(0, d);
+        let b = noisy(1, d);
+        let c = noisy(2, d);
+        0
+    })  // => 3
+}
+
+// A second trap, in what is dropped while the first unwinds, ends the program.
+test "a trap while unwinding is not caught" {
+    dropped(|d| (noisy(1, d), noisy(0, d), noisy(1, d)));
+}

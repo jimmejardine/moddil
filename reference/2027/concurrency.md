@@ -59,7 +59,8 @@ scope is cancelled too; so only a task that is unwinding already, in its cleanup
 **task.cancel.2** While a task unwinds, its cleanup is not cancelled again: its suspension points
 wait as they would. A `join` of a cancelled task in its cleanup leaves the `defer` or `errdefer`
 block it is in, as unwinding leaves any block, and the unwinding goes on with the rest of the
-cleanup. A trap while unwinding, or in a destructor, ends the program.
+cleanup. A trap while unwinding ends the program, a destructor's too: the trap of a
+destructor run by no unwinding is any trap's ([Ownership](ownership.md), **own.drop.trap.1**).
 
 **task.isolate.1** `scope(body, isolate: true)` is **isolated**: a trap in one of its tasks, or in
 the tasks of the scopes inside it that are not isolated themselves, does not end the program but

@@ -887,12 +887,18 @@ impl Machine<'_> {
     }
 
     /// The end of a frame's cleanup: its caller goes on unwinding from the call, or from the
-    /// drop whose destructor it was (what that drop had left to run is not run); a task's
-    /// closure has unwound, and the task ends, cancelled.
+    /// drop whose destructor it was, once what that drop had left to run has run
+    /// (`drop.trap.1`); a task's closure has unwound, and the task ends, cancelled.
     pub(super) fn resume(&mut self) -> Option<Stop> {
         match self.stack.pop() {
-            Ret::To(..) | Ret::Buf(..) | Ret::TryBuf(..) | Ret::Drop => {
+            Ret::To(..) | Ret::Buf(..) | Ret::TryBuf(..) => {
                 self.stack.unwind_top(true);
+                None
+            }
+            Ret::Drop => {
+                let left = self.stack.take_drops();
+                self.stack.unwind_top(true);
+                self.stack.drops_before_cleanup(left);
                 None
             }
             Ret::Task => {

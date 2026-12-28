@@ -212,6 +212,16 @@ impl<'a> Layouts<'a> {
         self.word.bytes()
     }
 
+    /// The type, `ty` or one inside it, of more bytes than a type may have (`type.size.1`), as
+    /// a message names it.
+    pub fn too_large(&mut self, ty: &Ty) -> Option<String> {
+        let e = self.of(ty).err()?;
+        e.strip_suffix(HUGE)?
+            .strip_suffix(", of ")?
+            .strip_prefix("a ")
+            .map(str::to_string)
+    }
+
     /// `ty`'s layout, or what about it is not compiled yet.
     pub fn of(&mut self, ty: &Ty) -> Result<Arc<Layout>, String> {
         if let Some(l) = self.cache.get(ty) {

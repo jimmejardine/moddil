@@ -6,18 +6,18 @@ fn `halve` of `{impl Halve}` through its vtable(_1: &{impl Halve}, _2: int) -> i
     let _3: Odd;
 
     bb0: {
-        _0 = halve::<{impl Halve}>(move _1, move _2) -> bb2, error _3 -> bb1 @ 0..0;
+        _0 = halve::<{impl Halve}>(move _1, move _2) -> bb3, error _3 -> bb2 @ 0..0;
     }
 
-    bb1: {
-        fail(move _3);
+    bb1 (cleanup): {
+        resume;
     }
 
     bb2: {
-        return;
+        fail(move _3);
     }
 
-    bb3 (cleanup): {
-        resume;
+    bb3: {
+        return;
     }
 }

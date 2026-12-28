@@ -15,8 +15,10 @@
 //!   `Box<dyn Trait>`'s, drops the one value it may hold, a `Drop` of a `dyn` place, which is
 //!   the glue in the value's vtable.
 //!
-//! When the drop of a part unwinds, the parts after it are not dropped: the body has no
-//! cleanup code. A type with nothing to drop has a body that only returns.
+//! When the drop of a part unwinds (its destructor trapped, `drop.trap.1`), the parts after it
+//! are dropped still, and a `Buf`'s storage given back, before the unwinding goes on in the
+//! caller: the body's cleanup code is the rest of the walk. A type with nothing to drop has a
+//! body that only returns.
 //!
 //! Rebias glue ([`rebias_glue`], `rc.task.2`) is the same walk for a value a task was moved,
 //! with another leaf: on each part that can own an `Rc` it calls the prelude's `__rebias`
@@ -93,8 +95,10 @@ pub(crate) fn anon_thunk(mono: &Mono<'_>, anon: &Ty, k: usize) -> Option<Body> {
         body,
         cur: 0,
         rebias: None,
+        unwind: 0,
+        cleaning: false,
     };
-    g.block();
+    g.begin();
     let mut targs = vec![anon.clone()];
     targs.extend(a.trait_ref.args.iter().cloned());
     let callee = Callee::Trait {
@@ -156,6 +160,12 @@ struct Glue<'a, 'db> {
     cur: usize,
     /// The prelude's `__rebias`, in rebias glue: what is done to a part in place of a drop.
     rebias: Option<u32>,
+    /// Where unwinding out of what is written next goes on: an index into the body's
+    /// cleanups, the first of which resumes in the caller.
+    unwind: usize,
+    /// Whether what is written is cleanup code, which has none of its own: a trap while
+    /// unwinding ends the program.
+    cleaning: bool,
 }
 
 impl<'a, 'db> Glue<'a, 'db> {
@@ -170,21 +180,49 @@ impl<'a, 'db> Glue<'a, 'db> {
             body,
             cur: 0,
             rebias: None,
+            unwind: 0,
+            cleaning: false,
         };
-        g.block();
+        g.begin();
         g
     }
 
-    /// The body, returning from where it has come to.
-    fn finish(mut self) -> Body {
-        self.end(Terminator::Return);
-        // Unwinding from any point goes on in the caller.
+    /// The entry block, to fill, and the block unwinding goes on in the caller from.
+    fn begin(&mut self) {
+        self.block();
         let resume = self.block();
         let block = &mut self.body.blocks[resume.index()];
         block.cleanup = true;
         block.terminator = Terminator::Resume;
         self.body.cleanups = vec![resume];
+    }
+
+    /// The body, returning from where it has come to.
+    fn finish(mut self) -> Body {
+        self.end(Terminator::Return);
         self.body
+    }
+
+    /// Cleanup code that `fill` writes, which then goes on where unwinding does now: the
+    /// cleanup unwinding out of what is written next may be given ([`Glue::unwind`]).
+    fn cleanup(&mut self, fill: impl FnOnce(&mut Self)) -> usize {
+        let outer = self.body.cleanups[self.unwind];
+        let (cur, cleaning) = (self.cur, self.cleaning);
+        self.cleaning = true;
+        let first = self.block();
+        self.cur = first.index();
+        fill(self);
+        self.end(Terminator::Goto(outer));
+        self.cur = cur;
+        self.cleaning = cleaning;
+        self.body.cleanups.push(first);
+        self.body.cleanups.len() - 1
+    }
+
+    /// Whether unwinding out of a part's drop is given cleanup code: not in rebias glue, which
+    /// calls no destructor, nor in cleanup code.
+    fn guards(&self) -> bool {
+        self.rebias.is_none() && !self.cleaning
     }
 
     /// A new block, to fill later.
@@ -196,7 +234,7 @@ impl<'a, 'db> Glue<'a, 'db> {
             terminator_span: TextRange::default(),
             nodes: Vec::new(),
             terminator_node: 0,
-            cleanup: false,
+            cleanup: self.cleaning,
         });
         BlockId(self.body.blocks.len() as u32 - 1)
     }
@@ -225,7 +263,10 @@ impl<'a, 'db> Glue<'a, 'db> {
 
     /// Ends the block being filled.
     fn end(&mut self, terminator: Terminator) {
-        self.body.blocks[self.cur].terminator = terminator;
+        let node = if self.cleaning { 0 } else { self.unwind as u32 };
+        let block = &mut self.body.blocks[self.cur];
+        block.terminator = terminator;
+        block.terminator_node = node;
     }
 
     /// Ends the block being filled with the terminator `then` makes of a new block, which is
@@ -319,11 +360,23 @@ impl<'a, 'db> Glue<'a, 'db> {
 
     /// Drops the fields of `me`, of types `ts`, that need it: last first.
     fn fields(&mut self, me: &Place, ts: &[Ty]) {
-        for (i, t) in ts.iter().enumerate().rev() {
-            if self.needs(t) {
-                self.part(me.field(i as u32), t);
+        let needed: Vec<usize> = (0..ts.len()).filter(|&i| self.needs(&ts[i])).collect();
+        // Unwinding out of a field's drop drops those before it, last first, each one's
+        // cleanup going on in the one before's.
+        let outer = self.unwind;
+        let mut after = vec![outer; needed.len()];
+        if self.guards() {
+            for k in 1..needed.len() {
+                let i = needed[k - 1];
+                self.unwind = after[k - 1];
+                after[k] = self.cleanup(|g| g.part(me.field(i as u32), &ts[i]));
             }
         }
+        for (k, &i) in needed.iter().enumerate().rev() {
+            self.unwind = after[k];
+            self.part(me.field(i as u32), &ts[i]);
+        }
+        self.unwind = outer;
     }
 
     /// Drops the fields of the variant the enum at `me`, of type `ty` with `n` variants,
@@ -402,6 +455,33 @@ impl<'a, 'db> Glue<'a, 'db> {
     fn each(&mut self, all: &Place, elem: &Ty) {
         let n = self.value(Ty::Int, Rvalue::Len(all.clone()));
         let i = self.value(Ty::Int, Rvalue::Use(Operand::Const(Const::Int(0))));
+        // Unwinding out of an element's drop drops the elements after it.
+        let outer = self.unwind;
+        let rest = self.guards().then(|| {
+            self.cleanup(|g| {
+                g.next(i);
+                g.from(all, elem, i, n);
+            })
+        });
+        self.unwind = rest.unwrap_or(outer);
+        self.from(all, elem, i, n);
+        self.unwind = outer;
+    }
+
+    /// Adds one to the index `i`.
+    fn next(&mut self, i: Local) {
+        self.assign(
+            i,
+            Rvalue::Binary(
+                BinOp::Add,
+                Operand::Copy(Place::local(i)),
+                Operand::Const(Const::Int(1)),
+            ),
+        );
+    }
+
+    /// Drops the elements of `all` from the one at `i` to the `n`th, counting in `i`.
+    fn from(&mut self, all: &Place, elem: &Ty, i: Local, n: Local) {
         let head = self.block();
         self.end(Terminator::Goto(head));
         self.cur = head.index();
@@ -415,14 +495,7 @@ impl<'a, 'db> Glue<'a, 'db> {
         );
         let done = self.arm(more);
         self.part(all.index(i), elem);
-        self.assign(
-            i,
-            Rvalue::Binary(
-                BinOp::Add,
-                Operand::Copy(Place::local(i)),
-                Operand::Const(Const::Int(1)),
-            ),
-        );
+        self.next(i);
         self.end(Terminator::Goto(head));
         self.cur = done;
     }
@@ -438,6 +511,12 @@ impl<'a, 'db> Glue<'a, 'db> {
         let boxed = matches!(elem, Ty::Dyn(..));
         if boxed && self.rebias.is_some() {
             return;
+        }
+        // Unwinding out of an element's drop gives the storage back still.
+        let outer = self.unwind;
+        if self.guards() {
+            let targs = targs.clone();
+            self.unwind = self.cleanup(|g| g.call(free, targs, "Buf::__free".to_string(), me()));
         }
         if boxed || self.needs(elem) {
             let slice = self.temp(Ty::reference(true, Ty::Slice(Arc::new(elem.clone()))));
@@ -475,6 +554,7 @@ impl<'a, 'db> Glue<'a, 'db> {
                 self.each(&all, elem);
             }
         }
+        self.unwind = outer;
         if self.rebias.is_some() {
             return;
         }

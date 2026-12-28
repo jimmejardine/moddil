@@ -5,45 +5,45 @@ expression: out
 fn drop of `G`(_1: &mut G) -> () {
 
     bb0: {
-        _0 = drop(move (*_1)) -> bb1 @ 0..0;
+        _0 = drop(move (*_1)) -> bb2 @ 0..0;
     }
 
-    bb1: {
-        return;
-    }
-
-    bb2 (cleanup): {
+    bb1 (cleanup): {
         resume;
+    }
+
+    bb2: {
+        return;
     }
 }
 
 fn drop of `Sender<int>`(_1: &mut Sender<int>) -> () {
 
     bb0: {
-        _0 = drop::<int>(move (*_1)) -> bb1 @ 0..0;
+        _0 = drop::<int>(move (*_1)) -> bb2 @ 0..0;
     }
 
-    bb1: {
-        return;
-    }
-
-    bb2 (cleanup): {
+    bb1 (cleanup): {
         resume;
+    }
+
+    bb2: {
+        return;
     }
 }
 
 fn drop of `{closure() -> int}`(_1: &mut (G,)) -> () {
 
     bb0: {
-        drop((*_1).0) -> bb1;
+        drop((*_1).0) -> bb2;
     }
 
-    bb1: {
-        return;
-    }
-
-    bb2 (cleanup): {
+    bb1 (cleanup): {
         resume;
+    }
+
+    bb2: {
+        return;
     }
 }
 
@@ -51,48 +51,74 @@ fn drop of `[G; 2]`(_1: &mut [G; 2]) -> () {
     let _2: int;
     let _3: int;
     let _4: bool;
+    let _5: bool;
 
     bb0: {
         _2 = Len((*_1));
         _3 = const 0;
-        goto -> bb1;
+        // unwind -> bb2
+        goto -> bb7;
     }
 
-    bb1: {
+    bb1 (cleanup): {
+        resume;
+    }
+
+    bb2 (cleanup): {
+        _3 = Add(_3, const 1);
+        goto -> bb3;
+    }
+
+    bb3 (cleanup): {
         _4 = Lt(_3, _2);
-        switch(_4) -> [true: bb2, false: bb3];
+        switch(_4) -> [true: bb4, false: bb5];
     }
 
-    bb2: {
-        drop((*_1)[_3]) -> bb4;
+    bb4 (cleanup): {
+        drop((*_1)[_3]) -> bb6;
     }
 
-    bb3: {
+    bb5 (cleanup): { goto -> bb1; }
+
+    bb6 (cleanup): {
+        _3 = Add(_3, const 1);
+        goto -> bb3;
+    }
+
+    bb7: {
+        _5 = Lt(_3, _2);
+        // unwind -> bb2
+        switch(_5) -> [true: bb8, false: bb9];
+    }
+
+    bb8: {
+        // unwind -> bb2
+        drop((*_1)[_3]) -> bb10;
+    }
+
+    bb9: {
         return;
     }
 
-    bb4: {
+    bb10: {
         _3 = Add(_3, const 1);
-        goto -> bb1;
-    }
-
-    bb5 (cleanup): {
-        resume;
+        // unwind -> bb2
+        goto -> bb7;
     }
 }
 
 fn drop of `(int, G)`(_1: &mut (int, G)) -> () {
 
     bb0: {
-        drop((*_1).1) -> bb1;
+        drop((*_1).1) -> bb2;
     }
 
-    bb1: {
-        return;
-    }
-
-    bb2 (cleanup): {
+    bb1 (cleanup): {
         resume;
+    }
+
+    bb2: {
+        return;
     }
 }
 
@@ -104,40 +130,40 @@ fn drop of `Either`(_1: &mut Either) -> () {
     bb0: {
         _2 = discriminant((*_1));
         _3 = Eq(_2, const 0);
-        switch(_3) -> [true: bb1, false: bb2];
+        switch(_3) -> [true: bb2, false: bb3];
     }
 
-    bb1: {
-        drop(((*_1) as #0).0) -> bb3;
+    bb1 (cleanup): {
+        resume;
     }
 
     bb2: {
-        _4 = Eq(_2, const 2);
-        switch(_4) -> [true: bb4, false: bb5];
+        drop(((*_1) as #0).0) -> bb4;
     }
 
     bb3: {
-        goto -> bb7;
+        _4 = Eq(_2, const 2);
+        switch(_4) -> [true: bb5, false: bb6];
     }
 
     bb4: {
-        drop(((*_1) as #2).1) -> bb6;
+        goto -> bb8;
     }
 
     bb5: {
-        goto -> bb7;
+        drop(((*_1) as #2).1) -> bb7;
     }
 
     bb6: {
-        goto -> bb7;
+        goto -> bb8;
     }
 
     bb7: {
-        return;
+        goto -> bb8;
     }
 
-    bb8 (cleanup): {
-        resume;
+    bb8: {
+        return;
     }
 }
 
@@ -146,41 +172,74 @@ fn drop of `Buf<G>`(_1: &mut Buf<G>) -> () {
     let _3: int;
     let _4: int;
     let _5: bool;
+    let _6: bool;
 
     bb0: {
-        _2 = Buf::as_mut_slice::<G>(_1) -> bb1 @ 0..0;
+        // unwind -> bb2
+        _2 = Buf::as_mut_slice::<G>(_1) -> bb4 @ 0..0;
     }
 
-    bb1: {
-        _3 = Len((*_2));
-        _4 = const 0;
-        goto -> bb2;
+    bb1 (cleanup): {
+        resume;
     }
 
-    bb2: {
-        _5 = Lt(_4, _3);
-        switch(_5) -> [true: bb3, false: bb4];
+    bb2 (cleanup): {
+        _0 = Buf::__free::<G>(_1) -> bb3 @ 0..0;
     }
 
-    bb3: {
-        drop((*_2)[_4]) -> bb5;
-    }
+    bb3 (cleanup): { goto -> bb1; }
 
     bb4: {
-        _0 = Buf::__free::<G>(_1) -> bb6 @ 0..0;
+        _3 = Len((*_2));
+        _4 = const 0;
+        // unwind -> bb5
+        goto -> bb10;
     }
 
-    bb5: {
+    bb5 (cleanup): {
         _4 = Add(_4, const 1);
-        goto -> bb2;
+        goto -> bb6;
     }
 
-    bb6: {
-        return;
+    bb6 (cleanup): {
+        _5 = Lt(_4, _3);
+        switch(_5) -> [true: bb7, false: bb8];
     }
 
     bb7 (cleanup): {
-        resume;
+        drop((*_2)[_4]) -> bb9;
+    }
+
+    bb8 (cleanup): { goto -> bb2; }
+
+    bb9 (cleanup): {
+        _4 = Add(_4, const 1);
+        goto -> bb6;
+    }
+
+    bb10: {
+        _6 = Lt(_4, _3);
+        // unwind -> bb5
+        switch(_6) -> [true: bb11, false: bb12];
+    }
+
+    bb11: {
+        // unwind -> bb5
+        drop((*_2)[_4]) -> bb13;
+    }
+
+    bb12: {
+        _0 = Buf::__free::<G>(_1) -> bb14 @ 0..0;
+    }
+
+    bb13: {
+        _4 = Add(_4, const 1);
+        // unwind -> bb5
+        goto -> bb10;
+    }
+
+    bb14: {
+        return;
     }
 }
 
@@ -191,53 +250,63 @@ fn drop of `Buf<dyn Named>`(_1: &mut Buf<dyn Named>) -> () {
     let _5: int;
 
     bb0: {
-        _2 = Buf::as_mut_slice::<dyn Named>(_1) -> bb1 @ 0..0;
+        // unwind -> bb2
+        _2 = Buf::as_mut_slice::<dyn Named>(_1) -> bb4 @ 0..0;
     }
 
-    bb1: {
-        _3 = Len((*_2));
-        _4 = Ne(_3, const 0);
-        switch(_4) -> [true: bb2, false: bb3];
+    bb1 (cleanup): {
+        resume;
     }
 
-    bb2: {
-        _5 = const 0;
-        drop((*_2)[_5]) -> bb4;
+    bb2 (cleanup): {
+        _0 = Buf::__free::<dyn Named>(_1) -> bb3 @ 0..0;
     }
 
-    bb3: {
-        goto -> bb5;
-    }
+    bb3 (cleanup): { goto -> bb1; }
 
     bb4: {
-        goto -> bb5;
+        _3 = Len((*_2));
+        _4 = Ne(_3, const 0);
+        // unwind -> bb2
+        switch(_4) -> [true: bb5, false: bb6];
     }
 
     bb5: {
-        _0 = Buf::__free::<dyn Named>(_1) -> bb6 @ 0..0;
+        _5 = const 0;
+        // unwind -> bb2
+        drop((*_2)[_5]) -> bb7;
     }
 
     bb6: {
-        return;
+        // unwind -> bb2
+        goto -> bb8;
     }
 
-    bb7 (cleanup): {
-        resume;
+    bb7: {
+        goto -> bb8;
+    }
+
+    bb8: {
+        _0 = Buf::__free::<dyn Named>(_1) -> bb9 @ 0..0;
+    }
+
+    bb9: {
+        return;
     }
 }
 
 fn drop of `Pair`(_1: &mut Pair) -> () {
 
     bb0: {
-        _0 = drop(move (*_1)) -> bb1 @ 0..0;
+        _0 = drop(move (*_1)) -> bb2 @ 0..0;
     }
 
-    bb1: {
-        return;
-    }
-
-    bb2 (cleanup): {
+    bb1 (cleanup): {
         resume;
+    }
+
+    bb2: {
+        return;
     }
 }
 

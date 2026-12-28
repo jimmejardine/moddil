@@ -45,6 +45,7 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
     }
     // What generic code holds that only an instance decides.
     let mut generic = Generic::default();
+    let mut sizes = Sizes::new(db, program);
     for owner in moddil_sema::reported_owners(db, program) {
         let base = owner.item(db);
         let body = &moddil_sema::body(db, owner).body;
@@ -106,8 +107,21 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
                 out.extend(moddil_sema::in_file(items, base, &[d]));
             }
         }
+        // Each value's type has a size (`type.size.1`); one that names a type parameter, for
+        // each instance.
+        let (open, closed): (Vec<_>, Vec<_>) = value_types(db, program, owner)
+            .into_iter()
+            .partition(|(_, ty)| ty.has_param());
+        generic
+            .sized
+            .extend(open.into_iter().map(|(range, ty)| (base, range, ty)));
+        out.extend(moddil_sema::in_file(
+            items,
+            base,
+            &sizes.check(&closed, None),
+        ));
     }
-    out.extend(check_instances(db, program, &generic));
+    out.extend(check_instances(db, program, &generic, &mut sizes));
     out.sort_by_key(|d| (d.file, d.range.start, d.range.end, d.code));
     out
 }
@@ -310,6 +324,95 @@ struct Generic {
     /// The number literals made by a type parameter's `FromDecimalLiteral` (`num.lit.3`): each
     /// one's owner, expression and type, and its value as units and a scale.
     decimals: Vec<(Item, ExprId, Ty, (i64, i64))>,
+    /// The values whose types name a type parameter (`type.size.1`): each one's owner, where
+    /// it is, and its type.
+    sized: Vec<(Item, TextRange, Ty)>,
+}
+
+/// The types of the values of `owner`'s body, each with where a value of it is: a binding's
+/// name before a temporary's expression.
+fn value_types(db: &dyn Db, program: Program, owner: Owner<'_>) -> Vec<(TextRange, Ty)> {
+    let items = moddil_sema::item_tree(db, program);
+    let Some(body) = moddil_mir::mir(db, owner) else {
+        return Vec::new();
+    };
+    let at = match owner.item(db).owner() {
+        Item::Fn(f) => items.fns[f as usize].name_range,
+        Item::Test(t) => items.tests[t as usize].name_range,
+        Item::Closure(..) => TextRange::default(),
+    };
+    let mut seen = HashSet::new();
+    let named = body.locals.iter().filter(|l| l.name.is_some());
+    let temporaries = body.locals.iter().filter(|l| l.name.is_none());
+    named
+        .chain(temporaries)
+        .filter(|l| seen.insert(l.ty.clone()))
+        .map(|l| (if l.span.is_empty() { at } else { l.span }, l.ty.clone()))
+        .collect()
+}
+
+/// What is asked of each type for `type.size.1`, once: the type too large that it is or names,
+/// if there is one.
+struct Sizes<'a> {
+    layouts: std::cell::RefCell<moddil_layout::Layouts<'a>>,
+    known: std::collections::HashMap<Ty, Option<String>>,
+}
+
+impl<'a> Sizes<'a> {
+    fn new(db: &'a dyn Db, program: Program) -> Self {
+        let items = moddil_sema::item_tree(db, program);
+        let word = match program.target(db).arch {
+            moddil_syntax::target::Arch::Wasm32 => moddil_layout::WASM32_WORD,
+            _ => moddil_layout::NATIVE_WORD,
+        };
+        Sizes {
+            layouts: std::cell::RefCell::new(moddil_layout::Layouts::new(items, word)),
+            known: std::collections::HashMap::new(),
+        }
+    }
+
+    /// The type too large that `ty` is, or names: one only a value behind it has (what a
+    /// borrow points to, a `Vec`'s elements) too.
+    fn too_large(&mut self, ty: &Ty) -> Option<String> {
+        if let Some(known) = self.known.get(ty) {
+            return known.clone();
+        }
+        let found = std::cell::RefCell::new(None);
+        ty.any(&|t| {
+            if !matches!(t, Ty::Slice(_) | Ty::Str | Ty::Dyn(..)) {
+                *found.borrow_mut() = self.layouts.borrow_mut().too_large(t);
+            }
+            found.borrow().is_some()
+        });
+        let found = found.into_inner();
+        self.known.insert(ty.clone(), found.clone());
+        found
+    }
+
+    /// E0233 for each type too large among `types`, those of the values of one body
+    /// (`type.size.1`), once each, for the instance of generic code `instance` if it is one.
+    fn check(&mut self, types: &[(TextRange, Ty)], instance: Option<&str>) -> Vec<Diagnostic> {
+        let mut said = HashSet::new();
+        let mut out = Vec::new();
+        for (range, ty) in types {
+            let Some(large) = self.too_large(ty) else {
+                continue;
+            };
+            if !said.insert(large.clone()) {
+                continue;
+            }
+            let within = instance.map(|i| format!(" (in `{i}`)"));
+            out.push(Diagnostic::error(
+                Code::E0233,
+                *range,
+                format!(
+                    "a {large} is of 4294967296 bytes or more{}: a type has fewer",
+                    within.unwrap_or_default()
+                ),
+            ));
+        }
+        out
+    }
 }
 
 /// What generic code holds, checked for every instance of the code that the program reaches,
@@ -318,10 +421,19 @@ struct Generic {
 /// `const { }` blocks whose types name a type parameter, each evaluated when compiling
 /// (`comptime.static.1`, `comptime.block.2`). A program of more instances than are walked has
 /// one error (E1004), at the first of these.
-fn check_instances(db: &dyn Db, program: Program, generic: &Generic) -> Vec<Diagnostic> {
+fn check_instances(
+    db: &dyn Db,
+    program: Program,
+    generic: &Generic,
+    sizes: &mut Sizes<'_>,
+) -> Vec<Diagnostic> {
     let items = moddil_sema::item_tree(db, program);
     let values = generic_values(db, program);
-    if generic.refined.is_empty() && generic.decimals.is_empty() && values.is_empty() {
+    if generic.refined.is_empty()
+        && generic.decimals.is_empty()
+        && generic.sized.is_empty()
+        && values.is_empty()
+    {
         return Vec::new();
     }
     let mono = moddil_mir::Mono::new(db, program, *program.target(db));
@@ -341,7 +453,7 @@ fn check_instances(db: &dyn Db, program: Program, generic: &Generic) -> Vec<Diag
     let body_of = |item: Item| &moddil_sema::body(db, Owner::new(db, program, item)).body;
     let mut out = Vec::new();
     // A literal is checked once for each type it has, whatever instances give it that type.
-    let (mut refined, mut decimals) = (HashSet::new(), HashSet::new());
+    let (mut refined, mut decimals, mut sized) = (HashSet::new(), HashSet::new(), HashSet::new());
     for (moddil_mir::Instance { item, targs }, _) in all.instances.items() {
         if let Some((owner, range, name)) = generic_value(db, program, *item) {
             let instance = instance_name(items, *item, targs);
@@ -384,6 +496,16 @@ fn check_instances(db: &dyn Db, program: Program, generic: &Generic) -> Vec<Diag
             if let Some(d) = check_decimal(db, program, range, &t, *value, Some(&instance)) {
                 out.extend(moddil_sema::in_file(items, *item, &[d]));
             }
+        }
+        let types: Vec<(TextRange, Ty)> = (generic.sized.iter())
+            .filter(|l| l.0 == *item)
+            .map(|(_, range, ty)| (*range, mono.concrete(ty, targs)))
+            .filter(|(range, t)| !t.has_param() && sized.insert((*item, *range, t.clone())))
+            .collect();
+        if !types.is_empty() {
+            let instance = instance_name(items, *item, targs);
+            let ds = sizes.check(&types, Some(&instance));
+            out.extend(moddil_sema::in_file(items, *item, &ds));
         }
     }
     out

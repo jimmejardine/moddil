@@ -1,0 +1,36 @@
+// covers: type.size.1
+
+struct Wide {
+    a: [u8; 4000000000],
+    b: [u8; 4000000000],
+}
+
+fn pair<T>(x: &T) -> int {
+    let both: [T; 2];  //~ E0233
+    0
+}
+
+// A value behind a borrow has its type's size as any does.
+fn takes(w: &Wide) -> int {  //~ E0233
+    0
+}
+
+// So have a collection's elements.
+fn kept() -> int {
+    let v: Vec<[[u8; 65536]; 65536]> = Vec::new();  //~ E0233
+    v.len()
+}
+
+// One byte under the limit is a type.
+fn fits() -> int {
+    let v: Vec<[u8; 4294967295]> = Vec::new();
+    let w: Vec<[u8; 4000000000]> = Vec::new();
+    v.len() + w.len() + pair(&1)
+}
+
+fn main() {
+    // A type parameter's type is known where the code is used.
+    let two = pair::<[u8; 4000000000]>;
+    kept();
+    fits();
+}

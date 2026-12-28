@@ -165,6 +165,8 @@ codes! {
     /// Foreign code in a mod whose manifest does not declare the `ffi` capability: a C function
     /// declared, `core::ffi` named, or C code built (`mod.caps.2`).
     E0232 = "foreign code without the `ffi` capability",
+    /// A value of a type of 2^32 bytes or more (`type.size.1`).
+    E0233 = "type too large",
     /// An assignment to, or a `&mut` borrow of, a local not declared `mut`.
     E0301 = "mutation of an immutable local",
     /// An assignment through, or a `&mut` borrow through, a shared borrow.

@@ -24,6 +24,12 @@ known when compiling, an integer literal or a const parameter ([Generics](generi
 is `Copy` if `T` is and it is within the size cap ([Ownership](ownership.md)), and `Clone` then too.
 Otherwise it is `Clone` if `T` is, through the prelude's impl: each element cloned, in order.
 
+**type.size.1** A type has fewer than 2^32 bytes, on every target: a value of a type of more
+(an array of arrays, a struct of large arrays) is an error where the value is (E0233), whether the
+value is held there, behind a borrow or in a collection (`Vec<[[u8; 65536]; 65536]>`). In generic
+code it is an error for each instance the program reaches whose type is too large, which the
+message names.
+
 **type.slice.1** A slice type `[T]` is a run of values of type `T` whose length is known only when
 the program runs. It has no size of its own, so it is named only behind a borrow (`&[T]`,
 `&mut [T]`) or as the type an impl is for (E0901). `xs.len()` is its length.

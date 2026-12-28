@@ -285,8 +285,8 @@ where frames would meet the depth limit). The body takes a `&mut` borrow of the 
 
 A `Drop` of a `dyn` place is the one drop with no glue body: it calls the glue in the value's
 vtable (the header's second word), and `Buf::__free` of a `Buf<dyn Trait>` reads the size and
-alignment after it. The body has no cleanup code: when the drop of a part unwinds, the parts
-after it are not dropped. It is validated as an instance (`Phase::Instance`) in a debug build.
+alignment after it. When the drop of a part unwinds, the parts after it are dropped still, and a `Buf`'s
+storage given back (`own.drop.trap.1`): the body's cleanup code is the rest of the walk. It is validated as an instance (`Phase::Instance`) in a debug build.
 `Box`, `Rc`, `Vec` and `String` are the prelude's code over `Buf`, so their glue is a
 destructor's call or their fields'.
 

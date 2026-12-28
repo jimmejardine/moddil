@@ -1,0 +1,4 @@
+[mod]
+name = "drop_traps"
+edition = "2027"
+capabilities = ["unsafe"]

@@ -8,20 +8,20 @@ fn rebias of `Shared`(_1: &mut Shared) -> () {
 
     bb0: {
         _2 = &mut (*_1).2;
-        _0 = __rebias::<Vec<Rc<int>>>(_2) -> bb1 @ 0..0;
+        _0 = __rebias::<Vec<Rc<int>>>(_2) -> bb2 @ 0..0;
     }
 
-    bb1: {
-        _3 = &mut (*_1).0;
-        _0 = __rebias::<Rc<int>>(_3) -> bb2 @ 0..0;
+    bb1 (cleanup): {
+        resume;
     }
 
     bb2: {
-        return;
+        _3 = &mut (*_1).0;
+        _0 = __rebias::<Rc<int>>(_3) -> bb3 @ 0..0;
     }
 
-    bb3 (cleanup): {
-        resume;
+    bb3: {
+        return;
     }
 }
 
@@ -35,42 +35,42 @@ fn rebias of `Either`(_1: &mut Either) -> () {
     bb0: {
         _2 = discriminant((*_1));
         _3 = Eq(_2, const 0);
-        switch(_3) -> [true: bb1, false: bb2];
+        switch(_3) -> [true: bb2, false: bb3];
     }
 
-    bb1: {
-        _4 = &mut ((*_1) as #0).0;
-        _0 = __rebias::<Rc<int>>(_4) -> bb3 @ 0..0;
+    bb1 (cleanup): {
+        resume;
     }
 
     bb2: {
-        _5 = Eq(_2, const 2);
-        switch(_5) -> [true: bb4, false: bb5];
+        _4 = &mut ((*_1) as #0).0;
+        _0 = __rebias::<Rc<int>>(_4) -> bb4 @ 0..0;
     }
 
     bb3: {
-        goto -> bb7;
+        _5 = Eq(_2, const 2);
+        switch(_5) -> [true: bb5, false: bb6];
     }
 
     bb4: {
-        _6 = &mut ((*_1) as #2).1;
-        _0 = __rebias::<Shared>(_6) -> bb6 @ 0..0;
+        goto -> bb8;
     }
 
     bb5: {
-        goto -> bb7;
+        _6 = &mut ((*_1) as #2).1;
+        _0 = __rebias::<Shared>(_6) -> bb7 @ 0..0;
     }
 
     bb6: {
-        goto -> bb7;
+        goto -> bb8;
     }
 
     bb7: {
-        return;
+        goto -> bb8;
     }
 
-    bb8 (cleanup): {
-        resume;
+    bb8: {
+        return;
     }
 }
 
@@ -83,30 +83,30 @@ fn rebias of `[Rc<int>; 2]`(_1: &mut [Rc<int>; 2]) -> () {
     bb0: {
         _2 = Len((*_1));
         _3 = const 0;
-        goto -> bb1;
+        goto -> bb2;
     }
 
-    bb1: {
-        _4 = Lt(_3, _2);
-        switch(_4) -> [true: bb2, false: bb3];
+    bb1 (cleanup): {
+        resume;
     }
 
     bb2: {
-        _5 = &mut (*_1)[_3];
-        _0 = __rebias::<Rc<int>>(_5) -> bb4 @ 0..0;
+        _4 = Lt(_3, _2);
+        switch(_4) -> [true: bb3, false: bb4];
     }
 
     bb3: {
-        return;
+        _5 = &mut (*_1)[_3];
+        _0 = __rebias::<Rc<int>>(_5) -> bb5 @ 0..0;
     }
 
     bb4: {
-        _3 = Add(_3, const 1);
-        goto -> bb1;
+        return;
     }
 
-    bb5 (cleanup): {
-        resume;
+    bb5: {
+        _3 = Add(_3, const 1);
+        goto -> bb2;
     }
 }
 
@@ -118,36 +118,36 @@ fn rebias of `Buf<Rc<int>>`(_1: &mut Buf<Rc<int>>) -> () {
     let _6: &mut Rc<int>;
 
     bb0: {
-        _2 = Buf::as_mut_slice::<Rc<int>>(_1) -> bb1 @ 0..0;
+        _2 = Buf::as_mut_slice::<Rc<int>>(_1) -> bb2 @ 0..0;
     }
 
-    bb1: {
-        _3 = Len((*_2));
-        _4 = const 0;
-        goto -> bb2;
+    bb1 (cleanup): {
+        resume;
     }
 
     bb2: {
-        _5 = Lt(_4, _3);
-        switch(_5) -> [true: bb3, false: bb4];
+        _3 = Len((*_2));
+        _4 = const 0;
+        goto -> bb3;
     }
 
     bb3: {
-        _6 = &mut (*_2)[_4];
-        _0 = __rebias::<Rc<int>>(_6) -> bb5 @ 0..0;
+        _5 = Lt(_4, _3);
+        switch(_5) -> [true: bb4, false: bb5];
     }
 
     bb4: {
-        return;
+        _6 = &mut (*_2)[_4];
+        _0 = __rebias::<Rc<int>>(_6) -> bb6 @ 0..0;
     }
 
     bb5: {
-        _4 = Add(_4, const 1);
-        goto -> bb2;
+        return;
     }
 
-    bb6 (cleanup): {
-        resume;
+    bb6: {
+        _4 = Add(_4, const 1);
+        goto -> bb3;
     }
 }
 
@@ -156,14 +156,14 @@ fn rebias of `(Plain, Rc<int>)`(_1: &mut (Plain, Rc<int>)) -> () {
 
     bb0: {
         _2 = &mut (*_1).1;
-        _0 = __rebias::<Rc<int>>(_2) -> bb1 @ 0..0;
+        _0 = __rebias::<Rc<int>>(_2) -> bb2 @ 0..0;
     }
 
-    bb1: {
-        return;
-    }
-
-    bb2 (cleanup): {
+    bb1 (cleanup): {
         resume;
+    }
+
+    bb2: {
+        return;
     }
 }

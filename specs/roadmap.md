@@ -178,12 +178,9 @@ second lowering would still work out for itself:
   `used_whole` and `Mono::mask_lanes` are there);
 - a variable's location for debug info (a body has its scopes and each local's span; the
   DWARF writer emits lines only);
-- layouts as a table a body, not a lookup by type on each use; a type too large (its size
-  is refused, not wrapped, however its parts add up) as a diagnostic before lowering, with a
-  code and the limit in the reference, not a runner's refusal that `moddil run` calls a bug;
+- layouts as a table a body, not a lookup by type on each use;
 - the validator's `DropInit` following a move out of an array's element, and unwinding out
-  of a part's drop; when the destructor of one part
-  unwinds, the parts after it are not dropped;
+  of a part's drop;
 - drop glue for a slice behind a wide pointer, which the lowering refuses;
 - an error set's member aligned to 16 is read at an address that is 8 past a multiple of 16
   through loads marked aligned: not run on AArch64.

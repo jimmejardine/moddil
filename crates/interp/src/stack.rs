@@ -394,6 +394,11 @@ impl<'a> Stack<'a> {
         frame.after_drops = Some(frame.block);
     }
 
+    /// What the top frame's running `Drop` terminator has left to run, taken from it.
+    pub(crate) fn take_drops(&mut self) -> Vec<DropCall> {
+        std::mem::take(&mut self.top_mut().drops)
+    }
+
     /// Runs `calls` before the rest of the running `Drop` terminator's destructors.
     pub(crate) fn drops_first(&mut self, calls: Vec<DropCall>) {
         let frame = self.top_mut();

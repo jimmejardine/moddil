@@ -66,6 +66,13 @@ first (the elements of a tuple, last first). A destructor is written for a struc
 same module, for all its type arguments and with no bounds (`impl<T> Drop for Wrap<T>`) (E0411).
 It is run only by dropping: calling it is an error (E0412).
 
+**own.drop.trap.1** A trap in a destructor is a trap as any other: it ends the program, or fails
+the isolated scope it is in ([Concurrency](concurrency.md), **task.isolate.1**). The task then
+unwinds out of the destructor, and what was being dropped with the value is dropped still: the
+other fields of the value it is a field of, the other elements of its array or collection, whose
+storage is given back, and the other values of the block. A trap in one of those, while the task
+unwinds, ends the program (**task.cancel.2**).
+
 **own.drop.partial.1** A field cannot be moved out of a value whose type has a destructor (E0314),
 since the destructor needs the whole value; the destructor itself may move the fields out of its
 `self`.

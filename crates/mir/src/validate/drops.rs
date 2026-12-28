@@ -23,8 +23,8 @@
 //! any statement but a flag's assignment or a value's being stored, and at any terminator: from a `Drop` of a local
 //! itself, with the local emptied. A move out of an element of an array is not followed (the
 //! array is one a pattern took apart, which nothing drops), nor is unwinding out of the drop of
-//! a part, which is taken to leave the part there: no destructor is known to unwind, and what
-//! one that did would leave of a value half dropped is not settled.
+//! a part, which is taken to leave the part there, where its destructor took it
+//! (`own.drop.trap.1`).
 
 use std::collections::HashMap;
 
