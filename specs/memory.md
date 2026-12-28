@@ -197,7 +197,7 @@ let back = shared.weak()       // Weak<Node>: does not keep it alive; upgrade() 
   and indices for graphs. Debug builds and the simulator run a cycle detector that reports leaked
   rc cycles with their allocation sites.
 - Passing an `Rc` as a shared borrow (`&Rc<T>`) does **not** touch the count. Only `.share()` does ([`values.md`: `.share()` for reference counts](values.md#share-for-reference-counts)).
-- Compile-time RC elision (Perceus-style) removes inc/dec pairs the compiler can prove redundant.
+- The compiler keeps the allocation of an `Rc` taken apart for the next one a function makes (Perceus-style reuse, [`mir.md`: Reference counting](mir.md#reference-counting)). It removes no inc/dec pairs: borrowing leaves none to remove.
 
 ### rc contents are immutable
 
@@ -262,8 +262,8 @@ thread id in the header a migrated task would lose the fast path.
    runtime that test cannot tell an rc the task owns from one a running task lends it, so the move
    itself hands the bias over: native code walks what a task receives, starts with or joins (rebias
    glue, compiled for each type that can hold an rc) and claims each rc it finds alone.
-4. **Fewer count operations in the first place:** children borrow rcs without touching counts;
-   compile-time RC elision (Perceus-style) removes inc/dec pairs; rc contents are immutable, so the
+4. **Fewer count operations in the first place:** children borrow rcs without touching counts,
+   and a move is not a count; rc contents are immutable, so the
    slow path is only an atomic increment or decrement, never a lock.
 5. **Measured:** the runtime counts slow-path rc operations per task and call site, and the profiler
    reports them.

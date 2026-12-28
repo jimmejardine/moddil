@@ -25,16 +25,6 @@ each area's document ([index](README.md)); what was built is in the git history,
 Python teams and backend teams come before the browser
 ([`adoption.md`: First audiences](adoption.md#first-audiences)).
 
-**P19. Standard collections** (`mods/collections`, the prelude's `pointers`, `core::collections`; L)
-- Perceus-style counting on MIR (`mir.md`: Reference counting), past the reuse of an
-  allocation between an `Rc::try_unwrap` and a `to_rc()` of one function (`rc.reuse.1`):
-  - `Rc`'s `share` and drop as operations MIR sees (they are prelude calls), so that a pass
-    takes out the pairs that cancel.
-  - Reuse across a call: a function that takes a node apart and another that makes one (an
-    `own(rc)` helper) share no allocation, so the collections write the two out in each
-    function. It needs inlining on MIR, or a spare passed to the callee.
-  - The value changed where it is: it is moved out of the allocation and back.
-
 **P21. GPU kernels** (`crates/gpu`, `mods/gpu`, `core::gpu`; L)
 - Closures kept in values, `dyn` and text in a kernel; a slice of the CPU's memory (a `Vec`
   field of its parameters), crossing as a buffer of its own.

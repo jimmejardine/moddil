@@ -492,8 +492,9 @@ fn connect(host: &str, port: Option<Port>) with Net, suspend, fail(NetError) {
   knows it. Few languages outside Haskell and Koka can say this.
 - **Algebraic effect handlers** ([`determinism.md`: Handlers are scoped, not global](determinism.md#handlers-are-scoped-not-global)).
 - **Persistent collections** in `moddil/collections`.
-- **Functional updates in place:** compile-time reference-count elision with reuse (Perceus style)
-  turns "build a new value" into an in-place update when the old one is no longer used.
+- **Functional updates in place:** reuse of an `Rc`'s allocation (Perceus style) turns "build a
+  new value" into an update of the old one's memory when no one else holds it
+  ([`mir.md`: Reference counting](mir.md#reference-counting)).
 - **Guaranteed tail calls** with `become f(x)` (Rust's accepted design; WASM tail calls are standard).
 - **Laziness:** evaluation is eager. Iterators are lazy, as in Rust, and a `Lazy<T>`
   library type computes a value once, on first use.

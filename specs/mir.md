@@ -12,7 +12,7 @@ Expands [`compiler.md`: Backends](compiler.md#backends).
 | **Suspension** | `suspend` is an **explicit terminator in every body**, so every suspension point is visible to checks, lints and lowerings |
 | **Effects** | Handlers are hidden parameters (evidence passing); a pass turns statically known handlers into direct calls; `fail` is a second exit edge on calls |
 | **Checks** | Overflow, bounds, refinements, `?!` and contracts are explicit `Assert` statements with a trap class and a source span |
-| **Reference counting** | Explicit `dup`/`drop` after a Perceus-style pass, with reuse tokens; reuse analysis runs on MIR |
+| **Reference counting** | `Rc`'s counting is prelude code, called; a reuse pass on MIR keeps the allocation of an `Rc` taken apart for the next one made (Perceus's reuse tokens) |
 | **Generics** | Bodies stay polymorphic with witness tables; monomorphisation is a pass |
 | **Identity** | A canonical, deterministic text form and a hash per body; never a stable public format |
 
@@ -172,13 +172,24 @@ The lowering of [`effects-and-capabilities.md`: Compilation](effects-and-capabil
 
 ### Reference counting
 
-- After ownership checking, a Perceus-style pass inserts explicit **`dup` and `drop`**
-  for `Rc` values, removes redundant pairs, and threads **reuse tokens** so a functional update
-  becomes an in-place write when the old value is dead ([`memory.md`: Biased reference counting](memory.md#biased-reference-counting)).
+- After drops are elaborated, a pass threads **reuse tokens**, as Perceus does: a function that
+  takes a value out of an `Rc` no one else holds (`Rc::try_unwrap`) and then puts one of the same
+  type in an `Rc` (`to_rc()`) keeps the allocation between the two, so a functional update of a
+  node with one owner allocates nothing ([`reference/2027/rc.md`](../reference/2027/rc.md),
+  **rc.reuse.1**; [`memory.md`: Biased reference counting](memory.md#biased-reference-counting)).
+  The persistent collections' updates that take the collection are written for it.
 - **Reuse analysis runs on MIR**, not in the backends. *Why:* it is done once for every runner, so
   its effect is the same everywhere and the MIR interpreter can test it.
-- Biased counting (owner task versus shared count) stays behind those two operations, in the
-  runtime.
+- **There is no `dup`/`drop` pass.** Counting is the prelude's `Rc` code (`share`, the drop),
+  biased counting included, which MIR calls as it calls any function. *Why:* a borrow of an
+  `Rc` touches no count and a move is not a count, so the pairs such a pass removes in Koka or
+  Lean are not written here in the first place.
+- **Reuse stays inside one function.** A helper that takes a node apart for its caller to put
+  back shares no allocation. *Why:* crossing a call needs either inlining, which takes the
+  helper's frame out of a trap's trace and the limit on nested calls, or a second form of each
+  such function; it would save an allocation, not a copy of the path.
+- **The value is moved out of the allocation and back**, not changed in it: for a collection's
+  node that is a few words.
 
 ### Explicit checks
 
@@ -250,8 +261,8 @@ The lowering of [`effects-and-capabilities.md`: Compilation](effects-and-capabil
 - **Which lowerings are confirmed.** The core shape, the pipeline, ownership checking on MIR,
   `Suspend` as a terminator, unwind edges only in isolated scopes, reuse analysis on MIR and the
   canonical text form are settled. The rest is confirmed as each is built: the three phases,
-  evidence passing and devirtualisation, `Assert` statements, the task-scope terminators, the
-  Perceus-style `dup`/`drop` pass, polymorphic bodies with a monomorphisation pass, and the GPU
+  evidence passing and devirtualisation, `Assert` statements, the task-scope terminators,
+  polymorphic bodies with a monomorphisation pass, and the GPU
   kernel subset.
 
 ## Alternatives considered
