@@ -1,0 +1,3 @@
+[mod]
+name = "derive_attrs_typed"
+edition = "2027"

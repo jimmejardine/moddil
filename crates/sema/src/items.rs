@@ -494,7 +494,7 @@ pub struct Template {
     pub adt: Option<u32>,
     /// The attributes its derive function reads, each with its keys
     /// (`comptime.derive.reads.1`).
-    pub reads: Vec<(String, Vec<String>)>,
+    pub reads: Reads,
 }
 
 /// The built-in control effects a function lists or needs (`eff.control.1`), as bits:
@@ -840,9 +840,73 @@ pub struct AttrUse {
     pub args: Vec<(String, Option<AttrValue>)>,
 }
 
-/// The value of an attribute's key: a literal.
+/// What a derive function reads (`comptime.derive.reads.1`): each attribute's name, and its
+/// keys.
+pub(crate) type Reads = Vec<(String, Vec<ReadKey>)>;
+
+/// A key a derive function declares for an attribute it reads, `rename: str`
+/// (`comptime.derive.reads.3`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ReadKey {
+    /// Its name.
+    pub name: String,
+    /// The type of its value, if the function declares one: else any literal, or none.
+    pub ty: Option<KeyTy>,
+}
+
+/// The type a derive function declares for a key's value (`comptime.derive.reads.3`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum KeyTy {
+    /// `str`: a string literal.
+    Str,
+    /// `int`: an integer literal.
+    Int,
+    /// `bool`: `true` or `false`.
+    Bool,
+    /// `char`: a character literal.
+    Char,
+    /// `fn`: the path of a function.
+    Fn,
+    /// `()`: no value, the key written alone.
+    Flag,
+}
+
+impl KeyTy {
+    /// The type `text` names in a `#[reads]`.
+    pub(crate) fn named(text: &str) -> Option<KeyTy> {
+        Some(match text {
+            "str" => KeyTy::Str,
+            "int" => KeyTy::Int,
+            "bool" => KeyTy::Bool,
+            "char" => KeyTy::Char,
+            "fn" => KeyTy::Fn,
+            "()" => KeyTy::Flag,
+            _ => return None,
+        })
+    }
+
+    /// What a value of it is, for a message.
+    pub(crate) fn what(self) -> &'static str {
+        match self {
+            KeyTy::Str => "a string",
+            KeyTy::Int => "an integer",
+            KeyTy::Bool => "`true` or `false`",
+            KeyTy::Char => "a character",
+            KeyTy::Fn => "the path of a function",
+            KeyTy::Flag => "nothing: the key is written alone",
+        }
+    }
+}
+
+/// The value of an attribute's key: a literal, or a function.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum AttrValue {
+    /// A path as written, `mod::codec::date`: the function it names once the type's derives
+    /// are known to read one ([`AttrValue::Fn`]), and nothing a template reads otherwise.
+    Path(String),
+    /// A function, by its index in the item tree: what the path of a key declared `fn` names
+    /// where the attribute is written (`comptime.derive.reads.3`).
+    Fn(u32),
     /// A string.
     Str(String),
     /// An integer.
@@ -856,7 +920,7 @@ pub enum AttrValue {
 /// What looking for key `key` among `attrs` found: the attributes `reads` names are looked in.
 pub(crate) fn attr_key<'a>(
     attrs: &'a [AttrUse],
-    reads: &[(String, Vec<String>)],
+    reads: &[(String, Vec<ReadKey>)],
     key: &str,
 ) -> Option<&'a Option<AttrValue>> {
     attrs

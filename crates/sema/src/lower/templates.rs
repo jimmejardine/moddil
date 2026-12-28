@@ -884,7 +884,10 @@ impl Lowerer<'_> {
             .template
             .map(|t| t.reads.as_slice())
             .unwrap_or_default();
-        if !reads.iter().any(|(_, keys)| keys.contains(&key)) {
+        if !reads
+            .iter()
+            .any(|(_, keys)| keys.iter().any(|k| k.name == key))
+        {
             self.report(
                 Code::E1007,
                 range,
@@ -990,6 +993,18 @@ impl Lowerer<'_> {
         Some(match (found, or) {
             (Some(Some(v)), _) => {
                 let kind = match v {
+                    // A function, as its path names it where the attribute is written
+                    // (`comptime.derive.reads.3`).
+                    AttrValue::Fn(func) => {
+                        let sig = &self.items.fns[func as usize];
+                        let own = sig.generics.params.len() - sig.generics.parent as usize;
+                        ExprKind::Fn {
+                            func,
+                            args: vec![Ty::Infer(Ty::HOLE); own],
+                        }
+                    }
+                    // A path that names no function, reported where it is written.
+                    AttrValue::Path(_) => ExprKind::Missing,
                     AttrValue::Str(s) => ExprKind::Str(s),
                     AttrValue::Int(n) => ExprKind::Int(i128::from(n).into()),
                     AttrValue::Bool(b) => ExprKind::Bool(b),

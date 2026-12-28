@@ -1,0 +1,7 @@
+pub fn anon() -> String {
+    "anon".to_string()
+}
+
+pub fn bang() -> String {
+    "!".to_string()
+}

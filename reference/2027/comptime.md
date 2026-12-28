@@ -209,7 +209,9 @@ function declares (E1007 otherwise):
 - `f.has_attr("k")`, in `if const` or as a `bool`, is whether key `k` is written on the field,
   with a value or without;
 - `f.attr("k")` is the key's value, a literal of the type it was written as (text, an `int`, a
-  `bool` or a `char`); a field without the key, or with it written without a value, is E1007;
+  `bool` or a `char`), or the function its path names (**comptime.derive.reads.3**), which the
+  template calls: `f.attr("default")()`; a field without the key, or with it written without
+  a value, is E1007;
 - `f.attr_or("k", e)` is the key's value if it is written, and `e` if not, so
   `f.attr_or("rename", f.name)` is the name a field is written under;
 - `f.error("why")`, a statement, refuses the type: deriving it is an error (E1013) saying
@@ -337,7 +339,7 @@ built-in type has no `variants(t)` (E1007).
 
 **comptime.derive.reads.1** `#[reads(name(k₁, …, kₙ), …)]` before a derive function names the
 attributes its template reads on the fields and variants of the types that derive its trait,
-each with its keys (E1006 if it is not written so). Several derive functions may read the same
+each with its keys, each key once (E1006 if it is not written so). Several derive functions may read the same
 attribute, as a mod's two derives of one format do. On a field of a struct, or a variant of an
 enum, `#[name(key = literal, flag, …)]` then gives the keys: each a key with a string, integer,
 `bool` or `char` literal, or a key alone. It is an error (E1013) if no derive of the type reads
@@ -371,6 +373,41 @@ under one of the compiler's own names (`repr`, `export`), is not one a derive re
 #[serde(rename_all = "camelCase")]
 struct Observation {
     first_seen: int,                   // written as "firstSeen"
+}
+```
+
+**comptime.derive.reads.3** A key in `#[reads]` may declare the type of its value, `key: ty`
+(E1006 for another type):
+
+| `ty` | The key's value |
+|---|---|
+| `str`, `int`, `bool`, `char` | a literal of that type |
+| `fn` | the path of a function, `default = mod::defaults::port` |
+| `()` | none: the key is written alone |
+
+A key so declared is written with a value of that type, and no other way (E1013); a key with no
+type declared is written with any literal, or alone, as **comptime.derive.reads.1** says, and
+not with a path (E1013). Where several derives of a type declare a key, its value is of the type
+each declares. A function's path means what it means where the attribute is written, in the
+type's module, and names a function that module can name, a private one of its own too: one
+that names nothing, something that is no function, or an associated function (`String::new`),
+is an error (E1013). The template's `attr("k")` is that function
+(**comptime.template.field.4**), generic or not, and the call is checked with the impl: a
+function that does not take what the template gives it, or give what the template uses it as,
+is an error in the template, as any other the impl has (**comptime.template.1**). A key whose
+value is refused is read as not written.
+
+```rust
+#[reads(serde(rename: str, omit_none: (), default: fn))]
+pub const fn deserialize(t: type) -> Impl<Deserialize> { … }
+
+fn standard_port() -> int { 8080 }
+
+#[derive(Deserialize)]
+struct Server {
+    host: String,
+    #[serde(default = standard_port)]
+    port: int,
 }
 ```
 

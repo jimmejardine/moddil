@@ -335,8 +335,9 @@ codes! {
     /// literal's own mod, or its fields' names are not distinct names.
     E1012 = "invalid tag fields",
     /// An attribute on a type, a field or a variant that no derive of the type reads, or with a key
-    /// that derive does not declare, a key twice, or a value that is not a literal
-    /// (`comptime.derive.reads.1`).
+    /// that derive does not declare, a key twice, or a value that is not a literal, not of
+    /// the type the key is declared with, or a path that names no function
+    /// (`comptime.derive.reads.1`, `comptime.derive.reads.3`).
     E1013 = "invalid derive attribute",
     /// A literal that its refined type's predicate does not hold for.
     E1101 = "literal outside its refinement",

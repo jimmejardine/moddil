@@ -7,7 +7,7 @@ use moddil_syntax::SyntaxNode;
 use moddil_syntax::ast::{self, AstNode};
 
 use crate::diag::{Code, Diagnostic};
-use crate::items::{AttrUse, AttrValue};
+use crate::items::{AdtDef, AttrUse, AttrValue, Def, KeyTy, ReadKey, Reads};
 
 use super::{Collector, Site, derive};
 
@@ -53,7 +53,12 @@ fn is_name(text: &str) -> bool {
         && chars.all(|c| c.is_alphanumeric() || c == '_')
 }
 
-/// A key's value: a string, a character, an integer (with `-`), `true` or `false`.
+/// Whether `text` is a path of names, `mod::codec::date`.
+fn is_path(text: &str) -> bool {
+    text.split("::").all(|seg| is_name(seg.trim()))
+}
+
+/// A key's value: a string, a character, an integer (with `-`), `true` or `false`, or a path.
 fn value(text: &str) -> Result<AttrValue, String> {
     match text {
         "true" => return Ok(AttrValue::Bool(true)),
@@ -75,8 +80,11 @@ fn value(text: &str) -> Result<AttrValue, String> {
             .map(|v| AttrValue::Int(if negative { -v } else { v }))
             .map_err(|_| format!("`{text}` does not fit in `int`"));
     }
+    if is_path(text) {
+        return Ok(AttrValue::Path(text.replace(char::is_whitespace, "")));
+    }
     Err(format!(
-        "`{text}` is not a string, a character, an integer, `true` or `false`"
+        "`{text}` is not a string, a character, an integer, `true`, `false` or a function's path"
     ))
 }
 
@@ -116,7 +124,7 @@ pub(super) fn attr_use(attr: &ast::Attr, ds: &mut Vec<Diagnostic>) -> Option<Att
                 ds.push(Diagnostic::error(
                     Code::E1013,
                     range,
-                    format!("the value of `{key}` is a literal: {why}"),
+                    format!("the value of `{key}` is a literal or a function's path: {why}"),
                 ));
                 continue;
             }
@@ -150,10 +158,26 @@ pub(super) fn attr_uses(node: &SyntaxNode, own: &[&str], ds: &mut Vec<Diagnostic
     out
 }
 
-/// What derive function `node` reads, its `#[reads(name(key, …), …)]`: each attribute and its
-/// keys. What is wrong in it goes to `ds` (E1006).
-pub(super) fn reads_of(node: &SyntaxNode, ds: &mut Vec<Diagnostic>) -> Vec<(String, Vec<String>)> {
-    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+/// A key as a `#[reads]` declares it: `name`, or `name: ty` with `ty` one of `str`, `int`,
+/// `bool`, `char`, `fn` and `()` (`comptime.derive.reads.3`).
+fn read_key(text: &str) -> Option<ReadKey> {
+    let (name, ty) = match text.split_once(':') {
+        Some((name, ty)) => {
+            let ty: String = ty.split_whitespace().collect();
+            (name.trim(), Some(KeyTy::named(&ty)?))
+        }
+        None => (text, None),
+    };
+    is_name(name).then(|| ReadKey {
+        name: name.to_string(),
+        ty,
+    })
+}
+
+/// What derive function `node` reads, its `#[reads(name(key, key: ty, …), …)]`: each attribute
+/// and its keys. What is wrong in it goes to `ds` (E1006).
+pub(super) fn reads_of(node: &SyntaxNode, ds: &mut Vec<Diagnostic>) -> Reads {
+    let mut out: Reads = Vec::new();
     for attr in ast::attrs(node) {
         if !attr.is("reads") {
             continue;
@@ -163,8 +187,9 @@ pub(super) fn reads_of(node: &SyntaxNode, ds: &mut Vec<Diagnostic>) -> Vec<(Stri
             ds.push(Diagnostic::error(
                 Code::E1006,
                 range,
-                "`#[reads(name(key, …))]` names an attribute this derive reads on a type, its \
-                 fields and its variants, and its keys",
+                "`#[reads(name(key, key: ty, …))]` names an attribute this derive reads on a \
+                 type, its fields and its variants, and its keys, each once, with the type of \
+                 its value if it declares one: `str`, `int`, `bool`, `char`, `fn` or `()`",
             ));
         };
         let input = attr.input().map(|i| i.text().to_string());
@@ -174,13 +199,20 @@ pub(super) fn reads_of(node: &SyntaxNode, ds: &mut Vec<Diagnostic>) -> Vec<(Stri
         };
         for part in parts(inner) {
             let read = part.split_once('(').and_then(|(name, rest)| {
-                let keys = parts(rest.trim().strip_suffix(')')?);
-                (is_name(name.trim()) && !keys.is_empty() && keys.iter().all(|k| is_name(k)))
+                let keys: Vec<ReadKey> = parts(rest.trim().strip_suffix(')')?)
+                    .into_iter()
+                    .map(read_key)
+                    .collect::<Option<_>>()?;
+                let distinct = keys
+                    .iter()
+                    .enumerate()
+                    .all(|(i, k)| keys[..i].iter().all(|o| o.name != k.name));
+                (is_name(name.trim()) && !keys.is_empty() && distinct)
                     .then(|| (name.trim().to_string(), keys))
             });
             match read {
                 Some((name, keys)) if !out.iter().any(|(n, _)| *n == name) => {
-                    out.push((name, keys.into_iter().map(str::to_string).collect()));
+                    out.push((name, keys));
                 }
                 _ => bad(),
             }
@@ -189,9 +221,21 @@ pub(super) fn reads_of(node: &SyntaxNode, ds: &mut Vec<Diagnostic>) -> Vec<(Stri
     out
 }
 
+/// How the value `v` of a key is said in a message.
+fn found(v: &Option<AttrValue>) -> &'static str {
+    match v {
+        None => "no value",
+        Some(AttrValue::Str(_)) => "a string",
+        Some(AttrValue::Int(_)) => "an integer",
+        Some(AttrValue::Bool(_)) => "`true` or `false`",
+        Some(AttrValue::Char(_)) => "a character",
+        Some(AttrValue::Path(_) | AttrValue::Fn(_)) => "a path",
+    }
+}
+
 impl Collector<'_> {
     /// What derive function `f` reads.
-    pub(super) fn reads(&self, f: u32) -> Vec<(String, Vec<String>)> {
+    pub(super) fn reads(&self, f: u32) -> Reads {
         self.derivers
             .get(&f)
             .map(|(_, _, node)| reads_of(node, &mut Vec::new()))
@@ -200,26 +244,23 @@ impl Collector<'_> {
 
     /// Each attribute on the structs and enums `adts`, the first of them number `first`, and
     /// on their fields and variants, is one a derive of its type reads, with keys that derive
-    /// declares (E1013).
+    /// declares, each with a value of the type declared for it (E1013). A function's path is
+    /// resolved where it is written (`comptime.derive.reads.3`).
     pub(super) fn check_attr_uses(&mut self, first: usize, adts: &[Site]) {
         for (i, (src, module, node)) in adts.iter().enumerate() {
-            let def = &self.tree.adts[first + i];
+            let at = first + i;
+            let def = &self.tree.adts[at];
             let name = def.name.clone();
-            let uses: Vec<AttrUse> = def
-                .attrs
-                .iter()
-                .chain(
-                    def.variants
-                        .iter()
-                        .flat_map(|v| v.attrs.iter().chain(v.fields.iter().flat_map(|f| &f.attrs))),
-                )
-                .cloned()
-                .collect();
-            if uses.is_empty() {
+            let any = !def.attrs.is_empty()
+                || def
+                    .variants
+                    .iter()
+                    .any(|v| !v.attrs.is_empty() || v.fields.iter().any(|f| !f.attrs.is_empty()));
+            if !any {
                 continue;
             }
             self.enter(*src, *module);
-            let mut reads: Vec<(String, Vec<String>)> = Vec::new();
+            let mut reads: Reads = Vec::new();
             for (_, names) in derive::derive_attrs(node) {
                 for n in &names {
                     if let Some(f) = self.derive_fn(n) {
@@ -228,41 +269,133 @@ impl Collector<'_> {
                 }
             }
             let mut ds = Vec::new();
-            for a in uses {
-                let keys: Vec<&String> = reads
-                    .iter()
-                    .filter(|(n, _)| *n == a.name)
-                    .flat_map(|(_, keys)| keys)
-                    .collect();
-                if keys.is_empty() {
-                    ds.push(Diagnostic::error(
-                        Code::E1013,
-                        a.range,
-                        format!(
-                            "no derive of `{}` reads `#[{}(…)]`: a derive function names the \
-                             attributes it reads (`#[reads({}(…))]`)",
-                            name, a.name, a.name
-                        ),
-                    ));
-                    continue;
+            // Each list is taken out to be checked, and put back with its functions resolved.
+            let mut check = |this: &mut Self,
+                             list: fn(&mut AdtDef, usize, usize) -> &mut Vec<AttrUse>,
+                             v,
+                             f| {
+                let mut attrs = std::mem::take(list(&mut this.tree.adts[at], v, f));
+                for a in &mut attrs {
+                    this.check_attr_use(a, &name, &reads, &mut ds);
                 }
-                for (key, _) in &a.args {
-                    if !keys.contains(&key) {
-                        let known: Vec<&str> = keys.iter().map(|k| k.as_str()).collect();
-                        ds.push(Diagnostic::error(
-                            Code::E1013,
-                            a.range,
-                            format!(
-                                "`#[{}(…)]` has no key `{key}`: its keys are `{}`",
-                                a.name,
-                                known.join("`, `")
-                            ),
-                        ));
-                    }
+                *list(&mut this.tree.adts[at], v, f) = attrs;
+            };
+            check(self, |d, _, _| &mut d.attrs, 0, 0);
+            for v in 0..self.tree.adts[at].variants.len() {
+                check(self, |d, v, _| &mut d.variants[v].attrs, v, 0);
+                for f in 0..self.tree.adts[at].variants[v].fields.len() {
+                    check(self, |d, v, f| &mut d.variants[v].fields[f].attrs, v, f);
                 }
             }
             self.reporter.report(*src, None, ds);
         }
+    }
+
+    /// Attribute `a` of the type `name`, whose derives read `reads`: what is wrong in it goes
+    /// to `ds`, and its paths become the functions they name here.
+    fn check_attr_use(&self, a: &mut AttrUse, name: &str, reads: &Reads, ds: &mut Vec<Diagnostic>) {
+        let keys: Vec<&ReadKey> = reads
+            .iter()
+            .filter(|(n, _)| *n == a.name)
+            .flat_map(|(_, keys)| keys)
+            .collect();
+        if keys.is_empty() {
+            ds.push(Diagnostic::error(
+                Code::E1013,
+                a.range,
+                format!(
+                    "no derive of `{}` reads `#[{}(…)]`: a derive function names the attributes \
+                     it reads (`#[reads({}(…))]`)",
+                    name, a.name, a.name
+                ),
+            ));
+            return;
+        }
+        // A key whose value is not of its type is not kept: the template is not asked to read
+        // what is already reported.
+        let mut mistyped: Vec<String> = Vec::new();
+        for (key, value) in &mut a.args {
+            let declared: Vec<Option<KeyTy>> = keys
+                .iter()
+                .filter(|k| k.name == *key)
+                .map(|k| k.ty)
+                .collect();
+            if declared.is_empty() {
+                let mut known: Vec<&str> = Vec::new();
+                for k in &keys {
+                    if !known.contains(&k.name.as_str()) {
+                        known.push(&k.name);
+                    }
+                }
+                ds.push(Diagnostic::error(
+                    Code::E1013,
+                    a.range,
+                    format!(
+                        "`#[{}(…)]` has no key `{key}`: its keys are `{}`",
+                        a.name,
+                        known.join("`, `")
+                    ),
+                ));
+                continue;
+            }
+            // Every derive of the type that declares the key says what its value is.
+            let mut wrong: Option<String> = None;
+            for ty in &declared {
+                let fits = match (ty, &*value) {
+                    (None, Some(AttrValue::Path(_) | AttrValue::Fn(_))) => {
+                        wrong = Some(format!(
+                            "the value of `{key}` is a literal: a key that takes a function is \
+                             declared so, `#[reads({}({key}: fn))]`",
+                            a.name
+                        ));
+                        continue;
+                    }
+                    (None, _) => true,
+                    (Some(KeyTy::Flag), None) => true,
+                    (Some(KeyTy::Str), Some(AttrValue::Str(_))) => true,
+                    (Some(KeyTy::Int), Some(AttrValue::Int(_))) => true,
+                    (Some(KeyTy::Bool), Some(AttrValue::Bool(_))) => true,
+                    (Some(KeyTy::Char), Some(AttrValue::Char(_))) => true,
+                    (Some(KeyTy::Fn), Some(AttrValue::Path(_) | AttrValue::Fn(_))) => true,
+                    _ => false,
+                };
+                if !fits && let Some(ty) = ty {
+                    wrong = Some(format!(
+                        "the value of `{key}` is {}, and this is {}",
+                        ty.what(),
+                        found(value)
+                    ));
+                }
+            }
+            if let Some(why) = wrong {
+                ds.push(Diagnostic::error(Code::E1013, a.range, why));
+                mistyped.push(key.clone());
+                continue;
+            }
+            // A function's path means what it means here, where the attribute is written.
+            if let Some(AttrValue::Path(path)) = value {
+                let segs: Vec<&str> = path.split("::").collect();
+                match self.tree.path(self.module, &segs) {
+                    Ok((Def::Fn(f), n)) if n == segs.len() => *value = Some(AttrValue::Fn(f)),
+                    Err(crate::modules::PathError::Private(..)) => {
+                        ds.push(Diagnostic::error(
+                            Code::E1013,
+                            a.range,
+                            format!("the value of `{key}`: `{path}` is private"),
+                        ));
+                    }
+                    _ => ds.push(Diagnostic::error(
+                        Code::E1013,
+                        a.range,
+                        format!(
+                            "the value of `{key}` is the path of a function: `{path}` names \
+                             none here"
+                        ),
+                    )),
+                }
+            }
+        }
+        a.args.retain(|(key, _)| !mistyped.contains(key));
     }
 }
 

@@ -1,0 +1,54 @@
+// A derive written in another module: the functions its attributes name are those of the
+// module the type is in, private ones too.
+
+/// A value made of its fields' fallbacks, each field by the function its attribute names.
+#[derive_by(fallback)]
+pub trait Fallback {
+    fn fallback() -> Self;
+    fn summed(&self) -> int;
+    fn label() -> String;
+}
+
+// Each key with the type of its value; `plain` has none declared.
+#[reads(make(by: fn, with: fn, scale: int, sign: char, on: bool, name: str, twice: (), plain))]
+pub const fn fallback(t: type) -> Impl<Fallback> {
+    impl Fallback for t {
+        fn fallback() -> Self {
+            t { inline for f in fields(t) { [f]: if const f.has_attr("by") { f.attr("by")() } else { Default::default() }, } }
+        }
+
+        fn summed(&self) -> int {
+            let mut total = 0;
+            inline for f in fields(t) {
+                // The function is called as any other, with arguments.
+                if const f.has_attr("with") {
+                    total += f.attr("with")(&self.[f], f.attr_or("scale", 1));
+                }
+                if const f.has_attr("twice") {
+                    total *= 2;
+                }
+            }
+            total
+        }
+
+        fn label() -> String {
+            let mut out = String::new();
+            out.push_str(t.attr_or("name", t.name));
+            if const t.has_attr("by") {
+                out.push_str(&t.attr("by")());
+            }
+            inline for f in fields(t) {
+                if const f.has_attr("sign") {
+                    out.push(f.attr("sign"));
+                }
+                if const f.has_attr("on") {
+                    out.push_str(if f.attr("on") { "+" } else { "-" });
+                }
+                if const f.has_attr("plain") {
+                    out.push_str("p");
+                }
+            }
+            out
+        }
+    }
+}

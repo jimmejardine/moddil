@@ -1,0 +1,109 @@
+// covers: comptime.derive.reads.3, comptime.derive.reads.1, attr.reads.1
+
+#[derive_by(fallback)]
+trait Fallback {
+    fn fallback() -> Self;
+}
+
+#[reads(make(by: fn, scale: int, sign: char, on: bool, name: str, twice: (), plain))]
+const fn fallback(t: type) -> Impl<Fallback> {
+    impl Fallback for t {
+        fn fallback() -> Self {
+            t { inline for f in fields(t) { [f]: if const f.has_attr("by") { f.attr("by")() } else { Default::default() }, } }
+        }
+    }
+}
+
+fn seven() -> int {
+    7
+}
+
+// A value that is not of the type its key is declared with.
+#[derive(Fallback)]
+struct Mistyped {
+    #[make(scale = "three")]  //~ E1013
+    a: int,
+    #[make(name = 3)]  //~ E1013
+    b: int,
+    #[make(sign = "ab")]  //~ E1013
+    c: int,
+    #[make(on = 1)]  //~ E1013
+    d: int,
+    #[make(twice = true)]  //~ E1013
+    e: int,
+    #[make(scale)]  //~ E1013
+    f: int,
+    #[make(by = "seven")]  //~ E1013
+    g: int,
+    #[make(by)]  //~ E1013
+    h: int,
+    // A key with no type declared takes a literal, or nothing.
+    #[make(plain = seven)]  //~ E1013
+    i: int,
+    #[make(plain = 1, twice, by = seven, on = false)]
+    j: int,
+}
+
+// A path that names no function where the attribute is written.
+#[derive(Fallback)]
+struct Unnamed {
+    #[make(by = nothing)]  //~ E1013
+    a: int,
+    #[make(by = mod::nowhere::seven)]  //~ E1013
+    b: int,
+    #[make(by = Mistyped)]  //~ E1013
+    c: int,
+    #[make(by = String::new)]  //~ E1013
+    d: String,
+}
+
+#[derive_by(checked)]
+trait Checked {
+    fn checked() -> Self;
+}
+
+// A function that is not what the template calls it as is an error in the template, as any
+// other the impl has (`comptime.template.1`).
+#[reads(make(by: fn))]
+const fn checked(t: type) -> Impl<Checked> {
+    impl Checked for t {
+        fn checked() -> Self {
+            t { inline for f in fields(t) { [f]: f.attr("by")(), } }  //~ E0201
+        }
+    }
+}
+
+#[derive(Checked)]
+struct Missigned {
+    #[make(by = seven)]
+    a: String,
+}
+
+// `#[reads]` names each key once, with a type a key's value has.
+#[derive_by(unread)]
+trait Unreadable {
+    fn unreadable(&self) -> int;
+}
+
+#[reads(rule(max: float))]  //~ E1006
+const fn unread(t: type) -> Impl<Unreadable> {
+    impl Unreadable for t {
+        fn unreadable(&self) -> int {
+            0
+        }
+    }
+}
+
+#[derive_by(twice)]
+trait Twice {
+    fn twice(&self) -> int;
+}
+
+#[reads(rule(max: int, max))]  //~ E1006
+const fn twice(t: type) -> Impl<Twice> {
+    impl Twice for t {
+        fn twice(&self) -> int {
+            0
+        }
+    }
+}

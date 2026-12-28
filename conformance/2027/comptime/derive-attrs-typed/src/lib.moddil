@@ -1,0 +1,55 @@
+// covers: comptime.derive.reads.3, comptime.template.field.4, attr.reads.1
+
+use mod::make::Fallback;
+
+// Private to this module: the template, in another, calls them as the attribute names them.
+fn seven() -> int {
+    7
+}
+
+fn weight(n: &int, scale: int) -> int {
+    *n * scale
+}
+
+fn length(s: &String, scale: int) -> int {
+    s.len() * scale
+}
+
+/// A generic function: what it makes is the field's type.
+fn empty<T>() -> Vec<T> {
+    Vec::new()
+}
+
+#[derive(Fallback)]
+#[make(name = "reading", by = mod::names::bang)]
+struct Reading {
+    #[make(by = seven, with = weight, scale = 3, sign = '#')]
+    count: int,
+    #[make(by = names::anon, with = length, twice, on = true)]
+    who: String,
+    #[make(by = empty, on = false, plain)]
+    marks: Vec<int>,
+    #[make(with = mod::weight, plain = 4)]
+    rest: int,
+}
+
+test "a function a key names is called by the template" {
+    let r = Reading::fallback();
+    r.count  // => 7
+    ;
+    r.who  // => "anon"
+    ;
+    r.marks.len()  // => 0
+    ;
+    r.rest  // => 0
+}
+
+test "with arguments, and for a field of each type" {
+    let r = Reading { count: 2, who: "abcd".to_string(), marks: Vec::new(), rest: 5 };
+    // ((2 * 3) + 4) * 2 + 5
+    r.summed()  // => 25
+}
+
+test "a key of each type, on the type and its fields" {
+    Reading::label()  // => "reading!#+-pp"
+}

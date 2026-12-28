@@ -54,10 +54,12 @@ path (`#[derive(codec::Encode)]`): the impl asks of the fields only what the tem
 so the rule above, that every field implement the trait, does not apply to it. It does apply to
 the traits of **attr.derive.1**, whose templates are the prelude's.
 
-**attr.reads.1** `#[reads(name(k₁, …))]` before a derive function names the attributes its
-template reads, and `#[name(key = literal, flag)]` on a type that derives its trait, or on a
-field or a variant of one, gives them (**comptime.derive.reads.1**,
-**comptime.derive.reads.2**, [Compile-time evaluation](comptime.md)). A
+**attr.reads.1** `#[reads(name(k₁, k₂: ty, …))]` before a derive function names the attributes
+its template reads, each key with the type of its value if it declares one, and
+`#[name(key = literal, key = path::to::function, flag)]` on a type that derives its trait, or on
+a field or a variant of one, gives them (**comptime.derive.reads.1**,
+**comptime.derive.reads.2**, **comptime.derive.reads.3**,
+[Compile-time evaluation](comptime.md)). A
 field has no other attribute but `#[default]` and `#[deprecated]`, and a variant none but
 `#[default]` (E1013).
 
