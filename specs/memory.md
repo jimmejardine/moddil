@@ -343,7 +343,7 @@ The full cost model, including calls, effects and checks, is in
 | [Multiplayer game](examples/multiplayer-game.md) | Immutable world snapshots fanned out to N player connections (rc slices); chat room membership | — | Input packets from WebTransport, decoded in place on `hub` | Entity graphs: use ECS arenas + indices, not rc graphs |
 | [HFT](examples/hft-platform.md) | Market data fan-out to multiple strategies (rc slices) | Order lifecycle (sent → acked/rejected) is a natural linear candidate | **Core case**: NIC → decode → book → strategy with owning views; zero copy end to end | Order book is single-threaded mutable: owned, not rc |
 | [Web store](examples/web-store.md) | Config / DB pool shared across request tasks (or as effects) | DB transactions must commit or roll back | HTTP bodies parsed into views | None found; `AppContext` view or effects cover handler context |
-| [Hashiverse](examples/hashiverse.md) | Shared routing table snapshots (`AtomicRc` swap); key material handles | Key-locker unlock sessions? (to evaluate) | RPC packets validated once (PoW-stamped) and passed as owning views | Kademlia routing tables: indices or `AtomicRc` snapshots, not mutable rc graphs |
+| [Hashiverse](examples/hashiverse.md) | Shared routing table snapshots (`AtomicRc` swap); key material handles | Key-locker unlock sessions as linear values: one is locked again or consumed, never dropped | RPC packets validated once (PoW-stamped) and passed as owning views | Kademlia routing tables: indices or `AtomicRc` snapshots, not mutable rc graphs |
 
 No case required first-class references with explicit lifetimes.
 
@@ -437,15 +437,10 @@ The problem and the state of the art that led to this design.
 - Machine-applicable diagnostics for the borrow check (e.g. "insert `.to_rc()` here"), aimed at
   agents ([LLMs as first-class programmers](agent-interface.md)).
 
-## Open questions
-
-- **A collected `Gc<T>` arena.** Whether one is ever needed; if a real need appears, it would be a
-  library, not part of the language.
-- **Key-locker unlock sessions in Hashiverse.** Whether they should be linear values is still to be
-  evaluated (see the fit-check table).
-
 ## Alternatives considered
 
+- **A collected `Gc<T>` in the language:** ownership, `Rc` and arenas cover the reference
+  examples; a collected arena, if a program needs one, is a library.
 - **Lifetime parameters and first-class references** (Rust's `<'a>`): they leak into APIs and make
   refactoring expensive, and none of the reference examples needed them.
 - **A tracing garbage collector:** pauses, memory overhead and non-deterministic destruction;

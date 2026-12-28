@@ -40,7 +40,7 @@ it falls on. Adoption must be incremental: a Moddil service is an ordinary servi
 |---|---|---|
 | **A. Language** | Components and placement; the `Remote` effect; generated contracts and skew checks; trust, secrets and capabilities; structured concurrency across machines; whole-system simulation | **Built in.** Only a compiler can do it, and most of it reuses the rest of the language. |
 | **B. Artefacts and adapters** | Static binaries, WASM and OCI images; a topology file; adapter mods emitting Compose, Kubernetes, Nomad, systemd and WASI-platform formats; discovery, secret and policy integration | **Built thinly**, as ordinary mods (R2). |
-| **C. Infrastructure** | Orchestration, scheduling, autoscaling, service mesh, load balancing, provisioning, secret storage, rollout strategy | **None.** Kubernetes, Nomad, Consul, Vault, Terraform and Argo own these (non-goals, [Non-goals (draft)](requirements.md#non-goals-draft)). |
+| **C. Infrastructure** | Orchestration, scheduling, autoscaling, service mesh, load balancing, provisioning, secret storage, rollout strategy | **None.** Kubernetes, Nomad, Consul, Vault, Terraform and Argo own these (non-goals, [Non-goals](requirements.md#non-goals)). |
 
 ## Layer A: components and placement
 
@@ -356,12 +356,6 @@ Today that means:
 - **Schema evolution** across independently deployed versions is still manual discipline.
 - Infrastructure definitions live apart from the code that depends on them, and drift.
 - Running and testing the *whole system* locally is slow and flaky.
-
-## Open questions
-
-- **The topology file's platform keys.** v0's keys are in [v0: the decisions](#v0-the-decisions);
-  those for platforms, replicas and bound requirements (the example in
-  [The topology file](#the-topology-file)) come with v1's adapters.
 
 ## Alternatives considered
 

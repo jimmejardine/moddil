@@ -577,7 +577,7 @@ dropped once. Left:
 | Stage | Delivers |
 |---|---|
 | **v0** | Layer A: components and placement, the `Remote` effect over in-process, HTTP and simulated handlers, generated contracts checked against the recorded ones, deadlines and retries, `Untrusted` and `Secret`, a minimal topology file (built) |
-| **v1** | One binary per component, OCI images, Compose and Kubernetes adapters, skew checking against deployed contracts, the topology's platform keys |
+| **v1** | One binary per component, OCI images, Compose and Kubernetes adapters, skew checking against deployed contracts, the topology's keys for platforms, replicas and bound requirements |
 | **Later** | Nomad and WASI-platform adapters, generated policies, Temporal/Restate workflow handlers, choreographies |
 
 ## Order of the reference examples

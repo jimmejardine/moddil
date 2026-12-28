@@ -167,7 +167,7 @@ Tool latencies follow [`build-times.md`: Budgets](build-times.md#budgets): keyst
 
 ### Playground: learning without a REPL
 
-A REPL, script mode and notebook mode are non-goals ([`requirements.md`: Non-goals (draft)](requirements.md#non-goals-draft)): a
+A REPL, script mode and notebook mode are non-goals ([`requirements.md`: Non-goals](requirements.md#non-goals)): a
 REPL session would need exceptions to R3, borrow scopes, linear values, task scopes and
 redefinition. Quick, REPL-style learning comes from **compilation fast enough to re-run the whole
 program on every edit**, in an **in-browser playground**:

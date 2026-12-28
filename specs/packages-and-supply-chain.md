@@ -70,9 +70,9 @@ keyword, but readers coming from Rust expect one, so documentation and diagnosti
 several mods, usually in one repository. *Why:* each library needs its own version, capability
 ceiling and audit record anyway.
 
-Illustrative manifest (the file, `moddil.toml`, and its basic form are specified in
-[`modules.md`: The manifest](modules.md#the-manifest); the rest of its syntax is an
-[open question](#open-questions)):
+Illustrative manifest (the file, `moddil.toml`, is specified in
+[`modules.md`: The manifest](modules.md#the-manifest), as `crates/project` reads it; keys shown
+here that it does not have yet are illustrations):
 
 ```toml
 [mod]
@@ -153,7 +153,8 @@ supported = ["native", "wasm-wasi", "wasm-browser"]
 ### Lockfile and vendoring
 
 - The lockfile records, per mod: the version, the commit, a **content hash** of the normalised tree,
-  and the key that signed the tag.
+  and the key that signed the tag. Tags are signed with SSH or GPG keys, pinned in the lockfile,
+  so no service is needed; Sigstore's keyless signing is an optional extra.
 - **Trust on first use.** The hash, not the tag or git's SHA-1, is what is trusted:
   - a re-fetch with a different hash is a hard error (a re-tagged release is detected);
   - a change of signing key is flagged, as with an SSH host-key change.
@@ -239,6 +240,8 @@ requires = []                     # pure: no net, fs, ffi
 - Prebuilt artefacts come only from caches the user chooses to trust
   ([`build-times.md`: Cached builds](build-times.md#cached-builds)). Builds are byte-identical on any host
   ([`targets.md`: Byte-identical output on any host](targets.md#byte-identical-output-on-any-host)), so anyone can rebuild a tagged version and compare.
+- **Rebuild attestations** ("I rebuilt v1.4.2 and got these bytes") are signed records anyone can
+  publish in their own git repository, as reviews are.
 
 ### Audit trail in git
 
@@ -324,15 +327,6 @@ Working-copy overrides are unpinned by nature, so they are for development only 
 | [HFT](examples/hft-platform.md) | Private mods over internal git; cooldown plus a strict `vet` policy; no `Net` in strategy libraries |
 | [Web store](examples/web-store.md) | Capability diffs on upgrades of payment and auth mods; shared audits across teams |
 | [Hashiverse](examples/hashiverse.md) | `hashiverse/protocol` published from its own repository; no central service, in keeping with a decentralised project |
-
-## Open questions
-
-- **Tag signing**: which scheme signs tags: SSH or GPG keys pinned in the lockfile (no service
-  needed), or Sigstore keyless signing as an optional extra.
-- **Rebuild attestations**: whether anyone can publish "I rebuilt v1.4.2 and got these bytes" as
-  signed records in their own git repository.
-- **The rest of the manifest's syntax**: beyond the basic form in
-  [`modules.md`: The manifest](modules.md#the-manifest), the manifests shown here are illustrations.
 
 ## Alternatives considered
 

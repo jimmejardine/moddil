@@ -42,6 +42,9 @@ Design constraints this places on the rest of Moddil:
   2. **WASM stack switching**: the preferred long-term lowering, added for **Wasmtime** and other
      WASI hosts once their support matures.
 
+  WASI runtimes without stack switching are not supported: no CPS or Asyncify-style lowering is
+  built for them.
+
   *Why:* stack switching is Phase 3 but ships in **no** browser or Node (Chrome has it behind a
   flag only), and Wasmtime has it at Tier 3 on x86_64 Linux; JSPI is standardised and ships in all
   major browsers and Node ≥ 26 ([`compiler.md`: WASM support: verified status (November 2026)](compiler.md#wasm-support-verified-status-november-2026)).
@@ -96,10 +99,7 @@ cross-platform lockstep possible.
 
 Details: [`determinism.md`](determinism.md).
 
-## Non-goals (draft)
-
-The list is a draft, except for three firm non-goals: a REPL, script mode or notebook mode;
-production hot code upgrades; and a resilience mode for native binary libraries.
+## Non-goals
 
 - Maximum syntactic novelty. Familiar syntax wins unless there is a strong reason.
 - Replacing every language. Scripting, notebooks and quick glue stay with other languages.
@@ -120,13 +120,6 @@ production hot code upgrades; and a resilience mode for native binary libraries.
 - **A resilience mode for native binary libraries.** The C ABI and WASM components are the
   stable binary boundaries; Moddil-to-Moddil linking is always from source or from artefacts built
   from it ([`syntax.md`: What Swift has that we lack](syntax.md#what-swift-has-that-we-lack)).
-
-## Open questions
-
-- **The draft non-goals** ([Non-goals (draft)](#non-goals-draft)): the items not listed there as
-  firm are still to be confirmed.
-- **WASI runtimes without stack switching**: whether they must be supported. If so, a third
-  lowering, a CPS/Asyncify-style transform, serves them.
 
 ## Alternatives considered
 

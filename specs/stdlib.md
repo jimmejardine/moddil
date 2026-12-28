@@ -514,7 +514,7 @@ Opt-in runtime type information is a standard mod, **`moddil/reflect`**.
 but in-game editors, inspectors and generic debug UIs need a description of a value's fields at
 run time, as Jai's `Type_Info` gives. `#[derive(Reflect)]` emits a static `TypeInfo` and typed
 field accessors, paid for only by the types that opt in. It is generated at compile time, so it is
-not the dynamic metaprogramming the [non-goals](requirements.md#non-goals-draft) exclude.
+not the dynamic metaprogramming the [non-goals](requirements.md#non-goals) exclude.
 
 - **Visibility is respected:** a field is reflected only where it would be visible, so another mod
   sees only `pub` fields.
@@ -539,11 +539,6 @@ reader. An enum's variants' fields are as visible as the enum, so all are.
 | [HFT platform](examples/hft-platform.md) | Zero-copy reads, io_uring with borrowed buffers, lock-free queues, `decimal`, `timeseries` |
 | [Web store](examples/web-store.md) | HTTP, `sql`, `serde` JSON, `i18n`, `crypto` for sessions; streams of rows as ordinary iterators |
 | [Hashiverse](examples/hashiverse.md) | `crypto`, `net`, `storage`, simulation handlers; generators for protocol state machines |
-
-## Open questions
-
-- **The exact core list.** The table in [The core / mod boundary](#the-core--mod-boundary) is the
-  current candidate list; which items belong in the core may still be argued over.
 
 ## Alternatives considered
 

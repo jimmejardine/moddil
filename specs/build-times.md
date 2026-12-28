@@ -128,7 +128,7 @@ reports exactly where. Even layout changes then feel live in most development lo
 6. WASM: a new module against the same memory and table.
 
 **Scope:** debug builds only. **Production hot upgrades are a non-goal**
-([`requirements.md`: Non-goals (draft)](requirements.md#non-goals-draft)): production uses rolling
+([`requirements.md`: Non-goals](requirements.md#non-goals)): production uses rolling
 deploys with compiler-checked compatibility between versions
 ([Distributed and multi-tier programs](distribution.md)).
 

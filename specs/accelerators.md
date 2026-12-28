@@ -130,6 +130,9 @@ bug and traps. The brand mechanism is a general type-system feature.
   as a parameter (`fn f<dev>(b: &Buffer<T, dev>)`), and a branded value is a view that cannot
   outlive its device handle ([`memory.md`: View types](memory.md#view-types)). To store or send a
   buffer, `.erase()` it.
+- **Brands tie an index to its arena** too: an index an arena gives is branded by it, so it
+  cannot index another arena. Whether a DMA buffer is branded by its NIC ring is settled with the
+  [HFT example](examples/hft-platform.md).
 
 ## Memory spaces and buffers
 
@@ -326,7 +329,7 @@ Following [`error-handling.md`](error-handling.md):
 | [Multiplayer game](examples/multiplayer-game.md) | WebGPU rendering and physics kernels in the browser; the same kernels run on the server through a CPU pool for authoritative simulation |
 | [HFT](examples/hft-platform.md) | Research Monte Carlo, option pricing and ML on CUDA; tensor expressions for models; FPGA feed handlers through FFI |
 | [Web store](examples/web-store.md) | None needed |
-| [Hashiverse](examples/hashiverse.md) | Possibly proof-of-work on a GPU or CPU pool (to evaluate) |
+| [Hashiverse](examples/hashiverse.md) | Proof-of-work on a CPU pool, and on a GPU where there is one |
 | [Mandelbulb flight](examples/mandelbulb.md) | A ray-marching tile kernel on WebGPU; its distance estimator also runs on the CPU; golden images on the CPU simulator |
 | [fumoca](examples/fumoca.md) | Monte Carlo iterations on WebGPU, with the RNG and samplers shared with the CPU workers; kernels that depend on the workbook |
 | [Talk](examples/talk.md) | Tensor expressions for a text-to-speech model, tile kernels for its vocoder; WebGPU and the CPU simulator |
@@ -366,8 +369,6 @@ touch it; those who do are often tied to one vendor.
 ## Open questions
 
 - Whether tensor-level optimisation needs MLIR, beyond naga and LLVM.
-- Whether the brand mechanism also ties indices to their arena and DMA buffers to their NIC ring.
-- Whether [Hashiverse](examples/hashiverse.md) runs its proof-of-work on a GPU or a CPU pool.
 
 ## Alternatives considered
 

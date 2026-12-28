@@ -309,13 +309,11 @@ The problem and the state of the art behind this design.
   proven by an SMT-backed verifier for critical modules; property tests generated from contracts.
   This becomes much more valuable with LLMs, which can write proofs and code against a fixed spec.
 
-## Open questions
-
-- **Exporting choreographies.** Whether Moddil choreographies are exported to a protocol model
-  checker such as TLA+ or P is not settled.
-
 ## Alternatives considered
 
+- **Exporting choreographies to TLA+ or P:** choreographies are deadlock-free by construction and
+  deterministic simulation tests them; an exporter to a protocol model checker is a community
+  tool.
 - **Contracts as attributes** (`#[requires(…)]`): not taken. Contracts are clauses after the
   signature ([`syntax.md`](syntax.md)).
 - **Contracts on how effects are used** ("called at most once", "commit or roll back"): not taken.

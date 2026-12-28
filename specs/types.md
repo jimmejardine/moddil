@@ -548,8 +548,6 @@ What replaces it:
 
 ## Open questions
 
-- **Higher-kinded types.** They are left out for now and may be revisited. Adding them later is
-  backwards compatible.
 - **Restricted unions.** Union types limited to named nominal types and matched only by `match`
   could be added later without breaking code; whether to add them is open.
 

@@ -445,6 +445,9 @@ pub fn place_order(req: Request) -> Response with Net, Db, Time, Rand, suspend, 
 pub fn place_order(req: Request) -> Response with Orders, suspend, fail(OrderError)
 ```
 
+The reference examples, as they are written in Moddil, test this rule: a public signature that
+stays long even with domain traits is a reason to revisit it, not to add aliases.
+
 ### Effect polymorphism
 
 An **unannotated closure parameter is implicitly polymorphic**: the function performs whatever the
@@ -549,11 +552,6 @@ No mainstream language has made a typed effect system popular. The measures:
 | [HFT](examples/hft-platform.md) | Statically known handlers in production (zero cost); recorded `Net` and `Time` for whole-day replay |
 | [Web store](examples/web-store.md) | A user-defined `Db` trait instead of threading a pool; narrowed `Fs` for uploads |
 | [Hashiverse](examples/hashiverse.md) | `TimeProvider`, `TransportFactory` and `ClientStorage` stay traits but are used after `with`, so the `RuntimeServices` plumbing disappears; the in-memory transport becomes a handler |
-
-## Open questions
-
-- **Are domain traits enough to keep public effect lists short?** This is to be re-checked once the
-  reference examples are written in Moddil ([Signatures and inference](#signatures-and-inference)).
 
 ## Alternatives considered
 
