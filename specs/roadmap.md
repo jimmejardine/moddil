@@ -75,8 +75,8 @@ function that cannot fail returns no status. Left:
 - a debugger's line for the runtime call of a trap or a throw, in a function whose checks are
   in several places, is the function's (the block is shared), not the failing statement's:
   the site's number is the call's argument, which a debugger's script could read;
-- not run: AArch64 (the block's register is `x21`; WSL has no emulator or target for it) and
-  macOS.
+- not run: AArch64 on Linux (the block's register is `x21`; WSL has no emulator or target
+  for it). macOS's CI runs it on AArch64.
 
 The parallel runtime is P38's stages, with P41's benchmarks as each lands (`runtime.md`).
 
@@ -547,12 +547,15 @@ makes or changes of a refinement is checked where it is called (`refine.base.2`)
   d.change()`): the call does not know the type; the vtable's slot for a refinement is then a
   body that calls the base's and asks.
 
-**P136. A struct pattern on a set of errors** (`crates/mir`; M). In generic code, `match try {
-scope(|s| (*body)(), isolate: true)? } { Err(Trapped { class, at }) if … => …, _ => … }` with
-`body: &F` and `F: Fn()` unbounded has `F::Fails | Trapped` for its error: the pattern is
-accepted and its MIR is not valid (`projection … does not apply to Trapped`), a crash natively
-and as WebAssembly, where the interpreter runs it. Either the pattern is refused (a set's
-member is matched by its type) or it is lowered as a test of the member.
+**P136. Patterns that move, what is left** (`crates/sema`, `crates/mir`; M). A member's struct
+pattern matches a set that names a closure's errors, and a part moved out of a member is
+dropped once. Left:
+- a `match` with two guarded arms that each bind by move is refused (E0306, "a temporary … is
+  borrowed"), on a plain enum too: `E::A { who, why } if who > most => why, … E::B { left,
+  right } if left.len() == 0 => right, …`. One such guard is accepted;
+- a set that holds two instances of one generic type (`F::Fails | Wrapper<T>` where `F` fails
+  with a `Wrapper<U>`): an instance's places find their member by its type, and `ErrorIs`
+  tests the struct or enum alone. Not tested.
 
 ## Known limits, with no package yet
 - On Linux, the CLI's test of the tour serving natively has its connection reset about one run
