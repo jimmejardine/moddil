@@ -202,6 +202,12 @@ impl<'a> Natives<'a> {
                     return Err(TrapClass::IndexOutOfBounds);
                 }
                 let (at, n) = (at as u32, n as u32);
+                // Two parts of C's memory (`ffi.native.2`).
+                if p.frame == crate::cmem::CMEM {
+                    let a = stack.cmem().part_of(self.items, &p, 0, at);
+                    let b = stack.cmem().part_of(self.items, &p, at, n - at);
+                    return Ok(Value::Tuple(vec![Value::Ref(a, true), Value::Ref(b, true)]));
+                }
                 let start = p.span.map_or(0, |(s, _)| s);
                 let mut a = p.clone();
                 a.span = Some((start, at));

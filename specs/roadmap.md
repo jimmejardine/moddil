@@ -39,10 +39,13 @@ Python teams and backend teams come before the browser
   own for each launch in flight.
 
 **P22. C interop, the next steps** (`crates/ffi`, `crates/native`, `crates/interp`; L)
-- On the MIR interpreter: `slice_mut` over C memory, borrows of it without copies, hooks C keeps
-  past the call (zlib's `zalloc`), and a trap in a callback raised where it happens. Borrows
-  passed to C without copies matter for secrets too (`secret.zero.1`): today a key given to a C crypto call
-  leaves a copy in a scratch buffer no one wipes.
+- On the MIR interpreter, a trap in a callback raised where it happens: today C goes on, given
+  zeros, and the trap is raised when the C call returns (`ffi.native.2`). C's frames cannot be
+  unwound through, so it means ending the run there as native code ends the process, which a
+  process that runs many programs (the tests, a language server) has no way to do yet.
+- On the MIR interpreter, Moddil's values given to C without copies: a borrow is a path into a
+  frame, not an address, so a pointer argument's value is copied into C's layout and back (the
+  copy is zeroed after the call). It needs values C can read kept as their bytes.
 
 **P23. Documentation tooling** (`crates/syntax`, `crates/sema`, `crates/moddil`; L)
 - `moddil doc`'s pages as the site's fragments (`web.md`: Astro includes them): today it writes

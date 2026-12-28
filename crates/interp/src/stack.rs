@@ -511,6 +511,10 @@ impl<'a> Stack<'a> {
                         self.local(*a).as_int() as u32,
                         self.local(*b).as_int() as u32,
                     );
+                    if ptr.frame == CMEM {
+                        ptr = self.cmem.part_of(self.items, &ptr, a, b - a);
+                        continue;
+                    }
                     let start = ptr.span.map_or(0, |(s, _)| s);
                     ptr.span = Some((start + a, b - a));
                 }
@@ -578,7 +582,14 @@ impl<'a> Stack<'a> {
             other => unreachable!("the length of {other:?}"),
         };
         if ptr.frame == CMEM {
-            return len(&self.load(ptr));
+            // A borrow of C's memory is an array's place, whose type says how many.
+            return match self.cmem.at(ptr).1 {
+                Ty::Array(_, n) => match *n {
+                    Ty::Len(n) => n.max(0) as usize,
+                    _ => unreachable!("a C array's length"),
+                },
+                _ => len(&self.load(ptr)),
+            };
         }
         let mut v = self.at(ptr);
         while let Value::Typed(o) = v {

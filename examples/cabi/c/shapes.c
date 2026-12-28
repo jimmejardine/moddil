@@ -162,3 +162,34 @@ Point (*shape_midpoint_fn(void))(Point, Point) {
 Triple (*shape_rotate_fn(void))(Triple) {
     return shape_rotate;
 }
+
+static int64_t shape_cells_of[6];
+
+/* Six cells of C's own, holding 1 to 6 again. */
+int64_t *shape_cells(void) {
+    for (int64_t k = 0; k < 6; k++) {
+        shape_cells_of[k] = k + 1;
+    }
+    return shape_cells_of;
+}
+
+/* The sum of the `n` values at `p`, each doubled where it is. */
+int64_t shape_double(int64_t *p, int64_t n) {
+    int64_t sum = 0;
+    for (int64_t k = 0; k < n; k++) {
+        sum += p[k];
+        p[k] *= 2;
+    }
+    return sum;
+}
+
+static int64_t (*shape_hook)(int64_t, int64_t);
+
+/* Keeps `f`, which `shape_kept` calls: a hook, as an allocator given to a C library is. */
+void shape_keep(int64_t (*f)(int64_t, int64_t)) {
+    shape_hook = f;
+}
+
+int64_t shape_kept(int64_t a, int64_t b) {
+    return shape_hook(a, b);
+}

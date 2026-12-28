@@ -65,11 +65,21 @@ pub(crate) fn size_align(items: &ItemTree, ty: &Ty) -> Result<(usize, usize), St
             }
         }
         Ty::Unit => {}
+        // The values a borrow of C's memory covers (`ffi.native.2`).
+        Ty::Array(elem, n) if matches!(**n, Ty::Len(_)) => {
+            size_align(items, elem)?;
+        }
         t if items.is_c_scalar(t) => {}
         _ => return Err(format!("a `{ty}` in C's memory")),
     }
     let l = Layouts::new(items, NATIVE_WORD).of(&base)?;
     Ok((l.size as usize, l.align as usize))
+}
+
+/// How far apart C keeps the values of an array of `ty`.
+fn stride(items: &ItemTree, ty: &Ty) -> Result<usize, String> {
+    let (size, align) = size_align(items, ty)?;
+    Ok(size.div_ceil(align) * align)
 }
 
 /// Field `i` of `#[repr(C)]` struct `adt`: its offset and its type.
@@ -248,6 +258,13 @@ impl CMem {
             }
             return Ok(());
         }
+        if let (Ty::Array(elem, _), Value::Array(xs)) = (ty, v) {
+            let step = stride(items, elem)?;
+            for (k, x) in xs.iter().enumerate() {
+                self.write(items, buf, at + k * step, elem, x)?;
+            }
+            return Ok(());
+        }
         // An out-parameter not assigned yet: zeros.
         if matches!(v, Value::Empty) || *ty == Ty::Unit {
             return Ok(());
@@ -278,6 +295,16 @@ impl CMem {
                 variant: 0,
                 fields,
             });
+        }
+        if let Ty::Array(elem, n) = ty {
+            let step = stride(items, elem)?;
+            let Ty::Len(n) = **n else {
+                return Err(format!("a `{ty}` in C's memory"));
+            };
+            return (0..n.max(0) as usize)
+                .map(|k| self.read(items, buf, at + k * step, elem))
+                .collect::<Result<_, _>>()
+                .map(Value::Array);
         }
         let (s, _) = size_align(items, ty)?;
         let mut w = [0u8; 8];
@@ -364,6 +391,17 @@ impl CMem {
         let (s, al) = size_align(items, &elem).unwrap_or_else(|e| unreachable!("{e}"));
         let stride = (s.div_ceil(al) * al) as i64;
         self.place(addr.wrapping_add((i * stride) as u64), (*elem).clone())
+    }
+
+    /// The `n` elements from `start` of the array at C place `p`: an array's place, as a borrow
+    /// of part of one is.
+    pub(crate) fn part_of(&self, items: &ItemTree, p: &Pointer, start: u32, n: u32) -> Pointer {
+        let (_, ty) = self.at(p);
+        let Ty::Array(elem, _) = ty else {
+            unreachable!("part of a `{ty}` in C's memory")
+        };
+        let (addr, _) = self.at(&self.element_of(items, p, i64::from(start)));
+        self.place(addr, Ty::array((*elem).clone(), Ty::Len(i64::from(n))))
     }
 
     /// The value at C place `p`.

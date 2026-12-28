@@ -17,6 +17,20 @@ use crate::stack::{Frame, Ret};
 use crate::value::{Pointer, Value};
 use moddil_sema::Item;
 
+/// A copy made for a C call, of what a pointer or a struct argument holds: zeroed when the
+/// call is over, so that a secret given to C leaves no copy here (`secret.zero.1`).
+struct Scratch<T: Copy + Default>(Vec<T>);
+
+impl<T: Copy + Default> Drop for Scratch<T> {
+    fn drop(&mut self) {
+        for x in &mut self.0 {
+            // SAFETY: a write to an element of the vector, which a plain one the compiler may
+            // leave out, the vector being dropped next.
+            unsafe { std::ptr::write_volatile(x, T::default()) };
+        }
+    }
+}
+
 /// A pointer argument's memory for the call: where its values came from, and their bytes.
 struct Marshalled {
     /// The place: one value, or elements `start..` of the array at `parent`.
@@ -25,7 +39,7 @@ struct Marshalled {
     stride: usize,
     count: usize,
     /// The bytes, as words so that any C alignment up to 8 holds.
-    words: Vec<u64>,
+    words: Scratch<u64>,
 }
 
 enum Place {
@@ -124,7 +138,7 @@ impl Machine<'_> {
     ) -> Result<Value, CallStop> {
         let items = self.dispatch.items();
         let mut marshalled = Vec::new();
-        let mut structs: Vec<Vec<u64>> = Vec::new();
+        let mut structs: Vec<Scratch<u64>> = Vec::new();
         let mut words = Vec::new();
         let mut types = Vec::new();
         for (v, ty) in values.iter().zip(params) {
@@ -138,9 +152,17 @@ impl Machine<'_> {
                 (Ty::Ptr(_, inner), Value::Ref(..)) => Some((**inner).clone()),
                 _ => None,
             };
+            // A pointer into C's memory is its address: nothing is copied (`ffi.native.2`).
+            if let (Ty::Ptr(..), Value::Ref(p, _)) = (ty, v)
+                && p.frame == cmem::CMEM
+            {
+                words.push(self.stack.cmem().at(p).0);
+                types.push(ct);
+                continue;
+            }
             if let (Some(inner), Value::Ref(p, _)) = (pointee, v) {
                 let m = self.marshal(p, &inner)?;
-                words.push(m.words.as_ptr() as u64);
+                words.push(m.words.0.as_ptr() as u64);
                 marshalled.push(m);
                 types.push(ct);
                 continue;
@@ -148,10 +170,10 @@ impl Machine<'_> {
             match (ty, v) {
                 (Ty::Adt(..), v) => {
                     let (size, _) = size_align(items, ty)?;
-                    let mut bytes = vec![0u8; size.div_ceil(8) * 8 + 8];
-                    self.stack.cmem().write(items, &mut bytes, 0, ty, v)?;
-                    let w = cmem::to_words(&bytes);
-                    words.push(w.as_ptr() as u64);
+                    let mut bytes = Scratch(vec![0u8; size.div_ceil(8) * 8 + 8]);
+                    self.stack.cmem().write(items, &mut bytes.0, 0, ty, v)?;
+                    let w = Scratch(cmem::to_words(&bytes.0));
+                    words.push(w.0.as_ptr() as u64);
                     structs.push(w);
                 }
                 _ => words.push(self.stack.cmem().word(items, ty, v)?),
@@ -285,33 +307,34 @@ impl Machine<'_> {
             }
         };
         let count = values.len();
-        let mut bytes = vec![0u8; (stride * count).max(8)];
+        let mut bytes = Scratch(vec![0u8; (stride * count).max(8)]);
         for (k, v) in values.iter().enumerate() {
             self.stack
                 .cmem()
-                .write(items, &mut bytes, k * stride, ty, v)?;
+                .write(items, &mut bytes.0, k * stride, ty, v)?;
         }
         Ok(Marshalled {
             place,
             ty: ty.clone(),
             stride,
             count,
-            words: cmem::to_words(&bytes),
+            words: Scratch(cmem::to_words(&bytes.0)),
         })
     }
 
     /// Reads a pointer argument's memory back into the places it came from.
     fn unmarshal(&mut self, m: Marshalled) -> Result<(), String> {
         let items = self.dispatch.items();
-        let bytes = cmem::to_bytes(&m.words);
+        let bytes = Scratch(cmem::to_bytes(&m.words.0));
+        let bytes = &bytes.0;
         match m.place {
             Place::One(p) => {
-                let v = self.stack.cmem().read(items, &bytes, 0, &m.ty)?;
+                let v = self.stack.cmem().read(items, bytes, 0, &m.ty)?;
                 self.stack.store(&p, v);
             }
             Place::Elements(parent, start) => {
                 for k in 0..m.count {
-                    let v = self.stack.cmem().read(items, &bytes, k * m.stride, &m.ty)?;
+                    let v = self.stack.cmem().read(items, bytes, k * m.stride, &m.ty)?;
                     let mut path = parent.path.clone();
                     path.push(start + k as u32);
                     let p = Pointer {

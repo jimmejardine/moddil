@@ -2,8 +2,9 @@
 //! read C's memory (`ffi.core.2`), as the MIR interpreter runs them.
 //!
 //! A pointer is a Moddil place ([`Value::Ref`]), a handle back to one, or C's address
-//! ([`Value::Foreign`]). Borrows of C's memory are copies, kept for the run; so are the
-//! addresses `ptr_of` and `text_ptr` give, which C reads.
+//! ([`Value::Foreign`]). A borrow of C's memory (`slice`, `slice_mut`) is a place there, read
+//! and written where it is; C's text is a copy, and so is what the addresses `ptr_of` and
+//! `text_ptr` give of Moddil's values hold, kept for the run, which C reads.
 
 #![allow(unsafe_code)]
 
@@ -64,6 +65,12 @@ impl Natives<'_> {
                 match &args[0] {
                     Value::Foreign(a) => stride(&elem())
                         .map(|s| Value::Foreign(a.wrapping_add((n as u64).wrapping_mul(s)))),
+                    // Along C's memory, from the place there (`ffi.native.2`).
+                    Value::Ref(p, _) if p.frame == crate::cmem::CMEM => {
+                        let (a, _) = stack.cmem().at(p);
+                        stride(&elem())
+                            .map(|s| Value::Foreign(a.wrapping_add((n as u64).wrapping_mul(s))))
+                    }
                     // Along the array the place is in.
                     Value::Ref(p, m) => match p.path.split_last() {
                         Some((&last, rest)) => {
@@ -162,8 +169,14 @@ impl Natives<'_> {
                     elem()
                 };
                 match &args[0] {
-                    // A copy of C's values, kept; C's memory is not changed through it.
-                    Value::Foreign(a) if op != FfiOp::SliceMut => {
+                    // C's own values, read and written where they are (`ffi.native.2`).
+                    Value::Foreign(a) if op != FfiOp::Text => {
+                        let whole = Ty::array(t, Ty::Len(n.max(0)));
+                        let place = stack.cmem().place(*a, whole);
+                        Ok(Value::Ref(place, op == FfiOp::SliceMut))
+                    }
+                    // A copy of C's bytes, as text.
+                    Value::Foreign(a) => {
                         let s = stride(&t)?;
                         let mut xs = Vec::with_capacity(n.max(0) as usize);
                         for k in 0..n.max(0) as u64 {
@@ -204,6 +217,13 @@ impl Natives<'_> {
                     },
                     _ => Err(TrapClass::Unimplemented),
                 }
+            }
+            // A slice of C's memory is where it is (`ffi.native.2`).
+            FfiOp::PtrOf if matches!(&args[0], Value::Ref(p, _) if p.frame == crate::cmem::CMEM) => {
+                let Value::Ref(p, _) = &args[0] else {
+                    unreachable!("matched above")
+                };
+                Ok(Value::Foreign(stack.cmem().at(p).0))
             }
             FfiOp::PtrOf | FfiOp::TextPtr => {
                 // A copy in C's memory, kept for the run, which C reads.

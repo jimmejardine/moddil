@@ -154,7 +154,8 @@ Moddil code needs none of its C.
 
 **ffi.native.1** C functions run in native code and on the MIR interpreter. On the interpreter a
 pointer argument's value (and the rest of the array it points into) is copied into C's layout for
-the call and back after it; a pointer C gives is kept as its address (**ffi.native.2**). WASM does
+the call and back after it, and the copy zeroed (**secret.zero.1**); a pointer C gives is kept as
+its address (**ffi.native.2**). WASM does
 not run C yet: building or testing a program as WASM is an error when its `main`, its tests or
 its exports may reach a call of a C function, as compiled for WASM (one its mods only declare, or
 one in an `if const` branch for another target, **comptime.target.1**, does not stop it).
@@ -165,10 +166,12 @@ pointer given C as `void *` is copied as **ffi.native.1** copies other pointers'
 read its value (a number, a `bool`, a `#[repr(C)]` struct, or an array of those), and otherwise
 crosses as a handle, which C does not read through and which is the pointer again when C gives it
 back. A Moddil function given as a `fn` value crosses as a C function the interpreter makes, which
-runs it when C calls it during the C call; a trap in it is raised when the C call returns, C
-getting zeros from it meanwhile. There `core::ffi`'s `slice`, `text` and `c_text` of C's memory
-borrow a copy of it, and `ptr_of` and `text_ptr` give the address of a copy kept until the run
-ends; `slice_mut` of C's memory traps.
+runs it when C calls it, during that C call or a later one of the run's (a hook C keeps); a trap in
+it is raised when the C call returns, C getting zeros from it meanwhile. There `core::ffi`'s
+`slice` and `slice_mut` of C's memory borrow it where it is, as in native code, and a pointer into
+it (a part of such a borrow, or `ptr_of` one) is given C as its address; `text` and `c_text` of C's
+memory borrow a copy of it, and `ptr_of` and `text_ptr` of Moddil's values give the address of a
+copy kept until the run ends.
 
 ## Diagnostics
 
