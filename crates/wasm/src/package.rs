@@ -100,12 +100,10 @@ async function load(file) {{
  */
 export async function run({{ error = (s) => console.error(s), opfs }} = {{}}) {{
   if (inNode) {{
-    // JSPI's stacks grow, so recursion reaches the interpreter's limit (as the test host); a
-    // Node without JSPI does not know the flag.
+    if (!jspi) throw new Error('Moddil as WASM needs JSPI: Node 26 or later');
+    // JSPI's stacks grow, so recursion reaches the interpreter's limit (as the test host).
     const v8 = await import('node:v8');
-    if (typeof WebAssembly.Suspending === 'function') {{
-      v8.setFlagsFromString('--experimental-wasm-growable-stacks');
-    }}
+    v8.setFlagsFromString('--experimental-wasm-growable-stacks');
     v8.setFlagsFromString('--stack-size=200000');
   }}
   const shim = Uint8Array.from(atob(SHIM), (c) => c.charCodeAt(0));

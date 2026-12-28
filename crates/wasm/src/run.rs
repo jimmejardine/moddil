@@ -61,6 +61,8 @@ pub enum Wasm {
     ),
     /// There is no host to run it in (Node): why.
     NoHost(String),
+    /// The Node there is cannot run it: it has no JSPI, which Node has from version 26.
+    OldHost(String),
     /// The engine stopped it (a bug in the backend): how.
     Crash(String),
     /// It ran past its time limit ([`Hosts::run_tests_within`]), and its host was ended.
@@ -234,8 +236,6 @@ struct Host {
     /// host ends, so its pending read of it ends.
     stdin: Arc<Mutex<Option<ChildStdin>>>,
     stdout: BufReader<ChildStdout>,
-    /// Whether its Node has JSPI, which tasks suspend with (Node has it from version 26).
-    jspi: bool,
 }
 
 impl Host {
@@ -264,25 +264,24 @@ impl Host {
             child: Arc::new(Mutex::new(child)),
             stdin: Arc::new(Mutex::new(Some(stdin))),
             stdout,
-            jspi: false,
         };
         let l = h.line()?;
         if !l.contains_key("ready") {
             return Err(Wasm::Crash(format!("the host did not start: {l:?}")));
         }
-        h.jspi = l.get("jspi").map_or(0, Value::num) != 0;
+        // Tasks, the OS and files suspend through JSPI.
+        if l.get("jspi").map_or(0, Value::num) == 0 {
+            return Err(Wasm::OldHost(format!(
+                "`{}` has no JSPI: Node 26 or later is needed (`MODDIL_NODE` names another)",
+                node()
+            )));
+        }
         Ok(h)
     }
 
     /// Loads `c`, in place of the program it had: instantiated afresh, in a memory of its own,
     /// its maps' order from `hash_seed` (`coll.hash.2`), or from a seed its runtime draws.
-    /// [`Wasm::NoHost`], with the host as it was, if its Node cannot run `c`.
     fn load(&mut self, c: &Compiled<'_>, hash_seed: Option<u64>) -> Result<(), Wasm> {
-        if c.layout.tasks && !self.jspi {
-            return Err(Wasm::NoHost(
-                "tasks need JSPI, which this Node lacks (Node 26 has it)".to_string(),
-            ));
-        }
         let l = c.layout;
         let layout = [
             l.pages,
@@ -773,16 +772,8 @@ impl Hosts {
         let Some(mut host) = kept else {
             return self.start(c, hash_seed);
         };
-        match host.load(c, hash_seed) {
-            Ok(()) => Ok(host),
-            Err(e) => {
-                // Its Node cannot run `c`, which leaves it fit for another program.
-                if matches!(e, Wasm::NoHost(_)) {
-                    self.keep(host);
-                }
-                Err(e)
-            }
-        }
+        host.load(c, hash_seed)?;
+        Ok(host)
     }
 
     /// Keeps `host` for the next program.

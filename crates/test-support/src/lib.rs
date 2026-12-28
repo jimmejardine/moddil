@@ -75,20 +75,30 @@ pub fn corpus_cases(file: &str) -> Vec<String> {
     cases.into_iter().map(|lines| lines.join("\n")).collect()
 }
 
-/// A Node that runs Moddil's WASM, if there is one: `MODDIL_NODE` or `node`, with JSPI
-/// (Node 26). Asked once a process.
-pub fn node_with_jspi() -> Option<&'static str> {
+/// The Node that runs Moddil's WASM, if there is one: `MODDIL_NODE` or `node`. Asked once a
+/// process.
+///
+/// # Panics
+///
+/// If the Node there is has no JSPI (it is older than 26), which Moddil's WASM needs: a test
+/// that would run WASM fails there, where with no Node at all it is skipped.
+pub fn node() -> Option<&'static str> {
     static NODE: OnceLock<Option<String>> = OnceLock::new();
     NODE.get_or_init(|| {
         let node = std::env::var("MODDIL_NODE").unwrap_or_else(|_| "node".to_string());
-        Command::new(&node)
+        let asked = Command::new(&node)
             .args([
                 "-e",
                 "process.exit(typeof WebAssembly.Suspending === 'function' ? 0 : 1)",
             ])
             .output()
-            .is_ok_and(|o| o.status.success())
-            .then_some(node)
+            .ok()?;
+        assert!(
+            asked.status.success(),
+            "`{node}` has no JSPI: Moddil's WASM needs Node 26 or later (`MODDIL_NODE` names \
+             another)"
+        );
+        Some(node)
     })
     .as_deref()
 }

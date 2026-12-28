@@ -77,8 +77,8 @@ The full layout, including the directories that fill up during M0, is in
 ## Building
 
 Needs [rustup](https://rustup.rs) and Python 3.8 or later. The pinned Rust toolchain installs
-itself on first use. Node (with JSPI) and Chrome are optional: without them the WASM and browser
-tests are skipped.
+itself on first use. Node (26 or later, for JSPI) and Chrome are optional: without them the WASM and browser
+tests are skipped; with an older Node they fail.
 
 ```
 cargo build --workspace

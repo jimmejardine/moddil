@@ -9,7 +9,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use moddil_test_support::{chrome, node_with_jspi, repo};
+use moddil_test_support::{chrome, node, repo};
 
 /// Uses a task (so JSPI), recursion, the log and an exit code.
 const PROGRAM: &str = "\
@@ -57,8 +57,8 @@ fn built(name: &str, text: &str) -> PathBuf {
 #[test]
 fn a_built_program_runs_in_node() {
     let glue = built("hello", PROGRAM);
-    let Some(node) = node_with_jspi() else {
-        eprintln!("skipped: no Node with JSPI");
+    let Some(node) = node() else {
+        eprintln!("skipped: no Node");
         return;
     };
     let out = Command::new(node).arg(&glue).output().expect("node runs");
@@ -73,8 +73,8 @@ fn a_built_program_reports_a_trap_in_node() {
         "boom",
         "fn main() { let v = Vec::from_array([1, 2]); let i = 5; let x = v[i]; }\n",
     );
-    let Some(node) = node_with_jspi() else {
-        eprintln!("skipped: no Node with JSPI");
+    let Some(node) = node() else {
+        eprintln!("skipped: no Node");
         return;
     };
     let out = Command::new(node).arg(&glue).output().expect("node runs");
@@ -405,8 +405,8 @@ fn built_opfs(name: &str) -> PathBuf {
 /// each step, and leaves `out/done.txt` alone.
 #[test]
 fn a_built_program_keeps_its_files_in_an_origin_private_file_system() {
-    let Some(node) = node_with_jspi() else {
-        eprintln!("skipped: no Node with JSPI");
+    let Some(node) = node() else {
+        eprintln!("skipped: no Node");
         return;
     };
     let dir = built_opfs("opfs-node");

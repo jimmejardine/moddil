@@ -262,6 +262,10 @@ fn a_kept_host_runs_each_program_as_a_new_one_does() {
             P { x: 4, y: true }                     // => P { x: 4, y: true }
         }",
     ];
+    if !host_available() {
+        eprintln!("skipped: no Node to run WASM in");
+        return;
+    }
     let db = Database::default();
     let run = |hosts: &Hosts, text: &str| {
         let file = Program::single(&db, "t.moddil".to_string(), text.to_string());
@@ -272,10 +276,6 @@ fn a_kept_host_runs_each_program_as_a_new_one_does() {
         .iter()
         .map(|text| run(&Hosts::new(), text))
         .collect();
-    if let Some(Err(Wasm::NoHost(why))) = alone.get(2) {
-        eprintln!("skipped: {why}");
-        return;
-    }
     let ends: Vec<Vec<&str>> = alone
         .iter()
         .map(|runs| {
@@ -355,22 +355,13 @@ fn a_host_started_after_a_crash_has_the_run_s_hash_seed() {
     assert_ne!(hashes(&[0], 7), hashes(&[0], 8));
 }
 
-/// As [`check`], for code with tasks: skipped where Node has no JSPI.
-fn check_tasks(text: &str, want: &str) {
-    match run(text) {
-        Some(Err(Wasm::NoHost(why))) => eprintln!("skipped: {why}"),
-        Some(r) => assert_eq!(r.expect("a value"), want, "{text}"),
-        None => {}
-    }
-}
-
 #[test]
 fn tasks_run_in_turn_and_join() {
-    check_tasks(
+    check(
         "fn main() -> int { scope(|s| { let a = s.spawn(|| 20); let b = s.spawn(|| 22); a.join() + b.join() }) }",
         "42",
     );
-    check_tasks(
+    check(
         "fn main() -> Vec<int> {
             let (tx, rx) = channel::<int>(1);
             let mut got = Vec::new();
@@ -386,7 +377,7 @@ fn tasks_run_in_turn_and_join() {
 
 #[test]
 fn select_and_deadlock() {
-    check_tasks(
+    check(
         "fn main() -> Option<int> {
             let (atx, arx) = channel::<int>(1);
             let (btx, brx) = channel::<int>(1);
@@ -397,7 +388,6 @@ fn select_and_deadlock() {
         "Some(2)",
     );
     match run("fn main() -> Option<int> { let (tx, rx) = channel::<int>(1); rx.recv() }") {
-        Some(Err(Wasm::NoHost(why))) => eprintln!("skipped: {why}"),
         Some(Err(Wasm::Trap(class, ..))) => assert_eq!(class, TrapClass::Deadlock),
         Some(other) => panic!("expected a deadlock, got {other:?}"),
         None => {}
@@ -406,7 +396,7 @@ fn select_and_deadlock() {
 
 #[test]
 fn cancellation_unwinds_and_isolation_catches_traps() {
-    check_tasks(
+    check(
         "struct Oops { n: int }
         fn main() -> (int, bool) {
             let mut cleaned = false;
@@ -424,7 +414,7 @@ fn cancellation_unwinds_and_isolation_catches_traps() {
         }",
         "(-3, true)",
     );
-    check_tasks(
+    check(
         "fn main() -> String {
             let r = try { scope(|s| { let v = Vec::from_array([1]); v[3] }, isolate: true)? };
             match r { Ok(_) => String::new(), Err(t) => t.class }
@@ -499,7 +489,7 @@ fn traps_and_unwinding_are_exceptions() {
 /// over where it lands: an `escape` leaves many more frames, in all, than a run may go deep.
 #[test]
 fn unwinding_runs_each_frame_s_cleanup_and_ends_its_calls() {
-    check_tasks(
+    check(
         "fn deep(n: int, big: int, count: &mut int) -> int {
             defer { *count += 1; }
             if n == 0 { big * 2 } else { deep(n - 1, big, count) + 1 }
@@ -511,7 +501,7 @@ fn unwinding_runs_each_frame_s_cleanup_and_ends_its_calls() {
         }",
         "(true, 51)",
     );
-    check_tasks(
+    check(
         "fn twice(big: int, count: &mut int) -> int {
             defer { *count += 1; }
             let a = { defer { *count += 10; } big * 2 };
@@ -543,7 +533,7 @@ fn unwinding_runs_each_frame_s_cleanup_and_ends_its_calls() {
 /// cleanup and fails the scope.
 #[test]
 fn an_exception_after_a_suspension_unwinds_the_task() {
-    check_tasks(
+    check(
         "fn main() -> (bool, int) {
             let mut count = 0;
             let r = try {
@@ -569,7 +559,6 @@ fn recursion_in_a_task_traps_at_the_interpreter_s_depth() {
     match run("fn down(n: int) -> int { down(n + 1) }
                fn main() -> int { scope(|s| s.spawn(|| down(0)).join()) }")
     {
-        Some(Err(Wasm::NoHost(why))) => eprintln!("skipped: {why}"),
         Some(Err(Wasm::Trap(class, ..))) => assert_eq!(class, TrapClass::StackOverflow),
         Some(other) => panic!("expected a stack overflow, got {other:?}"),
         None => {}
@@ -594,7 +583,6 @@ fn a_frame_larger_than_the_stack_is_a_stack_overflow() {
         "fn big() -> u8 { let a: [u8; 5000000] = [0; 5000000]; a[3] }
                fn main() -> u8 { scope(|s| s.spawn(|| big()).join()) }",
     ) {
-        Some(Err(Wasm::NoHost(why))) => eprintln!("skipped: {why}"),
         Some(Err(Wasm::Trap(class, ..))) => assert_eq!(class, TrapClass::StackOverflow),
         Some(other) => panic!("expected a stack overflow, got {other:?}"),
         None => {}
@@ -612,7 +600,6 @@ fn a_first_frame_larger_than_the_stack_is_a_stack_overflow() {
          }",
     ] {
         match run(text) {
-            Some(Err(Wasm::NoHost(why))) => eprintln!("skipped: {why}"),
             Some(Err(Wasm::Trap(class, file, range, ..))) => {
                 assert_eq!(class, TrapClass::StackOverflow, "{text}");
                 assert_eq!(

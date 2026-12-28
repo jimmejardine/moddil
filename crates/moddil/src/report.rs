@@ -163,7 +163,9 @@ impl Stopped {
                 suppressed,
             },
             Wasm::Unsupported(what) => Stopped::Broken(format!("not compiled to WASM yet: {what}")),
-            Wasm::NoHost(why) => Stopped::Broken(format!("no Node to run WASM in: {why}")),
+            Wasm::NoHost(why) | Wasm::OldHost(why) => {
+                Stopped::Broken(format!("no Node to run WASM in: {why}"))
+            }
             Wasm::Crash(how) => {
                 Stopped::Broken(format!("the WASM run stopped (a backend bug): {how}"))
             }

@@ -4,7 +4,7 @@
 // - Three modules: the program's, the runtime's (`moddil-rt` built for wasm32, sharing the
 //   program's memory), and the shim (sharing the program's table, so the runtime calls the
 //   program's task code and drop glue wasm to wasm).
-// - Tasks (with JSPI): an entry, and each task, is a promising call. A task that hands over the
+// - Tasks (JSPI, which the engine must have: Node 26, a current browser): an entry, and each task, is a promising call. A task that hands over the
 //   turn calls the runtime's import `moddil_host_switch`, which suspends it until its turn comes
 //   again. Each task has its own two shadow stacks (the program's and the runtime's), swapped on
 //   each switch, taken by growing memory and pooled.
@@ -16,8 +16,8 @@ export const jspi =
 const PSTACK = 4 << 20;
 const RSTACK = 256 << 10;
 
-/** `f` as an import that may suspend its caller (JSPI); `otherwise`, where there is no JSPI. */
-const suspending = (f, otherwise) => (jspi ? new WebAssembly.Suspending(f) : otherwise);
+/** `f` as an import that may suspend its caller (JSPI). */
+const suspending = (f) => new WebAssembly.Suspending(f);
 
 /**
  * Instantiates a program.
@@ -28,13 +28,14 @@ const suspending = (f, otherwise) => (jspi ? new WebAssembly.Suspending(f) : oth
  *   whether it uses tasks (`tasks`).
  * - `observe(site, addr)`: a test's `// =>` observation, while the value is there to read.
  * - `log(level, text)`: an event of the ambient log.
- * - `promisingAlways`: run every entry as a promising call where there is JSPI (its stacks can
- *   grow further than a plain call's), not only those of a module with tasks.
+ * - `promisingAlways`: run every entry as a promising call (its stacks can grow further than a
+ *   plain call's), not only those of a module with tasks.
  * - `opfs`: an origin-private file system to use in place of Node's `fs` or the browser's own:
  *   `{ root, sync }`, `root()` giving its root directory's handle, and `sync` whether files are
  *   written through synchronous access handles (a dedicated worker's).
  */
 export async function instantiate({ runtime, shim, program, layout, observe, log, promisingAlways, opfs }) {
+  if (!jspi) throw new Error('Moddil as WASM needs JSPI, which this engine lacks (Node has it from 26)');
   const memory = new WebAssembly.Memory({ initial: layout.pages });
   const table = new WebAssembly.Table({ element: 'anyfunc', initial: layout.table });
   const node = typeof process !== 'undefined' && !!process.versions?.node;
@@ -48,7 +49,7 @@ export async function instantiate({ runtime, shim, program, layout, observe, log
     node,
     net: node ? await import('node:net') : null,
     fs: node ? await import('node:fs') : null,
-    promising: jspi && (layout.tasks || promisingAlways),
+    promising: !!(layout.tasks || promisingAlways),
     os: { args: [], handles: [], events: [], last: [], signals: false, wake: null },
     tasks: { all: new Map(), current: 0, aborted: false, crashed: null, pool: [], start: null },
     rt: null,
@@ -66,7 +67,7 @@ export async function instantiate({ runtime, shim, program, layout, observe, log
   const shimI = await WebAssembly.instantiate(shim, { env: { table } });
   const rtI = await WebAssembly.instantiate(runtime, { env: { memory }, shim: exportsOf(shimI), host });
   ctx.rt = exportsOf(rtI);
-  if (jspi) ctx.tasks.start = WebAssembly.promising(ctx.rt.moddil_wasm_task);
+  ctx.tasks.start = WebAssembly.promising(ctx.rt.moddil_wasm_task);
   const progI = await WebAssembly.instantiate(program, { env: { memory, table }, rt: ctx.rt, host });
   ctx.prog = exportsOf(progI);
   return entries(ctx);
@@ -169,7 +170,7 @@ function reportImports(ctx, observe, log) {
   // An observation may wait for its host (a run of `main`'s, `host.cjs`): a promise then.
   const seen = (site, addr) => observe(site, Number(addr));
   return {
-    moddil_rt_observe: suspending(seen, seen),
+    moddil_rt_observe: suspending(seen),
     moddil_rt_log: (level, p, n) => log(LEVELS[level], ctx.text(Number(p), Number(n))),
   };
 }
@@ -182,12 +183,7 @@ function reportImports(ctx, observe, log) {
 
 function taskImports(ctx) {
   return {
-    moddil_host_switch: suspending(
-      (next) => switchTo(ctx, next),
-      () => {
-        throw new Error('tasks need JSPI');
-      },
-    ),
+    moddil_host_switch: suspending((next) => switchTo(ctx, next)),
     moddil_host_resume: (next) => go(ctx, next),
     moddil_host_abort: () => abortAll(ctx),
   };
@@ -272,7 +268,7 @@ async function call(ctx, f, args, alwaysPromising = false) {
   T.aborted = false;
   T.crashed = null;
   const s =
-    ctx.promising || (alwaysPromising && jspi) ? await WebAssembly.promising(f)(...args) : f(...args);
+    ctx.promising || alwaysPromising ? await WebAssembly.promising(f)(...args) : f(...args);
   const left = [...T.all.values()].filter((e) => e.call);
   if (left.some((e) => e.turn)) abortAll(ctx);
   await Promise.all(left.map((e) => e.call));
@@ -451,20 +447,18 @@ function osImports(ctx) {
       f[1] = b;
       return kind;
     },
-    moddil_host_os_poll: suspending(poll, () => {
-      throw new Error('the OS needs JSPI');
-    }),
+    moddil_host_os_poll: suspending(poll),
   };
 }
 
 // ---- The file system ------------------------------------------------------------------------
 //
 // The file system (`os.file.1`): Node's `fs`, or a browser's origin-private file system (OPFS).
-// Each call gives 0 or more, or an error code (`os.file.2`). With JSPI each is a suspending
-// import: the run waits for the host's promise (Node's asynchronous `fs`, or OPFS's), so the
+// Each call gives 0 or more, or an error code (`os.file.2`). Each is a suspending import
+// (JSPI): the run waits for the host's promise (Node's asynchronous `fs`, or OPFS's), so the
 // page or Node goes on meanwhile, though no other task of the run's does (one task runs at a
-// time here, as under the deterministic runtime). Without JSPI, Node's synchronous `fs` does it,
-// and a browser has none (`NO_FS`).
+// time here, as under the deterministic runtime). A browser without an origin-private file
+// system has none (`NO_FS`).
 //
 // Each operation is a generator over a driver (`fsDriver`), whose functions give a value or a
 // promise of one: `fsRun` goes on at once from a value, and from a promise once it settles. A
@@ -527,35 +521,8 @@ function fsRun(g) {
   return step(undefined, false);
 }
 
-// The driver over Node's `fs`: its callbacks as promises (`async`), or its synchronous calls.
-function nodeDriver(fs, async) {
-  if (!async) {
-    return {
-      open: fs.openSync,
-      close: fs.closeSync,
-      fstat: fs.fstatSync,
-      read: (fd, buf, pos) => fs.readSync(fd, buf, 0, buf.length, pos),
-      write: (fd, buf, pos) => fs.writeSync(fd, buf, 0, buf.length, pos),
-      fsync: fs.fsyncSync,
-      fdatasync: fs.fdatasyncSync,
-      stat: (p) => fs.statSync(p, { bigint: true }),
-      lstat: (p) => fs.lstatSync(p, { bigint: true }),
-      realpath: fs.realpathSync,
-      unlink: fs.unlinkSync,
-      rmdir: fs.rmdirSync,
-      rename: fs.renameSync,
-      mkdir: fs.mkdirSync,
-      readdir: fs.readdirSync,
-      symlink: fs.symlinkSync,
-      readlink: fs.readlinkSync,
-      fstatAll: (fd) => fs.fstatSync(fd, { bigint: true }),
-      link: fs.linkSync,
-      utimes: fs.utimesSync,
-      chmod: fs.chmodSync,
-      futimes: fs.futimesSync,
-      fchmod: fs.fchmodSync,
-    };
-  }
+// The driver over Node's `fs`: its callbacks as promises.
+function nodeDriver(fs) {
   const p =
     (f) =>
     (...a) =>
@@ -814,13 +781,13 @@ function opfsDriver({ root, sync }) {
   };
 }
 
-// The run's driver: Node's `fs` (asynchronous with JSPI), `opfs` if the host gives one (a
-// test's), or the browser's OPFS with JSPI; none otherwise.
+// The run's driver: `opfs` if the host gives one (a test's), Node's `fs`, or the browser's OPFS;
+// none otherwise.
 function fsDriver(ctx, opfs) {
-  if (opfs) return jspi ? opfsDriver(opfs) : null;
-  if (ctx.fs) return nodeDriver(ctx.fs, jspi);
+  if (opfs) return opfsDriver(opfs);
+  if (ctx.fs) return nodeDriver(ctx.fs);
   const storage = typeof navigator !== 'undefined' ? navigator.storage : undefined;
-  if (!jspi || typeof storage?.getDirectory !== 'function') return null;
+  if (typeof storage?.getDirectory !== 'function') return null;
   const worker =
     typeof WorkerGlobalScope !== 'undefined' && typeof self !== 'undefined' && self instanceof WorkerGlobalScope;
   return opfsDriver({ root: () => storage.getDirectory(), sync: worker });
@@ -831,11 +798,8 @@ function fsImports(ctx, opfs) {
   const D = fsDriver(ctx, opfs);
   const files = [];
   const roots = [];
-  // Operation `op` (a generator function) on `args`: suspending where there is JSPI.
-  const fsOp = (op) => {
-    const f = (...args) => (D ? fsRun(op(...args)) : FS.NO_FS);
-    return jspi ? new WebAssembly.Suspending(f) : f;
-  };
+  // Operation `op` (a generator function) on `args`, suspending.
+  const fsOp = (op) => suspending((...args) => (D ? fsRun(op(...args)) : FS.NO_FS));
   const file = (id) => {
     const f = files[id];
     if (f == null) throw FS.OTHER;
@@ -1425,9 +1389,9 @@ function gpuImports(ctx) {
   const writeFrame = (out, words) => new BigInt64Array(memory.buffer, out >>> 0, 8).set(words.map(BigInt));
   const frame = async (out) => writeFrame(out, screen.page ? await nextFrame(screen) : stopped);
   return {
-    moddil_host_gpu_dispatch: suspending(dispatch, () => 0),
+    moddil_host_gpu_dispatch: suspending(dispatch),
     moddil_host_gpu_show: show,
-    moddil_host_gpu_frame: suspending(frame, (out) => writeFrame(out, stopped)),
+    moddil_host_gpu_frame: suspending(frame),
   };
 }
 
@@ -1556,5 +1520,5 @@ function cryptoImports(ctx) {
     new Uint8Array(memory.buffer, outp >>> 0, n).set(res.subarray(0, n));
     return n;
   };
-  return { moddil_host_web_crypto: suspending(webCrypto, () => -1) };
+  return { moddil_host_web_crypto: suspending(webCrypto) };
 }

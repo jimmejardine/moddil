@@ -7,13 +7,13 @@
 use std::path::Path;
 use std::process::Command;
 
-use moddil_test_support::{node_with_jspi, repo};
+use moddil_test_support::{node, repo};
 
 /// Runs the tests of the project at `dir` (from the repository's root) the way `how` says (no
 /// flag: natively): they all pass, at least one of them, and none falls back to the interpreter.
 fn passes(dir: &str, how: Option<&str>) {
-    if how == Some("--wasm") && node_with_jspi().is_none() {
-        eprintln!("skipped: no Node with JSPI");
+    if how == Some("--wasm") && node().is_none() {
+        eprintln!("skipped: no Node");
         return;
     }
     if how == Some("--runtime=parallel") && ONE_TASK_AT_A_TIME.contains(&dir) {

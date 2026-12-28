@@ -135,7 +135,8 @@ keeps its turn. Under the deterministic runtime, and in the MIR interpreter, eac
 the task keeping its turn, so that no completion of the OS's comes between the scheduler's
 choices and a run's events are in the seed's order. As WASM, each suspends the run (JSPI) until
 the host's promise settles: the page or Node goes on meanwhile, though the run's other tasks wait,
-as under the deterministic runtime; without JSPI, Node's synchronous `fs` does it.
+as under the deterministic runtime. An engine without JSPI (a Node before 26) runs no Moddil
+program.
 
 **os.file.web.1** As WASM in a browser the file system is the origin's private one (OPFS,
 `navigator.storage.getDirectory()`): a path's parts are directories from its root, which is
@@ -146,7 +147,7 @@ reach the file when it is synced or closed. OPFS has no symbolic links: `symlink
 (which `moddil/fs` reads as `Unsupported`, as its `MemFs`'s), `read_link` of what is there
 `OTHER`, and `link_stat` is `file_stat`. It keeps a file's time of modification only (the others
 are `NO_TIME`), no Unix mode (-1), and nothing read-only. A rename of a directory is `DENIED`
-where the browser cannot move one. Without JSPI a browser has no file system (`NO_FS`).
+where the browser cannot move one.
 
 **os.file.root.1** A path is resolved **at a root**: `AMBIENT` (0), as the OS resolves it (a
 relative one from the working directory), or a number `file_root(at, dir)` gives, which names the

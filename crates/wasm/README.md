@@ -100,8 +100,9 @@ which translates each function to core WebAssembly with our own emitter, on `was
     swapped on each switch, with the program stack's limit (`sp_limit`).
   - JSPI's stacks are made growable, set inside the host, so recursion reaches the
     interpreter's limit in a task too.
-  - Where Node lacks JSPI, a module with tasks is reported as having no host; one without
-    them runs as plain calls.
+  - A module without tasks runs as plain calls, but its imports that wait (the OS, files, the
+    GPU) suspend all the same: an engine without JSPI (a Node before 26) runs no module, and
+    is reported as too old (`Wasm::OldHost`), not as no host.
 
 ## Rules
 

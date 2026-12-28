@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use moddil_test_support::{fresh_dir, node_with_jspi, repo, write};
+use moddil_test_support::{fresh_dir, node, repo, write};
 
 mod runtime;
 
@@ -391,9 +391,8 @@ fn a_main_reads_and_writes_files_through_fs_root() {
         .into_iter()
         .enumerate()
     {
-        // As WASM the program's simulated disk and time need tasks, so JSPI.
-        if how.contains(&"--wasm") && node_with_jspi().is_none() {
-            eprintln!("skipped: no Node with JSPI");
+        if how.contains(&"--wasm") && node().is_none() {
+            eprintln!("skipped: no Node");
             continue;
         }
         let dir = fresh_dir(
@@ -445,7 +444,7 @@ fn a_task_writing_faster_than_its_peer_reads_waits_everywhere() {
         &["run", "--interp"],
         &["run", "--wasm"],
     ] {
-        if how.contains(&"--wasm") && node_with_jspi().is_none() {
+        if how.contains(&"--wasm") && node().is_none() {
             continue;
         }
         let port = free_port();
@@ -531,7 +530,7 @@ fn a_peer_writing_faster_than_a_program_reads_is_slowed_everywhere() {
         &["run", "--interp"],
         &["run", "--wasm"],
     ] {
-        if how.contains(&"--wasm") && node_with_jspi().is_none() {
+        if how.contains(&"--wasm") && node().is_none() {
             continue;
         }
         let port = free_port();
@@ -823,7 +822,7 @@ fn the_tour_serves_on_the_interpreter() {
 
 #[test]
 fn the_tour_serves_as_wasm() {
-    if node_with_jspi().is_some() {
+    if node().is_some() {
         the_tour_serves(&["--wasm"]);
     }
 }

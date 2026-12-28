@@ -258,9 +258,7 @@ if (isMainThread) {
         await end(() => run(k, b, () => p.run(k)));
       } else if (cmd === 'main') {
         const args = JSON.parse(l.split(' ').slice(3).join(' ') || '[]');
-        // Without JSPI an observation cannot wait for a promise: it reads its answers as it
-        // always has, and `main` runs to its end before a line is read again.
-        if (!lines && core.jspi) readAsync();
+        if (!lines) readAsync();
         await end(() => run(k, b, () => p.runMain(k, args)));
       } else if (cmd === 'drop') {
         await end(() => drop(k));
