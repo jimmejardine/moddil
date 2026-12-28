@@ -6,7 +6,6 @@ use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{self, InstBuilder, types};
 use cranelift_module::FuncId;
 use moddil_mir::{Builtin, Call, Helper, Operand, Place, TrapClass};
-use moddil_rt::RtFn;
 use moddil_sema::{Callee, Ty};
 use moddil_syntax::TextRange;
 use std::rc::Rc;
@@ -388,15 +387,14 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             }
             None => None,
         };
-        let err = match buffer {
-            Some(b) => b,
-            None => {
-                let ptr = self.ptr();
-                self.b.ins().iconst(ptr, 0)
-            }
-        };
         if fails {
-            vals.push(err);
+            vals.push(match buffer {
+                Some(b) => b,
+                None => {
+                    let ptr = self.ptr();
+                    self.b.ins().iconst(ptr, 0)
+                }
+            });
         }
         // Count the call, so that recursion without end traps: inline, in a word of the
         // task's, the runtime called only for the call too deep.
@@ -404,28 +402,19 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             .sites
             .push(Site::Call(self.file, range, self.tracked));
         let site = (self.c.sites.len() - 1) as u32;
-        let (frames, rt) = (self.c.frames, self.c.rt.func(RtFn::TooDeep));
-        let (counting, status) = frames.call(
-            &mut self.c.module,
-            &mut self.b,
-            site,
-            self.tracked,
-            |module, b, args| {
-                // The runtime records the trap: its walk begins at this frame.
-                frames.calls_out(module, b);
-                let f = module.declare_func_in_func(rt, b.func);
-                let call = b.ins().call(f, args);
-                b.inst_results(call)[0]
-            },
-        );
-        self.not_returned(status)?;
+        let frames = self.c.frames;
+        let tracked = self.tracked;
+        let (counting, refused) = frames.call(&mut self.c.module, &mut self.b, site, tracked);
+        match refused {
+            // Counted by the module's function, which called the runtime's for it.
+            Some(status) => self.not_returned(status)?,
+            None => self.too_deep(site),
+        }
         let count = counting.made(&mut self.c.module, &mut self.b);
         // A call is a safe point too.
         self.give_way();
         let callee = match run {
-            Run::Direct(id, _) => {
-                unwind::Callee::Direct(self.c.module.declare_func_in_func(id, self.b.func))
-            }
+            Run::Direct(id, _) => unwind::Callee::Direct(self.import(id)),
             Run::Indirect(fp, params, ret, fails) => {
                 let sig = self.c.signature(&params, &ret, false, fails)?;
                 unwind::Callee::Indirect(self.b.import_signature(sig), fp)

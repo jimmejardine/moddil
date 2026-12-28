@@ -18,7 +18,7 @@ mod task;
 mod text;
 mod trap;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use cranelift_codegen::ir::condcodes::IntCC;
@@ -136,6 +136,10 @@ struct Lower<'a, 'c, 'db, M: Target> {
     /// For each cleanup block an exception lands at, the block it lands in first, which
     /// writes the depth back and goes on there.
     landings: Vec<(ir::Block, ir::Block)>,
+    /// The paths out of the function that its code shares.
+    cold: trap::ColdPaths,
+    /// The runtime's functions and the module's own, as this function has imported them.
+    imported: HashMap<FuncId, ir::FuncRef>,
     /// The block and statement being lowered (the statement past the last: the terminator),
     /// which says where unwinding from here goes.
     point: (usize, usize),
@@ -253,6 +257,8 @@ impl<'a, 'c, 'db, M: Target> Lower<'a, 'c, 'db, M> {
             status: false,
             depth: None,
             landings: Vec::new(),
+            cold: Default::default(),
+            imported: HashMap::new(),
             point: (0, 0),
             through_slot: Default::default(),
         }
@@ -468,6 +474,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             // left the value unwritten.
             self.through_slot.borrow_mut().clear();
         }
+        self.cold_paths()?;
         // Where an exception lands: the calls of the frames it left are over.
         for (cleanup, landing) in std::mem::take(&mut self.landings) {
             self.b.switch_to_block(landing);
@@ -525,9 +532,19 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             self.c.frames.calls_out(&mut self.c.module, &mut self.b);
         }
         let f = self.c.rt.func(f);
-        let f = self.c.module.declare_func_in_func(f, self.b.func);
+        let f = self.import(f);
         let call = self.b.ins().call(f, args);
         self.b.inst_results(call).first().copied()
+    }
+
+    /// Function `f` of the module, to call from this one: imported once.
+    fn import(&mut self, f: FuncId) -> ir::FuncRef {
+        if let Some(&r) = self.imported.get(&f) {
+            return r;
+        }
+        let r = self.c.module.declare_func_in_func(f, self.b.func);
+        self.imported.insert(f, r);
+        r
     }
 
     // ----- statements ------------------------------------------------------------------------

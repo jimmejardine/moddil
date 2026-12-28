@@ -175,6 +175,7 @@ impl Frames {
             frames: self,
             too_deep,
             depth,
+            next,
         }
     }
 
@@ -189,38 +190,37 @@ impl Frames {
 
     /// Begins counting a call of a Moddil function at site `site` (in tracked code, if
     /// `tracked`). The code goes on where the call is one frame too deep, so not to be made
-    /// and not counted, with the status of the trap recorded for it, which the runtime's
-    /// function gave (`too_deep` calls it, where the counting is inline); once that path is
-    /// ended, [`Counting::made`] goes on where the call is made.
+    /// and not counted: with the status of the trap recorded for it, where the module's own
+    /// function counts and has called the runtime's; with none, where the counting is inline
+    /// and the runtime's function for it is still to call. Once that path is ended,
+    /// [`Counting::made`] goes on where the call is made.
     pub(super) fn call<M: Target>(
         self,
         module: &mut M,
         b: &mut FunctionBuilder<'_>,
         site: u32,
         tracked: bool,
-        too_deep: impl FnOnce(&mut M, &mut FunctionBuilder<'_>, &[ir::Value]) -> ir::Value,
-    ) -> (Counting, ir::Value) {
+    ) -> (Counting, Option<ir::Value>) {
         let made = b.create_block();
         let refused = b.create_block();
         b.set_cold_block(refused);
-        let at = b.ins().iconst(types::I32, i64::from(site));
-        let tracked = b.ins().iconst(types::I8, i64::from(tracked));
         let (counted, status) = match self.counting {
             Some((count, _)) => {
+                let at = b.ins().iconst(types::I32, i64::from(site));
+                let tracked = b.ins().iconst(types::I8, i64::from(tracked));
                 let f = module.declare_func_in_func(count, b.func);
                 let call = b.ins().call(f, &[at, tracked]);
                 let status = b.inst_results(call)[0];
                 b.ins().brif(status, refused, &[], made, &[]);
-                b.switch_to_block(refused);
-                (None, status)
+                (None, Some(status))
             }
             None => {
                 let counted = self.count(module, b);
                 b.ins().brif(counted.too_deep, refused, &[], made, &[]);
-                b.switch_to_block(refused);
-                (Some(counted), too_deep(module, b, &[at, tracked]))
+                (Some(counted), None)
             }
         };
+        b.switch_to_block(refused);
         let counting = Counting {
             frames: self,
             made,
@@ -278,6 +278,8 @@ struct Counted {
     /// Whether the call is one frame too deep.
     too_deep: ir::Value,
     depth: ir::Value,
+    /// The depth with the call counted.
+    next: ir::Value,
 }
 
 impl Counted {
@@ -301,8 +303,7 @@ impl Counted {
             let to = b.ins().iadd(at, off);
             b.ins().store(flags, site, to, SITES);
         }
-        let next = b.ins().iadd_imm_s(self.depth, 1);
-        b.ins().store(flags, next, at, DEPTH);
+        b.ins().store(flags, self.next, at, DEPTH);
     }
 }
 

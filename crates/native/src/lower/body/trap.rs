@@ -13,8 +13,111 @@ use crate::lower::Site;
 use crate::lower::abi::{Pass, zero};
 use crate::lower::clif;
 
+/// A path out of a function that its code shares: each is a few instructions and a call of
+/// the runtime's, and a function has a check that fails or a call at most of its statements,
+/// so one copy of each, jumped to, keeps the code and the lowering's work small.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ColdPath {
+    /// Throws the exception of this status, [`ABORT`] or [`UNWIND`], from this frame.
+    Throw(u8),
+    /// Records a trap at the site that is the block's parameter with this function of the
+    /// runtime's, then leaves as the status says: unwinding goes on at this cleanup block,
+    /// or in the caller.
+    Trap(RtFn, Option<ir::Block>),
+    /// As `Trap`, for the call too deep at the site that is the block's parameter.
+    TooDeep(Option<ir::Block>),
+}
+
+/// The shared paths out of the function being lowered: each one's block, made the first time
+/// it is jumped to and filled once the body is lowered.
+#[derive(Default)]
+pub(super) struct ColdPaths {
+    blocks: Vec<(ColdPath, ir::Block)>,
+    filled: usize,
+}
+
+impl ColdPaths {
+    /// The block of `path`, to jump to (with the site, for a path that takes one).
+    fn block(
+        &mut self,
+        b: &mut cranelift_frontend::FunctionBuilder<'_>,
+        path: ColdPath,
+    ) -> ir::Block {
+        if let Some(&(_, block)) = self.blocks.iter().find(|(p, _)| *p == path) {
+            return block;
+        }
+        let block = b.create_block();
+        b.set_cold_block(block);
+        if !matches!(path, ColdPath::Throw(_)) {
+            b.append_block_param(block, types::I32);
+        }
+        self.blocks.push((path, block));
+        block
+    }
+
+    /// A path whose block is still to fill.
+    fn unfilled(&mut self) -> Option<(ColdPath, ir::Block)> {
+        let next = self.blocks.get(self.filled).copied()?;
+        self.filled += 1;
+        Some(next)
+    }
+}
+
 impl<M: Target> Lower<'_, '_, '_, M> {
     // ----- sites and traps -------------------------------------------------------------------
+
+    /// Fills the blocks of the shared paths the body's code jumps to ([`ColdPaths`]), once it
+    /// is lowered.
+    pub(super) fn cold_paths(&mut self) -> Result<(), String> {
+        while let Some((path, block)) = self.cold.unfilled() {
+            self.b.switch_to_block(block);
+            match path {
+                ColdPath::Throw(status) => {
+                    let s = self.b.ins().iconst(types::I8, i64::from(status));
+                    let ptr = self.ptr();
+                    let fp = crate::lower::unwind::frame_address::<M>(&mut self.b, ptr);
+                    self.rt_call(RtFn::Throw, &[s, fp]);
+                    // The runtime goes on at a handler, never here.
+                    self.b.ins().trap(ir::TrapCode::unwrap_user(1));
+                }
+                ColdPath::Trap(rt, cleanup) => {
+                    let site = self.b.block_params(block)[0];
+                    let status = self.rt_call(rt, &[site]).expect("a status");
+                    self.left(status, cleanup);
+                }
+                ColdPath::TooDeep(cleanup) => {
+                    let site = self.b.block_params(block)[0];
+                    let tracked = self.b.ins().iconst(types::I8, i64::from(self.tracked));
+                    let status = self
+                        .rt_call(RtFn::TooDeep, &[site, tracked])
+                        .expect("a status");
+                    self.left(status, cleanup);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Ends the block after a status other than 0 or 2: 3 unwinds, at `cleanup` or else on in
+    /// the caller; anything else (a trap) ends the run.
+    fn left(&mut self, status: ir::Value, cleanup: Option<ir::Block>) {
+        let unwind = match cleanup {
+            Some(block) => block,
+            None => self.cold.block(&mut self.b, ColdPath::Throw(UNWIND)),
+        };
+        let abort = self.cold.block(&mut self.b, ColdPath::Throw(ABORT));
+        let is = self.b.ins().icmp_imm_s(IntCC::Equal, status, 3);
+        self.b.ins().brif(is, unwind, &[], abort, &[]);
+    }
+
+    /// Ends the block at a call one frame too deep, at site `site`: the runtime records the
+    /// trap, and the frame is left as its status says.
+    pub(super) fn too_deep(&mut self, site: u32) {
+        let cleanup = self.cleanup();
+        let block = self.cold.block(&mut self.b, ColdPath::TooDeep(cleanup));
+        let site = self.b.ins().iconst(types::I32, i64::from(site));
+        self.b.ins().jump(block, &[ir::BlockArg::Value(site)]);
+    }
 
     /// A new site, and its number as a constant.
     pub(super) fn site(&mut self, s: Site) -> ir::Value {
@@ -42,8 +145,10 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         } else {
             RtFn::Trap
         };
-        let status = self.rt_call(rt, &[site]).expect("a status");
-        self.not_returned(status)
+        let cleanup = self.cleanup();
+        let block = self.cold.block(&mut self.b, ColdPath::Trap(rt, cleanup));
+        self.b.ins().jump(block, &[ir::BlockArg::Value(site)]);
+        Ok(())
     }
 
     /// Goes on after `status` if it is 0; otherwise passes it on, as [`Lower::not_returned`].
@@ -60,14 +165,9 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     /// After a status other than 0 or 2: 3 unwinds from here, anything else (a trap) ends the
     /// frame, as [`Lower::give_up`] says.
     pub(super) fn not_returned(&mut self, status: ir::Value) -> Result<(), String> {
-        let unwind = self.b.create_block();
-        let trapped = self.b.create_block();
-        let is = self.b.ins().icmp_imm_s(IntCC::Equal, status, 3);
-        self.b.ins().brif(is, unwind, &[], trapped, &[]);
-        self.b.switch_to_block(trapped);
-        self.give_up(ABORT)?;
-        self.b.switch_to_block(unwind);
-        self.unwind()
+        let cleanup = self.cleanup();
+        self.left(status, cleanup);
+        Ok(())
     }
 
     /// Unwinds from the point being lowered: its cleanup code, which ends by unwinding on in
@@ -106,12 +206,8 @@ impl<M: Target> Lower<'_, '_, '_, M> {
     /// run, which runs no cleanup; or [`UNWIND`], unwinding on in the caller. (The runtime's
     /// `throw`: natively it walks the frames; WASM's translation throws WASM's exception.)
     pub(super) fn give_up(&mut self, status: u8) -> Result<(), String> {
-        let s = self.b.ins().iconst(types::I8, i64::from(status));
-        let ptr = self.ptr();
-        let fp = crate::lower::unwind::frame_address::<M>(&mut self.b, ptr);
-        self.rt_call(RtFn::Throw, &[s, fp]);
-        // The runtime goes on at a handler, never here.
-        self.b.ins().trap(ir::TrapCode::unwrap_user(1));
+        let block = self.cold.block(&mut self.b, ColdPath::Throw(status));
+        self.b.ins().jump(block, &[]);
         Ok(())
     }
 
