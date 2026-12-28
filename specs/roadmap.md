@@ -423,13 +423,22 @@ and gets a test. Run when asked, not on every CI run.
 
 **P125. Attributes a derive reads, what is left** (`crates/sema`, `mods/serde`; M;
 [`comptime.md`: Static reflection](comptime.md#static-reflection)). A derive function names the
-attributes its template reads on fields and variants, with literal values
-(`comptime.derive.reads.1`); `serde` has `rename` and `omit_none`. Left:
-- Attributes on the type itself (a `rename_all`, a tag for an enum with fields).
-- A key's type declared, and values other than literals (a path to a function, as a
-  `with = f` would need).
-- `serde`: an `omit_empty` for empty text and collections, `skip`, and a default by a function.
-- Attributes on a function's parameters, for a wrapper to read.
+attributes its template reads on a type, its fields and its variants, each key with the type
+of its value, a function's path among them (`comptime.derive.reads.1` to `.3`); a wrapper
+reads its function's parameters' (`attr.around.info.2`); `serde` has `rename`, `rename_all`,
+`tag`, `omit_none`, `omit_empty`, `skip`, `default = f` and `serialize_with`. Left:
+- A `fn` key's signature declared, so a function of the wrong one is refused at the attribute
+  and not in the template (E0201 at the template's call today); an error in a template's
+  instance does not name the type it was made for.
+- A key declared for a type, a field or a variant only (`serde` refuses a misplaced `tag`
+  itself); an associated function, a path with type arguments, a const or a type as a value.
+- `serde`: a variant with positional fields under a `tag`, an enum written beside its tag or
+  with none, `rename_all` for a variant's fields, maps and floats.
+- A wrapper shows all of its arguments or none: one that reads `#[secret]` cannot leave that
+  argument out of `Args`' `Debug`.
+- No conformance marker takes an I-code, so I0001 for an attribute nothing reads (on a
+  parameter of a function not wrapped, on a type without keys) is tested in `crates/sema`
+  only, and the second not at all.
 
 **P126. Property tests** (`crates/sema`, `crates/moddil`, a mod `prop`; L;
 [`correctness.md`: Property-based testing](correctness.md#property-based-testing-with-contracts-as-free-oracles)).
