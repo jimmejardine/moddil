@@ -223,7 +223,7 @@ impl<'a> Machine<'a> {
             }
             _ => Ty::Error,
         };
-        let Value::Ref(ptr, _) = self.stack.alloc(v) else {
+        let Value::Ref(ptr, _) = self.stack.alloc(v, None) else {
             unreachable!("the heap gives a pointer")
         };
         (name, Suppressed { ptr, ty })
@@ -783,6 +783,22 @@ impl<'a> Machine<'a> {
                     let calls = self.dispatch.drop_glue(v, &t, true);
                     self.stack.store(dest, Value::Unit);
                     self.stack.start_drops(calls, target);
+                    return None;
+                }
+                // Memory an installed allocator gave, freed: it goes back to that allocator
+                // (`alloc.keep.1`), then the call returns.
+                if which == Intrinsic::Ffi(moddil_mir::FfiOp::FreeRaw)
+                    && let Value::Ref(p, _) = &values[0]
+                    && self.stack.heap_owner(p).is_some()
+                {
+                    let (_, owner) = self.stack.free(p);
+                    let rec = owner.expect("its allocator's record");
+                    let items = self.dispatch.items();
+                    let free = (moddil_mir::Helper::FreeBy.func(items))
+                        .expect("the prelude's `__free_by`");
+                    self.stack.store(dest, Value::Unit);
+                    self.stack
+                        .start_drops(vec![(free, Vec::new(), *rec)], target);
                     return None;
                 }
                 match self

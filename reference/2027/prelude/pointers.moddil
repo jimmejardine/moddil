@@ -400,11 +400,12 @@ fn __rc_make_in<T>(x: T, spare: &mut RcSpare<T>) -> Rc<T> {
 }
 
 // `__rc_make_in`, in a program that installs an allocator: the allocation is used only if it
-// is the default allocator's and that is the one in scope (`alloc.make.1`).
+// came from the allocator in scope (`alloc.make.1`), the default one where none is installed.
 fn __rc_make_in_checked<T>(x: T, spare: &mut RcSpare<T>) -> Rc<T> {
-    let fits = core::ptr::is_null(spare.p) || match __range_owner(core::ptr::cast_mut_to(spare.p)) {
-        Some(_) => false,
-        None    => __alloc_top().is_none(),
+    let fits = core::ptr::is_null(spare.p) || match (__range_owner(core::ptr::cast_mut_to(spare.p)), __alloc_top()) {
+        (None, None)       => true,
+        (Some(a), Some(b)) => core::ptr::addr_eq(a, b),
+        _                  => false,
     };
     if !fits {
         __rc_spare_free(spare);

@@ -102,21 +102,25 @@ impl Natives<'_> {
             FfiOp::IntoRaw => Ok(match &args[0] {
                 Value::Adt { adt, fields, .. } if *adt == self.prelude_adt(Lang::Box) => {
                     match &fields[..] {
-                        [Value::Buf(_, xs)] if xs.len() == 1 => stack.alloc(xs[0].clone()),
+                        [Value::Buf(cap, xs)] if xs.len() == 1 => {
+                            stack.alloc(xs[0].clone(), cap.owner.clone())
+                        }
                         other => unreachable!("a box's buffer: {other:?}"),
                     }
                 }
                 other => unreachable!("a box: {other:?}"),
             }),
             FfiOp::FromRaw => {
-                let v = stack.free(&pointer(&args[0]));
+                let (v, owner) = stack.free(&pointer(&args[0]));
+                let cap = crate::value::Cap { n: 1, owner };
                 Ok(Value::Adt {
                     adt: self.prelude_adt(Lang::Box),
                     variant: 0,
-                    fields: vec![Value::Buf(crate::value::Cap::new(1), vec![v])],
+                    fields: vec![Value::Buf(cap, vec![v])],
                 })
             }
-            // Its memory freed, the value there dropped or moved out already.
+            // Its memory freed, the value there dropped or moved out already: the machine
+            // gives an installed allocator's back to it.
             FfiOp::FreeRaw => {
                 stack.free(&pointer(&args[0]));
                 Ok(Value::Unit)
@@ -178,7 +182,7 @@ impl Natives<'_> {
                                 Err(_) => Err(TrapClass::Unimplemented),
                             }
                         } else {
-                            match stack.alloc(Value::Array(xs)) {
+                            match stack.alloc(Value::Array(xs), None) {
                                 Value::Ref(p, _) => Ok(Value::Ref(p, false)),
                                 other => unreachable!("a heap pointer: {other:?}"),
                             }

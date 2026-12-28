@@ -11,8 +11,8 @@
 //! - the `Rc::try_unwrap` is `__rc_unwrap_keep`, which leaves the allocation there instead of
 //!   freeing it, if the spare holds none;
 //! - the `to_rc()` is `__rc_make_in`, which makes the `Rc` in the spare's allocation if it
-//!   holds one (`__rc_make_in_checked` in a program that installs an allocator: only an
-//!   allocation of the default allocator is used, and only where that one is in scope);
+//!   holds one (`__rc_make_in_checked` in a program that installs an allocator: the
+//!   allocation is used only where the allocator it came from is the one in scope);
 //! - wherever the body is left (it returns, fails, or unwinding goes on in its caller) the
 //!   spare's allocation, if it still holds one, is freed (`__rc_spare_free`).
 //!

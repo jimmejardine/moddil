@@ -38,8 +38,8 @@ first to the second, with one allocation kept at a time for each type: one taken
 is kept is freed as it would be, and one kept and not used is freed where the function is left,
 however that is. An allocation a `Weak` still holds is not kept, nor one the parallel runtime
 leaves to the task its counts are biased to; and in a program that installs an allocator
-([The allocator in scope](alloc.md)) only one of the default allocator's is used, and only where
-no other is in scope (**alloc.make.1**). What the program sees is the same, but for where the
+([The allocator in scope](alloc.md)) one is used only where the allocator it came from is the one
+in scope (**alloc.make.1**, **alloc.keep.1**), and is freed otherwise. What the program sees is the same, but for where the
 value is (`core::ptr::addr_eq`).
 
 **rc.drop.1** Dropping an `Rc` takes one from the count. The last owner drops the value; the

@@ -109,6 +109,10 @@ pub(crate) struct Stack<'a> {
     /// The values `core::ffi::into_raw` keeps alive behind a raw pointer (`ffi.core.1`), which a
     /// [`Pointer`] with [`HEAP`] for its frame points into, until `from_raw` takes them back.
     heap: std::collections::HashMap<u32, Value>,
+    /// For each of those whose memory an installed allocator gave: the allocator's record of
+    /// it, as its `Box`'s buffer held it ([`crate::value::Cap`]), for when it is freed
+    /// (`alloc.keep.1`).
+    heap_owners: std::collections::HashMap<u32, Box<Value>>,
     next_heap: u32,
     /// Where each text is, so a position's text is told from other text (`text.pos.1`).
     pub(crate) texts: crate::texts::Texts<Pointer>,
@@ -133,17 +137,22 @@ impl<'a> Stack<'a> {
             cmem: CMem::default(),
             statics: std::collections::HashMap::new(),
             heap: std::collections::HashMap::new(),
+            heap_owners: std::collections::HashMap::new(),
             next_heap: 0,
             texts: crate::texts::Texts::default(),
             blocks: std::collections::HashMap::new(),
         }
     }
 
-    /// Keeps `v` on the heap: a raw pointer to it (`ffi.core.1`).
-    pub(crate) fn alloc(&mut self, v: Value) -> Value {
+    /// Keeps `v` on the heap: a raw pointer to it (`ffi.core.1`). `owner` is its allocator's
+    /// record of its memory, if an installed one gave it.
+    pub(crate) fn alloc(&mut self, v: Value, owner: Option<Box<Value>>) -> Value {
         let slot = self.next_heap;
         self.next_heap += 1;
         self.heap.insert(slot, v);
+        if let Some(owner) = owner {
+            self.heap_owners.insert(slot, owner);
+        }
         Value::Ref(
             Pointer {
                 task: 0,
@@ -156,15 +165,27 @@ impl<'a> Stack<'a> {
         )
     }
 
-    /// The value at the heap pointer `p`, taken off the heap.
-    pub(crate) fn free(&mut self, p: &Pointer) -> Value {
+    /// The value at the heap pointer `p`, taken off the heap, and its allocator's record of
+    /// its memory, if an installed one gave it.
+    pub(crate) fn free(&mut self, p: &Pointer) -> (Value, Option<Box<Value>>) {
         assert!(
             p.frame == HEAP && p.path.is_empty(),
             "`from_raw` of a pointer `into_raw` did not give"
         );
-        self.heap
+        let v = self
+            .heap
             .remove(&p.local)
-            .expect("`from_raw` of a pointer already given back")
+            .expect("`from_raw` of a pointer already given back");
+        (v, self.heap_owners.remove(&p.local))
+    }
+
+    /// The record of the allocator that gave the memory of the heap value `p` points into, if
+    /// an installed one did.
+    pub(crate) fn heap_owner(&self, p: &Pointer) -> Option<&Value> {
+        if p.frame != HEAP {
+            return None;
+        }
+        self.heap_owners.get(&p.local).map(|o| &**o)
     }
 
     /// The running task's frames.

@@ -42,10 +42,6 @@ Python teams and backend teams come before the browser
     `own(rc)` helper) share no allocation, so the collections write the two out in each
     function. It needs inlining on MIR, or a spare passed to the callee.
   - The value changed where it is: it is moved out of the allocation and back.
-  - In a program that installs an allocator, an allocation of that allocator kept where it is
-    the one in scope: only the default allocator's is kept. The interpreter does not record
-    which allocator a `Box`'s memory came from once it is a raw pointer (`into_raw`), nor
-    tell the allocator when such memory is freed (`free_raw`).
 
 **P21. GPU kernels** (`crates/gpu`, `mods/gpu`, `core::gpu`; L)
 - Closures kept in values, `dyn` and text in a kernel; a slice of the CPU's memory (a `Vec`

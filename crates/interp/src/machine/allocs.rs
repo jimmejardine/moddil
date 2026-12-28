@@ -47,9 +47,19 @@ impl Machine<'_> {
                 self.natives.option_of(top)
             }
             // The interpreter keeps each buffer's allocator in its value, so it needs no table
-            // of the ranges allocators own (`alloc.claim.1`): an address is in none.
+            // of the ranges allocators own (`alloc.claim.1`): an address is in none, but
+            // that of a value `into_raw` keeps, whose allocator is kept with it.
             AllocOp::RangeAdd | AllocOp::RangeRemove | AllocOp::RangeOwn => Value::Unit,
-            AllocOp::RangeOwner => self.natives.option_of(None),
+            AllocOp::RangeOwner => {
+                let owner = match &values[0] {
+                    Value::Ref(p, _) => match self.stack.heap_owner(p) {
+                        Some(Value::Tuple(r)) => Some(r[0].clone()),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                self.natives.option_of(owner)
+            }
             // The loggers in scope (`obs.log.2`).
             AllocOp::LoggerPush => {
                 self.loggers.entry(me).or_default().push(values[0].clone());

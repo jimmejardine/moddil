@@ -124,7 +124,7 @@ impl Natives<'_> {
                     .iter()
                     .map(|b| Value::Num(Num::U8, u128::from(*b)))
                     .collect();
-                match stack.alloc(Value::Array(bytes)) {
+                match stack.alloc(Value::Array(bytes), None) {
                     Value::Ref(p, _) => Value::Ref(p, false),
                     other => unreachable!("a heap pointer: {other:?}"),
                 }

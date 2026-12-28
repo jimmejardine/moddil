@@ -162,8 +162,8 @@ one for each such type):
   the allocation, and it is not queued to its owner's task);
 - the `to_rc()` becomes `__rc_make_in`, which makes the `Rc` in the spare's allocation if it
   holds one, or `__rc_make_in_checked` in a program that installs an allocator
-  (`moddil_sema::installs_alloc`), which uses only an allocation of the default allocator, and
-  only where that one is in scope (`alloc.make.1`);
+  (`moddil_sema::installs_alloc`), which uses the allocation only where the allocator it came
+  from is the one in scope (`alloc.make.1`), and frees it otherwise;
 - before each `return`, `fail` and `resume` a call of `__rc_spare_free` frees what the spare
   still holds. The call before the `resume` has a scope node of its own, whose cleanup is the
   `resume` alone.

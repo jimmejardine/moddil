@@ -156,7 +156,7 @@ pub(crate) fn thaw(stack: &mut Stack<'_>, fv: &FrozenValue) -> Value {
     let slots: Vec<Pointer> = fv
         .pointees
         .iter()
-        .map(|_| match stack.alloc(Value::Unit) {
+        .map(|_| match stack.alloc(Value::Unit, None) {
             Value::Ref(p, _) => p,
             other => unreachable!("a heap pointer: {other:?}"),
         })
