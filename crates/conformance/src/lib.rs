@@ -8,7 +8,7 @@
 //! |---|---|
 //! | `// covers: expr.arith.overflow.1, …` | The reference paragraphs the test covers |
 //! | `// => 3` | The expression statement or final expression it follows evaluates to `3` (in a `test` item) |
-//! | `//~ E0201` | A diagnostic with this code starting on this line (several codes may follow); warnings have `W` codes |
+//! | `//~ E0201` | A diagnostic with this code starting on this line (several codes may follow); warnings have `W` codes, and what the reference says is not supported yet `I0001` |
 //! | `//~ trap` | A trap on this line |
 //! | `//~ error` | An error leaves a test on this line, failing it |
 //! | `//~ trace "note"` | A step of that error's trace is on this line, with this note (or none: `//~ trace`) |
@@ -667,7 +667,7 @@ fn marks(rest: &str, line: &Line, e: &mut Expectations) -> Result<(), String> {
             e.diagnostics.insert((line.clone(), w.to_string()));
         } else {
             return Err(format!(
-                "line {}: `{w}` is not `trap`, `error` or a code like E0201 or W0201",
+                "line {}: `{w}` is not `trap`, `error` or a code like E0201, W0201 or I0001",
                 line.1
             ));
         }
@@ -675,9 +675,11 @@ fn marks(rest: &str, line: &Line, e: &mut Expectations) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether `w` is a diagnostic's code: an error's (`E`), a warning's (`W`), or that of what is
+/// not supported yet where the reference says so (`I`).
 fn is_code(w: &str) -> bool {
     w.len() == 5
-        && (w.starts_with('E') || w.starts_with('W'))
+        && (w.starts_with('E') || w.starts_with('W') || w.starts_with('I'))
         && w[1..].chars().all(|c| c.is_ascii_digit())
 }
 
@@ -1235,6 +1237,13 @@ mod tests {
         assert_eq!(e.diagnostics.len(), 2);
         assert!(e.traps.contains(&(String::new(), 7)));
         assert!(expectations("//~ E99\n").is_err());
+        // A code of what is not supported yet is marked as an error's is.
+        let e = expectations("fn f(#[secret] x: int) {} //~ I0001\n").expect("valid");
+        assert!(
+            e.diagnostics
+                .contains(&((String::new(), 1), "I0001".to_string()))
+        );
+        assert!(expectations("//~ X0001\n").is_err());
         assert!(expectations("// =>\n").is_err());
     }
 

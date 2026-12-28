@@ -1,0 +1,27 @@
+// covers: attr.around.info.2
+
+fn passed<A, R>(f: &FnInfo, args: A, inner: impl FnOnce(A) -> R) -> R {
+    let _ = f;
+    inner(args)
+}
+
+// An attribute on a parameter of a function that is not wrapped is one nothing reads.
+fn login(user: &str, #[secret] password: &str) -> int {  //~ I0001
+    user.len() + password.len()
+}
+
+struct Vault {
+    opened: int,
+}
+
+impl Vault {
+    fn open(&self, #[secret] key: int) -> int {  //~ I0001
+        self.opened + key
+    }
+}
+
+// One on a parameter of a wrapped function is its wrapper's to read.
+#[around(passed)]
+fn greet(#[secret] user: &str) -> int {
+    user.len()
+}

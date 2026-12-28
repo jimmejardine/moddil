@@ -1,0 +1,35 @@
+// covers: comptime.derive.reads.2
+
+#[derive_by(label)]
+trait Label {
+    fn label(&self) -> String;
+}
+
+#[reads(tag(title: str))]
+const fn label(t: type) -> Impl<Label> {
+    impl Label for t {
+        fn label(&self) -> String {
+            t.attr_or("title", t.name).to_string()
+        }
+    }
+}
+
+// An attribute on a type that is written without keys is not one a derive reads: nothing
+// does.
+#[derive(Label)]
+#[tag]  //~ I0001
+struct Reading {
+    count: int,
+}
+
+#[derive(Label)]
+#[other]  //~ I0001
+struct Other {
+    count: int,
+}
+
+#[derive(Label)]
+#[tag(title = "kept")]
+struct Kept {
+    count: int,
+}
