@@ -174,8 +174,9 @@ struct Order {
     `#[reads(serde(rename, omit_none))]`, and its template asks for them (`f.attr_or("rename",
     f.name)`, `t.attr("rename_all")`). A key may declare the type of its value (`rename: str`),
     and one declared `fn` takes a function's path, which the template calls
-    (`f.attr("default")()`). *Status:* literals and free functions; a `fn` key's signature is
-    not declared, so a function of the wrong one is an error in the template.
+    (`f.attr("default")()`); with its signature declared (`default: fn() -> Self`, `Self` the
+    field's type), a function of another is an error where the attribute is written.
+    *Status:* literals and free functions.
   - Instantiation: names resolve where the template is written, `t` and `Self` are the struct,
     and the result is checked like hand-written code.
   - In the template, `inline for f in fields(t) { … }` unrolls over the struct's fields, and

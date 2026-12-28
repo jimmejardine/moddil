@@ -158,7 +158,8 @@ impl Collector<'_> {
             ));
         }
         // The attributes it reads on a type's fields and variants (`comptime.derive.reads.1`).
-        let _ = super::attrs::reads_of(node, &mut ds);
+        let module = self.module;
+        let _ = super::attrs::reads_of(node, &mut |text| self.fn_shape(module, text), &mut ds);
         let origin = self.reporter.origin(src, node.text_range());
         self.reporter.report(src, origin, ds);
         let mut sig = FnSig::free(name, src, self.module, super::vis_of(node));

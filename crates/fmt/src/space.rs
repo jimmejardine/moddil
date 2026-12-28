@@ -68,6 +68,13 @@ pub(crate) fn between(prev: &SyntaxToken, cur: &SyntaxToken, ws: bool) -> bool {
     {
         return ws;
     }
+    // And whether `<` and `>` there are a type's (`#[reads(a(k: fn() -> Vec<Self>))]`) or a
+    // comparison's.
+    if matches!(pp.kind(), K::ATTR_INPUT | K::TOKEN_TREE)
+        && (matches!(p, K::LT | K::GT) || matches!(c, K::LT | K::GT))
+    {
+        return ws;
+    }
     // Generic parameters and arguments: `Vec<T>`, `f::<T>()`, `<T as Tr>::X`.
     let angled = |n: &SyntaxNode| {
         matches!(

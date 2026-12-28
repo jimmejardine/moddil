@@ -393,9 +393,11 @@ type's module, and names a function that module can name, a private one of its o
 that names nothing, something that is no function, or an associated function (`String::new`),
 is an error (E1013). The template's `attr("k")` is that function
 (**comptime.template.field.4**), generic or not, and the call is checked with the impl: a
-function that does not take what the template gives it, or give what the template uses it as,
-is an error in the template, as any other the impl has (**comptime.template.1**). A key whose
-value is refused is read as not written.
+function of a key declared `fn` and no more that does not take what the template gives it, or
+give what the template uses it as, is an error in the template, as any other the impl has
+(**comptime.template.1**); a key that declares its function's signature has it refused where
+the attribute is written (**comptime.derive.reads.4**). A key whose value is refused is read as
+not written.
 
 ```rust
 #[reads(serde(rename: str, omit_none: (), default: fn))]
@@ -407,6 +409,38 @@ fn standard_port() -> int { 8080 }
 struct Server {
     host: String,
     #[serde(default = standard_port)]
+    port: int,
+}
+```
+
+**comptime.derive.reads.4** A `fn` key may declare the signature of the function it takes,
+written as a function's is without its name and its parameters' names:
+`key: fn(P₁, …, Pₙ) -> R`, without `-> R` for one that gives `()`, and with `with fail(E)` after
+it for one that fails with `E` ([Errors](errors.md)). Its types mean what they mean where the
+derive function is written, in its module, and `Self` in them is the type of what the key is
+written on: the field's type on a field, and the type itself on a type or a variant. A
+signature written another way, with another effect, or with a type that module does not name,
+is E1006. The function a key so declared names has that signature: those parameters' types,
+that result, failing with that error or not at all, and with no other effect
+([Effects](effects.md)). A generic function has it if its type parameters can be types that make
+it so (`fn empty<T>() -> Vec<T>` for `fn() -> Self` on a field of type `Vec<int>`); its bounds
+are checked with the impl, where the template calls it. Another function is an error where the
+attribute is written (E1013), and its key is read as not written, so the template reports
+nothing after it. Where several derives of a type declare a key, the function has the signature
+each declares.
+
+```rust
+#[reads(serde(default: fn() -> Self, serialize_with: fn(&Self, &mut Encoder),
+              deserialize_with: fn(Decoder) -> Self with fail(DecodeError)))]
+pub const fn deserialize(t: type) -> Impl<Deserialize> { … }
+
+fn standard_host() -> String { "localhost".to_string() }
+
+#[derive(Deserialize)]
+struct Server {
+    #[serde(default = standard_host)]
+    host: String,
+    #[serde(default = standard_host)]  // E1013: `fn() -> int` is declared, for this field
     port: int,
 }
 ```

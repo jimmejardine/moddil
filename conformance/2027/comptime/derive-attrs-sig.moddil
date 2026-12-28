@@ -1,0 +1,137 @@
+// covers: comptime.derive.reads.4, comptime.derive.reads.3, attr.reads.1
+
+struct Bad {
+    why: String,
+}
+
+#[derive_by(fallback)]
+trait Fallback {
+    fn fallback() -> Self;
+    fn weight(&self) -> int;
+    fn read(text: &str) -> Self with fail(Bad);
+    fn whole() -> Self;
+}
+
+// Each function's signature is declared: `Self` is the type of the field the key is written
+// on, and on a type the type itself.
+#[reads(make(by: fn() -> Self, with: fn(&Self, int) -> int, from: fn(&str) -> Self with fail(Bad), each: fn(&Option<Self>) -> int, plain: fn))]
+const fn fallback(t: type) -> Impl<Fallback> {
+    impl Fallback for t {
+        fn fallback() -> Self {
+            t { inline for f in fields(t) { [f]: if const f.has_attr("by") { f.attr("by")() } else { Default::default() }, } }
+        }
+
+        fn weight(&self) -> int {
+            let mut total = 0;
+            inline for f in fields(t) {
+                if const f.has_attr("with") {
+                    total += f.attr("with")(&self.[f], 10);
+                }
+                if const f.has_attr("each") {
+                    total += f.attr("each")(&None);
+                }
+                if const f.has_attr("plain") {
+                    total += f.attr("plain")();
+                }
+            }
+            total
+        }
+
+        fn read(text: &str) -> Self with fail(Bad) {
+            t { inline for f in fields(t) { [f]: if const f.has_attr("from") { f.attr("from")(text)? } else { Default::default() }, } }
+        }
+
+        fn whole() -> Self {
+            if const t.has_attr("by") { t.attr("by")() } else { Self::fallback() }
+        }
+    }
+}
+
+fn seven() -> int {
+    7
+}
+
+fn anon() -> String {
+    "anon".to_string()
+}
+
+fn scaled(n: &int, by: int) -> int {
+    *n * by
+}
+
+fn number(text: &str) -> int with fail(Bad) {
+    if text == "one" { 1 } else { fail(Bad { why: text.to_string() }) }
+}
+
+// A generic function fits where its type parameters can be what makes it so.
+fn empty<T>() -> Vec<T> {
+    Vec::new()
+}
+
+fn sized<T>(of: &T, by: int) -> int {
+    let _ = of;
+    by
+}
+
+fn absent(of: &Option<int>) -> int {
+    if of.is_none() { 1 } else { 0 }
+}
+
+fn standard() -> Reading {
+    Reading { count: 1, who: "standard".to_string(), marks: Vec::new() }
+}
+
+#[derive(Fallback)]
+#[make(by = standard)]
+struct Reading {
+    #[make(by = seven, with = scaled, from = number, each = absent, plain = seven)]
+    count: int,
+    #[make(by = anon, with = sized)]
+    who: String,
+    #[make(by = empty)]
+    marks: Vec<int>,
+}
+
+// A generic type's field is of a type with its parameter, and the function is one for it.
+fn unread<T>(text: &str) -> Vec<T> with fail(Bad) {
+    if text == "none" { Vec::new() } else { fail(Bad { why: text.to_string() }) }
+}
+
+#[derive(Fallback)]
+struct Held<T> {
+    #[make(by = empty, with = sized, from = unread)]
+    rest: Vec<T>,
+}
+
+test "a function of the signature its key declares is called by the template" {
+    let r = Reading::fallback();
+    r.count  // => 7
+    ;
+    r.who  // => "anon"
+    ;
+    r.marks.len()  // => 0
+    ;
+    // 7 * 10, 1, 7, and 10
+    r.weight()  // => 88
+}
+
+test "a function that fails, as its key declares" {
+    try { Reading::read("one")?.count } catch {
+        Bad(b) => b.why.len(),
+    }  // => 1
+    ;
+    try { Reading::read("three")?.count } catch {
+        Bad(b) => b.why.len(),
+    }  // => 5
+}
+
+test "on a type, `Self` is the type" {
+    Reading::whole().who  // => "standard"
+}
+
+test "for a generic type" {
+    let h: Held<Reading> = Held::fallback();
+    h.rest.len()  // => 0
+    ;
+    h.weight()  // => 10
+}

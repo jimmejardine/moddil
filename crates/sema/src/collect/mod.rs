@@ -895,7 +895,7 @@ impl Collector<'_> {
             self.impl_item(*src, node);
         }
         // The attributes on fields and variants are ones their types' derives read.
-        self.check_attr_uses(from.adts, &nodes.adts);
+        let attr_fns = self.check_attr_uses(from.adts, &nodes.adts);
         // A const holding a tagged literal with fields names the struct its `read` gives
         // (`DATE::Fields`, `comptime.tag.fields.3`): known before a signature names it.
         for (k, (src, module, node)) in nodes.fns.iter().enumerate() {
@@ -927,6 +927,8 @@ impl Collector<'_> {
                 self.tree.fns[first_free + k] = sig;
             }
         }
+        // The functions the attributes name, now that their signatures are known.
+        self.check_attr_fns(attr_fns);
         self.defaults(sources, from.fns);
         self.number_opaques(from.fns);
         for (file, module, node, doc) in &nodes.tests {

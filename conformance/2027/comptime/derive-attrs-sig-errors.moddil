@@ -1,0 +1,128 @@
+// covers: comptime.derive.reads.4, attr.reads.1
+
+struct Bad {
+    why: String,
+}
+
+#[derive_by(fallback)]
+trait Fallback {
+    fn fallback() -> Self;
+}
+
+#[reads(make(by: fn() -> Self, with: fn(&Self, int) -> int, from: fn(&str) -> Self with fail(Bad)))]
+const fn fallback(t: type) -> Impl<Fallback> {
+    impl Fallback for t {
+        fn fallback() -> Self {
+            t { inline for f in fields(t) { [f]: if const f.has_attr("by") { f.attr("by")() } else { Default::default() }, } }
+        }
+    }
+}
+
+fn seven() -> int {
+    7
+}
+
+fn scaled(n: &int, by: int) -> int {
+    *n * by
+}
+
+fn number(text: &str) -> int with fail(Bad) {
+    let _ = text;
+    fail(Bad { why: String::new() })
+}
+
+fn surely(text: &str) -> int {
+    text.len()
+}
+
+trait Time {
+    fn now(&self) -> int;
+}
+
+fn timed() -> int with Time {
+    0
+}
+
+fn empty<T>() -> Vec<T> {
+    Vec::new()
+}
+
+// A function of another signature than its key declares is refused where the attribute is
+// written, and the key is read as not written: the template reports nothing after it.
+#[derive(Fallback)]
+struct Missigned {
+    // Another result: `Self` is the field's type.
+    #[make(by = seven)]  //~ E1013
+    a: String,
+    // Parameters where none are declared, and none where some are.
+    #[make(by = scaled)]  //~ E1013
+    b: int,
+    #[make(with = seven)]  //~ E1013
+    c: int,
+    // A parameter of another type.
+    #[make(with = scaled)]  //~ E1013
+    d: String,
+    // One that fails where none is declared to, and one that does not where it is.
+    #[make(by = number)]  //~ E1013
+    e: int,
+    #[make(from = surely)]  //~ E1013
+    f: int,
+    // One with an effect.
+    #[make(by = timed)]  //~ E1013
+    g: int,
+    // A generic function that no type argument makes fit.
+    #[make(by = empty)]  //~ E1013
+    h: int,
+    #[make(by = seven, with = scaled, from = number)]
+    i: int,
+}
+
+// On a type, `Self` is the type.
+#[derive(Fallback)]
+#[make(by = seven)]  //~ E1013
+struct Whole {
+    a: int,
+}
+
+// A signature is of types the derive function's module names, written as a function's is.
+#[derive_by(unread)]
+trait Unreadable {
+    fn unreadable(&self) -> int;
+}
+
+#[reads(rule(max: fn(Nothing) -> int))]  //~ E1006
+const fn unread(t: type) -> Impl<Unreadable> {
+    impl Unreadable for t {
+        fn unreadable(&self) -> int {
+            0
+        }
+    }
+}
+
+#[derive_by(effectful)]
+trait Effectful {
+    fn effectful(&self) -> int;
+}
+
+#[reads(rule(max: fn() -> int with Time))]  //~ E1006
+const fn effectful(t: type) -> Impl<Effectful> {
+    impl Effectful for t {
+        fn effectful(&self) -> int {
+            0
+        }
+    }
+}
+
+#[derive_by(unfinished)]
+trait Unfinished {
+    fn unfinished(&self) -> int;
+}
+
+#[reads(rule(max: fn(int) ->))]  //~ E1006
+const fn unfinished(t: type) -> Impl<Unfinished> {
+    impl Unfinished for t {
+        fn unfinished(&self) -> int {
+            0
+        }
+    }
+}

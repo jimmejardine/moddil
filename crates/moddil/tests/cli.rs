@@ -1386,7 +1386,8 @@ fn serde_refuses_attributes_it_cannot_apply() {
         "[E1013] Error: the variant `One` of `Untagged`: a variant with fields is written under",
         "[E1013] Error: the field `a` of `Fields`: `#[serde(omit_none)]` is for an `Option`",
         // A `default` function that does not give the field's type.
-        "[E0201] Error: expected `String`, found `int`",
+        "[E1013] Error: the value of `default` is a function `fn() -> String`: `standard_port` \
+         is `fn() -> int`",
     ] {
         assert!(stderr.contains(said), "no {said:?} in:\n{stderr}");
     }

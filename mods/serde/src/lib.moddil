@@ -30,7 +30,7 @@ pub trait Serialize {
 /// - `skip` on a field leaves it out always;
 /// - `serialize_with = f` on a field writes its value by `fn f(value: &T, out: &mut Encoder)`,
 ///   for `T` the field's type, which then needs no `Serialize`.
-#[reads(serde(rename: str, rename_all: str, tag: str, omit_none: (), omit_empty: (), skip: (), default: fn, serialize_with: fn, deserialize_with: fn))]
+#[reads(serde(rename: str, rename_all: str, tag: str, omit_none: (), omit_empty: (), skip: (), default: fn() -> Self, serialize_with: fn(&Self, &mut Encoder), deserialize_with: fn(Decoder) -> Self with fail(DecodeError)))]
 pub const fn serialize(t: type) -> Impl<Serialize> {
     impl Serialize for t {
         fn serialize(&self, out: &mut Encoder) {
@@ -144,7 +144,7 @@ pub trait Deserialize {
 /// - `deserialize_with = f` on a field reads its member by
 ///   `fn f(d: Decoder) -> T with fail(DecodeError)`, for `T` the field's type, which then needs
 ///   no `Deserialize`.
-#[reads(serde(rename: str, rename_all: str, tag: str, omit_none: (), omit_empty: (), skip: (), default: fn, serialize_with: fn, deserialize_with: fn))]
+#[reads(serde(rename: str, rename_all: str, tag: str, omit_none: (), omit_empty: (), skip: (), default: fn() -> Self, serialize_with: fn(&Self, &mut Encoder), deserialize_with: fn(Decoder) -> Self with fail(DecodeError)))]
 pub const fn deserialize(t: type) -> Impl<Deserialize> {
     impl Deserialize for t {
         fn deserialize(d: Decoder) -> Self with fail(DecodeError) {

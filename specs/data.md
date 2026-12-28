@@ -58,8 +58,9 @@ struct Order {
   the type's `rename_all = "camelCase"`; `tag = "type"` for an enum whose variants have fields,
   an object whose tag names the variant; `omit_none`, `omit_empty` and `skip` for a member left
   out; `default = f` for one a value lacks; `serialize_with = f` and `deserialize_with = g` for
-  a field written and read by functions. The derives declare these keys and their types, so a
-  misspelt one is an error where it is written ([`comptime.md`](comptime.md#static-reflection)).
+  a field written and read by functions. The derives declare these keys, their types and their
+  functions' signatures, so a misspelt key or a function of the wrong signature is an error
+  where it is written ([`comptime.md`](comptime.md#static-reflection)).
 - **Formats are mods.** `moddil/serde` ships JSON, TOML (for configuration, matching the
   manifests) and the Moddil binary format; YAML, CSV, CBOR, MessagePack and others are
   community mods on the same data model.

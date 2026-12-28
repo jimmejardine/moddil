@@ -852,6 +852,59 @@ pub struct ReadKey {
     pub name: String,
     /// The type of its value, if the function declares one: else any literal, or none.
     pub ty: Option<KeyTy>,
+    /// The signature of the function a `fn` key names, if the function declares one
+    /// (`comptime.derive.reads.4`).
+    pub sig: Option<FnShape>,
+}
+
+/// The signature a derive function declares for a `fn` key, `fn(&Self) -> int with fail(E)`
+/// (`comptime.derive.reads.4`): `Self` in it is [`FnShape::subject`].
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct FnShape {
+    /// The parameters' types.
+    pub params: Vec<Ty>,
+    /// The result's type.
+    pub ret: Ty,
+    /// What it fails with (`with fail(E)`): `!` if it does not fail.
+    pub fails: Ty,
+}
+
+impl FnShape {
+    /// What `Self` is in a declared signature until it is known what the key is written on:
+    /// the field's type on a field, the type itself on a type or a variant.
+    pub(crate) fn subject() -> Ty {
+        Ty::Param(u32::MAX, "Self".into())
+    }
+
+    /// The signature for a key written on something of type `subject`.
+    #[must_use]
+    pub(crate) fn of(&self, subject: &Ty) -> FnShape {
+        fn put(t: &Ty, subject: &Ty) -> Ty {
+            match t {
+                Ty::Param(u32::MAX, _) => subject.clone(),
+                t => t.map(&mut |x| put(x, subject)),
+            }
+        }
+        FnShape {
+            params: self.params.iter().map(|p| put(p, subject)).collect(),
+            ret: put(&self.ret, subject),
+            fails: put(&self.fails, subject),
+        }
+    }
+}
+
+impl std::fmt::Display for FnShape {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let params: Vec<String> = self.params.iter().map(Ty::to_string).collect();
+        write!(f, "fn({})", params.join(", "))?;
+        if self.ret != Ty::Unit {
+            write!(f, " -> {}", self.ret)?;
+        }
+        if self.fails != Ty::Never {
+            write!(f, " with fail({})", self.fails)?;
+        }
+        Ok(())
+    }
 }
 
 /// The type a derive function declares for a key's value (`comptime.derive.reads.3`).
