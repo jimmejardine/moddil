@@ -856,6 +856,16 @@ fn wrappers_not_supported_yet() {
         &format!("{w}#[around(w)] fn d((a, b): (int, int)) -> int {{ a + b }}"),
         &[("I0001", 2)],
     );
+    // A wrapped function's parameters have attributes (`attr.around.info.2`): nothing reads
+    // those of one that is not wrapped, a closure's or a test's.
+    ok(&format!(
+        "{w}#[around(w)] fn f(#[secret] x: int) -> int {{ x }}"
+    ));
+    err("fn f(\n#[secret] x: int) -> int { x }", &[("I0001", 2)]);
+    err(
+        &format!("{w}struct S;\nimpl S {{\nfn m(&self,\n#[secret] x: int) -> int {{ x }}\n}}"),
+        &[("I0001", 5)],
+    );
 }
 
 /// An `#[around]` that names no wrapper is reported once (E1005), alone or in a list, as one

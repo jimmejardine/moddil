@@ -1,0 +1,92 @@
+// covers: attr.around.info.2, attr.around.info.1
+
+// What the wrapper is told of each parameter: its name, its type and its attributes, as written.
+fn told<A, R>(f: &FnInfo, args: A, inner: impl FnOnce(A) -> R) -> String {
+    let _ = inner(args);
+    let mut out = String::new();
+    for p in &f.params {
+        out.push_str(&fmt"{p.name}: {p.ty} {p.attrs:?}; ");
+    }
+    out
+}
+
+#[around(told)]
+fn transfer(#[secret] payer: int, #[log(level = "debug", skip)] #[secret] to: &str, amount: int) -> String {
+    fmt"{payer} {to} {amount}"
+}
+
+test "a wrapper is told a parameter's attributes, as written" {
+    transfer(1, "b", 3)  // => "payer: int [\"secret\"]; to: &str [\"log(level = \\\"debug\\\", skip)\", \"secret\"]; amount: int []; "
+}
+
+// A wrapper that acts on one: the arguments shown, but for the parameters marked `#[secret]`.
+fn redacted<A: Debug>(f: &FnInfo, args: A, inner: impl FnOnce(A) -> String) -> String {
+    let shown = fmt"{args:?}";
+    let r = inner(args);
+    let mut secrets = 0;
+    let mut names = String::new();
+    for p in &f.params {
+        if p.attrs.iter().any(|a| a.as_str() == "secret") {
+            secrets += 1;
+        } else {
+            names.push_str(&p.name);
+            names.push_str(" ");
+        }
+    }
+    if secrets > 0 { fmt"{f.path}({names}and {secrets} not shown) = {r}" } else { fmt"{shown} = {r}" }
+}
+
+#[around(redacted)]
+fn login(user: &str, #[secret] password: &str) -> String {
+    if user.len() < password.len() { "in".to_string() } else { "out".to_string() }
+}
+
+#[around(redacted)]
+fn greet(user: &str) -> String {
+    fmt"hello {user}"
+}
+
+test "a wrapper decides by a parameter's attribute" {
+    login("ada", "hunter2")  // => "login(user and 1 not shown) = in"
+    ;
+    greet("ada")  // => "greet::Args { user: \"ada\" } = hello ada"
+}
+
+struct Vault {
+    opened: int,
+}
+
+trait Lock {
+    fn lock(&self, key: int) -> String;
+
+    #[around(told)]
+    fn reset(&self, #[secret] key: int, #[audit(always)] why: &str) -> String {
+        fmt"{key} {why}"
+    }
+}
+
+impl Vault {
+    #[around(told)]
+    fn open(&mut self, #[secret] key: int) -> String {
+        self.opened += key;
+        "open".to_string()
+    }
+}
+
+impl Lock for Vault {
+    #[around(told)]
+    fn lock(&self, #[secret] key: int) -> String {
+        fmt"{key}"
+    }
+}
+
+test "of a method's parameters, its receiver having none" {
+    let mut v = Vault { opened: 0 };
+    v.open(4)  // => "self: &mut Self []; key: int [\"secret\"]; "
+    ;
+    v.opened  // => 4
+    ;
+    v.lock(1)  // => "self: &Self []; key: int [\"secret\"]; "
+    ;
+    v.reset(1, "lost")  // => "self: &Self []; key: int [\"secret\"]; why: &str [\"audit(always)\"]; "
+}

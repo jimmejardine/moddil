@@ -223,7 +223,8 @@ trait Refined {
 }
 
 // What a wrapper is told of the function it wraps (`attr.around.info.1`): its path, each
-// parameter's name and type, its attributes and its effects, as written.
+// parameter's name, type and attributes (`attr.around.info.2`), its attributes and its
+// effects, as written.
 #[derive(Debug, Clone, PartialEq)]
 struct FnInfo {
     path: String,
@@ -236,6 +237,7 @@ struct FnInfo {
 struct ParamInfo {
     name: String,
     ty: String,
+    attrs: Vec<String>,
 }
 
 // `compile_error(message, start, end)` (`comptime.error.1`): compile-time code's error, reported

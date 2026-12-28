@@ -249,14 +249,27 @@ fn squeezed(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The attributes on function `node`, each as written inside `#[…]` (`track_caller`,
-/// `around(trace::log)`), and the effects its `with` clause lists, each as written (`Net`,
-/// `suspend`, `fail(E)`): what its `FnInfo` gives (`attr.around.info.1`).
-pub(crate) fn attrs_and_effects(node: &SyntaxNode) -> (Vec<String>, Vec<String>) {
-    let attrs = ast::attrs(node)
+/// What a function's `FnInfo` says of it as written (`attr.around.info.1`).
+pub(crate) struct Described {
+    /// Its attributes, each as written inside `#[…]` (`track_caller`, `around(trace::log)`).
+    attrs: Vec<String>,
+    /// The effects its `with` clause lists, each as written (`Net`, `suspend`, `fail(E)`).
+    effects: Vec<String>,
+    /// For each parameter, a receiver first, its attributes, each as written inside `#[…]`
+    /// (`attr.around.info.2`).
+    params: Vec<Vec<String>>,
+}
+
+/// The attributes on `node`, each as written inside `#[…]`; doc comments are none.
+fn attr_texts(node: &SyntaxNode) -> Vec<String> {
+    ast::attrs(node)
         .iter()
         .map(|a| squeezed(&a.syntax().text().to_string()))
-        .collect();
+        .collect()
+}
+
+/// What function `node`'s `FnInfo` gives of it as written (`attr.around.info.1`).
+pub(crate) fn attrs_and_effects(node: &SyntaxNode) -> Described {
     let effects = node
         .child(K::EFFECT_CLAUSE)
         .map(|c| {
@@ -266,7 +279,19 @@ pub(crate) fn attrs_and_effects(node: &SyntaxNode) -> (Vec<String>, Vec<String>)
                 .collect()
         })
         .unwrap_or_default();
-    (attrs, effects)
+    let list = ast::FnItem::cast(node.clone()).and_then(|f| f.params());
+    let mut params = Vec::new();
+    if let Some(l) = &list {
+        if l.syntax().child(K::SELF_PARAM).is_some() {
+            params.push(Vec::new());
+        }
+        params.extend(l.params().map(|p| attr_texts(p.syntax())));
+    }
+    Described {
+        attrs: attr_texts(node),
+        effects,
+        params,
+    }
 }
 
 /// A wrapped function's parameters, each its name, whether it is `mut`, and its type as
@@ -363,13 +388,13 @@ pub(crate) struct Named<'a> {
 
 /// The Moddil source of the items a wrapped function's expansion names, one per line: the
 /// arguments' struct, its derived impls, the alias `f::Args` names (generic over the function's
-/// type parameters), and the description, with `attrs` and `effects` its attributes and effects
-/// as written.
+/// type parameters), and the description, with what `described` says of it as written.
 pub(crate) fn items(
     named: &Named<'_>,
     params: &[(String, bool, String)],
-    (attrs, effects): &(Vec<String>, Vec<String>),
+    described: &Described,
 ) -> Vec<String> {
+    let (attrs, effects) = (&described.attrs, &described.effects);
     let f = named.key;
     let path = named.path.as_str();
     let args = args_name(f);
@@ -429,6 +454,10 @@ pub(crate) fn items(
         && params.first().is_some_and(|(n, _, t)| {
             n == "this" && matches!(t.as_str(), "Self" | "&Self" | "&mut Self")
         });
+    let texts = |xs: &[String]| -> String {
+        let xs: Vec<String> = xs.iter().map(|x| format!("fmt{:?}", escape(x))).collect();
+        format!("[{}]", xs.join(", "))
+    };
     let infos: Vec<String> = params
         .iter()
         .enumerate()
@@ -439,15 +468,12 @@ pub(crate) fn items(
                 n.as_str()
             };
             format!(
-                "{PRELUDE_ROOT}::ParamInfo {{ name: fmt{n:?}, ty: fmt{:?} }}",
-                escape(t)
+                "{PRELUDE_ROOT}::ParamInfo {{ name: fmt{n:?}, ty: fmt{:?}, attrs: {} }}",
+                escape(t),
+                texts(described.params.get(i).map_or(&[][..], |a| &a[..]))
             )
         })
         .collect();
-    let texts = |xs: &[String]| -> String {
-        let xs: Vec<String> = xs.iter().map(|x| format!("fmt{:?}", escape(x))).collect();
-        format!("[{}]", xs.join(", "))
-    };
     out.push(format!(
         "const {}: {PRELUDE_ROOT}::FnInfo = {PRELUDE_ROOT}::FnInfo {{ path: fmt{:?}, params: [{}], \
          attrs: {}, effects: {} }};",

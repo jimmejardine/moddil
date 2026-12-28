@@ -254,7 +254,8 @@ fn transfer(from: AccountId, to: AccountId, amount: Money) -> Receipt with Db, f
   ```
 
   - `INFO: FnInfo` is the function's [static reflection](#static-reflection), as static data: its
-    path, its parameters' names and types, its attributes and its effects.
+    path, its parameters' names, types and attributes (`#[secret] password: &str`), its
+    attributes and its effects.
   - `transfer::Args` is generated with one field per parameter, named like it. It is a **view
     type** whenever a parameter is a borrow (`&T`, `&mut T`), because borrows cannot be stored in
     owned data such as a tuple ([`memory.md`: View types](memory.md#view-types)). A view can be

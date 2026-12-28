@@ -1232,9 +1232,18 @@ pub(super) fn param_sig(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> ParamSig {
     let node = p.syntax();
+    // A wrapped function's parameters have attributes, for its wrappers to read
+    // (`attr.around.info.2`); nothing reads another's.
+    let wrapped = node
+        .parent()
+        .and_then(|l| l.parent())
+        .is_some_and(|f| !crate::wrap::around_attrs(&f).is_empty());
     for c in node.children() {
-        if c.kind() == K::OUTER_ATTR && !crate::is_doc(&c) {
-            diagnostics.push(Diagnostic::unsupported(c.text_range(), "an attribute"));
+        if c.kind() == K::OUTER_ATTR && !crate::is_doc(&c) && !wrapped {
+            diagnostics.push(Diagnostic::unsupported(
+                c.text_range(),
+                "an attribute on a parameter of a function that is not wrapped",
+            ));
         }
     }
     let (name, mutable, range, destructures) = match p.pat() {

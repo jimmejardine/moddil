@@ -97,10 +97,27 @@ not a function's path or a call of one, is an error (E1005).
 
 **attr.around.info.1** `INFO` is the function's description, a const `FnInfo` of the prelude
 ([The prelude](prelude.md)): `path`, the function's path in its mod (`accounts::transfer`);
-`params`, each parameter's `name` and `ty`, its type as written; `attrs`, its attributes, each as
+`params`, each parameter's `name`, `ty`, its type as written, and `attrs`
+(**attr.around.info.2**); `attrs`, its attributes, each as
 written inside `#[…]` (`track_caller`, `around(trace)`); and `effects`, what its `with` clause
 lists, each as written (`fail(Late)`). `&INFO` is static data
 ([Compile-time evaluation](comptime.md)).
+
+**attr.around.info.2** A parameter of a wrapped function may have attributes, written before
+it: `fn login(user: &str, #[secret] password: &str)`. The compiler gives them no meaning and
+checks nothing of them: `INFO.params` gives each parameter's, in `attrs`, each as written inside
+`#[…]` (`secret`, `log(level = "debug")`), in the order written, for the function's wrappers to
+read as they read the function's own. A receiver has none. An attribute on a parameter of a
+function that is not wrapped, which nothing would read, is not supported (I0001).
+
+```rust
+fn audited<A, R>(f: &FnInfo, args: A, inner: impl FnOnce(A) -> R) -> R {
+    for p in &f.params {
+        if p.attrs.iter().any(|a| a.as_str() == "secret") { … }
+    }
+    inner(args)
+}
+```
 
 **attr.around.args.1** `f::Args` is a struct with a field of each parameter's type for each
 parameter, named like it; it is a view if a parameter is a borrow ([Views](views.md)), and it
