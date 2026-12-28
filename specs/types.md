@@ -16,7 +16,7 @@
 | **Inference** | Local only. Private signatures may be inferred and generalised within a mod; nothing is inferred across a mod boundary ([Inference](#inference)). |
 | **Optional values** | No null in safe code: `Option<T>` only, no `T?` sugar; definite initialisation; guaranteed niches ([Optional values and invalid states](#optional-values-and-invalid-states)). |
 | **Paradigms** | Functional and object-oriented styles both supported; no inheritance, traits plus delegation instead ([Paradigms: functional and object-oriented](#paradigms-functional-and-object-oriented)). |
-| **Higher-kinded types** | Not supported; GATs cover the known needs ([Paradigms: functional and object-oriented](#paradigms-functional-and-object-oriented)). |
+| **Higher-kinded types** | Not supported; generic associated types over types and consts cover the known need, families of types ([Generic associated types](#generic-associated-types)). |
 
 ## Problem
 
@@ -85,8 +85,9 @@ unit conversions ([`units.md`](units.md)).
 As in Rust, with the omissions that follow from the rest of the design:
 
 - **Supertraits and default methods**; associated types and associated consts.
-- **Generic associated types** (lending iterators, collection families). **There are no
-  higher-kinded types** ([Functional programming](#functional-programming)).
+- **Generic associated types**, over types and consts, for families of types
+  ([Generic associated types](#generic-associated-types)). **There are no higher-kinded types**
+  ([Functional programming](#functional-programming)).
 - **No inheritance.** Delegation (`#[delegate(Trait)]`) forwards a trait's methods to a field
   ([Multiple inheritance](#multiple-inheritance)).
 - **Derives** (`#[derive(Eq, Hash, …)]`) are comptime code ([`comptime.md`](comptime.md)); what they
@@ -113,6 +114,32 @@ As in Rust, with the omissions that follow from the rest of the design:
   `self`: `Type::f(…)` (and `Type::f` as a value) names the function, `x.f()` the method. So
   `Response::status(s)` makes a response and `r.status()` reads one. Two of one kind are still
   an error ([`tour.md`: Gaps](tour.md#gaps-the-tour-exposed), 2).
+
+
+### Generic associated types
+
+An associated type may take parameters of its own, types and consts, which each impl's definition
+uses:
+
+```rust
+trait Family { type Of<T>; }
+struct VecFamily {}
+impl Family for VecFamily { type Of<T> = Vec<T>; }
+
+fn pair<F: Family>(a: F::Of<int>, b: F::Of<String>) { … }
+```
+
+- **What it is for:** a family of types chosen as one (which collection, which pointer, which
+  allocator's containers), where another language passes a type constructor.
+- **Bounds:** its parameters take bounds and a `where` clause, and the type itself may be bounded
+  (`type Of<T>: Collection<T>`).
+- **Not inferred backwards:** `F::Of<T>` may be the same type for two `F`s, so `F` is never found
+  from it: it comes from another argument or is written.
+- **Not `dyn`:** a trait with one is not `dyn`-compatible.
+- **No cost at run time:** it is monomorphised, as other generics are.
+- **No lifetime parameters,** as there are no lifetimes: where Rust writes `type Item<'a>` for an
+  item that borrows the iterator, Moddil's result borrows its receiver by the rules for returning
+  a borrow ([`memory.md`: Returning borrows](memory.md#returning-borrows)).
 
 ## Coherence: one impl per trait and type
 
@@ -498,10 +525,16 @@ fn connect(host: &str, port: Option<Port>) with Net, suspend, fail(NetError) {
 - **Guaranteed tail calls** with `become f(x)` (Rust's accepted design; WASM tail calls are standard).
 - **Laziness:** evaluation is eager. Iterators are lazy, as in Rust, and a `Lazy<T>`
   library type computes a value once, on first use.
-- **No higher-kinded types.** Generic associated types (GATs), as in Rust, cover the concrete
-  needs (lending iterators, collection families). *Why:* they clash with ownership and
-  lifetimes, monadic `bind` breaks `?`/`return`/`break` inside closures, inference gets harder,
-  and Moddil's effects already provide what monads give Haskell (errors, state, async).
+- **No higher-kinded types.** Generic associated types cover the concrete need, a family of
+  types ([Generic associated types](#generic-associated-types)); a lending iterator needs neither
+  ([`stdlib.md`: Iteration](stdlib.md#iteration)). *Why:*
+  - Moddil's effects already provide what monads give Haskell (errors, state, async), so a
+    `Monad` over everything would be a second way to sequence them;
+  - monadic `bind` breaks `?`/`return`/`break` inside closures;
+  - one `map` does not fit an owned `Vec`, a borrowed view and an `Rc`, whose closures and
+    receivers differ, nor `Vec<T>` beside `HashMap<K, V>` with its `K: Hash`;
+  - inference gets harder: a constructor variable against `Result<T, E>` has more than one
+    answer.
 
 ### Object-oriented programming
 

@@ -208,8 +208,23 @@ trait Iterator {
   There is no `Stream`, `AsyncIterator` or `StreamExt`, and no second copy of any adaptor.
 - **Iterators are views.** An iterator borrows its collection, which is frozen while the iterator
   lives ([`memory.md`: View types](memory.md#view-types)). Adaptors take a view and return a view.
-- **Lending iterators** (items that borrow from the iterator itself, such as windows over a buffer)
-  use generic associated types ([`types.md`: Traits](types.md#traits)).
+- **Lending iterators** (items that borrow from the iterator itself, such as the lines of a
+  reader's own buffer) are a trait of their own, `Lender`, whose `next` gives a borrow:
+
+  ```rust
+  trait Lender {
+      type Item;
+      type Fails = !;
+      fn next(&mut self) -> Option<&Self::Item> with fail(Self::Fails);
+  }
+  ```
+
+  The result is declared a borrow, so it borrows the receiver
+  ([`memory.md`: Returning borrows](memory.md#returning-borrows)): the lender stays borrowed while
+  an item is used, and a second `next` meanwhile is an error. No generic associated type is
+  needed, there being no lifetime to give one. `for x in lender` takes each item in turn; there
+  is no `collect`, as the items cannot live together. An item that is a view (two slices of the
+  buffer, a key and a `&mut` value) is declared `-> Option<Self::Item> from self`.
 - **Internal iteration stays.** Collections also offer `visit`, which takes a closure
   ([`closures.md`](closures.md)). It is simpler to implement for trees and concurrent maps, and lets
   the collection keep its own locks or traversal stack. `for` and adaptors use `Iterator`; `visit` is

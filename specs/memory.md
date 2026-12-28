@@ -93,6 +93,11 @@ A function may return a borrow or a view ([View types](#view-types)) derived fro
 - **Free functions**: the result derives from *all* borrowed parameters (conservative default).
 - **Optional** precision: `-> T from a` (or `from a, b`) names a *parameter*, never an abstract
   region.
+- **A result that is an associated type** (`fn next(&mut self) -> Option<Self::Item>`) is declared
+  with no borrow, so it gives only what the receiver *holds*: a slice's iterator gives borrows of
+  the slice, and may be dropped while they are used. `from self` says it borrows the receiver
+  itself, as a result declared `&T` does: an iterator that lends its own buffer
+  ([`stdlib.md`: Iteration](stdlib.md#iteration)).
 
 ```rust
 fn get(&self, key: &K) -> Option<&V>                        // derives from self

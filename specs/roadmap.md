@@ -558,6 +558,24 @@ dropped once. Left:
   with a `Wrapper<U>`): an instance's places find their member by its type, and `ErrorIs`
   tests the struct or enum alone. Not tested.
 
+**P137. Lending iterators** (the prelude, `crates/syntax`, `crates/sema`; M). A trait whose `next`
+gives `Option<&Self::Item>` lends today: its result borrows the receiver, and a second `next`
+while an item is used is E0305, in generic code too. Left
+([`stdlib.md`: Iteration](stdlib.md#iteration)):
+- the prelude's `Lender`, with the adaptors that keep one item at a time (`for_each`, `find`,
+  `fold`, `count`), and `for x in lender`;
+- an unsized `Item` (`[T]`, `str`), so that windows and lines are `&[T]` and `&str`;
+- `from self` on a method's result: the grammar's `from` takes a name, not `self`, and a result
+  declared with no borrow (`Option<Self::Item>`) gives only what the receiver holds
+  (`view.borrow.1`). With it an item may be a view;
+- a lender of `&mut` items.
+
+**P138. Generic associated types** (`crates/syntax`, `crates/sema`, `crates/mir`; L). `type Of<T>;`
+in a trait, over types and consts, with bounds, defined by each impl and named `F::Of<int>`
+([`types.md`: Generic associated types](types.md#generic-associated-types)): the trait solver's
+projection, coherence, a trait with one not `dyn`-compatible, and `moddil doc`'s pages. No mod
+needs one yet: build it when one does.
+
 ## Known limits, with no package yet
 - On Linux, the CLI's test of the tour serving natively has its connection reset about one run
   in five (`cli.rs`, `the_tour_serves_natively`), before and after the OS layer moved to `mio`;
