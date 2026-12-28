@@ -215,6 +215,27 @@ pub trait Fs {
     fn symlink(&self, target: &str, path: &str) with suspend, fail(FsError);
     /// The target of the symbolic link at `path`.
     fn read_link(&self, path: &str) -> String with suspend, fail(FsError);
+    /// What file `file`, open, is now. A handler that keeps none says `Unsupported`, as for
+    /// each of those below.
+    fn metadata_open(&self, file: int) -> Metadata with suspend, fail(FsError) {
+        fail(FsError::new(FsErrorKind::Unsupported, ""))
+    }
+    /// Makes `to` another name of the file at `path`, a hard link.
+    fn hard_link(&self, path: &str, to: &str) with suspend, fail(FsError) {
+        fail(FsError::new(FsErrorKind::Unsupported, to))
+    }
+    /// Sets the times what is at `path` was modified and accessed: `None` leaves one as it is.
+    fn set_times(&self, path: &str, modified: Option<Timestamp>, accessed: Option<Timestamp>) with suspend, fail(FsError) {
+        fail(FsError::new(FsErrorKind::Unsupported, path))
+    }
+    /// Makes what is at `path` read-only, or not.
+    fn set_read_only(&self, path: &str, read_only: bool) with suspend, fail(FsError) {
+        fail(FsError::new(FsErrorKind::Unsupported, path))
+    }
+    /// Sets the Unix mode bits of what is at `path`.
+    fn set_mode(&self, path: &str, mode: int) with suspend, fail(FsError) {
+        fail(FsError::new(FsErrorKind::Unsupported, path))
+    }
 }
 
 /// A handler a `Narrowed` can be made of: it is given the directory the narrowed one allows.
@@ -325,4 +346,29 @@ pub fn symlink(target: &str, path: &str) with fs: Fs, suspend, fail(FsError) {
 /// The target of the symbolic link at `path`, as it was made.
 pub fn read_link(path: &str) -> String with fs: Fs, suspend, fail(FsError) {
     fs.read_link(path)?
+}
+
+/// Makes `to` another name of the file at `path`, a hard link: the file is there while either
+/// name is. A symbolic link at `path` is not followed. A browser's files and a `MemFs` have
+/// none (`Unsupported`).
+pub fn hard_link(path: &str, to: &str) with fs: Fs, suspend, fail(FsError) {
+    fs.hard_link(path, to)?;
+}
+
+/// Sets the times what is at `path` was modified and accessed; `None` leaves one as it is.
+pub fn set_times(path: &str, modified: Option<Timestamp>, accessed: Option<Timestamp>) with fs: Fs, suspend, fail(FsError) {
+    fs.set_times(path, modified, accessed)?;
+}
+
+/// Makes what is at `path` read-only, or not. On Unix that is its write bits: all cleared, or
+/// its owner's set.
+pub fn set_read_only(path: &str, read_only: bool) with fs: Fs, suspend, fail(FsError) {
+    fs.set_read_only(path, read_only)?;
+}
+
+/// Sets the Unix mode bits of what is at `path` (`0o644`). Windows has none (`Unsupported`).
+pub fn set_mode(path: &str, mode: int) with fs: Fs, suspend, fail(FsError)
+    requires mode >= 0 && mode <= 0o7777
+{
+    fs.set_mode(path, mode)?;
 }

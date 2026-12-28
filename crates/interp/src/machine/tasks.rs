@@ -490,6 +490,41 @@ impl Machine<'_> {
                 };
                 Value::Int(r)
             }
+            OsOp::FileStatOpen => {
+                let file = int(&values[0]);
+                let Value::Ref(p, _) = &values[1] else {
+                    return Value::Int(moddil_os::files::OTHER);
+                };
+                let mut buf = bytes(&self.stack.load(p));
+                let r = match self.sched.os() {
+                    None => moddil_os::files::NO_FS,
+                    Some(os) => os.files().stat_open(file, &mut buf),
+                };
+                if r >= 0 {
+                    self.store_bytes(p, buf.into_iter().map(byte).collect());
+                }
+                Value::Int(r)
+            }
+            OsOp::FileSetTimes | OsOp::FileSetReadOnly | OsOp::FileSetMode => {
+                let at = int(&values[0]);
+                let path = match self.stack.deref(&values[1]) {
+                    Value::Str(s) => s.to_string(),
+                    _ => String::new(),
+                };
+                let a = int(&values[2]);
+                let r = match self.sched.os() {
+                    None => moddil_os::files::NO_FS,
+                    Some(os) => {
+                        let f = os.files();
+                        match op {
+                            OsOp::FileSetTimes => f.set_times(at, &path, a, int(&values[3])),
+                            OsOp::FileSetReadOnly => f.set_read_only(at, &path, a != 0),
+                            _ => f.set_mode(at, &path, a),
+                        }
+                    }
+                };
+                Value::Int(r)
+            }
             // A path at a root, and a second path or a buffer for the answer.
             OsOp::FileOpen
             | OsOp::FileRoot
@@ -498,6 +533,7 @@ impl Machine<'_> {
             | OsOp::DirCreate
             | OsOp::FileRename
             | OsOp::Symlink
+            | OsOp::HardLink
             | OsOp::DirList
             | OsOp::FileStat
             | OsOp::LinkStat
@@ -529,6 +565,7 @@ impl Machine<'_> {
                             OsOp::DirCreate => f.create_dir(at, &path),
                             OsOp::FileRename => f.rename(at, &path, &second),
                             OsOp::Symlink => f.symlink(at, &path, &second),
+                            OsOp::HardLink => f.hard_link(at, &path, &second),
                             OsOp::DirList => f.list(at, &path, &mut buf),
                             OsOp::FileStat => f.stat(at, &path, true, &mut buf),
                             OsOp::LinkStat => f.stat(at, &path, false, &mut buf),

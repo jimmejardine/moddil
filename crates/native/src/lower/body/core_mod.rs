@@ -365,6 +365,28 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                     .expect("a number");
                 self.write(d, Val::Scalar(r))
             }
+            OsOp::FileStatOpen => {
+                let what = self.b.ins().iconst(types::I64, file_what(op));
+                let file = self.value(&args[0])?;
+                let zero = self.b.ins().iconst(types::I64, 0);
+                let (p, n) = self.text(&args[1])?;
+                let r = self
+                    .rt_call(f, &[what, file, zero, p, n])
+                    .expect("a number");
+                self.write(d, Val::Scalar(r))
+            }
+            OsOp::FileSetTimes | OsOp::FileSetReadOnly | OsOp::FileSetMode => {
+                let what = self.b.ins().iconst(types::I64, file_what(op));
+                let at = self.value(&args[0])?;
+                let (p, n) = self.text(&args[1])?;
+                let a = self.value(&args[2])?;
+                let b = match args.get(3) {
+                    Some(b) => self.value(b)?,
+                    None => self.b.ins().iconst(types::I64, 0),
+                };
+                let r = self.rt_call(f, &[what, at, p, n, a, b]).expect("a number");
+                self.write(d, Val::Scalar(r))
+            }
             OsOp::FileSize | OsOp::FileRemove | OsOp::DirCreate | OsOp::FileRoot => {
                 let what = self.b.ins().iconst(types::I64, file_what(op));
                 let at = self.value(&args[0])?;
@@ -377,7 +399,8 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             | OsOp::FileStat
             | OsOp::LinkStat
             | OsOp::Symlink
-            | OsOp::ReadLink => {
+            | OsOp::ReadLink
+            | OsOp::HardLink => {
                 let what = self.b.ins().iconst(types::I64, file_what(op));
                 let at = self.value(&args[0])?;
                 let (p, n) = self.text(&args[1])?;
@@ -430,14 +453,16 @@ fn os_fn(op: OsOp) -> RtFn {
         OsOp::FileWrite => RtFn::OsFileWrite,
         OsOp::FileClose => RtFn::OsFileClose,
         OsOp::FileSeek | OsOp::FileSync | OsOp::FileSyncData => RtFn::OsFileCtl,
-        OsOp::FileReadAt | OsOp::FileWriteAt => RtFn::OsFileAt,
+        OsOp::FileReadAt | OsOp::FileWriteAt | OsOp::FileStatOpen => RtFn::OsFileAt,
+        OsOp::FileSetTimes | OsOp::FileSetReadOnly | OsOp::FileSetMode => RtFn::OsFileSet,
         OsOp::FileSize | OsOp::FileRemove | OsOp::DirCreate | OsOp::FileRoot => RtFn::OsFilePath,
         OsOp::FileRename
         | OsOp::DirList
         | OsOp::FileStat
         | OsOp::LinkStat
         | OsOp::Symlink
-        | OsOp::ReadLink => RtFn::OsFilePaths,
+        | OsOp::ReadLink
+        | OsOp::HardLink => RtFn::OsFilePaths,
     }
 }
 
@@ -445,11 +470,20 @@ fn os_fn(op: OsOp) -> RtFn {
 /// `os_file_ctl`, `os_file_at`, `os_file_path` and `os_file_paths` number them.
 fn file_what(op: OsOp) -> i64 {
     match op {
-        OsOp::FileSync | OsOp::FileRemove | OsOp::FileWriteAt | OsOp::DirList => 1,
-        OsOp::FileSyncData | OsOp::DirCreate | OsOp::FileStat => 2,
+        OsOp::FileSync
+        | OsOp::FileRemove
+        | OsOp::FileWriteAt
+        | OsOp::DirList
+        | OsOp::FileSetReadOnly => 1,
+        OsOp::FileSyncData
+        | OsOp::DirCreate
+        | OsOp::FileStat
+        | OsOp::FileStatOpen
+        | OsOp::FileSetMode => 2,
         OsOp::FileRoot | OsOp::LinkStat => 3,
         OsOp::Symlink => 4,
         OsOp::ReadLink => 5,
+        OsOp::HardLink => 6,
         _ => 0,
     }
 }

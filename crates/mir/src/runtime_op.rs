@@ -89,6 +89,11 @@ ops! {
         LinkStat = "link_stat",
         Symlink = "symlink",
         ReadLink = "read_link",
+        FileStatOpen = "file_stat_open",
+        HardLink = "hard_link",
+        FileSetTimes = "file_set_times",
+        FileSetReadOnly = "file_set_read_only",
+        FileSetMode = "file_set_mode",
     }
 }
 

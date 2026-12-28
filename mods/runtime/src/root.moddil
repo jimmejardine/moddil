@@ -171,6 +171,26 @@ fn stat_time(buf: &[u8], k: int) -> Option<time::Timestamp> {
     if t == os::NO_TIME { None } else { Some(time::Timestamp::from_unix_nanos(t)) }
 }
 
+/// What `file_stat` wrote to `buf`.
+fn stat_of(buf: &[u8]) -> Metadata {
+    let kind = match stat_field(buf, 0) {
+        0 => Kind::File,
+        1 => Kind::Dir,
+        2 => Kind::Symlink,
+        _ => Kind::Other,
+    };
+    let mode = stat_field(buf, 6);
+    Metadata { kind, size: stat_field(buf, 1), modified: stat_time(buf, 2), accessed: stat_time(buf, 3), created: stat_time(buf, 4), read_only: stat_field(buf, 5) == 1, mode: if mode < 0 { None } else { Some(mode) } }
+}
+
+/// A time to set, as `file_set_times` takes it: `NO_TIME` for one left as it is.
+fn time_or_none(t: Option<time::Timestamp>) -> int {
+    match t {
+        Some(t) => t.unix_nanos(),
+        None    => os::NO_TIME,
+    }
+}
+
 // Confined by the OS to `dir` (`os.file.root.1`), beneath the directory this one is.
 impl Beneath for FsRoot {
     fn beneath(self, dir: &str) -> FsRoot {
@@ -242,14 +262,29 @@ impl Fs for FsRoot {
         let mut buf: [u8; 56] = [0; 56];
         let code = if follow { os::file_stat(self.at, path, &mut buf) } else { os::link_stat(self.at, path, &mut buf) };
         checked(code, path)?;
-        let kind = match stat_field(&buf, 0) {
-            0 => Kind::File,
-            1 => Kind::Dir,
-            2 => Kind::Symlink,
-            _ => Kind::Other,
-        };
-        let mode = stat_field(&buf, 6);
-        Metadata { kind, size: stat_field(&buf, 1), modified: stat_time(&buf, 2), accessed: stat_time(&buf, 3), created: stat_time(&buf, 4), read_only: stat_field(&buf, 5) == 1, mode: if mode < 0 { None } else { Some(mode) } }
+        stat_of(&buf)
+    }
+
+    fn metadata_open(&self, file: int) -> Metadata with suspend, fail(FsError) {
+        let mut buf: [u8; 56] = [0; 56];
+        checked(os::file_stat_open(file, &mut buf), "")?;
+        stat_of(&buf)
+    }
+
+    fn hard_link(&self, path: &str, to: &str) with suspend, fail(FsError) {
+        checked(os::hard_link(self.at, path, to), to)?;
+    }
+
+    fn set_times(&self, path: &str, modified: Option<time::Timestamp>, accessed: Option<time::Timestamp>) with suspend, fail(FsError) {
+        checked(os::file_set_times(self.at, path, time_or_none(modified), time_or_none(accessed)), path)?;
+    }
+
+    fn set_read_only(&self, path: &str, read_only: bool) with suspend, fail(FsError) {
+        checked(os::file_set_read_only(self.at, path, if read_only { 1 } else { 0 }), path)?;
+    }
+
+    fn set_mode(&self, path: &str, mode: int) with suspend, fail(FsError) {
+        checked(os::file_set_mode(self.at, path, mode), path)?;
     }
 
     fn symlink(&self, target: &str, path: &str) with suspend, fail(FsError) {

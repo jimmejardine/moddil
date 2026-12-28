@@ -1719,8 +1719,8 @@ pub extern "C" fn os_file_ctl(what: u64, id: u64, a: u64, b: u64) -> u64 {
     }) as u64
 }
 
-/// `core::os::file_read_at` and `file_write_at` (`what` 0 and 1): file `id` at `offset`, and
-/// the `n` bytes at `p`.
+/// `core::os::file_read_at`, `file_write_at` and `file_stat_open` (`what` 0, 1 and 2): file `id`
+/// at `offset`, and the `n` bytes at `p`.
 ///
 /// # Safety
 ///
@@ -1732,7 +1732,8 @@ pub unsafe extern "C" fn os_file_at(what: u64, id: u64, offset: u64, p: *mut u8,
     let (id, offset) = (id as i64, Some(offset as i64));
     (match what {
         0 => crate::files::read(id, offset, buf),
-        _ => crate::files::write(id, offset, buf),
+        1 => crate::files::write(id, offset, buf),
+        _ => crate::files::stat_open(id, buf),
     }) as u64
 }
 
@@ -1758,8 +1759,8 @@ pub unsafe extern "C" fn os_file_path(what: u64, at: u64, p: *const u8, n: u64) 
     }) as u64
 }
 
-/// `core::os::file_rename`, `dir_list`, `file_stat`, `link_stat`, `symlink` and `read_link`
-/// (`what` 0 to 5), at root `at`: of the path in the `n` bytes of text at `p`, and the `m`
+/// `core::os::file_rename`, `dir_list`, `file_stat`, `link_stat`, `symlink`, `read_link` and
+/// `hard_link` (`what` 0 to 6), at root `at`: of the path in the `n` bytes of text at `p`, and the `m`
 /// bytes at `q`, the second path's text (the link's, for `symlink`, whose target is the first)
 /// or where the result goes.
 ///
@@ -1780,7 +1781,7 @@ pub unsafe extern "C" fn os_file_paths(
     // SAFETY: as the caller says.
     let out = unsafe { std::slice::from_raw_parts_mut(q, m as usize) };
     let second = match what {
-        0 | 4 => String::from_utf8_lossy(out).into_owned(),
+        0 | 4 | 6 => String::from_utf8_lossy(out).into_owned(),
         _ => String::new(),
     };
     let at = at as i64;
@@ -1790,7 +1791,34 @@ pub unsafe extern "C" fn os_file_paths(
         2 => fs.stat(at, &path, true, out),
         3 => fs.stat(at, &path, false, out),
         4 => fs.symlink(at, &path, &second),
-        _ => fs.read_link(at, &path, out),
+        5 => fs.read_link(at, &path, out),
+        _ => fs.hard_link(at, &path, &second),
+    }) as u64
+}
+
+/// `core::os::file_set_times`, `file_set_read_only` and `file_set_mode` (`what` 0 to 2), of the
+/// path in the `n` bytes of text at `p`, resolved at root `at`: the times modified and accessed
+/// `a` and `b`, whether it is read-only `a`, or the mode `a`.
+///
+/// # Safety
+///
+/// `p` points to `n` bytes of UTF-8.
+#[unsafe(export_name = "moddil_rt_os_file_set")]
+pub unsafe extern "C" fn os_file_set(
+    what: u64,
+    at: u64,
+    p: *const u8,
+    n: u64,
+    a: u64,
+    b: u64,
+) -> u64 {
+    // SAFETY: as the caller says.
+    let path = unsafe { text_at(p, n) };
+    let (at, a, b) = (at as i64, a as i64, b as i64);
+    crate::files::on_paths(|fs| match what {
+        0 => fs.set_times(at, &path, a, b),
+        1 => fs.set_read_only(at, &path, a != 0),
+        _ => fs.set_mode(at, &path, a),
     }) as u64
 }
 

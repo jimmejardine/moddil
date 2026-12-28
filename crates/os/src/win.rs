@@ -20,6 +20,13 @@ use windows_sys::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingl
 /// `FILE_FLAG_OVERLAPPED`, for `OpenOptionsExt::custom_flags`.
 pub(crate) const OVERLAPPED: u32 = 0x4000_0000;
 
+/// `FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES`, for `OpenOptionsExt::access_mode`: what
+/// reading and setting a file's times and attributes needs, which a read-only file gives too.
+pub(crate) const ATTRIBUTES: u32 = 0x0080 | 0x0100;
+
+/// `FILE_FLAG_BACKUP_SEMANTICS`, for `OpenOptionsExt::custom_flags`: a directory opens too.
+pub(crate) const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+
 /// The offset that writes at the end of a file.
 pub(crate) const END: u64 = u64::MAX;
 

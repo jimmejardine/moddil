@@ -13,7 +13,7 @@
 //! w.close()?;
 //! ```
 
-use mod::{Fs, FsError, Mode, SeekFrom};
+use mod::{Fs, FsError, Metadata, Mode, SeekFrom};
 
 /// How many bytes a `Writer` gathers before it writes them, unless told otherwise.
 const BUFFER: int = 65536;
@@ -51,6 +51,14 @@ impl File {
     /// Moves its position, where it reads next: the new one.
     pub fn seek(&mut self, to: SeekFrom) -> int with fs: Fs, suspend, fail(FsError) {
         try { fs.seek(self.id, to)? } catch {
+            e => fail(e.at(&self.path)),
+        }
+    }
+
+    /// What the file is now: its size and times, whatever has happened to its path since it was
+    /// opened.
+    pub fn metadata(&self) -> Metadata with fs: Fs, suspend, fail(FsError) {
+        try { fs.metadata_open(self.id)? } catch {
             e => fail(e.at(&self.path)),
         }
     }
@@ -169,6 +177,14 @@ impl Writer {
     {
         self.flush()?;
         try { fs.write_at(self.id, offset, bytes)? } catch {
+            e => fail(e.at(&self.path)),
+        }
+    }
+
+    /// Writes what it has gathered, and gives what the file is now: its size with those bytes.
+    pub fn metadata(&mut self) -> Metadata with fs: Fs, suspend, fail(FsError) {
+        self.flush()?;
+        try { fs.metadata_open(self.id)? } catch {
             e => fail(e.at(&self.path)),
         }
     }

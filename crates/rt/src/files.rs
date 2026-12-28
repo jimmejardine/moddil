@@ -162,6 +162,14 @@ mod native {
         handle(id).map_or_else(|c| c, |h| h.seek(offset, from))
     }
 
+    /// What file `id` is now, to `out`: the OS is asked where the task gives way.
+    pub(crate) fn stat_open(id: i64, out: &mut [u8]) -> i64 {
+        match handle(id) {
+            Ok(h) => given_way(|| h.stat(out)),
+            Err(c) => c,
+        }
+    }
+
     /// Closes file `id`: the OS closes it once no operation of its is under way, on a thread
     /// that may wait.
     pub(crate) fn close(id: i64) -> i64 {
@@ -213,7 +221,7 @@ mod native {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use native::{close, on_paths, open, read, root, seek, sync, write};
+pub(crate) use native::{close, on_paths, open, read, root, seek, stat_open, sync, write};
 
 /// The run's file system natively, for the operations on paths ([`on_paths`]).
 #[cfg(not(target_arch = "wasm32"))]
@@ -256,6 +264,10 @@ mod host {
         with_os(|os| os.map_or(NO_FS, |os| os.file_close(id)))
     }
 
+    pub(crate) fn stat_open(id: i64, out: &mut [u8]) -> i64 {
+        with_os(|os| os.map_or(NO_FS, |os| os.file_stat_open(id, out)))
+    }
+
     pub(crate) fn open(at: i64, path: &str, mode: i64) -> i64 {
         with_os(|os| os.map_or(NO_FS, |os| os.file_open(at, path, mode)))
     }
@@ -270,7 +282,7 @@ mod host {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) use host::{Fs, close, on_paths, open, read, root, seek, sync, write};
+pub(crate) use host::{Fs, close, on_paths, open, read, root, seek, stat_open, sync, write};
 
 /// Tasks waiting for the OS's file I/O hold no turn: two readers of pipes nothing has written
 /// yet, with two turns, and a task that writes to them, which runs only if the readers gave

@@ -81,8 +81,23 @@ a symbolic link at `path` whose target is the text `target`, read relative to th
 directory; Windows makes one only with developer mode or the privilege (`DENIED` without), and a
 link there is to a file or to a directory, to a directory if one is at the target when it is
 made. `read_link` gives a link's target, as `dir_list` gives names. `moddil/fs` gives them as
-`metadata`, `symlink_metadata`, `symlink` and `read_link`; its `MemFs` keeps no times and makes no
-links (`Unsupported`).
+`metadata`, `symlink_metadata`, `symlink` and `read_link`; its `MemFs` keeps no times, and its
+symbolic links are text it follows itself, none out of a directory it is narrowed to (`Outside`).
+
+**os.file.6** `file_stat_open(file, out)` writes what a file open is now, as `file_stat` does:
+its size and times whatever has happened to its path since. `hard_link(at, path, to)` makes `to`
+another name of the file at `path` (a symbolic link there is not followed): the file is there
+while either name is, and at a root both are beneath it. `file_set_times(at, path, modified,
+accessed)` sets the times what is at `path` was modified and accessed, each in nanoseconds since
+1970, or `NO_TIME` for one left as it is. `file_set_read_only(at, path, read_only)` makes it
+read-only (1) or not (0): on Unix its write bits, all cleared or its owner's set; on Windows the
+read-only attribute, of a file. `file_set_mode(at, path, mode)` sets its Unix mode bits, and is
+`NO_FS` where there are none (Windows). Each follows a symbolic link at the path. `moddil/fs`
+gives them as `File::metadata` and `Writer::metadata` (which first writes what it has gathered),
+`hard_link`, `set_times`, `set_read_only` and `set_mode`; a handler that has none of one says
+`Unsupported`, as `MemFs` does of all but an open file's metadata. As WASM under Node a file's two
+times are set at once, so one left as it is is set to what it was, to the microsecond; in a
+browser (OPFS) there are no second names and nothing of these to set (`NO_FS`).
 
 **os.file.5** A file function gives way while the OS does it: under the parallel runtime the
 task gives up its turn, and other tasks run, until the OS is done. A read, a write (at an offset

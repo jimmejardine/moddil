@@ -236,3 +236,27 @@ pub fn symlink(at: int, target: &str, path: &str) -> int;
 // more than `out` holds if it did not fit.
 #[intrinsic]
 pub fn read_link(at: int, path: &str, out: &mut [u8]) -> int;
+
+// What file `file`, open, is now, into `out` (`STAT_LEN` bytes) as `file_stat` writes it: 0.
+#[intrinsic]
+pub fn file_stat_open(file: int, out: &mut [u8]) -> int;
+
+// Makes `to` another name of the file at `path`, a hard link; a symbolic link there is not
+// followed: 0.
+#[intrinsic]
+pub fn hard_link(at: int, path: &str, to: &str) -> int;
+
+// Sets the times what is at `path` was modified and accessed, each in nanoseconds since 1970, or
+// `NO_TIME` for one left as it is: 0.
+#[intrinsic]
+pub fn file_set_times(at: int, path: &str, modified: int, accessed: int) -> int;
+
+// Makes what is at `path` read-only (`read_only` 1) or not (0): 0. On Unix that is its write
+// bits: all cleared, or its owner's set.
+#[intrinsic]
+pub fn file_set_read_only(at: int, path: &str, read_only: int) -> int;
+
+// Sets the Unix mode bits of what is at `path`: 0, or `NO_FS` where there are none (Windows, a
+// browser).
+#[intrinsic]
+pub fn file_set_mode(at: int, path: &str, mode: int) -> int;

@@ -151,6 +151,20 @@ impl Handle {
         self.0.appends
     }
 
+    /// What the file is now, as [`Paths::stat`] writes it to `out`: 0, or an error code.
+    pub fn stat(&self, out: &mut [u8]) -> i64 {
+        if out.len() < STAT_LEN {
+            return OTHER;
+        }
+        match self.0.file.metadata() {
+            Ok(m) => {
+                Stat::of(&m).write(out);
+                0
+            }
+            Err(e) => code(&e),
+        }
+    }
+
     /// Reads into `out` from the position: how many bytes, 0 at the end, or an error code.
     #[must_use]
     pub fn read(&self, out: &mut [u8]) -> i64 {
@@ -470,6 +484,35 @@ impl Files {
         self.paths.read_link(at, path, out)
     }
 
+    /// [`Handle::stat`], of file `id`.
+    pub fn stat_open(&self, id: i64, out: &mut [u8]) -> i64 {
+        self.handle(id).map_or(OTHER, |h| h.stat(out))
+    }
+
+    /// [`Paths::hard_link`].
+    #[must_use]
+    pub fn hard_link(&self, at: i64, from: &str, to: &str) -> i64 {
+        self.paths.hard_link(at, from, to)
+    }
+
+    /// [`Paths::set_times`].
+    #[must_use]
+    pub fn set_times(&self, at: i64, path: &str, modified: i64, accessed: i64) -> i64 {
+        self.paths.set_times(at, path, modified, accessed)
+    }
+
+    /// [`Paths::set_read_only`].
+    #[must_use]
+    pub fn set_read_only(&self, at: i64, path: &str, read_only: bool) -> i64 {
+        self.paths.set_read_only(at, path, read_only)
+    }
+
+    /// [`Paths::set_mode`].
+    #[must_use]
+    pub fn set_mode(&self, at: i64, path: &str, mode: i64) -> i64 {
+        self.paths.set_mode(at, path, mode)
+    }
+
     /// [`Paths::list`].
     pub fn list(&self, at: i64, path: &str, out: &mut [u8]) -> i64 {
         self.paths.list(at, path, out)
@@ -576,21 +619,138 @@ impl Paths {
         }
         match self.metadata(at, path, follow) {
             Ok(m) => {
-                let fields = [
-                    m.kind,
-                    m.size,
-                    m.modified,
-                    m.accessed,
-                    m.created,
-                    i64::from(m.read_only),
-                    m.mode,
-                ];
-                for (k, f) in fields.into_iter().enumerate() {
-                    out[k * 8..k * 8 + 8].copy_from_slice(&f.to_le_bytes());
-                }
+                m.write(out);
                 0
             }
             Err(c) => c,
+        }
+    }
+
+    /// Makes `to` another name of the file at `from`, a hard link: 0, or an error code. A
+    /// symbolic link at `from` is not followed.
+    #[must_use]
+    pub fn hard_link(&self, at: i64, from: &str, to: &str) -> i64 {
+        let r = match (self.locate(at, from), self.locate(at, to)) {
+            (Ok((Base::Ambient, f)), Ok((Base::Ambient, t))) => std::fs::hard_link(f, t),
+            (Ok((Base::Beneath(d), f)), Ok((Base::Beneath(e), t))) => d.hard_link(f, &e, t),
+            (Ok(_), Ok(_)) => return DENIED,
+            (Err(c), _) | (_, Err(c)) => return c,
+        };
+        status(r)
+    }
+
+    /// What is at `path`, a link followed, opened to change what the OS keeps about it: its
+    /// times and permissions.
+    fn attrs(&self, at: i64, path: &str) -> Result<File, i64> {
+        let opened = match self.locate(at, path)? {
+            (Base::Ambient, p) => {
+                let mut o = OpenOptions::new();
+                #[cfg(not(windows))]
+                o.read(true);
+                #[cfg(windows)]
+                {
+                    use std::os::windows::fs::OpenOptionsExt;
+                    o.access_mode(crate::win::ATTRIBUTES)
+                        .custom_flags(crate::win::BACKUP_SEMANTICS);
+                }
+                o.open(p)
+            }
+            (Base::Beneath(d), p) => {
+                let mut o = cap_std::fs::OpenOptions::new();
+                #[cfg(not(windows))]
+                o.read(true);
+                #[cfg(windows)]
+                {
+                    use cap_std::fs::OpenOptionsExt;
+                    o.access_mode(crate::win::ATTRIBUTES)
+                        .custom_flags(crate::win::BACKUP_SEMANTICS);
+                }
+                d.open_with(p, &o).map(cap_std::fs::File::into_std)
+            }
+        };
+        opened.map_err(|e| code(&e))
+    }
+
+    /// Sets the times what is at `path` was modified and accessed, each in nanoseconds since
+    /// 1970, or [`NO_TIME`] for one left as it is: 0, or an error code.
+    #[must_use]
+    pub fn set_times(&self, at: i64, path: &str, modified: i64, accessed: i64) -> i64 {
+        let time = |n: i64| {
+            let d = std::time::Duration::from_nanos(n.unsigned_abs());
+            if n < 0 {
+                SystemTime::UNIX_EPOCH.checked_sub(d)
+            } else {
+                SystemTime::UNIX_EPOCH.checked_add(d)
+            }
+        };
+        let mut times = std::fs::FileTimes::new();
+        for (n, set) in [
+            (modified, std::fs::FileTimes::set_modified as fn(_, _) -> _),
+            (accessed, std::fs::FileTimes::set_accessed),
+        ] {
+            if n != NO_TIME {
+                match time(n) {
+                    Some(t) => times = set(times, t),
+                    None => return OTHER,
+                }
+            }
+        }
+        match self.attrs(at, path) {
+            Ok(f) => status(f.set_times(times)),
+            Err(c) => c,
+        }
+    }
+
+    /// Makes what is at `path` read-only, or not: 0, or an error code. On Unix that is its
+    /// write bits: all cleared, or its owner's set.
+    #[must_use]
+    pub fn set_read_only(&self, at: i64, path: &str, read_only: bool) -> i64 {
+        let f = match self.attrs(at, path) {
+            Ok(f) => f,
+            Err(c) => return c,
+        };
+        let r = f.metadata().and_then(|m| {
+            #[allow(unused_mut)]
+            let mut p = m.permissions();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let bits = p.mode();
+                p.set_mode(if read_only {
+                    bits & !0o222
+                } else {
+                    bits | 0o200
+                });
+            }
+            #[cfg(not(unix))]
+            p.set_readonly(read_only);
+            f.set_permissions(p)
+        });
+        status(r)
+    }
+
+    /// Sets the Unix mode bits of what is at `path`: 0, or an error code; where there are none
+    /// (Windows), `NO_FS`.
+    #[must_use]
+    pub fn set_mode(&self, at: i64, path: &str, mode: i64) -> i64 {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let Ok(bits) = u32::try_from(mode) else {
+                return OTHER;
+            };
+            match self.attrs(at, path) {
+                Ok(f) => status(f.set_permissions(std::fs::Permissions::from_mode(bits & 0o7777))),
+                Err(c) => c,
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = mode;
+            match self.locate(at, path) {
+                Ok(_) => NO_FS,
+                Err(c) => c,
+            }
         }
     }
 
@@ -752,6 +912,22 @@ fn nanos(t: Option<SystemTime>) -> i64 {
 }
 
 impl Stat {
+    /// As [`STAT_LEN`] bytes: seven numbers, each little-endian.
+    fn write(&self, out: &mut [u8]) {
+        let fields = [
+            self.kind,
+            self.size,
+            self.modified,
+            self.accessed,
+            self.created,
+            i64::from(self.read_only),
+            self.mode,
+        ];
+        for (k, f) in fields.into_iter().enumerate() {
+            out[k * 8..k * 8 + 8].copy_from_slice(&f.to_le_bytes());
+        }
+    }
+
     fn of(m: &std::fs::Metadata) -> Stat {
         let t = m.file_type();
         Stat {
@@ -878,8 +1054,10 @@ fn symlink_beneath(d: &Dir, target: &str, path: &Path) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(not(unix))]
+    use super::NO_FS;
     use super::{AMBIENT, CURRENT, END, Files, KIND_SYMLINK, NOT_FOUND, OUTSIDE, READ};
-    use super::{STAT_LEN, WRITE};
+    use super::{APPEND, DENIED, EXISTS, KIND_FILE, NO_TIME, OTHER, STAT_LEN, WRITE};
 
     /// A directory of the test's own, empty.
     fn fresh(name: &str) -> String {
@@ -895,7 +1073,7 @@ mod tests {
     /// one (Windows without developer mode), and the test is then skipped, with a note.
     fn link(f: &Files, target: &str, path: &str) -> bool {
         let r = f.symlink(AMBIENT, target, path);
-        if r == super::DENIED && cfg!(windows) {
+        if r == DENIED && cfg!(windows) {
             eprintln!("skipped: this Windows makes no symbolic links without developer mode");
             return false;
         }
@@ -936,6 +1114,70 @@ mod tests {
         // A root beneath this one stays within it.
         assert_eq!(f.root(at, &top), OUTSIDE);
         assert!(f.root(at, &format!("{top}/box/in")) > at);
+    }
+
+    /// An open file's metadata, a second name for a file, and its times and permissions set:
+    /// beneath a root, and as the OS resolves the path.
+    #[test]
+    fn a_file_is_linked_and_its_times_and_permissions_set() {
+        let top = fresh("attrs");
+        std::fs::create_dir_all(format!("{top}/box")).expect("a directory");
+        let mut f = Files::default();
+        let root = f.root(AMBIENT, &format!("{top}/box"));
+        let field = |b: &[u8], k: usize| {
+            i64::from_le_bytes(b[k * 8..k * 8 + 8].try_into().expect("eight bytes"))
+        };
+        for at in [root, AMBIENT] {
+            let name = |n: &str| format!("{top}/box/{at}-{n}");
+            let file = f.open(at, &name("a"), WRITE);
+            assert_eq!(f.write(file, b"hello"), 0);
+            let mut st = [0u8; STAT_LEN];
+            assert_eq!(f.stat_open(file, &mut st), 0);
+            assert_eq!((field(&st, 0), field(&st, 1)), (KIND_FILE, 5));
+            assert_eq!(f.close(file), 0);
+            assert_eq!(f.stat_open(file, &mut st), OTHER);
+            // Another name for the same file: what one writes the other reads.
+            assert_eq!(f.hard_link(at, &name("a"), &name("b")), 0);
+            assert_eq!(f.hard_link(at, &name("a"), &name("b")), EXISTS);
+            assert_eq!(f.hard_link(at, &name("none"), &name("c")), NOT_FOUND);
+            let file = f.open(at, &name("b"), APPEND);
+            assert_eq!(f.write(file, b", world"), 0);
+            assert_eq!(f.close(file), 0);
+            assert_eq!(f.size(at, &name("a")), 12);
+            assert_eq!(f.remove(at, &name("a")), 0);
+            assert_eq!(f.size(at, &name("b")), 12);
+            // One time set, the other left.
+            let (t1, t2) = (1_600_000_000_000_000_000, 1_500_000_000_000_000_000);
+            assert_eq!(f.set_times(at, &name("b"), t1, t2), 0);
+            assert_eq!(f.stat(at, &name("b"), true, &mut st), 0);
+            assert_eq!((field(&st, 2), field(&st, 3)), (t1, t2));
+            assert_eq!(f.set_times(at, &name("b"), NO_TIME, t1), 0);
+            assert_eq!(f.stat(at, &name("b"), true, &mut st), 0);
+            assert_eq!((field(&st, 2), field(&st, 3)), (t1, t1));
+            assert_eq!(f.set_times(at, &name("none"), t1, t1), NOT_FOUND);
+            // Read-only, and back: its times can still be set meanwhile.
+            assert_eq!(f.set_read_only(at, &name("b"), true), 0);
+            assert_eq!(f.stat(at, &name("b"), true, &mut st), 0);
+            assert_eq!(field(&st, 5), 1);
+            assert_eq!(f.open(at, &name("b"), APPEND), DENIED);
+            assert_eq!(f.set_times(at, &name("b"), t2, NO_TIME), 0);
+            assert_eq!(f.set_read_only(at, &name("b"), false), 0);
+            assert_eq!(f.stat(at, &name("b"), true, &mut st), 0);
+            assert_eq!((field(&st, 2), field(&st, 5)), (t2, 0));
+            #[cfg(unix)]
+            {
+                assert_eq!(f.set_mode(at, &name("b"), 0o640), 0);
+                assert_eq!(f.stat(at, &name("b"), true, &mut st), 0);
+                assert_eq!(field(&st, 6), 0o640);
+            }
+            #[cfg(not(unix))]
+            assert_eq!(f.set_mode(at, &name("b"), 0o640), NO_FS);
+        }
+        // A second name outside the root is refused.
+        assert_eq!(
+            f.hard_link(root, &format!("{top}/box/{root}-b"), &format!("{top}/out")),
+            OUTSIDE
+        );
     }
 
     /// Windows without developer mode makes no symbolic links, but a junction (a link to a

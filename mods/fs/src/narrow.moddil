@@ -5,6 +5,8 @@
 //! follows no symbolic link out of it either (`os.file.root.1`); `MemFs` has no links.
 
 use mod::path::{climbs, parts, within};
+use time::Timestamp;
+
 use mod::{Beneath, Fs, FsError, FsErrorKind, Metadata, Mode, SeekFrom};
 
 /// `F`'s file system, allowed only paths within `root`, and no writes if `read_only`.
@@ -118,6 +120,31 @@ impl<F: Fs> Fs for Narrowed<F> {
     fn read_link(&self, path: &str) -> String with suspend, fail(FsError) {
         self.allow(path, false)?;
         self.inner.read_link(path)?
+    }
+
+    fn metadata_open(&self, file: int) -> Metadata with suspend, fail(FsError) {
+        self.inner.metadata_open(file)?
+    }
+
+    fn hard_link(&self, path: &str, to: &str) with suspend, fail(FsError) {
+        self.allow(path, false)?;
+        self.allow(to, true)?;
+        self.inner.hard_link(path, to)?;
+    }
+
+    fn set_times(&self, path: &str, modified: Option<Timestamp>, accessed: Option<Timestamp>) with suspend, fail(FsError) {
+        self.allow(path, true)?;
+        self.inner.set_times(path, modified, accessed)?;
+    }
+
+    fn set_read_only(&self, path: &str, read_only: bool) with suspend, fail(FsError) {
+        self.allow(path, true)?;
+        self.inner.set_read_only(path, read_only)?;
+    }
+
+    fn set_mode(&self, path: &str, mode: int) with suspend, fail(FsError) {
+        self.allow(path, true)?;
+        self.inner.set_mode(path, mode)?;
     }
 }
 

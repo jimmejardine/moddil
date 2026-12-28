@@ -68,6 +68,16 @@ test "a test has no file system" {
     os::symlink(os::AMBIENT, "a.txt", "l") == os::NO_FS  // => true
     ;
     os::read_link(os::AMBIENT, "l", &mut buf) == os::NO_FS  // => true
+    ;
+    os::file_stat_open(0, &mut buf) == os::NO_FS  // => true
+    ;
+    os::hard_link(os::AMBIENT, "a.txt", "b.txt") == os::NO_FS  // => true
+    ;
+    os::file_set_times(os::AMBIENT, "a.txt", 0, os::NO_TIME) == os::NO_FS  // => true
+    ;
+    os::file_set_read_only(os::AMBIENT, "a.txt", 1) == os::NO_FS  // => true
+    ;
+    os::file_set_mode(os::AMBIENT, "a.txt", 0o644) == os::NO_FS  // => true
 }
 
 test "Web Crypto as WASM, and none elsewhere" {

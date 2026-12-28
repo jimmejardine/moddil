@@ -129,7 +129,7 @@ test "a file seeks, and reads and writes at an offset without moving" {
     }
 }
 
-test "what is at a path is a file or a directory, and a link is not made" {
+test "what is at a path is a file or a directory" {
     let mem = MemFs::new();
     with Fs = mem {
         fs::create_dir("d")?;
@@ -140,7 +140,11 @@ test "what is at a path is a file or a directory, and a link is not made" {
         assert(kind_of(try {
             fs::metadata("none")?;
         }) == Some(FsErrorKind::NotFound));
-        assert(kind_of(try { fs::symlink("f", "d/l")? }) == Some(FsErrorKind::Unsupported));
+        // It keeps no second names, times or permissions.
+        assert(kind_of(try { fs::hard_link("d/f", "d/g")? }) == Some(FsErrorKind::Unsupported));
+        assert(kind_of(try { fs::set_read_only("d/f", true)? }) == Some(FsErrorKind::Unsupported));
+        assert(kind_of(try { fs::set_mode("d/f", 0o600)? }) == Some(FsErrorKind::Unsupported));
+        assert(kind_of(try { fs::set_times("d/f", None, None)? }) == Some(FsErrorKind::Unsupported));
         assert(kind_of(try {
             fs::read_link("d/f")?;
         }) == Some(FsErrorKind::Other));
@@ -234,5 +238,102 @@ test "a read-only handler refuses writes" {
         assert(fs::list("data")?.len() == 1);
         assert(kind_of(try { fs::write("data/x", "x".as_bytes())? }) == Some(FsErrorKind::ReadOnly));
         assert(kind_of(try { fs::remove("data/in.txt")? }) == Some(FsErrorKind::ReadOnly));
+    }
+}
+
+test "an open file's metadata is of what it holds now" {
+    let mem = MemFs::new();
+    with Fs = mem {
+        let mut w = Writer::create("f")?;
+        errdefer {
+            w.abort();
+        }
+        w.write_all("gathered".as_bytes())?;
+        assert(w.metadata()?.size == 8);
+        w.close()?;
+        let f = File::open("f")?;
+        let m = f.metadata()?;
+        assert(m.is_file() && m.size == 8);
+        f.close()?;
+    }
+}
+
+test "a symbolic link is followed, relative to its directory" {
+    let mem = MemFs::new();
+    with Fs = mem {
+        fs::create_dir("d")?;
+        fs::create_dir("d/sub")?;
+        fs::write("d/f", "four".as_bytes())?;
+        fs::symlink("f", "d/l")?;
+        fs::symlink("../f", "d/sub/up")?;
+        fs::symlink("d/sub", "s")?;
+        assert(fs::read_to_string("d/l")?.as_str() == "four");
+        assert(fs::read_to_string("d/sub/up")?.as_str() == "four");
+        // Through a link to a directory, and then one in it.
+        assert(fs::read_to_string("s/up")?.as_str() == "four");
+        assert(fs::list("s")?.len() == 1);
+        // The link itself, and what it leads to.
+        let l = fs::symlink_metadata("d/l")?;
+        assert(l.is_symlink() && l.size == 1);
+        assert(fs::metadata("d/l")?.is_file() && fs::metadata("s")?.is_dir());
+        assert(fs::read_link("d/sub/up")?.as_str() == "../f");
+        assert(kind_of(try {
+            fs::read_link("d/f")?;
+        }) == Some(FsErrorKind::Other));
+        assert(kind_of(try { fs::symlink("f", "d/l")? }) == Some(FsErrorKind::Exists));
+        // Written through the link, the file is; the link is in its directory's names.
+        fs::write("d/l", "five!".as_bytes())?;
+        assert(fs::size("d/f")? == 5);
+        assert(fs::list("d")?.len() == 3);
+        // Removing and renaming take the link, not what it leads to.
+        fs::rename("d/l", "d/m")?;
+        assert(fs::symlink_metadata("d/m")?.is_symlink());
+        fs::remove("d/m")?;
+        assert(fs::exists("d/f")? && !fs::exists("d/m")?);
+    }
+}
+
+test "a link to nothing, and links in a loop" {
+    let mem = MemFs::new();
+    with Fs = mem {
+        fs::symlink("nowhere", "dangling")?;
+        assert(fs::symlink_metadata("dangling")?.is_symlink());
+        assert(kind_of(try {
+            fs::read("dangling")?;
+        }) == Some(FsErrorKind::NotFound));
+        assert(!fs::exists("dangling")?);
+        fs::symlink("b", "a")?;
+        fs::symlink("a", "b")?;
+        assert(kind_of(try {
+            fs::read("a")?;
+        }) == Some(FsErrorKind::Other));
+        // A target that climbs above the top.
+        fs::symlink("../../x", "climbs")?;
+        assert(kind_of(try {
+            fs::read("climbs")?;
+        }) == Some(FsErrorKind::Outside));
+    }
+}
+
+test "narrowed, no link leads out" {
+    let mem = MemFs::new();
+    mem.create_dir("data")?;
+    put(&mem, "secret", "s")?;
+    put(&mem, "data/in", "i")?;
+    mem.symlink("../secret", "data/out")?;
+    mem.symlink("in", "data/inner")?;
+    mem.symlink("/secret", "data/abs")?;
+    let only = Narrowed::new(mem, "data", false);
+    with Fs = only {
+        assert(fs::read_to_string("data/inner")?.as_str() == "i");
+        assert(kind_of(try {
+            fs::read("data/out")?;
+        }) == Some(FsErrorKind::Outside));
+        assert(kind_of(try {
+            fs::read("data/abs")?;
+        }) == Some(FsErrorKind::Outside));
+        // The link itself is within, and can be read and removed.
+        assert(fs::read_link("data/out")?.as_str() == "../secret");
+        fs::remove("data/out")?;
     }
 }

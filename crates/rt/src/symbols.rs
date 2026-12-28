@@ -16,10 +16,10 @@ use crate::run::{
     export_trapped, gpu_dispatch, gpu_frame, gpu_show, install_runtime, join, join_now,
     os_arg_copy, os_arg_count, os_arg_len, os_channel, os_close, os_connect, os_file_at,
     os_file_close, os_file_ctl, os_file_open, os_file_path, os_file_paths, os_file_read,
-    os_file_write, os_listen, os_random, os_send, os_take, os_task_tree_copy, os_task_tree_len,
-    os_unsent, os_wall_clock, os_web_crypto, os_write_stderr, parallel, park, recv, recv_now,
-    safe_point, scope_open, scope_run, select, send, send_now, spawn, stop, stop_requested,
-    task_id, timer, unpark, yield_now,
+    os_file_set, os_file_write, os_listen, os_random, os_send, os_take, os_task_tree_copy,
+    os_task_tree_len, os_unsent, os_wall_clock, os_web_crypto, os_write_stderr, parallel, park,
+    recv, recv_now, safe_point, scope_open, scope_run, select, send, send_now, spawn, stop,
+    stop_requested, task_id, timer, unpark, yield_now,
 };
 use crate::unwind::{register_table, throw};
 use crate::{
@@ -275,6 +275,8 @@ runtime_fns! {
     OsFilePath = os_file_path(u64, u64, *const u8, u64) -> u64;
     /// What is asked of a path with a second path, or a buffer for the answer.
     OsFilePaths = os_file_paths(u64, u64, *const u8, u64, *mut u8, u64) -> u64;
+    /// What is set of what is at a path: its times, whether it is read-only, its mode.
+    OsFileSet = os_file_set(u64, u64, *const u8, u64, u64, u64) -> u64;
 
     // The `core` mod's `gpu` module.
     GpuDispatch = gpu_dispatch(

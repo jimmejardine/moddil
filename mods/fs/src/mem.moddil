@@ -1,17 +1,24 @@
 //! A file system in memory: for tests and simulations, where a run must not touch the OS's. It
 //! starts empty but for its root directory; paths are normalised (`parts`), and a `..` in one
-//! is refused. It keeps no times, and has no symbolic links: making one is `Unsupported`.
+//! is refused. It keeps no times, permissions or hard links (`Unsupported`). A symbolic link is
+//! text, read relative to the link's directory when a path goes through it; narrowed to a
+//! directory (`Beneath`), it follows none that leads out of it (`Outside`).
 
 use collections::TreeMap;
 use sync::Mutex;
 
-use mod::path::{climbs, parts};
+use mod::path::{climbs, parts, within};
 use mod::{Beneath, Fs, FsError, FsErrorKind, Kind, Metadata, Mode, SeekFrom};
 
 pub enum Entry {
     File(Vec<u8>),
     Dir,
+    /// A symbolic link, and its target as it was made.
+    Link(String),
 }
+
+/// How many links one path may go through: more is a loop.
+const HOPS: int = 40;
 
 /// A file open: the path it was opened at, where it reads or writes next, and whether it
 /// writes.
@@ -31,20 +38,70 @@ pub struct State {
 /// A file system in memory.
 pub struct MemFs {
     state: Mutex<State>,
+    /// The directory it is narrowed to, by its parts: no link is followed out of it.
+    confine: Option<Vec<String>>,
 }
 
 impl MemFs {
     pub fn new() -> MemFs {
-        MemFs { state: Mutex::new(State { entries: TreeMap::new(), open: Vec::new() }) }
+        MemFs { state: Mutex::new(State { entries: TreeMap::new(), open: Vec::new() }), confine: None }
+    }
+
+    /// The key of what `path` names: each symbolic link in it followed, the last part's only
+    /// if `follow`.
+    fn at(&self, st: &State, path: &str, follow: bool) -> String with fail(FsError) {
+        let mut todo = parts(path);
+        if climbs(todo.as_slice()) {
+            fail(FsError::new(FsErrorKind::Other, path));
+        }
+        let mut cur: Vec<String> = Vec::new();
+        let mut hops = 0;
+        let mut i = 0;
+        while i < todo.len() {
+            let p = todo[i].clone();
+            i += 1;
+            if p.as_str() == ".." {
+                // A link's target climbs: above the top there is nothing.
+                if cur.pop().is_none() {
+                    fail(FsError::new(FsErrorKind::Outside, path));
+                }
+            } else if p.as_str() == "/" {
+                cur.clear();
+                cur.push(p);
+            } else {
+                cur.push(p);
+                let target = match st.entries.get(&joined(cur.as_slice())) {
+                    Some(Entry::Link(t)) if follow || i < todo.len() => Some(t.clone()),
+                    _                                                => None,
+                };
+                if let Some(t) = target {
+                    hops += 1;
+                    if hops > HOPS {
+                        fail(FsError::new(FsErrorKind::Other, path));
+                    }
+                    // The target, read from the link's directory, and then the rest.
+                    cur.pop();
+                    let mut next = parts(&t);
+                    while i < todo.len() {
+                        next.push(todo[i].clone());
+                        i += 1;
+                    }
+                    todo = next;
+                    i = 0;
+                }
+            }
+            if let Some(c) = &self.confine {
+                if !within(cur.as_slice(), c.as_slice()) && !within(c.as_slice(), cur.as_slice()) {
+                    fail(FsError::new(FsErrorKind::Outside, path));
+                }
+            }
+        }
+        joined(cur.as_slice())
     }
 }
 
-/// `path`'s key: its parts joined by `/`; the root's is empty.
-fn key(path: &str) -> String with fail(FsError) {
-    let ps = parts(path);
-    if climbs(ps.as_slice()) {
-        fail(FsError::new(FsErrorKind::Other, path));
-    }
+/// The key of the path with parts `ps`: them joined by `/`; the root's is empty.
+fn joined(ps: &[String]) -> String {
     let mut k = String::new();
     let mut i = 0;
     while i < ps.len() {
@@ -102,6 +159,7 @@ fn in_dir(st: &State, k: &str, path: &str) with fail(FsError) {
     }
     match st.entries.get(&p) {
         Some(Entry::File(_)) => fail(FsError::new(FsErrorKind::NotDir, path)),
+        Some(Entry::Link(_)) => fail(FsError::new(FsErrorKind::NotDir, path)),
         _                    => fail(FsError::new(FsErrorKind::NotFound, path)),
     }
 }
@@ -161,15 +219,23 @@ fn write_to(st: &mut State, file: int, pos: int, bytes: &[u8]) with fail(FsError
     }
 }
 
-// No link leads out: there are none.
-impl Beneath for MemFs {}
+// Narrowed to `dir`, it follows no link out of it. `dir` is taken as its text: a narrowed
+// directory that is itself reached through a link is refused.
+impl Beneath for MemFs {
+    fn beneath(self, dir: &str) -> MemFs {
+        let MemFs { state, confine } = self;
+        MemFs { state, confine: Some(parts(dir)) }
+    }
+}
 
 impl Fs for MemFs {
     fn open(&self, path: &str, mode: Mode) -> int with suspend, fail(FsError) {
-        let k = key(path)?;
         let mut st = self.state.lock();
+        let k = self.at(&st, path, true)?;
         let size = match st.entries.get(&k) {
-            Some(Entry::Dir)        => fail(FsError::new(FsErrorKind::IsDir, path)),
+            Some(Entry::Dir) => fail(FsError::new(FsErrorKind::IsDir, path)),
+            // One whose target is missing, followed as far as it goes.
+            Some(Entry::Link(_))    => fail(FsError::new(FsErrorKind::Other, path)),
             Some(Entry::File(data)) => {
                 if mode == Mode::CreateNew {
                     fail(FsError::new(FsErrorKind::Exists, path));
@@ -275,8 +341,8 @@ impl Fs for MemFs {
     }
 
     fn size(&self, path: &str) -> int with suspend, fail(FsError) {
-        let k = key(path)?;
         let st = self.state.lock();
+        let k = self.at(&st, path, true)?;
         if is_dir(&st, &k) {
             fail(FsError::new(FsErrorKind::IsDir, path));
         }
@@ -287,8 +353,8 @@ impl Fs for MemFs {
     }
 
     fn remove(&self, path: &str) with suspend, fail(FsError) {
-        let k = key(path)?;
         let mut st = self.state.lock();
+        let k = self.at(&st, path, false)?;
         if k.len() == 0 || k.as_str() == "/" {
             fail(FsError::new(FsErrorKind::Denied, path));
         }
@@ -300,13 +366,14 @@ impl Fs for MemFs {
                 }
             }
             Some(Entry::File(_)) => {}
+            Some(Entry::Link(_)) => {}
         }
         st.entries.remove(&k);
     }
 
     fn rename(&self, path: &str, to: &str) with suspend, fail(FsError) {
-        let (k, t) = (key(path)?, key(to)?);
         let mut st = self.state.lock();
+        let (k, t) = (self.at(&st, path, false)?, self.at(&st, to, false)?);
         if !st.entries.contains_key(&k) {
             fail(FsError::new(FsErrorKind::NotFound, path));
         }
@@ -335,8 +402,8 @@ impl Fs for MemFs {
     }
 
     fn create_dir(&self, path: &str) with suspend, fail(FsError) {
-        let k = key(path)?;
         let mut st = self.state.lock();
+        let k = self.at(&st, path, false)?;
         if is_dir(&st, &k) || st.entries.contains_key(&k) {
             fail(FsError::new(FsErrorKind::Exists, path));
         }
@@ -345,8 +412,8 @@ impl Fs for MemFs {
     }
 
     fn list(&self, path: &str) -> Vec<String> with suspend, fail(FsError) {
-        let k = key(path)?;
         let st = self.state.lock();
+        let k = self.at(&st, path, true)?;
         if !is_dir(&st, &k) {
             match st.entries.get(&k) {
                 Some(_) => fail(FsError::new(FsErrorKind::NotDir, path)),
@@ -365,32 +432,50 @@ impl Fs for MemFs {
         out
     }
 
-    // No times are kept, nor links: what is at a path is a file or a directory.
-    fn metadata(&self, path: &str, _follow: bool) -> Metadata with suspend, fail(FsError) {
-        let k = key(path)?;
+    // No times are kept. A link not followed is itself, as long as its target's text.
+    fn metadata(&self, path: &str, follow: bool) -> Metadata with suspend, fail(FsError) {
         let st = self.state.lock();
+        let k = self.at(&st, path, follow)?;
         let (kind, size) = if is_dir(&st, &k) {
             (Kind::Dir, 0)
         } else {
             match st.entries.get(&k) {
-                Some(Entry::File(data)) => (Kind::File, data.len()),
-                _                       => fail(FsError::new(FsErrorKind::NotFound, path)),
+                Some(Entry::File(data))         => (Kind::File, data.len()),
+                Some(Entry::Link(t)) if !follow => (Kind::Symlink, t.len()),
+                _                               => fail(FsError::new(FsErrorKind::NotFound, path)),
             }
         };
         Metadata { kind, size, modified: None, accessed: None, created: None, read_only: false, mode: None }
     }
 
-    fn symlink(&self, _target: &str, path: &str) with suspend, fail(FsError) {
-        fail(FsError::new(FsErrorKind::Unsupported, path));
+    fn metadata_open(&self, file: int) -> Metadata with suspend, fail(FsError) {
+        let st = self.state.lock();
+        let o = opened(&st, file)?;
+        Metadata { kind: Kind::File, size: size_of(&st, &o.path), modified: None, accessed: None, created: None, read_only: false, mode: None }
     }
 
-    // Nothing is a link: what is there is something else.
-    fn read_link(&self, path: &str) -> String with suspend, fail(FsError) {
-        let k = key(path)?;
-        let st = self.state.lock();
+    fn symlink(&self, target: &str, path: &str) with suspend, fail(FsError) {
+        let mut st = self.state.lock();
+        let k = self.at(&st, path, false)?;
         if is_dir(&st, &k) || st.entries.contains_key(&k) {
-            fail(FsError::new(FsErrorKind::Other, path));
+            fail(FsError::new(FsErrorKind::Exists, path));
         }
-        fail(FsError::new(FsErrorKind::NotFound, path));
+        in_dir(&st, &k, path)?;
+        st.entries.insert(k, Entry::Link(target.to_string()));
+    }
+
+    fn read_link(&self, path: &str) -> String with suspend, fail(FsError) {
+        let st = self.state.lock();
+        let k = self.at(&st, path, false)?;
+        match st.entries.get(&k) {
+            Some(Entry::Link(t)) => t.clone(),
+            Some(_)              => fail(FsError::new(FsErrorKind::Other, path)),
+            None                 => {
+                if is_dir(&st, &k) {
+                    fail(FsError::new(FsErrorKind::Other, path));
+                }
+                fail(FsError::new(FsErrorKind::NotFound, path));
+            }
+        }
     }
 }

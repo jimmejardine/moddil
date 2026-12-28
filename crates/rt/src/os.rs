@@ -263,6 +263,11 @@ mod host {
         fn moddil_host_fs_stat(at: f64, p: *const u8, n: u32, follow: u32, out: *mut u8) -> f64;
         fn moddil_host_fs_symlink(at: f64, p: *const u8, n: u32, q: *const u8, m: u32) -> f64;
         fn moddil_host_fs_read_link(at: f64, p: *const u8, n: u32, out: *mut u8, cap: u32) -> f64;
+        fn moddil_host_fs_fstat(id: u32, out: *mut u8) -> f64;
+        fn moddil_host_fs_link(at: f64, p: *const u8, n: u32, q: *const u8, m: u32) -> f64;
+        /// Sets what is at a path's times (`what` 0), whether it is read-only (1) or its mode
+        /// (2), from the two numbers at `ab`, each 8 bytes.
+        fn moddil_host_fs_set(what: u32, at: f64, p: *const u8, n: u32, ab: *const i64) -> f64;
         fn moddil_host_os_watch(id: u32);
         fn moddil_host_os_watch_signals();
         fn moddil_host_os_waiting() -> u32;
@@ -490,6 +495,49 @@ mod host {
                     out.len() as u32,
                 ) as i64
             }
+        }
+
+        pub(crate) fn file_stat_open(&mut self, id: i64, out: &mut [u8]) -> i64 {
+            if out.len() < 56 {
+                return -7;
+            }
+            unsafe { moddil_host_fs_fstat(id as u32, out.as_mut_ptr()) as i64 }
+        }
+
+        pub(crate) fn hard_link(&self, at: i64, from: &str, to: &str) -> i64 {
+            unsafe {
+                moddil_host_fs_link(
+                    at as f64,
+                    from.as_ptr(),
+                    from.len() as u32,
+                    to.as_ptr(),
+                    to.len() as u32,
+                ) as i64
+            }
+        }
+
+        fn file_set(&self, what: u32, at: i64, path: &str, ab: [i64; 2]) -> i64 {
+            unsafe {
+                moddil_host_fs_set(
+                    what,
+                    at as f64,
+                    path.as_ptr(),
+                    path.len() as u32,
+                    ab.as_ptr(),
+                ) as i64
+            }
+        }
+
+        pub(crate) fn set_times(&self, at: i64, path: &str, modified: i64, accessed: i64) -> i64 {
+            self.file_set(0, at, path, [modified, accessed])
+        }
+
+        pub(crate) fn set_read_only(&self, at: i64, path: &str, read_only: bool) -> i64 {
+            self.file_set(1, at, path, [i64::from(read_only), 0])
+        }
+
+        pub(crate) fn set_mode(&self, at: i64, path: &str, mode: i64) -> i64 {
+            self.file_set(2, at, path, [mode, 0])
         }
 
         pub(crate) fn watch(&mut self, id: usize) {

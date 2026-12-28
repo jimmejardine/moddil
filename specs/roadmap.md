@@ -387,11 +387,13 @@ padding).
 - One ring or completion port a process, where `runtime.md` has a reactor a worker.
 - Not run: macOS and FreeBSD; an io_uring a seccomp filter refuses (only forced by
   `MODDIL_FILE_IO=threads`); OPFS's sync access handles in a browser's worker.
-- An open file's metadata (`File::metadata`), setting permissions and times, and hard links;
-  symbolic links in `MemFs`, which refuses them.
-- An abandoned `Writer` leaves its file open until the run ends; the roots `file_root` registers
-  are never let go; under Node, confinement checks the real path and then uses it, which a link
-  made in between can race.
+- An open file's times and permissions set by its handle (`futimens`, `fchmod`), where a path
+  is set today; a directory's times on Windows under Node; hard links, times and a read-only
+  mark in `MemFs`, which says `Unsupported`.
+- An abandoned `Writer` leaves its file open until the run ends, as a `File` dropped unclosed
+  does: neither reaches its handler. The roots `file_root` registers are never let go (each a
+  path's text, one a directory named). Under Node, confinement checks the real path and then
+  uses it, which a link made in between can race.
 
 **P98. Per-target code, further** (`crates/syntax`, `crates/mir`, `crates/interp`; M). A const's
 value per target (it is the host's: a const block or item under `if const` evaluated once per

@@ -1,8 +1,9 @@
-// covers: os.file.1, os.file.2, os.file.3, os.file.4, os.file.5, os.file.root.1, os.file.web.1
+// covers: os.file.1, os.file.2, os.file.3, os.file.4, os.file.5, os.file.6, os.file.root.1, os.file.web.1
 
 use moddil::fs;
 use moddil::fs::{File, Fs, FsError, FsErrorKind, Kind, SeekFrom, Writer};
 use moddil::root::FsRoot;
+use moddil::time::Timestamp;
 
 /// Whether `r` failed with `kind`.
 fn failed_with(r: Result<(), FsError>, kind: FsErrorKind) -> bool {
@@ -47,7 +48,7 @@ fn exercise() -> bool with fs: Fs, suspend, fail(FsError) {
     ok = ok && failed_with(try { File::open("out/missing")?.close()? }, FsErrorKind::NotFound);
     ok = ok && failed_with(try { Writer::create_new("out/big.bin")?.close()? }, FsErrorKind::Exists);
     ok = ok && failed_with(try { fs::remove("out/sub")? }, FsErrorKind::Other);
-    ok = ok && at_offsets()? && described()?;
+    ok = ok && at_offsets()? && described()? && attributes()?;
     fs::remove("out/sub/b.txt")?;
     fs::remove("out/sub")?;
     fs::remove("out/big.bin")?;
@@ -91,6 +92,71 @@ fn described() -> bool with fs: Fs, suspend, fail(FsError) {
     ok && failed_with(try {
         fs::metadata("out/none")?;
     }, FsErrorKind::NotFound)
+}
+
+/// An open file's metadata, a second name for a file, and its times and permissions set
+/// (`os.file.6`).
+fn attributes() -> bool with fs: Fs, suspend, fail(FsError) {
+    let f = File::open("out/big.bin")?;
+    let m = f.metadata()?;
+    f.close()?;
+    let mut ok = m.kind == Kind::File && m.size == 3001;
+    // A writer's is of what it has been given, gathered or written.
+    let mut w = Writer::create("out/w.txt")?;
+    errdefer {
+        w.abort();
+    }
+    w.write_all("abc".as_bytes())?;
+    ok = ok && w.metadata()?.size == 3;
+    w.close()?;
+    fs::remove("out/w.txt")?;
+    // Another name for the same file: what one is given the other has.
+    fs::hard_link("out/big.bin", "out/twin.bin")?;
+    ok = ok && failed_with(try { fs::hard_link("out/big.bin", "out/twin.bin")? }, FsErrorKind::Exists);
+    let mut a = Writer::append("out/twin.bin")?;
+    errdefer {
+        a.abort();
+    }
+    a.write_all("?".as_bytes())?;
+    a.close()?;
+    ok = ok && fs::size("out/big.bin")? == 3002;
+    fs::remove("out/big.bin")?;
+    ok = ok && fs::size("out/twin.bin")? == 3002;
+    fs::rename("out/twin.bin", "out/big.bin")?;
+    // One time set, the other left as it is.
+    let then = Timestamp::from_unix_nanos(1_600_000_000_000_000_000);
+    let before = fs::metadata("out/big.bin")?;
+    fs::set_times("out/big.bin", Some(then), None)?;
+    let after = fs::metadata("out/big.bin")?;
+    ok = ok && nanos(&after.modified) == then.unix_nanos() && close(nanos(&after.accessed), nanos(&before.accessed));
+    ok = ok && failed_with(try { fs::set_times("out/none", Some(then), None)? }, FsErrorKind::NotFound);
+    // Read-only, and back.
+    fs::set_read_only("out/big.bin", true)?;
+    ok = ok && fs::metadata("out/big.bin")?.read_only;
+    fs::set_read_only("out/big.bin", false)?;
+    ok = ok && !fs::metadata("out/big.bin")?.read_only;
+    // Mode bits, where the OS has them.
+    match try { fs::set_mode("out/big.bin", 0o640)? } {
+        Ok(())                                       => ok = ok && fs::metadata("out/big.bin")?.mode == Some(0o640),
+        Err(e) if e.kind == FsErrorKind::Unsupported => {}
+        Err(e)                                       => fail(e),
+    }
+    ok
+}
+
+/// Whether two times in nanoseconds are within a millisecond: a host that sets both of a
+/// file's times at once (Node) sets the one left as it is to what it read, less exactly.
+fn close(a: int, b: int) -> bool {
+    let d = if a > b { a - b } else { b - a };
+    d < 1_000_000
+}
+
+/// A time's nanoseconds since 1970, or -1 for none.
+fn nanos(t: &Option<Timestamp>) -> int {
+    match t {
+        Some(t) => t.unix_nanos(),
+        None    => -1,
+    }
 }
 
 /// A symbolic link in `out` to a file outside it, `elsewhere.txt`: the OS follows it unnarrowed,

@@ -548,6 +548,10 @@ function nodeDriver(fs, async) {
       readdir: fs.readdirSync,
       symlink: fs.symlinkSync,
       readlink: fs.readlinkSync,
+      fstatAll: (fd) => fs.fstatSync(fd, { bigint: true }),
+      link: fs.linkSync,
+      utimes: fs.utimesSync,
+      chmod: fs.chmodSync,
     };
   }
   const p =
@@ -572,6 +576,10 @@ function nodeDriver(fs, async) {
     readdir: p(fs.readdir),
     symlink: p(fs.symlink),
     readlink: p(fs.readlink),
+    fstatAll: (fd) => p(fs.fstat)(fd, { bigint: true }),
+    link: p(fs.link),
+    utimes: p(fs.utimes),
+    chmod: p(fs.chmod),
   };
 }
 
@@ -696,6 +704,20 @@ function opfsDriver({ root, sync }) {
       else if (f.writable) await f.writable.close();
     }),
     fstat: async (f) => ({ isDirectory: () => false, size: f.access ? f.access.getSize() : f.size }),
+    // What the file is now: its size is the open file's, which a writer has not closed yet.
+    fstatAll: guard(async (f) => {
+      const file = await f.h.getFile();
+      return {
+        isSymbolicLink: () => false,
+        isDirectory: () => false,
+        isFile: () => true,
+        size: BigInt(f.access ? f.access.getSize() : f.writable ? f.size : file.size),
+        mtimeNs: BigInt(file.lastModified) * 1000000n,
+        atimeNs: NO_TIME,
+        birthtimeNs: 0n,
+        mode: undefined,
+      };
+    }),
     read: guard(async (f, buf, pos) => {
       if (f.access) return f.access.read(buf, { at: pos });
       if (f.writable) throw fail('EBADF');
@@ -876,6 +898,22 @@ function fsImports(ctx, opfs) {
     while (k < b.length) k += yield D.write(f.fd, b.subarray(k), pos === null ? null : pos + k);
   }
   const win = typeof process !== 'undefined' && process.platform === 'win32';
+  // What `s`, a `stat`'s result, says, as the 56 bytes at `out`.
+  const writeStat = (s, out) => {
+    const kind = s.isSymbolicLink() ? 2n : s.isDirectory() ? 1n : s.isFile() ? 0n : 3n;
+    const mode = s.mode === undefined ? undefined : BigInt(s.mode);
+    const fields = [
+      kind,
+      s.size,
+      s.mtimeNs,
+      s.atimeNs,
+      s.birthtimeNs === 0n ? NO_TIME : s.birthtimeNs,
+      mode !== undefined && (mode & 0o222n) === 0n ? 1n : 0n,
+      win || mode === undefined ? -1n : mode & 0o7777n,
+    ];
+    const v = new DataView(memory.buffer, out >>> 0, 56);
+    fields.forEach((f, k) => v.setBigInt64(k * 8, f, true));
+  };
   return {
     moddil_host_fs_root: (at, p, n) => {
       if (!D) return FS.NO_FS;
@@ -950,20 +988,40 @@ function fsImports(ctx, opfs) {
     }),
     moddil_host_fs_stat: fsOp(function* (at, p, n, follow, out) {
       const path = yield* locate(at, text(p, n), follow !== 0);
-      const s = yield follow ? D.stat(path) : D.lstat(path);
-      const kind = s.isSymbolicLink() ? 2n : s.isDirectory() ? 1n : s.isFile() ? 0n : 3n;
-      const mode = s.mode === undefined ? undefined : BigInt(s.mode);
-      const fields = [
-        kind,
-        s.size,
-        s.mtimeNs,
-        s.atimeNs,
-        s.birthtimeNs === 0n ? NO_TIME : s.birthtimeNs,
-        mode !== undefined && (mode & 0o222n) === 0n ? 1n : 0n,
-        win || mode === undefined ? -1n : mode & 0o7777n,
-      ];
-      const v = new DataView(memory.buffer, out >>> 0, 56);
-      fields.forEach((f, k) => v.setBigInt64(k * 8, f, true));
+      writeStat(yield follow ? D.stat(path) : D.lstat(path), out);
+      return 0;
+    }),
+    moddil_host_fs_fstat: fsOp(function* (id, out) {
+      writeStat(yield D.fstatAll(file(id).fd), out);
+      return 0;
+    }),
+    // Another name for a file: OPFS has none (`NO_FS`).
+    moddil_host_fs_link: fsOp(function* (at, p, n, q, m) {
+      if (!D.link) return FS.NO_FS;
+      const from = yield* locate(at, text(p, n), false);
+      yield D.link(from, yield* locate(at, text(q, m), false));
+      return 0;
+    }),
+    // What is at a path's times (`what` 0: modified and accessed, in nanoseconds, `NO_TIME` for
+    // one left), whether it is read-only (1) or its mode (2), from the two numbers at `ab`.
+    // OPFS keeps none of them to set (`NO_FS`), and Windows has no mode.
+    moddil_host_fs_set: fsOp(function* (what, at, p, n, ab) {
+      const v = new DataView(memory.buffer, ab >>> 0, 16);
+      const [a, b] = [v.getBigInt64(0, true), v.getBigInt64(8, true)];
+      const path = yield* locate(at, text(p, n), true);
+      if (!D.utimes || (what === 2 && win)) return FS.NO_FS;
+      const s = yield D.stat(path);
+      if (what === 0) {
+        // Node sets both at once, in seconds: one left is set to what it is.
+        const secs = (t, now) => Number(t === NO_TIME ? now : t) / 1e9;
+        yield D.utimes(path, secs(b, s.atimeNs), secs(a, s.mtimeNs));
+      } else if (what === 1) {
+        const mode = Number(s.mode & 0o7777n);
+        yield D.chmod(path, a !== 0n ? mode & ~0o222 : mode | 0o200);
+      } else {
+        if (a < 0n) return FS.OTHER;
+        yield D.chmod(path, Number(a & 0o7777n));
+      }
       return 0;
     }),
     moddil_host_fs_remove: fsOp(function* (at, p, n) {
