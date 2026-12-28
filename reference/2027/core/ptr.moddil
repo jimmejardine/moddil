@@ -49,6 +49,11 @@ pub fn drop_in_place<T>(p: *mut T);
 #[intrinsic]
 pub fn read<T>(p: *const T) -> T;
 
+// Moves `v` to where `p` points, without dropping what was there: the memory must hold no value
+// (never one, or one moved out or dropped already), and be a `T`'s.
+#[intrinsic]
+pub fn write<T>(p: *mut T, v: T);
+
 // Puts `v` where `p` points, as a write that compiled code keeps even if nothing reads the value
 // after it (`core.ptr.3`): how a secret is wiped (`secret.zero.1`). `p` must point to a value.
 pub fn write_volatile<T: Copy>(p: *mut T, v: T) {

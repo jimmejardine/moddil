@@ -47,6 +47,11 @@ impl Natives<'_> {
                 stack.store(&p, Value::Empty);
                 Ok(v)
             }
+            // The value moved in, what the place held not dropped (`core.ptr.1`).
+            PtrOp::Write => {
+                stack.store(&pointer(&args[0]), args[1].clone());
+                Ok(Value::Unit)
+            }
             PtrOp::Null | PtrOp::NullMut => Ok(Value::Foreign(0)),
             PtrOp::IsNull => Ok(Value::Bool(matches!(args[0], Value::Foreign(0)))),
             PtrOp::AddrEq => Ok(Value::Bool(match (&args[0], &args[1]) {

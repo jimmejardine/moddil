@@ -174,6 +174,36 @@ fn drops_are_elaborated() {
     ));
 }
 
+/// A body that takes a value out of an `Rc` and may put one of its type in an `Rc` after keeps
+/// the allocation between the two (`rc.reuse.1`): its spare, which holds none as it begins and
+/// is freed wherever it is left. A `to_rc()` no `Rc::try_unwrap` reaches (`fresh`), and an
+/// `Rc::try_unwrap` that reaches none (`out`), stay as they are.
+#[test]
+fn an_rc_taken_apart_and_made_again_keeps_its_allocation() {
+    let text = dump_for(
+        "fn bump(rc: Rc<int>) -> Rc<int> {\n\
+             match Rc::try_unwrap(rc) { Ok(n) => (n + 1).to_rc(), Err(rc) => rc }\n\
+         }\n\
+         fn fresh(n: int) -> Rc<int> { n.to_rc() }\n\
+         fn out(rc: Rc<int>) -> int { match Rc::try_unwrap(rc) { Ok(n) => n, Err(rc) => *rc } }\n\
+         fn other(rc: Rc<int>) -> Rc<bool> {\n\
+             match Rc::try_unwrap(rc) { Ok(n) => (n > 0).to_rc(), Err(_) => false.to_rc() }\n\
+         }",
+        Some(moddil_syntax::target::Target::host()),
+    );
+    let of = |name: &str| {
+        let from = text.find(&format!("fn {name}(")).expect("the function");
+        let to = text[from + 1..]
+            .find("\nfn ")
+            .map_or(text.len(), |n| from + 1 + n);
+        &text[from..to]
+    };
+    for name in ["fresh", "out", "other"] {
+        assert!(!of(name).contains("__rc_"), "{}", of(name));
+    }
+    insta::assert_snapshot!(of("bump"));
+}
+
 /// An instance's body has no drop, and no flag, for a local whose type has nothing to drop
 /// there, and names no type parameter ([`Mono::code`]).
 #[test]

@@ -30,6 +30,18 @@ its parent) is a `Weak`, so that the two do not keep each other alive.
 **rc.unwrap.1** `Rc::try_unwrap(rc)` gives `Ok` of the value if `rc` is its only owner, and
 `Err(rc)` otherwise. Its weak handles then see it gone (`upgrade` gives `None`).
 
+**rc.reuse.1** A function that takes a value out of its `Rc` (`Rc::try_unwrap(rc)`, giving `Ok`)
+and then puts a value of the same type in one (`x.to_rc()`) makes the new `Rc` in the allocation
+the first had, and allocates nothing: a value no one else holds is updated where it is. It is so
+for the two calls written in one function (or test, or closure), where control can go from the
+first to the second, with one allocation kept at a time for each type: one taken while another
+is kept is freed as it would be, and one kept and not used is freed where the function is left,
+however that is. An allocation a `Weak` still holds is not kept, nor one the parallel runtime
+leaves to the task its counts are biased to; and in a program that installs an allocator
+([The allocator in scope](alloc.md)) only one of the default allocator's is used, and only where
+no other is in scope (**alloc.make.1**). What the program sees is the same, but for where the
+value is (`core::ptr::addr_eq`).
+
 **rc.drop.1** Dropping an `Rc` takes one from the count. The last owner drops the value; the
 allocation goes with the last owner or `Weak`, whichever is later. `Rc`s that own each other in a
 cycle are never dropped: nothing collects them.

@@ -109,6 +109,9 @@ pub fn mir_for<'db>(
     body.fails = body.raised(items);
     let mut solver = Solver::new(items, &[]);
     crate::elaborate::elaborate(items, &mut body, &mut |t| solver.needs_drop(t), false);
+    crate::reuse::reuse(items, &mut body, &mut || {
+        *moddil_sema::installs_alloc(db, owner.program(db))
+    });
     crate::validate::debug_validate(db, owner.program(db), &body, crate::Phase::ForTarget);
     Some(body)
 }

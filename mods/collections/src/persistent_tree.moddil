@@ -2,9 +2,12 @@
 //! leave the old one as it was (`stdlib.md`: Collections).
 //!
 //! The map is `TreeMap`'s AA tree (Andersson, "Balanced search trees made simple", 1993) on
-//! nodes of their own, shared by `Rc`. An update copies the path from the root to what it
-//! changes and shares the rest; a node it has just made, which no one else holds yet, it changes
-//! without copying (`Rc::try_unwrap`).
+//! nodes of their own, shared by `Rc`. An update takes the tree: a node no one else holds it
+//! changes where it is (`Rc::try_unwrap`, then `to_rc()` in the same function, which keeps the
+//! node's allocation: `rc.reuse.1`), and one that is shared it copies, sharing its children. So
+//! the update of a map another handle shares copies the path from the root to what it changes,
+//! and the update of one no one else holds (`insert_owned`, `remove_owned`) allocates only the
+//! entry it adds.
 
 /// A node: `pub` only because `PersistentTreeMap` holds them (`mod.expose.1`).
 pub struct TreeNode<K, V> {
@@ -32,16 +35,9 @@ fn shared<K, V>(t: &Option<Rc<TreeNode<K, V>>>) -> Option<Rc<TreeNode<K, V>>> {
     }
 }
 
-/// A node of its own to change: the node itself if no one else holds it, or else a copy, its
-/// key and value cloned and its children shared.
-fn own<K: Clone, V: Clone>(rc: Rc<TreeNode<K, V>>) -> TreeNode<K, V> {
-    match Rc::try_unwrap(rc) {
-        Ok(n)   => n,
-        Err(rc) => copy(&rc),
-    }
-}
-
-/// A copy of `n`, its key and value cloned and its children shared.
+/// A copy of `n`, its key and value cloned and its children shared: what a node someone else
+/// holds is changed as. (A node is taken out of its `Rc` where it is put in one again, not in
+/// a function for that, so that its allocation is kept: `rc.reuse.1`.)
 fn copy<K: Clone, V: Clone>(n: &TreeNode<K, V>) -> TreeNode<K, V> {
     TreeNode { key: n.key.clone(), value: n.value.clone(), level: n.level, left: shared(&n.left), right: shared(&n.right) }
 }
@@ -51,7 +47,10 @@ fn skew<K: Clone, V: Clone>(t: TreeNode<K, V>) -> TreeNode<K, V> {
     let TreeNode { key, value, level, left, right } = t;
     match left {
         Some(l) if l.level == level => {
-            let l = own(l);
+            let l = match Rc::try_unwrap(l) {
+                Ok(n)   => n,
+                Err(rc) => copy(&rc),
+            };
             let TreeNode { key: lk, value: lv, level: ll, left: la, right: lb } = l;
             let t = TreeNode { key, value, level, left: lb, right };
             TreeNode { key: lk, value: lv, level: ll, left: la, right: Some(t.to_rc()) }
@@ -65,7 +64,10 @@ fn split<K: Clone, V: Clone>(t: TreeNode<K, V>) -> TreeNode<K, V> {
     let TreeNode { key, value, level, left, right } = t;
     match right {
         Some(r) if level_of(&r.right) == level => {
-            let r = own(r);
+            let r = match Rc::try_unwrap(r) {
+                Ok(n)   => n,
+                Err(rc) => copy(&rc),
+            };
             let TreeNode { key: rk, value: rv, level: rl, left: ra, right: rb } = r;
             let t = TreeNode { key, value, level, left, right: ra };
             TreeNode { key: rk, value: rv, level: rl + 1, left: Some(t.to_rc()), right: rb }
@@ -76,15 +78,27 @@ fn split<K: Clone, V: Clone>(t: TreeNode<K, V>) -> TreeNode<K, V> {
 
 fn skew_link<K: Clone, V: Clone>(t: Option<Rc<TreeNode<K, V>>>) -> Option<Rc<TreeNode<K, V>>> {
     match t {
-        Some(n) => Some(skew(own(n)).to_rc()),
-        None    => None,
+        Some(n) => {
+            let n = match Rc::try_unwrap(n) {
+                Ok(n)   => n,
+                Err(rc) => copy(&rc),
+            };
+            Some(skew(n).to_rc())
+        }
+        None => None,
     }
 }
 
 fn split_link<K: Clone, V: Clone>(t: Option<Rc<TreeNode<K, V>>>) -> Option<Rc<TreeNode<K, V>>> {
     match t {
-        Some(n) => Some(split(own(n)).to_rc()),
-        None    => None,
+        Some(n) => {
+            let n = match Rc::try_unwrap(n) {
+                Ok(n)   => n,
+                Err(rc) => copy(&rc),
+            };
+            Some(split(n).to_rc())
+        }
+        None => None,
     }
 }
 
@@ -97,7 +111,10 @@ fn rebalance<K: Clone, V: Clone>(t: TreeNode<K, V>) -> TreeNode<K, V> {
         t.level = should;
         if level_of(&t.right) > should {
             let right = replace(&mut t.right, None);
-            let mut r = own(right ?! "a right child above the level");
+            let mut r = match Rc::try_unwrap(right ?! "a right child above the level") {
+                Ok(n)   => n,
+                Err(rc) => copy(&rc),
+            };
             r.level = should;
             t.right = Some(r.to_rc());
         }
@@ -107,7 +124,10 @@ fn rebalance<K: Clone, V: Clone>(t: TreeNode<K, V>) -> TreeNode<K, V> {
     t.right = skew_link(right);
     if t.right.is_some() {
         let right = replace(&mut t.right, None);
-        let mut r = own(right ?! "a right child");
+        let mut r = match Rc::try_unwrap(right ?! "a right child") {
+            Ok(n)   => n,
+            Err(rc) => copy(&rc),
+        };
         let rr = replace(&mut r.right, None);
         r.right = skew_link(rr);
         t.right = Some(r.to_rc());
@@ -118,93 +138,118 @@ fn rebalance<K: Clone, V: Clone>(t: TreeNode<K, V>) -> TreeNode<K, V> {
     t
 }
 
-/// Inserts into the subtree at `t`: its new root, and whether the key is new.
-fn insert_at<K: Ord + Clone, V: Clone>(t: &Option<Rc<TreeNode<K, V>>>, key: K, value: V) -> (TreeNode<K, V>, bool) {
-    let n = match t {
-        Some(n) => n,
-        None    => return (TreeNode { key, value, level: 1, left: None, right: None }, true),
+/// Inserts into the subtree `t`: its new root, and whether the key is new.
+fn insert_at<K: Ord + Clone, V: Clone>(t: Option<Rc<TreeNode<K, V>>>, key: K, value: V) -> (Rc<TreeNode<K, V>>, bool) {
+    let rc = match t {
+        Some(rc) => rc,
+        None     => return (TreeNode { key, value, level: 1, left: None, right: None }.to_rc(), true),
     };
-    let (node, added) = match key.cmp(&n.key) {
+    let mut node = match Rc::try_unwrap(rc) {
+        Ok(n)   => n,
+        Err(rc) => copy(&rc),
+    };
+    let added = match key.cmp(&node.key) {
         Ordering::Less => {
-            let (l, added) = insert_at(&n.left, key, value);
-            let mut node = copy(n);
-            node.left = Some(l.to_rc());
-            (node, added)
+            let (l, added) = insert_at(replace(&mut node.left, None), key, value);
+            node.left = Some(l);
+            added
         }
         Ordering::Greater => {
-            let (r, added) = insert_at(&n.right, key, value);
-            let mut node = copy(n);
-            node.right = Some(r.to_rc());
-            (node, added)
+            let (r, added) = insert_at(replace(&mut node.right, None), key, value);
+            node.right = Some(r);
+            added
         }
         Ordering::Equal => {
-            let node = TreeNode { key, value, level: n.level, left: shared(&n.left), right: shared(&n.right) };
-            return (node, false);
+            node.key = key;
+            node.value = value;
+            return (node.to_rc(), false);
         }
     };
-    (split(skew(node)), added)
+    (split(skew(node)).to_rc(), added)
 }
 
-/// The subtree at `t` without `key`, or `None` if `key` is not in it.
-fn remove_at<K: Ord + Clone, V: Clone>(t: &Option<Rc<TreeNode<K, V>>>, key: &K) -> Option<Option<Rc<TreeNode<K, V>>>> {
-    let n = match t {
-        Some(n) => n,
-        None    => return None,
+/// The subtree `t` without `key`, and whether `key` was in it.
+fn remove_at<K: Ord + Clone, V: Clone>(t: Option<Rc<TreeNode<K, V>>>, key: &K) -> (Option<Rc<TreeNode<K, V>>>, bool) {
+    let rc = match t {
+        Some(rc) => rc,
+        None     => return (None, false),
     };
-    let node = match key.cmp(&n.key) {
+    let mut node = match Rc::try_unwrap(rc) {
+        Ok(n)   => n,
+        Err(rc) => copy(&rc),
+    };
+    match key.cmp(&node.key) {
         Ordering::Less => {
-            let l = remove_at(&n.left, key)?;
-            let mut node = copy(n);
+            let (l, removed) = remove_at(replace(&mut node.left, None), key);
             node.left = l;
-            node
+            if !removed {
+                return (Some(node.to_rc()), false);
+            }
         }
         Ordering::Greater => {
-            let r = remove_at(&n.right, key)?;
-            let mut node = copy(n);
+            let (r, removed) = remove_at(replace(&mut node.right, None), key);
             node.right = r;
-            node
+            if !removed {
+                return (Some(node.to_rc()), false);
+            }
         }
         Ordering::Equal => {
-            if n.left.is_none() && n.right.is_none() {
-                return Some(None);
+            if node.left.is_none() && node.right.is_none() {
+                return (None, true);
             }
             // The next entry in order (or the one before) takes this one's place.
-            match &n.right {
+            match replace(&mut node.right, None) {
                 Some(r) => {
                     let (r, key, value) = remove_min(r);
-                    TreeNode { key, value, level: n.level, left: shared(&n.left), right: r }
+                    node.key = key;
+                    node.value = value;
+                    node.right = r;
                 }
                 None => {
-                    let Some(l) = &n.left else { unreachable("a child, as the node is not a leaf") };
+                    let l = replace(&mut node.left, None) ?! "a child, as the node is not a leaf";
                     let (l, key, value) = remove_max(l);
-                    TreeNode { key, value, level: n.level, left: l, right: None }
+                    node.key = key;
+                    node.value = value;
+                    node.left = l;
                 }
             }
         }
-    };
-    Some(Some(rebalance(node).to_rc()))
+    }
+    (Some(rebalance(node).to_rc()), true)
 }
 
-/// The subtree at `n` without its least entry, and that entry.
-fn remove_min<K: Clone, V: Clone>(n: &Rc<TreeNode<K, V>>) -> (Option<Rc<TreeNode<K, V>>>, K, V) {
-    match &n.left {
-        None    => (shared(&n.right), n.key.clone(), n.value.clone()),
+/// The subtree `rc` without its least entry, and that entry.
+fn remove_min<K: Clone, V: Clone>(rc: Rc<TreeNode<K, V>>) -> (Option<Rc<TreeNode<K, V>>>, K, V) {
+    let mut node = match Rc::try_unwrap(rc) {
+        Ok(n)   => n,
+        Err(rc) => copy(&rc),
+    };
+    match replace(&mut node.left, None) {
+        None => {
+            let TreeNode { key, value, right, .. } = node;
+            (right, key, value)
+        }
         Some(l) => {
             let (l, key, value) = remove_min(l);
-            let mut node = copy(n);
             node.left = l;
             (Some(rebalance(node).to_rc()), key, value)
         }
     }
 }
 
-/// The subtree at `n` without its greatest entry, and that entry.
-fn remove_max<K: Clone, V: Clone>(n: &Rc<TreeNode<K, V>>) -> (Option<Rc<TreeNode<K, V>>>, K, V) {
-    match &n.right {
-        None    => (shared(&n.left), n.key.clone(), n.value.clone()),
+/// The subtree `rc` without its greatest entry, and that entry.
+fn remove_max<K: Clone, V: Clone>(rc: Rc<TreeNode<K, V>>) -> (Option<Rc<TreeNode<K, V>>>, K, V) {
+    let mut node = match Rc::try_unwrap(rc) {
+        Ok(n)   => n,
+        Err(rc) => copy(&rc),
+    };
+    match replace(&mut node.right, None) {
+        None => {
+            let TreeNode { key, value, left, .. } = node;
+            (left, key, value)
+        }
         Some(r) => {
             let (r, key, value) = remove_max(r);
-            let mut node = copy(n);
             node.right = r;
             (Some(rebalance(node).to_rc()), key, value)
         }
@@ -305,16 +350,29 @@ impl<K: Ord, V> PersistentTreeMap<K, V> {
 impl<K: Ord + Clone, V: Clone> PersistentTreeMap<K, V> {
     /// The map with `value` under `key`, in place of what was there.
     pub fn insert(&self, key: K, value: V) -> PersistentTreeMap<K, V> {
-        let (root, added) = insert_at(&self.root, key, value);
-        PersistentTreeMap { root: Some(root.to_rc()), len: if added { self.len + 1 } else { self.len } }
+        self.clone().insert_owned(key, value)
     }
 
-    /// The map without an entry for `key`.
+    /// `insert`, of a map given up: the nodes no one else holds are changed where they are.
+    pub fn insert_owned(self, key: K, value: V) -> PersistentTreeMap<K, V> {
+        let PersistentTreeMap { root, len } = self;
+        let (root, added) = insert_at(root, key, value);
+        PersistentTreeMap { root: Some(root), len: if added { len + 1 } else { len } }
+    }
+
+    /// The map without an entry for `key`; this one again, shared, if it has none.
     pub fn remove(&self, key: &K) -> PersistentTreeMap<K, V> {
-        match remove_at(&self.root, key) {
-            Some(root) => PersistentTreeMap { root, len: self.len - 1 },
-            None       => self.clone(),
+        if !self.contains_key(key) {
+            return self.clone();
         }
+        self.clone().remove_owned(key)
+    }
+
+    /// `remove`, of a map given up: the nodes no one else holds are changed where they are.
+    pub fn remove_owned(self, key: &K) -> PersistentTreeMap<K, V> {
+        let PersistentTreeMap { root, len } = self;
+        let (root, removed) = remove_at(root, key);
+        PersistentTreeMap { root, len: if removed { len - 1 } else { len } }
     }
 }
 
@@ -473,9 +531,19 @@ impl<T: Ord + Clone> PersistentTreeSet<T> {
         PersistentTreeSet { map: self.map.insert(x, ()) }
     }
 
+    /// `insert`, of a set given up: the nodes no one else holds are changed where they are.
+    pub fn insert_owned(self, x: T) -> PersistentTreeSet<T> {
+        PersistentTreeSet { map: self.map.insert_owned(x, ()) }
+    }
+
     /// The set without `x`.
     pub fn remove(&self, x: &T) -> PersistentTreeSet<T> {
         PersistentTreeSet { map: self.map.remove(x) }
+    }
+
+    /// `remove`, of a set given up: the nodes no one else holds are changed where they are.
+    pub fn remove_owned(self, x: &T) -> PersistentTreeSet<T> {
+        PersistentTreeSet { map: self.map.remove_owned(x) }
     }
 }
 

@@ -116,11 +116,15 @@ trait ToRc {
 
 impl<T> ToRc for T {
     fn to_rc(self) -> Rc<T> {
-        // Made where no task runs: no task's, its counts merged from the start.
-        let t = __task_id();
-        let b = if t < 0 { Box::new(RcBox { owner: -1, count: 0, shared: 4 + RC_MERGED, weak: 1, alive: true, value: self }) } else { Box::new(RcBox { owner: t, count: 1, shared: 0, weak: 1, alive: true, value: self }) };
-        Rc { p: core::ffi::into_raw(b) }
+        Rc { p: core::ffi::into_raw(Box::new(rc_box(self))) }
     }
+}
+
+// What a new allocation holds: `x`, with one owner, the running task's.
+fn rc_box<T>(x: T) -> RcBox<T> {
+    // Made where no task runs: no task's, its counts merged from the start.
+    let t = __task_id();
+    if t < 0 { RcBox { owner: -1, count: 0, shared: 4 + RC_MERGED, weak: 1, alive: true, value: x } } else { RcBox { owner: t, count: 1, shared: 0, weak: 1, alive: true, value: x } }
 }
 
 // How many owners the allocation at `p` has: both counts (the owner's read as it is now, from
@@ -282,49 +286,137 @@ impl<T> Rc<T> {
     // handles see it gone.
     fn try_unwrap(rc: Rc<T>) -> Result<T, Rc<T>> {
         let p = rc.p;
-        // The counts merged, then the one owner taken from them in one step, so that no weak
-        // handle makes another meanwhile.
-        let queued = unsafe("p is a live allocation: rc, an owner, keeps it") {
-            let relaxed = core::atomic::Ordering::Relaxed;
-            let ordering = core::atomic::Ordering::AcqRel;
-            let v = core::atomic::load(&(*p).shared, core::atomic::Ordering::Acquire);
-            if core::atomic::load(&(*p).owner, relaxed) == __task_id() {
-                if (*p).count + (v >> 2) != 1 {
-                    return Err(rc);
+        let mut queued = false;
+        match rc_take(rc, &mut queued) {
+            Ok(value) => {
+                // Queued to the owner, the allocation is let go of there.
+                if !queued {
+                    rc_release(p);
                 }
-                let c = (*p).count;
-                (*p).count = 0;
-                core::atomic::store(&mut (*p).owner, -1, relaxed);
-                core::atomic::fetch_add(&mut (*p).shared, c * 4 + RC_MERGED, ordering);
-            } else if v & RC_MERGED == 0 {
-                // The owner's count holds this owner alone: the owner has no other, so it changes
-                // nothing.
-                if v != 0 || core::atomic::load(&(*p).count, relaxed) != 1 {
-                    return Err(rc);
-                }
-                if core::atomic::compare_exchange(&mut (*p).shared, 0, 4 + RC_MERGED, ordering, ordering).is_err() {
-                    return Err(rc);
-                }
-                (*p).count = 0;
-                core::atomic::store(&mut (*p).owner, -1, relaxed);
+                Ok(value)
             }
-            let v = core::atomic::load(&(*p).shared, core::atomic::Ordering::Acquire);
-            if v >> 2 != 1 || core::atomic::compare_exchange(&mut (*p).shared, v, v - 4, ordering, ordering).is_err() {
+            Err(rc) => Err(rc),
+        }
+    }
+}
+
+// The value of `rc`, if `rc` is its only owner, the allocation kept: its value gone and the
+// owners' weak count still held, unless it is queued to its owner (`queued`), which then lets
+// go of it. Otherwise `rc` back.
+fn rc_take<T>(rc: Rc<T>, queued: &mut bool) -> Result<T, Rc<T>> {
+    let p = rc.p;
+    // The counts merged, then the one owner taken from them in one step, so that no weak
+    // handle makes another meanwhile.
+    *queued = unsafe("p is a live allocation: rc, an owner, keeps it") {
+        let relaxed = core::atomic::Ordering::Relaxed;
+        let ordering = core::atomic::Ordering::AcqRel;
+        let v = core::atomic::load(&(*p).shared, core::atomic::Ordering::Acquire);
+        if core::atomic::load(&(*p).owner, relaxed) == __task_id() {
+            if (*p).count + (v >> 2) != 1 {
                 return Err(rc);
             }
-            v & RC_QUEUED != 0
-        };
-        let value = unsafe("p is a live allocation, and rc was its only owner") {
-            (*p).alive = false;
-            core::ptr::read(&(*p).value)
-        };
-        // Its owner is taken already: `rc` goes without being dropped.
-        core::ffi::free_raw(core::ffi::into_raw(Box::new(rc)));
-        // Queued to the owner, the allocation is let go of there.
-        if !queued {
-            rc_release(p);
+            let c = (*p).count;
+            (*p).count = 0;
+            core::atomic::store(&mut (*p).owner, -1, relaxed);
+            core::atomic::fetch_add(&mut (*p).shared, c * 4 + RC_MERGED, ordering);
+        } else if v & RC_MERGED == 0 {
+            // The owner's count holds this owner alone: the owner has no other, so it changes
+            // nothing.
+            if v != 0 || core::atomic::load(&(*p).count, relaxed) != 1 {
+                return Err(rc);
+            }
+            if core::atomic::compare_exchange(&mut (*p).shared, 0, 4 + RC_MERGED, ordering, ordering).is_err() {
+                return Err(rc);
+            }
+            (*p).count = 0;
+            core::atomic::store(&mut (*p).owner, -1, relaxed);
         }
-        Ok(value)
+        let v = core::atomic::load(&(*p).shared, core::atomic::Ordering::Acquire);
+        if v >> 2 != 1 || core::atomic::compare_exchange(&mut (*p).shared, v, v - 4, ordering, ordering).is_err() {
+            return Err(rc);
+        }
+        v & RC_QUEUED != 0
+    };
+    let value = unsafe("p is a live allocation, and rc was its only owner") {
+        (*p).alive = false;
+        core::ptr::read(&(*p).value)
+    };
+    // Its owner is taken already: `rc` goes without being dropped, moved to where an `RcSpare`
+    // is, a pointer as it is, which nothing drops.
+    let mut gone: RcSpare<T> = RcSpare { p: core::ptr::null_mut() };
+    unsafe("an `RcSpare` is one pointer, as an `Rc` is") {
+        core::ptr::write(core::ptr::cast_mut_to(&mut gone), rc);
+    }
+    Ok(value)
+}
+
+// An allocation `Rc::try_unwrap` took the value of, kept for the next `to_rc()` of a value of
+// its type in the same function, or none (a null pointer): what the compiler's reuse pass
+// (`rc.reuse.1`) gives a function that does both. It holds no value, and the owners' weak
+// count.
+struct RcSpare<T> {
+    p: *mut RcBox<T>,
+}
+
+// No allocation kept: a function's spare as it begins.
+fn __rc_spare<T>() -> RcSpare<T> {
+    RcSpare { p: core::ptr::null_mut() }
+}
+
+// `Rc::try_unwrap(rc)`, the allocation kept in `spare` where `rc` was its only owner, unless
+// `spare` holds one already, a weak handle holds this one, or it is queued to its owner.
+fn __rc_unwrap_keep<T>(rc: Rc<T>, spare: &mut RcSpare<T>) -> Result<T, Rc<T>> {
+    let p = rc.p;
+    let mut queued = false;
+    match rc_take(rc, &mut queued) {
+        Ok(value) => {
+            if !queued {
+                let alone = unsafe("p is a live allocation: its owners' weak count is held") {
+                    core::atomic::load(&(*p).weak, core::atomic::Ordering::Acquire) == 1
+                };
+                if alone && core::ptr::is_null(spare.p) {
+                    spare.p = p;
+                } else {
+                    rc_release(p);
+                }
+            }
+            Ok(value)
+        }
+        Err(rc) => Err(rc),
+    }
+}
+
+// `x.to_rc()`, in the allocation `spare` holds, if it holds one.
+fn __rc_make_in<T>(x: T, spare: &mut RcSpare<T>) -> Rc<T> {
+    let p = spare.p;
+    if core::ptr::is_null(p) {
+        return x.to_rc();
+    }
+    spare.p = core::ptr::null_mut();
+    unsafe("the allocation holds no value, and nothing else points to it") {
+        core::ptr::write(p, rc_box(x));
+    }
+    Rc { p }
+}
+
+// `__rc_make_in`, in a program that installs an allocator: the allocation is used only if it
+// is the default allocator's and that is the one in scope (`alloc.make.1`).
+fn __rc_make_in_checked<T>(x: T, spare: &mut RcSpare<T>) -> Rc<T> {
+    let fits = core::ptr::is_null(spare.p) || match __range_owner(core::ptr::cast_mut_to(spare.p)) {
+        Some(_) => false,
+        None    => __alloc_top().is_none(),
+    };
+    if !fits {
+        __rc_spare_free(spare);
+    }
+    __rc_make_in(x, spare)
+}
+
+// Frees the allocation `spare` holds, if it holds one: where its function is left.
+fn __rc_spare_free<T>(spare: &mut RcSpare<T>) {
+    if !core::ptr::is_null(spare.p) {
+        rc_release(spare.p);
+        spare.p = core::ptr::null_mut();
     }
 }
 

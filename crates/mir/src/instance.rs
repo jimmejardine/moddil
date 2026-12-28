@@ -309,6 +309,7 @@ impl<'db> Mono<'db> {
         // A field's type may name an associated type of its struct's arguments.
         let mut needs_drop = |t: &Ty| solver.needs_drop(&self.concrete(t, &[]));
         crate::elaborate::elaborate(self.items, &mut body, &mut needs_drop, true);
+        crate::reuse::reuse(self.items, &mut body, &mut || self.installs_alloc());
         Some(body)
     }
 

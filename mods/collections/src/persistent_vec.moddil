@@ -3,8 +3,12 @@
 //!
 //! It is Clojure's bit-partitioned trie: the values are in leaves of up to 32, under branches of
 //! up to 32, so a value's index, five bits at a time from the top, is its path. The last values,
-//! up to 32, are in a leaf of their own, the tail, so most pushes copy only that. An update copies
-//! the path from the root to what it changes, at most a few nodes of 32, and shares the rest.
+//! up to 32, are in a leaf of their own, the tail, so most pushes copy only that. An update takes
+//! the vector: a node no one else holds it changes where it is (`Rc::try_unwrap`, then `to_rc()`
+//! in the same function, which keeps the node's allocation: `rc.reuse.1`), and one that is shared
+//! it copies. So the update of a vector another handle shares copies the path from the root to
+//! what it changes, at most a few nodes of 32, and shares the rest, and the update of one no one
+//! else holds (`push_owned`, `set_owned`, `pop_owned`) copies nothing.
 
 /// The bits of an index each level of branches takes.
 const BITS: int = 5;
@@ -53,6 +57,11 @@ fn shared<T>(xs: &Vec<Rc<Node<T>>>) -> Vec<Rc<Node<T>>> {
     out
 }
 
+/// The index of the first value in the tail of a vector of `len` values.
+fn tail_start(len: int) -> int {
+    if len < WIDTH { 0 } else { ((len - 1) >> BITS) << BITS }
+}
+
 /// `node` under `level` bits' worth of single-child branches.
 fn path_to<T>(level: int, node: Rc<Node<T>>) -> Rc<Node<T>> {
     if level == 0 {
@@ -78,7 +87,7 @@ impl<T> PersistentVec<T> {
 
     /// The index of the tail's first value.
     fn tail_start(&self) -> int {
-        if self.len < WIDTH { 0 } else { ((self.len - 1) >> BITS) << BITS }
+        tail_start(self.len)
     }
 
     /// The leaf holding index `i`, which is in range.
@@ -117,68 +126,77 @@ impl<T> PersistentVec<T> {
 impl<T: Clone> PersistentVec<T> {
     /// The vector with `x` after this one's values.
     pub fn push(&self, x: T) -> PersistentVec<T> {
-        let in_tail = self.len - self.tail_start();
-        if in_tail < WIDTH {
-            let mut xs = values(&self.tail).clone();
+        self.clone().push_owned(x)
+    }
+
+    /// `push`, of a vector given up: the nodes no one else holds are changed where they are.
+    pub fn push_owned(self, x: T) -> PersistentVec<T> {
+        let PersistentVec { len, shift, root, tail } = self;
+        if len - tail_start(len) < WIDTH {
+            let mut xs = match Rc::try_unwrap(tail) {
+                Ok(Node::Leaf(xs))  => xs,
+                Ok(Node::Branch(_)) => unreachable("a leaf"),
+                Err(rc)             => values(&rc).clone(),
+            };
             xs.push(x);
-            return PersistentVec { len: self.len + 1, shift: self.shift, root: self.root.share(), tail: Node::Leaf(xs).to_rc() };
+            return PersistentVec { len: len + 1, shift, root, tail: Node::Leaf(xs).to_rc() };
         }
         // The tail is full: it goes into the tree, under a new root if the tree is full too.
-        let full = self.tail.share();
-        let mut shift = self.shift;
-        let root = if (self.len >> BITS) > (1 << self.shift) {
+        let mut shift = shift;
+        let root = if (len >> BITS) > (1 << shift) {
             let mut cs = Vec::new();
-            cs.push(self.root.share());
-            cs.push(path_to(self.shift, full));
+            cs.push(root);
+            cs.push(path_to(shift, tail));
             shift += BITS;
             Node::Branch(cs).to_rc()
         } else {
-            self.push_leaf(self.shift, &self.root, full)
+            push_leaf(len, shift, root, tail)
         };
         let mut xs = Vec::new();
         xs.push(x);
-        PersistentVec { len: self.len + 1, shift, root, tail: Node::Leaf(xs).to_rc() }
-    }
-
-    /// A copy of the branch `node`, at `level`, with the full tail `leaf` added after its last
-    /// value.
-    fn push_leaf(&self, level: int, node: &Rc<Node<T>>, leaf: Rc<Node<T>>) -> Rc<Node<T>> {
-        let mut cs = shared(children(node));
-        let at = ((self.len - 1) >> level) & (WIDTH - 1);
-        let child = if level == BITS { leaf } else if at < cs.len() { self.push_leaf(level - BITS, &cs[at], leaf) } else { path_to(level - BITS, leaf) };
-        if at < cs.len() {
-            cs[at] = child;
-        } else {
-            cs.push(child);
-        }
-        Node::Branch(cs).to_rc()
+        PersistentVec { len: len + 1, shift, root, tail: Node::Leaf(xs).to_rc() }
     }
 
     /// The vector with `x` at index `i` instead. `i` must be in range.
     pub fn set(&self, i: int, x: T) -> PersistentVec<T> {
+        self.clone().set_owned(i, x)
+    }
+
+    /// `set`, of a vector given up: the nodes no one else holds are changed where they are.
+    pub fn set_owned(self, i: int, x: T) -> PersistentVec<T> {
         assert(0 <= i && i < self.len);
-        if i >= self.tail_start() {
-            let mut xs = values(&self.tail).clone();
-            xs[i & (WIDTH - 1)] = x;
-            return PersistentVec { len: self.len, shift: self.shift, root: self.root.share(), tail: Node::Leaf(xs).to_rc() };
+        let PersistentVec { len, shift, root, tail } = self;
+        if i >= tail_start(len) {
+            return PersistentVec { len, shift, root, tail: set_at(0, tail, i, x) };
         }
-        PersistentVec { len: self.len, shift: self.shift, root: set_at(self.shift, &self.root, i, x), tail: self.tail.share() }
+        PersistentVec { len, shift, root: set_at(shift, root, i, x), tail }
     }
 
     /// The vector without its last value; an empty one stays empty.
     pub fn pop(&self) -> PersistentVec<T> {
+        self.clone().pop_owned()
+    }
+
+    /// `pop`, of a vector given up: the nodes no one else holds are changed where they are.
+    pub fn pop_owned(self) -> PersistentVec<T> {
         if self.len <= 1 {
             return PersistentVec::new();
         }
         if self.len - self.tail_start() > 1 {
-            let mut xs = values(&self.tail).clone();
+            let PersistentVec { len, shift, root, tail } = self;
+            let mut xs = match Rc::try_unwrap(tail) {
+                Ok(Node::Leaf(xs))  => xs,
+                Ok(Node::Branch(_)) => unreachable("a leaf"),
+                Err(rc)             => values(&rc).clone(),
+            };
             xs.pop();
-            return PersistentVec { len: self.len - 1, shift: self.shift, root: self.root.share(), tail: Node::Leaf(xs).to_rc() };
+            return PersistentVec { len: len - 1, shift, root, tail: Node::Leaf(xs).to_rc() };
         }
         // The tail empties: the tree's last leaf becomes it.
         let tail = self.leaf(self.len - 2).share();
-        let mut shift = self.shift;
-        let mut root = match self.pop_leaf(self.shift, &self.root) {
+        let PersistentVec { len, shift, root, .. } = self;
+        let mut shift = shift;
+        let mut root = match pop_leaf(len, shift, root) {
             Some(r) => r,
             None    => Node::Branch(Vec::new()).to_rc(),
         };
@@ -188,43 +206,89 @@ impl<T: Clone> PersistentVec<T> {
             root = only;
             shift -= BITS;
         }
-        PersistentVec { len: self.len - 1, shift, root, tail }
-    }
-
-    /// A copy of the branch `node`, at `level`, without its last leaf; `None` if that leaves it
-    /// empty.
-    fn pop_leaf(&self, level: int, node: &Rc<Node<T>>) -> Option<Rc<Node<T>>> {
-        let at = ((self.len - 2) >> level) & (WIDTH - 1);
-        let mut cs = shared(children(node));
-        if level > BITS {
-            match self.pop_leaf(level - BITS, &cs[at]) {
-                Some(c)         => cs[at] = c,
-                None if at == 0 => return None,
-                None            => {
-                    cs.pop();
-                }
-            }
-        } else if at == 0 {
-            return None;
-        } else {
-            cs.pop();
-        }
-        Some(Node::Branch(cs).to_rc())
+        PersistentVec { len: len - 1, shift, root, tail }
     }
 }
 
-/// A copy of `node`, at `level`, with `x` at index `i`.
-fn set_at<T: Clone>(level: int, node: &Rc<Node<T>>, i: int, x: T) -> Rc<Node<T>> {
-    let at = (i >> level) & (WIDTH - 1);
-    if level == 0 {
-        let mut xs = values(node).clone();
-        xs[at] = x;
-        return Node::Leaf(xs).to_rc();
-    }
-    let mut cs = shared(children(node));
-    let child = set_at(level - BITS, &cs[at], i, x);
-    cs[at] = child;
+/// The branch `node`, at `level`, of a vector of `len` values, with the full tail `leaf` added
+/// after its last value.
+fn push_leaf<T: Clone>(len: int, level: int, node: Rc<Node<T>>, leaf: Rc<Node<T>>) -> Rc<Node<T>> {
+    let mut cs = match Rc::try_unwrap(node) {
+        Ok(Node::Branch(cs)) => cs,
+        Ok(Node::Leaf(_))    => unreachable("a branch"),
+        Err(rc)              => shared(children(&rc)),
+    };
+    // The leaf goes on the path to the last value: through this branch's last child, or a new
+    // one after it.
+    let at = ((len - 1) >> level) & (WIDTH - 1);
+    let child = if level == BITS {
+        leaf
+    } else if at < cs.len() {
+        let last = cs.pop() ?! "a child on the path";
+        push_leaf(len, level - BITS, last, leaf)
+    } else {
+        path_to(level - BITS, leaf)
+    };
+    cs.push(child);
     Node::Branch(cs).to_rc()
+}
+
+/// The branch `node`, at `level`, of a vector of `len` values, without its last leaf; `None`
+/// if that leaves it empty.
+fn pop_leaf<T: Clone>(len: int, level: int, node: Rc<Node<T>>) -> Option<Rc<Node<T>>> {
+    let at = ((len - 2) >> level) & (WIDTH - 1);
+    let mut cs = match Rc::try_unwrap(node) {
+        Ok(Node::Branch(cs)) => cs,
+        Ok(Node::Leaf(_))    => unreachable("a branch"),
+        Err(rc)              => shared(children(&rc)),
+    };
+    // The last leaf is under this branch's last child.
+    let last = cs.pop() ?! "a child on the path";
+    if level > BITS {
+        match pop_leaf(len, level - BITS, last) {
+            Some(c)         => cs.push(c),
+            None if at == 0 => return None,
+            None            => {}
+        }
+    } else if at == 0 {
+        return None;
+    }
+    Some(Node::Branch(cs).to_rc())
+}
+
+/// `node`, at `level`, with `x` at index `i`.
+fn set_at<T: Clone>(level: int, node: Rc<Node<T>>, i: int, x: T) -> Rc<Node<T>> {
+    let at = (i >> level) & (WIDTH - 1);
+    match Rc::try_unwrap(node) {
+        Ok(Node::Leaf(xs)) => {
+            let mut xs = xs;
+            xs[at] = x;
+            Node::Leaf(xs).to_rc()
+        }
+        Ok(Node::Branch(cs)) => {
+            // The child is taken out and its place given back: the last child stands in.
+            let mut cs = cs;
+            let last = cs.len() - 1;
+            cs.swap(at, last);
+            let child = cs.pop() ?! "the child on the path";
+            cs.push(set_at(level - BITS, child, i, x));
+            cs.swap(at, last);
+            Node::Branch(cs).to_rc()
+        }
+        Err(rc) => match &*rc {
+            Node::Leaf(xs) => {
+                let mut xs = xs.clone();
+                xs[at] = x;
+                Node::Leaf(xs).to_rc()
+            }
+            Node::Branch(cs) => {
+                let mut cs = shared(cs);
+                let child = set_at(level - BITS, cs[at].share(), i, x);
+                cs[at] = child;
+                Node::Branch(cs).to_rc()
+            }
+        },
+    }
 }
 
 /// The values of a `PersistentVec`, in order: the path down to a leaf is walked once for its

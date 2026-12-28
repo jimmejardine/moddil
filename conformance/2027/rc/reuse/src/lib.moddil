@@ -1,0 +1,225 @@
+// covers: rc.reuse.1
+
+use core::ptr;
+
+struct Node {
+    n: int,
+    next: Option<Rc<Node>>,
+}
+
+struct TooSmall;
+
+/// Where the value `rc` shares is.
+fn at<T>(rc: &Rc<T>) -> *const T {
+    &**rc
+}
+
+fn one(n: int) -> Rc<Node> {
+    Node { n, next: None }.to_rc()
+}
+
+/// The node with one more: itself if no one else holds it, or else a new one.
+fn bump(rc: Rc<Node>) -> Rc<Node> {
+    match Rc::try_unwrap(rc) {
+        Ok(mut node) => {
+            node.n += 1;
+            node.to_rc()
+        }
+        Err(rc) => one(rc.n + 1),
+    }
+}
+
+/// Each node of the list with one more.
+fn bump_all(list: Option<Rc<Node>>) -> Option<Rc<Node>> {
+    let rc = list?;
+    let mut node = match Rc::try_unwrap(rc) {
+        Ok(node) => node,
+        Err(rc)  => Node { n: rc.n, next: match &rc.next {
+            Some(next) => Some(next.share()),
+            None       => None,
+        } },
+    };
+    node.n += 1;
+    let next = replace(&mut node.next, None);
+    node.next = bump_all(next);
+    Some(node.to_rc())
+}
+
+/// The node's number, or a node of twice it if it is odd: the allocation taken is not always
+/// used.
+fn halve(rc: Rc<Node>) -> int {
+    match Rc::try_unwrap(rc) {
+        Ok(node) => if node.n % 2 == 0 { node.n / 2 } else { Node { n: node.n * 2, next: None }.to_rc().n },
+        Err(rc)  => rc.n,
+    }
+}
+
+/// `bump`, but a node below 1 is an error.
+fn bump_checked(rc: Rc<Node>) -> Rc<Node> with fail(TooSmall) {
+    match Rc::try_unwrap(rc) {
+        Ok(mut node) => {
+            if node.n < 1 {
+                fail(TooSmall);
+            }
+            node.n += 1;
+            node.to_rc()
+        }
+        Err(rc) => rc,
+    }
+}
+
+/// `bump`, but a node of the largest number overflows.
+fn bump_trapping(rc: Rc<Node>) -> Rc<Node> {
+    match Rc::try_unwrap(rc) {
+        Ok(node) => Node { n: node.n + 1, next: None }.to_rc(),
+        Err(rc)  => rc,
+    }
+}
+
+/// Two nodes taken apart, and one made: one allocation is used, the other freed.
+fn merge(a: Rc<Node>, b: Rc<Node>) -> Rc<Node> {
+    let x = match Rc::try_unwrap(a) {
+        Ok(node) => node.n,
+        Err(rc)  => rc.n,
+    };
+    let y = match Rc::try_unwrap(b) {
+        Ok(node) => node.n,
+        Err(rc)  => rc.n,
+    };
+    one(x + y).share()
+}
+
+/// A node and a number each taken out of an `Rc` and put in one again, in turns.
+fn both(a: Rc<Node>, b: Rc<int>, turns: int) -> (Rc<Node>, Rc<int>) {
+    let (mut a, mut b) = (a, b);
+    for _ in 0..turns {
+        a = match Rc::try_unwrap(a) {
+            Ok(mut node) => {
+                node.n += 1;
+                node.to_rc()
+            }
+            Err(rc) => rc,
+        };
+        b = match Rc::try_unwrap(b) {
+            Ok(n)   => (n + 1).to_rc(),
+            Err(rc) => rc,
+        };
+    }
+    (a, b)
+}
+
+test "a value no one else holds is updated where it is" {
+    let a = one(1);
+    let was = at(&a);
+    let b = bump(a);
+    b.n  // => 2
+    ;
+    ptr::addr_eq(was, at(&b))  // => true
+}
+
+test "a value someone else holds stays, and the update is a new one" {
+    let a = one(1);
+    let keep = a.share();
+    let b = bump(a);
+    (keep.n, b.n)  // => (1, 2)
+    ;
+    ptr::addr_eq(at(&keep), at(&b))  // => false
+}
+
+test "an allocation a weak handle holds is not used again" {
+    let a = one(1);
+    let w = a.weak();
+    let was = at(&a);
+    let b = bump(a);
+    b.n  // => 2
+    ;
+    w.upgrade().is_none()  // => true
+    ;
+    ptr::addr_eq(was, at(&b))  // => false
+    ;
+    Rc::weak_count(&b)  // => 0
+}
+
+test "the new owner counts as a new one does" {
+    let b = bump(one(1));
+    let c = b.share();
+    (Rc::strong_count(&b), Rc::weak_count(&b), c.n)  // => (2, 0, 2)
+}
+
+test "a list no one else holds is updated node by node, each where it is" {
+    let list = Some(Node { n: 1, next: Some(Node { n: 2, next: Some(one(3)) }.to_rc()) }.to_rc());
+    let mut was = Vec::new();
+    let mut cell = &list;
+    while let Some(rc) = cell {
+        was.push(at(rc));
+        cell = &rc.next;
+    }
+    let list = bump_all(list);
+    let mut same = 0;
+    let mut sum = 0;
+    let mut cell = &list;
+    let mut i = 0;
+    while let Some(rc) = cell {
+        sum = sum * 10 + rc.n;
+        if ptr::addr_eq(was[i], at(rc)) {
+            same += 1;
+        }
+        i += 1;
+        cell = &rc.next;
+    }
+    (sum, same)  // => (234, 3)
+}
+
+test "a list is updated from its first shared node on by copies" {
+    let tail = Some(Node { n: 2, next: Some(one(3)) }.to_rc());
+    let kept = match &tail {
+        Some(rc) => Some(rc.share()),
+        None     => None,
+    };
+    let list = bump_all(Some(Node { n: 1, next: tail }.to_rc()));
+    let mut sum = 0;
+    let mut cell = &list;
+    while let Some(rc) = cell {
+        sum = sum * 10 + rc.n;
+        cell = &rc.next;
+    }
+    let mut old = 0;
+    let mut cell = &kept;
+    while let Some(rc) = cell {
+        old = old * 10 + rc.n;
+        cell = &rc.next;
+    }
+    (sum, old)  // => (234, 23)
+}
+
+test "an allocation taken and not used is freed" {
+    (halve(one(8)), halve(one(7)))  // => (4, 14)
+}
+
+test "one taken is freed where the function fails" {
+    let small = try { bump_checked(one(0))?.n };
+    let fine = try { bump_checked(one(1))?.n };
+    let fine = match fine {
+        Ok(n)  => n,
+        Err(_) => 0,
+    };
+    (small.is_err(), fine)  // => (true, 2)
+}
+
+test "one taken is freed where the function unwinds" {
+    let r = try { scope(|s| bump_trapping(one(9223372036854775807)).n, isolate: true)? };
+    r.is_err()  // => true
+}
+
+test "of two taken, one is used" {
+    merge(one(1), one(2)).n  // => 3
+}
+
+test "each type has an allocation of its own" {
+    let (a, b) = (one(0), 0.to_rc());
+    let (was_a, was_b) = (at(&a), at(&b));
+    let (a, b) = both(a, b, 5);
+    (a.n, *b)  // => (5, 5)
+    ;
+    ptr::addr_eq(was_a, at(&a)) && ptr::addr_eq(was_b, at(&b))  // => true
+}

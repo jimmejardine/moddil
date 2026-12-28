@@ -1210,7 +1210,7 @@ fn unread(body: &mut Body, first: usize) {
 /// Puts each block made (the last `origins.len()`, each for the block `origins` names) after
 /// the block it was made for, in the order made: a body's blocks stay in the order control
 /// passes through them, so a jump to an earlier block is still a loop's.
-fn lay_out(body: &mut Body, origins: &[usize]) {
+pub(crate) fn lay_out(body: &mut Body, origins: &[usize]) {
     if origins.is_empty() {
         return;
     }

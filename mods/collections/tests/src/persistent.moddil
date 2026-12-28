@@ -506,3 +506,246 @@ test "a sorted persistent set" {
     }
     total  // => 5
 }
+
+// The updates that take the collection (`push_owned`, `insert_owned`, ...) change the nodes no
+// one else holds where they are (`rc.reuse.1`): what they give is what the borrowing ones give,
+// and a handle kept sees nothing change.
+
+test "a vector given up is updated as one kept is" {
+    let mut kept: PersistentVec<int> = PersistentVec::new();
+    let mut given: PersistentVec<int> = PersistentVec::new();
+    for i in 0..1100 {
+        kept = kept.push(i);
+        given = given.push_owned(i);
+    }
+    kept == given  // => true
+    ;
+    for i in [0, 31, 32, 500, 1023, 1024, 1099] {
+        kept = kept.set(i, -i);
+        given = given.set_owned(i, -i);
+    }
+    kept == given  // => true
+    ;
+    given
+        .get(1024)
+        .map(|x| *x)  // => Some(-1024)
+    ;
+    for _ in 0..1090 {
+        kept = kept.pop();
+        given = given.pop_owned();
+    }
+    kept == given  // => true
+    ;
+    given.len()  // => 10
+    ;
+    given.pop_owned().pop_owned().last().map(|x| *x)  // => Some(7)
+}
+
+test "a vector given up leaves the handles kept as they were" {
+    let mut v: PersistentVec<String> = PersistentVec::new();
+    for i in 0..70 {
+        v = v.push_owned(fmt"s{i}");
+    }
+    let before = v.clone();
+    let after = v
+        .set_owned(3, "three".to_string())
+        .set_owned(69, "last".to_string())
+        .push_owned("more".to_string())
+        .pop_owned()
+        .pop_owned();
+    before.len()  // => 70
+    ;
+    before
+        .get(3)
+        .map(|s| s.len())  // => Some(2)
+    ;
+    before.last().map(|s| s.len())  // => Some(3)
+    ;
+    after.len()  // => 69
+    ;
+    after
+        .get(3)
+        .map(|s| s.len())  // => Some(5)
+    ;
+    drop(before);
+    after
+        .set_owned(0, "zero".to_string())
+        .get(0)
+        .map(|s| s.len())  // => Some(4)
+}
+
+test "a map given up is updated as one kept is" {
+    let mut kept: PersistentMap<int, int> = PersistentMap::new();
+    let mut given: PersistentMap<int, int> = PersistentMap::new();
+    for i in 0..2000 {
+        kept = kept.insert(i, i * 2);
+        given = given.insert_owned(i, i * 2);
+    }
+    for i in 0..2000 {
+        if i % 3 == 0 {
+            kept = kept.remove(&i);
+            given = given.remove_owned(&i);
+        } else if i % 3 == 1 {
+            kept = kept.insert(i, -i);
+            given = given.insert_owned(i, -i);
+        }
+    }
+    kept == given  // => true
+    ;
+    given.len()  // => 1333
+    ;
+    given
+        .get(&7)
+        .map(|v| *v)  // => Some(-7)
+    ;
+    given.contains_key(&9)  // => false
+    ;
+    let same = given.remove_owned(&9);
+    same.len()  // => 1333
+    ;
+    let mut rest = same;
+    for i in 0..2000 {
+        rest = rest.remove_owned(&i);
+    }
+    rest.is_empty()  // => true
+}
+
+test "a map given up leaves the handles kept as they were" {
+    let mut m: PersistentMap<String, String> = PersistentMap::new();
+    for i in 0..100 {
+        m = m.insert_owned(fmt"k{i}", fmt"v{i}");
+    }
+    let before = m.clone();
+    let after = m
+        .insert_owned("k7".to_string(), "seven".to_string())
+        .remove_owned(&"k8".to_string())
+        .insert_owned("new".to_string(), "n".to_string());
+    (before.len(), after.len())  // => (100, 100)
+    ;
+    before
+        .get(&"k7".to_string())
+        .map(|v| v.len())  // => Some(2)
+    ;
+    before.contains_key(&"k8".to_string())  // => true
+    ;
+    after
+        .get(&"k7".to_string())
+        .map(|v| v.len())  // => Some(5)
+    ;
+    after.contains_key(&"k8".to_string())  // => false
+}
+
+test "keys whose hashes collide, in a map given up" {
+    let mut m: PersistentMap<Same, int> = PersistentMap::new();
+    for i in 0..5 {
+        m = m.insert_owned(Same(i), i);
+    }
+    let before = m.clone();
+    let n = m
+        .insert_owned(Same(2), 20)
+        .remove_owned(&Same(4));
+    (before.len(), n.len())  // => (5, 4)
+    ;
+    n
+        .get(&Same(2))
+        .map(|v| *v)  // => Some(20)
+    ;
+    before
+        .get(&Same(2))
+        .map(|v| *v)  // => Some(2)
+    ;
+    let mut rest = n;
+    for i in 0..4 {
+        rest = rest.remove_owned(&Same(i));
+    }
+    rest.is_empty()  // => true
+}
+
+test "a set given up" {
+    let a: PersistentSet<int> = [1, 2, 3];
+    let b = a.clone()
+        .insert_owned(4)
+        .remove_owned(&1)
+        .remove_owned(&9);
+    (a.len(), b.len())  // => (3, 3)
+    ;
+    (a.contains(&1), b.contains(&1), b.contains(&4))  // => (true, false, true)
+}
+
+test "a sorted persistent map given up is updated as one kept is" {
+    let mut kept: PersistentTreeMap<int, int> = PersistentTreeMap::new();
+    let mut given: PersistentTreeMap<int, int> = PersistentTreeMap::new();
+    // In an order that is neither rising nor falling.
+    for i in 0..1000 {
+        let k = (i * 7919) % 1009;
+        kept = kept.insert(k, i);
+        given = given.insert_owned(k, i);
+    }
+    for i in 0..1000 {
+        let k = (i * 104729) % 1009;
+        if i % 2 == 0 {
+            kept = kept.remove(&k);
+            given = given.remove_owned(&k);
+        } else {
+            kept = kept.insert(k, -i);
+            given = given.insert_owned(k, -i);
+        }
+    }
+    kept == given  // => true
+    ;
+    let mut sorted = true;
+    let mut last = -1;
+    for (k, _) in &given {
+        if *k <= last {
+            sorted = false;
+        }
+        last = *k;
+    }
+    sorted  // => true
+    ;
+    let n = given.len();
+    let same = given.remove_owned(&5000);
+    same.len() == n  // => true
+    ;
+    let mut rest = same;
+    for k in 0..1009 {
+        rest = rest.remove_owned(&k);
+    }
+    rest.is_empty()  // => true
+}
+
+test "a sorted persistent map given up leaves the handles kept as they were" {
+    let mut m: PersistentTreeMap<String, String> = PersistentTreeMap::new();
+    for i in 0..60 {
+        m = m.insert_owned(fmt"k{i}", fmt"v{i}");
+    }
+    let before = m.clone();
+    let after = m
+        .insert_owned("k7".to_string(), "seven".to_string())
+        .remove_owned(&"k8".to_string())
+        .remove_owned(&"k30".to_string());
+    (before.len(), after.len())  // => (60, 58)
+    ;
+    before
+        .get(&"k7".to_string())
+        .map(|v| v.len())  // => Some(2)
+    ;
+    before.contains_key(&"k30".to_string())  // => true
+    ;
+    after
+        .get(&"k7".to_string())
+        .map(|v| v.len())  // => Some(5)
+    ;
+    after.contains_key(&"k30".to_string())  // => false
+}
+
+test "a sorted persistent set given up" {
+    let a: PersistentTreeSet<int> = [3, 1, 2];
+    let b = a.clone()
+        .insert_owned(4)
+        .remove_owned(&1)
+        .remove_owned(&9);
+    fmt"{a:?}"  // => "{1, 2, 3}"
+    ;
+    fmt"{b:?}"  // => "{2, 3, 4}"
+}

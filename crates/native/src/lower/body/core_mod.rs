@@ -101,6 +101,14 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let v = self.take_at(p, &t)?;
                 return self.write(d, v);
             }
+            // The value moved to where the pointer points, what was there not dropped
+            // (`core.ptr.1`).
+            PtrOp::Write => {
+                let t = targs.first().cloned().ok_or("`write` without its type")?;
+                let p = self.value(&args[0])?;
+                let v = self.operand(&args[1])?;
+                return self.write(&PlaceRef::at(p, t), v);
+            }
             PtrOp::IsNull => {
                 let p = self.value(&args[0])?;
                 self.b.ins().icmp_imm_s(IntCC::Equal, p, 0)

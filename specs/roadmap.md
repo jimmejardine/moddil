@@ -34,11 +34,18 @@ Python teams and backend teams come before the browser
   item that was run (`File<MADE>`), or switches on `target` or `config`, has no value there.
 
 **P19. Standard collections** (`mods/collections`, the prelude's `pointers`, `core::collections`; L)
-- Perceus-style reuse of a node no one else holds, as a pass on MIR (`mir.md`: Reference
-  counting). It needs a MIR pass layer (a query over `mir`, which the runners then call),
-  `Rc`'s operations visible to MIR (today `Rc` is prelude code that MIR sees as ordinary
-  calls), updates of the persistent collections that take `self` (they borrow it, so the old
-  node is never dead), and a count of allocations to test the reuse with.
+- Perceus-style counting on MIR (`mir.md`: Reference counting), past the reuse of an
+  allocation between an `Rc::try_unwrap` and a `to_rc()` of one function (`rc.reuse.1`):
+  - `Rc`'s `share` and drop as operations MIR sees (they are prelude calls), so that a pass
+    takes out the pairs that cancel.
+  - Reuse across a call: a function that takes a node apart and another that makes one (an
+    `own(rc)` helper) share no allocation, so the collections write the two out in each
+    function. It needs inlining on MIR, or a spare passed to the callee.
+  - The value changed where it is: it is moved out of the allocation and back.
+  - In a program that installs an allocator, an allocation of that allocator kept where it is
+    the one in scope: only the default allocator's is kept. The interpreter does not record
+    which allocator a `Box`'s memory came from once it is a raw pointer (`into_raw`), nor
+    tell the allocator when such memory is freed (`free_raw`).
 
 **P21. GPU kernels** (`crates/gpu`, `mods/gpu`, `core::gpu`; L)
 - Closures kept in values, `dyn` and text in a kernel; a slice of the CPU's memory (a `Vec`

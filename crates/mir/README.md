@@ -147,6 +147,34 @@ An instance's body also opens the drop of `self`'s fields that ends a destructor
 enum's by its discriminant, all unwinding as the one drop did; so an instance's body has no
 `Drop` of fields alone. The body every instance shares keeps it, for the interpreter.
 
+## Reuse of an `Rc`'s allocation
+
+[`src/reuse.rs`](src/reuse.rs) is a pass over a body whose drops are elaborated (`mir_for`'s,
+and an instance's), so every runner runs what it gives (`rc.reuse.1`). A body that calls
+`Rc::try_unwrap` and may go on to call `to_rc()` for a value of the same type keeps the
+allocation between the two, in a local of its own, the **spare** (the prelude's `RcSpare<T>`,
+one for each such type):
+
+- the entry block becomes a call of `__rc_spare`, which gives a spare that holds nothing, and
+  the entry's own code follows it;
+- the `Rc::try_unwrap` becomes `__rc_unwrap_keep`, given a `&mut` borrow of the spare, which
+  leaves the allocation there instead of freeing it (if the spare holds none, no `Weak` holds
+  the allocation, and it is not queued to its owner's task);
+- the `to_rc()` becomes `__rc_make_in`, which makes the `Rc` in the spare's allocation if it
+  holds one, or `__rc_make_in_checked` in a program that installs an allocator
+  (`moddil_sema::installs_alloc`), which uses only an allocation of the default allocator, and
+  only where that one is in scope (`alloc.make.1`);
+- before each `return`, `fail` and `resume` a call of `__rc_spare_free` frees what the spare
+  still holds. The call before the `resume` has a scope node of its own, whose cleanup is the
+  `resume` alone.
+
+Only a `to_rc()` that control can reach from an `Rc::try_unwrap` of the same type, and an
+`Rc::try_unwrap` that can reach one, are changed, and neither in cleanup code; a body without
+both is left as it is. The blocks the pass makes follow the blocks they were made for, as
+drop elaboration's do. It is by type, not by value: the `Rc` made need not hold the value
+taken. `moddil/collections`' persistent collections are written for it: an update takes a
+node out of its `Rc` and puts it back in one function.
+
 ## Instances
 
 `Mono::code(&Code::Item(instance))` is an instance's own body: the item's body as built, with

@@ -29,6 +29,7 @@ mod lengths;
 mod linear;
 mod ownership;
 mod pretty;
+mod reuse;
 mod runtime_op;
 mod sized;
 mod trap;

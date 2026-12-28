@@ -36,6 +36,7 @@ ops! {
         Null = "null",
         NullMut = "null_mut",
         Read = "read",
+        Write = "write",
     }
 }
 

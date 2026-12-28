@@ -4,9 +4,12 @@
 //! The map is a hash array mapped trie (Bagwell, "Ideal Hash Trees", 2001). A key's hash, five
 //! bits at a time from the lowest, is its path: each node has a bitmap of which of its 32
 //! positions are used, and one slot for each, holding an entry or a child node. Keys whose whole
-//! hashes are equal share a collision node. An update copies the path from the root to what it
-//! changes and shares the rest. It iterates in hash order, as `HashMap` does (`values.md`: Map
-//! iteration order).
+//! hashes are equal share a collision node. An update takes the map: a node no one else holds it
+//! changes where it is (`Rc::try_unwrap`, then `to_rc()` in the same function, which keeps the
+//! node's allocation: `rc.reuse.1`), and one that is shared it copies, sharing its children. So
+//! the update of a map another handle shares copies the path from the root to what it changes,
+//! and the update of one no one else holds (`insert_owned`, `remove_owned`) copies nothing. It
+//! iterates in hash order, as `HashMap` does (`values.md`: Map iteration order).
 
 use core::collections::hash_of;
 
@@ -118,66 +121,87 @@ impl<K: Hash + Eq, V> PersistentMap<K, V> {
 impl<K: Hash + Eq + Clone, V: Clone> PersistentMap<K, V> {
     /// The map with `value` under `key`, in place of any value there.
     pub fn insert(&self, key: K, value: V) -> PersistentMap<K, V> {
+        self.clone().insert_owned(key, value)
+    }
+
+    /// `insert`, of a map given up: the nodes no one else holds are changed where they are.
+    pub fn insert_owned(self, key: K, value: V) -> PersistentMap<K, V> {
         let h = hash_of(&key);
-        let (root, added) = insert_at(&self.root, 0, h, key, value);
-        PersistentMap { root, len: if added { self.len + 1 } else { self.len } }
+        let PersistentMap { root, len } = self;
+        let (root, added) = insert_at(root, 0, h, key, value);
+        PersistentMap { root, len: if added { len + 1 } else { len } }
     }
 
     /// The map without an entry for `key`; this one again, shared, if it has none.
     pub fn remove(&self, key: &K) -> PersistentMap<K, V> {
+        self.clone().remove_owned(key)
+    }
+
+    /// `remove`, of a map given up: the nodes no one else holds are changed where they are.
+    pub fn remove_owned(self, key: &K) -> PersistentMap<K, V> {
+        if !self.contains_key(key) {
+            return self;
+        }
         let h = hash_of(key);
-        match remove_at(&self.root, 0, h, key) {
-            Removed::Absent          => self.clone(),
+        let PersistentMap { root, len } = self;
+        match remove_at(root, 0, h, key) {
             Removed::Empty           => PersistentMap::new(),
-            Removed::Node(root)      => PersistentMap { root, len: self.len - 1 },
+            Removed::Node(root)      => PersistentMap { root, len: len - 1 },
             Removed::Entry(eh, k, v) => {
                 // The root holds the one entry left.
                 let mut slots = Vec::new();
                 slots.push(Slot::Entry(eh, k, v));
-                PersistentMap { root: MapNode::Bitmap(bit(eh, 0), slots).to_rc(), len: self.len - 1 }
+                PersistentMap { root: MapNode::Bitmap(bit(eh, 0), slots).to_rc(), len: len - 1 }
             }
         }
     }
 }
 
-/// A copy of `node`, at shift `shift`, with `v` under `k` (whose hash is `h`), and whether that
-/// added an entry rather than replacing one.
-fn insert_at<K: Eq + Clone, V: Clone>(node: &Rc<MapNode<K, V>>, shift: int, h: int, k: K, v: V) -> (Rc<MapNode<K, V>>, bool) {
-    match &**node {
+/// A copy of `node`: its entries' keys and values cloned, its children shared. What a node
+/// someone else holds is changed as. (A node is taken out of its `Rc` where it is put in one
+/// again, not in a function for that, so that its allocation is kept: `rc.reuse.1`.)
+fn copy<K: Clone, V: Clone>(node: &MapNode<K, V>) -> MapNode<K, V> {
+    match node {
+        MapNode::Bitmap(bits, slots)   => MapNode::Bitmap(*bits, slots.clone()),
+        MapNode::Collision(h, entries) => MapNode::Collision(*h, entries.clone()),
+    }
+}
+
+/// `node`, at shift `shift`, with `v` under `k` (whose hash is `h`), and whether that added an
+/// entry rather than replacing one.
+fn insert_at<K: Eq + Clone, V: Clone>(node: Rc<MapNode<K, V>>, shift: int, h: int, k: K, v: V) -> (Rc<MapNode<K, V>>, bool) {
+    let node = match Rc::try_unwrap(node) {
+        Ok(n)   => n,
+        Err(rc) => copy(&rc),
+    };
+    match node {
         MapNode::Bitmap(bits, slots) => {
+            let mut slots = slots;
             let b = bit(h, shift);
-            let i = index(*bits, b);
-            let mut slots = slots.clone();
-            if *bits & b == 0 {
+            let i = index(bits, b);
+            if bits & b == 0 {
                 slots.insert(i, Slot::Entry(h, k, v));
-                return (MapNode::Bitmap(*bits | b, slots).to_rc(), true);
+                return (MapNode::Bitmap(bits | b, slots).to_rc(), true);
             }
-            let (slot, added) = match &slots[i] {
-                Slot::Entry(eh, ek, ev) => {
-                    if *eh == h && *ek == k {
-                        (Slot::Entry(h, k, v), false)
-                    } else {
-                        let pair = two(shift + BITS, *eh, ek.clone(), ev.clone(), h, k, v);
-                        (Slot::Child(pair), true)
-                    }
-                }
-                Slot::Child(c) => {
+            let (slot, added) = match slots.remove(i) {
+                Slot::Entry(eh, ek, ev) => { if eh == h && ek == k { (Slot::Entry(h, k, v), false) } else { (Slot::Child(two(shift + BITS, eh, ek, ev, h, k, v)), true) } }
+                Slot::Child(c)          => {
                     let (c, added) = insert_at(c, shift + BITS, h, k, v);
                     (Slot::Child(c), added)
                 }
             };
-            slots[i] = slot;
-            (MapNode::Bitmap(*bits, slots).to_rc(), added)
+            slots.insert(i, slot);
+            (MapNode::Bitmap(bits, slots).to_rc(), added)
         }
         MapNode::Collision(ch, entries) => {
-            if *ch != h {
+            if ch != h {
                 // A key with another hash: a node above the collision node holds both.
                 let mut slots = Vec::new();
-                slots.push(Slot::Child(node.share()));
-                let above = MapNode::Bitmap(bit(*ch, shift), slots).to_rc();
-                return insert_at(&above, shift, h, k, v);
+                slots.push(Slot::Child(MapNode::Collision(ch, entries).to_rc()));
+                let above = MapNode::Bitmap(bit(ch, shift), slots).to_rc();
+                return insert_at(above, shift, h, k, v);
             }
-            let mut entries = entries.clone();
+            let mut entries = entries;
             for i in 0..entries.len() {
                 if let Slot::Entry(_, ek, _) = &entries[i] && *ek == k {
                     entries[i] = Slot::Entry(h, k, v);
@@ -214,8 +238,6 @@ fn two<K, V>(shift: int, h1: int, k1: K, v1: V, h2: int, k2: K, v2: V) -> Rc<Map
 
 /// What removing a key from a node leaves.
 enum Removed<K, V> {
-    /// The key was not there: the node is unchanged.
-    Absent,
     /// Nothing.
     Empty,
     /// One entry, which the parent holds in the node's place.
@@ -223,67 +245,64 @@ enum Removed<K, V> {
     Node(Rc<MapNode<K, V>>),
 }
 
-/// `node`, at shift `shift`, without the entry for `k` (whose hash is `h`).
-fn remove_at<K: Eq + Clone, V: Clone>(node: &Rc<MapNode<K, V>>, shift: int, h: int, k: &K) -> Removed<K, V> {
-    match &**node {
+/// `node`, at shift `shift`, without the entry for `k` (whose hash is `h`), which it has.
+fn remove_at<K: Eq + Clone, V: Clone>(node: Rc<MapNode<K, V>>, shift: int, h: int, k: &K) -> Removed<K, V> {
+    let node = match Rc::try_unwrap(node) {
+        Ok(n)   => n,
+        Err(rc) => copy(&rc),
+    };
+    match node {
         MapNode::Bitmap(bits, slots) => {
+            let mut slots = slots;
             let b = bit(h, shift);
-            if *bits & b == 0 {
-                return Removed::Absent;
-            }
-            let i = index(*bits, b);
-            let replaced = match &slots[i] {
-                Slot::Entry(eh, ek, _) => {
-                    if *eh != h || *ek != *k {
-                        return Removed::Absent;
-                    }
-                    None
-                }
-                Slot::Child(c) => match remove_at(c, shift + BITS, h, k) {
-                    Removed::Absent            => return Removed::Absent,
+            let i = index(bits, b);
+            let replaced = match slots.remove(i) {
+                Slot::Entry(_, _, _) => None,
+                Slot::Child(c)       => match remove_at(c, shift + BITS, h, k) {
                     Removed::Empty             => None,
                     Removed::Entry(eh, ek, ev) => Some(Slot::Entry(eh, ek, ev)),
                     Removed::Node(c)           => Some(Slot::Child(c)),
                 },
             };
-            let mut slots = slots.clone();
             let bits = match replaced {
                 Some(s) => {
-                    slots[i] = s;
-                    *bits
+                    slots.insert(i, s);
+                    bits
                 }
-                None => {
-                    slots.remove(i);
-                    *bits ^ b
-                }
+                None => bits ^ b,
             };
             // A node left with one entry gives it to its parent; the root keeps it.
             if slots.is_empty() {
                 return Removed::Empty;
             }
             if shift > 0 && slots.len() == 1 {
-                if let Slot::Entry(eh, ek, ev) = &slots[0] {
-                    return Removed::Entry(*eh, ek.clone(), ev.clone());
+                match slots.pop() {
+                    Some(Slot::Entry(eh, ek, ev)) => return Removed::Entry(eh, ek, ev),
+                    Some(child)                   => slots.push(child),
+                    None                          => {}
                 }
             }
             Removed::Node(MapNode::Bitmap(bits, slots).to_rc())
         }
         MapNode::Collision(ch, entries) => {
-            let mut rest = Vec::new();
-            let mut found = false;
-            for e in entries {
-                match e {
-                    Slot::Entry(_, ek, _) if *ek == *k => found = true,
-                    _                                  => rest.push(e.clone()),
+            let mut entries = entries;
+            let mut at = -1;
+            for i in 0..entries.len() {
+                if let Slot::Entry(_, ek, _) = &entries[i] && *ek == *k {
+                    at = i;
                 }
             }
-            if !found {
-                return Removed::Absent;
+            if at >= 0 {
+                entries.remove(at);
             }
-            if rest.len() == 1 && let Some(Slot::Entry(eh, ek, ev)) = rest.pop() {
-                return Removed::Entry(eh, ek, ev);
+            if entries.len() == 1 {
+                match entries.pop() {
+                    Some(Slot::Entry(eh, ek, ev)) => return Removed::Entry(eh, ek, ev),
+                    Some(child)                   => entries.push(child),
+                    None                          => {}
+                }
             }
-            Removed::Node(MapNode::Collision(*ch, rest).to_rc())
+            Removed::Node(MapNode::Collision(ch, entries).to_rc())
         }
     }
 }
@@ -418,9 +437,19 @@ impl<T: Hash + Eq + Clone> PersistentSet<T> {
         PersistentSet { map: self.map.insert(x, ()) }
     }
 
+    /// `insert`, of a set given up: the nodes no one else holds are changed where they are.
+    pub fn insert_owned(self, x: T) -> PersistentSet<T> {
+        PersistentSet { map: self.map.insert_owned(x, ()) }
+    }
+
     /// The set without `x`.
     pub fn remove(&self, x: &T) -> PersistentSet<T> {
         PersistentSet { map: self.map.remove(x) }
+    }
+
+    /// `remove`, of a set given up: the nodes no one else holds are changed where they are.
+    pub fn remove_owned(self, x: &T) -> PersistentSet<T> {
+        PersistentSet { map: self.map.remove_owned(x) }
     }
 }
 

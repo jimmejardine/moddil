@@ -1,0 +1,184 @@
+---
+source: crates/mir/src/tests.rs
+expression: "of(\"bump\")"
+---
+fn bump(_1: Rc<int>) -> Rc<int> {
+    // _1: rc
+    let _2: Result<int, Rc<int>>;
+    let _3: int;
+    let _4: bool;
+    let _5: int; // n
+    let _6: int;
+    let _7: bool;
+    let _8: int;
+    let _9: bool;
+    let _10: Rc<int>; // rc
+    let _11: bool; // drop flag of _2
+    let _12: bool; // drop flag of (_2 as #1).0
+    let _13: int;
+    let _14: bool;
+    let _15: int;
+    let _16: bool;
+    let _17: RcSpare<int>;
+    let _18: &mut RcSpare<int>;
+    let _19: &mut RcSpare<int>;
+    let _20: &mut RcSpare<int>;
+    let _21: ();
+    let _22: &mut RcSpare<int>;
+    let _23: ();
+
+    bb0: {
+        _17 = __rc_spare::<int>() -> bb1 @ 0..0;
+    }
+
+    bb1: {
+        _12 = const true;
+        _18 = &mut _17;
+        _2 = __rc_unwrap_keep::<int>(move _1, move _18) -> bb2 @ 40..58;
+    }
+
+    bb2: {
+        // unwind -> bb21
+        _11 = const true;
+        _3 = discriminant(_2);
+        _4 = Eq(_3, const 0);
+        switch(_4) -> [true: bb5, false: bb4];
+    }
+
+    bb3: {
+        // unwind -> bb21
+        goto -> bb9;
+    }
+
+    bb4: {
+        // unwind -> bb21
+        _8 = discriminant(_2);
+        _9 = Eq(_8, const 1);
+        switch(_9) -> [true: bb8, false: bb7];
+    }
+
+    bb5: {
+        // unwind -> bb21
+        _5 = (_2 as #0).0;
+        _7 = AddOverflows(_5, const 1);
+        assert(!_7, overflow) @ 71..76;
+        _6 = Add(_5, const 1);
+        _19 = &mut _17;
+        _0 = __rc_make_in::<int>(_6, move _19) -> bb6 @ 70..85;
+    }
+
+    bb6: {
+        // unwind -> bb21
+        goto -> bb3;
+    }
+
+    bb7: {
+        // unwind -> bb21
+        unreachable;
+    }
+
+    bb8: {
+        // unwind -> bb21
+        _12 = const false;
+        _10 = move (_2 as #1).0;
+        _0 = move _10;
+        goto -> bb3;
+    }
+
+    bb9: {
+        // unwind -> bb21
+        StorageDead(_10);
+        StorageDead(_5);
+        _11 = const false;
+        _13 = discriminant(_2);
+        _14 = Eq(_13, const 1);
+        switch(_14) -> [true: bb12, false: bb11];
+    }
+
+    bb10: {
+        // unwind -> bb21
+        _12 = const false;
+        goto -> bb14;
+    }
+
+    bb11: {
+        // unwind -> bb21
+        drop(_2) -> bb10;
+    }
+
+    bb12: {
+        // unwind -> bb21
+        switch(_12) -> [true: bb13, false: bb10];
+    }
+
+    bb13: {
+        // unwind -> bb21
+        _12 = const false;
+        drop((_2 as #1).0) -> bb10;
+    }
+
+    bb14: {
+        goto -> bb15;
+    }
+
+    bb15: {
+        StorageDead(_1);
+        _20 = &mut _17;
+        _21 = __rc_spare_free::<int>(move _20) -> bb16 @ 0..0;
+    }
+
+    bb16: {
+        return;
+    }
+
+    bb17 (cleanup): {
+        _22 = &mut _17;
+        // unwind -> bb18
+        _23 = __rc_spare_free::<int>(move _22) -> bb18 @ 0..0;
+    }
+
+    bb18 (cleanup): {
+        resume;
+    }
+
+    bb19 (cleanup): { goto -> bb20; }
+    bb20 (cleanup): { goto -> bb17; }
+
+    bb21 (cleanup): {
+        switch(_11) -> [true: bb23, false: bb22];
+    }
+
+    bb22 (cleanup): { goto -> bb27; }
+
+    bb23 (cleanup): {
+        _15 = discriminant(_2);
+        _16 = Eq(_15, const 1);
+        switch(_16) -> [true: bb25, false: bb24];
+    }
+
+    bb24 (cleanup): {
+        drop(_2) -> bb22;
+    }
+
+    bb25 (cleanup): {
+        switch(_12) -> [true: bb26, false: bb22];
+    }
+
+    bb26 (cleanup): {
+        drop((_2 as #1).0) -> bb22;
+    }
+
+    bb27 (cleanup): { goto -> bb19; }
+
+    bb28 (cleanup): {
+        unreachable;
+    }
+
+    bb29 (cleanup): {
+        unreachable;
+    }
+
+    bb30 (cleanup): {
+        unreachable;
+    }
+}

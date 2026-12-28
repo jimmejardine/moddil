@@ -34,8 +34,9 @@ until `moddil lock` records it.
 **core.ptr.1** The `core` mod's `ptr` module ([source](core/ptr.moddil)) holds `cast_mut(p)`,
 which gives the `*mut T` with the address of the `*const T` `p`; `drop_in_place(p)`, which drops
 the value at `p` where it is (a `dyn` one as its own type), after which it is not used or dropped
-again; and `read(p)`, which moves the value at `p` out, for a type with a size of its own
-(**generic.dyn.1**).
+again; `read(p)`, which moves the value at `p` out, for a type with a size of its own
+(**generic.dyn.1**); and `write(p, v)`, which moves `v` to where `p` points without dropping
+what was there, for memory that holds no value.
 
 **core.ptr.2** It also holds `null()` and `null_mut()` (pointers to nothing, C's `NULL`),
 `is_null(p)`, `add(p, n)` and `add_mut(p, n)` (the pointer `n` values of its type on, as C's
