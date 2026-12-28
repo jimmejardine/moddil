@@ -22,6 +22,35 @@ checked and run for it.
 taken once (E0608). Such a test runs with the operating system, as `main` does (not as
 **os.test.1** says), and `moddil test` reports the capabilities it used under its result.
 
+**test.property.1** `property "name" for subject (p₁: T₁, …, pₙ: Tₙ) block` is a test that runs
+its block for many values of its parameters. `subject` is as a test's (**test.for.1**). Each
+parameter is a pattern with its type (E0405), and the types' values are made by the mod `prop`,
+which the property's mod must depend on by that name (E0101): each type implements its
+`Arbitrary` (derived, for a struct or an enum, by `#[derive(Arbitrary)]`), and `Clone` and
+`Debug` (E0402). The block is run for a hundred values, small ones first. A value it traps for,
+or leaves with an error for, **breaks** the property: smaller values are then tried in its
+place, as its type's `shrink` gives them, for as long as one breaks it too, and the test fails
+with `prop::Failed { property, input, why, passed, shrunk, seed }`: the smallest value found as
+`Debug` shows it (the parameters' as a tuple, if there is more than one), and its trap (`assertion
+failed at file:line:column`) or its error. It is the test `prop::check("name", |(p₁, …, pₙ): (T₁, …,
+Tₙ)| block)?`.
+
+**test.property.2** A property's values are drawn from a seed made of the run's hash seed
+(**coll.hash.2**) and the property's name, so a run's values are drawn again under `moddil test
+--hash-seed n`, on every implementation. `prop::assume(c)` **leaves out** the value being tried
+when `c` is `false`: it neither keeps nor breaks the property, and another is drawn. A property
+that leaves out ten times the values it is to hold for fails.
+
+**test.property.3** A parameter of a refined type ([Refinements](../refinements.md)) is a value
+of its base that is within it; one that is not is left out (**test.property.2**). So is a field
+of a refined type in a derived `Arbitrary`.
+
+**test.property.4** A property whose block is empty calls `subject` with its parameters, in
+order, its receiver first, each borrowed as `subject` takes it (`&` or `&mut`). So there are as
+many as `subject` takes, each a name (E0202). A value that breaks a `requires` of that call
+(**contract.requires.1**) is left out. What is tested is then the function's own contracts: that,
+called as it asks to be, it does not trap and keeps its `ensures` and its invariants.
+
 `moddil test --timeout d` gives each test a time limit (`500ms`, `30s`, `2m`; a bare number is
 seconds), under each seed it runs with: one still running when it is up is stopped, reported as
 `timed out after d` (with its seed, as a failure is), and fails, and the other tests run on. Every

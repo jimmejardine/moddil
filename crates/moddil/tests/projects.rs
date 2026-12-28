@@ -122,6 +122,7 @@ projects! {
     gpu => "mods/gpu/tests",
     net => "mods/net/tests",
     num => "mods/num/tests",
+    prop => "mods/prop/tests",
     rand => "mods/rand/tests",
     reflect => "mods/reflect/tests",
     remote => "mods/remote/tests",

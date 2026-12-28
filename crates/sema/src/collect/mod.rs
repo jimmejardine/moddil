@@ -793,7 +793,7 @@ impl Collector<'_> {
                     K::TYPE_ITEM => nodes.types.push((*src, module, node)),
                     K::DIMENSION_ITEM => nodes.dims.push((*src, module, node)),
                     K::UNIT_ITEM => nodes.units.push((*src, module, node)),
-                    K::TEST_ITEM if src.is_file() => {
+                    K::TEST_ITEM | K::PROPERTY_ITEM if src.is_file() => {
                         nodes
                             .tests
                             .push((src.file().unwrap_or(0), module, node, None));
@@ -931,10 +931,8 @@ impl Collector<'_> {
         self.number_opaques(from.fns);
         for (file, module, node, doc) in &nodes.tests {
             self.enter(Src::File(*file), *module);
-            if let Some(t) = ast::TestItem::cast(node.clone()) {
-                let sigs = self.test_sigs(&t, *file, doc.clone());
-                self.tree.tests.extend(sigs);
-            }
+            let sigs = self.test_sigs(node, *file, doc.clone());
+            self.tree.tests.extend(sigs);
         }
         // The checks on the finished tree. Recursive types come first: they make the fields of
         // a type that contains itself errors, so the later checks need not care.

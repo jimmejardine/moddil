@@ -1,0 +1,6 @@
+[mod]
+name = "property-errors"
+edition = "2027"
+
+[dependencies]
+prop = { path = "../../../../mods/prop" }

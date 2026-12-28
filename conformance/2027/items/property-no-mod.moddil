@@ -1,0 +1,7 @@
+// covers: test.property.1
+
+fn add(a: int, b: int) -> int {
+    a + b
+}
+
+property "a property needs the mod `prop`" for add(a: int, b: int) {}  //~ E0101

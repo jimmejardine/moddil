@@ -1,0 +1,18 @@
+// Wrong: it loses a unit when the amount is odd.
+fn split(amount: int) -> (int, int)
+    requires amount >= 0 && amount < 1000
+    ensures result.0 + result.1 == amount
+{
+    (amount / 2, amount / 2)
+}
+
+fn double(n: int) -> int
+    requires n > -1000 && n < 1000
+    ensures result % 2 == 0
+{
+    n * 2
+}
+
+property "halves add up" for split(amount: int) {}
+
+property "a double is even" for double(n: int) {}

@@ -606,6 +606,33 @@ fn a_crash_in_a_native_test_fails_that_test_only() {
     }
 }
 
+/// A property that does not hold fails as a test does, naming the smallest value found, and
+/// one that holds passes, on every runner (`test.property.1`, `test.property.4`).
+#[test]
+fn a_property_that_does_not_hold_names_the_smallest_value_found() {
+    let project = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/property");
+    for how in [&["test"][..], &["test", "--interp"], &["test", "--wasm"]] {
+        let out = moddil(how, &project);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if stderr.contains("no Node") {
+            continue;
+        }
+        assert!(!out.status.success(), "{how:?}: {stdout}{stderr}");
+        for line in [
+            "test \"halves add up\" ... failed",
+            "Failed { property: \"halves add up\", input: \"1\", why: \"postcondition broken at ",
+            "test \"a double is even\" ... ok",
+            "1 passed, 1 failed",
+        ] {
+            assert!(
+                stdout.contains(line) || stderr.contains(line),
+                "{how:?}: {line}: {stdout}{stderr}"
+            );
+        }
+    }
+}
+
 /// A test that takes a root capability runs with the real file system, on every runner, and
 /// says so (`test.cap.1`).
 #[test]

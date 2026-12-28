@@ -440,12 +440,21 @@ reads its function's parameters' (`attr.around.info.2`); `serde` has `rename`, `
   parameter of a function not wrapped, on a type without keys) is tested in `crates/sema`
   only, and the second not at all.
 
-**P126. Property tests** (`crates/sema`, `crates/moddil`, a mod `prop`; L;
+**P126. Property tests, what is left** (`mods/prop`, `crates/sema`, `crates/moddil`; M;
 [`correctness.md`: Property-based testing](correctness.md#property-based-testing-with-contracts-as-free-oracles)).
-The grammar has `property "…" for f(…) { }` and nothing checks or runs it. Generators derived
-from types (`#[derive(Arbitrary)]`, a refinement's values within it), a failing input shrunk
-to a small one, the seed printed and replayed (`--seed`), a function's contracts as what is
-tested where the body says nothing; on every runner.
+`property "…" for f (…) { }` runs on every runner by the mod `prop`: values made from types
+(`#[derive(Arbitrary)]`, a refined parameter or field within its type), a failing value made
+small, drawn again under `--hash-seed`, and with no block the function's own contracts. Left:
+- values for floats, the sized integers but `u8`, arrays, maps and sets, `Result`, `Box` and
+  `Rc`; an enum's variants and a refined field made smaller; generators chosen for a parameter
+  (`#[prop(range = …)]`, a function);
+- how many values, and the seed, from the command (`moddil test --cases n`); a failing value
+  kept in the project and tried first in later runs;
+- a failing property's report: the trap itself, with the parts of its `assert`, where it has
+  only `Failed`'s text; the value left as `Debug` shows it;
+- a property for every function with contracts, without one written
+  ([`testing.md`](testing.md): Contracts as implicit tests), listed in the docs;
+- a refinement inside a collection (`Vec<Even>`) is made as its base, unchecked (P135).
 
 **P127. A model's states explored** (a mod `verify`; M;
 [`correctness.md`: Bounded model checking](correctness.md#bounded-model-checking)). A library
@@ -528,6 +537,23 @@ are the prelude's. Left:
 - `moddil test --seeds` with `--wasm` is refused, and whether a seed changes a run's order
   under `--runtime parallel` is not shown; a tie (a body ending at its limit, two racers at one
   instant) is either's, and not tested.
+
+**P135. A refinement made by its base's trait** (`crates/sema`; M, after a decision;
+[`correctness.md`: Refinement types](correctness.md)). A refinement has every trait its base
+has (`refine.base.1`), and a trait's function that returns `Self` then gives a value of the
+refinement that was never checked: with `type Pos = int where self > 0;`, `Pos::default()`,
+`Default::default()` where a `Pos` is expected, and generic code's `T::make()` with `T = Pos`
+are all `0`. To decide: such a function is not the refinement's (E0402 at the use, the
+refinement writing its own impl), or its result is checked as `new` checks it. A blanket impl
+over `T: Refined` does not come before the base's impl either, so a library cannot give
+refinements their own.
+
+**P136. A struct pattern on a set of errors** (`crates/mir`; M). In generic code, `match try {
+scope(|s| (*body)(), isolate: true)? } { Err(Trapped { class, at }) if … => …, _ => … }` with
+`body: &F` and `F: Fn()` unbounded has `F::Fails | Trapped` for its error: the pattern is
+accepted and its MIR is not valid (`projection … does not apply to Trapped`), a crash natively
+and as WebAssembly, where the interpreter runs it. Either the pattern is refused (a set's
+member is matched by its type) or it is lowered as a test of the member.
 
 ## Known limits, with no package yet
 - On Linux, the CLI's test of the tour serving natively has its connection reset about one run

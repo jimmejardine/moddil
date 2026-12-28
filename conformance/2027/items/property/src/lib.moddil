@@ -1,0 +1,173 @@
+// covers: test.property.1, test.property.2, test.property.3, test.property.4
+
+use prop::{Arbitrary, Failed};
+
+fn clamp(n: int, low: int, high: int) -> int
+    requires low <= high
+    ensures result >= low && result <= high
+{
+    if n < low { low } else if n > high { high } else { n }
+}
+
+type Even = int where self % 2 == 0;
+
+type Small = Even where self > -100 && self < 100;
+
+#[derive(Arbitrary, Debug, Clone)]
+struct Order {
+    lots: Even,
+    price: int,
+    notes: Vec<String>,
+}
+
+struct Account {
+    balance: int,
+}
+
+impl Account {
+    fn deposit(&mut self, amount: int)
+        requires amount > 0 && amount < 1000 && self.balance >= 0 && self.balance < 1000
+        ensures self.balance > old(self.balance)
+    {
+        self.balance += amount;
+    }
+
+    fn holds(&self, amount: int) -> bool
+        requires amount >= 0
+        ensures result == (self.balance >= amount)
+    {
+        !(self.balance < amount)
+    }
+}
+
+impl Arbitrary for Account {
+    fn arbitrary(g: &mut prop::Gen) -> Account {
+        Account { balance: g.between(0, 2000) }
+    }
+
+    fn shrink(&self) -> Vec<Account> {
+        Vec::new()
+    }
+}
+
+impl Clone for Account {
+    fn clone(&self) -> Account {
+        Account { balance: self.balance }
+    }
+}
+
+impl Debug for Account {
+    fn fmt(&self, out: &mut dyn TextWrite) {
+        out.write_str(fmt"Account({self.balance})".as_str());
+    }
+}
+
+// Its block is run for values made for its parameters.
+property "a clamped number is between the bounds" for clamp(n: int, low: int, span: u8) {
+    prop::assume(low > -1000 && low < 1000);
+    let wide: int = span;
+    let c = clamp(n, low, low + wide);
+    assert(c >= low && c <= low + wide);
+}
+
+// A pattern takes a value apart, and a derived type's values are made of its fields'.
+property "a parameter is a pattern" for clamp((a, b): (bool, char), o: Order, _: ()) {
+    let lots: int = o.lots;
+    assert(lots % 2 == 0 && (a || !a) && b.code() >= 0);
+}
+
+// A refined parameter is a value of its base within it, however deep.
+property "a refined parameter is within its type" for clamp(e: Even, s: Small) {
+    let n: int = e;
+    let even: Even = s;
+    let m: int = even;
+    assert(n % 2 == 0 && m % 2 == 0 && m > -100 && m < 100);
+}
+
+// With no block, the function is called, as it asks to be, and keeps what it says it will.
+property "a clamp keeps its contract" for clamp(n: int, low: int, high: int) {}
+
+property "a deposit grows the balance" for Account::deposit(account: Account, amount: int) {}
+
+property "an account knows what it holds" for Account::holds(account: Account, amount: int) {}
+
+/// The value `r` failed for and how, or nothing if it held.
+fn broke(r: Result<(), Failed>) -> (String, String) {
+    match r {
+        Ok(()) => (String::new(), String::new()),
+        Err(f) => (f.input, f.why),
+    }
+}
+
+// Wrong: it loses a unit when the amount is odd.
+fn split(amount: int) -> (int, int)
+    requires amount >= 0 && amount < 1000
+    ensures result.0 + result.1 == amount
+{
+    (amount / 2, amount / 2)
+}
+
+fn halve(n: int) -> int
+    requires n % 2 == 0
+{
+    n / 2
+}
+
+#[derive(Debug)]
+struct TooBig {
+    n: int,
+}
+
+test "a property that does not hold fails with the smallest value found" {
+    // A trap breaks it, and so does an error.
+    let trapped = try {
+        prop::check("short or small", |(v, n): (Vec<int>, int)| {
+            assert(v.len() < 3 || n < 10);
+        })?
+    };
+    let failed = try {
+        prop::check("small", |n: int| {
+            if n > 50 {
+                fail(TooBig { n });
+            }
+        })?
+    };
+    (broke(trapped).0, broke(failed))  // => ("([0, 0, 0], 10)", ("51", "error: TooBig { n: 51 }"))
+}
+
+test "a value left out neither keeps nor breaks a property" {
+    prop::check("halves", |n: int| {
+        prop::assume(n % 2 == 0 && n > -1000 && n < 1000);
+        assert(halve(n) * 2 == n);
+    })?;
+    // One that leaves nearly every value out fails; and a `requires` its block breaks is a
+    // failure, not a value left out.
+    let none = try { prop::check("none", |n: int| prop::assume(n == 12345))? };
+    let odd = try {
+        prop::check("odd", |n: int| {
+            halve(n);
+        })?
+    };
+    (broke(none).1, broke(odd).0)  // => ("only 0 of 1000 values were not left out", "1")
+}
+
+test "a function that breaks its own contract fails its property" {
+    // What `property "…" for split (amount: int) {}` is.
+    let r = try {
+        prop::check_contracts("split", || prop::site(), |amount: int| {
+            split(amount);
+        })?
+    };
+    let (input, why) = broke(r);
+    (input, why.starts_with("postcondition broken at "))  // => ("1", true)
+}
+
+test "the same seed draws the same values" {
+    let draw = |seed: int| {
+        let mut g = prop::Gen::new(seed, 50);
+        let v: Vec<int> = Vec::arbitrary(&mut g);
+        (v, String::arbitrary(&mut g), g.between(3, 5))
+    };
+    let (a, b, c) = (draw(7), draw(7), draw(8));
+    (a.0 == b.0 && a.1 == b.1 && a.2 == b.2, a.0 == c.0 && a.1 == c.1, a.2 >= 3 && a.2 <= 5)  // => (true, false, true)
+}

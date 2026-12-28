@@ -1,0 +1,6 @@
+[mod]
+name = "property"
+edition = "2027"
+
+[dependencies]
+prop = { path = "../../../../mods/prop" }

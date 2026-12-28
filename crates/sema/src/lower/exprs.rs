@@ -1573,7 +1573,7 @@ impl Lowerer<'_> {
     }
 
     /// A closure of `n` parameters whose body `body` makes from them.
-    fn value_closure(
+    pub(super) fn value_closure(
         &mut self,
         range: TextRange,
         n: usize,

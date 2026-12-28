@@ -484,12 +484,12 @@ impl Collector<'_> {
     /// name.
     pub(super) fn test_sigs(
         &mut self,
-        t: &ast::TestItem,
+        t: &SyntaxNode,
         file: u32,
         doc: Option<String>,
     ) -> Vec<TestSig> {
         let sig = self.test_sig(t, file, doc);
-        let Some(list) = t.syntax().child(K::TEST_INSTANCES) else {
+        let Some(list) = t.child(K::TEST_INSTANCES) else {
             return vec![sig];
         };
         let param = list
@@ -520,8 +520,8 @@ impl Collector<'_> {
     }
 
     /// The signature of test `t` in `file`; `doc`, for an example in a doc comment, its name.
-    fn test_sig(&mut self, t: &ast::TestItem, file: u32, doc: Option<String>) -> TestSig {
-        let node = t.syntax();
+    fn test_sig(&mut self, node: &SyntaxNode, file: u32, doc: Option<String>) -> TestSig {
+        let property = node.kind() == K::PROPERTY_ITEM;
         let src = Src::File(file);
         self.unsupported_parts(src, node, false);
         if node.child(K::GENERIC_PARAMS).is_some() || node.child(K::WHERE_CLAUSE).is_some() {
@@ -569,7 +569,7 @@ impl Collector<'_> {
             }
             None => None,
         };
-        let sig = match t.name_token() {
+        let sig = match node.token(K::STRING) {
             Some(tok) => {
                 let text = tok.text();
                 let name = text
@@ -587,6 +587,7 @@ impl Collector<'_> {
                     doc: false,
                     instance: None,
                     caps: caps.clone(),
+                    property,
                 }
             }
             None => TestSig {
@@ -599,6 +600,7 @@ impl Collector<'_> {
                 doc: false,
                 instance: None,
                 caps,
+                property,
             },
         };
         let mut sig = sig;

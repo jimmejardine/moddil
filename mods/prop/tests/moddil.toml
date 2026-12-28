@@ -1,0 +1,6 @@
+[mod]
+name = "prop_tests"
+edition = "2027"
+
+[dependencies]
+prop = { path = ".." }

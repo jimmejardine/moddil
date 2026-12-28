@@ -1,0 +1,192 @@
+use prop::{Arbitrary, Config, Failed};
+
+/// The value `r` failed for, or nothing if it held.
+fn input(r: Result<(), Failed>) -> String {
+    match r {
+        Ok(()) => String::new(),
+        Err(f) => f.input,
+    }
+}
+
+fn config() -> Config {
+    Config { cases: 100, seed: 1, shrinks: 1000 }
+}
+
+test "a property that holds" {
+    prop::check_with("reverse twice", config(), |v: Vec<int>| {
+        let mut w = v.clone();
+        w.push(1);
+        assert(w.len() == v.len() + 1);
+    })?;
+}
+
+test "a failing value is made small" {
+    let r = try {
+        prop::check_with("short", config(), |(v, n): (Vec<int>, int)| {
+            assert(v.len() < 3 || n < 10);
+        })?
+    };
+    input(r)  // => "([0, 0, 0], 10)"
+}
+
+type Even = int where self % 2 == 0;
+
+fn halve(n: int) -> int
+    requires n % 2 == 0
+{
+    n / 2
+}
+
+test "values left out" {
+    prop::check_with("halves", config(), |n: int| {
+        prop::assume(n % 2 == 0 && n > -1000 && n < 1000);
+        assert(halve(n) * 2 == n);
+    })?;
+    // A refinement's values are its base's that are within it.
+    prop::check_with("even", config(), |n: int| {
+        let e = prop::within::<Even>(n);
+        let m: int = e;
+        assert(m % 2 == 0);
+    })?;
+    // One that leaves nearly all out fails; a call of the body's own that breaks a `requires`
+    // is a failure, not a value left out.
+    let none = try { prop::check_with("none", config(), |n: int| prop::assume(n == 12345))? };
+    let odd = try {
+        prop::check_with("odd", config(), |n: int| {
+            halve(n);
+        })?
+    };
+    (none.is_err(), input(odd))  // => (true, "1")
+}
+
+test "text, options and tuples are made, and made small" {
+    let r = try {
+        prop::check("no x", |(s, o, b, c): (String, Option<u8>, bool, char)| {
+            assert(!(s.chars().count() >= 2 && o.is_some() && b));
+        })?
+    };
+    input(r)  // => "(\"aa\", Some(0), true, 'a')"
+}
+
+test "an error breaks a property as a trap does" {
+    let r = try {
+        prop::check("parses", |n: int| {
+            if n > 50 {
+                fail(Wrong { n });
+            }
+        })?
+    };
+    match r {
+        Ok(()) => (String::new(), String::new()),
+        Err(f) => (f.input, f.why),
+    }  // => ("51", "error: Wrong { n: 51 }")
+}
+
+#[derive(Debug)]
+struct Wrong {
+    n: int,
+}
+
+#[derive(Arbitrary, Debug, Clone, PartialEq)]
+enum Side {
+    Buy,
+    Sell,
+    Cancel(int),
+    Amend { by: int, urgent: bool },
+}
+
+#[derive(Arbitrary, Debug, Clone)]
+struct Order {
+    side: Side,
+    lots: Even,
+    price: int,
+    notes: Vec<String>,
+}
+
+test "a derived value is made of its fields, and made small by them" {
+    // Every variant comes up, and a refined field is within its type.
+    let mut seen = [false, false, false, false];
+    let mut g = prop::Gen::new(3, 20);
+    let mut i = 0;
+    while i < 200 {
+        seen[match Side::arbitrary(&mut g) {
+            Side::Buy          => 0,
+            Side::Sell         => 1,
+            Side::Cancel(_)    => 2,
+            Side::Amend { .. } => 3,
+        }] = true;
+        i += 1;
+    }
+    assert(seen == [true, true, true, true]);
+    prop::check("lots are even", |o: Order| {
+        let lots: int = o.lots;
+        assert(lots % 2 == 0);
+    })?;
+    let r = try {
+        prop::check("cheap and quiet", |o: Order| {
+            assert(o.price < 7 || o.notes.len() < 2);
+        })?
+    };
+    let small = input(r);
+    (small.contains("price: 7"), small.contains("notes: [\"\", \"\"]"))  // => (true, true)
+}
+
+fn clamp(n: int, low: int, high: int) -> int
+    requires low <= high
+    ensures result >= low && result <= high
+{
+    if n < low { low } else if n > high { high } else { n }
+}
+
+// Wrong: it loses a unit when the amount is odd.
+fn split(amount: int) -> (int, int)
+    requires amount >= 0 && amount < 1000
+    ensures result.0 + result.1 == amount
+{
+    (amount / 2, amount / 2)
+}
+
+struct Account {
+    balance: int,
+}
+
+impl Account {
+    fn withdraw(&mut self, amount: Even)
+        requires amount > 0 && amount <= self.balance
+    {
+        self.balance -= amount;
+    }
+}
+
+property "a body is run for values of its parameters" for clamp(n: int, low: int, span: u8) {
+    prop::assume(low > -1000 && low < 1000);
+    let wide: int = span;
+    let high = low + wide;
+    let c = clamp(n, low, high);
+    assert(c >= low && c <= high);
+    assert(clamp(c, low, high) == c);
+}
+
+property "with no body, its function's contracts are what is tested" for clamp(n: int, low: int, high: int) {}
+
+property "a refined parameter is within its type" for Account::withdraw(extra: u8, amount: Even) {
+    let taken: int = amount;
+    prop::assume(taken > 0);
+    let spare: int = extra;
+    let mut account = Account { balance: taken + spare };
+    account.withdraw(amount);
+    assert(account.balance == spare && taken % 2 == 0);
+}
+
+test "a property that fails names the smallest value found" {
+    // What `property "…" for split (amount: int) {}` is.
+    let r = try {
+        prop::check_contracts("split", || prop::site(), |amount: int| {
+            split(amount);
+        })?
+    };
+    match r {
+        Ok(()) => (String::new(), false),
+        Err(f) => (f.input, f.why.starts_with("postcondition broken at ")),
+    }  // => ("1", true)
+}

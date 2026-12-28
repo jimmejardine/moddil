@@ -100,6 +100,10 @@ node!(
     TestItem = TEST_ITEM
 );
 node!(
+    /// `property "name" for subject (params) { … }`.
+    PropertyItem = PROPERTY_ITEM
+);
+node!(
     /// `( … )` after a callee.
     ArgList = ARG_LIST
 );
@@ -129,6 +133,21 @@ impl FnItem {
         child(&self.0)
     }
     /// The body, if the function has one.
+    pub fn body(&self) -> Option<Block> {
+        child(&self.0)
+    }
+}
+
+impl PropertyItem {
+    /// The function it is for, as written.
+    pub fn subject(&self) -> Option<Path> {
+        child(&self.0)
+    }
+    /// The parameters: what its body is run for values of.
+    pub fn params(&self) -> Option<ParamList> {
+        child(&self.0)
+    }
+    /// The body.
     pub fn body(&self) -> Option<Block> {
         child(&self.0)
     }

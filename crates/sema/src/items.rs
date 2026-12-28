@@ -1094,6 +1094,9 @@ pub struct TestSig {
     pub instance: Option<(String, Ty)>,
     /// The root capabilities it takes (`test.cap.1`): each one's name, type and where it is.
     pub caps: Vec<(String, Ty, TextRange)>,
+    /// Whether it is a `property` (`test.property.1`), whose body is run for values made for
+    /// its parameters.
+    pub property: bool,
 }
 
 impl VariantDef {

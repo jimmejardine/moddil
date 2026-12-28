@@ -1,0 +1,22 @@
+// covers: test.property.1, test.property.4
+
+fn add(a: int, b: int) -> int {
+    a + b
+}
+
+property "a parameter needs its type" for add(n) {  //~ E0405
+    assert(n == n);
+}
+
+property "what it is for must be a function" for nothing(n: int) {  //~ E0101
+}
+
+property "with no block, as many parameters as the function takes" for add(a: int) {}  //~ E0202
+
+property "with no block, each parameter is a name" for add((a, b): (int, int), c: int) {}  //~ E0202
+
+struct Opaque {}
+
+property "a parameter's type has values made for it" for add(o: Opaque) {  //~ E0402
+    assert(true);
+}

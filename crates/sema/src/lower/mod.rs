@@ -21,6 +21,7 @@ mod fold;
 mod names;
 mod paths;
 mod patterns;
+mod property;
 pub(crate) mod selectable;
 mod templates;
 pub(crate) mod text;
@@ -53,7 +54,10 @@ pub fn body<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Lowered {
     let (root, text) = source(db, program, src);
     // An example in a doc comment (`test.doc.1`): its own source, whose ranges are the file's.
     let example = match owner.item(db) {
-        Item::Test(i) if node_at(&root, K::TEST_ITEM, items.tests[i as usize].node).is_none() => {
+        Item::Test(i)
+            if !items.tests[i as usize].property
+                && node_at(&root, K::TEST_ITEM, items.tests[i as usize].node).is_none() =>
+        {
             let at = items.tests[i as usize].node;
             moddil_syntax::doc_examples(&root, text)
                 .into_iter()
@@ -69,6 +73,9 @@ pub fn body<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Lowered {
     let mut cx = Lowerer::new(items, text, src, module);
     match owner.item(db) {
         Item::Fn(i) => cx.function(&items.fns[i as usize], &root),
+        Item::Test(i) if items.tests[i as usize].property => {
+            cx.property(&items.tests[i as usize], &root);
+        }
         Item::Test(i) => cx.test(&items.tests[i as usize], &root),
         Item::Closure(..) => {}
     }
