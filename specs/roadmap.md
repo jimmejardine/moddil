@@ -469,13 +469,15 @@ rest), `race` (the first result, the others cancelled and their cleanup waited f
 success, a scope that runs no more than `n` of its tasks at once, and a time limit on a block.
 Tests on every runner, with seeds.
 
-**P125. Attributes a derive reads** (`crates/sema`, `crates/syntax`, `mods/serde`; M;
-[`comptime.md`: Static reflection](comptime.md#static-reflection)). A field takes `#[default]`
-and `#[deprecated]` alone, and a template cannot read an attribute: `#[serde(rename = "px")]`
-is the spec's example and is not built. A mod declares the attributes its derive takes, with
-their arguments' types; a template reads them (`f.attr(…)`), and one no derive declares is an
-error. `serde` takes a field's name on the wire, a field left out when empty, and a variant's
-tag.
+**P125. Attributes a derive reads, what is left** (`crates/sema`, `mods/serde`; M;
+[`comptime.md`: Static reflection](comptime.md#static-reflection)). A derive function names the
+attributes its template reads on fields and variants, with literal values
+(`comptime.derive.reads.1`); `serde` has `rename` and `omit_none`. Left:
+- Attributes on the type itself (a `rename_all`, a tag for an enum with fields).
+- A key's type declared, and values other than literals (a path to a function, as a
+  `with = f` would need).
+- `serde`: an `omit_empty` for empty text and collections, `skip`, and a default by a function.
+- Attributes on a function's parameters, for a wrapper to read.
 
 **P126. Property tests** (`crates/sema`, `crates/moddil`, a mod `prop`; L;
 [`correctness.md`: Property-based testing](correctness.md#property-based-testing-with-contracts-as-free-oracles)).
@@ -498,7 +500,7 @@ that fills, that fails at its nth call; a network's partition; a node's clock ah
 and a `Time` effect with handlers for the root's clock and a fixed one (`Clock` is the root's
 capability alone, so code that reads the time cannot be given another).
 
-**P129. A CLI's arguments from a struct** (a mod; M; after P125). `Args` gives the strings. A
+**P129. A CLI's arguments from a struct** (a mod; M). `Args` gives the strings. A
 derive that makes a struct's fields flags and positions (a `bool` a switch, an `Option` one
 that may be left out, a default, an enum a subcommand), with `--help` from the doc comments and
 errors that name the argument.

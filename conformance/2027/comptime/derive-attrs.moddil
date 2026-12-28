@@ -1,0 +1,97 @@
+// covers: comptime.derive.reads.1, comptime.template.field.4, attr.reads.1
+
+/// A type that says what it holds, each field under a label.
+#[derive_by(describe)]
+trait Describe {
+    fn describe(&self) -> String;
+    fn widths() -> int;
+}
+
+// The attribute this derive reads, and its keys.
+#[reads(show(label, hide, width, mark, loud))]
+const fn describe(t: type) -> Impl<Describe> {
+    impl Describe for t {
+        fn describe(&self) -> String {
+            let mut out = String::new();
+            if const t.is_enum() {
+                inline for v in variants(t) {
+                    if v.is(self) {
+                        out.push_str(v.attr_or("label", v.name));
+                        if const v.has_attr("loud") {
+                            out.push_str("!");
+                        }
+                    }
+                }
+            } else {
+                inline for f in fields(t) {
+                    if const !f.has_attr("hide") {
+                        out.push_str(f.attr_or("label", f.name));
+                        if const f.has_attr("mark") {
+                            out.push(f.attr("mark"));
+                        }
+                        out.push_str(";");
+                    }
+                }
+            }
+            out
+        }
+
+        fn widths() -> int {
+            let mut total = 0;
+            if const !t.is_enum() {
+                inline for f in fields(t) {
+                    total += f.attr_or("width", 1);
+                    if const f.has_attr("loud") {
+                        if f.attr("loud") {
+                            total += 100;
+                        }
+                    }
+                }
+            }
+            total
+        }
+    }
+}
+
+#[derive(Describe)]
+struct Reading {
+    #[show(label = "target")]
+    name: int,
+    #[show(hide)]
+    secret: int,
+    #[show(label = "mag", width = 4, mark = '*')]
+    magnitude: int,
+    #[show(width = -2, loud = true)]
+    plain: int,
+    #[default]
+    #[show(loud = false)]
+    last: int,
+}
+
+#[derive(Describe)]
+struct Pair(#[show(label = "left")] int, int);
+
+#[derive(Describe)]
+enum Phase {
+    #[show(label = "new-moon", loud)]
+    New,
+    Full,
+}
+
+test "a field's attribute, read by the derive" {
+    let r = Reading { name: 1, secret: 2, magnitude: 3, plain: 4, last: 5 };
+    r.describe()  // => "target;mag*;plain;last;"
+    ;
+    // 1 + 1 + 4 + (-2 + 100) + 1
+    Reading::widths()  // => 105
+}
+
+test "a positional field's" {
+    Pair(1, 2).describe()  // => "left;1;"
+}
+
+test "a variant's" {
+    Phase::New.describe()  // => "new-moon!"
+    ;
+    Phase::Full.describe()  // => "Full"
+}

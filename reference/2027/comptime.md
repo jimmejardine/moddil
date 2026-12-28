@@ -185,7 +185,9 @@ way, it is an error (E1007).
 - `f.is_refined()` says whether the field's type is a refinement ([Refinements](refinements.md));
 - `f.new(e)` is that refinement's `X::new(e)`, for a refined field only;
 - `f.type_name` and `f.is_pub()` (**comptime.template.field.2**);
-- `f.is_option()` and `f.is_default()` (**comptime.template.field.3**).
+- `f.is_option()` and `f.is_default()` (**comptime.template.field.3**);
+- `f.has_attr("k")`, `f.attr("k")`, `f.attr_or("k", e)` and `f.error("why")`
+  (**comptime.template.field.4**).
 
 **comptime.template.field.2** `f.type_name` is the field's type as text, as the compiler writes
 it (`int`, `Vec<String>`): an alias is written as the type it stands for (`Cents` as `int`), a
@@ -199,9 +201,25 @@ type, so it holds for them. A derive that describes a type to other mods, as `mo
 `Option`, and `f.is_default()` whether the field is marked `#[default]` (**dist.contract.2**):
 what a decoder asks to know a field it may find absent.
 
+**comptime.template.field.4** A template reads the attributes its derive function declares
+(**comptime.derive.reads.1**) on a reflected field `f`, and the same way on a reflected variant
+`v` (**comptime.template.variant.1**). The key is a string literal, one of the keys the
+function declares (E1007 otherwise):
+
+- `f.has_attr("k")`, in `if const` or as a `bool`, is whether key `k` is written on the field,
+  with a value or without;
+- `f.attr("k")` is the key's value, a literal of the type it was written as (text, an `int`, a
+  `bool` or a `char`); a field without the key, or with it written without a value, is E1007;
+- `f.attr_or("k", e)` is the key's value if it is written, and `e` if not, so
+  `f.attr_or("rename", f.name)` is the name a field is written under;
+- `f.error("why")`, a statement, refuses the type: deriving it is an error (E1013) saying
+  `why` and naming the field, for an attribute on a field it cannot apply to. It is written in
+  the `if const` branch that finds so.
+
 **comptime.template.if.1** In a template, `if const c { a } else { b }` is `a` if `c` holds and `b`
 if not (`()` without `else`). Only the branch taken is part of the impl, so only it is checked. `c`
 is reflection: `f.is_refined()`, `f.is_pub()`, `f.is_option()`, `f.is_default()`,
+`f.has_attr("k")` or `v.has_attr("k")` (**comptime.template.field.4**),
 `f.implements(Trait)` (whether the field's type, as
 declared, implements `Trait`, by an impl or a derive; a type parameter does only where every type
 does), `f.name == "…"` or `f.type_name == "…"` (or `!=`), `t.is_enum()` (whether the template is
@@ -290,6 +308,8 @@ variants(t) { … }` is its block once for each of the enum's variants, in the o
 declared, with `v` naming that variant. It is a statement. `v` is a reflected variant, used only
 these ways (E1007):
 
+- `v.has_attr("k")`, `v.attr("k")`, `v.attr_or("k", e)` and `v.error("why")` read the attributes
+  written on the variant, as a field's are (**comptime.template.field.4**);
 - `v.name` is the variant's name, as text, and `v.index` its place in that order, from 0, as an
   `int`;
 - `v.is(x)`, for `x` a `t` or a borrow of one, says whether `x` is that variant;
@@ -302,6 +322,29 @@ these ways (E1007):
 
 An enum has no `fields(t)`, and `t { … }` is not one of its values; a struct, a tuple or a
 built-in type has no `variants(t)` (E1007).
+
+**comptime.derive.reads.1** `#[reads(name(k₁, …, kₙ), …)]` before a derive function names the
+attributes its template reads on the fields and variants of the types that derive its trait,
+each with its keys (E1006 if it is not written so). Several derive functions may read the same
+attribute, as a mod's two derives of one format do. On a field of a struct, or a variant of an
+enum, `#[name(key = literal, flag, …)]` then gives the keys: each a key with a string, integer,
+`bool` or `char` literal, or a key alone. It is an error (E1013) if no derive of the type reads
+`name`, if a key is not one a derive of the type declares for it, if a key or the attribute is
+written twice, or if a value is not a literal. The compiler gives the keys no meaning: the
+template does (**comptime.template.field.4**).
+
+```rust
+#[reads(serde(rename, omit_none))]
+pub const fn serialize(t: type) -> Impl<Serialize> { … }
+
+#[derive(Serialize, Deserialize)]
+struct Observation {
+    #[serde(rename = "target")]
+    name: String,
+    #[serde(omit_none)]
+    crater: Option<String>,
+}
+```
 
 **comptime.derive.for.1** `#[derive_for(T1, T2, …)]` before a derive function instantiates its
 template once for each built-in type listed: an impl of the trait its `Impl<Tr>` names, for each

@@ -170,6 +170,9 @@ struct Order {
   later and builds on them, for the items that templates cannot express
   ([`reference/2027/comptime.md`](../reference/2027/comptime.md)).
   - A trait names its derive with `#[derive_by(f)]`.
+  - A derive function names the attributes it reads on fields and variants,
+    `#[reads(serde(rename, omit_none))]`, and its template asks for them (`f.attr_or("rename",
+    f.name)`). *Status:* fields and variants, literal values; the type's own attributes wait.
   - Instantiation: names resolve where the template is written, `t` and `Self` are the struct,
     and the result is checked like hand-written code.
   - In the template, `inline for f in fields(t) { … }` unrolls over the struct's fields, and

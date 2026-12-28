@@ -131,12 +131,10 @@ impl Collector<'_> {
                 .filter(|c| c.kind() == K::VARIANT)
             {
                 for a in ast::attrs(&v) {
-                    // `#[default]` marks the variant `#[derive(Default)]` gives.
-                    if !a.is("default") {
-                        ds.push(Diagnostic::unsupported(
-                            a.syntax().text_range(),
-                            "an attribute",
-                        ));
+                    // `#[default]` marks the variant `#[derive(Default)]` gives; one with keys
+                    // is for a derive to read, kept with the variant.
+                    if !a.is("default") && a.input().is_none() {
+                        ds.push(super::attrs::not_read(&a));
                     }
                 }
                 if v.token(K::EQ).is_some() {
@@ -277,21 +275,15 @@ pub(super) fn variant_def(
             if m.kind() != K::FIELD {
                 continue;
             }
-            // `#[default]` and `#[deprecated]` (`dist.contract.2`); no other attribute.
-            let (mut default, mut deprecated) = (false, false);
-            for attr in ast::attrs(&m) {
-                let named = |n: &str| attr.is(n) && attr.input().is_none();
-                if named("default") {
-                    default = true;
-                } else if named("deprecated") {
-                    deprecated = true;
-                } else {
-                    diagnostics.push(Diagnostic::unsupported(
-                        attr.syntax().text_range(),
-                        "an attribute",
-                    ));
-                }
-            }
+            // `#[default]` and `#[deprecated]` (`dist.contract.2`); another is for a derive
+            // to read (`comptime.derive.reads.1`).
+            let named = |n: &str| {
+                ast::attrs(&m)
+                    .iter()
+                    .any(|a| a.is(n) && a.input().is_none())
+            };
+            let (default, deprecated) = (named("default"), named("deprecated"));
+            let attrs = super::attrs::attr_uses(&m, &["default", "deprecated"], diagnostics);
             if m.token(K::EQ).is_some() {
                 diagnostics.push(Diagnostic::unsupported(
                     m.text_range(),
@@ -320,6 +312,7 @@ pub(super) fn variant_def(
                 vis: vis_of(&m),
                 default,
                 deprecated,
+                attrs,
             });
         }
         Shape::Named
@@ -329,11 +322,7 @@ pub(super) fn variant_def(
             .filter(|c| c.kind() == K::TUPLE_FIELD)
             .enumerate()
         {
-            for c in f.children() {
-                if c.kind() == K::OUTER_ATTR && !crate::is_doc(&c) {
-                    diagnostics.push(Diagnostic::unsupported(c.text_range(), "an attribute"));
-                }
-            }
+            let attrs = super::attrs::attr_uses(&f, &[], diagnostics);
             let ty = match f.children().find_map(ast::Type::cast) {
                 Some(t) => field_type(&t, scope, diagnostics),
                 None => Ty::Error,
@@ -345,6 +334,7 @@ pub(super) fn variant_def(
                 vis: vis_of(&f),
                 default: false,
                 deprecated: false,
+                attrs,
             });
         }
         Shape::Tuple
@@ -357,6 +347,18 @@ pub(super) fn variant_def(
         shape,
         fields,
         default: node.kind() == K::VARIANT && derive::is_default(node),
+        attrs: if node.kind() == K::VARIANT {
+            let mut found = Vec::new();
+            for a in ast::attrs(node).iter().filter(|a| a.input().is_some()) {
+                match super::attrs::attr_use(a, diagnostics) {
+                    Some(a) => found.push(a),
+                    None => diagnostics.push(super::attrs::not_read(a)),
+                }
+            }
+            found
+        } else {
+            Vec::new()
+        },
     }
 }
 

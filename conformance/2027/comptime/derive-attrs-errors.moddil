@@ -1,0 +1,125 @@
+// covers: comptime.derive.reads.1, comptime.template.field.4, attr.reads.1
+
+#[derive_by(describe)]
+trait Describe {
+    fn describe(&self) -> int;
+}
+
+#[reads(show(label, width, loud))]
+const fn describe(t: type) -> Impl<Describe> {
+    impl Describe for t {
+        fn describe(&self) -> int {
+            let mut n = 0;
+            inline for f in fields(t) {
+                n += f.attr_or("width", 1);
+            }
+            n
+        }
+    }
+}
+
+#[derive_by(plain)]
+trait Plain {
+    fn plain(&self) -> int;
+}
+
+// A derive that reads nothing.
+const fn plain(t: type) -> Impl<Plain> {
+    impl Plain for t {
+        fn plain(&self) -> int {
+            0
+        }
+    }
+}
+
+#[derive(Describe)]
+struct Wrong {
+    #[show(lable = "x")]  //~ E1013
+    a: int,
+    #[show(width = 1, width = 2)]  //~ E1013
+    b: int,
+    #[show(width = 1 + 2)]  //~ E1013
+    c: int,
+    #[other(width = 1)]  //~ E1013
+    d: int,
+    #[show(width = 1)]
+    #[show(loud)]  //~ E1013
+    e: int,
+    #[show = "x"]  //~ E1013
+    f: int,
+}
+
+// No derive of this type reads `show`.
+#[derive(Plain)]
+struct Unread {
+    #[show(width = 1)]  //~ E1013
+    a: int,
+}
+
+struct Underived {
+    #[show(width = 1)]  //~ E1013
+    a: int,
+}
+
+#[derive(Plain)]
+enum Kind {
+    #[show(label = "one")]  //~ E1013
+    One,
+    Two,
+}
+
+#[derive_by(strict)]
+trait Strict {
+    fn strict(&self) -> int;
+}
+
+// What a template may not ask.
+#[reads(rule(max, flag, only_int))]
+const fn strict(t: type) -> Impl<Strict> {
+    impl Strict for t {
+        fn strict(&self) -> int {
+            let mut n = 0;
+            let key = "max";
+            inline for f in fields(t) {
+                n += f.attr_or("min", 0);  //~ E1007
+                n += f.attr(key);          //~ E1007
+                if const f.name == "missing" {
+                    n += f.attr("max");  //~ E1007
+                }
+                if const f.name == "flagged" {
+                    n += f.attr("flag");  //~ E1007
+                }
+                if const f.has_attr("only_int") {
+                    if const f.type_name != "int" {
+                        f.error("`only_int` is for an `int` field");  //~ E1013
+                    }
+                }
+            }
+            n
+        }
+    }
+}
+
+#[derive(Strict)]
+struct Checked {
+    missing: int,
+    #[rule(flag)]
+    flagged: int,
+    #[rule(only_int)]
+    text: bool,
+}
+
+// `#[reads]` names an attribute and its keys.
+#[derive_by(unread)]
+trait Unreadable {
+    fn unreadable(&self) -> int;
+}
+
+#[reads(rule)]  //~ E1006
+const fn unread(t: type) -> Impl<Unreadable> {
+    impl Unreadable for t {
+        fn unreadable(&self) -> int {
+            0
+        }
+    }
+}

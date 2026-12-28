@@ -54,6 +54,12 @@ path (`#[derive(codec::Encode)]`): the impl asks of the fields only what the tem
 so the rule above, that every field implement the trait, does not apply to it. It does apply to
 the traits of **attr.derive.1**, whose templates are the prelude's.
 
+**attr.reads.1** `#[reads(name(k₁, …))]` before a derive function names the attributes its
+template reads, and `#[name(key = literal, flag)]` on a field or a variant of a type that derives
+its trait gives them (**comptime.derive.reads.1**, [Compile-time evaluation](comptime.md)). A
+field has no other attribute but `#[default]` and `#[deprecated]`, and a variant none but
+`#[default]` (E1013).
+
 **attr.track-caller.1** `#[track_caller]` before a function makes a trap in it be reported where it
 was called ([Traps](traps.md)), and through a tracked caller, where that one was called, up to the
 first function that is not tracked. The prelude's functions that can trap are tracked, and so is

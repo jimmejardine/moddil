@@ -492,6 +492,9 @@ pub struct Template {
     /// The struct's index among the structs and enums; `None` for a built-in type, which has no
     /// fields to reflect on.
     pub adt: Option<u32>,
+    /// The attributes its derive function reads, each with its keys
+    /// (`comptime.derive.reads.1`).
+    pub reads: Vec<(String, Vec<String>)>,
 }
 
 /// The built-in control effects a function lists or needs (`eff.control.1`), as bits:
@@ -786,6 +789,9 @@ pub struct VariantDef {
     pub fields: Vec<FieldDef>,
     /// Whether it is an enum's variant marked `#[default]` (`attr.derive.default.1`).
     pub default: bool,
+    /// The attributes written on it, an enum's variant, for the type's derives to read
+    /// (`comptime.derive.reads.1`).
+    pub attrs: Vec<AttrUse>,
 }
 
 /// How a struct or variant writes its fields.
@@ -816,6 +822,47 @@ pub struct FieldDef {
     /// Whether it is marked `#[deprecated]`: still sent, and removable from a component's
     /// contract (`dist.contract.2`).
     pub deprecated: bool,
+    /// The attributes written on it for the type's derives to read (`comptime.derive.reads.1`).
+    pub attrs: Vec<AttrUse>,
+}
+
+/// An attribute written on a field or a variant for a derive to read, `#[serde(rename = "id",
+/// omit_none)]` (`comptime.derive.reads.1`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct AttrUse {
+    /// Its name (`serde`).
+    pub name: String,
+    /// Where it is written.
+    pub range: TextRange,
+    /// Its keys in order, each with its value if it has one.
+    pub args: Vec<(String, Option<AttrValue>)>,
+}
+
+/// The value of an attribute's key: a literal.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum AttrValue {
+    /// A string.
+    Str(String),
+    /// An integer.
+    Int(i64),
+    /// `true` or `false`.
+    Bool(bool),
+    /// A character.
+    Char(char),
+}
+
+/// What looking for key `key` among `attrs` found: the attributes `reads` names are looked in.
+pub(crate) fn attr_key<'a>(
+    attrs: &'a [AttrUse],
+    reads: &[(String, Vec<String>)],
+    key: &str,
+) -> Option<&'a Option<AttrValue>> {
+    attrs
+        .iter()
+        .filter(|a| reads.iter().any(|(n, _)| *n == a.name))
+        .flat_map(|a| a.args.iter())
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v)
 }
 
 /// A trait.

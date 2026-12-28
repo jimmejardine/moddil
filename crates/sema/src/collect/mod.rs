@@ -27,6 +27,7 @@ use crate::validate;
 use crate::{Code, Db, Diagnostic, SourceFile, Ty};
 
 mod adts;
+mod attrs;
 mod lengths;
 mod report;
 mod selectable;
@@ -893,6 +894,8 @@ impl Collector<'_> {
             }
             self.impl_item(*src, node);
         }
+        // The attributes on fields and variants are ones their types' derives read.
+        self.check_attr_uses(from.adts, &nodes.adts);
         // A const holding a tagged literal with fields names the struct its `read` gives
         // (`DATE::Fields`, `comptime.tag.fields.3`): known before a signature names it.
         for (k, (src, module, node)) in nodes.fns.iter().enumerate() {

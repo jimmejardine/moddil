@@ -17,21 +17,35 @@ pub trait Serialize {
 }
 
 /// `Serialize`'s derive: a struct as an object of its fields, by name, in declared order; an
-/// enum of unit variants as its variant's name.
+/// enum of unit variants as its variant's name. `#[serde(rename = "key")]` on a field or a
+/// variant gives the name written instead, and `#[serde(omit_none)]` on an `Option` field
+/// leaves its member out when it is `None`.
+#[reads(serde(rename, omit_none))]
 pub const fn serialize(t: type) -> Impl<Serialize> {
     impl Serialize for t {
         fn serialize(&self, out: &mut Encoder) {
             if const t.is_enum() {
                 inline for v in variants(t) {
                     if v.is(self) {
-                        out.text(v.name);
+                        out.text(v.attr_or("rename", v.name));
                     }
                 }
             } else {
                 out.begin_object();
                 inline for f in fields(t) {
-                    out.key(f.name);
-                    self.[f].serialize(out);
+                    if const f.has_attr("omit_none") {
+                        if const f.is_option() {
+                            if self.[f].is_some() {
+                                out.key(f.attr_or("rename", f.name));
+                                self.[f].serialize(out);
+                            }
+                        } else {
+                            f.error("`#[serde(omit_none)]` is for an `Option` field");
+                        }
+                    } else {
+                        out.key(f.attr_or("rename", f.name));
+                        self.[f].serialize(out);
+                    }
                 }
                 out.end_object();
             }
@@ -51,7 +65,9 @@ pub trait Deserialize {
 /// member an object lacks is `None` for an `Option` field and the type's default for a field
 /// marked `#[default]`, so a field so declared can be added to a component's contract
 /// (`dist.contract.2`); for any other field it is refused. An enum of unit variants from its
-/// variant's name: any other text is refused.
+/// variant's name: any other text is refused. `#[serde(rename = "key")]` on a field or a
+/// variant gives the name read instead.
+#[reads(serde(rename, omit_none))]
 pub const fn deserialize(t: type) -> Impl<Deserialize> {
     impl Deserialize for t {
         fn deserialize(d: Decoder) -> Self with fail(DecodeError) {
@@ -59,21 +75,21 @@ pub const fn deserialize(t: type) -> Impl<Deserialize> {
                 let text = d.text()?;
                 let name: &str = &text;
                 inline for v in variants(t) {
-                    if name == v.name {
+                    if name == v.attr_or("rename", v.name) {
                         return v.make();
                     }
                 }
                 fail(DecodeError::unknown(name))
             } else {
                 t { inline for f in fields(t) { [f]: if const f.is_refined() {
-                    let value = d.field(f.name)?;
+                    let value = d.field(f.attr_or("rename", f.name))?;
                     try { f.new(value)? } catch {
-                        e => fail(DecodeError::refused(f.name, e)),
+                        e => fail(DecodeError::refused(f.attr_or("rename", f.name), e)),
                     }
                 } else if const f.is_option() || f.is_default() {
-                    if d.has(f.name) { d.field(f.name)? } else { Default::default() }
+                    if d.has(f.attr_or("rename", f.name)) { d.field(f.attr_or("rename", f.name))? } else { Default::default() }
                 } else {
-                    d.field(f.name)?
+                    d.field(f.attr_or("rename", f.name))?
                 }, } }
             }
         }

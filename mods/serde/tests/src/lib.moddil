@@ -134,3 +134,60 @@ test "a member other fields lack is still refused" {
     };
     assert(r.is_err());
 }
+
+/// A member written under another name, and one left out when there is none
+/// (`comptime.derive.reads.1`).
+#[derive(Serialize, Deserialize)]
+struct Observation {
+    #[serde(rename = "target")]
+    name: String,
+    #[serde(omit_none)]
+    crater: Option<String>,
+    #[serde(rename = "mag", omit_none)]
+    magnitude: Option<int>,
+    seen: Option<int>,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Debug)]
+enum Phase {
+    #[serde(rename = "new-moon")]
+    New,
+    Full,
+}
+
+test "a field written under another name, and one left out when it is `None`" {
+    let o = Observation { name: "Moon".to_string(), crater: None, magnitude: None, seen: None };
+    let text = json::encode(&o);
+    let written: &str = &text;
+    assert(written == r#"{"target":"Moon","seen":null}"#);
+    let o = Observation { name: "Moon".to_string(), crater: Some("Tycho".to_string()), magnitude: Some(-12), seen: Some(2) };
+    let text = json::encode(&o);
+    let written: &str = &text;
+    assert(written == r#"{"target":"Moon","crater":"Tycho","mag":-12,"seen":2}"#);
+}
+
+test "a renamed field is read by the name it is written under" {
+    let o: Observation = json::decode(r#"{"target": "Mars", "mag": 3}"#)?;
+    let name: &str = &o.name;
+    assert(name == "Mars" && o.crater.is_none() && o.magnitude == Some(3));
+    let r = try {
+        let o: Observation = json::decode(r#"{"name": "Mars"}"#)?;
+        o.seen
+    };
+    assert(r.is_err());
+}
+
+test "a renamed variant" {
+    let text = json::encode(&Phase::New);
+    let written: &str = &text;
+    assert(written == r#""new-moon""#);
+    let p: Phase = json::decode(r#""new-moon""#)?;
+    assert(p == Phase::New);
+    let p: Phase = json::decode(r#""Full""#)?;
+    assert(p == Phase::Full);
+    let r = try {
+        let p: Phase = json::decode(r#""New""#)?;
+        p
+    };
+    assert(r.is_err());
+}

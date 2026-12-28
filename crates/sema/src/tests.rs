@@ -176,7 +176,7 @@ fn every_attribute_of_a_list_is_read() {
     );
     err(
         "struct S {\n#[default, nonsense]\nn: int }",
-        &[("I0001", 2)],
+        &[("E1013", 2)],
     );
     err(
         "#[derive_by(f), nonsense]\ntrait T {}",
@@ -185,7 +185,7 @@ fn every_attribute_of_a_list_is_read() {
     // The variant is the enum's default, though another attribute comes first.
     err(
         "#[derive(Default)]\nenum E { A,\n#[nonsense, default]\nB }",
-        &[("I0001", 3)],
+        &[("E1013", 3)],
     );
     err(
         "trait T { fn t(&self) -> int; }\n#[bounded, derive_for(i8)]\nconst fn f(t: type) -> Impl<T> { impl T for t { fn t(&self) -> int { 1 } } }",

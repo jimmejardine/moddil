@@ -157,6 +157,8 @@ impl Collector<'_> {
                 "`#[derive_for]` outside the prelude",
             ));
         }
+        // The attributes it reads on a type's fields and variants (`comptime.derive.reads.1`).
+        let _ = super::attrs::reads_of(node, &mut ds);
         let origin = self.reporter.origin(src, node.text_range());
         self.reporter.report(src, origin, ds);
         let mut sig = FnSig::free(name, src, self.module, super::vis_of(node));
@@ -220,10 +222,12 @@ impl Collector<'_> {
         let (old_module, old_derived) = (self.module, self.derived);
         self.module = module;
         self.derived = false;
+        let reads = self.reads(f);
         self.template = Some(Template {
             var,
             ty: self_ty.clone(),
             adt,
+            reads,
         });
         let members: Vec<SyntaxNode> = template
             .child(K::IMPL_BODY)

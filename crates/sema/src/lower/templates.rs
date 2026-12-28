@@ -722,7 +722,8 @@ impl Lowerer<'_> {
             range,
             format!(
                 "a reflected field has `name`, `type_name`, `is_pub()`, `is_refined()`, \
-                 `is_option()`, `is_default()` and `new(e)`, not `{member}`"
+                 `is_option()`, `is_default()`, `new(e)`, `has_attr(\"k\")`, `attr(\"k\")` and \
+                 `attr_or(\"k\", e)`, not `{member}`"
             ),
         );
         self.missing(range)
@@ -784,6 +785,11 @@ impl Lowerer<'_> {
         let Some(adt) = self.template_enum() else {
             return self.missing(range);
         };
+        let attrs = self.items.variant(adt, k).attrs.clone();
+        let what = format!("the variant `{}`", self.items.variant(adt, k).name);
+        if let Some(e) = self.attr_call(&attrs, &what, method, args, range) {
+            return e;
+        }
         let ty_args = match self.template.map(|t| &t.ty) {
             Some(Ty::Adt(_, _, args)) => args.to_vec(),
             _ => Vec::new(),
@@ -850,7 +856,141 @@ impl Lowerer<'_> {
         }
     }
 
-    /// `f.is_refined()` and `f.new(e)` of reflected field `k`.
+    /// The key the string literal `e` names, if the template's derive function reads it
+    /// (`comptime.derive.reads.1`): else E1007, and `None`.
+    fn attr_key(&mut self, e: &ast::Expr) -> Option<String> {
+        let range = e.syntax().text_range();
+        let key = match e {
+            ast::Expr::Literal(_) => e
+                .syntax()
+                .child_tokens()
+                .find(|t| t.kind() == K::STRING)
+                .and_then(|t| crate::lower::text::string_value(t.text()).ok()),
+            _ => None,
+        };
+        let Some(key) = key else {
+            self.report(
+                Code::E1007,
+                range,
+                "an attribute's key is named by a string literal: `f.attr(\"rename\")`",
+            );
+            return None;
+        };
+        let reads = self
+            .template
+            .map(|t| t.reads.as_slice())
+            .unwrap_or_default();
+        if !reads.iter().any(|(_, keys)| keys.contains(&key)) {
+            self.report(
+                Code::E1007,
+                range,
+                format!(
+                    "this derive function reads no key `{key}`: it names the attributes it \
+                     reads and their keys (`#[reads(name({key}))]`)"
+                ),
+            );
+            return None;
+        }
+        Some(key)
+    }
+
+    /// Whether key `key` is written among `attrs`, in an attribute the template's derive
+    /// function reads; and its value, if it has one.
+    fn attr_value(
+        &self,
+        attrs: &[crate::items::AttrUse],
+        key: &str,
+    ) -> Option<Option<crate::items::AttrValue>> {
+        let reads = self
+            .template
+            .map(|t| t.reads.as_slice())
+            .unwrap_or_default();
+        crate::items::attr_key(attrs, reads, key).cloned()
+    }
+
+    /// `x.has_attr("key")`, `x.attr("key")`, `x.attr_or("key", e)` and `x.error("why")` of a
+    /// reflected field or variant, `what` (``the field `n` ``), whose attributes are `attrs`
+    /// (`comptime.template.field.4`); `None` if `method` is none of them.
+    fn attr_call(
+        &mut self,
+        attrs: &[crate::items::AttrUse],
+        what: &str,
+        method: &str,
+        args: &[ast::Expr],
+        range: TextRange,
+    ) -> Option<ExprId> {
+        use crate::items::AttrValue;
+        // `x.error("why")`: the type cannot be derived as its attributes ask.
+        if let ("error", [why]) = (method, args) {
+            let message = match why {
+                ast::Expr::Literal(_) => why
+                    .syntax()
+                    .child_tokens()
+                    .find(|t| t.kind() == K::STRING)
+                    .and_then(|t| crate::lower::text::string_value(t.text()).ok()),
+                _ => None,
+            };
+            let ty = self.template.map(|t| t.ty.to_string()).unwrap_or_default();
+            match message {
+                Some(m) => self.report(Code::E1013, range, format!("{what} of `{ty}`: {m}")),
+                None => self.report(
+                    Code::E1007,
+                    range,
+                    "`error(\"why\")` takes a string literal",
+                ),
+            }
+            return Some(self.missing(range));
+        }
+        let (key, or) = match (method, args) {
+            ("has_attr" | "attr", [key]) => (key, None),
+            ("attr_or", [key, or]) => (key, Some(or)),
+            _ => return None,
+        };
+        let Some(key) = self.attr_key(key) else {
+            return Some(self.missing(range));
+        };
+        let found = self.attr_value(attrs, &key);
+        if method == "has_attr" {
+            return Some(self.alloc(ExprKind::Bool(found.is_some()), range));
+        }
+        Some(match (found, or) {
+            (Some(Some(v)), _) => {
+                let kind = match v {
+                    AttrValue::Str(s) => ExprKind::Str(s),
+                    AttrValue::Int(n) => ExprKind::Int(i128::from(n).into()),
+                    AttrValue::Bool(b) => ExprKind::Bool(b),
+                    AttrValue::Char(c) => ExprKind::Char(c),
+                };
+                self.alloc(kind, range)
+            }
+            (Some(None), _) => {
+                self.report(
+                    Code::E1007,
+                    range,
+                    format!(
+                        "`{key}` is written without a value here: `has_attr(\"{key}\")` says \
+                         whether it is written"
+                    ),
+                );
+                self.missing(range)
+            }
+            (None, Some(or)) => self.expr(or),
+            (None, None) => {
+                self.report(
+                    Code::E1007,
+                    range,
+                    format!(
+                        "`{key}` is not written here: ask `has_attr(\"{key}\")` with `if \
+                         const`, or give what it is without it, `attr_or(\"{key}\", e)`"
+                    ),
+                );
+                self.missing(range)
+            }
+        })
+    }
+
+    /// `f.is_refined()` and `f.new(e)` of reflected field `k`, and its attributes
+    /// (`comptime.template.field.4`).
     pub(super) fn reflected_call(
         &mut self,
         k: FieldRef,
@@ -858,6 +998,14 @@ impl Lowerer<'_> {
         args: &[ast::Expr],
         range: TextRange,
     ) -> ExprId {
+        let attrs = self
+            .field_def(k)
+            .map(|f| f.attrs.clone())
+            .unwrap_or_default();
+        let what = format!("the field `{}`", self.field_of(k).0);
+        if let Some(e) = self.attr_call(&attrs, &what, method, args, range) {
+            return e;
+        }
         let (_, ty) = self.field_of(k);
         let refined = match ty {
             Ty::Refined(t, ..) => self.items.types[t as usize]
@@ -987,6 +1135,10 @@ impl Lowerer<'_> {
                     if method == "is_default" {
                         // Marked `#[default]` (`attr.derive.default.1`).
                         Some(self.items.variant(adt, v).default)
+                    } else if method == "has_attr" {
+                        let attrs = self.items.variant(adt, v).attrs.clone();
+                        let key = self.attr_key(&first_arg(node)?)?;
+                        Some(self.attr_value(&attrs, &key).is_some())
                     } else {
                         shape(self, adt, v)
                     }
@@ -1002,6 +1154,16 @@ impl Lowerer<'_> {
                             matches!(ty, Ty::Adt(a, ..) if Some(a) == self.items.lang(Lang::Option)),
                         ),
                         "is_default" => Some(self.field_def(k).is_some_and(|f| f.default)),
+                        // Whether a key of an attribute its derive reads is written on it
+                        // (`comptime.template.field.4`).
+                        "has_attr" => {
+                            let attrs = self
+                                .field_def(k)
+                                .map(|f| f.attrs.clone())
+                                .unwrap_or_default();
+                            let key = self.attr_key(&first_arg(node)?)?;
+                            Some(self.attr_value(&attrs, &key).is_some())
+                        }
                         // `f.implements(Trait)`: whether the field's type, as declared, does
                         // (`comptime.template.if.1`); a type parameter does where every type
                         // does.
@@ -1130,4 +1292,13 @@ impl Lowerer<'_> {
             _ => self.missing(range),
         }
     }
+}
+
+/// The first argument of the call `node`.
+fn first_arg(node: &SyntaxNode) -> Option<ast::Expr> {
+    node.child(K::ARG_LIST)?
+        .children()
+        .find(|a| a.kind() == K::ARG)?
+        .children()
+        .find_map(ast::Expr::cast)
 }
