@@ -218,7 +218,6 @@ test "a name in each style" {
     assert(serde::cased("kebab-case", "NewMoon").as_str() == "new-moon");
     assert(serde::cased("lowercase", "NewMoon").as_str() == "newmoon");
     assert(serde::cased("UPPERCASE", "new_moon").as_str() == "NEWMOON");
-    assert(serde::cased("", "New_moon").as_str() == "New_moon");
     assert(serde::cased("camelCase", "id2").as_str() == "id2");
     assert(serde::is_case("kebab-case") && !serde::is_case("camelcase"));
 }

@@ -341,25 +341,27 @@ impl Collector<'_> {
             // Every derive of the type that declares the key says what its value is.
             let mut wrong: Option<String> = None;
             for ty in &declared {
-                let fits = match (ty, &*value) {
-                    (None, Some(AttrValue::Path(_) | AttrValue::Fn(_))) => {
+                let is_path = matches!(value, Some(AttrValue::Path(_) | AttrValue::Fn(_)));
+                let Some(ty) = ty else {
+                    // No type declared: any literal, or none.
+                    if is_path {
                         wrong = Some(format!(
                             "the value of `{key}` is a literal: a key that takes a function is \
                              declared so, `#[reads({}({key}: fn))]`",
                             a.name
                         ));
-                        continue;
                     }
-                    (None, _) => true,
-                    (Some(KeyTy::Flag), None) => true,
-                    (Some(KeyTy::Str), Some(AttrValue::Str(_))) => true,
-                    (Some(KeyTy::Int), Some(AttrValue::Int(_))) => true,
-                    (Some(KeyTy::Bool), Some(AttrValue::Bool(_))) => true,
-                    (Some(KeyTy::Char), Some(AttrValue::Char(_))) => true,
-                    (Some(KeyTy::Fn), Some(AttrValue::Path(_) | AttrValue::Fn(_))) => true,
-                    _ => false,
+                    continue;
                 };
-                if !fits && let Some(ty) = ty {
+                let fits = match ty {
+                    KeyTy::Flag => value.is_none(),
+                    KeyTy::Str => matches!(value, Some(AttrValue::Str(_))),
+                    KeyTy::Int => matches!(value, Some(AttrValue::Int(_))),
+                    KeyTy::Bool => matches!(value, Some(AttrValue::Bool(_))),
+                    KeyTy::Char => matches!(value, Some(AttrValue::Char(_))),
+                    KeyTy::Fn => is_path,
+                };
+                if !fits {
                     wrong = Some(format!(
                         "the value of `{key}` is {}, and this is {}",
                         ty.what(),

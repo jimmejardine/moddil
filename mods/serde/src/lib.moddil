@@ -43,7 +43,7 @@ pub const fn serialize(t: type) -> Impl<Serialize> {
                     inline for v in variants(t) {
                         if v.is(self) {
                             out.key(t.attr("tag"));
-                            out.text(v.attr_or("rename", const { cased(t.attr_or("rename_all", ""), v.name) }.as_str()));
+                            out.text(v.attr_or("rename", if const t.has_attr("rename_all") { (const { cased(t.attr("rename_all"), v.name) }).as_str() } else { v.name }));
                             if const v.is_positional() {
                                 v.error("a variant of an enum with a `tag` has named fields, or none");
                             } else {
@@ -79,7 +79,7 @@ pub const fn serialize(t: type) -> Impl<Serialize> {
                     inline for v in variants(t) {
                         if const v.is_unit() {
                             if v.is(self) {
-                                out.text(v.attr_or("rename", const { cased(t.attr_or("rename_all", ""), v.name) }.as_str()));
+                                out.text(v.attr_or("rename", if const t.has_attr("rename_all") { (const { cased(t.attr("rename_all"), v.name) }).as_str() } else { v.name }));
                             }
                         } else {
                             v.error("a variant with fields is written under its enum's `#[serde(tag = \"…\")]`");
@@ -106,7 +106,7 @@ pub const fn serialize(t: type) -> Impl<Serialize> {
                             true
                         };
                         if wanted {
-                            out.key(f.attr_or("rename", const { cased(t.attr_or("rename_all", ""), f.name) }.as_str()));
+                            out.key(f.attr_or("rename", if const t.has_attr("rename_all") { (const { cased(t.attr("rename_all"), f.name) }).as_str() } else { f.name }));
                             if const f.has_attr("serialize_with") {
                                 f.attr("serialize_with")(&self.[f], out);
                             } else {
@@ -159,7 +159,7 @@ pub const fn deserialize(t: type) -> Impl<Deserialize> {
                         if const v.is_positional() {
                             v.error("a variant of an enum with a `tag` has named fields, or none");
                         } else {
-                            if name == v.attr_or("rename", const { cased(t.attr_or("rename_all", ""), v.name) }.as_str()) {
+                            if name == v.attr_or("rename", if const t.has_attr("rename_all") { (const { cased(t.attr("rename_all"), v.name) }).as_str() } else { v.name }) {
                                 return v { inline for f in fields(v) { [f]: if const f.has_attr("skip") {
                                     if const f.has_attr("default") { f.attr("default")() } else { Default::default() }
                                 } else {
@@ -192,7 +192,7 @@ pub const fn deserialize(t: type) -> Impl<Deserialize> {
                     let name: &str = &text;
                     inline for v in variants(t) {
                         if const v.is_unit() {
-                            if name == v.attr_or("rename", const { cased(t.attr_or("rename_all", ""), v.name) }.as_str()) {
+                            if name == v.attr_or("rename", if const t.has_attr("rename_all") { (const { cased(t.attr("rename_all"), v.name) }).as_str() } else { v.name }) {
                                 return v.make();
                             }
                         } else {
@@ -209,7 +209,7 @@ pub const fn deserialize(t: type) -> Impl<Deserialize> {
                 t { inline for f in fields(t) { [f]: if const f.has_attr("skip") {
                     if const f.has_attr("default") { f.attr("default")() } else { Default::default() }
                 } else {
-                    let key: &str = f.attr_or("rename", const { cased(t.attr_or("rename_all", ""), f.name) }.as_str());
+                    let key: &str = f.attr_or("rename", if const t.has_attr("rename_all") { (const { cased(t.attr("rename_all"), f.name) }).as_str() } else { f.name });
                     if d.has(key) {
                         if const f.has_attr("deserialize_with") {
                             f.attr("deserialize_with")(d.member(key)?)?
@@ -241,14 +241,11 @@ pub const fn is_case(style: &str) -> bool {
 
 /// `name` in `style`, as `#[serde(rename_all = "…")]` writes a field's or a variant's name:
 /// `camelCase`, `PascalCase`, `snake_case`, `SCREAMING_SNAKE_CASE`, `kebab-case`, `lowercase`
-/// or `UPPERCASE`; and as it is for `""`. Its words are what `_` parts, and what a capital
-/// after a small letter or a digit starts (`first_seen` and `FirstSeen` are `first`, `seen`).
+/// or `UPPERCASE`. Its words are what `_` parts, and what a capital after a small letter or a
+/// digit starts (`first_seen` and `FirstSeen` are `first`, `seen`).
 pub const fn cased(style: &str, name: &str) -> String
-    requires style == "" || is_case(style)
+    requires is_case(style)
 {
-    if style == "" {
-        return String::from_str(name);
-    }
     let mut out = String::new();
     let mut first = true;
     let mut start = true;
