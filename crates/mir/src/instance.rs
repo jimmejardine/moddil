@@ -332,6 +332,18 @@ impl<'db> Mono<'db> {
         small
     }
 
+    /// The checks the body of `instance`, an item's, is left with once those its conditions
+    /// prove are removed, each with why it was left (`moddil perf checks`): what
+    /// [`Mono::code`] does to the body, on a copy of its own. `None` if the program has
+    /// errors.
+    pub fn checks_left(&self, instance: &Instance) -> Option<Vec<crate::Left>> {
+        let mut body = self.instance(instance)?;
+        if self.inlines {
+            crate::inline::inline(self, instance, &mut body);
+        }
+        Some(crate::proven::left(self, &body))
+    }
+
     /// The body of `instance` as [`Mono::instance`] gives it, made once where it was made
     /// to ask whether it is small.
     fn own(&self, instance: &Instance) -> Option<Body> {

@@ -225,11 +225,15 @@ in debug and release, on every target ([`numerics.md`: Overflow traps](numerics.
   - the overflow check of a counter's step under a bound (`i += 1` where `i < n`), and of
     sums, differences and products of values whose ranges the conditions give.
 - **Not built yet:**
-  - a refinement's range (`u8 where self <= 100`), and any number type other than `int`;
-  - `moddil perf checks`.
+  - a refinement's range (`u8 where self <= 100`), and any number type other than `int`.
 - **Visibility:** `moddil perf checks` lists the checks that remain in each function, with the reason
   each could not be removed. A team can review the list for its hot functions, and the language
-  server can show remaining checks inline.
+  server can show remaining checks inline. *As built:* `moddil perf checks <file> [function]`
+  lists them for the functions of the mod its `main` and its tests reach, each with its
+  place, its class, its source and why it was left: an index nothing shows is not negative
+  or is below the length, a sum nothing bounds, a comparison no condition gives, a condition
+  the pass does not follow (another number type's, or a call's result). The language server
+  does not show them yet.
 - **Local opt-outs** are visible in the code:
   - wrapping operators and `Wrapping<T>` where wrapping is the intended meaning;
   - `get_unchecked` inside `unsafe`, with a stated safety contract ([`unsafe.md`](unsafe.md));

@@ -17,6 +17,7 @@ moddil lock dir                    # record each mod's capabilities and C code i
 moddil audit dir                   # list them; fail on a new capability or C code since the lock
 moddil doc dir [-o out]            # its API pages, a Markdown file a module (target/doc)
 moddil explain file.moddil [item]  # what its derives, wrappers and tagged literals expand to
+moddil perf checks file.moddil [fn] # the checks left in its compiled functions, and why each
 moddil run file.moddil             # run `fn main()` natively and print its result (70 on a trap)
 moddil test file.moddil            # run the file's `test` items natively, checking `// =>` values
 moddil run --interp file.moddil    # the same on the MIR interpreter (and `test --interp`)
@@ -42,7 +43,7 @@ moddil run --wasm file.moddil      # `main` as WebAssembly, in Node (and `test -
 - **A module a job** under [`src/`](src): `main.rs` is the commands and their dispatch,
   `program.rs` reads and checks a program, `report.rs` shows diagnostics and how a run stopped
   (the same for every runtime), and `run`, `test`, `build`, `topology`, `lock`, `contracts`,
-  `explain` and `doc` are a command each.
+  `explain`, `perf` and `doc` are a command each.
 - **`build`** links the program's object with the runtime library `moddil-rt-main`
   ([`link.rs`](src/link.rs)): with MSVC's `link.exe` on Windows, the system's `cc` elsewhere. The
   library is found beside the `moddil` executable (`cargo build -p moddil-rt-main` puts it

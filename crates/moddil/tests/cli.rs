@@ -1590,3 +1590,73 @@ fn audit_flags_a_dependency_that_now_uses_ffi() {
     assert!(moddil(&["audit"], &app).status.success());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+const CHECKED: &str = "\
+fn total(v: &Vec<int>) -> int {
+    let mut sum = 0;
+    let mut i = 0;
+    while i < v.len() {
+        sum += v[i];
+        i += 1;
+    }
+    sum
+}
+
+fn at(xs: &[int], i: int) -> int {
+    if i < xs.len() { xs[i] } else { 0 }
+}
+
+fn first(xs: &[int]) -> int {
+    if 0 < xs.len() { xs[0] } else { 0 }
+}
+
+fn main() -> int {
+    let v: Vec<int> = [1, 2, 3];
+    total(&v) +% at(v.as_slice(), 1) +% first(v.as_slice())
+}
+";
+
+/// `moddil perf checks` lists each check left in the mod's functions with its place and why:
+/// the sum's overflow in `total` (not the index under the comparison with `len`, nor the
+/// counter's step), the index that may be negative in `at`, and nothing of `first`.
+#[test]
+fn perf_checks_lists_the_checks_left_and_why() {
+    let path = file("perf-checks.moddil", CHECKED);
+    let out = moddil(&["perf", "checks"], &path);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout).replace('\\', "/");
+    let name = path.display().to_string().replace('\\', "/");
+    let want = format!(
+        "total:\n  \
+         {name}:5:9: overflow: `sum += v[i]`: nothing before it bounds the operands enough\n\
+         at:\n  \
+         {name}:12:23: index out of bounds: `xs[i]`: \
+         nothing before it shows the index is not negative\n\
+         2 checks left in 2 functions\n"
+    );
+    assert_eq!(stdout.replace("\r\n", "\n"), want);
+
+    let of = |function: &str| {
+        Command::new(env!("CARGO_BIN_EXE_moddil"))
+            .args(["perf", "checks"])
+            .arg(&path)
+            .arg(function)
+            .output()
+            .expect("moddil runs")
+    };
+    let out = of("first");
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "no checks left"
+    );
+
+    let out = of("missing");
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("`missing` is not a function"), "{stderr}");
+}

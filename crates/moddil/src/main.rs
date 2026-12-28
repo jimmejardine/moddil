@@ -7,6 +7,7 @@ mod doc;
 mod explain;
 mod link;
 mod lock;
+mod perf;
 mod program;
 mod report;
 mod run;
@@ -33,6 +34,19 @@ struct Cli {
     configuration: Option<String>,
     #[command(subcommand)]
     command: Command,
+}
+
+#[derive(Subcommand)]
+enum Perf {
+    /// Lists the overflow, bounds and other checks left in each function of the mod that its
+    /// `main` and its tests reach, once those the function's own conditions prove are
+    /// removed: where each is, and why it was left.
+    Checks {
+        /// A file, or a mod's directory (with a `moddil.toml`).
+        file: PathBuf,
+        /// Only this function's: `total`, `Counter::bump`.
+        function: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -77,6 +91,11 @@ enum Command {
         file: PathBuf,
         /// Only what this item's attributes and literals expand to: `Point`, `Counter::bump`.
         item: Option<String>,
+    },
+    /// Reports what a program's compiled code still pays for.
+    Perf {
+        #[command(subcommand)]
+        what: Perf,
     },
     /// Writes a mod's API pages, one Markdown file per module, once it checks: each public
     /// item's declaration (its signature, effects, errors and contracts) and doc comment.
@@ -315,6 +334,9 @@ fn command(command: Command) -> Result<ExitCode, String> {
             d.code == moddil_sema::Code::E0709
         })?),
         Command::Explain { file, item } => explain::run(&Checked::new(&file)?, item.as_deref()),
+        Command::Perf {
+            what: Perf::Checks { file, function },
+        } => perf::checks(&Checked::new(&file)?, function.as_deref()),
         Command::Doc { file, output } => {
             doc::run(&Checked::new(&file)?.project, &file, output.as_deref())
         }

@@ -36,6 +36,7 @@ and all of them are fast because the daemon is warm.
 | `migrate` | Edition migrations, checked equivalent; library replacement rules are applied by `fix` ([`evolution.md`](evolution.md)) |
 | `sim`, `replay` | Deterministic simulation and replay ([`determinism.md`](determinism.md)) |
 | `debug`, `profile` | Debugger ([Debugger](#debugger)) and profiler ([Profiler](#profiler)) |
+| `perf` | What the compiled code still pays for: `perf checks` lists the checks left and why ([`performance.md`: Checks and their elision](performance.md#checks-and-their-elision)) |
 | `lsp`, `serve` | Language server; tool and agent API ([`agent-interface.md`](agent-interface.md)) |
 | `graph` | Export the build graph ([Extensibility without fragmentation](#extensibility-without-fragmentation)) |
 | `toolchain` | Install and select toolchain versions ([Toolchain installation and versions](#toolchain-installation-and-versions)) |
@@ -52,6 +53,13 @@ naming the attribute or literal it comes from and where. The code is in its item
 a name may be the module's own, so it names the prelude's items from the prelude's module
 (`__prelude::Clone`) and another mod's from its mod's dependencies (`__deps::core::text::Match`).
 Desugarings, effect sets, error sets and handler stacks come later.
+
+**As built:** `moddil perf checks <file> [function]` lists, for each function of the mod that
+its `main` and its tests reach (or for the one named), the checks left in its compiled code
+once those its own conditions prove are removed: under the function's name a line for each,
+`file:line:column: class: source: why`. A check of a prelude function whose code was put where
+it is called (a `Vec`'s index) is listed at the call, naming the function. It prints the count,
+or `no checks left`.
 
 ## Formatter
 

@@ -1,0 +1,112 @@
+//! `moddil perf`: what the compiled code of a program still pays for
+//! (`specs/performance.md`: Checks and their elision).
+
+use std::collections::BTreeSet;
+use std::process::ExitCode;
+
+use moddil_mir::{Code, Instance, Mono};
+use moddil_sema::{Item, Src};
+
+use crate::program::Checked;
+
+/// The most instances a program may reach before the listing gives up.
+const INSTANCES: usize = 100_000;
+
+/// `moddil perf checks`: for each function of the mod that its `main` and its tests reach
+/// (or `only` alone, by its name), the checks left in its compiled code once those its own
+/// conditions prove are removed, each with where it is and why it was left. A check of a
+/// function of the prelude's whose code was put where it is called is the caller's, at the
+/// call.
+pub(crate) fn checks(checked: &Checked, only: Option<&str>) -> Result<ExitCode, String> {
+    let (db, program, files) = (&checked.db, checked.program, &checked.files);
+    let items = checked.items();
+    let mut roots: Vec<Instance> = (items.main_fn().into_iter())
+        .map(Item::Fn)
+        .chain(checked.tests().into_iter().map(Item::Test))
+        .map(|item| Instance::new(item, Vec::new()))
+        .collect();
+    roots.dedup();
+    if roots.is_empty() {
+        return Err(format!(
+            "{} has no `fn main()` and no tests: nothing of it is compiled",
+            checked.name
+        ));
+    }
+    let mono = Mono::new(db, program, moddil_syntax::target::Target::host());
+    let reached = moddil_mir::collect(&mono, &roots, INSTANCES)
+        .ok_or("the program's instances have no end")?;
+    let (mut listed, mut functions, mut total) = (BTreeSet::new(), 0, 0);
+    for (code, _) in reached.instances.iter() {
+        let Code::Item(instance) = code else { continue };
+        // The mod's own code: a function's, a test's, or a closure's written in one.
+        let module = match instance.item.owner() {
+            Item::Fn(f) => items.fns[f as usize].module,
+            Item::Test(t) => items.tests[t as usize].module,
+            Item::Closure(..) => continue,
+        };
+        let Some(body) = mono.body(instance.item) else {
+            continue;
+        };
+        let Src::File(file) = body.src else { continue };
+        if items.mod_of(module) != 0 || only.is_some_and(|name| body.name != name) {
+            continue;
+        }
+        let left = mono.checks_left(instance).unwrap_or_default();
+        // An item's instances have the same source: each check of it is listed once.
+        let mut lines = Vec::new();
+        let (name, text) = &files[file as usize];
+        for check in left {
+            let (line, col) = moddil_syntax::line_col(text, check.range.start);
+            let source = text
+                .get(check.range.start as usize..check.range.end as usize)
+                .unwrap_or_default();
+            let source: String = source.split_whitespace().collect::<Vec<_>>().join(" ");
+            let within = match &check.within {
+                Some(callee) => format!(" (in `{callee}`)"),
+                None => String::new(),
+            };
+            let entry = format!(
+                "  {name}:{}:{}: {}: `{source}`{within}: {}",
+                line,
+                col,
+                check.class,
+                check.why.text()
+            );
+            if listed.insert((instance.item, entry.clone())) {
+                lines.push(entry);
+            }
+        }
+        if lines.is_empty() {
+            continue;
+        }
+        functions += 1;
+        total += lines.len();
+        println!("{}:", body.name);
+        for line in lines {
+            println!("{line}");
+        }
+    }
+    match (total, only) {
+        (0, Some(name)) if !reached_named(&mono, &reached, name) => {
+            return Err(format!(
+                "`{name}` is not a function of {} that its `main` or its tests reach",
+                checked.name
+            ));
+        }
+        (0, _) => println!("no checks left"),
+        _ => println!(
+            "{total} check{} left in {functions} function{}",
+            if total == 1 { "" } else { "s" },
+            if functions == 1 { "" } else { "s" }
+        ),
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Whether an item called `name` is among `reached`.
+fn reached_named(mono: &Mono<'_>, reached: &moddil_mir::Reached, name: &str) -> bool {
+    reached.instances.iter().any(|(code, _)| match code {
+        Code::Item(i) => mono.body(i.item).is_some_and(|b| b.name == name),
+        _ => false,
+    })
+}

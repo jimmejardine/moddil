@@ -111,6 +111,93 @@ pub(crate) fn elide(mono: &Mono<'_>, body: &mut Body) -> Elided {
     }
 }
 
+/// Why the pass left a check ([`Mono::checks_left`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// An index: nothing shows it is not negative (it is shown to be below the length).
+    MayBeNegative,
+    /// An index: nothing shows it is below the length (it is shown not to be negative).
+    MayReachLength,
+    /// An index: nothing bounds it on either side.
+    Unbounded,
+    /// A part of a slice: nothing shows `0 <= from <= to <= length`.
+    Part,
+    /// An overflow check: the operands' ranges do not keep the result an `int`.
+    MayOverflow,
+    /// A comparison of `int`s the conditions before it do not give.
+    NotGiven,
+    /// A condition the pass does not follow: of values that are not `int`s or lengths, or
+    /// the result of a call.
+    NotFollowed,
+    /// It is in cleanup code, which the pass does not follow.
+    Cleanup,
+}
+
+impl Why {
+    /// The reason, as a clause after the check's place.
+    #[must_use]
+    pub fn text(self) -> &'static str {
+        match self {
+            Why::MayBeNegative => "nothing before it shows the index is not negative",
+            Why::MayReachLength => "nothing before it shows the index is below the length",
+            Why::Unbounded => "nothing before it bounds the index",
+            Why::Part => "nothing before it shows the part is within the length",
+            Why::MayOverflow => "nothing before it bounds the operands enough",
+            Why::NotGiven => "no condition before it gives the comparison",
+            Why::NotFollowed => {
+                "its condition is not one of `int`s and lengths (another type's, or a call's result)"
+            }
+            Why::Cleanup => "it is in cleanup code, which is not followed",
+        }
+    }
+}
+
+/// A check the pass left in a body ([`Mono::checks_left`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Left {
+    /// What fails if it does.
+    pub class: TrapClass,
+    /// Its source in the body's file: of a check in a callee put in, the call.
+    pub range: moddil_syntax::TextRange,
+    /// The callee it is from, if its code was put into the body (`crate::inline`).
+    pub within: Option<String>,
+    /// Why the pass left it.
+    pub why: Why,
+}
+
+/// The checks of `body`, an instance's before any is removed, that the pass leaves, in the
+/// order of its blocks, each with why.
+pub(crate) fn left(mono: &Mono<'_>, body: &Body) -> Vec<Left> {
+    let mut pass = Pass::new(mono, body);
+    pass.why = true;
+    let proven: BTreeSet<(usize, usize)> =
+        pass.run().into_iter().map(|(b, at, _)| (b, at)).collect();
+    let whys: HashMap<(usize, usize), Why> = pass
+        .kept
+        .iter()
+        .map(|&(b, at, why)| ((b, at), why))
+        .collect();
+    let put_in = body.inlined_at();
+    let mut left = Vec::new();
+    for (b, block) in body.blocks.iter().enumerate() {
+        for (at, s) in block.statements.iter().enumerate() {
+            let Statement::Assert { trap, range, .. } = s else {
+                continue;
+            };
+            if proven.contains(&(b, at)) {
+                continue;
+            }
+            left.push(Left {
+                class: *trap,
+                range: *range,
+                within: put_in[b].map(|k| body.inlined[k as usize].name.clone()),
+                why: whys.get(&(b, at)).copied().unwrap_or(Why::Cleanup),
+            });
+        }
+    }
+    left
+}
+
 /// Whether the checks proven are kept, to be checked as the program runs.
 fn verifying() -> bool {
     static SET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -805,6 +892,10 @@ struct Pass<'a, 'db> {
     some: Option<u32>,
     /// For each local, whether it is a drop flag ([`Body::flags`]).
     drop_flag: Vec<bool>,
+    /// Whether to say why each check not proven is not ([`left`]), in `kept`: each by its
+    /// block and index, as the block was last followed.
+    why: bool,
+    kept: Vec<(usize, usize, Why)>,
 }
 
 impl<'a, 'db> Pass<'a, 'db> {
@@ -829,6 +920,8 @@ impl<'a, 'db> Pass<'a, 'db> {
             into_iter,
             some,
             drop_flag: vec![false; body.locals.len()],
+            why: false,
+            kept: Vec::new(),
         };
         for (flag, _) in &body.flags {
             pass.drop_flag[flag.index()] = true;
@@ -1488,6 +1581,26 @@ impl<'a, 'db> Pass<'a, 'db> {
         }
     }
 
+    /// Why `cond`, which the facts `st` do not prove, is not proven.
+    fn why_not(&mut self, st: &State, cond: &Cond) -> Why {
+        let zero = Lin::constant(0);
+        match cond {
+            Cond::InBounds(i, len) => {
+                match (
+                    st.le(&self.terms, zero, *i),
+                    st.le(&self.terms, i.plus(1), *len),
+                ) {
+                    (false, true) => Why::MayBeNegative,
+                    (true, false) => Why::MayReachLength,
+                    _ => Why::Unbounded,
+                }
+            }
+            Cond::SpanOk(..) => Why::Part,
+            Cond::Overflows(..) => Why::MayOverflow,
+            Cond::Compare(..) | Cond::Variant(..) => Why::NotGiven,
+        }
+    }
+
     /// The condition in an operand, if it is a `bool` local's whose condition is known.
     fn cond(here: &InBlock, o: &Operand) -> Option<(Local, Cond, usize)> {
         match o {
@@ -1520,6 +1633,9 @@ impl<'a, 'db> Pass<'a, 'db> {
                         {
                             st.decided(&self.terms, p.local, *expected);
                         }
+                        if self.why {
+                            self.kept.push((b, at, Why::NotFollowed));
+                        }
                         continue;
                     };
                     if self.proven(&st, &cond, *expected) {
@@ -1528,6 +1644,10 @@ impl<'a, 'db> Pass<'a, 'db> {
                         let alone = self.named[local.index()] == Named::In(b, 2);
                         proven.push((b, at, alone.then_some(computed)));
                     } else {
+                        if self.why {
+                            let why = self.why_not(&st, &cond);
+                            self.kept.push((b, at, why));
+                        }
                         self.assume(&mut st, &cond, *expected);
                     }
                 }
@@ -1757,7 +1877,7 @@ impl<'a, 'db> Pass<'a, 'db> {
 
     /// Follows the body until the facts at each block's start are what every path there
     /// gives, then gives the checks they prove.
-    fn run(mut self) -> Vec<(usize, usize, Option<usize>)> {
+    fn run(&mut self) -> Vec<(usize, usize, Option<usize>)> {
         let n = self.body.blocks.len();
         let mut starts: Vec<Option<State>> = vec![None; n];
         // The facts on each edge, as last followed, by the block it goes to.
@@ -1779,6 +1899,7 @@ impl<'a, 'db> Pass<'a, 'db> {
             let st = starts[b].clone().expect("reached");
             let left = self.leave(b, st, &mut unused);
             unused.clear();
+            self.kept.clear();
             for (to, st) in left {
                 let new = match &starts[to] {
                     None => Some(st.clone()),
@@ -1832,6 +1953,7 @@ impl<'a, 'db> Pass<'a, 'db> {
         for time in 1..=AGAIN {
             let mut changed = false;
             proven.clear();
+            self.kept.clear();
             for &b in &order {
                 if starts[b].is_none() {
                     continue;
