@@ -72,8 +72,6 @@ Python teams and backend teams come before the browser
 **P112. What a call costs, what is left** (`crates/native`, `crates/rt`; S). A call counts
 its depth inline in a word of the task's, a trap's call sites are read from the frames, and a
 function that cannot fail returns no status. Left:
-- a method declared `with fail` whose body cannot fail keeps the status where it is called
-  directly; the table of counted calls is not packed (7 KB of fmsynth's 1.5 MB);
 - a debugger's line for the runtime call of a trap or a throw is the function's shared block's,
   not the failing statement's: not looked at in the line tables;
 - not run: AArch64 (the block's register is `x21`; WSL has no emulator or target for it) and

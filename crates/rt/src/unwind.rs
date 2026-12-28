@@ -25,11 +25,15 @@
 //!
 //! The table's layout, as the code generator writes it: a count of functions (`u64`), then
 //! each function's start (a `u64` address), its size, its count of sites with handlers, its
-//! count of counted calls and a zero (`u32`s); then those sites, each four `u32`s: its return
+//! count of counted calls and a zero (`u32`s), and those sites, each four `u32`s: its return
 //! address and the frame's size below its frame pointer at the call, and its handlers'
-//! offsets, for [`UNWIND`] and for any exception ([`NONE`] for none); then the counted calls,
-//! each two `u32`s: its return address and its site's number. Offsets are from the function's
-//! start.
+//! offsets, for [`UNWIND`] and for any exception ([`NONE`] for none). Offsets are from the
+//! function's start. After the last function, the counted calls of each in turn, packed
+//! ([`pack`]): a call is two numbers of seven bits a byte, low bits first, a byte's high bit
+//! saying another follows. The first is its return address less the one before it in its
+//! function (its offset, for the function's first); the second its site's number less the
+//! number before it in the table (0 before the first), the difference's sign in its lowest
+//! bit. Most are a byte each: a program has a counted call every few instructions.
 
 #![allow(unsafe_code)]
 
@@ -128,6 +132,27 @@ pub(crate) fn called(pc: usize) -> Called {
 
 static CODE: RwLock<Vec<Code>> = RwLock::new(Vec::new());
 
+/// Appends to `to` the counted calls of a function, as a table packs them: each is its return
+/// address (an offset in the function, none before the one before it) and its site's number;
+/// `last` is the site's number before these in the table, 0 for the table's first function,
+/// and becomes the last of these.
+pub fn pack(calls: &[[u32; 2]], last: &mut u32, to: &mut Vec<u8>) {
+    let mut put = |mut n: u64| {
+        while n >= 0x80 {
+            to.push(n as u8 | 0x80);
+            n >>= 7;
+        }
+        to.push(n as u8);
+    };
+    let mut before = 0;
+    for &[ret, site] in calls {
+        put(u64::from(ret - before));
+        let d = i64::from(site) - i64::from(*last);
+        put(((d << 1) ^ (d >> 63)) as u64);
+        (before, *last) = (ret, site);
+    }
+}
+
 /// The next registration's number.
 static NEXT: Mutex<u64> = Mutex::new(1);
 
@@ -159,11 +184,12 @@ unsafe fn read(table: *const u8) -> Read {
         let mut fns = Vec::with_capacity(count);
         let mut sites = Vec::new();
         let mut calls = Vec::new();
+        let mut counts = Vec::with_capacity(count);
         for _ in 0..count {
             let start = word(at);
             let size = half(at + 8) as usize;
             let n = half(at + 12) as usize;
-            let counted = half(at + 16) as usize;
+            counts.push((start, half(at + 16)));
             at += 24;
             fns.push((start, start + size));
             for _ in 0..n {
@@ -177,9 +203,28 @@ unsafe fn read(table: *const u8) -> Read {
                 });
                 at += 16;
             }
+        }
+        // The counted calls, packed ([`pack`]).
+        let mut number = || {
+            let (mut n, mut shift) = (0u64, 0);
+            loop {
+                let b = table.add(at).read();
+                at += 1;
+                n |= u64::from(b & 0x7f) << shift;
+                shift += 7;
+                if b & 0x80 == 0 {
+                    return n;
+                }
+            }
+        };
+        let mut site = 0i64;
+        for (start, counted) in counts {
+            let mut ret = start;
             for _ in 0..counted {
-                calls.push((start + half(at) as usize, half(at + 4)));
-                at += 8;
+                ret += number() as usize;
+                let d = number();
+                site += (d >> 1) as i64 ^ -((d & 1) as i64);
+                calls.push((ret, site as u32));
             }
         }
         fns.sort_unstable();
@@ -500,18 +545,43 @@ mod tests {
     #[test]
     fn a_table_is_read_as_the_code_generator_writes_it() {
         let mut t = Vec::new();
-        t.extend_from_slice(&1u64.to_le_bytes());
+        t.extend_from_slice(&2u64.to_le_bytes());
         t.extend_from_slice(&0x5000u64.to_le_bytes());
         t.extend_from_slice(&0x80u32.to_le_bytes());
         t.extend_from_slice(&1u32.to_le_bytes());
         t.extend_from_slice(&2u32.to_le_bytes());
         t.extend_from_slice(&0u32.to_le_bytes());
-        for w in [0x20u32, 0x30, 0x60, NONE, 0x48, 9, 0x20, 7] {
+        for w in [0x20u32, 0x30, 0x60, NONE] {
             t.extend_from_slice(&w.to_le_bytes());
         }
+        // A second function, with calls far apart whose sites' numbers are far apart too.
+        t.extend_from_slice(&0x9000u64.to_le_bytes());
+        for w in [0x40000u32, 0, 3, 0] {
+            t.extend_from_slice(&w.to_le_bytes());
+        }
+        let mut last = 0;
+        pack(&[[0x20, 9], [0x48, 7]], &mut last, &mut t);
+        let packed = t.len();
+        pack(
+            &[[0x10, 70000], [0x30000, 3], [0x30005, u32::MAX]],
+            &mut last,
+            &mut t,
+        );
+        // Near calls with near sites are a byte a number.
+        assert_eq!(packed - (8 + 24 + 16 + 24), 4);
         // SAFETY: the table is in the layout `read` reads.
         let (fns, sites, calls) = unsafe { read(t.as_ptr()) };
-        assert_eq!(fns, [(0x5000, 0x5080)]);
+        assert_eq!(fns, [(0x5000, 0x5080), (0x9000, 0x49000)]);
+        assert_eq!(
+            calls,
+            [
+                (0x5020, 9),
+                (0x5048, 7),
+                (0x9010, 70000),
+                (0x39000, 3),
+                (0x39005, u32::MAX)
+            ]
+        );
         assert_eq!(
             (
                 sites[0].ret,
@@ -528,8 +598,8 @@ mod tests {
             sites,
             calls,
         };
-        assert_eq!(code.called(0x5020), Called::Site(7));
-        assert_eq!(code.called(0x5048), Called::Site(9));
+        assert_eq!(code.called(0x5020), Called::Site(9));
+        assert_eq!(code.called(0x5048), Called::Site(7));
         assert_eq!(code.called(0x5040), Called::Uncounted);
         assert_eq!(code.called(0x5080), Called::Unknown);
         assert!(matches!(code.find(0x5020), Found::Site(_)));

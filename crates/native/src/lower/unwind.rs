@@ -48,7 +48,8 @@ struct Function {
     /// pointer there, and the handlers for unwinding and for any exception (offsets in it,
     /// [`NONE`] for none).
     sites: Vec<[u32; 4]>,
-    /// Its counted calls: the return address, and the site's number.
+    /// Its counted calls, in the order of their return addresses: the return address, and
+    /// the site's number.
     calls: Vec<[u32; 2]>,
 }
 
@@ -121,6 +122,7 @@ impl Unwinding {
             let below = site.frame_offset.unwrap_or(0);
             sites.push([site.ret_addr, below, unwind, any]);
         }
+        calls.sort_unstable();
         self.fns.push(Function {
             id,
             size: code.code_info().total_size,
@@ -140,9 +142,14 @@ impl Unwinding {
             for n in [f.size, f.sites.len() as u32, f.calls.len() as u32, 0] {
                 bytes.extend_from_slice(&n.to_le_bytes());
             }
-            for w in f.sites.iter().flatten().chain(f.calls.iter().flatten()) {
+            for w in f.sites.iter().flatten() {
                 bytes.extend_from_slice(&w.to_le_bytes());
             }
+        }
+        // The counted calls of each, packed: most are two bytes.
+        let mut last = 0;
+        for f in &self.fns {
+            moddil_rt::unwind::pack(&f.calls, &mut last, &mut bytes);
         }
         let mut table = Data::new(bytes, 8).named(TABLE).writable();
         for (at, id) in starts {
