@@ -389,7 +389,13 @@ pub struct Scheduler<V, T, D, H> {
     /// Whether a reactor brings the OS's events and fires the timers ([`Scheduler::tick`]):
     /// then the scheduler never waits for them itself.
     reactor: bool,
+    /// What to call if a task is cancelled while it waits where the scheduler does not see it
+    /// (for the OS to do an operation, in no wait of the scheduler's): [`Scheduler::on_cancel`].
+    on_cancel: HashMap<usize, Told>,
 }
+
+/// What a task's cancellation is told with ([`Scheduler::on_cancel`]).
+pub type Told = Box<dyn FnOnce() + Send>;
 
 /// Values given back to be dropped, each with what drops it.
 pub type Dropped<D, V> = Vec<(D, V)>;
@@ -428,6 +434,7 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
             seed: 0,
             executors: Vec::new(),
             reactor: false,
+            on_cancel: HashMap::new(),
         }
     }
 
@@ -696,6 +703,12 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
         for &t in &tasks {
             if self.tasks[t].ended.is_none() {
                 self.tasks[t].cancelled = true;
+                // One unwinding already is not cancelled again (`task.cancel.2`).
+                if !self.tasks[t].unwinding
+                    && let Some(tell) = self.on_cancel.remove(&t)
+                {
+                    tell();
+                }
             }
         }
         for inner in 0..self.scopes.len() {
@@ -722,6 +735,24 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     /// Whether task `t` is cancelled and not yet unwinding.
     pub fn cancelled(&self, t: usize) -> bool {
         self.tasks[t].cancelled && !self.tasks[t].unwinding
+    }
+
+    /// Has `tell` called, once, if task `t` is cancelled before [`Scheduler::forget_cancel`]:
+    /// at once if it is cancelled already, and else from whatever cancels its scope. For a task
+    /// that waits where no wait of the scheduler's would wake it (for the OS to do an
+    /// operation, which `tell` asks the OS to end). `tell` is called with the scheduler
+    /// borrowed, so it calls nothing of it.
+    pub fn on_cancel(&mut self, t: usize, tell: Told) {
+        if self.cancelled(t) {
+            tell();
+        } else {
+            self.on_cancel.insert(t, tell);
+        }
+    }
+
+    /// Task `t` waits so no more: what [`Scheduler::on_cancel`] kept for it is forgotten.
+    pub fn forget_cancel(&mut self, t: usize) {
+        self.on_cancel.remove(&t);
     }
 
     /// Whether task `t` is unwinding.
@@ -1486,5 +1517,49 @@ mod tests {
         s.block(a, Wait::Join(b));
         s.block(b, Wait::Join(a));
         assert_eq!(s.wait_cycle(), Some(vec![a, b]));
+    }
+
+    /// What a task left to be told its cancellation with is called once: by what cancels its
+    /// scope, or at once if it is cancelled already, and not once it is forgotten, or while
+    /// the task unwinds.
+    #[test]
+    fn a_task_waiting_out_of_sight_is_told_its_cancellation_once() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let told = Arc::new(AtomicUsize::new(0));
+        let tell = |told: &Arc<AtomicUsize>| -> Told {
+            let told = told.clone();
+            Box::new(move || {
+                told.fetch_add(1, Ordering::SeqCst);
+            })
+        };
+        // Cancelled while it waits: told then, and not again.
+        let (mut s, a, _) = two_tasks();
+        s.on_cancel(a, tell(&told));
+        assert_eq!(told.load(Ordering::SeqCst), 0);
+        s.fail(0, Failure::Error(Vec::new()));
+        assert_eq!(told.load(Ordering::SeqCst), 1);
+        assert!(s.cancelled(a));
+        s.fail(0, Failure::Error(Vec::new()));
+        assert_eq!(told.load(Ordering::SeqCst), 1);
+        // Cancelled already: told at once.
+        s.on_cancel(a, tell(&told));
+        assert_eq!(told.load(Ordering::SeqCst), 2);
+        // Forgotten before its scope is cancelled: not told.
+        let (mut s, a, b) = two_tasks();
+        s.on_cancel(a, tell(&told));
+        s.forget_cancel(a);
+        // Unwinding already: its cleanup is not cancelled again.
+        s.start_unwinding(b);
+        s.on_cancel(b, tell(&told));
+        s.fail(0, Failure::Error(Vec::new()));
+        assert_eq!(told.load(Ordering::SeqCst), 2);
+        // A scope inside a cancelled one is cancelled with it.
+        let (mut s, a, _) = two_tasks();
+        let inner = s.open_scope(a, false, -1);
+        let c = s.spawn(inner, false, None);
+        s.on_cancel(c, tell(&told));
+        s.fail(0, Failure::Error(Vec::new()));
+        assert_eq!(told.load(Ordering::SeqCst), 3);
     }
 }

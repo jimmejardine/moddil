@@ -335,6 +335,38 @@ impl Machine<'_> {
                 _ => Vec::new(),
             }
         };
+        // A file function that asks the OS, called by a cancelled task, does nothing
+        // (`os.file.cancel.1`): closing, seeking and naming a root do not ask.
+        let asks = matches!(
+            op,
+            OsOp::FileOpen
+                | OsOp::FileRead
+                | OsOp::FileWrite
+                | OsOp::FileSync
+                | OsOp::FileSyncData
+                | OsOp::FileReadAt
+                | OsOp::FileWriteAt
+                | OsOp::FileSize
+                | OsOp::FileRemove
+                | OsOp::FileRename
+                | OsOp::DirCreate
+                | OsOp::DirList
+                | OsOp::FileStat
+                | OsOp::LinkStat
+                | OsOp::Symlink
+                | OsOp::ReadLink
+                | OsOp::FileStatOpen
+                | OsOp::HardLink
+                | OsOp::FileSetTimes
+                | OsOp::FileSetReadOnly
+                | OsOp::FileSetMode
+                | OsOp::FileSetTimesOpen
+                | OsOp::FileSetReadOnlyOpen
+                | OsOp::FileSetModeOpen
+        );
+        if asks && self.sched.cancelled(self.stack.current()) {
+            return Value::Int(moddil_os::files::CANCELLED);
+        }
         match op {
             OsOp::ArgCount => {
                 let n = self.sched.os().map_or(0, |os| os.args().len());

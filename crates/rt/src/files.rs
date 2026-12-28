@@ -10,10 +10,24 @@
 //! run's blocking executor for the call, as a `#[blocking]` C function's call does
 //! (`ffi.blocking.1`), and gives up its turn so. Either way other tasks run meanwhile. The run's
 //! own task, on its thread, and one on an affine executor, do the operation where they are, the
-//! first without its turn. Neither is cancelled there: a task cancelled while it waits unwinds at
-//! its next suspension point, once the operation is done. In a run a trap ends, a task waiting
-//! on the OS's side is woken to end, the operation is cancelled where the OS can, and its bytes
-//! stay the operation's (not the task's) until the OS is done with them.
+//! first without its turn.
+//!
+//! A cancelled task (`os.file.cancel.1`), under every runtime: a function that asks the OS
+//! (each but closing, seeking and naming a root) called by a task that is cancelled, and not
+//! unwinding, does nothing and gives `CANCELLED` ([`cancelled`]). A task cancelled while it
+//! waits for the OS's side has its operation cancelled there (`io_uring`'s cancel,
+//! `CancelIoEx`): the scheduler calls what the wait left it ([`Scheduler::on_cancel`], under
+//! the run's lock, so a cancellation and a wait beginning cannot miss each other), and the task
+//! is woken by the operation's own completion, as ever, with what the OS says became of it: its
+//! result, if the OS had done it, or `CANCELLED`. One on a thread of the blocking executor, or
+//! where it is, cannot be interrupted: the call ends first. Either way the task then unwinds at
+//! its next suspension point, the next file function being one.
+//!
+//! In a run a trap ends, a task waiting on the OS's side is woken to end, and the operation is
+//! cancelled where the OS can. However a wait ends, the operation's bytes and its file stay
+//! the OS's side's (not the task's) until the OS is done with them.
+//!
+//! [`Scheduler::on_cancel`]: moddil_sched::Scheduler::on_cancel
 //!
 //! Under the deterministic runtime each operation is done at once, the task keeping its turn: so
 //! no completion of the OS's comes between the scheduler's choices, and a run's order of events
@@ -29,6 +43,15 @@ const NO_FS: i64 = -6;
 /// Any other failure.
 #[cfg(not(target_arch = "wasm32"))]
 const OTHER: i64 = -7;
+/// The task that asked is cancelled (`os.file.cancel.1`).
+const CANCELLED: i64 = -10;
+
+/// Whether the running task is cancelled, and not unwinding: a file function that asks the OS
+/// then does nothing, and gives `CANCELLED`.
+fn cancelled() -> bool {
+    let me = crate::run::me();
+    crate::run::with(|s| s.sched.cancelled(me))
+}
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
@@ -94,11 +117,27 @@ mod native {
         }
         let run = c.clone();
         let p = aio::submit(file, op(), Box::new(move || baton::woken(&run, me)));
-        if baton::wait_woken(&c) != 0 {
-            p.cancel();
-            return Waited::Aborted;
+        if waited(&c, me, p.canceller()) {
+            Waited::Done(p)
+        } else {
+            Waited::Aborted
         }
-        Waited::Done(p)
+    }
+
+    /// The task, having given up its turn and submitted what `cancel` cancels, waits to be
+    /// woken by its completion: whether it was, and not by the run's abort. The scheduler is
+    /// left `cancel` meanwhile, to call if the task is cancelled, or at once if it is already.
+    fn waited(c: &std::sync::Arc<crate::run::Ctx>, me: usize, cancel: aio::Canceller) -> bool {
+        let at_abort = cancel.clone();
+        c.lock()
+            .sched
+            .on_cancel(me, Box::new(move || cancel.cancel()));
+        let woken = baton::wait_woken(c) == 0;
+        c.lock().sched.forget_cancel(me);
+        if !woken {
+            at_abort.cancel();
+        }
+        woken
     }
 
     /// Has the ring open the path `walk` makes, while the task waits with no turn: the file it
@@ -119,8 +158,7 @@ mod native {
         }
         let run = c.clone();
         let p = aio::submit_walk(walk, Box::new(move || baton::woken(&run, me)));
-        if baton::wait_woken(&c) != 0 {
-            p.cancel();
+        if !waited(&c, me, p.canceller()) {
             return Err(OTHER);
         }
         match p.take() {
@@ -292,9 +330,7 @@ mod native {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use native::{
-    close, on_paths, open, read, root, seek, set_open, stat, stat_open, sync, write,
-};
+use native as imp;
 
 /// The run's file system natively, for the operations on paths ([`on_paths`]).
 #[cfg(not(target_arch = "wasm32"))]
@@ -363,9 +399,79 @@ mod host {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) use host::{
-    Fs, close, on_paths, open, read, root, seek, set_open, stat, stat_open, sync, write,
-};
+use host as imp;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use host::Fs;
+
+/// The file functions that ask the OS, as a cancelled task finds them: each does nothing, and
+/// gives `CANCELLED` (`os.file.cancel.1`). Closing does not ask: a file is closed whoever
+/// closes it, and a seek and a root's naming do no I/O.
+pub(crate) use imp::{close, root, seek};
+
+/// Reads into `out` from file `id`, at `at` or at its position.
+pub(crate) fn read(id: i64, at: Option<i64>, out: &mut [u8]) -> i64 {
+    if cancelled() {
+        return CANCELLED;
+    }
+    imp::read(id, at, out)
+}
+
+/// Writes all of `bytes` to file `id`, at `at` or at its position.
+pub(crate) fn write(id: i64, at: Option<i64>, bytes: &[u8]) -> i64 {
+    if cancelled() {
+        return CANCELLED;
+    }
+    imp::write(id, at, bytes)
+}
+
+/// Has file `id`'s data, and its metadata unless `data_only`, reach the device.
+pub(crate) fn sync(id: i64, data_only: bool) -> i64 {
+    if cancelled() {
+        return CANCELLED;
+    }
+    imp::sync(id, data_only)
+}
+
+/// What file `id` is now, to `out`.
+pub(crate) fn stat_open(id: i64, out: &mut [u8]) -> i64 {
+    if cancelled() {
+        return CANCELLED;
+    }
+    imp::stat_open(id, out)
+}
+
+/// Sets file `id`'s times (`what` 0: modified `a`, accessed `b`), whether it is read-only
+/// (1: `a`) or its mode (2: `a`).
+pub(crate) fn set_open(what: u64, id: i64, a: i64, b: i64) -> i64 {
+    if cancelled() {
+        return CANCELLED;
+    }
+    imp::set_open(what, id, a, b)
+}
+
+/// Opens the file at `path`, at root `at`, in `mode`: its number.
+pub(crate) fn open(at: i64, path: &str, mode: i64) -> i64 {
+    if cancelled() {
+        return CANCELLED;
+    }
+    imp::open(at, path, mode)
+}
+
+/// What is at `path`, at root `at`, written to `out` (`os.file.4`).
+pub(crate) fn stat(at: i64, path: &str, follow: bool, out: &mut [u8]) -> i64 {
+    if cancelled() {
+        return CANCELLED;
+    }
+    imp::stat(at, path, follow, out)
+}
+
+/// An operation on paths, on the run's file system.
+pub(crate) fn on_paths(io: impl FnOnce(&Fs) -> i64) -> i64 {
+    if cancelled() {
+        return CANCELLED;
+    }
+    imp::on_paths(io)
+}
 
 /// Tasks waiting for the OS's file I/O hold no turn: two readers of pipes nothing has written
 /// yet, with two turns, and a task that writes to them, which runs only if the readers gave
@@ -423,8 +529,7 @@ mod tests {
 
     /// The pipes' writing ends, on Windows: the servers' handles, made before the readers open
     /// the pipes.
-    #[cfg(windows)]
-    static SERVERS: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+    static SERVERS: Servers = std::sync::Mutex::new(Vec::new());
 
     #[cfg(windows)]
     extern "C" fn writer(_: *mut u8, _: u64, _: *mut u8, _: *mut u8) -> i8 {
@@ -444,9 +549,12 @@ mod tests {
         0
     }
 
-    /// Makes the two pipes.
+    /// The writing ends of the pipes a test makes: on Windows, their servers' handles.
+    type Servers = std::sync::Mutex<Vec<usize>>;
+
+    /// Makes two pipes.
     #[cfg(unix)]
-    fn pipes(dir: &std::path::Path) -> Vec<String> {
+    fn pipes(dir: &std::path::Path, _: &str, _: &Servers) -> Vec<String> {
         (0..2)
             .map(|i| {
                 let p = dir.join(format!("pipe{i}"));
@@ -457,15 +565,16 @@ mod tests {
             .collect()
     }
 
+    /// Makes two pipes named with `tag`, their servers' handles kept in `servers`.
     #[cfg(windows)]
-    fn pipes(_: &std::path::Path) -> Vec<String> {
+    fn pipes(_: &std::path::Path, tag: &str, servers: &Servers) -> Vec<String> {
         use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_OUTBOUND;
         use windows_sys::Win32::System::Pipes::CreateNamedPipeW;
         (0..2)
             .map(|i| {
-                let name = format!(r"\\.\pipe\moddil-rt-files-{}-{i}", std::process::id());
+                let name = format!(r"\\.\pipe\moddil-rt-files-{tag}-{}-{i}", std::process::id());
                 let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
-                // SAFETY: a new pipe's server end, with one instance, owned by `SERVERS`.
+                // SAFETY: a new pipe's server end, with one instance, owned by `servers`.
                 let h = unsafe {
                     CreateNamedPipeW(
                         wide.as_ptr(),
@@ -479,7 +588,7 @@ mod tests {
                     )
                 };
                 assert!(h as isize != -1, "a pipe");
-                SERVERS.lock().expect("the servers").push(h as usize);
+                servers.lock().expect("the servers").push(h as usize);
                 name
             })
             .collect()
@@ -508,7 +617,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("moddil-rt-files-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("a directory");
-        *PATHS.lock().expect("the paths") = pipes(&dir);
+        *PATHS.lock().expect("the paths") = pipes(&dir, "turns", &SERVERS);
         // A run that hangs fails, rather than waiting for ever.
         let (done, watched) = std::sync::mpsc::channel::<()>();
         std::thread::spawn(move || {
@@ -564,5 +673,98 @@ mod tests {
             "with threads: {}",
             String::from_utf8_lossy(&out.stderr)
         );
+    }
+
+    /// The pipe a cancelled task waits for, and what its file functions gave it: the read it
+    /// waited in, the read after it, and the closing.
+    static WAITED: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+    static GIVEN: [AtomicI64; 3] = [
+        AtomicI64::new(-100),
+        AtomicI64::new(-100),
+        AtomicI64::new(-100),
+    ];
+    /// Whether the waiter has opened its pipe, and reads next.
+    static OPENED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    extern "C" fn waiter(_: *mut u8, _: u64, _: *mut u8, _: *mut u8) -> i8 {
+        let p = WAITED.lock().expect("the path").clone();
+        // SAFETY: the path's bytes, and a buffer, live across the calls.
+        unsafe {
+            let f = os_file_open(0, p.as_ptr(), p.len() as u64, 0) as i64;
+            assert!(f >= 0, "{p} opened: {f}");
+            OPENED.store(true, Ordering::SeqCst);
+            let mut buf = [0u8; 16];
+            for given in &GIVEN[..2] {
+                let n = os_file_read(f as u64, buf.as_mut_ptr(), 16) as i64;
+                given.store(n, Ordering::SeqCst);
+            }
+            GIVEN[2].store(os_file_close(f as u64) as i64, Ordering::SeqCst);
+        }
+        0
+    }
+
+    /// Fails, once the waiter has opened its pipe and had time to wait in its read: with an
+    /// error, of no bytes. (Were the waiter not to wait yet, its read would find it cancelled
+    /// and say the same.)
+    extern "C" fn failer(_: *mut u8, _: u64, _: *mut u8, _: *mut u8) -> i8 {
+        while !OPENED.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        2
+    }
+
+    /// A task that waits for the OS's side to read a pipe nothing writes to has its read ended
+    /// when its scope is cancelled (`os.file.cancel.2`): the read gives `CANCELLED`, and so
+    /// does the next, which asks nothing of the OS (`os.file.cancel.1`), while the closing is
+    /// done. Without it the task would wait for ever, and the run with it.
+    #[test]
+    fn a_task_cancelled_while_it_waits_for_a_read_is_woken_with_cancelled() {
+        if moddil_os::aio::backend() == "threads" {
+            eprintln!("skipped: this OS does file I/O on threads");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("moddil-rt-cancel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a directory");
+        let servers = Servers::default();
+        let path = pipes(&dir, "cancel", &servers).swap_remove(0);
+        // A FIFO's other end, open so that its opening and its read wait for bytes alone.
+        #[cfg(unix)]
+        let _far = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .expect("the far end");
+        *WAITED.lock().expect("the path") = path;
+        let (done, watched) = std::sync::mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            if watched.recv_timeout(std::time::Duration::from_secs(60))
+                == Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            {
+                eprintln!("the task waiting for a read was not cancelled");
+                std::process::exit(101);
+            }
+        });
+        begin_run();
+        set_workers(Some(2));
+        set_os(Vec::new());
+        let s = scope_open(0, -1);
+        let specs = [task(waiter, 0), task(failer, 0)];
+        // SAFETY: each spec is a task to start.
+        let ts: Vec<u64> = specs
+            .iter()
+            .map(|spec| unsafe { spawn(s, &raw const *spec, -1) })
+            .collect();
+        // Given up, the failer's error fails the scope, which cancels the waiter.
+        assert_eq!(crate::detach(ts[1]), 0);
+        assert_eq!(
+            join(ts[0], std::ptr::null_mut(), std::ptr::null_mut(), 0, 0),
+            0
+        );
+        end_run();
+        let _ = done.send(());
+        let given: Vec<i64> = GIVEN.iter().map(|g| g.load(Ordering::SeqCst)).collect();
+        assert_eq!(given, [super::CANCELLED, super::CANCELLED, 0]);
     }
 }

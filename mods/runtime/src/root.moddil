@@ -124,8 +124,13 @@ impl FsRoot {
     }
 }
 
-/// `code`, a `core::os` file function's (`os.file.2`), or the error it stands for.
-fn checked(code: int, path: &str) -> int with fail(FsError) {
+/// `code`, a `core::os` file function's (`os.file.2`), or the error it stands for. A function
+/// that found its task cancelled (`CANCELLED`, `os.file.cancel.1`) is where the task unwinds:
+/// at the suspension point this is then.
+fn checked(code: int, path: &str) -> int with suspend, fail(FsError) {
+    if code == os::CANCELLED {
+        yield_now();
+    }
     if code < 0 {
         fail(FsError::from_code(code, path));
     }
@@ -134,7 +139,7 @@ fn checked(code: int, path: &str) -> int with fail(FsError) {
 
 /// The text `fill` writes to a buffer, saying how many bytes it is in all: grown and asked again
 /// while that is more than it holds.
-fn text_of(path: &str, fill: impl Fn(&mut [u8]) -> int) -> String with fail(FsError) {
+fn text_of(path: &str, fill: impl Fn(&mut [u8]) -> int) -> String with suspend, fail(FsError) {
     let mut cap = 4096;
     let mut buf: Vec<u8> = Vec::new();
     loop {

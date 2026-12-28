@@ -48,6 +48,14 @@ the host takes it once a run ends.
   executor. The OS reads and writes bytes of its own, copied to and from the task's buffer, so a
   task abandoned by a trap leaves it nothing freed. Under the deterministic runtime each is done at
   once, keeping the turn. As WASM the host does each, suspending the run through JSPI.
+  A cancelled task (`os.file.cancel.1`, `os.file.cancel.2`): under every runtime a function that
+  asks the OS, called by a task that is cancelled, does nothing and gives `CANCELLED`, which
+  `FsRoot` unwinds at. A task that waits for the OS's side leaves the scheduler what cancels its
+  operation (`moddil-sched`'s `on_cancel`, called under the run's lock by whatever cancels the
+  task's scope, or at once if it is cancelled already, so neither misses the other); the task is
+  then woken as ever, by the operation's completion, with the result the OS gives it: the
+  operation's own if the OS had done it, `CANCELLED` if it ended it. A call on the blocking
+  executor is not interrupted.
 - **Values dropped in another task** ([`src/deferred.rs`](src/deferred.rs), `__drop_in`): what an
   `Rc` hands the task its counts are biased to. Under the parallel runtime each task has a queue
   from its start to its end, drained when the task resumes and when it ends. Otherwise the value

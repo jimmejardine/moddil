@@ -505,6 +505,151 @@ fn a_task_writing_faster_than_its_peer_reads_waits_everywhere() {
     }
 }
 
+/// A pipe nothing has written to, by its path, and the end of it this test writes to: a FIFO,
+/// open to read and write so that its opening for reading does not wait, or on Windows a named
+/// pipe's server.
+struct Pipe {
+    path: String,
+    far: std::fs::File,
+}
+
+#[cfg(unix)]
+fn pipe(dir: &Path, name: &str) -> Pipe {
+    let path = dir.join(name);
+    let made = Command::new("mkfifo").arg(&path).status();
+    assert!(made.is_ok_and(|s| s.success()), "mkfifo");
+    let far = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .expect("the pipe's far end");
+    Pipe {
+        path: path.to_string_lossy().into_owned(),
+        far,
+    }
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn pipe(_: &Path, name: &str) -> Pipe {
+    use std::os::windows::io::FromRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_OUTBOUND;
+    use windows_sys::Win32::System::Pipes::CreateNamedPipeW;
+    let path = format!(r"\\.\pipe\moddil-cli-{}-{name}", std::process::id());
+    let wide: Vec<u16> = path.encode_utf16().chain([0]).collect();
+    // SAFETY: a new pipe's server end, with one instance, which `far` owns.
+    let h = unsafe {
+        CreateNamedPipeW(
+            wide.as_ptr(),
+            PIPE_ACCESS_OUTBOUND,
+            0,
+            1,
+            4096,
+            4096,
+            0,
+            std::ptr::null(),
+        )
+    };
+    assert!(h as isize != -1, "a pipe");
+    // SAFETY: the server's handle, just made.
+    let far = unsafe { std::fs::File::from_raw_handle(h as _) };
+    Pipe { path, far }
+}
+
+/// A task that is cancelled ends at its next file function (`os.file.cancel.1`), on each
+/// runner: its `main` checks what a task cancelled before it ran is given, and exits with 0.
+/// Under the parallel runtime, where the OS does file I/O itself (`io_uring`, a completion
+/// port), its tasks also wait for a read of a pipe nothing has written to, and are cancelled
+/// there by `timeout`, a lost `race` and their scope's failure (`os.file.cancel.2`), one after
+/// its file's number was closed (`os.file.cancel.3`): were one not, its scope would wait for it
+/// for ever, and the program is stopped after two minutes.
+/// Then, told to on standard error, this writes to the pipe what the program's next read is
+/// given: the cancelled reads took nothing. The parallel runtime runs once more with the
+/// blocking executor doing the file I/O (`MODDIL_FILE_IO=threads`), as where the OS has none
+/// of its own, and no pipe: a call there is not interrupted.
+#[test]
+fn a_cancelled_task_ends_its_file_operation_everywhere() {
+    use std::io::{BufRead, Read, Write};
+    use std::sync::{Arc, Mutex, mpsc};
+    runtime::ensure();
+    let project = repo().join("conformance/2027/main/cancelled");
+    let by_os = moddil_os::aio::backend() != "threads";
+    eprintln!("file I/O: {}", moddil_os::aio::backend());
+    let parallel = &["run", "--runtime", "parallel"][..];
+    for (k, (how, threads)) in [
+        (&["run"][..], false),
+        (parallel, false),
+        (parallel, true),
+        (&["run", "--interp"], false),
+        (&["run", "--wasm"], false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if how.contains(&"--wasm") && node().is_none() {
+            eprintln!("skipped: no Node");
+            continue;
+        }
+        let dir = fresh_dir(
+            Path::new(env!("CARGO_TARGET_TMPDIR"))
+                .join("cli")
+                .join(format!("cancelled-{k}")),
+        );
+        std::fs::create_dir_all(dir.join("out")).expect("a temporary directory");
+        let waits = by_os && how == parallel && !threads;
+        let mut read = waits.then(|| pipe(&dir, "cancelled"));
+        let closed = waits.then(|| pipe(&dir, "closed"));
+        let mut run = Command::new(env!("CARGO_BIN_EXE_moddil"));
+        run.args(how).arg(&project).current_dir(&dir);
+        if threads {
+            run.env("MODDIL_FILE_IO", "threads");
+        }
+        if let (Some(p), Some(o)) = (&read, &closed) {
+            run.args(["--", "--pipe", &p.path, "--other", &o.path]);
+        }
+        let mut child = run
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("moddil runs");
+        let mut said = std::io::BufReader::new(child.stderr.take().expect("its standard error"));
+        // A program whose task was not cancelled waits for ever: stopped, it fails the test.
+        let child = Arc::new(Mutex::new(child));
+        let (ended, watched) = mpsc::channel::<()>();
+        let stopper = {
+            let child = child.clone();
+            std::thread::spawn(move || {
+                if watched.recv_timeout(std::time::Duration::from_secs(120))
+                    == Err(mpsc::RecvTimeoutError::Timeout)
+                {
+                    let _ = child.lock().expect("the program").kill();
+                }
+            })
+        };
+        if let Some(p) = &mut read {
+            let mut line = String::new();
+            said.read_line(&mut line).expect("a line");
+            assert_eq!(
+                line.trim(),
+                "write",
+                "{how:?}: a task waiting for the pipe was not cancelled"
+            );
+            p.far.write_all(b"pipe").expect("written");
+        }
+        let mut rest = String::new();
+        let _ = said.read_to_string(&mut rest);
+        let status = child.lock().expect("the program").wait().expect("it ends");
+        let _ = ended.send(());
+        stopper.join().expect("the stopper");
+        assert_eq!(status.code(), Some(0), "{how:?}: {rest}");
+        drop(closed);
+        let left = std::fs::read_dir(dir.join("out"))
+            .expect("the directory is there")
+            .count();
+        assert_eq!(left, 0, "{how:?}: a cancelled task's files were made");
+    }
+}
+
 /// A program a test runs, stopped if the test fails before it ends.
 struct Stopped(std::process::Child);
 

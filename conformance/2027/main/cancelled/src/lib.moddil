@@ -1,0 +1,160 @@
+// covers: os.file.cancel.1, os.file.cancel.2, os.file.cancel.3
+
+use core::os;
+use moddil::fs;
+use moddil::fs::{File, Fs, FsError};
+use moddil::io::{Stderr, eprintln};
+use moddil::root::{Args, FsRoot, Stdio};
+use moddil::runtime::Duration;
+
+#[derive(Debug, Clone, PartialEq)]
+struct Stop;
+
+fn stop() -> int with fail(Stop) {
+    fail(Stop)
+}
+
+/// Writes `text` to the file at `path`: whether it did.
+fn written(path: &str, text: &str) -> bool with fs: Fs, suspend {
+    try {
+        fs::write(path, text.as_bytes())?;
+        true
+    } catch {
+        _ => false,
+    }
+}
+
+/// What `core::os`'s file functions gave a cancelled task.
+struct Codes {
+    seek: int,
+    write: int,
+    made: int,
+    close: int,
+}
+
+/// A task cancelled before it has run runs on to its first file function (`os.file.cancel.1`):
+/// each of `core::os`'s that asks the OS gives it `CANCELLED` and does nothing, while a seek and
+/// closing are done; `FsRoot`'s is where it unwinds, and what its cleanup does is done. `open`
+/// is `out/open.txt`, open for writing and empty.
+fn at_a_file_function(open: int) -> bool with fs: Fs, spawn, suspend, fail(FsError) {
+    let mut codes = Codes { seek: -100, write: -100, made: -100, close: -100 };
+    let mut reached = false;
+    let r = try {
+        scope(|s| {
+            s.spawn(|| {
+                defer {
+                    // Unwinding, it is not cancelled again (`task.cancel.2`).
+                    written("out/cleanup.txt", "cleanup");
+                }
+                // Cancelled, it runs on: here, until a file function says it is.
+                while os::file_size(os::AMBIENT, "out") != os::CANCELLED {}
+                codes.seek = os::file_seek(open, 0, os::CURRENT);
+                codes.write = os::file_write(open, "never".as_bytes());
+                codes.made = os::dir_create(os::AMBIENT, "out/never");
+                codes.close = os::file_close(open);
+                written("out/never.txt", "never");
+                reached = true;
+            });
+            stop()?
+        })?
+    };
+    let mut ok = r == Err(Stop) && !reached;
+    ok = ok && codes.seek == 0 && codes.close == 0;
+    ok = ok && codes.write == os::CANCELLED && codes.made == os::CANCELLED;
+    ok = ok && fs::size("out/open.txt")? == 0 && !fs::exists("out/never.txt")? && !fs::exists("out/never")?;
+    ok = ok && fs::read_to_string("out/cleanup.txt")?.as_str() == "cleanup";
+    fs::remove("out/cleanup.txt")?;
+    fs::remove("out/open.txt")?;
+    ok
+}
+
+/// Reads `f` once: how many bytes, or -1.
+fn reading(f: &mut File, buf: &mut [u8]) -> int with fs: Fs, suspend {
+    try { f.read(buf)? } catch {
+        _ => -1,
+    }
+}
+
+/// A task that waits for a read of the pipe at `pipe`, which nothing has written to, is
+/// cancelled where it waits (`os.file.cancel.2`): by `timeout`, by a `race` lost, and by its
+/// scope's failure, each of which ends only once the task has unwound. Nothing was read, so
+/// what is written to the pipe afterwards (once standard error says `write`) is the next read's.
+fn while_it_waits(pipe: &str, err: &dyn Stderr) -> bool with fs: Fs, spawn, suspend, fail(FsError) {
+    let mut f = File::open(pipe)?;
+    let mut buf: [u8; 8] = [0; 8];
+    let late = try { timeout(Duration::millis(100), || reading(&mut f, &mut buf))? };
+    let mut ok = late == Err(TimedOut);
+    ok = ok && race(|| reading(&mut f, &mut buf), || {
+        sleep(Duration::millis(100));
+        -2
+    }) == -2;
+    let mut cleaned = false;
+    let mut reached = false;
+    let r = try {
+        scope(|s| {
+            s.spawn(|| {
+                defer {
+                    cleaned = true;
+                }
+                reading(&mut f, &mut buf);
+                reached = true;
+            });
+            sleep(Duration::millis(100));
+            stop()?
+        })?
+    };
+    ok = ok && r == Err(Stop) && cleaned && !reached;
+    with Stderr = err {
+        eprintln("write".to_string());
+    }
+    ok = ok && f.read(&mut buf)? == 4 && buf[0] == 112 && buf[3] == 101;
+    f.close()?;
+    ok
+}
+
+/// A file closed while a task waits for a read of it (the pipe at `pipe`, which nothing writes
+/// to) is the OS's to close once the read is done (`os.file.cancel.3`): the read goes on, and
+/// ends when its task is cancelled, not when the file's number is closed.
+fn closed_while_it_waits(pipe: &str) -> bool with spawn, suspend {
+    let id = os::file_open(os::AMBIENT, pipe, os::READ);
+    let mut buf: [u8; 8] = [0; 8];
+    let mut got = -100;
+    let mut after = -100;
+    let mut closed = -100;
+    let r = try {
+        scope(|s| {
+            s.spawn(|| {
+                got = os::file_read(id, &mut buf);
+                after = os::file_read(id, &mut buf);
+            });
+            sleep(Duration::millis(100));
+            closed = os::file_close(id);
+            sleep(Duration::millis(100));
+            stop()?
+        })?
+    };
+    id >= 0 && closed == 0 && r == Err(Stop) && got == os::CANCELLED && after == os::CANCELLED
+}
+
+// With `--pipe <path>` and `--other <path>`, two pipes, under the parallel runtime where the OS
+// does file I/O itself: the tasks that wait too.
+fn main(args: Args, stdio: Stdio, files: FsRoot) -> ExitCode {
+    let r = try {
+        let mut ok = false;
+        with Fs = files {
+            let open = os::file_open(os::AMBIENT, "out/open.txt", os::WRITE);
+            ok = open >= 0 && at_a_file_function(open)?;
+            if let Some(other) = args.text("other") {
+                ok = ok && closed_while_it_waits(other.as_str());
+            }
+            if let Some(pipe) = args.text("pipe") {
+                ok = ok && while_it_waits(pipe.as_str(), &stdio.err)?;
+            }
+        }
+        ok
+    };
+    match r {
+        Ok(true) => ExitCode::Ok,
+        _        => ExitCode::Software,
+    }
+}

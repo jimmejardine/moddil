@@ -129,6 +129,9 @@ pub const OTHER: int = -7;
 pub const OUTSIDE: int = -8;
 // The device has no room left, or the quota is used up.
 pub const FULL: int = -9;
+// The task that asked is cancelled (`os.file.cancel.1`): nothing was done, or, of a write, the
+// first of its bytes at most.
+pub const CANCELLED: int = -10;
 
 // The root a path is resolved at as the OS resolves it.
 pub const AMBIENT: int = 0;

@@ -57,8 +57,9 @@ leaves the data to the OS to write to the device. The root capability `FsRoot` h
 `moddil test`, where there is no file system, and for what a browser's cannot do,
 **os.file.web.1**), `OTHER` (-7, any other failure,
 such as a directory not empty), `OUTSIDE` (-8, a path that leads out of the directory it is
-resolved beneath, **os.file.root.1**) or `FULL` (-9, the device has no room left, or the quota
-is used up). `moddil/fs` reads them as an `FsError`.
+resolved beneath, **os.file.root.1**), `FULL` (-9, the device has no room left, or the quota
+is used up) or `CANCELLED` (-10, the task that asked is cancelled, **os.file.cancel.1**).
+`moddil/fs` reads them as an `FsError`, `CANCELLED` excepted, at which its task unwinds.
 
 **os.file.3** A file open has a position, where `file_read` and `file_write` go on from:
 `file_seek(file, offset, whence)` moves it to `offset` from the start (`START`), from where it is
@@ -127,9 +128,9 @@ as a `#[blocking]` call is (**ffi.blocking.1**). `MODDIL_FILE_IO=threads` in the
 the blocking executor do each. The ring, or the completion port, is one a process, whose own
 thread wakes the task that waits. The bytes the OS reads into or writes from are the runtime's own,
 copied to or from the program's buffer, so the OS never writes to memory the program may have
-freed. A file function is not a point where a cancelled task unwinds (**task.cancel.1**): a task
-cancelled while it waits for one unwinds at its next suspension point; a run a trap ends cancels
-the operations under way where the OS can (`io_uring`'s cancel, `CancelIoEx`). The run's own task
+freed (**os.file.cancel.3**). A task that is cancelled ends its file function sooner, where the
+OS can end the operation (**os.file.cancel.1**, **os.file.cancel.2**); a run a trap ends
+cancels the operations under way so too. The run's own task
 gives up its turn too, but does the operation on its thread, and a task on an affine executor
 keeps its turn. Under the deterministic runtime, and in the MIR interpreter, each is done at once,
 the task keeping its turn, so that no completion of the OS's comes between the scheduler's
@@ -137,6 +138,54 @@ choices and a run's events are in the seed's order. As WASM, each suspends the r
 the host's promise settles: the page or Node goes on meanwhile, though the run's other tasks wait,
 as under the deterministic runtime. An engine without JSPI (a Node before 26) runs no Moddil
 program.
+
+**os.file.cancel.1** A file function that asks the OS is where a cancelled task learns that it
+is (**task.cancel.1**), under every runtime: called by a task that is cancelled and not
+unwinding, it asks the OS nothing, does nothing, and gives `CANCELLED`. These are all but three:
+`file_close` closes the file whoever calls it, since nothing else would, and `file_seek` and
+`file_root` ask the OS nothing. `moddil/fs`'s `FsRoot` makes each of its functions a suspension
+point with it: one given `CANCELLED` unwinds its task there, as at any other, so a cancelled
+task writes, reads and opens no more through it. A task that is unwinding is not cancelled
+again (**task.cancel.2**): what its `defer`s and drops ask of the file system is done, and
+`moddil/fs` closes its files (**os.file.7**). A handler that asks no OS is no such point of
+itself: `MemFs` does each call at once, for a cancelled task too.
+
+**os.file.cancel.2** A task cancelled while it waits for a file function has the operation ended
+at the OS, where the OS can end one: under the parallel runtime, a read, a write or a sync that
+`io_uring` does (its `IORING_OP_ASYNC_CANCEL`), opening a file and looking at a path there too,
+and a read or a write on Windows's completion port (`CancelIoEx`). The task is woken by the
+operation's own completion, which says what became of it:
+
+- The OS had done it, or does it all the same (an operation on a file on a disk is seldom one
+  it can stop): it has happened, and the function gives the result it would have given. A read's
+  bytes are in the program's buffer and the file's position is past them; a write is written;
+  a file opened is open, and has its number. The task goes on, cancelled, to its next
+  suspension point, the next file function being one (**os.file.cancel.1**).
+- The OS ended it with nothing done: the function gives `CANCELLED`. No byte has left what was
+  read from (a pipe's are the next read's), nothing is written or opened, and the position is
+  where it was. A sync cancelled says nothing of what has reached the device.
+- A write the OS had taken the first bytes of, and not the rest, gives `CANCELLED` too: those
+  bytes are written, in order, and the position is past them, as a write that failed part of
+  the way leaves a file. A read ended after it took bytes gives them, as the first case.
+
+So no result is dropped: whichever of the completion and the cancellation comes first, what
+the OS did is what the function says, and only an operation the OS did not do is `CANCELLED`.
+Where the OS cannot end a call, the call ends first, with its result, and the task unwinds at
+its next suspension point: each function the blocking executor does (**os.file.5**: every one
+where there is no asynchronous I/O, as on macOS and FreeBSD, and everywhere each not named
+here), and one a task does where it is (the run's own task, and a task on an affine executor). Under the deterministic runtime, in the MIR
+interpreter and as WASM no file function is ever waited for by a task another could cancel:
+each is done at once, or with the whole run suspended, so a task there finds out at its next
+file function only.
+
+**os.file.cancel.3** Nothing the OS may still use is freed, reused or closed before the
+operation's own completion has come, cancelled or not. The bytes it reads into or writes from,
+and what it keeps of the operation, are the runtime's, held for the operation until then,
+whatever its task does meanwhile: unwinds, ends, or goes with a run a trap ends. A file whose
+number is closed (`file_close`, by any task) while an operation on it is under way stays open at
+the OS until the last of them has completed: closing does not end them (the task that waits is
+woken by the operation's end, or cancelled), and the number names nothing from the closing on.
+A run that ends leaves an operation still under way to complete into bytes nothing reads.
 
 **os.file.web.1** As WASM in a browser the file system is the origin's private one (OPFS,
 `navigator.storage.getDirectory()`): a path's parts are directories from its root, which is

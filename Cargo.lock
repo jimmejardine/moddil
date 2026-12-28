@@ -1128,6 +1128,7 @@ dependencies = [
  "moddil-lsp",
  "moddil-mir",
  "moddil-native",
+ "moddil-os",
  "moddil-project",
  "moddil-py",
  "moddil-sema",
@@ -1136,6 +1137,7 @@ dependencies = [
  "moddil-wasm",
  "serde_json",
  "sha2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

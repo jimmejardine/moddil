@@ -1,0 +1,8 @@
+[mod]
+name = "cancelled"
+edition = "2027"
+# `core::os`: what a file function gives a cancelled task.
+capabilities = ["os"]
+
+[dependencies]
+moddil = { path = "../../../../mods/moddil" }

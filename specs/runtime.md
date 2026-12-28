@@ -138,6 +138,16 @@ Scheduling is a core **effect**; runtimes are mods that provide handlers ([R2](r
   (io_uring cancel, epoll/kqueue deregistration, `CancelIoEx`), using per-platform strategies for
   terminals and pipes; results that complete in a race with cancellation are retained, so standard
   I/O stays cancel-safe ([Cancelling I/O: no "press Enter", no self-connect](lifecycle.md#cancelling-io-no-press-enter-no-self-connect)).
+  For files (`os.file.cancel.1` to `os.file.cancel.3`): a task cancelled while it waits for a
+  file operation has it ended by io_uring's cancel or `CancelIoEx`, and is woken by the
+  operation's own completion, which alone says whether the OS did it (the result is the
+  function's, as if nothing had cancelled it) or ended it undone (`CANCELLED`, at which the
+  task unwinds); the operation's buffer and its file belong to the runtime until that
+  completion, whatever the task or the run does meanwhile. A file operation the blocking
+  executor does (every one on macOS and FreeBSD, whose kqueue has none for files) is a blocking
+  call, which nothing interrupts: its task is cancelled when the call returns. Its result is
+  not detached to let the task go sooner, since a read that completed unseen would lose its
+  bytes.
 
 ### Tasks, threads and executors
 
