@@ -1096,6 +1096,9 @@ impl Builder<'_> {
             self.scopes.set_base(*parent);
             self.cfg.node = *parent;
             match item.expect("an item") {
+                // The escape slot is read by the last cleanup, which returns what it holds
+                // (`expr.escape.1`): unwinding does not drop it on the way there.
+                ScopeItem::Local(l) if self.cfg.escape() == Some(l) => {}
                 ScopeItem::Local(l) | ScopeItem::Temp(l) => {
                     let ty = self.cfg.local_ty(l);
                     let glue = self.glue_only == Some(l);

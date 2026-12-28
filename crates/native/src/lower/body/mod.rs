@@ -776,12 +776,18 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             Terminator::Fail(e) => {
                 // The error, tagged, where the caller said; the site; the failed status.
                 let ty = self.operand_ty(e)?;
-                let v = self.operand(e)?;
-                let to = self.err_ptr.ok_or("an error with nowhere to go")?;
-                self.write_error(to, v, &ty)?;
-                let site = self.site(Site::Fail(self.file, span));
-                self.rt_call(RtFn::FailAt, &[site]);
-                self.return_failed()?;
+                if ty == Ty::Never {
+                    // No value has this type, so nothing gets here: the error of a `select`
+                    // arm's `t.join()?` in an instance whose task cannot fail.
+                    self.give_up(moddil_rt::unwind::ABORT)?;
+                } else {
+                    let v = self.operand(e)?;
+                    let to = self.err_ptr.ok_or("an error with nowhere to go")?;
+                    self.write_error(to, v, &ty)?;
+                    let site = self.site(Site::Fail(self.file, span));
+                    self.rt_call(RtFn::FailAt, &[site]);
+                    self.return_failed()?;
+                }
             }
             // Unwinding goes on in the caller.
             Terminator::Resume => self.give_up(moddil_rt::unwind::UNWIND)?,

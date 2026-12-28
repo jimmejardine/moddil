@@ -130,8 +130,8 @@ impl Checker<'_> {
         for (a, b, _) in &self.assoc_eqs {
             if let Ty::Assoc(x) = a
                 && x.name.as_ref() == "Output"
-                && self.solver.can_unify(&x.self_ty, &h)
-                && matches!(self.solver.norm(&x.self_ty), Ty::Infer(_))
+                && matches!(h, Ty::Infer(_))
+                && self.solver.norm(&x.self_ty) == h
             {
                 ret = Some(b.clone());
             }

@@ -91,3 +91,14 @@ fn result_of<F: Fn(int) -> int>(f: F) -> F::Output {
 test "a closure's result is its `Output`" {
     result_of(|x| x * 7)  // => 7
 }
+
+// Each closure parameter's result is its own bound's.
+fn both<A: FnOnce() -> T, B: FnOnce() -> U, T, U>(a: A, b: B) -> (T, U) {
+    (a(), b())
+}
+
+test "two closure parameters, each with its own result type" {
+    both(|| 1, || "two")  // => (1, "two")
+    ;
+    both(|| true, || 2)  // => (true, 2)
+}

@@ -69,3 +69,30 @@ test "a bound that fixes the errors" {
     ;
     pure(|x| x + 1, 1)  // => 2
 }
+
+#[derive(Debug, PartialEq)]
+struct Kept<E> {
+    error: E,
+}
+
+/// An effect variable an `FnOnce` bound names and the function does not list: it handles the
+/// closure's errors, so they are not the call's.
+fn kept<F: FnOnce() -> int with E, E>(f: F) -> int with fail(Kept<E>) {
+    match try { f()? } {
+        Ok(v)  => v,
+        Err(e) => fail(Kept { error: e }),
+    }
+}
+
+test "an effect variable of an `FnOnce` bound, handled" {
+    let r = try { kept(|| only_missing(0)?)? };
+    match r {
+        Ok(v)  => v,
+        Err(k) => match k.error {
+            Missing => -1,
+        },
+    }  // => -1
+    ;
+    let r = try { kept(|| only_missing(4)?)? };
+    r.is_ok()  // => true
+}

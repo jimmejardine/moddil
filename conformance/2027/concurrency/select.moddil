@@ -104,3 +104,26 @@ test "a send arm waits for its rendezvous" {
     ;
     out.recv()  // => Some(2)
 }
+
+// In a function generic over the task's closure, the arm's `?` passes on what the closure fails
+// with: nothing, for one that cannot fail.
+fn joined<F: FnOnce() -> T, T>(f: F) -> T {
+    scope(|s| {
+        let t = s.spawn(f)?;
+        select {
+            v = t.join()? => v,
+        }
+    })?
+}
+
+fn odd(x: int) -> int with fail(Closed) {
+    if x % 2 == 0 { fail(Closed) }
+    x
+}
+
+test "a join arm's `?` for a task of any closure" {
+    joined(|| 4)  // => 4
+    ;
+    let r = try { joined(|| odd(4)?)? };
+    r  // => Err(Closed)
+}

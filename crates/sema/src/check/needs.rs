@@ -120,11 +120,18 @@ fn with_closure_fails(items: &ItemTree, f: &crate::FnSig) -> Ty {
             |q| matches!(&q.ty, Ty::Assoc(a) if a.name.as_ref() == "Fails" && a.self_ty == *ty),
         )
     };
+    // A bound written `FnOnce(…) with E` is two predicates, the trait written and `FnOnce` with
+    // what the bound fixes: either names the errors for both.
+    let named = |ty: &Ty| {
+        f.generics.preds.iter().any(|q| {
+            Some(q.trait_ref.trait_) == once && q.ty == *ty && q.assoc.iter().any(|(k, _)| *k == 1)
+        })
+    };
     for p in &f.generics.preds {
         if Some(p.trait_ref.trait_) == once
             && f.generics.parent as usize <= param_index(&p.ty)
             && !taken(&p.ty)
-            && !p.assoc.iter().any(|(k, _)| *k == 1)
+            && !named(&p.ty)
         {
             members.push(Ty::Assoc(std::sync::Arc::new(crate::ty::AssocTy {
                 self_ty: p.ty.clone(),

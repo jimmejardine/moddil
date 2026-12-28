@@ -62,3 +62,30 @@ test "escape" {
     let u: Vec<int> = [-1, 4, -2];
     through_catch(&u)  // => 2
 }
+
+fn each(f: impl Fn(int)) {
+    f(1);
+    f(2);
+}
+
+// The value a closure escapes with is the function's to return: unwinding does not drop it.
+fn named() -> String {
+    each(|x| if x == 2 { escape fmt"the item {x}, which is long enough to be kept apart" });
+    "none".to_string()
+}
+
+fn or<T>(found: bool, value: T, otherwise: T) -> T {
+    let f = || if found { escape value };
+    f();
+    otherwise
+}
+
+test "escape with a value that is dropped, and one of a type parameter" {
+    named()  // => "the item 2, which is long enough to be kept apart"
+    ;
+    or(true, 7, 1)  // => 7
+    ;
+    or(false, 7, 1)  // => 1
+    ;
+    or(true, "seven".to_string(), "one".to_string())  // => "seven"
+}
