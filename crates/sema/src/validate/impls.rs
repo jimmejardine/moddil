@@ -541,14 +541,18 @@ fn signature_mismatch(
 ) -> Option<Diagnostic> {
     let at = isig.name_range;
     let mismatch = |what: String| {
-        Some(
-            Diagnostic::error(
-                Code::E0409,
-                at,
-                format!("`{}` does not match the trait: {what}", isig.name),
-            )
-            .with_label(tsig.name_range, "declared here"),
-        )
+        let d = Diagnostic::error(
+            Code::E0409,
+            at,
+            format!("`{}` does not match the trait: {what}", isig.name),
+        );
+        // A label is a range of the diagnostic's own file: the trait's method is shown only
+        // where it is declared there, not one of the prelude's or of another file.
+        Some(if tsig.src == isig.src && isig.src.is_file() {
+            d.with_label(tsig.name_range, "declared here")
+        } else {
+            d
+        })
     };
     if tsig.self_kind != isig.self_kind {
         return mismatch("it takes `self` differently".to_string());

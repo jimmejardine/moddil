@@ -994,3 +994,30 @@ fn every_lang_key_names_an_item_of_the_prelude() {
         assert!(names.contains(&Some(key.name())), "{key:?}");
     }
 }
+
+/// The secondary labels of the one diagnostic reported for `text`: each one's line.
+fn label_lines(text: &str) -> Vec<u32> {
+    let db = Database::default();
+    let file = Program::single(&db, "test.moddil".to_string(), text.to_string());
+    let ds = diagnostics(&db, file);
+    assert_eq!(ds.len(), 1, "for:\n{text}");
+    ds[0]
+        .labels
+        .iter()
+        .map(|(r, _)| moddil_syntax::line_col(text, r.start).0)
+        .collect()
+}
+
+#[test]
+fn a_trait_method_is_labelled_only_in_the_file_it_is_declared_in() {
+    // The trait is in the same file: its method is shown.
+    assert_eq!(
+        label_lines("trait T {\nfn f(&self);\n}\nstruct S;\nimpl T for S {\nfn f(self) {}\n}"),
+        vec![2]
+    );
+    // The prelude's `Drop`: its method has no place in this file.
+    assert_eq!(
+        label_lines("struct S;\nimpl Drop for S {\nfn drop(&mut self) {}\n}"),
+        Vec::<u32>::new()
+    );
+}
