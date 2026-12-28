@@ -1752,7 +1752,20 @@ pub unsafe extern "C" fn os_file_path(what: u64, at: u64, p: *const u8, n: u64) 
         crate::files::on_paths(|fs| io(fs, at, &path))
     };
     (match what {
-        0 => paths(|fs, at, p| fs.size(at, p)),
+        0 => {
+            // What is at the path, as `file_stat` asks: a directory has no size.
+            let mut st = [0u8; 56];
+            match crate::files::stat(at, &path, true, &mut st) {
+                0 => {
+                    let field = |k: usize| {
+                        i64::from_le_bytes(st[k * 8..k * 8 + 8].try_into().expect("8 bytes"))
+                    };
+                    // A directory's kind (`KIND_DIR`), and its error (`IS_DIR`).
+                    if field(0) == 1 { -4 } else { field(1) }
+                }
+                c => c,
+            }
+        }
         1 => paths(|fs, at, p| fs.remove(at, p)),
         2 => paths(|fs, at, p| fs.create_dir(at, p)),
         _ => crate::files::root(at, &path),
@@ -1785,11 +1798,12 @@ pub unsafe extern "C" fn os_file_paths(
         _ => String::new(),
     };
     let at = at as i64;
+    if what == 2 || what == 3 {
+        return crate::files::stat(at, &path, what == 2, out) as u64;
+    }
     crate::files::on_paths(|fs| match what {
         0 => fs.rename(at, &path, &second),
         1 => fs.list(at, &path, out),
-        2 => fs.stat(at, &path, true, out),
-        3 => fs.stat(at, &path, false, out),
         4 => fs.symlink(at, &path, &second),
         5 => fs.read_link(at, &path, out),
         _ => fs.hard_link(at, &path, &second),

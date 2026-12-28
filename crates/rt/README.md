@@ -40,7 +40,9 @@ the host takes it once a run ends.
 - **The file system's operations** ([`src/files.rs`](src/files.rs), `os.file.5`): under the
   parallel runtime a task gives up its turn while the OS does one. A read, write or sync goes to
   `moddil-os`'s asynchronous I/O (`io_uring` on Linux, a completion port on Windows), whose thread
-  wakes the task once it completes, so the task holds no thread meanwhile; any other operation,
+  wakes the task once it completes, so the task holds no thread meanwhile, and on Linux so do
+  opening a file and asking what is at a path (`openat2`s, kept beneath a root by the kernel);
+  any other operation,
   and each where there is no such I/O (macOS, FreeBSD, a kernel refusing `io_uring`,
   `MODDIL_FILE_IO=threads`), is done as a blocking call, on a thread of the run's blocking
   executor. The OS reads and writes bytes of its own, copied to and from the task's buffer, so a

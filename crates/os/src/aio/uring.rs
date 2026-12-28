@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use io_uring::{IoUring, Probe, opcode, squeue, types};
 
+use super::walk::WalkShared;
 use super::{CHUNK, Kind, Shared};
 use crate::files::{OTHER, code};
 
@@ -24,8 +25,17 @@ pub(super) struct Ring {
     /// Held while an entry is pushed: the submission queue is one.
     push: Mutex<()>,
     /// The operations under way, by number.
-    ops: Mutex<HashMap<u64, Arc<Shared>>>,
+    ops: Mutex<HashMap<u64, Job>>,
     next: AtomicU64,
+    /// Whether the kernel has `openat2` for the ring.
+    walks: bool,
+}
+
+/// What is under way: a file's operation, or a path's walk.
+#[derive(Clone)]
+enum Job {
+    File(Arc<Shared>),
+    Walk(Arc<WalkShared>),
 }
 
 /// The process's ring, started at the first call: none where the kernel has none, refuses one,
@@ -59,6 +69,7 @@ pub(super) fn ring() -> Option<&'static Ring> {
             push: Mutex::new(()),
             ops: Mutex::new(HashMap::new()),
             next: AtomicU64::new(0),
+            walks: probe.is_supported(opcode::OpenAt2::CODE),
         })
     })
     .as_ref()
@@ -83,8 +94,20 @@ pub(super) fn start(s: &Arc<Shared>) -> u64 {
     r.ops
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .insert(id, s.clone());
+        .insert(id, Job::File(s.clone()));
     r.push(&entry(s, id));
+    id
+}
+
+/// Starts walk `w`: its number.
+pub(super) fn start_walk(w: &Arc<WalkShared>) -> u64 {
+    let r = ring().expect("io_uring, as `able_walk` said");
+    let id = r.next.fetch_add(1, Ordering::Relaxed);
+    r.ops
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(id, Job::Walk(w.clone()));
+    r.push(&w.entry(id));
     id
 }
 
@@ -122,6 +145,11 @@ fn entry(s: &Shared, id: u64) -> squeue::Entry {
 }
 
 impl Ring {
+    /// Whether it opens paths.
+    pub(super) fn walks(&self) -> bool {
+        self.walks
+    }
+
     /// Pushes `e` and submits it.
     fn push(&self, e: &squeue::Entry) {
         {
@@ -166,14 +194,27 @@ impl Ring {
         if id == CANCEL {
             return;
         }
-        let Some(s) = self
+        let job = self
             .ops
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(&id)
-            .cloned()
-        else {
-            return;
+            .cloned();
+        let s = match job {
+            None => return,
+            Some(Job::File(s)) => s,
+            Some(Job::Walk(w)) => {
+                // Interrupted before it did anything, or on to the next step: an entry again.
+                if r == -libc_eintr() || w.stepped(r) {
+                    self.push(&w.entry(id));
+                } else {
+                    self.ops
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .remove(&id);
+                }
+                return;
+            }
         };
         let result = if r == -libc_eintr() {
             // Interrupted before it did anything: again.

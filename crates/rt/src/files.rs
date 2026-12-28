@@ -3,8 +3,10 @@
 //!
 //! Natively, under the parallel runtime, a task's read, write or sync goes to the OS's side
 //! ([`moddil_os::aio`]: `io_uring` on Linux, a completion port on Windows), and the task gives up
-//! its turn until the OS has done it, holding no thread; where that cannot be (no `io_uring`, a
-//! sync on Windows, macOS, the operations on paths and opening), it moves to a thread of the
+//! its turn until the OS has done it, holding no thread. On Linux the ring opens a file too, and
+//! says what is at a path (`moddil_os::aio::Walk`). Where that cannot be (no `io_uring`, a sync
+//! on Windows, macOS, the other operations on paths, and opening elsewhere), it moves to a
+//! thread of the
 //! run's blocking executor for the call, as a `#[blocking]` C function's call does
 //! (`ffi.blocking.1`), and gives up its turn so. Either way other tasks run meanwhile. The run's
 //! own task, on its thread, and one on an affine executor, do the operation where they are, the
@@ -97,6 +99,36 @@ mod native {
             return Waited::Aborted;
         }
         Waited::Done(p)
+    }
+
+    /// Has the ring open the path `walk` makes, while the task waits with no turn: the file it
+    /// opened, or none where it cannot (no ring, the run's own task, a path the kernel could
+    /// not keep beneath its root while a directory moved), and the task then does it itself.
+    #[cfg(target_os = "linux")]
+    fn walked(walk: impl FnOnce() -> Result<aio::Walk, i64>) -> Result<Option<std::fs::File>, i64> {
+        if parallel() == 0 || !aio::able_walk() {
+            return Ok(None);
+        }
+        let walk = walk()?;
+        let c = ctx();
+        let me = me();
+        match baton::begin_wait(&c, c.lock(), me) {
+            Began::Given => {}
+            Began::Kept => return Ok(None),
+            Began::Aborted => return Err(OTHER),
+        }
+        let run = c.clone();
+        let p = aio::submit_walk(walk, Box::new(move || baton::woken(&run, me)));
+        if baton::wait_woken(&c) != 0 {
+            p.cancel();
+            return Err(OTHER);
+        }
+        match p.take() {
+            Some(Ok(f)) => Ok(Some(f)),
+            Some(Err(aio::AGAIN)) => Ok(None),
+            Some(Err(c)) => Err(c),
+            None => Err(OTHER),
+        }
     }
 
     /// An offset, or `OTHER` for one before the start.
@@ -205,6 +237,17 @@ mod native {
             Ok(p) => p,
             Err(c) => return c,
         };
+        #[cfg(target_os = "linux")]
+        match walked(|| paths.walk_open(at, path, mode)) {
+            Ok(Some(f)) => {
+                return match Handle::opened(f, mode) {
+                    Ok(h) => with_os(|os| os.map_or(NO_FS, |os| os.files().insert(h))),
+                    Err(c) => c,
+                };
+            }
+            Ok(None) => {}
+            Err(c) => return c,
+        }
         let mut opened = None;
         let r = given_way(|| match paths.open(at, path, mode) {
             Ok(h) => {
@@ -217,6 +260,21 @@ mod native {
             Some(h) => with_os(|os| os.map_or(NO_FS, |os| os.files().insert(h))),
             None => r,
         }
+    }
+
+    /// What is at `path`, at root `at`, written to `out` (`os.file.4`).
+    pub(crate) fn stat(at: i64, path: &str, follow: bool, out: &mut [u8]) -> i64 {
+        let paths = match paths() {
+            Ok(p) => p,
+            Err(c) => return c,
+        };
+        #[cfg(target_os = "linux")]
+        match walked(|| paths.walk_stat(at, path, follow)) {
+            Ok(Some(f)) => return moddil_os::files::stat_file(&f, out),
+            Ok(None) => {}
+            Err(c) => return c,
+        }
+        given_way(|| paths.stat(at, path, follow, out))
     }
 
     /// Names a root (`os.file.root.1`): nothing is opened, so at once.
@@ -235,7 +293,7 @@ mod native {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use native::{
-    close, on_paths, open, read, root, seek, set_open, stat_open, sync, write,
+    close, on_paths, open, read, root, seek, set_open, stat, stat_open, sync, write,
 };
 
 /// The run's file system natively, for the operations on paths ([`on_paths`]).
@@ -287,6 +345,10 @@ mod host {
         with_os(|os| os.map_or(NO_FS, |os| os.file_set_open(what as u32, id, [a, b])))
     }
 
+    pub(crate) fn stat(at: i64, path: &str, follow: bool, out: &mut [u8]) -> i64 {
+        on_paths(|fs| fs.stat(at, path, follow, out))
+    }
+
     pub(crate) fn open(at: i64, path: &str, mode: i64) -> i64 {
         with_os(|os| os.map_or(NO_FS, |os| os.file_open(at, path, mode)))
     }
@@ -302,7 +364,7 @@ mod host {
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) use host::{
-    Fs, close, on_paths, open, read, root, seek, set_open, stat_open, sync, write,
+    Fs, close, on_paths, open, read, root, seek, set_open, stat, stat_open, sync, write,
 };
 
 /// Tasks waiting for the OS's file I/O hold no turn: two readers of pipes nothing has written

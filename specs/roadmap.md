@@ -372,17 +372,10 @@ keys once mods come from git (`packages-and-supply-chain.md`: Lockfile and vendo
 specifies, for the Moddil code around the C calls that handles secrets (comparisons, encodings,
 padding).
 
-**P79. The file system, further** (`mods/fs`, `core::os`, `crates/os`, `crates/rt`; L), beyond
-`os.file.*` and `moddil/fs`:
-- A file's reads, writes and syncs suspend its task (io_uring, a completion port, the blocking
-  executor on macOS and FreeBSD): the path operations (open, stat and the rest) go to the
-  blocking executor everywhere, where io_uring has `openat2` (with `RESOLVE_BENEATH`, to keep the
-  confinement) and `statx`; a sync on Windows has no overlapped form; a task waiting on a file
-  is not cancelled until the operation ends; as WASM a file operation suspends the whole run,
-  not its task alone.
-- One ring or completion port a process, where `runtime.md` has a reactor a worker.
-- Not run: macOS and FreeBSD; an io_uring a seccomp filter refuses (only forced by
-  `MODDIL_FILE_IO=threads`).
+**P79. A file operation cancelled** (`crates/os`, `crates/rt`; M). `runtime.md` has every
+pending I/O operation cancellable at the OS level, a result that completes in a race kept; a
+task waiting on a file is not cancelled until the operation ends (`os.file.5`), where the ring's
+cancel and `CancelIoEx` could end it sooner. Not run: FreeBSD (macOS is CI's alone).
 
 **P98. Per-target code, further** (`crates/syntax`, `crates/mir`, `crates/interp`; M). A const's
 value per target (it is the host's: a const block or item under `if const` evaluated once per

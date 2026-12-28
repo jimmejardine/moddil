@@ -11,6 +11,9 @@
 //! - Elsewhere (macOS, FreeBSD), whose kqueue has no file I/O worth having, nothing is: the
 //!   blocking executor does each operation.
 //!
+//! On Linux the ring opens files too, and says what is at a path ([`Walk`]): a path's steps are
+//! `openat2`s, those beneath a root's directory kept there by the kernel (`RESOLVE_BENEATH`).
+//!
 //! `MODDIL_FILE_IO=threads` in the environment makes nothing able to, everywhere: so the
 //! threads' way is tested where the OS's would be taken.
 //!
@@ -29,6 +32,9 @@ use crate::files::Handle;
 
 #[cfg(target_os = "linux")]
 mod uring;
+
+#[cfg(target_os = "linux")]
+mod walk;
 
 #[cfg(windows)]
 mod iocp;
@@ -164,6 +170,67 @@ impl Pending {
         #[cfg(windows)]
         iocp::cancel(&self.shared);
     }
+}
+
+/// What a [`Walk`] ends with where the kernel could not say whether a step stays beneath its
+/// directory (one above it was renamed meanwhile): the caller resolves the path the other way.
+#[cfg(target_os = "linux")]
+pub const AGAIN: i64 = i64::MIN + 1;
+
+/// A path to open a step at a time, each step resolved in the directory the one before opened
+/// (the first as the OS resolves it): what [`crate::files::Paths::walk_open`] and
+/// [`crate::files::Paths::walk_stat`] make, for [`submit_walk`].
+#[cfg(target_os = "linux")]
+pub struct Walk(Arc<walk::WalkShared>);
+
+#[cfg(target_os = "linux")]
+impl Walk {
+    /// A walk of `steps`, each a path and whether it stays beneath the directory before it, the
+    /// last opened with the `open` flags `flags`: none for a path that names nothing (a NUL in
+    /// it, or no step).
+    pub(crate) fn new(steps: &[(std::path::PathBuf, bool)], flags: i32) -> Option<Walk> {
+        walk::WalkShared::new(steps, flags).map(|w| Walk(Arc::new(w)))
+    }
+}
+
+/// A walk submitted ([`submit_walk`]).
+#[cfg(target_os = "linux")]
+pub struct Walked {
+    shared: Arc<walk::WalkShared>,
+    id: u64,
+}
+
+#[cfg(target_os = "linux")]
+impl Walked {
+    /// What it ended with, once: the file its last step opened, or an error code (`os.file.2`,
+    /// or [`AGAIN`]). None before it has ended.
+    #[must_use]
+    pub fn take(&self) -> Option<Result<std::fs::File, i64>> {
+        self.shared.take()
+    }
+
+    /// Asks the kernel to end the step under way soon: the walk then ends with an error, and
+    /// what it had opened is closed.
+    pub fn cancel(&self) {
+        uring::cancel(self.id);
+    }
+}
+
+/// Whether [`submit_walk`] can open a path: the ring is there, and has `openat2`.
+#[cfg(target_os = "linux")]
+#[must_use]
+pub fn able_walk() -> bool {
+    uring::ring().is_some_and(uring::Ring::walks)
+}
+
+/// Submits `walk`, which [`able_walk`] said can be: `wake` is called, on the ring's thread,
+/// once it has ended.
+#[cfg(target_os = "linux")]
+#[must_use]
+pub fn submit_walk(walk: Walk, wake: Box<dyn FnOnce() + Send>) -> Walked {
+    walk.0.on_end(wake);
+    let id = uring::start_walk(&walk.0);
+    Walked { shared: walk.0, id }
 }
 
 /// How this process does file I/O while its tasks go on: `"io_uring"`, `"iocp"`, or
@@ -313,5 +380,125 @@ mod tests {
         assert_eq!(done(&h, Op::Read { at: None, len: 64 }), (0, Vec::new()));
         // A write to a file open for reading fails, as the OS's does.
         assert!(done(&h, write(None, b"x")).0 < 0);
+    }
+    /// Submits `walk` and waits for it: what it ended with.
+    #[cfg(target_os = "linux")]
+    fn walked(walk: Result<super::Walk, i64>) -> Result<std::fs::File, i64> {
+        let (tx, rx) = mpsc::channel();
+        let w = super::submit_walk(walk?, Box::new(move || tx.send(()).expect("sent")));
+        rx.recv().expect("woken");
+        w.take().expect("ended")
+    }
+
+    /// The ring opens a path and says what is at one, beneath a root as cap-std's walk does: a
+    /// link that leads out, or to an absolute path, is `OUTSIDE`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_ring_opens_paths_and_keeps_them_beneath_a_root() {
+        use crate::files::{
+            APPEND, CREATE_NEW, EXISTS, Handle, IS_DIR, KIND_SYMLINK, NOT_FOUND, OUTSIDE, STAT_LEN,
+            stat_file,
+        };
+        use std::io::{Read, Write};
+        if !super::able_walk() {
+            eprintln!("skipped: no io_uring with openat2 here ({})", backend());
+            return;
+        }
+        let top = std::env::temp_dir().join(format!("moddil-os-walk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&top);
+        std::fs::create_dir_all(top.join("box/sub/deep")).expect("directories");
+        std::fs::write(top.join("secret"), "secret").expect("a file");
+        std::fs::write(top.join("box/sub/in.txt"), "in").expect("a file");
+        std::os::unix::fs::symlink("../secret", top.join("box/out")).expect("a link");
+        std::os::unix::fs::symlink(top.join("secret"), top.join("box/abs")).expect("a link");
+        std::os::unix::fs::symlink("sub/in.txt", top.join("box/in")).expect("a link");
+        let t = top.to_string_lossy().into_owned();
+        let mut files = Files::default();
+        let at = files.root(AMBIENT, &format!("{t}/box"));
+        let deep = files.root(at, &format!("{t}/box/sub"));
+        let paths = files.paths();
+        let text = |f: Result<std::fs::File, i64>| {
+            let mut s = String::new();
+            f.expect("opened").read_to_string(&mut s).expect("read");
+            s
+        };
+        // Unconfined, and beneath a root, and beneath a root named at a root.
+        assert_eq!(
+            text(walked(paths.walk_open(
+                AMBIENT,
+                &format!("{t}/box/out"),
+                READ
+            ))),
+            "secret"
+        );
+        assert_eq!(
+            text(walked(paths.walk_open(
+                at,
+                &format!("{t}/box/sub/in.txt"),
+                READ
+            ))),
+            "in"
+        );
+        assert_eq!(
+            text(walked(paths.walk_open(at, &format!("{t}/box/in"), READ))),
+            "in"
+        );
+        assert_eq!(
+            text(walked(paths.walk_open(
+                deep,
+                &format!("{t}/box/sub/in.txt"),
+                READ
+            ))),
+            "in"
+        );
+        // No link leads out, and no path does.
+        for link in ["out", "abs"] {
+            let p = format!("{t}/box/{link}");
+            assert_eq!(walked(paths.walk_open(at, &p, READ)).err(), Some(OUTSIDE));
+            assert_eq!(walked(paths.walk_stat(at, &p, true)).err(), Some(OUTSIDE));
+        }
+        assert_eq!(
+            paths.walk_open(at, &format!("{t}/secret"), READ).err(),
+            Some(OUTSIDE)
+        );
+        assert_eq!(
+            paths.walk_open(deep, &format!("{t}/box/in"), READ).err(),
+            Some(OUTSIDE)
+        );
+        // The link itself, not followed.
+        let mut st = [0u8; STAT_LEN];
+        let link = walked(paths.walk_stat(at, &format!("{t}/box/out"), false)).expect("the link");
+        assert_eq!(stat_file(&link, &mut st), 0);
+        assert_eq!(
+            i64::from_le_bytes(st[..8].try_into().expect("8 bytes")),
+            KIND_SYMLINK
+        );
+        // The root's directory itself, and what is not there.
+        let dir = walked(paths.walk_stat(at, &format!("{t}/box"), true)).expect("the directory");
+        assert!(dir.metadata().expect("metadata").is_dir());
+        assert_eq!(
+            walked(paths.walk_open(at, &format!("{t}/box/none"), READ)).err(),
+            Some(NOT_FOUND)
+        );
+        // Each mode: made, refused where it is there, appended to; and a directory is none.
+        let new = format!("{t}/box/sub/deep/new.txt");
+        let mut f = walked(paths.walk_open(at, &new, CREATE_NEW)).expect("made");
+        f.write_all(b"a").expect("written");
+        assert_eq!(
+            walked(paths.walk_open(at, &new, CREATE_NEW)).err(),
+            Some(EXISTS)
+        );
+        let mut f = walked(paths.walk_open(deep, &new, APPEND)).expect("opened");
+        f.write_all(b"b").expect("written");
+        assert_eq!(text(walked(paths.walk_open(at, &new, READ))), "ab");
+        let mut f = walked(paths.walk_open(at, &new, WRITE)).expect("opened");
+        f.write_all(b"c").expect("written");
+        assert_eq!(text(walked(paths.walk_open(at, &new, READ))), "c");
+        let d = walked(paths.walk_open(at, &format!("{t}/box/sub"), READ)).expect("opened");
+        assert_eq!(Handle::opened(d, READ).err(), Some(IS_DIR));
+        assert_eq!(
+            walked(paths.walk_open(at, &format!("{t}/box/sub"), WRITE)).err(),
+            Some(IS_DIR)
+        );
     }
 }

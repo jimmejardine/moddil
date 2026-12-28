@@ -116,11 +116,15 @@ task gives up its turn, and other tasks run, until the OS is done. A read, a wri
 too) and a sync go to the OS's own asynchronous I/O where there is some: `io_uring` on Linux (5.6
 or later; where the kernel has none or refuses it, as a container's seccomp filter may, it is
 found out at the first operation), and on Windows a completion port (a sync excepted, which
-Windows has no overlapped form of). Each other function (opening, closing, and the functions on
-paths), and each where there is no asynchronous I/O (no `io_uring`; macOS and FreeBSD, whose
+Windows has no overlapped form of). On Linux opening a file, and `file_stat`, `link_stat` and
+`file_size`'s look at a path, go to `io_uring` too: each directory on the way is opened by
+`openat2`, beneath a root with `RESOLVE_BENEATH`, as **os.file.root.1** has it. Each other
+function (closing, the other functions on paths, and opening elsewhere), and each where there
+is no asynchronous I/O (no `io_uring`; macOS and FreeBSD, whose
 `kqueue` has none worth having for files), is done on a thread of the run's blocking executor,
 as a `#[blocking]` call is (**ffi.blocking.1**). `MODDIL_FILE_IO=threads` in the environment has
-the blocking executor do each. The bytes the OS reads into or writes from are the runtime's own,
+the blocking executor do each. The ring, or the completion port, is one a process, whose own
+thread wakes the task that waits. The bytes the OS reads into or writes from are the runtime's own,
 copied to or from the program's buffer, so the OS never writes to memory the program may have
 freed. A file function is not a point where a cancelled task unwinds (**task.cancel.1**): a task
 cancelled while it waits for one unwinds at its next suspension point; a run a trap ends cancels

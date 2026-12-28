@@ -182,7 +182,9 @@ Scheduling is a core **effect**; runtimes are mods that provide handlers ([R2](r
 
 - **A reactor per worker:** each worker thread has its own io_uring ring or
   poller (epoll, kqueue, IOCP), so I/O does not contend on one shared reactor at many cores; a
-  task's operations complete on its worker's reactor, and one moved by stealing re-registers. I/O
+  task's operations complete on its worker's reactor, and one moved by stealing re-registers.
+  Files are the exception: one ring or completion port a process, with a thread of its own that
+  wakes the task, since a file's operation is tied to no worker and is not where cores contend. I/O
   is an effect, so there are no runtime-specific I/O types (as tokio's `TcpStream` is), no
   "cannot start a runtime from within a runtime", and no nested `block_on`.
 

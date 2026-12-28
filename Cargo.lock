@@ -1284,6 +1284,7 @@ dependencies = [
  "ctrlc",
  "getrandom 0.4.3",
  "io-uring",
+ "libc",
  "mio",
  "windows-sys 0.61.2",
 ]
