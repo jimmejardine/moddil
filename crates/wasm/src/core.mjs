@@ -1057,8 +1057,11 @@ function fsImports(ctx, opfs) {
       return 0;
     }),
     moddil_host_fs_read_link: fsOp(function* (at, p, n, out, cap) {
-      const target = yield D.readlink(yield* locate(at, text(p, n), false));
+      let target = yield D.readlink(yield* locate(at, text(p, n), false));
       if (at !== 0 && isAbsolute(target)) return FS.OUTSIDE;
+      // On Windows Node makes a link to a relative target with `\` for each `/`: a program
+      // reads the target it wrote, as it does natively.
+      if (globalThis.process?.platform === 'win32' && !isAbsolute(target)) target = target.replaceAll('\\', '/');
       return give(new TextEncoder().encode(target), out, cap);
     }),
   };

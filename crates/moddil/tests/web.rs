@@ -249,6 +249,8 @@ fn the_mandelbulb_flies_on_webgpu_in_a_browser() {
                 // WebGPU on the CPU, so the test needs no GPU.
                 "--enable-unsafe-webgpu",
                 "--use-webgpu-adapter=swiftshader",
+                // Chrome 159 gives no software adapter without being asked for it.
+                "--enable-unsafe-swiftshader",
                 // SwiftShader's WebGPU runs over Vulkan, which Linux's Chrome enables on request.
                 "--enable-features=Vulkan",
             ])
@@ -338,6 +340,8 @@ fn a_kernel_on_webgpu_has_64_bit_ints_and_traps() {
                 "--no-sandbox",
                 "--enable-unsafe-webgpu",
                 "--use-webgpu-adapter=swiftshader",
+                // Chrome 159 gives no software adapter without being asked for it.
+                "--enable-unsafe-swiftshader",
                 "--enable-features=Vulkan",
             ])
             .arg(format!("--user-data-dir={}", profile.display()))
