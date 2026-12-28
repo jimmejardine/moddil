@@ -57,7 +57,7 @@ pub use db::{
     Database, Db, Evaluated, Evaluator, FileId, Item, LengthRequest, Lengths, ModInfo, Owner,
     Program, ProgramFile, SourceFile, TagAnswer, TagRequest,
 };
-pub use diag::{CODES, Code, Diagnostic, Severity};
+pub use diag::{CODES, Code, Diagnostic, Severity, settle};
 pub use explain::{Explained, explain};
 pub use items::{
     AdtDef, Container, ContractFns, ContractPart, Control, Def, EXIT_CODES, EffectSig, Entry,
@@ -135,19 +135,20 @@ pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
             }
         }
     }
-    out.sort_by_key(|d| (d.file, d.range.start, d.range.end, d.code));
-    out.dedup();
+    settle(&mut out);
     out
 }
 
 /// The diagnostics `ds` of `item`'s body, as the program's files show them: as they are for the
 /// files' items, at the `derive` attribute for derived code, and not at all for the prelude.
+/// One in a method made from a derive function's template names the type the impl was made
+/// for (`comptime.template.2`), but for a refusal, which names what it refuses.
 pub fn in_file<'a>(
     items: &ItemTree,
     item: Item,
     ds: impl IntoIterator<Item = &'a Diagnostic>,
 ) -> Vec<Diagnostic> {
-    let (src, origin, adt) = match item.owner() {
+    let (src, origin, adt, made_for) = match item.owner() {
         Item::Closure(..) => unreachable!("an owner is a function or test"),
         Item::Fn(i) => {
             let sig = &items.fns[i as usize];
@@ -155,9 +156,10 @@ pub fn in_file<'a>(
                 Container::Impl(k) => items.impls[k as usize].self_ty.adt(),
                 _ => None,
             };
-            (sig.src, sig.origin, adt)
+            let made_for = sig.template.as_ref().map(|t| t.ty.to_string());
+            (sig.src, sig.origin, adt, made_for)
         }
-        Item::Test(t) => (Src::File(items.tests[t as usize].file), None, None),
+        Item::Test(t) => (Src::File(items.tests[t as usize].file), None, None, None),
     };
     // A derive already reported as wrong, or for a type that is, would only report noise.
     let reported = |at: Origin| {
@@ -172,7 +174,13 @@ pub fn in_file<'a>(
         })
     };
     match (src, origin) {
-        (Src::File(f), _) => ds.into_iter().map(|d| d.clone().in_file(f)).collect(),
+        (Src::File(f), _) => ds
+            .into_iter()
+            .map(|d| match &made_for {
+                Some(ty) if d.code != Code::E1013 => d.clone().in_file(f).made_for(ty),
+                _ => d.clone().in_file(f),
+            })
+            .collect(),
         (Src::Derived, Some(at)) if reported(at) => Vec::new(),
         (Src::Derived, Some(at)) => ds
             .into_iter()

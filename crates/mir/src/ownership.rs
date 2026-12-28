@@ -92,8 +92,7 @@ pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
                 }
             }
         }
-        out.sort_by_key(|d| (d.file, d.range.start, d.range.end, d.code));
-        out.dedup();
+        moddil_sema::settle(&mut out);
     }
     out
 }

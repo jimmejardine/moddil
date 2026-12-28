@@ -171,6 +171,12 @@ S<T>`), as the built-in derives do, so it applies only where every type argument
 trait. An enum is reflected by its variants (**comptime.template.variant.1**). In a template, `t.name`
 is the name of the type it is instantiated for, as its declaration writes it, as text.
 
+**comptime.template.2** An error in a template's impl is reported where the template has it,
+and says which type the impl was made for: `` in the impl made for `S` ``. The same error in the
+impls of several types is reported once, naming the first of them and how many others there are
+(`` in the impls made for `S` and 2 other types ``). A refusal (`f.error("why")`,
+**comptime.template.field.4**) names what it refuses itself, and is reported for each type.
+
 **comptime.template.inline.1** In a template, `inline for f in fields(t) { … }` is its block once
 for each of `S`'s fields, in the order they are declared, with `f` naming that field. It is a
 statement, and it may also be among a struct literal's fields: `t { inline for f in fields(t) {

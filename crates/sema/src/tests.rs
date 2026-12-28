@@ -1031,3 +1031,42 @@ fn a_trait_method_is_labelled_only_in_the_file_it_is_declared_in() {
         Vec::<u32>::new()
     );
 }
+
+/// An error in a derive function's template is reported once, and names the type its impl was
+/// made for, and how many others there are (`comptime.template.2`).
+#[test]
+fn an_error_in_a_template_names_the_type_it_was_made_for() {
+    let template = "#[derive_by(count)]\ntrait Count {\nfn count(&self) -> int;\n}\n\
+                    const fn count(t: type) -> Impl<Count> {\nimpl Count for t {\n\
+                    fn count(&self) -> int {\nlet mut n = 0;\n\
+                    inline for f in fields(t) {\nn += self.[f];\n}\nn\n}\n}\n}\n";
+    let labels = |types: &str| -> Vec<String> {
+        let text = format!("{template}{types}");
+        let db = Database::default();
+        let file = Program::single(&db, "test.moddil".to_string(), text.clone());
+        let ds = diagnostics(&db, file);
+        assert_eq!(ds.len(), 1, "{ds:?}");
+        assert_eq!(ds[0].code.as_str(), "E0201");
+        assert_eq!(moddil_syntax::line_col(&text, ds[0].range.start).0, 10);
+        ds[0].labels.iter().map(|(_, l)| l.clone()).collect()
+    };
+    assert_eq!(
+        labels("#[derive(Count)]\nstruct A {\nx: String,\n}\n"),
+        vec!["in the impl made for `A`"]
+    );
+    assert_eq!(
+        labels(
+            "#[derive(Count)]\nstruct A {\nx: String,\n}\n\
+             #[derive(Count)]\nstruct B {\nx: String,\n}\n"
+        ),
+        vec!["in the impls made for `A` and 1 other type"]
+    );
+    assert_eq!(
+        labels(
+            "#[derive(Count)]\nstruct A {\nx: String,\n}\n\
+             #[derive(Count)]\nstruct B {\nx: String,\n}\n\
+             #[derive(Count)]\nstruct C {\nx: String,\n}\n"
+        ),
+        vec!["in the impls made for `A` and 2 other types"]
+    );
+}

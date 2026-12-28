@@ -450,4 +450,72 @@ impl Diagnostic {
         self.labels.push((range, message.into()));
         self
     }
+
+    /// The same diagnostic, of the impl a derive function's template made for the type `ty`
+    /// (`comptime.template.2`): its last label names the type. [`settle`] makes one of those
+    /// that differ only in it.
+    #[must_use]
+    pub(crate) fn made_for(mut self, ty: &str) -> Self {
+        self.labels.push((self.range, format!("{MADE_FOR}`{ty}`")));
+        self
+    }
+
+    /// The type [`Diagnostic::made_for`] named, taken off: its label's text after
+    /// [`MADE_FOR`].
+    fn take_made_for(&mut self) -> Option<String> {
+        let (range, text) = self.labels.last()?;
+        let ty = text.strip_prefix(MADE_FOR)?.to_string();
+        if *range != self.range {
+            return None;
+        }
+        self.labels.pop();
+        Some(ty)
+    }
+}
+
+/// How the label naming the type a template's impl was made for starts.
+const MADE_FOR: &str = "in the impl made for ";
+
+/// Puts `ds` in order, by file and then by place, and leaves one of each that is written
+/// twice. An error in a derive function's template is found once in each impl made from it:
+/// those that differ only in the type the impl was made for become one, which names the first
+/// type and says how many others there are (`comptime.template.2`).
+pub fn settle(ds: &mut Vec<Diagnostic>) {
+    let key = |d: &Diagnostic| (d.file, d.range.start, d.range.end, d.code);
+    ds.sort_by_key(key);
+    // Each diagnostic kept, with the types its impls were made for.
+    let mut kept: Vec<(Diagnostic, Vec<String>)> = Vec::new();
+    for mut d in std::mem::take(ds) {
+        match d.take_made_for() {
+            Some(ty) => {
+                let same = kept
+                    .iter_mut()
+                    .rev()
+                    .take_while(|(k, _)| key(k) == key(&d))
+                    .find(|(k, tys)| !tys.is_empty() && *k == d);
+                match same {
+                    Some((_, tys)) if tys.contains(&ty) => {}
+                    Some((_, tys)) => tys.push(ty),
+                    None => kept.push((d, vec![ty])),
+                }
+            }
+            None if kept
+                .last()
+                .is_some_and(|(k, tys)| tys.is_empty() && *k == d) => {}
+            None => kept.push((d, Vec::new())),
+        }
+    }
+    ds.extend(kept.into_iter().map(|(mut d, tys)| {
+        let label = match tys.as_slice() {
+            [] => return d,
+            [one] => format!("{MADE_FOR}{one}"),
+            [first, _] => format!("in the impls made for {first} and 1 other type"),
+            [first, rest @ ..] => format!(
+                "in the impls made for {first} and {} other types",
+                rest.len()
+            ),
+        };
+        d.labels.push((d.range, label));
+        d
+    }));
 }

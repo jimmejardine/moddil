@@ -1,0 +1,37 @@
+// covers: comptime.template.2, comptime.template.1
+
+#[derive_by(count)]
+trait Count {
+    fn count(&self) -> int;
+}
+
+// An error in a template's impl is reported in the template, once for the types whose impls
+// have it, and it names the first of them.
+const fn count(t: type) -> Impl<Count> {
+    impl Count for t {
+        fn count(&self) -> int {
+            let mut n = 0;
+            inline for f in fields(t) {
+                n += self.[f];  //~ E0201
+            }
+            n
+        }
+    }
+}
+
+#[derive(Count)]
+struct Named {
+    name: String,
+}
+
+#[derive(Count)]
+struct Titled {
+    title: String,
+}
+
+// The impl of a type that has no such error is as it is written.
+#[derive(Count)]
+struct Sized {
+    width: int,
+    height: int,
+}
