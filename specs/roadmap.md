@@ -477,12 +477,21 @@ derive that makes a struct's fields flags and positions (a `bool` a switch, an `
 that may be left out, a default, an enum a subcommand), with `--help` from the doc comments and
 errors that name the argument.
 
-**P130. Checks a loop's condition proves** (`crates/mir`; M;
-[`performance.md`: Checks and their elision](performance.md#checks-and-their-elision)). The
-spec promises a loop over `0..xs.len()` no bounds check, and no pass removes one. On instance
-MIR, so every backend has it: an index below a length the loop's condition compares it with,
-a slice's range within one already checked, a division by a value a branch showed not zero.
-The compiled benchmarks' "loops over slices" and "a hash over bytes" measure it.
+**P130. Checks a condition proves, what is left** (`crates/mir`; M;
+[`performance.md`: Checks and their elision](performance.md#checks-and-their-elision)). A pass
+on instance MIR removes the checks a function's own conditions prove: an index or a part of a
+slice or an array under a comparison with its length, a divisor shown not zero, a counter's
+step. Left:
+- small bodies of the prelude put into their callers, which is what the rest waits on: an
+  index into a `Vec` (the check is in `Vec`'s `index`), `len` of a `Vec`, and the `to` a loop
+  over bytes calls ("a hash over bytes" kept its cost);
+- a slice's iterator: nothing tells `Iter::next` its position is not negative;
+- a refinement's range (`u8 where self <= 100`) as a fact, and the number types other than
+  `int`;
+- `moddil perf checks`, which lists the checks left in a function and why;
+- the pass's own time (about 3 ms of "sorting ints"' 20): the facts' graph kept between
+  queries, and the blocks visited in reverse postorder;
+- the suite run with `MODDIL_VERIFY_ELIDED` as a step of CI.
 
 **P131. Tests that cannot have changed are not run** (`crates/moddil`, `crates/sema`; L; after
 P119 and P104; [`testing.md`: Test impact and caching](testing.md#test-impact-and-caching),
