@@ -1,0 +1,428 @@
+// covers: task.together.1, task.all.1, task.map.1, task.race.1, task.first-ok.1, task.timeout.1
+
+#[derive(Debug, Clone, PartialEq)]
+struct Oops {
+    n: int,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Missing;
+
+// `x`, after `x` milliseconds; a negative one fails with its size, as late.
+fn after(x: int) -> int with suspend, fail(Oops) {
+    if x < 0 {
+        sleep(Duration::millis(-x));
+        fail(Oops { n: -x })
+    }
+    sleep(Duration::millis(x));
+    x
+}
+
+fn overflow(x: int) -> int {
+    x * 9223372036854775807
+}
+
+fn overflow_unseen(x: int) -> int {
+    x * 9223372036854775807  //~ trap
+}
+
+// How many tasks are inside at once, and the most there have been. The channel holds the one
+// pair, so a task that takes it has it alone.
+struct Gauge {
+    put: Sender<(int, int)>,
+    take: Receiver<(int, int)>,
+}
+
+impl Gauge {
+    fn new() -> Gauge {
+        let (put, take) = channel::<(int, int)>(1);
+        put.send((0, 0)) ?! "its receiver is held";
+        Gauge { put, take }
+    }
+
+    fn enter(&self) {
+        let (inside, most) = self.take.recv() ?! "the pair is put back";
+        let inside = inside + 1;
+        self.put.send((inside, if inside > most { inside } else { most })) ?! "its receiver is held";
+    }
+
+    fn leave(&self) {
+        let (inside, most) = self.take.recv() ?! "the pair is put back";
+        self.put.send((inside - 1, most)) ?! "its receiver is held";
+    }
+
+    // The most inside at once so far, and how many are inside now.
+    fn read(&self) -> (int, int) {
+        let (inside, most) = self.take.recv() ?! "the pair is put back";
+        self.put.send((inside, most)) ?! "its receiver is held";
+        (most, inside)
+    }
+}
+
+test "all gives every result, each of its own type" {
+    all(|| 1, || "two")  // => (1, "two")
+    ;
+    let r = try { all(|| after(2)?, || true)? };
+    r  // => Ok((2, true))
+    ;
+    all3(|| 1, || "two", || 3.0)  // => (1, "two", 3.0)
+}
+
+test "the first failure in all stops the rest" {
+    let mut cleaned = false;
+    let mut reached = false;
+    let r = try {
+        all(|| {
+            defer {
+                cleaned = true;
+            }
+            sleep(Duration::millis(9));
+            reached = true;
+            1
+        }, || after(-3)?)?
+    };
+    r  // => Err(Oops { n: 3 })
+    ;
+    cleaned  // => true
+    ;
+    reached  // => false
+    ;
+    let r = try { all3(|| after(-5)?, || after(-2)?, || after(7)?)? };
+    r  // => Err(Oops { n: 2 })
+}
+
+test "race gives the first result, the others cancelled and their cleanup done" {
+    let mut cleaned = 0;
+    let mut reached = false;
+    let r = race(|| {
+        defer {
+            sleep(Duration::millis(4));  // a cleanup that waits is waited for
+            cleaned += 1;
+        }
+        sleep(Duration::millis(9));
+        reached = true;
+        1
+    }, || {
+        sleep(Duration::millis(2));
+        2
+    });
+    r  // => 2
+    ;
+    cleaned  // => 1
+    ;
+    reached  // => false
+}
+
+test "race gives the first result, an error too" {
+    let r = try { race(|| after(5)?, || after(-1)?)? };
+    r  // => Err(Oops { n: 1 })
+    ;
+    let r = try { race(|| after(3)?, || after(-8)?)? };
+    r  // => Ok(3)
+}
+
+test "a slice's race" {
+    let waits = [7, 3, 5];
+    let mut cleaned = 0;
+    let gauge = Gauge::new();
+    let r = try {
+        waits.race(|w| {
+            gauge.enter();
+            defer {
+                gauge.leave();
+            }
+            after(*w)?
+        })?
+    };
+    r  // => Ok(3)
+    ;
+    gauge.read()  // => (3, 0)
+    ;
+    let v: Vec<int> = [6, -2, 4];
+    let r = try { v.race(|w| after(*w)?)? };
+    r  // => Err(Oops { n: 2 })
+    ;
+    let none: Vec<int> = [];
+    none.race(|w| *w);  //~ trap
+}
+
+test "first_ok gives the first success, whatever failed before it" {
+    let mut cleaned = false;
+    let r = try {
+        first_ok(|| after(-1)?, || {
+            defer {
+                cleaned = true;
+            }
+            after(4)?
+        })?
+    };
+    r  // => Ok(4)
+    ;
+    cleaned  // => true
+    ;
+    let mut cleaned = false;
+    let r = try {
+        first_ok(|| {
+            defer {
+                cleaned = true;
+            }
+            after(9)?
+        }, || after(2)?)?
+    };
+    r  // => Ok(2)
+    ;
+    cleaned  // => true
+    ;
+    first_ok(|| 1, || 1) ?! "neither can fail"  // => 1
+}
+
+fn lookup(x: int) -> int with suspend, fail(Missing) {
+    sleep(Duration::millis(x));
+    fail(Missing)
+}
+
+test "first_ok fails with every error, in the tasks' order, when all fail" {
+    let r = try { first_ok(|| after(-5)?, || after(-2)?)? };
+    r  // => Err(AllFailed { errors: [Oops { n: 5 }, Oops { n: 2 }] })
+    ;
+    let waits = [-3, -1, -2];
+    let r = try { waits.first_ok(|w| after(*w)?)? };
+    r  // => Err(AllFailed { errors: [Oops { n: 3 }, Oops { n: 1 }, Oops { n: 2 }] })
+    ;
+    let none: Vec<int> = [];
+    let r = try { none.first_ok(|w| after(*w)?)? };
+    r  // => Err(AllFailed { errors: [] })
+}
+
+test "first_ok keeps errors of different types" {
+    let r = try { first_ok(|| after(-5)?, || lookup(2)?)? };
+    let shown = match r {
+        Ok(v)  => fmt"{v}",
+        Err(e) => fmt"{e.errors.len()}",
+    };
+    shown  // => "2"
+}
+
+test "a slice's first_ok" {
+    let waits = [-1, 6, 3, -2];
+    let gauge = Gauge::new();
+    let r = try {
+        waits.first_ok(|w| {
+            gauge.enter();
+            defer {
+                gauge.leave();
+            }
+            after(*w)?
+        })?
+    };
+    r  // => Ok(3)
+    ;
+    gauge.read()  // => (4, 0)
+}
+
+test "parallel_map gives each item's result, in the items' order" {
+    let waits = [4, 1, 3, 2];
+    let r = try { waits.parallel_map(|w| after(*w)? * 10)? };
+    r  // => Ok([40, 10, 30, 20])
+    ;
+    let v: Vec<int> = [1, 2, 3];
+    v.parallel_map(|x| *x + 1)  // => [2, 3, 4]
+    ;
+    v.as_slice().parallel_map(|x| *x + 1, limit: 2)  // => [2, 3, 4]
+    ;
+    let none: Vec<int> = [];
+    none.parallel_map(|x| *x)  // => []
+}
+
+test "parallel_map's first failure stops the rest" {
+    let waits = [9, -2, 8, -5];
+    let mut cleaned = 0;
+    let gauge = Gauge::new();
+    let r = try {
+        waits.parallel_map(|w| {
+            gauge.enter();
+            defer {
+                gauge.leave();
+            }
+            after(*w)?
+        })?
+    };
+    r  // => Err(Oops { n: 2 })
+    ;
+    // All four were running, and every one has left.
+    gauge.read()  // => (4, 0)
+    ;
+    // One at a time, the calls after the failure are not made: the time is not used up.
+    let r = try { timeout(Duration::millis(3), || [-1, 9, 9].parallel_map(|w| after(*w)?, limit: 1)?)? };
+    let shown = match r {
+        Ok(v)  => "all".to_string(),
+        Err(e) => fmt"{e:?}",
+    };
+    shown  // => "Oops { n: 1 }"
+}
+
+// Six calls of one millisecond each, `limit` at once: the most inside at once, and whether they
+// were done within `within` milliseconds.
+fn bounded(limit: int, within: int) -> (int, bool) {
+    let items = [1, 1, 1, 1, 1, 1];
+    let gauge = Gauge::new();
+    let r = try {
+        timeout(Duration::millis(within), || items.parallel_map(|w| {
+            gauge.enter();
+            sleep(Duration::millis(*w));
+            gauge.leave();
+            *w
+        }, limit: limit))?
+    };
+    (gauge.read().0, r.is_ok())
+}
+
+test "a limit bounds how many calls run at once" {
+    bounded(2, 4)  // => (2, true)
+    ;
+    bounded(2, 2)  // => (2, false)
+    ;
+    bounded(1, 7)  // => (1, true)
+    ;
+    bounded(4, 3)  // => (4, true)
+    ;
+    bounded(0, 2)  // => (6, true)
+    ;
+    bounded(9, 2)  // => (6, true)
+}
+
+test "a limit below zero is refused" {
+    let items = [1, 2];
+    items.parallel_map(|x| *x, limit: -1);  //~ trap
+}
+
+test "timeout gives the body's result in time, its error too" {
+    let r = try { timeout(Duration::millis(5), || after(3)?)? };
+    r  // => Ok(3)
+    ;
+    let r = try { timeout(Duration::millis(5), || after(-3)?)? };
+    let shown = match r {
+        Ok(v)  => fmt"{v}",
+        Err(e) => fmt"{e:?}",
+    };
+    shown  // => "Oops { n: 3 }"
+    ;
+    let r = try { timeout(Duration::seconds(1), || 7)? };
+    r  // => Ok(7)
+}
+
+test "timeout cancels a body that takes too long, and waits for its cleanup" {
+    let mut cleaned = 0;
+    let mut reached = false;
+    let r = try {
+        timeout(Duration::millis(5), || {
+            defer {
+                sleep(Duration::millis(20));
+                cleaned += 1;
+            }
+            sleep(Duration::millis(9));
+            reached = true;
+            1
+        })?
+    };
+    r  // => Err(TimedOut)
+    ;
+    cleaned  // => 1
+    ;
+    reached  // => false
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Refused {
+    why: String,
+}
+
+fn greeting(name: &String, wait: int) -> String with suspend, fail(Refused) {
+    sleep(Duration::millis(wait));
+    if name.len() == 0 { fail(Refused { why: fmt"no name after {wait} ms" }) }
+    fmt"hello, {name}"
+}
+
+test "results and errors that own what they hold" {
+    let names: Vec<String> = ["ada".to_string(), "".to_string(), "grace".to_string()];
+    let shared = fmt"{names.len()} names".to_rc();
+    names.parallel_map(|n| fmt"{n.len()} of {*shared}")  // => ["3 of 3 names", "0 of 3 names", "5 of 3 names"]
+    ;
+    all(|| fmt"{names[0]}!", || shared.share()).0  // => "ada!"
+    ;
+    Rc::strong_count(&shared)  // => 1
+    ;
+    let r = try { race(|| greeting(&names[0], 3)?, || greeting(&names[2], 1)?)? };
+    r  // => Ok("hello, grace")
+    ;
+    let r = try { names.race(|n| greeting(n, 6 - n.len())?)? };
+    r  // => Ok("hello, grace")
+    ;
+    let r = try { names.first_ok(|n| greeting(n, n.len())?)? };
+    r  // => Ok("hello, ada")
+    ;
+    let r = try { first_ok(|| greeting(&names[1], 2)?, || greeting(&names[1], 1)?)? };
+    r  // => Err(AllFailed { errors: [Refused { why: "no name after 2 ms" }, Refused { why: "no name after 1 ms" }] })
+    ;
+    let r = try { timeout(Duration::millis(2), || greeting(&names[0], 5)?)? };
+    r.is_err()  // => true
+}
+
+test "they nest" {
+    let waits = [3, 1, 2];
+    // The race's loser is a `parallel_map`, cancelled with its calls.
+    let mut cleaned = 0;
+    let gauge = Gauge::new();
+    let r = race(|| {
+        let v = waits.parallel_map(|w| {
+            gauge.enter();
+            defer {
+                gauge.leave();
+            }
+            sleep(Duration::millis(*w * 10));
+            *w
+        });
+        v.len()
+    }, || {
+        sleep(Duration::millis(15));
+        -1
+    });
+    r  // => -1
+    ;
+    gauge.read()  // => (3, 0)
+    ;
+    // A time limit for each item, and the first to succeed within its own.
+    let r = try { waits.first_ok(|w| timeout(Duration::millis(2), || after(*w)?)?)? };
+    r  // => Ok(1)
+    ;
+    let r = try { timeout(Duration::millis(2), || all(|| after(1)?, || waits.parallel_map(|w| after(*w)?)?)?)? };
+    r.is_err()  // => true
+    ;
+    let r = try { timeout(Duration::millis(4), || all(|| after(1)?, || waits.parallel_map(|w| after(*w)?)?)?)? };
+    r.is_ok()  // => true
+}
+
+test "a trap in a task ends an isolated scope around the call, its other tasks cancelled" {
+    let mut cleaned = false;
+    let r = try {
+        scope(|s| all(|| {
+            defer {
+                cleaned = true;
+            }
+            sleep(Duration::millis(5));
+            1
+        }, || overflow(2)), isolate: true)?
+    };
+    let shown = match r {
+        Ok(v)  => "none".to_string(),
+        Err(t) => t.class,
+    };
+    shown  // => "overflow"
+    ;
+    cleaned  // => true
+}
+
+test "a trap in a task ends the program, as any trap" {
+    let items = [1, 2];
+    items.parallel_map(|x| overflow_unseen(*x + 1));
+}

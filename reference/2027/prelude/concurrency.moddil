@@ -284,3 +284,240 @@ fn __timer(nanos: int) -> Receiver<()>;
 fn sleep(d: Duration) with suspend {
     timer(d).recv();
 }
+
+// Tasks run together (`task.all.1` to `task.timeout.1`): the shapes a program would write over
+// `scope`, `select` and timers each time. Each opens a scope of its own, so nothing it starts
+// outlives its call, and a task it cancels has unwound, its cleanup done, before the call gives
+// its result. The closures' errors are the call's.
+
+// What `timeout` fails with when its time has passed.
+#[derive(Debug, Clone, PartialEq)]
+struct TimedOut;
+
+// What `first_ok` fails with when no task succeeds: each one's error, in the order the tasks
+// were given (a slice's items' order).
+#[derive(Debug, Clone, PartialEq)]
+struct AllFailed<E> {
+    errors: Vec<E>,
+}
+
+// Runs `a` and `b` as two tasks and gives both results (`task.all.1`). The first to fail cancels
+// the other, and its error is the call's.
+fn all<A: FnOnce() -> T, B: FnOnce() -> U, T, U>(a: A, b: B) -> (T, U) with spawn, suspend, fail(A::Fails | B::Fails) {
+    let mut first: Option<T> = None;
+    let mut second: Option<U> = None;
+    scope(|s| {
+        s.spawn(|| {
+            first = Some(a()?);
+        })?;
+        s.spawn(|| {
+            second = Some(b()?);
+        })?;
+    })?;
+    (first ?! "the scope ended, so its task has", second ?! "the scope ended, so its task has")
+}
+
+// As `all`, for three tasks.
+fn all3<A: FnOnce() -> T, B: FnOnce() -> U, C: FnOnce() -> V, T, U, V>(a: A, b: B, c: C) -> (T, U, V) with spawn, suspend, fail(A::Fails | B::Fails | C::Fails) {
+    let mut first: Option<T> = None;
+    let mut second: Option<U> = None;
+    let mut third: Option<V> = None;
+    scope(|s| {
+        s.spawn(|| {
+            first = Some(a()?);
+        })?;
+        s.spawn(|| {
+            second = Some(b()?);
+        })?;
+        s.spawn(|| {
+            third = Some(c()?);
+        })?;
+    })?;
+    (first ?! "the scope ended, so its task has", second ?! "the scope ended, so its task has", third ?! "the scope ended, so its task has")
+}
+
+// Runs `a` and `b` as two tasks and gives the result of the first to end, its value or its
+// error (`task.race.1`). The other is cancelled.
+fn race<A: FnOnce() -> T, B: FnOnce() -> T, T>(a: A, b: B) -> T with spawn, suspend, fail(A::Fails | B::Fails) {
+    scope(|s| {
+        s.spawn(|| escape a()?)?;
+        s.spawn(|| escape b()?)?;
+    })?;
+    unreachable("a task of a race gave its value or failed")
+}
+
+// Runs `a` and `b` as two tasks and gives the value of the first to succeed, cancelling the
+// other (`task.first-ok.1`). One that fails leaves the other running; if both fail, the call
+// fails with their errors.
+fn first_ok<A: FnOnce() -> T with EA, B: FnOnce() -> T with EB, T, EA, EB>(a: A, b: B) -> T with spawn, suspend, fail(AllFailed<EA | EB>) {
+    let mut first: Option<EA | EB> = None;
+    let mut second: Option<EA | EB> = None;
+    scope(|s| {
+        s.spawn(|| match try { __widened::<A, T, EB>(a)? } {
+            Ok(v)  => escape v,
+            Err(e) => first = Some(e),
+        });
+        s.spawn(|| match try { __widened::<B, T, EA>(b)? } {
+            Ok(v)  => escape v,
+            Err(e) => second = Some(e),
+        });
+    });
+    fail(AllFailed { errors: [first ?! "the task did not succeed", second ?! "the task did not succeed"] })
+}
+
+// `f()`, its errors among those of a wider set: `F`'s own and `W`.
+fn __widened<F: FnOnce() -> T, T, W>(f: F) -> T with fail(F::Fails | W) {
+    f()?
+}
+
+// Runs `body` as a task for no longer than `limit` (`task.timeout.1`): its result, if it ends in
+// time; otherwise it is cancelled, and the call fails with `TimedOut`.
+fn timeout<F: FnOnce() -> T, T>(limit: Duration, body: F) -> T with spawn, suspend, fail(TimedOut | F::Fails) {
+    scope(|s| {
+        let t = s.spawn(body)?;
+        select {
+            r = t.join()? => r,
+            _ = timer(limit).recv() => fail(TimedOut),
+        }
+    })?
+}
+
+impl<T> [T] {
+    // `f` of each item, each call in a task, in the items' order (`task.map.1`). The first call
+    // to fail cancels the rest, and its error is the call's. No more than `limit` of the calls
+    // run at once; with 0, as many as there are items.
+    fn parallel_map<U, E>(&self, f: impl Fn(&T) -> U with E, limit: int = 0) -> Vec<U> with spawn, suspend, E
+        requires limit >= 0
+    {
+        let n = self.len();
+        let next = __indices(n);
+        let (done, results) = channel::<(int, U)>(n);
+        scope(|s| {
+            let mut started = 0;
+            while started < n && (limit == 0 || started < limit) {
+                s.spawn(|| {
+                    while let Some(i) = next.recv() {
+                        done.send((i, f(&self[i])?)) ?! "its receiver is held";
+                    }
+                })?;
+                started += 1;
+            }
+        })?;
+        drop(done);
+        __in_order(n, results)
+    }
+
+    // `f` of each item, each call in a task: the result of the first to end, its value or its
+    // error (`task.race.1`). The others are cancelled.
+    fn race<U, E>(&self, f: impl Fn(&T) -> U with E) -> U with spawn, suspend, E
+        requires self.len() > 0
+    {
+        let n = self.len();
+        let next = __indices(n);
+        scope(|s| {
+            let mut started = 0;
+            while started < n {
+                s.spawn(|| {
+                    let i = next.recv() ?! "an index for each task";
+                    escape f(&self[i])?
+                })?;
+                started += 1;
+            }
+        })?;
+        unreachable("a task of a race gave its value or failed")
+    }
+
+    // `f` of each item, each call in a task: the value of the first to succeed, the others
+    // cancelled (`task.first-ok.1`). If every call fails, or there are no items, the call
+    // fails with their errors.
+    fn first_ok<U, E>(&self, f: impl Fn(&T) -> U with E) -> U with spawn, suspend, fail(AllFailed<E>) {
+        let n = self.len();
+        let next = __indices(n);
+        let (failed, failures) = channel::<(int, E)>(n);
+        scope(|s| {
+            let mut started = 0;
+            while started < n {
+                s.spawn(|| {
+                    let i = next.recv() ?! "an index for each task";
+                    match try { f(&self[i])? } {
+                        Ok(v)  => escape v,
+                        Err(e) => failed.send((i, e)) ?! "its receiver is held",
+                    }
+                });
+                started += 1;
+            }
+        });
+        drop(failed);
+        fail(AllFailed { errors: __in_order(n, failures) })
+    }
+}
+
+// An array's and a `Vec`'s tasks over their items: their slice's.
+impl<T, const N: int> [T; N] {
+    fn parallel_map<U, E>(&self, f: impl Fn(&T) -> U with E, limit: int = 0) -> Vec<U> with spawn, suspend, E
+        requires limit >= 0
+    {
+        let all: &[T] = &self[..];
+        all.parallel_map(f, limit: limit)?
+    }
+
+    fn race<U, E>(&self, f: impl Fn(&T) -> U with E) -> U with spawn, suspend, E
+        requires N > 0
+    {
+        let all: &[T] = &self[..];
+        all.race(f)?
+    }
+
+    fn first_ok<U, E>(&self, f: impl Fn(&T) -> U with E) -> U with spawn, suspend, fail(AllFailed<E>) {
+        let all: &[T] = &self[..];
+        all.first_ok(f)?
+    }
+}
+
+impl<T> Vec<T> {
+    fn parallel_map<U, E>(&self, f: impl Fn(&T) -> U with E, limit: int = 0) -> Vec<U> with spawn, suspend, E
+        requires limit >= 0
+    {
+        self.as_slice().parallel_map(f, limit: limit)?
+    }
+
+    fn race<U, E>(&self, f: impl Fn(&T) -> U with E) -> U with spawn, suspend, E
+        requires self.len() > 0
+    {
+        self.as_slice().race(f)?
+    }
+
+    fn first_ok<U, E>(&self, f: impl Fn(&T) -> U with E) -> U with spawn, suspend, fail(AllFailed<E>) {
+        self.as_slice().first_ok(f)?
+    }
+}
+
+// The indices `0..n`, queued for the tasks that share out a slice's items: each takes the next,
+// and finds `None` once they are all taken.
+fn __indices(n: int) -> Receiver<int> with suspend {
+    let (tx, rx) = channel::<int>(n);
+    let mut i = 0;
+    while i < n {
+        tx.send(i) ?! "its receiver is held";
+        i += 1;
+    }
+    rx
+}
+
+// The `n` values `rx` holds, each sent with its index, in the order of their indices.
+fn __in_order<V>(n: int, rx: Receiver<(int, V)>) -> Vec<V> with suspend {
+    let mut slots: Vec<Option<V>> = [];
+    let mut i = 0;
+    while i < n {
+        slots.push(None);
+        i += 1;
+    }
+    while let Some((i, v)) = rx.recv() {
+        slots[i] = Some(v);
+    }
+    let mut out: Vec<V> = [];
+    for slot in slots {
+        out.push(slot ?! "a value for each index");
+    }
+    out
+}

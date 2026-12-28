@@ -124,6 +124,54 @@ impl's channel has a value or has no senders left; if it is chosen, the method i
 other, and receives what is there. (Should another task receive from the same channel first, the
 call waits for the next value, as the method would.)
 
+**task.together.1** The prelude's `all`, `race`, `first_ok`, `timeout` and `parallel_map` run
+closures as tasks, in the shapes a program would otherwise write over `scope`, `select` and timers
+each time. Each opens a scope of its own and gives no `Task`: its call ends once every task it
+started has, so a task it cancels (**task.cancel.1**) has unwound, its `defer`s, `errdefer`s and
+drops done, before the call gives its result or fails. A closure borrows as a task's does
+(**task.borrow.1**), its errors pass on as each rule says, and its effects are met where it is
+written ([Closures](expressions/closures.md)). Each needs `spawn` and `suspend`. A trap in one of
+the tasks is a trap of the scope around the call (**task.isolate.1**, **task.isolate.2**).
+
+```rust
+let (user, orders) = all(|| users.get(id)?, || orders.of(id)?)?;         // both, or the first error
+let page = race(|| primary.fetch(url)?, || mirror.fetch(url)?)?;         // the first to end
+let page = mirrors.first_ok(|m| m.fetch(url)?)?;                         // the first to succeed
+let page = timeout(Duration::seconds(5), || primary.fetch(url)?)?;       // or `TimedOut`
+let pages = urls.parallel_map(|u| primary.fetch(u)?, limit: 8)?;         // each, eight at a time
+```
+
+**task.all.1** `all(a, b)` runs closures `a` and `b` as two tasks and gives both results, as the
+tuple `(a's, b's)`: the results may be of different types. The first of them to fail cancels the
+other, and the call fails with its error. `all3(a, b, c)` is the same for three; more nest
+(`all(a, || all(b, c))`).
+
+**task.map.1** `items.parallel_map(f)`, for a slice, an array or a `Vec`, calls `f` with a borrow
+of each item, each call in a task, and gives the results as a `Vec` in the items' order. The first
+call to fail cancels the others, and those not yet started are not made; the call fails with its
+error. `limit: n` lets no more than `n` of the calls run at once (the next starts when one
+ends); without it, or with 0, all of them do. A negative `limit` breaks the method's `requires`
+([Contracts](contracts.md)). `f` is an `Fn`, so the calls share what it captures, read-only.
+
+**task.race.1** `race(a, b)` runs `a` and `b`, which give the same type, as two tasks, and has
+the result of the first to end: its value, or its error, which the call fails with. The other is
+cancelled. `items.race(f)` is the same over the calls of `f`, one for each item of a slice, an
+array or a `Vec`, which must have one at least (a `requires`).
+
+**task.first-ok.1** `first_ok(a, b)` runs `a` and `b` as two tasks and gives the value of the
+first to succeed, cancelling the other. A task that fails leaves the other running, and its error
+is kept: if both fail, the call fails with the prelude's `AllFailed<E> { errors }`, which holds
+each task's error in the order the closures were given, `E` being the closures' errors together.
+These are the call's only errors: a closure's own do not pass on. `items.first_ok(f)` is the same
+over the calls of `f`, one for each item, the errors in the items' order; with no items it fails
+with none.
+
+**task.timeout.1** `timeout(d, body)` runs `body` as a task and gives its result, or fails with
+its error, if it ends before `d` has passed (**task.timer.1**); otherwise it cancels the task and
+fails with the prelude's `TimedOut`, once the task has unwound. A body that ends just as `d`
+passes may be either. Time being virtual under the deterministic runtime, a test of a time limit
+is exact and takes no time.
+
 **task.stop.1** `s.stop()` asks scope `s` to stop. `stop_requested()`, which needs `suspend`,
 waits until a stop reaches the running task: it is in `s` or in a scope inside it, and every scope
 the tasks of its own scope have opened has ended, so the innermost scopes stop first. A stop

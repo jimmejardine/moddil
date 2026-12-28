@@ -128,6 +128,7 @@ is unavailable in freestanding builds and on GPUs.
 | Pattern | Shape |
 |---|---|
 | Fork/join data parallelism | Split borrows; children in a scope ([Tasks and borrowing](#tasks-and-borrowing)); see [Data parallelism: `parallel_map`](#data-parallelism-parallel_map) for `parallel_map` |
+| Several calls at once: all, the first, the first to succeed, within a time | `all`, `race`, `first_ok`, `timeout` ([Tasks run together](#tasks-run-together)) |
 | Read-mostly shared config | `AtomicRc<Config>`; readers take a snapshot `Rc`, writers swap |
 | Pipelines (e.g. NIC → decode → strategy) | Owned values / owning views moved through SPSC queues; zero copy ([`memory.md`: Zero-copy I/O](memory.md#zero-copy-io)) |
 | Fan-out of immutable data | rc slices |
@@ -135,9 +136,36 @@ is unavailable in freestanding builds and on GPUs.
 | Thread-per-core / sharded state | Each shard owns its data; cross-shard work is messages; `pinned` executors ([Tasks, threads and executors](runtime.md#tasks-threads-and-executors)) |
 | GPU offload | A kernel launch is a child task borrowing its buffers; the scope end is the fence ([`accelerators.md`: Launches are structured tasks](accelerators.md#launches-are-structured-tasks)) |
 
+### Tasks run together
+
+`scope`, `select` and timers are the parts; the prelude has the shapes written over them each
+time ([`reference/2027/concurrency.md`](../reference/2027/concurrency.md), `task.together.1`):
+
+```rust
+let (user, orders) = all(|| users.get(id)?, || orders.of(id)?)?;     // both; the first error stops the other
+let page = race(|| primary.fetch(url)?, || mirror.fetch(url)?)?;     // the first to end, value or error
+let page = mirrors.first_ok(|m| m.fetch(url)?)?;                     // the first to succeed, or every error
+let page = timeout(Duration::seconds(5), || primary.fetch(url)?)?;   // or `TimedOut`
+let pages = urls.parallel_map(|u| primary.fetch(u)?, limit: 8)?;     // each, eight at a time
+```
+
+- **Structured.** Each opens a scope of its own and hands out no task: when the call returns,
+  every task it started has ended, and a task it cancelled has run its cleanup. A loser of a
+  `race` holding a connection has given it back before the winner's value is used.
+- **The closures' errors and effects are the call's**, as a `scope`'s tasks' are: `all`, `race`
+  and `parallel_map` fail with what their closures fail with, `timeout` with that or `TimedOut`,
+  and `first_ok`, which keeps the failures, only with `AllFailed`, holding them all.
+- **`race` and `first_ok` come in two forms**, for two closures of different types, and as a
+  method of a slice for one closure over many items, as `parallel_map` is.
+- **A limit is a count of tasks**, not a semaphore to hold: `limit: n` starts `n` tasks, which
+  share out the items.
+
 ### Data parallelism: `parallel_map`
 
-A worked example. It needs no new language features: structured scopes ([Tasks and borrowing](#tasks-and-borrowing)), shared borrows
+A worked example, in the prelude in its first form (a task for each item, or `limit` tasks
+sharing the items out; the splitting, work stealing and uninitialised output of the sketch below
+are still to come, as are `parallel_map_all`, `parallel_for_each_mut` and `parallel_reduce`). It
+needs no new language features: structured scopes ([Tasks and borrowing](#tasks-and-borrowing)), shared borrows
 ([`memory.md`: Borrowing](memory.md#borrowing)), closure parameter modes
 ([`closures.md`: Closure parameters: `Fn`, `FnMut`, `FnOnce`](closures.md#closure-parameters-fn-fnmut-fnonce)) and effect polymorphism
 ([`error-handling.md`: Results and effects](error-handling.md#results-and-effects)) are enough.
@@ -152,10 +180,12 @@ Same shape as `map`; output order matches input order; the lambda's effects flow
 **Signature**
 
 ```rust
-fn parallel_map<T, U, E>(items: &[T], f: impl Fn(&T) -> U with E) -> Vec<U> with spawn, E
+impl<T> [T] {
+    fn parallel_map<U, E>(&self, f: impl Fn(&T) -> U with E, limit: int = 0) -> Vec<U> with spawn, suspend, E
+}
 ```
 
-- `items: &[T]` is a read-only borrow, so the collection is **frozen for the whole call**. That
+- `&self`, the items, is a read-only borrow, so the collection is **frozen for the whole call**. That
   the collection is read-only is enforced by the compiler, not presumed.
 - `f: impl Fn…` means the closure may be called concurrently, so its captures are read-only.
 - Elements arrive as `&T` borrows; to own part of an element, the lambda copies it or takes an rc.
@@ -178,7 +208,8 @@ fn parallel_map<T, U, E>(items: &[T], f: impl Fn(&T) -> U with E) -> Vec<U> with
   fail before stopping are attached to it as suppressed ([`error-handling.md`: Tasks and concurrency](error-handling.md#tasks-and-concurrency), D15).
 - `parallel_map_all` returns `Vec<Result<U, E>>` instead: each item's failure is captured as a value,
   so nothing is cancelled and every item runs to completion, even when some fail.
-- `limit:` caps concurrency for I/O-bound work; CPU-bound work defaults to the runtime's worker count.
+- `limit:` caps concurrency for I/O-bound work. Without it every item has a task, and the tasks
+  run on the executor's workers, so CPU-bound work is bounded by the runtime's worker count.
 
 **What the compiler rejects**
 
