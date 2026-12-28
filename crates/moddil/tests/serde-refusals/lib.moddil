@@ -1,0 +1,48 @@
+use serde::{Deserialize, Serialize};
+
+fn standard_port() -> int {
+    8080
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelcase")]
+struct Styled {
+    a: int,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind")]
+struct Tagged {
+    a: int,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind")]
+enum Positional {
+    One(int),
+}
+
+#[derive(Serialize)]
+enum Untagged {
+    One { a: int },
+}
+
+#[derive(Serialize)]
+struct Fields {
+    #[serde(omit_none)]
+    a: int,
+    #[serde(rename = 3)]
+    b: int,
+    #[serde(default = nowhere)]
+    c: int,
+    #[serde(nonsense)]
+    d: int,
+    #[serde(skip = true)]
+    e: int,
+}
+
+#[derive(Deserialize)]
+struct Missigned {
+    #[serde(default = standard_port)]
+    host: String,
+}

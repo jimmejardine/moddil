@@ -147,6 +147,19 @@ pub struct Decoder {
 impl Decoder {
     /// The member `name` of the object, decoded as a `T`.
     pub fn field<T: Deserialize>(&self, name: &str) -> T with fail(DecodeError) {
+        T::deserialize(self.member(name)?)?
+    }
+
+    /// Refuses a value that is not an object.
+    pub fn object(&self) with fail(DecodeError) {
+        match &self.value {
+            Json::Object(_) => {}
+            _               => fail(DecodeError::new(String::from_str("expected an object"))),
+        }
+    }
+
+    /// The member `name` of the object, to be decoded: what a field's `deserialize_with` reads.
+    pub fn member(&self, name: &str) -> Decoder with fail(DecodeError) {
         let Json::Object(members) = &self.value else {
             fail(DecodeError::new(fmt"expected an object with `{name}`"));
         };
@@ -154,17 +167,11 @@ impl Decoder {
         while i < members.len() {
             let here: &str = &members[i].name;
             if here == name {
-                return T::deserialize(Decoder { value: members[i].value.clone() })?;
+                return Decoder { value: members[i].value.clone() };
             }
             i += 1;
         }
-        fail(DecodeError::new(fmt"no field `{name}`"))
-    }
-
-    /// The member `name` of the object, decoded as a `T`, or `T`'s default if the object has
-    /// none.
-    pub fn field_or_default<T: Deserialize + Default>(&self, name: &str) -> T with fail(DecodeError) {
-        if self.has(name) { self.field(name)? } else { Default::default() }
+        fail(DecodeError::missing(name))
     }
 
     /// The elements of the list, each decoded as a `T`.

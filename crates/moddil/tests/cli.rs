@@ -1319,6 +1319,53 @@ fn contracts_are_recorded_and_checked() {
     assert!(moddil(&["check"], &dir).status.success());
 }
 
+/// What `serde`'s derives refuse (`comptime.derive.reads.1`): a `#[serde(…)]` with a key it does
+/// not have, a value that is not of the key's type or a path that names no function, each where
+/// it is written, and an attribute that cannot apply to what it is on, by the template.
+#[test]
+fn serde_refuses_attributes_it_cannot_apply() {
+    let dir = fresh_dir(Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-serde-refusals"));
+    std::fs::create_dir_all(dir.join("src")).expect("a directory");
+    let mods = repo().join("mods");
+    let mods = mods.display().to_string().replace('\\', "/");
+    std::fs::write(
+        dir.join("moddil.toml"),
+        format!(
+            "[mod]\nname = \"refusals\"\nedition = \"2027\"\n\n[dependencies]\n\
+             serde = {{ path = \"{mods}/serde\" }}\n"
+        ),
+    )
+    .expect("written");
+    std::fs::write(
+        dir.join("src/lib.moddil"),
+        include_str!("serde-refusals/lib.moddil"),
+    )
+    .expect("written");
+    let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+        .arg("check")
+        .arg(&dir)
+        .output()
+        .expect("moddil runs");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+    for said in [
+        "[E1013] Error: the value of `rename` is a string, and this is an integer",
+        "[E1013] Error: the value of `default` is the path of a function: `nowhere` names none",
+        "[E1013] Error: `#[serde(…)]` has no key `nonsense`",
+        "[E1013] Error: the value of `skip` is nothing: the key is written alone",
+        "[E1013] Error: `Styled`: `rename_all` is `camelCase`",
+        "[E1013] Error: `Tagged`: `#[serde(tag = \"…\")]` is for an enum",
+        "[E1013] Error: the variant `One` of `Positional`: a variant of an enum with a `tag`",
+        "[E1013] Error: the variant `One` of `Untagged`: a variant with fields is written under",
+        "[E1013] Error: the field `a` of `Fields`: `#[serde(omit_none)]` is for an `Option`",
+        // A `default` function that does not give the field's type.
+        "[E0201] Error: expected `String`, found `int`",
+    ] {
+        assert!(stderr.contains(said), "no {said:?} in:\n{stderr}");
+    }
+    assert!(stderr.contains("moddil: 10 errors"), "{stderr}");
+}
+
 /// `moddil run --topology` (`dist.topology.1`): a component and the rest of the program, in one
 /// process and in two, the second calling the first over HTTP. The program is `tests/split`.
 #[test]

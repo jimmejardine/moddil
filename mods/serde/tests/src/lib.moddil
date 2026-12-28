@@ -417,3 +417,111 @@ test "`skip` neither writes a field nor reads it" {
     let back: Note = json::decode(r#"{"id":3,"body":"b","cached":9,"scratch":"no list"}"#)?;
     assert(back.cached == 0 && back.scratch.is_empty());
 }
+
+fn standard_port() -> int {
+    8080
+}
+
+fn no_tags<T>() -> Vec<T> {
+    Vec::new()
+}
+
+/// What a member the object lacks is, by a function (`comptime.derive.reads.3`).
+#[derive(Serialize, Deserialize, PartialEq, Debug)]
+struct Server {
+    host: String,
+    #[serde(default = standard_port)]
+    port: int,
+    #[serde(default = no_tags, omit_empty)]
+    tags: Vec<String>,
+    #[serde(skip, default = standard_port)]
+    probe: int,
+    #[serde(default = defaults::region, rename = "in")]
+    region: String,
+}
+
+test "a member an object lacks is what its field's `default` function gives" {
+    let s: Server = json::decode(r#"{"host": "a"}"#)?;
+    assert(s.port == 8080 && s.tags.is_empty() && s.probe == 8080);
+    let region: &str = &s.region;
+    assert(region == "eu");
+    // One it has is read, and a skipped one is not.
+    let s: Server = json::decode(r#"{"host": "a", "port": 1, "tags": ["x"], "probe": 2, "in": "us"}"#)?;
+    assert(s.port == 1 && s.tags.len() == 1 && s.probe == 8080);
+    let region: &str = &s.region;
+    assert(region == "us");
+    let r = try {
+        let s: Server = json::decode(r#"{"host": "a", "port": "eighty"}"#)?;
+        s
+    };
+    assert(r.is_err());
+}
+
+test "a struct with `default` functions round trips" {
+    let s = Server { host: "h".to_string(), port: 8080, tags: Vec::new(), probe: 8080, region: "x".to_string() };
+    let text = json::encode(&s);
+    let written: &str = &text;
+    assert(written == r#"{"host":"h","port":8080,"in":"x"}"#);
+    let back: Server = json::decode(written)?;
+    assert(back == s);
+    let r = try {
+        let s: Server = json::decode("[1]")?;
+        s
+    };
+    match r {
+        Ok(_)  => assert(false),
+        Err(e) => assert(e.reason().contains("object")),
+    }
+}
+
+/// A span of time, with no `Serialize` of its own.
+#[derive(PartialEq, Debug)]
+struct Span {
+    seconds: int,
+}
+
+/// Writes a span as its minutes and seconds, `"9:22"`.
+fn write_span(span: &Span, out: &mut json::Encoder) {
+    out.text(&fmt"{span.seconds / 60}:{span.seconds % 60}");
+}
+
+/// Reads what `write_span` writes.
+fn read_span(d: json::Decoder) -> Span with fail(serde::DecodeError) {
+    let text = d.text()?;
+    let Some((minutes, seconds)) = text.as_str().split_once(":") else {
+        fail(serde::DecodeError::new("a span is `minutes:seconds`".to_string()));
+    };
+    let minutes: int = json::decode(minutes)?;
+    let seconds: int = json::decode(seconds)?;
+    Span { seconds: minutes * 60 + seconds }
+}
+
+/// A field written and read by functions (`serialize_with`, `deserialize_with`).
+#[derive(Serialize, Deserialize, PartialEq, Debug)]
+struct Track {
+    title: String,
+    #[serde(serialize_with = write_span, deserialize_with = read_span, rename = "length")]
+    span: Span,
+}
+
+test "a field written and read by the functions its attribute names round trips" {
+    let t = Track { title: "So What".to_string(), span: Span { seconds: 562 } };
+    let text = json::encode(&t);
+    let written: &str = &text;
+    assert(written == r#"{"title":"So What","length":"9:22"}"#);
+    let back: Track = json::decode(written)?;
+    assert(back == t);
+    let r = try {
+        let t: Track = json::decode(r#"{"title":"x","length":90}"#)?;
+        t
+    };
+    assert(r.is_err());
+    let r = try {
+        let t: Track = json::decode(r#"{"title":"x"}"#)?;
+        t
+    };
+    match r {
+        Ok(_)  => assert(false),
+        Err(e) => assert(e.reason().contains("length")),
+    }
+}

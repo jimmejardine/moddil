@@ -1,0 +1,5 @@
+// What fields are where a value lacks them: named from the root module by a path.
+
+pub fn region() -> String {
+    "eu".to_string()
+}

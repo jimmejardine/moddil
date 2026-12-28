@@ -27,8 +27,10 @@ pub trait Serialize {
 ///   and the variant's named fields are the other members, so a variant may have fields;
 /// - `omit_none` on an `Option` field leaves its member out when it is `None`, and
 ///   `omit_empty` on a field with an `is_empty()`, text or a collection, when it is empty;
-/// - `skip` on a field leaves it out always.
-#[reads(serde(rename, rename_all, tag, omit_none, omit_empty, skip))]
+/// - `skip` on a field leaves it out always;
+/// - `serialize_with = f` on a field writes its value by `fn f(value: &T, out: &mut Encoder)`,
+///   for `T` the field's type, which then needs no `Serialize`.
+#[reads(serde(rename: str, rename_all: str, tag: str, omit_none: (), omit_empty: (), skip: (), default: fn, serialize_with: fn, deserialize_with: fn))]
 pub const fn serialize(t: type) -> Impl<Serialize> {
     impl Serialize for t {
         fn serialize(&self, out: &mut Encoder) {
@@ -46,23 +48,27 @@ pub const fn serialize(t: type) -> Impl<Serialize> {
                                 v.error("a variant of an enum with a `tag` has named fields, or none");
                             } else {
                                 inline for f in fields(v) {
-                                    if const f.has_attr("skip") {} else if const f.has_attr("omit_none") {
-                                        if const f.is_option() {
-                                            if self.[f].is_some() {
-                                                out.key(f.attr_or("rename", f.name));
+                                    if const f.has_attr("skip") {} else {
+                                        let wanted = if const f.has_attr("omit_none") {
+                                            if const f.is_option() {
+                                                self.[f].is_some()
+                                            } else {
+                                                f.error("`#[serde(omit_none)]` is for an `Option` field");
+                                                true
+                                            }
+                                        } else if const f.has_attr("omit_empty") {
+                                            !self.[f].is_empty()
+                                        } else {
+                                            true
+                                        };
+                                        if wanted {
+                                            out.key(f.attr_or("rename", f.name));
+                                            if const f.has_attr("serialize_with") {
+                                                f.attr("serialize_with")(&self.[f], out);
+                                            } else {
                                                 self.[f].serialize(out);
                                             }
-                                        } else {
-                                            f.error("`#[serde(omit_none)]` is for an `Option` field");
                                         }
-                                    } else if const f.has_attr("omit_empty") {
-                                        if !self.[f].is_empty() {
-                                            out.key(f.attr_or("rename", f.name));
-                                            self.[f].serialize(out);
-                                        }
-                                    } else {
-                                        out.key(f.attr_or("rename", f.name));
-                                        self.[f].serialize(out);
                                     }
                                 }
                             }
@@ -86,23 +92,27 @@ pub const fn serialize(t: type) -> Impl<Serialize> {
                 }
                 out.begin_object();
                 inline for f in fields(t) {
-                    if const f.has_attr("skip") {} else if const f.has_attr("omit_none") {
-                        if const f.is_option() {
-                            if self.[f].is_some() {
-                                out.key(f.attr_or("rename", const { cased(t.attr_or("rename_all", ""), f.name) }.as_str()));
+                    if const f.has_attr("skip") {} else {
+                        let wanted = if const f.has_attr("omit_none") {
+                            if const f.is_option() {
+                                self.[f].is_some()
+                            } else {
+                                f.error("`#[serde(omit_none)]` is for an `Option` field");
+                                true
+                            }
+                        } else if const f.has_attr("omit_empty") {
+                            !self.[f].is_empty()
+                        } else {
+                            true
+                        };
+                        if wanted {
+                            out.key(f.attr_or("rename", const { cased(t.attr_or("rename_all", ""), f.name) }.as_str()));
+                            if const f.has_attr("serialize_with") {
+                                f.attr("serialize_with")(&self.[f], out);
+                            } else {
                                 self.[f].serialize(out);
                             }
-                        } else {
-                            f.error("`#[serde(omit_none)]` is for an `Option` field");
                         }
-                    } else if const f.has_attr("omit_empty") {
-                        if !self.[f].is_empty() {
-                            out.key(f.attr_or("rename", const { cased(t.attr_or("rename_all", ""), f.name) }.as_str()));
-                            self.[f].serialize(out);
-                        }
-                    } else {
-                        out.key(f.attr_or("rename", const { cased(t.attr_or("rename_all", ""), f.name) }.as_str()));
-                        self.[f].serialize(out);
                     }
                 }
                 out.end_object();
@@ -124,10 +134,17 @@ pub trait Deserialize {
 /// marked `#[default]`, so a field so declared can be added to a component's contract
 /// (`dist.contract.2`); for any other field it is refused. An enum of unit variants from its
 /// variant's name: any other text is refused. `#[serde(…)]` is read as [`serialize`] reads it:
-/// the names are those written, an enum with a `tag` is read from an object by the variant its
-/// tag member names, a field marked `omit_empty` is its type's default where the object lacks
-/// its member, and one marked `skip` is its type's default always.
-#[reads(serde(rename, rename_all, tag, omit_none, omit_empty, skip))]
+///
+/// - the names are those written, and an enum with a `tag` is read from an object, as the
+///   variant its tag member names;
+/// - `default = f` on a field gives it `f()`, for `fn f() -> T`, where the object lacks its
+///   member;
+/// - a field marked `omit_empty` is its type's default where the object lacks its member;
+/// - one marked `skip` is not read: it is its type's default, or what its `default` gives;
+/// - `deserialize_with = f` on a field reads its member by
+///   `fn f(d: Decoder) -> T with fail(DecodeError)`, for `T` the field's type, which then needs
+///   no `Deserialize`.
+#[reads(serde(rename: str, rename_all: str, tag: str, omit_none: (), omit_empty: (), skip: (), default: fn, serialize_with: fn, deserialize_with: fn))]
 pub const fn deserialize(t: type) -> Impl<Deserialize> {
     impl Deserialize for t {
         fn deserialize(d: Decoder) -> Self with fail(DecodeError) {
@@ -144,16 +161,27 @@ pub const fn deserialize(t: type) -> Impl<Deserialize> {
                         } else {
                             if name == v.attr_or("rename", const { cased(t.attr_or("rename_all", ""), v.name) }.as_str()) {
                                 return v { inline for f in fields(v) { [f]: if const f.has_attr("skip") {
-                                    Default::default()
-                                } else if const f.is_refined() {
-                                    let value = d.field(f.attr_or("rename", f.name))?;
-                                    try { f.new(value)? } catch {
-                                        e => fail(DecodeError::refused(f.attr_or("rename", f.name), e)),
-                                    }
-                                } else if const f.is_option() || f.is_default() || f.has_attr("omit_empty") {
-                                    d.field_or_default(f.attr_or("rename", f.name))?
+                                    if const f.has_attr("default") { f.attr("default")() } else { Default::default() }
                                 } else {
-                                    d.field(f.attr_or("rename", f.name))?
+                                    let key: &str = f.attr_or("rename", f.name);
+                                    if d.has(key) {
+                                        if const f.has_attr("deserialize_with") {
+                                            f.attr("deserialize_with")(d.member(key)?)?
+                                        } else if const f.is_refined() {
+                                            let value = d.field(key)?;
+                                            try { f.new(value)? } catch {
+                                                e => fail(DecodeError::refused(key, e)),
+                                            }
+                                        } else {
+                                            d.field(key)?
+                                        }
+                                    } else if const f.has_attr("default") {
+                                        f.attr("default")()
+                                    } else if const f.is_option() || f.is_default() || f.has_attr("omit_empty") {
+                                        Default::default()
+                                    } else {
+                                        fail(DecodeError::missing(key))
+                                    }
                                 }, } };
                             }
                         }
@@ -177,18 +205,29 @@ pub const fn deserialize(t: type) -> Impl<Deserialize> {
                 if const t.has_attr("tag") {
                     t.error("`#[serde(tag = \"…\")]` is for an enum");
                 }
+                d.object()?;
                 t { inline for f in fields(t) { [f]: if const f.has_attr("skip") {
-                    Default::default()
-                } else if const f.is_refined() {
-                    let key: &str = f.attr_or("rename", const { cased(t.attr_or("rename_all", ""), f.name) }.as_str());
-                    let value = d.field(key)?;
-                    try { f.new(value)? } catch {
-                        e => fail(DecodeError::refused(key, e)),
-                    }
-                } else if const f.is_option() || f.is_default() || f.has_attr("omit_empty") {
-                    d.field_or_default(f.attr_or("rename", const { cased(t.attr_or("rename_all", ""), f.name) }.as_str()))?
+                    if const f.has_attr("default") { f.attr("default")() } else { Default::default() }
                 } else {
-                    d.field(f.attr_or("rename", const { cased(t.attr_or("rename_all", ""), f.name) }.as_str()))?
+                    let key: &str = f.attr_or("rename", const { cased(t.attr_or("rename_all", ""), f.name) }.as_str());
+                    if d.has(key) {
+                        if const f.has_attr("deserialize_with") {
+                            f.attr("deserialize_with")(d.member(key)?)?
+                        } else if const f.is_refined() {
+                            let value = d.field(key)?;
+                            try { f.new(value)? } catch {
+                                e => fail(DecodeError::refused(key, e)),
+                            }
+                        } else {
+                            d.field(key)?
+                        }
+                    } else if const f.has_attr("default") {
+                        f.attr("default")()
+                    } else if const f.is_option() || f.is_default() || f.has_attr("omit_empty") {
+                        Default::default()
+                    } else {
+                        fail(DecodeError::missing(key))
+                    }
                 }, } }
             }
         }
@@ -331,6 +370,11 @@ impl DecodeError {
     /// Text `name`, which names none of an enum's variants.
     pub fn unknown(name: &str) -> DecodeError {
         DecodeError { reason: fmt"`{name}` is not one of the variants" }
+    }
+
+    /// Member `name`, which the object lacks.
+    pub fn missing(name: &str) -> DecodeError {
+        DecodeError { reason: fmt"no field `{name}`" }
     }
 
     /// Field `field`'s value, which breaks its refinement.
