@@ -84,15 +84,18 @@ runners; M each)
     (`alloc.self.1`), not the one below it in the stack: popping and re-pushing breaks when the
     buffer's allocator is not the innermost one.
 
-**P112. What a call costs, what is left** (`crates/native`, `crates/wasm`, `crates/rt`; M). A
-call counts its depth inline in a word of the task's, a trap's call sites are read from the
-frames, and a function that cannot fail returns no status. Left:
-- the lowering took about a quarter longer on the compiled benchmarks' kernels, and a built
-  program is about 6% larger (the counting inline, and the table of counted calls): where the
-  time goes is not measured; the count's cold path out of line, the table packed;
-- a closure's body and an anonymous impl's method keep the status when they cannot fail
-  (`Fn::call` is declared to, and a vtable is shared): a vtable a `dyn` type, or a thunk;
-- not run: AArch64 (the block's register is `x21`), macOS, and a ThreadSanitizer build.
+**P112. What a call costs, what is left** (`crates/native`, `crates/rt`; S). A call counts
+its depth inline in a word of the task's, a trap's call sites are read from the frames, and a
+function that cannot fail returns no status. Left:
+- a call is its own safe point, with a check of the preempt word beside the depth's: one
+  compare for both (the limit lowered to ask for a yield) saves a block a call, and changes
+  `PREEMPT`'s stores in `crates/rt/src/run.rs`;
+- a method declared `with fail` whose body cannot fail keeps the status where it is called
+  directly; the table of counted calls is not packed (7 KB of fmsynth's 1.5 MB);
+- a debugger's line for the runtime call of a trap or a throw is the function's shared block's,
+  not the failing statement's: not looked at in the line tables;
+- not run: AArch64 (the block's register is `x21`; WSL has no emulator or target for it) and
+  macOS.
 
 The parallel runtime is P38's stages, with P41's benchmarks as each lands (`runtime.md`).
 
