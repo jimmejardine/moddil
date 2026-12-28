@@ -30,7 +30,8 @@ pub(crate) struct Suite {
 }
 
 impl Suite {
-    /// The benchmarks of `benches/<dir>/` whose names contain `filter`.
+    /// The benchmarks of `benches/<dir>/` whose names contain `filter`, or one of its
+    /// alternatives (`a|b`).
     ///
     /// # Panics
     ///
@@ -63,7 +64,7 @@ impl Suite {
             .iter()
             .enumerate()
             .filter(|(_, t)| items.mod_of(t.module) == 0)
-            .filter(|(_, t)| filter.is_none_or(|f| t.name.contains(f)))
+            .filter(|(_, t)| filter.is_none_or(|f| f.split('|').any(|f| t.name.contains(f))))
             .map(|(i, t)| {
                 let (name, ops) = match t.name.rsplit_once(", ") {
                     Some((name, n)) => (name, n.parse().unwrap_or(1.0)),
@@ -120,7 +121,8 @@ impl Args {
         Args(std::env::args().skip(1).collect())
     }
 
-    /// The filter: only the benchmarks whose names contain it run.
+    /// The filter: only the benchmarks whose names contain it, or one of the alternatives it
+    /// lists (`timer|a box`), run.
     pub(crate) fn filter(&self) -> Option<&str> {
         self.0
             .iter()

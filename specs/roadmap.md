@@ -212,9 +212,11 @@ From `ci.py bench`'s tables (`crates/native/benches`):
   read is copied whole out of its place (a `Value` is a tree), each call makes a `Vec` of
   its frame's locals, and the pending destructors are asked about before every statement.
   Next is a form of a body decoded once (operands as slots, a place's steps laid out);
-- "a box's allocation and free" costs 77 ns run alone and 246 in a whole run of the table on
-  Windows, past its ceiling of 220 there (not on GitHub's runner): what the benchmarks before
-  it leave in the process is not looked at.
+- "a box's allocation and free" costs 60 to 77 ns run alone and 246 in a whole run of the
+  table on Windows, past its ceiling of 220 there (not on GitHub's runner). No one benchmark
+  before it does it: after any one it costs 76 to 110 (`-- "an rc|a box"` runs the two), after
+  three 119, and the runtime keeps only a count of the allocations, so it is the process's heap
+  as the runs before left it. Each benchmark in a process of its own, or the heap looked into.
 
 **P43. The LLVM release backend**, beside Cranelift for release builds (XL), lowering from
 instance MIR (P116; it needs P116 and P117); on one pinned LLVM major version, upgraded about
