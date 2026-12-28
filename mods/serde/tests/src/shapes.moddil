@@ -1,0 +1,229 @@
+// An enum written beside its tag, and with none; a variant's fields in a style; maps and
+// numbers with a fraction.
+
+use core::collections::HashMap;
+use serde::{Deserialize, Serialize, json};
+
+/// An enum whose variants' fields are in a member of their own, beside the tag.
+#[derive(Serialize, Deserialize, PartialEq, Debug)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+enum Shape {
+    Empty,
+    Circle(int),
+    Line(int, String),
+    #[serde(rename_all = "camelCase")]
+    BoxOf { top_left: int, #[serde(rename = "to")]
+    low_right: int, #[serde(omit_none)]
+    line_style: Option<String> },
+}
+
+test "an enum with a `tag` and a `content` round trips" {
+    let text = json::encode(&Shape::Empty);
+    let written: &str = &text;
+    assert(written == r#"{"kind":"empty"}"#);
+    let back: Shape = json::decode(written)?;
+    assert(back == Shape::Empty);
+
+    // Positional fields are a list, one field too.
+    let text = json::encode(&Shape::Circle(3));
+    let written: &str = &text;
+    assert(written == r#"{"kind":"circle","value":[3]}"#);
+    let back: Shape = json::decode(written)?;
+    assert(back == Shape::Circle(3));
+
+    let s = Shape::Line(4, "red".to_string());
+    let text = json::encode(&s);
+    let written: &str = &text;
+    assert(written == r#"{"kind":"line","value":[4,"red"]}"#);
+    let back: Shape = json::decode(written)?;
+    assert(back == s);
+
+    // Named fields are an object, their names in the variant's own style.
+    let s = Shape::BoxOf { top_left: 1, low_right: 2, line_style: None };
+    let text = json::encode(&s);
+    let written: &str = &text;
+    assert(written == r#"{"kind":"box_of","value":{"topLeft":1,"to":2}}"#);
+    let back: Shape = json::decode(written)?;
+    assert(back == s);
+    // The content before the tag, and a member a field may lack given.
+    let back: Shape = json::decode(r#"{"value":{"lineStyle":"dash","to":2,"topLeft":1},"kind":"box_of"}"#)?;
+    assert(back == Shape::BoxOf { top_left: 1, low_right: 2, line_style: Some("dash".to_string()) });
+}
+
+test "a content that is not its variant's is refused" {
+    let r = try {
+        let s: Shape = json::decode(r#"{"kind":"line","value":[4]}"#)?;
+        s
+    };
+    assert(r.is_err());
+    let r = try {
+        let s: Shape = json::decode(r#"{"kind":"circle","value":{"radius":4}}"#)?;
+        s
+    };
+    assert(r.is_err());
+    let r = try {
+        let s: Shape = json::decode(r#"{"kind":"circle"}"#)?;
+        s
+    };
+    assert(r.is_err());
+    let r = try {
+        let s: Shape = json::decode(r#"{"kind":"square","value":[1]}"#)?;
+        s
+    };
+    match r {
+        Ok(_)  => assert(false),
+        Err(e) => assert(e.reason().contains("square")),
+    }
+}
+
+/// A variant's fields in its own style, under a `tag` alone.
+#[derive(Serialize, Deserialize, PartialEq, Debug)]
+#[serde(tag = "type")]
+enum Step {
+    #[serde(rename_all = "kebab-case")]
+    MoveTo { new_place: int, how_fast: int },
+    Wait { how_long: int },
+}
+
+test "`rename_all` on a variant is the style of its fields" {
+    let s = Step::MoveTo { new_place: 1, how_fast: 2 };
+    let text = json::encode(&s);
+    let written: &str = &text;
+    assert(written == r#"{"type":"MoveTo","new-place":1,"how-fast":2}"#);
+    let back: Step = json::decode(written)?;
+    assert(back == s);
+    let s = Step::Wait { how_long: 3 };
+    let text = json::encode(&s);
+    let written: &str = &text;
+    assert(written == r#"{"type":"Wait","how_long":3}"#);
+    let back: Step = json::decode(written)?;
+    assert(back == s);
+}
+
+/// An enum written without a tag: a value is the first variant it can be read as.
+#[derive(Serialize, Deserialize, PartialEq, Debug)]
+#[serde(untagged)]
+enum Answer {
+    Nothing,
+    Pair(int, int),
+    Words(Vec<String>),
+    Named { name: String, #[serde(omit_none)]
+    age: Option<int> },
+    Point { x: int, y: int },
+}
+
+test "an `untagged` enum round trips" {
+    let text = json::encode(&Answer::Nothing);
+    let written: &str = &text;
+    assert(written == "null");
+    let back: Answer = json::decode(written)?;
+    assert(back == Answer::Nothing);
+
+    let text = json::encode(&Answer::Pair(1, 2));
+    let written: &str = &text;
+    assert(written == "[1,2]");
+    let back: Answer = json::decode(written)?;
+    assert(back == Answer::Pair(1, 2));
+
+    // A list whose first element is no number is not a `Pair`: it is the next that fits.
+    let words: Vec<String> = ["a".to_string(), "b".to_string()];
+    let a = Answer::Words(words);
+    let text = json::encode(&a);
+    let written: &str = &text;
+    assert(written == r#"[["a","b"]]"#);
+    let back: Answer = json::decode(written)?;
+    assert(back == a);
+
+    let a = Answer::Named { name: "ann".to_string(), age: None };
+    let text = json::encode(&a);
+    let written: &str = &text;
+    assert(written == r#"{"name":"ann"}"#);
+    let back: Answer = json::decode(written)?;
+    assert(back == a);
+
+    let a = Answer::Point { x: 1, y: 2 };
+    let text = json::encode(&a);
+    let written: &str = &text;
+    assert(written == r#"{"x":1,"y":2}"#);
+    let back: Answer = json::decode(written)?;
+    assert(back == a);
+}
+
+test "a value that is no variant of an `untagged` enum is refused" {
+    let r = try {
+        let a: Answer = json::decode("true")?;
+        a
+    };
+    match r {
+        Ok(_)  => assert(false),
+        Err(e) => assert(e.reason().contains("none of the variants")),
+    }
+    let r = try {
+        let a: Answer = json::decode(r#"{"x":1}"#)?;
+        a
+    };
+    assert(r.is_err());
+}
+
+#[derive(Serialize, Deserialize)]
+struct Reading {
+    level: f64,
+    scale: f64,
+    by_site: HashMap<String, int>,
+}
+
+test "a number with a fraction round trips" {
+    let x: f64 = json::decode("2.5")?;
+    assert(x == 2.5);
+    let x: f64 = json::decode("-1.25e2")?;
+    assert(x == -125.0);
+    let x: f64 = json::decode("1E-2")?;
+    assert(x == 0.01);
+    // A number written without a fraction is one too, and an `int` is not one with it.
+    let x: f64 = json::decode("7")?;
+    assert(x == 7.0);
+    let r = try {
+        let n: int = json::decode("7.5")?;
+        n
+    };
+    assert(r.is_err());
+    let text = json::encode(&0.1);
+    let written: &str = &text;
+    assert(written == "0.1");
+    let back: f64 = json::decode(written)?;
+    assert(back == 0.1);
+    let third: f64 = 1.0 / 3.0;
+    let text = json::encode(&third);
+    let back: f64 = json::decode(&text)?;
+    assert(back == third);
+    let r = try {
+        let x: f64 = json::decode("1.5.5")?;
+        x
+    };
+    assert(r.is_err());
+}
+
+test "a map with text keys is an object, its members in the order of the keys" {
+    let mut by_site: HashMap<String, int> = HashMap::new();
+    by_site.insert("north".to_string(), 3);
+    by_site.insert("east".to_string(), 1);
+    by_site.insert("west".to_string(), 2);
+    let r = Reading { level: 1.5, scale: 2.0, by_site };
+    let text = json::encode(&r);
+    let back: Reading = json::decode(&text)?;
+    assert(back.level == 1.5 && back.scale == 2.0 && back.by_site.len() == 3);
+    assert(back.by_site.get(&"north".to_string()) == Some(&3));
+    let sites = json::encode(&back.by_site);
+    let written: &str = &sites;
+    assert(written == r#"{"east":1,"north":3,"west":2}"#);
+
+    let none: HashMap<String, bool> = json::decode("{}")?;
+    assert(none.is_empty());
+    let lists: HashMap<String, Vec<int>> = json::decode(r#"{"a":[1,2],"b":[]}"#)?;
+    assert(lists.len() == 2);
+    let r = try {
+        let m: HashMap<String, int> = json::decode("[1]")?;
+        m.len()
+    };
+    assert(r.is_err());
+}

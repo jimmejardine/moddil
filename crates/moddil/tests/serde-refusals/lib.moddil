@@ -46,3 +46,28 @@ struct Missigned {
     #[serde(default = standard_port)]
     host: String,
 }
+
+#[derive(Serialize)]
+#[serde(untagged, tag = "kind")]
+enum Both {
+    One,
+}
+
+#[derive(Serialize)]
+#[serde(content = "value")]
+enum Alone {
+    One,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Placed {
+    One(#[serde(skip)] int),
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind")]
+enum Styled2 {
+    #[serde(rename_all = "camel")]
+    One { a_b: int },
+}

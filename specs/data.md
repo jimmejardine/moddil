@@ -56,7 +56,9 @@ struct Order {
   serde does).
 - **`#[serde(…)]` says how a type is written**, on the type, a field or a variant: `rename` and
   the type's `rename_all = "camelCase"`; `tag = "type"` for an enum whose variants have fields,
-  an object whose tag names the variant; `omit_none`, `omit_empty` and `skip` for a member left
+  an object whose tag names the variant, with `content = "value"` for the fields in a member
+  of their own (positional ones as a list), or `untagged` for the fields alone, read as the
+  first variant that fits; a variant's `rename_all` for its fields; `omit_none`, `omit_empty` and `skip` for a member left
   out; `default = f` for one a value lacks; `serialize_with = f` and `deserialize_with = g` for
   a field written and read by functions. The derives declare these keys, their types and their
   functions' signatures, and what each is written on, so a misspelt or misplaced key or a

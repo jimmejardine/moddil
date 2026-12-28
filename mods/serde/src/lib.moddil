@@ -8,6 +8,7 @@
 //! validation: a refined field's value is made with its refinement's `new`, and a value that
 //! breaks the refinement is a `DecodeError`, like any other bad input.
 
+use core::collections::HashMap;
 use mod::json::{Decoder, Encoder};
 
 /// A type that can be written out; derived.
@@ -18,19 +19,27 @@ pub trait Serialize {
 }
 
 /// `Serialize`'s derive: a struct as an object of its fields, by name, in declared order; an
-/// enum of unit variants as its variant's name. What `#[serde(…)]` changes:
+/// enum of unit variants as its variant's name. What `#[serde(…)]` changes (each key is
+/// declared for what it is written on, so one written elsewhere is refused there):
 ///
 /// - `rename = "key"` on a field or a variant gives the name written instead, and
 ///   `rename_all = "camelCase"` on a struct or an enum the style its fields' or its variants'
 ///   names are written in ([`cased`] has the styles);
 /// - `tag = "type"` on an enum writes it as an object: the member `type` is the variant's name,
-///   and the variant's named fields are the other members, so a variant may have fields;
+///   and the variant's named fields are the other members, so a variant may have fields; a
+///   variant's own `rename_all` is the style of its fields' names;
+/// - `content = "value"` beside a `tag` writes a variant's fields in a member of their own,
+///   `{"type": "Moved", "value": …}`: an object of its named fields, or a list of its
+///   positional ones, one field too, and no member for a variant without fields;
+/// - `untagged` on an enum writes only that, an object, a list, or `null` for a variant
+///   without fields, and reads a value as the first variant, in the order declared, that it
+///   can be read as;
 /// - `omit_none` on an `Option` field leaves its member out when it is `None`, and
 ///   `omit_empty` on a field with an `is_empty()`, text or a collection, when it is empty;
 /// - `skip` on a field leaves it out always;
 /// - `serialize_with = f` on a field writes its value by `fn f(value: &T, out: &mut Encoder)`,
 ///   for `T` the field's type, which then needs no `Serialize`.
-#[reads(serde(rename: str on field | variant, rename_all: str on type, tag: str on enum, omit_none: () on field, omit_empty: () on field, skip: () on field, default: fn() -> Self on field, serialize_with: fn(&Self, &mut Encoder) on field, deserialize_with: fn(Decoder) -> Self with fail(DecodeError) on field))]
+#[reads(serde(rename: str on field | variant, rename_all: str on type | variant, tag: str on enum, content: str on enum, untagged: () on enum, omit_none: () on field, omit_empty: () on field, skip: () on field, default: fn() -> Self on field, serialize_with: fn(&Self, &mut Encoder) on field, deserialize_with: fn(Decoder) -> Self with fail(DecodeError) on field))]
 pub const fn serialize(t: type) -> Impl<Serialize> {
     impl Serialize for t {
         fn serialize(&self, out: &mut Encoder) {
@@ -38,15 +47,37 @@ pub const fn serialize(t: type) -> Impl<Serialize> {
                 t.error("`rename_all` is `camelCase`, `PascalCase`, `snake_case`, `SCREAMING_SNAKE_CASE`, `kebab-case`, `lowercase` or `UPPERCASE`");
             }
             if const t.is_enum() {
-                if const t.has_attr("tag") {
-                    out.begin_object();
+                inline for v in variants(t) {
+                    if const v.has_attr("rename_all") && v.attr("rename_all") != "camelCase" && v.attr("rename_all") != "PascalCase" && v.attr("rename_all") != "snake_case" && v.attr("rename_all") != "SCREAMING_SNAKE_CASE" && v.attr("rename_all") != "kebab-case" && v.attr("rename_all") != "lowercase" && v.attr("rename_all") != "UPPERCASE" {
+                        v.error("`rename_all` is `camelCase`, `PascalCase`, `snake_case`, `SCREAMING_SNAKE_CASE`, `kebab-case`, `lowercase` or `UPPERCASE`");
+                    }
+                }
+            }
+            if const t.is_enum() {
+                if const t.has_attr("untagged") {
+                    if const t.has_attr("tag") || t.has_attr("content") {
+                        t.error("an `untagged` enum has no `tag` and no `content`");
+                    }
                     inline for v in variants(t) {
                         if v.is(self) {
-                            out.key(t.attr("tag"));
-                            out.text(v.attr_or("rename", if const t.has_attr("rename_all") { (const { cased(t.attr("rename_all"), v.name) }).as_str() } else { v.name }));
-                            if const v.is_positional() {
-                                v.error("a variant of an enum with a `tag` has named fields, or none");
+                            if const v.is_unit() {
+                                out.null();
+                            } else if const v.is_positional() {
+                                out.begin_list();
+                                inline for f in fields(v) {
+                                    if const f.has_attr("rename") || f.has_attr("skip") || f.has_attr("omit_none") || f.has_attr("omit_empty") || f.has_attr("default") {
+                                        f.error("a positional field is written by its place, always: it has `serialize_with` and `deserialize_with` only");
+                                    }
+                                    out.item();
+                                    if const f.has_attr("serialize_with") {
+                                        f.attr("serialize_with")(&self.[f], out);
+                                    } else {
+                                        self.[f].serialize(out);
+                                    }
+                                }
+                                out.end_list();
                             } else {
+                                out.begin_object();
                                 inline for f in fields(v) {
                                     if const f.has_attr("skip") {} else {
                                         let wanted = if const f.has_attr("omit_none") {
@@ -62,7 +93,7 @@ pub const fn serialize(t: type) -> Impl<Serialize> {
                                             true
                                         };
                                         if wanted {
-                                            out.key(f.attr_or("rename", f.name));
+                                            out.key(f.attr_or("rename", if const v.has_attr("rename_all") { (const { cased(v.attr("rename_all"), f.name) }).as_str() } else { f.name }));
                                             if const f.has_attr("serialize_with") {
                                                 f.attr("serialize_with")(&self.[f], out);
                                             } else {
@@ -71,18 +102,82 @@ pub const fn serialize(t: type) -> Impl<Serialize> {
                                         }
                                     }
                                 }
+                                out.end_object();
+                            }
+                        }
+                    }
+                } else if const t.has_attr("tag") {
+                    out.begin_object();
+                    inline for v in variants(t) {
+                        if v.is(self) {
+                            out.key(t.attr("tag"));
+                            out.text(v.attr_or("rename", if const t.has_attr("rename_all") { (const { cased(t.attr("rename_all"), v.name) }).as_str() } else { v.name }));
+                            if const v.is_unit() {} else if const v.is_positional() {
+                                if const t.has_attr("content") {
+                                    out.key(t.attr("content"));
+                                    out.begin_list();
+                                    inline for f in fields(v) {
+                                        if const f.has_attr("rename") || f.has_attr("skip") || f.has_attr("omit_none") || f.has_attr("omit_empty") || f.has_attr("default") {
+                                            f.error("a positional field is written by its place, always: it has `serialize_with` and `deserialize_with` only");
+                                        }
+                                        out.item();
+                                        if const f.has_attr("serialize_with") {
+                                            f.attr("serialize_with")(&self.[f], out);
+                                        } else {
+                                            self.[f].serialize(out);
+                                        }
+                                    }
+                                    out.end_list();
+                                } else {
+                                    v.error("a variant with positional fields has no names for them beside the `tag`: the enum has a `content` too, or is `untagged`");
+                                }
+                            } else {
+                                if const t.has_attr("content") {
+                                    out.key(t.attr("content"));
+                                    out.begin_object();
+                                }
+                                inline for f in fields(v) {
+                                    if const f.has_attr("skip") {} else {
+                                        let wanted = if const f.has_attr("omit_none") {
+                                            if const f.is_option() {
+                                                self.[f].is_some()
+                                            } else {
+                                                f.error("`#[serde(omit_none)]` is for an `Option` field");
+                                                true
+                                            }
+                                        } else if const f.has_attr("omit_empty") {
+                                            !self.[f].is_empty()
+                                        } else {
+                                            true
+                                        };
+                                        if wanted {
+                                            out.key(f.attr_or("rename", if const v.has_attr("rename_all") { (const { cased(v.attr("rename_all"), f.name) }).as_str() } else { f.name }));
+                                            if const f.has_attr("serialize_with") {
+                                                f.attr("serialize_with")(&self.[f], out);
+                                            } else {
+                                                self.[f].serialize(out);
+                                            }
+                                        }
+                                    }
+                                }
+                                if const t.has_attr("content") {
+                                    out.end_object();
+                                }
                             }
                         }
                     }
                     out.end_object();
                 } else {
+                    if const t.has_attr("content") {
+                        t.error("`content` is written beside a `tag`");
+                    }
                     inline for v in variants(t) {
                         if const v.is_unit() {
                             if v.is(self) {
                                 out.text(v.attr_or("rename", if const t.has_attr("rename_all") { (const { cased(t.attr("rename_all"), v.name) }).as_str() } else { v.name }));
                             }
                         } else {
-                            v.error("a variant with fields is written under its enum's `#[serde(tag = \"…\")]`");
+                            v.error("a variant with fields is written under its enum's `#[serde(tag = \"…\")]`, or `untagged`");
                         }
                     }
                 }
@@ -133,7 +228,8 @@ pub trait Deserialize {
 /// variant's name: any other text is refused. `#[serde(…)]` is read as [`serialize`] reads it:
 ///
 /// - the names are those written, and an enum with a `tag` is read from an object, as the
-///   variant its tag member names;
+///   variant its tag member names, its fields from the other members or from its `content`;
+///   an `untagged` one as the first variant the value can be read as;
 /// - `default = f` on a field gives it `f()`, for `fn f() -> T`, where the object lacks its
 ///   member;
 /// - a field marked `omit_empty` is its type's default where the object lacks its member;
@@ -141,7 +237,7 @@ pub trait Deserialize {
 /// - `deserialize_with = f` on a field reads its member by
 ///   `fn f(d: Decoder) -> T with fail(DecodeError)`, for `T` the field's type, which then needs
 ///   no `Deserialize`.
-#[reads(serde(rename: str on field | variant, rename_all: str on type, tag: str on enum, omit_none: () on field, omit_empty: () on field, skip: () on field, default: fn() -> Self on field, serialize_with: fn(&Self, &mut Encoder) on field, deserialize_with: fn(Decoder) -> Self with fail(DecodeError) on field))]
+#[reads(serde(rename: str on field | variant, rename_all: str on type | variant, tag: str on enum, content: str on enum, untagged: () on enum, omit_none: () on field, omit_empty: () on field, skip: () on field, default: fn() -> Self on field, serialize_with: fn(&Self, &mut Encoder) on field, deserialize_with: fn(Decoder) -> Self with fail(DecodeError) on field))]
 pub const fn deserialize(t: type) -> Impl<Deserialize> {
     impl Deserialize for t {
         fn deserialize(d: Decoder) -> Self with fail(DecodeError) {
@@ -149,18 +245,31 @@ pub const fn deserialize(t: type) -> Impl<Deserialize> {
                 t.error("`rename_all` is `camelCase`, `PascalCase`, `snake_case`, `SCREAMING_SNAKE_CASE`, `kebab-case`, `lowercase` or `UPPERCASE`");
             }
             if const t.is_enum() {
-                if const t.has_attr("tag") {
-                    let text: String = d.field(t.attr("tag"))?;
-                    let name: &str = &text;
+                inline for v in variants(t) {
+                    if const v.has_attr("rename_all") && v.attr("rename_all") != "camelCase" && v.attr("rename_all") != "PascalCase" && v.attr("rename_all") != "snake_case" && v.attr("rename_all") != "SCREAMING_SNAKE_CASE" && v.attr("rename_all") != "kebab-case" && v.attr("rename_all") != "lowercase" && v.attr("rename_all") != "UPPERCASE" {
+                        v.error("`rename_all` is `camelCase`, `PascalCase`, `snake_case`, `SCREAMING_SNAKE_CASE`, `kebab-case`, `lowercase` or `UPPERCASE`");
+                    }
+                }
+            }
+            if const t.is_enum() {
+                if const t.has_attr("untagged") {
+                    if const t.has_attr("tag") || t.has_attr("content") {
+                        t.error("an `untagged` enum has no `tag` and no `content`");
+                    }
+                    // The first variant the value can be read as.
                     inline for v in variants(t) {
-                        if const v.is_positional() {
-                            v.error("a variant of an enum with a `tag` has named fields, or none");
-                        } else {
-                            if name == v.attr_or("rename", if const t.has_attr("rename_all") { (const { cased(t.attr("rename_all"), v.name) }).as_str() } else { v.name }) {
-                                return v { inline for f in fields(v) { [f]: if const f.has_attr("skip") {
+                        let read: Option<Self> = try {
+                            if const v.is_unit() {
+                                if d.is_null() { Some(v.make()) } else { fail(DecodeError::new(String::from_str("expected `null`"))) }
+                            } else if const v.is_positional() {
+                                d.list()?;
+                                Some(v { inline for f in fields(v) { [f]: if const f.has_attr("deserialize_with") { f.attr("deserialize_with")(d.element(f.name)?)? } else { d.item(f.name)? }, } })
+                            } else {
+                                d.object()?;
+                                Some(v { inline for f in fields(v) { [f]: if const f.has_attr("skip") {
                                     if const f.has_attr("default") { f.attr("default")() } else { Default::default() }
                                 } else {
-                                    let key: &str = f.attr_or("rename", f.name);
+                                    let key: &str = f.attr_or("rename", if const v.has_attr("rename_all") { (const { cased(v.attr("rename_all"), f.name) }).as_str() } else { f.name });
                                     if d.has(key) {
                                         if const f.has_attr("deserialize_with") {
                                             f.attr("deserialize_with")(d.member(key)?)?
@@ -179,12 +288,66 @@ pub const fn deserialize(t: type) -> Impl<Deserialize> {
                                     } else {
                                         fail(DecodeError::missing(key))
                                     }
+                                }, } })
+                            }
+                        } catch {
+                            _ => None,
+                        };
+                        match read {
+                            Some(value) => return value,
+                            None        => {}
+                        }
+                    }
+                    fail(DecodeError::new(String::from_str("a value that is none of the variants")))
+                } else if const t.has_attr("tag") {
+                    let text: String = d.field(t.attr("tag"))?;
+                    let name: &str = &text;
+                    inline for v in variants(t) {
+                        if name == v.attr_or("rename", if const t.has_attr("rename_all") { (const { cased(t.attr("rename_all"), v.name) }).as_str() } else { v.name }) {
+                            if const v.is_unit() {
+                                return v.make();
+                            } else if const v.is_positional() {
+                                if const t.has_attr("content") {
+                                    let c = d.member(t.attr("content"))?;
+                                    c.list()?;
+                                    return v { inline for f in fields(v) { [f]: if const f.has_attr("deserialize_with") { f.attr("deserialize_with")(c.element(f.name)?)? } else { c.item(f.name)? }, } };
+                                } else {
+                                    v.error("a variant with positional fields has no names for them beside the `tag`: the enum has a `content` too, or is `untagged`");
+                                }
+                            } else {
+                                let c = if const t.has_attr("content") { d.member(t.attr("content"))? } else { d.clone() };
+                                c.object()?;
+                                return v { inline for f in fields(v) { [f]: if const f.has_attr("skip") {
+                                    if const f.has_attr("default") { f.attr("default")() } else { Default::default() }
+                                } else {
+                                    let key: &str = f.attr_or("rename", if const v.has_attr("rename_all") { (const { cased(v.attr("rename_all"), f.name) }).as_str() } else { f.name });
+                                    if c.has(key) {
+                                        if const f.has_attr("deserialize_with") {
+                                            f.attr("deserialize_with")(c.member(key)?)?
+                                        } else if const f.is_refined() {
+                                            let value = c.field(key)?;
+                                            try { f.new(value)? } catch {
+                                                e => fail(DecodeError::refused(key, e)),
+                                            }
+                                        } else {
+                                            c.field(key)?
+                                        }
+                                    } else if const f.has_attr("default") {
+                                        f.attr("default")()
+                                    } else if const f.is_option() || f.is_default() || f.has_attr("omit_empty") {
+                                        Default::default()
+                                    } else {
+                                        fail(DecodeError::missing(key))
+                                    }
                                 }, } };
                             }
                         }
                     }
                     fail(DecodeError::unknown(name))
                 } else {
+                    if const t.has_attr("content") {
+                        t.error("`content` is written beside a `tag`");
+                    }
                     let text = d.text()?;
                     let name: &str = &text;
                     inline for v in variants(t) {
@@ -193,7 +356,7 @@ pub const fn deserialize(t: type) -> Impl<Deserialize> {
                                 return v.make();
                             }
                         } else {
-                            v.error("a variant with fields is read under its enum's `#[serde(tag = \"…\")]`");
+                            v.error("a variant with fields is read under its enum's `#[serde(tag = \"…\")]`, or `untagged`");
                         }
                     }
                     fail(DecodeError::unknown(name))
@@ -295,6 +458,20 @@ impl Deserialize for int {
     }
 }
 
+/// A number with a fraction; one that is infinite or none is `null`, which is not read back.
+impl Serialize for f64 {
+    fn serialize(&self, out: &mut Encoder) {
+        out.float(*self);
+    }
+}
+
+/// A number, with a fraction or without.
+impl Deserialize for f64 {
+    fn deserialize(d: Decoder) -> f64 with fail(DecodeError) {
+        d.float()?
+    }
+}
+
 impl Serialize for bool {
     fn serialize(&self, out: &mut Encoder) {
         out.boolean(*self);
@@ -343,6 +520,56 @@ impl<T: Serialize> Serialize for Vec<T> {
 impl<T: Deserialize> Deserialize for Vec<T> {
     fn deserialize(d: Decoder) -> Vec<T> with fail(DecodeError) {
         d.items()?
+    }
+}
+
+/// An object with a member for each entry, its key the name, in the order of the keys: a
+/// map's own order is not one a reader can rely on.
+impl<V: Serialize> Serialize for HashMap<String, V> {
+    fn serialize(&self, out: &mut Encoder) {
+        out.begin_object();
+        // Each time the least key after the one written last.
+        let mut last: Option<&String> = None;
+        let mut written = 0;
+        while written < self.len() {
+            let mut next: Option<(&String, &V)> = None;
+            for (k, v) in self.iter() {
+                let after = match last {
+                    Some(l) => k > l,
+                    None    => true,
+                };
+                let before = match next {
+                    Some((n, _)) => k < n,
+                    None         => true,
+                };
+                if after && before {
+                    next = Some((k, v));
+                }
+            }
+            match next {
+                Some((k, v)) => {
+                    out.key(k);
+                    v.serialize(out);
+                    last = Some(k);
+                }
+                None => break,
+            }
+            written += 1;
+        }
+        out.end_object();
+    }
+}
+
+/// An object's members, each value decoded, by name.
+impl<V: Deserialize> Deserialize for HashMap<String, V> {
+    fn deserialize(d: Decoder) -> HashMap<String, V> with fail(DecodeError) {
+        let mut out = HashMap::new();
+        let names = d.names()?;
+        for name in names {
+            let value: V = d.field(&name)?;
+            out.insert(name, value);
+        }
+        out
     }
 }
 

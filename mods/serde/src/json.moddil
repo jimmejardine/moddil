@@ -1,6 +1,6 @@
 //! JSON: an encoder that writes it, and a decoder that reads a value parsed from it.
 //!
-//! Numbers are integers, for now.
+//! A number written with a fraction or an exponent is an `f64`, and any other an `int`.
 
 use mod::{DecodeError, Deserialize, Serialize};
 
@@ -39,6 +39,7 @@ pub enum Json {
     Null,
     Bool(bool),
     Number(int),
+    Float(f64),
     Text(String),
     List(Vec<Json>),
     Object(Vec<Member>),
@@ -110,6 +111,16 @@ impl Encoder {
         self.text.push_str(n.text());
     }
 
+    /// A number with a fraction, as `Display` writes it, which reads back as the same value.
+    /// JSON has no number that is infinite or none, so one is written as `null`.
+    pub fn float(&mut self, x: f64) {
+        if x.is_finite() {
+            self.text.push_str(x.text());
+        } else {
+            self.text.push_str("null");
+        }
+    }
+
     /// `true` or `false`.
     pub fn boolean(&mut self, b: bool) {
         self.text.push_str(if b { "true" } else { "false" });
@@ -140,6 +151,7 @@ impl Encoder {
 }
 
 /// Reads a JSON value: the value a type decodes itself from.
+#[derive(Clone)]
 pub struct Decoder {
     value: Json,
 }
@@ -188,6 +200,49 @@ impl Decoder {
         out
     }
 
+    /// Refuses a value that is not a list.
+    pub fn list(&self) with fail(DecodeError) {
+        match &self.value {
+            Json::List(_) => {}
+            _             => fail(DecodeError::new(String::from_str("expected a list"))),
+        }
+    }
+
+    /// The element of the list at `position`, a position written as text (`"0"`, as a
+    /// positional field is named), to be decoded.
+    pub fn element(&self, position: &str) -> Decoder with fail(DecodeError) {
+        let Json::List(items) = &self.value else {
+            fail(DecodeError::new(String::from_str("expected a list")));
+        };
+        let mut at = 0;
+        for c in position.chars() {
+            at = at * 10 + (c.code() - 48);
+        }
+        if at >= items.len() {
+            fail(DecodeError::new(fmt"expected a list with an element {position}"));
+        }
+        Decoder { value: items[at].clone() }
+    }
+
+    /// The element of the list at `position`, decoded as a `T`.
+    pub fn item<T: Deserialize>(&self, position: &str) -> T with fail(DecodeError) {
+        T::deserialize(self.element(position)?)?
+    }
+
+    /// The names of the object's members, in the order written.
+    pub fn names(&self) -> Vec<String> with fail(DecodeError) {
+        let Json::Object(members) = &self.value else {
+            fail(DecodeError::new(String::from_str("expected an object")));
+        };
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < members.len() {
+            out.push(members[i].name.clone());
+            i += 1;
+        }
+        out
+    }
+
     /// Whether the object has a member `name`: a value sent before its type had the field has
     /// none (`dist.contract.2`).
     pub fn has(&self, name: &str) -> bool {
@@ -226,6 +281,18 @@ impl Decoder {
         match &self.value {
             Json::Number(n) => *n,
             _               => fail(DecodeError::new(String::from_str("expected a number"))),
+        }
+    }
+
+    /// The number the value is, as an `f64`: one written without a fraction too.
+    pub fn float(&self) -> f64 with fail(DecodeError) {
+        match &self.value {
+            Json::Float(x)  => *x,
+            Json::Number(n) => match n.checked_to::<f64>() {
+                Some(x) => x,
+                None    => fail(DecodeError::new(String::from_str("a number no `f64` is"))),
+            },
+            _ => fail(DecodeError::new(String::from_str("expected a number"))),
         }
     }
 
@@ -300,7 +367,7 @@ impl Parser {
             Some(b) if b == 123                        => self.object()?,
             Some(b) if b == 91                         => self.list()?,
             Some(b) if b == 34                         => Json::Text(self.string()?),
-            Some(b) if b == 45 || (b >= 48 && b <= 57) => Json::Number(self.number()?),
+            Some(b) if b == 45 || (b >= 48 && b <= 57) => self.number()?,
             Some(_) if self.word("true")               => Json::Bool(true),
             Some(_) if self.word("false")              => Json::Bool(false),
             Some(_) if self.word("null")               => Json::Null,
@@ -392,7 +459,9 @@ impl Parser {
         }
     }
 
-    fn number(&mut self) -> int with fail(DecodeError) {
+    /// A number: an `int`, or an `f64` if it has a fraction or an exponent.
+    fn number(&mut self) -> Json with fail(DecodeError) {
+        let start = self.at;
         let negative = self.peek() == Some(45);
         if negative {
             self.at += 1;
@@ -413,6 +482,30 @@ impl Parser {
         if digits == 0 {
             fail(self.error("expected a digit"));
         }
-        if negative { -n } else { n }
+        match self.peek() {
+            Some(b) if b == 46 || b == 101 || b == 69 => {}
+            _                                         => return Json::Number(if negative { -n } else { n }),
+        }
+        // The rest of it: digits, a point, an exponent and its sign.
+        loop {
+            match self.peek() {
+                Some(b) if (b >= 48 && b <= 57) || b == 46 || b == 101 || b == 69 || b == 43 || b == 45 => self.at += 1,
+                _                                                                                       => break,
+            }
+        }
+        let mut bytes: Vec<u8> = Vec::new();
+        let text: &str = &self.text;
+        let mut i = start;
+        while i < self.at {
+            bytes.push(text.byte_at(i));
+            i += 1;
+        }
+        let written = try { String::from_utf8(bytes)? } catch {
+            _ => fail(self.error("expected a number")),
+        };
+        match f64::from_str(&written) {
+            Some(x) => Json::Float(x),
+            None    => fail(self.error("expected a number before")),
+        }
     }
 }

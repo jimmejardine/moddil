@@ -1382,7 +1382,12 @@ fn serde_refuses_attributes_it_cannot_apply() {
         "[E1013] Error: the value of `skip` is nothing: the key is written alone",
         "[E1013] Error: `Styled`: `rename_all` is `camelCase`",
         "[E1013] Error: `tag` is a key of `#[serde(…)]` on an enum, and this is a struct",
-        "[E1013] Error: the variant `One` of `Positional`: a variant of an enum with a `tag`",
+        "[E1013] Error: the variant `One` of `Positional`: a variant with positional fields has \
+         no names for them beside the `tag`",
+        "[E1013] Error: `Both`: an `untagged` enum has no `tag` and no `content`",
+        "[E1013] Error: `Alone`: `content` is written beside a `tag`",
+        "[E1013] Error: the field `0` of `Placed`: a positional field is written by its place",
+        "[E1013] Error: the variant `One` of `Styled2`: `rename_all` is `camelCase`",
         "[E1013] Error: the variant `One` of `Untagged`: a variant with fields is written under",
         "[E1013] Error: the field `a` of `Fields`: `#[serde(omit_none)]` is for an `Option`",
         // A `default` function that does not give the field's type.
@@ -1391,7 +1396,7 @@ fn serde_refuses_attributes_it_cannot_apply() {
     ] {
         assert!(stderr.contains(said), "no {said:?} in:\n{stderr}");
     }
-    assert!(stderr.contains("moddil: 10 errors"), "{stderr}");
+    assert!(stderr.contains("moddil: 14 errors"), "{stderr}");
 }
 
 /// `moddil run --topology` (`dist.topology.1`): a component and the rest of the program, in one
