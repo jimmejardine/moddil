@@ -1308,12 +1308,21 @@ function imageBuffers(set, d, width, height) {
   return { pixels, size };
 }
 
-// The compute pipeline of the kernel `source`, made once.
+// The compute pipeline of the kernel `source`, made once: none if the browser's compiler
+// refuses its WGSL, which it says of a module only when asked. Its errors are logged, and the
+// kernel does not run on the GPU: a pipeline of a refused module would run and draw nothing.
 function pipelineOf(screen, d, source) {
   let pipeline = screen.pipelines.get(source);
   if (!pipeline) {
     const module = d.createShaderModule({ code: source });
-    pipeline = d.createComputePipeline({ layout: 'auto', compute: { module, entryPoint: 'main' } });
+    pipeline = module.getCompilationInfo().then((info) => {
+      const errors = info.messages.filter((m) => m.type === 'error');
+      for (const m of errors) {
+        console.error(`moddil: a kernel's WGSL, line ${m.lineNum}: ${m.message}`);
+      }
+      if (errors.length > 0) return null;
+      return d.createComputePipeline({ layout: 'auto', compute: { module, entryPoint: 'main' } });
+    });
     screen.pipelines.set(source, pipeline);
   }
   return pipeline;
@@ -1366,9 +1375,10 @@ function gpuImports(ctx) {
     const d = await deviceOf(screen);
     if (!d) return 0;
     try {
+      const pipeline = await pipelineOf(screen, d, source);
+      if (!pipeline) return 0;
       const set = screen.free.pop() ?? { buffers: {}, groups: new Map() };
       launch.set = set;
-      const pipeline = pipelineOf(screen, d, source);
       d.queue.writeBuffer(bufferOf(set, d, 'params', params.length, STORAGE()), 0, params);
       const vecs = memories.map((m, i) => {
         // A binding is of a word at least: an empty memory's is one of zeros.

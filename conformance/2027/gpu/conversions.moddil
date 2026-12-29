@@ -1,0 +1,1895 @@
+// covers: gpu.convert.1, gpu.int.1, gpu.trap.1, num.convert.1, num.round.1
+//
+// A kernel's conversions between its numbers are the CPU's: each of `int`, the sized integers a
+// GPU has and `f32` to each, by `to` (which fails where the value is not one of the type),
+// `checked_to`, `truncate`, `wrap` and `saturate`, and an `f32` rounded. A test has no GPU
+// (`gpu.test.1`), so each kernel runs on the CPU, which is what a GPU is held to: a browser's
+// test compares the two, value by value.
+
+use core::gpu::{Gpu, Image, Rgba8, Simulator};
+
+type Tile = core::gpu::Tile<Rgba8, 8, 8>;
+
+// The number converted: `v`, or for the kernel of `f32`, `f`. And which conversion `fails`
+// fails, of them in the tile at (`x`, 0), and of `fine_v` or `fine_f` in the others.
+struct Of {
+    v: int,
+    f: f32,
+    which: int,
+    x: int,
+    fine_v: int,
+    fine_f: f32,
+}
+
+// A conversion's result, as three pixels: which it is, and an `int`'s two words.
+#[derive(Clone, Copy)]
+struct Drawn {
+    kind: u32,
+    lo: u32,
+    hi: u32,
+}
+
+// No value: `to` failed, or `checked_to` gave `None`.
+fn no() -> Drawn {
+    Drawn { kind: 0, lo: 0, hi: 0 }
+}
+
+fn int(r: int) -> Drawn {
+    Drawn { kind: 1, lo: r.truncate::<u32>(), hi: (r >> 32).truncate::<u32>() }
+}
+
+// An `f32`: the `int` it is, if it is one, or that it is another number, or a NaN.
+fn float(r: f32) -> Drawn {
+    if r != r {
+        return Drawn { kind: 3, lo: 0, hi: 0 };
+    }
+    match r.checked_to::<int>() {
+        Some(i) => int(i),
+        None    => Drawn { kind: 2, lo: 0, hi: 0 },
+    }
+}
+
+// The `f32` that `x` was converted to: 1 if it is `x`, as it always is.
+fn same(r: f32, x: f32) -> Drawn {
+    int(if r == x || (r != r && x != x) { 1 } else { 0 })
+}
+
+// The pixel of `d` that is its part `part`.
+fn pixel(d: Drawn, part: int) -> Rgba8 {
+    Rgba8::of(match part {
+        0 => d.kind,
+        1 => d.lo,
+        _ => d.hi,
+    })
+}
+
+// The `int` `x` converted to type `to` (in the order of a row) as `form` does.
+fn from_int(x: int, form: int, to: int) -> Drawn {
+    match form {
+        0 => match to {
+            0 => try { int(x.to::<int>()?) } catch {
+                _ => no(),
+            },
+            1 => try { int(x.to::<i8>()?) } catch {
+                _ => no(),
+            },
+            2 => try { int(x.to::<i16>()?) } catch {
+                _ => no(),
+            },
+            3 => try { int(x.to::<i32>()?) } catch {
+                _ => no(),
+            },
+            4 => try { int(x.to::<u8>()?) } catch {
+                _ => no(),
+            },
+            5 => try { int(x.to::<u16>()?) } catch {
+                _ => no(),
+            },
+            6 => try { int(x.to::<u32>()?) } catch {
+                _ => no(),
+            },
+            _ => try { float(x.to::<f32>()?) } catch {
+                _ => no(),
+            },
+        },
+        1 => match to {
+            0 => match x.checked_to::<int>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            1 => match x.checked_to::<i8>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            2 => match x.checked_to::<i16>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            3 => match x.checked_to::<i32>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            4 => match x.checked_to::<u8>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            5 => match x.checked_to::<u16>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            6 => match x.checked_to::<u32>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            _ => match x.checked_to::<f32>() {
+                Some(r) => float(r),
+                None    => no(),
+            },
+        },
+        2 => match to {
+            0 => int(x.truncate::<int>()),
+            1 => int(x.truncate::<i8>()),
+            2 => int(x.truncate::<i16>()),
+            3 => int(x.truncate::<i32>()),
+            4 => int(x.truncate::<u8>()),
+            5 => int(x.truncate::<u16>()),
+            6 => int(x.truncate::<u32>()),
+            _ => no(),
+        },
+        3 => match to {
+            0 => int(x.wrap::<int>()),
+            1 => int(x.wrap::<i8>()),
+            2 => int(x.wrap::<i16>()),
+            3 => int(x.wrap::<i32>()),
+            4 => int(x.wrap::<u8>()),
+            5 => int(x.wrap::<u16>()),
+            6 => int(x.wrap::<u32>()),
+            _ => no(),
+        },
+        _ => match to {
+            0 => int(x.saturate::<int>()),
+            1 => int(x.saturate::<i8>()),
+            2 => int(x.saturate::<i16>()),
+            3 => int(x.saturate::<i32>()),
+            4 => int(x.saturate::<u8>()),
+            5 => int(x.saturate::<u16>()),
+            6 => int(x.saturate::<u32>()),
+            _ => no(),
+        },
+    }
+}
+
+// The `i8` `x` converted to type `to` (in the order of a row) as `form` does.
+fn from_i8(x: i8, form: int, to: int) -> Drawn {
+    match form {
+        0 => match to {
+            0 => try { int(x.to::<int>()?) } catch {
+                _ => no(),
+            },
+            1 => try { int(x.to::<i8>()?) } catch {
+                _ => no(),
+            },
+            2 => try { int(x.to::<i16>()?) } catch {
+                _ => no(),
+            },
+            3 => try { int(x.to::<i32>()?) } catch {
+                _ => no(),
+            },
+            4 => try { int(x.to::<u8>()?) } catch {
+                _ => no(),
+            },
+            5 => try { int(x.to::<u16>()?) } catch {
+                _ => no(),
+            },
+            6 => try { int(x.to::<u32>()?) } catch {
+                _ => no(),
+            },
+            _ => try { float(x.to::<f32>()?) } catch {
+                _ => no(),
+            },
+        },
+        1 => match to {
+            0 => match x.checked_to::<int>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            1 => match x.checked_to::<i8>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            2 => match x.checked_to::<i16>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            3 => match x.checked_to::<i32>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            4 => match x.checked_to::<u8>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            5 => match x.checked_to::<u16>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            6 => match x.checked_to::<u32>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            _ => match x.checked_to::<f32>() {
+                Some(r) => float(r),
+                None    => no(),
+            },
+        },
+        2 => match to {
+            0 => int(x.truncate::<int>()),
+            1 => int(x.truncate::<i8>()),
+            2 => int(x.truncate::<i16>()),
+            3 => int(x.truncate::<i32>()),
+            4 => int(x.truncate::<u8>()),
+            5 => int(x.truncate::<u16>()),
+            6 => int(x.truncate::<u32>()),
+            _ => no(),
+        },
+        3 => match to {
+            0 => int(x.wrap::<int>()),
+            1 => int(x.wrap::<i8>()),
+            2 => int(x.wrap::<i16>()),
+            3 => int(x.wrap::<i32>()),
+            4 => int(x.wrap::<u8>()),
+            5 => int(x.wrap::<u16>()),
+            6 => int(x.wrap::<u32>()),
+            _ => no(),
+        },
+        _ => match to {
+            0 => int(x.saturate::<int>()),
+            1 => int(x.saturate::<i8>()),
+            2 => int(x.saturate::<i16>()),
+            3 => int(x.saturate::<i32>()),
+            4 => int(x.saturate::<u8>()),
+            5 => int(x.saturate::<u16>()),
+            6 => int(x.saturate::<u32>()),
+            _ => no(),
+        },
+    }
+}
+
+// The `i16` `x` converted to type `to` (in the order of a row) as `form` does.
+fn from_i16(x: i16, form: int, to: int) -> Drawn {
+    match form {
+        0 => match to {
+            0 => try { int(x.to::<int>()?) } catch {
+                _ => no(),
+            },
+            1 => try { int(x.to::<i8>()?) } catch {
+                _ => no(),
+            },
+            2 => try { int(x.to::<i16>()?) } catch {
+                _ => no(),
+            },
+            3 => try { int(x.to::<i32>()?) } catch {
+                _ => no(),
+            },
+            4 => try { int(x.to::<u8>()?) } catch {
+                _ => no(),
+            },
+            5 => try { int(x.to::<u16>()?) } catch {
+                _ => no(),
+            },
+            6 => try { int(x.to::<u32>()?) } catch {
+                _ => no(),
+            },
+            _ => try { float(x.to::<f32>()?) } catch {
+                _ => no(),
+            },
+        },
+        1 => match to {
+            0 => match x.checked_to::<int>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            1 => match x.checked_to::<i8>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            2 => match x.checked_to::<i16>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            3 => match x.checked_to::<i32>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            4 => match x.checked_to::<u8>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            5 => match x.checked_to::<u16>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            6 => match x.checked_to::<u32>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            _ => match x.checked_to::<f32>() {
+                Some(r) => float(r),
+                None    => no(),
+            },
+        },
+        2 => match to {
+            0 => int(x.truncate::<int>()),
+            1 => int(x.truncate::<i8>()),
+            2 => int(x.truncate::<i16>()),
+            3 => int(x.truncate::<i32>()),
+            4 => int(x.truncate::<u8>()),
+            5 => int(x.truncate::<u16>()),
+            6 => int(x.truncate::<u32>()),
+            _ => no(),
+        },
+        3 => match to {
+            0 => int(x.wrap::<int>()),
+            1 => int(x.wrap::<i8>()),
+            2 => int(x.wrap::<i16>()),
+            3 => int(x.wrap::<i32>()),
+            4 => int(x.wrap::<u8>()),
+            5 => int(x.wrap::<u16>()),
+            6 => int(x.wrap::<u32>()),
+            _ => no(),
+        },
+        _ => match to {
+            0 => int(x.saturate::<int>()),
+            1 => int(x.saturate::<i8>()),
+            2 => int(x.saturate::<i16>()),
+            3 => int(x.saturate::<i32>()),
+            4 => int(x.saturate::<u8>()),
+            5 => int(x.saturate::<u16>()),
+            6 => int(x.saturate::<u32>()),
+            _ => no(),
+        },
+    }
+}
+
+// The `i32` `x` converted to type `to` (in the order of a row) as `form` does.
+fn from_i32(x: i32, form: int, to: int) -> Drawn {
+    match form {
+        0 => match to {
+            0 => try { int(x.to::<int>()?) } catch {
+                _ => no(),
+            },
+            1 => try { int(x.to::<i8>()?) } catch {
+                _ => no(),
+            },
+            2 => try { int(x.to::<i16>()?) } catch {
+                _ => no(),
+            },
+            3 => try { int(x.to::<i32>()?) } catch {
+                _ => no(),
+            },
+            4 => try { int(x.to::<u8>()?) } catch {
+                _ => no(),
+            },
+            5 => try { int(x.to::<u16>()?) } catch {
+                _ => no(),
+            },
+            6 => try { int(x.to::<u32>()?) } catch {
+                _ => no(),
+            },
+            _ => try { float(x.to::<f32>()?) } catch {
+                _ => no(),
+            },
+        },
+        1 => match to {
+            0 => match x.checked_to::<int>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            1 => match x.checked_to::<i8>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            2 => match x.checked_to::<i16>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            3 => match x.checked_to::<i32>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            4 => match x.checked_to::<u8>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            5 => match x.checked_to::<u16>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            6 => match x.checked_to::<u32>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            _ => match x.checked_to::<f32>() {
+                Some(r) => float(r),
+                None    => no(),
+            },
+        },
+        2 => match to {
+            0 => int(x.truncate::<int>()),
+            1 => int(x.truncate::<i8>()),
+            2 => int(x.truncate::<i16>()),
+            3 => int(x.truncate::<i32>()),
+            4 => int(x.truncate::<u8>()),
+            5 => int(x.truncate::<u16>()),
+            6 => int(x.truncate::<u32>()),
+            _ => no(),
+        },
+        3 => match to {
+            0 => int(x.wrap::<int>()),
+            1 => int(x.wrap::<i8>()),
+            2 => int(x.wrap::<i16>()),
+            3 => int(x.wrap::<i32>()),
+            4 => int(x.wrap::<u8>()),
+            5 => int(x.wrap::<u16>()),
+            6 => int(x.wrap::<u32>()),
+            _ => no(),
+        },
+        _ => match to {
+            0 => int(x.saturate::<int>()),
+            1 => int(x.saturate::<i8>()),
+            2 => int(x.saturate::<i16>()),
+            3 => int(x.saturate::<i32>()),
+            4 => int(x.saturate::<u8>()),
+            5 => int(x.saturate::<u16>()),
+            6 => int(x.saturate::<u32>()),
+            _ => no(),
+        },
+    }
+}
+
+// The `u8` `x` converted to type `to` (in the order of a row) as `form` does.
+fn from_u8(x: u8, form: int, to: int) -> Drawn {
+    match form {
+        0 => match to {
+            0 => try { int(x.to::<int>()?) } catch {
+                _ => no(),
+            },
+            1 => try { int(x.to::<i8>()?) } catch {
+                _ => no(),
+            },
+            2 => try { int(x.to::<i16>()?) } catch {
+                _ => no(),
+            },
+            3 => try { int(x.to::<i32>()?) } catch {
+                _ => no(),
+            },
+            4 => try { int(x.to::<u8>()?) } catch {
+                _ => no(),
+            },
+            5 => try { int(x.to::<u16>()?) } catch {
+                _ => no(),
+            },
+            6 => try { int(x.to::<u32>()?) } catch {
+                _ => no(),
+            },
+            _ => try { float(x.to::<f32>()?) } catch {
+                _ => no(),
+            },
+        },
+        1 => match to {
+            0 => match x.checked_to::<int>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            1 => match x.checked_to::<i8>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            2 => match x.checked_to::<i16>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            3 => match x.checked_to::<i32>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            4 => match x.checked_to::<u8>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            5 => match x.checked_to::<u16>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            6 => match x.checked_to::<u32>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            _ => match x.checked_to::<f32>() {
+                Some(r) => float(r),
+                None    => no(),
+            },
+        },
+        2 => match to {
+            0 => int(x.truncate::<int>()),
+            1 => int(x.truncate::<i8>()),
+            2 => int(x.truncate::<i16>()),
+            3 => int(x.truncate::<i32>()),
+            4 => int(x.truncate::<u8>()),
+            5 => int(x.truncate::<u16>()),
+            6 => int(x.truncate::<u32>()),
+            _ => no(),
+        },
+        3 => match to {
+            0 => int(x.wrap::<int>()),
+            1 => int(x.wrap::<i8>()),
+            2 => int(x.wrap::<i16>()),
+            3 => int(x.wrap::<i32>()),
+            4 => int(x.wrap::<u8>()),
+            5 => int(x.wrap::<u16>()),
+            6 => int(x.wrap::<u32>()),
+            _ => no(),
+        },
+        _ => match to {
+            0 => int(x.saturate::<int>()),
+            1 => int(x.saturate::<i8>()),
+            2 => int(x.saturate::<i16>()),
+            3 => int(x.saturate::<i32>()),
+            4 => int(x.saturate::<u8>()),
+            5 => int(x.saturate::<u16>()),
+            6 => int(x.saturate::<u32>()),
+            _ => no(),
+        },
+    }
+}
+
+// The `u16` `x` converted to type `to` (in the order of a row) as `form` does.
+fn from_u16(x: u16, form: int, to: int) -> Drawn {
+    match form {
+        0 => match to {
+            0 => try { int(x.to::<int>()?) } catch {
+                _ => no(),
+            },
+            1 => try { int(x.to::<i8>()?) } catch {
+                _ => no(),
+            },
+            2 => try { int(x.to::<i16>()?) } catch {
+                _ => no(),
+            },
+            3 => try { int(x.to::<i32>()?) } catch {
+                _ => no(),
+            },
+            4 => try { int(x.to::<u8>()?) } catch {
+                _ => no(),
+            },
+            5 => try { int(x.to::<u16>()?) } catch {
+                _ => no(),
+            },
+            6 => try { int(x.to::<u32>()?) } catch {
+                _ => no(),
+            },
+            _ => try { float(x.to::<f32>()?) } catch {
+                _ => no(),
+            },
+        },
+        1 => match to {
+            0 => match x.checked_to::<int>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            1 => match x.checked_to::<i8>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            2 => match x.checked_to::<i16>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            3 => match x.checked_to::<i32>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            4 => match x.checked_to::<u8>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            5 => match x.checked_to::<u16>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            6 => match x.checked_to::<u32>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            _ => match x.checked_to::<f32>() {
+                Some(r) => float(r),
+                None    => no(),
+            },
+        },
+        2 => match to {
+            0 => int(x.truncate::<int>()),
+            1 => int(x.truncate::<i8>()),
+            2 => int(x.truncate::<i16>()),
+            3 => int(x.truncate::<i32>()),
+            4 => int(x.truncate::<u8>()),
+            5 => int(x.truncate::<u16>()),
+            6 => int(x.truncate::<u32>()),
+            _ => no(),
+        },
+        3 => match to {
+            0 => int(x.wrap::<int>()),
+            1 => int(x.wrap::<i8>()),
+            2 => int(x.wrap::<i16>()),
+            3 => int(x.wrap::<i32>()),
+            4 => int(x.wrap::<u8>()),
+            5 => int(x.wrap::<u16>()),
+            6 => int(x.wrap::<u32>()),
+            _ => no(),
+        },
+        _ => match to {
+            0 => int(x.saturate::<int>()),
+            1 => int(x.saturate::<i8>()),
+            2 => int(x.saturate::<i16>()),
+            3 => int(x.saturate::<i32>()),
+            4 => int(x.saturate::<u8>()),
+            5 => int(x.saturate::<u16>()),
+            6 => int(x.saturate::<u32>()),
+            _ => no(),
+        },
+    }
+}
+
+// The `u32` `x` converted to type `to` (in the order of a row) as `form` does.
+fn from_u32(x: u32, form: int, to: int) -> Drawn {
+    match form {
+        0 => match to {
+            0 => try { int(x.to::<int>()?) } catch {
+                _ => no(),
+            },
+            1 => try { int(x.to::<i8>()?) } catch {
+                _ => no(),
+            },
+            2 => try { int(x.to::<i16>()?) } catch {
+                _ => no(),
+            },
+            3 => try { int(x.to::<i32>()?) } catch {
+                _ => no(),
+            },
+            4 => try { int(x.to::<u8>()?) } catch {
+                _ => no(),
+            },
+            5 => try { int(x.to::<u16>()?) } catch {
+                _ => no(),
+            },
+            6 => try { int(x.to::<u32>()?) } catch {
+                _ => no(),
+            },
+            _ => try { float(x.to::<f32>()?) } catch {
+                _ => no(),
+            },
+        },
+        1 => match to {
+            0 => match x.checked_to::<int>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            1 => match x.checked_to::<i8>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            2 => match x.checked_to::<i16>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            3 => match x.checked_to::<i32>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            4 => match x.checked_to::<u8>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            5 => match x.checked_to::<u16>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            6 => match x.checked_to::<u32>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            _ => match x.checked_to::<f32>() {
+                Some(r) => float(r),
+                None    => no(),
+            },
+        },
+        2 => match to {
+            0 => int(x.truncate::<int>()),
+            1 => int(x.truncate::<i8>()),
+            2 => int(x.truncate::<i16>()),
+            3 => int(x.truncate::<i32>()),
+            4 => int(x.truncate::<u8>()),
+            5 => int(x.truncate::<u16>()),
+            6 => int(x.truncate::<u32>()),
+            _ => no(),
+        },
+        3 => match to {
+            0 => int(x.wrap::<int>()),
+            1 => int(x.wrap::<i8>()),
+            2 => int(x.wrap::<i16>()),
+            3 => int(x.wrap::<i32>()),
+            4 => int(x.wrap::<u8>()),
+            5 => int(x.wrap::<u16>()),
+            6 => int(x.wrap::<u32>()),
+            _ => no(),
+        },
+        _ => match to {
+            0 => int(x.saturate::<int>()),
+            1 => int(x.saturate::<i8>()),
+            2 => int(x.saturate::<i16>()),
+            3 => int(x.saturate::<i32>()),
+            4 => int(x.saturate::<u8>()),
+            5 => int(x.saturate::<u16>()),
+            6 => int(x.saturate::<u32>()),
+            _ => no(),
+        },
+    }
+}
+
+// The `f32` `x` converted to type `to`: by `to`, `checked_to`, or `round` in each mode.
+fn from_f32(x: f32, form: int, to: int) -> Drawn {
+    match form {
+        0 => match to {
+            0 => try { int(x.to::<int>()?) } catch {
+                _ => no(),
+            },
+            1 => try { int(x.to::<i8>()?) } catch {
+                _ => no(),
+            },
+            2 => try { int(x.to::<i16>()?) } catch {
+                _ => no(),
+            },
+            3 => try { int(x.to::<i32>()?) } catch {
+                _ => no(),
+            },
+            4 => try { int(x.to::<u8>()?) } catch {
+                _ => no(),
+            },
+            5 => try { int(x.to::<u16>()?) } catch {
+                _ => no(),
+            },
+            6 => try { int(x.to::<u32>()?) } catch {
+                _ => no(),
+            },
+            _ => try { same(x.to::<f32>()?, x) } catch {
+                _ => no(),
+            },
+        },
+        1 => match to {
+            0 => match x.checked_to::<int>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            1 => match x.checked_to::<i8>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            2 => match x.checked_to::<i16>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            3 => match x.checked_to::<i32>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            4 => match x.checked_to::<u8>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            5 => match x.checked_to::<u16>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            6 => match x.checked_to::<u32>() {
+                Some(r) => int(r),
+                None    => no(),
+            },
+            _ => match x.checked_to::<f32>() {
+                Some(r) => same(r, x),
+                None    => no(),
+            },
+        },
+        _ => {
+            let mode = match form {
+                2 => Round::NearestEven,
+                3 => Round::NearestAway,
+                4 => Round::Down,
+                5 => Round::Up,
+                _ => Round::TowardZero,
+            };
+            match to {
+                0 => try { int(x.round::<int>(mode)?) } catch {
+                    _ => no(),
+                },
+                1 => try { int(x.round::<i8>(mode)?) } catch {
+                    _ => no(),
+                },
+                2 => try { int(x.round::<i16>(mode)?) } catch {
+                    _ => no(),
+                },
+                3 => try { int(x.round::<i32>(mode)?) } catch {
+                    _ => no(),
+                },
+                4 => try { int(x.round::<u8>(mode)?) } catch {
+                    _ => no(),
+                },
+                5 => try { int(x.round::<u16>(mode)?) } catch {
+                    _ => no(),
+                },
+                6 => try { int(x.round::<u32>(mode)?) } catch {
+                    _ => no(),
+                },
+                _ => try { float(x.round::<f32>(mode)?) } catch {
+                    _ => no(),
+                },
+            }
+        }
+    }
+}
+
+// Each kernel draws the conversions of its type's value: a row a form (`to`, `checked_to`,
+// `truncate`, `wrap`, `saturate`; of an `f32`, `to`, `checked_to`, and `round` to the nearest
+// with ties to even and away, down, up and toward zero), and in it three pixels a type
+// converted to (`int`, `i8`, `i16`, `i32`, `u8`, `u16`, `u32`, `f32`).
+#[kernel]
+fn of_int(p: &Of, out: &mut Tile) {
+    let (x, y) = (out.x, out.y);
+    out.each(|px, py| pixel(from_int(p.v, y + py, (x + px) / 3), (x + px) % 3));
+}
+
+#[kernel]
+fn of_i8(p: &Of, out: &mut Tile) {
+    let (x, y) = (out.x, out.y);
+    let v = p.v.to::<i8>() ?! "one of the type";
+    out.each(|px, py| pixel(from_i8(v, y + py, (x + px) / 3), (x + px) % 3));
+}
+
+#[kernel]
+fn of_i16(p: &Of, out: &mut Tile) {
+    let (x, y) = (out.x, out.y);
+    let v = p.v.to::<i16>() ?! "one of the type";
+    out.each(|px, py| pixel(from_i16(v, y + py, (x + px) / 3), (x + px) % 3));
+}
+
+#[kernel]
+fn of_i32(p: &Of, out: &mut Tile) {
+    let (x, y) = (out.x, out.y);
+    let v = p.v.to::<i32>() ?! "one of the type";
+    out.each(|px, py| pixel(from_i32(v, y + py, (x + px) / 3), (x + px) % 3));
+}
+
+#[kernel]
+fn of_u8(p: &Of, out: &mut Tile) {
+    let (x, y) = (out.x, out.y);
+    let v = p.v.to::<u8>() ?! "one of the type";
+    out.each(|px, py| pixel(from_u8(v, y + py, (x + px) / 3), (x + px) % 3));
+}
+
+#[kernel]
+fn of_u16(p: &Of, out: &mut Tile) {
+    let (x, y) = (out.x, out.y);
+    let v = p.v.to::<u16>() ?! "one of the type";
+    out.each(|px, py| pixel(from_u16(v, y + py, (x + px) / 3), (x + px) % 3));
+}
+
+#[kernel]
+fn of_u32(p: &Of, out: &mut Tile) {
+    let (x, y) = (out.x, out.y);
+    let v = p.v.to::<u32>() ?! "one of the type";
+    out.each(|px, py| pixel(from_u32(v, y + py, (x + px) / 3), (x + px) % 3));
+}
+
+#[kernel]
+fn of_f32(p: &Of, out: &mut Tile) {
+    let (x, y) = (out.x, out.y);
+    out.each(|px, py| pixel(from_f32(p.f, y + py, (x + px) / 3), (x + px) % 3));
+}
+
+// A `char`'s code, and the `char` of a code if it has one: of `p.v`, in every pixel's three.
+#[kernel]
+fn of_char(p: &Of, out: &mut Tile) {
+    let d = match char::from_code(p.v) {
+        Some(c) => int(c.code()),
+        None    => no(),
+    };
+    let x = out.x;
+    out.each(|px, _| pixel(d, (x + px) % 3));
+}
+
+// Numbers written in a kernel: the sized integers' least values, a NaN that differs from
+// itself, and the greatest `f32`.
+#[kernel]
+fn of_literals(p: &Of, out: &mut Tile) {
+    let (a, b, c): (i8, i16, i32) = (-128, -32768, -2147483648);
+    let most: f32 = 3.4028235e38;
+    let x = out.x;
+    out.each(|px, _| {
+        let to = (x + px) / 3;
+        let d = match to {
+            0 => int(a),
+            1 => int(b),
+            2 => int(c),
+            3 => int(if p.f != p.f { 1 } else { 0 }),
+            4 => int(if p.f == p.f { 1 } else { 0 }),
+            5 => int(if p.f > most { 1 } else { 0 }),
+            6 => int(if p.f < -most { 1 } else { 0 }),
+            _ => no(),
+        };
+        pixel(d, (x + px) % 3)
+    });
+}
+
+// A conversion that fails, which the kernel said would not, in the tile at (`p.x`, 0): of
+// `p.v` or `p.f`, as `p.which` says.
+#[kernel]
+fn fails(p: &Of, out: &mut Tile) {
+    let (v, f) = if out.x == p.x { (p.v, p.f) } else { (p.fine_v, p.fine_f) };
+    let d = match p.which {
+        0 => int(v.to::<u8>() ?! "case 0"),
+        1 => int(v.to::<u32>() ?! "case 1"),
+        2 => int(v.to::<i32>() ?! "case 2"),
+        3 => float(v.to::<f32>() ?! "case 3"),
+        4 => float(v.wrap::<i32>().to::<f32>() ?! "case 4"),
+        5 => int(f.to::<int>() ?! "case 5"),
+        6 => int(f.to::<i32>() ?! "case 6"),
+        7 => int(f.to::<int>() ?! "case 7"),
+        _ => int(f.round::<int>(Round::Down) ?! "case 8"),
+    };
+    let x = out.x;
+    out.each(|px, _| pixel(d, (x + px) % 3));
+}
+
+// What a conversion's result is.
+#[derive(Debug, PartialEq)]
+enum Is {
+    // No value.
+    No,
+    Int(int),
+    // An `f32` that is no `int`.
+    Float,
+    Nan,
+}
+
+// What the three pixels from (`x`, `y`) say was made.
+fn made(image: &Image, x: int, y: int) -> Is {
+    let word = |k: int| image.pixel(x + k, y).packed().to::<int>() ?! "32 bits";
+    match word(0) {
+        0 => Is::No,
+        1 => Is::Int(word(1) +% word(2) *% 4294967296),
+        2 => Is::Float,
+        _ => Is::Nan,
+    }
+}
+
+// Row `y` of `image`: what each type's conversion made.
+fn row(image: &Image, y: int) -> (Is, Is, Is, Is, Is, Is, Is, Is) {
+    (made(image, 0, y), made(image, 3, y), made(image, 6, y), made(image, 9, y), made(image, 12, y), made(image, 15, y), made(image, 18, y), made(image, 21, y))
+}
+
+// The image the kernel of type `kind` (in a row's order; 8 is `char`'s, 9 the literals') draws
+// of `v`, or `f`.
+fn drawn(kind: int, v: int, f: f32) -> Image {
+    let mut image = Image::new(24, 8);
+    let p = Of { v, f, which: 0, x: 0, fine_v: 0, fine_f: 0.0 };
+    with Gpu = (Simulator {}) {
+        scope(|s| {
+            match kind {
+                0 => s.launch(of_int, &p, &mut image),
+                1 => s.launch(of_i8, &p, &mut image),
+                2 => s.launch(of_i16, &p, &mut image),
+                3 => s.launch(of_i32, &p, &mut image),
+                4 => s.launch(of_u8, &p, &mut image),
+                5 => s.launch(of_u16, &p, &mut image),
+                6 => s.launch(of_u32, &p, &mut image),
+                7 => s.launch(of_f32, &p, &mut image),
+                8 => s.launch(of_char, &p, &mut image),
+                _ => s.launch(of_literals, &p, &mut image),
+            }
+        });
+    }
+    image
+}
+
+fn nan() -> f32 {
+    f32::from_bits(2143289344)
+}
+
+fn infinity() -> f32 {
+    f32::from_bits(2139095040)
+}
+
+// What becomes of a launch of `fails` for case `which`, of `v` or `f` in the tile at (8, 0) and
+// of `fine_v` or `fine_f`, which convert, in the others.
+fn tried(which: int, v: int, f: f32, fine_v: int, fine_f: f32) -> String {
+    let mut image = Image::new(24, 8);
+    let p = Of { v, f, which, x: 8, fine_v, fine_f };
+    let r = with Gpu = (Simulator {}) {
+        try {
+            scope(|s| {
+                s.launch(fails, &p, &mut image);
+            }, isolate: true)?
+        }
+    };
+    match r {
+        Ok(_)  => fmt"drawn",
+        Err(t) => fmt"{t}",
+    }
+}
+
+test "the `int` -1, by `to`, `checked_to`, `truncate`, `wrap` and `saturate`" {
+    let image = drawn(0, -1, 0.0);
+    row(&image, 0)  // => (Is::Int(-1), Is::Int(-1), Is::Int(-1), Is::Int(-1), Is::No, Is::No, Is::No, Is::Int(-1))
+    ;
+    row(&image, 1)  // => (Is::Int(-1), Is::Int(-1), Is::Int(-1), Is::Int(-1), Is::No, Is::No, Is::No, Is::Int(-1))
+    ;
+    row(&image, 2)  // => (Is::Int(-1), Is::Int(-1), Is::Int(-1), Is::Int(-1), Is::Int(255), Is::Int(65535), Is::Int(4294967295), Is::No)
+    ;
+    row(&image, 3)  // => (Is::Int(-1), Is::Int(-1), Is::Int(-1), Is::Int(-1), Is::Int(255), Is::Int(65535), Is::Int(4294967295), Is::No)
+    ;
+    row(&image, 4)  // => (Is::Int(-1), Is::Int(-1), Is::Int(-1), Is::Int(-1), Is::Int(0), Is::Int(0), Is::Int(0), Is::No)
+}
+
+test "the `int` 300, by `to`, `checked_to`, `truncate`, `wrap` and `saturate`" {
+    let image = drawn(0, 300, 0.0);
+    row(&image, 0)  // => (Is::Int(300), Is::No, Is::Int(300), Is::Int(300), Is::No, Is::Int(300), Is::Int(300), Is::Int(300))
+    ;
+    row(&image, 1)  // => (Is::Int(300), Is::No, Is::Int(300), Is::Int(300), Is::No, Is::Int(300), Is::Int(300), Is::Int(300))
+    ;
+    row(&image, 2)  // => (Is::Int(300), Is::Int(44), Is::Int(300), Is::Int(300), Is::Int(44), Is::Int(300), Is::Int(300), Is::No)
+    ;
+    row(&image, 3)  // => (Is::Int(300), Is::Int(44), Is::Int(300), Is::Int(300), Is::Int(44), Is::Int(300), Is::Int(300), Is::No)
+    ;
+    row(&image, 4)  // => (Is::Int(300), Is::Int(127), Is::Int(300), Is::Int(300), Is::Int(255), Is::Int(300), Is::Int(300), Is::No)
+}
+
+test "the `int` 16777217, by `to`, `checked_to`, `truncate`, `wrap` and `saturate`" {
+    let image = drawn(0, 16777217, 0.0);
+    row(&image, 0)  // => (Is::Int(16777217), Is::No, Is::No, Is::Int(16777217), Is::No, Is::No, Is::Int(16777217), Is::No)
+    ;
+    row(&image, 1)  // => (Is::Int(16777217), Is::No, Is::No, Is::Int(16777217), Is::No, Is::No, Is::Int(16777217), Is::No)
+    ;
+    row(&image, 2)  // => (Is::Int(16777217), Is::Int(1), Is::Int(1), Is::Int(16777217), Is::Int(1), Is::Int(1), Is::Int(16777217), Is::No)
+    ;
+    row(&image, 3)  // => (Is::Int(16777217), Is::Int(1), Is::Int(1), Is::Int(16777217), Is::Int(1), Is::Int(1), Is::Int(16777217), Is::No)
+    ;
+    row(&image, 4)  // => (Is::Int(16777217), Is::Int(127), Is::Int(32767), Is::Int(16777217), Is::Int(255), Is::Int(65535), Is::Int(16777217), Is::No)
+}
+
+test "the `int` 2147483648, by `to`, `checked_to`, `truncate`, `wrap` and `saturate`" {
+    let image = drawn(0, 2147483648, 0.0);
+    row(&image, 0)  // => (Is::Int(2147483648), Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(2147483648), Is::Int(2147483648))
+    ;
+    row(&image, 1)  // => (Is::Int(2147483648), Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(2147483648), Is::Int(2147483648))
+    ;
+    row(&image, 2)  // => (Is::Int(2147483648), Is::Int(0), Is::Int(0), Is::Int(-2147483648), Is::Int(0), Is::Int(0), Is::Int(2147483648), Is::No)
+    ;
+    row(&image, 3)  // => (Is::Int(2147483648), Is::Int(0), Is::Int(0), Is::Int(-2147483648), Is::Int(0), Is::Int(0), Is::Int(2147483648), Is::No)
+    ;
+    row(&image, 4)  // => (Is::Int(2147483648), Is::Int(127), Is::Int(32767), Is::Int(2147483647), Is::Int(255), Is::Int(65535), Is::Int(2147483648), Is::No)
+}
+
+test "the `int` -2147483649, by `to`, `checked_to`, `truncate`, `wrap` and `saturate`" {
+    let image = drawn(0, -2147483649, 0.0);
+    row(&image, 0)  // => (Is::Int(-2147483649), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No)
+    ;
+    row(&image, 1)  // => (Is::Int(-2147483649), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No)
+    ;
+    row(&image, 2)  // => (Is::Int(-2147483649), Is::Int(-1), Is::Int(-1), Is::Int(2147483647), Is::Int(255), Is::Int(65535), Is::Int(2147483647), Is::No)
+    ;
+    row(&image, 3)  // => (Is::Int(-2147483649), Is::Int(-1), Is::Int(-1), Is::Int(2147483647), Is::Int(255), Is::Int(65535), Is::Int(2147483647), Is::No)
+    ;
+    row(&image, 4)  // => (Is::Int(-2147483649), Is::Int(-128), Is::Int(-32768), Is::Int(-2147483648), Is::Int(0), Is::Int(0), Is::Int(0), Is::No)
+}
+
+test "the `int` 4294967296, by `to`, `checked_to`, `truncate`, `wrap` and `saturate`" {
+    let image = drawn(0, 4294967296, 0.0);
+    row(&image, 0)  // => (Is::Int(4294967296), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(4294967296))
+    ;
+    row(&image, 1)  // => (Is::Int(4294967296), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(4294967296))
+    ;
+    row(&image, 2)  // => (Is::Int(4294967296), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::No)
+    ;
+    row(&image, 3)  // => (Is::Int(4294967296), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::No)
+    ;
+    row(&image, 4)  // => (Is::Int(4294967296), Is::Int(127), Is::Int(32767), Is::Int(2147483647), Is::Int(255), Is::Int(65535), Is::Int(4294967295), Is::No)
+}
+
+test "the `int` 4294967808, by `to`, `checked_to`, `truncate`, `wrap` and `saturate`" {
+    let image = drawn(0, 4294967808, 0.0);
+    row(&image, 0)  // => (Is::Int(4294967808), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(4294967808))
+    ;
+    row(&image, 1)  // => (Is::Int(4294967808), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(4294967808))
+    ;
+    row(&image, 2)  // => (Is::Int(4294967808), Is::Int(0), Is::Int(512), Is::Int(512), Is::Int(0), Is::Int(512), Is::Int(512), Is::No)
+    ;
+    row(&image, 3)  // => (Is::Int(4294967808), Is::Int(0), Is::Int(512), Is::Int(512), Is::Int(0), Is::Int(512), Is::Int(512), Is::No)
+    ;
+    row(&image, 4)  // => (Is::Int(4294967808), Is::Int(127), Is::Int(32767), Is::Int(2147483647), Is::Int(255), Is::Int(65535), Is::Int(4294967295), Is::No)
+}
+
+test "the `int` 4611686018427387904, by `to`, `checked_to`, `truncate`, `wrap` and `saturate`" {
+    let image = drawn(0, 4611686018427387904, 0.0);
+    row(&image, 0)  // => (Is::Int(4611686018427387904), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(4611686018427387904))
+    ;
+    row(&image, 1)  // => (Is::Int(4611686018427387904), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(4611686018427387904))
+    ;
+    row(&image, 2)  // => (Is::Int(4611686018427387904), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::No)
+    ;
+    row(&image, 3)  // => (Is::Int(4611686018427387904), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::No)
+    ;
+    row(&image, 4)  // => (Is::Int(4611686018427387904), Is::Int(127), Is::Int(32767), Is::Int(2147483647), Is::Int(255), Is::Int(65535), Is::Int(4294967295), Is::No)
+}
+
+test "the `int` 9223372036854775807, by `to`, `checked_to`, `truncate`, `wrap` and `saturate`" {
+    let image = drawn(0, 9223372036854775807, 0.0);
+    row(&image, 0)  // => (Is::Int(9223372036854775807), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No)
+    ;
+    row(&image, 1)  // => (Is::Int(9223372036854775807), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No)
+    ;
+    row(&image, 2)  // => (Is::Int(9223372036854775807), Is::Int(-1), Is::Int(-1), Is::Int(-1), Is::Int(255), Is::Int(65535), Is::Int(4294967295), Is::No)
+    ;
+    row(&image, 3)  // => (Is::Int(9223372036854775807), Is::Int(-1), Is::Int(-1), Is::Int(-1), Is::Int(255), Is::Int(65535), Is::Int(4294967295), Is::No)
+    ;
+    row(&image, 4)  // => (Is::Int(9223372036854775807), Is::Int(127), Is::Int(32767), Is::Int(2147483647), Is::Int(255), Is::Int(65535), Is::Int(4294967295), Is::No)
+}
+
+test "the `int` -9223372036854775808, by `to`, `checked_to`, `truncate`, `wrap` and `saturate`" {
+    let image = drawn(0, -9223372036854775807 - 1, 0.0);
+    row(&image, 0)  // => (Is::Int(-9223372036854775808), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(-9223372036854775808))
+    ;
+    row(&image, 1)  // => (Is::Int(-9223372036854775808), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(-9223372036854775808))
+    ;
+    row(&image, 2)  // => (Is::Int(-9223372036854775808), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::No)
+    ;
+    row(&image, 3)  // => (Is::Int(-9223372036854775808), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::No)
+    ;
+    row(&image, 4)  // => (Is::Int(-9223372036854775808), Is::Int(-128), Is::Int(-32768), Is::Int(-2147483648), Is::Int(0), Is::Int(0), Is::Int(0), Is::No)
+}
+
+test "the `i8` -128, by `to`, `checked_to`, `truncate`, `wrap` and `saturate`" {
+    let image = drawn(1, -128, 0.0);
+    row(&image, 0)  // => (Is::Int(-128), Is::Int(-128), Is::Int(-128), Is::Int(-128), Is::No, Is::No, Is::No, Is::Int(-128))
+    ;
+    row(&image, 1)  // => (Is::Int(-128), Is::Int(-128), Is::Int(-128), Is::Int(-128), Is::No, Is::No, Is::No, Is::Int(-128))
+    ;
+    row(&image, 2)  // => (Is::Int(128), Is::Int(-128), Is::Int(128), Is::Int(128), Is::Int(128), Is::Int(128), Is::Int(128), Is::No)
+    ;
+    row(&image, 3)  // => (Is::Int(128), Is::Int(-128), Is::Int(128), Is::Int(128), Is::Int(128), Is::Int(128), Is::Int(128), Is::No)
+    ;
+    row(&image, 4)  // => (Is::Int(-128), Is::Int(-128), Is::Int(-128), Is::Int(-128), Is::Int(0), Is::Int(0), Is::Int(0), Is::No)
+}
+
+test "the `i8` -1, by `to`, `checked_to`, `truncate`, `wrap` and `saturate`" {
+    let image = drawn(1, -1, 0.0);
+    row(&image, 0)  // => (Is::Int(-1), Is::Int(-1), Is::Int(-1), Is::Int(-1), Is::No, Is::No, Is::No, Is::Int(-1))
+    ;
+    row(&image, 1)  // => (Is::Int(-1), Is::Int(-1), Is::Int(-1), Is::Int(-1), Is::No, Is::No, Is::No, Is::Int(-1))
+    ;
+    row(&image, 2)  // => (Is::Int(255), Is::Int(-1), Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255), Is::No)
+    ;
+    row(&image, 3)  // => (Is::Int(255), Is::Int(-1), Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255), Is::No)
+    ;
+    row(&image, 4)  // => (Is::Int(-1), Is::Int(-1), Is::Int(-1), Is::Int(-1), Is::Int(0), Is::Int(0), Is::Int(0), Is::No)
+}
+
+test "the `i8` 127, by `to`, `checked_to`, `truncate`, `wrap` and `saturate`" {
+    let image = drawn(1, 127, 0.0);
+    row(&image, 0)  // => (Is::Int(127), Is::Int(127), Is::Int(127), Is::Int(127), Is::Int(127), Is::Int(127), Is::Int(127), Is::Int(127))
+    ;
+    row(&image, 1)  // => (Is::Int(127), Is::Int(127), Is::Int(127), Is::Int(127), Is::Int(127), Is::Int(127), Is::Int(127), Is::Int(127))
+    ;
+    row(&image, 2)  // => (Is::Int(127), Is::Int(127), Is::Int(127), Is::Int(127), Is::Int(127), Is::Int(127), Is::Int(127), Is::No)
+    ;
+    row(&image, 3)  // => (Is::Int(127), Is::Int(127), Is::Int(127), Is::Int(127), Is::Int(127), Is::Int(127), Is::Int(127), Is::No)
+    ;
+    row(&image, 4)  // => (Is::Int(127), Is::Int(127), Is::Int(127), Is::Int(127), Is::Int(127), Is::Int(127), Is::Int(127), Is::No)
+}
+
+test "the `i16` -32768, by `to`, `checked_to`, `truncate`, `wrap` and `saturate`" {
+    let image = drawn(2, -32768, 0.0);
+    row(&image, 0)  // => (Is::Int(-32768), Is::No, Is::Int(-32768), Is::Int(-32768), Is::No, Is::No, Is::No, Is::Int(-32768))
+    ;
+    row(&image, 1)  // => (Is::Int(-32768), Is::No, Is::Int(-32768), Is::Int(-32768), Is::No, Is::No, Is::No, Is::Int(-32768))
+    ;
+    row(&image, 2)  // => (Is::Int(32768), Is::Int(0), Is::Int(-32768), Is::Int(32768), Is::Int(0), Is::Int(32768), Is::Int(32768), Is::No)
+    ;
+    row(&image, 3)  // => (Is::Int(32768), Is::Int(0), Is::Int(-32768), Is::Int(32768), Is::Int(0), Is::Int(32768), Is::Int(32768), Is::No)
+    ;
+    row(&image, 4)  // => (Is::Int(-32768), Is::Int(-128), Is::Int(-32768), Is::Int(-32768), Is::Int(0), Is::Int(0), Is::Int(0), Is::No)
+}
+
+test "the `i16` 300, by `to`, `checked_to`, `truncate`, `wrap` and `saturate`" {
+    let image = drawn(2, 300, 0.0);
+    row(&image, 0)  // => (Is::Int(300), Is::No, Is::Int(300), Is::Int(300), Is::No, Is::Int(300), Is::Int(300), Is::Int(300))
+    ;
+    row(&image, 1)  // => (Is::Int(300), Is::No, Is::Int(300), Is::Int(300), Is::No, Is::Int(300), Is::Int(300), Is::Int(300))
+    ;
+    row(&image, 2)  // => (Is::Int(300), Is::Int(44), Is::Int(300), Is::Int(300), Is::Int(44), Is::Int(300), Is::Int(300), Is::No)
+    ;
+    row(&image, 3)  // => (Is::Int(300), Is::Int(44), Is::Int(300), Is::Int(300), Is::Int(44), Is::Int(300), Is::Int(300), Is::No)
+    ;
+    row(&image, 4)  // => (Is::Int(300), Is::Int(127), Is::Int(300), Is::Int(300), Is::Int(255), Is::Int(300), Is::Int(300), Is::No)
+}
+
+test "the `i16` 32767, by `to`, `checked_to`, `truncate`, `wrap` and `saturate`" {
+    let image = drawn(2, 32767, 0.0);
+    row(&image, 0)  // => (Is::Int(32767), Is::No, Is::Int(32767), Is::Int(32767), Is::No, Is::Int(32767), Is::Int(32767), Is::Int(32767))
+    ;
+    row(&image, 1)  // => (Is::Int(32767), Is::No, Is::Int(32767), Is::Int(32767), Is::No, Is::Int(32767), Is::Int(32767), Is::Int(32767))
+    ;
+    row(&image, 2)  // => (Is::Int(32767), Is::Int(-1), Is::Int(32767), Is::Int(32767), Is::Int(255), Is::Int(32767), Is::Int(32767), Is::No)
+    ;
+    row(&image, 3)  // => (Is::Int(32767), Is::Int(-1), Is::Int(32767), Is::Int(32767), Is::Int(255), Is::Int(32767), Is::Int(32767), Is::No)
+    ;
+    row(&image, 4)  // => (Is::Int(32767), Is::Int(127), Is::Int(32767), Is::Int(32767), Is::Int(255), Is::Int(32767), Is::Int(32767), Is::No)
+}
+
+test "the `i32` -2147483648, by `to`, `checked_to`, `truncate`, `wrap` and `saturate`" {
+    let image = drawn(3, -2147483648, 0.0);
+    row(&image, 0)  // => (Is::Int(-2147483648), Is::No, Is::No, Is::Int(-2147483648), Is::No, Is::No, Is::No, Is::Int(-2147483648))
+    ;
+    row(&image, 1)  // => (Is::Int(-2147483648), Is::No, Is::No, Is::Int(-2147483648), Is::No, Is::No, Is::No, Is::Int(-2147483648))
+    ;
+    row(&image, 2)  // => (Is::Int(2147483648), Is::Int(0), Is::Int(0), Is::Int(-2147483648), Is::Int(0), Is::Int(0), Is::Int(2147483648), Is::No)
+    ;
+    row(&image, 3)  // => (Is::Int(2147483648), Is::Int(0), Is::Int(0), Is::Int(-2147483648), Is::Int(0), Is::Int(0), Is::Int(2147483648), Is::No)
+    ;
+    row(&image, 4)  // => (Is::Int(-2147483648), Is::Int(-128), Is::Int(-32768), Is::Int(-2147483648), Is::Int(0), Is::Int(0), Is::Int(0), Is::No)
+}
+
+test "the `i32` -129, by `to`, `checked_to`, `truncate`, `wrap` and `saturate`" {
+    let image = drawn(3, -129, 0.0);
+    row(&image, 0)  // => (Is::Int(-129), Is::No, Is::Int(-129), Is::Int(-129), Is::No, Is::No, Is::No, Is::Int(-129))
+    ;
+    row(&image, 1)  // => (Is::Int(-129), Is::No, Is::Int(-129), Is::Int(-129), Is::No, Is::No, Is::No, Is::Int(-129))
+    ;
+    row(&image, 2)  // => (Is::Int(4294967167), Is::Int(127), Is::Int(-129), Is::Int(-129), Is::Int(127), Is::Int(65407), Is::Int(4294967167), Is::No)
+    ;
+    row(&image, 3)  // => (Is::Int(4294967167), Is::Int(127), Is::Int(-129), Is::Int(-129), Is::Int(127), Is::Int(65407), Is::Int(4294967167), Is::No)
+    ;
+    row(&image, 4)  // => (Is::Int(-129), Is::Int(-128), Is::Int(-129), Is::Int(-129), Is::Int(0), Is::Int(0), Is::Int(0), Is::No)
+}
+
+test "the `i32` 16777217, by `to`, `checked_to`, `truncate`, `wrap` and `saturate`" {
+    let image = drawn(3, 16777217, 0.0);
+    row(&image, 0)  // => (Is::Int(16777217), Is::No, Is::No, Is::Int(16777217), Is::No, Is::No, Is::Int(16777217), Is::No)
+    ;
+    row(&image, 1)  // => (Is::Int(16777217), Is::No, Is::No, Is::Int(16777217), Is::No, Is::No, Is::Int(16777217), Is::No)
+    ;
+    row(&image, 2)  // => (Is::Int(16777217), Is::Int(1), Is::Int(1), Is::Int(16777217), Is::Int(1), Is::Int(1), Is::Int(16777217), Is::No)
+    ;
+    row(&image, 3)  // => (Is::Int(16777217), Is::Int(1), Is::Int(1), Is::Int(16777217), Is::Int(1), Is::Int(1), Is::Int(16777217), Is::No)
+    ;
+    row(&image, 4)  // => (Is::Int(16777217), Is::Int(127), Is::Int(32767), Is::Int(16777217), Is::Int(255), Is::Int(65535), Is::Int(16777217), Is::No)
+}
+
+test "the `i32` 2147483647, by `to`, `checked_to`, `truncate`, `wrap` and `saturate`" {
+    let image = drawn(3, 2147483647, 0.0);
+    row(&image, 0)  // => (Is::Int(2147483647), Is::No, Is::No, Is::Int(2147483647), Is::No, Is::No, Is::Int(2147483647), Is::No)
+    ;
+    row(&image, 1)  // => (Is::Int(2147483647), Is::No, Is::No, Is::Int(2147483647), Is::No, Is::No, Is::Int(2147483647), Is::No)
+    ;
+    row(&image, 2)  // => (Is::Int(2147483647), Is::Int(-1), Is::Int(-1), Is::Int(2147483647), Is::Int(255), Is::Int(65535), Is::Int(2147483647), Is::No)
+    ;
+    row(&image, 3)  // => (Is::Int(2147483647), Is::Int(-1), Is::Int(-1), Is::Int(2147483647), Is::Int(255), Is::Int(65535), Is::Int(2147483647), Is::No)
+    ;
+    row(&image, 4)  // => (Is::Int(2147483647), Is::Int(127), Is::Int(32767), Is::Int(2147483647), Is::Int(255), Is::Int(65535), Is::Int(2147483647), Is::No)
+}
+
+test "the `u8` 0, by `to`, `checked_to`, `truncate`, `wrap` and `saturate`" {
+    let image = drawn(4, 0, 0.0);
+    row(&image, 0)  // => (Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0))
+    ;
+    row(&image, 1)  // => (Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0))
+    ;
+    row(&image, 2)  // => (Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::No)
+    ;
+    row(&image, 3)  // => (Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::No)
+    ;
+    row(&image, 4)  // => (Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::No)
+}
+
+test "the `u8` 128, by `to`, `checked_to`, `truncate`, `wrap` and `saturate`" {
+    let image = drawn(4, 128, 0.0);
+    row(&image, 0)  // => (Is::Int(128), Is::No, Is::Int(128), Is::Int(128), Is::Int(128), Is::Int(128), Is::Int(128), Is::Int(128))
+    ;
+    row(&image, 1)  // => (Is::Int(128), Is::No, Is::Int(128), Is::Int(128), Is::Int(128), Is::Int(128), Is::Int(128), Is::Int(128))
+    ;
+    row(&image, 2)  // => (Is::Int(128), Is::Int(-128), Is::Int(128), Is::Int(128), Is::Int(128), Is::Int(128), Is::Int(128), Is::No)
+    ;
+    row(&image, 3)  // => (Is::Int(128), Is::Int(-128), Is::Int(128), Is::Int(128), Is::Int(128), Is::Int(128), Is::Int(128), Is::No)
+    ;
+    row(&image, 4)  // => (Is::Int(128), Is::Int(127), Is::Int(128), Is::Int(128), Is::Int(128), Is::Int(128), Is::Int(128), Is::No)
+}
+
+test "the `u8` 255, by `to`, `checked_to`, `truncate`, `wrap` and `saturate`" {
+    let image = drawn(4, 255, 0.0);
+    row(&image, 0)  // => (Is::Int(255), Is::No, Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255))
+    ;
+    row(&image, 1)  // => (Is::Int(255), Is::No, Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255))
+    ;
+    row(&image, 2)  // => (Is::Int(255), Is::Int(-1), Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255), Is::No)
+    ;
+    row(&image, 3)  // => (Is::Int(255), Is::Int(-1), Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255), Is::No)
+    ;
+    row(&image, 4)  // => (Is::Int(255), Is::Int(127), Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255), Is::No)
+}
+
+test "the `u16` 256, by `to`, `checked_to`, `truncate`, `wrap` and `saturate`" {
+    let image = drawn(5, 256, 0.0);
+    row(&image, 0)  // => (Is::Int(256), Is::No, Is::Int(256), Is::Int(256), Is::No, Is::Int(256), Is::Int(256), Is::Int(256))
+    ;
+    row(&image, 1)  // => (Is::Int(256), Is::No, Is::Int(256), Is::Int(256), Is::No, Is::Int(256), Is::Int(256), Is::Int(256))
+    ;
+    row(&image, 2)  // => (Is::Int(256), Is::Int(0), Is::Int(256), Is::Int(256), Is::Int(0), Is::Int(256), Is::Int(256), Is::No)
+    ;
+    row(&image, 3)  // => (Is::Int(256), Is::Int(0), Is::Int(256), Is::Int(256), Is::Int(0), Is::Int(256), Is::Int(256), Is::No)
+    ;
+    row(&image, 4)  // => (Is::Int(256), Is::Int(127), Is::Int(256), Is::Int(256), Is::Int(255), Is::Int(256), Is::Int(256), Is::No)
+}
+
+test "the `u16` 65535, by `to`, `checked_to`, `truncate`, `wrap` and `saturate`" {
+    let image = drawn(5, 65535, 0.0);
+    row(&image, 0)  // => (Is::Int(65535), Is::No, Is::No, Is::Int(65535), Is::No, Is::Int(65535), Is::Int(65535), Is::Int(65535))
+    ;
+    row(&image, 1)  // => (Is::Int(65535), Is::No, Is::No, Is::Int(65535), Is::No, Is::Int(65535), Is::Int(65535), Is::Int(65535))
+    ;
+    row(&image, 2)  // => (Is::Int(65535), Is::Int(-1), Is::Int(-1), Is::Int(65535), Is::Int(255), Is::Int(65535), Is::Int(65535), Is::No)
+    ;
+    row(&image, 3)  // => (Is::Int(65535), Is::Int(-1), Is::Int(-1), Is::Int(65535), Is::Int(255), Is::Int(65535), Is::Int(65535), Is::No)
+    ;
+    row(&image, 4)  // => (Is::Int(65535), Is::Int(127), Is::Int(32767), Is::Int(65535), Is::Int(255), Is::Int(65535), Is::Int(65535), Is::No)
+}
+
+test "the `u32` 16777217, by `to`, `checked_to`, `truncate`, `wrap` and `saturate`" {
+    let image = drawn(6, 16777217, 0.0);
+    row(&image, 0)  // => (Is::Int(16777217), Is::No, Is::No, Is::Int(16777217), Is::No, Is::No, Is::Int(16777217), Is::No)
+    ;
+    row(&image, 1)  // => (Is::Int(16777217), Is::No, Is::No, Is::Int(16777217), Is::No, Is::No, Is::Int(16777217), Is::No)
+    ;
+    row(&image, 2)  // => (Is::Int(16777217), Is::Int(1), Is::Int(1), Is::Int(16777217), Is::Int(1), Is::Int(1), Is::Int(16777217), Is::No)
+    ;
+    row(&image, 3)  // => (Is::Int(16777217), Is::Int(1), Is::Int(1), Is::Int(16777217), Is::Int(1), Is::Int(1), Is::Int(16777217), Is::No)
+    ;
+    row(&image, 4)  // => (Is::Int(16777217), Is::Int(127), Is::Int(32767), Is::Int(16777217), Is::Int(255), Is::Int(65535), Is::Int(16777217), Is::No)
+}
+
+test "the `u32` 16777218, by `to`, `checked_to`, `truncate`, `wrap` and `saturate`" {
+    let image = drawn(6, 16777218, 0.0);
+    row(&image, 0)  // => (Is::Int(16777218), Is::No, Is::No, Is::Int(16777218), Is::No, Is::No, Is::Int(16777218), Is::Int(16777218))
+    ;
+    row(&image, 1)  // => (Is::Int(16777218), Is::No, Is::No, Is::Int(16777218), Is::No, Is::No, Is::Int(16777218), Is::Int(16777218))
+    ;
+    row(&image, 2)  // => (Is::Int(16777218), Is::Int(2), Is::Int(2), Is::Int(16777218), Is::Int(2), Is::Int(2), Is::Int(16777218), Is::No)
+    ;
+    row(&image, 3)  // => (Is::Int(16777218), Is::Int(2), Is::Int(2), Is::Int(16777218), Is::Int(2), Is::Int(2), Is::Int(16777218), Is::No)
+    ;
+    row(&image, 4)  // => (Is::Int(16777218), Is::Int(127), Is::Int(32767), Is::Int(16777218), Is::Int(255), Is::Int(65535), Is::Int(16777218), Is::No)
+}
+
+test "the `u32` 2147483648, by `to`, `checked_to`, `truncate`, `wrap` and `saturate`" {
+    let image = drawn(6, 2147483648, 0.0);
+    row(&image, 0)  // => (Is::Int(2147483648), Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(2147483648), Is::Int(2147483648))
+    ;
+    row(&image, 1)  // => (Is::Int(2147483648), Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(2147483648), Is::Int(2147483648))
+    ;
+    row(&image, 2)  // => (Is::Int(2147483648), Is::Int(0), Is::Int(0), Is::Int(-2147483648), Is::Int(0), Is::Int(0), Is::Int(2147483648), Is::No)
+    ;
+    row(&image, 3)  // => (Is::Int(2147483648), Is::Int(0), Is::Int(0), Is::Int(-2147483648), Is::Int(0), Is::Int(0), Is::Int(2147483648), Is::No)
+    ;
+    row(&image, 4)  // => (Is::Int(2147483648), Is::Int(127), Is::Int(32767), Is::Int(2147483647), Is::Int(255), Is::Int(65535), Is::Int(2147483648), Is::No)
+}
+
+test "the `u32` 4294967295, by `to`, `checked_to`, `truncate`, `wrap` and `saturate`" {
+    let image = drawn(6, 4294967295, 0.0);
+    row(&image, 0)  // => (Is::Int(4294967295), Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(4294967295), Is::No)
+    ;
+    row(&image, 1)  // => (Is::Int(4294967295), Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(4294967295), Is::No)
+    ;
+    row(&image, 2)  // => (Is::Int(4294967295), Is::Int(-1), Is::Int(-1), Is::Int(-1), Is::Int(255), Is::Int(65535), Is::Int(4294967295), Is::No)
+    ;
+    row(&image, 3)  // => (Is::Int(4294967295), Is::Int(-1), Is::Int(-1), Is::Int(-1), Is::Int(255), Is::Int(65535), Is::Int(4294967295), Is::No)
+    ;
+    row(&image, 4)  // => (Is::Int(4294967295), Is::Int(127), Is::Int(32767), Is::Int(2147483647), Is::Int(255), Is::Int(65535), Is::Int(4294967295), Is::No)
+}
+
+test "an `f32`, a NaN, by `to` and `checked_to`, and rounded each way" {
+    let image = drawn(7, 0, nan());
+    row(&image, 0)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 1)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 2)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Nan)
+    ;
+    row(&image, 3)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Nan)
+    ;
+    row(&image, 4)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Nan)
+    ;
+    row(&image, 5)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Nan)
+    ;
+    row(&image, 6)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Nan)
+}
+
+test "an `f32`, an infinity, by `to` and `checked_to`, and rounded each way" {
+    let image = drawn(7, 0, infinity());
+    row(&image, 0)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 1)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 2)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Float)
+    ;
+    row(&image, 3)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Float)
+    ;
+    row(&image, 4)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Float)
+    ;
+    row(&image, 5)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Float)
+    ;
+    row(&image, 6)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Float)
+}
+
+test "an `f32`, the other infinity, by `to` and `checked_to`, and rounded each way" {
+    let image = drawn(7, 0, -infinity());
+    row(&image, 0)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 1)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 2)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Float)
+    ;
+    row(&image, 3)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Float)
+    ;
+    row(&image, 4)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Float)
+    ;
+    row(&image, 5)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Float)
+    ;
+    row(&image, 6)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Float)
+}
+
+test "an `f32`, -0.0, by `to` and `checked_to`, and rounded each way" {
+    let image = drawn(7, 0, -0.0);
+    row(&image, 0)  // => (Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(1))
+    ;
+    row(&image, 1)  // => (Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(1))
+    ;
+    row(&image, 2)  // => (Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0))
+    ;
+    row(&image, 3)  // => (Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0))
+    ;
+    row(&image, 4)  // => (Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0))
+    ;
+    row(&image, 5)  // => (Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0))
+    ;
+    row(&image, 6)  // => (Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0))
+}
+
+test "an `f32`, 0.5, by `to` and `checked_to`, and rounded each way" {
+    let image = drawn(7, 0, 0.5);
+    row(&image, 0)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 1)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 2)  // => (Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0))
+    ;
+    row(&image, 3)  // => (Is::Int(1), Is::Int(1), Is::Int(1), Is::Int(1), Is::Int(1), Is::Int(1), Is::Int(1), Is::Int(1))
+    ;
+    row(&image, 4)  // => (Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0))
+    ;
+    row(&image, 5)  // => (Is::Int(1), Is::Int(1), Is::Int(1), Is::Int(1), Is::Int(1), Is::Int(1), Is::Int(1), Is::Int(1))
+    ;
+    row(&image, 6)  // => (Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0))
+}
+
+test "an `f32`, -0.5, by `to` and `checked_to`, and rounded each way" {
+    let image = drawn(7, 0, -0.5);
+    row(&image, 0)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 1)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 2)  // => (Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0))
+    ;
+    row(&image, 3)  // => (Is::Int(-1), Is::Int(-1), Is::Int(-1), Is::Int(-1), Is::No, Is::No, Is::No, Is::Int(-1))
+    ;
+    row(&image, 4)  // => (Is::Int(-1), Is::Int(-1), Is::Int(-1), Is::Int(-1), Is::No, Is::No, Is::No, Is::Int(-1))
+    ;
+    row(&image, 5)  // => (Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0))
+    ;
+    row(&image, 6)  // => (Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0))
+}
+
+test "an `f32`, 1.5, by `to` and `checked_to`, and rounded each way" {
+    let image = drawn(7, 0, 1.5);
+    row(&image, 0)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 1)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 2)  // => (Is::Int(2), Is::Int(2), Is::Int(2), Is::Int(2), Is::Int(2), Is::Int(2), Is::Int(2), Is::Int(2))
+    ;
+    row(&image, 3)  // => (Is::Int(2), Is::Int(2), Is::Int(2), Is::Int(2), Is::Int(2), Is::Int(2), Is::Int(2), Is::Int(2))
+    ;
+    row(&image, 4)  // => (Is::Int(1), Is::Int(1), Is::Int(1), Is::Int(1), Is::Int(1), Is::Int(1), Is::Int(1), Is::Int(1))
+    ;
+    row(&image, 5)  // => (Is::Int(2), Is::Int(2), Is::Int(2), Is::Int(2), Is::Int(2), Is::Int(2), Is::Int(2), Is::Int(2))
+    ;
+    row(&image, 6)  // => (Is::Int(1), Is::Int(1), Is::Int(1), Is::Int(1), Is::Int(1), Is::Int(1), Is::Int(1), Is::Int(1))
+}
+
+test "an `f32`, 2.5, by `to` and `checked_to`, and rounded each way" {
+    let image = drawn(7, 0, 2.5);
+    row(&image, 0)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 1)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 2)  // => (Is::Int(2), Is::Int(2), Is::Int(2), Is::Int(2), Is::Int(2), Is::Int(2), Is::Int(2), Is::Int(2))
+    ;
+    row(&image, 3)  // => (Is::Int(3), Is::Int(3), Is::Int(3), Is::Int(3), Is::Int(3), Is::Int(3), Is::Int(3), Is::Int(3))
+    ;
+    row(&image, 4)  // => (Is::Int(2), Is::Int(2), Is::Int(2), Is::Int(2), Is::Int(2), Is::Int(2), Is::Int(2), Is::Int(2))
+    ;
+    row(&image, 5)  // => (Is::Int(3), Is::Int(3), Is::Int(3), Is::Int(3), Is::Int(3), Is::Int(3), Is::Int(3), Is::Int(3))
+    ;
+    row(&image, 6)  // => (Is::Int(2), Is::Int(2), Is::Int(2), Is::Int(2), Is::Int(2), Is::Int(2), Is::Int(2), Is::Int(2))
+}
+
+test "an `f32`, -2.5, by `to` and `checked_to`, and rounded each way" {
+    let image = drawn(7, 0, -2.5);
+    row(&image, 0)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 1)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 2)  // => (Is::Int(-2), Is::Int(-2), Is::Int(-2), Is::Int(-2), Is::No, Is::No, Is::No, Is::Int(-2))
+    ;
+    row(&image, 3)  // => (Is::Int(-3), Is::Int(-3), Is::Int(-3), Is::Int(-3), Is::No, Is::No, Is::No, Is::Int(-3))
+    ;
+    row(&image, 4)  // => (Is::Int(-3), Is::Int(-3), Is::Int(-3), Is::Int(-3), Is::No, Is::No, Is::No, Is::Int(-3))
+    ;
+    row(&image, 5)  // => (Is::Int(-2), Is::Int(-2), Is::Int(-2), Is::Int(-2), Is::No, Is::No, Is::No, Is::Int(-2))
+    ;
+    row(&image, 6)  // => (Is::Int(-2), Is::Int(-2), Is::Int(-2), Is::Int(-2), Is::No, Is::No, Is::No, Is::Int(-2))
+}
+
+test "an `f32`, 255.0, by `to` and `checked_to`, and rounded each way" {
+    let image = drawn(7, 0, 255.0);
+    row(&image, 0)  // => (Is::Int(255), Is::No, Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(1))
+    ;
+    row(&image, 1)  // => (Is::Int(255), Is::No, Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(1))
+    ;
+    row(&image, 2)  // => (Is::Int(255), Is::No, Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255))
+    ;
+    row(&image, 3)  // => (Is::Int(255), Is::No, Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255))
+    ;
+    row(&image, 4)  // => (Is::Int(255), Is::No, Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255))
+    ;
+    row(&image, 5)  // => (Is::Int(255), Is::No, Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255))
+    ;
+    row(&image, 6)  // => (Is::Int(255), Is::No, Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255), Is::Int(255))
+}
+
+test "an `f32`, 256.0, by `to` and `checked_to`, and rounded each way" {
+    let image = drawn(7, 0, 256.0);
+    row(&image, 0)  // => (Is::Int(256), Is::No, Is::Int(256), Is::Int(256), Is::No, Is::Int(256), Is::Int(256), Is::Int(1))
+    ;
+    row(&image, 1)  // => (Is::Int(256), Is::No, Is::Int(256), Is::Int(256), Is::No, Is::Int(256), Is::Int(256), Is::Int(1))
+    ;
+    row(&image, 2)  // => (Is::Int(256), Is::No, Is::Int(256), Is::Int(256), Is::No, Is::Int(256), Is::Int(256), Is::Int(256))
+    ;
+    row(&image, 3)  // => (Is::Int(256), Is::No, Is::Int(256), Is::Int(256), Is::No, Is::Int(256), Is::Int(256), Is::Int(256))
+    ;
+    row(&image, 4)  // => (Is::Int(256), Is::No, Is::Int(256), Is::Int(256), Is::No, Is::Int(256), Is::Int(256), Is::Int(256))
+    ;
+    row(&image, 5)  // => (Is::Int(256), Is::No, Is::Int(256), Is::Int(256), Is::No, Is::Int(256), Is::Int(256), Is::Int(256))
+    ;
+    row(&image, 6)  // => (Is::Int(256), Is::No, Is::Int(256), Is::Int(256), Is::No, Is::Int(256), Is::Int(256), Is::Int(256))
+}
+
+test "an `f32`, -129.0, by `to` and `checked_to`, and rounded each way" {
+    let image = drawn(7, 0, -129.0);
+    row(&image, 0)  // => (Is::Int(-129), Is::No, Is::Int(-129), Is::Int(-129), Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 1)  // => (Is::Int(-129), Is::No, Is::Int(-129), Is::Int(-129), Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 2)  // => (Is::Int(-129), Is::No, Is::Int(-129), Is::Int(-129), Is::No, Is::No, Is::No, Is::Int(-129))
+    ;
+    row(&image, 3)  // => (Is::Int(-129), Is::No, Is::Int(-129), Is::Int(-129), Is::No, Is::No, Is::No, Is::Int(-129))
+    ;
+    row(&image, 4)  // => (Is::Int(-129), Is::No, Is::Int(-129), Is::Int(-129), Is::No, Is::No, Is::No, Is::Int(-129))
+    ;
+    row(&image, 5)  // => (Is::Int(-129), Is::No, Is::Int(-129), Is::Int(-129), Is::No, Is::No, Is::No, Is::Int(-129))
+    ;
+    row(&image, 6)  // => (Is::Int(-129), Is::No, Is::Int(-129), Is::Int(-129), Is::No, Is::No, Is::No, Is::Int(-129))
+}
+
+test "an `f32`, the greatest below 2^31, by `to` and `checked_to`, and rounded each way" {
+    let image = drawn(7, 0, 2147483520.0);
+    row(&image, 0)  // => (Is::Int(2147483520), Is::No, Is::No, Is::Int(2147483520), Is::No, Is::No, Is::Int(2147483520), Is::Int(1))
+    ;
+    row(&image, 1)  // => (Is::Int(2147483520), Is::No, Is::No, Is::Int(2147483520), Is::No, Is::No, Is::Int(2147483520), Is::Int(1))
+    ;
+    row(&image, 2)  // => (Is::Int(2147483520), Is::No, Is::No, Is::Int(2147483520), Is::No, Is::No, Is::Int(2147483520), Is::Int(2147483520))
+    ;
+    row(&image, 3)  // => (Is::Int(2147483520), Is::No, Is::No, Is::Int(2147483520), Is::No, Is::No, Is::Int(2147483520), Is::Int(2147483520))
+    ;
+    row(&image, 4)  // => (Is::Int(2147483520), Is::No, Is::No, Is::Int(2147483520), Is::No, Is::No, Is::Int(2147483520), Is::Int(2147483520))
+    ;
+    row(&image, 5)  // => (Is::Int(2147483520), Is::No, Is::No, Is::Int(2147483520), Is::No, Is::No, Is::Int(2147483520), Is::Int(2147483520))
+    ;
+    row(&image, 6)  // => (Is::Int(2147483520), Is::No, Is::No, Is::Int(2147483520), Is::No, Is::No, Is::Int(2147483520), Is::Int(2147483520))
+}
+
+test "an `f32`, 2^31, by `to` and `checked_to`, and rounded each way" {
+    let image = drawn(7, 0, 2147483648.0);
+    row(&image, 0)  // => (Is::Int(2147483648), Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(2147483648), Is::Int(1))
+    ;
+    row(&image, 1)  // => (Is::Int(2147483648), Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(2147483648), Is::Int(1))
+    ;
+    row(&image, 2)  // => (Is::Int(2147483648), Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(2147483648), Is::Int(2147483648))
+    ;
+    row(&image, 3)  // => (Is::Int(2147483648), Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(2147483648), Is::Int(2147483648))
+    ;
+    row(&image, 4)  // => (Is::Int(2147483648), Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(2147483648), Is::Int(2147483648))
+    ;
+    row(&image, 5)  // => (Is::Int(2147483648), Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(2147483648), Is::Int(2147483648))
+    ;
+    row(&image, 6)  // => (Is::Int(2147483648), Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(2147483648), Is::Int(2147483648))
+}
+
+test "an `f32`, -2^31, by `to` and `checked_to`, and rounded each way" {
+    let image = drawn(7, 0, -2147483648.0);
+    row(&image, 0)  // => (Is::Int(-2147483648), Is::No, Is::No, Is::Int(-2147483648), Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 1)  // => (Is::Int(-2147483648), Is::No, Is::No, Is::Int(-2147483648), Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 2)  // => (Is::Int(-2147483648), Is::No, Is::No, Is::Int(-2147483648), Is::No, Is::No, Is::No, Is::Int(-2147483648))
+    ;
+    row(&image, 3)  // => (Is::Int(-2147483648), Is::No, Is::No, Is::Int(-2147483648), Is::No, Is::No, Is::No, Is::Int(-2147483648))
+    ;
+    row(&image, 4)  // => (Is::Int(-2147483648), Is::No, Is::No, Is::Int(-2147483648), Is::No, Is::No, Is::No, Is::Int(-2147483648))
+    ;
+    row(&image, 5)  // => (Is::Int(-2147483648), Is::No, Is::No, Is::Int(-2147483648), Is::No, Is::No, Is::No, Is::Int(-2147483648))
+    ;
+    row(&image, 6)  // => (Is::Int(-2147483648), Is::No, Is::No, Is::Int(-2147483648), Is::No, Is::No, Is::No, Is::Int(-2147483648))
+}
+
+test "an `f32`, the next below -2^31, by `to` and `checked_to`, and rounded each way" {
+    let image = drawn(7, 0, -2147483904.0);
+    row(&image, 0)  // => (Is::Int(-2147483904), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 1)  // => (Is::Int(-2147483904), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 2)  // => (Is::Int(-2147483904), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(-2147483904))
+    ;
+    row(&image, 3)  // => (Is::Int(-2147483904), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(-2147483904))
+    ;
+    row(&image, 4)  // => (Is::Int(-2147483904), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(-2147483904))
+    ;
+    row(&image, 5)  // => (Is::Int(-2147483904), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(-2147483904))
+    ;
+    row(&image, 6)  // => (Is::Int(-2147483904), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(-2147483904))
+}
+
+test "an `f32`, the greatest below 2^32, by `to` and `checked_to`, and rounded each way" {
+    let image = drawn(7, 0, 4294967040.0);
+    row(&image, 0)  // => (Is::Int(4294967040), Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(4294967040), Is::Int(1))
+    ;
+    row(&image, 1)  // => (Is::Int(4294967040), Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(4294967040), Is::Int(1))
+    ;
+    row(&image, 2)  // => (Is::Int(4294967040), Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(4294967040), Is::Int(4294967040))
+    ;
+    row(&image, 3)  // => (Is::Int(4294967040), Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(4294967040), Is::Int(4294967040))
+    ;
+    row(&image, 4)  // => (Is::Int(4294967040), Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(4294967040), Is::Int(4294967040))
+    ;
+    row(&image, 5)  // => (Is::Int(4294967040), Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(4294967040), Is::Int(4294967040))
+    ;
+    row(&image, 6)  // => (Is::Int(4294967040), Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(4294967040), Is::Int(4294967040))
+}
+
+test "an `f32`, 2^32, by `to` and `checked_to`, and rounded each way" {
+    let image = drawn(7, 0, 4294967296.0);
+    row(&image, 0)  // => (Is::Int(4294967296), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 1)  // => (Is::Int(4294967296), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 2)  // => (Is::Int(4294967296), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(4294967296))
+    ;
+    row(&image, 3)  // => (Is::Int(4294967296), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(4294967296))
+    ;
+    row(&image, 4)  // => (Is::Int(4294967296), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(4294967296))
+    ;
+    row(&image, 5)  // => (Is::Int(4294967296), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(4294967296))
+    ;
+    row(&image, 6)  // => (Is::Int(4294967296), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(4294967296))
+}
+
+test "an `f32`, the greatest below 2^63, by `to` and `checked_to`, and rounded each way" {
+    let image = drawn(7, 0, 9223371487098961920.0);
+    row(&image, 0)  // => (Is::Int(9223371487098961920), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 1)  // => (Is::Int(9223371487098961920), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 2)  // => (Is::Int(9223371487098961920), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(9223371487098961920))
+    ;
+    row(&image, 3)  // => (Is::Int(9223371487098961920), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(9223371487098961920))
+    ;
+    row(&image, 4)  // => (Is::Int(9223371487098961920), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(9223371487098961920))
+    ;
+    row(&image, 5)  // => (Is::Int(9223371487098961920), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(9223371487098961920))
+    ;
+    row(&image, 6)  // => (Is::Int(9223371487098961920), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(9223371487098961920))
+}
+
+test "an `f32`, 2^63, by `to` and `checked_to`, and rounded each way" {
+    let image = drawn(7, 0, 9223372036854775808.0);
+    row(&image, 0)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 1)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 2)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Float)
+    ;
+    row(&image, 3)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Float)
+    ;
+    row(&image, 4)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Float)
+    ;
+    row(&image, 5)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Float)
+    ;
+    row(&image, 6)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Float)
+}
+
+test "an `f32`, -2^63, by `to` and `checked_to`, and rounded each way" {
+    let image = drawn(7, 0, -9223372036854775808.0);
+    row(&image, 0)  // => (Is::Int(-9223372036854775808), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 1)  // => (Is::Int(-9223372036854775808), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 2)  // => (Is::Int(-9223372036854775808), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(-9223372036854775808))
+    ;
+    row(&image, 3)  // => (Is::Int(-9223372036854775808), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(-9223372036854775808))
+    ;
+    row(&image, 4)  // => (Is::Int(-9223372036854775808), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(-9223372036854775808))
+    ;
+    row(&image, 5)  // => (Is::Int(-9223372036854775808), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(-9223372036854775808))
+    ;
+    row(&image, 6)  // => (Is::Int(-9223372036854775808), Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(-9223372036854775808))
+}
+
+test "an `f32`, the next below -2^63, by `to` and `checked_to`, and rounded each way" {
+    let image = drawn(7, 0, -9223373136366403584.0);
+    row(&image, 0)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 1)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 2)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Float)
+    ;
+    row(&image, 3)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Float)
+    ;
+    row(&image, 4)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Float)
+    ;
+    row(&image, 5)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Float)
+    ;
+    row(&image, 6)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Float)
+}
+
+test "an `f32`, one too small for an exponent, by `to` and `checked_to`, and rounded each way" {
+    let image = drawn(7, 0, 1.0e-40);
+    row(&image, 0)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 1)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 2)  // => (Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0))
+    ;
+    row(&image, 3)  // => (Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0))
+    ;
+    row(&image, 4)  // => (Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0))
+    ;
+    row(&image, 5)  // => (Is::Int(1), Is::Int(1), Is::Int(1), Is::Int(1), Is::Int(1), Is::Int(1), Is::Int(1), Is::Int(1))
+    ;
+    row(&image, 6)  // => (Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0), Is::Int(0))
+}
+
+test "an `f32`, 1e30, by `to` and `checked_to`, and rounded each way" {
+    let image = drawn(7, 0, 1.0e30);
+    row(&image, 0)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 1)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Int(1))
+    ;
+    row(&image, 2)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Float)
+    ;
+    row(&image, 3)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Float)
+    ;
+    row(&image, 4)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Float)
+    ;
+    row(&image, 5)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Float)
+    ;
+    row(&image, 6)  // => (Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::No, Is::Float)
+}
+
+test "a `char` is of a code that is no surrogate and not past the last, and has its code" {
+    made(&drawn(8, 65, 0.0), 0, 0)  // => Is::Int(65)
+    ;
+    made(&drawn(8, 55295, 0.0), 0, 0)  // => Is::Int(55295)
+    ;
+    made(&drawn(8, 55296, 0.0), 0, 0)  // => Is::No
+    ;
+    made(&drawn(8, 57343, 0.0), 0, 0)  // => Is::No
+    ;
+    made(&drawn(8, 57344, 0.0), 0, 0)  // => Is::Int(57344)
+    ;
+    made(&drawn(8, 1114111, 0.0), 0, 0)  // => Is::Int(1114111)
+    ;
+    made(&drawn(8, 1114112, 0.0), 0, 0)  // => Is::No
+    ;
+    made(&drawn(8, -1, 0.0), 0, 0)  // => Is::No
+    ;
+    made(&drawn(8, 4294967361, 0.0), 0, 0)  // => Is::No
+}
+
+test "a sized integer's least value, written; a NaN differs from itself; the greatest `f32`" {
+    row(&drawn(9, 0, nan()), 0)  // => (Is::Int(-128), Is::Int(-32768), Is::Int(-2147483648), Is::Int(1), Is::Int(0), Is::Int(0), Is::Int(0), Is::No)
+    ;
+    row(&drawn(9, 0, infinity()), 0)  // => (Is::Int(-128), Is::Int(-32768), Is::Int(-2147483648), Is::Int(0), Is::Int(1), Is::Int(1), Is::Int(0), Is::No)
+    ;
+    row(&drawn(9, 0, -infinity()), 0)  // => (Is::Int(-128), Is::Int(-32768), Is::Int(-2147483648), Is::Int(0), Is::Int(1), Is::Int(0), Is::Int(1), Is::No)
+    ;
+    row(&drawn(9, 0, 3.4028235e38), 0)  // => (Is::Int(-128), Is::Int(-32768), Is::Int(-2147483648), Is::Int(0), Is::Int(1), Is::Int(0), Is::Int(0), Is::No)
+}
+
+test "a `to` that fails where `?!` said it would not is an unexpected error: 300 is no `u8`" {
+    tried(0, 255, 0.0, 255, 0.0)  // => "drawn"
+    ;
+    tried(0, 300, 0.0, 255, 0.0)  // => "unexpected error at conformance/2027/gpu/conversions.moddil:937:18, in the kernel instance of the tile at (8, 0)"
+}
+
+test "a `to` that fails where `?!` said it would not is an unexpected error: -1 is no `u32`" {
+    tried(1, 0, 0.0, 0, 0.0)  // => "drawn"
+    ;
+    tried(1, -1, 0.0, 0, 0.0)  // => "unexpected error at conformance/2027/gpu/conversions.moddil:938:18, in the kernel instance of the tile at (8, 0)"
+}
+
+test "a `to` that fails where `?!` said it would not is an unexpected error: 2^31 is no `i32`" {
+    tried(2, 2147483647, 0.0, 2147483647, 0.0)  // => "drawn"
+    ;
+    tried(2, 2147483648, 0.0, 2147483647, 0.0)  // => "unexpected error at conformance/2027/gpu/conversions.moddil:939:18, in the kernel instance of the tile at (8, 0)"
+}
+
+test "a `to` that fails where `?!` said it would not is an unexpected error: 2^24 + 1 is no `f32`" {
+    tried(3, 16777216, 0.0, 16777216, 0.0)  // => "drawn"
+    ;
+    tried(3, 16777217, 0.0, 16777216, 0.0)  // => "unexpected error at conformance/2027/gpu/conversions.moddil:940:20, in the kernel instance of the tile at (8, 0)"
+}
+
+test "a `to` that fails where `?!` said it would not is an unexpected error: nor is it as an `i32`" {
+    tried(4, 16777218, 0.0, 16777218, 0.0)  // => "drawn"
+    ;
+    tried(4, 16777217, 0.0, 16777218, 0.0)  // => "unexpected error at conformance/2027/gpu/conversions.moddil:941:20, in the kernel instance of the tile at (8, 0)"
+}
+
+test "a `to` that fails where `?!` said it would not is an unexpected error: a NaN is no `int`" {
+    tried(5, 0, 1.0, 0, 1.0)  // => "drawn"
+    ;
+    tried(5, 0, nan(), 0, 1.0)  // => "unexpected error at conformance/2027/gpu/conversions.moddil:942:18, in the kernel instance of the tile at (8, 0)"
+}
+
+test "a `to` that fails where `?!` said it would not is an unexpected error: 2.5 is no `i32`" {
+    tried(6, 0, 2.0, 0, 2.0)  // => "drawn"
+    ;
+    tried(6, 0, 2.5, 0, 2.0)  // => "unexpected error at conformance/2027/gpu/conversions.moddil:943:18, in the kernel instance of the tile at (8, 0)"
+}
+
+test "a `to` that fails where `?!` said it would not is an unexpected error: 2^63 is no `int`" {
+    tried(7, 0, 9223371487098961920.0, 0, 9223371487098961920.0)  // => "drawn"
+    ;
+    tried(7, 0, 9223372036854775808.0, 0, 9223371487098961920.0)  // => "unexpected error at conformance/2027/gpu/conversions.moddil:944:18, in the kernel instance of the tile at (8, 0)"
+}
+
+test "a `to` that fails where `?!` said it would not is an unexpected error: an infinity rounds to no `int`" {
+    tried(8, 0, 2.5, 0, 2.5)  // => "drawn"
+    ;
+    tried(8, 0, infinity(), 0, 2.5)  // => "unexpected error at conformance/2027/gpu/conversions.moddil:945:18, in the kernel instance of the tile at (8, 0)"
+}

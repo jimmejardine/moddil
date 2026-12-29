@@ -6,7 +6,8 @@
 //! - [`place`]: places, and the operands read from them.
 //! - [`rvalue`]: what an assignment computes.
 //! - [`int`]: `int`, as `core::gpu::WideInt` and its functions.
-//! - [`num`]: the sized numbers' overflow checks and conversions.
+//! - [`num`]: the sized numbers' overflow checks.
+//! - [`convert`]: conversions between the numbers, and whether each is exact.
 //! - [`call`]: calls, of the kernel's functions and of what WGSL has built in.
 //! - [`text`]: text's built-in functions, on its bytes.
 //! - [`tile`]: the tile's `set` and `each`.
@@ -14,6 +15,7 @@
 
 mod call;
 mod caps;
+mod convert;
 mod int;
 mod num;
 mod place;
@@ -186,7 +188,7 @@ impl FnLowering<'_, '_, '_> {
 
     /// Each block's statements, and where it goes after them. A block control never reaches
     /// (one a call unwinds to: a kernel's calls do not; the error edge of a call of what the
-    /// GPU has itself, which does not fail there) has none, and makes no check.
+    /// GPU has itself that does not fail there) has none, and makes no check.
     fn blocks(&mut self) -> Result<(Vec<Vec<S>>, Vec<Exit>), String> {
         let body = self.body;
         let reached = self.reached();
@@ -381,10 +383,13 @@ impl FnLowering<'_, '_, '_> {
                 on_error,
                 ..
             } => {
-                self.call(callee, args, dest)?;
+                let failed = self.call(callee, args, dest)?;
                 match on_error {
                     Some((error, to)) if self.can_fail(callee) => {
-                        let failed = self.failed_into(error)?;
+                        let failed = match failed {
+                            Some(failed) => failed,
+                            None => self.failed_into(error)?,
+                        };
                         Exit::Branch(failed, to.index(), target.index())
                     }
                     _ => Exit::Goto(target.index()),

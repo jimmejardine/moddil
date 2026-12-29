@@ -6,7 +6,7 @@ images, tiles (with `Tile::each`, a pixel per GPU thread), the `Gpu` effect, and
 ([`specs/accelerators.md`](../../specs/accelerators.md)). The standard `gpu` mod names them, and
 has the machine's GPU (`GpuRoot`). Added in M2 slice M2e; showing without read-back, `show` and a
 thread per pixel in M2g; launches that do not wait, `s.launch`, the `Vec`s of a kernel's
-parameters, closures kept in values, and text, in P21.
+parameters, closures kept in values, text, and conversions checked as on the CPU, in P21.
 
 **gpu.kernel.1** A function marked `#[kernel]` is a GPU kernel: one instance draws one tile of an
 image. It is a free function taking its parameters as a shared borrow, `&P`, then its tile, `&mut
@@ -98,7 +98,8 @@ started. `mode` is the sum of what to do with the image: 1 shows it in the page 
 no copy back), 2 reads its pixels (RGBA8, red lowest, row by row) back. `completion(launch)` is a
 channel that gives one value once the GPU has run the launch, then has no sender (for launch 0,
 none from the start): 0 if it could not, 1 if it ran, and `k + 2` if one of the kernel's checks,
-its site `k`, failed (**gpu.trap.1**). `collect(launch, out)` copies the pixels a launch read
+its site `k`, failed (**gpu.trap.1**); a kernel whose WGSL the browser refuses could not, and
+its errors are logged. `collect(launch, out)` copies the pixels a launch read
 back into `out`, and `release(launch)` gives the launch up. `dispatch(source, params, memory,
 width, height, tile_width, tile_height, out, mode)` is the four together: it starts a launch, waits for
 its completion, collects into `out`, releases, and gives what became of it, a `Ran`
@@ -141,7 +142,23 @@ the `with` that installs it (E0308).
 none, held as two words (`core::gpu::WideInt`) and each operation on it done by `core::gpu`'s
 function for it, which is ordinary Moddil and gives what the operation gives on the CPU, its
 overflow included. The sized numbers a GPU has are its own (`i32`, `u32`, `f32`), their overflow
-checked as on the CPU.
+checked as on the CPU; a narrower one (`i8`, `i16`, `u8`, `u16`) is held in 32 bits and is
+always a value of its type. A float's arithmetic is the GPU's own: its functions are the GPU's,
+and a number too small for an exponent (below 2^-126) may be 0 to it. A NaN differs from every
+float, itself included (`x != x`), as on the CPU.
+
+**gpu.convert.1** A kernel converts between its numbers (`int`, `i8`, `i16`, `i32`, `u8`, `u16`,
+`u32` and `f32`) as the CPU does ([Numbers](numbers.md), **num.convert.1**, **num.round.1**),
+whatever the two types: `to` fails with `RangeError` where the type converted to does not hold
+the value exactly, and the failure goes where the call sends it (**gpu.trap.1**), a trap at a
+`?!`; `checked_to` gives `None` there; `truncate`, `wrap` and `saturate` give the bits, and the
+end of the range, they give on the CPU; and an `f32`'s `round` is `to` of the whole number it
+rounds to. An `int` is an `f32` if an `f32`'s 24 bits of significand hold it, whatever its
+size. An `f32` is an integer if it is a whole number in the type's range, which is read from
+its bits and not by the GPU's arithmetic: a NaN, an infinity, a fraction and a number too small
+for an exponent are none, on every GPU. A `char` has its `code`, and `char::from_code(n)` is
+the `char` of a code, if it has one ([Text](text.md)). The other number types are not a
+kernel's (**gpu.kernel.2**).
 
 **gpu.trap.1** A kernel's checks (an overflow, a division by zero, an index out of bounds, a failed
 `?!`, `unreachable`) are made on the GPU as on the CPU. One that fails stops its instance, and
@@ -149,7 +166,8 @@ checked as on the CPU.
 its kind, at its place in the kernel's source. A check in tracked code the kernel calls (a
 `Vec`'s index, `#[track_caller]`) is reported where the kernel's own code called it, as on the
 CPU, and so is a broken `requires` of a function it calls. A kernel does not fail
-(**gpu.kernel.1**), and a function it calls may: its error goes where the call sends it, as on
+(**gpu.kernel.1**), and a function it calls may, a number's `to` among them
+(**gpu.convert.1**): its error goes where the call sends it, as on
 the CPU, passed on by `?`, caught, or, at a `?!`, an unexpected error, a trap where the `?!` is.
 An error of several types ([Errors](errors.md), **err.set.1**) is not caught in a kernel (E0221):
 which type it is is known only when the kernel runs, as a `dyn`'s is (**gpu.kernel.2**). If several instances trap, it is one of them (**gpu.trap.2** says which). The image is then

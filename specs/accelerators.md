@@ -367,6 +367,33 @@ The first GPU path (slice M2e; reference `gpu.md`), built for
     `dyn` call would be a switch over every impl the program links, and a kernel's code
     would depend on other mods' impls. A kernel that needs values of several kinds holds
     an enum.
+  - a function a kernel calls fails as on the CPU: its error is left in a variable of the
+    thread's own, of the error's type, with a flag the caller reads, so `?`, `catch` and `?!`
+    are what they are on the CPU, and a `?!` is one of the kernel's checks;
+  - conversions between a kernel's numbers are the CPU's, for every pair of `int`, `i8` to
+    `i32`, `u8` to `u32` and `f32`: `to`, `checked_to`, `truncate`, `wrap`, `saturate`, an
+    `f32`'s `round`, and a `char`'s `code` and `from_code`.
+    - What is checked follows from how the two types are held (an `int` as two words, a
+      signed or unsigned integer in 32 bits, an `f32`) and their ranges: an end of the
+      range is checked only if the type converted from goes past it.
+    - A `to` fails where the value does not fit, with no call and no variable: a
+      `RangeError` has no value, so the check is the branch to the call's error edge.
+    - An `int` is an `f32` if its size, from its highest bit to its lowest, is within 24
+      bits (WGSL counts an integer's leading and trailing zeros), and its two words are
+      then converted exactly. It was the high word times 2^32 plus the low one, which is
+      wrong for a negative `int` (-1 was 0.0).
+    - An `f32` is an integer by its bits (its sign, exponent and significand, as
+      integers), in 64 bits for an `int`. *Why not the GPU's own conversion:* WGSL's is to
+      32 bits and clamps, so a whole number past 2^31 was `i32`'s greatest, and a GPU may
+      take a number too small for an exponent as 0, where the CPU says it is no integer.
+    - A GPU's `!=` is false of a NaN, so a float's `!=` is written as not `==`. A float's
+      arithmetic is otherwise the GPU's own.
+    - A constant of `i8` or `i16` is written with its sign (-128 was 128), and the
+      greatest `f32` from its bits: its shortest decimal is past it, which a browser's
+      compiler refuses.
+  - a kernel whose WGSL the browser refuses does not run there: the host asks for the
+    module's errors, logs them, and the launch runs on the CPU as where there is no GPU. A
+    pipeline of a refused module ran and drew nothing.
 
 ## Errors
 

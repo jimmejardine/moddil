@@ -599,6 +599,56 @@ fn every_kind_of_trap_in_a_kernel_is_the_simulator_s_on_webgpu() {
     assert!(on_gpu, "the GPU did not run: {dom}");
 }
 
+/// Every conversion between the numbers a kernel has, on the software WebGPU adapter and on the
+/// CPU simulator, is the same (`gpu.int.1`, `num.convert.1`): `tests/gpu-convert` draws a pixel
+/// per conversion, of each type to each (`int`, the sized integers and `f32`) by `to`,
+/// `checked_to`, `truncate`, `wrap`, `saturate` and `round`, for values at, inside and one past
+/// each type's ends, negative ones, and of an `f32` a NaN, the infinities and fractions, and a
+/// `char` of each code; the program counts the pixels that differ. And a `to` that fails where the kernel's `?!` said it
+/// would not is an unexpected error on both, at the `?!`, naming the tile (`gpu.trap.1`).
+#[test]
+fn every_conversion_in_a_kernel_is_the_simulator_s_on_webgpu() {
+    let Some(chrome) = chrome() else {
+        eprintln!("skipped: no Chrome to run the page in");
+        return;
+    };
+    let dom = on_webgpu(chrome, "gpu-convert", "convert");
+    let said = |start: &str| {
+        let line = dom.lines().find_map(|l| l.split_once(start));
+        let (_, said) = line.unwrap_or_else(|| panic!("no `{start}`: {dom}"));
+        said.split('<').next().expect("its text").trim().to_string()
+    };
+    assert_eq!(said("conversions that differ: "), "0 of 18816", "{dom}");
+    // Each case's `?!` is on a line of its own in the program.
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/gpu-convert/src/main.moddil");
+    let source = std::fs::read_to_string(source).expect("the program's source");
+    let mut cases = 0;
+    for (k, line) in source.lines().enumerate() {
+        let Some((before, _)) = line.split_once(&format!("?! \"case {cases}\"")) else {
+            continue;
+        };
+        // The trap is where the expression the `?!` follows begins: after `word(`.
+        let column = before.find("word(").expect("the word of what is converted") + 6;
+        let want = format!(
+            "unexpected error at src/main.moddil:{}:{column}, in the kernel instance of the tile at (8, 8)",
+            k + 1
+        );
+        assert_eq!(said(&format!("case {cases} on the CPU: ")), want);
+        assert_eq!(said(&format!("case {cases} on the GPU: ")), want);
+        cases += 1;
+    }
+    assert_eq!(cases, 20, "the cases of `fails`");
+    assert!(dom.contains("[info] done"), "{dom}");
+    if dom.contains("data-gpu=\"none\"") && cfg!(target_os = "macos") {
+        eprintln!("no WebGPU adapter: the CPU simulator drew");
+        return;
+    }
+    assert!(
+        dom.contains("data-gpu=\"used\""),
+        "the GPU did not run: {dom}"
+    );
+}
+
 /// Builds `tests/opfs`, whose `main` works with files in `out`, into a directory of its own:
 /// that directory.
 fn built_opfs(name: &str) -> PathBuf {

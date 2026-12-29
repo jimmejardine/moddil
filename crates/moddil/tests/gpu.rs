@@ -401,3 +401,35 @@ fn a_function_a_kernel_calls_fails_to_its_caller() {
         .collect();
     assert_eq!(broken.len(), 1, "{sites:?}");
 }
+
+/// A conversion in a kernel is checked as on the CPU (`gpu.int.1`, `num.convert.1`): a `to`
+/// that does not fit fails, to the `?!` that said it would not, a check of the kernel's own,
+/// with no error to pass; an `int` is an `f32` if it is within its significand, and an `f32` an
+/// integer by its bits. A float that differs from itself is a NaN there too, and the greatest
+/// `f32` is written as a browser reads it.
+#[test]
+fn a_conversion_in_a_kernel_is_checked_as_on_the_cpu() {
+    let root = repo().join("crates/moddil/tests/gpu-convert");
+    let (text, sites, own) = wgsl_checks(&root, "fails");
+    // Each of its 20 conversions' `?!`, and the encoder's.
+    assert!(
+        sites > 20 && own > 20,
+        "{sites} checks, {own} the program's"
+    );
+    // `RangeError` has no value, so no variable passes it.
+    assert!(!text.contains("var<private> error"), "{text}");
+    assert!(text.contains("countLeadingZeros("), "{text}");
+    assert!(text.contains("countTrailingZeros("), "{text}");
+    // `f != f`, and `a > 3.4028235e38`.
+    assert!(text.contains(" = !((_e4 == _e6));"), "{text}");
+    assert!(text.contains("bitcast<f32>(2139095039u)"), "{text}");
+    assert!(
+        !text.contains("340282350000000000000000000000000000000f"),
+        "{text}"
+    );
+    // Every pair of types, in each form, lowers to WGSL that validates.
+    for from in ["int", "i8", "i16", "i32", "u8", "u16", "u32", "f32"] {
+        let text = wgsl(&root, &format!("converts_{from}"));
+        assert!(text.contains("@compute @workgroup_size(8, 8, 1)"), "{text}");
+    }
+}

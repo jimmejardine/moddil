@@ -3,23 +3,26 @@
 //! number functions).
 
 use moddil_mir::{
-    BufOp, Builtin, Call, CatchOp, ConvertOp, FloatOp, Instance, Intrinsic, Operand, Place,
+    BufOp, Builtin, Call, CatchOp, CharOp, ConvertOp, FloatOp, Instance, Intrinsic, Operand, Place,
     RuntimeOp, SliceOp, TileOp,
 };
 use moddil_sema::{Callee, Ty};
-use naga::{Expression, Function, Handle, MathFunction, Statement as S};
+use naga::{Expression, Function, Handle, Literal, MathFunction, Statement as S, UnaryOperator};
 
 use super::FnLowering;
+use super::convert::Converted;
 use crate::types::SLICE_LEN;
 
 impl FnLowering<'_, '_, '_> {
-    /// Calls `callee` with `args`, its result into `dest`.
+    /// Calls `callee` with `args`, its result into `dest`. Whether it failed, for a call that
+    /// says so itself (a number's `to`): the others leave it where [`Self::failed_into`] reads
+    /// it.
     pub(super) fn call(
         &mut self,
         callee: &Callee,
         args: &[Operand],
         dest: &Place,
-    ) -> Result<(), String> {
+    ) -> Result<Option<Handle<Expression>>, String> {
         let what = self.l.mono.call(callee, &[]);
         let to = self.place_ty(dest);
         let dest = self.place(dest)?.map(|(p, _)| p);
@@ -43,7 +46,7 @@ impl FnLowering<'_, '_, '_> {
                     // Where a `catch` arm begins and ends: it takes the errors suppressed with
                     // the one it catches (`err.suppressed.1`), and a kernel keeps none.
                     Intrinsic::Runtime(RuntimeOp::Catch(CatchOp::Begin | CatchOp::End)) => {
-                        return Ok(());
+                        return Ok(None);
                     }
                     Intrinsic::Float(_, op) => math_function(op).map(|fun| {
                         self.w.emit(Expression::Math {
@@ -54,13 +57,26 @@ impl FnLowering<'_, '_, '_> {
                             arg3: None,
                         })
                     }),
-                    Intrinsic::Convert(
-                        ConvertOp::Truncate | ConvertOp::Wrap | ConvertOp::Saturate,
-                    ) => Some(self.number_to(args, &vals, targs)?),
-                    // A kernel has no `Option`, makes no text, and has no memory of its own
-                    // and no runtime.
-                    Intrinsic::Convert(ConvertOp::CheckedTo)
-                    | Intrinsic::Slice(SliceOp::SplitAtMutUnchecked)
+                    // A conversion, as on the CPU (`num.convert.1`): `checked_to` gives an
+                    // `Option` of the value.
+                    Intrinsic::Convert(how) => {
+                        let c = self.number_converted(how, args, &vals, targs)?;
+                        if how == ConvertOp::CheckedTo {
+                            self.store_option(dest, &to, c)?;
+                            return Ok(None);
+                        }
+                        Some(c.value)
+                    }
+                    Intrinsic::Char(op @ (CharOp::Code | CharOp::FromCode)) => {
+                        let c = self.char_converted(op, &vals)?;
+                        if op == CharOp::FromCode {
+                            self.store_option(dest, &to, c)?;
+                            return Ok(None);
+                        }
+                        Some(c.value)
+                    }
+                    // A kernel makes no text, and has no memory of its own and no runtime.
+                    Intrinsic::Slice(SliceOp::SplitAtMutUnchecked)
                     | Intrinsic::Runtime(_)
                     | Intrinsic::Ffi(_)
                     | Intrinsic::Ptr(_)
@@ -85,12 +101,29 @@ impl FnLowering<'_, '_, '_> {
             Call::Direct(instance, does) => match does {
                 Some(Builtin::Tile(TileOp::Set)) => {
                     let pixel = self.pixel_ty(&args[0])?;
-                    return self.set_pixel(&vals, &pixel);
+                    self.set_pixel(&vals, &pixel)?;
+                    return Ok(None);
                 }
                 Some(Builtin::Tile(TileOp::Each)) => {
-                    return self.each(&args[0], &args[1], &vals);
+                    self.each(&args[0], &args[1], &vals)?;
+                    return Ok(None);
                 }
-                Some(Builtin::NumberTo) => Some(self.number_to(args, &vals, &instance.targs)?),
+                // A number's `to` fails where its `checked_to` gives `None`: with a
+                // `RangeError`, which has no value to pass.
+                Some(Builtin::NumberTo) => {
+                    let how = ConvertOp::CheckedTo;
+                    let c = self.number_converted(how, args, &vals, &instance.targs)?;
+                    if let Some(p) = dest {
+                        self.w.store(p, c.value);
+                    }
+                    return Ok(Some(match c.fits {
+                        Some(fits) => self.w.emit(Expression::Unary {
+                            op: UnaryOperator::LogicalNot,
+                            expr: fits,
+                        }),
+                        None => self.w.lit(Literal::Bool(false)),
+                    }));
+                }
                 // The module's own code, as any function's.
                 Some(Builtin::Atomic(_) | Builtin::Kept) | None => {
                     self.call_instance(instance, args, vals)?
@@ -126,32 +159,53 @@ impl FnLowering<'_, '_, '_> {
         if let (Some(p), Some(v)) = (dest, result) {
             self.w.store(p, v);
         }
+        Ok(None)
+    }
+
+    /// Stores the `Option` (type `ty`) of what was converted, `c`, to `dest`: `Some` of its
+    /// value, or `None` where the conversion has none.
+    fn store_option(
+        &mut self,
+        dest: Option<Handle<Expression>>,
+        ty: &Ty,
+        c: Converted,
+    ) -> Result<(), String> {
+        let Some(p) = dest else {
+            return Ok(());
+        };
+        let member = (self.l.types.member(ty, Some(1), 0)?).ok_or("an `Option` of no value")?;
+        let some = self.w.lit(Literal::I32(1));
+        let tag = match c.fits {
+            Some(fits) => {
+                let none = self.w.lit(Literal::I32(0));
+                self.w.emit(Expression::Select {
+                    condition: fits,
+                    accept: some,
+                    reject: none,
+                })
+            }
+            None => some,
+        };
+        let to = self.w.member(p, 0);
+        self.w.store(to, tag);
+        let to = self.w.member(p, member);
+        self.w.store(to, c.value);
         Ok(())
     }
 
     /// Whether a call of `callee` can fail in a kernel: one of a function of the program, lowered
-    /// from its body, whose `fail` is lowered with it ([`Self::fail`]). What the GPU has itself
-    /// (a conversion, the tile's `set`) fails nowhere there, so its error edge is not taken.
+    /// from its body, whose `fail` is lowered with it ([`Self::fail`]), or a number's `to`,
+    /// which fails where the type does not hold the value. What else the GPU has itself (the
+    /// tile's `set`) fails nowhere there, so its error edge is not taken.
     pub(super) fn can_fail(&self, callee: &Callee) -> bool {
         match &*self.l.mono.call(callee, &[]) {
-            Call::Direct(_, does) => {
-                matches!(does, None | Some(Builtin::Atomic(_) | Builtin::Kept))
-            }
+            Call::Direct(_, does) => matches!(
+                does,
+                None | Some(Builtin::Atomic(_) | Builtin::Kept | Builtin::NumberTo)
+            ),
             Call::Closure(_) => true,
             _ => false,
         }
-    }
-
-    /// The number `args[0]` (its value `vals[0]`) converted to the call's last type argument.
-    fn number_to(
-        &mut self,
-        args: &[Operand],
-        vals: &[Handle<Expression>],
-        targs: &[Ty],
-    ) -> Result<Handle<Expression>, String> {
-        let to = targs.last().ok_or("a conversion's type")?;
-        let from = self.operand_ty(&args[0]);
-        self.convert(vals[0], &from, to)
     }
 
     /// Calls `instance`, a function of the program with its type arguments, lowered for the
@@ -214,6 +268,7 @@ fn math_function(op: FloatOp) -> Option<MathFunction> {
         FloatOp::Exp => MathFunction::Exp,
         FloatOp::Abs => MathFunction::Abs,
         FloatOp::Floor => MathFunction::Floor,
+        FloatOp::Trunc => MathFunction::Trunc,
         FloatOp::Ceil => MathFunction::Ceil,
         FloatOp::Max => MathFunction::Max,
         FloatOp::Min => MathFunction::Min,
@@ -222,7 +277,6 @@ fn math_function(op: FloatOp) -> Option<MathFunction> {
         | FloatOp::Nearest
         | FloatOp::IsFinite
         | FloatOp::IsNan
-        | FloatOp::Log10
-        | FloatOp::Trunc => return None,
+        | FloatOp::Log10 => return None,
     })
 }

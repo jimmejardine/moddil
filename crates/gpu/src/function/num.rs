@@ -1,9 +1,8 @@
 //! The sized numbers: `i8` to `i32` are held in an `i32` and `u8` to `u32` in a `u32`, their
-//! overflow checked as on the CPU (`num.ops.1`), and conversions between them, `f32` and `int`
-//! (`num.convert.1`, `num.widen.1`).
+//! overflow checked as on the CPU (`num.ops.1`).
 
 use moddil_mir::BinOp;
-use moddil_sema::{Num, Ty};
+use moddil_sema::Num;
 use naga::{BinaryOperator, Expression, Handle, Literal, ScalarKind};
 
 use super::FnLowering;
@@ -132,48 +131,5 @@ impl FnLowering<'_, '_, '_> {
         let range = self.out_of_range(n, r);
         let bad = self.w.bin(BinaryOperator::LogicalOr, lost, range);
         self.w.bin(BinaryOperator::LogicalOr, too_far, bad)
-    }
-
-    /// `v`, of number type `from`, as one of type `to`.
-    pub(super) fn convert(
-        &mut self,
-        v: Handle<Expression>,
-        from: &Ty,
-        to: &Ty,
-    ) -> Result<Handle<Expression>, String> {
-        let (from, to) = (self.l.types.plain(from), self.l.types.plain(to));
-        match (&from, &to) {
-            (Ty::Int, Ty::Int) => Ok(v),
-            (Ty::Int, Ty::Num(Num::F32)) => {
-                let lo = self.w.member(v, 0);
-                let hi = self.w.member(v, 1);
-                let hs = self.w.bits_as(hi, ScalarKind::Sint);
-                let hf = self.w.value_as(hs, ScalarKind::Float);
-                let lf = self.w.value_as(lo, ScalarKind::Float);
-                let scale = self.w.lit(Literal::F32(4_294_967_296.0));
-                let high = self.w.bin(BinaryOperator::Multiply, hf, scale);
-                Ok(self.w.bin(BinaryOperator::Add, high, lf))
-            }
-            (Ty::Int, Ty::Num(n)) if n.is_signed() => Ok(self.w.wide_i32(v)),
-            (Ty::Int, _) => Ok(self.w.member(v, 0)),
-            (Ty::Num(Num::F32), Ty::Int) => {
-                let i = self.w.value_as(v, ScalarKind::Sint);
-                self.wide_of_i32(i)
-            }
-            (Ty::Num(n), Ty::Int) if n.is_signed() => self.wide_of_i32(v),
-            (_, Ty::Int) => self.wide_of_u32(v),
-            _ => self.cast(v, &to),
-        }
-    }
-
-    /// `v` as a value of number type `to`.
-    fn cast(&mut self, v: Handle<Expression>, to: &Ty) -> Result<Handle<Expression>, String> {
-        let kind = match self.l.types.plain(to) {
-            Ty::Num(Num::F32) => ScalarKind::Float,
-            Ty::Int | Ty::Num(Num::I8 | Num::I16 | Num::I32) => ScalarKind::Sint,
-            Ty::Num(Num::U8 | Num::U16 | Num::U32) => ScalarKind::Uint,
-            t => return Err(format!("a conversion to `{t}` in a kernel")),
-        };
-        Ok(self.w.value_as(v, kind))
     }
 }

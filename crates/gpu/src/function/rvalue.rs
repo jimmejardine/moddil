@@ -1,7 +1,7 @@
 //! What an assignment computes: each rvalue's value, if it has one.
 
 use moddil_mir::{AggregateKind, BinOp, Operand, Place, Projection, Rvalue, UnOp};
-use moddil_sema::Ty;
+use moddil_sema::{Num, Ty};
 use naga::{BinaryOperator, Expression, Handle, Literal, ScalarKind, UnaryOperator};
 
 use super::caps::array_len;
@@ -97,7 +97,7 @@ impl FnLowering<'_, '_, '_> {
                 let Some(v) = self.operand(op)? else {
                     return Ok(None);
                 };
-                Some(self.convert(v, &from, to)?)
+                Some(self.widened(v, &from, to)?)
             }
             other => return Err(format!("`{other:?}` in a kernel")),
         })
@@ -207,6 +207,15 @@ impl FnLowering<'_, '_, '_> {
         }
         if t == Ty::Str {
             return self.text_binary(op, a, b);
+        }
+        // A NaN differs from every float, itself too, as on the CPU: so `!=` is not `==`, a
+        // GPU's own `!=` being false of what does not compare.
+        if op == BinOp::Ne && t == Ty::Num(Num::F32) {
+            let equal = self.w.bin(BinaryOperator::Equal, a, b);
+            return Ok(self.w.emit(Expression::Unary {
+                op: UnaryOperator::LogicalNot,
+                expr: equal,
+            }));
         }
         // A shift's amount is a `u32` in WGSL.
         let b = if matches!(op, BinOp::Shl | BinOp::Shr) {

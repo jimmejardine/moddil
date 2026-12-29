@@ -5,7 +5,7 @@
 
 use moddil_mir::{Const, Local, Operand, Place, Projection};
 use moddil_sema::{Num, Ty};
-use naga::{BinaryOperator, Expression, Handle, Literal, Statement as S};
+use naga::{BinaryOperator, Expression, Handle, Literal, ScalarKind, Statement as S};
 
 use super::{Cap, FnLowering};
 use crate::types::{SLICE_DATA, SLICE_LEN, SLICE_START};
@@ -193,9 +193,19 @@ impl FnLowering<'_, '_, '_> {
                 Const::Int(i) => Some(self.const_wide(*i)?),
                 Const::Bool(b) => Some(self.w.lit(Literal::Bool(*b))),
                 Const::Char(c) => Some(self.w.lit(Literal::U32(*c as u32))),
+                // The greatest `f32` is written from its bits: its shortest decimal, which
+                // is how WGSL would be written of it, is past it, and no `f32` to a browser.
+                Const::Num(Num::F32, bits) if *bits as u32 & 0x7FFF_FFFF == f32::MAX.to_bits() => {
+                    let bits = self.w.lit(Literal::U32(*bits as u32));
+                    Some(self.w.bits_as(bits, ScalarKind::Float))
+                }
                 Const::Num(n, bits) => Some(self.w.lit(match n {
                     Num::F32 => Literal::F32(f32::from_bits(*bits as u32)),
-                    Num::I8 | Num::I16 | Num::I32 => Literal::I32(*bits as u32 as i32),
+                    // Its bits are those of its width: a narrower one's sign is its highest.
+                    Num::I8 | Num::I16 | Num::I32 => {
+                        let above = 32 - n.bits();
+                        Literal::I32(((*bits as u32) << above) as i32 >> above)
+                    }
                     Num::U8 | Num::U16 | Num::U32 => Literal::U32(*bits as u32),
                     n => return Err(format!("a `{n:?}` constant in a kernel")),
                 })),

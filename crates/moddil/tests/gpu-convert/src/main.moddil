@@ -1,0 +1,1261 @@
+// Run in a browser by `tests/web.rs`: every conversion between the numbers a kernel has
+// (`num.convert.1`, `num.round.1`), of values at and past the ends of each type, is on the GPU
+// what it is on the CPU. A kernel for each type converted from draws a pixel per conversion,
+// and the two images are compared; another fails a conversion its `?!` said would not fail, in
+// one tile's instance, which traps on the GPU as it does on the CPU (`gpu.trap.1`).
+
+use gpu::{Gpu, GpuRoot, Image, Rgba8, Tile};
+
+/// The values converted, and which conversion `fails` fails, in the tile at (`x`, `y`).
+struct Table {
+    ints: Vec<int>,
+    floats: Vec<f32>,
+    /// Which of `floats` is too small for an exponent.
+    tiny: int,
+    which: int,
+    x: int,
+    y: int,
+}
+
+/// What a pixel is where a conversion has no value: `to` failed, or `checked_to` gave `None`.
+fn none() -> u32 {
+    3735928559
+}
+
+/// And where the value converted is not one of the type converted from.
+fn skipped() -> u32 {
+    4276996862
+}
+
+/// A word that says which `int` `r` is.
+fn int_word(r: int) -> u32 {
+    r.truncate::<u32>() ^ ((r >> 32).truncate::<u32>() *% 2654435761)
+}
+
+/// The whole number of `a / scale`, which is below 2^32, and the rest of `a`.
+fn digit(a: f32, scale: f32) -> (u32, f32) {
+    let d = (a / scale).floor();
+    (d.to::<u32>() ?! "a digit of 32 bits", a - d * scale)
+}
+
+/// A word that says which `f32` `f` is: whether it is a number, its sign, and its digits of 32
+/// bits, with those of its fraction.
+fn float_word(f: f32) -> u32 {
+    if f != f {
+        return 2143289345;
+    }
+    let sign: u32 = if f < 0.0 { 2147483648 } else { 0 };
+    let a = f.abs();
+    if a > 3.4028235e38 {
+        return 2139095041 ^ sign;
+    }
+    let (d3, a) = digit(a, 79228162514264337593543950336.0);
+    let (d2, a) = digit(a, 18446744073709551616.0);
+    let (d1, a) = digit(a, 4294967296.0);
+    let (d0, a) = digit(a, 1.0);
+    let (below, a) = digit(a * 4294967296.0, 1.0);
+    let rest: u32 = if a > 0.0 { 1 } else { 0 };
+    d0 ^ (d1 *% 2654435761) ^ (d2 *% 2246822519) ^ (d3 *% 3266489917) ^ (below *% 668265263) ^ sign ^ rest
+}
+
+/// A word that says which `char` has the code `n`, by its code, if one has.
+fn char_word(n: int) -> u32 {
+    match char::from_code(n) {
+        Some(c) => int_word(c.code()),
+        None    => none(),
+    }
+}
+
+/// The `int` `x` converted to type `to` (as the columns count them) as `form` does.
+fn from_int(x: int, form: int, to: int) -> u32 {
+    match form {
+        0 => match to {
+            0 => try { int_word(x.to::<int>()?) } catch {
+                _ => none(),
+            },
+            1 => try { int_word(x.to::<i8>()?) } catch {
+                _ => none(),
+            },
+            2 => try { int_word(x.to::<i16>()?) } catch {
+                _ => none(),
+            },
+            3 => try { int_word(x.to::<i32>()?) } catch {
+                _ => none(),
+            },
+            4 => try { int_word(x.to::<u8>()?) } catch {
+                _ => none(),
+            },
+            5 => try { int_word(x.to::<u16>()?) } catch {
+                _ => none(),
+            },
+            6 => try { int_word(x.to::<u32>()?) } catch {
+                _ => none(),
+            },
+            _ => try { float_word(x.to::<f32>()?) } catch {
+                _ => none(),
+            },
+        },
+        1 => match to {
+            0 => match x.checked_to::<int>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            1 => match x.checked_to::<i8>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            2 => match x.checked_to::<i16>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            3 => match x.checked_to::<i32>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            4 => match x.checked_to::<u8>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            5 => match x.checked_to::<u16>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            6 => match x.checked_to::<u32>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            _ => match x.checked_to::<f32>() {
+                Some(r) => float_word(r),
+                None    => none(),
+            },
+        },
+        2 => match to {
+            0 => int_word(x.truncate::<int>()),
+            1 => int_word(x.truncate::<i8>()),
+            2 => int_word(x.truncate::<i16>()),
+            3 => int_word(x.truncate::<i32>()),
+            4 => int_word(x.truncate::<u8>()),
+            5 => int_word(x.truncate::<u16>()),
+            _ => int_word(x.truncate::<u32>()),
+        },
+        3 => match to {
+            0 => int_word(x.wrap::<int>()),
+            1 => int_word(x.wrap::<i8>()),
+            2 => int_word(x.wrap::<i16>()),
+            3 => int_word(x.wrap::<i32>()),
+            4 => int_word(x.wrap::<u8>()),
+            5 => int_word(x.wrap::<u16>()),
+            _ => int_word(x.wrap::<u32>()),
+        },
+        _ => match to {
+            0 => int_word(x.saturate::<int>()),
+            1 => int_word(x.saturate::<i8>()),
+            2 => int_word(x.saturate::<i16>()),
+            3 => int_word(x.saturate::<i32>()),
+            4 => int_word(x.saturate::<u8>()),
+            5 => int_word(x.saturate::<u16>()),
+            _ => int_word(x.saturate::<u32>()),
+        },
+    }
+}
+
+/// The `i8` `x` converted to type `to` (as the columns count them) as `form` does.
+fn from_i8(x: i8, form: int, to: int) -> u32 {
+    match form {
+        0 => match to {
+            0 => try { int_word(x.to::<int>()?) } catch {
+                _ => none(),
+            },
+            1 => try { int_word(x.to::<i8>()?) } catch {
+                _ => none(),
+            },
+            2 => try { int_word(x.to::<i16>()?) } catch {
+                _ => none(),
+            },
+            3 => try { int_word(x.to::<i32>()?) } catch {
+                _ => none(),
+            },
+            4 => try { int_word(x.to::<u8>()?) } catch {
+                _ => none(),
+            },
+            5 => try { int_word(x.to::<u16>()?) } catch {
+                _ => none(),
+            },
+            6 => try { int_word(x.to::<u32>()?) } catch {
+                _ => none(),
+            },
+            _ => try { float_word(x.to::<f32>()?) } catch {
+                _ => none(),
+            },
+        },
+        1 => match to {
+            0 => match x.checked_to::<int>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            1 => match x.checked_to::<i8>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            2 => match x.checked_to::<i16>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            3 => match x.checked_to::<i32>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            4 => match x.checked_to::<u8>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            5 => match x.checked_to::<u16>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            6 => match x.checked_to::<u32>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            _ => match x.checked_to::<f32>() {
+                Some(r) => float_word(r),
+                None    => none(),
+            },
+        },
+        2 => match to {
+            0 => int_word(x.truncate::<int>()),
+            1 => int_word(x.truncate::<i8>()),
+            2 => int_word(x.truncate::<i16>()),
+            3 => int_word(x.truncate::<i32>()),
+            4 => int_word(x.truncate::<u8>()),
+            5 => int_word(x.truncate::<u16>()),
+            _ => int_word(x.truncate::<u32>()),
+        },
+        3 => match to {
+            0 => int_word(x.wrap::<int>()),
+            1 => int_word(x.wrap::<i8>()),
+            2 => int_word(x.wrap::<i16>()),
+            3 => int_word(x.wrap::<i32>()),
+            4 => int_word(x.wrap::<u8>()),
+            5 => int_word(x.wrap::<u16>()),
+            _ => int_word(x.wrap::<u32>()),
+        },
+        _ => match to {
+            0 => int_word(x.saturate::<int>()),
+            1 => int_word(x.saturate::<i8>()),
+            2 => int_word(x.saturate::<i16>()),
+            3 => int_word(x.saturate::<i32>()),
+            4 => int_word(x.saturate::<u8>()),
+            5 => int_word(x.saturate::<u16>()),
+            _ => int_word(x.saturate::<u32>()),
+        },
+    }
+}
+
+/// The `i16` `x` converted to type `to` (as the columns count them) as `form` does.
+fn from_i16(x: i16, form: int, to: int) -> u32 {
+    match form {
+        0 => match to {
+            0 => try { int_word(x.to::<int>()?) } catch {
+                _ => none(),
+            },
+            1 => try { int_word(x.to::<i8>()?) } catch {
+                _ => none(),
+            },
+            2 => try { int_word(x.to::<i16>()?) } catch {
+                _ => none(),
+            },
+            3 => try { int_word(x.to::<i32>()?) } catch {
+                _ => none(),
+            },
+            4 => try { int_word(x.to::<u8>()?) } catch {
+                _ => none(),
+            },
+            5 => try { int_word(x.to::<u16>()?) } catch {
+                _ => none(),
+            },
+            6 => try { int_word(x.to::<u32>()?) } catch {
+                _ => none(),
+            },
+            _ => try { float_word(x.to::<f32>()?) } catch {
+                _ => none(),
+            },
+        },
+        1 => match to {
+            0 => match x.checked_to::<int>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            1 => match x.checked_to::<i8>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            2 => match x.checked_to::<i16>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            3 => match x.checked_to::<i32>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            4 => match x.checked_to::<u8>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            5 => match x.checked_to::<u16>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            6 => match x.checked_to::<u32>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            _ => match x.checked_to::<f32>() {
+                Some(r) => float_word(r),
+                None    => none(),
+            },
+        },
+        2 => match to {
+            0 => int_word(x.truncate::<int>()),
+            1 => int_word(x.truncate::<i8>()),
+            2 => int_word(x.truncate::<i16>()),
+            3 => int_word(x.truncate::<i32>()),
+            4 => int_word(x.truncate::<u8>()),
+            5 => int_word(x.truncate::<u16>()),
+            _ => int_word(x.truncate::<u32>()),
+        },
+        3 => match to {
+            0 => int_word(x.wrap::<int>()),
+            1 => int_word(x.wrap::<i8>()),
+            2 => int_word(x.wrap::<i16>()),
+            3 => int_word(x.wrap::<i32>()),
+            4 => int_word(x.wrap::<u8>()),
+            5 => int_word(x.wrap::<u16>()),
+            _ => int_word(x.wrap::<u32>()),
+        },
+        _ => match to {
+            0 => int_word(x.saturate::<int>()),
+            1 => int_word(x.saturate::<i8>()),
+            2 => int_word(x.saturate::<i16>()),
+            3 => int_word(x.saturate::<i32>()),
+            4 => int_word(x.saturate::<u8>()),
+            5 => int_word(x.saturate::<u16>()),
+            _ => int_word(x.saturate::<u32>()),
+        },
+    }
+}
+
+/// The `i32` `x` converted to type `to` (as the columns count them) as `form` does.
+fn from_i32(x: i32, form: int, to: int) -> u32 {
+    match form {
+        0 => match to {
+            0 => try { int_word(x.to::<int>()?) } catch {
+                _ => none(),
+            },
+            1 => try { int_word(x.to::<i8>()?) } catch {
+                _ => none(),
+            },
+            2 => try { int_word(x.to::<i16>()?) } catch {
+                _ => none(),
+            },
+            3 => try { int_word(x.to::<i32>()?) } catch {
+                _ => none(),
+            },
+            4 => try { int_word(x.to::<u8>()?) } catch {
+                _ => none(),
+            },
+            5 => try { int_word(x.to::<u16>()?) } catch {
+                _ => none(),
+            },
+            6 => try { int_word(x.to::<u32>()?) } catch {
+                _ => none(),
+            },
+            _ => try { float_word(x.to::<f32>()?) } catch {
+                _ => none(),
+            },
+        },
+        1 => match to {
+            0 => match x.checked_to::<int>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            1 => match x.checked_to::<i8>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            2 => match x.checked_to::<i16>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            3 => match x.checked_to::<i32>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            4 => match x.checked_to::<u8>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            5 => match x.checked_to::<u16>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            6 => match x.checked_to::<u32>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            _ => match x.checked_to::<f32>() {
+                Some(r) => float_word(r),
+                None    => none(),
+            },
+        },
+        2 => match to {
+            0 => int_word(x.truncate::<int>()),
+            1 => int_word(x.truncate::<i8>()),
+            2 => int_word(x.truncate::<i16>()),
+            3 => int_word(x.truncate::<i32>()),
+            4 => int_word(x.truncate::<u8>()),
+            5 => int_word(x.truncate::<u16>()),
+            _ => int_word(x.truncate::<u32>()),
+        },
+        3 => match to {
+            0 => int_word(x.wrap::<int>()),
+            1 => int_word(x.wrap::<i8>()),
+            2 => int_word(x.wrap::<i16>()),
+            3 => int_word(x.wrap::<i32>()),
+            4 => int_word(x.wrap::<u8>()),
+            5 => int_word(x.wrap::<u16>()),
+            _ => int_word(x.wrap::<u32>()),
+        },
+        _ => match to {
+            0 => int_word(x.saturate::<int>()),
+            1 => int_word(x.saturate::<i8>()),
+            2 => int_word(x.saturate::<i16>()),
+            3 => int_word(x.saturate::<i32>()),
+            4 => int_word(x.saturate::<u8>()),
+            5 => int_word(x.saturate::<u16>()),
+            _ => int_word(x.saturate::<u32>()),
+        },
+    }
+}
+
+/// The `u8` `x` converted to type `to` (as the columns count them) as `form` does.
+fn from_u8(x: u8, form: int, to: int) -> u32 {
+    match form {
+        0 => match to {
+            0 => try { int_word(x.to::<int>()?) } catch {
+                _ => none(),
+            },
+            1 => try { int_word(x.to::<i8>()?) } catch {
+                _ => none(),
+            },
+            2 => try { int_word(x.to::<i16>()?) } catch {
+                _ => none(),
+            },
+            3 => try { int_word(x.to::<i32>()?) } catch {
+                _ => none(),
+            },
+            4 => try { int_word(x.to::<u8>()?) } catch {
+                _ => none(),
+            },
+            5 => try { int_word(x.to::<u16>()?) } catch {
+                _ => none(),
+            },
+            6 => try { int_word(x.to::<u32>()?) } catch {
+                _ => none(),
+            },
+            _ => try { float_word(x.to::<f32>()?) } catch {
+                _ => none(),
+            },
+        },
+        1 => match to {
+            0 => match x.checked_to::<int>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            1 => match x.checked_to::<i8>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            2 => match x.checked_to::<i16>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            3 => match x.checked_to::<i32>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            4 => match x.checked_to::<u8>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            5 => match x.checked_to::<u16>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            6 => match x.checked_to::<u32>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            _ => match x.checked_to::<f32>() {
+                Some(r) => float_word(r),
+                None    => none(),
+            },
+        },
+        2 => match to {
+            0 => int_word(x.truncate::<int>()),
+            1 => int_word(x.truncate::<i8>()),
+            2 => int_word(x.truncate::<i16>()),
+            3 => int_word(x.truncate::<i32>()),
+            4 => int_word(x.truncate::<u8>()),
+            5 => int_word(x.truncate::<u16>()),
+            _ => int_word(x.truncate::<u32>()),
+        },
+        3 => match to {
+            0 => int_word(x.wrap::<int>()),
+            1 => int_word(x.wrap::<i8>()),
+            2 => int_word(x.wrap::<i16>()),
+            3 => int_word(x.wrap::<i32>()),
+            4 => int_word(x.wrap::<u8>()),
+            5 => int_word(x.wrap::<u16>()),
+            _ => int_word(x.wrap::<u32>()),
+        },
+        _ => match to {
+            0 => int_word(x.saturate::<int>()),
+            1 => int_word(x.saturate::<i8>()),
+            2 => int_word(x.saturate::<i16>()),
+            3 => int_word(x.saturate::<i32>()),
+            4 => int_word(x.saturate::<u8>()),
+            5 => int_word(x.saturate::<u16>()),
+            _ => int_word(x.saturate::<u32>()),
+        },
+    }
+}
+
+/// The `u16` `x` converted to type `to` (as the columns count them) as `form` does.
+fn from_u16(x: u16, form: int, to: int) -> u32 {
+    match form {
+        0 => match to {
+            0 => try { int_word(x.to::<int>()?) } catch {
+                _ => none(),
+            },
+            1 => try { int_word(x.to::<i8>()?) } catch {
+                _ => none(),
+            },
+            2 => try { int_word(x.to::<i16>()?) } catch {
+                _ => none(),
+            },
+            3 => try { int_word(x.to::<i32>()?) } catch {
+                _ => none(),
+            },
+            4 => try { int_word(x.to::<u8>()?) } catch {
+                _ => none(),
+            },
+            5 => try { int_word(x.to::<u16>()?) } catch {
+                _ => none(),
+            },
+            6 => try { int_word(x.to::<u32>()?) } catch {
+                _ => none(),
+            },
+            _ => try { float_word(x.to::<f32>()?) } catch {
+                _ => none(),
+            },
+        },
+        1 => match to {
+            0 => match x.checked_to::<int>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            1 => match x.checked_to::<i8>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            2 => match x.checked_to::<i16>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            3 => match x.checked_to::<i32>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            4 => match x.checked_to::<u8>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            5 => match x.checked_to::<u16>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            6 => match x.checked_to::<u32>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            _ => match x.checked_to::<f32>() {
+                Some(r) => float_word(r),
+                None    => none(),
+            },
+        },
+        2 => match to {
+            0 => int_word(x.truncate::<int>()),
+            1 => int_word(x.truncate::<i8>()),
+            2 => int_word(x.truncate::<i16>()),
+            3 => int_word(x.truncate::<i32>()),
+            4 => int_word(x.truncate::<u8>()),
+            5 => int_word(x.truncate::<u16>()),
+            _ => int_word(x.truncate::<u32>()),
+        },
+        3 => match to {
+            0 => int_word(x.wrap::<int>()),
+            1 => int_word(x.wrap::<i8>()),
+            2 => int_word(x.wrap::<i16>()),
+            3 => int_word(x.wrap::<i32>()),
+            4 => int_word(x.wrap::<u8>()),
+            5 => int_word(x.wrap::<u16>()),
+            _ => int_word(x.wrap::<u32>()),
+        },
+        _ => match to {
+            0 => int_word(x.saturate::<int>()),
+            1 => int_word(x.saturate::<i8>()),
+            2 => int_word(x.saturate::<i16>()),
+            3 => int_word(x.saturate::<i32>()),
+            4 => int_word(x.saturate::<u8>()),
+            5 => int_word(x.saturate::<u16>()),
+            _ => int_word(x.saturate::<u32>()),
+        },
+    }
+}
+
+/// The `u32` `x` converted to type `to` (as the columns count them) as `form` does.
+fn from_u32(x: u32, form: int, to: int) -> u32 {
+    match form {
+        0 => match to {
+            0 => try { int_word(x.to::<int>()?) } catch {
+                _ => none(),
+            },
+            1 => try { int_word(x.to::<i8>()?) } catch {
+                _ => none(),
+            },
+            2 => try { int_word(x.to::<i16>()?) } catch {
+                _ => none(),
+            },
+            3 => try { int_word(x.to::<i32>()?) } catch {
+                _ => none(),
+            },
+            4 => try { int_word(x.to::<u8>()?) } catch {
+                _ => none(),
+            },
+            5 => try { int_word(x.to::<u16>()?) } catch {
+                _ => none(),
+            },
+            6 => try { int_word(x.to::<u32>()?) } catch {
+                _ => none(),
+            },
+            _ => try { float_word(x.to::<f32>()?) } catch {
+                _ => none(),
+            },
+        },
+        1 => match to {
+            0 => match x.checked_to::<int>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            1 => match x.checked_to::<i8>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            2 => match x.checked_to::<i16>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            3 => match x.checked_to::<i32>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            4 => match x.checked_to::<u8>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            5 => match x.checked_to::<u16>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            6 => match x.checked_to::<u32>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            _ => match x.checked_to::<f32>() {
+                Some(r) => float_word(r),
+                None    => none(),
+            },
+        },
+        2 => match to {
+            0 => int_word(x.truncate::<int>()),
+            1 => int_word(x.truncate::<i8>()),
+            2 => int_word(x.truncate::<i16>()),
+            3 => int_word(x.truncate::<i32>()),
+            4 => int_word(x.truncate::<u8>()),
+            5 => int_word(x.truncate::<u16>()),
+            _ => int_word(x.truncate::<u32>()),
+        },
+        3 => match to {
+            0 => int_word(x.wrap::<int>()),
+            1 => int_word(x.wrap::<i8>()),
+            2 => int_word(x.wrap::<i16>()),
+            3 => int_word(x.wrap::<i32>()),
+            4 => int_word(x.wrap::<u8>()),
+            5 => int_word(x.wrap::<u16>()),
+            _ => int_word(x.wrap::<u32>()),
+        },
+        _ => match to {
+            0 => int_word(x.saturate::<int>()),
+            1 => int_word(x.saturate::<i8>()),
+            2 => int_word(x.saturate::<i16>()),
+            3 => int_word(x.saturate::<i32>()),
+            4 => int_word(x.saturate::<u8>()),
+            5 => int_word(x.saturate::<u16>()),
+            _ => int_word(x.saturate::<u32>()),
+        },
+    }
+}
+
+/// The `f32` `x` converted to type `to`: by `to`, `checked_to`, or `round` in each mode.
+fn from_f32(x: f32, form: int, to: int) -> u32 {
+    match form {
+        0 => match to {
+            0 => try { int_word(x.to::<int>()?) } catch {
+                _ => none(),
+            },
+            1 => try { int_word(x.to::<i8>()?) } catch {
+                _ => none(),
+            },
+            2 => try { int_word(x.to::<i16>()?) } catch {
+                _ => none(),
+            },
+            3 => try { int_word(x.to::<i32>()?) } catch {
+                _ => none(),
+            },
+            4 => try { int_word(x.to::<u8>()?) } catch {
+                _ => none(),
+            },
+            5 => try { int_word(x.to::<u16>()?) } catch {
+                _ => none(),
+            },
+            6 => try { int_word(x.to::<u32>()?) } catch {
+                _ => none(),
+            },
+            _ => try { float_word(x.to::<f32>()?) } catch {
+                _ => none(),
+            },
+        },
+        1 => match to {
+            0 => match x.checked_to::<int>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            1 => match x.checked_to::<i8>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            2 => match x.checked_to::<i16>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            3 => match x.checked_to::<i32>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            4 => match x.checked_to::<u8>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            5 => match x.checked_to::<u16>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            6 => match x.checked_to::<u32>() {
+                Some(r) => int_word(r),
+                None    => none(),
+            },
+            _ => match x.checked_to::<f32>() {
+                Some(r) => float_word(r),
+                None    => none(),
+            },
+        },
+        _ => {
+            let mode = match form {
+                2 => Round::NearestEven,
+                3 => Round::NearestAway,
+                4 => Round::Down,
+                5 => Round::Up,
+                _ => Round::TowardZero,
+            };
+            match to {
+                0 => try { int_word(x.round::<int>(mode)?) } catch {
+                    _ => none(),
+                },
+                1 => try { int_word(x.round::<i8>(mode)?) } catch {
+                    _ => none(),
+                },
+                2 => try { int_word(x.round::<i16>(mode)?) } catch {
+                    _ => none(),
+                },
+                3 => try { int_word(x.round::<i32>(mode)?) } catch {
+                    _ => none(),
+                },
+                4 => try { int_word(x.round::<u8>(mode)?) } catch {
+                    _ => none(),
+                },
+                5 => try { int_word(x.round::<u16>(mode)?) } catch {
+                    _ => none(),
+                },
+                6 => try { int_word(x.round::<u32>(mode)?) } catch {
+                    _ => none(),
+                },
+                _ => try { float_word(x.round::<f32>(mode)?) } catch {
+                    _ => none(),
+                },
+            }
+        }
+    }
+}
+
+/// Every conversion of an `int`: row `gy` is a value, each that is an `int`, and column `gx`
+/// a form (`to`, `checked_to`, `truncate`, `wrap`, `saturate`) and, in each form, the type
+/// converted to (`int`, `i8`, `i16`, `i32`, `u8`, `u16`, `u32`, `f32`). Then the `char` with the value for its code.
+#[kernel]
+fn converts_int(p: &Table, out: &mut Tile) {
+    let (x, y) = (out.x, out.y);
+    out.each(|px, py| {
+        let (gx, gy) = (x + px, y + py);
+        let word = if gy >= p.ints.len() { skipped() } else if gx >= 40 { char_word(p.ints[gy]) } else { from_int(p.ints[gy], gx / 8, gx % 8) };
+        Rgba8::of(word)
+    });
+}
+
+/// Every conversion of an `i8`: row `gy` is a value, each that is an `i8`, and column `gx`
+/// a form (`to`, `checked_to`, `truncate`, `wrap`, `saturate`) and, in each form, the type
+/// converted to (`int`, `i8`, `i16`, `i32`, `u8`, `u16`, `u32`, `f32`).
+#[kernel]
+fn converts_i8(p: &Table, out: &mut Tile) {
+    let (x, y) = (out.x, out.y);
+    out.each(|px, py| {
+        let (gx, gy) = (x + px, y + py);
+        let word = if gy >= p.ints.len() {
+            skipped()
+        } else {
+            match p.ints[gy].checked_to::<i8>() {
+                Some(v) => from_i8(v, gx / 8, gx % 8),
+                None    => skipped(),
+            }
+        };
+        Rgba8::of(word)
+    });
+}
+
+/// Every conversion of an `i16`: row `gy` is a value, each that is an `i16`, and column `gx`
+/// a form (`to`, `checked_to`, `truncate`, `wrap`, `saturate`) and, in each form, the type
+/// converted to (`int`, `i8`, `i16`, `i32`, `u8`, `u16`, `u32`, `f32`).
+#[kernel]
+fn converts_i16(p: &Table, out: &mut Tile) {
+    let (x, y) = (out.x, out.y);
+    out.each(|px, py| {
+        let (gx, gy) = (x + px, y + py);
+        let word = if gy >= p.ints.len() {
+            skipped()
+        } else {
+            match p.ints[gy].checked_to::<i16>() {
+                Some(v) => from_i16(v, gx / 8, gx % 8),
+                None    => skipped(),
+            }
+        };
+        Rgba8::of(word)
+    });
+}
+
+/// Every conversion of an `i32`: row `gy` is a value, each that is an `i32`, and column `gx`
+/// a form (`to`, `checked_to`, `truncate`, `wrap`, `saturate`) and, in each form, the type
+/// converted to (`int`, `i8`, `i16`, `i32`, `u8`, `u16`, `u32`, `f32`).
+#[kernel]
+fn converts_i32(p: &Table, out: &mut Tile) {
+    let (x, y) = (out.x, out.y);
+    out.each(|px, py| {
+        let (gx, gy) = (x + px, y + py);
+        let word = if gy >= p.ints.len() {
+            skipped()
+        } else {
+            match p.ints[gy].checked_to::<i32>() {
+                Some(v) => from_i32(v, gx / 8, gx % 8),
+                None    => skipped(),
+            }
+        };
+        Rgba8::of(word)
+    });
+}
+
+/// Every conversion of an `u8`: row `gy` is a value, each that is an `u8`, and column `gx`
+/// a form (`to`, `checked_to`, `truncate`, `wrap`, `saturate`) and, in each form, the type
+/// converted to (`int`, `i8`, `i16`, `i32`, `u8`, `u16`, `u32`, `f32`).
+#[kernel]
+fn converts_u8(p: &Table, out: &mut Tile) {
+    let (x, y) = (out.x, out.y);
+    out.each(|px, py| {
+        let (gx, gy) = (x + px, y + py);
+        let word = if gy >= p.ints.len() {
+            skipped()
+        } else {
+            match p.ints[gy].checked_to::<u8>() {
+                Some(v) => from_u8(v, gx / 8, gx % 8),
+                None    => skipped(),
+            }
+        };
+        Rgba8::of(word)
+    });
+}
+
+/// Every conversion of an `u16`: row `gy` is a value, each that is an `u16`, and column `gx`
+/// a form (`to`, `checked_to`, `truncate`, `wrap`, `saturate`) and, in each form, the type
+/// converted to (`int`, `i8`, `i16`, `i32`, `u8`, `u16`, `u32`, `f32`).
+#[kernel]
+fn converts_u16(p: &Table, out: &mut Tile) {
+    let (x, y) = (out.x, out.y);
+    out.each(|px, py| {
+        let (gx, gy) = (x + px, y + py);
+        let word = if gy >= p.ints.len() {
+            skipped()
+        } else {
+            match p.ints[gy].checked_to::<u16>() {
+                Some(v) => from_u16(v, gx / 8, gx % 8),
+                None    => skipped(),
+            }
+        };
+        Rgba8::of(word)
+    });
+}
+
+/// Every conversion of an `u32`: row `gy` is a value, each that is an `u32`, and column `gx`
+/// a form (`to`, `checked_to`, `truncate`, `wrap`, `saturate`) and, in each form, the type
+/// converted to (`int`, `i8`, `i16`, `i32`, `u8`, `u16`, `u32`, `f32`).
+#[kernel]
+fn converts_u32(p: &Table, out: &mut Tile) {
+    let (x, y) = (out.x, out.y);
+    out.each(|px, py| {
+        let (gx, gy) = (x + px, y + py);
+        let word = if gy >= p.ints.len() {
+            skipped()
+        } else {
+            match p.ints[gy].checked_to::<u32>() {
+                Some(v) => from_u32(v, gx / 8, gx % 8),
+                None    => skipped(),
+            }
+        };
+        Rgba8::of(word)
+    });
+}
+
+/// Number `k` of those written in a kernel: the sized integers' least and greatest values, and
+/// the greatest `f32` and its opposite.
+fn written(k: int) -> u32 {
+    let (a, b, c): (i8, i16, i32) = (-128, -32768, -2147483648);
+    let (d, e, f): (u8, u16, u32) = (255, 65535, 4294967295);
+    match k {
+        0 => int_word(a),
+        1 => int_word(b),
+        2 => int_word(c),
+        3 => int_word(d),
+        4 => int_word(e),
+        5 => int_word(f),
+        6 => float_word(3.4028235e38),
+        _ => float_word(-3.4028235e38),
+    }
+}
+
+/// Every conversion of an `f32`: row `gy` is a value, and column `gx` a form (`to`,
+/// `checked_to`, then `round` in each mode) and, in each form, the type converted to. A GPU's
+/// own arithmetic may take a number too small for an exponent as 0 (`gpu.int.1`), so of that
+/// value, the one at `p.tiny`, only the conversions to the integers are drawn, which are made
+/// of its bits. The rows after the values are of the numbers written in a kernel.
+#[kernel]
+fn converts_f32(p: &Table, out: &mut Tile) {
+    let (x, y) = (out.x, out.y);
+    out.each(|px, py| {
+        let (gx, gy) = (x + px, y + py);
+        let (form, to) = (gx / 8, gx % 8);
+        let word = if gy >= p.floats.len() { written(to) } else if gy == p.tiny && (form > 1 || to == 7) { skipped() } else { from_f32(p.floats[gy], form, to) };
+        Rgba8::of(word)
+    });
+}
+
+/// Draws `image` with the kernel of type number `which`, on the `Gpu` installed.
+fn draw(which: int, p: &Table, image: &mut Image) with Gpu, suspend {
+    match which {
+        0 => gpu::launch(converts_int, p, image),
+        1 => gpu::launch(converts_i8, p, image),
+        2 => gpu::launch(converts_i16, p, image),
+        3 => gpu::launch(converts_i32, p, image),
+        4 => gpu::launch(converts_u8, p, image),
+        5 => gpu::launch(converts_u16, p, image),
+        6 => gpu::launch(converts_u32, p, image),
+        _ => gpu::launch(converts_f32, p, image),
+    }
+}
+
+/// The value at `at` in the tile whose conversion fails, and that at `good` in the others.
+fn pick(p: &Table, out: &Tile, at: int, good: int) -> int {
+    if out.x == p.x && out.y == p.y { at } else { good }
+}
+
+/// A conversion that fails, which the kernel said would not: which, `p.which` says.
+#[kernel]
+fn fails(p: &Table, out: &mut Tile) {
+    let w = match p.which {
+        0 => {
+            let v = p.ints[pick(p, out, 12, 10)];
+            int_word(v.to::<u8>() ?! "case 0")
+        }
+        1 => {
+            let v = p.ints[pick(p, out, 9, 8)];
+            int_word(v.to::<i8>() ?! "case 1")
+        }
+        2 => {
+            let v = p.ints[pick(p, out, 2, 0)];
+            int_word(v.to::<u32>() ?! "case 2")
+        }
+        3 => {
+            let v = p.ints[pick(p, out, 27, 26)];
+            int_word(v.to::<i32>() ?! "case 3")
+        }
+        4 => {
+            let v = p.ints[pick(p, out, 31, 30)];
+            int_word(v.to::<u32>() ?! "case 4")
+        }
+        5 => {
+            let v = p.ints[pick(p, out, 22, 21)];
+            float_word(v.to::<f32>() ?! "case 5")
+        }
+        6 => {
+            let v = p.ints[pick(p, out, 38, 39)];
+            float_word(v.to::<f32>() ?! "case 6")
+        }
+        7 => {
+            let v = p.ints[pick(p, out, 22, 23)];
+            float_word(v.wrap::<i32>().to::<f32>() ?! "case 7")
+        }
+        8 => {
+            let v = p.ints[pick(p, out, 27, 26)];
+            int_word(v.truncate::<u32>().to::<i32>() ?! "case 8")
+        }
+        9 => {
+            let v = p.ints[pick(p, out, 2, 1)];
+            int_word(v.wrap::<i16>().to::<u16>() ?! "case 9")
+        }
+        10 => {
+            let v = p.floats[pick(p, out, 40, 2)];
+            int_word(v.to::<int>() ?! "case 10")
+        }
+        11 => {
+            let v = p.floats[pick(p, out, 41, 2)];
+            int_word(v.to::<int>() ?! "case 11")
+        }
+        12 => {
+            let v = p.floats[pick(p, out, 42, 3)];
+            int_word(v.to::<i32>() ?! "case 12")
+        }
+        13 => {
+            let v = p.floats[pick(p, out, 7, 2)];
+            int_word(v.to::<i32>() ?! "case 13")
+        }
+        14 => {
+            let v = p.floats[pick(p, out, 33, 32)];
+            int_word(v.to::<int>() ?! "case 14")
+        }
+        15 => {
+            let v = p.floats[pick(p, out, 18, 16)];
+            int_word(v.to::<u8>() ?! "case 15")
+        }
+        16 => {
+            let v = p.floats[pick(p, out, 3, 1)];
+            int_word(v.to::<u32>() ?! "case 16")
+        }
+        17 => {
+            let v = p.floats[pick(p, out, 27, 26)];
+            int_word(v.to::<i32>() ?! "case 17")
+        }
+        18 => {
+            let v = p.floats[pick(p, out, 40, 7)];
+            int_word(v.round::<int>(Round::Down) ?! "case 18")
+        }
+        _ => {
+            let v = p.floats[pick(p, out, 36, 7)];
+            int_word(v.round::<int>(Round::NearestEven) ?! "case 19")
+        }
+    };
+    out.each(|_, _| Rgba8::of(w));
+}
+
+/// What becomes of a launch of `fails` with `p`, on the `Gpu` installed.
+fn tried(p: &Table) -> String with Gpu, spawn, suspend {
+    let mut image = Image::new(24, 16);
+    try {
+        scope(|s| {
+            s.launch(fails, p, &mut image);
+        }, isolate: true)?;
+        fmt"drawn"
+    } catch {
+        t => fmt"{t}",
+    }
+}
+
+/// How many pixels of `a` and `b` differ, and the first that does.
+fn differences(a: &Image, b: &Image) -> (int, int, int) {
+    let (mut count, mut fx, mut fy) = (0, -1, -1);
+    let mut y = 0;
+    while y < a.height() {
+        let mut x = 0;
+        while x < a.width() {
+            if a.pixel(x, y) != b.pixel(x, y) {
+                if count == 0 {
+                    fx = x;
+                    fy = y;
+                }
+                count += 1;
+            }
+            x += 1;
+        }
+        y += 1;
+    }
+    (count, fx, fy)
+}
+
+fn table() -> Table {
+    let mut ints = Vec::new();
+    ints.push(0);
+    ints.push(1);
+    ints.push(-1);
+    ints.push(2);
+    ints.push(100);
+    ints.push(-100);
+    ints.push(127);
+    ints.push(128);
+    ints.push(-128);
+    ints.push(-129);
+    ints.push(255);
+    ints.push(256);
+    ints.push(300);
+    ints.push(-300);
+    ints.push(32767);
+    ints.push(32768);
+    ints.push(-32768);
+    ints.push(-32769);
+    ints.push(65535);
+    ints.push(65536);
+    ints.push(16777215);
+    ints.push(16777216);
+    ints.push(16777217);
+    ints.push(16777218);
+    ints.push(-16777217);
+    ints.push(33554434);
+    ints.push(2147483647);
+    ints.push(2147483648);
+    ints.push(-2147483648);
+    ints.push(-2147483649);
+    ints.push(4294967295);
+    ints.push(4294967296);
+    ints.push(4294967297);
+    ints.push(-4294967296);
+    ints.push(4294967552);
+    ints.push(4294967808);
+    ints.push(1099511627776);
+    ints.push(-1099511627776);
+    ints.push(9007199254740993);
+    ints.push(4611686018427387904);
+    ints.push(9223371487098961920);
+    ints.push(9223372036854775807);
+    ints.push(-9223372036854775807 - 1);
+    ints.push(-9223372036854775807);
+    ints.push(55295);
+    ints.push(55296);
+    ints.push(57343);
+    ints.push(57344);
+    ints.push(1114111);
+    ints.push(1114112);
+    let mut floats: Vec<f32> = Vec::new();
+    floats.push(0.0);
+    floats.push(-0.0);
+    floats.push(1.0);
+    floats.push(-1.0);
+    floats.push(0.5);
+    floats.push(-0.5);
+    floats.push(1.5);
+    floats.push(2.5);
+    floats.push(-2.5);
+    floats.push(3.5);
+    floats.push(0.49999997);
+    floats.push(-0.9999999);
+    floats.push(127.0);
+    floats.push(128.0);
+    floats.push(-128.0);
+    floats.push(-129.0);
+    floats.push(255.0);
+    floats.push(255.5);
+    floats.push(256.0);
+    floats.push(32767.0);
+    floats.push(32768.0);
+    floats.push(-32768.0);
+    floats.push(-32769.0);
+    floats.push(65535.0);
+    floats.push(65536.0);
+    floats.push(16777216.0);
+    floats.push(2147483520.0);
+    floats.push(2147483648.0);
+    floats.push(-2147483648.0);
+    floats.push(-2147483904.0);
+    floats.push(4294967040.0);
+    floats.push(4294967296.0);
+    floats.push(9223371487098961920.0);
+    floats.push(9223372036854775808.0);
+    floats.push(-9223372036854775808.0);
+    floats.push(-9223373136366403584.0);
+    floats.push(1.0e30);
+    floats.push(-1.0e30);
+    floats.push(3.4028235e38);
+    floats.push(1.0e-40);
+    floats.push(f32::from_bits(2143289344));
+    floats.push(f32::from_bits(2139095040));
+    floats.push(f32::from_bits(4286578688));
+    floats.push(8388607.5);
+    Table { ints, floats, tiny: 39, which: 0, x: 8, y: 8 }
+}
+
+fn main(gpu: GpuRoot) {
+    let mut p = table();
+    let (mut differ, mut of) = (0, 0);
+    let mut which = 0;
+    while which < 8 {
+        // A column each form and type, a row each value.
+        let width = if which == 7 { 56 } else if which == 0 { 48 } else { 40 };
+        let height = if which == 7 { 48 } else { 56 };
+        let mut on_gpu = Image::new(width, height);
+        let mut on_cpu = Image::new(width, height);
+        with Gpu = &gpu {
+            draw(which, &p, &mut on_gpu);
+        }
+        with Gpu = gpu::simulator() {
+            draw(which, &p, &mut on_cpu);
+        }
+        let (count, x, y) = differences(&on_gpu, &on_cpu);
+        if count > 0 {
+            log.info(fmt"of type {which}, {count} differ, the first at ({x}, {y})");
+        }
+        differ += count;
+        of += width * height;
+        which += 1;
+    }
+    log.info(fmt"conversions that differ: {differ} of {of}");
+    while p.which < 20 {
+        let on_gpu = with Gpu = &gpu { tried(&p) };
+        let on_cpu = with Gpu = gpu::simulator() { tried(&p) };
+        log.info(fmt"case {p.which} on the GPU: {on_gpu}");
+        log.info(fmt"case {p.which} on the CPU: {on_cpu}");
+        p.which += 1;
+    }
+    log.info(fmt"done");
+}
