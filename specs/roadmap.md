@@ -33,12 +33,15 @@ Python teams and backend teams come before the browser
   above; more than four `Vec`s, slices, texts and `Box`es (limits asked of the adapter, or
   packing); memory that stays on the device (`Buffer<T, dev>`), each launch copying its
   `Vec`s today.
-- A conversion that fails in a kernel does not trap on a GPU (`300.to::<u8>() ?! "a byte"`
-  draws there and is an unexpected error on the simulator): the GPU's conversion has no check
-  that the value fits, which each pair of types needs; and `f32` to `int` goes through `i32`
-  there, untested.
-- Catching a failure of several types (`fail(A | B)`) in a kernel (E0221 today). No test of a
-  refinement's trap on a GPU against the simulator's.
+- Still not a kernel's: a `const` (E0221), NaN and infinity written as literals, `is_nan`,
+  `is_finite`, `to_bits` and `log10`, and a method called on an error set (its `Display`).
+- A denormal in a GPU's arithmetic may be taken as 0 (Chrome's software adapter does), so
+  `ceil` or a comparison of one differs from the CPU's; only conversions to integers are exact
+  (`gpu.int.1`). `Tile::set` outside the tile looks different on the two sides (read, not run).
+- Untested: a shader the browser refuses falling back to the CPU (seen by hand); a small
+  integer widened to `f32` without a `to`. Not measured: the size and compile time of a kernel
+  with many conversions (about 2 s each on the software adapter), and what every failing
+  function writing its error's type costs.
 - Untested: `i8`, `i16` and `u16` fields of the parameters; a `for` loop's failure on a GPU
   before it was refused. Not measured: how much lowering a tracked function per call site grows
   a kernel's WGSL.
