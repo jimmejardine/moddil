@@ -26,27 +26,16 @@ Python teams and backend teams come before the browser
 ([`adoption.md`: First audiences](adoption.md#first-audiences)).
 
 **P21. GPU kernels** (`crates/gpu`, `mods/gpu`, `core::gpu`; L)
-- `dyn` in a kernel. A decision first: [`mir.md`](mir.md) has a kernel's body with no `dyn` and
-  [`accelerators.md`](accelerators.md) has kernel code always specialised to concrete types.
-  If it is allowed: is a `dyn` call a tag and a switch over every impl of the trait the program
-  links (a GPU has no function pointers, so a kernel's code would depend on other mods' impls);
-  is it only `&dyn Trait` of a value the kernel has, or also a `&dyn` or `Box<dyn>` in the
-  parameters (its vtable's address made a tag, its value a buffer sized per launch); or is only
-  a call the compiler resolves accepted, the rest E0221.
-- Text in a kernel. A decision first, the specs having nothing on text on a device: which text
-  (literals and a `&str` the parameters borrow, which can cross as a slice does, or `String`
-  too, an enum of inline bytes or a `Buf`); where a literal's bytes are (constants in the
-  kernel's code, or a buffer the host fills); what a kernel may do with it (reading only, with
-  `fmt` and all that allocates refused; `chars()` needs the `&mut` below); and what it is for,
-  a trap's message being fixed at its site.
 - `&mut` in a kernel beyond its tile (E0221 today, a borrow being lowered as a copy), and so
   `for` loops, iterators and `FnMut` closures: copy in and out, or pointer parameters.
-- Enums in a kernel's parameters and in a `Vec`'s elements (`Option<f32>`); more than four
-  `Vec`s, slices and `Box`es (limits asked of the adapter, or packing); memory that stays on
-  the device (`Buffer<T, dev>`), each launch copying its `Vec`s today.
-- A `Vec`'s memory crosses by its address in the parameters' bytes and a comment heading the
-  kernel's WGSL, so a `Gpu` handler must pass the bytes to `start` while the parameters are
-  borrowed; the other way is a `memory` argument through `Gpu::run` and `start`.
+- Enums in a kernel's parameters and in a `Vec`'s elements (`Option<f32>`), and with them a
+  `String` of the parameters; text in a `Vec`'s elements; `chars()`, which needs the `&mut`
+  above; more than four `Vec`s, slices, texts and `Box`es (limits asked of the adapter, or
+  packing); memory that stays on the device (`Buffer<T, dev>`), each launch copying its
+  `Vec`s today.
+- `?!` on a callee that fails in a kernel traps as "unreachable" on WebGPU and as "unexpected
+  error" on the simulator, at the same place and tile (seen with a `Vec`'s part; not looked
+  for before the text work).
 - Untested: `i8`, `i16` and `u16` fields of the parameters; a `for` loop's failure on a GPU
   before it was refused. Not measured: how much lowering a tracked function per call site grows
   a kernel's WGSL.
@@ -417,6 +406,10 @@ padding).
 **P139. A `try` in a `defer` in a closure overflows the compiler's stack** (`crates/sema` or
 `crates/mir`; S). `moddil check` of a closure holding
 `defer { try { f()? } catch { _ => 0 }; }` does not return; the same in a function is fine.
+
+**P140. A trap's column differs by runner** (`crates/interp`, `crates/native`; S). A text's
+part with its positions out of order (`&s[a..b]`) is reported one column further on by native
+code and WASM than by the MIR interpreter.
 
 **P98. Per-target code, further** (`crates/syntax`, `crates/mir`, `crates/interp`; M). A const's
 value per target (it is the host's: a const block or item under `if const` evaluated once per
