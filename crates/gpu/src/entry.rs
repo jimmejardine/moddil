@@ -230,10 +230,11 @@ impl Lowering<'_> {
                 let elems = vec![(**elem).clone(); offsets.len()];
                 vec![self.decode_parts(w, &t, &elems, &offsets, from, at)?]
             }
-            Ty::Buf(_) if from.from.is_none() => vec![self.memory_value(w)?],
-            Ty::Buf(elem) => {
+            Ty::Buf(_) | Ty::Slice(_) if from.from.is_none() => vec![self.memory_value(w)?],
+            Ty::Buf(elem) | Ty::Slice(elem) => {
                 return Err(format!(
-                    "a `Vec` of `{elem}` in the elements of a `Vec`, in a kernel's parameters"
+                    "a `Vec` or a slice of `{elem}` in the elements of one, in a kernel's \
+                     parameters"
                 ));
             }
             Ty::Adt(..) | Ty::Tuple(_) if self.types.fields(&t).is_some() => {

@@ -224,10 +224,20 @@ impl<'a> Layouts<'a> {
 
     /// The byte offsets of `ty`'s parts, as a GPU kernel reads its parameters' bytes
     /// (`moddil-gpu`'s `Offsets`): a struct's or tuple's fields, by declared index; an array's
-    /// elements, one stride apart; and of a `Buf<T>` its address', its length's, and then how
-    /// many bytes its memory has from one element to the next. `None` for another type.
+    /// elements, one stride apart; and of a `Buf<T>`, or a borrow of a slice (`[T]`, as what is
+    /// borrowed), its address', its length's, and then how many bytes its memory has from one
+    /// element to the next. `None` for another type.
     pub fn parts(&mut self, ty: &Ty) -> Option<Vec<u64>> {
         let word = u64::from(self.word_bytes());
+        // Its address is its first word, its length the next.
+        let memory = |layouts: &mut Self, elem: &Ty| {
+            let l = layouts.of(elem).ok()?;
+            let align = l.align.max(1);
+            Some(vec![0, word, u64::from(l.size.div_ceil(align) * align)])
+        };
+        if let Ty::Slice(elem) = ty {
+            return memory(self, elem);
+        }
         match &self.of(ty).ok()?.shape {
             Shape::Fields(fs) => Some(fs.iter().map(|(o, _)| u64::from(*o)).collect()),
             Shape::Array { stride, len, .. } => Some(
@@ -235,13 +245,7 @@ impl<'a> Layouts<'a> {
                     .map(|i| i * u64::from(*stride))
                     .collect(),
             ),
-            Shape::Buf(elem) => {
-                let elem = elem.clone();
-                let l = self.of(&elem).ok()?;
-                let align = l.align.max(1);
-                // Its address is its first word, its length the next.
-                Some(vec![0, word, u64::from(l.size.div_ceil(align) * align)])
-            }
+            Shape::Buf(elem) => memory(self, &elem.clone()),
             _ => None,
         }
     }

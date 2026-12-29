@@ -23,7 +23,8 @@
 //!   slice is the array it is part of (its capacity: found from where the slice is made, and a
 //!   function taking slices is lowered for each capacity it is given), where in it the slice
 //!   starts, and how long it is.
-//! - **The CPU's memory:** a `Vec` in the parameters (a `Buf`, its memory) crosses as a storage
+//! - **The CPU's memory:** a `Vec` in the parameters (a `Buf`, its memory, as a `Box`'s is) and
+//!   a slice a view of them borrows crosses as a storage
 //!   buffer of its own, `@binding(4)` on, which the host fills from where the parameters say the
 //!   memory is ([`Slot`], the first line of the WGSL). In the kernel it, and a slice of it, is
 //!   which buffer, where it starts and its length (`memory`); an element is read from the
@@ -75,8 +76,9 @@ pub use memory::Slot;
 use types::Types;
 
 /// The byte offsets of a struct's or tuple's fields, in field order, in Moddil's own layout: what
-/// the parameters' words are read at. Of an array, its elements'; of a `Buf<T>`, its address'
-/// and its length's, then how many bytes its memory has from one element to the next
+/// the parameters' words are read at. Of an array, its elements'; of a `Buf<T>` or a borrowed
+/// slice (`[T]`), its address' and its length's, then how many bytes its memory has from one
+/// element to the next
 /// (`moddil_layout::Layouts::parts`). `None` for a type it does not know.
 pub type Offsets<'a> = &'a mut dyn FnMut(&Ty) -> Option<Vec<u64>>;
 
@@ -191,7 +193,7 @@ pub fn check(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
 /// enough for lowering to read them, in [`check`].
 fn checking_offsets(items: &ItemTree, t: &Ty) -> Option<Vec<u64>> {
     let n = match t {
-        Ty::Buf(_) => return Some(vec![0, 8, 8]),
+        Ty::Buf(_) | Ty::Slice(_) => return Some(vec![0, 8, 8]),
         Ty::Array(_, n) => match **n {
             Ty::Len(n) => usize::try_from(n).ok()?,
             _ => return None,

@@ -1,6 +1,7 @@
 //! The CPU's memory a kernel reads (`gpu.memory.1`): each `Vec` in its parameters (a `Buf`, its
-//! memory) is a storage buffer of its own, which the host fills from the memory when the launch
-//! starts. The kernel only reads it: its parameters are borrowed shared.
+//! memory, as a `Box`'s is) and each slice they borrow is a storage buffer of its own, which the
+//! host fills from the memory when the launch starts. The kernel only reads it: its parameters
+//! are borrowed shared.
 //!
 //! - **In the kernel** a `Buf`, and a slice of one, is which buffer it is in, where in it the
 //!   slice starts, and its length, in elements ([`crate::types::Types::memory`]): no more than
@@ -23,7 +24,7 @@ use crate::entry::Bytes;
 use crate::write::Writer;
 use crate::{Lowering, U, bindings};
 
-/// The most `Vec`s a kernel's parameters hold: with the kernel's own four, the storage buffers
+/// The most `Vec`s, `Box`es and slices a kernel's parameters hold: with the kernel's own four, the storage buffers
 /// every WebGPU device gives a shader (`maxStorageBuffersPerShaderStage`, at least 8).
 const MAX_BUFFERS: usize = 4;
 
@@ -91,18 +92,20 @@ impl Lowering<'_> {
         Ok(())
     }
 
-    /// Finds the `Buf`s in a value of type `t` at byte `at` of the parameters.
+    /// Finds the `Buf`s and the borrowed slices in a value of type `t` at byte `at` of the
+    /// parameters.
     fn find_memory(&mut self, t: &Ty, at: u64) -> Result<(), String> {
         let t = self.types.plain(t);
         match &t {
-            Ty::Buf(elem) => {
+            Ty::Buf(elem) | Ty::Slice(elem) => {
                 let &[address, length, stride] = &self.layout(&t)?[..] else {
                     return Err(format!("the layout of `{t}`"));
                 };
                 let k = self.memory.buffers.len();
                 if k == MAX_BUFFERS {
                     return Err(format!(
-                        "more than {MAX_BUFFERS} `Vec`s in a kernel's parameters"
+                        "more than {MAX_BUFFERS} `Vec`s, `Box`es and slices in a kernel's \
+                         parameters"
                     ));
                 }
                 let global = bindings::memory(&mut self.module, &mut self.types, k as u32);

@@ -49,11 +49,12 @@ hold but a `Vec` (numbers, `bool`, `char`, and structs, tuples and arrays of the
 which it gives to functions and is given by them, each checked as on the CPU: an index past the
 end traps its instance (**gpu.trap.1**), where the kernel indexes. It only reads them, its
 parameters being borrowed shared, and each launch reads a `Vec` as it is when the launch starts.
-The parameters hold at most four `Vec`s (E0221).
+A slice the parameters borrow (a view's `&[T]` field) and what a `Box` of theirs owns are read
+the same way, of the same elements. The parameters hold at most four of them in all (E0221).
 
-**gpu.memory.2** On a GPU each of those `Vec`s is a buffer of its own, after the kernel's four:
-bindings 4 on, in the order the `Vec`s are in the parameters, each the `Vec`'s elements in
-Moddil's own layout. The parameters' bytes hold each `Vec`'s address and length, and the first
+**gpu.memory.2** On a GPU each of those `Vec`s (and slices, and `Box`es: a slice is the part
+borrowed, a `Box` one element) is a buffer of its own, after the kernel's four: bindings 4 on, in
+the order the `Vec`s are in the parameters, each the `Vec`'s elements in Moddil's own layout. The parameters' bytes hold each `Vec`'s address and length, and the first
 line of the kernel's WGSL says where, for the host: the comment `// memory:`, then for each
 `Vec` ` address:length:stride`, the byte of the parameters its memory's address is at, the byte
 its length (in elements) is at, and the bytes from one element to the next. `start` copies the

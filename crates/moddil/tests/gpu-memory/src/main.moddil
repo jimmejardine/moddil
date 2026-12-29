@@ -67,6 +67,23 @@ fn steps(p: &Steps, out: &mut Tile) {
     });
 }
 
+/// What a view borrows, and what `Box`es own, are the CPU's memory too.
+view Samples {
+    data: &[f32],
+    gain: Box<f32>,
+    span: Box<(int, int)>,
+}
+
+/// A sample a column, by turns, scaled.
+#[kernel]
+fn samples(p: &Samples, out: &mut Tile) {
+    let x = out.x;
+    out.each(|px, _| {
+        let k = (x + px) * p.span.0 / p.span.1;
+        Rgba8::grey(p.data[k % p.data.len()] * *p.gain)
+    });
+}
+
 fn chart_of(n: int, gain: f32) -> Chart {
     let mut levels: Vec<f32> = Vec::new();
     let mut order: Vec<int> = Vec::new();
@@ -126,6 +143,18 @@ fn main(gpu: GpuRoot) {
     let word = if same(&a, &a_cpu) { "agrees" } else { "differs" };
     let (ra, _, _) = a.summary();
     log.info(fmt"a changed vec {word}: {ra}");
+    // A slice the parameters borrow, here the middle of a `Vec`, and what their `Box`es own.
+    let all: Vec<f32> = [1.0, 0.25, 0.5, 0.75, 1.0];
+    let middle = Samples { data: &all.as_slice()[1..4], gain: Box::new(0.8), span: Box::new((3, 2)) };
+    with Gpu = &gpu {
+        gpu::launch(samples, &middle, &mut a);
+    }
+    with Gpu = gpu::simulator() {
+        gpu::launch(samples, &middle, &mut a_cpu);
+    }
+    let word = if same(&a, &a_cpu) { "agree" } else { "differ" };
+    let (ra, _, _) = a.summary();
+    log.info(fmt"a slice and boxes {word}: {ra}");
     // An index past a `Vec`'s end traps its instance: an isolated scope fails with it, where
     // the kernel indexes, naming the tile, on the GPU as on the CPU.
     let heights = Steps { heights: [0.2, 0.4, 0.6, 0.8] };

@@ -446,6 +446,8 @@ fn a_kernel_reads_the_vecs_of_its_parameters_on_webgpu() {
     let dom = on_webgpu(chrome, "gpu-memory", "memory");
     assert!(dom.contains("vecs agree: 25137 21410 4591"), "{dom}");
     assert!(dom.contains("a changed vec agrees: 21285"), "{dom}");
+    // A slice a view borrows (the middle of a `Vec`) and what `Box`es own cross as `Vec`s do.
+    assert!(dom.contains("a slice and boxes agree: 29376"), "{dom}");
     let tile = "index out of bounds at src/main.moddil:66:21, \
                 in the kernel instance of the tile at (8, 8)";
     assert!(dom.contains(&format!("trapped: {tile}")), "{dom}");

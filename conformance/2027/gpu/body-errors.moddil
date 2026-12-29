@@ -40,7 +40,7 @@ struct Five {
     e: Vec<int>,
 }
 
-// A buffer each, and at most four.
+// A buffer each, and at most four, slices and `Box`es counted.
 #[kernel]
 fn reads_five(p: &Five, out: &mut Tile) {  //~ E0221
     out.x = p.e.len();

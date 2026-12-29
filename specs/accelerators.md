@@ -326,6 +326,8 @@ The first GPU path (slice M2e; reference `gpu.md`), built for
     - At most four `Vec`s: with the kernel's own four buffers, the eight storage buffers
       every WebGPU device gives a shader.
     - A `Vec` of `Vec`s does not cross: its elements are copied as they are.
+    - A slice the parameters borrow (a view's `&[T]` field) and what a `Box` of theirs owns
+      cross the same way: each is an address and a length in the parameters' bytes.
   - a check in tracked code a kernel calls (a `Vec`'s index) is reported where the kernel's
     own code called it, on the GPU as on the CPU: such a function is lowered for each place it
     is called from;

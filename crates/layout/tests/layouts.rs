@@ -172,6 +172,11 @@ fn parts_for(text: &str, name: &str, word: Scalar) -> Option<Vec<u64>> {
     let ty = (body.locals.iter().map(|l| &l.ty))
         .find(|t| t.to_string() == name)
         .unwrap_or_else(|| panic!("no local of type {name}"));
+    // A borrow, as what it borrows.
+    let ty = match ty {
+        moddil_sema::Ty::Ref(_, inner) => inner,
+        ty => ty,
+    };
     Layouts::new(items, word).parts(ty)
 }
 
@@ -183,6 +188,7 @@ fn main() {
     let p = P { gain: 1.0, marks: Vec::new(), greys: [0.0; 3] };
     let buf = p.marks.buf;
     let greys = p.greys;
+    let some: &[f32] = &greys[1..];
     let n = 1;
 }
 ";
@@ -206,5 +212,7 @@ fn main() {
         parts_for(text, "Buf<Mark>", WASM32_WORD),
         Some(vec![0, 4, 16])
     );
+    // A borrowed slice is its address and its length too.
+    assert_eq!(parts_for(text, "&[f32]", WASM32_WORD), Some(vec![0, 4, 4]));
     assert_eq!(parts_for(text, "int", NATIVE_WORD), None);
 }

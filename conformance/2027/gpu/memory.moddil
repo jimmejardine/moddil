@@ -103,6 +103,42 @@ test "a launch reads a `Vec` as it is when it starts" {
     b.pixel(0, 0) == Rgba8::grey(0.5) && b.pixel(1, 0) == Rgba8::grey(1.0)  // => true
 }
 
+// What a view borrows, and what `Box`es own, are the CPU's memory too.
+view Samples {
+    data: &[f32],
+    gain: Box<f32>,
+    span: Box<(int, int)>,
+}
+
+// A sample a column, by turns, scaled.
+#[kernel]
+fn samples(p: &Samples, out: &mut Tile) {
+    let x = out.x;
+    out.each(|px, _| {
+        let k = (x + px) * p.span.0 / p.span.1;
+        Rgba8::grey(p.data[k % p.data.len()] * *p.gain)
+    });
+}
+
+test "a kernel reads a slice its parameters borrow, and what their `Box`es own" {
+    // The middle of a `Vec`.
+    let all: Vec<f32> = [1.0, 0.25, 0.5, 0.75, 1.0];
+    let p = Samples { data: &all.as_slice()[1..4], gain: Box::new(0.8), span: Box::new((3, 2)) };
+    let mut image = Image::new(16, 8);
+    with Gpu = (Simulator {}) {
+        scope(|s| s.launch(samples, &p, &mut image));
+    }
+    image.pixel(0, 0) == Rgba8::grey(0.2)  // => true
+    ;
+    image.pixel(1, 3) == Rgba8::grey(0.4)  // => true
+    ;
+    image.pixel(2, 7) == Rgba8::grey(0.2)  // => true
+    ;
+    image.pixel(9, 0) == Rgba8::grey(0.4)  // => true
+    ;
+    image.pixel(10, 0) == Rgba8::grey(0.2)  // => true
+}
+
 struct Steps {
     heights: Vec<f32>,
 }
@@ -140,7 +176,7 @@ test "an index past a `Vec`'s end traps where the kernel indexes, naming its til
         Ok(_)  => fmt"drawn",
         Err(t) => fmt"{t}",
     };
-    shown  // => "index out of bounds at conformance/2027/gpu/memory.moddil:116:21, in the kernel instance of the tile at (8, 8)"
+    shown  // => "index out of bounds at conformance/2027/gpu/memory.moddil:152:21, in the kernel instance of the tile at (8, 8)"
     ;
     let r = with Gpu = (Simulator {}) {
         try {
@@ -153,5 +189,5 @@ test "an index past a `Vec`'s end traps where the kernel indexes, naming its til
         Ok(_)  => fmt"drawn",
         Err(t) => fmt"{t}",
     };
-    shown  // => "index out of bounds at conformance/2027/gpu/memory.moddil:125:13, in the kernel instance of the tile at (16, 0)"
+    shown  // => "index out of bounds at conformance/2027/gpu/memory.moddil:161:13, in the kernel instance of the tile at (16, 0)"
 }
