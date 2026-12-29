@@ -72,6 +72,12 @@ pub fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
                 owner.item(db),
                 crate::linear::generic_drops(db, owner),
             ));
+            // The checks that cannot pass (`contract.certain.1`).
+            out.extend(moddil_sema::in_file(
+                items,
+                owner.item(db),
+                crate::proven::certain_checks(db, owner),
+            ));
             // Its closures' bodies too.
             let hir = &moddil_sema::body(db, owner).body;
             for (e, x) in hir.exprs.iter() {

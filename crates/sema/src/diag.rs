@@ -353,6 +353,9 @@ codes! {
     E1102 = "impure contract",
     /// `old(e)` of a value that is not `Copy`, or outside an `ensures`.
     E1103 = "invalid `old`",
+    /// A check that cannot pass: what is known where it is reached refutes its condition, so
+    /// it traps whenever it runs (`contract.certain.1`).
+    E1104 = "a check that cannot pass",
     /// A type with no size of its own (`str`) used by value.
     E0901 = "unsized type",
     /// A text literal that is not well formed: an unknown escape, a block indented wrongly.

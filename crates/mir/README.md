@@ -253,6 +253,47 @@ instead, with the trap class `Proven`: a run traps with "a check proven to pass 
 in moddil)" where the pass was wrong. `python tools/ci.py verify` runs the conformance suite
 and the native and WASM back ends' tests that way, as CI does.
 
+### Checks that cannot pass
+
+[`src/proven/certain.rs`](src/proven/certain.rs) asks the same facts the other way
+(`contract.certain.1`): where they refute a check's condition on every path to it, the check
+traps whenever it runs, and that is error E1104. `certain_checks(db, owner)` is a query over
+the body every instance of a function shares (`mir`), so it is one of the program's
+diagnostics, with the ownership checks': `moddil check`, the language server and a build
+report it. Nothing is removed from that body.
+
+- **What is reported:** an `Assert` of the classes the language makes (an index or a part, a
+  divisor, an overflow, an invariant), at its own place; and a call whose arguments break a
+  `requires` of the function it runs, at the call. That check is in the callee's entry, so
+  `summary(db, owner)` reads it there: the pass follows the callee's blocks from its entry
+  while one way alone leads on, and keeps each precondition that is a comparison of `int`s
+  and lengths over the parameters as they were given (none written yet, nothing in memory
+  written before a clause that reads memory). At the call each clause is asked of the
+  caller's facts for the arguments, through a borrow made in the block (`f(&mut acct, 50)`
+  reads `acct.balance`). A struct's one invariant is read the same way, as the comparison
+  its `__holds` returns: the call's result is then known to be false, and the `Assert` of it
+  in the next block is the one reported.
+- **What keeps it from a check that may pass.** The pass only loses facts (where paths meet,
+  where a loop's fact weakens, where a point has no room), and with fewer facts fewer
+  conditions are refuted; only the last time the body is followed reports, when each block's
+  facts hold on every path. A value the facts do not speak of may be anything: one of a type
+  parameter, a length that is a const parameter, a call's result, another number type's.
+- **What keeps it from code no path reaches.** A state is **dead** where the facts show no
+  path comes: the side of a branch its condition never takes (a constant, a `bool` local
+  assigned one, a comparison the facts decide), what follows a check that cannot pass or a
+  call of a function returning `!`, and a point whose facts contradict each other (a way
+  round them shorter than nothing) or prove the check too. Nothing is reported of a dead
+  state. Blocks no edge reaches are never followed.
+- **Where nothing is reported** (`contract.certain.2`): a test's body and a closure's, a const
+  item, code a derive or a template made, cleanup code, an `assert` or an `ensures`, and a
+  block that is not reached whatever the target is (a branch of an `if const`: with up to
+  six of them in a body every way through them is tried, with more only what none leads to
+  counts).
+- The pass that reports follows a little more than the one that removes: a `bool` copied
+  from a constant, a read through a borrow made in the block of a place that stays where it
+  is, and a struct copied into a local whose address is taken. The pass that removes checks
+  is as it was: its bodies and snapshots do not change.
+
 ## Small bodies put into their callers
 
 [`src/inline.rs`](src/inline.rs) runs on an item's instance (`Mono::code`) before the checks

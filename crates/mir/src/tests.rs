@@ -1621,7 +1621,7 @@ fn checks_no_condition_proves_are_kept() {
          fn changed_in_the_body(xs: &[int]) -> int {\n\
          let mut sum = 0;\n\
          let mut i = 0;\n\
-         while i < xs.len() { i -= 2; sum = sum +% xs[i]; i += 3; }\n\
+         while i < xs.len() { i += 3; sum = sum +% xs[i]; i -= 2; }\n\
          sum\n\
          }\n\
          fn while_unwinding(xs: &[int]) {\n\
@@ -1862,4 +1862,101 @@ fn only_small_tracked_bodies_are_put_in() {
          fn main() { caller(1); }",
         &[],
     ));
+}
+
+/// The checks of `text`'s functions that cannot pass (`crate::proven`: E1104), each as the
+/// source it is reported at and its message.
+fn certain(text: &str) -> Vec<String> {
+    let db = Database::default();
+    let program = Program::single(&db, "t.moddil".to_string(), text.to_string());
+    diagnostics(&db, program)
+        .iter()
+        .map(|d| {
+            assert_eq!(d.code, moddil_sema::Code::E1104, "{d:?}");
+            let at = &text[d.range.start as usize..d.range.end as usize];
+            format!("`{at}`: {}", d.message)
+        })
+        .collect()
+}
+
+/// A check whose condition the facts refute is reported, with what is known of its values:
+/// in the body, and at a call whose arguments break a `requires` read from the callee's entry.
+#[test]
+fn a_check_that_cannot_pass_is_reported() {
+    let found = certain(
+        "struct Account { balance: int }
+struct Span { lo: int, hi: int, invariant lo <= hi }
+fn withdraw(acct: &mut Account, amount: int)
+    requires amount > 0
+    requires amount <= acct.balance
+{ acct.balance -= amount; }
+fn first(xs: &[int]) -> int requires xs.len() > 0 { xs[0] }
+fn a(acct: &mut Account) { withdraw(acct, -5); }
+fn b() { let mut acct = Account { balance: 10 }; withdraw(&mut acct, 50); }
+fn c(xs: &[int]) -> int { first(&xs[0..0]) }
+fn d() -> int { let a = [1, 2, 3]; a[5] }
+fn e(xs: &[int]) -> int { xs[xs.len()] }
+fn f(xs: &[int]) -> &[int] { &xs[3..1] }
+fn g(x: int) -> int { let z = 0; x / z }
+fn h() -> int { let m = 9223372036854775807; m + 1 }
+fn i() -> Span { Span { lo: 5, hi: 1 } }
+",
+    );
+    let expected = [
+        "`withdraw(acct, -5)`: this call breaks `requires amount > 0` of `withdraw` whenever \
+         it runs: `amount` is -5",
+        "`withdraw(&mut acct, 50)`: this call breaks `requires amount <= acct.balance` of \
+         `withdraw` whenever it runs: `amount` is 50 and `acct.balance` is 10",
+        "`first(&xs[0..0])`: this call breaks `requires xs.len() > 0` of `first` whenever it \
+         runs: `xs.len()` is 0",
+        "`a[5]`: this traps whenever it runs, index out of bounds: index 5 of an array of \
+         length 3",
+        "`xs[xs.len()]`: this traps whenever it runs, index out of bounds: the index is not \
+         below the length of a slice",
+        "`xs[3..1]`: this traps whenever it runs, index out of bounds: the part 3..1 of a \
+         slice ends before it starts",
+        "`x / z`: this traps whenever it runs, division by zero: the divisor is 0",
+        "`m + 1`: this traps whenever it runs, overflow: `9223372036854775807 + 1` is not an \
+         `int`",
+        "`Span { lo: 5, hi: 1 }`: this traps whenever it runs, invariant broken: `lo <= hi` \
+         does not hold: `lo` is 5 and `hi` is 1",
+    ];
+    assert_eq!(found, expected);
+}
+
+/// What is one step from certain reports nothing: a value that may be in range, a way into
+/// the check that passes, a point no path reaches, a branch for a target, a trap written to
+/// trap, a test's body, and a callee's `requires` that is not of its arguments as given.
+#[test]
+fn a_check_that_may_pass_is_not_reported() {
+    let found = certain(
+        "fn never() -> ! { loop {} }
+fn positive(n: int) -> int requires n > 0 { n }
+fn moved(n: int) -> int { let mut n = n; n += 10; positive(n) }
+fn a(xs: &[int], i: int) -> int { xs[i] }
+fn b(c: bool) -> int { let a = [1, 2, 3]; let i = if c { 1 } else { 7 }; a[i] }
+fn c(xs: &[int]) -> int { let mut s = 0; for i in 0..10 { s += xs[i]; } s }
+fn d(xs: &[int]) -> int { return 0; xs[-1] }
+fn e() -> int { let a = [1, 2, 3]; never(); a[5] }
+fn f(xs: &[int]) -> int { let debug = false; if debug { xs[-1] } else { 0 } }
+fn g(xs: &[int]) -> int { let n = 3; if n > 5 { xs[-1] } else { 0 } }
+fn h<const N: int>(a: [int; N]) -> int { a[5] }
+fn i() -> int { let z = 0; if const target.os == Os::Linux { 1 / z } else { 2 } }
+fn j(xs: &[int]) -> int { let n = 3; assert(n == 4); xs[-1] }
+fn k() -> int { let mut i = 0 - 1; let r = &mut i; *r = 2; [1, 2, 3][i] }
+fn l() -> int { moved(-20) }
+fn m() -> u8 { let x: u8 = 200; x + 100 }
+test \"t\" { let a = [1, 2, 3]; a[5]; positive(-1); }
+",
+    );
+    assert_eq!(found, Vec::<String>::new());
+}
+
+/// After a check that cannot pass nothing is reached: one report, not one for each check
+/// after it.
+#[test]
+fn nothing_is_reported_after_a_check_that_cannot_pass() {
+    let found = certain("fn f() -> int { let a = [1, 2, 3]; let x = a[5]; x + a[6] + 1 / 0 }");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("`a[5]`"), "{found:?}");
 }

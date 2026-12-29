@@ -163,6 +163,7 @@ and a code never changes meaning.
 | E1101 | A literal its refined type's predicate does not hold for | [refine.lit.1](refinements.md) |
 | E1102 | A contract or an invariant that is not pure | [contract.2](contracts.md), [contract.invariant.1](contracts.md) |
 | E1103 | `old(e)` of a value that is not `Copy`, or with other than one value | [contract.old.1](contracts.md) |
+| E1104 | A check that cannot pass, so that it traps whenever it runs: a call that breaks a `requires`, an index or a part out of bounds, a division by zero, an overflow, a struct's invariant | [contract.certain.1](contracts.md), [trap.certain.1](traps.md) |
 
 **Warnings** have codes of the same form starting with `W`, in the same blocks. They do not stop a
 program from running, and conformance tests expect them like errors.

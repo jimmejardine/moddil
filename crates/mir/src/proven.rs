@@ -35,6 +35,13 @@
 //!
 //! One function of the prelude is known by what it does: a slice's `len`. A `for` over
 //! `a..b` is known too, by what `Range`'s `next` gives ([`Known`]).
+//!
+//! The same facts, asked whether they refute a check's condition, find the checks that cannot
+//! pass ([`certain`]): a pass of its own over the body every instance shares, which reports
+//! them as errors and removes nothing. What it adds here is behind [`Pass::asks`] and its own
+//! fields, so the pass that removes checks follows what it did.
+
+mod certain;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -46,6 +53,8 @@ use crate::{
     AggregateKind, BinOp, Body, BufOp, Const, FnKind, Intrinsic, Local, Mono, Operand, Place,
     Projection, Rvalue, SliceOp, Statement, Terminator, TrapClass, UnOp,
 };
+
+pub(crate) use certain::certain_checks;
 
 /// The least and the greatest `int`.
 const MIN: i128 = i64::MIN as i128;
@@ -314,6 +323,9 @@ struct State {
     /// with what more holds where it holds that one (of its fields, too). It holds no
     /// other.
     cases: BTreeMap<Local, Vec<(u32, Vec<Le>)>>,
+    /// No path comes here: what the facts decided leads elsewhere. Only the pass that reports
+    /// the checks that cannot pass says so ([`certain`]): it reports nothing of such a point.
+    dead: bool,
 }
 
 /// A fact `x - y <= c`.
@@ -760,12 +772,16 @@ impl State {
                 .cases
                 .iter()
                 .all(|(l, c)| self.cases.get(l) == Some(c))
+            && (self.dead || !other.dead)
     }
 
     /// What both `self` and `other` give, where two paths meet. A fact weaker than `self`'s
     /// is dropped if `widen`.
     fn meet(&self, terms: &Terms, other: &State, widen: bool) -> State {
-        let mut out = State::default();
+        let mut out = State {
+            dead: self.dead && other.dead,
+            ..State::default()
+        };
         for (k, v) in &self.same {
             if other.same.get(k) == Some(v) {
                 out.same.insert(*k, *v);
@@ -896,6 +912,8 @@ struct InBlock {
     /// The locals that hold a borrow of a place that stays where it is while its local is
     /// not written ([`Pass::stays`]).
     points: HashMap<Local, Place>,
+    /// The `bool` locals assigned a constant.
+    bools: HashMap<Local, bool>,
 }
 
 impl InBlock {
@@ -910,6 +928,7 @@ impl InBlock {
                 .retain(|&l, of| l != local && *of != local);
             self.borrows.retain(|&l, of| l != local && *of != local);
             self.points.retain(|&l, of| l != local && of.local != local);
+            self.bools.remove(&local);
         }
     }
 }
@@ -965,6 +984,10 @@ struct Pass<'a, 'db> {
     /// block and index, as the block was last followed.
     why: bool,
     kept: Vec<(usize, usize, Why)>,
+    /// What the pass that reports the checks that cannot pass keeps ([`certain`]), if this
+    /// is it; and what the one that reads a callee's conditions does, if this is that.
+    report: Option<certain::Report<'db>>,
+    reading: Option<certain::Reading>,
 }
 
 impl<'a, 'db> Pass<'a, 'db> {
@@ -991,6 +1014,8 @@ impl<'a, 'db> Pass<'a, 'db> {
             drop_flag: vec![false; body.locals.len()],
             why: false,
             kept: Vec::new(),
+            report: None,
+            reading: None,
         };
         for (flag, _) in &body.flags {
             pass.drop_flag[flag.index()] = true;
@@ -1284,7 +1309,8 @@ impl<'a, 'db> Pass<'a, 'db> {
                 .extend_from_slice(&d.place.projection[from.projection.len()..]);
             let (kind, value) = (d.kind, st.canon(t));
             if let Some(new) = self.term(kind, &place)
-                && !self.terms.data[new.0 as usize].memory
+                && (!self.terms.data[new.0 as usize].memory
+                    || (self.asks() && !self.changes(to, value.term)))
             {
                 self.define(st, new, value);
             }
@@ -1363,7 +1389,13 @@ impl<'a, 'db> Pass<'a, 'db> {
         let value = match r {
             Rvalue::Use(Operand::Const(Const::Int(c))) => Value::Int(Lin::constant(i128::from(*c))),
             Rvalue::Use(Operand::Const(Const::Bool(v))) => Value::Bool(*v),
+            Rvalue::Use(Operand::Copy(p) | Operand::Move(p))
+                if self.asks() && p.projection.is_empty() && here.bools.contains_key(&p.local) =>
+            {
+                Value::Bool(here.bools[&p.local])
+            }
             Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) => {
+                let p = &self.lent(here, p);
                 if let Some(t) = self.term(Kind::Int, p) {
                     Value::Int(st.canon(t))
                 } else if let Some(t) = self.term(Kind::Len, p) {
@@ -1484,7 +1516,9 @@ impl<'a, 'db> Pass<'a, 'db> {
                 }
             }
             Value::Parts(from) if from.local != to.local => {
-                if matches!(self.storage(to), Some((_, false))) {
+                // One that asks more follows a copy into memory too, as it does an `int`'s.
+                let own = matches!(self.storage(to), Some((_, false)));
+                if own || (self.asks() && self.storage(to).is_some()) {
                     self.copy(st, &from, to);
                     if whole && from.projection.is_empty() {
                         self.copy_cases(st, from.local, to.local);
@@ -1521,6 +1555,7 @@ impl<'a, 'db> Pass<'a, 'db> {
                 here.conds.insert(to.local, (c, at));
             }
             Value::Bool(v) if whole && !self.drop_flag[to.local.index()] => {
+                here.bools.insert(to.local, v);
                 let flag = Flag {
                     yes: v.then(Vec::new),
                     no: (!v).then(Vec::new),
@@ -1694,9 +1729,19 @@ impl<'a, 'db> Pass<'a, 'db> {
         let mut here = InBlock::default();
         for (at, s) in block.statements.iter().enumerate() {
             match s {
-                Statement::Assign(to, r) => self.assign(&mut st, &mut here, at, to, r),
-                Statement::Assert { cond, expected, .. } => {
+                Statement::Assign(to, r) => {
+                    self.wrote(to);
+                    self.assign(&mut st, &mut here, at, to, r);
+                }
+                Statement::Assert {
+                    cond,
+                    expected,
+                    trap,
+                    range,
+                    ..
+                } => {
                     let Some((local, cond, computed)) = Self::cond(&here, cond) else {
+                        self.never(b, &mut st, &here, cond, *expected, (*trap, *range));
                         if let Operand::Copy(p) | Operand::Move(p) = cond
                             && p.projection.is_empty()
                         {
@@ -1707,12 +1752,16 @@ impl<'a, 'db> Pass<'a, 'db> {
                         }
                         continue;
                     };
+                    self.read(&cond, *trap, *range);
                     if self.proven(&st, &cond, *expected) {
                         // The statement that computed the condition goes too, if only the
                         // `Assert` read it.
                         let alone = self.named[local.index()] == Named::In(b, 2);
                         proven.push((b, at, alone.then_some(computed)));
+                        self.both(&mut st, &cond, *expected);
                     } else {
+                        let check = (*trap, *range, &block.statements[computed]);
+                        self.cannot_pass(b, &mut st, &cond, *expected, check);
                         if self.why {
                             let why = self.why_not(&st, &cond);
                             self.kept.push((b, at, why));
@@ -1746,6 +1795,7 @@ impl<'a, 'db> Pass<'a, 'db> {
             Terminator::SwitchBool { cond, then, else_ } => match Self::cond(&here, cond) {
                 Some((_, cond, _)) => {
                     let mut yes = st.clone();
+                    self.taken_by(&mut yes, &mut st, &cond);
                     self.assume(&mut yes, &cond, true);
                     out(self, then.index(), yes);
                     self.assume(&mut st, &cond, false);
@@ -1753,6 +1803,7 @@ impl<'a, 'db> Pass<'a, 'db> {
                 }
                 None => {
                     let mut yes = st.clone();
+                    self.taken_of(&mut yes, &mut st, &here, cond);
                     if let Operand::Copy(p) | Operand::Move(p) = cond
                         && p.projection.is_empty()
                     {
@@ -1769,9 +1820,12 @@ impl<'a, 'db> Pass<'a, 'db> {
                 dest,
                 target,
                 on_error,
+                range,
                 ..
             } => {
                 let known = self.known(callee, args);
+                let gives = self.called(b, &mut st, &here, callee, args, dest, *range);
+                self.wrote_by_call(known, dest);
                 match (known, &args[..]) {
                     (Some(Known::SliceLen), [Operand::Copy(p) | Operand::Move(p)]) => {
                         let len = self.term(Kind::Len, p).map(|t| st.canon(t));
@@ -1833,9 +1887,14 @@ impl<'a, 'db> Pass<'a, 'db> {
                     self.write(&mut failed, &mut here, error, None);
                     out(self, to.index(), failed);
                 }
+                if let Some(value) = gives {
+                    self.given(&mut st, dest.local, value);
+                }
+                self.came_back(&mut st, callee, dest);
                 out(self, target.index(), st);
             }
             Terminator::Drop { place, target, .. } => {
+                self.wrote_all();
                 self.clobber(&mut st, &mut here);
                 self.write(&mut st, &mut here, place, None);
                 out(self, target.index(), st);
@@ -1846,6 +1905,7 @@ impl<'a, 'db> Pass<'a, 'db> {
                 target,
                 ..
             } => {
+                self.wrote_all();
                 self.clobber(&mut st, &mut here);
                 for arm in arms {
                     for p in [&arm.result, &arm.error, &arm.failed]
@@ -1858,9 +1918,9 @@ impl<'a, 'db> Pass<'a, 'db> {
                 self.write(&mut st, &mut here, chosen, None);
                 out(self, target.index(), st);
             }
+            Terminator::Return => self.returned(&here),
             Terminator::Fail(_)
             | Terminator::Trap(..)
-            | Terminator::Return
             | Terminator::Resume
             | Terminator::Escape { .. }
             | Terminator::Unreachable => {}
@@ -1886,7 +1946,10 @@ impl<'a, 'db> Pass<'a, 'db> {
         let Some((start, end)) = fields else {
             // A `Range` the pass does not follow: one whose borrow the call was given may
             // be counted as the body's own, so nothing is known past the call.
-            *st = State::default();
+            *st = State {
+                dead: st.dead,
+                ..State::default()
+            };
             *here = InBlock::default();
             return;
         };
@@ -1969,6 +2032,7 @@ impl<'a, 'db> Pass<'a, 'db> {
             let left = self.leave(b, st, &mut unused);
             unused.clear();
             self.kept.clear();
+            self.forget_found();
             for (to, st) in left {
                 let new = match &starts[to] {
                     None => Some(st.clone()),
@@ -1978,7 +2042,10 @@ impl<'a, 'db> Pass<'a, 'db> {
                         Some(st.clone())
                     }
                     Some(known) if st == *known || st.gives(&self.terms, known) => None,
-                    Some(_) if weakened[to] >= GIVE_UP => Some(State::default()),
+                    Some(known) if weakened[to] >= GIVE_UP => Some(State {
+                        dead: known.dead && st.dead,
+                        ..State::default()
+                    }),
                     Some(known) => {
                         // Only a way back counts, and only it drops what weakens: every
                         // loop has one, in this order, so the facts still settle; and what
@@ -2023,6 +2090,7 @@ impl<'a, 'db> Pass<'a, 'db> {
             let mut changed = false;
             proven.clear();
             self.kept.clear();
+            self.forget_found();
             for &b in &order {
                 if starts[b].is_none() {
                     continue;

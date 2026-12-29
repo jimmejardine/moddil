@@ -76,6 +76,35 @@ fn a_program_without_errors_has_no_problems_and_one_with_has_its_code() {
     assert!(a.problems(&path)[0].1.is_empty());
 }
 
+/// A check that cannot pass (`contract.certain.1`) is a problem where its trap would be
+/// reported: a broken `requires` at the call, with what is known of its values.
+#[test]
+fn a_check_that_cannot_pass_is_a_problem_at_its_place() {
+    let text = "fn half(n: int) -> int
+    requires n > 0
+{
+    n / 2
+}
+
+fn main() {
+    let a = [1, 2, 3];
+    half(a[0] - 1);
+    half(-4);
+}
+";
+    let (mut a, path) = open("certain", text);
+    let problems = a.problems(&path);
+    let p = &problems[0].1;
+    assert_eq!(p.len(), 1, "{p:?}");
+    assert!(p[0].error && p[0].code == "E1104", "{p:?}");
+    assert_eq!(p[0].range.start, at(text, "half(-4)", 0, 0));
+    assert_eq!(p[0].range.end, at(text, "half(-4)", 0, 8));
+    assert_eq!(
+        p[0].message,
+        "this call breaks `requires n > 0` of `half` whenever it runs: `n` is -4"
+    );
+}
+
 #[test]
 fn hover_shows_types_signatures_and_effects() {
     let (mut a, path) = open("hover", PROGRAM);

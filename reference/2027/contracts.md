@@ -48,3 +48,31 @@ method of the trait with a body has them as a function has. A parameter that des
 **contract.old.1** In an `ensures`, `old(e)` is the value `e` had on entry: `e` is evaluated then,
 and kept as a copy if its type is `Copy`, or else as a clone (`e` itself is not moved), so its
 type is `Clone` (E1103).
+
+**contract.certain.1** A check that cannot pass is an error when compiling (E1104): one whose
+condition what is known where it stands shows to be false, whichever way control came there, so
+that it would trap whenever it ran. Those checks are a call that breaks a `requires` of the
+function it calls, reported at the call, as its trap would be (`withdraw(account, -5)` against
+`requires amount > 0`); an index or a part outside its array or slice (`[1, 2, 3][5]`,
+`xs[xs.len()]`, `&xs[3..1]`); `/` or `%` by zero; `+`, `-` or `*` of `int`s whose result is no
+`int`; and a struct's invariant, a comparison of its fields, where a literal makes it or a
+method leaves it (`Span { lo: 5, hi: 1 }` against `invariant lo <= hi`). What is known is what the
+function's own code gives of its `int`s and of its slices' and arrays' lengths: what was assigned,
+the side of a branch taken, a check passed before; of a callee, the `requires` that compare its
+parameters. The message says what is known of the values (`index 5 of an array of length 3`,
+`` `amount` is -5 ``). A check that may pass is no error, whatever is likely: a value from a
+parameter, from a call or of another number type, a loop's counter that is in range some of the
+times around, a length that is a const parameter, and one way of two into the check that passes
+are each left to the check when the program runs. Nothing is reported of code no path reaches:
+after a `return` or a call of a function that never returns, on the side a condition never takes,
+or after another check that cannot pass.
+
+**contract.certain.2** Some checks that cannot pass are no error. A trap written to trap is what
+its code means: a failed `assert`, `unreachable`, `todo`, and an error `?!` says cannot happen
+([Traps](traps.md)); a broken `ensures` is its function's, and is not reported either. Nothing is
+reported in the body of a `test`, whose trap may be what it is there for (the functions it calls
+are checked as any other), nor in a closure's body, which an isolated scope's body is
+(**task.isolate.1**); in a branch of an `if const` on the target or the configuration, which is
+some builds' code only (**comptime.target.1**), or in what a derive or a template made
+(**comptime.template.2**); in a const item's value, whose trap is E1004 (**comptime.static.1**);
+or in code that runs only while a trap or a cancellation unwinds.

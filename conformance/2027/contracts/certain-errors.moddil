@@ -1,0 +1,150 @@
+// covers: contract.certain.1, trap.certain.1
+
+// Each check here cannot pass: what is known on every path to it refutes its condition.
+
+struct Account {
+    balance: int,
+}
+
+struct Span {
+    lo: int,
+    hi: int,
+    invariant lo <= hi,
+}
+
+impl Span {
+    fn collapse(&mut self) {  //~ E1104
+        self.hi = self.lo - 1;
+    }
+}
+
+fn withdraw(account: &mut Account, amount: int)
+    requires amount > 0
+    requires amount <= account.balance
+{
+    account.balance -= amount;
+}
+
+fn first(xs: &[int]) -> int
+    requires xs.len() > 0
+{
+    xs[0]
+}
+
+// A `requires` its arguments break, at the call: a constant, a value a branch bounds, a field
+// just written, a length.
+fn refund(account: &mut Account) {
+    withdraw(account, -5);  //~ E1104
+}
+
+fn refund_all(account: &mut Account, amount: int) {
+    if amount < 0 {
+        withdraw(account, amount);  //~ E1104
+    }
+}
+
+fn overdraw() -> int {
+    let mut account = Account { balance: 10 };
+    withdraw(&mut account, 50);  //~ E1104
+    account.balance
+}
+
+fn first_of_none(xs: &[int]) -> int {
+    first(&xs[0..0])  //~ E1104
+}
+
+// An index out of its array or slice.
+fn past_the_end() -> int {
+    let a = [1, 2, 3];
+    a[5]  //~ E1104
+}
+
+fn at_the_length(xs: &[int]) -> int {
+    xs[xs.len()]  //~ E1104
+}
+
+fn below_zero(xs: &[int]) -> int {
+    xs[-1]  //~ E1104
+}
+
+fn either_way(c: bool) -> int {
+    let a = [1, 2, 3];
+    let i = if c { 5 } else { 7 };
+    a[i]  //~ E1104
+}
+
+fn after_the_loop(xs: &[int]) -> int {
+    let mut i = 0;
+    while i < xs.len() {
+        i += 1;
+    }
+    xs[i]  //~ E1104
+}
+
+// A counter stepped back in its loop: the first time around is the only one.
+fn stepped_back(xs: &[int]) -> int {
+    let mut sum = 0;
+    let mut i = 0;
+    while i < xs.len() {
+        i -= 2;
+        sum += xs[i];  //~ E1104
+        i += 3;
+    }
+    sum
+}
+
+// A part outside its slice.
+fn backwards(xs: &[int]) -> &[int] {
+    &xs[3..1]  //~ E1104
+}
+
+fn past_a_part(xs: &[int], n: int) -> int {
+    let t = &xs[2..n];
+    t[n - 2]  //~ E1104
+}
+
+fn part_of_three() -> int {
+    let a = [1, 2, 3];
+    let t = &a[1..7];  //~ E1104
+    t.len()
+}
+
+// A divisor that is zero.
+fn by_zero(x: int) -> int {
+    let zero = 0;
+    x / zero  //~ E1104
+}
+
+fn rem_by_zero(x: int, by: int) -> int {
+    if by == 0 {
+        x % by  //~ E1104
+    } else {
+        x
+    }
+}
+
+// A result that is no `int`.
+fn past_the_greatest() -> int {
+    let most = 9223372036854775807;
+    most + 1  //~ E1104
+}
+
+fn twice(x: int) -> int {
+    if x > 6000000000000000000 {
+        x * 2  //~ E1104
+    } else {
+        x
+    }
+}
+
+// A struct's invariant, where a literal makes it.
+fn inside_out() -> Span {
+    Span { lo: 5, hi: 1 }  //~ E1104
+}
+
+// Only the first of two is reported: nothing comes to the second.
+fn twice_over() -> int {
+    let a = [1, 2, 3];
+    let x = a[5];  //~ E1104
+    x + a[6]
+}

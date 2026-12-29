@@ -19,3 +19,8 @@ does not say: a deadlock's, what each task waits for; a trap's in a GPU kernel, 
 was in ([GPU kernels](gpu.md), **gpu.trap.2**). The trap's report shows it after the place, and an
 isolated scope's `Trapped` has it as `note` (**task.isolate.1**), but for a deadlock's. Most traps
 have none.
+
+**trap.certain.1** A trap that is certain is not left for the program to find: an operation the
+compiler shows traps whenever it runs is an error when compiling (E1104), under the rules of
+[Contracts](contracts.md) (**contract.certain.1**, **contract.certain.2**), which say which traps
+those are and where none is reported.

@@ -1,0 +1,198 @@
+// covers: contract.certain.1, contract.certain.2
+
+// What is one step from a check that cannot pass, and is no error: each check here may pass,
+// or is never reached, or is one nothing is reported of.
+
+struct Account {
+    balance: int,
+}
+
+struct Span {
+    lo: int,
+    hi: int,
+    invariant lo <= hi,
+}
+
+impl Span {
+    fn shrink(&mut self, by: int) {  //~ trap
+        self.hi = self.lo - by;
+    }
+}
+
+fn withdraw(account: &mut Account, amount: int)
+    requires amount > 0
+    requires amount <= account.balance
+{
+    account.balance -= amount;
+}
+
+fn never() -> ! {
+    loop {}
+}
+
+// A value from a parameter: it may be anything.
+fn at(xs: &[int], i: int) -> int {
+    xs[i]
+}
+
+fn take(account: &mut Account, amount: int) {
+    withdraw(account, amount);
+}
+
+fn quotient(x: int, by: int) -> int {
+    x / by
+}
+
+// A branch joining: one way passes.
+fn one_way(c: bool) -> int {
+    let a = [1, 2, 3];
+    let i = if c { 1 } else { 7 };
+    a[i]
+}
+
+fn one_amount(account: &mut Account, c: bool) {
+    let amount = if c { 5 } else { -5 };
+    withdraw(account, amount);
+}
+
+// A loop: its counter is in bounds some of the times around.
+fn some_times(xs: &[int]) -> int {
+    let mut sum = 0;
+    let mut i = 0 - 1;
+    while i < xs.len() {
+        if i >= 0 {
+            sum += xs[i];
+        }
+        i += 1;
+    }
+    sum
+}
+
+fn until_the_end(xs: &[int]) -> int {
+    let mut i = 0;
+    loop {
+        if xs[i] == 0 {
+            return i;
+        }
+        i += 1;
+    }
+}
+
+// Code no path reaches: after a `return`, after a call that never returns, on the side a
+// condition never takes, and after a check that cannot pass (in `twice_over`, of the errors).
+fn after_return(xs: &[int]) -> int {
+    return 0;
+    xs[-1]
+}
+
+fn after_never() -> int {
+    let a = [1, 2, 3];
+    if a[0] == 2 {
+        never();
+        return a[5];
+    }
+    a[0]
+}
+
+fn not_taken(xs: &[int]) -> int {
+    let debug = false;
+    if debug {
+        return xs[-1];
+    }
+    if false {
+        return 1 / 0;
+    }
+    let n = 3;
+    if n > 5 {
+        return xs[-2];
+    }
+    0
+}
+
+// A generic: the length is each instance's.
+fn sixth<const N: int>(a: [int; N]) -> int {
+    a[5]
+}
+
+fn last<T: Copy>(xs: &[T], n: int) -> T {
+    xs[n - 1]
+}
+
+// A branch of an `if const`: it is some target's code only.
+fn on_a_target() -> int {
+    let zero = 0;
+    if const target.os == Os::Linux && target.os == Os::Windows { 1 / zero } else { zero }
+}
+
+// A trap written to trap is no error, and what follows it is not reached.
+fn written(xs: &[int]) -> int {
+    let n = 3;
+    assert(n == 4);  //~ trap
+    xs[-1]
+}
+
+fn stub() -> int {
+    todo("later")
+}
+
+// A value a call may have changed.
+fn bump(n: &mut int) {
+    *n += 10;
+}
+
+fn bumped() -> int {
+    let a = [0; 20];
+    let mut i = 0 - 1;
+    bump(&mut i);
+    a[i]
+}
+
+test "values that pass" {
+    let a = [1, 2, 3];
+    let mut account = Account { balance: 10 };
+    take(&mut account, 4);
+    one_amount(&mut account, true);
+    at(&a[..], 2) + quotient(6, 3) + one_way(true) + account.balance  // => 8
+}
+
+test "loops" {
+    let a = [5, 0, 7];
+    some_times(&a[..]) + until_the_end(&a[..])  // => 13
+}
+
+test "what is not reached" {
+    let a = [1, 2, 3];
+    after_return(&a[..]) + after_never() + not_taken(&a[..]) + on_a_target() + bumped()  // => 1
+}
+
+test "generics" {
+    sixth([1, 2, 3, 4, 5, 6]) + last(&[7, 8][..], 2)  // => 14
+}
+
+// In a test nothing is reported: its trap may be what it is there for.
+test "a test's own check that cannot pass traps" {
+    let a = [1, 2, 3];
+    a[5]  //~ trap
+}
+
+test "a test's own call that breaks a requires traps" {
+    let mut account = Account { balance: 10 };
+    withdraw(&mut account, -5);  //~ trap
+}
+
+test "a parameter that breaks it traps where it runs" {
+    let mut s = Span { lo: 1, hi: 3 };
+    s.shrink(1);
+}
+
+test "a trap written to trap" {
+    let a = [1, 2, 3];
+    written(&a[..]);
+}
+
+// Nor in a closure, as an isolated scope's body is.
+test "a closure's check is not reported" {
+    let a = [1, 2, 3];
+    let f = |c: bool| if c { a[5] } else { a[0] };
+    f(false)  // => 1
+}

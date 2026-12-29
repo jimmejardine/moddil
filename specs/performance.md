@@ -226,6 +226,16 @@ in debug and release, on every target ([`numerics.md`: Overflow traps](numerics.
     sums, differences and products of values whose ranges the conditions give.
 - **Not built yet:**
   - a refinement's range (`u8 where self <= 100`), and any number type other than `int`.
+- **A check that cannot pass is an error.** *As built:* the same facts, asked whether they
+  refute a check's condition wherever control comes to it, over each function as written
+  (not as compiled, so `moddil check` and the language server report it): an index or a part
+  out of bounds, a division by zero, an overflow, a struct's invariant that is a comparison
+  of its fields, and a call whose arguments break a `requires` of the function it calls are
+  error E1104, each with what is known of its values (`reference/2027/contracts.md`,
+  `contract.certain.1`). Only what is certain: a check that may pass, code no path reaches,
+  a test's body, a closure's, and a branch of an `if const` report nothing
+  (`contract.certain.2`). It costs `moddil check` about 5% (the cryptography mod, 14,000
+  lines: 549 ms to 576 ms).
 - **Visibility:** `moddil perf checks` lists the checks that remain in each function, with the reason
   each could not be removed. A team can review the list for its hot functions, and the language
   server can show remaining checks inline. *As built:* `moddil perf checks <file> [function]`

@@ -59,6 +59,12 @@ struct OrderBook {
 - Contracts are part of the **mod interface**: shown by the language server, included in generated
   docs, subject to semver, and visible in semantic diffs ([Diffs, code review and version control](semantic-vcs.md)). A trait impl may weaken
   preconditions and strengthen postconditions, never the reverse (Liskov).
+- **A contract known to be broken is a compile-time error.** *As built:* a call whose arguments
+  are known to break a `requires` of its callee (`withdraw(account, -5)` against
+  `requires amount > 0`) and a struct literal or method known to break an invariant that
+  compares its fields are error E1104, with what is known of the values
+  ([`performance.md`: Checks and their elision](performance.md#checks-and-their-elision)); an
+  `ensures` and a trait's method's contracts are checked when the program runs only.
 - Runtime checking policy: see [Checking policy: the `Contracts` handler](#checking-policy-the-contracts-handler).
 
 ### Checking policy: the `Contracts` handler
