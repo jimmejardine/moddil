@@ -501,6 +501,17 @@ proven checks kept. Left:
 - the pass's time, not profiled (about 2.7 ms of "sorting ints"' 19), and the inliner's
   (0.6 ms); "matching enums and options" was about 2% slower with inlining in a run side by
   side, the cause not found;
+- what a callee ensures as a fact, further: a trait's own clauses, read for each impl (a
+  clause names the impl's parameter as its body left it); a generic function's for each
+  instance; `||`, a call (`result.is_some()`) and a `Vec`'s length in a clause; a clause over
+  memory in a function whose `return` leaves a scope with something to drop; `old(e)` as the
+  caller's facts moved, not a range; these facts for E1104;
+- to decide: `escape` returns from its function and checks no `ensures` (`contract.ensures.1`
+  does not name it; the pass takes nothing from such a function); a `return` runs its `defer`s
+  after the clauses and the body's end before them; a contract may call a function that writes
+  through a `&mut` (`ensures c.n >= 0 && bump(c) > 0` is not E1102); and, from reading only,
+  an anonymous impl's method may not check its trait's `ensures` (`Builder::ensures` leaves
+  early in a closure);
 - a check that cannot pass (E1104), further: a refinement's check, an invariant of several
   clauses or with `&&`, and a trait's `requires` (each behind a call); a method's own
   `requires` where its trait has one too; an `ensures` certain to fail; a const item as an
