@@ -33,9 +33,12 @@ Python teams and backend teams come before the browser
   above; more than four `Vec`s, slices, texts and `Box`es (limits asked of the adapter, or
   packing); memory that stays on the device (`Buffer<T, dev>`), each launch copying its
   `Vec`s today.
-- `?!` on a callee that fails in a kernel traps as "unreachable" on WebGPU and as "unexpected
-  error" on the simulator, at the same place and tile (seen with a `Vec`'s part; not looked
-  for before the text work).
+- A conversion that fails in a kernel does not trap on a GPU (`300.to::<u8>() ?! "a byte"`
+  draws there and is an unexpected error on the simulator): the GPU's conversion has no check
+  that the value fits, which each pair of types needs; and `f32` to `int` goes through `i32`
+  there, untested.
+- Catching a failure of several types (`fail(A | B)`) in a kernel (E0221 today). No test of a
+  refinement's trap on a GPU against the simulator's.
 - Untested: `i8`, `i16` and `u16` fields of the parameters; a `for` loop's failure on a GPU
   before it was refused. Not measured: how much lowering a tracked function per call site grows
   a kernel's WGSL.
@@ -392,10 +395,6 @@ padding).
 **P139. A `try` in a `defer` in a closure overflows the compiler's stack** (`crates/sema` or
 `crates/mir`; S). `moddil check` of a closure holding
 `defer { try { f()? } catch { _ => 0 }; }` does not return; the same in a function is fine.
-
-**P140. A trap's column differs by runner** (`crates/interp`, `crates/native`; S). A text's
-part with its positions out of order (`&s[a..b]`) is reported one column further on by native
-code and WASM than by the MIR interpreter.
 
 **P98. Per-target code, further** (`crates/syntax`, `crates/mir`, `crates/interp`; M). A const's
 value per target (it is the host's: a const block or item under `if const` evaluated once per
