@@ -923,6 +923,26 @@ fn main() -> ExitCode {
         frame.contains("pick ()") && frame.ends_with("debugged.moddil:3"),
         "{shown}"
     );
+    // Where the trap is thrown, after it is recorded, the function is at that line too.
+    let out = Command::new("gdb")
+        .args(["-nx", "-batch"])
+        .args([
+            "-ex",
+            "break moddil_rt_throw",
+            "-ex",
+            "run",
+            "-ex",
+            "backtrace 24",
+        ])
+        .arg(&exe)
+        .output()
+        .expect("gdb runs");
+    let shown = String::from_utf8_lossy(&out.stdout);
+    let frame = shown
+        .lines()
+        .find(|l| l.contains(" pick ()"))
+        .unwrap_or_else(|| panic!("no frame of the function that threw: {shown}"));
+    assert!(frame.ends_with("debugged.moddil:3"), "{shown}");
 }
 
 /// Sends `request` to `port` on this machine, and gives the whole response.

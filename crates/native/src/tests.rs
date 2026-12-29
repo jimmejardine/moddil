@@ -695,13 +695,14 @@ fn a_release_object_has_line_tables() {
     assert!(lines.contains(&2) && lines.contains(&5), "{lines:?}");
 }
 
-/// The runtime's call for a failed check is in a block its function's checks share. In a
-/// function with one check the block's code has that check's line; in one with checks in
-/// several places it has the line of the function's name, not that of whichever statement
-/// was lowered last. A return the body's end makes has the line of the code before it.
+/// The runtime's calls for a failed check (to record the trap, and to throw it) are in blocks
+/// the checks of one statement share, where lines are kept: the blocks' code has that
+/// statement's line, in a function with checks in several places too, not that of whichever
+/// statement was lowered last. A return the body's end makes has the line of the code before
+/// it.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_shared_trap_path_has_its_one_line_or_none() {
+fn a_trap_path_has_its_statements_line() {
     use object::{Object, ObjectSection};
     let text = "// Lines.\nfn one(a: int, b: int) -> int {\n    a - b\n}\n\
                 fn two(a: int, b: int) -> int {\n    let x = a - b;\n    let y = b - a;\n    \
@@ -753,10 +754,15 @@ fn a_shared_trap_path_has_its_one_line_or_none() {
             .unwrap_or_else(|| panic!("no function has line {line}: {fns:?}"))
     };
     let (one, two) = (of(3), of(6));
-    // Its check's block has the check's line; the path that unwinds, which a cleanup shares,
-    // may have the function's.
+    // Its check's blocks have the check's line; a path that a cleanup shares may have the
+    // function's.
     assert!(one.iter().all(|&l| l == 2 || l == 3), "{one:?}");
-    assert!(two.contains(&5) && two.contains(&8), "{two:?}");
+    // Each statement's blocks follow the body's code, in the order they were jumped to: the
+    // rows end with the lines of the three checks, each a statement's own.
+    assert!(
+        [6, 7, 8].iter().all(|l| two.contains(l)) && two.ends_with(&[6]),
+        "{two:?}"
+    );
     // No code is of the file's first line, as code of no place was.
     assert!(two.iter().all(|l| (5..=9).contains(l)), "{two:?}");
 }

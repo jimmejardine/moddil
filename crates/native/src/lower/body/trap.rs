@@ -36,16 +36,16 @@ pub(super) enum ColdPath {
 /// called the runtime. A block jumped to from several places has the function's own, not
 /// the line of whichever statement was lowered last.
 ///
-/// Where the function's lines are kept for a line table ([`ColdPaths::by_line`]), a path that
-/// records a trap is shared only by the checks of one place, a statement's: each statement
-/// that can trap has its own call of the runtime, so the frame that trapped is at the line
-/// that failed. The throws after it are still the function's one of each status.
+/// Where the function's lines are kept for a line table ([`ColdPaths::by_line`]), a path is
+/// shared only by the code of one place, a statement's: each statement that can trap has its
+/// own call of the runtime, and its own throw after it, so the frame that trapped is at the
+/// line that failed in both.
 #[derive(Default)]
 pub(super) struct ColdPaths {
     blocks: Vec<Shared>,
     /// The function's own source location (its name's), or the default one.
     pub(super) own: ir::SourceLoc,
-    /// Whether a path that records a trap is shared only by code of one source location: so
+    /// Whether a path is shared only by code of one source location: so
     /// where a line table is written, which a debugger reads the trap's line from. Other code
     /// (run in process, or an object without line tables) has one block a path.
     pub(super) by_line: bool,
@@ -69,7 +69,7 @@ impl ColdPaths {
         path: ColdPath,
         loc: ir::SourceLoc,
     ) -> ir::Block {
-        let apart = self.by_line && !matches!(path, ColdPath::Throw(_));
+        let apart = self.by_line;
         if let Some(s) = self
             .blocks
             .iter_mut()

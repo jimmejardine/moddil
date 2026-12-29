@@ -82,18 +82,14 @@ Python teams and backend teams come before the browser
 - A dependency's own code is checked through the program's calls of it; a mod cannot yet say
   of itself that it is checked, for every program that uses it.
 
-**P112. What a call costs, what is left** (`crates/native`, `crates/rt`; S). A call counts
-its depth inline in a word of the task's, a trap's call sites are read from the frames, a
-function that cannot fail returns no status, and gdb stopped at a trap in a release build
-shows the statement that failed. Left:
-- a throw's runtime call (`moddil_rt_throw`) has its function's line where several statements
-  reach it, and a closure's code has no line rows; a debugger stops at a trap only where a
-  breakpoint is set (`moddil_rt_trap`), which a gdb or lldb init file could set;
-- not looked at: lldb and macOS's Mach-O through `dsymutil` (the same lines are kept); Windows
-  has no line table until there is a PDB, and the lines are then kept for COFF too; CI's Linux
-  runner skips the gdb test where gdb is not installed;
-- not run: AArch64 on Linux (the block's register is `x21`; WSL has no emulator or target
-  for it). macOS's CI runs it on AArch64.
+**P112. A release build's lines in debuggers, what is left** (`crates/native`; M). gdb on
+Linux shows the statement that failed at a trap and at its throw. Left, none of which runs on
+the machines the work was done on:
+- Windows has no line table until there is a PDB (the lines are then kept for COFF too);
+- lldb, and macOS's Mach-O through `dsymutil` (the same lines are kept), have not been looked
+  at; CI's Linux runner skips the gdb test where gdb is not installed;
+- what a call costs has not been run on AArch64 Linux (the block's register is `x21`; WSL has
+  no emulator or target for it). macOS's CI runs it on AArch64.
 
 The parallel runtime is P38's stages, with P41's benchmarks as each lands (`runtime.md`).
 

@@ -190,9 +190,9 @@ problem, which is exactly the supply-chain concern of [Package management and su
       debugger stops at one with a breakpoint where it is recorded: `break moddil_rt_trap`
       (in code that reports at its caller, `moddil_rt_trap_tracked`; for a call too deep,
       `moddil_rt_too_deep`). The frame above is the function that trapped, at the line of
-      the statement that failed, and the frames above it are at their calls' lines. Code the
-      function shares between statements (a throw that follows the trap, the landing of an
-      exception) has the line of the function's name.
+      the statement that failed, and the frames above it are at their calls' lines; so it is
+      where the trap is then thrown (`moddil_rt_throw`). Code the function shares between
+      statements (the landing of an exception) has the line of the function's name.
   - **`moddil build --wasm`:** core modules plus generated
     JS glue, as below. The glue is an ES module that runs `main` in a browser or in Node, and it
     shares its core with the test host.
