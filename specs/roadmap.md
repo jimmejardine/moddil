@@ -107,11 +107,15 @@ and drop is what it is to cost.)
    under `sim` in WSL (5.6k against 6.7k on Windows), and only many connections gain. A
    worker looking at its reactor for up to 200 µs before it sleeps gained nothing. To try:
    one thread waiting for every idle worker's reactor.
-4. **More of `io_uring`** (Linux; each where the kernel has it, with today's path
-   otherwise). A ring receives into 4 KiB of the connection's own, and reads on with a call
-   each when that fills. Not used: receives and accepts that stay asked for, buffers the
-   kernel picks, a wake from ring to ring in place of a byte through a socket, and sends
-   without a copy (past a size, if measured to gain).
+4. **More of `io_uring`** (Linux). Receives stay asked for, in buffers the kernel picks, and
+   a ring wakes a ring. Not used:
+   - accepts that stay asked for: the listeners are the run's reactor's, which waits for
+     readiness on a thread of its own, so an accept costs no worker a call; on a worker's
+     ring they would wait for that worker's next look;
+   - sends without a copy, past a size: to be measured on a machine with a network card
+     (through the loopback the kernel copies all the same, so nothing shows here);
+   - a receive's `total_len` (6.17), which would let one that stays asked for stop at the
+     connection's bound itself, in place of one lot at a time near it.
 5. **A deadlock's ring through a channel's unused end.** A deadlock's trap reports the ring
    of tasks waiting for each other, through a channel too where the task at its other end
    has used that end (`Scheduler::used`). Two tasks that each receive first and send after

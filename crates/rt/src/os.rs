@@ -183,8 +183,9 @@ mod native {
             self.0.reactors()
         }
 
+        /// Wakes reactor `k`'s wait: from this worker's own, if it has one.
         pub(crate) fn wake(&self, k: usize) {
-            self.0.wake(k);
+            self.0.wake_from(k, crate::executors::reactor_here());
         }
 
         /// Whether reactor `k` has connections no thread waits for, and has had no turn for

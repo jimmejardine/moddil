@@ -28,7 +28,11 @@
 //!   handed over is queued, and goes to the kernel in one call with the reactor's wait, or at a
 //!   [`Net::submit`]: so a worker that serves many connections between two waits makes one call
 //!   for all their reads and writes, where readiness costs one each, and the runtime decides
-//!   how long a write may wait for that call. The workers' reactors wait so, where they can;
+//!   how long a write may wait for that call. Where the kernel has receives that stay asked
+//!   for (6.0), a connection's is asked for once and brings each lot in a buffer of the
+//!   ring's, so a connection that waits holds none of its own; near its bound of bytes held
+//!   it asks for one lot at a time. A worker wakes another's ring from its own. The workers'
+//!   reactors wait so, where they can;
 //!   `MODDIL_NET_IO=epoll` in the environment makes them wait for readiness.
 
 use std::collections::VecDeque;
@@ -55,7 +59,17 @@ mod ring {
 
     pub(super) enum Ring {}
 
+    pub(super) const MOST: usize = 0;
+
     pub(super) const fn again(_: i32) -> bool {
+        false
+    }
+
+    pub(super) const fn refused(_: i32) -> bool {
+        false
+    }
+
+    pub(super) const fn more(_: u32) -> bool {
         false
     }
 
@@ -72,11 +86,31 @@ mod ring {
             match *self {}
         }
 
-        pub(super) fn wait(&self, _: Option<Duration>, _: &mut Vec<(u64, i32)>) -> bool {
+        pub(super) fn wait(&self, _: Option<Duration>, _: &mut Vec<(u64, i32, u32)>) -> bool {
+            match *self {}
+        }
+
+        pub(super) fn stays(&self) -> bool {
+            match *self {}
+        }
+
+        pub(super) fn refuse(&self) {
+            match *self {}
+        }
+
+        pub(super) fn receive_on(&self, _: i32, _: u64) {
+            match *self {}
+        }
+
+        pub(super) fn brought(&self, _: i32, _: u32, _: impl FnOnce(&[u8])) {
             match *self {}
         }
 
         pub(super) fn wake(&self) {
+            match *self {}
+        }
+
+        pub(super) fn wake_from(&self, _: &Ring) {
             match *self {}
         }
 
@@ -209,9 +243,14 @@ struct Conn {
     gone: bool,
     /// Whether it is counted among those that may still bring an event.
     expected: bool,
-    /// Where a ring receives to, while `receiving`.
+    /// Where a ring receives to, while `receiving`, unless the receive stays asked for
+    /// (`staying`), which brings each lot in a buffer of the ring's.
     chunk: Lent,
     receiving: bool,
+    staying: bool,
+    /// Whether the receive that stays asked for was cancelled, and its last completion has
+    /// not come.
+    stopping: bool,
     /// What a ring was handed to send, before `out`, of which `sent` bytes are sent; the rest
     /// is with the kernel while `handing`.
     sending: Lent,
@@ -237,6 +276,8 @@ impl Conn {
             expected: false,
             chunk: Lent::new(),
             receiving: false,
+            staying: false,
+            stopping: false,
             sending: Lent::new(),
             sent: 0,
             handing: false,
@@ -343,11 +384,29 @@ impl Conn {
         if self.held {
             return;
         }
-        if self.chunk.len() == 0 {
-            self.chunk.bytes().resize(CHUNK, 0);
+        self.staying = ring.stays() && self.far_from_bound();
+        self.stopping = false;
+        if self.staying {
+            // No buffer of its own while the ring's serve.
+            if self.chunk.len() > 0 {
+                *self.chunk.bytes() = Vec::new();
+            }
+            ring.receive_on(fd(&self.stream), data(id, RECV));
+        } else {
+            if self.chunk.len() == 0 {
+                self.chunk.bytes().resize(CHUNK, 0);
+            }
+            ring.receive(fd(&self.stream), &mut self.chunk, data(id, RECV));
         }
-        ring.receive(fd(&self.stream), &mut self.chunk, data(id, RECV));
         self.receiving = true;
+    }
+
+    /// Whether it holds so few bytes that a receive that stays asked for cannot take it past
+    /// [`READ_BOUND`]: such a receive brings up to [`ring::MOST`] before its turn, and as much
+    /// again before a cancellation reaches the kernel. Nearer its bound, a connection asks
+    /// for one lot at a time.
+    fn far_from_bound(&self) -> bool {
+        self.buf.len() + 2 * ring::MOST <= READ_BOUND
     }
 
     /// Hands `ring` the bytes to send next, unless it has some: the rest of what it was
@@ -388,7 +447,7 @@ enum Slot {
 enum Wait {
     Ready(Poll, mio::Events),
     /// A ring's completions, as a turn takes them.
-    Ring(Vec<(u64, i32)>),
+    Ring(Vec<(u64, i32, u32)>),
 }
 
 /// What a reactor's sockets are registered with, or handed to.
@@ -406,8 +465,8 @@ enum Look {
     Again,
     /// The OS said it could be read, written, or both.
     Ready(bool, bool),
-    /// A ring's operation on it is done: which, and its result.
-    Done(u64, i32),
+    /// A ring's operation on it is done: which, its result and its flags.
+    Done(u64, i32, u32),
 }
 
 /// Reactors made together, for one executor's workers: the first's number, and each.
@@ -467,12 +526,21 @@ impl Reactor {
 
     /// Ends its wait, under way or the next.
     fn wake(&self) {
+        self.wake_from(None);
+    }
+
+    /// As [`Reactor::wake`], by the thread whose own reactor is `from`, if it has one: from
+    /// ring to ring, where both wait for completions.
+    fn wake_from(&self, from: Option<&Reactor>) {
         self.woken.store(true, Ordering::SeqCst);
         match &self.back {
             Back::Ready { waker, .. } => {
                 let _ = waker.wake();
             }
-            Back::Ring(ring) => ring.wake(),
+            Back::Ring(ring) => match from.and_then(Reactor::ring) {
+                Some(from) => ring.wake_from(from),
+                None => ring.wake(),
+            },
         }
     }
 
@@ -546,6 +614,12 @@ impl Net {
     #[cfg(test)]
     pub(crate) fn completes(&self) -> bool {
         self.reactors() > 1 && self.reactor(1).ring().is_some()
+    }
+
+    /// Whether its workers' reactors' receives stay asked for.
+    #[cfg(test)]
+    pub(crate) fn stays(&self) -> bool {
+        self.completes() && self.reactor(1).ring().is_some_and(Ring::stays)
     }
 
     /// From now on there are `n` more reactors, for a runtime's workers that take any task:
@@ -1024,6 +1098,16 @@ impl Net {
         self.reactor(k).wake();
     }
 
+    /// As [`Net::wake`], by the thread whose own reactor is `from` (a worker's, and not the
+    /// run's): where both wait for completions the wake goes from ring to ring, with what
+    /// that thread's tasks left for the kernel.
+    pub fn wake_from(&self, k: usize, from: Option<usize>) {
+        let from = from
+            .filter(|&f| f != 0 && f != k && f < self.reactors())
+            .map(|f| self.reactor(f));
+        self.reactor(k).wake_from(from);
+    }
+
     /// Hands the kernel what the reactors that wait for completions were given since their
     /// last waits: the writes, and the connections to receive for. A thread that will not take
     /// a turn of a reactor soon calls it after what it did.
@@ -1133,8 +1217,8 @@ impl Net {
                 Wait::Ring(done) => {
                     woken |= r.ring().is_some_and(|ring| ring.wait(wait, done));
                     on = wait.is_none() && !done.is_empty();
-                    for (d, res) in done.drain(..) {
-                        named.push(((d >> 1) as usize, Look::Done(d & 1, res)));
+                    for (d, res, flags) in done.drain(..) {
+                        named.push(((d >> 1) as usize, Look::Done(d & 1, res, flags)));
                     }
                 }
             }
@@ -1170,8 +1254,10 @@ impl Net {
                         // that has moved on is done there ([`Net::settle`]).
                         let its = self.reactor(c.reactor);
                         let closed = match (its.ring(), look) {
-                            (Some(ring), Look::Done(kind, res)) => {
-                                self.done(ring, id, &mut c, kind, res, &mut out)
+                            (Some(ring), Look::Done(kind, res, flags)) => {
+                                // The buffers are those of the ring whose turn this is.
+                                let here = r.ring().unwrap_or(ring);
+                                self.done((here, ring), id, &mut c, (kind, res, flags), &mut out)
                             }
                             (Some(ring), _) => {
                                 c.receive(ring, id);
@@ -1269,29 +1355,54 @@ impl Net {
         false
     }
 
-    /// A ring's operation `kind` for connection `c` is done, with `res`: the bytes received
-    /// or sent, or an error (negative). Whether the connection is closed and nothing of its is
-    /// under way any more.
+    /// A ring's operation `kind` for connection `c` is done, with `res` and `flags`: the bytes
+    /// received or sent, or an error (negative). `here` is the ring whose completion it is,
+    /// and `ring` the one the connection is with, which what follows is asked of. Whether the
+    /// connection is closed and nothing of its is under way any more.
     fn done(
         &self,
-        ring: &Ring,
+        (here, ring): (&Ring, &Ring),
         id: usize,
         c: &mut Conn,
-        kind: u64,
-        res: i32,
+        (kind, res, flags): (u64, i32, u32),
         out: &mut Vec<Event>,
     ) -> bool {
         let n = usize::try_from(res).unwrap_or(0);
         if kind == RECV {
-            c.chunk.back();
-            c.receiving = false;
+            let staying = c.staying;
+            // One that stays asked for is under way until a completion says no more come.
+            let on = staying && ring::more(flags);
+            if !staying {
+                c.chunk.back();
+            } else if !on && ring::refused(res) {
+                // A kernel with no such receive: asked for below as one that does not stay.
+                here.refuse();
+            }
+            c.receiving = on;
             // What comes for a connection the program has closed is dropped.
-            if !c.gone && c.watched && !ring::again(res) {
-                let mut got = n;
-                if n > 0 {
+            let wanted = !c.gone && c.watched;
+            let mut got = 0;
+            if staying {
+                here.brought(res, flags, |bytes| {
+                    if wanted {
+                        c.buf.extend(bytes);
+                        got = bytes.len();
+                    }
+                });
+                // Near its bound of bytes held: it is ended, and one lot at a time asked for.
+                if on && !c.stopping && !c.far_from_bound() {
+                    c.stopping = true;
+                    here.cancel(data(id, RECV));
+                }
+            }
+            if wanted && !ring::again(res) && !(staying && ring::refused(res)) {
+                if staying {
+                    c.ended = n == 0;
+                } else if n > 0 {
                     let chunk = c.chunk.bytes().as_slice();
                     let all = n == chunk.len();
                     c.buf.extend(&chunk[..n]);
+                    got = n;
                     // As much as was asked for: there may be more.
                     if all {
                         got += c.fill();
@@ -1644,6 +1755,117 @@ pub(crate) mod tests {
         drop(peer);
         let ended = |e: &[Event]| e.contains(&Event::Ended(conn));
         assert!(ended(&events(net, 1, ended)));
+    }
+
+    /// Where the kernel has receives that stay asked for, a connection's one brings each lot
+    /// that comes, in the ring's buffers and none of its own; more at once than those hold
+    /// all comes, in order; and near its bound of bytes held it asks for one lot at a time.
+    #[test]
+    fn a_receive_that_stays_asked_for_brings_each_lot() {
+        let net = Net::waiting_for(true);
+        net.split(1);
+        if !net.stays() {
+            eprintln!("no receive that stays asked for here");
+            return;
+        }
+        let peer = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = peer.local_addr().unwrap().port();
+        let conn = net.connect("127.0.0.1", port, None).unwrap();
+        let (mut peer, _) = peer.accept().unwrap();
+        net.watch(conn);
+        let state = |net: &Net| {
+            let c = net.slot(conn).unwrap();
+            let c = lock(&c);
+            (c.receiving, c.staying, c.chunk.len())
+        };
+        let mut out = vec![0u8; 1 << 16];
+        for lot in [&b"one"[..], b"two!", b"three"] {
+            peer.write_all(lot).unwrap();
+            let data = |e: &[Event]| e.contains(&Event::Data(conn, lot.len()));
+            assert!(data(&events(&net, 1, data)));
+            assert_eq!(net.take(conn, &mut out), lot.len());
+            assert_eq!(&out[..lot.len()], lot);
+            // Asked for once: still under way, with no buffer of the connection's.
+            assert_eq!(state(&net), (true, true, 0));
+        }
+        // Twice what the ring's buffers hold, written at once.
+        let all: Vec<u8> = (0..2 * ring::MOST).map(|i| (i % 251) as u8).collect();
+        let writer = {
+            let (mut peer, all) = (peer.try_clone().unwrap(), all.clone());
+            std::thread::spawn(move || peer.write_all(&all).unwrap())
+        };
+        let mut got: Vec<u8> = Vec::new();
+        let began = Instant::now();
+        while got.len() < all.len() {
+            assert!(
+                began.elapsed() < Duration::from_secs(20),
+                "{} came",
+                got.len()
+            );
+            net.turn(1, Some(Duration::from_millis(10)), |_| ());
+            let n = net.take(conn, &mut out);
+            got.extend(&out[..n]);
+        }
+        writer.join().unwrap();
+        assert!(got == all, "the bytes, in order");
+        // Left untaken to its bound, it asks for one lot at a time from near it, and for
+        // none at it.
+        let more = vec![7u8; 1 << 16];
+        peer.set_nonblocking(true).unwrap();
+        let (mut held, mut quiet) = (0, 0);
+        while quiet < 10 {
+            let _ = peer.write(&more);
+            let came: usize = net
+                .turn(1, Some(Duration::from_millis(10)), |e| e)
+                .iter()
+                .map(|e| match e {
+                    Event::Data(_, n) => *n,
+                    _ => 0,
+                })
+                .sum();
+            held += came;
+            quiet = if came == 0 { quiet + 1 } else { 0 };
+            assert!(held <= READ_BOUND + CHUNK, "{held} bytes are held");
+        }
+        assert!(held >= READ_BOUND, "{held} bytes are held");
+        let (receiving, staying, _) = state(&net);
+        assert!(!receiving && !staying);
+    }
+
+    /// A wake from another worker's reactor ends a wait, under way or the next, as a wake
+    /// from any thread does; and many at once are one.
+    #[test]
+    fn a_wake_from_another_reactor_ends_a_wait() {
+        for net in each(2) {
+            // The next wait: it returns at once, with nothing.
+            net.wake_from(1, Some(2));
+            net.wake_from(1, Some(2));
+            let began = Instant::now();
+            assert!(net.turn(1, Some(Duration::from_secs(10)), |e| e).is_empty());
+            assert!(began.elapsed() < Duration::from_secs(5));
+            // One under way.
+            std::thread::scope(|s| {
+                let waiter = s.spawn(|| {
+                    let began = Instant::now();
+                    net.turn(1, Some(Duration::from_secs(10)), |_| ());
+                    began.elapsed()
+                });
+                std::thread::sleep(Duration::from_millis(50));
+                net.wake_from(1, Some(2));
+                assert!(waiter.join().unwrap() < Duration::from_secs(5));
+            });
+            // And it waits again after: the wake was taken.
+            let began = Instant::now();
+            net.turn(1, Some(Duration::from_millis(30)), |_| ());
+            assert!(began.elapsed() >= Duration::from_millis(25));
+            // Its own, the run's and one there is not are a wake like any.
+            for from in [Some(1), Some(0), Some(9), None] {
+                net.wake_from(1, from);
+                let began = Instant::now();
+                net.turn(1, Some(Duration::from_secs(10)), |_| ());
+                assert!(began.elapsed() < Duration::from_secs(5), "{from:?}");
+            }
+        }
     }
 
     /// A write handed to the kernel as the reactor's own thread begins a wait is sent: neither
