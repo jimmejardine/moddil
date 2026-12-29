@@ -166,6 +166,9 @@ pub(super) struct Ring {
     bufs: Option<Bufs>,
     /// Whether a receive that stays asked for was refused: the kernel has none.
     no_multi: AtomicBool,
+    /// Whether one that was to end after so many bytes was refused: the kernel (before 6.17)
+    /// has none that does.
+    no_limit: AtomicBool,
     /// Whether the kernel sends a completion from one ring to another (5.18).
     msg: bool,
 }
@@ -198,6 +201,7 @@ impl Ring {
             msg: probe.is_supported(opcode::MsgRingData::CODE),
             bufs,
             no_multi: AtomicBool::new(false),
+            no_limit: AtomicBool::new(false),
             ring,
             push: Mutex::new(()),
             dirty: AtomicBool::new(false),
@@ -366,11 +370,24 @@ impl Ring {
         self.no_multi.store(true, Ordering::Relaxed);
     }
 
+    /// Whether a receive that stays asked for can be told to end after so many bytes.
+    pub(super) fn limits(&self) -> bool {
+        self.stays() && !self.no_limit.load(Ordering::Relaxed)
+    }
+
+    /// The kernel refused a receive that was to end after so many bytes: from now on none
+    /// is told to.
+    pub(super) fn refuse_limit(&self) {
+        self.no_limit.store(true, Ordering::Relaxed);
+    }
+
     /// Asks for the bytes of socket `fd` as they come, each lot in a buffer of the ring's:
     /// a completion with `data` for each, until one whose flags say there are [no
-    /// more](more). Nothing is lent.
-    pub(super) fn receive_on(&self, fd: i32, data: u64) {
+    /// more](more), which comes once `limit` bytes have, if that is not 0 (where the ring
+    /// [limits](Ring::limits)). Nothing is lent.
+    pub(super) fn receive_on(&self, fd: i32, data: u64, limit: u32) {
         let e = opcode::RecvMulti::new(types::Fd(fd), GROUP)
+            .total_len(limit)
             .build()
             .user_data(data);
         // SAFETY: the entry points to nothing of the caller's.

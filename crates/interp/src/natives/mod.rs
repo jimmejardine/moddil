@@ -270,6 +270,43 @@ impl<'a> Natives<'a> {
         self.items.lang(key).expect("a prelude type")
     }
 
+    /// The ends of channels `v` owns, each a channel and whether the end is a sender: in its
+    /// fields, its elements and a closure's captures, and not through a borrow, an `Rc` or
+    /// a `dyn` value, as the glue compiled code runs on a value a task is moved finds them
+    /// (`task.sched.1`).
+    pub(crate) fn ends(&self, v: &Value, out: &mut Vec<(usize, bool)>) {
+        match v {
+            Value::Tuple(vs) | Value::Array(vs) | Value::Buf(_, vs) | Value::Closure(vs) => {
+                for v in vs {
+                    self.ends(v, out);
+                }
+            }
+            Value::Adt { fields, .. } if !self.end(v, out) => {
+                for v in fields {
+                    self.ends(v, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether `v` is a channel's end, which `out` is given: its channel, and whether it is
+    /// a sender.
+    pub(crate) fn end(&self, v: &Value, out: &mut Vec<(usize, bool)>) -> bool {
+        let Value::Adt { adt, fields, .. } = v else {
+            return false;
+        };
+        let is = |key| self.items.lang(key) == Some(*adt);
+        let sends = is(Lang::Sender);
+        match fields.first() {
+            Some(Value::Int(c)) if sends || is(Lang::Receiver) => {
+                out.push((*c as usize, sends));
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// A value of the prelude's `Option`.
     fn option(&self, v: Option<Value>) -> Value {
         let p = &self.prelude;

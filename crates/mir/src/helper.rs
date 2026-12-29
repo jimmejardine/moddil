@@ -31,6 +31,14 @@ pub enum Helper {
     FreeBy,
     /// `__rc_claim`: the bias of an `Rc` a task is moved, handed to it (`rc.task.2`).
     RcClaim,
+    /// `__sender_held`: a channel's sender a task is moved is known to be its.
+    SenderHeld,
+    /// `__receiver_held`: a channel's receiver a task is moved is known to be its.
+    ReceiverHeld,
+    /// `__sender_lent`: the same of a sender a task is lent, a borrow among its captures.
+    SenderLent,
+    /// `__receiver_lent`: the same of a receiver a task is lent.
+    ReceiverLent,
     /// `__decimal_fits`: whether a literal fits a decimal type, for the check of generic
     /// code's literals (`refine.generic.1`).
     DecimalFits,
@@ -43,7 +51,7 @@ pub enum Helper {
 
 impl Helper {
     /// Every one.
-    pub const ALL: [Helper; 13] = [
+    pub const ALL: [Helper; 17] = [
         Helper::HeapAlloc,
         Helper::HeapRealloc,
         Helper::HeapFree,
@@ -54,6 +62,10 @@ impl Helper {
         Helper::ReallocBy,
         Helper::FreeBy,
         Helper::RcClaim,
+        Helper::SenderHeld,
+        Helper::ReceiverHeld,
+        Helper::SenderLent,
+        Helper::ReceiverLent,
         Helper::DecimalFits,
         Helper::StringFromStr,
         Helper::StringAsStr,
@@ -73,6 +85,10 @@ impl Helper {
             Helper::ReallocBy => "__realloc_by",
             Helper::FreeBy => "__free_by",
             Helper::RcClaim => "__rc_claim",
+            Helper::SenderHeld => "__sender_held",
+            Helper::ReceiverHeld => "__receiver_held",
+            Helper::SenderLent => "__sender_lent",
+            Helper::ReceiverLent => "__receiver_lent",
             Helper::DecimalFits => "__decimal_fits",
             Helper::StringFromStr => "from_str",
             Helper::StringAsStr => "as_str",

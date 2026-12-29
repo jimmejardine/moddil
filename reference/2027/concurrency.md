@@ -39,9 +39,10 @@ ready, or at `yield_now()`, which needs `suspend` and lets the ready tasks run f
 at the front of the queue runs; with none ready, every task waits for another, and the program
 traps (a deadlock): the trap's report says what each task waits for, and names the tasks waiting
 for each other in a ring, if some do (each joining the next, waiting for its scope's tasks,
-parked at a sync cell it holds, or waiting on a channel the next has used the other end of: it
-receives from one the next has sent on, or sends on one the next has received from; a task
-that holds a channel's end and has not used it is not known to). So a program's tasks run in the same order every time, under the
+parked at a sync cell it holds, or waiting on a channel whose other end the next holds or has
+used: the next made the channel or cloned its sender, was moved the end in its captures, a
+message or a joined task's result, borrows it in its captures, or has sent or received on it.
+An end in a `dyn` value, or shared through an `Rc`, is its holder's only once used). So a program's tasks run in the same order every time, under the
 deterministic runtime with seed 0 (**task.runtime.1**); tasks running in parallel come with the
 parallel runtime.
 

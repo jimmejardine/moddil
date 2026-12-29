@@ -122,14 +122,29 @@ impl<M: Target> Compiler<'_, M> {
         // A child task's captures, moved to it, take their `Rc`s' bias as it starts
         // (`rc.task.2`).
         let rebias = self.rebias_glue(&key)?;
+        // And a channel's end among them is the task's from then on, and its spawner's no
+        // more: the runtime is told the ends reported meanwhile come from there.
+        let ends = self.mono.holds_end(&key);
         self.define_fn(id, sig, Returns::Caught, |this, b| {
             let ps = entry_block(b);
             let (captures, arg, out, err) = (ps[0], ps[1], ps[2], ps[3]);
             let entered = this.enter(b);
             if let Some(g) = rebias {
+                let starting = ends.then(|| {
+                    let f = this.rt.func(moddil_rt::RtFn::TaskStarting);
+                    this.module.declare_func_in_func(f, b.func)
+                });
+                if let Some(s) = starting {
+                    let on = b.ins().iconst(types::I8, 1);
+                    b.ins().call(s, &[on]);
+                }
                 let f = this.module.declare_func_in_func(g, b.func);
                 // Claiming a bias only stores.
                 b.ins().call(f, &[captures]);
+                if let Some(s) = starting {
+                    let off = b.ins().iconst(types::I8, 0);
+                    b.ins().call(s, &[off]);
+                }
             }
             let mut vals = vec![captures];
             match arg_pass {

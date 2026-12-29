@@ -90,7 +90,11 @@ impl Machine<'_> {
             Handle::Task => {
                 self.sched.detach(id);
             }
-            Handle::Sender => self.sched.drop_sender(id),
+            Handle::Sender => {
+                let me = self.stack.current();
+                self.sched.lets_go(id, me);
+                self.sched.drop_sender(id);
+            }
             // What the channel holds is dropped, its destructors first (`task.channel.2`).
             Handle::Receiver => {
                 let left = self.sched.drop_receiver(id);
@@ -197,6 +201,7 @@ impl Machine<'_> {
                 let n = self.sched.spawn(s, true, None);
                 debug_assert_eq!(n, t, "tasks are numbered as they start");
                 self.sched.place(t, -1, me);
+                self.captured(&values[1], t, me);
                 self.sched.block(me, Wait::Scope(s));
                 self.pending.insert(me, (Pending::Scope(s), ret));
                 self.stack.switch(t);
@@ -212,6 +217,7 @@ impl Machine<'_> {
                     other => unreachable!("an executor: {other:?}"),
                 };
                 self.sched.place(t, on, me);
+                self.captured(&values[1], t, me);
                 let task = self.natives.handle(Lang::Task, t);
                 return self.deliver(ret, Ok(task));
             }
@@ -226,6 +232,9 @@ impl Machine<'_> {
                     return Some(Stop::Trap(t));
                 }
                 let c = self.sched.channel(n as usize);
+                // Both ends are their maker's, until it moves them.
+                self.sched.holds(c, me, true, None);
+                self.sched.holds(c, me, false, None);
                 let pair = Value::Tuple(vec![
                     self.natives.handle(Lang::Sender, c),
                     self.natives.handle(Lang::Receiver, c),
@@ -244,8 +253,18 @@ impl Machine<'_> {
             TaskOp::Clone => {
                 let c = id_of(&self.stack.deref(&values[0]));
                 self.sched.clone_sender(c);
+                self.sched.holds(c, me, true, None);
                 let sender = self.natives.handle(Lang::Sender, c);
                 return self.deliver(ret, Ok(sender));
+            }
+            // Rebias glue's, which only compiled code runs: the interpreter finds the ends in
+            // a value a task is moved itself ([`Machine::moved`]).
+            TaskOp::Held => {
+                let sends = values[1] == Value::Bool(true);
+                self.sched
+                    .holds(values[0].as_int() as usize, me, sends, None);
+
+                return self.deliver(ret, Ok(Value::Unit));
             }
             TaskOp::Join => Pending::Join(id_of(&values[0])),
             TaskOp::YieldNow => {
@@ -683,6 +702,37 @@ impl Machine<'_> {
     }
 
     /// A task running closure `f` (of type `ty`) with `args`, in a stack of its own.
+    /// Task `t` was moved `v`: the ends of channels it owns are `t`'s from now on, and task
+    /// `from`'s no more (`task.sched.1`).
+    fn moved(&mut self, v: &Value, t: usize, from: Option<usize>) {
+        let mut ends = Vec::new();
+        self.natives.ends(v, &mut ends);
+        for (c, sends) in ends {
+            self.sched.holds(c, t, sends, from);
+        }
+    }
+
+    /// Task `t`, spawned by task `by`, starts with the closure `f`: the ends its captures own
+    /// are moved to it, and one a capture borrows is lent to it.
+    fn captured(&mut self, f: &Value, t: usize, by: usize) {
+        self.moved(f, t, Some(by));
+        let Value::Closure(captures) = f else {
+            return;
+        };
+        for capture in captures {
+            if matches!(capture, Value::Ref(..)) {
+                let lent = self.stack.deref(capture);
+                if matches!(lent, Value::Adt { .. }) {
+                    let mut ends = Vec::new();
+                    self.natives.end(&lent, &mut ends);
+                    for (c, sends) in ends {
+                        self.sched.holds(c, t, sends, None);
+                    }
+                }
+            }
+        }
+    }
+
     fn start_task(&mut self, ty: &Ty, f: &Value, args: Vec<Value>) -> usize {
         let Ty::Closure(c) = self.concrete(ty) else {
             unreachable!("a task's closure")
@@ -747,7 +797,10 @@ impl Machine<'_> {
                     self.adopt_trace(t);
                     Attempt::Done(Err(e))
                 }
-                Some(Outcome::Value(v)) => Attempt::Done(Ok(v)),
+                Some(Outcome::Value(v)) => {
+                    self.moved(&v, me, None);
+                    Attempt::Done(Ok(v))
+                }
                 // A cancelled task's scope is cancelled, and so is the task joining it.
                 Some(Outcome::Cancelled) => Attempt::Unwind,
                 None => Attempt::Wait(Pending::Join(t), Wait::Join(t)),
@@ -839,6 +892,9 @@ impl Machine<'_> {
                 }
                 self.sched.used(c, me, false);
                 let v = self.sched.pop(c);
+                if let Some(v) = &v {
+                    self.moved(v, me, None);
+                }
                 Attempt::Done(Ok(self.natives.option_of(v)))
             }
             Pending::Stop => {
@@ -997,7 +1053,11 @@ impl Machine<'_> {
             Op::Recv(_) if o.ready_only => Ok(Value::Unit),
             Op::Recv(c) => {
                 self.sched.used(c, me, false);
-                Ok(self.natives.option_of(self.sched.pop(c)))
+                let v = self.sched.pop(c);
+                if let Some(v) = &v {
+                    self.moved(v, me, None);
+                }
+                Ok(self.natives.option_of(v))
             }
             Op::Send(c) => {
                 // The value, held as `Some`, is sent or dropped: its place is left `None`.

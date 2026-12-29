@@ -71,7 +71,9 @@ pub enum Code {
 /// given a borrow of the value.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Rebias {
-    /// The value is an `Rc`: the prelude's `__rc_claim`, for the type it shares.
+    /// The value is an `Rc`: the prelude's `__rc_claim`, for the type it shares. Or it is a
+    /// channel's end: the prelude's `__sender_held` or `__receiver_held`, for the type the
+    /// channel carries, which tells the scheduler whose the end is now.
     Claim(Instance),
     /// The type's rebias glue.
     Glue(Code),
@@ -191,7 +193,7 @@ pub struct Mono<'db> {
     /// `Buf`'s `as_mut_slice` and `__free`, which drop glue calls, once found.
     buf_fns: std::cell::OnceCell<Option<(u32, u32)>>,
     /// Whether each type asked about can own an `Rc`.
-    holds_rc: RefCell<HashMap<Ty, bool>>,
+    holds_rc: RefCell<HashMap<(Ty, bool), bool>>,
     /// Each body asked for ([`Mono::code`]).
     bodies: RefCell<HashMap<Code, Option<Rc<Body>>>>,
     /// The checks removed from those bodies, and those left ([`Mono::elided`]).
@@ -509,7 +511,39 @@ impl<'db> Mono<'db> {
             let claim = crate::Helper::RcClaim.func(self.items)?;
             return Some(Rebias::Claim(Instance::new(Item::Fn(claim), vec![shared])));
         }
+        if let Some((held, carried)) = self.end_of(ty) {
+            let held = held.func(self.items)?;
+            return Some(Rebias::Claim(Instance::new(Item::Fn(held), vec![carried])));
+        }
         Some(Rebias::Glue(Code::Rebias(ty.clone())))
+    }
+
+    /// What tells the scheduler whose a channel's end is, and the type the channel carries,
+    /// if `ty` is a `Sender` or a `Receiver`, or a borrow of one (what a task's closure
+    /// captures of an end its scope's owner keeps).
+    fn end_of(&self, ty: &Ty) -> Option<(crate::Helper, Ty)> {
+        use crate::Helper::{ReceiverHeld, ReceiverLent, SenderHeld, SenderLent};
+        let (lent, end) = match ty {
+            Ty::Ref(_, t) => (true, &**t),
+            t => (false, t),
+        };
+        let Ty::Adt(a, _, args) = end else {
+            return None;
+        };
+        let held = if Some(*a) == self.items.lang(Lang::Sender) {
+            if lent { SenderLent } else { SenderHeld }
+        } else if Some(*a) == self.items.lang(Lang::Receiver) {
+            if lent { ReceiverLent } else { ReceiverHeld }
+        } else {
+            return None;
+        };
+        Some((held, args.first()?.clone()))
+    }
+
+    /// Whether a value of concrete type `ty` can own a channel's end (as it can an `Rc`:
+    /// [`Mono::holds_rc`]).
+    pub fn holds_end(&self, ty: &Ty) -> bool {
+        self.holds(ty, true)
     }
 
     /// The type `ty` shares, if it is an `Rc`.
@@ -520,10 +554,17 @@ impl<'db> Mono<'db> {
         }
     }
 
-    /// Whether a value of concrete type `ty` can own an `Rc` (not through a borrow, a raw
-    /// pointer or a `dyn` value): whether rebias glue has anything to do for it.
+    /// Whether a value of concrete type `ty` can own an `Rc` or a channel's end (not through
+    /// a borrow, a raw pointer or a `dyn` value), or has a borrow of an end itself: whether
+    /// rebias glue has anything to do for it.
     pub fn holds_rc(&self, ty: &Ty) -> bool {
-        if let Some(&known) = self.holds_rc.borrow().get(ty) {
+        self.holds(ty, false)
+    }
+
+    /// Whether a value of `ty` can own a channel's end, or (unless `end_only`) an `Rc`.
+    fn holds(&self, ty: &Ty, end_only: bool) -> bool {
+        let key = (ty.clone(), end_only);
+        if let Some(&known) = self.holds_rc.borrow().get(&key) {
             return known;
         }
         // What can be reached from `ty` is found afresh, so a type that contains itself
@@ -536,9 +577,13 @@ impl<'db> Mono<'db> {
             if !seen.insert(t.clone()) {
                 continue;
             }
-            if self.rc_of(&t).is_some() {
+            if self.end_of(&t).is_some() || (!end_only && self.rc_of(&t).is_some()) {
                 found = true;
                 break;
+            }
+            // What an `Rc` shares is not looked into.
+            if self.rc_of(&t).is_some() {
+                continue;
             }
             match &t {
                 Ty::Tuple(ts) | Ty::Errors(ts) => todo.extend(ts.iter().cloned()),
@@ -560,7 +605,7 @@ impl<'db> Mono<'db> {
                 _ => {}
             }
         }
-        self.holds_rc.borrow_mut().insert(ty.clone(), found);
+        self.holds_rc.borrow_mut().insert(key, found);
         found
     }
 

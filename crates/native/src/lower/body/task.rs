@@ -652,6 +652,14 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let woken = self.rt_call(RtFn::Unpark, &[p, n]).expect("a count");
                 self.write(d, Val::Scalar(woken))
             }
+            // A channel's end the running task was moved (`task.sched.1`).
+            TaskOp::Held => {
+                let c = self.value(&args[0])?;
+                let sends = self.value(&args[1])?;
+                let lent = self.value(&args[2])?;
+                self.rt_call(RtFn::ChanHeld, &[c, sends, lent]);
+                Ok(())
+            }
             TaskOp::Elapsed => {
                 let now = self.rt_call(RtFn::Elapsed, &[]).expect("a time");
                 self.write(d, Val::Scalar(now))

@@ -11,8 +11,8 @@ use crate::frames::frames;
 use crate::hash::hash_seed;
 use crate::host::{convert, log, text, trapped};
 use crate::run::{
-    TaskSpec, call_begin, call_end, callback_trapped, channel, clone_sender, detach, drop_in,
-    drop_receiver, drop_sender, elapsed, executor_new, executor_of_task, executor_workers,
+    TaskSpec, call_begin, call_end, callback_trapped, chan_held, channel, clone_sender, detach,
+    drop_in, drop_receiver, drop_sender, elapsed, executor_new, executor_of_task, executor_workers,
     export_begin, export_trapped, gpu_collect, gpu_frame, gpu_instance, gpu_instance_end,
     gpu_release, gpu_show, gpu_start, gpu_trap_tile, install_runtime, join, join_now, os_arg_copy,
     os_arg_count, os_arg_len, os_channel, os_close, os_connect, os_file_at, os_file_close,
@@ -20,7 +20,7 @@ use crate::run::{
     os_file_write, os_listen, os_random, os_send, os_take, os_task_tree_copy, os_task_tree_len,
     os_unsent, os_wall_clock, os_web_crypto, os_write_stderr, parallel, park, recv, recv_now,
     safe_point, scope_open, scope_run, select, send, send_now, spawn, stop, stop_requested,
-    task_id, timer, unpark, yield_now,
+    task_id, task_starting, timer, unpark, yield_now,
 };
 use crate::unwind::{register_table, throw};
 use crate::{
@@ -236,6 +236,8 @@ runtime_fns! {
     Timer = timer(i64) -> u64;
     Elapsed = elapsed() -> i64;
     CloneSender = clone_sender(u64);
+    ChanHeld = chan_held(u64, u8, u8);
+    TaskStarting = task_starting(u8);
     DropSender = drop_sender(u64);
     DropReceiver = drop_receiver(u64, Option<DropFn>) -> u8;
     Send = send(u64, *const u8, u64, Option<DropFn>, u32, u8) -> u8;
@@ -322,6 +324,7 @@ impl RtFn {
                 | RtFn::Memmove
                 | RtFn::HashSeed
                 | RtFn::TaskId
+                | RtFn::TaskStarting
         )
     }
 }

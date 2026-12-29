@@ -182,6 +182,7 @@ ops! {
         Elapsed = "__elapsed",
         Send = "send" in "Sender",
         Clone = "clone" in "Sender",
+        Held = "__chan_held",
         Recv = "recv" in "Receiver",
     }
 }

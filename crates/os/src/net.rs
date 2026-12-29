@@ -30,8 +30,9 @@
 //!   for all their reads and writes, where readiness costs one each, and the runtime decides
 //!   how long a write may wait for that call. Where the kernel has receives that stay asked
 //!   for (6.0), a connection's is asked for once and brings each lot in a buffer of the
-//!   ring's, so a connection that waits holds none of its own; near its bound of bytes held
-//!   it asks for one lot at a time. A worker wakes another's ring from its own. The workers'
+//!   ring's, so a connection that waits holds none of its own. It ends at the connection's
+//!   bound of bytes held where the kernel counts them (6.17); elsewhere, near the bound, a
+//!   connection asks for one lot at a time. A worker wakes another's ring from its own. The workers'
 //!   reactors wait so, where they can;
 //!   `MODDIL_NET_IO=epoll` in the environment makes them wait for readiness.
 
@@ -98,7 +99,15 @@ mod ring {
             match *self {}
         }
 
-        pub(super) fn receive_on(&self, _: i32, _: u64) {
+        pub(super) fn receive_on(&self, _: i32, _: u64, _: u32) {
+            match *self {}
+        }
+
+        pub(super) fn limits(&self) -> bool {
+            match *self {}
+        }
+
+        pub(super) fn refuse_limit(&self) {
             match *self {}
         }
 
@@ -248,6 +257,9 @@ struct Conn {
     chunk: Lent,
     receiving: bool,
     staying: bool,
+    /// How many bytes the receive that stays asked for ends after, where the kernel counts
+    /// them: what its bound left room for. 0 where it does not.
+    limit: usize,
     /// Whether the receive that stays asked for was cancelled, and its last completion has
     /// not come.
     stopping: bool,
@@ -277,6 +289,7 @@ impl Conn {
             chunk: Lent::new(),
             receiving: false,
             staying: false,
+            limit: 0,
             stopping: false,
             sending: Lent::new(),
             sent: 0,
@@ -384,14 +397,21 @@ impl Conn {
         if self.held {
             return;
         }
-        self.staying = ring.stays() && self.far_from_bound();
+        // Where the kernel ends it at the bound itself, it stays asked for up to there.
+        self.limit = if ring.limits() {
+            READ_BOUND - self.buf.len()
+        } else {
+            0
+        };
+        self.staying = self.limit > 0 || (ring.stays() && self.far_from_bound());
         self.stopping = false;
         if self.staying {
             // No buffer of its own while the ring's serve.
             if self.chunk.len() > 0 {
                 *self.chunk.bytes() = Vec::new();
             }
-            ring.receive_on(fd(&self.stream), data(id, RECV));
+            let limit = u32::try_from(self.limit).unwrap_or(0);
+            ring.receive_on(fd(&self.stream), data(id, RECV), limit);
         } else {
             if self.chunk.len() == 0 {
                 self.chunk.bytes().resize(CHUNK, 0);
@@ -1375,8 +1395,12 @@ impl Net {
             if !staying {
                 c.chunk.back();
             } else if !on && ring::refused(res) {
-                // A kernel with no such receive: asked for below as one that does not stay.
-                here.refuse();
+                // A kernel with no such receive: asked for below as one it has.
+                if c.limit > 0 {
+                    here.refuse_limit();
+                } else {
+                    here.refuse();
+                }
             }
             c.receiving = on;
             // What comes for a connection the program has closed is dropped.
@@ -1390,14 +1414,16 @@ impl Net {
                     }
                 });
                 // Near its bound of bytes held: it is ended, and one lot at a time asked for.
-                if on && !c.stopping && !c.far_from_bound() {
+                if on && c.limit == 0 && !c.stopping && !c.far_from_bound() {
                     c.stopping = true;
                     here.cancel(data(id, RECV));
                 }
             }
             if wanted && !ring::again(res) && !(staying && ring::refused(res)) {
                 if staying {
-                    c.ended = n == 0;
+                    // Nothing brought and no more to come is the end, unless it is the
+                    // kernel's word that the bytes it was to end after have come.
+                    c.ended = n == 0 && !(c.limit > 0 && c.buf.len() >= READ_BOUND);
                 } else if n > 0 {
                     let chunk = c.chunk.bytes().as_slice();
                     let all = n == chunk.len();
@@ -1808,15 +1834,17 @@ pub(crate) mod tests {
         }
         writer.join().unwrap();
         assert!(got == all, "the bytes, in order");
-        // Left untaken to its bound, it asks for one lot at a time from near it, and for
-        // none at it.
+        // Left untaken to its bound, it asks for none at it: the kernel ends the receive
+        // there where it counts the bytes, and elsewhere one lot at a time is asked for from
+        // near it.
         let more = vec![7u8; 1 << 16];
         peer.set_nonblocking(true).unwrap();
         let (mut held, mut quiet) = (0, 0);
         while quiet < 10 {
             let _ = peer.write(&more);
-            let came: usize = net
-                .turn(1, Some(Duration::from_millis(10)), |e| e)
+            let events = net.turn(1, Some(Duration::from_millis(10)), |e| e);
+            assert!(!events.contains(&Event::Ended(conn)), "it has not ended");
+            let came: usize = events
                 .iter()
                 .map(|e| match e {
                     Event::Data(_, n) => *n,
@@ -1828,8 +1856,17 @@ pub(crate) mod tests {
             assert!(held <= READ_BOUND + CHUNK, "{held} bytes are held");
         }
         assert!(held >= READ_BOUND, "{held} bytes are held");
-        let (receiving, staying, _) = state(&net);
-        assert!(!receiving && !staying);
+        let limited = net.reactor(1).ring().is_some_and(Ring::limits);
+        assert!(!limited || held == READ_BOUND, "{held} bytes are held");
+        assert!(!state(&net).0, "none is asked for");
+        // Taken, more comes: it is asked for again.
+        let mut taken = 0;
+        while taken < held {
+            taken += net.take(conn, &mut out);
+        }
+        let data = |e: &[Event]| e.iter().any(|e| matches!(e, Event::Data(..)));
+        let events = events(&net, 1, data);
+        assert!(data(&events) && !events.contains(&Event::Ended(conn)));
     }
 
     /// A wake from another worker's reactor ends a wait, under way or the next, as a wake

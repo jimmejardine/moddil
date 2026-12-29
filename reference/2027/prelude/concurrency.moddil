@@ -220,6 +220,32 @@ struct Receiver<T> {
 #[intrinsic]
 fn channel<T>(capacity: int) -> (Sender<T>, Receiver<T>);
 
+// Tells the scheduler the running task holds an end of channel `id`, a sender (`sends`) or the
+// receiver, or is `lent` it: what a deadlock's report follows from a task waiting on the channel
+// to the tasks at its other end (`task.sched.1`).
+#[intrinsic]
+fn __chan_held(id: int, sends: bool, lent: bool);
+
+// What a task runs on a channel's end it is moved, with the `Rc`s whose bias it takes
+// (`rc.task.2`): in its captures as it starts, a value it receives, the result of a task it
+// joins.
+fn __sender_held<T>(s: &Sender<T>) {
+    __chan_held(s.id, true, false)
+}
+
+fn __receiver_held<T>(r: &Receiver<T>) {
+    __chan_held(r.id, false, false)
+}
+
+// And on a borrow of one among its captures: an end its scope's owner keeps.
+fn __sender_lent<T>(s: & &Sender<T>) {
+    __chan_held((*s).id, true, true)
+}
+
+fn __receiver_lent<T>(r: & &Receiver<T>) {
+    __chan_held((*r).id, false, true)
+}
+
 impl<T> Sender<T> {
     // Puts `value` in the channel, waiting while it is full.
     #[intrinsic]

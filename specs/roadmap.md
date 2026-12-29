@@ -99,33 +99,12 @@ the machines the work was done on:
 
 The parallel runtime is P38's stages, with P41's benchmarks as each lands (`runtime.md`).
 
-**P38. The parallel runtime, what is left** (`crates/rt`, `crates/os`, `crates/sched`; L).
-Each a commit, with `ci.py bench` and `ci.py scaling` no worse on the machine at hand. (The
-running task's number stays a call, `moddil_rt_task_id`: read from the task's stack it would
-be a mask and a load, but C calls Moddil on stacks of its own, and 55-70 ns an `Rc`'s share
-and drop is what it is to cost.)
-3. **One connection's round trips.** Two tasks answering each other on two connections
-   each run on a worker that sleeps in its own reactor between messages, so each message
-   wakes a thread through the OS: 10.6k round trips a second under `parallel` against 16.5k
-   under `sim` in WSL (5.6k against 6.7k on Windows), and only many connections gain. A
-   worker looking at its reactor for up to 200 µs before it sleeps gained nothing. To try:
-   one thread waiting for every idle worker's reactor.
-4. **More of `io_uring`** (Linux). Receives stay asked for, in buffers the kernel picks, and
-   a ring wakes a ring. Not used:
-   - accepts that stay asked for: the listeners are the run's reactor's, which waits for
-     readiness on a thread of its own, so an accept costs no worker a call; on a worker's
-     ring they would wait for that worker's next look;
-   - sends without a copy, past a size: to be measured on a machine with a network card
-     (through the loopback the kernel copies all the same, so nothing shows here);
-   - a receive's `total_len` (6.17), which would let one that stays asked for stop at the
-     connection's bound itself, in place of one lot at a time near it.
-5. **A deadlock's ring through a channel's unused end.** A deadlock's trap reports the ring
-   of tasks waiting for each other, through a channel too where the task at its other end
-   has used that end (`Scheduler::used`). Two tasks that each receive first and send after
-   are a ring it does not find: which task holds an end nothing records, since an end moves
-   with the value that holds it (a closure's captures, a message). It needs code a type,
-   like its drop's, that names the ends in a value, run where a task starts and where it
-   receives.
+**P38. A deadlock's ring, what is left** (`crates/mir`, `crates/interp`, `crates/sched`; M). A
+deadlock's report follows a channel to the tasks that hold its other end, were lent it or
+have used it. Not known to hold an end: a task moved one in a `dyn` value (a boxed closure's
+captures) or one an `Rc` shares, until it uses it; and a task that sent a sender in a message
+is still taken to hold it. The first needs the walk of a value a task is moved to go through
+a `dyn` value's vtable; the second the same walk run on a message as it is sent.
 
 WASM stays single-threaded; Web Workers come later.
 
@@ -142,6 +121,8 @@ WASM stays single-threaded; Web Workers come later.
 - An executor made for a NUMA node is placed on its cores (`crates/rt/src/numa.rs`), tested on
   one node only. Still: what its tasks allocate coming from that node's memory (node-local
   allocator arenas).
+- Sends without a copy (`io_uring`'s `SEND_ZC`), past a size: to be measured on a machine
+  with a network card, since through the loopback the kernel copies all the same.
 
 **P141. Spans** (`reference/2027/prelude`, `crates/rt`, a handler mod in `mods/`; L;
 [`observability.md`: Spans and context propagation](observability.md#spans-and-context-propagation)).

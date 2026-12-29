@@ -1315,7 +1315,41 @@ pub extern "C" fn stop_requested(site: u32, tracked: u8) -> u8 {
 /// `channel`: a channel holding up to `capacity` values.
 #[unsafe(export_name = "moddil_rt_channel")]
 pub extern "C" fn channel(capacity: u64) -> u64 {
-    with(|s| s.sched.channel(capacity as usize) as u64)
+    let me = me();
+    with(|s| {
+        let c = s.sched.channel(capacity as usize);
+        // Both ends are their maker's, until it moves them.
+        s.sched.holds(c, me, true, None);
+        s.sched.holds(c, me, false, None);
+        c as u64
+    })
+}
+
+thread_local! {
+    /// Whether this thread's task is being moved its captures, as it starts: a channel's end
+    /// among them was its spawner's ([`task_starting`]).
+    static STARTING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// A task's code is about to look through its captures for what it was moved (`on`), or has:
+/// between the two it runs nothing else, on this thread.
+#[unsafe(export_name = "moddil_rt_task_starting")]
+pub extern "C" fn task_starting(on: u8) {
+    STARTING.with(|s| s.set(on != 0));
+}
+
+/// The running task was moved a value that owns an end of channel `c`, a sender (`sends`) or
+/// its receiver: its captures as it starts, a value it received, the result of a task it
+/// joined. Or it is `lent` the end, a borrow among its captures. What a deadlock's report
+/// follows ([`moddil_sched::Scheduler::holds`]).
+#[unsafe(export_name = "moddil_rt_chan_held")]
+pub extern "C" fn chan_held(c: u64, sends: u8, lent: u8) {
+    let me = me();
+    let starting = STARTING.with(Cell::get) && lent == 0;
+    with(|s| {
+        let from = if starting { s.sched.spawner(me) } else { None };
+        s.sched.holds(c as usize, me, sends != 0, from);
+    });
 }
 
 /// `__timer`: a timer's channel, whose one value arrives `nanos` from now (`task.timer.1`).
@@ -1958,13 +1992,21 @@ pub extern "C" fn os_close(id: u64) {
 /// `Sender::clone`.
 #[unsafe(export_name = "moddil_rt_clone_sender")]
 pub extern "C" fn clone_sender(c: u64) {
-    with(|s| s.sched.clone_sender(c as usize));
+    let me = me();
+    with(|s| {
+        s.sched.clone_sender(c as usize);
+        s.sched.holds(c as usize, me, true, None);
+    });
 }
 
 /// A `Sender` dropped.
 #[unsafe(export_name = "moddil_rt_drop_sender")]
 pub extern "C" fn drop_sender(c: u64) {
-    with(|s| s.sched.drop_sender(c as usize));
+    let me = me();
+    with(|s| {
+        s.sched.lets_go(c as usize, me);
+        s.sched.drop_sender(c as usize);
+    });
 }
 
 /// The receiver of channel `c` is gone: what it holds is dropped with `drop`. 0, or the status

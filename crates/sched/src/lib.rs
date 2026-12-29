@@ -292,6 +292,8 @@ struct TaskState<V, D> {
     waiting: Option<Wait>,
     /// The executor it runs on (`task.executor.1`): 0, the default one, unless placed.
     executor: i64,
+    /// The task that spawned it, if one did.
+    by: Option<usize>,
     /// When it began to wait, on the run's clock.
     since: i64,
     /// Its place among the tasks waiting, while it waits: later waits have greater ones.
@@ -353,6 +355,11 @@ struct Channel<V> {
     sent_by: Vec<usize>,
     /// The task that last received from it, or waited to.
     received_by: Option<usize>,
+    /// The tasks known to hold a sender of it, each with how many, the latest last: up to
+    /// [`USERS`].
+    senders_at: Vec<(usize, u32)>,
+    /// The task known to hold its receiver.
+    receiver_at: Option<usize>,
 }
 
 /// How many of the tasks that have sent on a channel it keeps.
@@ -602,6 +609,12 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
             _ => on,
         };
         self.tasks[t].executor = if on < 0 { self.tasks[by].executor } else { on };
+        self.tasks[t].by = Some(by);
+    }
+
+    /// The task that spawned task `t`.
+    pub fn spawner(&self, t: usize) -> Option<usize> {
+        self.tasks[t].by
     }
 
     /// What executor `e` is, if it is one made (not the default one, 0).
@@ -896,13 +909,53 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
             received: 0,
             sent_by: Vec::new(),
             received_by: None,
+            senders_at: Vec::new(),
+            receiver_at: None,
         });
         self.channels.len() - 1
     }
 
+    /// Task `t` holds an end of channel `c`, a sender (`sends`) or its receiver: it made the
+    /// channel, cloned the sender, or was moved a value that owns the end (its captures as
+    /// it started, a message it received, the result of a task it joined), in which case
+    /// task `from`, if known, holds it no more. What a deadlock's report follows, with
+    /// [`Scheduler::used`], from a task waiting on the channel to those at its other end. An
+    /// end a task borrows, or one in a `dyn` value or shared by an `Rc`, is not known to be
+    /// its.
+    pub fn holds(&mut self, c: usize, t: usize, sends: bool, from: Option<usize>) {
+        if !sends {
+            self.channels[c].receiver_at = Some(t);
+            return;
+        }
+        if let Some(from) = from {
+            self.lets_go(c, from);
+        }
+        let at = &mut self.channels[c].senders_at;
+        let n = at
+            .iter()
+            .position(|&(s, _)| s == t)
+            .map_or(0, |i| at.remove(i).1);
+        if at.len() == USERS {
+            at.remove(0);
+        }
+        at.push((t, n + 1));
+    }
+
+    /// Task `t` holds one sender of channel `c` fewer, if it was known to hold one: it
+    /// dropped it, or it was moved to another task.
+    pub fn lets_go(&mut self, c: usize, t: usize) {
+        let at = &mut self.channels[c].senders_at;
+        if let Some(i) = at.iter().position(|&(s, _)| s == t) {
+            at[i].1 -= 1;
+            if at[i].1 == 0 {
+                at.remove(i);
+            }
+        }
+    }
+
     /// Task `t` sends on channel `c` (`sends`), or receives from it: what a deadlock's report
     /// follows from a task waiting on the channel to those at its other end
-    /// ([`Scheduler::wait_cycle`]). Nothing says which task holds an end it has not used.
+    /// ([`Scheduler::wait_cycle`]), with the tasks known to hold an end ([`Scheduler::holds`]).
     pub fn used(&mut self, c: usize, t: usize, sends: bool) {
         let ch = &mut self.channels[c];
         if !sends {
@@ -1150,11 +1203,11 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
 
     /// The tasks that wait for each other in a ring, if some do, each waiting for the next and
     /// the last for the first: a task joining a task, waiting for its scope's tasks, parked
-    /// at a sync cell another holds, or waiting on a channel whose other end another has used
-    /// (the tasks that have sent on one it receives from, the task that received from one it
-    /// sends on: [`Scheduler::used`]). A task that holds a channel's end and has not used it
-    /// is not known to, so a ring through such a channel is not found; and a `select`, which
-    /// waits for any of several, is followed to none.
+    /// at a sync cell another holds, or waiting on a channel whose other end another holds
+    /// or has used (the tasks that hold a sender of one it receives from, or have sent on it;
+    /// the task that holds the receiver of one it sends on, or received from it:
+    /// [`Scheduler::holds`], [`Scheduler::used`]). A `select`, which waits for any of several,
+    /// is followed to none.
     pub fn wait_cycle(&self) -> Option<Vec<usize>> {
         let on = |t: usize| -> Vec<usize> {
             let others = |mut ts: Vec<usize>| {
@@ -1165,9 +1218,26 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
                 Some(Wait::Join(j)) => vec![*j],
                 Some(Wait::Scope(s)) => self.scopes[*s].tasks.clone(),
                 Some(Wait::Park(cell)) => self.holders.get(cell).copied().into_iter().collect(),
-                Some(Wait::Recv(c)) => others(self.channels[*c].sent_by.clone()),
+                Some(Wait::Recv(c)) => {
+                    let ch = &self.channels[*c];
+                    // Followed last first: those that have sent, then the latest to hold a
+                    // sender (a task lent one by the task that made the channel, before that
+                    // task, which waits for its scope).
+                    let mut ts: Vec<usize> = ch.senders_at.iter().map(|&(s, _)| s).collect();
+                    for s in &ch.sent_by {
+                        if !ts.contains(s) {
+                            ts.push(*s);
+                        }
+                    }
+                    others(ts)
+                }
                 Some(Wait::Send(c) | Wait::Taken(c, _)) => {
-                    others(self.channels[*c].received_by.into_iter().collect())
+                    let ch = &self.channels[*c];
+                    let mut ts: Vec<usize> = ch.receiver_at.into_iter().collect();
+                    if ch.received_by != ch.receiver_at {
+                        ts.extend(ch.received_by);
+                    }
+                    others(ts)
                 }
                 _ => Vec::new(),
             }
@@ -1399,6 +1469,7 @@ impl<V, D> TaskState<V, D> {
             unwinding: false,
             waiting: None,
             executor: 0,
+            by: None,
             since: 0,
             seq: 0,
             drop,
@@ -1601,6 +1672,43 @@ mod tests {
         s.used(c, a, true);
         s.block(a, Wait::Recv(c));
         assert_eq!(s.wait_cycle(), None);
+    }
+
+    #[test]
+    fn tasks_waiting_on_channels_whose_other_end_the_other_holds_are_a_ring() {
+        // Each receives first from a channel whose sender the other was moved as it started
+        // and has not used.
+        let (mut s, a, b) = two_tasks();
+        let (to_a, to_b) = (s.channel(0), s.channel(0));
+        for c in [to_a, to_b] {
+            s.holds(c, 0, true, None);
+            s.holds(c, 0, false, None);
+        }
+        s.holds(to_a, a, false, Some(0));
+        s.holds(to_b, a, true, Some(0));
+        s.holds(to_b, b, false, Some(0));
+        s.holds(to_a, b, true, Some(0));
+        s.block(a, Wait::Recv(to_a));
+        s.block(b, Wait::Recv(to_b));
+        assert_eq!(s.wait_cycle(), Some(vec![a, b]));
+        // The task that made them holds no sender any more: nothing waits for it.
+        let (mut s, a, b) = two_tasks();
+        let c = s.channel(0);
+        s.holds(c, a, true, None);
+        s.holds(c, a, false, None);
+        s.holds(c, a, true, None);
+        s.holds(c, b, true, Some(a));
+        s.lets_go(c, a);
+        s.block(b, Wait::Recv(c));
+        s.block(a, Wait::Join(b));
+        // `b` waits on a channel whose only known sender is itself, and `a` for `b`.
+        assert_eq!(s.wait_cycle(), None);
+        // One it still holds a clone of is waited for.
+        s.holds(c, a, true, None);
+        assert_eq!(s.wait_cycle(), Some(vec![a, b]));
+        // A sender let go by a task not known to hold one changes nothing.
+        s.lets_go(c, 0);
+        assert_eq!(s.wait_cycle(), Some(vec![a, b]));
     }
 
     #[test]

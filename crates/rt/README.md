@@ -27,7 +27,13 @@ the host takes it once a run ends.
   kernel in one call when it next looks at its reactor, and a thread with no reactor hands
   over what it wrote at once (`MODDIL_NET_IO=epoll` in the environment: no `io_uring`). A
   connection's receive stays asked for where the kernel has that (6.0), in buffers the ring
-  lends (64 of 4 KiB a ring), and a worker wakes another's ring from its own (5.18). The
+  lends (64 of 4 KiB a ring), ending at the connection's bound of bytes held where the kernel
+  counts them (6.17), and a worker wakes another's ring from its own (5.18). Accepts are not
+  asked for so: the listeners are the run's reactor's, which waits on a thread of its own,
+  so an accept costs no worker a call. One connection's round trips to a peer in another
+  process cost the same under either runtime (5k a second in WSL, each a thread woken by
+  the kernel); with both ends in one process the deterministic runtime, which never sleeps
+  between the two, makes 16.5k against 11.6k. The
   run's reactor waits for readiness, so the deterministic runtime makes a call for each read
   and each write: a ring there that was handed each write at once was slower (12k to 14k round
   trips a second against 13k to 18k in WSL), and one handed them when the scheduler next waits

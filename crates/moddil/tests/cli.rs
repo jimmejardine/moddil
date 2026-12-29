@@ -373,6 +373,101 @@ fn a_deadlock_names_a_ring_through_channels_everywhere() {
     }
 }
 
+/// Two tasks that each receive first, from a channel whose sender the other holds and has
+/// not used: the ends borrowed from the task that made them, moved to each task in a struct,
+/// and one of them received in a message.
+const UNUSED_ENDS: [(&str, &str); 3] = [
+    (
+        "ring-borrowed.moddil",
+        "fn main() {
+    let (to_a, at_a) = channel::<int>(0);
+    let (to_b, at_b) = channel::<int>(0);
+    scope(|s| {
+        s.spawn(|| {
+            at_a.recv();
+            to_b.send(2) ?! \"open\";
+        });
+        s.spawn(|| {
+            at_b.recv();
+            to_a.send(2) ?! \"open\";
+        });
+    });
+}
+",
+    ),
+    (
+        "ring-moved.moddil",
+        "struct Ends {
+    from: Receiver<int>,
+    to: Sender<int>,
+}
+
+fn serve(ends: Ends) {
+    ends.from.recv();
+    ends.to.send(2) ?! \"open\";
+}
+
+fn main() {
+    let (to_a, at_a) = channel::<int>(0);
+    let (to_b, at_b) = channel::<int>(0);
+    let a = Ends { from: at_a, to: to_b };
+    let b = Ends { from: at_b, to: to_a };
+    scope(|s| {
+        s.spawn(|| serve(a));
+        s.spawn(|| serve(b));
+    });
+}
+",
+    ),
+    (
+        "ring-sent.moddil",
+        "fn main() {
+    let (to_a, at_a) = channel::<int>(0);
+    let (to_b, at_b) = channel::<int>(0);
+    let (ends, got) = channel::<Sender<int>>(1);
+    ends.send(to_a) ?! \"open\";
+    scope(|s| {
+        s.spawn(|| {
+            at_a.recv();
+            to_b.send(1) ?! \"open\";
+        });
+        s.spawn(|| {
+            let to_a = got.recv() ?! \"sent\";
+            at_b.recv();
+            to_a.send(1) ?! \"open\";
+        });
+    });
+}
+",
+    ),
+];
+
+/// A deadlock's report names the ring of tasks waiting on channels whose other end each
+/// other holds and has not used, on every runner.
+#[test]
+fn a_deadlock_names_a_ring_through_unused_ends_everywhere() {
+    for (name, source) in UNUSED_ENDS {
+        let path = file(name, source);
+        for how in [
+            &["run"][..],
+            &["run", "--interp"],
+            &["run", "--wasm"],
+            &["run", "--runtime", "parallel"],
+        ] {
+            let out = moddil(how, &path);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            if stderr.contains("no Node") {
+                eprintln!("skipped {how:?}: {stderr}");
+                continue;
+            }
+            assert_eq!(out.status.code(), Some(70), "{name} {how:?}: {stderr}");
+            let want = "tasks waiting for each other: task 2, which waits for task 3, which \
+                        waits for task 2";
+            assert!(stderr.contains(want), "{name} {how:?}: {stderr}");
+        }
+    }
+}
+
 #[test]
 fn a_built_program_says_what_each_task_of_a_deadlock_waits_for() {
     if let Some(out) = built("deadlocked", DEADLOCK) {
