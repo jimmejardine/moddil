@@ -501,6 +501,18 @@ proven checks kept. Left:
 - the pass's time, not profiled (about 2.7 ms of "sorting ints"' 19), and the inliner's
   (0.6 ms); "matching enums and options" was about 2% slower with inlining in a run side by
   side, the cause not found;
+- a check that cannot pass (E1104), further: a refinement's check, an invariant of several
+  clauses or with `&&`, and a trait's `requires` (each behind a call); a method's own
+  `requires` where its trait has one too; an `ensures` certain to fail; a const item as an
+  index or a divisor; `-x` and `%` of the least `int`; a default argument; a `Vec`'s index (its
+  body is not put in place in the shared body); the number types other than `int`; a literal
+  and then a field written that breaks its invariant; a `defer`'s body whose scope can unwind;
+  a clause after one that may trap as it is evaluated;
+- E1104 is silent in a `test`'s body (no mark says a test expects its trap: an attribute
+  would let the others be checked), in a closure's, and in every arm under `if const`, the
+  one taken too; its message names the clause but has no second label at it;
+- `moddil check` is 4 to 7% slower with E1104 (a `Mono` a function, and each callee's HIR
+  lowered to see whether it has a `requires`: a flag in the item tree would do), not profiled;
 - `CLAUDE.md`'s steps before a commit do not name `verify`.
 
 **P131. Tests that cannot have changed are not run** (`crates/moddil`, `crates/sema`; L; after
