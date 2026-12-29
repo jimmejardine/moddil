@@ -9,6 +9,7 @@ use naga::{AtomicFunction, Expression, Handle, Literal, Statement as S, Type, Un
 
 use super::FnLowering;
 use crate::structure::Exit;
+use crate::types::ERROR_TYPE;
 
 impl FnLowering<'_, '_, '_> {
     /// A check: if `cond` is not `expected`, a trap of kind `class` at `range`.
@@ -73,11 +74,31 @@ impl FnLowering<'_, '_, '_> {
     /// A block that ends in `fail(error)` (`err.fail.1`): the error is left where the caller
     /// reads it, and the function returns, having failed.
     pub(super) fn fail(&mut self, error: &Operand) -> Result<Exit, String> {
-        if let Some(value) = self.operand(error)? {
-            let ty = self.error_ty(&self.operand_ty(error))?;
-            let g = self.l.error(ty);
+        let ty = self.l.types.plain(&self.operand_ty(error));
+        let value = self.operand(error)?;
+        // Which type the error is of, for a caller that catches several: an error set says,
+        // and has a value of each of its types.
+        let which = match (&ty, value) {
+            (Ty::Errors(members), Some(set)) => {
+                for (k, m) in members.iter().enumerate() {
+                    if let Some(index) = self.l.types.error_member(&ty, k)? {
+                        let value = self.w.member(set, index);
+                        self.pass_error(m, value)?;
+                    }
+                }
+                Some(self.w.member(set, ERROR_TYPE))
+            }
+            (_, value) => {
+                if let Some(value) = value {
+                    self.pass_error(&ty, value)?;
+                }
+                ty.adt().map(|adt| self.w.lit(Literal::U32(adt)))
+            }
+        };
+        if let Some(which) = which {
+            let g = self.l.error_type();
             let to = self.w.global(g);
-            self.w.store(to, value);
+            self.w.store(to, which);
         }
         let g = self.l.failed();
         let failed = self.w.global(g);
@@ -86,23 +107,50 @@ impl FnLowering<'_, '_, '_> {
         Ok(Exit::Abort(self.var_value(0)))
     }
 
+    /// Leaves `value`, an error of type `ty`, where a caller reads one of its type.
+    fn pass_error(&mut self, ty: &Ty, value: Handle<Expression>) -> Result<(), String> {
+        let ty = self.error_ty(ty)?;
+        let g = self.l.error(ty);
+        let to = self.w.global(g);
+        self.w.store(to, value);
+        Ok(())
+    }
+
     /// After a call that can fail: whether it did. If so its error is in `error`, the place the
-    /// call's error edge reads it from, and no function has failed any more.
+    /// call's error edge reads it from, and no function has failed any more. A place for an
+    /// error of several types is given which it is, and what was left of each.
     pub(super) fn failed_into(&mut self, error: &Place) -> Result<Handle<Expression>, String> {
         let g = self.l.failed();
         let failed = self.w.global_value(g);
         let to = self.place(error)?;
-        let from = match &to {
-            Some((_, ty)) => Some(self.error_ty(ty)?),
-            None => None,
-        };
         let outer = self.w.take();
         let flag = self.w.global(g);
         let no = self.w.lit(Literal::Bool(false));
         self.w.store(flag, no);
-        if let (Some((to, _)), Some(from)) = (to, from) {
-            let g = self.l.error(from);
-            let value = self.w.global_value(g);
+        if let Some((to, ty)) = to {
+            let value = match self.l.types.plain(&ty) {
+                Ty::Errors(members) => {
+                    let set = (self.l.types.ty(&ty)?).ok_or("an error set with no value")?;
+                    let which = self.l.error_type();
+                    let mut parts = vec![self.w.global_value(which)];
+                    for m in members.iter() {
+                        if self.l.types.ty(m)?.is_some() {
+                            let from = self.error_ty(m)?;
+                            let g = self.l.error(from);
+                            parts.push(self.w.global_value(g));
+                        }
+                    }
+                    self.w.emit(Expression::Compose {
+                        ty: set,
+                        components: parts,
+                    })
+                }
+                _ => {
+                    let from = self.error_ty(&ty)?;
+                    let g = self.l.error(from);
+                    self.w.global_value(g)
+                }
+            };
             self.w.store(to, value);
         }
         let then = self.w.resume(outer);

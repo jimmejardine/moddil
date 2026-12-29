@@ -6,6 +6,7 @@ use naga::{BinaryOperator, Expression, Handle, Literal, ScalarKind, UnaryOperato
 
 use super::caps::array_len;
 use super::{Cap, FnLowering};
+use crate::types::ERROR_TYPE;
 
 /// An rvalue's value, or `None` for one with no value.
 type Value = Result<Option<Handle<Expression>>, String>;
@@ -14,7 +15,11 @@ impl FnLowering<'_, '_, '_> {
     /// The value of `rv`, assigned to a place of type `ty`.
     pub(super) fn rvalue(&mut self, rv: &Rvalue, ty: &Ty) -> Value {
         Ok(match rv {
-            Rvalue::Use(op) => self.operand(op)?,
+            Rvalue::Use(op) => {
+                let from = self.operand_ty(op);
+                let v = self.operand(op)?;
+                self.error_as(v, &from, ty)?
+            }
             // A borrow is the value it borrows, so what is done through a `&mut` one would be
             // done to a copy. The tile is where it is, and its pixels the image's.
             Rvalue::Ref(true, place) if !self.l.types.is_tile(&self.place_ty(place)) => {
@@ -66,15 +71,19 @@ impl FnLowering<'_, '_, '_> {
                 Some(self.wide_of_i32(n)?)
             }
             Rvalue::Holds(_) => return Err("a linear value in a kernel".to_string()),
-            // An error of several types is a value of a type known only when the kernel runs,
-            // as a `dyn`'s is (`gpu.kernel.2`): one type's error is caught as it is.
-            Rvalue::ErrorIs(..) => {
-                return Err(
-                    "a `catch` of an error of several types in a kernel: which type it is \
-                     is known only when the kernel runs; a function that fails with one type \
-                     is caught as any is"
-                        .to_string(),
-                );
+            // Whether the error is of struct or enum `adt`: an error of several types says
+            // which it is, and one type's is what it is.
+            Rvalue::ErrorIs(place, adt) => {
+                let t = self.l.types.plain(&self.place_ty(place));
+                Some(match (&t, self.place(place)?) {
+                    (Ty::Errors(_), Some((p, _))) => {
+                        let which = self.w.member(p, ERROR_TYPE);
+                        let which = self.w.load(which);
+                        let wanted = self.w.lit(Literal::U32(*adt));
+                        self.w.bin(BinaryOperator::Equal, which, wanted)
+                    }
+                    _ => self.w.lit(Literal::Bool(t.adt() == Some(*adt))),
+                })
             }
             Rvalue::InBounds(i, place) => Some(self.in_bounds(i, place)?),
             Rvalue::SpanOk(a, b, place) => Some(self.span_ok(a, b, place)?),
@@ -101,6 +110,58 @@ impl FnLowering<'_, '_, '_> {
             }
             other => return Err(format!("`{other:?}` in a kernel")),
         })
+    }
+
+    /// The error `v` of type `from` as type `to`, where one of them is an error set and the
+    /// other a member of it or another set (`err.set.2`): the code's view of the errors, as the
+    /// MIR gives it. A set says which type its error is of, and has a value of each member,
+    /// those it is not being zero. Any other value is as it is.
+    pub(super) fn error_as(&mut self, v: Option<Handle<Expression>>, from: &Ty, to: &Ty) -> Value {
+        let (from, to) = (self.l.types.plain(from), self.l.types.plain(to));
+        match (&from, &to) {
+            _ if from == to => Ok(v),
+            (_, Ty::Errors(members)) => {
+                let th = (self.l.types.ty(&to)?).ok_or("an error set with no value")?;
+                let which = match (&from, v) {
+                    (Ty::Errors(_), Some(v)) => self.w.member(v, ERROR_TYPE),
+                    _ => {
+                        let adt = from
+                            .adt()
+                            .ok_or_else(|| format!("an error of type `{from}`"))?;
+                        self.w.lit(Literal::U32(adt))
+                    }
+                };
+                let mut parts = vec![which];
+                for m in members.iter() {
+                    let Some(mt) = self.l.types.ty(m)? else {
+                        continue;
+                    };
+                    let had = match (&from, v) {
+                        (Ty::Errors(have), Some(v)) => {
+                            let k = have.iter().position(|h| h == m);
+                            let index = match k {
+                                Some(k) => self.l.types.error_member(&from, k)?,
+                                None => None,
+                            };
+                            index.map(|index| self.w.member(v, index))
+                        }
+                        (_, v) => v.filter(|_| from == *m),
+                    };
+                    parts.push(had.unwrap_or_else(|| self.w.add(Expression::ZeroValue(mt))));
+                }
+                Ok(Some(self.w.emit(Expression::Compose {
+                    ty: th,
+                    components: parts,
+                })))
+            }
+            (Ty::Errors(members), _) => {
+                let k = (members.iter().position(|m| *m == to))
+                    .ok_or_else(|| format!("an error of `{from}` as a `{to}`"))?;
+                let index = self.l.types.error_member(&from, k)?;
+                Ok(index.and_then(|index| v.map(|v| self.w.member(v, index))))
+            }
+            _ => Ok(v),
+        }
     }
 
     /// The array `op` borrowed as a slice (of type `ty`): all of it.
@@ -274,8 +335,15 @@ impl FnLowering<'_, '_, '_> {
         let Some(th) = self.l.types.ty(ty)? else {
             return Ok(None);
         };
+        // The types of the fields `ops` are: an error given as a field of another view of the
+        // errors (`Err(e)`) is made that.
+        let fields = match (kind, self.l.types.variants(ty)) {
+            (AggregateKind::Adt { variant, .. }, Some(vs)) => vs.get(*variant as usize).cloned(),
+            (AggregateKind::Array | AggregateKind::Closure(_), _) => None,
+            _ => self.l.types.fields(ty),
+        };
         let mut vals = Vec::new();
-        for op in ops {
+        for (k, op) in ops.iter().enumerate() {
             // A slice kept in a value is of the CPU's memory: one of an array is its array,
             // whose length the value's type does not say.
             if let Operand::Copy(p) | Operand::Move(p) = op
@@ -284,9 +352,15 @@ impl FnLowering<'_, '_, '_> {
             {
                 return Err("a slice of an array kept in a value, in a kernel".to_string());
             }
-            if let Some(v) = self.operand(op)? {
-                vals.push(v);
-            }
+            let v = self.operand(op)?;
+            let v = match fields.as_ref().and_then(|fs| fs.get(k)) {
+                Some(field) => {
+                    let (from, to) = (self.operand_ty(op), self.concrete(field));
+                    self.error_as(v, &from, &to)?
+                }
+                None => v,
+            };
+            vals.extend(v);
         }
         let components = match (kind, self.l.types.variants(ty)) {
             (AggregateKind::Adt { variant, .. }, Some(variants)) => {

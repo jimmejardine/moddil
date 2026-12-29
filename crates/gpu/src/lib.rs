@@ -339,6 +339,8 @@ struct Failures {
     failed: Option<Handle<GlobalVariable>>,
     /// The error it failed with, by its type.
     errors: HashMap<Handle<Type>, Handle<GlobalVariable>>,
+    /// Which type that error is of: the number of its struct or enum.
+    which: Option<Handle<GlobalVariable>>,
 }
 
 impl Lowering<'_> {
@@ -350,6 +352,18 @@ impl Lowering<'_> {
         let ty = self.types.scalar(naga::Scalar::BOOL);
         let g = bindings::private(&mut self.module, "failed", ty);
         self.failures.failed = Some(g);
+        g
+    }
+
+    /// The variable that says which type the error a function failed with is of, by the number
+    /// of its struct or enum: what a caller that catches several types reads (`err.set.1`).
+    fn error_type(&mut self) -> Handle<GlobalVariable> {
+        if let Some(g) = self.failures.which {
+            return g;
+        }
+        let ty = self.types.scalar(naga::Scalar::U32);
+        let g = bindings::private(&mut self.module, "error_type", ty);
+        self.failures.which = Some(g);
         g
     }
 

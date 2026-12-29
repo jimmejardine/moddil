@@ -167,36 +167,3 @@ fn holds_a_dyn(p: &Boxed, out: &mut Tile) {  //~ E0221
 fn too_big(p: &int, out: &mut core::gpu::Tile<core::gpu::Rgba8, 32, 16>) {  //~ E0221
     out.x = *p;
 }
-
-struct Odd {
-    n: int,
-}
-
-struct Big {
-    n: int,
-}
-
-fn halved(n: int) -> int with fail(Odd | Big) {
-    if n % 2 != 0 {
-        fail(Odd { n });
-    }
-    if n > 20 {
-        fail(Big { n });
-    }
-    n / 2
-}
-
-// An error of several types is a value of a type known only when the kernel runs, as a `dyn`'s
-// is: a kernel says it does not happen, and does not catch it.
-#[kernel]
-fn says_not(p: &int, out: &mut Tile) {
-    out.x = halved(*p) ?! "even and small";
-}
-
-#[kernel]
-fn catches_a_set(p: &int, out: &mut Tile) {
-    out.x = try { halved(*p)? } catch {  //~ E0221
-        Odd(e) => e.n,
-        Big(e) => e.n,
-    };
-}

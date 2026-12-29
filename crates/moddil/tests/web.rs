@@ -554,8 +554,9 @@ fn a_kernel_calls_the_closures_it_keeps_in_values_on_webgpu() {
 /// two say the same: the trap's kind, its line and column, and its tile. An error a function
 /// fails with, which the kernel's `?!` said would not happen, is an unexpected error on both,
 /// where the `?!` is, whether the function is the program's, one that passes on another's
-/// failure, or the prelude's; and a failure that is caught gives the simulator's image. A
-/// refinement that what its base's function made breaks is broken on both, at the call.
+/// failure, or the prelude's, or fails with one of several types; and a failure that is caught
+/// gives the simulator's image, one of several types caught by its type too. A refinement that
+/// what its base's function made breaks is broken on both, at the call.
 #[test]
 fn every_kind_of_trap_in_a_kernel_is_the_simulator_s_on_webgpu() {
     let Some(chrome) = chrome() else {
@@ -585,6 +586,7 @@ fn every_kind_of_trap_in_a_kernel_is_the_simulator_s_on_webgpu() {
         ("none", "unexpected error", "143:14"),
         ("unreachable", "unreachable", "151:9"),
         ("refinement", "refinement broken", "189:13"),
+        ("several", "unexpected error", "280:17"),
     ];
     for (name, kind, at) in traps {
         let want =
@@ -593,6 +595,8 @@ fn every_kind_of_trap_in_a_kernel_is_the_simulator_s_on_webgpu() {
         assert_eq!(said(name, "GPU"), want, "{name}, on the GPU");
     }
     assert!(dom.contains("caught failures agree: 33456 33456"), "{dom}");
+    let several = "caught failures of several types: 0 pixels differ, 39023 39023";
+    assert!(dom.contains(several), "{dom}");
     assert!(dom.contains("[info] done"), "{dom}");
     if dom.contains("data-gpu=\"none\"") && cfg!(target_os = "macos") {
         eprintln!("no WebGPU adapter: the CPU simulator drew");

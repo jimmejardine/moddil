@@ -169,8 +169,11 @@ CPU, and so is a broken `requires` of a function it calls. A kernel does not fai
 (**gpu.kernel.1**), and a function it calls may, a number's `to` among them
 (**gpu.convert.1**): its error goes where the call sends it, as on
 the CPU, passed on by `?`, caught, or, at a `?!`, an unexpected error, a trap where the `?!` is.
-An error of several types ([Errors](errors.md), **err.set.1**) is not caught in a kernel (E0221):
-which type it is is known only when the kernel runs, as a `dyn`'s is (**gpu.kernel.2**). If several instances trap, it is one of them (**gpu.trap.2** says which). The image is then
+An error of several types ([Errors](errors.md), **err.set.1**) is caught by its type, as on the
+CPU, and passed on as the types a function fails with: on a GPU it says which of its types it
+is of, and has a value of each. Only what an error set is matched for and failed with again is
+a kernel's: a method called on one (its `Display`) is found by the type it has when the kernel
+runs, as a `dyn`'s is (E0221, **gpu.kernel.2**). If several instances trap, it is one of them (**gpu.trap.2** says which). The image is then
 as the instances that ran drew it.
 
 **gpu.trap.2** A trap in a kernel names the instance it was in, by its tile: the trap's note

@@ -369,7 +369,15 @@ The first GPU path (slice M2e; reference `gpu.md`), built for
     an enum.
   - a function a kernel calls fails as on the CPU: its error is left in a variable of the
     thread's own, of the error's type, with a flag the caller reads, so `?`, `catch` and `?!`
-    are what they are on the CPU, and a `?!` is one of the kernel's checks;
+    are what they are on the CPU, and a `?!` is one of the kernel's checks.
+    - An error of several types (`fail(A | B)`) is which type it is of, the number of its
+      struct or enum, and a value of each of its types, the others zero. A failure leaves
+      that number too, so a caller whose view is a set reads it and each type's variable,
+      and one whose view is a type reads that type's: a member, a smaller set and a larger
+      one are made of each other where the MIR does (`Rvalue::Use`, a field of a `Result`).
+    - *Why not as a `dyn`:* a set's types are written in the function's signature, so the
+      kernel's code names each, as it names an enum's variants. A method called on a set
+      is still refused: it is found by the type the error has when the kernel runs;
   - conversions between a kernel's numbers are the CPU's, for every pair of `int`, `i8` to
     `i32`, `u8` to `u32` and `f32`: `to`, `checked_to`, `truncate`, `wrap`, `saturate`, an
     `f32`'s `round`, and a `char`'s `code` and `from_code`.

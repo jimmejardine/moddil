@@ -1,4 +1,4 @@
-// covers: gpu.trap.1, gpu.kernel.1, refine.base.2
+// covers: gpu.trap.1, gpu.kernel.1, refine.base.2, err.set.1
 //
 // A kernel does not fail, and the functions it calls may: an error goes where the call sends
 // it, as anywhere. A test has no GPU (`gpu.test.1`), so each kernel runs on the CPU, which is
@@ -168,4 +168,137 @@ test "a refinement that what its base's function made breaks is broken at the ke
         Ok(_)  => fmt"drawn",
         Err(t) => fmt"{t}",
     }  // => "refinement broken at conformance/2027/gpu/fails.moddil:153:13, in the kernel instance of the tile at (16, 8)"
+}
+
+// A number below zero, where none was wanted.
+struct Negative;
+
+// A number past 40: far past, or by how much.
+enum Big {
+    Huge,
+    Over(int),
+}
+
+fn half_of(n: int) -> int with fail(Odd | Negative) {
+    if n < 0 {
+        fail(Negative);
+    }
+    if n % 2 != 0 {
+        fail(Odd { n });
+    }
+    n / 2
+}
+
+fn small(n: int) -> int with fail(Big) {
+    if n > 60 {
+        fail(Big::Huge);
+    }
+    if n > 40 {
+        fail(Big::Over(n - 40));
+    }
+    n
+}
+
+// A failure of one of three types, passed on from functions that fail with fewer.
+fn small_quarter(n: int) -> int with fail(Odd | Negative | Big) {
+    let s = small(n)?;
+    let h = half_of(s)?;
+    half_of(h)?
+}
+
+// The same, an odd number caught and the other failures passed on, each as its type.
+fn but_odd(n: int) -> int with fail(Negative | Big) {
+    try { small_quarter(n)? } catch {
+        Odd(e)   => e.n * 5 + 1,
+        Negative => fail(Negative),
+        Big(b)   => fail(b),
+    }
+}
+
+// The same as a `Result`, whose error is of several types.
+fn odd_or_three(n: int) -> int {
+    let r = try { small_quarter(n)? };
+    match r {
+        Ok(v)  => v,
+        Err(e) => match e {
+            Odd(o) => o.n,
+            _      => 3,
+        },
+    }
+}
+
+// What becomes of `p.x`, in every pixel: a failure of several types is caught by its type, and
+// the error is the one raised (`err.set.1`).
+#[kernel]
+fn catches_several(p: &At, out: &mut Tile) {
+    let n = p.x;
+    let v = try { but_odd(n)? } catch {
+        Negative => 7,
+        Big(b)   => match b {
+            Big::Huge    => 9,
+            Big::Over(k) => 100 + k,
+        },
+    };
+    let w = try { small_quarter(n)? } catch {
+        Odd(_) => 1,
+        other  => match other {
+            Negative => 2,
+            _        => 4,
+        },
+    };
+    grey(out, v + w * 50 + odd_or_three(n) % 2);
+}
+
+#[kernel]
+fn quarters_a_small(p: &At, out: &mut Tile) {
+    let k = if one(p, out) == 0 { 6 } else { 8 };
+    let v = 1 + small_quarter(k) ?! "a multiple of four";
+    grey(out, v);
+}
+
+// The grey of every pixel that `catches_several` draws of `n`.
+fn caught(n: int) -> int {
+    let mut image = Image::new(8, 8);
+    let p = At { x: n, y: 0 };
+    with Gpu = (Simulator {}) {
+        scope(|s| {
+            s.launch(catches_several, &p, &mut image);
+        });
+    }
+    let (r, _, _) = image.summary();
+    r / 64
+}
+
+test "a failure of several types is caught by its type, with the error raised" {
+    // 8 is a multiple of four: no failure, and 2 from each.
+    caught(8)  // => 102
+    ;
+    // 6 halves to 3, which is odd: caught as an `Odd` of 3 where it is passed on, and as one
+    // by the kernel, and the `Result`'s error holds it.
+    caught(6)  // => 67
+    ;
+    // Below zero: `Negative`, passed on and caught, and what is not an `Odd`.
+    caught(-4)  // => 108
+    ;
+    // Past 40 by 4: `Big::Over(4)`, with its number.
+    caught(44)  // => 49
+    ;
+    // Far past: `Big::Huge`.
+    caught(64)  // => 210
+}
+
+test "a failure of several types that `?!` said would not happen is an unexpected error" {
+    let mut image = Image::new(24, 16);
+    let p = At { x: 16, y: 8 };
+    let r = with Gpu = (Simulator {}) {
+        try {
+            scope(|s| {
+                s.launch(quarters_a_small, &p, &mut image);
+            }, isolate: true)?
+        }
+    };
+    match r {
+        Ok(_)  => fmt"drawn",
+        Err(t) => fmt"{t}",
+    }  // => "unexpected error at conformance/2027/gpu/fails.moddil:255:17, in the kernel instance of the tile at (16, 8)"
 }

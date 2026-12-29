@@ -2,8 +2,9 @@
 //!
 //! [`Types`] owns the module's types while it is lowered, and makes each the first time it is
 //! asked for: a scalar, a struct of its fields, an enum as a struct of its tag and every
-//! variant's fields, an array, a slice as its array, where it starts and its length, and a
-//! closure as what it captures. A field with no value (a `()`, a closure that captures
+//! variant's fields, an error of several types as which type it is and a value of each, an
+//! array, a slice as its array, where it starts and its length, and a closure as what it
+//! captures. A field with no value (a `()`, a closure that captures
 //! nothing) is no member of its struct: [`Types::member`] says which member each field is.
 
 use moddil_sema::Lang;
@@ -21,6 +22,9 @@ pub(crate) const SLICE_DATA: u32 = 0;
 pub(crate) const SLICE_START: u32 = 1;
 pub(crate) const SLICE_LEN: u32 = 2;
 
+/// The member of an error set's value that says which type its error is of.
+pub(crate) const ERROR_TYPE: u32 = 0;
+
 pub(crate) struct Types<'a> {
     items: &'a ItemTree,
     arena: UniqueArena<Type>,
@@ -29,7 +33,8 @@ pub(crate) struct Types<'a> {
     /// The type of a slice of each element type and capacity.
     slices: HashMap<(Ty, u32), Handle<Type>>,
     /// For each struct, tuple and enum made: which member of its naga struct each of its
-    /// fields is, in order (an enum's: every variant's, in order), if it has a value.
+    /// fields is, in order (an enum's: every variant's, in order), if it has a value. And for
+    /// each error set, each of its member types.
     members: HashMap<Ty, Vec<Option<u32>>>,
 }
 
@@ -235,9 +240,8 @@ impl<'a> Types<'a> {
             return Ok(*h);
         }
         let h = match &t {
-            // No value. An error of several types is passed as none: a kernel may say it does
-            // not happen (`?!`) or pass it on, and does not read which it is.
-            Ty::Unit | Ty::Never | Ty::Errors(_) => None,
+            Ty::Unit | Ty::Never => None,
+            Ty::Errors(members) => Some(self.errors_ty(&t, members)?),
             Ty::Int => Some(self.wide()?),
             Ty::Bool => Some(self.scalar(Scalar::BOOL)),
             Ty::Char => Some(self.scalar(Scalar::U32)),
@@ -289,6 +293,30 @@ impl<'a> Types<'a> {
         };
         self.made.insert(t, h);
         Ok(h)
+    }
+
+    /// An error of several types, `t`, one of `members` (`err.set.1`): which it is, the number
+    /// of its struct or enum, and a value of each member that has one.
+    fn errors_ty(&mut self, t: &Ty, members: &[Ty]) -> Result<Handle<Type>, String> {
+        let tag = self.scalar(Scalar::U32);
+        let mut parts = vec![("type".to_string(), tag)];
+        let mut which = Vec::new();
+        for (k, m) in members.iter().enumerate() {
+            let ty = self.ty(m)?;
+            which.push(ty.map(|_| parts.len() as u32));
+            parts.extend(ty.map(|ty| (format!("e{k}"), ty)));
+        }
+        self.members.insert(t.clone(), which);
+        Ok(self.structure("Errors", parts))
+    }
+
+    /// Which member of its naga struct member `k` of error set `t` is: `None` for one with no
+    /// value.
+    pub(crate) fn error_member(&mut self, t: &Ty, k: usize) -> Result<Option<u32>, String> {
+        let plain = self.plain(t);
+        self.ty(&plain)?;
+        let members = self.members.get(&plain);
+        (members.and_then(|ms| ms.get(k)).copied()).ok_or_else(|| format!("a member of `{plain}`"))
     }
 
     /// Enum `t` (ADT `a`): a struct of its tag and every variant's fields.

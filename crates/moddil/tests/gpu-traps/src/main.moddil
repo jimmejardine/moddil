@@ -190,6 +190,97 @@ fn breaks_a_refinement(p: &At, out: &mut Tile) {
     grey(out, h);
 }
 
+/// A number below zero, where none was wanted.
+struct Negative;
+
+/// A number past 40: far past, or by how much.
+enum Big {
+    Huge,
+    Over(int),
+}
+
+fn half_of(n: int) -> int with fail(Odd | Negative) {
+    if n < 0 {
+        fail(Negative);
+    }
+    if n % 2 != 0 {
+        fail(Odd { n });
+    }
+    n / 2
+}
+
+fn small(n: int) -> int with fail(Big) {
+    if n > 60 {
+        fail(Big::Huge);
+    }
+    if n > 40 {
+        fail(Big::Over(n - 40));
+    }
+    n
+}
+
+/// A quarter of a small number: a failure of one of three types, passed on from functions that
+/// fail with fewer.
+fn small_quarter(n: int) -> int with fail(Odd | Negative | Big) {
+    let s = small(n)?;
+    let h = half_of(s)?;
+    half_of(h)?
+}
+
+/// The same, an odd number caught and the other failures passed on, each as its type.
+fn but_odd(n: int) -> int with fail(Negative | Big) {
+    try { small_quarter(n)? } catch {
+        Odd(e)   => e.n * 5 + 1,
+        Negative => fail(Negative),
+        Big(b)   => fail(b),
+    }
+}
+
+/// The same as a `Result`, whose error is of several types.
+fn odd_or_three(n: int) -> int {
+    let r = try { small_quarter(n)? };
+    match r {
+        Ok(v)  => v,
+        Err(e) => match e {
+            Odd(o) => o.n,
+            _      => 3,
+        },
+    }
+}
+
+/// No check fails: failures of several types are caught, by type, and each error is the one
+/// raised (`err.set.1`).
+#[kernel]
+fn catches_several(p: &At, out: &mut Tile) {
+    let (x, y) = (out.x, out.y);
+    out.each(|px, py| {
+        let n = x + px + (y + py) * 3 - p.x + 3;
+        let v = try { but_odd(n)? } catch {
+            Negative => 7,
+            Big(b)   => match b {
+                Big::Huge    => 9,
+                Big::Over(k) => 100 + k,
+            },
+        };
+        let w = try { small_quarter(n)? } catch {
+            Odd(_) => 1,
+            other  => match other {
+                Negative => 2,
+                _        => 4,
+            },
+        };
+        Rgba8::grey((v % 200 + w * 8 + odd_or_three(n) % 2).to::<f32>() ?! "a byte" / 255.0)
+    });
+}
+
+/// A failure of one of several types, which the kernel said would not happen.
+#[kernel]
+fn unexpected_of_several(p: &At, out: &mut Tile) {
+    let k = if one(p, out) == 0 { 6 } else { 8 };
+    let v = 1 + small_quarter(k) ?! "a multiple of four";
+    grey(out, v);
+}
+
 /// What becomes of a launch of kernel `which` with `p`, on the `Gpu` installed.
 fn tried(which: int, p: &At) -> String with Gpu, spawn, suspend {
     let mut image = Image::new(24, 16);
@@ -208,7 +299,8 @@ fn tried(which: int, p: &At) -> String with Gpu, spawn, suspend {
                 9  => s.launch(unexpected_in_the_prelude, p, &mut image),
                 10 => s.launch(unexpected_none, p, &mut image),
                 11 => s.launch(reaches, p, &mut image),
-                _  => s.launch(breaks_a_refinement, p, &mut image),
+                12 => s.launch(breaks_a_refinement, p, &mut image),
+                _  => s.launch(unexpected_of_several, p, &mut image),
             }
         }, isolate: true)?;
         fmt"drawn"
@@ -219,7 +311,7 @@ fn tried(which: int, p: &At) -> String with Gpu, spawn, suspend {
 
 fn main(gpu: GpuRoot) {
     let p = At { x: 8, y: 8, big: 4611686018427387904, text: "to: az" };
-    let names = ["overflow", "division", "index", "assert", "requires", "ensures", "invariant", "unexpected", "passed on", "prelude", "none", "unreachable", "refinement"];
+    let names = ["overflow", "division", "index", "assert", "requires", "ensures", "invariant", "unexpected", "passed on", "prelude", "none", "unreachable", "refinement", "several"];
     let mut which = 0;
     while which < names.len() {
         let on_gpu = with Gpu = &gpu { tried(which, &p) };
@@ -242,5 +334,24 @@ fn main(gpu: GpuRoot) {
     let same = a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && on_gpu.pixel(5, 3) == on_cpu.pixel(5, 3) && on_gpu.pixel(22, 15) == on_cpu.pixel(22, 15);
     let word = if same { "agree" } else { "differ" };
     log.info(fmt"caught failures {word}: {a.0} {b.0}");
+    // So is a failure of several types, caught by its type.
+    let mut on_gpu = Image::new(24, 16);
+    let mut on_cpu = Image::new(24, 16);
+    with Gpu = &gpu {
+        gpu::launch(catches_several, &p, &mut on_gpu);
+    }
+    with Gpu = gpu::simulator() {
+        gpu::launch(catches_several, &p, &mut on_cpu);
+    }
+    let mut differ = 0;
+    let mut at = 0;
+    while at < 24 * 16 {
+        if on_gpu.pixel(at % 24, at / 24) != on_cpu.pixel(at % 24, at / 24) {
+            differ += 1;
+        }
+        at += 1;
+    }
+    let (a, b) = (on_gpu.summary(), on_cpu.summary());
+    log.info(fmt"caught failures of several types: {differ} pixels differ, {a.0} {b.0}");
     log.info(fmt"done");
 }

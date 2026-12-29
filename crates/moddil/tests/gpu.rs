@@ -382,6 +382,11 @@ fn a_function_a_kernel_calls_fails_to_its_caller() {
     assert!(text.contains("error0_ = "), "{text}");
     assert!(text.contains("failed = false;"), "{text}");
     assert!(sites > 0 && own > 0, "{sites} checks, {own} the program's");
+    // An error of several types says which it is of, to a caller that catches by type.
+    let text = wgsl(&root, "catches_several");
+    assert!(text.contains("var<private> error_type: u32;"), "{text}");
+    assert!(text.contains("struct Errors {"), "{text}");
+    assert!(text.contains("error_type = "), "{text}");
     // A kernel with no failure to pass has neither variable.
     let (text, ..) = wgsl_checks(&root, "overflows");
     assert!(!text.contains("failed"), "{text}");
@@ -417,7 +422,7 @@ fn a_conversion_in_a_kernel_is_checked_as_on_the_cpu() {
         "{sites} checks, {own} the program's"
     );
     // `RangeError` has no value, so no variable passes it.
-    assert!(!text.contains("var<private> error"), "{text}");
+    assert!(!text.contains("var<private> error0"), "{text}");
     assert!(text.contains("countLeadingZeros("), "{text}");
     assert!(text.contains("countTrailingZeros("), "{text}");
     // `f != f`, and `a > 3.4028235e38`.

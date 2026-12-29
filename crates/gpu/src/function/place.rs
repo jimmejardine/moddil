@@ -52,6 +52,16 @@ impl FnLowering<'_, '_, '_> {
         for (k, proj) in place.projection.iter().enumerate() {
             match proj {
                 Projection::Deref => {}
+                // A member of an error set: its value in the set's.
+                Projection::Downcast(v)
+                    if matches!(self.l.types.plain(&self.prefix_ty(place, k)), Ty::Errors(_)) =>
+                {
+                    let set = self.prefix_ty(place, k);
+                    let Some(index) = self.l.types.error_member(&set, *v as usize)? else {
+                        return Ok(None);
+                    };
+                    p = self.w.member(p, index);
+                }
                 Projection::Downcast(v) => variant = Some(*v),
                 Projection::Field(f) => {
                     let t = self.prefix_ty(place, k);
