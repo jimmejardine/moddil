@@ -6,7 +6,6 @@ use moddil_sema::{Def, Ty};
 use naga::{BinaryOperator, Expression, Handle, ScalarKind};
 
 use super::FnLowering;
-use crate::closure_item;
 
 impl FnLowering<'_, '_, '_> {
     /// The pixel type of the tile `tile`.
@@ -34,8 +33,8 @@ impl FnLowering<'_, '_, '_> {
         let Ty::Closure(c) = &ct else {
             return Err("a tile's `each` of other than a closure".to_string());
         };
-        let item = closure_item(c).ok_or("a closure in a closure, in a kernel")?;
-        let h = self.function(item, &c.args, &[])?;
+        let closure = moddil_mir::Instance::closure(c);
+        let h = self.function(closure.item, &closure.targs, &[])?;
         let pair_ty = self.l.module.functions[h]
             .arguments
             .last()

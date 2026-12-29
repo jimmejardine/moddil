@@ -53,11 +53,10 @@ impl FnLowering<'_, '_, '_> {
                 Projection::Downcast(v) => variant = Some(*v),
                 Projection::Field(f) => {
                     let t = self.prefix_ty(place, k);
-                    let index = self
-                        .l
-                        .types
-                        .member(&t, variant.take(), *f)
-                        .ok_or_else(|| format!("a field of `{}`", self.l.types.plain(&t)))?;
+                    // A field with no value: the place has none.
+                    let Some(index) = self.l.types.member(&t, variant.take(), *f)? else {
+                        return Ok(None);
+                    };
                     p = self.w.member(p, index);
                 }
                 Projection::Index(l) => {

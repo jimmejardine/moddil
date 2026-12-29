@@ -289,10 +289,13 @@ impl FnLowering<'_, '_, '_> {
         let mut vals = vals.into_iter();
         for (v, fields) in variants.iter().enumerate() {
             for f in fields {
+                // A field with no value is no member.
+                let Some(ft) = self.l.types.ty(f)? else {
+                    continue;
+                };
                 if v as u32 == variant {
                     members.push(vals.next().ok_or("a variant's field")?);
                 } else {
-                    let ft = self.l.types.ty(f)?.ok_or("a field with no value")?;
                     members.push(self.w.add(Expression::ZeroValue(ft)));
                 }
             }

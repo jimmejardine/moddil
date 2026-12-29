@@ -16,6 +16,9 @@
 //!   to `u32` a `u32`; structs and tuples are structs, an enum a struct of its tag and every
 //!   variant's fields; an array an array; a borrow is the value it borrows (kernel code only reads
 //!   through shared borrows), and the tile (`&mut Tile`) is its position.
+//! - **Closures** (`gpu.closure.1`): a closure is what it captured, a tuple, and a call of one is
+//!   a call of its body, which its type names, whatever value keeps it. A field with no value (a
+//!   closure that captured nothing, a `()`) is no member of its struct.
 //! - **Slices:** every array in a kernel is the kernel's own or part of its parameters, so a
 //!   slice is the array it is part of (its capacity: found from where the slice is made, and a
 //!   function taking slices is lowered for each capacity it is given), where in it the slice
@@ -60,9 +63,7 @@ mod write;
 use std::collections::{HashMap, HashSet};
 
 use moddil_mir::{Body, Mono, Terminator, TrapClass};
-use moddil_sema::{
-    Callee, ClosureTy, Code, Db, Diagnostic, Item, ItemTree, Owner, Program, Src, Ty,
-};
+use moddil_sema::{Callee, Code, Db, Diagnostic, Item, ItemTree, Owner, Program, Src, Ty};
 use moddil_syntax::TextRange;
 use naga::valid::{Capabilities, ModuleInfo, ValidationFlags, Validator};
 use naga::{Function, Handle, Module, Span};
@@ -103,7 +104,7 @@ pub fn kernel_of(db: &dyn Db, program: Program, k: &Ty) -> Option<u32> {
     let Ty::Closure(c) = k else {
         return None;
     };
-    let body = body_of(db, program, closure_item(c)?).ok()?;
+    let body = body_of(db, program, Item::closure(c.owner, c.expr)).ok()?;
     body.blocks.iter().find_map(|b| match &b.terminator {
         Terminator::Call {
             callee: Callee::Fn { func, .. },
@@ -244,7 +245,7 @@ fn lower(
 ) -> Result<Lowered, (String, At)> {
     let items = moddil_sema::item_tree(db, program);
     let mut module = Module::default();
-    let mut types = Types::new(db, program, items);
+    let mut types = Types::new(items);
     let bindings = Bindings::declare(&mut module, &mut types);
     let mut l = Lowering {
         // Each function is a function of the module: a check's site is its function's.
@@ -280,16 +281,6 @@ fn body_of(db: &dyn Db, program: Program, item: Item) -> Result<&Body, String> {
     moddil_mir::mir_for(db, owner, moddil_syntax::target::Target::host())
         .as_ref()
         .ok_or_else(|| "a program with errors".to_string())
-}
-
-/// The body of closure type `c`, as an item: a closure written in a function or a test (not in
-/// another closure).
-fn closure_item(c: &ClosureTy) -> Option<Item> {
-    match c.owner {
-        Item::Fn(f) => Some(Item::Closure(f, false, c.expr)),
-        Item::Test(t) => Some(Item::Closure(t, true, c.expr)),
-        Item::Closure(..) => None,
-    }
 }
 
 /// A kernel's module being built.

@@ -88,15 +88,25 @@ impl FnLowering<'_, '_, '_> {
                     self.call_instance(instance, args, vals)?
                 }
             },
+            // A closure, whatever value it is kept in: its type says which, so the call is of
+            // its body, given what it captured (if anything) and its arguments' tuple.
+            Call::Closure(body) => self.call_instance(body, args, vals)?,
             // A kernel calls no C, and a function without a body is not there to lower.
             Call::Foreign(f) | Call::Stub(f) => {
                 let name = &self.l.items.fns[*f as usize].name;
                 return Err(format!("the built-in function `{name}` in a kernel"));
             }
+            // What is called is known only when the kernel runs: a GPU calls no function by a
+            // value.
+            Call::FnPtr(..) => {
+                return Err(
+                    "a call of a `fn` value in a kernel: which function it names is \
+                            known only when the kernel runs"
+                        .to_string(),
+                );
+            }
             // A method no impl of the type has, or one found by the value it is called on.
-            Call::FnPtr(..)
-            | Call::Dyn { .. }
-            | Call::Closure(_)
+            Call::Dyn { .. }
             | Call::AnonMethod(_)
             | Call::ErrorSet(_)
             | Call::Borrowed(_)

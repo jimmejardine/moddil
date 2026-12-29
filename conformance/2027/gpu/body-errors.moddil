@@ -1,4 +1,4 @@
-// covers: gpu.kernel.2, gpu.tile.1, gpu.memory.1
+// covers: gpu.kernel.2, gpu.tile.1, gpu.memory.1, gpu.closure.1
 
 // The tile a kernel draws: `core::gpu`'s, of 8 x 8 RGBA8 pixels.
 type Tile = core::gpu::Tile<core::gpu::Rgba8, 8, 8>;
@@ -65,6 +65,16 @@ fn bump(n: &mut int) {
 fn changes_through_a_borrow(p: &int, out: &mut Tile) {
     let mut n = *p;
     bump(&mut n);  //~ E0221
+    out.x = n;
+}
+
+// A closure that changes what it captured is borrowed with `&mut` to be called
+// (`gpu.closure.1`).
+#[kernel]
+fn counts_in_a_closure(p: &int, out: &mut Tile) {
+    let mut n = *p;
+    let mut bump = || n += 1;  //~ E0221
+    bump();
     out.x = n;
 }
 

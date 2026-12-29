@@ -1,0 +1,119 @@
+// covers: gpu.closure.1, gpu.kernel.2
+//
+// A test has no GPU (`gpu.test.1`), so each launch runs its kernel on the CPU: the same
+// closures, called as a launch on a GPU calls them.
+
+use core::gpu::{Gpu, Image, Rgba8, Simulator};
+
+type Tile = core::gpu::Tile<Rgba8, 8, 8>;
+
+struct Ramp {
+    width: int,
+    lifts: Vec<f32>,
+}
+
+fn float(i: int) -> f32 {
+    i.to::<f32>() ?! "a small number"
+}
+
+// `f` of `f` of `x`.
+fn twice<F: Fn(f32) -> f32>(f: &F, x: f32) -> f32 {
+    (*f)((*f)(x))
+}
+
+fn halve(x: f32) -> f32 {
+    x / 2.0
+}
+
+// A curve kept in a value, and how much of it.
+struct Shade<F> {
+    curve: F,
+    gain: f32,
+}
+
+impl<F: Fn(f32) -> f32> Shade<F> {
+    fn at(&self, x: f32) -> f32 {
+        (self.curve)(x) * self.gain
+    }
+}
+
+// The curve that adds `lift`: a closure a function gives.
+fn raised(lift: f32) -> impl Fn(f32) -> f32 {
+    |v| v + lift
+}
+
+// A row a curve: closures kept in locals, in a struct and in another closure, one that
+// captures, one that captures nothing, a function named as a value, one a function gives, one
+// written in a closure, and one that reads a `Vec` of the parameters.
+#[kernel]
+fn curves(p: &Ramp, out: &mut Tile) {
+    let w = float(p.width);
+    let lift = 0.125;
+    let raise = |v: f32| v + lift;
+    let square = |v: f32| v * v;
+    let shade = Shade { curve: square, gain: 0.5 };
+    let both = |v: f32| raise(square(v));
+    let more = raised(0.25);
+    let lifted = |k: int, v: f32| v * p.lifts[k % p.lifts.len()];
+    let (x, y) = (out.x, out.y);
+    out.each(|px, py| {
+        let v = float(x + px) / w;
+        let scaled = |u: f32| u * v;
+        Rgba8::grey(match (y + py) % 6 {
+            0 => twice(&raise, v),
+            1 => shade.at(v),
+            2 => both(v),
+            3 => twice(&halve, scaled(v)),
+            4 => more(v),
+            _ => lifted(x + px, v),
+        })
+    });
+}
+
+test "a kernel calls the closures it keeps in values" {
+    let p = Ramp { width: 8, lifts: [0.5, 1.0, 0.25] };
+    let mut image = Image::new(8, 8);
+    with Gpu = (Simulator {}) {
+        scope(|s| s.launch(curves, &p, &mut image));
+    }
+    // At `x` 4, `v` is 0.5: raised twice, half its square, its square raised, a quarter of
+    // its square, raised by a quarter, and times the lift at 4 (the second).
+    image.pixel(4, 0) == Rgba8::grey(0.75)  // => true
+    ;
+    image.pixel(4, 1) == Rgba8::grey(0.125)  // => true
+    ;
+    image.pixel(4, 2) == Rgba8::grey(0.375)  // => true
+    ;
+    image.pixel(4, 3) == Rgba8::grey(0.0625)  // => true
+    ;
+    image.pixel(4, 4) == Rgba8::grey(0.75)  // => true
+    ;
+    image.pixel(4, 5) == Rgba8::grey(0.5)  // => true
+    ;
+    image.pixel(4, 6) == image.pixel(4, 0)  // => true
+}
+
+// A closure's check: the lift past the end of the three there are, in the tile at (8, 8).
+#[kernel]
+fn past(p: &Ramp, out: &mut Tile) {
+    let lifted = |k: int| p.lifts[k];
+    let k = if out.x == 8 && out.y == 8 { 3 } else { 0 };
+    out.each(|_, _| Rgba8::grey(lifted(k)));
+}
+
+test "a check that fails in a closure traps where the closure makes it, naming the tile" {
+    let p = Ramp { width: 8, lifts: [0.5, 1.0, 0.25] };
+    let mut image = Image::new(16, 16);
+    let r = with Gpu = (Simulator {}) {
+        try {
+            scope(|s| {
+                s.launch(past, &p, &mut image);
+            }, isolate: true)?
+        }
+    };
+    let shown = match r {
+        Ok(_)  => fmt"drawn",
+        Err(t) => fmt"{t}",
+    };
+    shown  // => "index out of bounds at conformance/2027/gpu/closures.moddil:99:27, in the kernel instance of the tile at (8, 8)"
+}

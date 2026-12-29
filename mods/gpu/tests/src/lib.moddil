@@ -210,3 +210,69 @@ test "a kernel reads the `Vec`s of its parameters" {
     // The mark that is on.
     assert(image.pixel(9, 2) == Rgba8::grey(0.0));
 }
+
+/// `f` of `f` of `x`.
+fn twice<F: Fn(f32) -> f32>(f: &F, x: f32) -> f32 {
+    (*f)((*f)(x))
+}
+
+fn halve(x: f32) -> f32 {
+    x / 2.0
+}
+
+/// A curve kept in a value, and how much of it.
+struct Shade<F> {
+    curve: F,
+    gain: f32,
+}
+
+impl<F: Fn(f32) -> f32> Shade<F> {
+    fn at(&self, x: f32) -> f32 {
+        (self.curve)(x) * self.gain
+    }
+}
+
+/// The curve that adds `lift`: a closure a function gives.
+fn raised(lift: f32) -> impl Fn(f32) -> f32 {
+    |v| v + lift
+}
+
+#[kernel]
+fn curves(p: &Ramp, out: &mut Tile) {
+    let w = float(p.width);
+    let lift = 0.125;
+    // Closures kept in locals, in a struct and in another closure: one that captures, one that
+    // captures nothing, a function named as a value, and one a function gives.
+    let raise = |v: f32| v + lift;
+    let square = |v: f32| v * v;
+    let shade = Shade { curve: square, gain: 0.5 };
+    let both = |v: f32| raise(square(v));
+    let more = raised(0.25);
+    let x = out.x;
+    out.each(|px, py| {
+        let v = float(x + px) / w;
+        // And one written in a closure.
+        let scaled = |u: f32| u * v;
+        Rgba8::grey(match py % 5 {
+            0 => twice(&raise, v),
+            1 => shade.at(v),
+            2 => both(v),
+            3 => twice(&halve, scaled(v)),
+            _ => more(v),
+        })
+    });
+}
+
+test "a kernel keeps closures in values and calls them" {
+    let mut image = Image::new(8, 8);
+    with Gpu = gpu::simulator() {
+        gpu::launch(curves, &Ramp { width: 8 }, &mut image);
+    }
+    // At `x` 4, `v` is 0.5.
+    assert(image.pixel(4, 0) == Rgba8::grey(0.75));
+    assert(image.pixel(4, 1) == Rgba8::grey(0.125));
+    assert(image.pixel(4, 2) == Rgba8::grey(0.375));
+    assert(image.pixel(4, 3) == Rgba8::grey(0.0625));
+    assert(image.pixel(4, 4) == Rgba8::grey(0.75));
+    assert(image.pixel(4, 5) == Rgba8::grey(0.75));
+}

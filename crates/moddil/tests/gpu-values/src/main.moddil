@@ -1,0 +1,116 @@
+// Run in a browser by `tests/web.rs`: what a kernel keeps in values on the GPU. It calls the
+// closures it keeps in locals, fields and other closures (`gpu.closure.1`), as on the CPU.
+
+use gpu::{Gpu, GpuRoot, Image, Rgba8, Tile};
+
+struct Ramp {
+    width: int,
+    lifts: Vec<f32>,
+}
+
+fn float(i: int) -> f32 {
+    i.to::<f32>() ?! "a small number"
+}
+
+/// `f` of `f` of `x`.
+fn twice<F: Fn(f32) -> f32>(f: &F, x: f32) -> f32 {
+    (*f)((*f)(x))
+}
+
+fn halve(x: f32) -> f32 {
+    x / 2.0
+}
+
+/// A curve kept in a value, and how much of it.
+struct Shade<F> {
+    curve: F,
+    gain: f32,
+}
+
+impl<F: Fn(f32) -> f32> Shade<F> {
+    fn at(&self, x: f32) -> f32 {
+        (self.curve)(x) * self.gain
+    }
+}
+
+/// The curve that adds `lift`: a closure a function gives.
+fn raised(lift: f32) -> impl Fn(f32) -> f32 {
+    |v| v + lift
+}
+
+/// A row a curve: closures kept in locals, in a struct and in another closure, one that
+/// captures, one that captures nothing, a function named as a value, one a function gives,
+/// one written in a closure, and one that reads a `Vec` of the parameters.
+#[kernel]
+fn curves(p: &Ramp, out: &mut Tile) {
+    let w = float(p.width);
+    let lift = 0.125;
+    let raise = |v: f32| v + lift;
+    let square = |v: f32| v * v;
+    let shade = Shade { curve: square, gain: 0.5 };
+    let both = |v: f32| raise(square(v));
+    let more = raised(0.25);
+    let lifted = |k: int, v: f32| v * p.lifts[k % p.lifts.len()];
+    let (x, y) = (out.x, out.y);
+    out.each(|px, py| {
+        let v = float(x + px) / w;
+        let scaled = |u: f32| u * v;
+        Rgba8::grey(match (y + py) % 6 {
+            0 => twice(&raise, v),
+            1 => shade.at(v),
+            2 => both(v),
+            3 => twice(&halve, scaled(v)),
+            4 => more(v),
+            _ => lifted(x + px, v),
+        })
+    });
+}
+
+/// A closure's check: the lift past the end of the three there are, in the tile at (8, 8).
+#[kernel]
+fn past(p: &Ramp, out: &mut Tile) {
+    let lifted = |k: int| p.lifts[k];
+    let k = if out.x == 8 && out.y == 8 { 3 } else { 0 };
+    out.each(|_, _| Rgba8::grey(lifted(k)));
+}
+
+fn same(a: &Image, b: &Image) -> bool {
+    let (x, y) = (a.summary(), b.summary());
+    x.0 == y.0 && x.1 == y.1 && x.2 == y.2 && a.pixel(13, 5) == b.pixel(13, 5)
+}
+
+fn main(gpu: GpuRoot) {
+    let p = Ramp { width: 24, lifts: [0.5, 1.0, 0.25] };
+    let mut on_gpu = Image::new(24, 16);
+    let mut on_cpu = Image::new(24, 16);
+    with Gpu = &gpu {
+        gpu::launch(curves, &p, &mut on_gpu);
+    }
+    with Gpu = gpu::simulator() {
+        gpu::launch(curves, &p, &mut on_cpu);
+    }
+    let word = if same(&on_gpu, &on_cpu) { "agree" } else { "differ" };
+    let (r, _, _) = on_gpu.summary();
+    log.info(fmt"closures {word}: {r}");
+    // A check that fails in a closure traps its instance where the closure makes it.
+    with Gpu = &gpu {
+        try {
+            scope(|s| {
+                s.launch(past, &p, &mut on_gpu);
+            }, isolate: true)?;
+            log.info(fmt"not reached");
+        } catch {
+            t => log.info(fmt"trapped: {t}"),
+        }
+    }
+    with Gpu = gpu::simulator() {
+        try {
+            scope(|s| {
+                s.launch(past, &p, &mut on_cpu);
+            }, isolate: true)?;
+        } catch {
+            t => log.info(fmt"on the CPU: {t}"),
+        }
+    }
+    log.info(fmt"done");
+}

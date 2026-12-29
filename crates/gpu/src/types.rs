@@ -2,16 +2,18 @@
 //!
 //! [`Types`] owns the module's types while it is lowered, and makes each the first time it is
 //! asked for: a scalar, a struct of its fields, an enum as a struct of its tag and every
-//! variant's fields, an array, and a slice as its array, where it starts and its length.
+//! variant's fields, an array, a slice as its array, where it starts and its length, and a
+//! closure as what it captures. A field with no value (a `()`, a closure that captures
+//! nothing) is no member of its struct: [`Types::member`] says which member each field is.
 
 use moddil_sema::Lang;
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 
-use moddil_sema::{Db, Def, ItemTree, Num, Program, Ty};
+use moddil_sema::{Def, ItemTree, Num, Ty};
 use naga::{ArraySize, Handle, Scalar, StructMember, Type, TypeInner, UniqueArena};
 
-use crate::{U, body_of, closure_item};
+use crate::U;
 
 /// A slice's members: its array (or, of the CPU's memory, which buffer), where in it the slice
 /// starts, and how long it is.
@@ -20,25 +22,25 @@ pub(crate) const SLICE_START: u32 = 1;
 pub(crate) const SLICE_LEN: u32 = 2;
 
 pub(crate) struct Types<'a> {
-    db: &'a dyn Db,
-    program: Program,
     items: &'a ItemTree,
     arena: UniqueArena<Type>,
     /// Each Moddil type's naga type, or `None` for a type with no value (`()`).
     made: HashMap<Ty, Option<Handle<Type>>>,
     /// The type of a slice of each element type and capacity.
     slices: HashMap<(Ty, u32), Handle<Type>>,
+    /// For each struct, tuple and enum made: which member of its naga struct each of its
+    /// fields is, in order (an enum's: every variant's, in order), if it has a value.
+    members: HashMap<Ty, Vec<Option<u32>>>,
 }
 
 impl<'a> Types<'a> {
-    pub(crate) fn new(db: &'a dyn Db, program: Program, items: &'a ItemTree) -> Self {
+    pub(crate) fn new(items: &'a ItemTree) -> Self {
         Types {
-            db,
-            program,
             items,
             arena: UniqueArena::new(),
             made: HashMap::new(),
             slices: HashMap::new(),
+            members: HashMap::new(),
         }
     }
 
@@ -176,16 +178,33 @@ impl<'a> Types<'a> {
 
     /// Which member of the naga struct field `k` of a value of type `t` is (of its variant
     /// `variant`, if a place has said which): an enum's members are its tag, then every
-    /// variant's fields.
-    pub(crate) fn member(&self, t: &Ty, variant: Option<u32>, k: u32) -> Option<u32> {
-        let plain = self.plain(t);
-        match (variant, self.variants(&plain)) {
-            (Some(v), Some(vs)) => {
-                let before: usize = vs[..v as usize].iter().map(Vec::len).sum();
-                Some(1 + before as u32 + k)
-            }
-            _ => self.fields(&plain).map(|_| k),
+    /// variant's fields. `None` for a field with no value.
+    pub(crate) fn member(
+        &mut self,
+        t: &Ty,
+        variant: Option<u32>,
+        k: u32,
+    ) -> Result<Option<u32>, String> {
+        let plain = match self.plain(t) {
+            Ty::Closure(c) => Ty::tuple(c.captures.to_vec()),
+            plain => plain,
+        };
+        if self.ty(&plain)?.is_none() {
+            return Ok(None);
         }
+        // The tile is where it is: its `x` and `y`.
+        if self.is_tile(&plain) && k < 2 {
+            return Ok(Some(k));
+        }
+        let before = match (variant, self.variants(&plain)) {
+            (Some(v), Some(vs)) => vs[..v as usize].iter().map(Vec::len).sum(),
+            _ => 0,
+        };
+        let members = self.members.get(&plain);
+        let member = members.and_then(|ms| ms.get(before + k as usize));
+        member
+            .copied()
+            .ok_or_else(|| format!("a field of `{plain}`"))
     }
 
     /// The element type of `t` if it is a slice (behind borrows).
@@ -232,13 +251,8 @@ impl<'a> Types<'a> {
             // A `Vec`'s memory, the CPU's: a kernel has it from its parameters. A slice kept in
             // a value (an iterator's) is of it: one of an array is a local's (`slice`).
             Ty::Buf(_) | Ty::Slice(_) => Some(self.memory()),
-            // A closure (`Tile::each`'s): its captures, the first parameter of its body.
-            Ty::Closure(c) => {
-                let item = closure_item(c).ok_or("a closure in a closure, in a kernel")?;
-                let body = body_of(self.db, self.program, item)?;
-                let env = body.locals.get(1).ok_or("a closure's captures")?.ty.clone();
-                self.ty(&env)?
-            }
+            // A closure: what it captures, the first parameter of its body, a tuple.
+            Ty::Closure(c) => self.ty(&Ty::tuple(c.captures.to_vec()))?,
             t => return Err(format!("a `{t}` in a kernel")),
         };
         self.made.insert(t, h);
@@ -250,11 +264,15 @@ impl<'a> Types<'a> {
         let variants = self.variants(t).expect("an enum");
         let tag = self.scalar(Scalar::I32);
         let mut members = vec![("tag".to_string(), tag)];
+        let mut which = Vec::new();
         for (v, fs) in variants.iter().enumerate() {
             for (k, f) in fs.iter().enumerate() {
-                members.push((format!("v{v}_{k}"), self.member_ty(f)?));
+                let ty = self.ty(f)?;
+                which.push(ty.map(|_| members.len() as u32));
+                members.extend(ty.map(|ty| (format!("v{v}_{k}"), ty)));
             }
         }
+        self.members.insert(t.clone(), which);
         let name = self.items.adts[a as usize].name.clone();
         Ok(self.structure(&name, members))
     }
@@ -265,20 +283,18 @@ impl<'a> Types<'a> {
             .fields(t)
             .ok_or_else(|| format!("a `{t}` in a kernel"))?;
         let mut members = Vec::new();
+        let mut which = Vec::new();
         for (k, f) in fields.iter().enumerate() {
-            members.push((format!("f{k}"), self.member_ty(f)?));
+            let ty = self.ty(f)?;
+            which.push(ty.map(|_| members.len() as u32));
+            members.extend(ty.map(|ty| (format!("f{k}"), ty)));
         }
+        self.members.insert(t.clone(), which);
         let name = match t {
             Ty::Adt(a, ..) => self.items.adts[*a as usize].name.clone(),
             _ => "Tuple".to_string(),
         };
         Ok((!members.is_empty()).then(|| self.structure(&name, members)))
-    }
-
-    /// The naga type of a field of type `f`, which must have a value.
-    fn member_ty(&mut self, f: &Ty) -> Result<Handle<Type>, String> {
-        self.ty(f)?
-            .ok_or_else(|| format!("a field of type `{f}` in a kernel"))
     }
 
     /// Array type `t`, of `n` elements of type `elem`.

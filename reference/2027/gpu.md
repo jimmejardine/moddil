@@ -5,8 +5,8 @@ images, tiles (with `Tile::each`, a pixel per GPU thread), the `Gpu` effect, and
 `present` over it, which run a kernel on the CPU where there is no GPU
 ([`specs/accelerators.md`](../../specs/accelerators.md)). The standard `gpu` mod names them, and
 has the machine's GPU (`GpuRoot`). Added in M2 slice M2e; showing without read-back, `show` and a
-thread per pixel in M2g; launches that do not wait, `s.launch`, and the `Vec`s of a kernel's
-parameters, in P21.
+thread per pixel in M2g; launches that do not wait, `s.launch`, the `Vec`s of a kernel's
+parameters, and closures kept in values, in P21.
 
 **gpu.kernel.1** A function marked `#[kernel]` is a GPU kernel: one instance draws one tile of an
 image. It is a free function taking its parameters as a shared borrow, `&P`, then its tile, `&mut
@@ -25,15 +25,22 @@ which implements `core::gpu::Pixel`: its `word()` is the pixel as the image stor
 The `gpu` mod's `Tile` is `Tile<Rgba8, 8, 8>`.
 
 **gpu.kernel.2** A kernel, and what it calls, holds only what a GPU has: numbers but `f64`, the
-64-bit and the 128-bit ones, `bool` and `char`, structs, tuples and enums of them, the closure given
-to `Tile::each`, arrays of them, and the `Vec`s of its parameters (**gpu.memory.1**). A slice is
+64-bit and the 128-bit ones, `bool` and `char`, closures (**gpu.closure.1**), structs, tuples and
+enums of them, arrays of them, and the `Vec`s of its parameters (**gpu.memory.1**). A slice is
 of an array the kernel has, its own or one in its parameters (`&p.weights[2..]`), or of such a
 `Vec`; its length and its elements are read as on the CPU. A slice kept in a value (a struct's
 field) is of a `Vec`. Only the tile is borrowed with `&mut`: a kernel changes nothing else
 through a borrow, so it calls no function that does, and has no `for` loop, whose iterator is
-changed so. Anything else in a kernel (a `Vec` it makes, text, `dyn`, a closure kept in a value)
-is an error (E0221) at the kernel or at the statement it is in, reported when the program is
-checked.
+changed so. Anything else in a kernel (a `Vec` it makes, text, `dyn`) is an error (E0221) at the
+kernel or at the statement it is in, reported when the program is checked.
+
+**gpu.closure.1** A kernel calls the closures it has, whatever keeps them: a local, a field of a
+struct or a tuple, what another closure captured, an argument, a function's result (`impl Fn`),
+and a function named as a value, which is a closure that calls it. A closure's type says which
+closure it is, so the call is of its body, as on the CPU, given what it captured: a function
+taking one (`F: Fn(f32) -> f32`) is the kernel's for each closure it is given. A closure may be
+written in a closure. One that changes what it captured is not a kernel's: calling it borrows it
+with `&mut` (**gpu.kernel.2**). A `dyn Fn` is a `dyn`.
 
 **gpu.memory.1** A kernel reads the `Vec`s of its parameters: a `Vec` that is a field of them, or
 of a struct, a tuple or an array in them, whose elements are what the parameters themselves may

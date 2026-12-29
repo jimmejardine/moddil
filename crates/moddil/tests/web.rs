@@ -462,6 +462,34 @@ fn a_kernel_reads_the_vecs_of_its_parameters_on_webgpu() {
     assert!(dom.contains("data-gpu-in-flight=\"3\""), "{dom}");
 }
 
+/// On WebGPU (SwiftShader's, in a headless Chrome), a kernel calls the closures it keeps in
+/// values (`gpu.closure.1`): `tests/gpu-values`' kernel, a row a closure (kept in a local, a
+/// struct and another closure, given by a function, written in a closure, reading a `Vec`),
+/// gives the simulator's image, and a check that fails in a closure fails its isolated scope
+/// where the closure makes it, as the simulator says.
+#[test]
+fn a_kernel_calls_the_closures_it_keeps_in_values_on_webgpu() {
+    let Some(chrome) = chrome() else {
+        eprintln!("skipped: no Chrome to run the page in");
+        return;
+    };
+    let dom = on_webgpu(chrome, "gpu-values", "values");
+    assert!(dom.contains("closures agree: 37221"), "{dom}");
+    let tile = "index out of bounds at src/main.moddil:72:27, \
+                in the kernel instance of the tile at (8, 8)";
+    assert!(dom.contains(&format!("trapped: {tile}")), "{dom}");
+    assert!(dom.contains(&format!("on the CPU: {tile}")), "{dom}");
+    assert!(dom.contains("[info] done") && !dom.contains("not reached"));
+    if dom.contains("data-gpu=\"none\"") && cfg!(target_os = "macos") {
+        eprintln!("no WebGPU adapter: the CPU simulator drew");
+        return;
+    }
+    assert!(
+        dom.contains("data-gpu=\"used\""),
+        "the GPU did not run: {dom}"
+    );
+}
+
 /// Builds `tests/opfs`, whose `main` works with files in `out`, into a directory of its own:
 /// that directory.
 fn built_opfs(name: &str) -> PathBuf {

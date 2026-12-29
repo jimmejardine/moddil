@@ -329,6 +329,12 @@ The first GPU path (slice M2e; reference `gpu.md`), built for
   - a check in tracked code a kernel calls (a `Vec`'s index) is reported where the kernel's
     own code called it, on the GPU as on the CPU: such a function is lowered for each place it
     is called from;
+  - closures kept in values: a kernel calls a closure whatever keeps it (a local, a field,
+    another closure's captures, an argument, a function's result), and a function named as a
+    value. A closure's type names its body, so this is the kernel effect set's "always
+    specialised to concrete types": the call is of that body, given what the closure
+    captured, and a field with no value (a closure that captures nothing) is no member of its
+    struct. A closure that changes what it captured is refused with the other `&mut` borrows;
   - a `&mut` borrow of other than the tile is E0221: a borrow is its value on the GPU, so what
     a function did through one was done to a copy. A `for` loop, whose iterator is borrowed
     so, is therefore not a kernel's yet.

@@ -204,6 +204,8 @@ impl Lowering<'_> {
         let t = self.types.plain(t);
         Ok(match &t {
             Ty::Unit => Vec::new(),
+            // A struct or a tuple with no value.
+            Ty::Adt(..) | Ty::Tuple(_) if self.types.ty(&t)?.is_none() => Vec::new(),
             Ty::Int => {
                 let lo = from.word(w, at);
                 let hi = from.word(w, at + 4);

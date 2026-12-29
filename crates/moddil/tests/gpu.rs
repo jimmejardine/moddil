@@ -273,3 +273,25 @@ fn a_kernel_reads_its_parameters_vecs_from_buffers_of_their_own() {
         "{wgsl}"
     );
 }
+
+#[test]
+fn a_kernel_calls_the_closures_it_keeps_in_values() {
+    let root = repo().join("mods/gpu/tests");
+    let wgsl = wgsl(&root, "curves");
+    // Each closure is a function of its own, given what it captured, if anything: the one in
+    // the struct captures nothing, so the struct is its gain alone.
+    for closure in [
+        "fn curves_closure(a1_",
+        "fn curves_closure_1(a2_",
+        "fn raised_closure(a1_",
+    ] {
+        assert!(wgsl.contains(closure), "{closure} in {wgsl}");
+    }
+    assert!(wgsl.contains("struct Shade {\n    f1_: f32,\n}"), "{wgsl}");
+    // A function taking one is lowered for each it is given: the second is the function
+    // named as a value, which captures nothing.
+    assert!(
+        wgsl.contains("fn twice(a1_") && wgsl.contains("fn twice_1(a2_"),
+        "{wgsl}"
+    );
+}
