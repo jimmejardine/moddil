@@ -1,4 +1,4 @@
-// covers: gpu.trap.1, gpu.kernel.1
+// covers: gpu.trap.1, gpu.kernel.1, refine.base.2
 //
 // A kernel does not fail, and the functions it calls may: an error goes where the call sends
 // it, as anywhere. A test has no GPU (`gpu.test.1`), so each kernel runs on the CPU, which is
@@ -129,4 +129,43 @@ test "a failure a kernel catches is no trap, and the error is the one raised" {
 
 test "a broken `requires` of a function a kernel calls is reported at the kernel's call" {
     tried(2)  // => "precondition broken at conformance/2027/gpu/fails.moddil:79:17, in the kernel instance of the tile at (16, 8)"
+}
+
+// What `int` has, and so an `Even`, whose own it is not: half of it.
+trait Halves {
+    fn halved(&self) -> Self;
+}
+
+impl Halves for int {
+    fn halved(&self) -> int {
+        *self / 2
+    }
+}
+
+type Even = int where self % 2 == 0;
+
+// Half of 6 is no `Even`: what `int`'s function made of one is checked where it was called.
+#[kernel]
+fn halves_an_even(p: &At, out: &mut Tile) {
+    let four: Even = 4;
+    let six: Even = 6;
+    let e = if one(p, out) == 0 { six } else { four };
+    let h = e.halved();
+    grey(out, h);
+}
+
+test "a refinement that what its base's function made breaks is broken at the kernel's call" {
+    let mut image = Image::new(24, 16);
+    let p = At { x: 16, y: 8 };
+    let r = with Gpu = (Simulator {}) {
+        try {
+            scope(|s| {
+                s.launch(halves_an_even, &p, &mut image);
+            }, isolate: true)?
+        }
+    };
+    match r {
+        Ok(_)  => fmt"drawn",
+        Err(t) => fmt"{t}",
+    }  // => "refinement broken at conformance/2027/gpu/fails.moddil:153:13, in the kernel instance of the tile at (16, 8)"
 }

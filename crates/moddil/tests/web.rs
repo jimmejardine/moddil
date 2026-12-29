@@ -554,7 +554,8 @@ fn a_kernel_calls_the_closures_it_keeps_in_values_on_webgpu() {
 /// two say the same: the trap's kind, its line and column, and its tile. An error a function
 /// fails with, which the kernel's `?!` said would not happen, is an unexpected error on both,
 /// where the `?!` is, whether the function is the program's, one that passes on another's
-/// failure, or the prelude's; and a failure that is caught gives the simulator's image.
+/// failure, or the prelude's; and a failure that is caught gives the simulator's image. A
+/// refinement that what its base's function made breaks is broken on both, at the call.
 #[test]
 fn every_kind_of_trap_in_a_kernel_is_the_simulator_s_on_webgpu() {
     let Some(chrome) = chrome() else {
@@ -583,6 +584,7 @@ fn every_kind_of_trap_in_a_kernel_is_the_simulator_s_on_webgpu() {
         ("prelude", "unexpected error", "135:16"),
         ("none", "unexpected error", "143:14"),
         ("unreachable", "unreachable", "151:9"),
+        ("refinement", "refinement broken", "189:13"),
     ];
     for (name, kind, at) in traps {
         let want =

@@ -166,6 +166,30 @@ fn catches(p: &At, out: &mut Tile) {
     });
 }
 
+/// What `int` has, and so an `Even`, whose own it is not: half of it.
+trait Halves {
+    fn halved(&self) -> Self;
+}
+
+impl Halves for int {
+    fn halved(&self) -> int {
+        *self / 2
+    }
+}
+
+type Even = int where self % 2 == 0;
+
+/// Half of an even number that is not even: what `int`'s function made is no `Even`
+/// (`refine.base.2`), where the kernel called it.
+#[kernel]
+fn breaks_a_refinement(p: &At, out: &mut Tile) {
+    let four: Even = 4;
+    let six: Even = 6;
+    let e = if one(p, out) == 0 { six } else { four };
+    let h = e.halved();
+    grey(out, h);
+}
+
 /// What becomes of a launch of kernel `which` with `p`, on the `Gpu` installed.
 fn tried(which: int, p: &At) -> String with Gpu, spawn, suspend {
     let mut image = Image::new(24, 16);
@@ -183,7 +207,8 @@ fn tried(which: int, p: &At) -> String with Gpu, spawn, suspend {
                 8  => s.launch(unexpected_passed_on, p, &mut image),
                 9  => s.launch(unexpected_in_the_prelude, p, &mut image),
                 10 => s.launch(unexpected_none, p, &mut image),
-                _  => s.launch(reaches, p, &mut image),
+                11 => s.launch(reaches, p, &mut image),
+                _  => s.launch(breaks_a_refinement, p, &mut image),
             }
         }, isolate: true)?;
         fmt"drawn"
@@ -194,7 +219,7 @@ fn tried(which: int, p: &At) -> String with Gpu, spawn, suspend {
 
 fn main(gpu: GpuRoot) {
     let p = At { x: 8, y: 8, big: 4611686018427387904, text: "to: az" };
-    let names = ["overflow", "division", "index", "assert", "requires", "ensures", "invariant", "unexpected", "passed on", "prelude", "none", "unreachable"];
+    let names = ["overflow", "division", "index", "assert", "requires", "ensures", "invariant", "unexpected", "passed on", "prelude", "none", "unreachable", "refinement"];
     let mut which = 0;
     while which < names.len() {
         let on_gpu = with Gpu = &gpu { tried(which, &p) };
