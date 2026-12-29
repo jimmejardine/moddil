@@ -97,51 +97,39 @@ shows the statement that failed. Left:
 
 The parallel runtime is P38's stages, with P41's benchmarks as each lands (`runtime.md`).
 
-**P38. The parallel runtime** (`crates/rt`, `crates/sched`, `crates/native`; L, with
-P41's tests). In stages, each a commit with P41's suite green:
-1. (Tasks at once, as coroutines on a worker for each turn, and biased counting with each task's
-   merge queue, are built: `crates/rt/src/turns.rs`, `baton.rs`, `deferred.rs`.) Under the
-   parallel runtime the running task's number is a call (`moddil_rt_task_id`, a thread-local,
-   1.6 ns), two to an `Rc`'s share and drop (55-70 ns). From the task's stack (stacks reserved
-   aligned, the task's context at the base) it would be a mask and a load, but C calls Moddil
-   functions on stacks of its own (`fn` pointers, `#[export]`), where the mask finds no context:
-   each C entry would first have to move to a task's stack, or say on a word that it has not.
-3. (A queue a worker, `crossbeam-deque`, with stealing, workers asleep woken one at a time, a
-   task given its turn on a worker queued on that worker, and workers that file and resume tasks
-   without the run's lock, are built.) The run's one lock, which holds the scheduler and the
-   turns, is taken twice a block and wake (where the task waits, and where it resumes) and once
-   by the task that wakes it. A task that wakes another and runs on wakes a sleeping worker for
-   it each time (one that suspends or ends hands it to its own worker, with no wake): a switch
-   between two tasks through rendezvous channels costs about 2 µs under `parallel` against
-   0.9 µs under `sim`. A worker looking a few tens of microseconds longer before it sleeps was
-   measured, one at a time an executor, and gained nothing here (`ci.py bench`, 32 cores).
-6. (Reactors are built: `crates/os` waits in epoll, kqueue or IOCP (`mio`), and under the
-   parallel runtime there is the run's and one for each worker of the default executor,
-   `crates/rt/src/reactor.rs`; on Linux a worker's is an `io_uring`, which is handed its
-   connections' reads and writes in one call.) Still:
-   - The run's reactor waits for readiness, so the deterministic runtime and the interpreter
-     make a call for each read and each write. A ring there that was handed each write at once
-     was slower (12k to 14k round trips a second against 13k to 18k in WSL); one that is handed
-     them when the scheduler next waits needs a bound on how long a write waits for a task that
-     computes on, and that runtime has no slices.
-   - A ring receives into 4 KiB of the connection's own, and reads on with a call each when
-     that fills. Not used: buffers the kernel picks, receives and accepts that stay asked for,
-     sends without a copy, and a wake from ring to ring in place of a byte through a socket.
-   - A connection stays with the reactor it was made on: a task moved by stealing does not
-     register it again, and the bytes for a task whose reactor's worker is busy wait for that
-     worker's next look (61 tasks, or a slice) though another worker is asleep.
-   - The workers of the other executors have no reactor, and a connection made before the
-     default executor's workers start (in `main`, before its first spawn) stays with the run's.
-   - Two tasks answering each other on two connections wake each other's worker through the
-     OS each way: one connection's round trips are slower under `parallel` than under `sim`
-     (5k against 13k a second in WSL), and only many connections gain.
-7. (NUMA nodes' cores, from Linux's sysfs and Windows' `GetLogicalProcessorInformationEx`, and an
-   executor made for a node placed on its cores, are built: `crates/rt/src/numa.rs`; tested on
-   one node only.) Still: node-local allocator arenas.
-8. (The task tree, `moddil/runtime`'s `Introspect::tasks`, is built: each task's scope,
-   executor, and what it waits for and how long, as values; a deadlock's trap reports it, with
-   the ring of tasks waiting for each other.) Still: spans for scopes and tasks; a ring through
-   a channel, whose ends' tasks nothing records.
+**P38. The parallel runtime, what is left** (`crates/rt`, `crates/os`, `crates/sched`; L).
+Each a commit, with `ci.py bench` and `ci.py scaling` no worse on the machine at hand. (The
+running task's number stays a call, `moddil_rt_task_id`: read from the task's stack it would
+be a mask and a load, but C calls Moddil on stacks of its own, and 55-70 ns an `Rc`'s share
+and drop is what it is to cost.)
+1. **A connection follows its task.** A connection stays with the reactor it was made on: a
+   task moved by stealing does not register it again, and the bytes for a task whose
+   reactor's worker is busy wait for that worker's next look (61 tasks, or a slice) though
+   another worker is asleep. The worker that resumes the task is to take the connection
+   (`mio` registers it again; an `io_uring` cancels what it asked and asks on its own ring,
+   keeping a result that raced).
+2. **Reactors for the other executors.** The workers of `pinned` and `affine` executors have
+   none, and a connection made before the default executor's workers start (in `main`, before
+   its first spawn) stays with the run's: each such worker is to have one (a `pinned` one
+   that busy-polls looks without sleeping), and the connection to move as in 1.
+3. **A wake that waits.** A task that wakes another and runs on wakes a sleeping worker for
+   it each time (one that suspends or ends hands it to its own worker, with no wake): a
+   switch between two tasks through rendezvous channels costs about 2 µs under `parallel`
+   against 0.9 µs under `sim`, and one connection's round trips are slower (5k against 13k a
+   second in WSL), so that only many connections gain. The woken task is to be queued on the
+   waker's worker, and a sleeping worker woken only if the waker still runs at its next safe
+   point or look at its reactor. A worker looking a few tens of microseconds longer before it
+   sleeps was measured, one at a time an executor, and gained nothing. To reach: a switch
+   within 1.5 times `sim`'s, one connection's round trips no slower than `sim`'s.
+4. **More of `io_uring`** (Linux; each where the kernel has it, with today's path
+   otherwise). A ring receives into 4 KiB of the connection's own, and reads on with a call
+   each when that fills. Not used: receives and accepts that stay asked for, buffers the
+   kernel picks, a wake from ring to ring in place of a byte through a socket, and sends
+   without a copy (past a size, if measured to gain).
+5. **A deadlock's ring through a channel.** The task tree says what each task waits for, and
+   a deadlock's trap reports the ring of tasks waiting for each other, but not one through a
+   channel, whose ends' tasks nothing records: a task that blocks on a channel is to be
+   recorded on it.
 
 WASM stays single-threaded; Web Workers come later.
 
@@ -150,10 +138,21 @@ WASM stays single-threaded; Web Workers come later.
   `moddil run --watch`, swaps of changed bodies at suspension points. Its later steps follow as
   packages of their own.
 
-**P41. Benchmarking the parallel runtime on a large machine** (`crates/native/benches/runtime`,
-`tools/ci.py`; M): `ci.py scaling`'s curves to 128 cores, beside the ceilings `ci.py bench` holds
-in CI. ("a contended lock" and "an rc shared across tasks" spawn 4 tasks, so past 4 workers
-their curves show only what idle workers cost.)
+**P41. The parallel runtime on a large machine** (`crates/native/benches/runtime`,
+`tools/ci.py`, `crates/rt`; M, on a machine with several NUMA nodes):
+- `ci.py scaling`'s curves to 128 cores, beside the ceilings `ci.py bench` holds in CI. ("a
+  contended lock" and "an rc shared across tasks" spawn 4 tasks, so past 4 workers their
+  curves show only what idle workers cost.)
+- An executor made for a NUMA node is placed on its cores (`crates/rt/src/numa.rs`), tested on
+  one node only. Still: what its tasks allocate coming from that node's memory (node-local
+  allocator arenas).
+
+**P141. Spans** (`reference/2027/prelude`, `crates/rt`, a handler mod in `mods/`; L;
+[`observability.md`: Spans and context propagation](observability.md#spans-and-context-propagation)).
+No `span` is built. The ambient, write-only `span` effect (`span("checkout", id: rid) { … }`)
+and a mod that handles it; every scope and task a span, whose parent is the task tree's
+(`Introspect::tasks` has each task's scope and executor); the span a task is in, as a value
+its logs and a trap's report carry. Trace context across `Remote` calls comes with `Remote`.
 
 **P42. The Hashiverse CLI/native client**, phase A, through the C ABI
 ([`examples/hashiverse.md`](examples/hashiverse.md); XL).

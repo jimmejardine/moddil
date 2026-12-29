@@ -210,10 +210,14 @@ Scheduling is a core **effect**; runtimes are mods that provide handlers ([R2](r
 | Switch cost | Task switch: tens of nanoseconds. OS thread switch: microseconds. |
 | Priorities, real time | Priority lives on executors only (OS thread priority per pool); tasks within an executor are scheduled fairly, so latency-critical work gets its own executor. Moddil's `Mutex` uses priority inheritance across executors where the OS supports it. Guarantees of `pinned`: [`performance.md`: Real-time guarantees](performance.md#real-time-guarantees). |
 
-**As built (November 2026):** the runtime is the single deterministic scheduler: one task runs at
-a time, in the interpreter's order. Natively each task is an OS thread that waits for the baton
-(`crates/rt`), and on WASM a JSPI call. The stackful coroutines on M:N workers described above
-come with the parallel runtime (P38 in [`roadmap.md`: On the horizon](roadmap.md#on-the-horizon)).
+**As built (December 2026):** natively each task is a stackful coroutine (`crates/rt`), and on
+WASM a JSPI call. Under the deterministic runtime, which is the default and the tests', one
+task runs at a time, in the interpreter's order. Under the parallel runtime
+(`with Runtime = runtime::cpus::parallel(&cpus)`) each executor has its workers, with a queue a
+worker and stealing, an idle one's workers take the others' tasks, and the default executor's
+workers each have a reactor (an `io_uring` on Linux). Not built: a connection following a
+stolen task to its worker's reactor, reactors for `pinned` and `affine` workers, and memory
+from an executor's NUMA node (P38 and P41 in [`roadmap.md`: On the horizon](roadmap.md#on-the-horizon)).
 
 **Targets:** on browser WASM without cross-origin isolation, all executors collapse onto one thread;
 with it, Web Workers add threads. GPU devices act as executors for kernel tasks
