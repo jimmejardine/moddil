@@ -15,9 +15,9 @@ impl Span {
         self.hi - self.lo
     }
 
-    // It breaks the invariant: reported at its name.
-    fn collapse(&mut self) {  //~ trap
-        self.hi = self.lo - 1;
+    // It breaks the invariant where `by` is more than nothing: reported at its name.
+    fn collapse(&mut self, by: int) {  //~ trap
+        self.hi = self.lo - by;
     }
 }
 
@@ -44,7 +44,7 @@ test "a literal that breaks one" {
 
 test "a method taking &mut self that breaks one" {
     let mut s = Span { lo: 1, hi: 3 };
-    s.collapse();
+    s.collapse(1);
     s.len()
 }
 

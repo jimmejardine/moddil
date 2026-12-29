@@ -75,9 +75,11 @@ fn below(xs: &[int], i: int) -> int {
     }
 }
 
-fn stepped_back(xs: &[int]) -> int {
+// It traps for a counter that starts below 2, and for no other: a start of 0 written here
+// would be a check that cannot pass (`contract.certain.1`).
+fn stepped_back(xs: &[int], start: int) -> int {
     let mut sum = 0;
-    let mut i = 0;
+    let mut i = start;
     while i < xs.len() {
         i -= 2;
         sum += xs[i];  //~ trap
@@ -195,7 +197,7 @@ test "a negative index below the length traps" {
 
 test "a counter stepped back in the loop traps" {
     let a = [1, 2, 3];
-    stepped_back(&a[..]);
+    stepped_back(&a[..], 0);
 }
 
 test "a counter a call changes traps" {

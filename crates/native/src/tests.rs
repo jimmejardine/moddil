@@ -47,11 +47,11 @@ fn arithmetic() {
 #[test]
 fn overflow_and_division_trap() {
     assert_eq!(
-        trap("fn main() -> int { let a = 9223372036854775807; a + 1 }"),
+        trap("fn f(a: int) -> int { a + 1 } fn main() -> int { f(9223372036854775807) }"),
         TrapClass::Overflow
     );
     assert_eq!(
-        trap("fn main() -> int { let a = 1; let b = 0; a / b }"),
+        trap("fn f(a: int, b: int) -> int { a / b } fn main() -> int { f(1, 0) }"),
         TrapClass::DivisionByZero
     );
     assert_eq!(
@@ -147,7 +147,7 @@ fn structs_tuples_and_arrays() {
     );
     assert_eq!(value("fn main() -> [int; 3] { [7; 3] }"), "[7, 7, 7]");
     assert_eq!(
-        trap("fn main() -> int { let a = [1, 2, 3]; let i = 3; a[i] }"),
+        trap("fn at(a: [int; 3], i: int) -> int { a[i] } fn main() -> int { at([1, 2, 3], 3) }"),
         TrapClass::IndexOutOfBounds
     );
 }
@@ -276,7 +276,9 @@ fn slices_and_text() {
         "true"
     );
     assert_eq!(
-        trap("fn main() -> int { let a = [1, 2, 3]; let s = &a[0..2]; let i = 2; s[i] }"),
+        trap(
+            "fn at(s: &[int], i: int) -> int { s[i] } fn main() -> int { let a = [1, 2, 3]; at(&a[0..2], 2) }"
+        ),
         TrapClass::IndexOutOfBounds
     );
 }

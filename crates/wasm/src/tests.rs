@@ -86,7 +86,7 @@ fn wide_integers() {
 #[test]
 fn checks_trap() {
     check_trap(
-        "fn main() -> int { let max = 9223372036854775807; max + 1 }",
+        "fn f(max: int) -> int { max + 1 }  fn main() -> int { f(9223372036854775807) }",
         TrapClass::Overflow,
     );
     check_trap(
@@ -94,7 +94,7 @@ fn checks_trap() {
         TrapClass::Overflow,
     );
     check_trap(
-        "fn main() -> int { let z = 0; 10 / z }",
+        "fn f(z: int) -> int { 10 / z }  fn main() -> int { f(0) }",
         TrapClass::DivisionByZero,
     );
     check_trap(
@@ -114,7 +114,7 @@ fn values_in_memory_and_borrows() {
         "24",
     );
     check_trap(
-        "fn main() -> int { let a = [1, 2, 3]; let i = 3; a[i] }",
+        "fn at(a: [int; 3], i: int) -> int { a[i] }  fn main() -> int { at([1, 2, 3], 3) }",
         TrapClass::IndexOutOfBounds,
     );
     let shape = "enum Shape { Circle(int), Rect(int, int), Empty }

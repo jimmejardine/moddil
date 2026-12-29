@@ -60,7 +60,7 @@ fn reports_errors_with_codes() {
 fn a_trap_exits_with_70() {
     let path = file(
         "trap.moddil",
-        "fn main() -> int { let max = 9223372036854775807; max + 1 }\n",
+        "fn most() -> int { 9223372036854775807 }\nfn main() -> int { most() + 1 }\n",
     );
     let out = moddil(&["run"], &path);
     assert_eq!(out.status.code(), Some(70));

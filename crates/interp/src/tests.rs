@@ -59,15 +59,15 @@ fn arithmetic() {
 #[test]
 fn traps() {
     assert_eq!(
-        trap("fn main() -> int { { let max = 9223372036854775807; max + 1 } }"),
+        trap("fn f(max: int) -> int { { max + 1 } } fn main() -> int { f(9223372036854775807) }"),
         TrapClass::Overflow
     );
     assert_eq!(
-        trap("fn main() -> int { let a = -9223372036854775807; a - 2 }"),
+        trap("fn f(a: int) -> int { a - 2 } fn main() -> int { f(-9223372036854775807) }"),
         TrapClass::Overflow
     );
     assert_eq!(
-        trap("fn main() -> int { let a = 4611686018427387904; a * 2 }"),
+        trap("fn f(a: int) -> int { a * 2 } fn main() -> int { f(4611686018427387904) }"),
         TrapClass::Overflow
     );
     assert_eq!(
@@ -75,15 +75,15 @@ fn traps() {
         TrapClass::Overflow
     );
     assert_eq!(
-        trap("fn main() -> int { let a = -9223372036854775807 - 1; a / -1 }"),
+        trap("fn f(a: int) -> int { a / -1 } fn main() -> int { f(-9223372036854775807 - 1) }"),
         TrapClass::Overflow
     );
     assert_eq!(
-        trap("fn main() -> int { 1 / 0 }"),
+        trap("fn f(by: int) -> int { 1 / by } fn main() -> int { f(0) }"),
         TrapClass::DivisionByZero
     );
     assert_eq!(
-        trap("fn main() -> int { 1 % 0 }"),
+        trap("fn f(by: int) -> int { 1 % by } fn main() -> int { f(0) }"),
         TrapClass::DivisionByZero
     );
     assert_eq!(

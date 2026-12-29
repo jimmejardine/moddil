@@ -71,9 +71,15 @@ fn part_last(xs: &[int], n: int) -> int {
     t[n - 3]  //~ trap
 }
 
-fn part_past(xs: &[int], n: int) -> int {
+// Its index `n - back` is no more than the part's length where `back` is 2 or more, and is
+// the length itself where it is 2.
+fn part_past(xs: &[int], n: int, back: int) -> int {
     let t = &xs[2..n];
-    t[n - 2]  //~ trap
+    if back >= 2 {
+        t[n - back]  //~ trap
+    } else {
+        0
+    }
 }
 
 // A counter in memory, stepped where it is: its facts move with it.
@@ -159,7 +165,7 @@ test "the last of an empty part traps" {
 
 test "one past a part traps" {
     let a = [1, 2, 3, 4, 5, 6, 7];
-    part_past(&a[..], 5);
+    part_past(&a[..], 5, 2);
 }
 
 test "a counter in memory stepped to the length traps" {

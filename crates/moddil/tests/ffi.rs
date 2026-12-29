@@ -518,8 +518,8 @@ fn a_trap_in_a_callback_ends_the_process() {
     std::fs::write(
         dir.join("src/main.moddil"),
         "extern \"C\" {\n    fn qsort(base: *mut (), n: usize, size: usize, cmp: fn(*const (), \
-         *const ()) -> i32);\n}\n\nfn never(a: *const (), b: *const ()) -> i32 {\n    let xs: \
-         [i32; 1] = [0];\n    let mut k = 1;\n    k += 1;\n    xs[k]\n}\n\nfn main() {\n    let \
+         *const ()) -> i32);\n}\n\nfn past() -> int {\n    2\n}\n\nfn never(a: *const (), b: *const ()) -> i32 {\n    let xs: \
+         [i32; 1] = [0];\n    xs[past()]\n}\n\nfn main() {\n    let \
          mut xs: [i32; 3] = [3, 1, 2];\n    unsafe(\"qsort calls `never` with pointers to two \
          of the `i32`s\") {\n        qsort(core::ptr::cast_mut_to(&mut xs[0]), 3, 4, never);\n    \
          }\n}\n\ntest \"first passes\" {\n    assert(1 + 1 == 2);\n}\n\ntest \"the comparator \
