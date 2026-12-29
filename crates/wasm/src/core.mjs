@@ -1217,6 +1217,15 @@ function fit(c, width, height) {
   if (c.style.height !== h) c.style.height = h;
 }
 
+// Says why the GPU did not run a kernel, which the CPU simulator then runs: on the console,
+// and for a test (and anyone curious) the first reason on the page.
+function gpuFailed(what, e) {
+  const text = `${what}: ${e?.message ?? e}`;
+  console.error(`moddil: ${text}`);
+  const data = globalThis.document?.body?.dataset;
+  if (data && data.gpuError === undefined) data.gpuError = text;
+}
+
 // The GPU's device, asked for once: `null` where there is no WebGPU.
 async function deviceOf(screen) {
   if (screen.device !== undefined) return screen.device;
@@ -1224,10 +1233,15 @@ async function deviceOf(screen) {
   try {
     const adapter = await navigator.gpu?.requestAdapter();
     if (adapter) {
-      screen.device = await adapter.requestDevice();
+      const d = await adapter.requestDevice();
+      // What the device refuses is not thrown where it is asked for.
+      d.addEventListener('uncapturederror', (e) => gpuFailed('the GPU refused a call', e.error));
+      d.lost.then((info) => gpuFailed(`the GPU's device was lost (${info.reason})`, info));
+      screen.device = d;
       screen.format = navigator.gpu.getPreferredCanvasFormat();
     }
-  } catch {
+  } catch (e) {
+    gpuFailed('no device of the GPU', e);
     screen.device = null;
   }
   // For a test (and anyone curious): no WebGPU here, so the CPU simulator draws.
@@ -1317,9 +1331,7 @@ function pipelineOf(screen, d, source) {
     const module = d.createShaderModule({ code: source });
     pipeline = module.getCompilationInfo().then((info) => {
       const errors = info.messages.filter((m) => m.type === 'error');
-      for (const m of errors) {
-        console.error(`moddil: a kernel's WGSL, line ${m.lineNum}: ${m.message}`);
-      }
+      for (const m of errors) gpuFailed(`a kernel's WGSL, line ${m.lineNum}`, m);
       if (errors.length > 0) return null;
       return d.createComputePipeline({ layout: 'auto', compute: { module, entryPoint: 'main' } });
     });
@@ -1434,7 +1446,7 @@ function gpuImports(ctx) {
       document.body.dataset.gpu = 'used';
       return site === 0 ? 1 : site + 1;
     } catch (e) {
-      console.error('the GPU could not run the kernel:', e);
+      gpuFailed('the GPU could not run the kernel', e);
       // Its buffers may be left as the failure had them: not for another launch.
       launch.set = null;
       return 0;

@@ -831,7 +831,8 @@ fn trap_calls(bytes: &[u8], name: &str) -> (Vec<u64>, usize) {
     let mut found = Vec::new();
     for (at, r) in text.relocations() {
         let inside = at >= f.address() && at < f.address() + f.size();
-        if inside && named(r.target()).is_some_and(|n| n.starts_with("moddil_rt_trap")) {
+        let trap = named(r.target()).is_some_and(|n| n.starts_with("moddil_rt_trap"));
+        if inside && trap && !second_of_a_pair(&r) {
             let offset = at - f.address();
             let row = rows.iter().rev().find(|(from, _)| *from <= offset);
             found.push(row.expect("a row for the call").1);
@@ -841,6 +842,18 @@ fn trap_calls(bytes: &[u8], name: &str) -> (Vec<u64>, usize) {
     found.sort_unstable();
     found.dedup();
     (found, calls)
+}
+
+/// Whether `r` is the second relocation of one use of a symbol: AArch64 takes a function's
+/// address from the GOT in two instructions (`adrp`, `ldr`), each with a relocation of its
+/// own, so a call there is two relocations and one elsewhere.
+fn second_of_a_pair(r: &object::Relocation) -> bool {
+    matches!(
+        r.flags(),
+        object::RelocationFlags::Elf {
+            r_type: object::elf::R_AARCH64_LD64_GOT_LO12_NC
+        }
+    )
 }
 
 /// In an object with line tables, each statement that can trap has its own call of the
@@ -896,6 +909,7 @@ fn a_trap_is_recorded_from_its_statements_line() {
             let name = obj.symbol_by_index(k).ok().and_then(|s| s.name().ok());
             (two.address()..two.address() + two.size()).contains(at)
                 && name.is_some_and(|n| n.starts_with("moddil_rt_trap"))
+                && !second_of_a_pair(r)
         })
         .count();
     assert_eq!(calls, 1);
