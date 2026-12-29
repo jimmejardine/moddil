@@ -65,9 +65,65 @@ struct Grow {
     started: Mutex<Vec<JoinHandle<()>>>,
 }
 
+/// A worker's own: its executor's number, its queue, and its executor's queues.
+type Own = (i64, Worker<usize>, Arc<Queues>);
+
 crate::sync::thread_local! {
-    /// On a worker, its executor's number and its own queue.
-    static LOCAL: RefCell<Option<(i64, Worker<usize>)>> = const { RefCell::new(None) };
+    /// On a worker, what is its own.
+    static LOCAL: RefCell<Option<Own>> = const { RefCell::new(None) };
+}
+
+// The model's, so that each of its runs begins with none owed.
+crate::sync::thread_local! {
+    /// On a worker: whether a task its running task woke is on its own queue with no worker
+    /// woken for it yet ([`Queues::push_woken`]): [`FRESH`] as it is queued, [`STALE`] once
+    /// the running task has entered the runtime again.
+    static OWED: Cell<u8> = const { Cell::new(0) };
+}
+
+crate::sync::thread_local! {
+    /// On a worker: how many of the next tasks its running tasks wake have a worker woken at
+    /// once, and how many the last wake that was put off for nothing cost ([`put_off_for_nothing`]).
+    static AT_ONCE: Cell<(u32, u32)> = const { Cell::new((0, 0)) };
+}
+
+/// The most wakes in a row that are not put off, after ones put off for nothing.
+const MOST_AT_ONCE: u32 = 64;
+
+/// A wake was put off and the running task ran on: its next wakes are not put off, twice as
+/// many as the last time, up to [`MOST_AT_ONCE`]. So tasks that wake each other and run on
+/// beside each other (a producer and a consumer) have their workers woken as before, and a
+/// wake is put off for those that wake and then wait (a call and its answer).
+fn put_off_for_nothing() {
+    AT_ONCE.with(|a| {
+        let n = (a.get().1 * 2).clamp(1, MOST_AT_ONCE);
+        a.set((n, n));
+    });
+}
+
+const FRESH: u8 = 1;
+const STALE: u8 = 2;
+
+/// The running task enters the runtime (it takes the run's lock). A task it woke before its
+/// last entry, which no worker was woken for, now has one woken: the running task did not
+/// suspend at that entry, so its worker is not about to take the woken one itself.
+pub(crate) fn entered() {
+    match OWED.with(Cell::get) {
+        0 => {}
+        FRESH => OWED.with(|o| o.set(STALE)),
+        _ => {
+            OWED.with(|o| o.set(0));
+            put_off_for_nothing();
+            LOCAL.with(|l| {
+                if let Ok(l) = l.try_borrow()
+                    && let Some((_, w, q)) = l.as_ref()
+                    && !w.is_empty()
+                {
+                    q.wake();
+                }
+            });
+        }
+    }
 }
 
 std::thread_local! {
@@ -135,7 +191,7 @@ pub(crate) fn set_idle(idle: Idle) {
 
 /// On a worker: its executor's number, and which of its workers it is.
 pub(crate) fn worker() -> Option<(i64, usize)> {
-    let e = LOCAL.with(|l| l.borrow().as_ref().map(|(e, _)| *e))?;
+    let e = LOCAL.with(|l| l.borrow().as_ref().map(|(e, ..)| *e))?;
     Some((e, INDEX.with(Cell::get)?))
 }
 
@@ -175,7 +231,7 @@ pub(crate) fn took_next() -> bool {
 #[inline(never)]
 fn push_local(id: i64, t: usize) -> bool {
     LOCAL.with(|l| match &*l.borrow() {
-        Some((e, w)) if *e == id => {
+        Some((e, w, _)) if *e == id => {
             w.push(t);
             true
         }
@@ -217,20 +273,51 @@ impl Queues {
     }
 
     /// Makes this thread a worker of the executor, with its own queue `local`.
-    fn enter(&self, local: Worker<usize>) {
-        LOCAL.with(|l| *l.borrow_mut() = Some((self.id, local)));
+    fn enter(self: &Arc<Queues>, local: Worker<usize>) {
+        LOCAL.with(|l| *l.borrow_mut() = Some((self.id, local, self.clone())));
     }
 
     /// Queues task `t`: on this thread's worker's queue if it is one of this executor's, or on
     /// the shared one; and wakes a worker asleep, of this executor or one that lends to it.
     pub(crate) fn push(&self, t: usize) {
+        self.queue(t, false);
+    }
+
+    /// As [`Queues::push`], for a task that waited and was given a turn. Queued on this
+    /// worker's own queue by its running task, it wakes no worker yet: a task that wakes
+    /// another most often waits for it next (a `send`, then a `recv`), and its worker then
+    /// takes the woken one itself, with no thread woken. A worker is woken for it when the
+    /// running task wakes a second, when it enters the runtime a second time without having
+    /// suspended ([`entered`]), or when its worker takes another task and leaves it queued;
+    /// and a worker that looks for a task meanwhile steals it. One that computes on and
+    /// calls nothing is looked at once a slice, at its safe point.
+    pub(crate) fn push_woken(&self, t: usize) {
+        self.queue(t, true);
+    }
+
+    fn queue(&self, t: usize, woken: bool) {
         // One that grows keeps every task on the shared queue: a worker's own would wait for
         // the blocking call its worker is in.
         if self.grow.is_some() || !push_local(self.id, t) {
             self.shared.push(t);
         } else if TAKING_NEXT.with(|x| x.replace(false)) {
             return;
+        } else if woken {
+            let (left, last) = AT_ONCE.with(Cell::get);
+            if left > 0 {
+                AT_ONCE.with(|a| a.set((left - 1, last)));
+            } else if OWED.with(|o| o.replace(FRESH)) == 0 {
+                return;
+            } else {
+                // A second one woken: a worker is woken for the first.
+                put_off_for_nothing();
+            }
         }
+        self.wake();
+    }
+
+    /// Wakes a worker for a task queued.
+    fn wake(&self) {
         // None of its own asleep: one started, if it grows, or else one of an idle executor
         // that lends its workers woken.
         if self.wake_one() {
@@ -365,8 +452,18 @@ impl Queues {
         let find = || {
             LOCAL.with(|l| {
                 let l = l.borrow();
-                let (_, w) = l.as_ref().expect("a worker's queue");
-                self.find(w)
+                let (_, w, _) = l.as_ref().expect("a worker's queue");
+                let t = self.find(w);
+                // A task its last one woke, left queued behind the one it takes: a worker
+                // is woken for it now.
+                if t.is_some() && OWED.with(|o| o.replace(0)) != 0 {
+                    // Its last task woke one and gave its worker back: put off to good end.
+                    AT_ONCE.with(|a| a.set((0, 0)));
+                    if !w.is_empty() {
+                        self.wake();
+                    }
+                }
+                t
             })
         };
         loop {
@@ -664,6 +761,12 @@ mod model {
             q.push(t);
         }
 
+        /// Queues task `t` on executor `e`, as a task that waited and was given a turn is.
+        fn wake(&self, e: usize, t: usize) {
+            let q = self.executors.read().unwrap()[e].clone();
+            q.push_woken(t);
+        }
+
         /// Starts a worker of `q` with its own queue `local`, running the tasks it takes, each
         /// doing what `task` says; the last to end ends the run, waking every worker asleep.
         fn worker(
@@ -752,6 +855,53 @@ mod model {
         ];
         run.push(0, 0);
         run.check(workers);
+    }
+
+    /// A task wakes two others and ends: no worker is woken for the first as it is queued,
+    /// and each is taken, by its worker or the other.
+    fn tasks_woken_by_one_that_ends() {
+        let run = Run::new(3);
+        let (q, mut locals) = run.executor(2, false);
+        let task: Task = |run, t| {
+            if t == 0 {
+                run.wake(0, 1);
+                run.wake(0, 2);
+            }
+        };
+        let workers = vec![
+            run.worker(&q, locals.remove(0), task),
+            run.worker(&q, locals.remove(0), task),
+        ];
+        run.push(0, 0);
+        run.check(workers);
+    }
+
+    /// A task wakes another and runs on until that one has been taken, entering the runtime
+    /// as it does: the wake put off is given, and the other worker takes the task.
+    fn a_task_woken_by_one_that_runs_on() {
+        let run = Run::new(2);
+        let (q, mut locals) = run.executor(2, false);
+        let task: Task = |run, t| {
+            if t == 0 {
+                run.wake(0, 1);
+                while run.taken[1].load(Ordering::Acquire) == 0 {
+                    super::entered();
+                    thread::yield_now();
+                }
+            }
+        };
+        let workers = vec![
+            run.worker(&q, locals.remove(0), task),
+            run.worker(&q, locals.remove(0), task),
+        ];
+        run.push(0, 0);
+        run.check(workers);
+    }
+
+    #[test]
+    fn a_task_woken_is_taken_whether_its_waker_ends_or_runs_on() {
+        crate::sync::check(3, tasks_woken_by_one_that_ends);
+        crate::sync::check(2, a_task_woken_by_one_that_runs_on);
     }
 
     #[test]

@@ -101,15 +101,12 @@ Each a commit, with `ci.py bench` and `ci.py scaling` no worse on the machine at
 running task's number stays a call, `moddil_rt_task_id`: read from the task's stack it would
 be a mask and a load, but C calls Moddil on stacks of its own, and 55-70 ns an `Rc`'s share
 and drop is what it is to cost.)
-3. **A wake that waits.** A task that wakes another and runs on wakes a sleeping worker for
-   it each time (one that suspends or ends hands it to its own worker, with no wake): a
-   switch between two tasks through rendezvous channels costs about 2 µs under `parallel`
-   against 0.9 µs under `sim`, and one connection's round trips are slower (5k against 13k a
-   second in WSL), so that only many connections gain. The woken task is to be queued on the
-   waker's worker, and a sleeping worker woken only if the waker still runs at its next safe
-   point or look at its reactor. A worker looking a few tens of microseconds longer before it
-   sleeps was measured, one at a time an executor, and gained nothing. To reach: a switch
-   within 1.5 times `sim`'s, one connection's round trips no slower than `sim`'s.
+3. **One connection's round trips.** Two tasks answering each other on two connections
+   each run on a worker that sleeps in its own reactor between messages, so each message
+   wakes a thread through the OS: 10.6k round trips a second under `parallel` against 16.5k
+   under `sim` in WSL (5.6k against 6.7k on Windows), and only many connections gain. A
+   worker looking at its reactor for up to 200 µs before it sleeps gained nothing. To try:
+   one thread waiting for every idle worker's reactor.
 4. **More of `io_uring`** (Linux; each where the kernel has it, with today's path
    otherwise). A ring receives into 4 KiB of the connection's own, and reads on with a call
    each when that fills. Not used: receives and accepts that stay asked for, buffers the

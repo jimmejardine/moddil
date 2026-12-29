@@ -11,6 +11,10 @@
 //! may have queued it a task that woke no worker ([`crate::executors::taking_next`]), so a wake
 //! that took it off meanwhile, for another task, is passed on.
 //!
+//! A task that waited and is given a turn by a worker's running task wakes none at once: the
+//! wake is put off until the running task is seen to run on, since one that waits next
+//! leaves the woken task to its own worker ([`crate::executors::Queues::push_woken`]).
+//!
 //! Its locks and its threads' parking are [`crate::sync`]'s, which `ci.py loom` checks.
 
 use std::sync::Arc;

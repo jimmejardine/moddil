@@ -182,7 +182,14 @@ mod workers {
         /// Queues the slot on its executor's queues, as one of the entries the queues hold.
         fn push(self: &Arc<Slot>) {
             let q = self.queues.get().expect("a queued task's executor");
-            q.push(Arc::into_raw(self.clone()) as usize);
+            let raw = Arc::into_raw(self.clone()) as usize;
+            // A new task is to run beside the one that spawned it: a worker is woken for
+            // it at once. One that waited may be what its waker waits for next.
+            if self.started.load(Ordering::Acquire) {
+                q.push_woken(raw);
+            } else {
+                q.push(raw);
+            }
         }
 
         /// Gives the task a turn: queued if it waits, marked to be queued again once it

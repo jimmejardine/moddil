@@ -12,7 +12,7 @@
 #
 # "benchmark" = [sim, parallel] or [sim, parallel, hand-offs]
 "spawn and join" = [13000, 31000]
-"a task switch" = [3500, 4500, 4]
+"a task switch" = [3500, 3500, 4]
 "a channel's send and receive" = [1000, 3000, 1]
 "an uncontended lock" = [135, 135]
 "a contended lock" = [350, 1700]

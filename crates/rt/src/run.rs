@@ -99,6 +99,8 @@ pub(crate) struct Ctx {
 impl Ctx {
     /// The state, locked.
     pub(crate) fn lock(&self) -> MutexGuard<'_, State> {
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::executors::entered();
         self.state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

@@ -43,7 +43,14 @@ the host takes it once a run ends.
     [`src/whereabouts.rs`](src/whereabouts.rs)) changes atomically, so a
     worker files and resumes a task without the run's lock; the queues hold the slots themselves.
     A task that waits takes the run's lock where it begins to wait and where it resumes, which
-    it does with the lock held, to try its operation again;
+    it does with the lock held, to try its operation again. A task that waited, given a turn
+    by a worker's running task, is queued on that worker with no worker woken for it: one is
+    woken when the running task wakes a second or enters the runtime twice without
+    suspending, and if it suspends first its worker takes the woken task itself, so two
+    tasks answering each other run on one worker with no thread woken (a switch costs 1.1
+    times the deterministic runtime's, from 2). After a wake put off for nothing the next
+    ones are not, twice as many each time up to 64, so a producer and its consumer run
+    beside each other as before. A new task has a worker woken at once;
   - built for `wasm32` ([`moddil-rt-wasm`](../rt-wasm/README.md)), a JSPI call per task, which
     suspends in the host's `switch` until its turn comes again.
 - **The file system's operations** ([`src/files.rs`](src/files.rs), `os.file.5`): under the
