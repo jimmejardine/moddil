@@ -263,7 +263,9 @@ fn build<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Body> {
         let fail = b.cfg.new_block();
         b.match_pat(pat, &place, fail);
     }
-    // Contracts (`contract.1`): the preconditions, then the values `old(e)` keeps.
+    // Contracts (`contract.1`): the preconditions, its trait's method's before its own
+    // (`contract.trait.1`), then the values `old(e)` keeps.
+    b.trait_requires();
     for &e in &hir.requires {
         b.contract(e, TrapClass::Precondition);
     }
@@ -271,8 +273,7 @@ fn build<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Option<Body> {
         let l = b.local(local);
         b.keep_old(l, e);
     }
-    // Its trait's method's contracts (`contract.trait.1`), likewise.
-    b.trait_requires();
+    b.trait_olds();
     // The escape slot, `None` until a closure `escape`s (`expr.escape.1`). It is not dropped
     // with the scopes: unwinding reads it last.
     if let Some(slot) = hir.escape {
@@ -977,8 +978,7 @@ impl Builder<'_> {
         out
     }
 
-    /// On entry: its trait's method's `requires`, broken by the caller, and the values its
-    /// `ensures` name with `old` (`contract.trait.1`).
+    /// On entry: its trait's method's `requires`, broken by the caller (`contract.trait.1`).
     fn trait_requires(&mut self) {
         let Some((fns, targs)) = self.trait_contracts() else {
             return;
@@ -1002,6 +1002,18 @@ impl Builder<'_> {
                 parts: Vec::new(),
             });
         }
+        self.cfg.set_span(span);
+    }
+
+    /// On entry, after every `requires`: the values its trait's method's `ensures` name with
+    /// `old` (`contract.trait.1`).
+    fn trait_olds(&mut self) {
+        let Some((fns, targs)) = self.trait_contracts() else {
+            return;
+        };
+        let Item::Fn(f) = self.base else { return };
+        let range = self.items.fns[f as usize].name_range;
+        let span = self.cfg.set_span(range);
         if let Some(func) = fns.olds {
             let args = self.contract_args(func, None);
             let ty = moddil_sema::reveal(

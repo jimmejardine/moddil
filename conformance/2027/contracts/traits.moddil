@@ -190,3 +190,26 @@ test "an ensures on a destructured parameter" {
     s.place((1, 1));
     s.at()
 }
+
+// The trait's `requires` is checked before the impl's own: the call's trap is the broken
+// precondition, not the division the impl's clause would do.
+trait Share {
+    fn share(self, among: int) -> int
+        requires among != 0;
+}
+
+impl Share for int {
+    fn share(self, among: int) -> int
+        requires self / among >= 0
+    {
+        self / among
+    }
+}
+
+fn shared(n: int, among: int) -> int {
+    n.share(among)  //~ trap
+}
+
+test "a trait's requires is checked before the impl's own" {
+    shared(6, 0);
+}
