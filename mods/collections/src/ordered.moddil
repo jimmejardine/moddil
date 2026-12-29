@@ -119,11 +119,11 @@ impl<K: Hash + Eq, V> OrderedMap<K, V> {
             Some(positions) => positions.try_push(at)?,
             None            => {
                 let mut positions: Vec<int> = Vec::try_with_capacity(1)?;
-                positions.push(at);
+                positions.push_within_capacity(at);
                 self.index.try_insert(h, positions)?;
             }
         }
-        self.entries.push(Some((key, value)));
+        self.entries.push_within_capacity(Some((key, value)));
         self.len += 1;
         None
     }

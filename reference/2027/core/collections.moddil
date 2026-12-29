@@ -131,7 +131,7 @@ impl<K: Hash + Eq, V> HashMap<K, V> {
         let n = if self.buckets.len() == 0 { 8 } else { self.buckets.len() * 2 };
         let mut counts: Vec<int> = Vec::try_with_capacity(n)?;
         for _ in 0..n {
-            counts.push(0);
+            counts.push_within_capacity(0);
         }
         for bucket in self.buckets.iter() {
             for e in bucket.iter() {
@@ -140,13 +140,13 @@ impl<K: Hash + Eq, V> HashMap<K, V> {
         }
         let mut fresh: Vec<Vec<(K, V)>> = Vec::try_with_capacity(n)?;
         for i in 0..n {
-            fresh.push(Vec::try_with_capacity(counts[i])?);
+            fresh.push_within_capacity(Vec::try_with_capacity(counts[i])?);
         }
         let old = replace(&mut self.buckets, fresh);
         for bucket in old {
             for (k, v) in bucket {
                 let s = self.slot(&k);
-                self.buckets[s].push((k, v));
+                self.buckets[s].push_within_capacity((k, v));
             }
         }
     }

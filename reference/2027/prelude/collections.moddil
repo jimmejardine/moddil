@@ -140,6 +140,13 @@ impl<T> Vec<T> {
         }
     }
 
+    // Adds `x` at the end in the room it has, asking for none: traps if it is full
+    // (capacity exceeded). After `try_reserve(n)`, `n` of these find room.
+    #[track_caller]
+    fn push_within_capacity(&mut self, x: T) {
+        self.buf.push(x);
+    }
+
     // `push`, failing where its allocator has no room: it is then as it was, and `x` is
     // dropped (`alloc.try.1`).
     fn try_push(&mut self, x: T) with fail(OutOfMemory) {

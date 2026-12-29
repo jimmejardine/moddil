@@ -54,8 +54,19 @@ fn on_trap(info: &TrapInfo) -> ! { log_to_flash(info); system_reset() }
 ## Memory without an operating system
 
 - Allocation is a capability ([Memory: ownership, borrowing and sharing](memory.md)).
-- **In freestanding profiles allocation is fallible by default:** it fails with `OutOfMemory`
-  (class 1) rather than trapping, as in Zig and the Linux kernel's Rust code.
+- **A plain allocating call traps where there is no room, in every profile**, and a `try_` form
+  fails with `OutOfMemory` (class 1): the language is the same on bare metal, and a library
+  that grows a `Vec` builds there as it does hosted. **A program can forbid the trap:**
+  `alloc = "checked"` in its manifest makes a call of its own code that may reach a trapping
+  allocation a build error naming how, which leaves the `try_` forms, as in Zig and the Linux
+  kernel's Rust code.
+- **Whether code allocates is inferred, never written:** from what it calls, for the types it
+  is compiled for, so no signature changes. A function may promise it does not with
+  `#[no_alloc]`, which is checked. The `freestanding` profile, which has no heap, and an
+  interrupt handler are held to that promise.
+  *Status:* `alloc = "checked"` and `#[no_alloc]` are built
+  ([`reference/2027/alloc.md`](../reference/2027/alloc.md), `alloc.checked.1`, `alloc.none.1`);
+  no freestanding profile is.
 - Strategies, chosen by the program:
   - static allocation only;
   - a boot-time arena or fixed-size pools;

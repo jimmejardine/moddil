@@ -58,7 +58,11 @@ struct System;
 
 impl Alloc for System {
     fn alloc(&self, size: int, align: int) -> *mut u8 with fail(OutOfMemory) {
-        __raw_alloc(size, align)
+        let p = __raw_try_alloc(size, align);
+        if core::ptr::is_null(p) {
+            fail(OutOfMemory);
+        }
+        p
     }
 
     fn free(&self, p: *mut u8, size: int, align: int) {

@@ -1,0 +1,72 @@
+// covers: alloc.none.1, attr.no-alloc.1
+//
+// A `#[no_alloc]` function that asks for storage, or calls what may, is an error at the call.
+
+trait Shape {
+    fn name(&self) -> String;
+}
+
+struct Square;
+
+impl Shape for Square {
+    fn name(&self) -> String {
+        "square".to_string()
+    }
+}
+
+fn grows(v: &mut Vec<int>) {
+    v.push(1);
+}
+
+#[no_alloc]
+fn pushes(v: &mut Vec<int>) {
+    v.push(1);  //~ E0614
+}
+
+/// What it calls allocates.
+#[no_alloc]
+fn calls(v: &mut Vec<int>) {
+    grows(v);  //~ E0614
+}
+
+#[no_alloc]
+fn writes(n: int) -> int {
+    let s = n.to_string();  //~ E0614
+    s.len()
+}
+
+/// A `try_` form asks for storage too.
+#[no_alloc]
+fn tries(v: &mut Vec<int>) -> bool {
+    let r = try { v.try_push(1)? };  //~ E0614
+    r.is_ok()
+}
+
+/// A type the program makes a `dyn Shape` of allocates in `name`.
+#[no_alloc]
+fn named(s: &dyn Shape) -> int {
+    let name = s.name();  //~ E0614
+    name.len()
+}
+
+/// Refused for the type whose `clone` allocates, and not for `int`.
+#[no_alloc]
+fn copy<T: Clone>(x: &T) -> T {
+    x.clone()  //~ E0614
+}
+
+/// A closure it calls allocates.
+#[no_alloc]
+fn applied(f: impl Fn(int) -> String, x: int) -> int {
+    let text = f(x);  //~ E0614
+    text.len()
+}
+
+test "each is reported where it is written" {
+    let mut v: Vec<int> = Vec::new();
+    pushes(&mut v);
+    calls(&mut v);
+    assert(tries(&mut v) && writes(5) == 1 && named(&Square) == 6);
+    assert(copy(&3) == 3 && copy(&"x".to_string()).len() == 1);
+    assert(applied(|x| x.to_string(), 12) == 2);
+}

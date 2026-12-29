@@ -68,6 +68,12 @@ impl<K: Ord, V> TreeMap<K, V> {
 
     /// Puts `value` under `key`, giving back what was there.
     pub fn insert(&mut self, key: K, value: V) -> Option<V> {
+        self.nodes.reserve(1);
+        self.put(key, value)
+    }
+
+    /// `insert`, in room the nodes have for one more.
+    fn put(&mut self, key: K, value: V) -> Option<V> {
         let at = self.root;
         let (root, old) = self.insert_at(at, key, value);
         self.root = root;
@@ -85,7 +91,7 @@ impl<K: Ord, V> TreeMap<K, V> {
         if self.find(&key) == NIL {
             self.nodes.try_reserve(1)?;
         }
-        self.insert(key, value)
+        self.put(key, value)
     }
 
     /// Takes out the entry for `key`, giving back its value.
@@ -212,7 +218,7 @@ impl<K: Ord, V> TreeMap<K, V> {
     /// Inserts into the subtree at `t`: its new root, and the value replaced.
     fn insert_at(&mut self, t: int, key: K, value: V) -> (int, Option<V>) {
         if t == NIL {
-            self.nodes.push(Node { key, value, level: 1, left: NIL, right: NIL });
+            self.nodes.push_within_capacity(Node { key, value, level: 1, left: NIL, right: NIL });
             return (self.nodes.len() - 1, None);
         }
         match key.cmp(&self.nodes[t].key) {

@@ -1,0 +1,105 @@
+// covers: alloc.checked.1
+//
+// A program whose manifest has `alloc = "checked"` asks for storage with the `try_` forms, which
+// fail where there is no room: with the default allocator, and with one of its own.
+
+use core::atomic::{self, Ordering};
+use collections::{BinaryHeap, Deque, Interner, Map, OrderedMap, OrderedSet, PersistentList, RingBuffer, Set, TreeMap, TreeSet};
+use core::cell::UnsafeCell;
+use core::collections::{HashMap, HashSet};
+
+/// An allocator with a fixed number of bytes to give, taken from the default.
+struct Limited {
+    left: UnsafeCell<int>,
+}
+
+impl Alloc for Limited {
+    fn alloc(&self, size: int, align: int) -> *mut u8 with fail(OutOfMemory) {
+        if size > atomic::load(self.left.get(), Ordering::SeqCst) {
+            fail(OutOfMemory);
+        }
+        atomic::fetch_add(self.left.get(), -size, Ordering::SeqCst);
+        System.alloc(size, align)?
+    }
+
+    fn free(&self, p: *mut u8, size: int, align: int) {
+        atomic::fetch_add(self.left.get(), size, Ordering::SeqCst);
+        System.free(p, size, align)
+    }
+}
+
+/// The squares below `n`, or as many as there is room for.
+fn squares(n: int) -> Vec<int> with fail(OutOfMemory) {
+    let mut out: Vec<int> = Vec::try_with_capacity(0)?;
+    let mut i = 0;
+    while i < n {
+        if (try { out.try_push(i * i)? }).is_err() {
+            break;
+        }
+        i += 1;
+    }
+    out
+}
+
+test "the try forms, with the default allocator" {
+    let v = squares(10)?;
+    assert(v.len() == 10 && v[9] == 81);
+    let b = Box::try_new(7)?;
+    let r = 8.try_to_rc()?;
+    let mut s = String::new();
+    s.try_push_str("seven and eight are ")?;
+    s.try_write(&(*b + *r))?;
+    assert(s.as_str() == "seven and eight are 15");
+}
+
+test "the try forms, where an allocator has no room" {
+    let a = Limited { left: UnsafeCell::new(64) };
+    with Alloc = &a {
+        let v = squares(100)?;
+        assert(v.len() > 0 && v.len() <= 8);
+        let r = try { Box::try_new([0; 100])? };
+        assert(r.is_err());
+    }
+}
+
+test "the maps by hash" {
+    let mut m: HashMap<int, int> = HashMap::try_new()?;
+    let mut s: HashSet<int> = HashSet::try_new()?;
+    for i in 0..40 {
+        m.try_insert(i, i * i)?;
+        s.try_insert(i % 7)?;
+    }
+    assert(m.len() == 40 && m.get(&6) == Some(&36) && s.len() == 7);
+}
+
+test "the collections of `moddil.com/collections`" {
+    let mut m: Map<int, int> = Map::try_new()?;
+    let mut s: Set<int> = Set::try_new()?;
+    let mut d: Deque<int> = Deque::try_new()?;
+    let mut ring: RingBuffer<int> = RingBuffer::try_new(3)?;
+    let mut h: BinaryHeap<int> = BinaryHeap::try_new()?;
+    let mut t: TreeMap<int, int> = TreeMap::try_new()?;
+    let mut ts: TreeSet<int> = TreeSet::try_new()?;
+    let mut o: OrderedMap<int, int> = OrderedMap::try_new()?;
+    let mut os: OrderedSet<int> = OrderedSet::try_new()?;
+    let mut names: Interner<int> = Interner::try_new()?;
+    let mut list: PersistentList<int> = PersistentList::new();
+    for i in 0..20 {
+        m.try_insert(i, -i)?;
+        s.try_insert(i)?;
+        d.try_push_back(i)?;
+        d.try_push_front(-i)?;
+        ring.try_push(i)?;
+        h.try_push((i * 7) % 20)?;
+        t.try_insert((i * 7) % 20, i)?;
+        ts.try_insert(19 - i)?;
+        o.try_insert(19 - i, i)?;
+        os.try_insert(i)?;
+        names.try_intern(i % 5)?;
+        list = list.try_push_front(i)?;
+    }
+    assert(m.len() == 20 && s.len() == 20 && d.len() == 40 && ring.len() == 3);
+    assert(h.pop() == Some(19) && t.len() == 20 && ts.len() == 20);
+    assert(o.len() == 20 && os.len() == 20 && names.len() == 5 && list.len() == 20);
+    assert(d.front() == Some(&-19) && ring.oldest() == Some(&17) && list.first() == Some(&19));
+}

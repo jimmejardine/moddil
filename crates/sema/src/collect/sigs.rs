@@ -183,6 +183,7 @@ impl Collector<'_> {
             fails_range: effects.fails_range,
             effects: effects.effects,
             track_caller: attrs.track_caller,
+            no_alloc: attrs.no_alloc,
             bounded: attrs.bounded,
             tag: attrs.tag,
             control: effects.control,
@@ -640,6 +641,8 @@ impl Collector<'_> {
 struct FnAttrs {
     /// `#[track_caller]` (`attr.track-caller.1`).
     track_caller: bool,
+    /// `#[no_alloc]` (`alloc.none.1`).
+    no_alloc: bool,
     /// `#[bounded]` (`attr.bounded.1`).
     bounded: bool,
     /// `#[tag]` (`comptime.tag.1`).
@@ -674,6 +677,8 @@ fn fn_attrs(node: &SyntaxNode, src: Src, ds: &mut Vec<Diagnostic>) -> FnAttrs {
         let input = attr.input();
         if path == ["track_caller"] && input.is_none() {
             a.track_caller = true;
+        } else if path == ["no_alloc"] && input.is_none() {
+            a.no_alloc = true;
         } else if path == ["bounded"] && input.is_none() {
             a.bounded = true;
         } else if path == ["tag"] && input.is_none() {

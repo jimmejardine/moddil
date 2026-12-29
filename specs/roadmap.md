@@ -67,17 +67,20 @@ Python teams and backend teams come before the browser
   for duplication, dead paths and limits missing from this list; fix what is small, and add the
   rest here as packages.
 
-**P29. Running out of memory, what is left** (the prelude, `mods/collections`, `crates/sema`; M)
-`try_` forms fail with `OutOfMemory` where an allocator has no room (`alloc.try.1`): the
-prelude's, the `core` mod's maps' and those of `mods/collections` but the ones below, and
-`mods/alloc` has a bounded arena. Left:
+**P29. Running out of memory, what is left** (the prelude, `mods/collections`, `mods/alloc`; M)
+`try_` forms fail with `OutOfMemory` where an allocator has no room (`alloc.try.1`),
+`#[no_alloc]` is checked (`alloc.none.1`), and a program whose manifest has
+`alloc = "checked"` is held to the `try_` forms (`alloc.checked.1`). Left:
 - `try_` forms for the persistent collections of `mods/collections` other than the list
   (`PersistentVec`, `PersistentMap`, `PersistentSet`, `PersistentTreeMap`, `PersistentTreeSet`:
   each update makes several nodes, and one that fails is to free those it made), and for
   `fmt"…"` itself (`s.try_write(&x)` writes one value; a literal makes a `String` first).
-- In freestanding profiles, of which none is built, allocation is to fail by default rather
-  than trap (`freestanding.md`): what a plain `push` means there, and how a function says it
-  allocates, is not decided.
+- `mods/alloc`'s `Arena` keeps its blocks in a `Vec` it grows with a plain `push`, and is made
+  with `Vec::new()`: a checked program cannot install one yet.
+- The freestanding profiles, of which none is built, are to hold code to these checks: the
+  heap-less one and interrupt handlers to `#[no_alloc]` (`freestanding.md`).
+- A dependency's own code is checked through the program's calls of it; a mod cannot yet say
+  of itself that it is checked, for every program that uses it.
 
 **P112. What a call costs, what is left** (`crates/native`, `crates/rt`; S). A call counts
 its depth inline in a word of the task's, a trap's call sites are read from the frames, a

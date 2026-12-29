@@ -1,0 +1,6 @@
+[mod]
+name = "checked_alloc_errors"
+edition = "2027"
+capabilities = ["unsafe"]
+# Storage is asked for only with forms that fail where there is no room.
+alloc = "checked"

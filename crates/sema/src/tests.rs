@@ -732,6 +732,7 @@ fn program_codes(
             os_ok: false,
             ffi_ok: false,
             runtime_ok: false,
+            alloc_checked: false,
             contracts: Vec::new(),
             config: Vec::new(),
         })

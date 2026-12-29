@@ -451,6 +451,12 @@ its error again.
   The interpreter's check of generic code's literals (`refine.generic.1`) reads the list;
   `reached_c` and `reaches_c` (`ffi.native.1`, `ffi.c.1`) read the C functions, so C counts
   as reached by the types a program uses, not by every impl of a trait it calls.
+  `call_graph(mono, roots, cap)` is the same walk kept as a graph (`CallGraph`): an edge for
+  each call that may run an instance (a `dyn` method's to each type's the program makes a
+  `dyn` of, a `fn` value's to each function whose address is taken), and each place storage is
+  asked for, by a form that traps or one that fails; `allocating` says which instances may
+  reach one and `path` how. The interpreter's checks read it for `#[no_alloc]` and a manifest's
+  `alloc = "checked"` (`alloc.none.1`, `alloc.checked.1`).
   `collect_for(mono, roots, cap, lowering)` is the list for a back end that compiles: it
   walks each instance's own body (`Mono::code`), which is without the calls its types prove
   away, and asks the back end (`Lowering`) what it does itself, so that the list is what it

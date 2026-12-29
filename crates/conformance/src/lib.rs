@@ -1286,6 +1286,7 @@ mod tests {
                 os_ok: false,
                 ffi_ok: false,
                 runtime_ok: false,
+                alloc_checked: false,
                 c: Vec::new(),
                 version: None,
                 runtime: None,

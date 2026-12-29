@@ -331,8 +331,9 @@ Rust's names and shapes, in `core-*` (with an allocator) and `moddil/collections
   `&Map<K, V>`).
 - **Indexing:** `xs[i]` traps when out of bounds ([`numerics.md`](numerics.md)); `xs.get(i)`
   returns `Option`.
-- **Capacity is explicit**: `with_capacity`, `reserve`. What happens when allocation fails depends on
-  the profile ([`freestanding.md`: Memory without an operating system](freestanding.md#memory-without-an-operating-system)).
+- **Capacity is explicit**: `with_capacity`, `reserve`. Where allocation fails a plain form
+  traps and a `try_` form fails with `OutOfMemory`, in every profile; a program can forbid the
+  plain forms ([`freestanding.md`: Memory without an operating system](freestanding.md#memory-without-an-operating-system)).
 - Shared, mutable collections are sync cells or lock-free structures in `moddil/sync`
   ([`concurrency.md`: Shared mutable state](concurrency.md#shared-mutable-state)).
 - **Spare capacity is written, never read.** `vec.spare()` gives a view of the
@@ -362,8 +363,8 @@ loop {
 - Allocations are **views tied to the scope** ([`memory.md`: Sharing: `.to_rc()`](memory.md#sharing-to_rc)), so the
   borrow checker rejects anything that would outlive the frame. There is no use-after-reset, and
   nothing in it can become an `Rc`.
-- **Running out of room** grows the arena by chaining another block in hosted profiles. In
-  freestanding profiles it fails with `OutOfMemory`
+- **Running out of room** grows the arena by chaining another block in hosted profiles. A
+  bounded arena has no room then: a plain form traps and a `try_` form fails with `OutOfMemory`
   ([`freestanding.md`: Memory without an operating system](freestanding.md#memory-without-an-operating-system)).
   *Status:* `Arena::bounded` is one block that then has no room, and the prelude's `try_` forms
   (`Vec::try_push`, `Box::try_new`, …) fail with `OutOfMemory` where a plain one traps

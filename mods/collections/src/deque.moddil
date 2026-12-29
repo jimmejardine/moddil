@@ -51,11 +51,11 @@ impl<T> Deque<T> {
         let mut i = 0;
         while i < self.len {
             let at = self.slot(i);
-            fresh.push(replace(&mut self.slots[at], None));
+            fresh.push_within_capacity(replace(&mut self.slots[at], None));
             i += 1;
         }
         while fresh.len() < new_cap {
-            fresh.push(None);
+            fresh.push_within_capacity(None);
         }
         self.slots = fresh;
         self.head = 0;
@@ -63,13 +63,23 @@ impl<T> Deque<T> {
 
     pub fn push_back(&mut self, x: T) {
         self.grow();
+        self.put_back(x);
+    }
+
+    pub fn push_front(&mut self, x: T) {
+        self.grow();
+        self.put_front(x);
+    }
+
+    /// Puts `x` at the back, in a slot that is free.
+    fn put_back(&mut self, x: T) {
         let at = self.slot(self.len);
         self.slots[at] = Some(x);
         self.len += 1;
     }
 
-    pub fn push_front(&mut self, x: T) {
-        self.grow();
+    /// Puts `x` at the front, in a slot that is free.
+    fn put_front(&mut self, x: T) {
         let cap = self.slots.len();
         self.head = (self.head + cap - 1) % cap;
         let at = self.head;
@@ -86,14 +96,14 @@ impl<T> Deque<T> {
     /// dropped.
     pub fn try_push_back(&mut self, x: T) with fail(OutOfMemory) {
         self.try_grow()?;
-        self.push_back(x);
+        self.put_back(x);
     }
 
     /// `push_front`, failing where there is no room: the queue is then as it was, and `x` is
     /// dropped.
     pub fn try_push_front(&mut self, x: T) with fail(OutOfMemory) {
         self.try_grow()?;
-        self.push_front(x);
+        self.put_front(x);
     }
 
     pub fn pop_front(&mut self) -> Option<T> {
@@ -282,7 +292,9 @@ impl<T> RingBuffer<T> {
         if !self.is_full() {
             self.values.try_grow()?;
         }
-        self.push(x)
+        let dropped = if self.is_full() { self.values.pop_front() } else { None };
+        self.values.put_back(x);
+        dropped
     }
 
     /// Takes out the oldest value.

@@ -4,6 +4,9 @@
 //! value is given to the refinement's predicate (`refine.lit.1`: E1101); a number literal made
 //! by its type's `FromDecimalLiteral` is one the type holds exactly (`num.lit.3`: E0204). What is
 //! in generic code is checked for each instance of it the program reaches, in one walk of them.
+//! What the program's code may call is walked once more for where it asks for storage: in a
+//! `#[no_alloc]` function (`alloc.none.1`: E0614), and, where the manifest has
+//! `alloc = "checked"`, with a form that traps (`alloc.checked.1`: E0615).
 
 use std::collections::HashSet;
 
@@ -122,6 +125,7 @@ pub(crate) fn diagnostics(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
         ));
     }
     out.extend(check_instances(db, program, &generic, &mut sizes));
+    out.extend(check_allocation(db, program));
     out.sort_by_key(|d| (d.file, d.range.start, d.range.end, d.code));
     out
 }
@@ -437,16 +441,7 @@ fn check_instances(
         return Vec::new();
     }
     let mono = moddil_mir::Mono::new(db, program, *program.target(db));
-    // From the code that is not generic: each function and test of the program's files.
-    let roots: Vec<moddil_mir::Instance> = moddil_sema::reported_owners(db, program)
-        .into_iter()
-        .filter_map(|owner| match owner.item(db) {
-            Item::Fn(f) if items.fns[f as usize].generics.params.is_empty() => Some(Item::Fn(f)),
-            Item::Test(t) => Some(Item::Test(t)),
-            Item::Fn(_) | Item::Closure(..) => None,
-        })
-        .map(|item| moddil_mir::Instance::new(item, Vec::new()))
-        .collect();
+    let roots = written(db, program);
     let Some(all) = moddil_mir::collect(&mono, &roots, CAP) else {
         return unchecked(db, program, generic, &values);
     };
@@ -506,6 +501,134 @@ fn check_instances(
             let instance = instance_name(items, *item, targs);
             let ds = sizes.check(&types, Some(&instance));
             out.extend(moddil_sema::in_file(items, *item, &ds));
+        }
+    }
+    out
+}
+
+/// The code of the program's files that is not generic, each function and test: what the
+/// instances checked are reached from.
+fn written(db: &dyn Db, program: Program) -> Vec<moddil_mir::Instance> {
+    let items = moddil_sema::item_tree(db, program);
+    moddil_sema::reported_owners(db, program)
+        .into_iter()
+        .filter_map(|owner| match owner.item(db) {
+            Item::Fn(f) if items.fns[f as usize].generics.params.is_empty() => Some(Item::Fn(f)),
+            Item::Test(t) => Some(Item::Test(t)),
+            Item::Fn(_) | Item::Closure(..) => None,
+        })
+        .map(|item| moddil_mir::Instance::new(item, Vec::new()))
+        .collect()
+}
+
+/// Where the program's code asks for storage and may not. A `#[no_alloc]` function, in each
+/// instance of it the program reaches, neither asks an allocator for storage nor calls what
+/// may (`alloc.none.1`: E0614, at each such call). In a program whose manifest has
+/// `alloc = "checked"`, the code of its own mod does neither with a form that traps where
+/// there is no room (`alloc.checked.1`: E0615, at each such call in that code). Each says how
+/// the call leads to the storage asked for. A program of more instances than are walked is not
+/// checked here: its consts' check says so (E1004).
+fn check_allocation(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
+    let items = moddil_sema::item_tree(db, program);
+    let checked = program.mods(db).first().is_some_and(|m| m.alloc_checked);
+    if !checked && !items.fns.iter().any(|f| f.no_alloc) {
+        return Vec::new();
+    }
+    let mono = moddil_mir::Mono::new(db, program, *program.target(db));
+    let Some(graph) = moddil_mir::call_graph(&mono, &written(db, program), CAP) else {
+        return Vec::new();
+    };
+    // The function or test an instance is code of, if it is an item's.
+    let owner = |i: usize| match graph.instances.code(i) {
+        moddil_mir::Code::Item(instance) => Some(instance),
+        _ => None,
+    };
+    let promises = |i: usize| {
+        owner(i).is_some_and(|instance| match instance.item.owner() {
+            Item::Fn(f) => items.fns[f as usize].no_alloc,
+            _ => false,
+        })
+    };
+    // Whether the instance is code the program's own mod writes.
+    let own = |i: usize| {
+        owner(i).is_some_and(|instance| match instance.item.owner() {
+            Item::Fn(f) => {
+                let sig = &items.fns[f as usize];
+                sig.src.is_file() && items.mod_of(sig.module) == 0
+            }
+            Item::Test(t) => items.mod_of(items.tests[t as usize].module) == 0,
+            Item::Closure(..) => false,
+        })
+    };
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for (traps, code) in [(false, Code::E0614), (true, Code::E0615)] {
+        if traps && !checked {
+            continue;
+        }
+        let way = graph.allocating(traps);
+        // Each call that leads to storage, from code that may not ask for it; a call of code
+        // that is itself held to the rule is that code's to answer for.
+        let held = |i: usize| if traps { own(i) } else { promises(i) };
+        let calls = graph.calls.iter().map(|c| {
+            let rest = way[c.to].map(|_| graph.path(&way, c.to));
+            (c.from, c.range, &c.name, rest.filter(|_| !held(c.to)))
+        });
+        let sites = (graph.sites.iter())
+            .filter(|s| s.traps || !traps)
+            .map(|s| (s.at, s.range, &s.name, Some(Vec::new())));
+        for (from, range, name, rest) in calls.chain(sites) {
+            let (Some(rest), Some(instance)) = (rest, owner(from)) else {
+                continue;
+            };
+            if !held(from) {
+                continue;
+            }
+            // A drop has no place of its own: the function's name.
+            let range = if range.is_empty() {
+                match instance.item.owner() {
+                    Item::Fn(f) => items.fns[f as usize].name_range,
+                    Item::Test(t) => items.tests[t as usize].name_range,
+                    Item::Closure(..) => range,
+                }
+            } else {
+                range
+            };
+            if !seen.insert((code, instance.item.owner(), range)) {
+                continue;
+            }
+            // A call as it is written, in code's letters; what is not a call, in words.
+            let shown = |step: &str| match step.split_once(' ') {
+                Some(("an" | "the", _)) => step.to_string(),
+                _ => format!("`{step}`"),
+            };
+            let mut path = shown(name);
+            for (k, step) in rest.iter().enumerate() {
+                if k == 5 && rest.len() > 6 {
+                    path.push_str(" → …");
+                    break;
+                }
+                path.push_str(" → ");
+                path.push_str(&shown(step));
+            }
+            let within = if instance.targs.is_empty() {
+                String::new()
+            } else {
+                let name = instance_name(items, instance.item, &instance.targs);
+                format!(", in `{name}`")
+            };
+            let message = if traps {
+                format!(
+                    "this may trap where there is no room, and the manifest has \
+                     `alloc = \"checked\"`: {path} asks for storage{within}; a `try_` form \
+                     fails instead"
+                )
+            } else {
+                let f = instance_name(items, instance.item.owner(), &[]);
+                format!("`{f}` is `#[no_alloc]`, and {path} asks for storage{within}")
+            };
+            let d = Diagnostic::error(code, range, message);
+            out.extend(moddil_sema::in_file(items, instance.item, &[d]));
         }
     }
     out

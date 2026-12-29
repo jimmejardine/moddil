@@ -40,7 +40,8 @@ mod validate;
 
 pub use build::{mir, mir_for, mir_of_sound_body};
 pub use collect::{
-    Instances, Lowering, Reached, collect, collect_for, reached_c, reaches_c, roots, symbol,
+    AllocSite, CallEdge, CallGraph, Instances, Lowering, Reached, Way, call_graph, collect,
+    collect_for, reached_c, reaches_c, roots, symbol,
 };
 pub use convert::{convert, exp_text, fixed_text, float_bits, num_code, num_text};
 pub use data::DataRef;

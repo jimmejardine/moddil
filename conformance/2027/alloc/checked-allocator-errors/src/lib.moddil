@@ -1,0 +1,32 @@
+// covers: alloc.checked.1
+//
+// A `try_` form asks the allocator in scope, so it may trap where an allocator the program
+// installs may: one whose own `alloc` grows a list with a form that traps is an error there,
+// and makes one of each `try_` form in the program's code.
+
+/// An allocator that keeps a list of what it gave.
+struct Listing {
+    sizes: core::cell::UnsafeCell<Vec<int>>,
+}
+
+impl Alloc for Listing {
+    fn alloc(&self, size: int, align: int) -> *mut u8 with fail(OutOfMemory) {
+        unsafe("one task's") {
+            (*self.sizes.get()).push(size);  //~ E0615
+        }
+        System.alloc(size, align)?
+    }
+
+    fn free(&self, p: *mut u8, size: int, align: int) {
+        System.free(p, size, align)
+    }
+}
+
+test "a try form asks the allocator in scope" {
+    let sizes: Vec<int> = Vec::try_with_capacity(4)?;  //~ E0615
+    let a = Listing { sizes: core::cell::UnsafeCell::new(sizes) };
+    with Alloc = &a {
+        let b = Box::try_new(3)?;  //~ E0615
+        assert(*b == 3);
+    }
+}

@@ -47,7 +47,7 @@ freed; an address that is in no claimed block and no recorded allocation is the 
 allocator's. `Alloc`'s own `claims` says no; `moddil/alloc`'s `Arena` claims its blocks.
 
 **alloc.system.1** `System` is the default allocator as a value: an allocator of its own may take
-its memory from it.
+its memory from it. Its `alloc` fails with `OutOfMemory` where the host gives no memory.
 
 **alloc.with.1** `with Alloc = a { body }` installs `a` (a borrow of an allocator, or one the
 block then owns) for the block: the innermost installed is the one in scope. It is uninstalled
@@ -94,11 +94,36 @@ to grow as it was, with its elements and its storage, and drops a value it was g
 written, and a map holds the entries it held, though it may have more buckets. A `try_insert`
 of a key a map holds replaces its value and asks for nothing. `try_reserve` asks for twice the room, as `reserve` does, and
 then for only what is needed if there is no room for that; after it, `extra` more elements, or
-bytes, are added without storage being asked for. With the default allocator they fail where
+bytes, are added without storage being asked for: `v.push_within_capacity(x)` adds one so,
+and traps if the `Vec` is full (capacity exceeded). With the default allocator they fail where
 the host gives no memory; the interpreter's default allocator always has room.
 
 **alloc.ambient.1** The allocator in scope is ambient: `Alloc` is not named after `with` in a
-signature (E0612), and no function's signature says it allocates.
+signature (E0612), and no function's signature says it allocates. Whether code may ask for
+storage is worked out from what it calls, where a rule needs it (**alloc.none.1**,
+**alloc.checked.1**): it *asks for storage* where it calls a `Buf`'s function that makes or
+grows storage (`with_capacity`, `from_array`, `set_capacity`, `try_set_capacity`), which every
+`Vec`, `String`, `Box` and `Rc` is made by, or calls what may. A call counts for each function
+it may run, for the types it is compiled for: a method called through a `dyn` value for that
+method of each type the program makes a `dyn` value of the trait from; a `fn` value called, for
+each function the program takes the address of; and storage asked for, for the functions of
+each allocator the program installs. C is not counted, nor is what the runtime keeps for
+itself (a task, a channel).
+
+**alloc.none.1** `#[no_alloc]` before a function promises that it asks for no storage. Each call
+in it that may, and each closure's in it, is an error (E0614), for each instance of it the
+program makes: generic code is refused for the type arguments whose code allocates, and not
+for the others. A `try_` form asks for storage too. A call of another `#[no_alloc]` function is
+that function's to answer for. The attribute takes no arguments.
+
+**alloc.checked.1** `alloc = "checked"` under `[mod]` in a program's manifest forbids, in the
+code of the program's own mod, storage asked for with a form that traps where there is no room
+(**alloc.oom.1**): a call there that may reach one is an error (E0615), a call of the mod's own
+code apart, which is checked where it is written. What is left is the `try_` forms
+(**alloc.try.1**), which fail; `Vec::new()` asks for storage, and `Vec::try_with_capacity(0)` is
+its `try_` form. A `try_` form asks the allocator in scope, so one is an error too in a program
+that installs an allocator whose own functions may trap for storage. The mods a program
+depends on are checked through the calls it makes of them, not where they are written.
 
 **alloc.view.1** What a `with Alloc = a` block may allocate is a view of `a`
 ([Views](views.md)), as if it borrowed `a`: the result or error of each call in the block whose

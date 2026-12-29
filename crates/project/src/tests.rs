@@ -357,6 +357,43 @@ fn a_topology_gives_components_deadlines_and_retries() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// `alloc = "checked"` under `[mod]` is the mod's (`alloc.checked.1`); any other value is
+/// refused.
+#[test]
+fn a_manifest_says_its_allocation_is_checked() {
+    let dir = tree(
+        "alloc-checked",
+        &[
+            (
+                "moddil.toml",
+                "[mod]\nname = \"a\"\nalloc = \"checked\"\n[dependencies]\nb = { path = \"b\" }\n",
+            ),
+            ("src/lib.moddil", ""),
+            ("b/moddil.toml", "[mod]\nname = \"b\"\n"),
+            ("b/src/lib.moddil", ""),
+        ],
+    );
+    let project = load(&dir).expect("loads");
+    let checked: Vec<(&str, bool)> = (project.mods.iter())
+        .map(|m| (m.name.as_str(), m.alloc_checked))
+        .collect();
+    assert_eq!(checked, [("a", true), ("b", false)]);
+    let _ = fs::remove_dir_all(&dir);
+
+    let dir = tree(
+        "alloc-bad",
+        &[("moddil.toml", "[mod]\nname = \"a\"\nalloc = \"never\"\n")],
+    );
+    let problems = load(&dir).expect_err("a value it has not");
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.code == "E0704" && p.message.contains("\"checked\"")),
+        "{problems:?}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_manifest_declares_a_configuration() {
     let app = "[mod]\nname = \"app\"\n\n[config]\nTRACING = false\nLEVEL = 1\n\n\

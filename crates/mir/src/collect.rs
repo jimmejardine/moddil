@@ -13,6 +13,9 @@
 //! compiles, each and no other. A back end that finds what it compiles as it lowers keeps an
 //! [`Instances`] of its own, so its functions have the same names, and checks its set
 //! against that list.
+//!
+//! [`call_graph`] is the same walk, kept as a graph for a check of what the program's code may
+//! do ([`CallGraph`]): which instance calls which, where, and where each asks for storage.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -22,8 +25,9 @@ use moddil_sema::{Container, Db, Item, ItemTree, Lang, PRELUDE_MOD, Program, Sol
 use crate::helper::Helper;
 use crate::instance::{Call, Code, FnKind, Instance, Mono, Rebias, Slot};
 use crate::intrinsic::{BufOp, Builtin, FfiOp, Handle, Intrinsic, MemOp, PtrOp};
-use crate::runtime_op::{RuntimeOp, TaskOp};
+use crate::runtime_op::{AllocOp, RuntimeOp, TaskOp};
 use crate::{AggregateKind, Body, Operand, Rvalue, SelectOp, Statement, Terminator};
+use moddil_syntax::TextRange;
 
 /// A set of functions to compile (instances, and the glue made for types), in the order they
 /// were first reached: each has an index and the name of its symbol, which no other has.
@@ -244,7 +248,7 @@ pub fn roots(db: &dyn Db, program: Program) -> Vec<Instance> {
 /// the result it gives its host. `None` if it reaches more than `cap` instances of its items
 /// (a program whose instances have no end: `f::<T>` calling `f::<Box<T>>`).
 pub fn collect(mono: &Mono<'_>, roots: &[Instance], cap: usize) -> Option<Reached> {
-    collect_with(mono, roots, cap, None)
+    collect_with(mono, roots, cap, None, false).map(|c| c.out)
 }
 
 /// What a back end that compiles does itself, where a runner of the bodies every instance
@@ -274,15 +278,194 @@ pub fn collect_for(
     cap: usize,
     lowering: &dyn Lowering,
 ) -> Option<Reached> {
-    collect_with(mono, roots, cap, Some(lowering))
+    collect_with(mono, roots, cap, Some(lowering), false).map(|c| c.out)
 }
 
-fn collect_with(
-    mono: &Mono<'_>,
+/// A call an instance makes: of the instance at `to` by the one at `from` (each an index in
+/// [`CallGraph::instances`]), written at `range` as `name`. A drop is one, of the type's
+/// glue, with no range of its own; so is storage asked of an allocator the program installs,
+/// of each of its functions. Those two are named in words (`the drop of a T`), a call as it
+/// is written.
+pub struct CallEdge {
+    /// The instance that calls.
+    pub from: usize,
+    /// The instance called.
+    pub to: usize,
+    /// Where the call is written, in the caller's file: empty for a drop.
+    pub range: TextRange,
+    /// The call as shown: `Vec::push`.
+    pub name: String,
+}
+
+/// Where an instance asks for storage (`alloc.make.1`): the call of a `Buf`'s function that
+/// makes or grows its storage, or of the default allocator itself, in the instance at `at`,
+/// written at `range` as `name`. `traps` if it traps where there is no room, and not if it
+/// then gives nothing (`alloc.try.1`).
+pub struct AllocSite {
+    /// The instance that asks.
+    pub at: usize,
+    /// Where the call is written.
+    pub range: TextRange,
+    /// The call as shown: `Buf::with_capacity`.
+    pub name: String,
+    /// Whether it traps where there is no room.
+    pub traps: bool,
+}
+
+/// What a program's code may call, from some roots: an edge for each call that may run an
+/// instance, and the places storage is asked for. A call through a `dyn` value has an edge to
+/// the method of each type the program makes a `dyn` of that trait, and a call of a `fn` value
+/// one to each function the program takes the address of; a place that asks for storage has
+/// one to each allocator's functions (`alloc.with.1`). What a runner does itself for a form no
+/// call names (a trap's text, a task's bookkeeping) is not in it.
+pub struct CallGraph {
+    /// The code reached, each with its index.
+    pub instances: Instances,
+    /// The calls.
+    pub calls: Vec<CallEdge>,
+    /// The places storage is asked for.
+    pub sites: Vec<AllocSite>,
+}
+
+/// How an instance comes to ask for storage: the place it does ([`CallGraph::sites`]'s
+/// index), or the call that leads there ([`CallGraph::calls`]'s).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Way {
+    /// It asks itself, there.
+    Site(usize),
+    /// It calls what does.
+    Call(usize),
+}
+
+impl CallGraph {
+    /// For each instance, how it may ask for storage, by the fewest calls, or `None` if it
+    /// cannot: with `traps`, only by a form that traps where there is no room.
+    pub fn allocating(&self, traps: bool) -> Vec<Option<Way>> {
+        let mut way: Vec<Option<Way>> = vec![None; self.instances.len()];
+        let mut callers: Vec<Vec<usize>> = vec![Vec::new(); self.instances.len()];
+        for (e, edge) in self.calls.iter().enumerate() {
+            callers[edge.to].push(e);
+        }
+        let mut queue = std::collections::VecDeque::new();
+        for (s, site) in self.sites.iter().enumerate() {
+            if (site.traps || !traps) && way[site.at].is_none() {
+                way[site.at] = Some(Way::Site(s));
+                queue.push_back(site.at);
+            }
+        }
+        while let Some(i) = queue.pop_front() {
+            for &e in &callers[i] {
+                let from = self.calls[e].from;
+                if way[from].is_none() {
+                    way[from] = Some(Way::Call(e));
+                    queue.push_back(from);
+                }
+            }
+        }
+        way
+    }
+
+    /// The names of the calls from the instance at `from` to where storage is asked for, as
+    /// `way` ([`CallGraph::allocating`]) leads: empty if it does not.
+    pub fn path(&self, way: &[Option<Way>], from: usize) -> Vec<&str> {
+        let mut out = Vec::new();
+        let mut at = from;
+        while let Some(w) = way[at] {
+            match w {
+                Way::Site(s) => {
+                    out.push(self.sites[s].name.as_str());
+                    break;
+                }
+                Way::Call(e) => {
+                    out.push(self.calls[e].name.as_str());
+                    at = self.calls[e].to;
+                }
+            }
+        }
+        out
+    }
+}
+
+/// The calls `mono`'s program may make from `roots`, as [`collect`] walks them. `None` past
+/// `cap` instances.
+pub fn call_graph(mono: &Mono<'_>, roots: &[Instance], cap: usize) -> Option<CallGraph> {
+    let c = collect_with(mono, roots, cap, None, true)?;
+    let mut g = c.graph?;
+    // A call whose function only the value says: every one it may be.
+    for (from, range, name, target) in std::mem::take(&mut g.unknown) {
+        let to: Vec<usize> = match target {
+            Unknown::FnValue => g.named.clone(),
+            Unknown::Method(key, slot) => {
+                let of = |t: &&Table| t.trait_ == key;
+                match slot {
+                    Some(k) => (g.tables.iter().filter(of))
+                        .filter_map(|t| t.slots.get(k).copied().flatten())
+                        .collect(),
+                    // A method with no slot of its own there: any of the types' methods.
+                    None => {
+                        let types: HashSet<&Ty> =
+                            g.tables.iter().filter(of).map(|t| &t.ty).collect();
+                        (g.tables.iter().filter(|t| types.contains(&t.ty)))
+                            .flat_map(|t| t.slots.iter().copied().flatten())
+                            .collect()
+                    }
+                }
+            }
+        };
+        for to in to {
+            g.calls.push(CallEdge {
+                from,
+                to,
+                range,
+                name: name.clone(),
+            });
+        }
+    }
+    Some(CallGraph {
+        instances: c.out.instances,
+        calls: g.calls,
+        sites: g.sites,
+    })
+}
+
+/// A vtable walked: of `ty`, for `trait_` with its arguments, and the instance each slot
+/// holds.
+struct Table {
+    ty: Ty,
+    trait_: (u32, Vec<Ty>),
+    slots: Vec<Option<usize>>,
+}
+
+/// What a call whose function only the value says may run.
+enum Unknown {
+    /// A `fn` value's: a function whose address the program takes.
+    FnValue,
+    /// A `dyn` value's method: the trait, and the method's slot, if it has one.
+    Method((u32, Vec<Ty>), Option<usize>),
+}
+
+/// The calls walked so far, for [`call_graph`].
+#[derive(Default)]
+struct Graph {
+    /// The instance whose body is walked: `None` for the roots themselves.
+    from: Option<usize>,
+    /// The call walked: where it is written, and its name.
+    at: (TextRange, String),
+    calls: Vec<CallEdge>,
+    sites: Vec<AllocSite>,
+    unknown: Vec<(usize, TextRange, String, Unknown)>,
+    tables: Vec<Table>,
+    /// The functions named and not called.
+    named: Vec<usize>,
+}
+
+fn collect_with<'a, 'db>(
+    mono: &'a Mono<'db>,
     roots: &[Instance],
     cap: usize,
-    lowering: Option<&dyn Lowering>,
-) -> Option<Reached> {
+    lowering: Option<&'a dyn Lowering>,
+    graph: bool,
+) -> Option<Collector<'a, 'db>> {
     let mut c = Collector {
         mono,
         lowering,
@@ -292,6 +475,7 @@ fn collect_with(
         },
         foreign: HashSet::new(),
         vtables: HashSet::new(),
+        graph: graph.then(Graph::default),
     };
     for r in roots {
         c.instance(r);
@@ -304,6 +488,10 @@ fn collect_with(
     let (mut next, mut walked) = (0, 0);
     while next < c.out.instances.len() {
         let code = c.out.instances.code(next).clone();
+        if let Some(g) = &mut c.graph {
+            g.from = Some(next);
+            g.at = (TextRange::default(), String::new());
+        }
         next += 1;
         match code {
             Code::Item(instance) => {
@@ -328,7 +516,7 @@ fn collect_with(
             }
         }
     }
-    Some(c.out)
+    Some(c)
 }
 
 /// The most instances walked for the C a program reaches: past it (a program whose instances
@@ -375,13 +563,57 @@ struct Collector<'a, 'db> {
     foreign: HashSet<u32>,
     /// The vtables walked: a type's, for a trait.
     vtables: HashSet<(Ty, u32, Vec<Ty>)>,
+    /// The calls walked, if they are kept ([`call_graph`]).
+    graph: Option<Graph>,
 }
 
 impl Collector<'_, '_> {
+    /// `instance`, which the code walked calls.
     fn instance(&mut self, instance: &Instance) {
-        self.out
-            .instances
-            .reach(self.mono.items(), &Code::Item(instance.clone()));
+        self.called(&Code::Item(instance.clone()));
+    }
+
+    /// `code`, which the code walked calls: a function, or a type's glue.
+    fn called(&mut self, code: &Code) {
+        let to = self.held(code);
+        if let Some(g) = &mut self.graph
+            && let Some(from) = g.from
+        {
+            g.calls.push(CallEdge {
+                from,
+                to,
+                range: g.at.0,
+                name: g.at.1.clone(),
+            });
+        }
+    }
+
+    /// `code`, which the code walked holds and does not call there (a vtable's method, a
+    /// function's address, a closure made): its index.
+    fn held(&mut self, code: &Code) -> usize {
+        self.out.instances.reach(self.mono.items(), code).0
+    }
+
+    /// The code walked asks for storage, by a form that traps where there is none if `traps`:
+    /// from the allocator in scope, whose functions it so calls, unless it asks the default
+    /// allocator itself (`own`).
+    fn asks(&mut self, traps: bool, own: bool) {
+        let alloc = self.mono.items().lang(Lang::Alloc).filter(|_| !own);
+        if let Some(g) = &mut self.graph
+            && let Some(at) = g.from
+        {
+            g.sites.push(AllocSite {
+                at,
+                range: g.at.0,
+                name: g.at.1.clone(),
+                traps,
+            });
+            if let Some(alloc) = alloc {
+                let method = Unknown::Method((alloc, Vec::new()), None);
+                let by = "an allocator the program installs".to_string();
+                g.unknown.push((at, g.at.0, by, method));
+            }
+        }
     }
 
     fn c(&mut self, f: u32) {
@@ -395,12 +627,16 @@ impl Collector<'_, '_> {
     /// through where the program installs an allocator; the runtime's are called where it
     /// installs none.
     fn heap(&mut self, helper: Helper) {
-        if self.mono.installs_alloc() {
+        if self.mono.installs_alloc() && self.graph.is_none() {
             self.helper(helper);
         }
     }
 
     fn helper(&mut self, helper: Helper) {
+        // A runner's own doing, not the code's.
+        if self.graph.is_some() {
+            return;
+        }
         if let Some(f) = helper.func(self.mono.items()) {
             self.function(f, Vec::new());
         }
@@ -411,9 +647,7 @@ impl Collector<'_, '_> {
     fn moved(&mut self, ty: &Ty) {
         match self.mono.rebias(ty) {
             Some(Rebias::Claim(claim)) => self.instance(&claim),
-            Some(Rebias::Glue(code)) => {
-                self.out.instances.reach(self.mono.items(), &code);
-            }
+            Some(Rebias::Glue(code)) => self.called(&code),
             None => {}
         }
     }
@@ -448,7 +682,12 @@ impl Collector<'_, '_> {
     fn function(&mut self, f: u32, targs: Vec<Ty>) {
         match self.mono.kind(f) {
             FnKind::Foreign => self.c(f),
-            FnKind::Body(_) => self.instance(&Instance::new(Item::Fn(f), targs)),
+            FnKind::Body(_) => {
+                let i = self.held(&Code::Item(Instance::new(Item::Fn(f), targs)));
+                if let Some(g) = &mut self.graph {
+                    g.named.push(i);
+                }
+            }
             FnKind::Intrinsic(_) | FnKind::Stub => {}
         }
     }
@@ -496,7 +735,7 @@ impl Collector<'_, '_> {
                     // a task: one made and never run is no code.
                     Rvalue::Aggregate(AggregateKind::Closure(t), _) if self.lowering.is_none() => {
                         if let Ty::Closure(c) = self.mono.concrete(t, targs) {
-                            self.instance(&Instance::closure(&c));
+                            self.held(&Code::Item(Instance::closure(&c)));
                         }
                     }
                     // A value made a `dyn`: its vtable, for the trait.
@@ -511,7 +750,16 @@ impl Collector<'_, '_> {
                 }
             }
             match &block.terminator {
-                Terminator::Call { callee, dest, .. } => {
+                Terminator::Call {
+                    callee,
+                    dest,
+                    name,
+                    range,
+                    ..
+                } => {
+                    if let Some(g) = &mut self.graph {
+                        g.at = (*range, name.clone());
+                    }
                     let what = self.mono.call(callee, targs);
                     let handed = match &*what {
                         Call::Intrinsic(which, of) if self.lowering.is_some() => {
@@ -528,6 +776,9 @@ impl Collector<'_, '_> {
                     place, glue_only, ..
                 } => {
                     let ty = self.mono.concrete(&body.place_ty(items, place), targs);
+                    if let Some(g) = &mut self.graph {
+                        g.at = (TextRange::default(), format!("the drop of a {ty}"));
+                    }
                     if *glue_only {
                         self.drop_fields(&ty);
                     } else {
@@ -655,13 +906,28 @@ impl Collector<'_, '_> {
                     if *op == RuntimeOp::Task(TaskOp::ScopeRun) {
                         self.helper(Helper::StringFromStr);
                     }
+                    // The default allocator, asked itself.
+                    match op {
+                        RuntimeOp::Alloc(AllocOp::RawAlloc) => self.asks(true, true),
+                        RuntimeOp::Alloc(AllocOp::RawTryAlloc) => self.asks(false, true),
+                        _ => {}
+                    }
                 }
                 // A `Buf`'s storage, where the program installs an allocator
                 // (`alloc.with.1`): made, grown and freed through the prelude.
                 Intrinsic::Buf(op) => match op {
-                    BufOp::WithCapacity | BufOp::FromArray => self.heap(Helper::HeapAlloc),
-                    BufOp::SetCapacity => self.heap(Helper::HeapRealloc),
-                    BufOp::TrySetCapacity => self.heap(Helper::HeapTryRealloc),
+                    BufOp::WithCapacity | BufOp::FromArray => {
+                        self.asks(true, false);
+                        self.heap(Helper::HeapAlloc);
+                    }
+                    BufOp::SetCapacity => {
+                        self.asks(true, false);
+                        self.heap(Helper::HeapRealloc);
+                    }
+                    BufOp::TrySetCapacity => {
+                        self.asks(false, false);
+                        self.heap(Helper::HeapTryRealloc);
+                    }
                     BufOp::Free | BufOp::IntoArray => self.heap(Helper::HeapFree),
                     _ => {}
                 },
@@ -678,9 +944,16 @@ impl Collector<'_, '_> {
             },
             // What a `dyn` value's method runs is in its vtable, reached where a value was
             // made a `dyn`; a `Box<dyn FnOnce>` called is given up, and its storage freed.
-            Call::Dyn { .. } => self.heap(Helper::HeapFree),
+            Call::Dyn { trait_, slot, .. } => {
+                self.unknown(Unknown::Method(
+                    (trait_.trait_, trait_.args.to_vec()),
+                    *slot,
+                ));
+                self.heap(Helper::HeapFree);
+            }
             // A `fn` value's function is reached where its address was taken.
-            Call::FnPtr(..) | Call::Stub(_) | Call::Copy { .. } => {}
+            Call::FnPtr(..) => self.unknown(Unknown::FnValue),
+            Call::Stub(_) | Call::Copy { .. } => {}
         }
     }
 
@@ -696,22 +969,37 @@ impl Collector<'_, '_> {
         for sup in moddil_layout::vtable::supertraits(self.mono.items(), ty, tr) {
             self.vtable(ty, &sup);
         }
+        let mut slots = Vec::new();
         for slot in self.mono.slots(ty, tr) {
-            match slot {
-                Slot::Method(i) | Slot::Closure(i) => self.instance(&i),
+            slots.push(match slot {
+                Slot::Method(i) | Slot::Closure(i) => Some(self.held(&Code::Item(i))),
                 // The method's closure, and the thunk the vtable calls it through.
                 Slot::AnonMethod(k, i) => {
-                    self.instance(&i);
-                    let thunk = Code::AnonThunk(ty.clone(), k);
-                    self.out.instances.reach(self.mono.items(), &thunk);
+                    let method = self.held(&Code::Item(i));
+                    self.held(&Code::AnonThunk(ty.clone(), k));
+                    Some(method)
                 }
-                Slot::None => {}
-            }
+                Slot::None => None,
+            });
+        }
+        if let Some(g) = &mut self.graph {
+            g.tables.push(Table {
+                ty: ty.clone(),
+                trait_: (tr.trait_, tr.args.to_vec()),
+                slots,
+            });
         }
         // The vtable holds the type's glue, whether or not a value needs any.
-        self.out
-            .instances
-            .reach(self.mono.items(), &Code::Drop(ty.clone()));
+        self.held(&Code::Drop(ty.clone()));
+    }
+
+    /// A call the code walked makes of a function only the value says.
+    fn unknown(&mut self, what: Unknown) {
+        if let Some(g) = &mut self.graph
+            && let Some(from) = g.from
+        {
+            g.unknown.push((from, g.at.0, g.at.1.clone(), what));
+        }
     }
 
     /// An error of type `ty` (a set's members, each), which the one that catches it shows and
@@ -759,9 +1047,7 @@ impl Collector<'_, '_> {
         if matches!(ty, Ty::Dyn(..)) || !self.mono.needs_drop(ty) {
             return;
         }
-        self.out
-            .instances
-            .reach(self.mono.items(), &Code::Drop(ty.clone()));
+        self.called(&Code::Drop(ty.clone()));
     }
 }
 

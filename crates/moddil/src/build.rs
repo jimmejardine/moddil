@@ -188,6 +188,7 @@ pub(crate) fn wheel(
         // The shims are the glue C calls: foreign code (`mod.caps.2`).
         ffi_ok: true,
         runtime_ok: true,
+        alloc_checked: false,
         contracts: Vec::new(),
         config: Vec::new(),
     });

@@ -24,7 +24,7 @@ A **module** is a file of a mod.
 `moddil.toml`, a subset of TOML (`#` comments, `[table]` and `[[table]]` headers, and lines
 `key = "string"`, `key = true` (or `false`) or `key = { key = "string", … }`): `[mod]` gives its
 `name` and, optionally, its `edition`, which is `"2027"`, its `version` (three numbers,
-`"1.4.0"`, which a Python wheel takes), and whether it is a stub (**mod.stub.1**); `[lib] root` names its library's root file (by default
+`"1.4.0"`, which a Python wheel takes), whether it is a stub (**mod.stub.1**), and `alloc = "checked"` (**alloc.checked.1**, [The allocator in scope](alloc.md)); `[lib] root` names its library's root file (by default
 `src/lib.moddil`, if there is one); each `[[exe]]` names an executable's `main` file; and
 `[dependencies]` names the mods it depends on, each by the name it calls it and its directory:
 `geo = { path = "geo" }`. A manifest that is not like this, or names a file or directory that is

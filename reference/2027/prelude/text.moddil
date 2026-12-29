@@ -389,17 +389,38 @@ impl String {
         self.repr = StringRepr::Heap(buf);
     }
 
+    // Adds byte `b` at the end in the room it has, asking for none: after `try_reserve`.
+    fn push_byte_within(&mut self, b: u8) {
+        match &mut self.repr {
+            StringRepr::Inline(bytes, n) => {
+                let k: int = *n;
+                bytes[k] = b;
+                *n = *n + 1;
+            }
+            StringRepr::Heap(buf) => buf.push(b),
+        }
+    }
+
     // `push_str`, failing where its allocator has no room: it is then as it was
     // (`alloc.try.1`).
     fn try_push_str(&mut self, s: &str) with fail(OutOfMemory) {
         self.try_reserve(s.len())?;
-        self.push_str(s);
+        let mut i = 0;
+        while i < s.len() {
+            self.push_byte_within(s.byte_at(i));
+            i += 1;
+        }
     }
 
     // `push`, failing where its allocator has no room: it is then as it was (`alloc.try.1`).
     fn try_push(&mut self, c: char) with fail(OutOfMemory) {
-        self.try_reserve(c.len_utf8())?;
-        self.push(c);
+        let n = c.len_utf8();
+        self.try_reserve(n)?;
+        let mut i = 0;
+        while i < n {
+            self.push_byte_within(utf8_byte(c, i));
+            i += 1;
+        }
     }
 
     // Writes `x` at the end as `Display` writes it, failing where its allocator has no room:

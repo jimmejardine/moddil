@@ -371,7 +371,10 @@ with Alloc = &frame {
   and never inferred into one, like the ambient write-only effects
   ([`effects-and-capabilities.md`: The effect catalogue](effects-and-capabilities.md#the-effect-catalogue)).
   So allocation does not spread into every signature: a library that grows a `Vec` uses whatever
-  allocator its caller installed.
+  allocator its caller installed. Where a rule needs to know whether code allocates (a
+  `#[no_alloc]` function, a program whose manifest has `alloc = "checked"`, a profile with no
+  heap), the compiler works it out from what the code calls
+  ([`freestanding.md`: Memory without an operating system](freestanding.md#memory-without-an-operating-system)).
 - **Installed like any handler.** `with Alloc = … { … }` takes a value or a borrow of an allocator,
   and the innermost one wins. **There are no `_in(alloc)` constructors**: a value that must use a
   particular allocator is built inside its own `with Alloc = … { … }` block, so there is one way to

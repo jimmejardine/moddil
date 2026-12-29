@@ -66,6 +66,10 @@ a field or a variant of one, gives them (**comptime.derive.reads.1**,
 field has no other attribute but `#[default]` and `#[deprecated]`, and a variant none but
 `#[default]` (E1013).
 
+**attr.no-alloc.1** `#[no_alloc]` before a function promises that it asks no allocator for
+storage, which is checked ([The allocator in scope](alloc.md), **alloc.none.1**, E0614). It takes
+no arguments.
+
 **attr.track-caller.1** `#[track_caller]` before a function makes a trap in it be reported where it
 was called ([Traps](traps.md)), and through a tracked caller, where that one was called, up to the
 first function that is not tracked. The prelude's functions that can trap are tracked, and so is

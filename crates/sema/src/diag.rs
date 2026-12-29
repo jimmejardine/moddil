@@ -300,6 +300,12 @@ codes! {
     /// In a `with Alloc` block, a need met by a trait's handler installed outside it, which could
     /// keep what the block's allocator gives (`alloc.handler.1`).
     E0613 = "outer handler in an allocator's block",
+    /// A `#[no_alloc]` function that asks an allocator for storage, or calls what does
+    /// (`alloc.none.1`).
+    E0614 = "allocation in a `#[no_alloc]` function",
+    /// In a program whose manifest has `alloc = "checked"`, storage asked for with a form that
+    /// traps where there is no room (`alloc.checked.1`).
+    E0615 = "allocation that may trap",
     /// A closure whose kind is weaker than a bound needs: it changes or moves what it captures,
     /// where `Fn` or `FnMut` is needed.
     E0801 = "closure of the wrong kind",

@@ -1,0 +1,78 @@
+// covers: alloc.none.1, attr.no-alloc.1
+//
+// A `#[no_alloc]` function asks no allocator for storage, and calls nothing that may: it
+// computes with what it is given. A method called through a `dyn` value counts for what the
+// types the program makes `dyn` values of do in that method, and generic code for each type it
+// is used with.
+
+trait Shape {
+    fn area(&self) -> int;
+    fn name(&self) -> String;
+}
+
+struct Square {
+    side: int,
+}
+
+impl Shape for Square {
+    fn area(&self) -> int {
+        self.side * self.side
+    }
+
+    fn name(&self) -> String {
+        "square".to_string()
+    }
+}
+
+#[no_alloc]
+fn sum(xs: &[int]) -> int {
+    let mut total = 0;
+    for x in xs {
+        total += *x;
+    }
+    total
+}
+
+/// Changing what a `Vec` holds, and taking from it, asks for nothing.
+#[no_alloc]
+fn halve(v: &mut Vec<int>) -> Option<int> {
+    let mut i = 0;
+    while i < v.len() {
+        v[i] = v[i] / 2;
+        i += 1;
+    }
+    v.pop()
+}
+
+/// `area` allocates in no type; `name`, which does, is not called.
+#[no_alloc]
+fn area_of(s: &dyn Shape) -> int {
+    s.area()
+}
+
+#[no_alloc]
+fn greater<T: Ord + Copy>(a: T, b: T) -> T {
+    if a > b { a } else { b }
+}
+
+#[no_alloc]
+fn applied(f: impl Fn(int) -> int, x: int) -> int {
+    f(f(x))
+}
+
+/// Text of 23 bytes or fewer is kept in the `String` itself: an empty one asks for nothing.
+#[no_alloc]
+fn empty() -> int {
+    String::new().len()
+}
+
+test "they compute as any function does" {
+    let mut v: Vec<int> = [4, 8, 6];
+    assert(sum(v.as_slice()) == 18);
+    assert(halve(&mut v) == Some(3) && v.len() == 2);
+    let sq = Square { side: 3 };
+    assert(area_of(&sq) == 9 && sq.name().len() == 6);
+    assert(greater(2, 5) == 5 && greater('a', 'b') == 'b');
+    let k = 3;
+    assert(applied(|x| x * k, 2) == 18 && empty() == 0);
+}

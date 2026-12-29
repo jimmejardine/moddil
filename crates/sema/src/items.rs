@@ -403,6 +403,9 @@ pub struct FnSig {
     pub effects: Vec<EffectSig>,
     /// Whether it is `#[track_caller]`: a trap in it is reported where its caller called it.
     pub track_caller: bool,
+    /// Whether it is `#[no_alloc]`: it asks no allocator for storage, nor does what it calls
+    /// (`alloc.none.1`).
+    pub no_alloc: bool,
     /// Whether it is `#[bounded]`: its loops are not preempted (`attr.bounded.1`).
     pub bounded: bool,
     /// Whether it is `#[tag]`: a tagged literal `name"…"` calls it (`comptime.tag.1`).
@@ -561,6 +564,7 @@ impl FnSig {
             fails_range: None,
             effects: Vec::new(),
             track_caller: false,
+            no_alloc: false,
             bounded: false,
             tag: false,
             tag_fields: None,

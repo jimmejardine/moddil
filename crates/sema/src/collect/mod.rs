@@ -1663,6 +1663,7 @@ impl Collector<'_> {
             origin,
             fails,
             track_caller: true,
+            no_alloc: false,
             is_const: !is_new,
             refine: Some((k as u32, is_new)),
             generics: generics.clone(),

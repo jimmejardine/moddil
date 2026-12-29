@@ -25,7 +25,13 @@ impl<T: Ord> BinaryHeap<T> {
     }
 
     pub fn push(&mut self, x: T) {
-        self.values.push(x);
+        self.values.reserve(1);
+        self.put(x);
+    }
+
+    /// Adds `x`, in room the values have.
+    fn put(&mut self, x: T) {
+        self.values.push_within_capacity(x);
         let mut i = self.values.len() - 1;
         while i > 0 {
             let parent = (i - 1) / 2;
@@ -46,7 +52,7 @@ impl<T: Ord> BinaryHeap<T> {
     /// `push`, failing where there is no room: the queue is then as it was, and `x` is dropped.
     pub fn try_push(&mut self, x: T) with fail(OutOfMemory) {
         self.values.try_reserve(1)?;
-        self.push(x);
+        self.put(x);
     }
 
     /// Takes out the greatest value.

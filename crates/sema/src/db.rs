@@ -75,6 +75,8 @@ pub struct ModInfo {
     /// Whether it may name the prelude's `__` items: its manifest declares the `runtime`
     /// capability (`names.reserved.1`).
     pub runtime_ok: bool,
+    /// Whether its manifest has `alloc = "checked"` (`alloc.checked.1`).
+    pub alloc_checked: bool,
     /// Its components' recorded contracts (`dist.contract.1`): each component's name (`shop.api`)
     /// and its file's text.
     pub contracts: Vec<(String, String)>,
@@ -120,6 +122,7 @@ impl Program {
                 os_ok: false,
                 ffi_ok: false,
                 runtime_ok: false,
+                alloc_checked: false,
                 contracts: Vec::new(),
                 config: Vec::new(),
             }],
@@ -198,6 +201,7 @@ impl Program {
                 os_ok: m.os_ok,
                 ffi_ok: m.ffi_ok,
                 runtime_ok: m.runtime_ok,
+                alloc_checked: m.alloc_checked,
                 contracts: m.contracts.clone(),
                 config: m.config.values(),
             })

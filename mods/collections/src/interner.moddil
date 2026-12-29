@@ -134,11 +134,11 @@ impl<T: Hash + Eq> Interner<T> {
             Some(ids) => ids.try_push(id)?,
             None      => {
                 let mut ids: Vec<int> = Vec::try_with_capacity(1)?;
-                ids.push(id);
+                ids.push_within_capacity(id);
                 self.index.try_insert(h, ids)?;
             }
         }
-        self.values.push(x);
+        self.values.push_within_capacity(x);
         Symbol { id }
     }
 

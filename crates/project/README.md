@@ -5,7 +5,7 @@ Reads a Moddil program from disk: a single `.moddil` file, or a mod's directory 
 tree and the mods it depends on by path. The result is plain data (files with their mod and module
 path, and mods with their dependencies) that the compiler takes.
 
-**Status:** slices S6 and S9d: the manifest's subset of TOML (`[mod]`, with `stub = true` for a
+**Status:** slices S6 and S9d: the manifest's subset of TOML (`[mod]`, with `alloc = "checked"`, `alloc.checked.1`, and `stub = true` for a
 stub mod, `[lib]`, `[[exe]]`,
 `[dependencies]` by path, and a mod's C code as `[[c]]` parts, `ffi.c.1`); the module tree from
 the file tree, leaving out directories with a

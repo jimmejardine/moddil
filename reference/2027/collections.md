@@ -90,7 +90,8 @@ with it, first to last.
 vector of copies of a slice's elements, `Vec::filled(x, n)` one of `n` copies of `x` (empty for
 an `n` below 1), and `v.extend_from_slice(items)` adds copies of a slice's elements at the end,
 making room for them: each copies its elements as one operation, on every implementation.
-`Vec::try_with_capacity`, `try_reserve`, `try_push`, `try_insert` and `try_extend_from_slice` fail where
+`v.push_within_capacity(x)` adds `x` in the room the `Vec` has, and traps if it has none
+(capacity exceeded). `Vec::try_with_capacity`, `try_reserve`, `try_push`, `try_insert` and `try_extend_from_slice` fail where
 there is no room (**alloc.try.1**, [The allocator in scope](alloc.md)).
 
 **coll.vec.2** A `Vec` is `Clone` if `T` is, and `PartialEq` and `Eq` element by element.

@@ -1,0 +1,34 @@
+// covers: alloc.checked.1
+//
+// In a program whose manifest has `alloc = "checked"`, a call of its own code that may ask for
+// storage with a form that traps where there is no room is an error, where it is written.
+
+fn fills(v: &mut Vec<int>) with fail(OutOfMemory) {
+    v.try_push(1)?;
+    v.push(2);  //~ E0615
+}
+
+fn names(n: int) -> int {
+    let s = n.to_string();  //~ E0615
+    let b = Box::new(n);    //~ E0615
+    s.len() + *b
+}
+
+/// A function's own storage: `Vec::new` asks for it.
+fn empty() -> int {
+    let v: Vec<int> = Vec::new();  //~ E0615
+    v.len()
+}
+
+/// Generic code is checked for each type it is used with.
+fn copy<T: Clone>(x: &T) -> T {
+    x.clone()  //~ E0615
+}
+
+test "each is reported where it is written" {
+    let mut v: Vec<int> = Vec::try_with_capacity(4)?;
+    fills(&mut v)?;
+    assert(names(5) == 6 && empty() == 0 && copy(&4) == 4);
+    let s = String::try_from_str("a text")?;
+    assert(copy(&s).len() == 6);
+}
