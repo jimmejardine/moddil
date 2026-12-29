@@ -110,7 +110,7 @@ impl Natives<'_> {
                 Value::Adt { adt, fields, .. } if *adt == self.prelude_adt(Lang::Box) => {
                     match &fields[..] {
                         [Value::Buf(cap, xs)] if xs.len() == 1 => {
-                            stack.alloc(xs[0].clone(), cap.owner.clone())
+                            stack.alloc_from(xs[0].clone(), cap.owner.clone(), cap.home.take())
                         }
                         other => unreachable!("a box's buffer: {other:?}"),
                     }
@@ -118,12 +118,15 @@ impl Natives<'_> {
                 other => unreachable!("a box: {other:?}"),
             }),
             FfiOp::FromRaw => {
-                let (v, owner) = stack.free(&pointer(&args[0]));
-                let cap = crate::value::Cap {
-                    n: 1,
+                let (v, owner, home) = stack.free(&pointer(&args[0]));
+                let mut cap = crate::value::Cap {
                     owner,
-                    unmade: false,
+                    ..crate::value::Cap::new(1)
                 };
+                // Bytes C was given a pointer to stay the box's value's.
+                if let Some(home) = home {
+                    cap.home = crate::value::Home::new(home.boxed(cap.clone()));
+                }
                 Ok(Value::Adt {
                     adt: self.prelude_adt(Lang::Box),
                     variant: 0,

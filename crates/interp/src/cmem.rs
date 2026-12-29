@@ -38,6 +38,8 @@ pub(crate) struct CMem {
     handles: Vec<Value>,
     /// The copies made for C that last the run, as words (so that any alignment up to 8 holds).
     kept: Vec<Box<[u64]>>,
+    /// The address of the copy kept of what each pointer into a const item's value points to.
+    consts: HashMap<Pointer, u64>,
     /// The callbacks given to C: their code's address, and the function it runs.
     callbacks: HashMap<u64, u32>,
     /// The places in C's memory pointers have reached (an address and a type), by index, and
@@ -418,6 +420,20 @@ impl CMem {
         unsafe { self.store(items, addr, &ty, v) }.unwrap_or_else(|e| unreachable!("{e}"));
     }
 
+    /// The address of the copy kept of what `p`, a pointer into a const item's value, points
+    /// to, if one is.
+    pub(crate) fn const_at(&self, p: &Pointer) -> Option<u64> {
+        self.consts.get(p).copied()
+    }
+
+    /// Keeps `bytes`, what `p` points to in a const item's value, for the rest of the run:
+    /// their address, which every later call gives C for `p`.
+    pub(crate) fn keep_const(&mut self, p: Pointer, bytes: &[u8]) -> u64 {
+        let at = self.keep(bytes);
+        self.consts.insert(p, at);
+        at
+    }
+
     /// Keeps `bytes` for the rest of the run: their address.
     pub(crate) fn keep(&mut self, bytes: &[u8]) -> u64 {
         let words = to_words(bytes).into_boxed_slice();
@@ -566,6 +582,53 @@ impl Pinned {
         };
         // SAFETY: its own bytes, with room for a value of its type.
         unsafe { cmem.store(items, self.addr, &whole, v) }.is_ok()
+    }
+
+    /// The `Buf` its bytes hold, read from them, with them as its home: what a move of its
+    /// place gives. A value that is not a `Buf` is read, and its bytes end.
+    pub(crate) fn moved(self: Box<Self>, cmem: &CMem, items: &ItemTree) -> Value {
+        match self.value(cmem, items) {
+            Value::Buf(mut cap, xs) => {
+                cap.home = crate::value::Home::new(self);
+                Value::Buf(cap, xs)
+            }
+            v => v,
+        }
+    }
+
+    /// These bytes holding the `Buf` of `cap` and `xs` again, where it came to rest; or the
+    /// `Buf` as it is, if they cannot (its room changed).
+    pub(crate) fn settled(
+        mut self: Box<Self>,
+        cmem: &mut CMem,
+        items: &ItemTree,
+        cap: Cap,
+        xs: Vec<Value>,
+    ) -> Value {
+        let v = Value::Buf(cap, xs);
+        if self.set(cmem, items, &v) {
+            Value::Pinned(self)
+        } else {
+            v
+        }
+    }
+
+    /// These bytes, a `Box`'s buffer's, as its one value's: behind a raw pointer
+    /// (`ffi.core.1`).
+    pub(crate) fn one(mut self: Box<Self>) -> Box<Self> {
+        self.buf = None;
+        self
+    }
+
+    /// These bytes, one value's, as the buffer of a `Box` of capacity `cap`.
+    pub(crate) fn boxed(mut self: Box<Self>, cap: Cap) -> Box<Self> {
+        self.buf = Some((cap, 1));
+        self
+    }
+
+    /// Whether its bytes hold a `Buf`.
+    pub(crate) fn is_buf(&self) -> bool {
+        self.buf.is_some()
     }
 
     fn bytes(&self) -> &[u8] {

@@ -171,6 +171,8 @@ extern "C" {
     fn shape_cells() -> *mut int;
     fn shape_double(p: *mut int, n: int) -> int;
     fn shape_keep(f: fn(int, int) -> int);
+    fn shape_see(p: *const int);
+    fn shape_seen_at(k: int) -> int;
     fn shape_hold(p: *mut int);
     fn shape_held_add(k: int, n: int) -> int;
     fn shape_kept(a: int, b: int) -> int;
@@ -309,6 +311,65 @@ test "C keeps a pointer it is given" {
         sum += x;
     }
     assert(sum == 10 + 10 + 22 + 30 + 40);
+    moves_keep_the_address();
+}
+
+/// A `Vec` and a `Box` kept in a value.
+struct Kept {
+    values: Vec<int>,
+    one: Box<int>,
+}
+
+/// A `Vec` and a `Box` moved keep the address C was given. Part of the test above: C keeps one
+/// pointer, and tests run at the same time.
+fn moves_keep_the_address() {
+    let mut values: Vec<int> = [1, 2, 3];
+    let mut one = Box::new(5);
+    unsafe("shape_hold keeps a pointer into the Vec, whose values stay where they are when it is moved") {
+        shape_hold(&mut values[0]);
+    }
+    // Moved to another variable, and then into a struct.
+    let mut later = values;
+    later[1] = 40;
+    let mut kept = Kept { values: later, one: Box::new(0) };
+    unsafe("the Vec's values are alive, in `kept`") {
+        assert(shape_held_add(1, 2) == 42);
+    }
+    assert(kept.values[1] == 42 && kept.values.len() == 3);
+    unsafe("shape_hold keeps a pointer to the Box's value, which stays where it is too") {
+        shape_hold(&mut *one);
+    }
+    kept.one = one;
+    *kept.one += 1;
+    unsafe("the Box's value is alive, in `kept`") {
+        assert(shape_held_add(0, 1) == 7);
+    }
+    assert(*kept.one == 7);
+    // Behind a raw pointer and back, it is where it was.
+    let Kept { values: _, one: back } = kept;
+    let raw = core::ffi::into_raw(back);
+    let again = unsafe("raw is into_raw's, given back once, and C's pointer is to its value") {
+        assert(shape_held_add(0, 1) == 8);
+        core::ffi::from_raw(raw)
+    };
+    unsafe("the Box's value is alive, in `again`") {
+        assert(shape_held_add(0, 1) == 9);
+    }
+    assert(*again == 9);
+}
+
+/// Static data, which C may keep a pointer to for as long as the program runs.
+const PRIMES: [int; 4] = [2, 3, 5, 7];
+
+test "C keeps a pointer to a const" {
+    unsafe("shape_seen_at reads what shape_see was given, a const's value, which is always there") {
+        shape_see(&PRIMES[1]);
+        assert(shape_seen_at(0) == 3);
+        // Other calls, with other values, leave it where it is.
+        let other: [int; 4] = [9, 9, 9, 9];
+        assert(shape_fold(&other[0], 4, add, 0) == 36);
+        assert(shape_seen_at(2) == 7);
+    }
 }
 
 test "Moddil calls variadic C functions" {

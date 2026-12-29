@@ -201,6 +201,18 @@ void shape_hold(int64_t *p) {
     shape_held = p;
 }
 
+static const int64_t *shape_seen;
+
+/* Keeps `p`, which `shape_seen_at` reads through later. */
+void shape_see(const int64_t *p) {
+    shape_seen = p;
+}
+
+/* The value `k` after the one `shape_see` was given. */
+int64_t shape_seen_at(int64_t k) {
+    return shape_seen[k];
+}
+
 /* Adds `n` to the value `k` after the one `shape_hold` was given: what it is then. */
 int64_t shape_held_add(int64_t k, int64_t n) {
     shape_held[k] += n;

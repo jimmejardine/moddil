@@ -234,9 +234,15 @@ fn interpreted(
 ) -> TestRun {
     let items = moddil_sema::item_tree(db, program);
     let mut observed = Vec::new();
+    // A trap in a function C calls ends the process: it says which test it was in.
+    moddil_interp::running(Some(format!(
+        "test \"{}\"",
+        items.tests[index as usize].name
+    )));
     let result = moddil_interp::run_test(db, program, index, options, &mut |file, range, value| {
         observed.push((file, range, value.render(items)));
     });
+    moddil_interp::running(None);
     judged(
         files,
         &items.tests[index as usize],

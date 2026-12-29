@@ -110,6 +110,9 @@ pub(crate) struct Stack<'a> {
     /// Whether a place has held a value as its bytes ([`Value::Pinned`]): until one does, no
     /// value read needs looking through for one.
     pins: bool,
+    /// Whether a `Buf` kept so has been moved, its bytes with it ([`crate::value::Cap::home`]):
+    /// until one is, no value stored needs looking through for one.
+    homes: std::cell::Cell<bool>,
     /// The values of the const items borrowed so far: static data, which a [`Pointer`] with
     /// [`STATIC`] for its frame points into.
     statics: std::collections::HashMap<u32, Value>,
@@ -143,6 +146,7 @@ impl<'a> Stack<'a> {
             items: moddil_sema::item_tree(db, program),
             cmem: CMem::default(),
             pins: false,
+            homes: std::cell::Cell::new(false),
             statics: std::collections::HashMap::new(),
             heap: std::collections::HashMap::new(),
             heap_owners: std::collections::HashMap::new(),
@@ -155,8 +159,26 @@ impl<'a> Stack<'a> {
     /// Keeps `v` on the heap: a raw pointer to it (`ffi.core.1`). `owner` is its allocator's
     /// record of its memory, if an installed one gave it.
     pub(crate) fn alloc(&mut self, v: Value, owner: Option<Box<Value>>) -> Value {
+        self.alloc_from(v, owner, None)
+    }
+
+    /// As [`Stack::alloc`], of the value of a `Box` whose buffer was kept as the bytes `home`
+    /// (if any): it stays there.
+    pub(crate) fn alloc_from(
+        &mut self,
+        v: Value,
+        owner: Option<Box<Value>>,
+        home: Option<Box<Pinned>>,
+    ) -> Value {
         let slot = self.next_heap;
         self.next_heap += 1;
+        let mut v = self.settle(v);
+        if let Some(home) = home {
+            let mut home = home.one();
+            if home.set(&mut self.cmem, self.items, &v) {
+                v = Value::Pinned(home);
+            }
+        }
         self.heap.insert(slot, v);
         if let Some(owner) = owner {
             self.heap_owners.insert(slot, owner);
@@ -173,9 +195,9 @@ impl<'a> Stack<'a> {
         )
     }
 
-    /// The value at the heap pointer `p`, taken off the heap, and its allocator's record of
-    /// its memory, if an installed one gave it.
-    pub(crate) fn free(&mut self, p: &Pointer) -> (Value, Option<Box<Value>>) {
+    /// The value at the heap pointer `p`, taken off the heap, its allocator's record of its
+    /// memory, if an installed one gave it, and the bytes it was kept as, if it was.
+    pub(crate) fn free(&mut self, p: &Pointer) -> (Value, Option<Box<Value>>, Option<Box<Pinned>>) {
         assert!(
             p.frame == HEAP && p.path.is_empty(),
             "`from_raw` of a pointer `into_raw` did not give"
@@ -184,7 +206,11 @@ impl<'a> Stack<'a> {
             .heap
             .remove(&p.local)
             .expect("`from_raw` of a pointer already given back");
-        (self.plain(v), self.heap_owners.remove(&p.local))
+        let owner = self.heap_owners.remove(&p.local);
+        match v {
+            Value::Pinned(b) => (b.value(&self.cmem, self.items), owner, Some(b)),
+            v => (self.moved(v), owner, None),
+        }
     }
 
     /// The record of the allocator that gave the memory of the heap value `p` points into, if
@@ -270,7 +296,16 @@ impl<'a> Stack<'a> {
         self.frames().len()
     }
 
-    pub(crate) fn push(&mut self, frame: Frame<'a>) {
+    pub(crate) fn push(&mut self, mut frame: Frame<'a>) {
+        if self.homes.get() {
+            for slot in &mut frame.locals {
+                *slot = settle(
+                    &mut self.cmem,
+                    self.items,
+                    std::mem::replace(slot, Value::Empty),
+                );
+            }
+        }
         self.frames_mut().push(frame);
     }
 
@@ -339,9 +374,11 @@ impl<'a> Stack<'a> {
         &self.top().locals[l.index()]
     }
 
-    /// The value the running frame returns.
-    pub(crate) fn result(&self) -> Value {
-        self.plain(self.local(Local::RETURN).clone())
+    /// The value the running frame returns, taken from it.
+    pub(crate) fn result(&mut self) -> Value {
+        let slot = &mut self.top_mut().locals[Local::RETURN.index()];
+        let v = std::mem::replace(slot, Value::Empty);
+        self.moved(v)
     }
 
     /// The `int` local `l` of the running frame holds.
@@ -549,6 +586,34 @@ impl<'a> Stack<'a> {
     }
 }
 
+/// `v` as it rests in a place: a moved `Buf` that C had a pointer into
+/// ([`crate::value::Cap::home`]) in its bytes again.
+fn settle(cmem: &mut CMem, items: &ItemTree, v: Value) -> Value {
+    let mut all =
+        |xs: Vec<Value>| -> Vec<Value> { xs.into_iter().map(|x| settle(cmem, items, x)).collect() };
+    match v {
+        Value::Buf(cap, xs) => match cap.home.take() {
+            Some(home) => home.settled(cmem, items, cap, xs),
+            None => Value::Buf(cap, all(xs)),
+        },
+        Value::Tuple(xs) => Value::Tuple(all(xs)),
+        Value::Array(xs) => Value::Array(all(xs)),
+        Value::Closure(xs) => Value::Closure(all(xs)),
+        Value::Adt {
+            adt,
+            variant,
+            fields,
+        } => Value::Adt {
+            adt,
+            variant,
+            fields: all(fields),
+        },
+        Value::Owned(o) => Value::Owned(Box::new((settle(cmem, items, o.0), o.1))),
+        Value::Typed(o) => Value::Typed(Box::new((settle(cmem, items, o.0), o.1))),
+        v => v,
+    }
+}
+
 /// Where a pointer leads.
 enum Found<'v> {
     /// To a value, in place.
@@ -613,11 +678,33 @@ impl<'a> Stack<'a> {
 
     /// `v` as a value read from a place is: with what it keeps as bytes read from them.
     pub(crate) fn plain(&self, v: Value) -> Value {
+        self.read_out(v, false)
+    }
+
+    /// `v` as a value moved out of a place is: as [`Stack::plain`], but a `Buf`'s bytes go
+    /// with it, to hold it again where it comes to rest.
+    fn moved(&self, v: Value) -> Value {
+        self.read_out(v, true)
+    }
+
+    /// Stores what `v` needs where it comes to rest: a moved `Buf` in its bytes again.
+    fn settle(&mut self, v: Value) -> Value {
+        if !self.homes.get() {
+            return v;
+        }
+        settle(&mut self.cmem, self.items, v)
+    }
+
+    fn read_out(&self, v: Value, moved: bool) -> Value {
         if !self.pins {
             return v;
         }
-        let all = |xs: Vec<Value>| xs.into_iter().map(|x| self.plain(x)).collect();
+        let all = |xs: Vec<Value>| xs.into_iter().map(|x| self.read_out(x, moved)).collect();
         match v {
+            Value::Pinned(b) if moved && b.is_buf() => {
+                self.homes.set(true);
+                b.moved(&self.cmem, self.items)
+            }
             Value::Pinned(b) => b.value(&self.cmem, self.items),
             Value::Tuple(xs) => Value::Tuple(all(xs)),
             Value::Array(xs) => Value::Array(all(xs)),
@@ -632,8 +719,8 @@ impl<'a> Stack<'a> {
                 variant,
                 fields: all(fields),
             },
-            Value::Owned(o) => Value::Owned(Box::new((self.plain(o.0), o.1))),
-            Value::Typed(o) => Value::Typed(Box::new((self.plain(o.0), o.1))),
+            Value::Owned(o) => Value::Owned(Box::new((self.read_out(o.0, moved), o.1))),
+            Value::Typed(o) => Value::Typed(Box::new((self.read_out(o.0, moved), o.1))),
             v => v,
         }
     }
@@ -810,6 +897,12 @@ impl<'a> Stack<'a> {
     /// The value `ptr` points to, in place to be changed, as [`Stack::at_ref`] finds it: a
     /// `Buf`'s operations change it there rather than copying it out and back.
     pub(crate) fn at_mut(&mut self, ptr: &Pointer) -> Option<&mut Value> {
+        self.slot_mut(ptr)
+            .filter(|v| !matches!(v, Value::Pinned(_)))
+    }
+
+    /// As [`Stack::at_mut`], but also a value kept as its bytes, as it is kept.
+    fn slot_mut(&mut self, ptr: &Pointer) -> Option<&mut Value> {
         if ptr.frame == CMEM || ptr.frame == STATIC || ptr.span.is_some() {
             return None;
         }
@@ -835,7 +928,7 @@ impl<'a> Stack<'a> {
         while let Value::Typed(o) = v {
             v = &mut o.0;
         }
-        (!matches!(v, Value::Pinned(_))).then_some(v)
+        Some(v)
     }
 
     pub(crate) fn store(&mut self, ptr: &Pointer, value: Value) {
@@ -849,6 +942,7 @@ impl<'a> Stack<'a> {
             self.cmem.store_at(self.items, &c, &value);
             return;
         }
+        let value = self.settle(value);
         let mut v = if ptr.frame == HEAP {
             self.heap.get_mut(&ptr.local).expect("a live heap value")
         } else {
@@ -902,7 +996,7 @@ impl<'a> Stack<'a> {
     /// Stores `value` at `place` of the top frame.
     pub(crate) fn write(&mut self, place: &Place, value: Value) {
         if place.projection.is_empty() && !matches!(self.local(place.local), Value::Pinned(_)) {
-            self.top_mut().locals[place.local.index()] = value;
+            self.top_mut().locals[place.local.index()] = self.settle(value);
             return;
         }
         let ptr = self.resolve(place);
@@ -938,16 +1032,24 @@ impl<'a> Stack<'a> {
                 Value::Typed(o) => o.0,
                 v => v,
             };
-            return self.plain(v);
+            return self.moved(v);
         }
-        let v = self.operand(o);
         if let Operand::Move(p) = o
             && !p.is_indirect()
         {
             let ptr = self.resolve(p);
+            // What is kept as bytes there moves with its bytes.
+            if self.pins
+                && let Some(slot) = self.slot_mut(&ptr)
+            {
+                let v = std::mem::replace(slot, Value::Empty);
+                return self.moved(v);
+            }
+            let v = self.load(&ptr);
             self.store(&ptr, Value::Empty);
+            return v;
         }
-        v
+        self.operand(o)
     }
 
     /// What a borrow points to, or the value itself if it is not a borrow.

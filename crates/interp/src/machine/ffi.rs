@@ -170,6 +170,21 @@ impl Machine<'_> {
                     types.push(ct);
                     continue;
                 }
+                // A const item's value, which nothing changes: a copy kept for the run, the
+                // same one each time, so that C may keep the pointer.
+                if p.frame == crate::stack::STATIC {
+                    let addr = match self.stack.cmem().const_at(p) {
+                        Some(addr) => addr,
+                        None => {
+                            let m = self.marshal(p, &inner)?;
+                            let bytes = cmem::to_bytes(&m.words.0);
+                            self.stack.cmem().keep_const(p.clone(), &bytes)
+                        }
+                    };
+                    words.push(addr);
+                    types.push(ct);
+                    continue;
+                }
                 let m = self.marshal(p, &inner)?;
                 words.push(m.words.0.as_ptr() as u64);
                 marshalled.push(m);
@@ -279,6 +294,11 @@ impl Machine<'_> {
                         None => t.class.to_string(),
                     }
                 );
+                if let Some(what) = crate::now_running() {
+                    eprintln!(
+                        "moddil: it was in {what}: the run ends there, the rest of it unreported"
+                    );
+                }
                 std::process::exit(70);
             }
             Err(stop) => *stopped = Some(stop),

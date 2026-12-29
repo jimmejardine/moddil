@@ -194,8 +194,8 @@ The C ABI's completions (slice M3c; reference `interop.md`):
   `void *` user data.
 - **C's memory** (`core.ptr.2`, `ffi.core.2`, `ffi.native.2`): null pointers, pointer
   arithmetic, casts, and C strings; the MIR interpreter reads and writes through C's pointers.
-- **Not yet:** on the interpreter, a `Vec`'s or a `Box`'s values keeping their address when it is
-  moved, and text given to C other than as a copy.
+- **Copies:** on the interpreter, text and a const item's value are given to C as copies kept
+  until the run ends; every other value C is given a pointer to is read and written where it is.
 
 ## Fit check against the reference examples
 

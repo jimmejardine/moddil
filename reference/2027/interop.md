@@ -155,9 +155,10 @@ Moddil code needs none of its C.
 **ffi.native.1** C functions run in native code and on the MIR interpreter. On the interpreter the
 value a pointer argument points to (and the array, `Vec` or `Box` it is in) is kept from then on as
 its bytes in C's layout, which C reads and writes where they are, during the call and after it: the
-address is the value's until it is moved (a `Vec`'s or a `Box`'s contents move with it there) or its
-place ends, when the bytes are zeroed (**secret.zero.1**). A const item's value, which nothing
-changes, is given as a copy made for the call. A pointer C gives is kept as its address
+address is the value's until it is moved or its place ends, when the bytes are zeroed
+(**secret.zero.1**); a `Vec`'s or a `Box`'s values keep theirs when it is moved, as in native code.
+A const item's value, which nothing changes, is given as a copy kept until the run ends, the same
+one each time. A pointer C gives is kept as its address
 (**ffi.native.2**). WASM does
 not run C yet: building or testing a program as WASM is an error when its `main`, its tests or
 its exports may reach a call of a C function, as compiled for WASM (one its mods only declare, or
@@ -170,7 +171,8 @@ read its value (a number, a `bool`, a `#[repr(C)]` struct, or an array of those)
 crosses as a handle, which C does not read through and which is the pointer again when C gives it
 back. A Moddil function given as a `fn` value crosses as a C function the interpreter makes, which
 runs it when C calls it, during that C call or a later one of the run's (a hook C keeps); a trap in
-it ends the process there, as in native code (**type.fnptr.1**), with the exit code 70 (in
+it ends the process there, as in native code (**type.fnptr.1**), with the exit code 70 (`moddil test` says which test it was in: natively that test fails and the
+others run, and on the interpreter the run ends there; in
 compile-time evaluation, which has no process of its own to end, C gets zeros from it and the trap
 is raised when the C call returns). There `core::ffi`'s
 `slice` and `slice_mut` of C's memory borrow it where it is, as in native code, and a pointer into

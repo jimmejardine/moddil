@@ -264,6 +264,23 @@ pub fn has_errors(db: &dyn Db, program: Program) -> bool {
         .any(|d| d.severity == moddil_sema::Severity::Error)
 }
 
+thread_local! {
+    /// What this thread is running, for a trap that ends the process ([`running`]).
+    static RUNNING: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Names what this thread runs next (`test "it adds"`), or nothing: a trap in a Moddil function
+/// C calls ends the process (`ffi.native.2`), and says what it was in, since whoever started the
+/// run gets no result to report.
+pub fn running(what: Option<String>) {
+    RUNNING.with(|r| *r.borrow_mut() = what);
+}
+
+/// What [`running`] named on this thread.
+pub(crate) fn now_running() -> Option<String> {
+    RUNNING.with(|r| r.borrow().clone())
+}
+
 /// How a test runs. The default is what every implementation's conformance tests see.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TestOptions {

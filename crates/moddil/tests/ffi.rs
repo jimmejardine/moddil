@@ -522,7 +522,8 @@ fn a_trap_in_a_callback_ends_the_process() {
          [i32; 1] = [0];\n    let mut k = 1;\n    k += 1;\n    xs[k]\n}\n\nfn main() {\n    let \
          mut xs: [i32; 3] = [3, 1, 2];\n    unsafe(\"qsort calls `never` with pointers to two \
          of the `i32`s\") {\n        qsort(core::ptr::cast_mut_to(&mut xs[0]), 3, 4, never);\n    \
-         }\n}\n",
+         }\n}\n\ntest \"first passes\" {\n    assert(1 + 1 == 2);\n}\n\ntest \"the comparator \
+         traps\" {\n    main();\n}\n\ntest \"last passes\" {\n    assert(2 + 2 == 4);\n}\n",
     )
     .expect("the program");
     for runner in [None, Some("--interp")] {
@@ -536,4 +537,29 @@ fn a_trap_in_a_callback_ends_the_process() {
             "{runner:?}: {stderr}"
         );
     }
+    // In a test, natively: the test fails, and the others run.
+    let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+        .arg("test")
+        .arg(&dir)
+        .output()
+        .expect("moddil runs");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    assert!(
+        stdout.contains("test \"the comparator traps\" ... trapped in a function C called"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("2 passed, 1 failed"), "{stdout}");
+    // On the MIR interpreter: the run ends there, saying which test it was in.
+    let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+        .args(["test", "--interp"])
+        .arg(&dir)
+        .output()
+        .expect("moddil runs");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(70), "{stderr}");
+    assert!(
+        stderr.contains("it was in test \"the comparator traps\""),
+        "{stderr}"
+    );
 }

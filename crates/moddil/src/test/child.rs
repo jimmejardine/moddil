@@ -187,9 +187,17 @@ impl Batch<'_> {
             .collect();
         // Alone, or with nothing to show for the process: the crash is theirs.
         if !killed && (unfinished.len() == 1 || (started.is_empty() && done.len() == before)) {
+            // A trap in a Moddil function C called ends the process (`type.fnptr.1`): the test's
+            // own doing, not a crash.
+            let from_c = String::from_utf8_lossy(&crash)
+                .contains("a trap in a Moddil function called from C; the process ends");
+            let why = if from_c {
+                "trapped in a function C called"
+            } else {
+                "crashed (a bug in the native backend)"
+            };
             for i in unfinished {
-                let mut run =
-                    TestRun::broken(&(self.name)(i), "crashed (a bug in the native backend)");
+                let mut run = TestRun::broken(&(self.name)(i), why);
                 run.err.clone_from(&crash);
                 done.insert(i, run);
             }

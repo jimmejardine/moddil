@@ -837,7 +837,7 @@ impl<'a> Machine<'a> {
                     && let Value::Ref(p, _) = &values[0]
                     && self.stack.heap_owner(p).is_some()
                 {
-                    let (_, owner) = self.stack.free(p);
+                    let (_, owner, _) = self.stack.free(p);
                     let rec = owner.expect("its allocator's record");
                     let items = self.dispatch.items();
                     let free = (moddil_mir::Helper::FreeBy.func(items))

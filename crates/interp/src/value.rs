@@ -75,6 +75,34 @@ pub struct Cap {
     /// Whether its storage is not made yet (`Buf::__unmade`): the first room it is given comes
     /// from the allocator in scope then, not from the one it was made with (`alloc.try.1`).
     pub(crate) unmade: bool,
+    /// The bytes its elements were kept as where it last was, if C was given a pointer to
+    /// them (`ffi.native.1`): where it comes to rest, they are kept there again, so that
+    /// moving it leaves C's pointer good, as in native code.
+    pub(crate) home: Home,
+}
+
+/// A moved `Buf`'s bytes in C's layout ([`Cap::home`]). Only a `Buf` on its way from one place
+/// to another has them (one read from a place, a copy of what stays there, has none), so a
+/// copy of it is the interpreter's own, made on that way: the bytes go with the copy.
+#[derive(Debug, Default)]
+pub(crate) struct Home(std::sync::Mutex<Option<Box<crate::cmem::Pinned>>>);
+
+impl Home {
+    /// `bytes` as a buffer's home.
+    pub(crate) fn new(bytes: Box<crate::cmem::Pinned>) -> Home {
+        Home(std::sync::Mutex::new(Some(bytes)))
+    }
+
+    /// The bytes, taken from it.
+    pub(crate) fn take(&self) -> Option<Box<crate::cmem::Pinned>> {
+        self.0.lock().ok()?.take()
+    }
+}
+
+impl Clone for Home {
+    fn clone(&self) -> Home {
+        Home(std::sync::Mutex::new(self.take()))
+    }
 }
 
 impl Cap {
@@ -84,6 +112,7 @@ impl Cap {
             n,
             owner: None,
             unmade: false,
+            home: Home::default(),
         }
     }
 }

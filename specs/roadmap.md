@@ -53,13 +53,6 @@ Python teams and backend teams come before the browser
 - A program that only shows its frames checks for traps every 30th dispatch, now a readback
   of one word per tile.
 
-**P22. C interop, the next steps** (`crates/interp`; M)
-- On the MIR interpreter, a `Vec`'s or a `Box`'s values keeping their address when it is moved,
-  as in native code: a value C was given a pointer to is kept as its bytes only where it is
-  (`Value::Pinned`, which no value read from a place is), so a move reads them back.
-- A trap in a callback during compile-time evaluation, and in a `moddil test` run, which ends
-  with the trap (as natively) without saying which test it was in.
-
 **P23. Documentation tooling** (`crates/syntax`, `crates/sema`, `crates/moddil`; L)
 - `moddil doc`'s pages as the site's fragments (`web.md`: Astro includes them): today it writes
   Markdown, a file a module, each public item's declaration and doc, and on the root page the mod's
