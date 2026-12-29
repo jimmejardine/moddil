@@ -28,15 +28,19 @@ Python teams and backend teams come before the browser
 **P21. GPU kernels** (`crates/gpu`, `mods/gpu`, `core::gpu`; L)
 - Closures kept in values, `dyn` and text in a kernel; a slice of the CPU's memory (a `Vec`
   field of its parameters), crossing as a buffer of its own.
-- A GPU trap that names the instance (the tile) it was in: traps are sites with a fixed message,
-  so that needs a trap with a message made when it happens.
-- `scope`'s `s.launch`, so `launch` need not wait for the GPU. A decision first: it cannot be a
-  method today, as `Scope` is the prelude's (only it can give `Scope` methods) and a trait's
-  method lists only `fail` (E0604), while a launch needs `Gpu`, `spawn` and `suspend`; so either
-  effects on trait methods, or `Scope::launch` in the prelude over a `Gpu` moved into `core::gpu`.
-  Then a dispatch that does not block the program: started, with its completion an OS event the
-  scheduler delivers to the launching task (as a connection's arrivals are), and buffers of its
-  own for each launch in flight.
+- `s.launch`, further: a `Task` to join, and a device as an argument (`s.launch(g0, …)`). It is
+  `Scope::launch` in the prelude over `core::gpu`; as a trait's method it would need a decision:
+  may a trait's method list a handler effect (`with Gpu, spawn`), reversing `eff.method.1` and
+  "captured when the handler is built" ([`effects-and-capabilities.md`](effects-and-capabilities.md),
+  which rejects "meeting a value's needs where it is called")? If so: is the trait still usable
+  as `dyn` and as an effect; what a `&dyn Trait` or `T: Trait` call needs; may an impl list
+  fewer effects; do anonymous impls and closures made into the trait carry them; and what
+  becomes of E0603 and E0604.
+- Untested: a launch cancelled while the GPU runs it (the release before its completion); a
+  built program's trap note (seen by hand). Not run: a hardware GPU (the tests use Chrome's
+  software adapter), macOS, Linux.
+- A program that only shows its frames checks for traps every 30th dispatch, now a readback
+  of one word per tile.
 
 **P22. C interop, the next steps** (`crates/ffi`, `crates/native`, `crates/interp`; L)
 - On the MIR interpreter, a trap in a callback raised where it happens: today C goes on, given
