@@ -705,10 +705,20 @@ impl Machine<'_> {
     /// Task `t` was moved `v`: the ends of channels it owns are `t`'s from now on, and task
     /// `from`'s no more (`task.sched.1`).
     fn moved(&mut self, v: &Value, t: usize, from: Option<usize>) {
-        let mut ends = Vec::new();
-        self.natives.ends(v, &mut ends);
+        let (mut ends, mut shared) = (Vec::new(), Vec::new());
+        let stack = &self.stack;
+        self.natives
+            .ends(v, &|p| stack.deref(p), &mut ends, &mut shared);
         for (c, sends) in ends {
             self.sched.holds(c, t, sends, from);
+        }
+        // One in the value of an `Rc` it was moved, it may use, as the others that share it.
+        let mut ends = Vec::new();
+        for v in &shared {
+            self.natives.shared_ends(v, &mut ends);
+        }
+        for (c, sends) in ends {
+            self.sched.holds(c, t, sends, None);
         }
     }
 
@@ -798,7 +808,7 @@ impl Machine<'_> {
                     Attempt::Done(Err(e))
                 }
                 Some(Outcome::Value(v)) => {
-                    self.moved(&v, me, None);
+                    self.moved(&v, me, Some(t));
                     Attempt::Done(Ok(v))
                 }
                 // A cancelled task's scope is cancelled, and so is the task joining it.
@@ -893,7 +903,7 @@ impl Machine<'_> {
                 self.sched.used(c, me, false);
                 let v = self.sched.pop(c);
                 if let Some(v) = &v {
-                    self.moved(v, me, None);
+                    self.moved(v, me, self.sched.mover(me));
                 }
                 Attempt::Done(Ok(self.natives.option_of(v)))
             }
@@ -1055,7 +1065,7 @@ impl Machine<'_> {
                 self.sched.used(c, me, false);
                 let v = self.sched.pop(c);
                 if let Some(v) = &v {
-                    self.moved(v, me, None);
+                    self.moved(v, me, self.sched.mover(me));
                 }
                 Ok(self.natives.option_of(v))
             }
@@ -1082,7 +1092,10 @@ impl Machine<'_> {
                 }
             }
             Op::Join(t) => match self.sched.take(t) {
-                Some(Outcome::Value(v)) => Ok(v),
+                Some(Outcome::Value(v)) => {
+                    self.moved(&v, me, Some(t));
+                    Ok(v)
+                }
                 Some(Outcome::Error(e)) => Err(e),
                 _ => return Attempt::Unwind,
             },

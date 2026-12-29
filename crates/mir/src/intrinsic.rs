@@ -46,6 +46,7 @@ ops! {
     MemOp {
         CompileError = "compile_error",
         Rebias = "__rebias",
+        Shared = "__shared",
         Replace = "replace",
         Swap = "swap",
     }

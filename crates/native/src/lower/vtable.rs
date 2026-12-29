@@ -82,7 +82,9 @@ impl<M: Target> Compiler<'_, M> {
             DataRef::Vtable(ty, tr) => Addr::Data(self.vtable(&ty, &tr)?),
             DataRef::Code(Code::Item(instance)) => Addr::Func(self.declare(&instance)?.0),
             DataRef::Code(Code::Drop(ty)) => Addr::Func(self.glue(&ty)?),
-            DataRef::Code(code @ Code::Rebias(_)) => Addr::Func(self.glue_fn(&code)?),
+            DataRef::Code(code @ (Code::Rebias(_) | Code::Shared(_))) => {
+                Addr::Func(self.glue_fn(&code)?)
+            }
             // An anonymous impl's own method, through its thunk: a body like any other.
             DataRef::Code(code @ Code::AnonThunk(..)) => Addr::Func(self.declare_body(&code)?.0),
         })

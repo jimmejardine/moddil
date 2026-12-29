@@ -20,7 +20,7 @@ use crate::run::{
     os_file_write, os_listen, os_random, os_send, os_take, os_task_tree_copy, os_task_tree_len,
     os_unsent, os_wall_clock, os_web_crypto, os_write_stderr, parallel, park, recv, recv_now,
     safe_point, scope_open, scope_run, select, send, send_now, spawn, stop, stop_requested,
-    task_id, task_starting, timer, unpark, yield_now,
+    task_id, timer, unpark, yield_now,
 };
 use crate::unwind::{register_table, throw};
 use crate::{
@@ -237,7 +237,6 @@ runtime_fns! {
     Elapsed = elapsed() -> i64;
     CloneSender = clone_sender(u64);
     ChanHeld = chan_held(u64, u8, u8);
-    TaskStarting = task_starting(u8);
     DropSender = drop_sender(u64);
     DropReceiver = drop_receiver(u64, Option<DropFn>) -> u8;
     Send = send(u64, *const u8, u64, Option<DropFn>, u32, u8) -> u8;
@@ -324,7 +323,6 @@ impl RtFn {
                 | RtFn::Memmove
                 | RtFn::HashSeed
                 | RtFn::TaskId
-                | RtFn::TaskStarting
         )
     }
 }

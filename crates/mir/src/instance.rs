@@ -59,6 +59,10 @@ pub enum Code {
     /// value a task was moved, it hands the task the bias of each `Rc` the value owns
     /// (`rc.task.2`; [`Mono::code`]).
     Rebias(Ty),
+    /// The glue that looks through the value an `Rc` shares, of a type that can own a
+    /// channel's end: given a borrow of the value of an `Rc` a task was moved, it tells the
+    /// scheduler the task may use each end the value owns ([`Mono::shared`]).
+    Shared(Ty),
     /// What a vtable calls method `k` of an anonymous impl's type through
     /// ([`Slot::AnonMethod`], `expr.anon-impl.2`): given `self` by borrow and the method's
     /// other arguments, as any method through a `dyn` value is, it calls the method, whose
@@ -77,6 +81,9 @@ pub enum Rebias {
     Claim(Instance),
     /// The type's rebias glue.
     Glue(Code),
+    /// The value is a `dyn` value: the rebias glue of the type it holds, in its vtable
+    /// ([`moddil_layout::vtable::MOVED`]), if that is not null.
+    Dyn,
 }
 
 impl From<Instance> for Code {
@@ -193,7 +200,8 @@ pub struct Mono<'db> {
     /// `Buf`'s `as_mut_slice` and `__free`, which drop glue calls, once found.
     buf_fns: std::cell::OnceCell<Option<(u32, u32)>>,
     /// Whether each type asked about can own an `Rc`.
-    holds_rc: RefCell<HashMap<(Ty, bool), bool>>,
+    holds_rc: RefCell<HashMap<Ty, bool>>,
+    shares_end: RefCell<HashMap<Ty, bool>>,
     /// Each body asked for ([`Mono::code`]).
     bodies: RefCell<HashMap<Code, Option<Rc<Body>>>>,
     /// The checks removed from those bodies, and those left ([`Mono::elided`]).
@@ -221,6 +229,7 @@ impl<'db> Mono<'db> {
             methods: RefCell::default(),
             buf_fns: std::cell::OnceCell::new(),
             holds_rc: RefCell::default(),
+            shares_end: RefCell::default(),
             bodies: RefCell::default(),
             elided: std::cell::Cell::default(),
             inlines: true,
@@ -291,6 +300,7 @@ impl<'db> Mono<'db> {
             }),
             Code::Drop(ty) => Some(crate::glue::drop_glue(self, ty)),
             Code::Rebias(ty) => Some(crate::glue::rebias_glue(self, ty)),
+            Code::Shared(ty) => Some(crate::glue::shared_glue(self, ty)),
             Code::AnonThunk(ty, k) => crate::glue::anon_thunk(self, ty, *k),
         };
         if let Some(body) = &mut body {
@@ -511,6 +521,9 @@ impl<'db> Mono<'db> {
             let claim = crate::Helper::RcClaim.func(self.items)?;
             return Some(Rebias::Claim(Instance::new(Item::Fn(claim), vec![shared])));
         }
+        if matches!(ty, Ty::Dyn(..)) {
+            return Some(Rebias::Dyn);
+        }
         if let Some((held, carried)) = self.end_of(ty) {
             let held = held.func(self.items)?;
             return Some(Rebias::Claim(Instance::new(Item::Fn(held), vec![carried])));
@@ -540,10 +553,72 @@ impl<'db> Mono<'db> {
         Some((held, args.first()?.clone()))
     }
 
-    /// Whether a value of concrete type `ty` can own a channel's end (as it can an `Rc`:
-    /// [`Mono::holds_rc`]).
-    pub fn holds_end(&self, ty: &Ty) -> bool {
-        self.holds(ty, true)
+    /// What tells the scheduler of the channel ends in a value of concrete type `ty` that an
+    /// `Rc` a task was moved shares, given a borrow of the value: `None` for a type that can
+    /// own none there. It is what a call of the prelude's `__shared` for `ty` runs, which
+    /// `__rc_claim` makes on the value of its `Rc`.
+    pub fn shared(&self, ty: &Ty) -> Option<Rebias> {
+        use crate::Helper::{ReceiverHeld, ReceiverShared, SenderHeld, SenderShared};
+        if !self.shares_end(ty) {
+            return None;
+        }
+        Some(match self.end_of(ty) {
+            Some((SenderHeld, carried)) => {
+                let f = SenderShared.func(self.items)?;
+                Rebias::Claim(Instance::new(Item::Fn(f), vec![carried]))
+            }
+            Some((ReceiverHeld, carried)) => {
+                let f = ReceiverShared.func(self.items)?;
+                Rebias::Claim(Instance::new(Item::Fn(f), vec![carried]))
+            }
+            _ => Rebias::Glue(Code::Shared(ty.clone())),
+        })
+    }
+
+    /// Whether a value of concrete type `ty` that an `Rc` shares can own a channel's end
+    /// where nothing changes it while it is shared: in its fields, its elements and a
+    /// closure's captures, and not through a borrow, a raw pointer, another `Rc`, a `dyn`
+    /// value or an `UnsafeCell`, whose value a task may be changing.
+    pub fn shares_end(&self, ty: &Ty) -> bool {
+        if let Some(&known) = self.shares_end.borrow().get(ty) {
+            return known;
+        }
+        let items = self.items;
+        let cell = items.core_item("cell", "UnsafeCell");
+        let mut seen = std::collections::HashSet::new();
+        let mut todo = vec![ty.clone()];
+        let mut found = false;
+        while let Some(t) = todo.pop() {
+            if !seen.insert(t.clone()) {
+                continue;
+            }
+            match &t {
+                Ty::Ref(..) | Ty::Dyn(..) => {}
+                Ty::Adt(a, ..)
+                    if self.rc_of(&t).is_some() || cell == Some(moddil_sema::Def::Adt(*a)) => {}
+                _ if self.end_of(&t).is_some() => {
+                    found = true;
+                    break;
+                }
+                Ty::Tuple(ts) | Ty::Errors(ts) => todo.extend(ts.iter().cloned()),
+                Ty::Closure(c) => todo.extend(c.captures.iter().cloned()),
+                Ty::Anon(a) => todo.extend(a.captures().iter().cloned()),
+                Ty::Refined(..) => todo.push(items.base(&t)),
+                Ty::Array(elem, _) | Ty::Buf(elem) => todo.push((**elem).clone()),
+                Ty::Adt(a, ..)
+                    if !items.is_packed(&t) && !moddil_layout::unsized_adt(items, &t) =>
+                {
+                    let variants = items.adts[*a as usize].variants.len().max(1);
+                    for v in 0..variants {
+                        let fields = items.field_types(&t, v as u32);
+                        todo.extend(fields.iter().map(|f| self.concrete(f, &[])));
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.shares_end.borrow_mut().insert(ty.clone(), found);
+        found
     }
 
     /// The type `ty` shares, if it is an `Rc`.
@@ -555,16 +630,10 @@ impl<'db> Mono<'db> {
     }
 
     /// Whether a value of concrete type `ty` can own an `Rc` or a channel's end (not through
-    /// a borrow, a raw pointer or a `dyn` value), or has a borrow of an end itself: whether
-    /// rebias glue has anything to do for it.
+    /// a borrow or a raw pointer; a `dyn` value it owns may), or has a borrow of an end itself:
+    /// whether rebias glue has anything to do for it.
     pub fn holds_rc(&self, ty: &Ty) -> bool {
-        self.holds(ty, false)
-    }
-
-    /// Whether a value of `ty` can own a channel's end, or (unless `end_only`) an `Rc`.
-    fn holds(&self, ty: &Ty, end_only: bool) -> bool {
-        let key = (ty.clone(), end_only);
-        if let Some(&known) = self.holds_rc.borrow().get(&key) {
+        if let Some(&known) = self.holds_rc.borrow().get(ty) {
             return known;
         }
         // What can be reached from `ty` is found afresh, so a type that contains itself
@@ -577,21 +646,18 @@ impl<'db> Mono<'db> {
             if !seen.insert(t.clone()) {
                 continue;
             }
-            if self.end_of(&t).is_some() || (!end_only && self.rc_of(&t).is_some()) {
+            // A `dyn` value may hold a type that does.
+            let unknown = matches!(t, Ty::Dyn(..));
+            if unknown || self.end_of(&t).is_some() || self.rc_of(&t).is_some() {
                 found = true;
                 break;
-            }
-            // What an `Rc` shares is not looked into.
-            if self.rc_of(&t).is_some() {
-                continue;
             }
             match &t {
                 Ty::Tuple(ts) | Ty::Errors(ts) => todo.extend(ts.iter().cloned()),
                 Ty::Closure(c) => todo.extend(c.captures.iter().cloned()),
                 Ty::Anon(a) => todo.extend(a.captures().iter().cloned()),
                 Ty::Refined(..) => todo.push(items.base(&t)),
-                Ty::Array(elem, _) => todo.push((**elem).clone()),
-                Ty::Buf(elem) if !matches!(**elem, Ty::Dyn(..)) => todo.push((**elem).clone()),
+                Ty::Array(elem, _) | Ty::Buf(elem) => todo.push((**elem).clone()),
                 // Not a packed struct (an integer) nor one with a `dyn` last field.
                 Ty::Adt(a, ..)
                     if !items.is_packed(&t) && !moddil_layout::unsized_adt(items, &t) =>
@@ -605,7 +671,7 @@ impl<'db> Mono<'db> {
                 _ => {}
             }
         }
-        self.holds_rc.borrow_mut().insert(key, found);
+        self.holds_rc.borrow_mut().insert(ty.clone(), found);
         found
     }
 

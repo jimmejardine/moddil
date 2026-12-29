@@ -177,13 +177,27 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 Val::Unit
             }
             // Rebias glue's, on a part of the value: what the part's type says (`rc.task.2`).
-            MemOp::Rebias => {
-                let (Val::Scalar(p), Some(t)) = (self.operand(&args[0])?, targs.first()) else {
-                    return unsupported(name);
-                };
-                self.rebias(p, t)?;
+            // `__rc_claim`'s, on the value its `Rc` shares. A `dyn` one is not looked into.
+            MemOp::Shared => {
+                if let (Val::Scalar(p), Some(t)) = (self.operand(&args[0])?, targs.first()) {
+                    self.shared(p, t)?;
+                }
                 Val::Unit
             }
+            MemOp::Rebias => match (self.operand(&args[0])?, targs.first()) {
+                (Val::Scalar(p), Some(t)) => {
+                    self.rebias(p, t)?;
+                    Val::Unit
+                }
+                // A `dyn` value's borrow: its address and its vtable.
+                (Val::Mem(w), Some(Ty::Dyn(..))) => {
+                    let data = self.load_word(w, 0);
+                    let vt = self.load_word(w, self.wide_at(wide::META));
+                    self.rebias_dyn(data, vt)?;
+                    Val::Unit
+                }
+                _ => return unsupported(name),
+            },
             MemOp::Replace => {
                 let Val::Scalar(p) = self.operand(&args[0])? else {
                     return unsupported(name);

@@ -174,6 +174,9 @@ impl<'a> Natives<'a> {
             Intrinsic::Mem(MemOp::Rebias) => {
                 unreachable!("`__rebias`, which only rebias glue calls")
             }
+            // `__rc_claim`'s, which compiled code alone runs: the interpreter looks through
+            // a value a task is moved itself.
+            Intrinsic::Mem(MemOp::Shared) => Value::Unit,
             Intrinsic::Mem(MemOp::Replace) => {
                 let p = pointer(&args[0]);
                 let old = stack.load(&p);
@@ -271,19 +274,59 @@ impl<'a> Natives<'a> {
     }
 
     /// The ends of channels `v` owns, each a channel and whether the end is a sender: in its
-    /// fields, its elements and a closure's captures, and not through a borrow, an `Rc` or
-    /// a `dyn` value, as the glue compiled code runs on a value a task is moved finds them
-    /// (`task.sched.1`).
-    pub(crate) fn ends(&self, v: &Value, out: &mut Vec<(usize, bool)>) {
+    /// fields, its elements, a closure's captures and a `dyn` value a `Box` owns, and not
+    /// through a borrow, as the glue compiled code runs on a value a task is moved finds
+    /// them (`task.sched.1`). The value of each `Rc` it owns, which `load` reads, is given to
+    /// `shared`.
+    pub(crate) fn ends(
+        &self,
+        v: &Value,
+        load: &dyn Fn(&Value) -> Value,
+        out: &mut Vec<(usize, bool)>,
+        shared: &mut Vec<Value>,
+    ) {
         match v {
             Value::Tuple(vs) | Value::Array(vs) | Value::Buf(_, vs) | Value::Closure(vs) => {
                 for v in vs {
-                    self.ends(v, out);
+                    self.ends(v, load, out, shared);
+                }
+            }
+            Value::Owned(held) => self.ends(&held.0, load, out, shared),
+            Value::Adt { adt, fields, .. } if self.items.lang(Lang::Rc) == Some(*adt) => {
+                // Its box's last field: the value, unless it is a `dyn` one.
+                if let Some(Value::Adt { fields, .. }) = fields.first().map(load)
+                    && let Some(value) = fields.last()
+                {
+                    shared.push(value.clone());
                 }
             }
             Value::Adt { fields, .. } if !self.end(v, out) => {
                 for v in fields {
-                    self.ends(v, out);
+                    self.ends(v, load, out, shared);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The ends of channels in `v`, the value an `Rc` shares, where nothing changes it while
+    /// it is shared: in its fields, its elements and a closure's captures, and not through a
+    /// borrow, another `Rc`, a `dyn` value or an `UnsafeCell`.
+    pub(crate) fn shared_ends(&self, v: &Value, out: &mut Vec<(usize, bool)>) {
+        match v {
+            Value::Tuple(vs) | Value::Array(vs) | Value::Buf(_, vs) | Value::Closure(vs) => {
+                for v in vs {
+                    self.shared_ends(v, out);
+                }
+            }
+            Value::Adt { adt, fields, .. } => {
+                let cell = self.items.core_item("cell", "UnsafeCell");
+                let opaque = self.items.lang(Lang::Rc) == Some(*adt)
+                    || cell == Some(moddil_sema::Def::Adt(*adt));
+                if !opaque && !self.end(v, out) {
+                    for v in fields {
+                        self.shared_ends(v, out);
+                    }
                 }
             }
             _ => {}

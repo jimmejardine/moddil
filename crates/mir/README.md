@@ -355,8 +355,19 @@ another leaf, for a value a task was moved: on each part that can own an `Rc`
 (`Mono::holds_rc`) it calls the prelude's `__rebias` (`MemOp::Rebias`) with a borrow of the
 part. What that call runs, and what a back end runs on the value itself, is
 `Mono::rebias(ty)`: the prelude's `__rc_claim` for an `Rc`, the type's rebias glue for another
-type that can own one, nothing otherwise. It calls no destructor, frees nothing, and does
-not look into what an `Rc` shares, a `dyn` value or a borrow.
+type that can own one, nothing otherwise. A channel's end is a part like an `Rc`: its leaf is
+the prelude's `__sender_held` or `__receiver_held` (`__sender_lent`, `__receiver_lent` for a
+borrow of one), which tells the scheduler the task holds it (`task.sched.1`). On a `dyn` part
+the call runs the glue of the type it holds, the fifth word of its vtable
+(`vtable::MOVED`), null for a type with nothing to hand over. It calls no destructor, frees
+nothing, and does not look behind a borrow.
+
+**What an `Rc` shares** (`Mono::code(&Code::Shared(ty))`) is the walk a third time, read
+only: `__rc_claim` calls the prelude's `__shared` (`MemOp::Shared`) on its `Rc`'s value, and
+what that runs is `Mono::shared(ty)`: `__sender_shared` or `__receiver_shared` for an end,
+the type's glue for a type that can own one where nothing changes it while it is shared
+(`Mono::shares_end`: not in another `Rc`, a `dyn` value or an `UnsafeCell`), nothing
+otherwise.
 
 **An anonymous impl's method as a vtable calls it** (`Mono::code(&Code::AnonThunk(ty, k))`;
 `expr.anon-impl.2`) is a body too: given `self` by borrow and the method's other arguments,

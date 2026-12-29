@@ -422,7 +422,7 @@ fn drop_glue_is_a_body() {
                 assert!(symbol.starts_with("_M$drop."), "`{symbol}`");
                 mono.code(code).expect("no errors")
             }
-            Code::Rebias(_) | Code::AnonThunk(..) => continue,
+            Code::Rebias(_) | Code::Shared(_) | Code::AnonThunk(..) => continue,
             Code::Item(i) => match i.item {
                 Item::Fn(f)
                     if items.fns[f as usize].name == "drop"
@@ -1372,7 +1372,7 @@ fn the_instances_a_program_reaches_have_an_order_and_names_of_their_own() {
             .iter()
             .filter_map(|(code, symbol)| match code {
                 Code::Drop(ty) => Some((ty.to_string(), symbol.to_string())),
-                Code::Item(_) | Code::Rebias(_) | Code::AnonThunk(..) => None,
+                Code::Item(_) | Code::Rebias(_) | Code::Shared(_) | Code::AnonThunk(..) => None,
             })
             .collect();
         (shown, glue)

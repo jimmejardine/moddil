@@ -23,7 +23,7 @@
 //! Rebias glue ([`rebias_glue`], `rc.task.2`) is the same walk for a value a task was moved,
 //! with another leaf: on each part that can own an `Rc` it calls the prelude's `__rebias`
 //! with a borrow of the part, which is `__rc_claim` for an `Rc` and the part's own rebias
-//! glue otherwise ([`Mono::rebias`]). A channel's end is such a part too: on a `Sender` or a
+//! glue otherwise ([`Mono::rebias`]), and for a `dyn` value the glue in its vtable. A channel's end is such a part too: on a `Sender` or a
 //! `Receiver` it calls what tells the scheduler whose the end is now, which a deadlock's
 //! report follows (`task.sched.1`). It calls no destructor, frees no storage, and does not
 //! look into what an `Rc` shares or a `dyn` value holds.
@@ -63,6 +63,25 @@ pub(crate) fn rebias_glue(mono: &Mono<'_>, ty: &Ty) -> Body {
     g.rebias = mono
         .items()
         .prelude_fn(crate::intrinsic::MemOp::Rebias.name());
+    let me = Place::local(ARG).deref();
+    match mono.rebias(ty) {
+        // An `Rc` or a channel's end itself, which a `dyn` value holds: its vtable's glue is
+        // what is run on it.
+        Some(crate::Rebias::Claim(_)) => g.part(me, ty),
+        _ => g.parts(&me, ty),
+    }
+    g.finish()
+}
+
+/// The glue that looks through a value of concrete type `ty` an `Rc` shares
+/// ([`crate::Code::Shared`]): the walk again, with the prelude's `__shared` on each part that
+/// can own a channel's end where nothing changes it ([`Mono::shares_end`]).
+pub(crate) fn shared_glue(mono: &Mono<'_>, ty: &Ty) -> Body {
+    let mut g = Glue::new(mono, format!("shared of `{ty}`"), ty);
+    g.rebias = mono
+        .items()
+        .prelude_fn(crate::intrinsic::MemOp::Shared.name());
+    g.shared = true;
     g.parts(&Place::local(ARG).deref(), ty);
     g.finish()
 }
@@ -97,6 +116,7 @@ pub(crate) fn anon_thunk(mono: &Mono<'_>, anon: &Ty, k: usize) -> Option<Body> {
         body,
         cur: 0,
         rebias: None,
+        shared: false,
         unwind: 0,
         cleaning: false,
     };
@@ -162,6 +182,8 @@ struct Glue<'a, 'db> {
     cur: usize,
     /// The prelude's `__rebias`, in rebias glue: what is done to a part in place of a drop.
     rebias: Option<u32>,
+    /// Whether it is the glue for a value an `Rc` shares, whose leaf is `__shared`.
+    shared: bool,
     /// Where unwinding out of what is written next goes on: an index into the body's
     /// cleanups, the first of which resumes in the caller.
     unwind: usize,
@@ -182,6 +204,7 @@ impl<'a, 'db> Glue<'a, 'db> {
             body,
             cur: 0,
             rebias: None,
+            shared: false,
             unwind: 0,
             cleaning: false,
         };
@@ -282,6 +305,7 @@ impl<'a, 'db> Glue<'a, 'db> {
     /// Whether a value of `ty` needs dropping; in rebias glue, whether it can own an `Rc`.
     fn needs(&self, ty: &Ty) -> bool {
         match self.rebias {
+            Some(_) if self.shared => self.mono.shares_end(ty),
             Some(_) => self.mono.holds_rc(ty),
             None => self.mono.needs_drop(ty),
         }
@@ -308,9 +332,13 @@ impl<'a, 'db> Glue<'a, 'db> {
     fn part(&mut self, place: Place, ty: &Ty) {
         match self.rebias {
             Some(f) => {
-                let at = self.value(Ty::reference(true, ty.clone()), Rvalue::Ref(true, place));
+                // What an `Rc` shares is only read.
+                let mutable = !self.shared;
+                let borrow = Ty::reference(mutable, ty.clone());
+                let at = self.value(borrow, Rvalue::Ref(mutable, place));
                 let arg = Operand::Copy(Place::local(at));
-                self.call(f, vec![ty.clone()], "__rebias".to_string(), arg);
+                let name = if self.shared { "__shared" } else { "__rebias" };
+                self.call(f, vec![ty.clone()], name.to_string(), arg);
             }
             None => self.goes_on(|target| Terminator::Drop {
                 place,
@@ -503,7 +531,7 @@ impl<'a, 'db> Glue<'a, 'db> {
     }
 
     /// Drops the elements of the `Buf` of `elem` the argument borrows, then gives its storage
-    /// back. Rebias glue stops at the elements, and does not look into a `dyn` value.
+    /// back. Rebias glue stops at the elements; on a `dyn` value it runs its vtable's.
     fn buf(&mut self, elem: &Ty) {
         let Some((as_mut_slice, free)) = self.mono.buf_fns() else {
             return;
@@ -511,7 +539,8 @@ impl<'a, 'db> Glue<'a, 'db> {
         let targs = vec![elem.clone()];
         let me = || Operand::Copy(Place::local(ARG));
         let boxed = matches!(elem, Ty::Dyn(..));
-        if boxed && self.rebias.is_some() {
+        // A `dyn` value an `Rc` shares is not looked into.
+        if boxed && self.shared {
             return;
         }
         // Unwinding out of an element's drop gives the storage back still.

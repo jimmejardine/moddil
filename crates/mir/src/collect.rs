@@ -92,7 +92,7 @@ impl Instances {
     pub fn items(&self) -> impl Iterator<Item = (&Instance, &str)> {
         self.iter().filter_map(|(code, name)| match code {
             Code::Item(i) => Some((i, name)),
-            Code::Drop(_) | Code::Rebias(_) | Code::AnonThunk(..) => None,
+            Code::Drop(_) | Code::Rebias(_) | Code::Shared(_) | Code::AnonThunk(..) => None,
         })
     }
 }
@@ -109,6 +109,7 @@ pub fn symbol(items: &ItemTree, code: &Code) -> String {
         Code::Item(instance) => instance,
         Code::Drop(ty) => return of_type("drop", ty),
         Code::Rebias(ty) => return of_type("rebias", ty),
+        Code::Shared(ty) => return of_type("shared", ty),
         Code::AnonThunk(ty, k) => return of_type(&format!("thunk{k}"), ty),
     };
     let mut out = String::from("_M");
@@ -509,7 +510,7 @@ fn collect_with<'a, 'db>(
                 }
             }
             // Its glue's body, like any other: the destructor it calls, the parts it drops.
-            glue @ (Code::Drop(_) | Code::Rebias(_) | Code::AnonThunk(..)) => {
+            glue @ (Code::Drop(_) | Code::Rebias(_) | Code::Shared(_) | Code::AnonThunk(..)) => {
                 if let Some(body) = mono.code(&glue) {
                     c.body(&body, &[]);
                 }
@@ -648,7 +649,8 @@ impl Collector<'_, '_> {
         match self.mono.rebias(ty) {
             Some(Rebias::Claim(claim)) => self.instance(&claim),
             Some(Rebias::Glue(code)) => self.called(&code),
-            None => {}
+            // In its vtable, reached where the value was made a `dyn` one.
+            Some(Rebias::Dyn) | None => {}
         }
     }
 
@@ -940,6 +942,14 @@ impl Collector<'_, '_> {
                         self.moved(t);
                     }
                 }
+                // `__rc_claim`'s, on the value its `Rc` shares: what tells of its ends.
+                Intrinsic::Mem(MemOp::Shared) => match targs.first().map(|t| self.mono.shared(t)) {
+                    Some(Some(Rebias::Claim(held))) => self.instance(&held),
+                    Some(Some(Rebias::Glue(code))) => {
+                        self.called(&code);
+                    }
+                    _ => {}
+                },
                 _ => {}
             },
             // What a `dyn` value's method runs is in its vtable, reached where a value was
@@ -991,6 +1001,10 @@ impl Collector<'_, '_> {
         }
         // The vtable holds the type's glue, whether or not a value needs any.
         self.held(&Code::Drop(ty.clone()));
+        // And what a task runs on a value of the type it is moved, if anything.
+        if self.mono.holds_rc(ty) {
+            self.held(&Code::Rebias(ty.clone()));
+        }
     }
 
     /// A call the code walked makes of a function only the value says.

@@ -48,6 +48,11 @@ impl Mono<'_> {
             data.point(at(slot), DataRef::Vtable(ty.clone(), sup));
         }
         data.point(at(vtable::DROP), DataRef::Code(Code::Drop(ty.clone())));
+        // What a task runs on a value of the type it is moved in a `dyn` value: null if
+        // there is nothing to.
+        if self.holds_rc(ty) {
+            data.point(at(vtable::MOVED), DataRef::Code(Code::Rebias(ty.clone())));
+        }
         for (k, slot) in slots.into_iter().enumerate() {
             let of = match slot {
                 Slot::None => continue,

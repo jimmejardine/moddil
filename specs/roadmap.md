@@ -97,16 +97,8 @@ the machines the work was done on:
 - what a call costs has not been run on AArch64 Linux (the block's register is `x21`; WSL has
   no emulator or target for it). macOS's CI runs it on AArch64.
 
-The parallel runtime is P38's stages, with P41's benchmarks as each lands (`runtime.md`).
-
-**P38. A deadlock's ring, what is left** (`crates/mir`, `crates/interp`, `crates/sched`; M). A
-deadlock's report follows a channel to the tasks that hold its other end, were lent it or
-have used it. Not known to hold an end: a task moved one in a `dyn` value (a boxed closure's
-captures) or one an `Rc` shares, until it uses it; and a task that sent a sender in a message
-is still taken to hold it. The first needs the walk of a value a task is moved to go through
-a `dyn` value's vtable; the second the same walk run on a message as it is sent.
-
-WASM stays single-threaded; Web Workers come later.
+The parallel runtime is built (`runtime.md`); P41 has its benchmarks. WASM stays
+single-threaded; Web Workers come later.
 
 **P39. Live update, the MVP** (`crates/native`, `crates/moddil`; L)
 - The first step of `build-times.md`'s staging: an indirection table in native debug builds,

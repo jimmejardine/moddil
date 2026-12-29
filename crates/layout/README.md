@@ -29,7 +29,7 @@ agree on, said once. It depends on `moddil-sema` (the types) and on no backend.
   `windows-x86_64+native`, `native`), and `host_only` refuses another machine's target, whose
   runtime library and C compiler are not here.
 - **`vtable`** is a vtable's order: its header's words by name (`TYPE`, `DROP`, `SIZE`,
-  `ALIGN`), then the methods (`method(k)`), then the supertraits' vtables
+  `ALIGN`, `MOVED`), then the methods (`method(k)`), then the supertraits' vtables
   (`supertrait(methods, k)`). **`wide`** is a wide pointer's words: `DATA`, `META` (a length or
   a vtable) and, for a `[dyn Trait]`, `VTABLE`.
 - **`Data<R>`** is a datum a program holds beside its code, as a backend writes it out: its

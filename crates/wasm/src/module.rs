@@ -47,7 +47,7 @@ const HOST: [RtFn; 2] = [RtFn::Observe, RtFn::Log];
 
 /// The runtime's functions for tasks and their isolated scopes: a module that calls them runs
 /// only where the host has JSPI.
-const TASKS: [RtFn; 26] = [
+const TASKS: [RtFn; 25] = [
     RtFn::ScopeOpen,
     RtFn::Spawn,
     RtFn::ScopeRun,
@@ -63,7 +63,6 @@ const TASKS: [RtFn; 26] = [
     RtFn::Elapsed,
     RtFn::CloneSender,
     RtFn::ChanHeld,
-    RtFn::TaskStarting,
     RtFn::DropSender,
     RtFn::DropReceiver,
     RtFn::Send,

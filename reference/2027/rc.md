@@ -60,8 +60,9 @@ with it: that task becomes the task the counts are biased to. One task at a time
 first time the task shares it. Under the parallel runtime, where a task sharing an `Rc` another
 task lends it could not tell it from one it owns, it happens as the task is given the value: as it
 receives it, starts with it as a capture, or joins the task giving it. That is so for each `Rc`
-the value holds, in its fields, its variants' and its arrays', `Vec`s' and `Box`es' elements, but
-not those an `Rc` shares, nor behind a borrow, a raw pointer or a `dyn` value; and not for one
+the value holds, in its fields, its variants' and its arrays', `Vec`s' and `Box`es' elements
+and a `dyn` value it owns (a `Box<dyn Trait>`'s), but not those an `Rc` shares, nor behind a
+borrow or a raw pointer; and not for one
 whose counts another task's owner merged when it was let go of. What the program sees is the
 same; only what counting costs changes.
 

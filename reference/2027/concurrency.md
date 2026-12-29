@@ -41,8 +41,11 @@ traps (a deadlock): the trap's report says what each task waits for, and names t
 for each other in a ring, if some do (each joining the next, waiting for its scope's tasks,
 parked at a sync cell it holds, or waiting on a channel whose other end the next holds or has
 used: the next made the channel or cloned its sender, was moved the end in its captures, a
-message or a joined task's result, borrows it in its captures, or has sent or received on it.
-An end in a `dyn` value, or shared through an `Rc`, is its holder's only once used). So a program's tasks run in the same order every time, under the
+message or a joined task's result, borrows it in its captures, or has sent or received on it;
+a task that moves an end away, in a message too, holds it no more. An end in the value of an
+`Rc` is taken to be held by each task moved a handle to it, which is more tasks than may use
+it: not one inside another `Rc`, a `dyn` value or an `UnsafeCell` there, which is its
+holder's only once used). So a program's tasks run in the same order every time, under the
 deterministic runtime with seed 0 (**task.runtime.1**); tasks running in parallel come with the
 parallel runtime.
 

@@ -246,6 +246,15 @@ fn __receiver_lent<T>(r: & &Receiver<T>) {
     __chan_held((*r).id, false, true)
 }
 
+// And on an end in the value of an `Rc` it is moved, which the tasks that share it may all use.
+fn __sender_shared<T>(s: &Sender<T>) {
+    __chan_held(s.id, true, true)
+}
+
+fn __receiver_shared<T>(r: &Receiver<T>) {
+    __chan_held(r.id, false, true)
+}
+
 impl<T> Sender<T> {
     // Puts `value` in the channel, waiting while it is full.
     #[intrinsic]

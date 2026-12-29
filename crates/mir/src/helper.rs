@@ -39,6 +39,10 @@ pub enum Helper {
     SenderLent,
     /// `__receiver_lent`: the same of a receiver a task is lent.
     ReceiverLent,
+    /// `__sender_shared`: the same of a sender in the value of an `Rc` a task is moved.
+    SenderShared,
+    /// `__receiver_shared`: the same of a receiver in the value of an `Rc` a task is moved.
+    ReceiverShared,
     /// `__decimal_fits`: whether a literal fits a decimal type, for the check of generic
     /// code's literals (`refine.generic.1`).
     DecimalFits,
@@ -51,7 +55,7 @@ pub enum Helper {
 
 impl Helper {
     /// Every one.
-    pub const ALL: [Helper; 17] = [
+    pub const ALL: [Helper; 19] = [
         Helper::HeapAlloc,
         Helper::HeapRealloc,
         Helper::HeapFree,
@@ -66,6 +70,8 @@ impl Helper {
         Helper::ReceiverHeld,
         Helper::SenderLent,
         Helper::ReceiverLent,
+        Helper::SenderShared,
+        Helper::ReceiverShared,
         Helper::DecimalFits,
         Helper::StringFromStr,
         Helper::StringAsStr,
@@ -89,6 +95,8 @@ impl Helper {
             Helper::ReceiverHeld => "__receiver_held",
             Helper::SenderLent => "__sender_lent",
             Helper::ReceiverLent => "__receiver_lent",
+            Helper::SenderShared => "__sender_shared",
+            Helper::ReceiverShared => "__receiver_shared",
             Helper::DecimalFits => "__decimal_fits",
             Helper::StringFromStr => "from_str",
             Helper::StringAsStr => "as_str",

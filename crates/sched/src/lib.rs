@@ -292,8 +292,9 @@ struct TaskState<V, D> {
     waiting: Option<Wait>,
     /// The executor it runs on (`task.executor.1`): 0, the default one, unless placed.
     executor: i64,
-    /// The task that spawned it, if one did.
-    by: Option<usize>,
+    /// The task that had what it was last moved: the one that spawned it, until it receives
+    /// a message (the task that sent it) or joins a task (that one).
+    mover: Option<usize>,
     /// When it began to wait, on the run's clock.
     since: i64,
     /// Its place among the tasks waiting, while it waits: later waits have greater ones.
@@ -346,6 +347,8 @@ pub struct Executor {
 /// receiver is alive, and how many values have been sent and received.
 struct Channel<V> {
     values: VecDeque<V>,
+    /// The task that sent each of `values`, if known.
+    pushed_by: VecDeque<Option<usize>>,
     capacity: usize,
     senders: usize,
     receiver: bool,
@@ -609,12 +612,19 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
             _ => on,
         };
         self.tasks[t].executor = if on < 0 { self.tasks[by].executor } else { on };
-        self.tasks[t].by = Some(by);
+        self.tasks[t].mover = Some(by);
     }
 
-    /// The task that spawned task `t`.
-    pub fn spawner(&self, t: usize) -> Option<usize> {
-        self.tasks[t].by
+    /// The task that had what task `t` was last moved: the one that spawned it (its
+    /// captures), sent the message it last received, or that it last joined. What a channel's
+    /// end found in that value was held by ([`Scheduler::holds`]).
+    pub fn mover(&self, t: usize) -> Option<usize> {
+        self.tasks[t].mover
+    }
+
+    /// Task `t` takes the result of task `from`, which it joined.
+    pub fn joined(&mut self, t: usize, from: usize) {
+        self.tasks[t].mover = Some(from);
     }
 
     /// What executor `e` is, if it is one made (not the default one, 0).
@@ -902,6 +912,7 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     pub fn channel(&mut self, capacity: usize) -> usize {
         self.channels.push(Channel {
             values: VecDeque::new(),
+            pushed_by: VecDeque::new(),
             capacity,
             senders: 1,
             receiver: true,
@@ -918,7 +929,7 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     /// Task `t` holds an end of channel `c`, a sender (`sends`) or its receiver: it made the
     /// channel, cloned the sender, or was moved a value that owns the end (its captures as
     /// it started, a message it received, the result of a task it joined), in which case
-    /// task `from`, if known, holds it no more. What a deadlock's report follows, with
+    /// task `from` ([`Scheduler::mover`]), if known, holds it no more. What a deadlock's report follows, with
     /// [`Scheduler::used`], from a task waiting on the channel to those at its other end. An
     /// end a task borrows, or one in a `dyn` value or shared by an `Rc`, is not known to be
     /// its.
@@ -985,6 +996,7 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     pub fn drop_receiver(&mut self, c: usize) -> Vec<V> {
         let ch = &mut self.channels[c];
         ch.receiver = false;
+        ch.pushed_by.clear();
         let left: Vec<V> = ch.values.drain(..).collect();
         self.wake_on(Key::Channel(c));
         left
@@ -1006,6 +1018,8 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     pub fn push(&mut self, c: usize, v: V) -> (u64, bool) {
         let ch = &mut self.channels[c];
         ch.values.push_back(v);
+        // Its sender said so just before ([`Scheduler::used`]).
+        ch.pushed_by.push_back(ch.sent_by.last().copied());
         ch.sent += 1;
         let r = (ch.sent, ch.capacity == 0);
         self.wake_on(Key::Channel(c));
@@ -1028,6 +1042,12 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     pub fn pop(&mut self, c: usize) -> Option<V> {
         let ch = &mut self.channels[c];
         let v = ch.values.pop_front()?;
+        // What the value owns was its sender's: its receiver said it receives just before.
+        let from = ch.pushed_by.pop_front().flatten();
+        if let Some(by) = ch.received_by {
+            self.tasks[by].mover = from;
+        }
+        let ch = &mut self.channels[c];
         ch.received += 1;
         self.wake_on(Key::Channel(c));
         Some(v)
@@ -1469,7 +1489,7 @@ impl<V, D> TaskState<V, D> {
             unwinding: false,
             waiting: None,
             executor: 0,
-            by: None,
+            mover: None,
             since: 0,
             seq: 0,
             drop,
@@ -1709,6 +1729,19 @@ mod tests {
         // A sender let go by a task not known to hold one changes nothing.
         s.lets_go(c, 0);
         assert_eq!(s.wait_cycle(), Some(vec![a, b]));
+        // One it sends in a message is the receiver's, and its no more.
+        let (mut s, a, b) = two_tasks();
+        let (c, mail) = (s.channel(0), s.channel(1));
+        s.holds(c, a, true, None);
+        s.used(mail, a, true);
+        s.push(mail, vec![7]);
+        s.used(mail, b, false);
+        assert_eq!(s.pop(mail), Some(vec![7]));
+        assert_eq!(s.mover(b), Some(a));
+        s.holds(c, b, true, s.mover(b));
+        s.block(b, Wait::Recv(c));
+        s.block(a, Wait::Join(b));
+        assert_eq!(s.wait_cycle(), None);
     }
 
     #[test]

@@ -1,8 +1,9 @@
 //! A vtable's order: what a `dyn` borrow's second word points to, whichever backend wrote it.
 //!
 //! The vtable of a type for a trait is words: a header of [`HEADER`] (the type's number among
-//! the types `dyn` borrows point to, [`TYPE`]; its drop glue, [`DROP`]; its size, [`SIZE`]; and
-//! its alignment, [`ALIGN`]), then each method's address in the order of [`methods`] (null for
+//! the types `dyn` borrows point to, [`TYPE`]; its drop glue, [`DROP`]; its size, [`SIZE`]; its
+//! alignment, [`ALIGN`]; and what a task runs on a value of it that it is moved, [`MOVED`]),
+//! then each method's address in the order of [`methods`] (null for
 //! one a `dyn` borrow cannot call; [`method`]), then the address of the type's vtable for each
 //! supertrait, in the order of [`supertraits`] ([`supertrait`]).
 
@@ -18,8 +19,11 @@ pub const DROP: usize = 1;
 pub const SIZE: usize = 2;
 /// The header's word for the type's alignment, in bytes.
 pub const ALIGN: usize = 3;
+/// The header's word for the address of the type's rebias glue, which a task runs on a value
+/// it is moved (`rc.task.2`): null for a type that owns no `Rc` and no channel's end.
+pub const MOVED: usize = 4;
 /// How many words a vtable starts with before its methods.
-pub const HEADER: usize = 4;
+pub const HEADER: usize = 5;
 
 /// The word of the `k`th method ([`methods`]).
 #[must_use]

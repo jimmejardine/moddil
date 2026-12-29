@@ -166,6 +166,9 @@ fn __rc_claim<T>(rc: &Rc<T>) {
     let me = __task_id();
     let relaxed = core::atomic::Ordering::Relaxed;
     unsafe("p is a live allocation: rc keeps it") {
+        // An end of a channel in the value is one the task may use, as the others that
+        // share it may.
+        __shared(&(*p).value);
         if me >= 0 && core::atomic::load(&(*p).owner, relaxed) != me {
             let alone = core::atomic::load(&(*p).shared, relaxed) == 0 && core::atomic::load(&(*p).count, relaxed) == 1;
             if alone && core::atomic::load(&(*p).weak, core::atomic::Ordering::Acquire) == 1 {
@@ -174,6 +177,13 @@ fn __rc_claim<T>(rc: &Rc<T>) {
         }
     }
 }
+
+// Tells the scheduler the running task may use each channel's end the value at `x` owns, where
+// nothing changes it while an `Rc` shares it: in its fields and elements, and not through
+// another `Rc`, a `dyn` value or an `UnsafeCell` (`task.sched.1`). The type's glue, which the
+// compiler makes; `__rc_claim` runs it on the value of an `Rc` a task is moved.
+#[intrinsic]
+fn __shared<T>(x: &T);
 
 // Runs `__rc_claim` on each `Rc` the value at `x` owns (in its fields, its variant's, its
 // arrays' and `Buf`s' elements, an error set's member), without looking into what an `Rc`
