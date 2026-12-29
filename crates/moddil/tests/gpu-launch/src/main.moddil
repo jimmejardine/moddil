@@ -1,0 +1,95 @@
+// Run in a browser by `tests/web.rs`: kernels launched into a scope run on the GPU while the
+// scope's body goes on, each launch in buffers of its own (`gpu.launch.1`).
+
+use gpu::{Gpu, GpuRoot, Image, Rgba8, Tile};
+
+struct Ramp {
+    width: int,
+    lift: int,
+}
+
+/// How far right a pixel is, lifted by `lift`, as its brightness.
+#[kernel]
+fn ramp(p: &Ramp, out: &mut Tile) {
+    let x = out.x;
+    out.each(|px, _| {
+        let v = (x + px + p.lift) * 255 / (p.width + p.lift);
+        Rgba8::grey(v.to::<f32>() ?! "a byte" / 255.0)
+    });
+}
+
+struct Over {
+    big: int,
+}
+
+/// `big` (2^62) times 2 or more: past `int`, so it traps.
+#[kernel]
+fn overflows(p: &Over, out: &mut Tile) {
+    let x = out.x;
+    out.each(|px, _| {
+        let v = p.big * (x + px + 2);
+        Rgba8::grey(if v > 0 { 1.0 } else { 0.0 })
+    });
+}
+
+fn same(a: &Image, b: &Image) -> bool {
+    let (x, y) = (a.summary(), b.summary());
+    x.0 == y.0 && x.1 == y.1 && x.2 == y.2
+}
+
+fn main(gpu: GpuRoot) {
+    let (near, far) = (Ramp { width: 24, lift: 0 }, Ramp { width: 16, lift: 40 });
+    let mut a = Image::new(24, 16);
+    let mut b = Image::new(16, 8);
+    let mut c = Image::new(24, 16);
+    let mut steps = 0;
+    with Gpu = &gpu {
+        scope(|s| {
+            // Three launches, started one after another: none waits for the one before.
+            s.launch(ramp, &near, &mut a);
+            s.launch(ramp, &far, &mut b);
+            s.launch(ramp, &far, &mut c);
+            log.info(fmt"launched");
+            // The body goes on while the GPU works: each launch's task waits alone.
+            while steps < 3 {
+                yield_now();
+                steps += 1;
+            }
+            log.info(fmt"the body took {steps} steps");
+        });
+    }
+    // Each image is its own launch's, as the simulator draws it.
+    let mut a_cpu = Image::new(24, 16);
+    let mut b_cpu = Image::new(16, 8);
+    let mut c_cpu = Image::new(24, 16);
+    with Gpu = gpu::simulator() {
+        scope(|s| {
+            s.launch(ramp, &near, &mut a_cpu);
+            s.launch(ramp, &far, &mut b_cpu);
+            s.launch(ramp, &far, &mut c_cpu);
+        });
+    }
+    let word = if same(&a, &a_cpu) && same(&b, &b_cpu) && same(&c, &c_cpu) && !same(&a, &c) { "agree" } else { "differ" };
+    let (ra, _, _) = a.summary();
+    let (rb, _, _) = b.summary();
+    let (rc, _, _) = c.summary();
+    log.info(fmt"launches {word}: {ra} {rb} {rc}");
+    // A launch whose kernel traps on the GPU traps its task: an isolated scope fails with it,
+    // at the product in the kernel's source, and its other launch ends or is cancelled.
+    let mut d = Image::new(8, 8);
+    let mut e = Image::new(16, 8);
+    let over = Over { big: 4611686018427387904 };
+    with Gpu = &gpu {
+        try {
+            scope(|s| {
+                s.launch(ramp, &far, &mut e);
+                yield_now();
+                s.launch(overflows, &over, &mut d);
+            }, isolate: true)?;
+            log.info(fmt"not reached");
+        } catch {
+            t => log.info(fmt"trapped: {t.class} at {t.at}"),
+        }
+    }
+    log.info(fmt"done");
+}

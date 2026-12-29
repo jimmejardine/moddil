@@ -186,34 +186,46 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let w = self.wide(p, n);
                 self.write(d, Val::Mem(w))
             }
-            GpuOp::Dispatch => {
+            GpuOp::Start => {
                 let (sp, sn) = self.text(&args[0])?;
                 let (pp, pn) = self.text(&args[1])?;
                 let width = self.value(&args[2])?;
                 let height = self.value(&args[3])?;
                 let tile_width = self.value(&args[4])?;
                 let tile_height = self.value(&args[5])?;
-                let (op, on) = self.text(&args[6])?;
-                let mode = self.value(&args[7])?;
+                let mode = self.value(&args[6])?;
                 let r = self
                     .rt_call(
-                        RtFn::GpuDispatch,
-                        &[
-                            sp,
-                            sn,
-                            pp,
-                            pn,
-                            width,
-                            height,
-                            tile_width,
-                            tile_height,
-                            op,
-                            on,
-                            mode,
-                        ],
+                        RtFn::GpuStart,
+                        &[sp, sn, pp, pn, width, height, tile_width, tile_height, mode],
                     )
-                    .expect("a code");
+                    .expect("a launch");
                 self.write(d, Val::Scalar(r))
+            }
+            // The channel the scheduler brings the launch's completion on: its id is the
+            // `Receiver`'s, as for a channel the OS feeds.
+            GpuOp::Completion => {
+                let launch = self.value(&args[0])?;
+                let kind = self.b.ins().iconst(types::I64, 4);
+                let c = self
+                    .rt_call(RtFn::OsChannel, &[kind, launch])
+                    .expect("a channel");
+                let a = self.addr_of(d)?;
+                self.b.ins().store(ir::MemFlagsData::trusted(), c, a, 0);
+                Ok(())
+            }
+            GpuOp::Collect => {
+                let launch = self.value(&args[0])?;
+                let (op, on) = self.text(&args[1])?;
+                let r = self
+                    .rt_call(RtFn::GpuCollect, &[launch, op, on])
+                    .expect("a count");
+                self.write(d, Val::Scalar(r))
+            }
+            GpuOp::Release => {
+                let launch = self.value(&args[0])?;
+                self.rt_call(RtFn::GpuRelease, &[launch]);
+                Ok(())
             }
             // A kernel's trap, reported by the GPU as its site (`gpu.trap.1`): trapped here, at
             // the check's own source.
@@ -244,7 +256,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                         Src::File(f) => (*f, *range),
                         _ => here,
                     };
-                    self.trap_in(*class, file, range)?;
+                    self.trap_there(*class, file, range)?;
                     self.b.switch_to_block(next);
                 }
                 self.trap(TrapClass::Unreachable, here.1)?;

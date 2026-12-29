@@ -105,7 +105,10 @@ ops! {
     GpuOp {
         Source = "source",
         Bytes = "bytes",
-        Dispatch = "dispatch",
+        Start = "start",
+        Completion = "completion",
+        Collect = "collect",
+        Release = "release",
         Trap = "trap",
         Show = "show",
         Frame = "frame",

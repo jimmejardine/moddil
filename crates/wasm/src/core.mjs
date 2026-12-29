@@ -1097,6 +1097,10 @@ function fsImports(ctx, opfs) {
 // it, so a frame costs no copy back to the CPU; it is read back only when the program asks.
 // Pipelines, buffers and bind groups are made once and kept (buffers grow as images do). A
 // corner of the page shows the frame rate, the image's size and the GPU's time per frame.
+//
+// A kernel launch does not wait for the GPU (`gpu.launch.1`): it is started, with a set of
+// buffers of its own (kept, and used again by a later launch once it is given up), and its
+// completion is an event of the OS's, which the scheduler's poll brings to the task waiting.
 
 const KEYS = { KeyW: 1, KeyA: 2, KeyS: 4, KeyD: 8, KeyQ: 16, KeyE: 32 };
 // The pass that shows the pixel buffer: a triangle covering the canvas, each fragment the
@@ -1129,8 +1133,16 @@ function newScreen() {
     overlay: null,
     pipelines: new Map(),
     blit: null,
+    // The buffers of an image the CPU drew, and their bind groups (a set, as a launch's).
     buffers: {},
     groups: new Map(),
+    // The launches in flight or not yet given up, by number, and the sets of buffers free.
+    launches: new Map(),
+    nextLaunch: 1,
+    free: [],
+    // How many launches are in flight, and the most there have been at once.
+    flying: 0,
+    most: 0,
     keys: 0,
     dx: 0,
     dy: 0,
@@ -1218,34 +1230,35 @@ async function deviceOf(screen) {
   return screen.device;
 }
 
-// Buffer `name`, at least `bytes` long, with `usage`: kept, and made again (bigger) only when
-// it is too small; a new one forgets the bind groups that named the old.
-function bufferOf(screen, d, name, bytes, usage) {
+// Buffer `name` of `set` (buffers and the bind groups naming them: the screen's, or a
+// launch's), at least `bytes` long, with `usage`: kept, and made again (bigger) only when it is
+// too small; a new one forgets the bind groups that named the old.
+function bufferOf(set, d, name, bytes, usage) {
   const size = Math.max(16, Math.ceil(bytes / 16) * 16);
-  const b = screen.buffers[name];
+  const b = set.buffers[name];
   if (b && b.size >= size) return b;
   b?.destroy();
-  screen.groups.clear();
+  set.groups.clear();
   const made = d.createBuffer({ size, usage });
-  screen.buffers[name] = made;
+  set.buffers[name] = made;
   return made;
 }
 
-// The bind group of `layout`'s `buffers`, kept by `key` until a buffer is made again.
-function groupOf(screen, d, key, layout, buffers) {
-  let g = screen.groups.get(key);
+// The bind group of `layout`'s `buffers`, kept in `set` by `key` until a buffer is made again.
+function groupOf(set, d, key, layout, buffers) {
+  let g = set.groups.get(key);
   if (!g) {
     g = d.createBindGroup({
       layout,
       entries: buffers.map((b, i) => ({ binding: i, resource: { buffer: b } })),
     });
-    screen.groups.set(key, g);
+    set.groups.set(key, g);
   }
   return g;
 }
 
-// Encodes showing the pixel buffer (`width` x `height`) on the canvas.
-function encodeShow(screen, d, enc, width, height) {
+// Encodes showing `set`'s pixel buffer (`width` x `height`) on the canvas.
+function encodeShow(screen, d, enc, width, height, set) {
   const c = canvasOf(screen);
   if (!screen.context) {
     screen.context = c.getContext('webgpu');
@@ -1272,16 +1285,16 @@ function encodeShow(screen, d, enc, width, height) {
     ],
   });
   pass.setPipeline(screen.blit);
-  const { pixels, size } = screen.buffers;
-  pass.setBindGroup(0, groupOf(screen, d, 'blit', screen.blit.getBindGroupLayout(0), [pixels, size]));
+  const { pixels, size } = set.buffers;
+  pass.setBindGroup(0, groupOf(set, d, 'blit', screen.blit.getBindGroupLayout(0), [pixels, size]));
   pass.draw(3);
   pass.end();
 }
 
-// The pixel and size buffers for a `width` x `height` image.
-function imageBuffers(screen, d, width, height) {
-  const pixels = bufferOf(screen, d, 'pixels', width * height * 4, STORAGE() | GPUBufferUsage.COPY_SRC);
-  const size = bufferOf(screen, d, 'size', 16, STORAGE());
+// `set`'s pixel and size buffers for a `width` x `height` image.
+function imageBuffers(set, d, width, height) {
+  const pixels = bufferOf(set, d, 'pixels', width * height * 4, STORAGE() | GPUBufferUsage.COPY_SRC);
+  const size = bufferOf(set, d, 'size', 16, STORAGE());
   d.queue.writeBuffer(size, 0, new Uint32Array([width, height, 0, 0]));
   return { pixels, size };
 }
@@ -1332,66 +1345,108 @@ async function nextFrame(screen) {
 function gpuImports(ctx) {
   const { memory, bytes, text } = ctx;
   const screen = newScreen();
-  // Runs the kernel `source` over a `width` x `height` image: a workgroup of `tw` x `th`
-  // invocations per tile of that size, the kernel's. `mode` 1 shows the image, 2 reads its
-  // pixels back into `out`. 0 if it could not run, 1 if it ran, and `k + 2` if it trapped at its
-  // check `k` (`gpu.trap.1`): read back with the pixels, or (showing only) at the frames whose
-  // GPU time is measured.
-  const dispatch = async (sp, sn, pp, pn, width, height, tw, th, op, on, mode) => {
-    const d = screen.page ? await deviceOf(screen) : null;
-    if (!d || width <= 0 || height <= 0) return 0;
+  // Runs the kernel `source` over a `width` x `height` image, in `launch`'s own buffers: a
+  // workgroup of `tw` x `th` invocations per tile of that size, the kernel's. `mode` 1 shows
+  // the image, 2 reads its pixels back, which the launch keeps for `collect`. 0 if it could
+  // not run, 1 if it ran, and `k + 2` if it trapped at its check `k` (`gpu.trap.1`): read back
+  // with the pixels, or (showing only) at the frames whose GPU time is measured.
+  const run = async (launch, source, params, width, height, tw, th, mode) => {
+    const d = await deviceOf(screen);
+    if (!d) return 0;
     try {
-      const source = text(sp >>> 0, sn >>> 0);
+      const set = screen.free.pop() ?? { buffers: {}, groups: new Map() };
+      launch.set = set;
       const pipeline = pipelineOf(screen, d, source);
-      const n = pn >>> 0;
-      const params = bufferOf(screen, d, 'params', n, STORAGE());
-      const padded = new Uint8Array(Math.ceil(n / 4) * 4);
-      padded.set(bytes(pp >>> 0, n));
-      d.queue.writeBuffer(params, 0, padded);
-      const { pixels, size } = imageBuffers(screen, d, width, height);
+      d.queue.writeBuffer(bufferOf(set, d, 'params', params.length, STORAGE()), 0, params);
+      const { pixels, size } = imageBuffers(set, d, width, height);
       // The trap word, cleared: the site of a check that failed, plus one.
-      const trap = bufferOf(screen, d, 'trap', 16, STORAGE() | GPUBufferUsage.COPY_SRC);
+      const trap = bufferOf(set, d, 'trap', 16, STORAGE() | GPUBufferUsage.COPY_SRC);
       d.queue.writeBuffer(trap, 0, new Uint32Array(4));
       const enc = d.createCommandEncoder();
       const pass = enc.beginComputePass();
       pass.setPipeline(pipeline);
       const layout = pipeline.getBindGroupLayout(0);
-      pass.setBindGroup(0, groupOf(screen, d, source, layout, [params, pixels, size, trap]));
+      pass.setBindGroup(0, groupOf(set, d, source, layout, [set.buffers.params, pixels, size, trap]));
       pass.dispatchWorkgroups(Math.ceil(width / tw), Math.ceil(height / th));
       pass.end();
-      if (mode & 1) encodeShow(screen, d, enc, width, height);
-      const words = Math.min(on >>> 0, width * height);
+      if (mode & 1) encodeShow(screen, d, enc, width, height, set);
+      const words = width * height;
       let read = null;
       if (mode & 2) {
-        read = bufferOf(screen, d, 'read', words * 4, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+        read = bufferOf(set, d, 'read', words * 4, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
         enc.copyBufferToBuffer(pixels, 0, read, 0, words * 4);
       }
       const timed = screen.dispatches++ % 30 === 0;
       let trapped = null;
       if (read || timed) {
-        trapped = bufferOf(screen, d, 'trapped', 16, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+        trapped = bufferOf(set, d, 'trapped', 16, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
         enc.copyBufferToBuffer(trap, 0, trapped, 0, 16);
       }
       const t0 = performance.now();
       d.queue.submit([enc.finish()]);
       screen.size = `${width}x${height}`;
-      // The GPU's time, now and then: how long until the queue is done (this frame waits).
+      // The GPU's time, now and then: how long until the queue is done.
       if (timed) {
         await d.queue.onSubmittedWorkDone();
         screen.gpuMs = performance.now() - t0;
       }
       const site = trapped ? (await readWords(trapped, 16))[0] : 0;
-      if (read) {
-        const got = await readWords(read, words * 4);
-        new Uint32Array(memory.buffer, op >>> 0, words).set(got);
-      }
+      if (read) launch.pixels = await readWords(read, words * 4);
       // For a test (and anyone curious): the GPU drew a frame.
       document.body.dataset.gpu = 'used';
       return site === 0 ? 1 : site + 1;
     } catch (e) {
       console.error('the GPU could not run the kernel:', e);
+      // Its buffers may be left as the failure had them: not for another launch.
+      launch.set = null;
       return 0;
     }
+  };
+  // A launch given up and done: its buffers are free for another.
+  const retire = (id, launch) => {
+    screen.launches.delete(id);
+    if (launch.set) screen.free.push(launch.set);
+    launch.set = null;
+    launch.pixels = null;
+  };
+  // Starts the kernel `source` (`gpu.launch.1`) and does not wait for it: the launch's number,
+  // whose completion (`run`'s code) is an event of the OS's, or 0 where there is no page.
+  const start = (sp, sn, pp, pn, width, height, tw, th, mode) => {
+    if (!screen.page || width <= 0 || height <= 0) return 0;
+    const id = screen.nextLaunch++;
+    const source = text(sp >>> 0, sn >>> 0);
+    // The parameters as they are now, whatever the program does to them meanwhile.
+    const n = pn >>> 0;
+    const params = new Uint8Array(Math.ceil(n / 4) * 4);
+    params.set(bytes(pp >>> 0, n));
+    const launch = { set: null, pixels: null, done: false, released: false };
+    screen.launches.set(id, launch);
+    screen.flying += 1;
+    screen.most = Math.max(screen.most, screen.flying);
+    run(launch, source, params, width, height, tw, th, mode).then((code) => {
+      launch.done = true;
+      screen.flying -= 1;
+      // For a test (and anyone curious): how many launches were in flight at once, at most.
+      document.body.dataset.gpuInFlight = String(screen.most);
+      if (launch.released) retire(id, launch);
+      osEvent(ctx.os, 5, id, code);
+    });
+    return id;
+  };
+  // Copies the pixels launch `id` read back into the `n` words at `out`: how many.
+  const collect = (id, out, n) => {
+    const got = screen.launches.get(id)?.pixels;
+    if (!got) return 0;
+    const words = Math.min(n >>> 0, got.length);
+    new Uint32Array(memory.buffer, out >>> 0, words).set(got.subarray(0, words));
+    return words;
+  };
+  // Launch `id` is given up: its buffers are free once the GPU is done with them.
+  const release = (id) => {
+    const launch = screen.launches.get(id);
+    if (!launch) return;
+    launch.released = true;
+    if (launch.done) retire(id, launch);
   };
   // Shows `n` pixels at `p`, a `width` x `height` image the CPU drew: through WebGPU's pass
   // where the GPU is in use, else on a 2D canvas.
@@ -1404,7 +1459,7 @@ function gpuImports(ctx) {
       const b = imageBuffers(screen, d, width, height);
       d.queue.writeBuffer(b.pixels, 0, pixels);
       const enc = d.createCommandEncoder();
-      encodeShow(screen, d, enc, width, height);
+      encodeShow(screen, d, enc, width, height, screen);
       d.queue.submit([enc.finish()]);
       return;
     }
@@ -1419,7 +1474,9 @@ function gpuImports(ctx) {
   const writeFrame = (out, words) => new BigInt64Array(memory.buffer, out >>> 0, 8).set(words.map(BigInt));
   const frame = async (out) => writeFrame(out, screen.page ? await nextFrame(screen) : stopped);
   return {
-    moddil_host_gpu_dispatch: suspending(dispatch),
+    moddil_host_gpu_start: start,
+    moddil_host_gpu_collect: collect,
+    moddil_host_gpu_release: release,
     moddil_host_gpu_show: show,
     moddil_host_gpu_frame: suspending(frame),
   };

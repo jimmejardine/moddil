@@ -53,6 +53,8 @@ pub enum Event {
     Signal(i64),
     /// Connection `.0`, which held more to write than a program should add to, has room again.
     Room(usize),
+    /// Kernel launch `.0` is done on the GPU, with code `.1` (`gpu.launch.1`).
+    Launched(usize, i64),
 }
 
 /// The OS of a run of `main`, whose events feed channels, and its clock.
@@ -272,6 +274,8 @@ pub enum OsSource {
     Signals,
     /// A connection's room to write, again, after it held too much: one value, then no sender.
     Room,
+    /// A kernel launch's completion (`gpu.launch.1`): its code, then no sender.
+    Launch,
 }
 
 struct TaskState<V, D> {
@@ -380,6 +384,8 @@ pub struct Scheduler<V, T, D, H> {
     arrivals: HashMap<usize, usize>,
     /// The channels of the tasks waiting for each connection to have room to write.
     rooms: HashMap<usize, Vec<usize>>,
+    /// The channel of each kernel launch in flight on the GPU, which its completion goes to.
+    launches: HashMap<usize, usize>,
     signals: Option<usize>,
     /// The seed's generator, which picks the next ready task (`task.runtime.1`); with seed 0,
     /// none, and the first ready runs.
@@ -430,6 +436,7 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
             incoming: HashMap::new(),
             arrivals: HashMap::new(),
             rooms: HashMap::new(),
+            launches: HashMap::new(),
             signals: None,
             seed: 0,
             executors: Vec::new(),
@@ -458,8 +465,8 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     }
 
     /// A channel the OS feeds: its events for `id` (a listener's connections, a connection's
-    /// arrivals) or the signals. Outside a run of `main` nothing feeds it, so it has no sender,
-    /// but for the signals, which never come.
+    /// arrivals, a kernel launch's completion) or the signals. Outside a run of `main` nothing
+    /// feeds it, so it has no sender, but for the signals, which never come.
     pub fn os_channel(&mut self, kind: OsSource, id: usize) -> usize {
         let c = self.channel(1024);
         match (kind, self.os.as_mut()) {
@@ -482,8 +489,12 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
                 waiting.retain(|&c| channels[c].receiver);
                 waiting.push(c);
             }
+            // Launch 0 is no launch (`gpu.launch.1`): nothing completes it.
+            (OsSource::Launch, Some(_)) if id != 0 => {
+                self.launches.insert(id, c);
+            }
             (OsSource::Signals, None) => {}
-            (_, None) => self.channels[c].senders = 0,
+            (_, _) => self.channels[c].senders = 0,
         }
         c
     }
@@ -527,6 +538,15 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
                     for c in self.rooms.remove(&conn).unwrap_or_default() {
                         if self.channels[c].receiver {
                             self.push(c, V::int(0));
+                        }
+                        self.drop_sender(c);
+                    }
+                }
+                // Told once; a launch whose task is gone (cancelled) is only forgotten.
+                Event::Launched(launch, code) => {
+                    if let Some(c) = self.launches.remove(&launch) {
+                        if self.channels[c].receiver {
+                            self.push(c, V::int(code));
                         }
                         self.drop_sender(c);
                     }
@@ -1189,8 +1209,9 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
                     continue;
                 }
                 let until = self.earliest();
+                let launched = !self.launches.is_empty();
                 let os = self.os.as_mut().expect("the OS");
-                if until.is_none() && !os.waiting() {
+                if until.is_none() && !launched && !os.waiting() {
                     break;
                 }
                 let wait = until.map(|at| Duration::from_nanos((at - now).max(0) as u64));
@@ -1237,7 +1258,10 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     /// Whether, with no task ready, the reactor may still make one so: the OS has something
     /// watched, or a timer is set.
     pub fn awaits_reactor(&self) -> bool {
-        self.reactor && (!self.timers.is_empty() || self.os.as_ref().is_some_and(|o| o.waiting()))
+        self.reactor
+            && (!self.timers.is_empty()
+                || !self.launches.is_empty()
+                || self.os.as_ref().is_some_and(|o| o.waiting()))
     }
 
     /// Whether a task is ready to run.
@@ -1413,6 +1437,41 @@ mod tests {
         assert!(!s.can_recv(other));
         assert_eq!(s.channels[other].senders, 1);
         assert!(!s.rooms.contains_key(&7));
+    }
+
+    #[test]
+    fn a_launch_s_completion_goes_to_its_channel_once() {
+        let mut s = Scheduler::<Vec<u8>, (), (), Brings>::new();
+        s.set_os(Brings(Vec::new()));
+        let (a, b) = (
+            s.os_channel(OsSource::Launch, 1),
+            s.os_channel(OsSource::Launch, 2),
+        );
+        // A launch whose task is gone: its completion is forgotten.
+        let gone = s.os_channel(OsSource::Launch, 3);
+        s.drop_receiver(gone);
+        assert!(!s.can_recv(a) && !s.can_recv(b));
+        // In any order, each to its own launch, with its code.
+        s.bring(vec![
+            Event::Launched(2, 1),
+            Event::Launched(3, 1),
+            Event::Launched(1, 9),
+        ]);
+        assert_eq!(s.pop(a), Some(9i64.to_le_bytes().to_vec()));
+        assert_eq!(s.pop(b), Some(1i64.to_le_bytes().to_vec()));
+        for c in [a, b] {
+            assert!(s.pop(c).is_none());
+            assert_eq!(s.channels[c].senders, 0);
+        }
+        assert!(s.launches.is_empty());
+        // Outside a run of `main` there is no GPU: the channel has no sender.
+        let mut t = Scheduler::<Vec<u8>, (), (), Brings>::new();
+        let c = t.os_channel(OsSource::Launch, 1);
+        assert_eq!(t.channels[c].senders, 0);
+        // Nor is launch 0 one, in a run of `main`.
+        let c = s.os_channel(OsSource::Launch, 0);
+        assert_eq!(s.channels[c].senders, 0);
+        assert!(s.launches.is_empty());
     }
 
     /// The run's own task waiting for a scope of two tasks, which have run.

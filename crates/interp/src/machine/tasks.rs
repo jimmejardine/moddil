@@ -645,9 +645,15 @@ impl Machine<'_> {
                 }
                 self.stack.static_ref(EMPTY).expect("just set")
             }
-            GpuOp::Dispatch => Value::Int(0),
+            // No launch starts, so none completes, is collected or is given up; the channel of
+            // one that did not start has no sender.
+            GpuOp::Start | GpuOp::Collect => Value::Int(0),
+            GpuOp::Completion => {
+                let c = self.sched.os_channel(crate::sched::OsSource::Launch, 0);
+                self.natives.handle(Lang::Receiver, c)
+            }
             GpuOp::Trap => unreachable!("no kernel ran, so none trapped"),
-            GpuOp::Show => Value::Unit,
+            GpuOp::Release | GpuOp::Show => Value::Unit,
             GpuOp::Frame => {
                 if let Value::Ref(p, _) = &values[0] {
                     let words = (0..8).map(|i| Value::Int(i64::from(i == 7))).collect();

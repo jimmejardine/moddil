@@ -1,10 +1,11 @@
 # GPU kernels
 
-Kernels, and the `core` mod's `gpu` module ([source](core/gpu.moddil)): what runs a kernel on a GPU.
-The standard `gpu` mod builds images, tiles (with `Tile::each`, a pixel per GPU thread), the `Gpu`
-effect, `launch` and `present` over it, and runs a kernel on the CPU simulator where there is no
-GPU ([`specs/accelerators.md`](../../specs/accelerators.md)). Added in M2 slice M2e; showing
-without read-back, `show` and a thread per pixel in M2g.
+Kernels, and the `core` mod's `gpu` module ([source](core/gpu.moddil)): what runs a kernel on a GPU,
+images, tiles (with `Tile::each`, a pixel per GPU thread), the `Gpu` effect, and `launch` and
+`present` over it, which run a kernel on the CPU where there is no GPU
+([`specs/accelerators.md`](../../specs/accelerators.md)). The standard `gpu` mod names them, and
+has the machine's GPU (`GpuRoot`). Added in M2 slice M2e; showing without read-back, `show` and a
+thread per pixel in M2g; launches that do not wait, and `s.launch`, in P21.
 
 **gpu.kernel.1** A function marked `#[kernel]` is a GPU kernel: one instance draws one tile of an
 image. It is a free function taking its parameters as a shared borrow, `&P`, then its tile, `&mut
@@ -31,17 +32,49 @@ error (E0221) at the kernel or at the statement it is in, reported when the prog
 
 **gpu.1** `core::gpu` runs kernels. `source(&k)` is the WGSL of kernel `k` (named as a value), made
 when the program is compiled; `bytes(&v)` is a value's bytes, in Moddil's own layout, which the
-WGSL reads its parameters in; `dispatch(source, params, width, height, out, mode)` runs a kernel
-over a `width` by `height` image, a workgroup per tile of `tile_width` x `tile_height`, the
-kernel's (it suspends until it has), and gives
-0 if it could not, 1 if it ran, and `k + 2` if one of the kernel's checks, its site `k`, failed
-(**gpu.trap.1**); `trap(&k, site)` traps as that check does. `mode` is the sum of what to do with the image: 1 shows it in the page
-(on the GPU, with no copy back), 2 reads its pixels (RGBA8, red lowest, row by row) back into
-`out`. `show(pixels, width, height)` shows an image the CPU drew. `frame(out)` waits for the next
+WGSL reads its parameters in. `start(source, params, width, height, tile_width, tile_height,
+mode)` starts a kernel over a `width` by `height` image, a workgroup per tile of `tile_width` x
+`tile_height`, the kernel's, and does not wait for it: it gives the launch's number, or 0 if none
+started. `mode` is the sum of what to do with the image: 1 shows it in the page (on the GPU, with
+no copy back), 2 reads its pixels (RGBA8, red lowest, row by row) back. `completion(launch)` is a
+channel that gives one value once the GPU has run the launch, then has no sender (for launch 0,
+none from the start): 0 if it could not, 1 if it ran, and `k + 2` if one of the kernel's checks,
+its site `k`, failed (**gpu.trap.1**). `collect(launch, out)` copies the pixels a launch read
+back into `out`, and `release(launch)` gives the launch up. `dispatch(source, params, width,
+height, tile_width, tile_height, out, mode)` is the four together: it starts a launch, waits for
+its completion, collects into `out`, releases, and gives the completion's value (0 if none
+started). `trap(&k, site)` traps as that check does. `show(pixels, width, height)` shows an image
+the CPU drew. `frame(out)` waits for the next
 animation frame and writes its 8 words: the microseconds since the last one, the window's width
 and height, the keys held, the mouse's and the wheel's movement since, and 1 if the program is to
-stop. A run of `main` in a browser has the GPU (WebGPU) and the window; elsewhere a dispatch gives
-0, `show` does nothing, and a frame asks to stop.
+stop. A run of `main` in a browser has the GPU (WebGPU) and the window; elsewhere no launch
+starts (a dispatch gives 0), `show` does nothing, and a frame asks to stop.
+
+**gpu.launch.1** A launch does not stop the program: `start` copies the parameters and returns,
+each launch has buffers of its own on the GPU, so any number are in flight at once, and a
+launch's completion is brought by the scheduler as what the OS brings is ([OS](os.md), **os.1**),
+to the one task waiting for it. So `dispatch` suspends only the task that called it, and the
+other tasks run meanwhile. A task cancelled while it waits unwinds, and its launch is released:
+the GPU still runs it, and its completion goes nowhere. `core::gpu` builds launches of this:
+`Image::new(width, height)` is a black image of RGBA8 pixels (`pixel(x, y)`, `width()`,
+`height()`, `words()`, `summary()`); `Gpu` is the effect that runs kernels (`run`, `show`), which
+`Simulator` handles by running none; and `launch(k, &params, &mut image)` runs kernel `k` over
+`image`, an instance per tile, each given `params` and its tile: on the GPU of the `Gpu`
+installed, or, where that runs none, on the CPU, tile by tile, giving the same image on every
+machine. It needs `Gpu` and `suspend`, and returns once the image is drawn. `present(k, &params,
+&mut image)` shows what the kernel draws instead: on the GPU with no copy back (`image` is left
+as it was), else drawn on the CPU into `image` and shown.
+
+**gpu.launch.2** `s.launch(k, &params, &mut image)`, the prelude's `Scope::launch`, starts a task
+of scope `s` ([Concurrency](concurrency.md), **task.spawn.1**) that runs `launch(k, &params, &mut
+image)`, and does not wait for it: it gives nothing, and needs `Gpu` and `spawn`. The launch is a
+task as any other of the scope: it is queued, runs when the running task suspends, and the scope
+ends once it has, so the end of the scope is where the image is drawn. A trap in it is a trap in
+that task (**task.isolate.1**). The scope keeps `params` and `image` until it ends, as it keeps
+what a spawned closure borrows (**task.borrow.1**): the code around the launch cannot use the
+image, or change the parameters, before then (E0305, E0306), and neither is a local of the
+scope's body (E0308). The task uses the `Gpu` the call was given, so the scope is opened inside
+the `with` that installs it (E0308).
 
 **gpu.int.1** On the GPU a kernel's values are as on the CPU: `int` is 64 bits, though WGSL has
 none, held as two words (`core::gpu::WideInt`) and each operation on it done by `core::gpu`'s
@@ -51,17 +84,19 @@ checked as on the CPU.
 
 **gpu.trap.1** A kernel's checks (an overflow, a division by zero, an index out of bounds, a failed
 `?!`, `unreachable`) are made on the GPU as on the CPU. One that fails stops its instance, and
-`gpu::launch` (or `present`) traps there, on the CPU, as the check does: of its kind, at its place
-in the kernel's source. If several instances trap, it is one of them. The image is then as the
+`launch` (or `present`) traps there, on the CPU, in the task that launched, as the check does: of
+its kind, at its place in the kernel's source. If several instances trap, it is one of them. The image is then as the
 instances that ran drew it.
 
 **gpu.cap.1** A mod names a function of `core::gpu` only if its manifest lists the `os` capability
-(E0220), as for `core::os` (**os.cap.1**); its types (`Tile`, `Pixel`, `Rgba8`) are named by any
-mod.
+(E0220), as for `core::os` (**os.cap.1**); its types and traits (`Tile`, `Pixel`, `Rgba8`, `Image`,
+`Gpu`, `Simulator`) are named by any mod, their methods called, and `s.launch` is the prelude's:
+none of them reaches a GPU but through a `Gpu` handler, which only a mod with the capability
+makes of the machine's.
 
-**gpu.test.1** Under `moddil test` there is no GPU and no window: `dispatch` gives false, `show`
-does nothing and `frame` asks to stop, so a test runs kernels on the CPU simulator and its images
-are the same on every machine.
+**gpu.test.1** Under `moddil test` there is no GPU and no window: no launch starts (`start` and
+`dispatch` give 0), `show` does nothing and `frame` asks to stop, so a test runs kernels on the
+CPU and its images are the same on every machine.
 
 ## Diagnostics
 

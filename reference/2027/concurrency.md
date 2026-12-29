@@ -25,7 +25,8 @@ the scope to end, then the call gives `body`'s value, or fails with the scope's 
 and gives a `Task` for it. A call that passes a closure that can fail is marked, as any such call
 is (E0501, [Closures](expressions/closures.md)): so the scope's errors are those of its body and
 of every task spawned into it. `spawn` itself does not fail: a task's error goes where
-**task.error.1** says.
+**task.error.1** says. `s.launch(k, &params, &mut image)` starts a task that runs a GPU kernel
+([GPU kernels](gpu.md), **gpu.launch.2**).
 
 **task.join.1** `t.join()` waits for task `t` to end and gives its result, or fails with its error.
 It takes `t`, so a task is joined at most once. `join` needs `suspend`.

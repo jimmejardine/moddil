@@ -65,6 +65,9 @@ which translates each function to core WebAssembly with our own emitter, on `was
     system, the GPU and the window, Web Crypto), each giving its part of the import object;
     what they share (the memory, the OS's and the tasks' state, the modules' exports) is one
     context object;
+  - a kernel launch (`gpu.launch.1`) is started and not waited for: it has a set of buffers of
+    its own, kept for a later launch once it is given up, and its completion is one more of the
+    OS's events, which the scheduler's poll brings to the task waiting;
   - the test host and the generated glue both use it.
 - **Built for the web** ([`package.rs`](src/package.rs)): `moddil build --wasm` writes
   `name.mjs`, `name.wasm`, `moddil-rt.wasm` and `name.html`.

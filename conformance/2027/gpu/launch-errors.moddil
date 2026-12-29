@@ -1,0 +1,54 @@
+// covers: gpu.launch.2
+//
+// The ownership check runs once the types check, so these errors are in a file of their own.
+
+use core::gpu::{Gpu, Image, Rgba8, Simulator};
+
+type Tile = core::gpu::Tile<Rgba8, 8, 8>;
+
+#[kernel]
+fn fill(p: &f32, out: &mut Tile) {
+    let v = *p;
+    out.each(|_, _| Rgba8::grey(v));
+}
+
+// The scope keeps the image a launch draws until it ends.
+fn read_while_drawn() -> int with Gpu, spawn {
+    let mut image = Image::new(8, 8);
+    let p: f32 = 0.5;
+    scope(|s| {
+        s.launch(fill, &p, &mut image);
+        image.width()  //~ E0305
+    })
+}
+
+// And its parameters.
+fn changed_while_read() with Gpu, spawn {
+    let mut image = Image::new(8, 8);
+    let mut p: f32 = 0.5;
+    scope(|s| {
+        s.launch(fill, &p, &mut image);
+        p = 1.0;  //~ E0306
+    });
+}
+
+// A local of the scope's body ends before the launch does.
+fn body_local() with Gpu, spawn {
+    let p: f32 = 0.5;
+    scope(|s| {
+        let mut image = Image::new(8, 8);
+        s.launch(fill, &p, &mut image);  //~ E0308
+    });
+}
+
+// The launch's task uses the `Gpu` installed where it is started, so the scope is opened
+// inside that `with`.
+fn handler_inside_the_scope() with spawn {
+    let mut image = Image::new(8, 8);
+    let p: f32 = 0.5;
+    scope(|s| {
+        with Gpu = (Simulator {}) {  //~ E0308
+            s.launch(fill, &p, &mut image);  //~ E0308
+        }
+    });
+}

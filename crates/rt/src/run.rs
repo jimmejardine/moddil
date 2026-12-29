@@ -1437,17 +1437,17 @@ pub extern "C" fn os_random() -> u64 {
     }
 }
 
-/// `core::gpu::dispatch` (`gpu.1`): kernel `source` (`sn` bytes at `sp`) with the `pn` bytes of
-/// parameters at `pp`, over a `width` by `height` image, its `on` pixels at `op`, as `mode` says
-/// (1 show it, 2 read it back); 1 if it ran.
+/// `core::gpu::start` (`gpu.launch.1`): starts kernel `source` (`sn` bytes at `sp`) with the
+/// `pn` bytes of parameters at `pp`, over a `width` by `height` image, as `mode` says (1 show
+/// it, 2 read it back), without waiting for it: the launch's number, or 0 if none started.
 /// Only a run of `main` has a GPU, and only in a browser: a test's never does, so it replays.
 ///
 /// # Safety
 ///
-/// Each pointer points to as many bytes (or, for `op`, words) as its length says.
+/// Each pointer points to as many bytes as its length says.
 #[allow(unsafe_code, clippy::too_many_arguments)]
-#[unsafe(export_name = "moddil_rt_gpu_dispatch")]
-pub unsafe extern "C" fn gpu_dispatch(
+#[unsafe(export_name = "moddil_rt_gpu_start")]
+pub unsafe extern "C" fn gpu_start(
     sp: *const u8,
     sn: u64,
     pp: *const u8,
@@ -1456,30 +1456,51 @@ pub unsafe extern "C" fn gpu_dispatch(
     height: u64,
     tile_width: u64,
     tile_height: u64,
-    op: *mut u32,
-    on: u64,
     mode: u64,
 ) -> u64 {
     if !with_os(|os| os.is_some()) {
         return 0;
     }
     // SAFETY: as the caller promises.
-    let (source, params, out) = unsafe {
+    let (source, params) = unsafe {
         (
             std::str::from_utf8_unchecked(std::slice::from_raw_parts(sp, sn as usize)),
             std::slice::from_raw_parts(pp, pn as usize),
-            std::slice::from_raw_parts_mut(op, on as usize),
         )
     };
-    u64::from(crate::os::gpu_dispatch(
+    u64::from(crate::os::gpu_start(
         source,
         params,
         width as i64,
         height as i64,
         (tile_width as u32, tile_height as u32),
-        out,
         mode as u32,
     ))
+}
+
+/// `core::gpu::collect` (`gpu.launch.1`): the pixels launch `launch` read back, into the `on`
+/// words at `op`: how many.
+///
+/// # Safety
+///
+/// `op` points to `on` writable words.
+#[allow(unsafe_code)]
+#[unsafe(export_name = "moddil_rt_gpu_collect")]
+pub unsafe extern "C" fn gpu_collect(launch: u64, op: *mut u32, on: u64) -> u64 {
+    if !with_os(|os| os.is_some()) {
+        return 0;
+    }
+    // SAFETY: as the caller promises.
+    let out = unsafe { std::slice::from_raw_parts_mut(op, on as usize) };
+    u64::from(crate::os::gpu_collect(launch as u32, out))
+}
+
+/// `core::gpu::release` (`gpu.launch.1`): launch `launch` is given up.
+#[unsafe(export_name = "moddil_rt_gpu_release")]
+pub extern "C" fn gpu_release(launch: u64) {
+    if with_os(|os| os.is_some()) {
+        crate::os::gpu_release(launch as u32);
+    }
 }
 
 /// `core::gpu::show` (`gpu.1`): shows the `n` pixels at `p`, a `width` by `height` image drawn
@@ -1583,8 +1604,8 @@ pub unsafe extern "C" fn os_connect(p: *const u8, n: u64, port: u64) -> u64 {
     id as u64
 }
 
-/// `core::os::incoming`, `arrivals`, `signals` and `room` (kinds 0 to 3): the channel the OS
-/// feeds for `id`.
+/// `core::os::incoming`, `arrivals`, `signals` and `room` (kinds 0 to 3), and
+/// `core::gpu::completion` (4): the channel the OS feeds for `id`.
 #[unsafe(export_name = "moddil_rt_os_channel")]
 pub extern "C" fn os_channel(kind: u64, id: u64) -> u64 {
     use crate::sched::OsSource;
@@ -1592,6 +1613,7 @@ pub extern "C" fn os_channel(kind: u64, id: u64) -> u64 {
         0 => OsSource::Incoming,
         1 => OsSource::Arrivals,
         3 => OsSource::Room,
+        4 => OsSource::Launch,
         _ => OsSource::Signals,
     };
     with(|s| s.sched.os_channel(kind, id as usize) as u64)

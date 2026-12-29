@@ -1,4 +1,4 @@
-// covers: gpu.1, gpu.test.1
+// covers: gpu.1, gpu.test.1, gpu.launch.1
 
 use core::gpu;
 
@@ -25,4 +25,43 @@ test "a test has no GPU and no window" {
     let mut words = [0; 8];
     gpu::frame(&mut words);
     words[7]  // => 1
+}
+
+test "no launch starts without a GPU, so none completes" {
+    let params = Params { n: 1 };
+    // Launch 0 is no launch: its channel has no sender, and it read nothing back.
+    let launch = gpu::start(gpu::source(&draws), gpu::bytes(&params), 2, 2, 8, 8, 2);
+    launch  // => 0
+    ;
+    gpu::completion(launch).recv()  // => None
+    ;
+    let mut out: [u32; 4] = [7; 4];
+    gpu::collect(launch, &mut out)  // => 0
+    ;
+    gpu::release(launch);
+    out[0]  // => 7
+}
+
+// A grey of `n` sixteenths.
+#[kernel]
+fn greys(p: &Params, out: &mut Tile) {
+    let v = p.n.to::<f32>() ?! "a small number" / 16.0;
+    out.each(|_, _| gpu::Rgba8::grey(v));
+}
+
+test "a launch draws its image on the CPU where there is no GPU" {
+    let mut image = gpu::Image::new(10, 9);
+    with gpu::Gpu = (gpu::Simulator {}) {
+        gpu::launch(greys, &Params { n: 8 }, &mut image);
+    }
+    image.pixel(9, 8) == gpu::Rgba8::grey(0.5)  // => true
+    ;
+    image.summary().0  // => 11520
+    ;
+    // `present` draws it there too, then shows it, where there is a screen.
+    let mut shown = gpu::Image::new(10, 9);
+    with gpu::Gpu = (gpu::Simulator {}) {
+        gpu::present(greys, &Params { n: 16 }, &mut shown);
+    }
+    shown.summary().0  // => 22950
 }

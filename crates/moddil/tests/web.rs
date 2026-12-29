@@ -375,6 +375,84 @@ fn a_kernel_on_webgpu_has_64_bit_ints_and_traps() {
     assert!(!dom.contains("data-exit=\"0\""), "{dom}");
 }
 
+/// On WebGPU (SwiftShader's, in a headless Chrome), kernels launched into a scope
+/// (`s.launch`, `gpu.launch.1`) are in flight at once, each in buffers of its own, while the
+/// scope's body goes on: `tests/gpu-launch`'s three launches give the simulator's images, and
+/// a launch that traps on the GPU fails its isolated scope at the kernel's source.
+#[test]
+fn kernels_launched_into_a_scope_are_in_flight_at_once_on_webgpu() {
+    let Some(chrome) = chrome() else {
+        eprintln!("skipped: no Chrome to run the page in");
+        return;
+    };
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("web")
+        .join("gpu-launch");
+    std::fs::create_dir_all(&dir).expect("a temporary directory");
+    let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/gpu-launch");
+    let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
+        .args(["build", "--wasm"])
+        .arg(&project)
+        .arg("-o")
+        .arg(dir.join("launch.mjs"))
+        .output()
+        .expect("moddil runs");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let (port, done) = serve(&dir);
+    let profile = dir.join("chrome-profile");
+    let _ = std::fs::remove_dir_all(&profile);
+    let _browser = Browser(
+        Command::new(chrome)
+            .args([
+                "--headless=new",
+                "--no-first-run",
+                "--no-sandbox",
+                "--enable-unsafe-webgpu",
+                "--use-webgpu-adapter=swiftshader",
+                // Chrome 159 gives no software adapter without being asked for it.
+                "--enable-unsafe-swiftshader",
+                "--enable-features=Vulkan",
+            ])
+            .arg(format!("--user-data-dir={}", profile.display()))
+            .arg(format!("http://127.0.0.1:{port}/launch.html"))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("chrome runs"),
+    );
+    let dom = done
+        .recv_timeout(Duration::from_secs(300))
+        .expect("the page finishes within 300 s");
+    assert!(dom.contains("data-exit=\"0\""), "{dom}");
+    // The scope's body went on after its launches, and each image is its own launch's.
+    let at = |text: &str| {
+        dom.find(text)
+            .unwrap_or_else(|| panic!("no `{text}`: {dom}"))
+    };
+    assert!(at("[info] launched") < at("[info] the body took 3 steps"));
+    assert!(dom.contains("launches agree: 46752 27624 87888"), "{dom}");
+    // The trap came to the scope, from the kernel's source.
+    assert!(
+        dom.contains("trapped: overflow at src/main.moddil:30:17"),
+        "{dom}"
+    );
+    assert!(dom.contains("[info] done") && !dom.contains("not reached"));
+    if dom.contains("data-gpu=\"none\"") && cfg!(target_os = "macos") {
+        eprintln!("no WebGPU adapter: the CPU simulator drew");
+        return;
+    }
+    assert!(
+        dom.contains("data-gpu=\"used\""),
+        "the GPU did not run: {dom}"
+    );
+    // The three launches of the first scope were in flight at once.
+    assert!(dom.contains("data-gpu-in-flight=\"3\""), "{dom}");
+}
+
 /// Builds `tests/opfs`, whose `main` works with files in `out`, into a directory of its own:
 /// that directory.
 fn built_opfs(name: &str) -> PathBuf {

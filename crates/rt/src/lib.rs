@@ -60,11 +60,11 @@ pub use run::{
     set_trap_text, set_workers, spawn, stop, stop_requested, task_id, timer, unpark, yield_now,
 };
 pub use run::{
-    callback_trapped, export_begin, export_trapped, gpu_dispatch, gpu_frame, gpu_show, os_arg_copy,
-    os_arg_count, os_arg_len, os_channel, os_close, os_connect, os_file_at, os_file_close,
-    os_file_ctl, os_file_open, os_file_path, os_file_paths, os_file_read, os_file_set,
-    os_file_write, os_listen, os_random, os_send, os_take, os_unsent, os_wall_clock, os_web_crypto,
-    os_write_stderr, trapped,
+    callback_trapped, export_begin, export_trapped, gpu_collect, gpu_frame, gpu_release, gpu_show,
+    gpu_start, os_arg_copy, os_arg_count, os_arg_len, os_channel, os_close, os_connect, os_file_at,
+    os_file_close, os_file_ctl, os_file_open, os_file_path, os_file_paths, os_file_read,
+    os_file_set, os_file_write, os_listen, os_random, os_send, os_take, os_unsent, os_wall_clock,
+    os_web_crypto, os_write_stderr, trapped,
 };
 pub use symbols::{Abi, RtData, RtFn, symbols};
 

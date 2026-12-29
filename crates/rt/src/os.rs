@@ -191,18 +191,18 @@ mod native {
         moddil_os::wall_clock()
     }
 
-    /// No GPU natively yet (`gpu.1`): nothing is dispatched.
-    pub(crate) fn gpu_dispatch(
-        _: &str,
-        _: &[u8],
-        _: i64,
-        _: i64,
-        _: (u32, u32),
-        _: &mut [u32],
-        _: u32,
-    ) -> u32 {
+    /// No GPU natively yet (`gpu.1`): no launch starts.
+    pub(crate) fn gpu_start(_: &str, _: &[u8], _: i64, _: i64, _: (u32, u32), _: u32) -> u32 {
         0
     }
+
+    /// No launch started, so none read pixels back.
+    pub(crate) fn gpu_collect(_: u32, _: &mut [u32]) -> u32 {
+        0
+    }
+
+    /// No launch started, so none is given up.
+    pub(crate) fn gpu_release(_: u32) {}
 
     /// No page natively: nothing is shown (`gpu.1`).
     pub(crate) fn gpu_show(_: &[u32], _: i64, _: i64) {}
@@ -276,14 +276,14 @@ mod host {
         /// Waits up to `ms` milliseconds (forever if negative) for an event, suspending the
         /// run (JSPI): how many events there are.
         fn moddil_host_os_poll(ms: f64) -> u32;
-        /// Event `i` of the last poll: its kind (0 accepted, 1 data, 2 ended, 3 signal) and
-        /// its two numbers.
+        /// Event `i` of the last poll: its kind (0 accepted, 1 data, 2 ended, 3 signal, 4
+        /// room, 5 a kernel launch done) and its two numbers.
         fn moddil_host_os_event(i: u32, out: *mut f64) -> u32;
-        /// Runs a kernel (`gpu.1`): WGSL `source`, `params`, over a `width` by `height` image,
-        /// which `mode` says to show (1) and to read back into `out` (2); suspends (JSPI) until
-        /// it has. 0 if it could not, 1 if it ran, `k + 2` if it trapped at check `k`
-        /// (`gpu.trap.1`).
-        fn moddil_host_gpu_dispatch(
+        /// Starts a kernel (`gpu.launch.1`): WGSL `source`, `params`, over a `width` by
+        /// `height` image, which `mode` says to show (1) and to read back (2), with buffers of
+        /// its own. It does not wait: the launch's number, whose completion is an event of
+        /// `moddil_host_os_poll`'s, or 0 where there is no page.
+        fn moddil_host_gpu_start(
             source: *const u8,
             source_len: u32,
             params: *const u8,
@@ -292,10 +292,12 @@ mod host {
             height: u32,
             tile_width: u32,
             tile_height: u32,
-            out: *mut u32,
-            out_len: u32,
             mode: u32,
         ) -> u32;
+        /// Copies the pixels launch `launch` read back into `out`, at most `out_len`: how many.
+        fn moddil_host_gpu_collect(launch: u32, out: *mut u32, out_len: u32) -> u32;
+        /// Gives launch `launch` up: its buffers are free for another.
+        fn moddil_host_gpu_release(launch: u32);
         /// Shows `n` pixels at `p`, a `width` by `height` image, in the page (`gpu.1`).
         fn moddil_host_gpu_show(p: *const u32, n: u32, width: u32, height: u32);
         /// Waits for the next animation frame (JSPI), then writes its 8 words to `out`
@@ -577,6 +579,7 @@ mod host {
                             1 => Event::Data(a, b),
                             2 => Event::Ended(a),
                             4 => Event::Room(a),
+                            5 => Event::Launched(a, out[1] as i64),
                             _ => Event::Signal(out[0] as i64),
                         }
                     })
@@ -626,19 +629,17 @@ mod host {
     }
 
     #[allow(unsafe_code)]
-    pub(crate) fn gpu_dispatch(
+    pub(crate) fn gpu_start(
         source: &str,
         params: &[u8],
         width: i64,
         height: i64,
         tile: (u32, u32),
-        out: &mut [u32],
         mode: u32,
     ) -> u32 {
-        // SAFETY: each buffer lives across the call, and the host writes at most `out.len()`
-        // words.
+        // SAFETY: each buffer lives across the call, and the host copies what it keeps.
         unsafe {
-            moddil_host_gpu_dispatch(
+            moddil_host_gpu_start(
                 source.as_ptr(),
                 source.len() as u32,
                 params.as_ptr(),
@@ -647,11 +648,21 @@ mod host {
                 height as u32,
                 tile.0,
                 tile.1,
-                out.as_mut_ptr(),
-                out.len() as u32,
                 mode,
             )
         }
+    }
+
+    #[allow(unsafe_code)]
+    pub(crate) fn gpu_collect(launch: u32, out: &mut [u32]) -> u32 {
+        // SAFETY: the host writes at most `out.len()` words.
+        unsafe { moddil_host_gpu_collect(launch, out.as_mut_ptr(), out.len() as u32) }
+    }
+
+    #[allow(unsafe_code)]
+    pub(crate) fn gpu_release(launch: u32) {
+        // SAFETY: the host's function takes a number.
+        unsafe { moddil_host_gpu_release(launch) }
     }
 
     #[allow(unsafe_code)]
@@ -696,9 +707,11 @@ mod host {
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) use host::{
-    Os, Start, gpu_dispatch, gpu_frame, gpu_show, random, wall_clock, web_crypto, write_stderr,
+    Os, Start, gpu_collect, gpu_frame, gpu_release, gpu_show, gpu_start, random, wall_clock,
+    web_crypto, write_stderr,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use native::{
-    Net, Os, Start, gpu_dispatch, gpu_frame, gpu_show, random, wall_clock, web_crypto, write_stderr,
+    Net, Os, Start, gpu_collect, gpu_frame, gpu_release, gpu_show, gpu_start, random, wall_clock,
+    web_crypto, write_stderr,
 };

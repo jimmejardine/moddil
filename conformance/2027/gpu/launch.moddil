@@ -1,0 +1,94 @@
+// covers: gpu.launch.2
+//
+// A test has no GPU (`gpu.test.1`), so each launch runs its kernel on the CPU, as one on a
+// machine with no GPU does: the same code a launch on a GPU falls back to.
+
+use core::gpu::{Gpu, Image, Rgba8, Simulator};
+
+type Tile = core::gpu::Tile<Rgba8, 8, 8>;
+
+struct Ramp {
+    width: int,
+}
+
+fn float(i: int) -> f32 {
+    i.to::<f32>() ?! "a small number"
+}
+
+// How far right a pixel is, as its brightness.
+#[kernel]
+fn ramp(p: &Ramp, out: &mut Tile) {
+    let x = out.x;
+    out.each(|px, _| Rgba8::grey(float(x + px) / float(p.width)));
+}
+
+fn red(image: &Image) -> int {
+    let (r, _, _) = image.summary();
+    r
+}
+
+test "a launch into a scope does not wait, and the scope's end is the fence" {
+    let mut a = Image::new(10, 9);
+    let mut b = Image::new(16, 8);
+    let (p, q) = (Ramp { width: 10 }, Ramp { width: 32 });
+    let mut order: Vec<int> = [];
+    with Gpu = (Simulator {}) {
+        scope(|s| {
+            s.launch(ramp, &p, &mut a);
+            s.launch(ramp, &q, &mut b);
+            // The launches are tasks, queued: the body goes on first.
+            order.push(1);
+            yield_now();
+            order.push(2);
+        });
+    }
+    order  // => [1, 2]
+    ;
+    red(&a)  // => 10350
+    ;
+    red(&b)  // => 7680
+    ;
+    a.width() * a.height()  // => 90
+    ;
+    b.words().len()  // => 128
+}
+
+test "a launch's task is the scope's: its handler is the one around the scope" {
+    let mut image = Image::new(8, 8);
+    let p = Ramp { width: 8 };
+    with Gpu = (Simulator {}) {
+        scope(|s| {
+            s.spawn(|| yield_now());
+            s.launch(ramp, &p, &mut image);
+        });
+    }
+    red(&image)  // => 7144
+}
+
+struct Past {
+    big: int,
+}
+
+// `big` times 2 or more: past `int` for a `big` of 2^62.
+#[kernel]
+fn overflows(p: &Past, out: &mut Tile) {
+    let v = p.big * (out.x + 2);
+    out.each(|_, _| Rgba8::grey(if v > 0 { 1.0 } else { 0.0 }));
+}
+
+test "a launch that traps fails an isolated scope, at the kernel's check" {
+    let mut image = Image::new(8, 8);
+    let p = Past { big: 4611686018427387904 };
+    let r = with Gpu = (Simulator {}) {
+        try {
+            scope(|s| {
+                s.launch(overflows, &p, &mut image);
+            }, isolate: true)?
+        }
+    };
+    let shown = match r {
+        Ok(_)  => fmt"drawn",
+        Err(t) => fmt"{t}",
+    };
+    shown  // => "overflow at conformance/2027/gpu/launch.moddil:75:13"
+}

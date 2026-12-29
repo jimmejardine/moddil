@@ -284,8 +284,20 @@ The first GPU path (slice M2e; reference `gpu.md`), built for
 - **One device kind, WebGPU in a browser**, reached through the `Gpu` effect (`GpuRoot`); the CPU
   simulator (`simulator()`) runs the same kernel tile by tile, and is what tests and native runs
   use. There are no device sets, roles, buffers or transfers yet.
-- **`gpu::launch` returns once the kernel has run**, so it is its own fence; launches as child tasks
-  of a scope (`s.launch`), with joins, come later.
+- **`gpu::launch` returns once the kernel has run**, so it is its own fence. Since P21 it waits
+  alone: a launch is started, with buffers of its own on the GPU, and its completion is an event
+  the scheduler brings to the launching task, as a connection's arrivals are, so the program's
+  other tasks run meanwhile.
+- **`s.launch(kernel, &params, &mut image)`** (P21) starts a launch as a child task of a scope:
+  the call does not wait, the scope holds the parameters and the image until it ends, and its
+  end is the fence. It takes no device yet (the `Gpu` installed is the device) and gives no
+  handle to join.
+  - It is the prelude's `Scope::launch`, over `Image`, the `Gpu` effect and `launch`, which are
+    `core::gpu`'s; the `gpu` mod names them and has `GpuRoot`.
+  - *Why not a method the `gpu` mod gives `Scope`:* only the prelude gives `Scope` methods, and
+    a trait's method lists no handler effect
+    ([`effects-and-capabilities.md`: Effects inside handlers](effects-and-capabilities.md#effects-inside-handlers)),
+    while a launch needs `Gpu`.
 - **Parameters cross as bytes in Moddil's own layout**, decoded by the generated entry point, so the
   host and the kernel cannot disagree about a layout.
 - **Since M2g:**

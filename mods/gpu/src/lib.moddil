@@ -1,82 +1,17 @@
 //! GPU kernels (`accelerators.md`): images of RGBA8 pixels, the tiles a kernel draws, the `Gpu`
 //! effect, and `launch`, which runs a `#[kernel]` over an image on the GPU, or on the CPU
 //! simulator where there is none. The simulator runs the same kernel, tile by tile, so an image is
-//! the same on every machine with no GPU.
+//! the same on every machine with no GPU. Images, the effect and `launch` are `core::gpu`'s, so
+//! the prelude's `Scope::launch` starts a kernel as a task of a scope (`gpu.launch.1`); this mod
+//! names them, and has the machine's GPU.
 
 use core::gpu as sys;
 
-pub use core::gpu::{Pixel, Rgba8};
+pub use core::gpu::{Gpu, Image, Pixel, Rgba8, Simulator};
 
 /// The tile kernels draw by default: 8 x 8 RGBA8 pixels (`gpu.tile.1`). A kernel may draw a
 /// tile of another pixel or size, `core::gpu::Tile<P, W, H>`.
 pub type Tile = sys::Tile<Rgba8, 8, 8>;
-
-/// An image: `width` x `height` pixels, row by row.
-pub struct Image {
-    width: int,
-    height: int,
-    pixels: Vec<u32>,
-}
-
-impl Image {
-    /// A black image of `width` x `height` pixels.
-    pub fn new(width: int, height: int) -> Image {
-        let black: u32 = 0;
-        let pixels: Vec<u32> = [black; width * height];
-        Image { width, height, pixels }
-    }
-
-    pub fn width(&self) -> int {
-        self.width
-    }
-
-    pub fn height(&self) -> int {
-        self.height
-    }
-
-    /// Pixel (`x`, `y`).
-    pub fn pixel(&self, x: int, y: int) -> Rgba8 {
-        Rgba8::of(self.pixels[y * self.width + x])
-    }
-
-    /// A summary for comparing images: the red, green and blue bytes, each summed over every
-    /// pixel.
-    pub fn summary(&self) -> (int, int, int) {
-        let mut r = 0;
-        let mut g = 0;
-        let mut b = 0;
-        for p in self.pixels.iter() {
-            r += (*p & 255).to::<int>() ?! "a byte";
-            g += ((*p >> 8) & 255).to::<int>() ?! "a byte";
-            b += ((*p >> 16) & 255).to::<int>() ?! "a byte";
-        }
-        (r, g, b)
-    }
-}
-
-/// Running kernels, as an effect: on a GPU, or not at all (then `launch` and `present` use the
-/// simulator).
-pub trait Gpu {
-    /// Runs kernel `source` (WGSL) with `params` over an image the size of `image`: shows it on
-    /// the screen if `show`, and reads its pixels back into `image` if `read`: 0 if it could not
-    /// (and nothing ran), 1 if it ran, and `k + 2` if a check of the kernel failed there, its
-    /// site `k` (`gpu.trap.1`).
-    fn run(&self, source: &str, params: &[u8], image: &mut Image, tile: (int, int), show: bool, read: bool) -> int with suspend;
-
-    /// Shows `image`, drawn on the CPU, on the screen, where there is one.
-    fn show(&self, image: &Image) with suspend;
-}
-
-/// The CPU simulator: no GPU, so `launch` runs each kernel instance on the CPU.
-pub struct Simulator {}
-
-impl Gpu for Simulator {
-    fn run(&self, source: &str, params: &[u8], image: &mut Image, tile: (int, int), show: bool, read: bool) -> int with suspend {
-        0
-    }
-
-    fn show(&self, image: &Image) with suspend {}
-}
 
 /// The CPU simulator.
 pub fn simulator() -> Simulator {
@@ -98,64 +33,28 @@ impl Gpu for GpuRoot {
     fn run(&self, source: &str, params: &[u8], image: &mut Image, tile: (int, int), show: bool, read: bool) -> int with suspend {
         let mode = (if show { SHOW } else { 0 }) + (if read { READ } else { 0 });
         let (w, h) = tile;
-        sys::dispatch(source, params, image.width, image.height, w, h, image.pixels.as_mut_slice(), mode)
+        let (width, height) = (image.width(), image.height());
+        sys::dispatch(source, params, width, height, w, h, image.words_mut(), mode)
     }
 
     fn show(&self, image: &Image) with suspend {
-        sys::show(image.pixels.as_slice(), image.width, image.height);
+        sys::show(image.words(), image.width(), image.height());
     }
 }
 
-/// Runs `kernel` (a function marked `#[kernel]`) over `image`, one instance per 8 x 8 tile, each
-/// given `params` and its tile: on the GPU if there is one, else on the CPU simulator. It returns
-/// once every instance has run: the image is drawn. A check that fails in an instance on the GPU
-/// (an overflow, an index out of bounds, a failed `?!`) traps here, as the same check does on the
-/// CPU (`gpu.trap.1`).
-pub fn launch<P, X: Pixel, const W: int, const H: int, K: Fn(&P, &mut sys::Tile<X, W, H>)>(kernel: K, params: &P, image: &mut Image) with gpu: Gpu, suspend {
-    let ran = gpu.run(sys::source(&kernel), sys::bytes(params), image, (W, H), false, true);
-    if ran >= 2 {
-        sys::trap(&kernel, ran - 2);
-    }
-    if ran == 1 {
-        return;
-    }
-    simulate(kernel, params, image);
+/// Runs `kernel` (a function marked `#[kernel]`) over `image`, one instance per tile, each given
+/// `params` and its tile: on the GPU if there is one, else on the CPU simulator. It returns once
+/// every instance has run: the image is drawn. Only the task that calls it waits for the GPU; to
+/// go on meanwhile, start it as a task of a scope, `s.launch(kernel, &params, &mut image)`
+/// (`gpu.launch.1`). A check that fails in an instance on the GPU (an overflow, an index out of
+/// bounds, a failed `?!`) traps here, as the same check does on the CPU (`gpu.trap.1`).
+pub fn launch<P, X: Pixel, const W: int, const H: int, K: Fn(&P, &mut sys::Tile<X, W, H>)>(kernel: K, params: &P, image: &mut Image) with Gpu, suspend {
+    sys::launch(kernel, params, image);
 }
 
 /// Shows the image `kernel` draws with `params`, the size of `image`, on the screen: on the GPU,
 /// straight to the screen, with no copy back (`image` is left as it was); without one, drawn on
 /// the CPU simulator into `image`, then shown.
-pub fn present<P, X: Pixel, const W: int, const H: int, K: Fn(&P, &mut sys::Tile<X, W, H>)>(kernel: K, params: &P, image: &mut Image) with gpu: Gpu, suspend {
-    let ran = gpu.run(sys::source(&kernel), sys::bytes(params), image, (W, H), true, false);
-    if ran >= 2 {
-        sys::trap(&kernel, ran - 2);
-    }
-    if ran == 1 {
-        return;
-    }
-    simulate(kernel, params, image);
-    gpu.show(image);
-}
-
-/// Runs `kernel` over `image` on the CPU, tile by tile.
-fn simulate<P, X: Pixel, const W: int, const H: int, K: Fn(&P, &mut sys::Tile<X, W, H>)>(kernel: K, params: &P, image: &mut Image) {
-    let mut ty = 0;
-    while ty < image.height {
-        let mut tx = 0;
-        while tx < image.width {
-            let mut tile: sys::Tile<X, W, H> = sys::Tile::at(tx, ty);
-            kernel(params, &mut tile);
-            let mut py = 0;
-            while py < H && ty + py < image.height {
-                let mut px = 0;
-                while px < W && tx + px < image.width {
-                    image.pixels[(ty + py) * image.width + tx + px] = tile.word_at(px, py);
-                    px += 1;
-                }
-                py += 1;
-            }
-            tx += W;
-        }
-        ty += H;
-    }
+pub fn present<P, X: Pixel, const W: int, const H: int, K: Fn(&P, &mut sys::Tile<X, W, H>)>(kernel: K, params: &P, image: &mut Image) with Gpu, suspend {
+    sys::present(kernel, params, image);
 }

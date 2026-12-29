@@ -129,3 +129,22 @@ test "a kernel draws tiles of its own size" {
     // The second tile across starts again at `px` 0.
     assert(image.pixel(16, 2) == Rgba8::grey(0.0) && image.pixel(18, 4) == Rgba8::grey(0.125));
 }
+
+test "launches into a scope are its tasks, and its end is the fence" {
+    let mut a = Image::new(10, 9);
+    let mut b = Image::new(20, 6);
+    let (ramps, wide) = (Ramp { width: 10 }, Ramp { width: 16 });
+    let mut went_on = false;
+    with Gpu = gpu::simulator() {
+        scope(|s| {
+            s.launch(ramp_each, &ramps, &mut a);
+            s.launch(stripes, &wide, &mut b);
+            // Neither has run yet: the call does not wait for its kernel.
+            went_on = true;
+        });
+    }
+    assert(went_on);
+    let (r, _, _) = a.summary();
+    assert(r == 9 * 1150);
+    assert(b.pixel(8, 0) == Rgba8::grey(0.5) && b.pixel(18, 4) == Rgba8::grey(0.125));
+}

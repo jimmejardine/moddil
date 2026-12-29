@@ -196,10 +196,35 @@ impl<M: Target> Lower<'_, '_, '_, M> {
             Some(call) => (self.file, call),
             None => (file, range),
         };
-        let site = self.site(Site::Trap(class, file, range));
         // A broken precondition is the caller's, wherever it is checked: but the code of a
         // call put in place has its caller's place already, the call's.
-        let rt = if self.tracked || (class == TrapClass::Precondition && self.in_call.is_none()) {
+        let tracked = self.tracked || (class == TrapClass::Precondition && self.in_call.is_none());
+        self.trap_site(class, file, range, tracked)
+    }
+
+    /// A trap of kind `class` reported at `range` of file `file` and nowhere else, whatever
+    /// code this is: a kernel's check that failed on the GPU, which is reported where the
+    /// kernel's source makes it (`gpu.trap.1`), not where the code that learnt of it is.
+    pub(super) fn trap_there(
+        &mut self,
+        class: TrapClass,
+        file: u32,
+        range: TextRange,
+    ) -> Result<(), String> {
+        self.trap_site(class, file, range, false)
+    }
+
+    /// Records a trap of kind `class` at `range` of file `file`, in tracked code or not, and
+    /// returns the trapped status.
+    fn trap_site(
+        &mut self,
+        class: TrapClass,
+        file: u32,
+        range: TextRange,
+        tracked: bool,
+    ) -> Result<(), String> {
+        let site = self.site(Site::Trap(class, file, range));
+        let rt = if tracked {
             RtFn::TrapTracked
         } else {
             RtFn::Trap
