@@ -25,11 +25,11 @@ link = ["ssl", "crypto"]
 # On Windows, libssl also needs Winsock (`ws2_32`) for the socket BIOs it links in.
 [[when."target.os == Os::Windows".c]]
 name = "roots_windows"
-sources = ["c/roots.c"]
+sources = ["c/roots.c", "c/tls.c"]
 include = ["{aws-lc}/include"]
 libs = ["crypt32", "ws2_32"]
 
 [[when."target.os != Os::Windows".c]]
 name = "roots"
-sources = ["c/roots.c"]
+sources = ["c/roots.c", "c/tls.c"]
 include = ["{aws-lc}/include"]

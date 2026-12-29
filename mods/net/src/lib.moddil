@@ -7,7 +7,7 @@ use core::os;
 use serde::json::{Decoder, Encoder};
 use serde::{DecodeError, Deserialize, Serialize};
 
-pub use mod::tls::{Identity, Roots, TlsConn};
+pub use mod::tls::{Identity, Roots, TlsClient, TlsConn, TlsServer};
 
 /// Network access, as an effect.
 pub trait Net {

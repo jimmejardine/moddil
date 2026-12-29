@@ -1,9 +1,16 @@
-//! TLS 1.3 from aws-lc's libssl, with no IO of its own: each connection's records go through two
+//! TLS from aws-lc's libssl (1.3, and 1.2 where a context allows it), with no IO of its own: each connection's records go through two
 //! memory `BIO`s, so its owner moves the bytes (`put` what the peer sent, `take` what to send it)
 //! and the waiting is Moddil's. `moddil.com/net`'s `TlsConn` runs one over a connection.
 //!
 //! A `TlsConfig` is a context (`SSL_CTX`): a client's trusted roots, or a server's certificate
-//! chain and key. A `Tls` is one connection (`SSL`), which keeps its context alive itself. Each
+//! chain and key; and, for either, the protocols it speaks over TLS (ALPN), a certificate asked
+//! of the other side or presented to it, and whether TLS 1.2 will do. A client's context keeps
+//! the sessions servers give it, by host, and its next connection to a host resumes one; a
+//! server's resumes the sessions it gave, with tickets sealed under keys of its own. So a
+//! context made once and used for many connections is what resumes: one made for each never
+//! does. The OS's roots are read once a process and shared by every context.
+//!
+//! A `Tls` is one connection (`SSL`), which keeps its context alive itself. Each
 //! step says whether it is done, wants more from the peer, or failed and why; aws-lc's error
 //! queue is cleared before each, so a reason is the step's own.
 
@@ -42,6 +49,13 @@ extern "C" {
     fn SSL_CTX_new(method: *const SslMethod) -> *mut SslCtx;
     fn SSL_CTX_free(ctx: *mut SslCtx);
     fn SSL_CTX_set_min_proto_version(ctx: *mut SslCtx, version: u16) -> i32;
+    fn SSL_CTX_set_max_proto_version(ctx: *mut SslCtx, version: u16) -> i32;
+    fn SSL_CTX_set_strict_cipher_list(ctx: *mut SslCtx, ciphers: *const u8) -> i32;
+    /// Gives 0 if they were set.
+    fn SSL_CTX_set_alpn_protos(ctx: *mut SslCtx, protocols: *const u8, len: usize) -> i32;
+    fn SSL_CTX_set_session_id_context(ctx: *mut SslCtx, id: *const u8, len: usize) -> i32;
+    fn SSL_CTX_set_verify(ctx: *mut SslCtx, mode: i32, callback: *const ());
+    fn SSL_session_reused(ssl: *const Ssl) -> i32;
     fn SSL_CTX_set1_groups_list(ctx: *mut SslCtx, groups: *const u8) -> i32;
     fn SSL_CTX_get_cert_store(ctx: *const SslCtx) -> *mut X509Store;
     fn SSL_CTX_use_certificate(ctx: *mut SslCtx, x: *mut X509) -> i32;
@@ -88,10 +102,25 @@ extern "C" {
     fn ERR_error_string_n(e: u32, buf: *mut u8, len: usize);
     /// The shim's (`c/roots.c`): adds the OS's trusted roots to `ctx`'s store, giving how many.
     fn moddil_tls_os_roots(ctx: *mut SslCtx) -> i32;
+    /// The shim's (`c/tls.c`). A server's context takes the first of `protocols` (as on the
+    /// wire) a client offers; a client's keeps the sessions servers give it; a client's
+    /// connection is named for `host` and offered the session held for it (1 if one was, 0 if
+    /// none, -1 if it could not be named).
+    fn moddil_tls_server_protocols(ctx: *mut SslCtx, protocols: *const u8, len: usize) -> i32;
+    fn moddil_tls_client_sessions(ctx: *mut SslCtx) -> i32;
+    fn moddil_tls_resume(ssl: *mut Ssl, host: *const u8) -> i32;
+    /// The shim's: each copies what it names to `buf` if its `cap` holds it, and gives its
+    /// length, 0 if there is none.
+    fn moddil_tls_protocol(ssl: *const Ssl, buf: *mut u8, cap: usize) -> i32;
+    fn moddil_tls_peer_certificate(ssl: *const Ssl, buf: *mut u8, cap: usize) -> i32;
+    fn moddil_tls_peer_subject(ssl: *const Ssl, buf: *mut u8, cap: usize) -> i32;
 }
 
+const TLS1_2_VERSION: u16 = 771;
 const TLS1_3_VERSION: u16 = 772;
+const X509_V_ERR_INVALID_CALL: i32 = 65;
 const SSL_VERIFY_PEER: i32 = 1;
+const SSL_VERIFY_FAIL_IF_NO_PEER_CERT: i32 = 2;
 const SSL_ERROR_SSL: i32 = 1;
 const SSL_ERROR_WANT_READ: i32 = 2;
 const SSL_ERROR_WANT_WRITE: i32 = 3;
@@ -100,6 +129,13 @@ const SSL_ERROR_ZERO_RETURN: i32 = 6;
 /// The key exchanges offered, most wanted first: the hybrid post-quantum one, then the classical
 /// ones a peer without it takes.
 const GROUPS: &str = "X25519MLKEM768:X25519:P-256:P-384";
+
+/// TLS 1.2's cipher suites, where a context allows it: those with forward secrecy (ECDHE) and
+/// an AEAD, and no other.
+const TLS12_CIPHERS: &str = "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305";
+
+/// What a server's sessions are bound to: one it gave is resumed by it alone.
+const SESSIONS: &str = "moddil";
 
 /// Why TLS failed: aws-lc's reason, or why a peer's certificate was not trusted.
 #[derive(Debug, Clone, PartialEq)]
@@ -127,15 +163,140 @@ impl Display for TlsError {
 /// Freed when dropped; each connection keeps what it needs of it.
 pub struct TlsConfig {
     ctx: *mut SslCtx,
+    server: bool,
 }
 
 impl TlsConfig {
     /// A client's: TLS 1.3, the hybrid key exchange first, and peers' certificates checked
-    /// against `roots` (DER certificates) and, if `os_roots`, the OS's trusted roots.
+    /// against `roots` (DER certificates) and, if `os_roots`, the OS's trusted roots. It keeps
+    /// the sessions servers give it, for its next connection to each host to resume.
     pub fn client(roots: &[Vec<u8>], os_roots: bool) -> TlsConfig with fail(TlsError) {
-        let config = TlsConfig::new()?;
-        let store = unsafe("ctx is the context just made") {
-            SSL_CTX_get_cert_store(config.ctx)
+        let config = TlsConfig::new(false)?;
+        config.trust(roots, os_roots)?;
+        let ok = unsafe("ctx is the context just made") {
+            moddil_tls_client_sessions(config.ctx)
+        };
+        if ok != 1 {
+            fail(failure("the TLS settings"));
+        }
+        config
+    }
+
+    /// A server's: TLS 1.3, presenting `chain` (DER certificates, its own first, then those
+    /// that lead to a root), whose first one's key is `key` (PKCS #8 DER). It resumes the
+    /// sessions it gave.
+    pub fn server(chain: &[Vec<u8>], key: &[u8]) -> TlsConfig with fail(TlsError) {
+        if chain.is_empty() {
+            fail(TlsError::new("a server needs a certificate"));
+        }
+        let config = TlsConfig::new(true)?;
+        let id = core::ffi::c_string(SESSIONS);
+        let ok = unsafe("ctx is the context just made; id is longer than SESSIONS") {
+            SSL_CTX_set_session_id_context(config.ctx, core::ffi::ptr_of(id.as_slice()), size(SESSIONS.len()))
+        };
+        if ok != 1 {
+            fail(failure("the TLS settings"));
+        }
+        config.present(chain, key)?;
+        config
+    }
+
+    /// Has a client's connections present `chain` (as a server's) with its key `key`, to a
+    /// server that asks for a certificate.
+    pub fn present(&self, chain: &[Vec<u8>], key: &[u8]) with fail(TlsError) {
+        if chain.is_empty() {
+            fail(TlsError::new("no certificate to present"));
+        }
+        let mut i = 0;
+        while i < chain.len() {
+            let x = certificate(chain[i].as_slice())?;
+            let ok = unsafe("ctx is this context's; it takes its own reference to x") {
+                let ok = if i == 0 { SSL_CTX_use_certificate(self.ctx, x) } else { SSL_CTX_add1_chain_cert(self.ctx, x) };
+                X509_free(x);
+                ok
+            };
+            if ok != 1 {
+                fail(failure("the certificate"));
+            }
+            i += 1;
+        }
+        let pkey = private_key(key)?;
+        let ok = unsafe("ctx is this context's; it takes its own reference to pkey") {
+            let ok = SSL_CTX_use_PrivateKey(self.ctx, pkey);
+            EVP_PKEY_free(pkey);
+            if ok == 1 { SSL_CTX_check_private_key(self.ctx) } else { ok }
+        };
+        if ok != 1 {
+            fail(TlsError::new("the key is not the certificate's"));
+        }
+    }
+
+    /// Has a server ask each client for a certificate, and refuse one that presents none, or
+    /// none that leads to `roots` (DER certificates) or, if `os_roots`, the OS's trusted roots.
+    pub fn ask(&self, roots: &[Vec<u8>], os_roots: bool) with fail(TlsError) {
+        self.trust(roots, os_roots)?;
+        unsafe("ctx is this context's; its connections made from here on ask") {
+            SSL_CTX_set_verify(self.ctx, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, core::ptr::null());
+        }
+    }
+
+    /// The protocols spoken over its connections (ALPN: `h2`, `http/1.1`), most wanted first.
+    /// A client offers them, and connects to a server that takes none; a server takes the
+    /// first of them a client offers, refuses a client that offers only others, and takes
+    /// none from a client that offers none. Each name is 1 to 255 bytes.
+    pub fn protocols(&self, names: &[String]) with fail(TlsError) {
+        let mut wire: Vec<u8> = Vec::new();
+        for name in names {
+            let n = name.len();
+            if n == 0 || n > 255 {
+                fail(TlsError::new(fmt"`{name}` is not a protocol's name: 1 to 255 bytes".as_str()));
+            }
+            wire.push(n.to::<u8>() ?! "at most 255");
+            let mut i = 0;
+            while i < n {
+                wire.push(name.as_str().byte_at(i));
+                i += 1;
+            }
+        }
+        if wire.is_empty() {
+            fail(TlsError::new("no protocol named"));
+        }
+        let ok = unsafe("ctx is this context's; wire is as long as said, and both copy it") {
+            let p = core::ffi::ptr_of(wire.as_slice());
+            if self.server { moddil_tls_server_protocols(self.ctx, p, size(wire.len())) == 1 } else { SSL_CTX_set_alpn_protos(self.ctx, p, size(wire.len())) == 0 }
+        };
+        if !ok {
+            fail(failure("the TLS protocols"));
+        }
+    }
+
+    /// Allows TLS 1.2, for a peer that lacks 1.3: with forward secrecy and an AEAD only.
+    pub fn allow_tls12(&self) with fail(TlsError) {
+        let ciphers = core::ffi::c_string(TLS12_CIPHERS);
+        let ok = unsafe("ctx is this context's; ciphers ends with a zero byte") {
+            SSL_CTX_set_min_proto_version(self.ctx, TLS1_2_VERSION) == 1 && SSL_CTX_set_strict_cipher_list(self.ctx, core::ffi::ptr_of(ciphers.as_slice())) == 1
+        };
+        if !ok {
+            fail(failure("the TLS settings"));
+        }
+    }
+
+    /// Allows TLS 1.2 and nothing later: a peer that lacks 1.3, to test against.
+    pub fn only_tls12(&self) with fail(TlsError) {
+        self.allow_tls12()?;
+        let ok = unsafe("ctx is this context's") {
+            SSL_CTX_set_max_proto_version(self.ctx, TLS1_2_VERSION)
+        };
+        if ok != 1 {
+            fail(failure("the TLS settings"));
+        }
+    }
+
+    /// Adds `roots` (DER certificates) and, if `os_roots`, the OS's trusted roots to what a
+    /// peer's certificate must lead to.
+    fn trust(&self, roots: &[Vec<u8>], os_roots: bool) with fail(TlsError) {
+        let store = unsafe("ctx is this context's") {
+            SSL_CTX_get_cert_store(self.ctx)
         };
         for der in roots {
             let x = certificate(der.as_slice())?;
@@ -146,49 +307,16 @@ impl TlsConfig {
         }
         if os_roots {
             let added = unsafe("the shim adds to ctx's store only") {
-                moddil_tls_os_roots(config.ctx)
+                moddil_tls_os_roots(self.ctx)
             };
             if added == 0 {
                 fail(TlsError::new("the OS's trusted roots were not found"));
             }
         }
-        config
-    }
-
-    /// A server's: TLS 1.3, presenting `chain` (DER certificates, its own first, then those
-    /// that lead to a root), whose first one's key is `key` (PKCS #8 DER).
-    pub fn server(chain: &[Vec<u8>], key: &[u8]) -> TlsConfig with fail(TlsError) {
-        if chain.is_empty() {
-            fail(TlsError::new("a server needs a certificate"));
-        }
-        let config = TlsConfig::new()?;
-        let mut i = 0;
-        while i < chain.len() {
-            let x = certificate(chain[i].as_slice())?;
-            let ok = unsafe("ctx is the context just made; it takes its own reference to x") {
-                let ok = if i == 0 { SSL_CTX_use_certificate(config.ctx, x) } else { SSL_CTX_add1_chain_cert(config.ctx, x) };
-                X509_free(x);
-                ok
-            };
-            if ok != 1 {
-                fail(failure("the certificate"));
-            }
-            i += 1;
-        }
-        let pkey = private_key(key)?;
-        let ok = unsafe("ctx is the context just made; it takes its own reference to pkey") {
-            let ok = SSL_CTX_use_PrivateKey(config.ctx, pkey);
-            EVP_PKEY_free(pkey);
-            if ok == 1 { SSL_CTX_check_private_key(config.ctx) } else { ok }
-        };
-        if ok != 1 {
-            fail(TlsError::new("the key is not the certificate's"));
-        }
-        config
     }
 
     /// A context for TLS 1.3 only, offering `GROUPS`.
-    fn new() -> TlsConfig with fail(TlsError) {
+    fn new(server: bool) -> TlsConfig with fail(TlsError) {
         unsafe("aws-lc's ERR_clear_error clears this thread's queue") {
             ERR_clear_error();
         }
@@ -198,7 +326,7 @@ impl TlsConfig {
         if core::ptr::is_null(ctx) {
             fail(failure("a TLS context"));
         }
-        let config = TlsConfig { ctx };
+        let config = TlsConfig { ctx, server };
         let groups = core::ffi::c_string(GROUPS);
         let ok = unsafe("ctx is the context just made; groups ends with a zero byte") {
             SSL_CTX_set_min_proto_version(ctx, TLS1_3_VERSION) == 1 && SSL_CTX_set1_groups_list(ctx, core::ffi::ptr_of(groups.as_slice())) == 1
@@ -270,6 +398,13 @@ impl Tls {
         };
         if !ok {
             fail(TlsError::new(fmt"`{host}` is not a host name or address".as_str()));
+        }
+        // The session its context holds for the host, if any, is offered.
+        let named = unsafe("ssl is the connection just made; name ends with a zero byte") {
+            moddil_tls_resume(tls.ssl, core::ffi::ptr_of(name.as_slice()))
+        };
+        if named < 0 {
+            fail(failure("a TLS connection"));
         }
         tls
     }
@@ -408,6 +543,59 @@ impl Tls {
         }
     }
 
+    /// The protocol agreed to speak over it (ALPN), once the handshake is done; `None` if none
+    /// was.
+    pub fn protocol(&self) -> Option<String> {
+        let bytes = self.copied(Part::Protocol)?;
+        Some(String::from_utf8(bytes) ?! "a protocol this side named")
+    }
+
+    /// Whether the handshake resumed a session of an earlier connection, in place of a new
+    /// one.
+    pub fn resumed(&self) -> bool {
+        unsafe("ssl is the connection's") {
+            SSL_session_reused(self.ssl) == 1
+        }
+    }
+
+    /// The certificate the peer presented (its own, DER); `None` if it presented none: a
+    /// client not asked for one.
+    pub fn peer_certificate(&self) -> Option<Vec<u8>> {
+        self.copied(Part::Certificate)
+    }
+
+    /// Who the peer's certificate says it is: its subject, as RFC 2253 writes a name
+    /// (`CN=a client,O=Example`); `None` if it presented none.
+    pub fn peer_subject(&self) -> Option<String> {
+        let bytes = self.copied(Part::Subject)?;
+        Some(String::from_utf8(bytes) ?! "RFC 2253 escapes what is not ASCII")
+    }
+
+    /// The bytes of `part`, copied from the connection; `None` if it has none.
+    fn copied(&self, part: Part) -> Option<Vec<u8>> {
+        let mut buf = zeros(256);
+        loop {
+            let cap = buf.len();
+            let n = count(unsafe("ssl is the connection's; buf is cap long") {
+                let (ssl, to, cap) = (self.ssl, &mut buf[0], size(cap));
+                let n = match part {
+                    Part::Protocol    => moddil_tls_protocol(ssl, to, cap),
+                    Part::Certificate => moddil_tls_peer_certificate(ssl, to, cap),
+                    Part::Subject     => moddil_tls_peer_subject(ssl, to, cap),
+                };
+                n.to::<usize>() ?! "a length is not negative"
+            });
+            if n == 0 {
+                return None;
+            }
+            if n <= cap {
+                buf.truncate(n);
+                return Some(buf);
+            }
+            buf = zeros(n);
+        }
+    }
+
     /// What the result `r` of a step means.
     fn step(&self, r: i32) -> Step {
         if r == 1 {
@@ -427,13 +615,18 @@ impl Tls {
         let verify = unsafe("ssl is the connection's") {
             SSL_get_verify_result(self.ssl)
         };
-        if verify != 0 {
+        // `X509_V_ERR_INVALID_CALL` is what it is before any certificate was checked.
+        if verify != 0 && verify != X509_V_ERR_INVALID_CALL {
             let why = unsafe("aws-lc's reasons are static text") {
                 core::ffi::c_text(X509_verify_cert_error_string(verify.to::<i64>() ?! "it widens"))
             };
             return TlsError::new(fmt"the peer's certificate is not trusted: {why}".as_str());
         }
-        if e == SSL_ERROR_SSL { failure("the TLS connection") } else { TlsError::new("the TLS connection failed") }
+        if e != SSL_ERROR_SSL {
+            return TlsError::new("the TLS connection failed");
+        }
+        let why = failure("the TLS connection");
+        if why.reason().contains("PEER_DID_NOT_RETURN_A_CERTIFICATE") { TlsError::new("the client presented no certificate") } else { why }
     }
 }
 
@@ -443,6 +636,13 @@ impl Drop for Tls {
             SSL_free(self.ssl);
         }
     }
+}
+
+/// What a connection gives as bytes of its own.
+enum Part {
+    Protocol,
+    Certificate,
+    Subject,
 }
 
 /// Whether `host` is an IP address: IPv6 has colons, IPv4 only digits and dots.

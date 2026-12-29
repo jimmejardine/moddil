@@ -360,12 +360,16 @@ Cryptography comes from an audited C library, aws-lc, through the C ABI, not rew
 Moddil, so Moddil inherits its audits and security fixes; the prelude's `Secret` and the OS's
 CSPRNG (`Entropy`) make using it safe; TLS (`net::tls`, which Hashiverse needs) is its first large consumer.
 
-**P110. TLS, further** (`mods/net`, `mods/aws-lc`; M). `net::tls` is TLS 1.3 only, as a client
-or a server with one certificate:
-- the OS's trusted roots are loaded into each connection's context: once a process, shared;
-- client certificates (mutual TLS), session resumption, ALPN (for HTTP/2), and TLS 1.2 for
-  servers that lack 1.3;
-- `https` as WASM, through the host's `fetch`: making a `TlsConn` there fails.
+**P110. TLS, further** (`mods/net`, `mods/aws-lc`; M). `net::tls` is TLS over a `Conn`, as a
+client or a server (`TlsClient`, `TlsServer`): sessions resumed, ALPN, client certificates,
+TLS 1.2 where allowed. Left:
+- `https` as WASM, through the host's `fetch`: making a `TlsConn` there fails;
+- `http::post` makes a `TlsClient` for each request, so nothing it sends resumes, and offers
+  no protocol: a client of `http`'s own that keeps its settings (and its connections);
+- a server's certificate chosen by the name a client asks for (SNI), and one replaced while
+  it serves (a renewal): a `TlsServer` has one `Identity`, for as long as it lives;
+- a client's sessions are kept by host name alone, in memory: 64 hosts' at most a
+  `TlsClient`, the oldest dropped.
 
 **P76. The lockfile, further** (`crates/project`, `crates/moddil`; M): `moddil.lock` records each
 mod's capabilities, C code and tree hash, and `moddil audit` flags a new capability or C code

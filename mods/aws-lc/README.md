@@ -29,14 +29,21 @@ BoringSSL), as a Moddil mod: the C library and safe functions over it.
 - **PEM** ([`pem.moddil`](src/pem.moddil), RFC 7468) is written in Moddil, not by aws-lc's C:
   `pem::encode` and `pem::decode` run on every target, WASM included, where `moddil.com/crypto`
   uses them.
-- **TLS** ([`tls.moddil`](src/tls.moddil)) is libssl's TLS 1.3 with no IO of its own: a `Tls`
+- **TLS** ([`tls.moddil`](src/tls.moddil)) is libssl's TLS 1.3 (and 1.2, with forward secrecy
+  and an AEAD only, where a context allows it) with no IO of its own: a `Tls`
   connection keeps its records in two memory `BIO`s, so its owner `put`s what the peer sent and
   `take`s what to send it, and each step (`handshake`, `read`, `write`, `shutdown`) says whether it
   is done, wants more from the peer, or failed and why. A `TlsConfig` is a client's trusted roots
   (DER, and the OS's) or a server's chain and key; the key exchanges offered are X25519MLKEM768,
-  X25519, P-256 and P-384. The OS's roots come from a shim of ours ([`c/roots.c`](c/roots.c)):
-  Windows's certificate store through CryptoAPI, else the OS's bundle file (`SSL_CERT_FILE`
-  first), straight into aws-lc's store. `moddil.com/net`'s `TlsConn` runs one over a connection.
+  X25519, P-256 and P-384. Either may name the protocols spoken over it (ALPN) and present a
+  certificate, and a server may ask clients for one; a connection says which protocol was
+  agreed, whether it resumed, and whose certificate the peer presented. A client's context
+  keeps the sessions servers give it (64 hosts' at most), and its next connection to a host
+  resumes one; a server's resumes those it gave. The OS's roots come from a shim of ours
+  ([`c/roots.c`](c/roots.c)): Windows's certificate store through CryptoAPI, else the OS's
+  bundle file (`SSL_CERT_FILE` first), read once a process and shared by every context. What
+  aws-lc calls back for is a shim too ([`c/tls.c`](c/tls.c)): a server's choice of protocol,
+  and a client's sessions. `moddil.com/net`'s `TlsConn` runs one over a connection.
 - **Where it runs:** natively and on the MIR interpreter (PEM everywhere). C does not run as
   WASM.
 

@@ -5,6 +5,21 @@
 //!
 //! A client trusts `Roots`: the OS's (what the network handler gives, `Net::roots`), certificates
 //! of its own, or both. A server presents an `Identity`: its certificate chain and key.
+//! `TlsConn::connect` and `TlsConn::accept` make one connection from those.
+//!
+//! A `TlsClient` and a `TlsServer` are settings made once for many connections, and what more
+//! than those two say:
+//! - **resumption**: a client's later connection to a host resumes the session its earlier one
+//!   was given (which comes with the server's first bytes after the handshake), and a server
+//!   resumes the sessions it gave: no certificate is sent or checked again
+//!   (`TlsConn::resumed`). Settings made for each connection never resume;
+//! - **the protocol spoken over it** (ALPN, `with_protocols`): `h2` or `http/1.1`, agreed in
+//!   the handshake (`TlsConn::protocol`);
+//! - **client certificates**: a server asks for one that leads to roots of its own
+//!   (`TlsServer::with_client_roots`) and sees whose it is (`TlsConn::peer_subject`); a
+//!   client presents an `Identity` (`TlsClient::with_identity`);
+//! - **TLS 1.2**, for a peer that lacks 1.3 (`with_tls12`): with forward secrecy and an AEAD
+//!   only.
 //!
 //! A `TlsConn` is affine (`stdlib.md`: graceful or abrupt close): `close` tells the peer
 //! (`close_notify`) and may suspend; dropping it ends the connection without telling. A
@@ -59,8 +74,8 @@ impl Roots {
     }
 }
 
-/// What a server presents: its certificate chain (its own first, then those that lead to a
-/// root), and its own certificate's private key.
+/// What a server presents, or a client to a server that asks: its certificate chain (its own
+/// first, then those that lead to a root), and its own certificate's private key.
 pub struct Identity {
     chain: Vec<Vec<u8>>,
     key: Secret<Vec<u8>>,
@@ -101,6 +116,166 @@ fn certificates(text: &str) -> Vec<Vec<u8>> {
     }
 }
 
+/// The names as a list of their own.
+fn named(names: &[&str]) -> Vec<String> {
+    let mut out = Vec::new();
+    for name in names {
+        out.push(name.to_string());
+    }
+    out
+}
+
+/// A TLS client's settings, made once for the connections it makes: its later connection to a
+/// host resumes the session an earlier one was given.
+pub struct TlsClient {
+    config: TlsConfig,
+}
+
+impl TlsClient {
+    /// A client that trusts `roots`, speaks TLS 1.3 only, offers no protocol and presents no
+    /// certificate.
+    pub fn new(roots: &Roots) -> TlsClient with fail(NetError) {
+        if const target.arch == Arch::Wasm32 {
+            fail(NetError::new("TLS runs only in native code"))
+        } else {
+            let config = try { TlsConfig::client(roots.certs.as_slice(), roots.os)? } catch {
+                e => fail(NetError::new(e.reason())),
+            };
+            TlsClient { config }
+        }
+    }
+
+    /// It, presenting `identity` to a server that asks for a certificate.
+    pub fn with_identity(self, identity: &Identity) -> TlsClient with fail(NetError) {
+        if const target.arch == Arch::Wasm32 {
+            fail(NetError::new("TLS runs only in native code"))
+        } else {
+            try { self.config.present(identity.chain.as_slice(), identity.key.expose().as_slice())? } catch {
+                e => fail(NetError::new(e.reason())),
+            }
+            self
+        }
+    }
+
+    /// It, offering to speak one of `names` over its connections (ALPN: `h2`, `http/1.1`), most
+    /// wanted first. A server that takes none of them refuses the connection; one that knows
+    /// no protocols takes none (`TlsConn::protocol`).
+    pub fn with_protocols(self, names: &[&str]) -> TlsClient with fail(NetError) {
+        if const target.arch == Arch::Wasm32 {
+            fail(NetError::new("TLS runs only in native code"))
+        } else {
+            try { self.config.protocols(named(names).as_slice())? } catch {
+                e => fail(NetError::new(e.reason())),
+            }
+            self
+        }
+    }
+
+    /// It, connecting with TLS 1.2 to a server that lacks 1.3.
+    pub fn with_tls12(self) -> TlsClient with fail(NetError) {
+        if const target.arch == Arch::Wasm32 {
+            fail(NetError::new("TLS runs only in native code"))
+        } else {
+            try { self.config.allow_tls12()? } catch {
+                e => fail(NetError::new(e.reason())),
+            }
+            self
+        }
+    }
+
+    /// TLS as the client over `conn`, to `host` (a DNS name or an IP address): the server's
+    /// certificate must be valid for `host` and lead to one of the client's roots, unless the
+    /// connection resumes one where it was. Fails if it does not, or the handshake does not
+    /// complete.
+    pub fn connect(&self, conn: Conn, host: &str) -> TlsConn with suspend, fail(NetError) {
+        if const target.arch == Arch::Wasm32 {
+            fail(NetError::new("TLS runs only in native code"))
+        } else {
+            let tls = try { Tls::client(&self.config, host)? } catch {
+                e => fail(NetError::new(e.reason())),
+            };
+            let c = TlsConn { conn, tls };
+            c.handshake()?;
+            c
+        }
+    }
+}
+
+/// A TLS server's settings, made once for the connections it accepts: it resumes the sessions
+/// it gave.
+pub struct TlsServer {
+    config: TlsConfig,
+}
+
+impl TlsServer {
+    /// A server that presents `identity`, speaks TLS 1.3 only, takes no protocol and asks
+    /// clients for no certificate.
+    pub fn new(identity: &Identity) -> TlsServer with fail(NetError) {
+        if const target.arch == Arch::Wasm32 {
+            fail(NetError::new("TLS runs only in native code"))
+        } else {
+            let config = try { TlsConfig::server(identity.chain.as_slice(), identity.key.expose().as_slice())? } catch {
+                e => fail(NetError::new(e.reason())),
+            };
+            TlsServer { config }
+        }
+    }
+
+    /// It, asking each client for a certificate: one that presents none, or none that leads to
+    /// `roots`, is refused. Whose it is: `TlsConn::peer_subject`.
+    pub fn with_client_roots(self, roots: &Roots) -> TlsServer with fail(NetError) {
+        if const target.arch == Arch::Wasm32 {
+            fail(NetError::new("TLS runs only in native code"))
+        } else {
+            try { self.config.ask(roots.certs.as_slice(), roots.os)? } catch {
+                e => fail(NetError::new(e.reason())),
+            }
+            self
+        }
+    }
+
+    /// It, speaking the first of `names` a client offers (ALPN: `h2`, `http/1.1`). A client
+    /// that offers only others is refused; with one that offers none, none is agreed
+    /// (`TlsConn::protocol`).
+    pub fn with_protocols(self, names: &[&str]) -> TlsServer with fail(NetError) {
+        if const target.arch == Arch::Wasm32 {
+            fail(NetError::new("TLS runs only in native code"))
+        } else {
+            try { self.config.protocols(named(names).as_slice())? } catch {
+                e => fail(NetError::new(e.reason())),
+            }
+            self
+        }
+    }
+
+    /// It, accepting TLS 1.2 from a client that lacks 1.3.
+    pub fn with_tls12(self) -> TlsServer with fail(NetError) {
+        if const target.arch == Arch::Wasm32 {
+            fail(NetError::new("TLS runs only in native code"))
+        } else {
+            try { self.config.allow_tls12()? } catch {
+                e => fail(NetError::new(e.reason())),
+            }
+            self
+        }
+    }
+
+    /// TLS as the server over `conn`. Fails if the handshake does not complete: a client it
+    /// refuses, or one that refuses it.
+    pub fn accept(&self, conn: Conn) -> TlsConn with suspend, fail(NetError) {
+        if const target.arch == Arch::Wasm32 {
+            fail(NetError::new("TLS runs only in native code"))
+        } else {
+            let tls = try { Tls::server(&self.config)? } catch {
+                e => fail(NetError::new(e.reason())),
+            };
+            let c = TlsConn { conn, tls };
+            c.handshake()?;
+            c
+        }
+    }
+}
+
 /// A TLS connection over a `Conn`.
 pub struct TlsConn {
     conn: Conn,
@@ -110,39 +285,39 @@ pub struct TlsConn {
 impl TlsConn {
     /// TLS as the client over `conn`, to `host` (a DNS name or an IP address): the server's
     /// certificate must be valid for `host` and lead to one of `roots`. Fails if it does not, or
-    /// the handshake does not complete.
+    /// the handshake does not complete. One connection of a `TlsClient` made for it: nothing is
+    /// resumed.
     pub fn connect(conn: Conn, host: &str, roots: &Roots) -> TlsConn with suspend, fail(NetError) {
-        if const target.arch == Arch::Wasm32 {
-            fail(NetError::new("TLS runs only in native code"))
-        } else {
-            let tls = try {
-                let config = TlsConfig::client(roots.certs.as_slice(), roots.os)?;
-                Tls::client(&config, host)?
-            } catch {
-                e => fail(NetError::new(e.reason())),
-            };
-            let c = TlsConn { conn, tls };
-            c.handshake()?;
-            c
-        }
+        TlsClient::new(roots)?.connect(conn, host)?
     }
 
     /// TLS as the server over `conn`, presenting `identity`. Fails if the handshake does not
-    /// complete.
+    /// complete. One connection of a `TlsServer` made for it: nothing is resumed.
     pub fn accept(conn: Conn, identity: &Identity) -> TlsConn with suspend, fail(NetError) {
-        if const target.arch == Arch::Wasm32 {
-            fail(NetError::new("TLS runs only in native code"))
-        } else {
-            let tls = try {
-                let config = TlsConfig::server(identity.chain.as_slice(), identity.key.expose().as_slice())?;
-                Tls::server(&config)?
-            } catch {
-                e => fail(NetError::new(e.reason())),
-            };
-            let c = TlsConn { conn, tls };
-            c.handshake()?;
-            c
-        }
+        TlsServer::new(identity)?.accept(conn)?
+    }
+
+    /// The protocol agreed to speak over it (ALPN: `h2`); `None` if none was.
+    pub fn protocol(&self) -> Option<String> {
+        self.tls.protocol()
+    }
+
+    /// Whether it resumed a session of an earlier connection: no certificate was sent or
+    /// checked again.
+    pub fn resumed(&self) -> bool {
+        self.tls.resumed()
+    }
+
+    /// The certificate the peer presented (its own, DER): a server's, or a client's that was
+    /// asked for one; `None` if it presented none.
+    pub fn peer_certificate(&self) -> Option<Vec<u8>> {
+        self.tls.peer_certificate()
+    }
+
+    /// Who the peer's certificate says it is: its subject, as RFC 2253 writes a name
+    /// (`CN=a client,O=Example`); `None` if it presented none.
+    pub fn peer_subject(&self) -> Option<String> {
+        self.tls.peer_subject()
     }
 
     /// The key exchange agreed: `X25519MLKEM768` unless the peer lacks it.
@@ -150,7 +325,8 @@ impl TlsConn {
         self.tls.group()
     }
 
-    /// The protocol's version: `TLSv1.3`.
+    /// The protocol's version: `TLSv1.3`, or `TLSv1.2` where both sides allow it and one lacks
+    /// 1.3.
     pub fn version(&self) -> String {
         self.tls.version()
     }

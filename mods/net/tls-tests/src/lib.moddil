@@ -1,9 +1,10 @@
 //! TLS over a connection (`net::tls`): a client and a server over a simulated connection, the
 //! server presenting a certificate for `localhost`, `test.example` and `127.0.0.1` from a test
-//! CA, valid until 2126. aws-lc's C runs natively and on the MIR interpreter, not as WASM.
+//! CA, valid until 2126; and a client presenting one from a CA of the clients' own. aws-lc's C
+//! runs natively and on the MIR interpreter, not as WASM.
 
 use net::http::{Handler, Request, Response, Status};
-use net::{Conn, Identity, Net, NetError, Roots, Stream, TlsConn};
+use net::{Conn, Identity, Net, NetError, Roots, Stream, TlsClient, TlsConn, TlsServer};
 
 /// The test CA's certificate: what the client trusts.
 const CA: &str = "-----BEGIN CERTIFICATE-----\nMIIBmTCCAT+gAwIBAgIUSLPoL74QJnaOQVsx5kacpnzieqYwCgYIKoZIzj0EAwIw\nGTEXMBUGA1UEAwwOTW9kZGlsIFRlc3QgQ0EwIBcNMjYxMjE1MjEzNjM1WhgPMjEy\nNjExMjEyMTM2MzVaMBkxFzAVBgNVBAMMDk1vZGRpbCBUZXN0IENBMFkwEwYHKoZI\nzj0CAQYIKoZIzj0DAQcDQgAEJ1rVpFE02TT616uC2IKtZmG7R/Qzc1mDpfhj+5qj\nhLbt8eMG7jRat8NMruwBXIDp9PnAZea2jT2i+1lfFw47X6NjMGEwHQYDVR0OBBYE\nFBIcEm2kRlGo+flruSkHW3hIxAr3MB8GA1UdIwQYMBaAFBIcEm2kRlGo+flruSkH\nW3hIxAr3MA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/BAQDAgEGMAoGCCqGSM49\nBAMCA0gAMEUCIQD0PpEGVgN6zzvCXchkveFVQ0SioDQ4DZjL2TVNaQI6+wIgTF01\nPr13y0UJVbvYMKnAoZ7wmpDM208ZkqVxQtqjgAo=\n-----END CERTIFICATE-----\n";
@@ -13,6 +14,15 @@ const CERT: &str = "-----BEGIN CERTIFICATE-----\nMIIB0zCCAXigAwIBAgIUddq3ePsL5tD
 
 /// The server's private key (PKCS #8): a test key, published here.
 const KEY: &str = "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgGkBYwdh2MI0Lyhoq\no8iVCDgDs2XmnNTDlVm6OIJztx6hRANCAAR0ftodoTnjyXF0zte3LD5bihd/RkX4\nCni7eP0G3QNTtS9GE+5DnaGW0MlOZuPTn0hu9jLN2GIbvBlHgRKE6CLU\n-----END PRIVATE KEY-----\n";
+
+/// The clients' CA: what a server that asks for certificates trusts.
+const CLIENT_CA: &str = "-----BEGIN CERTIFICATE-----\nMIIBpzCCAU2gAwIBAgIUR73dCK1ufsrXMagVplmlbl0H0jswCgYIKoZIzj0EAwIw\nIDEeMBwGA1UEAwwVTW9kZGlsIFRlc3QgQ2xpZW50IENBMCAXDTI2MTIyODIxNDQx\nMloYDzIxMjYxMjA0MjE0NDEyWjAgMR4wHAYDVQQDDBVNb2RkaWwgVGVzdCBDbGll\nbnQgQ0EwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATj94llLtT3Plpc/wqYTr4B\nO3XkRq0+qgw5uXUzvDaVq4q89jkOcsn0TLl68YLskk/FTP9J46ww8AuhJoRPIGRz\no2MwYTAdBgNVHQ4EFgQU/xC2tR3GRDDMevvC6Pw6qu9ZV58wHwYDVR0jBBgwFoAU\n/xC2tR3GRDDMevvC6Pw6qu9ZV58wDwYDVR0TAQH/BAUwAwEB/zAOBgNVHQ8BAf8E\nBAMCAQYwCgYIKoZIzj0EAwIDSAAwRQIhAOUC1d2mFWZ1oJ40kX5axgVbdiMHwFmT\nxexXqhxDJQ7rAiBUY57uzmBFqkzdteSpan7yZOiPvfxnJYrQ4TtyMNQr0g==\n-----END CERTIFICATE-----\n";
+
+/// A client's certificate (`CN=a client`), issued by the clients' CA, and its private key
+/// (PKCS #8): a test key, published here.
+const CLIENT_CERT: &str = "-----BEGIN CERTIFICATE-----\nMIIBrDCCAVKgAwIBAgIUcYPfUSiLXUZMJCfdDE/GaFl67aYwCgYIKoZIzj0EAwIw\nIDEeMBwGA1UEAwwVTW9kZGlsIFRlc3QgQ2xpZW50IENBMCAXDTI2MTIyODIxNDQx\nM1oYDzIxMjYxMjA0MjE0NDEzWjATMREwDwYDVQQDDAhhIGNsaWVudDBZMBMGByqG\nSM49AgEGCCqGSM49AwEHA0IABO6yxtLdyZX2mQeR01eAiESrO01ZeRSF4x1yxElr\nBfT0YmGf4F84DIMdN3byO25nV0YVesLRqescPqscIIps/jOjdTBzMAwGA1UdEwEB\n/wQCMAAwDgYDVR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsGAQUFBwMCMB0GA1Ud\nDgQWBBQppDpqUuqYIL6hUCryqGL73I9jdDAfBgNVHSMEGDAWgBT/ELa1HcZEMMx6\n+8Lo/Dqq71lXnzAKBggqhkjOPQQDAgNIADBFAiBaobT5SxJbCV5r5a8mZ9ZXBJTn\nqMowvcy48E7Nllh02wIhAO7LAeTt9tGd+KvDqozh3dcrzfpEDM4rwkrXdBc5TBRJ\n-----END CERTIFICATE-----\n";
+
+const CLIENT_KEY: &str = "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQge+QTSzu2q9nYaZKT\nbxw5kVmC9SFUGlvR3FIK55omIV6hRANCAATussbS3cmV9pkHkdNXgIhEqztNWXkU\nheMdcsRJawX09GJhn+BfOAyDHTd28jtuZ1dGFXrC0anrHD6rHCCKbP4z\n-----END PRIVATE KEY-----\n";
 
 fn identity() -> Identity with fail(NetError) {
     Identity::from_pem(CERT, &Secret::new(KEY.to_string()))?
@@ -71,8 +81,11 @@ test "a certificate from a CA not trusted is refused" {
     exchange("localhost", Roots::none())?  // => "the peer's certificate is not trusted: unable to get local issuer certificate"
 }
 
+/// Read from the OS once a process: a second client's are the first's.
 test "the OS's roots are found, and do not trust the test CA" {
     exchange("localhost", Roots::os())?  // => "the peer's certificate is not trusted: unable to get local issuer certificate"
+    ;
+    exchange("localhost", Roots::os().with_pem(CA)?)?  // => "X25519MLKEM768 TLSv1.3 4"
 }
 
 test "PEM text without a certificate is refused" {
@@ -96,6 +109,141 @@ test "a closed connection reads as ended" {
         TlsConn::connect(client, "localhost", &roots)?.close()?;
     })?;
     ended  // => true
+}
+
+/// One connection from `client` to `server`: the client sends `ping`, reads the answer and
+/// closes. The client's view (the protocol agreed, whether it resumed, the answer; or why it
+/// failed, or `closed` if the server ended it unanswered), then the server's (the protocol,
+/// whether it resumed, whose certificate the client presented; or why it failed).
+fn meet(client: &TlsClient, server: &TlsServer) -> String with suspend, spawn, fail(NetError) {
+    let (near, far) = Conn::pair();
+    let mut theirs = String::new();
+    let mut mine = String::new();
+    scope(|s| {
+        s.spawn(|| {
+            theirs = match try { server.accept(far)? } {
+                Ok(tls) => {
+                    let who = tls.peer_subject().unwrap_or("nobody".to_string());
+                    let seen = fmt"{tls.protocol():?} {tls.resumed()} {who}";
+                    while let Some(bytes) = tls.read() {
+                        try { tls.write_text(fmt"{bytes.len()}".as_str())? } catch {
+                            _ => break,
+                        }
+                    }
+                    seen
+                }
+                Err(e) => e.reason().to_string(),
+            };
+        });
+        mine = match try { client.connect(near, "localhost")? } {
+            Ok(tls) => {
+                let seen = fmt"{tls.protocol():?} {tls.resumed()}";
+                tls.write_text("ping")?;
+                let answer = match tls.read() {
+                    Some(bytes) => String::from_utf8(bytes) ?! "it is text",
+                    None        => "closed".to_string(),
+                };
+                discard(try { tls.close()? }, "the server may have ended it");
+                fmt"{seen} {answer}"
+            }
+            Err(e) => e.reason().to_string(),
+        };
+    })?;
+    fmt"{mine} | {theirs}"
+}
+
+fn client() -> TlsClient with fail(NetError) {
+    TlsClient::new(&trusted()?)?
+}
+
+fn server() -> TlsServer with fail(NetError) {
+    TlsServer::new(&identity()?)?
+}
+
+fn a_client() -> Identity with fail(NetError) {
+    Identity::from_pem(CLIENT_CERT, &Secret::new(CLIENT_KEY.to_string()))?
+}
+
+test "a server speaks the first of its protocols a client offers" {
+    let s = server()?.with_protocols(&["h2", "http/1.1"])?;
+    meet(&client()?.with_protocols(&["http/1.1", "h2"])?, &s)?  // => "Some(\"h2\") false 4 | Some(\"h2\") false nobody"
+    ;
+    meet(&client()?.with_protocols(&["http/1.1"])?, &s)?  // => "Some(\"http/1.1\") false 4 | Some(\"http/1.1\") false nobody"
+    ;
+    // A client that offers none is served, with none agreed; so is one whose server takes none.
+    meet(&client()?, &s)?  // => "None false 4 | None false nobody"
+    ;
+    meet(&client()?.with_protocols(&["h2"])?, &server()?)?  // => "None false 4 | None false nobody"
+}
+
+test "a server refuses a client that offers only protocols it does not speak" {
+    let seen = meet(&client()?.with_protocols(&["spdy/1"])?, &server()?.with_protocols(&["h2"])?)?;
+    seen  // => "the TLS connection failed: error:10000460:SSL routines:OPENSSL_internal:TLSV1_ALERT_NO_APPLICATION_PROTOCOL | the TLS connection failed: error:10000133:SSL routines:OPENSSL_internal:NO_APPLICATION_PROTOCOL"
+    ;
+    match try { client()?.with_protocols(&["h2", ""])? } {
+        Ok(_)  => "",
+        Err(e) => e.reason(),
+    }  // => "`` is not a protocol's name: 1 to 255 bytes"
+}
+
+test "a client's later connection resumes the session its first was given" {
+    let (c, s) = (client()?.with_protocols(&["h2"])?, server()?.with_protocols(&["h2"])?);
+    meet(&c, &s)?  // => "Some(\"h2\") false 4 | Some(\"h2\") false nobody"
+    ;
+    meet(&c, &s)?  // => "Some(\"h2\") true 4 | Some(\"h2\") true nobody"
+    ;
+    meet(&c, &s)?  // => "Some(\"h2\") true 4 | Some(\"h2\") true nobody"
+    ;
+    // Another client has no session to resume; and another server knows none of the first's.
+    meet(&client()?, &s)?  // => "None false 4 | None false nobody"
+    ;
+    meet(&c, &server()?)?  // => "None false 4 | None false nobody"
+}
+
+test "a server that asks for a certificate sees whose a client presents" {
+    let s = server()?.with_client_roots(&Roots::none().with_pem(CLIENT_CA)?)?;
+    let c = client()?.with_identity(&a_client()?)?;
+    meet(&c, &s)?  // => "None false 4 | None false CN=a client"
+    ;
+    // Resumed, the session says who it is.
+    meet(&c, &s)?  // => "None true 4 | None true CN=a client"
+    ;
+    // A server that asks for none is presented none.
+    meet(&c, &server()?)?  // => "None false 4 | None false nobody"
+}
+
+test "a server that asks for a certificate refuses a client without one it trusts" {
+    let s = server()?.with_client_roots(&Roots::none().with_pem(CLIENT_CA)?)?;
+    // In TLS 1.3 a client's handshake is over before the server reads its certificate: what
+    // the client sees is its connection ended.
+    meet(&client()?, &s)?  // => "None false closed | the client presented no certificate"
+    ;
+    // The server's own certificate leads to no root the clients' do.
+    meet(&client()?.with_identity(&identity()?)?, &s)?  // => "None false closed | the peer's certificate is not trusted: unable to get local issuer certificate"
+}
+
+test "an identity whose key is another certificate's is refused" {
+    let mixed = Identity::from_pem(CLIENT_CERT, &Secret::new(KEY.to_string()))?;
+    match try { client()?.with_identity(&mixed)? } {
+        Ok(_)  => "",
+        Err(e) => e.reason(),
+    }  // => "the key is not the certificate's"
+}
+
+test "a client and a server that allow TLS 1.2 still agree on 1.3" {
+    let (near, far) = Conn::pair();
+    let (c, s) = (client()?.with_tls12()?, server()?.with_tls12()?);
+    let mut version = String::new();
+    scope(|sc| {
+        sc.spawn(|| {
+            let tls = s.accept(far)?;
+            let _ = tls.read();
+        })?;
+        let tls = c.connect(near, "localhost")?;
+        version = tls.version();
+        tls.close()?;
+    })?;
+    version  // => "TLSv1.3"
 }
 
 /// A network of one server, at `test.example:443`, which serves HTTPS: each connection is
