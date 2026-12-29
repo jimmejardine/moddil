@@ -95,6 +95,39 @@ impl<K: Hash + Eq, V> OrderedMap<K, V> {
         None
     }
 
+    /// `new`, failing where the allocator in scope has no room.
+    pub fn try_new() -> OrderedMap<K, V> with fail(OutOfMemory) {
+        OrderedMap { entries: Vec::try_with_capacity(0)?, index: HashMap::try_new()?, len: 0 }
+    }
+
+    /// `insert`, failing where there is no room: the map then holds what it held, and `key`
+    /// and `value` are dropped.
+    pub fn try_insert(&mut self, key: K, value: V) -> Option<V> with fail(OutOfMemory) {
+        let p = self.find(&key);
+        if p >= 0 {
+            return match &mut self.entries[p] {
+                Some((_, v)) => Some(replace(v, value)),
+                None         => None,
+            };
+        }
+        // Room for the entry first, then its place in the index: the entry itself is put last,
+        // asking for nothing.
+        self.entries.try_reserve(1)?;
+        let h = hash_of(&key);
+        let at = self.entries.len();
+        match self.index.get_mut(&h) {
+            Some(positions) => positions.try_push(at)?,
+            None            => {
+                let mut positions: Vec<int> = Vec::try_with_capacity(1)?;
+                positions.push(at);
+                self.index.try_insert(h, positions)?;
+            }
+        }
+        self.entries.push(Some((key, value)));
+        self.len += 1;
+        None
+    }
+
     /// Takes out `key`'s entry, giving back its value; the others keep their order.
     pub fn remove(&mut self, key: &K) -> Option<V> {
         let p = self.find(key);
@@ -246,6 +279,17 @@ impl<T: Hash + Eq> OrderedSet<T> {
     /// Adds `x` last: whether it was not there already (if it was, it keeps its place).
     pub fn insert(&mut self, x: T) -> bool {
         self.map.insert(x, ()).is_none()
+    }
+
+    /// `new`, failing where the allocator in scope has no room.
+    pub fn try_new() -> OrderedSet<T> with fail(OutOfMemory) {
+        OrderedSet { map: OrderedMap::try_new()? }
+    }
+
+    /// `insert`, failing where there is no room: the set then holds what it held, and `x` is
+    /// dropped.
+    pub fn try_insert(&mut self, x: T) -> bool with fail(OutOfMemory) {
+        self.map.try_insert(x, ())?.is_none()
     }
 
     /// Takes `x` out: whether it was there.

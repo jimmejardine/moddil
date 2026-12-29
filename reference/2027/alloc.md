@@ -81,13 +81,18 @@ scope: what the allocator itself makes, a list of its blocks say, does not come 
 asked for with a `try_` form (**alloc.try.1**).
 
 **alloc.try.1** The prelude's `try_` forms ask for storage and fail with `OutOfMemory` where
-the allocator has no room: `Vec::try_with_capacity(n)`, `v.try_reserve(extra)`, `v.try_push(x)`
-and, for `T: Copy`, `v.try_extend_from_slice(items)`; `String::try_from_str(s)`,
-`s.try_reserve(extra)` and `s.try_push_str(text)`; and `Box::try_new(x)`. Each asks the
+the allocator has no room: `Vec::try_with_capacity(n)`, `v.try_reserve(extra)`, `v.try_push(x)`,
+`v.try_insert(i, x)` and, for `T: Copy`, `v.try_extend_from_slice(items)`;
+`String::try_from_str(s)`, `s.try_reserve(extra)`, `s.try_push_str(text)`, `s.try_push(c)` and
+`s.try_write(&x)`, which writes a `Display` value at the end as `fmt"{x}"` would; `Box::try_new(x)`
+and `x.try_to_rc()`; and the `core` mod's `HashMap::try_new()` and `m.try_insert(k, v)`, and
+`HashSet`'s `try_new` and `try_insert`. Each asks the
 allocator its other form does: the one in scope for new storage (**alloc.make.1**), and the one
 a buffer was made with to grow it (**alloc.keep.1**). One that fails leaves what it was asked
 to grow as it was, with its elements and its storage, and drops a value it was given
-(`try_push`'s `x`, `try_new`'s). `try_reserve` asks for twice the room, as `reserve` does, and
+(`try_push`'s `x`, `try_new`'s); text `try_write` fails on holds none of what was being
+written, and a map holds the entries it held, though it may have more buckets. A `try_insert`
+of a key a map holds replaces its value and asks for nothing. `try_reserve` asks for twice the room, as `reserve` does, and
 then for only what is needed if there is no room for that; after it, `extra` more elements, or
 bytes, are added without storage being asked for. With the default allocator they fail where
 the host gives no memory; the interpreter's default allocator always has room.

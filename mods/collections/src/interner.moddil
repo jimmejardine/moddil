@@ -116,6 +116,32 @@ impl<T: Hash + Eq> Interner<T> {
         }
     }
 
+    /// `new`, failing where the allocator in scope has no room.
+    pub fn try_new() -> Interner<T> with fail(OutOfMemory) {
+        Interner { values: Vec::try_with_capacity(0)?, index: HashMap::try_new()? }
+    }
+
+    /// `intern`, failing where there is no room to store a new `x`: the interner then holds
+    /// what it held, and `x` is dropped.
+    pub fn try_intern(&mut self, x: T) -> Symbol<T> with fail(OutOfMemory) {
+        if let Some(s) = self.get(&x) {
+            return s;
+        }
+        self.values.try_reserve(1)?;
+        let id = self.values.len();
+        let h = hash_of(&x);
+        match self.index.get_mut(&h) {
+            Some(ids) => ids.try_push(id)?,
+            None      => {
+                let mut ids: Vec<int> = Vec::try_with_capacity(1)?;
+                ids.push(id);
+                self.index.try_insert(h, ids)?;
+            }
+        }
+        self.values.push(x);
+        Symbol { id }
+    }
+
     /// The value `s` names; traps if `s` is not one of this interner's.
     pub fn resolve(&self, s: Symbol<T>) -> &T {
         &self.values[s.id]

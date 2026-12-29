@@ -74,6 +74,20 @@ impl<K: Ord, V> TreeMap<K, V> {
         old
     }
 
+    /// `new`, failing where the allocator in scope has no room.
+    pub fn try_new() -> TreeMap<K, V> with fail(OutOfMemory) {
+        TreeMap { nodes: Vec::try_with_capacity(0)?, root: NIL }
+    }
+
+    /// `insert`, failing where there is no room: the map is then as it was, and `key` and
+    /// `value` are dropped.
+    pub fn try_insert(&mut self, key: K, value: V) -> Option<V> with fail(OutOfMemory) {
+        if self.find(&key) == NIL {
+            self.nodes.try_reserve(1)?;
+        }
+        self.insert(key, value)
+    }
+
     /// Takes out the entry for `key`, giving back its value.
     pub fn remove(&mut self, key: &K) -> Option<V> {
         let at = self.root;
@@ -431,6 +445,16 @@ impl<T: Ord> TreeSet<T> {
     /// Adds `x`: whether it was not there already.
     pub fn insert(&mut self, x: T) -> bool {
         self.map.insert(x, ()).is_none()
+    }
+
+    /// `new`, failing where the allocator in scope has no room.
+    pub fn try_new() -> TreeSet<T> with fail(OutOfMemory) {
+        TreeSet { map: TreeMap::try_new()? }
+    }
+
+    /// `insert`, failing where there is no room: the set is then as it was, and `x` is dropped.
+    pub fn try_insert(&mut self, x: T) -> bool with fail(OutOfMemory) {
+        self.map.try_insert(x, ())?.is_none()
     }
 
     /// Takes `x` out: whether it was there.

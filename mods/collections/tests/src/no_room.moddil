@@ -1,0 +1,177 @@
+//! The `try_` forms, in an arena of a fixed size: each collection is filled until there is no
+//! room, and then holds what it held.
+
+use alloc::Arena;
+use collections::{BinaryHeap, Deque, Interner, Map, OrderedMap, OrderedSet, PersistentList, RingBuffer, Set, TreeMap, TreeSet};
+
+test "a map and a set keep what they hold where there is no room" {
+    let arena = Arena::bounded(4000);
+    with Alloc = &arena {
+        let mut m: Map<int, int> = Map::try_new()?;
+        let mut n = 0;
+        loop {
+            match try { m.try_insert(n, -n)? } {
+                Ok(old) => assert(old.is_none()),
+                Err(_)  => break,
+            }
+            n += 1;
+        }
+        assert(n > 8 && m.len() == n);
+        for i in 0..n {
+            assert(m.get(&i) == Some(&-i));
+        }
+        assert(m.try_insert(1, 7)? == Some(-1));
+    }
+    let arena = Arena::bounded(2000);
+    with Alloc = &arena {
+        let mut s: Set<int> = Set::try_new()?;
+        s.try_insert(1)?;
+        let r = try {
+            for i in 0..1000 {
+                s.try_insert(i)?;
+            }
+        };
+        assert(r == Err(OutOfMemory) && s.contains(&1) && !s.try_insert(1)?);
+    }
+}
+
+test "a deque, a ring buffer and a heap keep what they hold where there is no room" {
+    let arena = Arena::bounded(3000);
+    with Alloc = &arena {
+        // Made while there is room: a full ring buffer then asks for nothing.
+        let mut ring: RingBuffer<int> = RingBuffer::try_new(2)?;
+        ring.try_push(1)?;
+        ring.try_push(2)?;
+        let mut h: BinaryHeap<int> = BinaryHeap::try_new()?;
+        h.try_push(3)?;
+        let mut d: Deque<int> = Deque::try_new()?;
+        let mut n = 0;
+        loop {
+            let r = try {
+                d.try_push_back(n)?;
+                d.try_push_front(-n)?;
+            };
+            if r.is_err() {
+                break;
+            }
+            n += 1;
+        }
+        assert(n > 2 && d.len() >= 2 * n && d.front() == Some(&(1 - n)));
+        assert(d.get(n - 1) == Some(&0) && d.get(n) == Some(&0));
+        let r = try {
+            for i in 0..1000 {
+                h.try_push(i)?;
+            }
+        };
+        assert(r == Err(OutOfMemory) && h.peek().is_some());
+        let greatest = *(h.peek() ?! "it holds 3");
+        assert(greatest >= 3 && h.pop() == Some(greatest));
+        assert(ring.try_push(3)? == Some(1) && ring.try_push(4)? == Some(2));
+    }
+    let arena = Arena::bounded(8);
+    with Alloc = &arena {
+        let _first: Vec<u8> = Vec::try_with_capacity(8)?;
+        let r = try {
+            let ring: RingBuffer<int> = RingBuffer::try_new(4)?;
+            ring.len()
+        };
+        assert(r == Err(OutOfMemory));
+    }
+}
+
+test "the sorted and the ordered maps keep what they hold where there is no room" {
+    let arena = Arena::bounded(6000);
+    with Alloc = &arena {
+        let mut t: TreeMap<int, int> = TreeMap::try_new()?;
+        let mut n = 0;
+        while n < 100 {
+            // Out of order, so the tree turns as it grows.
+            let r = try { t.try_insert((n * 7) % 101, n)? };
+            if r.is_err() {
+                break;
+            }
+            n += 1;
+        }
+        assert(n > 4 && t.len() == n);
+        let mut last = -1;
+        for (k, _) in t.iter() {
+            assert(*k > last);
+            last = *k;
+        }
+        assert(t.try_insert(0, 9)? == Some(0));
+    }
+    let arena = Arena::bounded(2000);
+    with Alloc = &arena {
+        let mut ts: TreeSet<int> = TreeSet::try_new()?;
+        let r = try {
+            for i in 0..2000 {
+                ts.try_insert(i)?;
+            }
+        };
+        assert(r == Err(OutOfMemory) && ts.len() < 2000);
+    }
+    let arena = Arena::bounded(6000);
+    with Alloc = &arena {
+        let mut o: OrderedMap<int, int> = OrderedMap::try_new()?;
+        let mut n = 0;
+        loop {
+            let r = try { o.try_insert(1000 - n, n)? };
+            if r.is_err() {
+                break;
+            }
+            n += 1;
+        }
+        assert(n > 4 && o.len() == n);
+        let mut at = 0;
+        for (k, v) in o.iter() {
+            assert(*k == 1000 - at && *v == at);
+            at += 1;
+        }
+        assert(at == n && o.try_insert(1000, 5)? == Some(0));
+    }
+    let arena = Arena::bounded(3000);
+    with Alloc = &arena {
+        let mut os: OrderedSet<int> = OrderedSet::try_new()?;
+        os.try_insert(4)?;
+        let r = try {
+            for i in 0..2000 {
+                os.try_insert(i)?;
+            }
+        };
+        assert(r == Err(OutOfMemory) && os.contains(&4) && !os.try_insert(4)?);
+    }
+}
+
+test "an interner and a persistent list keep what they hold where there is no room" {
+    let arena = Arena::bounded(4000);
+    with Alloc = &arena {
+        let mut names: Interner<int> = Interner::try_new()?;
+        let first = names.try_intern(500)?;
+        let mut n = 0;
+        loop {
+            let r = try { names.try_intern(n)? };
+            if r.is_err() {
+                break;
+            }
+            n += 1;
+        }
+        assert(n > 4 && names.len() == n + 1);
+        assert(*names.resolve(first) == 500 && names.try_intern(500)? == first);
+    }
+    let arena = Arena::bounded(2000);
+    with Alloc = &arena {
+        let mut list: PersistentList<int> = PersistentList::new();
+        let mut m = 0;
+        loop {
+            match try { list.try_push_front(m)? } {
+                Ok(longer) => list = longer,
+                Err(_)     => break,
+            }
+            m += 1;
+            if m == 5000 {
+                break;
+            }
+        }
+        assert(list.len() == m && (m == 0 || list.first() == Some(&(m - 1))));
+    }
+}

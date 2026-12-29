@@ -38,6 +38,15 @@ impl<T> PersistentList<T> {
         PersistentList { head: Some(Cell { value: x, next }.to_rc()), len: self.len + 1 }
     }
 
+    /// `push_front`, failing where the allocator in scope has no room; `x` is then dropped.
+    pub fn try_push_front(&self, x: T) -> PersistentList<T> with fail(OutOfMemory) {
+        let next = match &self.head {
+            Some(c) => Some(c.share()),
+            None    => None,
+        };
+        PersistentList { head: Some(Cell { value: x, next }.try_to_rc()?), len: self.len + 1 }
+    }
+
     /// The first value, if there is one.
     pub fn first(&self) -> Option<&T> {
         match &self.head {

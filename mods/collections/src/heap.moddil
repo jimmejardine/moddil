@@ -38,6 +38,17 @@ impl<T: Ord> BinaryHeap<T> {
         }
     }
 
+    /// `new`, failing where the allocator in scope has no room.
+    pub fn try_new() -> BinaryHeap<T> with fail(OutOfMemory) {
+        BinaryHeap { values: Vec::try_with_capacity(0)? }
+    }
+
+    /// `push`, failing where there is no room: the queue is then as it was, and `x` is dropped.
+    pub fn try_push(&mut self, x: T) with fail(OutOfMemory) {
+        self.values.try_reserve(1)?;
+        self.push(x);
+    }
+
     /// Takes out the greatest value.
     pub fn pop(&mut self) -> Option<T> {
         let n = self.values.len();

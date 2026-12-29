@@ -32,6 +32,26 @@ impl TextWrite for String {
     }
 }
 
+// A `String` written to for as long as it has room (`String::try_write`): after the first part
+// that finds none, nothing more is written, and `failed` says so.
+view __TryText {
+    out: &mut String,
+    failed: bool,
+}
+
+impl TextWrite for __TryText {
+    fn write_str(&mut self, s: &str) {
+        if !self.failed {
+            match try { self.out.try_push_str(s)? } {
+                Ok(_)  => {}
+                Err(_) => {
+                    self.failed = true;
+                }
+            }
+        }
+    }
+}
+
 // How a value is written as text: in `fmt"…"`'s holes, and by `to_string`.
 trait Display {
     fn fmt(&self, out: &mut dyn TextWrite);
@@ -374,6 +394,24 @@ impl String {
     fn try_push_str(&mut self, s: &str) with fail(OutOfMemory) {
         self.try_reserve(s.len())?;
         self.push_str(s);
+    }
+
+    // `push`, failing where its allocator has no room: it is then as it was (`alloc.try.1`).
+    fn try_push(&mut self, c: char) with fail(OutOfMemory) {
+        self.try_reserve(c.len_utf8())?;
+        self.push(c);
+    }
+
+    // Writes `x` at the end as `Display` writes it, failing where its allocator has no room:
+    // it is then as it was (`alloc.try.1`).
+    fn try_write<D: Display>(&mut self, x: &D) with fail(OutOfMemory) {
+        let kept = self.len();
+        let mut w = __TryText { out: self, failed: false };
+        x.fmt(&mut w);
+        if w.failed {
+            self.cut(kept);
+            fail(OutOfMemory);
+        }
     }
 
     // `from_str`, failing where the allocator in scope has no room (`alloc.try.1`).

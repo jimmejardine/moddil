@@ -32,7 +32,7 @@ and more in a heap buffer, so `s.capacity()`, how many bytes it holds before it 
 below 23 (`String::new().capacity()` is 23). Past 23 bytes the text moves to the heap, and a full
 heap buffer doubles; `String::with_capacity(n)` reserves `n` bytes, on the heap if `n` is above
 23. Where its bytes are changes nothing else: its text, length and comparisons are the same.
-`String::try_from_str`, `try_reserve` and `try_push_str` fail where there is no room
+`String::try_from_str`, `try_reserve`, `try_push_str`, `try_push` and `try_write` fail where there is no room
 (**alloc.try.1**, [The allocator in scope](alloc.md)).
 
 **text.string.2** A `String` is moved, not copied ([Ownership](ownership.md)); `s.clone()` is a

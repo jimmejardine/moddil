@@ -5,6 +5,7 @@
 
 use core::atomic::{self, Ordering};
 use core::cell::UnsafeCell;
+use core::collections::{HashMap, HashSet};
 
 /// An allocator with a fixed number of bytes to give, taken from the default.
 struct Limited {
@@ -202,4 +203,119 @@ test "a box made where there is room" {
         assert(r.is_err());
     }
     assert(a.left() == 8);
+}
+
+test "an element put in the middle where there is room" {
+    let a = Limited::new(16);
+    with Alloc = &a {
+        let mut v: Vec<int> = Vec::try_with_capacity(2)?;
+        v.try_insert(0, 3)?;
+        v.try_insert(0, 1)?;
+        let r = try { v.try_insert(1, 2)? };
+        assert(r == Err(OutOfMemory));
+        assert(v.len() == 2 && v[0] == 1 && v[1] == 3);
+    }
+    let mut v: Vec<int> = Vec::new();
+    v.try_insert(0, 3)?;
+    v.try_insert(0, 1)?;
+    v.try_insert(1, 2)?;
+    assert(v.len() == 3 && v[1] == 2);
+}
+
+test "a shared value made where there is room" {
+    let drops = UnsafeCell::new(0);
+    // An `Rc`'s allocation holds its counts before the value.
+    let a = Limited::new(64);
+    with Alloc = &a {
+        let r = 7.try_to_rc()?;
+        assert(*r == 7 && a.left() < 64);
+        let big = try { (Noted { drops: drops.get() }, [0; 100]).try_to_rc()? };
+        assert(big.is_err());
+        // The value that found no room is dropped.
+        assert(atomic::load(drops.get(), Ordering::SeqCst) == 1);
+    }
+    assert(a.left() == 64);
+}
+
+test "a character and a value written onto text" {
+    let a = Limited::new(46);
+    with Alloc = &a {
+        let mut s = String::new();
+        let mut i = 0;
+        while i < 23 {
+            s.try_push('a')?;
+            i += 1;
+        }
+        // Inline until here; one more moves it to the heap.
+        assert(a.left() == 46);
+        s.try_push('é')?;
+        assert(s.len() == 25 && a.left() == 0);
+        s.try_write(&1234567)?;
+        assert(s.len() == 32);
+        // No room for the rest: the text is as it was, with none of the number's digits.
+        let r = try { s.try_write(&123456789012345)? };
+        assert(r == Err(OutOfMemory));
+        assert(s.len() == 32 && s.as_str().ends_with("é1234567"));
+        let r = try {
+            let mut i = 0;
+            while i < 20 {
+                s.try_push('b')?;
+                i += 1;
+            }
+        };
+        assert(r == Err(OutOfMemory));
+        assert(s.len() == 46);
+    }
+    let mut s = String::new();
+    s.try_write(&-5)?;
+    s.try_write(&true)?;
+    s.try_write(&'x')?;
+    assert(s.as_str() == "-5truex");
+}
+
+test "a map and a set by hash filled until there is no room" {
+    let a = Limited::new(2000);
+    with Alloc = &a {
+        let mut m: HashMap<int, int> = HashMap::try_new()?;
+        let mut n = 0;
+        loop {
+            let r = try { m.try_insert(n, n * 2)? };
+            if r.is_err() {
+                break;
+            }
+            n += 1;
+        }
+        assert(n > 8 && m.len() == n);
+        let mut i = 0;
+        while i < n {
+            assert(m.get(&i) == Some(&(i * 2)));
+            i += 1;
+        }
+        // A key it holds needs no room.
+        assert(m.try_insert(0, 5)? == Some(0));
+        assert(m.len() == n);
+    }
+    assert(a.left() == 2000);
+    let b = Limited::new(600);
+    with Alloc = &b {
+        let mut s: HashSet<int> = HashSet::try_new()?;
+        let mut n = 0;
+        loop {
+            match try { s.try_insert(n)? } {
+                Ok(new) => assert(new),
+                Err(_)  => break,
+            }
+            n += 1;
+        }
+        assert(n > 0 && s.len() == n && s.contains(&0) && !s.contains(&n));
+        assert(!s.try_insert(0)?);
+    }
+    assert(b.left() == 600);
+    let r = try {
+        with Alloc = &Limited::new(0) {
+            let m: HashMap<int, int> = HashMap::try_new()?;
+            m.len()
+        }
+    };
+    assert(r == Err(OutOfMemory));
 }

@@ -6,7 +6,8 @@ counts](../../specs/values.md#share-for-reference-counts)). `Rc` and `Weak` are 
 written in Moddil over a raw pointer ([source](prelude/pointers.moddil)). Added after M3 slice M3a.
 
 **rc.1** `x.to_rc()`, on a value of any type, moves `x` into a new allocation and gives an
-`Rc<T>`, its first owner. `rc.share()` gives another owner of the same value, adding one to the
+`Rc<T>`, its first owner; `x.try_to_rc()` does the same, and fails with `OutOfMemory` where the
+allocator in scope has no room (**alloc.try.1**). `rc.share()` gives another owner of the same value, adding one to the
 count, and copies nothing. Borrowing an `Rc` (`&Rc<T>`) touches no count. Dereferencing one, `*rc`,
 names the value, and a method of the value is called on the `Rc` as on the value
 (**expr.method.deref.1**), and so is a field, `rc.name` (**expr.field.deref.1**). `Rc::strong_count(&rc)`

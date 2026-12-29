@@ -58,6 +58,17 @@ impl<K: Hash + Eq, V> Map<K, V> {
     pub fn remove(&mut self, key: &K) -> Option<V> {
         self.inner.remove(key)
     }
+
+    /// `new`, failing where the allocator in scope has no room.
+    pub fn try_new() -> Map<K, V> with fail(OutOfMemory) {
+        Map { inner: HashMap::try_new()? }
+    }
+
+    /// `insert`, failing where there is no room: the map then holds what it held, and `key`
+    /// and `value` are dropped.
+    pub fn try_insert(&mut self, key: K, value: V) -> Option<V> with fail(OutOfMemory) {
+        self.inner.try_insert(key, value)?
+    }
 }
 
 /// A set of values, in no particular order.
@@ -90,6 +101,17 @@ impl<T: Hash + Eq> Set<T> {
     /// Takes `x` out: whether it was there.
     pub fn remove(&mut self, x: &T) -> bool {
         self.inner.remove(x)
+    }
+
+    /// `new`, failing where the allocator in scope has no room.
+    pub fn try_new() -> Set<T> with fail(OutOfMemory) {
+        Set { inner: HashSet::try_new()? }
+    }
+
+    /// `insert`, failing where there is no room: the set then holds what it held, and `x` is
+    /// dropped.
+    pub fn try_insert(&mut self, x: T) -> bool with fail(OutOfMemory) {
+        self.inner.try_insert(x)?
     }
 
     /// The values, borrowed, in no particular order.

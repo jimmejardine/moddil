@@ -123,11 +123,18 @@ const RC_MERGED: int = 2;
 // `.to_rc()`, on any value.
 trait ToRc {
     fn to_rc(self) -> Rc<Self>;
+    // `to_rc`, failing where the allocator in scope has no room: the value is then dropped
+    // (`alloc.try.1`).
+    fn try_to_rc(self) -> Rc<Self> with fail(OutOfMemory);
 }
 
 impl<T> ToRc for T {
     fn to_rc(self) -> Rc<T> {
         Rc { p: core::ffi::into_raw(Box::new(rc_box(self))) }
+    }
+
+    fn try_to_rc(self) -> Rc<T> with fail(OutOfMemory) {
+        Rc { p: core::ffi::into_raw(Box::try_new(rc_box(self))?) }
     }
 }
 

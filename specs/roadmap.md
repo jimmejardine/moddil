@@ -86,10 +86,13 @@ Python teams and backend teams come before the browser
   rest here as packages.
 
 **P29. Running out of memory, what is left** (the prelude, `mods/collections`, `crates/sema`; M)
-`try_` forms fail with `OutOfMemory` where an allocator has no room (`alloc.try.1`): `Vec`'s,
-`String`'s and `Box::try_new`, and `mods/alloc` has a bounded arena. Left:
-- `try_` forms for `Rc` (`to_rc`), `String::push` and formatting into a `String`, `Vec::insert`,
-  and the collections of `mods/collections`.
+`try_` forms fail with `OutOfMemory` where an allocator has no room (`alloc.try.1`): the
+prelude's, the `core` mod's maps' and those of `mods/collections` but the ones below, and
+`mods/alloc` has a bounded arena. Left:
+- `try_` forms for the persistent collections of `mods/collections` other than the list
+  (`PersistentVec`, `PersistentMap`, `PersistentSet`, `PersistentTreeMap`, `PersistentTreeSet`:
+  each update makes several nodes, and one that fails is to free those it made), and for
+  `fmt"…"` itself (`s.try_write(&x)` writes one value; a literal makes a `String` first).
 - In freestanding profiles, of which none is built, allocation is to fail by default rather
   than trap (`freestanding.md`): what a plain `push` means there, and how a function says it
   allocates, is not decided.

@@ -90,7 +90,7 @@ with it, first to last.
 vector of copies of a slice's elements, `Vec::filled(x, n)` one of `n` copies of `x` (empty for
 an `n` below 1), and `v.extend_from_slice(items)` adds copies of a slice's elements at the end,
 making room for them: each copies its elements as one operation, on every implementation.
-`Vec::try_with_capacity`, `try_reserve`, `try_push` and `try_extend_from_slice` fail where
+`Vec::try_with_capacity`, `try_reserve`, `try_push`, `try_insert` and `try_extend_from_slice` fail where
 there is no room (**alloc.try.1**, [The allocator in scope](alloc.md)).
 
 **coll.vec.2** A `Vec` is `Clone` if `T` is, and `PartialEq` and `Eq` element by element.
@@ -128,7 +128,8 @@ names a dependency so): `use core::collections::HashMap;`.
 **coll.map.1** `HashMap<K, V>`, for `K: Hash + Eq`, maps keys to values: `new`, `len`, `is_empty`,
 `insert` (giving back the value it replaces), `get`, `get_mut`, `contains_key`, `remove` and
 `iter` are its methods. It iterates in hash order under its hasher's key. A literal of pairs makes
-one, later pairs winning (**expr.array.from.1**).
+one, later pairs winning (**expr.array.from.1**). `HashMap::try_new` and `try_insert` fail where
+there is no room, as `HashSet`'s do (**alloc.try.1**).
 
 **coll.map.2** The traits `Map<K, V>` and `Set<T>` let code take any map or set; `HashMap` and
 `HashSet` implement them. A literal of pairs makes any type that implements `Map<K, V>` and

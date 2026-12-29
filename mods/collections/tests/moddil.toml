@@ -4,3 +4,5 @@ edition = "2027"
 
 [dependencies]
 collections = { path = ".." }
+# A bounded arena, for the `try_` forms where there is no room.
+alloc = { path = "../../alloc" }

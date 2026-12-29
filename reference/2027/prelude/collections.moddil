@@ -159,6 +159,14 @@ impl<T> Vec<T> {
         self.buf.insert(i, x);
     }
 
+    // `insert`, failing where its allocator has no room: it is then as it was, and `x` is
+    // dropped (`alloc.try.1`).
+    #[track_caller]
+    fn try_insert(&mut self, i: int, x: T) with fail(OutOfMemory) {
+        self.try_reserve(1)?;
+        self.buf.insert(i, x);
+    }
+
     #[track_caller]
     fn remove(&mut self, i: int) -> T {
         self.buf.remove(i)
