@@ -817,6 +817,7 @@ impl Machine<'_> {
                 if !self.sched.can_send(c) {
                     return Attempt::Wait(Pending::Send(c, v, t), Wait::Send(c));
                 }
+                self.sched.used(c, me, true);
                 match self.sched.push(c, v) {
                     (n, true) => Attempt::Wait(Pending::Taken(c, n), Wait::Taken(c, n)),
                     _ => Attempt::Done(Ok(Value::Unit)),
@@ -836,6 +837,7 @@ impl Machine<'_> {
                 if !self.sched.can_recv(c) {
                     return Attempt::Wait(Pending::Recv(c), Wait::Recv(c));
                 }
+                self.sched.used(c, me, false);
                 let v = self.sched.pop(c);
                 Attempt::Done(Ok(self.natives.option_of(v)))
             }
@@ -993,7 +995,10 @@ impl Machine<'_> {
         let o = &ops[i];
         let outcome = match o.op {
             Op::Recv(_) if o.ready_only => Ok(Value::Unit),
-            Op::Recv(c) => Ok(self.natives.option_of(self.sched.pop(c))),
+            Op::Recv(c) => {
+                self.sched.used(c, me, false);
+                Ok(self.natives.option_of(self.sched.pop(c)))
+            }
             Op::Send(c) => {
                 // The value, held as `Some`, is sent or dropped: its place is left `None`.
                 let p = o.payload.clone().expect("a value to send");
@@ -1005,6 +1010,7 @@ impl Machine<'_> {
                 if self.sched.receiver_alive(c) {
                     self.stack.store(&o.result, Value::Unit);
                     // On a rendezvous channel the arm is done once the value is received.
+                    self.sched.used(c, me, true);
                     if let (n, true) = self.sched.push(c, v) {
                         let (op, index) = (o.clone(), i);
                         let w = Wait::Taken(c, n);

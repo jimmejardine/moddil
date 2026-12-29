@@ -112,10 +112,13 @@ and drop is what it is to cost.)
    each when that fills. Not used: receives and accepts that stay asked for, buffers the
    kernel picks, a wake from ring to ring in place of a byte through a socket, and sends
    without a copy (past a size, if measured to gain).
-5. **A deadlock's ring through a channel.** The task tree says what each task waits for, and
-   a deadlock's trap reports the ring of tasks waiting for each other, but not one through a
-   channel, whose ends' tasks nothing records: a task that blocks on a channel is to be
-   recorded on it.
+5. **A deadlock's ring through a channel's unused end.** A deadlock's trap reports the ring
+   of tasks waiting for each other, through a channel too where the task at its other end
+   has used that end (`Scheduler::used`). Two tasks that each receive first and send after
+   are a ring it does not find: which task holds an end nothing records, since an end moves
+   with the value that holds it (a closure's captures, a message). It needs code a type,
+   like its drop's, that names the ends in a value, run where a task starts and where it
+   receives.
 
 WASM stays single-threaded; Web Workers come later.
 

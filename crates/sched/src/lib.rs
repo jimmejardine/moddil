@@ -349,7 +349,14 @@ struct Channel<V> {
     receiver: bool,
     sent: u64,
     received: u64,
+    /// The tasks that have sent on it, or waited to, the latest last: up to [`USERS`].
+    sent_by: Vec<usize>,
+    /// The task that last received from it, or waited to.
+    received_by: Option<usize>,
 }
+
+/// How many of the tasks that have sent on a channel it keeps.
+const USERS: usize = 8;
 
 /// The scheduler of one run.
 pub struct Scheduler<V, T, D, H> {
@@ -887,8 +894,26 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
             receiver: true,
             sent: 0,
             received: 0,
+            sent_by: Vec::new(),
+            received_by: None,
         });
         self.channels.len() - 1
+    }
+
+    /// Task `t` sends on channel `c` (`sends`), or receives from it: what a deadlock's report
+    /// follows from a task waiting on the channel to those at its other end
+    /// ([`Scheduler::wait_cycle`]). Nothing says which task holds an end it has not used.
+    pub fn used(&mut self, c: usize, t: usize, sends: bool) {
+        let ch = &mut self.channels[c];
+        if !sends {
+            ch.received_by = Some(t);
+        } else if ch.sent_by.last() != Some(&t) {
+            ch.sent_by.retain(|&s| s != t);
+            if ch.sent_by.len() == USERS {
+                ch.sent_by.remove(0);
+            }
+            ch.sent_by.push(t);
+        }
     }
 
     /// Channel `c` has another sender.
@@ -1019,6 +1044,20 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     /// Suspends task `t` until `w` happens.
     pub fn block(&mut self, t: usize, w: Wait) {
         self.forget_wait(t);
+        match &w {
+            Wait::Send(c) | Wait::Taken(c, _) => self.used(*c, t, true),
+            Wait::Recv(c) => self.used(*c, t, false),
+            Wait::Select(ops) => {
+                for op in ops {
+                    match op {
+                        Op::Send(c) => self.used(*c, t, true),
+                        Op::Recv(c) => self.used(*c, t, false),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
         let seq = self.next_wait;
         self.next_wait += 1;
         for k in w.keys() {
@@ -1110,14 +1149,26 @@ impl<V: Item, T: Clone, D: Copy, H: Host> Scheduler<V, T, D, H> {
     }
 
     /// The tasks that wait for each other in a ring, if some do, each waiting for the next and
-    /// the last for the first: a task joining a task, waiting for its scope's tasks, or parked
-    /// at a sync cell another holds. (What a channel's other end is held by, nothing records.)
+    /// the last for the first: a task joining a task, waiting for its scope's tasks, parked
+    /// at a sync cell another holds, or waiting on a channel whose other end another has used
+    /// (the tasks that have sent on one it receives from, the task that received from one it
+    /// sends on: [`Scheduler::used`]). A task that holds a channel's end and has not used it
+    /// is not known to, so a ring through such a channel is not found; and a `select`, which
+    /// waits for any of several, is followed to none.
     pub fn wait_cycle(&self) -> Option<Vec<usize>> {
         let on = |t: usize| -> Vec<usize> {
+            let others = |mut ts: Vec<usize>| {
+                ts.retain(|&o| o != t);
+                ts
+            };
             match &self.tasks[t].waiting {
                 Some(Wait::Join(j)) => vec![*j],
                 Some(Wait::Scope(s)) => self.scopes[*s].tasks.clone(),
                 Some(Wait::Park(cell)) => self.holders.get(cell).copied().into_iter().collect(),
+                Some(Wait::Recv(c)) => others(self.channels[*c].sent_by.clone()),
+                Some(Wait::Send(c) | Wait::Taken(c, _)) => {
+                    others(self.channels[*c].received_by.into_iter().collect())
+                }
                 _ => Vec::new(),
             }
         };
@@ -1520,6 +1571,36 @@ mod tests {
             s.deadlock_report()
                 .starts_with("every task waits:\n  task 0 ")
         );
+    }
+
+    #[test]
+    fn tasks_waiting_on_channels_the_other_has_used_are_a_ring() {
+        let (mut s, a, b) = two_tasks();
+        let (to_a, to_b) = (s.channel(1), s.channel(1));
+        // Each has received from its own, and now waits for room in the other's.
+        s.used(to_a, a, false);
+        s.used(to_b, b, false);
+        s.block(a, Wait::Send(to_b));
+        s.block(b, Wait::Send(to_a));
+        assert_eq!(s.wait_cycle(), Some(vec![a, b]));
+        // Each receiving from a channel the other has sent on.
+        let (mut s, a, b) = two_tasks();
+        let (to_a, to_b) = (s.channel(0), s.channel(0));
+        s.used(to_a, b, true);
+        s.used(to_b, a, true);
+        s.block(a, Wait::Recv(to_a));
+        s.block(b, Wait::Recv(to_b));
+        assert_eq!(s.wait_cycle(), Some(vec![a, b]));
+        assert!(
+            s.deadlock_report()
+                .starts_with("tasks waiting for each other: task 1, which waits for task 2,"),
+        );
+        // One that has sent on its own channel waits for no other there.
+        let (mut s, a, _) = two_tasks();
+        let c = s.channel(0);
+        s.used(c, a, true);
+        s.block(a, Wait::Recv(c));
+        assert_eq!(s.wait_cycle(), None);
     }
 
     #[test]

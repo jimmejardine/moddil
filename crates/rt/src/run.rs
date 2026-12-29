@@ -2014,6 +2014,7 @@ pub extern "C" fn send(
             s.sched.block(me, Wait::Send(c));
             return None;
         }
+        s.sched.used(c, me, true);
         let (k, rendezvous) = s.sched.push(c, pending.take().expect("a value to send"));
         if rendezvous {
             sent = Some(k);
@@ -2045,6 +2046,7 @@ pub extern "C" fn recv(c: u64, out: *mut u8, site: u32, tracked: u8) -> u8 {
             s.sched.block(me, Wait::Recv(c));
             return None;
         }
+        s.sched.used(c, me, false);
         Some(match s.sched.pop(c) {
             Some(v) => {
                 put(&v, out);
@@ -2101,13 +2103,22 @@ pub unsafe extern "C" fn select(n: u64, ops: *const u64, site: u32, tracked: u8)
 /// A `select` arm's receive, which is ready: as [`recv`].
 #[unsafe(export_name = "moddil_rt_recv_now")]
 pub extern "C" fn recv_now(c: u64, out: *mut u8) -> u8 {
-    with(|s| match s.sched.pop(c as usize) {
+    let me = me();
+    with(|s| {
+        s.sched.used(c as usize, me, false);
+        popped(s.sched.pop(c as usize), out)
+    })
+}
+
+/// A value received, written to `out`: 0, or 5 for none.
+fn popped(v: Option<Vec<u8>>, out: *mut u8) -> u8 {
+    match v {
         Some(v) => {
             put(&v, out);
             0
         }
         None => 5,
-    })
+    }
 }
 
 /// A `select` arm's send, which is ready: 0, or 2 if the receiver is gone (the value dropped).
@@ -2126,6 +2137,7 @@ pub extern "C" fn send_now(
     let value = bytes(v, n);
     let (closed, sent) = with(|s| {
         if s.sched.receiver_alive(c) {
+            s.sched.used(c, me(), true);
             let (k, rendezvous) = s.sched.push(c, value);
             (None, rendezvous.then_some(k))
         } else {

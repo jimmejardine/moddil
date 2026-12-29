@@ -322,6 +322,57 @@ fn a_deadlock_says_what_each_task_waits_for_everywhere() {
     }
 }
 
+/// A program whose two tasks each wait for room in a channel the other receives from, having
+/// received from its own.
+const RING: &str = "fn main() {
+    let (to_a, at_a) = channel::<int>(1);
+    let (to_b, at_b) = channel::<int>(1);
+    to_a.send(1) ?! \"open\";
+    to_b.send(1) ?! \"open\";
+    scope(|s| {
+        s.spawn(|| {
+            at_a.recv();
+            to_b.send(2) ?! \"open\";
+            to_b.send(3) ?! \"open\";
+        });
+        s.spawn(|| {
+            at_b.recv();
+            to_a.send(2) ?! \"open\";
+            to_a.send(3) ?! \"open\";
+        });
+    });
+}
+";
+
+/// A deadlock's report names the tasks waiting for each other through channels, each for
+/// room in one the other has received from, on every runner.
+#[test]
+fn a_deadlock_names_a_ring_through_channels_everywhere() {
+    let path = file("ring.moddil", RING);
+    for how in [
+        &["run"][..],
+        &["run", "--interp"],
+        &["run", "--wasm"],
+        &["run", "--runtime", "parallel"],
+    ] {
+        let out = moddil(how, &path);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if stderr.contains("no Node") {
+            eprintln!("skipped {how:?}: {stderr}");
+            continue;
+        }
+        assert_eq!(out.status.code(), Some(70), "{how:?}: {stderr}");
+        for want in [
+            "trap: deadlock",
+            "tasks waiting for each other: task 2, which waits for task 3, which waits for task 2",
+            "task 2 (in scope 0 of task 0, executor 0): sends on channel 1",
+            "task 3 (in scope 0 of task 0, executor 0): sends on channel 0",
+        ] {
+            assert!(stderr.contains(want), "{how:?}: no `{want}` in {stderr}");
+        }
+    }
+}
+
 #[test]
 fn a_built_program_says_what_each_task_of_a_deadlock_waits_for() {
     if let Some(out) = built("deadlocked", DEADLOCK) {
