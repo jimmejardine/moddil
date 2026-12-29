@@ -1101,6 +1101,11 @@ function fsImports(ctx, opfs) {
 // A kernel launch does not wait for the GPU (`gpu.launch.1`): it is started, with a set of
 // buffers of its own (kept, and used again by a later launch once it is given up), and its
 // completion is an event of the OS's, which the scheduler's poll brings to the task waiting.
+//
+// A kernel reads the `Vec`s of its parameters from buffers of their own (`gpu.memory.2`): the
+// first line of its WGSL says where in the parameters' bytes each one's address and length
+// are, and its elements' stride, and a launch's start copies that memory, as it copies the
+// parameters, to the launch's buffers at `@binding(4)` on.
 
 const KEYS = { KeyW: 1, KeyA: 2, KeyS: 4, KeyD: 8, KeyQ: 16, KeyE: 32 };
 // The pass that shows the pixel buffer: a triangle covering the canvas, each fragment the
@@ -1132,6 +1137,8 @@ function newScreen() {
     context: null,
     overlay: null,
     pipelines: new Map(),
+    // Where each kernel's parameters say its `Vec`s' memory is, by its source.
+    memory: new Map(),
     blit: null,
     // The buffers of an image the CPU drew, and their bind groups (a set, as a launch's).
     buffers: {},
@@ -1299,6 +1306,19 @@ function imageBuffers(set, d, width, height) {
   return { pixels, size };
 }
 
+// Where the parameters of the kernel `source` say each `Vec`'s memory is, by buffer: the byte
+// its address is at, the byte its length (in elements) is at, and its elements' stride. The
+// source's first line, `// memory: address:length:stride ...`, if it reads any.
+function memoryOf(screen, source) {
+  let slots = screen.memory.get(source);
+  if (!slots) {
+    const line = /^\/\/ memory:((?: \d+:\d+:\d+)+)\n/.exec(source);
+    slots = line ? line[1].trim().split(' ').map((s) => s.split(':').map(Number)) : [];
+    screen.memory.set(source, slots);
+  }
+  return slots;
+}
+
 // The compute pipeline of the kernel `source`, made once.
 function pipelineOf(screen, d, source) {
   let pipeline = screen.pipelines.get(source);
@@ -1345,13 +1365,14 @@ async function nextFrame(screen) {
 function gpuImports(ctx) {
   const { memory, bytes, text } = ctx;
   const screen = newScreen();
-  // Runs the kernel `source` over a `width` x `height` image, in `launch`'s own buffers: a
+  // Runs the kernel `source` over a `width` x `height` image, in `launch`'s own buffers, its
+  // parameters `params` and their `Vec`s' memory `memories`, by buffer: a
   // workgroup of `tw` x `th` invocations per tile of that size, the kernel's. `mode` 1 shows
   // the image, 2 reads its pixels back, which the launch keeps for `collect`. 0 if it could
   // not run, 1 if it ran, and `k + 2` if it trapped at its check `k` (`gpu.trap.1`), in the
   // tile the launch then keeps (`gpu.trap.2`): read back with the pixels, or (showing only) at
   // the frames whose GPU time is measured.
-  const run = async (launch, source, params, width, height, tw, th, mode) => {
+  const run = async (launch, source, params, memories, width, height, tw, th, mode) => {
     const d = await deviceOf(screen);
     if (!d) return 0;
     try {
@@ -1359,6 +1380,11 @@ function gpuImports(ctx) {
       launch.set = set;
       const pipeline = pipelineOf(screen, d, source);
       d.queue.writeBuffer(bufferOf(set, d, 'params', params.length, STORAGE()), 0, params);
+      const vecs = memories.map((m, i) => {
+        const b = bufferOf(set, d, `memory${i}`, m.length, STORAGE());
+        if (m.length > 0) d.queue.writeBuffer(b, 0, m);
+        return b;
+      });
       const { pixels, size } = imageBuffers(set, d, width, height);
       // The trap words, cleared: a tile each, row by row, the site of a check that failed in
       // the tile's instance, plus one (`gpu.trap.2`).
@@ -1369,7 +1395,8 @@ function gpuImports(ctx) {
       const pass = enc.beginComputePass();
       pass.setPipeline(pipeline);
       const layout = pipeline.getBindGroupLayout(0);
-      pass.setBindGroup(0, groupOf(set, d, source, layout, [set.buffers.params, pixels, size, trap]));
+      const buffers = [set.buffers.params, pixels, size, trap, ...vecs];
+      pass.setBindGroup(0, groupOf(set, d, source, layout, buffers));
       pass.dispatchWorkgroups(Math.ceil(width / tw), Math.ceil(height / th));
       pass.end();
       if (mode & 1) encodeShow(screen, d, enc, width, height, set);
@@ -1422,17 +1449,29 @@ function gpuImports(ctx) {
   // whose completion (`run`'s code) is an event of the OS's, or 0 where there is no page.
   const start = (sp, sn, pp, pn, width, height, tw, th, mode) => {
     if (!screen.page || width <= 0 || height <= 0) return 0;
-    const id = screen.nextLaunch++;
     const source = text(sp >>> 0, sn >>> 0);
     // The parameters as they are now, whatever the program does to them meanwhile.
     const n = pn >>> 0;
     const params = new Uint8Array(Math.ceil(n / 4) * 4);
     params.set(bytes(pp >>> 0, n));
+    // And the memory of each `Vec` in them: where they say it is, as long as they say.
+    const said = new DataView(params.buffer);
+    const memories = [];
+    for (const [address, length, stride] of memoryOf(screen, source)) {
+      if (Math.max(address, length) + 4 > n) return 0;
+      const size = said.getUint32(length, true) * stride;
+      const at = said.getUint32(address, true);
+      if (at + size > memory.buffer.byteLength) return 0;
+      const copy = new Uint8Array(Math.ceil(size / 4) * 4);
+      copy.set(bytes(at, size));
+      memories.push(copy);
+    }
+    const id = screen.nextLaunch++;
     const launch = { set: null, pixels: null, tile: -1, done: false, released: false };
     screen.launches.set(id, launch);
     screen.flying += 1;
     screen.most = Math.max(screen.most, screen.flying);
-    run(launch, source, params, width, height, tw, th, mode).then((code) => {
+    run(launch, source, params, memories, width, height, tw, th, mode).then((code) => {
       launch.done = true;
       screen.flying -= 1;
       // For a test (and anyone curious): how many launches were in flight at once, at most.

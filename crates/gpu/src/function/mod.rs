@@ -2,7 +2,7 @@
 //! its control flow, structured where its shape fits ([`crate::structure`]) and otherwise a loop
 //! over a switch on the block to run next.
 //!
-//! - [`caps`]: which array each slice is part of.
+//! - [`caps`]: what each slice is a slice of.
 //! - [`place`]: places, and the operands read from them.
 //! - [`rvalue`]: what an assignment computes.
 //! - [`int`]: `int`, as `core::gpu::WideInt` and its functions.
@@ -27,17 +27,28 @@ use naga::{
     SwitchCase, SwitchValue, Type,
 };
 
-use crate::Lowering;
+pub(crate) use caps::Cap;
+
 use crate::structure::{self, Exit};
 use crate::write::Writer;
+use crate::{Lowering, Tracked};
 
-/// `body`, an instance's in its own types, with its slice arguments' capacities `arg_caps` (by
-/// argument), as a naga function; what it calls is lowered too.
+/// Whether `body` is tracked code (`#[track_caller]`, the prelude's or derived code): a check in
+/// it is reported where code that is not called it.
+pub(crate) fn tracked(body: &Body) -> bool {
+    body.track_caller || !body.src.is_file()
+}
+
+/// `body`, an instance's in its own types, with what its slice arguments are slices of,
+/// `arg_caps` (by argument), as a naga function; what it calls is lowered too. Its checks are
+/// reported at `tracked`, if it is tracked code called from there. Also whether any is: its
+/// own, or one of what it calls.
 pub(crate) fn lower(
     l: &mut Lowering<'_>,
     body: &Body,
-    arg_caps: &[Option<u32>],
-) -> Result<Function, String> {
+    arg_caps: &[Option<Cap>],
+    tracked: Tracked,
+) -> Result<(Function, bool), String> {
     // Until its statements: an error is the kernel's, not a statement's.
     l.at = None;
     let mut f = FnLowering {
@@ -46,6 +57,9 @@ pub(crate) fn lower(
         w: Writer::new(sanitize(&body.name)),
         vars: Vec::new(),
         caps: Vec::new(),
+        tracked,
+        sited: false,
+        temps: 0,
     };
     f.caps = f.find_caps(arg_caps);
     f.declare_locals()?;
@@ -58,7 +72,8 @@ pub(crate) fn lower(
     if !structure::ends(&stmts) {
         stmts.extend(f.fresh_return());
     }
-    Ok(f.w.finish(stmts))
+    let sited = f.sited;
+    Ok((f.w.finish(stmts), sited))
 }
 
 /// One function's body being lowered.
@@ -68,8 +83,14 @@ struct FnLowering<'l, 'a, 'b> {
     w: Writer,
     /// Each MIR local's variable, if it has a value.
     vars: Vec<Option<Handle<LocalVariable>>>,
-    /// For each local that is (or borrows) an array or slice, the array's capacity.
-    caps: Vec<Option<u32>>,
+    /// For each local that is (or borrows) an array or slice, what it is a slice of.
+    caps: Vec<Option<Cap>>,
+    /// Where the body's checks are reported, if it is tracked code called from there.
+    tracked: Tracked,
+    /// Whether a check is reported there: the body's own, or one of what it calls.
+    sited: bool,
+    /// How many variables it has for elements read from the CPU's memory.
+    temps: usize,
 }
 
 impl FnLowering<'_, '_, '_> {
@@ -83,16 +104,43 @@ impl FnLowering<'_, '_, '_> {
         self.body.locals[i].ty.clone()
     }
 
-    /// The naga type of local `i`'s value: a slice's from its capacity.
+    /// The naga type of local `i`'s value: a slice's from what it is a slice of.
     fn local_naga_ty(&mut self, i: usize) -> Result<Option<Handle<Type>>, String> {
         let t = self.local_ty(i);
         if let Some(elem) = self.l.types.slice_elem(&t) {
-            let cap = self.caps[i].ok_or_else(|| {
-                format!("a slice of `{elem}` in a kernel whose array is not the kernel's")
-            })?;
-            return Ok(Some(self.l.types.slice(&elem, cap)?));
+            return match self.caps[i] {
+                Some(Cap::Array(cap)) => Ok(Some(self.l.types.slice(&elem, cap)?)),
+                Some(Cap::Memory) => Ok(Some(self.l.types.memory())),
+                None => Err(format!(
+                    "a slice of `{elem}` in a kernel that is not of an array of the kernel's, \
+                     nor of a `Vec` of its parameters"
+                )),
+            };
         }
         self.l.types.ty(&t)
+    }
+
+    /// Where a call in this body is, as a check in tracked code called there is reported: this
+    /// body's own place, if it is tracked code too.
+    fn calls_from(&self) -> Tracked {
+        if tracked(self.body) {
+            self.tracked
+        } else {
+            self.l.at
+        }
+    }
+
+    /// Function `item` of the program, as [`Lowering::function`] lowers it, called from here.
+    fn function(
+        &mut self,
+        item: moddil_sema::Item,
+        targs: &[Ty],
+        caps: &[Option<Cap>],
+    ) -> Result<Handle<Function>, String> {
+        let from = self.calls_from();
+        let h = self.l.function(item, targs, caps, from)?;
+        self.sited |= self.tracked.is_some() && self.l.sited.contains(&h);
+        Ok(h)
     }
 
     /// The function's result (local 0's type), and a variable for each local with a value.
@@ -123,12 +171,19 @@ impl FnLowering<'_, '_, '_> {
         Ok(self.w.take())
     }
 
-    /// Each block's statements, and where it goes after them.
+    /// Each block's statements, and where it goes after them. A block control never reaches
+    /// (one a call unwinds to: a kernel's calls do not) has none, and makes no check.
     fn blocks(&mut self) -> Result<(Vec<Vec<S>>, Vec<Exit>), String> {
         let body = self.body;
+        let reached = reached(body);
         let mut stmts = Vec::new();
         let mut exits = Vec::new();
-        for block in &body.blocks {
+        for (block, reached) in body.blocks.iter().zip(reached) {
+            if !reached {
+                exits.push(Exit::Abort(self.var_value(0)));
+                stmts.push(self.w.take());
+                continue;
+            }
             for (s, span) in block.statements.iter().zip(&block.spans) {
                 self.l.at = Some((body.src, *span));
                 self.statement(s)?;
@@ -281,6 +336,28 @@ impl FnLowering<'_, '_, '_> {
             }
         })
     }
+}
+
+/// Which of `body`'s blocks control reaches from its first, by the edges a kernel takes
+/// ([`FnLowering::exit`]).
+fn reached(body: &Body) -> Vec<bool> {
+    let mut reached = vec![false; body.blocks.len()];
+    let mut work = vec![0];
+    while let Some(b) = work.pop() {
+        if b >= reached.len() || std::mem::replace(&mut reached[b], true) {
+            continue;
+        }
+        match &body.blocks[b].terminator {
+            Terminator::Goto(t)
+            | Terminator::Drop { target: t, .. }
+            | Terminator::Call { target: t, .. } => work.push(t.index()),
+            Terminator::SwitchBool { then, else_, .. } => {
+                work.extend([then.index(), else_.index()]);
+            }
+            _ => {}
+        }
+    }
+    reached
 }
 
 /// `name` as a WGSL identifier.

@@ -1,0 +1,157 @@
+// covers: gpu.memory.1, gpu.memory.2, gpu.kernel.2, gpu.trap.1
+//
+// A test has no GPU (`gpu.test.1`), so each launch runs its kernel on the CPU, where a `Vec` of
+// the parameters is read where it is: what a launch on a GPU, which copies it to a buffer,
+// gives too.
+
+use core::gpu::{Gpu, Image, Rgba8, Simulator};
+
+type Tile = core::gpu::Tile<Rgba8, 8, 8>;
+
+// A mark on the image: where it is, and how bright.
+struct Mark {
+    x: int,
+    y: int,
+    level: f32,
+    on: bool,
+}
+
+struct Chart {
+    levels: Vec<f32>,
+    order: Vec<int>,
+    marks: Vec<Mark>,
+    shades: Vec<u8>,
+}
+
+// The sum of `xs`.
+fn total(xs: &[f32]) -> f32 {
+    let mut sum = 0.0;
+    let mut i = 0;
+    while i < xs.len() {
+        sum += xs[i];
+        i += 1;
+    }
+    sum
+}
+
+// The first half of `xs`.
+fn front(xs: &[f32]) -> &[f32] {
+    &xs[..xs.len() / 2]
+}
+
+// Each pixel a level, by the order's turn, scaled by its row's shade; a mark that is on sets
+// its own pixel.
+#[kernel]
+fn chart(p: &Chart, out: &mut Tile) {
+    let (x, y) = (out.x, out.y);
+    let n = p.order.len();
+    // A slice of a `Vec`, given to a function and given by one.
+    let scale = total(&p.levels.as_slice()[1..]) / total(front(p.levels.as_slice())) / 3.0;
+    out.each(|px, py| {
+        let shade = p.shades[(y + py) % p.shades.len()].to::<f32>() ?! "a byte" / 255.0;
+        let mut v = p.levels[p.order[(x + px) % n]] * scale * shade;
+        let mut k = 0;
+        while k < p.marks.len() {
+            let m = &p.marks[k];
+            if m.on && m.x == x + px && m.y == y + py {
+                v = m.level;
+            }
+            k += 1;
+        }
+        Rgba8::grey(v)
+    });
+}
+
+fn red(image: &Image) -> int {
+    let (r, _, _) = image.summary();
+    r
+}
+
+test "a kernel reads the `Vec`s of its parameters: numbers, bytes and structs" {
+    let p = Chart { levels: [0.25, 0.5, 0.75, 1.0], order: [3, 1, 2, 0], marks: [Mark { x: 9, y: 2, level: 0.0, on: true }, Mark { x: 3, y: 3, level: 0.0, on: false }], shades: [255, 51] };
+    let mut image = Image::new(16, 8);
+    with Gpu = (Simulator {}) {
+        scope(|s| s.launch(chart, &p, &mut image));
+    }
+    // The levels after the first are 2.25 in all, the first two 0.75: each pixel is its level,
+    // or a fifth of it in an odd row.
+    image.pixel(0, 0) == Rgba8::grey(1.0)  // => true
+    ;
+    image.pixel(5, 2) == Rgba8::grey(0.5)  // => true
+    ;
+    image.pixel(14, 7) == Rgba8::grey(0.15)  // => true
+    ;
+    // The mark that is on, and the one that is not.
+    image.pixel(9, 2) == Rgba8::grey(0.0)  // => true
+    ;
+    image.pixel(3, 3) == Rgba8::grey(0.05)  // => true
+}
+
+test "a launch reads a `Vec` as it is when it starts" {
+    let mut p = Chart { levels: [0.5, 0.5], order: [0, 1], marks: [], shades: [255] };
+    let mut a = Image::new(8, 8);
+    let mut b = Image::new(8, 8);
+    with Gpu = (Simulator {}) {
+        scope(|s| s.launch(chart, &p, &mut a));
+        p.levels.push(1.0);
+        p.order[1] = 2;
+        scope(|s| s.launch(chart, &p, &mut b));
+    }
+    // 0.5 * 0.5 / 0.5 / 3, then 0.5 and 1.0 by turns * 1.5 / 0.5 / 3.
+    a.pixel(1, 0) == Rgba8::grey(0.16666667)  // => true
+    ;
+    b.pixel(0, 0) == Rgba8::grey(0.5) && b.pixel(1, 0) == Rgba8::grey(1.0)  // => true
+}
+
+struct Steps {
+    heights: Vec<f32>,
+}
+
+// A step a tile across: the tile at (8, 8) reads one past the end of four heights.
+#[kernel]
+fn steps(p: &Steps, out: &mut Tile) {
+    let (x, y) = (out.x, out.y);
+    out.each(|_, _| {
+        let k = if x == 8 && y == 8 { 4 } else { x / 8 + y / 8 };
+        Rgba8::grey(p.heights[k])
+    });
+}
+
+// The same, of a slice of the `Vec`.
+#[kernel]
+fn steps_of_a_slice(p: &Steps, out: &mut Tile) {
+    let k = if out.x == 16 && out.y == 0 { 3 } else { 0 };
+    let most = &p.heights.as_slice()[1..];
+    let v = most[k];
+    out.each(|_, _| Rgba8::grey(v));
+}
+
+test "an index past a `Vec`'s end traps where the kernel indexes, naming its tile" {
+    let p = Steps { heights: [0.2, 0.4, 0.6, 0.8] };
+    let mut image = Image::new(24, 16);
+    let r = with Gpu = (Simulator {}) {
+        try {
+            scope(|s| {
+                s.launch(steps, &p, &mut image);
+            }, isolate: true)?
+        }
+    };
+    let shown = match r {
+        Ok(_)  => fmt"drawn",
+        Err(t) => fmt"{t}",
+    };
+    shown  // => "index out of bounds at conformance/2027/gpu/memory.moddil:116:21, in the kernel instance of the tile at (8, 8)"
+    ;
+    let r = with Gpu = (Simulator {}) {
+        try {
+            scope(|s| {
+                s.launch(steps_of_a_slice, &p, &mut image);
+            }, isolate: true)?
+        }
+    };
+    let shown = match r {
+        Ok(_)  => fmt"drawn",
+        Err(t) => fmt"{t}",
+    };
+    shown  // => "index out of bounds at conformance/2027/gpu/memory.moddil:125:13, in the kernel instance of the tile at (16, 0)"
+}

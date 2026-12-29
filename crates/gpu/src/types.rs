@@ -13,7 +13,8 @@ use naga::{ArraySize, Handle, Scalar, StructMember, Type, TypeInner, UniqueArena
 
 use crate::{U, body_of, closure_item};
 
-/// A slice's members: its array, where in it the slice starts, and how long it is.
+/// A slice's members: its array (or, of the CPU's memory, which buffer), where in it the slice
+/// starts, and how long it is.
 pub(crate) const SLICE_DATA: u32 = 0;
 pub(crate) const SLICE_START: u32 = 1;
 pub(crate) const SLICE_LEN: u32 = 2;
@@ -88,6 +89,18 @@ impl<'a> Types<'a> {
                 size: ArraySize::Dynamic,
                 stride: 4,
             },
+        )
+    }
+
+    /// A `Buf`, or a slice of one: memory of the CPU's (`gpu.memory.1`). Which buffer it is in,
+    /// where in it the slice starts and how long it is, in elements: a slice's members
+    /// ([`SLICE_START`], [`SLICE_LEN`]), with the buffer's number for its array.
+    pub(crate) fn memory(&mut self) -> Handle<Type> {
+        let u = self.scalar(Scalar::U32);
+        let i = self.scalar(Scalar::I32);
+        self.structure(
+            "Memory",
+            vec![("buffer".into(), u), ("start".into(), i), ("len".into(), i)],
         )
     }
 
@@ -216,6 +229,9 @@ impl<'a> Types<'a> {
             Ty::Adt(a, ..) if self.items.adts[*a as usize].is_enum => Some(self.enum_ty(*a, &t)?),
             Ty::Adt(..) | Ty::Tuple(_) => self.struct_ty(&t)?,
             Ty::Array(elem, n) => Some(self.array_ty(&t, elem, n)?),
+            // A `Vec`'s memory, the CPU's: a kernel has it from its parameters. A slice kept in
+            // a value (an iterator's) is of it: one of an array is a local's (`slice`).
+            Ty::Buf(_) | Ty::Slice(_) => Some(self.memory()),
             // A closure (`Tile::each`'s): its captures, the first parameter of its body.
             Ty::Closure(c) => {
                 let item = closure_item(c).ok_or("a closure in a closure, in a kernel")?;

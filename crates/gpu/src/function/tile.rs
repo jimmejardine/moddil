@@ -35,7 +35,7 @@ impl FnLowering<'_, '_, '_> {
             return Err("a tile's `each` of other than a closure".to_string());
         };
         let item = closure_item(c).ok_or("a closure in a closure, in a kernel")?;
-        let h = self.l.function(item, &c.args, &[])?;
+        let h = self.function(item, &c.args, &[])?;
         let pair_ty = self.l.module.functions[h]
             .arguments
             .last()
@@ -75,7 +75,7 @@ impl FnLowering<'_, '_, '_> {
         let Call::Direct(word, _) = &*self.l.mono.method(func, vec![pixel.clone()]) else {
             return Err(format!("a pixel of type `{pixel}`, which is not `Pixel`"));
         };
-        let h = self.l.function(word.item, &word.targs, &[])?;
+        let h = self.function(word.item, &word.targs, &[])?;
         Ok(self.call_value(h, vec![colour]))
     }
 

@@ -45,7 +45,7 @@ impl FnLowering<'_, '_, '_> {
         let Some(Def::Fn(id)) = self.l.items.core_item("gpu", name) else {
             return Err(format!("`core::gpu::{name}`, for `int` in a kernel"));
         };
-        let h = self.l.function(Item::Fn(id), &[], &[])?;
+        let h = self.function(Item::Fn(id), &[], &[])?;
         Ok(self.call_value(h, args))
     }
 

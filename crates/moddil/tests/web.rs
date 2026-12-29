@@ -303,25 +303,21 @@ fn the_mandelbulb_flies_on_webgpu_in_a_browser() {
     assert_eq!(nums.len(), 3, "{line}");
 }
 
-/// On WebGPU (SwiftShader's, in a headless Chrome), `int` in a kernel is 64 bits, as on the CPU,
-/// and a check that fails in a kernel traps the program at its source (`gpu.int.1`,
-/// `gpu.trap.1`): `tests/gpu-checks`' kernels give the simulator's image, then one overflows.
-#[test]
-fn a_kernel_on_webgpu_has_64_bit_ints_and_traps() {
-    let Some(chrome) = chrome() else {
-        eprintln!("skipped: no Chrome to run the page in");
-        return;
-    };
+/// The page of `tests/<project>`, built for a browser as `<name>.mjs`, once it has run in
+/// `chrome`, headless, with SwiftShader's WebGPU: its DOM, with what the program logged.
+fn on_webgpu(chrome: &Path, project: &str, name: &str) -> String {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("web")
-        .join("gpu-checks");
+        .join(project);
     std::fs::create_dir_all(&dir).expect("a temporary directory");
-    let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/gpu-checks");
+    let project = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join(project);
     let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
         .args(["build", "--wasm"])
         .arg(&project)
         .arg("-o")
-        .arg(dir.join("checks.mjs"))
+        .arg(dir.join(format!("{name}.mjs")))
         .output()
         .expect("moddil runs");
     assert!(
@@ -345,15 +341,26 @@ fn a_kernel_on_webgpu_has_64_bit_ints_and_traps() {
                 "--enable-features=Vulkan",
             ])
             .arg(format!("--user-data-dir={}", profile.display()))
-            .arg(format!("http://127.0.0.1:{port}/checks.html"))
+            .arg(format!("http://127.0.0.1:{port}/{name}.html"))
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
             .expect("chrome runs"),
     );
-    let dom = done
-        .recv_timeout(Duration::from_secs(300))
-        .expect("the page finishes within 300 s");
+    done.recv_timeout(Duration::from_secs(300))
+        .expect("the page finishes within 300 s")
+}
+
+/// On WebGPU (SwiftShader's, in a headless Chrome), `int` in a kernel is 64 bits, as on the CPU,
+/// and a check that fails in a kernel traps the program at its source (`gpu.int.1`,
+/// `gpu.trap.1`): `tests/gpu-checks`' kernels give the simulator's image, then one overflows.
+#[test]
+fn a_kernel_on_webgpu_has_64_bit_ints_and_traps() {
+    let Some(chrome) = chrome() else {
+        eprintln!("skipped: no Chrome to run the page in");
+        return;
+    };
+    let dom = on_webgpu(chrome, "gpu-checks", "checks");
     if dom.contains("data-gpu=\"none\"") && cfg!(target_os = "macos") {
         eprintln!("skipped: no WebGPU adapter");
         return;
@@ -391,48 +398,7 @@ fn kernels_launched_into_a_scope_are_in_flight_at_once_on_webgpu() {
         eprintln!("skipped: no Chrome to run the page in");
         return;
     };
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("web")
-        .join("gpu-launch");
-    std::fs::create_dir_all(&dir).expect("a temporary directory");
-    let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/gpu-launch");
-    let out = Command::new(env!("CARGO_BIN_EXE_moddil"))
-        .args(["build", "--wasm"])
-        .arg(&project)
-        .arg("-o")
-        .arg(dir.join("launch.mjs"))
-        .output()
-        .expect("moddil runs");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let (port, done) = serve(&dir);
-    let profile = dir.join("chrome-profile");
-    let _ = std::fs::remove_dir_all(&profile);
-    let _browser = Browser(
-        Command::new(chrome)
-            .args([
-                "--headless=new",
-                "--no-first-run",
-                "--no-sandbox",
-                "--enable-unsafe-webgpu",
-                "--use-webgpu-adapter=swiftshader",
-                // Chrome 159 gives no software adapter without being asked for it.
-                "--enable-unsafe-swiftshader",
-                "--enable-features=Vulkan",
-            ])
-            .arg(format!("--user-data-dir={}", profile.display()))
-            .arg(format!("http://127.0.0.1:{port}/launch.html"))
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("chrome runs"),
-    );
-    let dom = done
-        .recv_timeout(Duration::from_secs(300))
-        .expect("the page finishes within 300 s");
+    let dom = on_webgpu(chrome, "gpu-launch", "launch");
     // The scope's body went on after its launches, and each image is its own launch's.
     let at = |text: &str| {
         dom.find(text)
@@ -462,6 +428,37 @@ fn kernels_launched_into_a_scope_are_in_flight_at_once_on_webgpu() {
         "the GPU did not run: {dom}"
     );
     // The three launches of the first scope were in flight at once.
+    assert!(dom.contains("data-gpu-in-flight=\"3\""), "{dom}");
+}
+
+/// On WebGPU (SwiftShader's, in a headless Chrome), a kernel reads the `Vec`s of its parameters,
+/// each from a buffer of its own that its launch's start fills (`gpu.memory.1`,
+/// `gpu.memory.2`): `tests/gpu-memory`'s three launches of a scope, in flight at once with
+/// `Vec`s of other lengths, each give the simulator's image, as does a launch after a `Vec`
+/// changed; and an index past a `Vec`'s end fails its isolated scope where the kernel indexes,
+/// naming the tile, as the simulator does.
+#[test]
+fn a_kernel_reads_the_vecs_of_its_parameters_on_webgpu() {
+    let Some(chrome) = chrome() else {
+        eprintln!("skipped: no Chrome to run the page in");
+        return;
+    };
+    let dom = on_webgpu(chrome, "gpu-memory", "memory");
+    assert!(dom.contains("vecs agree: 25137 21410 4591"), "{dom}");
+    assert!(dom.contains("a changed vec agrees: 21285"), "{dom}");
+    let tile = "index out of bounds at src/main.moddil:66:21, \
+                in the kernel instance of the tile at (8, 8)";
+    assert!(dom.contains(&format!("trapped: {tile}")), "{dom}");
+    assert!(dom.contains(&format!("on the CPU: {tile}")), "{dom}");
+    assert!(dom.contains("[info] done") && !dom.contains("not reached"));
+    if dom.contains("data-gpu=\"none\"") && cfg!(target_os = "macos") {
+        eprintln!("no WebGPU adapter: the CPU simulator drew");
+        return;
+    }
+    assert!(
+        dom.contains("data-gpu=\"used\""),
+        "the GPU did not run: {dom}"
+    );
     assert!(dom.contains("data-gpu-in-flight=\"3\""), "{dom}");
 }
 

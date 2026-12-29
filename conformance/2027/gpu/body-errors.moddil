@@ -1,4 +1,4 @@
-// covers: gpu.kernel.2, gpu.tile.1
+// covers: gpu.kernel.2, gpu.tile.1, gpu.memory.1
 
 // The tile a kernel draws: `core::gpu`'s, of 8 x 8 RGBA8 pixels.
 type Tile = core::gpu::Tile<core::gpu::Rgba8, 8, 8>;
@@ -7,10 +7,65 @@ struct Words {
     counts: Vec<int>,
 }
 
-// A `Vec`'s elements are in the CPU's memory, which a kernel cannot reach.
+// A `Vec` of the parameters is read from a buffer of its own (`gpu.memory.1`).
 #[kernel]
-fn reads_a_vec(p: &Words, out: &mut Tile) {  //~ E0221
+fn reads_a_vec(p: &Words, out: &mut Tile) {
     out.x = p.counts.len();
+}
+
+// A kernel has no memory of its own to make one in.
+#[kernel]
+fn makes_a_vec(p: &Words, out: &mut Tile) {  //~ E0221
+    let mut more: Vec<int> = Vec::new();
+    more.push(p.counts[0]);
+    out.x = more[0];
+}
+
+struct Rows {
+    rows: Vec<Vec<int>>,
+}
+
+// A `Vec`'s elements are copied to its buffer as they are: a `Vec` among them is an address
+// in the CPU's memory.
+#[kernel]
+fn reads_rows(p: &Rows, out: &mut Tile) {  //~ E0221
+    out.x = p.rows.len();
+}
+
+struct Five {
+    a: Vec<int>,
+    b: Vec<int>,
+    c: Vec<int>,
+    d: Vec<int>,
+    e: Vec<int>,
+}
+
+// A buffer each, and at most four.
+#[kernel]
+fn reads_five(p: &Five, out: &mut Tile) {  //~ E0221
+    out.x = p.e.len();
+}
+
+// A borrow is its value in a kernel, so what is done through a `&mut` one, as an iterator's
+// `next` does, would be done to a copy: only the tile is borrowed so.
+#[kernel]
+fn loops_with_for(p: &Words, out: &mut Tile) {
+    let mut sum = 0;
+    for i in 0..4 {  //~ E0221
+        sum += i;
+    }
+    out.x = sum;
+}
+
+fn bump(n: &mut int) {
+    *n += 1;
+}
+
+#[kernel]
+fn changes_through_a_borrow(p: &int, out: &mut Tile) {
+    let mut n = *p;
+    bump(&mut n);  //~ E0221
+    out.x = n;
 }
 
 // Text is not a GPU's: a kernel's locals are refused where it is declared.

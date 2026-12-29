@@ -159,3 +159,52 @@ fn a_type_of_more_bytes_than_are_counted_is_refused() {
         );
     }
 }
+
+/// The parts of the type named `name` among `main`'s locals, on a target whose pointers are
+/// `word`s.
+fn parts_for(text: &str, name: &str, word: Scalar) -> Option<Vec<u64>> {
+    let db = Database::default();
+    let file = Program::single(&db, "t.moddil".to_string(), text.to_string());
+    let items = moddil_sema::item_tree(&db, file);
+    let main = items.main_fn().expect("a main");
+    let owner = moddil_sema::Owner::new(&db, file, Item::Fn(main));
+    let body = moddil_mir::mir(&db, owner).as_ref().expect("checked");
+    let ty = (body.locals.iter().map(|l| &l.ty))
+        .find(|t| t.to_string() == name)
+        .unwrap_or_else(|| panic!("no local of type {name}"));
+    Layouts::new(items, word).parts(ty)
+}
+
+#[test]
+fn a_type_s_parts_are_where_a_kernel_reads_them() {
+    let text = "struct Mark { on: bool, x: int, level: f32 }
+struct P { gain: f32, marks: Vec<Mark>, greys: [f32; 3] }
+fn main() {
+    let p = P { gain: 1.0, marks: Vec::new(), greys: [0.0; 3] };
+    let buf = p.marks.buf;
+    let greys = p.greys;
+    let n = 1;
+}
+";
+    // A struct's fields by declared index, wherever the layout puts them; an array's elements.
+    let fields = parts_for(text, "P", NATIVE_WORD).expect("a struct's");
+    assert_eq!(fields.len(), 3);
+    assert_eq!(
+        fields[1], 0,
+        "the `Vec` first, by its alignment: {fields:?}"
+    );
+    assert_eq!(
+        parts_for(text, "[f32; 3]", NATIVE_WORD),
+        Some(vec![0, 4, 8])
+    );
+    // A `Buf`: its address and its length, a word each, then its elements' stride.
+    assert_eq!(
+        parts_for(text, "Buf<Mark>", NATIVE_WORD),
+        Some(vec![0, 8, 16])
+    );
+    assert_eq!(
+        parts_for(text, "Buf<Mark>", WASM32_WORD),
+        Some(vec![0, 4, 16])
+    );
+    assert_eq!(parts_for(text, "int", NATIVE_WORD), None);
+}

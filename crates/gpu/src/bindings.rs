@@ -59,6 +59,19 @@ impl Bindings {
     }
 }
 
+/// The buffer of the memory of the `k`th `Vec` in the parameters, words in Moddil's own layout:
+/// `@binding(4 + k)` (`gpu.memory.1`).
+pub(crate) fn memory(module: &mut Module, types: &mut Types<'_>, k: u32) -> Handle<GlobalVariable> {
+    let words = types.words();
+    buffer(
+        module,
+        &format!("memory{k}"),
+        4 + k,
+        StorageAccess::LOAD,
+        words,
+    )
+}
+
 /// The storage buffer `name` at `binding`.
 fn buffer(
     module: &mut Module,

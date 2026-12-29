@@ -9,7 +9,7 @@ use moddil_sema::{Src, Ty};
 use super::{Lower, PlaceRef, Val};
 use crate::backend::Target;
 use crate::lower::abi::clif_type;
-use moddil_layout::{Shape, wide};
+use moddil_layout::wide;
 
 /// The type an atomic's one instruction reads and writes, for a call of one of the `atomic`
 /// module's functions with the type arguments `targs`: a number's (not a float's), a `bool`'s,
@@ -160,16 +160,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let k = moddil_gpu::kernel_of(db, program, &targs[0])
                     .ok_or("`gpu::source` of other than a `#[kernel]` named as a value")?;
                 let layouts = &mut self.c.layouts;
-                let mut offsets = |t: &Ty| match &layouts.of(t).ok()?.shape {
-                    Shape::Fields(fs) => Some(fs.iter().map(|(o, _)| u64::from(*o)).collect()),
-                    // An array's elements, one stride apart.
-                    Shape::Array { stride, len, .. } => Some(
-                        (0..u64::from(*len))
-                            .map(|i| i * u64::from(*stride))
-                            .collect(),
-                    ),
-                    _ => None,
-                };
+                let mut offsets = |t: &Ty| layouts.parts(t);
                 let text = moddil_gpu::wgsl(db, program, k, &mut offsets)?;
                 let data = self.c.text_data(&text)?;
                 let gv = self.c.module.declare_data_in_func(data, self.b.func);
@@ -252,15 +243,7 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let k = moddil_gpu::kernel_of(db, program, &targs[0])
                     .ok_or("`gpu::trap` of other than a `#[kernel]` named as a value")?;
                 let layouts = &mut self.c.layouts;
-                let mut offsets = |t: &Ty| match &layouts.of(t).ok()?.shape {
-                    Shape::Fields(fs) => Some(fs.iter().map(|(o, _)| u64::from(*o)).collect()),
-                    Shape::Array { stride, len, .. } => Some(
-                        (0..u64::from(*len))
-                            .map(|i| i * u64::from(*stride))
-                            .collect(),
-                    ),
-                    _ => None,
-                };
+                let mut offsets = |t: &Ty| layouts.parts(t);
                 let (_, sites) = moddil_gpu::wgsl_sites(db, program, k, &mut offsets)?;
                 let site = self.value(&args[1])?;
                 let here = (self.file, self.span);

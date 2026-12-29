@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use moddil_layout::{Layouts, NATIVE_WORD, Shape};
+use moddil_layout::{Layouts, NATIVE_WORD};
 use moddil_sema::{Database, ModInfo, Program, ProgramFile, SourceFile, Ty};
 use moddil_test_support::repo;
 
@@ -39,6 +39,12 @@ fn program(db: &Database, path: &Path) -> Program {
 
 /// The WGSL of kernel `name` of the program at `root`.
 fn wgsl(root: &Path, name: &str) -> String {
+    wgsl_checks(root, name).0
+}
+
+/// As [`wgsl`], with how many checks the kernel makes, and how many of them are reported in
+/// the program's own files.
+fn wgsl_checks(root: &Path, name: &str) -> (String, usize, usize) {
     let db = Database::default();
     let program = program(&db, root);
     let items = moddil_sema::item_tree(&db, program);
@@ -48,17 +54,11 @@ fn wgsl(root: &Path, name: &str) -> String {
         .position(|f| f.kernel && f.name == name)
         .unwrap_or_else(|| panic!("the kernel `{name}`")) as u32;
     let mut layouts = Layouts::new(items, NATIVE_WORD);
-    let mut offsets = |t: &Ty| match &layouts.of(t).ok()?.shape {
-        Shape::Fields(fs) => Some(fs.iter().map(|(o, _)| u64::from(*o)).collect()),
-        // An array's elements, one stride apart.
-        Shape::Array { stride, len, .. } => Some(
-            (0..u64::from(*len))
-                .map(|i| i * u64::from(*stride))
-                .collect(),
-        ),
-        _ => None,
-    };
-    moddil_gpu::wgsl(&db, program, kernel, &mut offsets).unwrap_or_else(|e| panic!("{e}"))
+    let mut offsets = |t: &Ty| layouts.parts(t);
+    let (text, sites) = moddil_gpu::wgsl_sites(&db, program, kernel, &mut offsets)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let own = sites.iter().filter(|(_, src, _)| src.is_file()).count();
+    (text, sites.len(), own)
 }
 
 #[test]
@@ -235,6 +235,41 @@ fn a_kernel_s_workgroup_is_its_tile() {
     let wgsl = wgsl(&root, "stripes");
     assert!(
         wgsl.contains("@compute @workgroup_size(16, 4, 1)"),
+        "{wgsl}"
+    );
+}
+
+#[test]
+fn a_kernel_reads_its_parameters_vecs_from_buffers_of_their_own() {
+    let root = repo().join("mods/gpu/tests");
+    let wgsl = wgsl(&root, "chart");
+    // The host is told where each `Vec`'s memory is: its address, its length, its stride.
+    assert!(
+        wgsl.starts_with("// memory: 0:8:4 24:32:8 48:56:24\n"),
+        "{wgsl}"
+    );
+    for k in 0..3 {
+        let buffer = format!(
+            "@group(0) @binding({}) \nvar<storage> memory{k}_: array<u32>;",
+            4 + k
+        );
+        assert!(wgsl.contains(&buffer), "{buffer} in {wgsl}");
+    }
+    // A `Vec` and a slice of one are which buffer, where and how long; no longer than the
+    // buffer is.
+    assert!(wgsl.contains("struct Memory"), "{wgsl}");
+    assert!(wgsl.contains("arrayLength((&memory2_))"), "{wgsl}");
+    // An element is read by its type's function, from its buffer's words, after its check: a
+    // `Vec`'s index reports it where the kernel indexes, so there is a function a place.
+    assert!(wgsl.contains("fn memory_2_(buffer"), "{wgsl}");
+    assert!(wgsl.contains("fn _Vec_T_as_Index_index_2("), "{wgsl}");
+    // Every check is reported in the kernel's own source: one the prelude makes (a `Vec`'s
+    // index), where the kernel called it.
+    let (_, checks, own) = wgsl_checks(&root, "chart");
+    assert!(checks > 6 && own == checks, "{own} of {checks}");
+    // What makes no check is lowered once, wherever it is called from.
+    assert!(
+        wgsl.contains("fn wide_add(") && !wgsl.contains("fn wide_add_1("),
         "{wgsl}"
     );
 }

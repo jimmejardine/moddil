@@ -5,7 +5,8 @@ images, tiles (with `Tile::each`, a pixel per GPU thread), the `Gpu` effect, and
 `present` over it, which run a kernel on the CPU where there is no GPU
 ([`specs/accelerators.md`](../../specs/accelerators.md)). The standard `gpu` mod names them, and
 has the machine's GPU (`GpuRoot`). Added in M2 slice M2e; showing without read-back, `show` and a
-thread per pixel in M2g; launches that do not wait, and `s.launch`, in P21.
+thread per pixel in M2g; launches that do not wait, `s.launch`, and the `Vec`s of a kernel's
+parameters, in P21.
 
 **gpu.kernel.1** A function marked `#[kernel]` is a GPU kernel: one instance draws one tile of an
 image. It is a free function taking its parameters as a shared borrow, `&P`, then its tile, `&mut
@@ -25,10 +26,34 @@ The `gpu` mod's `Tile` is `Tile<Rgba8, 8, 8>`.
 
 **gpu.kernel.2** A kernel, and what it calls, holds only what a GPU has: numbers but `f64`, the
 64-bit and the 128-bit ones, `bool` and `char`, structs, tuples and enums of them, the closure given
-to `Tile::each`, and arrays of them. A slice is of an array the kernel has: its own, or one in its
-parameters (`&p.weights[2..]`); its length and its elements are read as on the CPU. Anything else
-in a kernel (a `Vec` or a slice of the CPU's memory, text, `dyn`, a closure kept in a value) is an
-error (E0221) at the kernel or at the statement it is in, reported when the program is checked.
+to `Tile::each`, arrays of them, and the `Vec`s of its parameters (**gpu.memory.1**). A slice is
+of an array the kernel has, its own or one in its parameters (`&p.weights[2..]`), or of such a
+`Vec`; its length and its elements are read as on the CPU. A slice kept in a value (a struct's
+field) is of a `Vec`. Only the tile is borrowed with `&mut`: a kernel changes nothing else
+through a borrow, so it calls no function that does, and has no `for` loop, whose iterator is
+changed so. Anything else in a kernel (a `Vec` it makes, text, `dyn`, a closure kept in a value)
+is an error (E0221) at the kernel or at the statement it is in, reported when the program is
+checked.
+
+**gpu.memory.1** A kernel reads the `Vec`s of its parameters: a `Vec` that is a field of them, or
+of a struct, a tuple or an array in them, whose elements are what the parameters themselves may
+hold but a `Vec` (numbers, `bool`, `char`, and structs, tuples and arrays of them). It reads the
+`Vec`'s length, its elements by index, and slices of it (`p.weights.as_slice()`, `&s[1..]`),
+which it gives to functions and is given by them, each checked as on the CPU: an index past the
+end traps its instance (**gpu.trap.1**), where the kernel indexes. It only reads them, its
+parameters being borrowed shared, and each launch reads a `Vec` as it is when the launch starts.
+The parameters hold at most four `Vec`s (E0221).
+
+**gpu.memory.2** On a GPU each of those `Vec`s is a buffer of its own, after the kernel's four:
+bindings 4 on, in the order the `Vec`s are in the parameters, each the `Vec`'s elements in
+Moddil's own layout. The parameters' bytes hold each `Vec`'s address and length, and the first
+line of the kernel's WGSL says where, for the host: the comment `// memory:`, then for each
+`Vec` ` address:length:stride`, the byte of the parameters its memory's address is at, the byte
+its length (in elements) is at, and the bytes from one element to the next. `start` copies the
+memory they name, as it copies the parameters, to the launch's own buffers: so `start` is given
+the parameters' bytes while the parameters are borrowed, and launches in flight each have their
+own copy. The kernel reads no element the buffer does not hold, whatever length the parameters
+give.
 
 **gpu.1** `core::gpu` runs kernels. `source(&k)` is the WGSL of kernel `k` (named as a value), made
 when the program is compiled; `bytes(&v)` is a value's bytes, in Moddil's own layout, which the
@@ -50,7 +75,8 @@ and height, the keys held, the mouse's and the wheel's movement since, and 1 if 
 stop. A run of `main` in a browser has the GPU (WebGPU) and the window; elsewhere no launch
 starts (a dispatch gives `No`), `show` does nothing, and a frame asks to stop.
 
-**gpu.launch.1** A launch does not stop the program: `start` copies the parameters and returns,
+**gpu.launch.1** A launch does not stop the program: `start` copies the parameters (and the
+memory of their `Vec`s, **gpu.memory.2**) and returns,
 each launch has buffers of its own on the GPU, so any number are in flight at once, and a
 launch's completion is brought by the scheduler as what the OS brings is ([OS](os.md), **os.1**),
 to the one task waiting for it. So `dispatch` suspends only the task that called it, and the
@@ -85,9 +111,10 @@ checked as on the CPU.
 **gpu.trap.1** A kernel's checks (an overflow, a division by zero, an index out of bounds, a failed
 `?!`, `unreachable`) are made on the GPU as on the CPU. One that fails stops its instance, and
 `launch` (or `present`) traps there, on the CPU, in the task that launched, as the check does: of
-its kind, at its place in the kernel's source. If several instances trap, it is one of them
-(**gpu.trap.2** says which). The image is then as the
-instances that ran drew it.
+its kind, at its place in the kernel's source. A check in tracked code the kernel calls (a
+`Vec`'s index, `#[track_caller]`) is reported where the kernel's own code called it, as on the
+CPU. If several instances trap, it is one of them (**gpu.trap.2** says which). The image is then
+as the instances that ran drew it.
 
 **gpu.trap.2** A trap in a kernel names the instance it was in, by its tile: the trap's note
 ([Traps](traps.md), **trap.note.1**) is `in the kernel instance of the tile at (x, y)`, `x` and

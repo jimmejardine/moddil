@@ -4,8 +4,8 @@ use moddil_mir::{AggregateKind, BinOp, Operand, Place, Projection, Rvalue, UnOp}
 use moddil_sema::Ty;
 use naga::{BinaryOperator, Expression, Handle, Literal, ScalarKind, UnaryOperator};
 
-use super::FnLowering;
 use super::caps::array_len;
+use super::{Cap, FnLowering};
 
 /// An rvalue's value, or `None` for one with no value.
 type Value = Result<Option<Handle<Expression>>, String>;
@@ -15,6 +15,14 @@ impl FnLowering<'_, '_, '_> {
     pub(super) fn rvalue(&mut self, rv: &Rvalue, ty: &Ty) -> Value {
         Ok(match rv {
             Rvalue::Use(op) => self.operand(op)?,
+            // A borrow is the value it borrows, so what is done through a `&mut` one would be
+            // done to a copy. The tile is where it is, and its pixels the image's.
+            Rvalue::Ref(true, place) if !self.l.types.is_tile(&self.place_ty(place)) => {
+                let t = self.l.types.plain(&self.place_ty(place));
+                return Err(format!(
+                    "a `&mut` borrow of a `{t}` in a kernel: only its tile is borrowed so"
+                ));
+            }
             // A part of an array or slice, borrowed: a slice.
             Rvalue::Ref(_, place)
                 if matches!(place.projection.last(), Some(Projection::Subslice(..))) =>
@@ -89,7 +97,7 @@ impl FnLowering<'_, '_, '_> {
     fn whole_slice(&mut self, op: &Operand, ty: &Ty) -> Value {
         let elem = self.l.types.slice_elem(ty).expect("a slice");
         let cap = array_len(&self.l.types.plain(&self.operand_ty(op)))
-            .ok_or("a slice of other than an array, in a kernel")?;
+            .ok_or("a slice of other than an array or a `Vec`, in a kernel")?;
         let sty = self.l.types.slice(&elem, cap)?;
         let Some(v) = self.operand(op)? else {
             return Ok(None);
@@ -246,6 +254,14 @@ impl FnLowering<'_, '_, '_> {
         };
         let mut vals = Vec::new();
         for op in ops {
+            // A slice kept in a value is of the CPU's memory: one of an array is its array,
+            // whose length the value's type does not say.
+            if let Operand::Copy(p) | Operand::Move(p) = op
+                && self.l.types.slice_elem(&self.operand_ty(op)).is_some()
+                && self.cap_of(p) != Some(Cap::Memory)
+            {
+                return Err("a slice of an array kept in a value, in a kernel".to_string());
+            }
             if let Some(v) = self.operand(op)? {
                 vals.push(v);
             }

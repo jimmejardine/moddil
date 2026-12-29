@@ -3,7 +3,7 @@
 //! number functions).
 
 use moddil_mir::{
-    Builtin, Call, ConvertOp, FloatOp, Instance, Intrinsic, Operand, Place, SliceOp, TileOp,
+    BufOp, Builtin, Call, ConvertOp, FloatOp, Instance, Intrinsic, Operand, Place, SliceOp, TileOp,
 };
 use moddil_sema::{Callee, Ty};
 use naga::{Expression, Function, Handle, MathFunction, Statement as S};
@@ -31,10 +31,12 @@ impl FnLowering<'_, '_, '_> {
             // What the GPU has itself of the prelude's built-in functions.
             Call::Intrinsic(which, targs) => {
                 let done = match *which {
-                    Intrinsic::Slice(SliceOp::Len) => {
+                    // A `Buf` is held as a slice of all its memory (`gpu.memory.1`).
+                    Intrinsic::Slice(SliceOp::Len) | Intrinsic::Buf(BufOp::Len) => {
                         let n = self.w.member(*vals.first().ok_or("a slice")?, SLICE_LEN);
                         Some(self.wide_of_i32(n)?)
                     }
+                    Intrinsic::Buf(BufOp::AsSlice) => Some(*vals.first().ok_or("a `Buf`")?),
                     Intrinsic::Float(_, op) => math_function(op).map(|fun| {
                         self.w.emit(Expression::Math {
                             fun,
@@ -129,18 +131,8 @@ impl FnLowering<'_, '_, '_> {
         args: &[Operand],
         vals: Vec<Handle<Expression>>,
     ) -> Result<Option<Handle<Expression>>, String> {
-        let arg_caps: Vec<Option<u32>> = args
-            .iter()
-            .map(|a| match a {
-                Operand::Copy(p) | Operand::Move(p)
-                    if self.l.types.slice_elem(&self.operand_ty(a)).is_some() =>
-                {
-                    self.cap_of(p)
-                }
-                _ => None,
-            })
-            .collect();
-        let h = self.l.function(instance.item, &instance.targs, &arg_caps)?;
+        let arg_caps = self.arg_caps(args);
+        let h = self.function(instance.item, &instance.targs, &arg_caps)?;
         let valued = self.l.module.functions[h].result.is_some();
         Ok(self.call_function(h, vals, valued))
     }

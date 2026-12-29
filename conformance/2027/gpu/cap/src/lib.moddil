@@ -1,4 +1,4 @@
-// covers: gpu.1, gpu.test.1, gpu.launch.1
+// covers: gpu.1, gpu.test.1, gpu.launch.1, gpu.memory.2
 
 use core::gpu;
 
@@ -42,6 +42,29 @@ test "no launch starts without a GPU, so none completes" {
     ;
     gpu::release(launch);
     out[0]  // => 7
+}
+
+struct Counts {
+    scale: int,
+    counts: Vec<u32>,
+}
+
+#[kernel]
+fn counts(p: &Counts, out: &mut Tile) {
+    out.x = p.scale * p.counts.len();
+}
+
+test "a kernel's WGSL says first where its parameters' `Vec`s are" {
+    // Where a compiler made it: an interpreter has none.
+    let wgsl = gpu::source(&counts);
+    wgsl.len() == 0 || wgsl.starts_with("// memory: ")  // => true
+    ;
+    // The parameters' bytes hold the `Vec`'s address and length, not its elements.
+    let few = Counts { scale: 1, counts: [1, 2] };
+    let many = Counts { scale: 1, counts: [0; 1000] };
+    gpu::bytes(&few).len() == gpu::bytes(&many).len()  // => true
+    ;
+    gpu::source(&draws).starts_with("// memory: ")  // => false
 }
 
 // A grey of `n` sixteenths.

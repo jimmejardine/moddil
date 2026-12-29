@@ -9,14 +9,17 @@
 pub fn source<K>(k: &K) -> &str;
 
 // The bytes of `v`, as they are laid out in memory: what a kernel's parameters are on the GPU.
-// Empty where values have no bytes (an interpreter).
+// A `Vec` in them is its memory's address and its length: `start` reads the memory they name
+// (`gpu.memory.2`), so it is given them while `v` is borrowed. Empty where values have no bytes
+// (an interpreter).
 #[intrinsic]
 pub fn bytes<T>(v: &T) -> &[u8];
 
 // Starts kernel `source` on the GPU over a `width` x `height` image (in tiles of `tile_width` x
 // `tile_height`, the kernel's), with its parameters `params`, and does not wait for it
-// (`gpu.launch.1`): the parameters are copied, and the launch has buffers of its own, so any
-// number are in flight at once. `mode` is the sum of what to do with the image: 1, show it in the
+// (`gpu.launch.1`): the parameters are copied, with the memory of each `Vec` the source's first
+// line says they hold (`gpu.memory.2`), and the launch has buffers of its own, so any number are
+// in flight at once. `mode` is the sum of what to do with the image: 1, show it in the
 // page's canvas (on the GPU, with no copy back); 2, read its pixels back, for `collect`. The
 // launch's number, which is not 0; or 0 where there is no GPU, and then nothing runs.
 #[intrinsic]

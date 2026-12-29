@@ -313,8 +313,25 @@ The first GPU path (slice M2e; reference `gpu.md`), built for
   - arrays in a kernel, its own and its parameters', and slices of them: a slice is its array,
     where it starts and its length, and a function taking one is lowered for each array length it
     is given;
-  - what a kernel holds that a GPU does not (a `Vec`, text) is E0221 when the program is checked,
-    not a failure to build.
+  - what a kernel holds that a GPU does not (a `Vec` it makes, text) is E0221 when the program
+    is checked, not a failure to build;
+  - a slice of the CPU's memory: a `Vec` in a kernel's parameters crosses as a storage buffer
+    of its own, read-only (the parameters are borrowed shared), which the kernel indexes and
+    slices with the CPU's bounds checks.
+    - The parameters still cross as their bytes, which hold each `Vec`'s address and length;
+      the first line of the kernel's WGSL tells the host where, and a launch's start copies
+      that memory to the launch's own buffers, as it copies the parameters. *Why:* the
+      generated code stays the one authority on a layout, and `Gpu::run` and `start` keep
+      their signatures.
+    - At most four `Vec`s: with the kernel's own four buffers, the eight storage buffers
+      every WebGPU device gives a shader.
+    - A `Vec` of `Vec`s does not cross: its elements are copied as they are.
+  - a check in tracked code a kernel calls (a `Vec`'s index) is reported where the kernel's
+    own code called it, on the GPU as on the CPU: such a function is lowered for each place it
+    is called from;
+  - a `&mut` borrow of other than the tile is E0221: a borrow is its value on the GPU, so what
+    a function did through one was done to a copy. A `for` loop, whose iterator is borrowed
+    so, is therefore not a kernel's yet.
 
 ## Errors
 

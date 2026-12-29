@@ -1,11 +1,13 @@
 //! Places and operands: a place is a pointer into its local's variable, by each field and
-//! element it goes through; a borrow is the value it borrows, so a `Deref` goes nowhere.
+//! element it goes through; a borrow is the value it borrows, so a `Deref` goes nowhere. An
+//! element of the CPU's memory is read into a variable of its own, which the place goes on
+//! into: a kernel only reads that memory.
 
 use moddil_mir::{Const, Local, Operand, Place, Projection};
 use moddil_sema::{Num, Ty};
-use naga::{BinaryOperator, Expression, Handle, Literal};
+use naga::{BinaryOperator, Expression, Handle, Literal, Statement as S};
 
-use super::FnLowering;
+use super::{Cap, FnLowering};
 use crate::types::{SLICE_DATA, SLICE_LEN, SLICE_START};
 
 impl FnLowering<'_, '_, '_> {
@@ -16,7 +18,7 @@ impl FnLowering<'_, '_, '_> {
     }
 
     /// The type of `place`.
-    fn place_ty(&self, place: &Place) -> Ty {
+    pub(super) fn place_ty(&self, place: &Place) -> Ty {
         self.prefix_ty(place, place.projection.len())
     }
 
@@ -58,7 +60,13 @@ impl FnLowering<'_, '_, '_> {
                         .ok_or_else(|| format!("a field of `{}`", self.l.types.plain(&t)))?;
                     p = self.w.member(p, index);
                 }
-                Projection::Index(l) => p = self.element(p, &self.prefix_ty(place, k), *l)?,
+                Projection::Index(l) => {
+                    let of = Place {
+                        local: place.local,
+                        projection: place.projection[..k].to_vec(),
+                    };
+                    p = self.element(p, &of, *l)?;
+                }
                 Projection::Subslice(..) => {
                     return Err("a part of an array, other than borrowed, in a kernel".to_string());
                 }
@@ -67,19 +75,40 @@ impl FnLowering<'_, '_, '_> {
         Ok(Some((p, self.place_ty(place))))
     }
 
-    /// A pointer to the element at index `index` (a local) of the array or slice of type `t`
-    /// that `p` points to: of the array, or of the slice's array, past where the slice starts.
+    /// A pointer to the element at index `index` (a local) of the array or slice at place `of`,
+    /// which `p` points to: of the array, or of the slice's array, past where the slice
+    /// starts, or a variable the element is read into from the CPU's memory.
     fn element(
         &mut self,
         p: Handle<Expression>,
-        t: &Ty,
+        of: &Place,
         index: Local,
     ) -> Result<Handle<Expression>, String> {
         let ip = self.var(index.index());
         let wide = self.w.load(ip);
         let index = self.w.wide_i32(wide);
-        match self.l.types.plain(t) {
+        match self.l.types.plain(&self.place_ty(of)) {
             Ty::Array(..) => Ok(self.w.emit(Expression::Access { base: p, index })),
+            Ty::Slice(elem) if self.cap_of(of) == Some(Cap::Memory) => {
+                let bp = self.w.member(p, SLICE_DATA);
+                let buffer = self.w.load(bp);
+                let sp = self.w.member(p, SLICE_START);
+                let start = self.w.load(sp);
+                let at = self.w.bin(BinaryOperator::Add, start, index);
+                let function = self.l.memory_reader(&elem)?;
+                let read = self.w.add(Expression::CallResult(function));
+                self.w.push(S::Call {
+                    function,
+                    arguments: vec![buffer, at],
+                    result: Some(read),
+                });
+                let ty = (self.l.types.ty(&elem)?).ok_or("an element with no value")?;
+                let temp = self.w.local(format!("m{}", self.temps), ty);
+                self.temps += 1;
+                let tp = self.w.add(Expression::LocalVariable(temp));
+                self.w.store(tp, read);
+                Ok(tp)
+            }
             Ty::Slice(_) => {
                 let data = self.w.member(p, SLICE_DATA);
                 let sp = self.w.member(p, SLICE_START);
@@ -128,7 +157,10 @@ impl FnLowering<'_, '_, '_> {
         let cap = self
             .cap_of(base)
             .ok_or("a part of an array that is not the kernel's")?;
-        let ty = self.l.types.slice(&elem, cap)?;
+        let ty = match cap {
+            Cap::Array(cap) => self.l.types.slice(&elem, cap)?,
+            Cap::Memory => self.l.types.memory(),
+        };
         let (ap, bpv) = (self.var(a.index()), self.var(b.index()));
         let aw = self.w.load(ap);
         let bw = self.w.load(bpv);
@@ -136,6 +168,7 @@ impl FnLowering<'_, '_, '_> {
         let len = self.w.bin(BinaryOperator::Subtract, bv, av);
         let (data, start) = match bt {
             Ty::Array(..) => (self.w.load(bp), av),
+            // Of a slice: its array, or the number of its buffer.
             _ => {
                 let dp = self.w.member(bp, SLICE_DATA);
                 let data = self.w.load(dp);

@@ -5,8 +5,8 @@
 use moddil_mir::Terminator;
 use moddil_sema::{Callee, Item, Num, Ty};
 use naga::{
-    AtomicFunction, BinaryOperator, Binding, BuiltIn, EntryPoint, Expression, Handle, Literal,
-    Scalar, ScalarKind, ShaderStage, Statement as S,
+    AtomicFunction, BinaryOperator, Binding, BuiltIn, EntryPoint, Expression, GlobalVariable,
+    Handle, Literal, Scalar, ScalarKind, ShaderStage, Statement as S,
 };
 
 use crate::Lowering;
@@ -14,6 +14,49 @@ use crate::write::Writer;
 
 /// The most invocations a workgroup may have, on any GPU.
 const MAX_WORKGROUP: u32 = 256;
+
+/// Where a value's bytes are: a buffer of words, in Moddil's own layout.
+#[derive(Clone, Copy)]
+pub(crate) struct Bytes {
+    pub(crate) buffer: Handle<GlobalVariable>,
+    /// The byte of the buffer they are counted from (a `u32`), if not its first.
+    pub(crate) from: Option<Handle<Expression>>,
+}
+
+impl Bytes {
+    /// The byte `at`, as a `u32`, if it is not a constant.
+    fn byte(self, w: &mut Writer, at: u64) -> Option<Handle<Expression>> {
+        let from = self.from?;
+        if at == 0 {
+            return Some(from);
+        }
+        let at = w.lit(Literal::U32(at as u32));
+        Some(w.bin(BinaryOperator::Add, from, at))
+    }
+
+    /// The word that byte `at` is in.
+    fn word(self, w: &mut Writer, at: u64) -> Handle<Expression> {
+        let Some(byte) = self.byte(w, at) else {
+            return w.word(self.buffer, (at / 4) as u32);
+        };
+        let two = w.lit(Literal::U32(2));
+        let index = w.bin(BinaryOperator::ShiftRight, byte, two);
+        let base = w.global(self.buffer);
+        let p = w.emit(Expression::Access { base, index });
+        w.load(p)
+    }
+
+    /// How many bits up its word byte `at` is.
+    fn shift(self, w: &mut Writer, at: u64) -> Handle<Expression> {
+        let Some(byte) = self.byte(w, at) else {
+            return w.lit(Literal::U32(((at % 4) * 8) as u32));
+        };
+        let three = w.lit(Literal::U32(3));
+        let within = w.bin(BinaryOperator::And, byte, three);
+        let eight = w.lit(Literal::U32(8));
+        w.bin(BinaryOperator::Multiply, within, eight)
+    }
+}
 
 impl Lowering<'_> {
     /// Lowers kernel `kernel` and what it calls, and writes the entry point that calls it.
@@ -32,7 +75,8 @@ impl Lowering<'_> {
             ));
         }
         let each = self.draws_each(kernel)?;
-        let k = self.function(Item::Fn(kernel), &[], &[])?;
+        self.declare_memory(&param_ty)?;
+        let k = self.function(Item::Fn(kernel), &[], &[], None)?;
         let triple = self.types.u32_triple();
         let mut w = Writer::new("main".to_string());
         let built_in = |w: &mut Writer, name: &str, b| {
@@ -47,7 +91,11 @@ impl Lowering<'_> {
         let tile = self.types.ty(&tile_ty)?.expect("a tile type");
         let wide = self.types.wide()?;
         self.at = None;
-        let params = self.decode(&mut w, &param_ty, 0)?;
+        let bytes = Bytes {
+            buffer: self.bindings.params,
+            from: None,
+        };
+        let params = self.decode(&mut w, &param_ty, bytes, 0)?;
         self.read_trap_word(&mut w);
         let (x, y) = (w.wide_of_i32(wide, x), w.wide_of_i32(wide, y));
         let tile = w.emit(Expression::Compose {
@@ -144,84 +192,106 @@ impl Lowering<'_> {
         });
     }
 
-    /// The value of type `t` (a borrow, as what it borrows) at byte `at` of the parameters'
-    /// words, read in Moddil's own layout; nothing for `()`.
-    fn decode(
+    /// The value of type `t` (a borrow, as what it borrows) at byte `at` of `from`'s, read in
+    /// Moddil's own layout; nothing for `()`. A `Buf` is one of the parameters' alone.
+    pub(crate) fn decode(
         &mut self,
         w: &mut Writer,
         t: &Ty,
+        from: Bytes,
         at: u64,
     ) -> Result<Vec<Handle<Expression>>, String> {
         let t = self.types.plain(t);
-        let params = self.bindings.params;
-        let word = |w: &mut Writer, at: u64| w.word(params, (at / 4) as u32);
         Ok(match &t {
             Ty::Unit => Vec::new(),
             Ty::Int => {
-                let lo = word(w, at);
-                let hi = word(w, at + 4);
+                let lo = from.word(w, at);
+                let hi = from.word(w, at + 4);
                 let ty = self.types.wide()?;
                 vec![w.wide(ty, lo, hi)]
             }
-            Ty::Num(Num::I32 | Num::I16 | Num::I8) => {
-                let bits = word(w, at);
+            Ty::Num(Num::I32) => {
+                let bits = from.word(w, at);
                 vec![w.bits_as(bits, ScalarKind::Sint)]
             }
-            Ty::Num(Num::U32) | Ty::Char => vec![word(w, at)],
+            Ty::Num(Num::U32) | Ty::Char => vec![from.word(w, at)],
             Ty::Num(Num::F32) => {
-                let bits = word(w, at);
+                let bits = from.word(w, at);
                 vec![w.bits_as(bits, ScalarKind::Float)]
             }
-            Ty::Bool | Ty::Num(Num::U8) => {
-                let bits = word(w, at);
-                let shift = w.lit(Literal::U32(((at % 4) * 8) as u32));
-                let shifted = w.bin(BinaryOperator::ShiftRight, bits, shift);
-                let mask = w.lit(Literal::U32(255));
-                let b = w.bin(BinaryOperator::And, shifted, mask);
-                if t == Ty::Bool {
-                    let zero = w.lit(Literal::U32(0));
-                    vec![w.bin(BinaryOperator::NotEqual, b, zero)]
-                } else {
-                    vec![b]
-                }
+            Ty::Bool | Ty::Num(Num::U8 | Num::U16 | Num::I8 | Num::I16) => {
+                vec![self.decode_small(w, &t, from, at)]
             }
             // An array: its elements, one stride apart.
             Ty::Array(elem, _) => {
                 let offsets = self.layout(&t)?;
                 let elems = vec![(**elem).clone(); offsets.len()];
-                vec![self.decode_parts(w, &t, &elems, &offsets, at, "an array with no value")?]
+                vec![self.decode_parts(w, &t, &elems, &offsets, from, at)?]
+            }
+            Ty::Buf(_) if from.from.is_none() => vec![self.memory_value(w)?],
+            Ty::Buf(elem) => {
+                return Err(format!(
+                    "a `Vec` of `{elem}` in the elements of a `Vec`, in a kernel's parameters"
+                ));
             }
             Ty::Adt(..) | Ty::Tuple(_) if self.types.fields(&t).is_some() => {
                 let fields = self.types.fields(&t).expect("fields");
                 let offsets = self.layout(&t)?;
-                vec![self.decode_parts(w, &t, &fields, &offsets, at, "a struct with no value")?]
+                vec![self.decode_parts(w, &t, &fields, &offsets, from, at)?]
             }
-            t => return Err(format!("a kernel parameter of type `{t}`")),
+            t => return Err(format!("a `{t}` in a kernel's parameters")),
         })
     }
 
+    /// The `bool` or the number of one or two bytes, of type `t`, at byte `at` of `from`'s: a
+    /// part of its word, a signed one with its sign.
+    fn decode_small(&mut self, w: &mut Writer, t: &Ty, from: Bytes, at: u64) -> Handle<Expression> {
+        let (bits, signed) = match t {
+            Ty::Num(Num::U16) => (16, false),
+            Ty::Num(Num::I16) => (16, true),
+            Ty::Num(Num::I8) => (8, true),
+            _ => (8, false),
+        };
+        let word = from.word(w, at);
+        let shift = from.shift(w, at);
+        let shifted = w.bin(BinaryOperator::ShiftRight, word, shift);
+        let mask = w.lit(Literal::U32((1 << bits) - 1));
+        let part = w.bin(BinaryOperator::And, shifted, mask);
+        if *t == Ty::Bool {
+            let zero = w.lit(Literal::U32(0));
+            return w.bin(BinaryOperator::NotEqual, part, zero);
+        }
+        if !signed {
+            return part;
+        }
+        // Its sign, taken to the word's top and back down.
+        let up = w.lit(Literal::U32(32 - bits));
+        let top = w.bin(BinaryOperator::ShiftLeft, part, up);
+        let top = w.bits_as(top, ScalarKind::Sint);
+        w.bin(BinaryOperator::ShiftRight, top, up)
+    }
+
     /// The byte offsets of the parts of a value of type `t`, in Moddil's own layout.
-    fn layout(&mut self, t: &Ty) -> Result<Vec<u64>, String> {
+    pub(crate) fn layout(&mut self, t: &Ty) -> Result<Vec<u64>, String> {
         (self.offsets)(t).ok_or_else(|| format!("the layout of `{t}`"))
     }
 
-    /// The value of type `t` at byte `at` of the parameters' words, from its parts: each a value
-    /// of its type in `parts`, at its offset in `offsets`. `none` says what a `t` with no value
-    /// is.
+    /// The value of type `t` at byte `at` of `from`'s, from its parts: each a value of its type
+    /// in `parts`, at its offset in `offsets`.
     fn decode_parts(
         &mut self,
         w: &mut Writer,
         t: &Ty,
         parts: &[Ty],
         offsets: &[u64],
+        from: Bytes,
         at: u64,
-        none: &str,
     ) -> Result<Handle<Expression>, String> {
         let mut components = Vec::new();
         for (part, offset) in parts.iter().zip(offsets) {
-            components.extend(self.decode(w, part, at + offset)?);
+            components.extend(self.decode(w, part, from, at + offset)?);
         }
-        let ty = self.types.ty(t)?.ok_or(none)?;
+        let ty = (self.types.ty(t)?).ok_or_else(|| format!("a `{t}` with no value"))?;
         Ok(w.emit(Expression::Compose { ty, components }))
     }
 }

@@ -1,0 +1,10 @@
+[mod]
+name = "gpu-memory"
+edition = "2027"
+
+[[exe]]
+name = "memory"
+main = "src/main.moddil"
+
+[dependencies]
+gpu = { path = "../../../../mods/gpu" }

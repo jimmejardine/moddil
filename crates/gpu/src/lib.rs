@@ -20,19 +20,30 @@
 //!   slice is the array it is part of (its capacity: found from where the slice is made, and a
 //!   function taking slices is lowered for each capacity it is given), where in it the slice
 //!   starts, and how long it is.
+//! - **The CPU's memory:** a `Vec` in the parameters (a `Buf`, its memory) crosses as a storage
+//!   buffer of its own, `@binding(4)` on, which the host fills from where the parameters say the
+//!   memory is ([`Slot`], the first line of the WGSL). In the kernel it, and a slice of it, is
+//!   which buffer, where it starts and its length (`memory`); an element is read from the
+//!   buffer's words in Moddil's own layout, after its bounds check, as on the CPU
+//!   (`gpu.memory.1`).
 //! - **Traps** are checked as on the CPU (`gpu.trap.1`): a failed check writes its site (one more
 //!   than its index in the sites [`wgsl_sites`] gives) to the trap word, `@binding(3)` (the
 //!   greatest, if several instances trap), and the instance stops: each call is followed by a
-//!   return if the callee trapped. The host reads the word back and traps there, on the CPU.
+//!   return if the callee trapped. The host reads the word back and traps there, on the CPU. A
+//!   check in tracked code (`#[track_caller]`, the prelude's) is where the kernel's own code
+//!   called it, as on the CPU: such a function is lowered for each place it is called from, if
+//!   it makes a check.
 //! - **Bindings:** the parameters (`@binding(0)`, words in Moddil's own layout, which the
 //!   generated code reads), the image's pixels (`@binding(1)`, packed RGBA8 row by row), its
-//!   width and height (`@binding(2)`), and the trap word (`@binding(3)`).
+//!   width and height (`@binding(2)`), the trap words (`@binding(3)`), and the parameters'
+//!   `Vec`s' memory, a buffer each (`@binding(4)` on).
 //!
 //! This file holds the crate's vocabulary and its entry points; the work is a module a concern:
 //!
 //! - `types`: each Moddil type's naga type, made once, and how WGSL lays it out.
 //! - `bindings`: the buffers the module shares with its host, and each thread's own variables.
 //! - `write`: a naga function being written, its expressions emitted where they are made.
+//! - `memory`: the CPU's memory a kernel reads, a buffer a `Vec` of its parameters.
 //! - `entry`: the entry point, which reads the parameters from their words and calls the kernel.
 //! - `function`: one function instance from its MIR (its places, rvalues, calls, `int`s, checks
 //!   and the tile's pixels, a module each).
@@ -41,11 +52,12 @@
 mod bindings;
 mod entry;
 mod function;
+mod memory;
 mod structure;
 mod types;
 mod write;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use moddil_mir::{Body, Mono, Terminator, TrapClass};
 use moddil_sema::{
@@ -56,10 +68,15 @@ use naga::valid::{Capabilities, ModuleInfo, ValidationFlags, Validator};
 use naga::{Function, Handle, Module, Span};
 
 use bindings::Bindings;
+use function::Cap;
+use memory::Memory;
+pub use memory::Slot;
 use types::Types;
 
 /// The byte offsets of a struct's or tuple's fields, in field order, in Moddil's own layout: what
-/// the parameters' words are read at. `None` for a type it does not know.
+/// the parameters' words are read at. Of an array, its elements'; of a `Buf<T>`, its address'
+/// and its length's, then how many bytes its memory has from one element to the next
+/// (`moddil_layout::Layouts::parts`). `None` for a type it does not know.
 pub type Offsets<'a> = &'a mut dyn FnMut(&Ty) -> Option<Vec<u64>>;
 
 /// A check the kernel makes on the GPU: its kind, and its source.
@@ -68,8 +85,13 @@ pub type Site = (TrapClass, Src, TextRange);
 /// Where an error is: a statement's source and range, if it is in one.
 type At = Option<(Src, TextRange)>;
 
-/// A function instance: the function, its type arguments, and its slice arguments' capacities.
-type Instance = (Item, Vec<Ty>, Vec<Option<u32>>);
+/// Where tracked code (`#[track_caller]`, the prelude's) was called from: where its checks are
+/// reported, as on the CPU. `None` for other code, and for tracked code that makes no check.
+type Tracked = Option<(Src, TextRange)>;
+
+/// A function instance: the function, its type arguments, what each of its slice arguments is
+/// a slice of, and where it is called from, if its checks are reported there.
+type Instance = (Item, Vec<Ty>, Vec<Option<Cap>>, Tracked);
 
 /// Nothing in a kernel's module says where in a source it is from.
 const U: Span = Span::UNDEFINED;
@@ -91,7 +113,11 @@ pub fn kernel_of(db: &dyn Db, program: Program, k: &Ty) -> Option<u32> {
     })
 }
 
-/// The WGSL of kernel `kernel` (a function of `program`'s item tree marked `#[kernel]`).
+/// The WGSL of kernel `kernel` (a function of `program`'s item tree marked `#[kernel]`). If the
+/// kernel's parameters hold `Vec`s, its first line is a comment that tells the host where:
+/// `// memory:`, then for each, in the order of their bindings (`@binding(4)` on), the byte of
+/// the parameters its address is at, the byte its length is at, and its elements' stride in
+/// bytes, as `address:length:stride` ([`Slot`], `gpu.memory.2`).
 ///
 /// # Errors
 ///
@@ -116,13 +142,13 @@ pub fn wgsl_sites(
     kernel: u32,
     offsets: Offsets<'_>,
 ) -> Result<(String, Vec<Site>), String> {
-    let (module, sites) = lower(db, program, kernel, offsets).map_err(|(why, _)| why)?;
-    let info =
-        validate(&module).map_err(|e| format!("the kernel's WGSL does not validate: {e}"))?;
+    let lowered = lower(db, program, kernel, offsets).map_err(|(why, _)| why)?;
+    let module = &lowered.module;
+    let info = validate(module).map_err(|e| format!("the kernel's WGSL does not validate: {e}"))?;
     let text =
-        naga::back::wgsl::write_string(&module, &info, naga::back::wgsl::WriterFlags::empty())
+        naga::back::wgsl::write_string(module, &info, naga::back::wgsl::WriterFlags::empty())
             .map_err(|e| format!("writing the kernel's WGSL: {e}"))?;
-    Ok((text, sites))
+    Ok((memory::header(&lowered.memory) + &text, lowered.sites))
 }
 
 /// Every kernel of `program`'s files that cannot run on a GPU, with why: what in it lowering
@@ -138,8 +164,9 @@ pub fn check(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
         }
         // The parameters' layout does not matter here: only that they can be read.
         let mut offsets = |t: &Ty| checking_offsets(items, t);
-        let Err((why, at)) = lower(db, program, k as u32, &mut offsets).and_then(|(module, _)| {
-            validate(&module).map_err(|e| (format!("its WGSL does not validate: {e}"), None))
+        let Err((why, at)) = lower(db, program, k as u32, &mut offsets).and_then(|lowered| {
+            validate(&lowered.module)
+                .map_err(|e| (format!("its WGSL does not validate: {e}"), None))
         }) else {
             continue;
         };
@@ -159,10 +186,11 @@ pub fn check(db: &dyn Db, program: Program) -> Vec<Diagnostic> {
     out
 }
 
-/// Byte offsets of `t`'s fields, or an array's elements, one word each: enough for lowering to
-/// read them, in [`check`].
+/// Byte offsets of `t`'s fields, or an array's elements, one word each, and a `Buf`'s parts:
+/// enough for lowering to read them, in [`check`].
 fn checking_offsets(items: &ItemTree, t: &Ty) -> Option<Vec<u64>> {
     let n = match t {
+        Ty::Buf(_) => return Some(vec![0, 8, 8]),
         Ty::Array(_, n) => match **n {
             Ty::Len(n) => usize::try_from(n).ok()?,
             _ => return None,
@@ -186,7 +214,7 @@ pub fn module(
     offsets: Offsets<'_>,
 ) -> Result<Module, String> {
     lower(db, program, kernel, offsets)
-        .map(|(m, _)| m)
+        .map(|lowered| lowered.module)
         .map_err(|(why, _)| why)
 }
 
@@ -197,14 +225,23 @@ fn validate(module: &Module) -> Result<ModuleInfo, String> {
         .map_err(|e| format!("{:?}", e.as_inner()))
 }
 
-/// As [`module`], with the checks the kernel makes; an error also says where in the program it
-/// is, if it is in a statement.
+/// A kernel, lowered.
+struct Lowered {
+    module: Module,
+    /// The checks it makes.
+    sites: Vec<Site>,
+    /// The memory of the CPU's it reads, by buffer.
+    memory: Vec<Slot>,
+}
+
+/// As [`module`], with the checks the kernel makes and the memory it reads; an error also says
+/// where in the program it is, if it is in a statement.
 fn lower(
     db: &dyn Db,
     program: Program,
     kernel: u32,
     offsets: Offsets<'_>,
-) -> Result<(Module, Vec<Site>), (String, At)> {
+) -> Result<Lowered, (String, At)> {
     let items = moddil_sema::item_tree(db, program);
     let mut module = Module::default();
     let mut types = Types::new(db, program, items);
@@ -217,14 +254,21 @@ fn lower(
         module,
         types,
         bindings,
+        memory: Memory::default(),
         fns: HashMap::new(),
+        sited: HashSet::new(),
+        results: HashMap::new(),
         at: None,
         sites: Vec::new(),
     };
     match l.entry(kernel) {
         Ok(()) => {
             l.module.types = l.types.finish();
-            Ok((l.module, l.sites))
+            Ok(Lowered {
+                module: l.module,
+                sites: l.sites,
+                memory: l.memory.slots(),
+            })
         }
         Err(why) => Err((why, l.at)),
     }
@@ -257,8 +301,16 @@ struct Lowering<'a> {
     module: Module,
     types: Types<'a>,
     bindings: Bindings,
+    /// The CPU's memory the kernel reads.
+    memory: Memory,
     /// Each function instance lowered so far.
     fns: HashMap<Instance, Handle<Function>>,
+    /// The functions that report a check where they were called from, theirs or one of what
+    /// they call: lowered for each such place, where the others serve every call.
+    sited: HashSet<Handle<Function>>,
+    /// What the slice each instance gives is a slice of, once worked out (`None` meanwhile, and
+    /// for one that gives none).
+    results: HashMap<Instance, Option<Cap>>,
     /// The statement being lowered: where an error is.
     at: At,
     /// The checks the kernel makes, by their trap word less one.
@@ -266,18 +318,17 @@ struct Lowering<'a> {
 }
 
 impl Lowering<'_> {
-    /// Function `item` with type arguments `targs` and its slice arguments' capacities `caps`
-    /// (by argument), lowered (with what it calls) the first time.
+    /// Function `item` with type arguments `targs` and what its slice arguments are slices of,
+    /// `caps` (by argument), lowered (with what it calls) the first time. `from` is where the
+    /// call is, as a check in tracked code called there is reported: the call's place in code
+    /// that is not tracked, or where that code was called from in turn.
     fn function(
         &mut self,
         item: Item,
         targs: &[Ty],
-        caps: &[Option<u32>],
+        caps: &[Option<Cap>],
+        from: Tracked,
     ) -> Result<Handle<Function>, String> {
-        let key = (item, targs.to_vec(), caps.to_vec());
-        if let Some(h) = self.fns.get(&key) {
-            return Ok(*h);
-        }
         // The instance's own body, in its own types, its drops elaborated for them: a
         // kernel's values have nothing to drop, so there are no drops and no drop flags in it.
         let instance = moddil_mir::Instance::new(item, targs.to_vec());
@@ -285,8 +336,29 @@ impl Lowering<'_> {
             .mono
             .code(&instance.into())
             .ok_or("a program with errors")?;
-        let f = function::lower(self, &body, caps)?;
+        let tracked = from.filter(|_| function::tracked(&body));
+        // No slice among its arguments, however many it has.
+        let caps = if caps.iter().all(Option::is_none) {
+            &[]
+        } else {
+            caps
+        };
+        // One lowered for no place serves every call, unless it reports a check where it was
+        // called from.
+        let anywhere = (item, targs.to_vec(), caps.to_vec(), None);
+        let key = (item, targs.to_vec(), caps.to_vec(), tracked);
+        for k in [&key, &anywhere] {
+            if let Some(h) = self.fns.get(k) {
+                return Ok(*h);
+            }
+        }
+        let (f, sited) = function::lower(self, &body, caps, tracked)?;
         let h = self.module.functions.append(f, U);
+        if sited {
+            self.sited.insert(h);
+        } else {
+            self.fns.insert(anywhere, h);
+        }
         self.fns.insert(key, h);
         Ok(h)
     }

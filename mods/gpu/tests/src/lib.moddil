@@ -148,3 +148,65 @@ test "launches into a scope are its tasks, and its end is the fence" {
     assert(r == 9 * 1150);
     assert(b.pixel(8, 0) == Rgba8::grey(0.5) && b.pixel(18, 4) == Rgba8::grey(0.125));
 }
+
+/// A mark on the image: where it is, and how bright.
+struct Mark {
+    x: int,
+    y: int,
+    level: f32,
+    on: bool,
+}
+
+/// What a kernel reads of the CPU's memory: `Vec`s of numbers and of structs.
+struct Chart {
+    levels: Vec<f32>,
+    order: Vec<int>,
+    marks: Vec<Mark>,
+    gain: f32,
+}
+
+/// The sum of `xs`.
+fn total(xs: &[f32]) -> f32 {
+    let mut sum = 0.0;
+    let mut i = 0;
+    while i < xs.len() {
+        sum += xs[i];
+        i += 1;
+    }
+    sum
+}
+
+#[kernel]
+fn chart(p: &Chart, out: &mut Tile) {
+    let (x, y) = (out.x, out.y);
+    // A `Vec`'s length, a slice of it given to a function, and its elements by index.
+    let n = p.levels.len();
+    let rest = total(&p.levels.as_slice()[1..]);
+    out.each(|px, py| {
+        let mut v = p.levels[p.order[(x + px) % n]] * p.gain / rest;
+        let mut k = 0;
+        while k < p.marks.len() {
+            let m = &p.marks[k];
+            if m.on && m.x == x + px && m.y == y + py {
+                v = m.level;
+            }
+            k += 1;
+        }
+        Rgba8::grey(v)
+    });
+}
+
+test "a kernel reads the `Vec`s of its parameters" {
+    let p = Chart { levels: [0.25, 0.5, 0.75, 1.0], order: [3, 1, 2, 0], marks: [Mark { x: 9, y: 2, level: 0.0, on: true }, Mark { x: 3, y: 3, level: 0.0, on: false }], gain: 2.25 };
+    let mut image = Image::new(16, 8);
+    with Gpu = gpu::simulator() {
+        gpu::launch(chart, &p, &mut image);
+    }
+    // `rest` is 2.25, the gain: each pixel is its level.
+    assert(image.pixel(0, 0) == Rgba8::grey(1.0));
+    assert(image.pixel(5, 3) == Rgba8::grey(0.5));
+    assert(image.pixel(14, 7) == Rgba8::grey(0.75));
+    assert(image.pixel(3, 3) == Rgba8::grey(0.25));
+    // The mark that is on.
+    assert(image.pixel(9, 2) == Rgba8::grey(0.0));
+}

@@ -1,0 +1,153 @@
+// Run in a browser by `tests/web.rs`: a kernel reads the `Vec`s of its parameters on the GPU,
+// each from a buffer of its own that a launch's start fills (`gpu.memory.1`), and an index past
+// a `Vec`'s end traps there as on the CPU.
+
+use gpu::{Gpu, GpuRoot, Image, Rgba8, Tile};
+
+/// A mark on the image: where it is, and how bright.
+struct Mark {
+    x: int,
+    y: int,
+    level: f32,
+    on: bool,
+}
+
+struct Chart {
+    levels: Vec<f32>,
+    order: Vec<int>,
+    marks: Vec<Mark>,
+    shades: Vec<u8>,
+    gain: f32,
+}
+
+/// The sum of `xs`.
+fn total(xs: &[f32]) -> f32 {
+    let mut sum = 0.0;
+    let mut i = 0;
+    while i < xs.len() {
+        sum += xs[i];
+        i += 1;
+    }
+    sum
+}
+
+/// Each pixel a level, by the order's turn, scaled by the others' sum and its row's shade; a
+/// mark that is on sets its own pixel.
+#[kernel]
+fn chart(p: &Chart, out: &mut Tile) {
+    let (x, y) = (out.x, out.y);
+    let n = p.order.len();
+    let rest = total(&p.levels.as_slice()[1..]);
+    out.each(|px, py| {
+        let shade = p.shades[(y + py) % p.shades.len()].to::<f32>() ?! "a byte" / 255.0;
+        let mut v = p.levels[p.order[(x + px) % n]] * p.gain / rest * shade;
+        let mut k = 0;
+        while k < p.marks.len() {
+            let m = &p.marks[k];
+            if m.on && m.x == x + px && m.y == y + py {
+                v = m.level;
+            }
+            k += 1;
+        }
+        Rgba8::grey(v)
+    });
+}
+
+struct Steps {
+    heights: Vec<f32>,
+}
+
+/// A step a tile across: the tile at (8, 8) reads one past the end of four heights.
+#[kernel]
+fn steps(p: &Steps, out: &mut Tile) {
+    let (x, y) = (out.x, out.y);
+    out.each(|_, _| {
+        let k = if x == 8 && y == 8 { 4 } else { x / 8 + y / 8 };
+        Rgba8::grey(p.heights[k])
+    });
+}
+
+fn chart_of(n: int, gain: f32) -> Chart {
+    let mut levels: Vec<f32> = Vec::new();
+    let mut order: Vec<int> = Vec::new();
+    let mut i = 0;
+    while i < n {
+        levels.push((i + 1).to::<f32>() ?! "small" / (n + 1).to::<f32>() ?! "small");
+        order.push((i * 3 + 1) % n);
+        i += 1;
+    }
+    Chart { levels, order, marks: [Mark { x: 9, y: 2, level: 1.0, on: true }, Mark { x: 3, y: 3, level: 1.0, on: false }, Mark { x: 20, y: 13, level: 0.0, on: true }], shades: [255, 128, 64], gain }
+}
+
+fn same(a: &Image, b: &Image) -> bool {
+    let (x, y) = (a.summary(), b.summary());
+    x.0 == y.0 && x.1 == y.1 && x.2 == y.2 && a.pixel(9, 2) == b.pixel(9, 2) && a.pixel(20, 13) == b.pixel(20, 13)
+}
+
+fn main(gpu: GpuRoot) {
+    // Three launches of a scope, each with `Vec`s of its own, of other lengths: in flight at
+    // once, each reads its own.
+    let (few, some, many) = (chart_of(4, 1.5), chart_of(7, 2.5), chart_of(300, 90.0));
+    let mut a = Image::new(24, 16);
+    let mut b = Image::new(24, 16);
+    let mut c = Image::new(24, 16);
+    with Gpu = &gpu {
+        scope(|s| {
+            s.launch(chart, &few, &mut a);
+            s.launch(chart, &some, &mut b);
+            s.launch(chart, &many, &mut c);
+        });
+    }
+    let mut a_cpu = Image::new(24, 16);
+    let mut b_cpu = Image::new(24, 16);
+    let mut c_cpu = Image::new(24, 16);
+    with Gpu = gpu::simulator() {
+        gpu::launch(chart, &few, &mut a_cpu);
+        gpu::launch(chart, &some, &mut b_cpu);
+        gpu::launch(chart, &many, &mut c_cpu);
+    }
+    let word = if same(&a, &a_cpu) && same(&b, &b_cpu) && same(&c, &c_cpu) && !same(&a, &b) && !same(&b, &c) { "agree" } else { "differ" };
+    let (ra, _, _) = a.summary();
+    let (rb, _, _) = b.summary();
+    let (rc, _, _) = c.summary();
+    log.info(fmt"vecs {word}: {ra} {rb} {rc}");
+    // A `Vec` changed between launches is read as it is when each starts; one with no
+    // elements is a buffer too.
+    let mut grown = chart_of(5, 2.0);
+    grown.levels.push(0.9);
+    grown.order[2] = 5;
+    grown.marks = Vec::new();
+    with Gpu = &gpu {
+        gpu::launch(chart, &grown, &mut a);
+    }
+    with Gpu = gpu::simulator() {
+        gpu::launch(chart, &grown, &mut a_cpu);
+    }
+    let word = if same(&a, &a_cpu) { "agrees" } else { "differs" };
+    let (ra, _, _) = a.summary();
+    log.info(fmt"a changed vec {word}: {ra}");
+    // An index past a `Vec`'s end traps its instance: an isolated scope fails with it, where
+    // the kernel indexes, naming the tile, on the GPU as on the CPU.
+    let heights = Steps { heights: [0.2, 0.4, 0.6, 0.8] };
+    let mut d = Image::new(24, 16);
+    with Gpu = &gpu {
+        try {
+            scope(|s| {
+                s.launch(steps, &heights, &mut d);
+            }, isolate: true)?;
+            log.info(fmt"not reached");
+        } catch {
+            t => log.info(fmt"trapped: {t}"),
+        }
+    }
+    with Gpu = gpu::simulator() {
+        try {
+            scope(|s| {
+                s.launch(steps, &heights, &mut d);
+            }, isolate: true)?;
+        } catch {
+            t => log.info(fmt"on the CPU: {t}"),
+        }
+    }
+    log.info(fmt"done");
+}
