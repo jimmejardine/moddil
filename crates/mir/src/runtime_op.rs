@@ -105,6 +105,9 @@ ops! {
     GpuOp {
         Source = "source",
         Bytes = "bytes",
+        Memories = "memories",
+        Memory = "memory",
+        Crossing = "crossing",
         Start = "start",
         Completion = "completion",
         Collect = "collect",

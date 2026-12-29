@@ -69,8 +69,9 @@ which translates each function to core WebAssembly with our own emitter, on `was
     its own, kept for a later launch once it is given up, and its completion is one more of the
     OS's events, which the scheduler's poll brings to the task waiting;
   - a launch's start copies its parameters, and the memory of each `Vec` in them to a buffer of
-    its own (`gpu.memory.2`): the first line of the kernel's WGSL says where in the
-    parameters' bytes each one's address and length are;
+    its own (`gpu.memory.2`): it is given that memory beside the parameters, a slice each, so
+    it reads no address from their bytes and knows no layout of theirs, and it binds each
+    buffer as long as its slice is, so the kernel reads nothing the launch was not given;
   - the test host and the generated glue both use it.
 - **Built for the web** ([`package.rs`](src/package.rs)): `moddil build --wasm` writes
   `name.mjs`, `name.wasm`, `moddil-rt.wasm` and `name.html`.

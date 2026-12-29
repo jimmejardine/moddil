@@ -1443,13 +1443,16 @@ pub extern "C" fn os_random() -> u64 {
 }
 
 /// `core::gpu::start` (`gpu.launch.1`): starts kernel `source` (`sn` bytes at `sp`) with the
-/// `pn` bytes of parameters at `pp`, over a `width` by `height` image, as `mode` says (1 show
-/// it, 2 read it back), without waiting for it: the launch's number, or 0 if none started.
-/// Only a run of `main` has a GPU, and only in a browser: a test's never does, so it replays.
+/// `pn` bytes of parameters at `pp` and the memory they hold (`gpu.memory.2`: the `mn` slices
+/// at `mp`, each a `&[u8]` as Moddil lays one out), over a `width` by `height` image, as `mode`
+/// says (1 show it, 2 read it back), without waiting for it: the launch's number, or 0 if none
+/// started. Only a run of `main` has a GPU, and only in a browser: a test's never does, so it
+/// replays.
 ///
 /// # Safety
 ///
-/// Each pointer points to as many bytes as its length says.
+/// Each pointer points to as many bytes, or slices, as its length says, and each slice to as
+/// many bytes as it says.
 #[allow(unsafe_code, clippy::too_many_arguments)]
 #[unsafe(export_name = "moddil_rt_gpu_start")]
 pub unsafe extern "C" fn gpu_start(
@@ -1457,6 +1460,8 @@ pub unsafe extern "C" fn gpu_start(
     sn: u64,
     pp: *const u8,
     pn: u64,
+    mp: *const u8,
+    mn: u64,
     width: u64,
     height: u64,
     tile_width: u64,
@@ -1467,15 +1472,17 @@ pub unsafe extern "C" fn gpu_start(
         return 0;
     }
     // SAFETY: as the caller promises.
-    let (source, params) = unsafe {
+    let (source, params, memory) = unsafe {
         (
             std::str::from_utf8_unchecked(std::slice::from_raw_parts(sp, sn as usize)),
             std::slice::from_raw_parts(pp, pn as usize),
+            std::slice::from_raw_parts(mp.cast::<crate::os::Bytes>(), mn as usize),
         )
     };
     u64::from(crate::os::gpu_start(
         source,
         params,
+        memory,
         width as i64,
         height as i64,
         (tile_width as u32, tile_height as u32),

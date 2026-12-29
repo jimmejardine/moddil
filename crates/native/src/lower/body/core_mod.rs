@@ -145,8 +145,17 @@ impl<M: Target> Lower<'_, '_, '_, M> {
         self.write(d, Val::Scalar(v))
     }
 
+    /// Where a value of type `t` keeps the memory a kernel reads beside it (`gpu.memory.2`).
+    fn memory_slots(&mut self, t: &Ty) -> Result<Vec<moddil_gpu::Slot>, String> {
+        let (db, program) = (self.c.db, self.c.program);
+        let layouts = &mut self.c.layouts;
+        let mut offsets = |t: &Ty| layouts.parts(t);
+        moddil_gpu::memory_slots(db, program, t, &mut offsets)
+    }
+
     /// A call of the `core` mod's `gpu` module, `op`, into `d` (`gpu.1`): a kernel's WGSL
-    /// (made here, kept as text), a value's bytes, and the runtime's dispatch and frame.
+    /// (made here, kept as text), a value's bytes and its memory, and the runtime's dispatch
+    /// and frame.
     pub(super) fn gpu(
         &mut self,
         op: GpuOp,
@@ -177,18 +186,73 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 let w = self.wide(p, n);
                 self.write(d, Val::Mem(w))
             }
+            GpuOp::Memories => {
+                let n = self.memory_slots(&targs[0])?.len();
+                let n = self.b.ins().iconst(types::I64, n as i64);
+                self.write(d, Val::Scalar(n))
+            }
+            // The `k`th memory of the value: where its slot says, as long as it says. An
+            // empty slice, at the value itself, for a `k` that is none.
+            GpuOp::Memory => {
+                let slots = self.memory_slots(&targs[0])?;
+                let v = self.value(&args[0])?;
+                let k = self.value(&args[1])?;
+                let mut p = v;
+                let mut n = self.b.ins().iconst(types::I64, 0);
+                for (i, slot) in slots.iter().enumerate() {
+                    let is = self.b.ins().icmp_imm_s(IntCC::Equal, k, i as i64);
+                    let address = self.load_word(v, slot.address as u32);
+                    let length = self.load_len(v, slot.length as u32);
+                    let bytes = self.b.ins().imul_imm_s(length, i64::from(slot.stride));
+                    p = self.b.ins().select(is, address, p);
+                    n = self.b.ins().select(is, bytes, n);
+                }
+                let w = self.wide(p, n);
+                self.write(d, Val::Mem(w))
+            }
+            // A byte for each of the value's: 1 for one a kernel reads. Kept with the texts,
+            // which it is (of the characters 0 and 1), so one serves every call.
+            GpuOp::Crossing => {
+                let size = u64::from(self.layout(&targs[0])?.size);
+                let word = u64::from(self.wb());
+                let (db, program) = (self.c.db, self.c.program);
+                let layouts = &mut self.c.layouts;
+                let mut offsets = |t: &Ty| layouts.parts(t);
+                let read = moddil_gpu::bytes_read(db, program, &targs[0], &mut offsets, size, word);
+                let text: String = read.iter().map(|r| char::from(u8::from(*r))).collect();
+                let data = self.c.text_data(&text)?;
+                let gv = self.c.module.declare_data_in_func(data, self.b.func);
+                let ptr = self.ptr();
+                let p = self.b.ins().symbol_value(ptr, gv);
+                let n = self.b.ins().iconst(types::I64, text.len() as i64);
+                let w = self.wide(p, n);
+                self.write(d, Val::Mem(w))
+            }
             GpuOp::Start => {
                 let (sp, sn) = self.text(&args[0])?;
                 let (pp, pn) = self.text(&args[1])?;
-                let width = self.value(&args[2])?;
-                let height = self.value(&args[3])?;
-                let tile_width = self.value(&args[4])?;
-                let tile_height = self.value(&args[5])?;
-                let mode = self.value(&args[6])?;
+                let (mp, mn) = self.text(&args[2])?;
+                let width = self.value(&args[3])?;
+                let height = self.value(&args[4])?;
+                let tile_width = self.value(&args[5])?;
+                let tile_height = self.value(&args[6])?;
+                let mode = self.value(&args[7])?;
                 let r = self
                     .rt_call(
                         RtFn::GpuStart,
-                        &[sp, sn, pp, pn, width, height, tile_width, tile_height, mode],
+                        &[
+                            sp,
+                            sn,
+                            pp,
+                            pn,
+                            mp,
+                            mn,
+                            width,
+                            height,
+                            tile_width,
+                            tile_height,
+                            mode,
+                        ],
                     )
                     .expect("a launch");
                 self.write(d, Val::Scalar(r))

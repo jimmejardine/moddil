@@ -1,35 +1,37 @@
 //! The CPU's memory a kernel reads (`gpu.memory.1`): each `Vec` in its parameters (a `Buf`, its
 //! memory, as a `Box`'s is) and each slice they borrow is a storage buffer of its own, which the
-//! host fills from the memory when the launch starts. The kernel only reads it: its parameters
-//! are borrowed shared.
+//! host fills when the launch starts with the memory it is given beside the parameters' bytes
+//! (`gpu.memory.2`). The kernel only reads it: its parameters are borrowed shared.
 //!
 //! - **In the kernel** a `Buf`, and a slice of one, is which buffer it is in, where in it the
 //!   slice starts, and its length, in elements ([`crate::types::Types::memory`]): no more than
 //!   the buffer holds, whatever the parameters say. An element is read from its buffer's words
 //!   in Moddil's own layout by a function made for its type, which finds the buffer by its
 //!   number.
-//! - **For the host**, each buffer has a [`Slot`]: where in the parameters' bytes its memory's
-//!   address and length are, and its elements' stride. The WGSL's first line lists them
-//!   ([`header`]).
+//! - **For the program**, each buffer has a [`Slot`]: where in the parameters' bytes its
+//!   memory's address and length are, and its elements' stride ([`crate::memory_slots`]). The
+//!   program gathers the memory from them (`core::gpu::memory`); the kernel reads only the
+//!   length, and never the address.
 
 use std::collections::HashMap;
 
-use moddil_sema::Ty;
+use moddil_sema::{Num, Ty};
 use naga::{
     BinaryOperator, Expression, Function, GlobalVariable, Handle, Literal, MathFunction, Scalar,
     ScalarKind, Statement as S,
 };
 
 use crate::entry::Bytes;
+use crate::types::Types;
 use crate::write::Writer;
-use crate::{Lowering, U, bindings};
+use crate::{Lowering, Offsets, U, bindings};
 
 /// The most `Vec`s, `Box`es and slices a kernel's parameters hold: with the kernel's own four, the storage buffers
 /// every WebGPU device gives a shader (`maxStorageBuffersPerShaderStage`, at least 8).
 const MAX_BUFFERS: usize = 4;
 
-/// Where a kernel's parameters say a `Vec`'s memory is, for the host that copies it to the
-/// `Vec`'s buffer: bytes of the parameters, in Moddil's own layout.
+/// Where a kernel's parameters say a `Vec`'s memory is, for the program that gives it to the
+/// GPU beside them: bytes of the parameters, in Moddil's own layout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Slot {
     /// Where the memory's address is, a word.
@@ -57,31 +59,108 @@ struct Buffer {
     elem: Ty,
 }
 
-impl Memory {
-    /// Each buffer's slot, by buffer.
-    pub(crate) fn slots(&self) -> Vec<Slot> {
-        self.buffers.iter().map(|b| b.slot).collect()
+/// The `Buf`s and the borrowed slices in a value of type `t` at byte `at` of a kernel's
+/// parameters, added to `found` in the order they are in: each one's slot and its elements'
+/// type.
+pub(crate) fn find(
+    types: &Types<'_>,
+    offsets: Offsets<'_>,
+    t: &Ty,
+    at: u64,
+    found: &mut Vec<(Slot, Ty)>,
+) -> Result<(), String> {
+    let t = types.plain(t);
+    let layout =
+        |offsets: Offsets<'_>, t: &Ty| offsets(t).ok_or_else(|| format!("the layout of `{t}`"));
+    match &t {
+        Ty::Buf(elem) | Ty::Slice(elem) => {
+            let &[address, length, stride] = &layout(offsets, &t)?[..] else {
+                return Err(format!("the layout of `{t}`"));
+            };
+            let slot = Slot {
+                address: at + address,
+                length: at + length,
+                stride: u32::try_from(stride).map_err(|_| format!("a `Vec` of `{elem}`"))?,
+            };
+            found.push((slot, types.plain(elem)));
+        }
+        Ty::Array(elem, _) => {
+            for offset in layout(offsets, &t)? {
+                find(types, offsets, elem, at + offset, found)?;
+            }
+        }
+        Ty::Adt(..) | Ty::Tuple(_) => {
+            if let Some(fields) = types.fields(&t) {
+                for (field, offset) in fields.iter().zip(layout(offsets, &t)?) {
+                    find(types, offsets, field, at + offset, found)?;
+                }
+            }
+        }
+        _ => {}
     }
+    Ok(())
 }
 
-/// The first line of a kernel's WGSL whose buffers of memory have `slots`: a comment the host
-/// reads (`gpu.memory.2`). Nothing for a kernel with none.
-pub(crate) fn header(slots: &[Slot]) -> String {
-    if slots.is_empty() {
-        return String::new();
+/// Marks in `read` the bytes a kernel reads of a value of type `t` at byte `at` of its
+/// parameters: those of its numbers, `bool`s and `char`s, and of the length of each memory, a
+/// word of `word` bytes. The others it does not: an address, a `Vec`'s capacity, the bytes
+/// between fields, and a value a kernel's parameters do not hold.
+pub(crate) fn mark_read(
+    types: &Types<'_>,
+    offsets: Offsets<'_>,
+    t: &Ty,
+    at: u64,
+    word: u64,
+    read: &mut [bool],
+) {
+    let t = types.plain(t);
+    let mut mark = |from: u64, bytes: u64| {
+        for b in read.iter_mut().skip(from as usize).take(bytes as usize) {
+            *b = true;
+        }
+    };
+    match &t {
+        Ty::Int => mark(at, 8),
+        Ty::Num(Num::I32 | Num::U32 | Num::F32) | Ty::Char => mark(at, 4),
+        Ty::Num(Num::I16 | Num::U16) => mark(at, 2),
+        Ty::Num(Num::I8 | Num::U8) | Ty::Bool => mark(at, 1),
+        Ty::Buf(_) | Ty::Slice(_) => {
+            if let Some(&[_, length, _]) = offsets(&t).as_deref() {
+                mark(at + length, word);
+            }
+        }
+        Ty::Array(elem, _) => {
+            for offset in offsets(&t).unwrap_or_default() {
+                mark_read(types, offsets, elem, at + offset, word, read);
+            }
+        }
+        Ty::Adt(..) | Ty::Tuple(_) => {
+            if let Some(fields) = types.fields(&t) {
+                let places = offsets(&t).unwrap_or_default();
+                for (field, offset) in fields.iter().zip(places) {
+                    mark_read(types, offsets, field, at + offset, word, read);
+                }
+            }
+        }
+        _ => {}
     }
-    let mut line = "// memory:".to_string();
-    for s in slots {
-        line += &format!(" {}:{}:{}", s.address, s.length, s.stride);
-    }
-    line + "\n"
 }
 
 impl Lowering<'_> {
     /// Declares a buffer for each `Vec` in the kernel's parameters, of type `params`, and makes
     /// what reads their elements.
     pub(crate) fn declare_memory(&mut self, params: &Ty) -> Result<(), String> {
-        self.find_memory(params, 0)?;
+        let mut found = Vec::new();
+        find(&self.types, &mut *self.offsets, params, 0, &mut found)?;
+        if found.len() > MAX_BUFFERS {
+            return Err(format!(
+                "more than {MAX_BUFFERS} `Vec`s, `Box`es and slices in a kernel's parameters"
+            ));
+        }
+        for (k, (slot, elem)) in found.into_iter().enumerate() {
+            let global = bindings::memory(&mut self.module, &mut self.types, k as u32);
+            self.memory.buffers.push(Buffer { slot, global, elem });
+        }
         let elems: Vec<Ty> = self.memory.buffers.iter().map(|b| b.elem.clone()).collect();
         for elem in elems {
             if !self.memory.readers.contains_key(&elem) {
@@ -92,55 +171,10 @@ impl Lowering<'_> {
         Ok(())
     }
 
-    /// Finds the `Buf`s and the borrowed slices in a value of type `t` at byte `at` of the
-    /// parameters.
-    fn find_memory(&mut self, t: &Ty, at: u64) -> Result<(), String> {
-        let t = self.types.plain(t);
-        match &t {
-            Ty::Buf(elem) | Ty::Slice(elem) => {
-                let &[address, length, stride] = &self.layout(&t)?[..] else {
-                    return Err(format!("the layout of `{t}`"));
-                };
-                let k = self.memory.buffers.len();
-                if k == MAX_BUFFERS {
-                    return Err(format!(
-                        "more than {MAX_BUFFERS} `Vec`s, `Box`es and slices in a kernel's \
-                         parameters"
-                    ));
-                }
-                let global = bindings::memory(&mut self.module, &mut self.types, k as u32);
-                self.memory.buffers.push(Buffer {
-                    slot: Slot {
-                        address: at + address,
-                        length: at + length,
-                        stride: u32::try_from(stride)
-                            .map_err(|_| format!("a `Vec` of `{elem}`"))?,
-                    },
-                    global,
-                    elem: self.types.plain(elem),
-                });
-            }
-            Ty::Array(elem, _) => {
-                for offset in self.layout(&t)? {
-                    self.find_memory(elem, at + offset)?;
-                }
-            }
-            Ty::Adt(..) | Ty::Tuple(_) => {
-                if let Some(fields) = self.types.fields(&t) {
-                    let offsets = self.layout(&t)?;
-                    for (field, offset) in fields.iter().zip(offsets) {
-                        self.find_memory(field, at + offset)?;
-                    }
-                }
-            }
-            _ => {}
-        }
-        Ok(())
-    }
-
     /// The next `Buf` of the parameters, read in the order their buffers were declared in, as
     /// the kernel holds it: its buffer, all of it. Its length is the parameters', and no more
-    /// elements than the buffer holds, so the kernel reads none the host did not give it.
+    /// elements than the buffer holds, so the kernel reads none the host did not give it. Its
+    /// address in the parameters is not read: the host has none to give.
     pub(crate) fn memory_value(&mut self, w: &mut Writer) -> Result<Handle<Expression>, String> {
         let k = self.memory.read;
         let buffer = self.memory.buffers.get(k).ok_or("a `Vec` of no buffer")?;

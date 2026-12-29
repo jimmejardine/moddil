@@ -318,16 +318,22 @@ The first GPU path (slice M2e; reference `gpu.md`), built for
   - a slice of the CPU's memory: a `Vec` in a kernel's parameters crosses as a storage buffer
     of its own, read-only (the parameters are borrowed shared), which the kernel indexes and
     slices with the CPU's bounds checks.
-    - The parameters still cross as their bytes, which hold each `Vec`'s address and length;
-      the first line of the kernel's WGSL tells the host where, and a launch's start copies
-      that memory to the launch's own buffers, as it copies the parameters. *Why:* the
-      generated code stays the one authority on a layout, and `Gpu::run` and `start` keep
-      their signatures.
+    - The parameters still cross as their bytes, and each `Vec`'s memory beside them, as an
+      argument: `Gpu::run`, `start` and `dispatch` take `memory: &[&[u8]]`, a slice a buffer,
+      which `launch` gathers from the parameters it holds borrowed (`core::gpu::memory`). A
+      launch's start copies it to the launch's own buffers, as it copies the parameters.
+      *Why:* the borrow is checked, a `Gpu` handler sees all that crosses, and the host reads
+      no address and knows no layout. It was the address in the parameters' bytes and a
+      comment heading the WGSL that said where, which a handler had to pass on unseen.
+    - The parameters' bytes cross with zeros for what a kernel does not read (a memory's
+      address, a `Vec`'s capacity, the bytes between fields), so a handler is given no
+      address, and the same bytes for the same parameters on every run. A kernel has a
+      memory's length from them, and no more than the slice given for it holds.
     - At most four `Vec`s: with the kernel's own four buffers, the eight storage buffers
       every WebGPU device gives a shader.
     - A `Vec` of `Vec`s does not cross: its elements are copied as they are.
     - A slice the parameters borrow (a view's `&[T]` field) and what a `Box` of theirs owns
-      cross the same way: each is an address and a length in the parameters' bytes.
+      cross the same way: each is a memory beside the parameters.
   - a check in tracked code a kernel calls (a `Vec`'s index) is reported where the kernel's
     own code called it, on the GPU as on the CPU: such a function is lowered for each place it
     is called from;

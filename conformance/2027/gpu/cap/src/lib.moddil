@@ -18,7 +18,7 @@ test "a test has no GPU and no window" {
     // The kernel's WGSL is made by a compiler with a GPU back end; a test never dispatches it.
     let params = Params { n: 1 };
     let mut out: [u32; 4] = [0; 4];
-    gpu::dispatch(gpu::source(&draws), gpu::bytes(&params), 2, 2, 8, 8, &mut out, 3)  // => Ran::No
+    gpu::dispatch(gpu::source(&draws), gpu::parameters(&params).as_slice(), &[], 2, 2, 8, 8, &mut out, 3)  // => Ran::No
     ;
     // Nothing to show it on: `show` does nothing.
     gpu::show(&out, 2, 2);
@@ -30,7 +30,7 @@ test "a test has no GPU and no window" {
 test "no launch starts without a GPU, so none completes" {
     let params = Params { n: 1 };
     // Launch 0 is no launch: its channel has no sender, and it read nothing back.
-    let launch = gpu::start(gpu::source(&draws), gpu::bytes(&params), 2, 2, 8, 8, 2);
+    let launch = gpu::start(gpu::source(&draws), gpu::bytes(&params), &[], 2, 2, 8, 8, 2);
     launch  // => 0
     ;
     gpu::completion(launch).recv()  // => None
@@ -54,17 +54,33 @@ fn counts(p: &Counts, out: &mut Tile) {
     out.x = p.scale * p.counts.len();
 }
 
-test "a kernel's WGSL says first where its parameters' `Vec`s are" {
-    // Where a compiler made it: an interpreter has none.
-    let wgsl = gpu::source(&counts);
-    wgsl.len() == 0 || wgsl.starts_with("// memory: ")  // => true
-    ;
-    // The parameters' bytes hold the `Vec`'s address and length, not its elements.
+test "a `Vec`'s memory is beside the parameters' bytes, which hold no address" {
+    // The parameters' bytes hold the `Vec`'s length, not its elements.
     let few = Counts { scale: 1, counts: [1, 2] };
     let many = Counts { scale: 1, counts: [0; 1000] };
     gpu::bytes(&few).len() == gpu::bytes(&many).len()  // => true
     ;
-    gpu::source(&draws).starts_with("// memory: ")  // => false
+    // Where values have bytes (an interpreter's have none), the `Vec` is the one memory of
+    // the parameters, its elements' bytes; a `k` that is none of them is empty.
+    let n = gpu::memories(&few);
+    n == 0 || n == 1  // => true
+    ;
+    let m = gpu::memory(&few, 0);
+    n == 0 || (m.len() == 8 && m[0] == 1 && m[4] == 2)  // => true
+    ;
+    gpu::memory(&few, 1).len() + gpu::memory(&few, -1).len()  // => 0
+    ;
+    gpu::memories(&Params { n: 1 })  // => 0
+    ;
+    // As they cross, the parameters are their bytes with zeros for the address: the same for
+    // the same `Vec` elsewhere.
+    let other = Counts { scale: 1, counts: [1, 2] };
+    gpu::parameters(&few) == gpu::parameters(&other)  // => true
+    ;
+    gpu::parameters(&few).len() == gpu::bytes(&few).len()  // => true
+    ;
+    // The kernel's WGSL has no word for the host on where the memory is.
+    gpu::source(&counts).starts_with("// memory")  // => false
 }
 
 // A grey of `n` sixteenths.

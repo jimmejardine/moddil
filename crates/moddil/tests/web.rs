@@ -436,7 +436,9 @@ fn kernels_launched_into_a_scope_are_in_flight_at_once_on_webgpu() {
 /// `gpu.memory.2`): `tests/gpu-memory`'s three launches of a scope, in flight at once with
 /// `Vec`s of other lengths, each give the simulator's image, as does a launch after a `Vec`
 /// changed; and an index past a `Vec`'s end fails its isolated scope where the kernel indexes,
-/// naming the tile, as the simulator does.
+/// naming the tile, as the simulator does. A `Gpu` the program writes is given that memory
+/// beside the parameters' bytes, and the kernel reads no more of it than the machine's GPU is
+/// then given: without its last two elements, an index of the fifth is past the end.
 #[test]
 fn a_kernel_reads_the_vecs_of_its_parameters_on_webgpu() {
     let Some(chrome) = chrome() else {
@@ -453,6 +455,9 @@ fn a_kernel_reads_the_vecs_of_its_parameters_on_webgpu() {
     assert!(dom.contains(&format!("trapped: {tile}")), "{dom}");
     assert!(dom.contains(&format!("on the CPU: {tile}")), "{dom}");
     assert!(dom.contains("[info] done") && !dom.contains("not reached"));
+    // The program's own `Gpu` saw the one `Vec`'s six `f32`s.
+    let told = "a program's Gpu agrees: 1 memory of 24 bytes, 55488";
+    assert!(dom.contains(told), "{dom}");
     if dom.contains("data-gpu=\"none\"") && cfg!(target_os = "macos") {
         eprintln!("no WebGPU adapter: the CPU simulator drew");
         return;
@@ -462,6 +467,8 @@ fn a_kernel_reads_the_vecs_of_its_parameters_on_webgpu() {
         "the GPU did not run: {dom}"
     );
     assert!(dom.contains("data-gpu-in-flight=\"3\""), "{dom}");
+    // Given four of the six, the kernel has four, whatever the parameters say.
+    assert!(dom.contains(&format!("cut short: {tile}")), "{dom}");
 }
 
 /// On WebGPU (SwiftShader's, in a headless Chrome), a kernel calls the closures it keeps in

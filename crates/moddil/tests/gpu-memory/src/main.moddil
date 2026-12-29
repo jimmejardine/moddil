@@ -84,6 +84,28 @@ fn samples(p: &Samples, out: &mut Tile) {
     });
 }
 
+/// A `Gpu` that tells how much memory it is given beside a kernel's parameters, then has the
+/// machine's GPU run the kernel with it: all of it, or the first memory without its last `cut`
+/// bytes.
+struct Told {
+    gpu: GpuRoot,
+    seen: Sender<int>,
+    cut: int,
+}
+
+impl Gpu for Told {
+    fn run(&self, source: &str, params: &[u8], memory: &[&[u8]], image: &mut Image, tile: (int, int), show: bool, read: bool) -> gpu::Ran with suspend {
+        self.seen.send(memory.len()) ?! "a channel with room";
+        self.seen.send(memory[0].len()) ?! "a channel with room";
+        let given = [&memory[0][..memory[0].len() - self.cut]];
+        self.gpu.run(source, params, &given, image, tile, show, read)
+    }
+
+    fn show(&self, image: &Image) with suspend {
+        self.gpu.show(image);
+    }
+}
+
 fn chart_of(n: int, gain: f32) -> Chart {
     let mut levels: Vec<f32> = Vec::new();
     let mut order: Vec<int> = Vec::new();
@@ -176,6 +198,33 @@ fn main(gpu: GpuRoot) {
             }, isolate: true)?;
         } catch {
             t => log.info(fmt"on the CPU: {t}"),
+        }
+    }
+    // A `Gpu` a program writes is given the memory beside the parameters, and the kernel reads
+    // no more of it than that `Gpu` gives the machine's: six heights draw the simulator's
+    // image, and of the first four alone, the fifth is past the end.
+    let six = Steps { heights: [0.2, 0.4, 0.6, 0.8, 1.0, 0.5] };
+    let (tx, rx) = channel::<int>(8);
+    let mut told = Told { gpu, seen: tx, cut: 0 };
+    with Gpu = &told {
+        gpu::launch(steps, &six, &mut a);
+    }
+    with Gpu = gpu::simulator() {
+        gpu::launch(steps, &six, &mut a_cpu);
+    }
+    let word = if same(&a, &a_cpu) { "agrees" } else { "differs" };
+    let (count, bytes) = (rx.recv() ?! "a count", rx.recv() ?! "a length");
+    let (ra, _, _) = a.summary();
+    log.info(fmt"a program's Gpu {word}: {count} memory of {bytes} bytes, {ra}");
+    told.cut = 8;
+    with Gpu = &told {
+        try {
+            scope(|s| {
+                s.launch(steps, &six, &mut d);
+            }, isolate: true)?;
+            log.info(fmt"drawn whole");
+        } catch {
+            t => log.info(fmt"cut short: {t}"),
         }
     }
     log.info(fmt"done");

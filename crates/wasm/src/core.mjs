@@ -1102,10 +1102,10 @@ function fsImports(ctx, opfs) {
 // buffers of its own (kept, and used again by a later launch once it is given up), and its
 // completion is an event of the OS's, which the scheduler's poll brings to the task waiting.
 //
-// A kernel reads the `Vec`s of its parameters from buffers of their own (`gpu.memory.2`): the
-// first line of its WGSL says where in the parameters' bytes each one's address and length
-// are, and its elements' stride, and a launch's start copies that memory, as it copies the
-// parameters, to the launch's buffers at `@binding(4)` on.
+// A kernel reads the `Vec`s of its parameters from buffers of their own (`gpu.memory.2`): a
+// launch's start is given their memory, a slice each in the order of their buffers, beside the
+// parameters' bytes, and copies it, as it copies the parameters, to the launch's buffers at
+// `@binding(4)` on. The host reads no address from the parameters and knows no layout of theirs.
 
 const KEYS = { KeyW: 1, KeyA: 2, KeyS: 4, KeyD: 8, KeyQ: 16, KeyE: 32 };
 // The pass that shows the pixel buffer: a triangle covering the canvas, each fragment the
@@ -1137,8 +1137,6 @@ function newScreen() {
     context: null,
     overlay: null,
     pipelines: new Map(),
-    // Where each kernel's parameters say its `Vec`s' memory is, by its source.
-    memory: new Map(),
     blit: null,
     // The buffers of an image the CPU drew, and their bind groups (a set, as a launch's).
     buffers: {},
@@ -1252,13 +1250,17 @@ function bufferOf(set, d, name, bytes, usage) {
 }
 
 // The bind group of `layout`'s `buffers`, kept in `set` by `key` until a buffer is made again.
-function groupOf(set, d, key, layout, buffers) {
+// Then those of which only the first `size` bytes are bound (`sized`: a kernel's memory, as
+// much as its launch was given, `gpu.memory.2`), in a group of the launch's own.
+function groupOf(set, d, key, layout, buffers, sized = []) {
+  const entries = () => [
+    ...buffers.map((buffer) => ({ buffer })),
+    ...sized,
+  ].map((resource, binding) => ({ binding, resource }));
+  if (sized.length > 0) return d.createBindGroup({ layout, entries: entries() });
   let g = set.groups.get(key);
   if (!g) {
-    g = d.createBindGroup({
-      layout,
-      entries: buffers.map((b, i) => ({ binding: i, resource: { buffer: b } })),
-    });
+    g = d.createBindGroup({ layout, entries: entries() });
     set.groups.set(key, g);
   }
   return g;
@@ -1304,19 +1306,6 @@ function imageBuffers(set, d, width, height) {
   const size = bufferOf(set, d, 'size', 16, STORAGE());
   d.queue.writeBuffer(size, 0, new Uint32Array([width, height, 0, 0]));
   return { pixels, size };
-}
-
-// Where the parameters of the kernel `source` say each `Vec`'s memory is, by buffer: the byte
-// its address is at, the byte its length (in elements) is at, and its elements' stride. The
-// source's first line, `// memory: address:length:stride ...`, if it reads any.
-function memoryOf(screen, source) {
-  let slots = screen.memory.get(source);
-  if (!slots) {
-    const line = /^\/\/ memory:((?: \d+:\d+:\d+)+)\n/.exec(source);
-    slots = line ? line[1].trim().split(' ').map((s) => s.split(':').map(Number)) : [];
-    screen.memory.set(source, slots);
-  }
-  return slots;
 }
 
 // The compute pipeline of the kernel `source`, made once.
@@ -1366,7 +1355,8 @@ function gpuImports(ctx) {
   const { memory, bytes, text } = ctx;
   const screen = newScreen();
   // Runs the kernel `source` over a `width` x `height` image, in `launch`'s own buffers, its
-  // parameters `params` and their `Vec`s' memory `memories`, by buffer: a
+  // parameters `params` and the memory given beside them, `memories`, by buffer (each bound
+  // as long as it is, in whole words, so the kernel reads nothing it was not given): a
   // workgroup of `tw` x `th` invocations per tile of that size, the kernel's. `mode` 1 shows
   // the image, 2 reads its pixels back, which the launch keeps for `collect`. 0 if it could
   // not run, 1 if it ran, and `k + 2` if it trapped at its check `k` (`gpu.trap.1`), in the
@@ -1381,9 +1371,11 @@ function gpuImports(ctx) {
       const pipeline = pipelineOf(screen, d, source);
       d.queue.writeBuffer(bufferOf(set, d, 'params', params.length, STORAGE()), 0, params);
       const vecs = memories.map((m, i) => {
-        const b = bufferOf(set, d, `memory${i}`, m.length, STORAGE());
-        if (m.length > 0) d.queue.writeBuffer(b, 0, m);
-        return b;
+        // A binding is of a word at least: an empty memory's is one of zeros.
+        const data = m.length > 0 ? m : new Uint8Array(4);
+        const buffer = bufferOf(set, d, `memory${i}`, data.length, STORAGE());
+        d.queue.writeBuffer(buffer, 0, data);
+        return { buffer, size: data.length };
       });
       const { pixels, size } = imageBuffers(set, d, width, height);
       // The trap words, cleared: a tile each, row by row, the site of a check that failed in
@@ -1395,8 +1387,8 @@ function gpuImports(ctx) {
       const pass = enc.beginComputePass();
       pass.setPipeline(pipeline);
       const layout = pipeline.getBindGroupLayout(0);
-      const buffers = [set.buffers.params, pixels, size, trap, ...vecs];
-      pass.setBindGroup(0, groupOf(set, d, source, layout, buffers));
+      const buffers = [set.buffers.params, pixels, size, trap];
+      pass.setBindGroup(0, groupOf(set, d, source, layout, buffers, vecs));
       pass.dispatchWorkgroups(Math.ceil(width / tw), Math.ceil(height / th));
       pass.end();
       if (mode & 1) encodeShow(screen, d, enc, width, height, set);
@@ -1447,25 +1439,21 @@ function gpuImports(ctx) {
   };
   // Starts the kernel `source` (`gpu.launch.1`) and does not wait for it: the launch's number,
   // whose completion (`run`'s code) is an event of the OS's, or 0 where there is no page.
-  const start = (sp, sn, pp, pn, width, height, tw, th, mode) => {
+  const start = (sp, sn, pp, pn, mp, mn, width, height, tw, th, mode) => {
     if (!screen.page || width <= 0 || height <= 0) return 0;
     const source = text(sp >>> 0, sn >>> 0);
-    // The parameters as they are now, whatever the program does to them meanwhile.
-    const n = pn >>> 0;
-    const params = new Uint8Array(Math.ceil(n / 4) * 4);
-    params.set(bytes(pp >>> 0, n));
-    // And the memory of each `Vec` in them: where they say it is, as long as they say.
-    const said = new DataView(params.buffer);
+    // The parameters as they are now, whatever the program does to them meanwhile, in whole
+    // words, as a buffer of the GPU's is.
+    const words = (at, n) => {
+      const copy = new Uint8Array(Math.ceil(n / 4) * 4);
+      copy.set(bytes(at, n));
+      return copy;
+    };
+    const params = words(pp >>> 0, pn >>> 0);
+    // And the memory given beside them: `mn` slices at `mp`, each an address and a length.
+    const slices = new Uint32Array(memory.buffer, mp >>> 0, 2 * (mn >>> 0));
     const memories = [];
-    for (const [address, length, stride] of memoryOf(screen, source)) {
-      if (Math.max(address, length) + 4 > n) return 0;
-      const size = said.getUint32(length, true) * stride;
-      const at = said.getUint32(address, true);
-      if (at + size > memory.buffer.byteLength) return 0;
-      const copy = new Uint8Array(Math.ceil(size / 4) * 4);
-      copy.set(bytes(at, size));
-      memories.push(copy);
-    }
+    for (let i = 0; i < slices.length; i += 2) memories.push(words(slices[i], slices[i + 1]));
     const id = screen.nextLaunch++;
     const launch = { set: null, pixels: null, tile: -1, done: false, released: false };
     screen.launches.set(id, launch);

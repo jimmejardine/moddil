@@ -191,3 +191,75 @@ test "an index past a `Vec`'s end traps where the kernel indexes, naming its til
     };
     shown  // => "index out of bounds at conformance/2027/gpu/memory.moddil:161:13, in the kernel instance of the tile at (16, 0)"
 }
+
+// A `Gpu` that runs nothing and tells what it was given: how many memories, how many bytes
+// each, the sum of each one's bytes, then how many bytes the parameters are and their sum.
+struct Witness {
+    seen: Sender<int>,
+}
+
+fn sum(bytes: &[u8]) -> int {
+    let mut sum = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        sum += bytes[i].to::<int>() ?! "a byte";
+        i += 1;
+    }
+    sum
+}
+
+impl Gpu for Witness {
+    fn run(&self, source: &str, params: &[u8], memory: &[&[u8]], image: &mut Image, tile: (int, int), show: bool, read: bool) -> core::gpu::Ran with suspend {
+        self.seen.send(memory.len()) ?! "a channel with room";
+        let mut k = 0;
+        while k < memory.len() {
+            self.seen.send(memory[k].len()) ?! "a channel with room";
+            self.seen.send(sum(memory[k])) ?! "a channel with room";
+            k += 1;
+        }
+        self.seen.send(params.len()) ?! "a channel with room";
+        self.seen.send(sum(params)) ?! "a channel with room";
+        core::gpu::Ran::No
+    }
+
+    fn show(&self, image: &Image) with suspend {}
+}
+
+// What a `Witness` saw of a launch of `chart` with `p`.
+fn witnessed(p: &Chart) -> Vec<int> {
+    let (tx, rx) = channel::<int>(16);
+    let mut image = Image::new(8, 8);
+    with Gpu = (Witness { seen: tx }) {
+        scope(|s| s.launch(chart, p, &mut image));
+    }
+    let mut seen = Vec::new();
+    while let Some(n) = rx.recv() {
+        seen.push(n);
+    }
+    seen
+}
+
+test "a `Gpu` is given the memory of the parameters' `Vec`s beside their bytes" {
+    let p = Chart { levels: [0.5, 0.5, 0.5], order: [0, 1], marks: [Mark { x: 1, y: 2, level: 0.0, on: true }], shades: [255, 51, 7] };
+    let seen = witnessed(&p);
+    // Where values have bytes: four memories, in the order of the fields, each its elements'
+    // bytes (an `f32` is 0, 0, 0, 63 for 0.5), then the parameters' own. An interpreter's
+    // values have none, so it gives none.
+    let levels: Vec<int> = [4, 12, 189, 16, 1];
+    seen.len() == 3 || seen.as_slice()[..5] == *levels.as_slice()  // => true
+    ;
+    // A `Mark` is 24 bytes, some of them between its fields, which are as they happen to be.
+    seen.len() == 3 || (seen[5] == 24 && seen[7] == 3 && seen[8] == 313)  // => true
+    ;
+    // The parameters' bytes are their four `Vec`s' lengths (3, 2, 1 and 3) and zeros: they
+    // hold no address, so the same `Vec`s elsewhere in memory are the same bytes.
+    let n = seen.len();
+    n == 3 || seen[n - 1] == 9  // => true
+    ;
+    let elsewhere: Vec<int> = [0; 1000];
+    let q = Chart { levels: [0.5, 0.5, 0.5], order: [0, 1], marks: [Mark { x: 1, y: 2, level: 0.0, on: true }], shades: [255, 51, 7] };
+    let again = witnessed(&q);
+    again[n - 2] == seen[n - 2] && again[n - 1] == seen[n - 1]  // => true
+    ;
+    elsewhere.len()  // => 1000
+}

@@ -54,27 +54,33 @@ the same way, of the same elements. The parameters hold at most four of them in 
 
 **gpu.memory.2** On a GPU each of those `Vec`s (and slices, and `Box`es: a slice is the part
 borrowed, a `Box` one element) is a buffer of its own, after the kernel's four: bindings 4 on, in
-the order the `Vec`s are in the parameters, each the `Vec`'s elements in Moddil's own layout. The parameters' bytes hold each `Vec`'s address and length, and the first
-line of the kernel's WGSL says where, for the host: the comment `// memory:`, then for each
-`Vec` ` address:length:stride`, the byte of the parameters its memory's address is at, the byte
-its length (in elements) is at, and the bytes from one element to the next. `start` copies the
-memory they name, as it copies the parameters, to the launch's own buffers: so `start` is given
-the parameters' bytes while the parameters are borrowed, and launches in flight each have their
-own copy. The kernel reads no element the buffer does not hold, whatever length the parameters
-give.
+the order the `Vec`s are in the parameters, each the `Vec`'s elements in Moddil's own layout.
+That memory crosses beside the parameters' bytes, as an argument: `Gpu::run`, `start` and
+`dispatch` take `memory: &[&[u8]]`, the bytes of each buffer, in that order, borrowed for the
+call from the parameters, which `launch` holds borrowed. `core::gpu` gathers it: `memories(&p)`
+is how many `p` holds, `memory(&p, k)` the `k`th of them, counted from 0 (empty for a `k` that is
+none), and `parameters(&p)` is `p`'s bytes as they cross: with zeros for each byte a kernel does
+not read, which are a memory's address, a `Vec`'s capacity and the bytes between fields. So a
+`Gpu` handler sees all that crosses and no address, and the same parameters are the same bytes
+on every run; the bytes between the fields of a memory's elements are as they happen to be.
+Where values have no bytes (an interpreter), there are none of the three. `start` copies the
+parameters and the memory to the launch's own buffers, so launches in flight each have their
+own copy. A kernel has a memory's length from the parameters, and no more than the slice given
+for it holds: it reads no element it was not given.
 
 **gpu.1** `core::gpu` runs kernels. `source(&k)` is the WGSL of kernel `k` (named as a value), made
 when the program is compiled; `bytes(&v)` is a value's bytes, in Moddil's own layout, which the
-WGSL reads its parameters in. `start(source, params, width, height, tile_width, tile_height,
-mode)` starts a kernel over a `width` by `height` image, a workgroup per tile of `tile_width` x
+WGSL reads its parameters in. `start(source, params, memory, width, height, tile_width,
+tile_height, mode)` starts a kernel with its parameters and the memory they hold
+(**gpu.memory.2**) over a `width` by `height` image, a workgroup per tile of `tile_width` x
 `tile_height`, the kernel's, and does not wait for it: it gives the launch's number, or 0 if none
 started. `mode` is the sum of what to do with the image: 1 shows it in the page (on the GPU, with
 no copy back), 2 reads its pixels (RGBA8, red lowest, row by row) back. `completion(launch)` is a
 channel that gives one value once the GPU has run the launch, then has no sender (for launch 0,
 none from the start): 0 if it could not, 1 if it ran, and `k + 2` if one of the kernel's checks,
 its site `k`, failed (**gpu.trap.1**). `collect(launch, out)` copies the pixels a launch read
-back into `out`, and `release(launch)` gives the launch up. `dispatch(source, params, width,
-height, tile_width, tile_height, out, mode)` is the four together: it starts a launch, waits for
+back into `out`, and `release(launch)` gives the launch up. `dispatch(source, params, memory,
+width, height, tile_width, tile_height, out, mode)` is the four together: it starts a launch, waits for
 its completion, collects into `out`, releases, and gives what became of it, a `Ran`
 (**gpu.trap.2**; `No` if none started). `show(pixels, width, height)` shows an image
 the CPU drew. `frame(out)` waits for the next
@@ -91,8 +97,9 @@ to the one task waiting for it. So `dispatch` suspends only the task that called
 other tasks run meanwhile. A task cancelled while it waits unwinds, and its launch is released:
 the GPU still runs it, and its completion goes nowhere. `core::gpu` builds launches of this:
 `Image::new(width, height)` is a black image of RGBA8 pixels (`pixel(x, y)`, `width()`,
-`height()`, `words()`, `summary()`); `Gpu` is the effect that runs kernels (`run`, which gives a
-`Ran`, and `show`), which `Simulator` handles by running none; and `launch(k, &params, &mut image)` runs kernel `k` over
+`height()`, `words()`, `summary()`); `Gpu` is the effect that runs kernels (`run`, which is
+given a kernel's WGSL, its parameters' bytes and their memory, and gives a `Ran`, and `show`),
+which `Simulator` handles by running none; and `launch(k, &params, &mut image)` runs kernel `k` over
 `image`, an instance per tile, each given `params` and its tile: on the GPU of the `Gpu`
 installed, or, where that runs none, on the CPU, tile by tile, giving the same image on every
 machine. It needs `Gpu` and `suspend`, and returns once the image is drawn. `present(k, &params,

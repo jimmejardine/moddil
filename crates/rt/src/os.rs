@@ -4,6 +4,14 @@
 
 pub(crate) use moddil_sched::Event;
 
+/// A `&[u8]` as Moddil lays one out, which compiled code gives slices of (`gpu.memory.2`): its
+/// address, then its length, a word each.
+#[repr(C)]
+pub(crate) struct Bytes {
+    pub(crate) address: *const u8,
+    pub(crate) length: usize,
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
     use super::Event;
@@ -192,7 +200,15 @@ mod native {
     }
 
     /// No GPU natively yet (`gpu.1`): no launch starts.
-    pub(crate) fn gpu_start(_: &str, _: &[u8], _: i64, _: i64, _: (u32, u32), _: u32) -> u32 {
+    pub(crate) fn gpu_start(
+        _: &str,
+        _: &[u8],
+        _: &[super::Bytes],
+        _: i64,
+        _: i64,
+        _: (u32, u32),
+        _: u32,
+    ) -> u32 {
         0
     }
 
@@ -284,15 +300,19 @@ mod host {
         /// Event `i` of the last poll: its kind (0 accepted, 1 data, 2 ended, 3 signal, 4
         /// room, 5 a kernel launch done) and its two numbers.
         fn moddil_host_os_event(i: u32, out: *mut f64) -> u32;
-        /// Starts a kernel (`gpu.launch.1`): WGSL `source`, `params`, over a `width` by
-        /// `height` image, which `mode` says to show (1) and to read back (2), with buffers of
-        /// its own. It does not wait: the launch's number, whose completion is an event of
-        /// `moddil_host_os_poll`'s, or 0 where there is no page.
+        /// Starts a kernel (`gpu.launch.1`): WGSL `source`, `params` and the memory they hold
+        /// (`gpu.memory.2`: `memory_len` slices at `memory`, each an address and a length, a
+        /// word each), over a `width` by `height` image, which `mode` says to show (1) and to
+        /// read back (2), with buffers of its own. It does not wait: the launch's number,
+        /// whose completion is an event of `moddil_host_os_poll`'s, or 0 where there is no
+        /// page.
         fn moddil_host_gpu_start(
             source: *const u8,
             source_len: u32,
             params: *const u8,
             params_len: u32,
+            memory: *const super::Bytes,
+            memory_len: u32,
             width: u32,
             height: u32,
             tile_width: u32,
@@ -640,6 +660,7 @@ mod host {
     pub(crate) fn gpu_start(
         source: &str,
         params: &[u8],
+        memory: &[super::Bytes],
         width: i64,
         height: i64,
         tile: (u32, u32),
@@ -652,6 +673,8 @@ mod host {
                 source.len() as u32,
                 params.as_ptr(),
                 params.len() as u32,
+                memory.as_ptr(),
+                memory.len() as u32,
                 width as u32,
                 height as u32,
                 tile.0,

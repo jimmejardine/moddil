@@ -639,15 +639,15 @@ impl Machine<'_> {
         const EMPTY: u32 = u32::MAX - 1;
         match op {
             GpuOp::Source => Value::Str("".into()),
-            GpuOp::Bytes => {
+            GpuOp::Bytes | GpuOp::Memory | GpuOp::Crossing => {
                 if self.stack.static_ref(EMPTY).is_none() {
                     self.stack.set_static(EMPTY, Value::Array(Vec::new()));
                 }
                 self.stack.static_ref(EMPTY).expect("just set")
             }
-            // No launch starts, so none completes, is collected or is given up; the channel of
-            // one that did not start has no sender.
-            GpuOp::Start | GpuOp::Collect => Value::Int(0),
+            // A value has no memory to give beside it. No launch starts, so none completes, is
+            // collected or is given up; the channel of one that did not start has no sender.
+            GpuOp::Memories | GpuOp::Start | GpuOp::Collect => Value::Int(0),
             GpuOp::TrapTile => Value::Int(-1),
             GpuOp::Instance => {
                 self.kernel_instance = Some((values[0].as_int(), values[1].as_int()));

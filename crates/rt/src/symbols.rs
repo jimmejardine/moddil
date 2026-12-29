@@ -281,7 +281,7 @@ runtime_fns! {
     OsFileSet = os_file_set(u64, u64, *const u8, u64, u64, u64) -> u64;
 
     // The `core` mod's `gpu` module.
-    GpuStart = gpu_start(*const u8, u64, *const u8, u64, u64, u64, u64, u64, u64) -> u64;
+    GpuStart = gpu_start(*const u8, u64, *const u8, u64, *const u8, u64, u64, u64, u64, u64, u64) -> u64;
     GpuCollect = gpu_collect(u64, *mut u32, u64) -> u64;
     GpuRelease = gpu_release(u64);
     GpuTrapTile = gpu_trap_tile(u64) -> u64;

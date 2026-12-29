@@ -30,11 +30,11 @@ const SHOW: int = 1;
 const READ: int = 2;
 
 impl Gpu for GpuRoot {
-    fn run(&self, source: &str, params: &[u8], image: &mut Image, tile: (int, int), show: bool, read: bool) -> Ran with suspend {
+    fn run(&self, source: &str, params: &[u8], memory: &[&[u8]], image: &mut Image, tile: (int, int), show: bool, read: bool) -> Ran with suspend {
         let mode = (if show { SHOW } else { 0 }) + (if read { READ } else { 0 });
         let (w, h) = tile;
         let (width, height) = (image.width(), image.height());
-        sys::dispatch(source, params, width, height, w, h, image.words_mut(), mode)
+        sys::dispatch(source, params, memory, width, height, w, h, image.words_mut(), mode)
     }
 
     fn show(&self, image: &Image) with suspend {

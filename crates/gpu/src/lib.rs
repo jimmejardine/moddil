@@ -25,8 +25,9 @@
 //!   starts, and how long it is.
 //! - **The CPU's memory:** a `Vec` in the parameters (a `Buf`, its memory, as a `Box`'s is) and
 //!   a slice a view of them borrows crosses as a storage
-//!   buffer of its own, `@binding(4)` on, which the host fills from where the parameters say the
-//!   memory is ([`Slot`], the first line of the WGSL). In the kernel it, and a slice of it, is
+//!   buffer of its own, `@binding(4)` on, which the host fills with the memory the program
+//!   gives it beside the parameters ([`memory_slots`] says where they keep it). In the kernel
+//!   it, and a slice of it, is
 //!   which buffer, where it starts and its length (`memory`); an element is read from the
 //!   buffer's words in Moddil's own layout, after its bounds check, as on the CPU
 //!   (`gpu.memory.1`).
@@ -116,11 +117,7 @@ pub fn kernel_of(db: &dyn Db, program: Program, k: &Ty) -> Option<u32> {
     })
 }
 
-/// The WGSL of kernel `kernel` (a function of `program`'s item tree marked `#[kernel]`). If the
-/// kernel's parameters hold `Vec`s, its first line is a comment that tells the host where:
-/// `// memory:`, then for each, in the order of their bindings (`@binding(4)` on), the byte of
-/// the parameters its address is at, the byte its length is at, and its elements' stride in
-/// bytes, as `address:length:stride` ([`Slot`], `gpu.memory.2`).
+/// The WGSL of kernel `kernel` (a function of `program`'s item tree marked `#[kernel]`).
 ///
 /// # Errors
 ///
@@ -151,7 +148,45 @@ pub fn wgsl_sites(
     let text =
         naga::back::wgsl::write_string(module, &info, naga::back::wgsl::WriterFlags::empty())
             .map_err(|e| format!("writing the kernel's WGSL: {e}"))?;
-    Ok((memory::header(&lowered.memory) + &text, lowered.sites))
+    Ok((text, lowered.sites))
+}
+
+/// Where a value of type `params`, a kernel's parameters, keeps the memory a kernel reads
+/// beside them (`gpu.memory.2`): a [`Slot`] each `Vec`, borrowed slice and `Box` in it, in the
+/// order of the kernel's buffers, `@binding(4)` on. Of any type: one a kernel's parameters
+/// cannot be has the slots that are found the same way.
+///
+/// # Errors
+///
+/// A type in `params` whose layout `offsets` does not know.
+pub fn memory_slots(
+    db: &dyn Db,
+    program: Program,
+    params: &Ty,
+    offsets: Offsets<'_>,
+) -> Result<Vec<Slot>, String> {
+    let types = Types::new(moddil_sema::item_tree(db, program));
+    let mut found = Vec::new();
+    memory::find(&types, offsets, params, 0, &mut found)?;
+    Ok(found.into_iter().map(|(slot, _)| slot).collect())
+}
+
+/// Which of the `size` bytes of a value of type `params`, a kernel's parameters, a kernel
+/// reads (`gpu.memory.2`): its numbers', `bool`s' and `char`s', and each memory's length (a
+/// word of `word` bytes). Not an address, a `Vec`'s capacity, or the bytes between fields: so
+/// the parameters cross with zeros there, the same on every run.
+pub fn bytes_read(
+    db: &dyn Db,
+    program: Program,
+    params: &Ty,
+    offsets: Offsets<'_>,
+    size: u64,
+    word: u64,
+) -> Vec<bool> {
+    let types = Types::new(moddil_sema::item_tree(db, program));
+    let mut read = vec![false; size as usize];
+    memory::mark_read(&types, offsets, params, 0, word, &mut read);
+    read
 }
 
 /// Every kernel of `program`'s files that cannot run on a GPU, with why: what in it lowering
@@ -233,12 +268,10 @@ struct Lowered {
     module: Module,
     /// The checks it makes.
     sites: Vec<Site>,
-    /// The memory of the CPU's it reads, by buffer.
-    memory: Vec<Slot>,
 }
 
-/// As [`module`], with the checks the kernel makes and the memory it reads; an error also says
-/// where in the program it is, if it is in a statement.
+/// As [`module`], with the checks the kernel makes; an error also says where in the program it
+/// is, if it is in a statement.
 fn lower(
     db: &dyn Db,
     program: Program,
@@ -270,7 +303,6 @@ fn lower(
             Ok(Lowered {
                 module: l.module,
                 sites: l.sites,
-                memory: l.memory.slots(),
             })
         }
         Err(why) => Err((why, l.at)),

@@ -61,6 +61,27 @@ fn wgsl_checks(root: &Path, name: &str) -> (String, usize, usize) {
     (text, sites.len(), own)
 }
 
+/// Where the parameters of kernel `name` of the program at `root` keep the memory it reads
+/// beside them, and which of their bytes it reads.
+fn memory_of(root: &Path, name: &str) -> (Vec<moddil_gpu::Slot>, Vec<bool>) {
+    let db = Database::default();
+    let program = program(&db, root);
+    let items = moddil_sema::item_tree(&db, program);
+    let kernel = (items.fns.iter())
+        .find(|f| f.kernel && f.name == name)
+        .unwrap_or_else(|| panic!("the kernel `{name}`"));
+    let Ty::Ref(_, params) = &kernel.params[0].ty else {
+        panic!("a kernel's parameters are borrowed")
+    };
+    let mut layouts = Layouts::new(items, NATIVE_WORD);
+    let size = u64::from(layouts.of(params).expect("a layout").size);
+    let mut offsets = |t: &Ty| layouts.parts(t);
+    let slots = moddil_gpu::memory_slots(&db, program, params, &mut offsets)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let read = moddil_gpu::bytes_read(&db, program, params, &mut offsets, size, 8);
+    (slots, read)
+}
+
 #[test]
 fn the_mandelbulb_kernel_lowers_to_valid_wgsl() {
     let root = repo().join("examples/mandelbulb/web");
@@ -243,11 +264,20 @@ fn a_kernel_s_workgroup_is_its_tile() {
 fn a_kernel_reads_its_parameters_vecs_from_buffers_of_their_own() {
     let root = repo().join("mods/gpu/tests");
     let wgsl = wgsl(&root, "chart");
-    // The host is told where each `Vec`'s memory is: its address, its length, its stride.
-    assert!(
-        wgsl.starts_with("// memory: 0:8:4 24:32:8 48:56:24\n"),
-        "{wgsl}"
-    );
+    // The host is told nothing of where each `Vec`'s memory is: the program gives it beside
+    // the parameters, from where they keep its address and its length, and its stride.
+    assert!(wgsl.starts_with("struct "), "{wgsl}");
+    assert!(!wgsl.contains("// memory"), "{wgsl}");
+    let (slots, read) = memory_of(&root, "chart");
+    let slots: Vec<_> = (slots.iter())
+        .map(|s| (s.address, s.length, s.stride))
+        .collect();
+    assert_eq!(slots, [(0, 8, 4), (24, 32, 8), (48, 56, 24)]);
+    // The parameters cross as the bytes the kernel reads, each `Vec`'s length and the gain
+    // after them: not a `Vec`'s address, nor its capacity, nor the bytes after the gain.
+    let crossing: Vec<usize> = (0..read.len()).filter(|i| read[*i]).collect();
+    let expected: Vec<usize> = (8..16).chain(32..40).chain(56..64).chain(72..76).collect();
+    assert_eq!((read.len(), crossing), (80, expected));
     for k in 0..3 {
         let buffer = format!(
             "@group(0) @binding({}) \nvar<storage> memory{k}_: array<u32>;",
