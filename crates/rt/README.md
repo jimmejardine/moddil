@@ -15,7 +15,8 @@ the host takes it once a run ends.
   ([`src/reactor.rs`](src/reactor.rs)), which wait in the OS's waits for readiness without the
   run's lock and bring the OS's events while tasks run: the run's, on a thread of its own, with
   the listeners and the signals, which also fires the timers; and one for each worker of the
-  default executor, with the connections, in which a worker with no task waits, so that bytes
+  default executor, with the connections (and of each executor of its own but one for
+  blocking calls, with the connections its tasks read), in which a worker with no task waits, so that bytes
   arriving for a task asleep wake the worker that runs it, and no other thread. A connection
   follows its task: one whose bytes a task asks for or takes on a worker whose reactor it is
   not with (it was accepted for another, or the task was stolen) is moved to that worker's.

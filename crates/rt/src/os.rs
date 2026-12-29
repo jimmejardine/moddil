@@ -166,9 +166,16 @@ mod native {
             self.did();
         }
 
-        /// From now on there are `n` reactors for workers, numbered from 1.
-        pub(crate) fn split(&self, n: usize) {
-            self.0.split(n);
+        /// From now on there are `n` reactors for the default executor's workers, which new
+        /// connections are spread over: the first's number, or 0 for none.
+        pub(crate) fn split(&self, n: usize) -> usize {
+            self.0.split(n)
+        }
+
+        /// From now on there are `n` more reactors, for the workers of an executor of its
+        /// own: the first's number, or 0 for none.
+        pub(crate) fn more(&self, n: usize) -> usize {
+            self.0.more(n)
         }
 
         /// How many reactors there are, the run's (0) among them.

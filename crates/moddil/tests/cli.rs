@@ -742,6 +742,72 @@ fn a_peer_writing_faster_than_a_program_reads_is_slowed_everywhere() {
     }
 }
 
+/// Connections served by tasks on executors of their own (a pinned one that polls, an affine
+/// one, a pool) answer everywhere: each echoes many round trips. Under the parallel runtime
+/// those executors' workers have reactors, which each connection follows its task to.
+#[test]
+fn connections_are_served_on_executors_of_their_own_everywhere() {
+    use std::io::{Read, Write};
+    use std::time::{Duration, Instant};
+    runtime::ensure();
+    let project = repo().join("conformance/2027/main/placed");
+    for how in [
+        &["run"][..],
+        &["run", "--runtime", "parallel"],
+        &["run", "--interp"],
+        &["run", "--wasm"],
+    ] {
+        if how.contains(&"--wasm") && node().is_none() {
+            continue;
+        }
+        let port = free_port();
+        let mut child = Stopped(
+            Command::new(env!("CARGO_BIN_EXE_moddil"))
+                .args(how)
+                .arg(&project)
+                .args(["--", "--port", &port.to_string()])
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .expect("moddil runs"),
+        );
+        let child = &mut child.0;
+        let start = Instant::now();
+        let first = loop {
+            match std::net::TcpStream::connect(("127.0.0.1", port)) {
+                Ok(s) => break s,
+                Err(_) => {
+                    assert!(
+                        start.elapsed() < Duration::from_secs(120)
+                            && child.try_wait().expect("its state").is_none(),
+                        "{how:?}: the program did not listen"
+                    );
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+        };
+        let mut conns = vec![first];
+        for _ in 0..2 {
+            conns.push(std::net::TcpStream::connect(("127.0.0.1", port)).expect("another"));
+        }
+        for c in &conns {
+            c.set_read_timeout(Some(Duration::from_secs(60)))
+                .expect("a time limit");
+        }
+        for round in 0..200u32 {
+            for (i, c) in conns.iter_mut().enumerate() {
+                let sent = format!("{i}:{round:04}");
+                c.write_all(sent.as_bytes()).expect("it takes them");
+                let mut got = vec![0u8; sent.len()];
+                c.read_exact(&mut got)
+                    .unwrap_or_else(|e| panic!("{how:?}: connection {i}, round {round}: {e}"));
+                assert_eq!(got, sent.as_bytes(), "{how:?}");
+            }
+        }
+        drop(conns);
+        assert_eq!(child.wait().expect("it ends").code(), Some(0), "{how:?}");
+    }
+}
+
 /// A test that crashes native code fails alone: the tests run with it are run again, and the
 /// crash is reported as the one test's.
 #[test]

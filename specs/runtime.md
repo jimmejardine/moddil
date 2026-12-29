@@ -214,10 +214,9 @@ Scheduling is a core **effect**; runtimes are mods that provide handlers ([R2](r
 WASM a JSPI call. Under the deterministic runtime, which is the default and the tests', one
 task runs at a time, in the interpreter's order. Under the parallel runtime
 (`with Runtime = runtime::cpus::parallel(&cpus)`) each executor has its workers, with a queue a
-worker and stealing, an idle one's workers take the others' tasks, and the default executor's
-workers each have a reactor (an `io_uring` on Linux), which a connection follows its task to.
-Not built: reactors for `pinned` and `affine` workers, and memory from an executor's NUMA
-node (P38 and P41 in [`roadmap.md`: On the horizon](roadmap.md#on-the-horizon)).
+worker and stealing, an idle one's workers take the others' tasks, and each worker but one
+for blocking calls has a reactor (an `io_uring` on Linux), which a connection follows its task
+to. Not built: memory from an executor's NUMA node (P38 and P41 in [`roadmap.md`: On the horizon](roadmap.md#on-the-horizon)).
 
 **Targets:** on browser WASM without cross-origin isolation, all executors collapse onto one thread;
 with it, Web Workers add threads. GPU devices act as executors for kernel tasks

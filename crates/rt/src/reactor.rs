@@ -8,7 +8,10 @@
 //!   signals, and it fires the timers: it waits until the earliest is due, and a timer set
 //!   sooner wakes it ([`Reactor::sooner`]).
 //! - **Each worker of the default executor has a reactor** once the executor has started
-//!   ([`idle`]), and the connections made from then on are spread over them. A worker with no
+//!   ([`idle`]), and the connections made from then on are spread over them. So has each
+//!   worker of an executor of its own (a pool, a pinned or an affine one; not one for blocking
+//!   calls), which a connection comes to with a task that reads it; a pinned one that polls
+//!   for work looks at its reactor as it does, and never waits in it. A worker with no
 //!   task waits in its reactor, where a task queued wakes it as it would wake a thread parked
 //!   ([`crate::sleepers`]); what its sockets bring, it delivers itself, and the task that makes
 //!   ready is queued on its own queue and wakes no other worker: bytes arriving for a task

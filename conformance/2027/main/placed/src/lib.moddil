@@ -1,0 +1,48 @@
+// covers: task.executor.1
+
+use moddil::net::{Conn, Stream};
+use moddil::root::{Args, NetRoot, Port};
+use moddil::runtime::cpus::{Cpus, Priority, affine, pinned, pool};
+
+/// Sends back what `conn` receives, until its other end is gone: how many bytes.
+fn echo(conn: Conn) -> int {
+    let mut total = 0;
+    loop {
+        match conn.read() {
+            Some(bytes) => {
+                total += bytes.len();
+                let sent = try { conn.write(bytes.as_slice())? };
+                if sent.is_err() {
+                    break;
+                }
+            }
+            None => break,
+        }
+    }
+    total
+}
+
+// Serves three connections, each from a task on an executor of its own: a pinned one that
+// polls for work, an affine one and a pool. Each echoes until its peer is gone; the exit code is
+// `Software` unless every one echoed something. Under the parallel runtime each connection's
+// bytes come to its task's own worker.
+fn main(args: Args, net: NetRoot) -> ExitCode {
+    let port = try { args.value::<Port>("port", fallback: 8080)? } catch {
+        _ => return ExitCode::Usage,
+    };
+    let listener = try { net.listen(port)? } catch {
+        _ => return ExitCode::Unavailable,
+    };
+    let cpus = Cpus::simulated();
+    let hot = pinned(&cpus, cores: 0..1, priority: Priority::Normal, busy_poll: true);
+    let one = affine(&cpus);
+    let some = pool(&cpus, cores: 1..3);
+    let (a, b, c) = (listener.accept(), listener.accept(), listener.accept());
+    let (x, y, z) = scope(|s| {
+        let x = s.spawn(|| echo(a), on: hot);
+        let y = s.spawn(|| echo(b), on: one);
+        let z = s.spawn(|| echo(c), on: some);
+        (x.join(), y.join(), z.join())
+    });
+    if x > 0 && y > 0 && z > 0 { ExitCode::Ok } else { ExitCode::Software }
+}

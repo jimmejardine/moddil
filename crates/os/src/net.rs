@@ -96,6 +96,9 @@ mod ring {
 
 use ring::Ring;
 
+/// How many groups of workers' reactors a run may have: one an executor with reactors.
+const GROUPS: usize = 256;
+
 /// What wakes a wait for readiness.
 const WAKE: Token = Token(usize::MAX);
 
@@ -407,6 +410,9 @@ enum Look {
     Done(u64, i32),
 }
 
+/// Reactors made together, for one executor's workers: the first's number, and each.
+type Group = (usize, Box<[Reactor]>);
+
 /// A wait, and what is registered with it.
 struct Reactor {
     turn: Mutex<Wait>,
@@ -482,8 +488,15 @@ pub struct Net {
     table: RwLock<Vec<Slot>>,
     /// The run's reactor: the listeners, the signals, and the connections made before the split.
     run: Reactor,
-    /// The workers' reactors, once split.
-    workers: OnceLock<Box<[Reactor]>>,
+    /// The workers' reactors, a group for each [`Net::split`] and [`Net::more`] in the order
+    /// made, each with the number of its first: the groups made come first.
+    groups: Box<[OnceLock<Group>]>,
+    /// How many workers' reactors there are.
+    count: AtomicUsize,
+    /// Held while a group is made.
+    adding: Mutex<()>,
+    /// The reactors new connections are spread over: the first's number, and how many.
+    spread: OnceLock<(usize, usize)>,
     /// Whether the workers' reactors wait for completions, where the kernel has them.
     completions: bool,
     /// Which worker's reactor the next connection goes to, when none is preferred.
@@ -517,7 +530,10 @@ impl Net {
         Net {
             table: RwLock::new(Vec::new()),
             run: Reactor::new(false),
-            workers: OnceLock::new(),
+            groups: (0..GROUPS).map(|_| OnceLock::new()).collect(),
+            count: AtomicUsize::new(0),
+            adding: Mutex::new(()),
+            spread: OnceLock::new(),
             completions,
             next: AtomicUsize::new(0),
             signals: Mutex::new(None),
@@ -532,24 +548,57 @@ impl Net {
         self.reactors() > 1 && self.reactor(1).ring().is_some()
     }
 
-    /// From now on there are `n` more reactors, numbered from 1, for a runtime's workers: new
-    /// connections go to them. Once; a second split changes nothing.
-    pub fn split(&self, n: usize) {
-        let _ = self
-            .workers
-            .set((0..n).map(|_| Reactor::new(self.completions)).collect());
+    /// From now on there are `n` more reactors, for a runtime's workers that take any task:
+    /// new connections are spread over them. The number of the first, which the others
+    /// follow. Once: a second split makes none, and gives the first's again.
+    pub fn split(&self, n: usize) -> usize {
+        if let Some(&(first, _)) = self.spread.get() {
+            return first;
+        }
+        let first = self.more(n);
+        if first == 0 {
+            return 0;
+        }
+        self.spread.get_or_init(|| (first, n)).0
+    }
+
+    /// From now on there are `n` more reactors, for workers of a runtime that are given
+    /// their tasks (an executor of its own): a connection comes to one when a task of its
+    /// worker reads it ([`Net::settle`]). The number of the first, which the others follow; 0
+    /// if there are none (`n` is 0, or there are as many groups as there can be).
+    pub fn more(&self, n: usize) -> usize {
+        let _held = lock(&self.adding);
+        let first = self.reactors();
+        let Some(group) = self.groups.iter().find(|g| g.get().is_none()) else {
+            return 0;
+        };
+        if n == 0 {
+            return 0;
+        }
+        let made = (0..n).map(|_| Reactor::new(self.completions)).collect();
+        let _ = group.set((first, made));
+        self.count.fetch_add(n, Ordering::AcqRel);
+        first
     }
 
     /// How many reactors there are: the run's (0), and the workers'.
     pub fn reactors(&self) -> usize {
-        1 + self.workers.get().map_or(0, |w| w.len())
+        1 + self.count.load(Ordering::Acquire)
     }
 
     fn reactor(&self, k: usize) -> &Reactor {
-        match (k, self.workers.get()) {
-            (0, _) | (_, None) => &self.run,
-            (k, Some(w)) => &w[k - 1],
+        if k == 0 {
+            return &self.run;
         }
+        for group in &self.groups {
+            let Some((first, reactors)) = group.get() else {
+                break;
+            };
+            if let Some(r) = k.checked_sub(*first).and_then(|i| reactors.get(i)) {
+                return r;
+            }
+        }
+        &self.run
     }
 
     fn slot(&self, id: usize) -> Option<Arc<Mutex<Conn>>> {
@@ -631,11 +680,10 @@ impl Net {
 
     fn add_conn(&self, mut stream: TcpStream, prefer: Option<usize>) -> Result<usize, String> {
         let _ = stream.set_nodelay(true);
-        let workers = self.reactors() - 1;
-        let reactor = match prefer {
-            _ if workers == 0 => 0,
-            Some(k) if (1..=workers).contains(&k) => k,
-            _ => 1 + self.next.fetch_add(1, Ordering::Relaxed) % workers,
+        let reactor = match (prefer, self.spread.get()) {
+            (Some(k), _) if (1..self.reactors()).contains(&k) => k,
+            (_, Some(&(first, n))) => first + self.next.fetch_add(1, Ordering::Relaxed) % n,
+            _ => 0,
         };
         let r = self.reactor(reactor);
         let id = self.add(|id| {
@@ -1367,8 +1415,8 @@ pub(crate) mod tests {
         let peer = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = peer.local_addr().unwrap().port();
         let before = net.connect("127.0.0.1", port, Some(2)).unwrap();
-        net.split(2);
-        net.split(5);
+        assert_eq!(net.split(2), 1);
+        assert_eq!(net.split(5), 1);
         assert_eq!(net.reactors(), 3);
         let after = net.connect("127.0.0.1", port, Some(2)).unwrap();
         let mut peers: Vec<_> = (0..2).map(|_| peer.accept().unwrap().0).collect();
@@ -1491,6 +1539,43 @@ pub(crate) mod tests {
             net.turn(1, Some(Duration::from_millis(1)), |e| assert!(e.is_empty()));
         }
     }
+    /// An executor of its own has reactors after those connections are spread over: none
+    /// comes to one unasked, and one a task of its worker reads moves there, and back.
+    #[test]
+    fn more_reactors_take_only_the_connections_moved_to_them() {
+        for net in each(2) {
+            let first = net.more(2);
+            assert_eq!((first, net.reactors()), (3, 5));
+            assert_eq!(net.more(0), 0);
+            let peer = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = peer.local_addr().unwrap().port();
+            let conns: Vec<usize> = (0..6)
+                .map(|_| net.connect("127.0.0.1", port, None).unwrap())
+                .collect();
+            let mut peers: Vec<_> = (0..6).map(|_| peer.accept().unwrap().0).collect();
+            assert!(net.busy(1) && net.busy(2) && !net.busy(3) && !net.busy(4));
+            let conn = conns[0];
+            net.watch(conn);
+            net.submit();
+            if let Some(left) = net.settle(conn, 4) {
+                net.turn(left, Some(Duration::from_millis(50)), |e| {
+                    assert!(e.is_empty());
+                });
+            }
+            assert_eq!(net.reactor_of(conn), Some(4));
+            net.submit();
+            peers[0].write_all(b"hello").unwrap();
+            let data = |e: &[Event]| e.contains(&Event::Data(conn, 5));
+            assert!(data(&events(&net, 4, data)));
+            let mut out = [0u8; 8];
+            assert_eq!(net.take_on(conn, &mut out, Some(1)).0, 5);
+            assert_eq!(net.reactor_of(conn), Some(1));
+            // One made where a worker of its own asks for it is that worker's.
+            let own = net.connect("127.0.0.1", port, Some(3)).unwrap();
+            assert_eq!(net.reactor_of(own), Some(3));
+        }
+    }
+
     /// A connection moved to another worker's reactor brings its bytes there from then on,
     /// and none are lost or come twice: with nothing under way, with a receive under way,
     /// and with bytes that came before the move.

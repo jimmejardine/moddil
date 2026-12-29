@@ -337,19 +337,26 @@ mod workers {
             s.turns.set_slots(s.turns.slots() + n);
         }
         let c = crate::run::ctx();
-        // The default executor's workers each have a reactor, in a run that has one.
-        if e == 0
-            && s.reactor.is_some()
-            && let Some(net) = c.net.get()
-        {
-            net.split(n);
-        }
-        let g = if crate::executors::grows(&spec) {
+        let grows = crate::executors::grows(&spec);
+        // In a run that has a reactor, each worker has one, but one for blocking calls: the
+        // default executor's, which new connections are spread over, and any other's, which
+        // a connection comes to with a task that reads it.
+        let reactors = match c.net.get() {
+            Some(net) if s.reactor.is_some() && !grows => {
+                if e == 0 {
+                    net.split(n)
+                } else {
+                    net.more(n)
+                }
+            }
+            _ => 0,
+        };
+        let g = if grows {
             // One for blocking calls: its threads start as its tasks need them.
-            crate::executors::start_growing(e, n, &s.baton.over, move |q| work(&c, q))
+            crate::executors::start_growing(e, n, &s.baton.over, move |q| work(&c, q, 0))
         } else {
             crate::executors::start(e, &spec, n, &s.baton.lenders, &s.baton.over, move |q| {
-                work(&c, q);
+                work(&c, q, reactors);
             })
         };
         let q = g.queues.clone();
@@ -389,13 +396,15 @@ mod workers {
     }
 
     /// A worker: runs the tasks given turns until the run ends. It takes the run's lock for
-    /// none of it: a task's slot says where the task is.
-    fn work(c: &Arc<Ctx>, q: &Queues) {
+    /// none of it: a task's slot says where the task is. Its executor's workers' reactors are
+    /// numbered from `reactors`, if that is not 0.
+    fn work(c: &Arc<Ctx>, q: &Queues, reactors: usize) {
         if let Some(net) = c.net.get()
-            && let Some((0, i)) = crate::executors::worker()
-            && i + 1 < net.reactors()
+            && reactors > 0
+            && let Some((_, i)) = crate::executors::worker()
+            && reactors + i < net.reactors()
         {
-            crate::executors::set_idle(crate::reactor::idle(c, net, i + 1));
+            crate::executors::set_idle(crate::reactor::idle(c, net, reactors + i));
         }
         loop {
             let Some(raw) = q.next() else { return };
@@ -608,7 +617,7 @@ mod workers {
             .entry(CALLS)
             .or_insert_with(|| {
                 let c = c.clone();
-                crate::executors::start_growing(CALLS, CALL_THREADS, &over, move |q| work(&c, q))
+                crate::executors::start_growing(CALLS, CALL_THREADS, &over, move |q| work(&c, q, 0))
             })
             .queues
             .clone();
