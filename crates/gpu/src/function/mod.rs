@@ -202,7 +202,8 @@ impl FnLowering<'_, '_, '_> {
                 self.l.at = Some((body.src, *span));
                 self.statement(s)?;
             }
-            self.l.at = Some((body.src, block.terminator_span));
+            // A call's place is the call's own, as on the CPU.
+            self.l.at = Some((body.src, block.call_site()));
             exits.push(self.exit(&block.terminator)?);
             stmts.push(self.w.take());
         }

@@ -478,7 +478,8 @@ fn a_kernel_reads_the_vecs_of_its_parameters_on_webgpu() {
 /// image, as does one whose text is empty, and two texts compare each way as they do there;
 /// and a byte past a text's end, a part whose ends are out of order and a part by offsets
 /// that are not the text's (`slice_bytes(..) ?! "…"`, which fails) each fail an isolated scope
-/// where the kernel takes them, naming the tile, as the simulator does.
+/// where the kernel takes them, naming the tile, as the simulator does: the same kind of trap,
+/// at the same line and column.
 #[test]
 fn a_kernel_reads_text_on_webgpu() {
     let Some(chrome) = chrome() else {
@@ -490,23 +491,20 @@ fn a_kernel_reads_text_on_webgpu() {
     assert!(dom.contains("an empty text agrees: 12768"), "{dom}");
     // `!=`, the comparisons, `cmp`, `starts_with`, `is_empty` and a slice of its bytes.
     assert!(dom.contains("comparisons agree: 173 215 170"), "{dom}");
-    // Each trap, on `runner`: its kind and line (a part's column is the borrow's or the
-    // text's, by the runner, in a kernel or not), and its tile. The last is a function of
-    // the prelude that fails where the kernel's `?!` said it would not: an unexpected error,
-    // at the `?!`.
+    // Each trap, on `runner`: its kind, its line and column (a part's are the text's, where
+    // the part is taken) and its tile. The last is a function of the prelude that fails where
+    // the kernel's `?!` said it would not: an unexpected error, at the `?!`.
     let trapped = |runner: &str| {
-        let past = format!(
-            "trap 0 on the {runner}: index out of bounds at src/main.moddil:62:13, \
-             in the kernel instance of the tile at (16, 0)"
-        );
-        let back = format!("trap 1 on the {runner}: assertion failed at src/main.moddil:70:");
-        let tile = "in the kernel instance of the tile at (0, 8)";
-        let line = dom.lines().find(|l| l.contains(&back));
-        let failed = format!(
-            "trap 2 on the {runner}: unexpected error at src/main.moddil:80:16, \
-             in the kernel instance of the tile at (8, 0)"
-        );
-        dom.contains(&past) && line.is_some_and(|l| l.contains(tile)) && dom.contains(&failed)
+        let traps = [
+            "index out of bounds at src/main.moddil:62:13, \
+             in the kernel instance of the tile at (16, 0)",
+            "assertion failed at src/main.moddil:70:17, \
+             in the kernel instance of the tile at (0, 8)",
+            "unexpected error at src/main.moddil:80:16, \
+             in the kernel instance of the tile at (8, 0)",
+        ];
+        (traps.iter().enumerate())
+            .all(|(k, trap)| dom.contains(&format!("trap {k} on the {runner}: {trap}")))
     };
     assert!(trapped("CPU"), "{dom}");
     assert!(dom.contains("[info] done"), "{dom}");

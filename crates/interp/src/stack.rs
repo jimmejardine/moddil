@@ -80,6 +80,11 @@ impl<'a> Frame<'a> {
     fn terminator_span(&self) -> TextRange {
         self.body.blocks[self.block].terminator_span
     }
+
+    /// Where the call this frame waits for is ([`moddil_mir::BasicBlock::call_site`]).
+    fn call_site(&self) -> TextRange {
+        self.body.blocks[self.block].call_site()
+    }
 }
 
 /// What the top frame's pending destructors ask for next.
@@ -499,7 +504,7 @@ impl<'a> Stack<'a> {
                 .unwrap_or(top);
             return (
                 caller.body.src.file().unwrap_or(0),
-                caller.terminator_span(),
+                caller.call_site(),
                 false,
             );
         }
@@ -516,7 +521,7 @@ impl<'a> Stack<'a> {
             .unwrap_or(top);
         (
             caller.body.src.file().unwrap_or(0),
-            caller.terminator_span(),
+            caller.call_site(),
             false,
         )
     }

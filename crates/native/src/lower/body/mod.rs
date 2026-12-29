@@ -854,7 +854,14 @@ impl<M: Target> Lower<'_, '_, '_, M> {
                 range,
                 ..
             } => {
-                self.call(callee, args, dest, *target, on_error.clone(), *range)?;
+                // Where the call is, as every runner reports a trap in what it calls
+                // (`BasicBlock::call_site`): the compiler's own calls are where their code is.
+                let site = if *range == TextRange::default() {
+                    span
+                } else {
+                    *range
+                };
+                self.call(callee, args, dest, *target, on_error.clone(), site)?;
             }
             Terminator::Select {
                 arms,

@@ -1,0 +1,86 @@
+// covers: attr.track-caller.1, text.pos.1, trap.1
+
+// Each takes a part, or an element, that is not there: the prelude's code traps, and the trap
+// is reported at the call, the part or the element itself, whatever is written around it.
+fn text_part(s: &str) -> int {
+    let part = &s[s.end()..s.start()];
+    part.len()
+}
+
+fn string_part(s: &String) -> int {
+    let n = 1 + (&s[s.end()..s.start()]).len();
+    n
+}
+
+fn borrowed(v: &Vec<int>, i: int) -> int {
+    let x = &v[i];
+    *x
+}
+
+fn in_text(v: &Vec<int>, i: int) -> int {
+    let s = fmt"an element, {v[i]}, in text";
+    s.len()
+}
+
+fn small(n: int) -> int
+    requires n < 3
+{
+    n
+}
+
+fn on_a_later_line(v: &Vec<int>, i: int) -> int {
+    let s = fmt"""
+        an element,
+          {v[i]}
+        """;
+    s.len()
+}
+
+fn broken_in_text(n: int) -> int {
+    let s = fmt"a small number, {small(n)}";
+    s.len()
+}
+
+// Where the trap of `which` is, as an isolated scope is told.
+fn place(which: int) -> String {
+    let v: Vec<int> = [1, 2, 3];
+    let text: String = "abc".to_string();
+    let r = try {
+        scope(|s| {
+            s.spawn(|| {
+                match which {
+                    0 => text_part("abc"),
+                    1 => string_part(&text),
+                    2 => borrowed(&v, 3),
+                    3 => in_text(&v, 3),
+                    4 => on_a_later_line(&v, 3),
+                    _ => broken_in_text(3),
+                }
+            });
+        }, isolate: true)?
+    };
+    match r {
+        Ok(_)  => fmt"no trap",
+        Err(t) => fmt"{t}",
+    }
+}
+
+test "a part of text out of order is reported at the text, on every runner" {
+    place(0)  // => "assertion failed at conformance/2027/attributes/track-caller-place.moddil:6:17"
+    ;
+    place(1)  // => "assertion failed at conformance/2027/attributes/track-caller-place.moddil:11:19"
+}
+
+test "an element past the end is reported at the indexing, borrowed or in text" {
+    place(2)  // => "index out of bounds at conformance/2027/attributes/track-caller-place.moddil:16:14"
+    ;
+    place(3)  // => "index out of bounds at conformance/2027/attributes/track-caller-place.moddil:21:30"
+}
+
+test "an element on a later line of its text is reported on that line" {
+    place(4)  // => "index out of bounds at conformance/2027/attributes/track-caller-place.moddil:34:12"
+}
+
+test "a broken precondition is reported at the call, in text too" {
+    place(5)  // => "precondition broken at conformance/2027/attributes/track-caller-place.moddil:40:34"
+}

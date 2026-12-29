@@ -73,7 +73,9 @@ no arguments.
 **attr.track-caller.1** `#[track_caller]` before a function makes a trap in it be reported where it
 was called ([Traps](traps.md)), and through a tracked caller, where that one was called, up to the
 first function that is not tracked. The prelude's functions that can trap are tracked, and so is
-derived code. The attribute takes no arguments.
+derived code. Where it was called is the call itself, not what is written around it: the `v[i]`
+of `&v[i]` or of a `fmt"… {v[i]} …"`, the `s[a..b]` of `&s[a..b]`, on the line and at the column
+it starts. The attribute takes no arguments.
 
 **attr.bounded.1** `#[bounded]` before a function says its loops are short: a runtime that runs
 tasks in parallel does not preempt them, as it may other loops at their back-edges, so a hot

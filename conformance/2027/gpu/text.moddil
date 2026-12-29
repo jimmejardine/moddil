@@ -150,12 +150,8 @@ test "a byte and a part of text are checked where the kernel takes them, and a t
     let p = Cut { text: "éa" };
     tried(0, &p)  // => "index out of bounds at conformance/2027/gpu/text.moddil:116:13, in the kernel instance of the tile at (16, 0)"
     ;
-    // The part's place is its line here: its column is the borrow's on one runner and the
-    // text's on another, in a kernel or not.
-    let back = tried(1, &p);
-    back.starts_with("assertion failed at conformance/2027/gpu/text.moddil:124:")  // => true
-    ;
-    back.ends_with(", in the kernel instance of the tile at (0, 8)")  // => true
+    // The part's place is the text's, where the part is taken.
+    tried(1, &p)  // => "assertion failed at conformance/2027/gpu/text.moddil:124:17, in the kernel instance of the tile at (0, 8)"
 }
 
 view Pair {

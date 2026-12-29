@@ -462,6 +462,20 @@ pub struct BasicBlock {
     pub cleanup: bool,
 }
 
+impl BasicBlock {
+    /// Where the call that ends the block is: where a trap in tracked code it calls is
+    /// reported, and a precondition it breaks (`attr.track-caller.1`). It is the call's own
+    /// source (the `v[i]` of `&v[i]`, the `{v[i]}` of a `fmt"…"`), which may be a part of what
+    /// the terminator comes from; a call the compiler wrote has none, and is where that is.
+    /// Every runner reports there, so a trap has one place whatever runs the program.
+    pub fn call_site(&self) -> TextRange {
+        match &self.terminator {
+            Terminator::Call { range, .. } if *range != TextRange::default() => *range,
+            _ => self.terminator_span,
+        }
+    }
+}
+
 /// A place: a local, or a part of one reached through projections (`_1.0`, `(_2 as Circle).0`).
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Place {
