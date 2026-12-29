@@ -1,0 +1,188 @@
+// covers: contract.ensures.1, contract.old.1, contract.trait.1, expr.index.1, expr.arith.overflow.1
+
+// What a function ensures holds where a call of it returns: a compiler may leave out the
+// checks it implies there, and the values are the same.
+
+struct Counter {
+    n: int,
+}
+
+struct Span {
+    lo: int,
+    hi: int,
+}
+
+fn find(xs: &[int], x: int) -> int
+    ensures 0 <= result
+    ensures result <= xs.len()
+{
+    let mut i = 0;
+    while i < xs.len() {
+        if xs[i] == x {
+            return i;
+        }
+        i += 1;
+    }
+    xs.len()
+}
+
+fn clamp(x: int, lo: int, hi: int) -> int
+    requires lo <= hi
+    ensures lo <= result && result <= hi
+{
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn next_after(c: &mut Counter) -> int
+    requires c.n < 1000
+    ensures c.n == old(c.n) + 1
+    ensures result == c.n
+{
+    c.n += 1;
+    c.n
+}
+
+fn settle(c: &mut Counter)
+    ensures c.n >= 0
+{
+    if c.n < 0 {
+        c.n = 0;
+    }
+}
+
+fn head(xs: &[int], n: int) -> &[int]
+    requires 0 <= n && n <= xs.len()
+    ensures result.len() == n
+{
+    &xs[..n]
+}
+
+fn ordered(a: int, b: int) -> Span
+    ensures result.lo <= result.hi
+{
+    if a <= b { Span { lo: a, hi: b } } else { Span { lo: b, hi: a } }
+}
+
+// The parameter is reassigned: `old` keeps the argument.
+fn halved(mut n: int) -> int
+    requires n >= 0
+    ensures result <= old(n)
+    ensures result >= 0
+{
+    n = n / 2;
+    n
+}
+
+fn depth(n: int) -> int
+    ensures result >= 0
+{
+    if n <= 0 {
+        0
+    } else {
+        let below = depth(n - 1);
+        if below < 100 { below + 1 } else { below }
+    }
+}
+
+trait Source {
+    fn next_index(&self) -> int;
+}
+
+struct Careful;
+
+impl Source for Careful {
+    fn next_index(&self) -> int
+        ensures result >= 0
+    {
+        1
+    }
+}
+
+fn at(xs: &[int], x: int) -> int {
+    let i = find(xs, x);
+    if i < xs.len() { xs[i] } else { 0 - 1 }
+}
+
+fn pick(xs: &[int], i: int) -> int {
+    if xs.len() == 0 {
+        return 0;
+    }
+    xs[clamp(i, 0, xs.len() - 1)]
+}
+
+fn twice(c: &mut Counter) -> int {
+    if 0 <= c.n && c.n < 10 {
+        let a = next_after(c);
+        let b = next_after(c);
+        a + b + c.n
+    } else {
+        0
+    }
+}
+
+fn settled(xs: &[int], c: &mut Counter) -> int {
+    settle(c);
+    if c.n < xs.len() { xs[c.n] } else { 0 - 1 }
+}
+
+fn last_of_head(xs: &[int], n: int) -> int {
+    if 0 < n && n <= xs.len() {
+        let h = head(xs, n);
+        h[n - 1]
+    } else {
+        0 - 1
+    }
+}
+
+fn width(a: int, b: int) -> int {
+    if 0 - 1000 <= a && a <= 1000 && 0 - 1000 <= b && b <= 1000 {
+        let s = ordered(a, b);
+        s.hi - s.lo
+    } else {
+        0
+    }
+}
+
+fn half_at(xs: &[int], i: int) -> int {
+    if 0 <= i && i < xs.len() { xs[halved(i)] } else { 0 - 1 }
+}
+
+fn from_source<S: Source>(xs: &[int], s: &S) -> int {
+    let i = s.next_index();
+    if i < xs.len() { xs[i] } else { 0 - 1 }
+}
+
+test "an index a result's ensures bounds" {
+    let a = [5, 6, 7];
+    at(&a[..], 6) + at(&a[..], 9)  // => 5
+    ;
+    pick(&a[..], 1) + pick(&a[..], 9) + pick(&a[..], 0 - 4) + pick(&a[..0], 1)  // => 18
+    ;
+    half_at(&a[..], 2) + half_at(&a[..], 3)  // => 5
+    ;
+    from_source(&a[..], &Careful)  // => 6
+}
+
+test "what a call left through a borrow" {
+    let a = [5, 6, 7];
+    let mut c = Counter { n: 1 };
+    twice(&mut c)  // => 8
+    ;
+    c.n  // => 3
+    ;
+    settled(&a[..], &mut c)  // => -1
+    ;
+    c.n = 0 - 5;
+    settled(&a[..], &mut c)  // => 5
+}
+
+test "a result's length and fields" {
+    let a = [5, 6, 7];
+    last_of_head(&a[..], 2) + last_of_head(&a[..], 3) + last_of_head(&a[..], 4)  // => 12
+    ;
+    width(3, 10) + width(10, 3) + width(2000, 0)  // => 14
+}
+
+test "a function's own ensures where it calls itself" {
+    depth(5) + depth(0 - 1)  // => 5
+}

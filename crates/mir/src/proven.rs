@@ -36,12 +36,16 @@
 //! One function of the prelude is known by what it does: a slice's `len`. A `for` over
 //! `a..b` is known too, by what `Range`'s `next` gives ([`Known`]).
 //!
+//! A call left a call gives what its function ensures ([`ensured`]): each `ensures` the callee
+//! checks before it returns, read from its body, is a fact where the call returns.
+//!
 //! The same facts, asked whether they refute a check's condition, find the checks that cannot
 //! pass ([`certain`]): a pass of its own over the body every instance shares, which reports
 //! them as errors and removes nothing. What it adds here is behind [`Pass::asks`] and its own
 //! fields, so the pass that removes checks follows what it did.
 
 mod certain;
+mod ensured;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -207,6 +211,70 @@ pub(crate) fn left(mono: &Mono<'_>, body: &Body) -> Vec<Left> {
         }
     }
     left
+}
+
+/// A check the pass removes from a body because of what a function it calls ensures
+/// ([`Mono::checks_ensured`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ensured {
+    /// What would fail if it did.
+    pub class: TrapClass,
+    /// Its source in the body's file: of a check in a callee put in, the call.
+    pub range: moddil_syntax::TextRange,
+    /// The callee it is from, if its code was put into the body (`crate::inline`).
+    pub within: Option<String>,
+    /// The clauses without which it is not proven, each as `` `ensures result >= 0` of
+    /// `abs` ``: none if any one of several proves it.
+    pub by: Vec<String>,
+}
+
+/// How many clauses of a body's callees are each tried without, to say what it proves.
+const CLAUSES: usize = 32;
+
+/// The checks of `body`, an instance's before any is removed, that are proven only with what
+/// the functions it calls ensure ([`ensured`]), in the order of its blocks, each with the
+/// clauses it needs.
+pub(crate) fn ensured(mono: &Mono<'_>, body: &Body) -> Vec<Ensured> {
+    let run = |without: Option<(u32, usize)>, none: bool| {
+        let mut pass = Pass::new(mono, body);
+        pass.noted.without = without;
+        pass.noted.none = none;
+        let proven: BTreeSet<(usize, usize)> =
+            pass.run().into_iter().map(|(b, at, _)| (b, at)).collect();
+        (pass, proven)
+    };
+    let (mut pass, with) = run(None, false);
+    let used: Vec<(u32, usize)> = pass.noted.used.iter().copied().collect();
+    if used.is_empty() {
+        return Vec::new();
+    }
+    let (_, alone) = run(None, true);
+    let mut by: BTreeMap<(usize, usize), Vec<String>> =
+        with.difference(&alone).map(|&c| (c, Vec::new())).collect();
+    for &(func, k) in used.iter().take(CLAUSES) {
+        let (_, without) = run(Some((func, k)), false);
+        let name = pass.ensured_name(func, k);
+        for check in with.difference(&without) {
+            let by = by.entry(*check).or_default();
+            if !by.contains(&name) {
+                by.push(name.clone());
+            }
+        }
+    }
+    let put_in = body.inlined_at();
+    (by.into_iter())
+        .filter_map(|((b, at), by)| {
+            let Statement::Assert { trap, range, .. } = &body.blocks[b].statements[at] else {
+                return None;
+            };
+            Some(Ensured {
+                class: *trap,
+                range: *range,
+                within: put_in[b].map(|k| body.inlined[k as usize].name.clone()),
+                by,
+            })
+        })
+        .collect()
 }
 
 /// Whether the checks proven are kept, to be checked as the program runs.
@@ -988,6 +1056,10 @@ struct Pass<'a, 'db> {
     /// is it; and what the one that reads a callee's conditions does, if this is that.
     report: Option<certain::Report<'db>>,
     reading: Option<certain::Reading>,
+    /// What the pass that reads what a function ensures keeps, if this is it ([`ensured`]);
+    /// and what the one that removes checks does of the clauses it notes at its calls.
+    ensuring: Option<ensured::Ensuring>,
+    noted: ensured::Noted<'db>,
 }
 
 impl<'a, 'db> Pass<'a, 'db> {
@@ -1016,6 +1088,8 @@ impl<'a, 'db> Pass<'a, 'db> {
             kept: Vec::new(),
             report: None,
             reading: None,
+            ensuring: None,
+            noted: ensured::Noted::default(),
         };
         for (flag, _) in &body.flags {
             pass.drop_flag[flag.index()] = true;
@@ -1729,9 +1803,13 @@ impl<'a, 'db> Pass<'a, 'db> {
         let mut here = InBlock::default();
         for (at, s) in block.statements.iter().enumerate() {
             match s {
+                Statement::Assign(to, r) if self.names_result(to, r) => {
+                    self.write(&mut st, &mut here, to, None);
+                }
                 Statement::Assign(to, r) => {
                     self.wrote(to);
                     self.assign(&mut st, &mut here, at, to, r);
+                    self.kept_on_entry(&mut st, b, at, to);
                 }
                 Statement::Assert {
                     cond,
@@ -1741,7 +1819,9 @@ impl<'a, 'db> Pass<'a, 'db> {
                     ..
                 } => {
                     self.asserted(*trap);
+                    let check = (*trap, *expected, *range);
                     let Some((local, cond, computed)) = Self::cond(&here, cond) else {
+                        self.ensured_by(&st, (b, at), Err(cond), check);
                         self.never(b, &mut st, &here, cond, *expected, (*trap, *range));
                         if let Operand::Copy(p) | Operand::Move(p) = cond
                             && p.projection.is_empty()
@@ -1754,6 +1834,7 @@ impl<'a, 'db> Pass<'a, 'db> {
                         continue;
                     };
                     self.read(&st, &cond, *trap, *range);
+                    self.ensured_by(&st, (b, at), Ok(&cond), check);
                     if self.proven(&st, &cond, *expected) {
                         // The statement that computed the condition goes too, if only the
                         // `Assert` read it.
@@ -1826,6 +1907,7 @@ impl<'a, 'db> Pass<'a, 'db> {
             } => {
                 let known = self.known(callee, args);
                 let gives = self.called(b, &mut st, &here, callee, args, dest, *range);
+                let mut ensured = None;
                 self.wrote_by_call(known, dest);
                 match (known, &args[..]) {
                     (Some(Known::SliceLen), [Operand::Copy(p) | Operand::Move(p)]) => {
@@ -1879,6 +1961,7 @@ impl<'a, 'db> Pass<'a, 'db> {
                         self.range_next(&mut st, &mut here, range, dest);
                     }
                     _ => {
+                        ensured = self.ensured(b, &st, &here, callee, args, dest);
                         self.clobber(&mut st, &mut here);
                         self.write(&mut st, &mut here, dest, None);
                     }
@@ -1892,6 +1975,8 @@ impl<'a, 'db> Pass<'a, 'db> {
                     self.given(&mut st, dest.local, value);
                 }
                 self.came_back(&mut st, callee, dest);
+                // Past the way out by an error, which is given none of it.
+                self.ensure(&mut st, &here, ensured, args, dest);
                 out(self, target.index(), st);
             }
             Terminator::Drop { place, target, .. } => {

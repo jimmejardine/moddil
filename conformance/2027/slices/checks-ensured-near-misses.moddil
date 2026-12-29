@@ -1,0 +1,382 @@
+// covers: contract.ensures.1, contract.old.1, contract.trait.1, expr.index.1, expr.arith.overflow.1, trap.1
+
+// What a function's `ensures` seems to prove where it is called, and does not: each function
+// here holds a check that a compiler which takes a callee's `ensures` for a fact must keep.
+
+struct Counter {
+    n: int,
+}
+
+struct Oops;
+
+fn not_negative(x: int) -> int
+    ensures result >= 0
+{
+    if x < 0 { 0 } else { x }
+}
+
+fn below(xs: &[int], x: int) -> int
+    ensures 0 <= result && result < xs.len()
+    requires xs.len() > 0
+{
+    if x < 0 || x >= xs.len() { 0 } else { x }
+}
+
+// The `ensures` is of the result, not of the argument.
+fn of_another(xs: &[int], i: int) -> int {
+    let k = not_negative(i);
+    if i < xs.len() {
+        xs[i] + k  //~ trap
+    } else {
+        0
+    }
+}
+
+// It bounds the result by one slice's length, not by another's.
+fn of_another_slice(xs: &[int], ys: &[int], i: int) -> int {
+    let k = below(xs, i);
+    ys[k]  //~ trap
+}
+
+fn settle(c: &mut Counter)
+    ensures c.n >= 0
+{
+    if c.n < 0 {
+        c.n = 0;
+    }
+}
+
+fn unsettle(c: &mut Counter) {
+    c.n = 0 - 1;
+}
+
+// A later call given the same borrow may write what the first left.
+fn changed_by_a_later_call(xs: &[int], c: &mut Counter) -> int {
+    settle(c);
+    unsettle(c);
+    if c.n < xs.len() {
+        xs[c.n]  //~ trap
+    } else {
+        0
+    }
+}
+
+// So may a write through another borrow of it.
+fn written_between(xs: &[int], c: &mut Counter) -> int {
+    settle(c);
+    let d = &mut *c;
+    d.n = 0 - 1;
+    if c.n < xs.len() {
+        xs[c.n]  //~ trap
+    } else {
+        0
+    }
+}
+
+// And a write of the whole value a part was lent of.
+fn replaced_between(xs: &[int], c: &mut Counter, n: int) -> int {
+    settle(c);
+    *c = Counter { n };
+    if c.n < xs.len() {
+        xs[c.n]  //~ trap
+    } else {
+        0
+    }
+}
+
+fn checked(x: int) -> int with fail(Oops)
+    ensures result >= 0
+{
+    if x < 0 { fail(Oops) }
+    x
+}
+
+// Leaving with an error ensures nothing: the value used is the one it was before.
+fn by_the_error(xs: &[int], x: int) -> int {
+    let mut i = x;
+    try {
+        i = checked(x)?;
+    } catch {
+        Oops => {}
+    }
+    if i < xs.len() {
+        xs[i]  //~ trap
+    } else {
+        0
+    }
+}
+
+// The clause is of the parameter as it is when the function returns, which is not the
+// argument.
+fn at_most(mut limit: int) -> int
+    ensures result <= limit
+{
+    limit += 10;
+    limit
+}
+
+fn of_a_parameter_reassigned(xs: &[int], limit: int) -> int {
+    let i = at_most(limit);
+    if 0 <= limit && limit < xs.len() {
+        xs[i]  //~ trap
+    } else {
+        0
+    }
+}
+
+// A parameter assigned on one way only is the argument on the other.
+fn capped(mut limit: int, other: int, lower: bool) -> int
+    ensures result <= limit
+{
+    if lower {
+        limit = other;
+    }
+    limit
+}
+
+fn of_a_parameter_assigned_on_one_way(xs: &[int], limit: int, lower: bool) -> int {
+    if xs.len() > 0 {
+        let i = capped(limit, xs.len() - 1, lower);
+        if 0 <= i {
+            xs[i]  //~ trap
+        } else {
+            0
+        }
+    } else {
+        0
+    }
+}
+
+// At a `return`, a `defer` runs after the clauses are checked: what it writes is what the
+// caller finds.
+fn settled_then_not(c: &mut Counter, n: int)
+    ensures c.n >= 0
+{
+    defer {
+        c.n = n;
+    }
+    c.n = 0;
+    return;
+}
+
+fn written_by_a_defer(xs: &[int], c: &mut Counter) -> int {
+    settled_then_not(c, 0 - 1);
+    if c.n < xs.len() {
+        xs[c.n]  //~ trap
+    } else {
+        0
+    }
+}
+
+trait Source {
+    fn next_index(&self) -> int;
+}
+
+struct Careful;
+
+struct Careless;
+
+impl Source for Careful {
+    fn next_index(&self) -> int
+        ensures result >= 0
+    {
+        0
+    }
+}
+
+impl Source for Careless {
+    fn next_index(&self) -> int {
+        0 - 1
+    }
+}
+
+// One impl's `ensures` is not another's: through a bound, each instance has its own.
+fn through_a_bound<S: Source>(xs: &[int], s: &S) -> int {
+    let i = s.next_index();
+    if i < xs.len() {
+        xs[i]  //~ trap
+    } else {
+        0
+    }
+}
+
+// And through `dyn`, the method called is known by none.
+fn through_dyn(xs: &[int], s: &dyn Source) -> int {
+    let i = s.next_index();
+    if i < xs.len() {
+        xs[i]  //~ trap
+    } else {
+        0
+    }
+}
+
+// The value kept by `old` is the argument's, which may be anything: the result is one more.
+fn next_after(c: &mut Counter) -> int
+    requires c.n < 1000
+    ensures c.n == old(c.n) + 1
+    ensures result == c.n
+{
+    c.n += 1;
+    c.n
+}
+
+fn one_more_than_anything(xs: &[int], c: &mut Counter) -> int {
+    if c.n >= 0 - 1 {
+        let i = next_after(c);
+        if i <= xs.len() {
+            xs[i]  //~ trap
+        } else {
+            0
+        }
+    } else {
+        0
+    }
+}
+
+fn visit(xs: &[int], f: impl Fn(int)) {
+    for x in xs {
+        f(*x);
+    }
+}
+
+// A closure that escapes returns from the function with no clause checked.
+fn first_below(xs: &[int], limit: int) -> int
+    ensures result >= 0
+{
+    visit(xs, |x| if x < limit { escape x });
+    0
+}
+
+fn of_an_escape(xs: &[int], limit: int) -> int {
+    let i = first_below(xs, limit);
+    if i < xs.len() {
+        xs[i]  //~ trap
+    } else {
+        0
+    }
+}
+
+// A function that takes its own `ensures` for a fact where it calls itself still checks what
+// it returns without one.
+fn down(n: int, least: int) -> int
+    ensures result >= 0  //~ trap
+{
+    if n <= 0 { least } else { down(n - 1, least) }
+}
+
+// The result of the call before is not the result of this one.
+fn of_the_call_before(xs: &[int], a: int, b: int) -> int {
+    let mut i = not_negative(a);
+    i = b;
+    if i < xs.len() {
+        xs[i]  //~ trap
+    } else {
+        0
+    }
+}
+
+// The sum of two results that are not negative may be no `int`.
+fn sum_of_two(a: int, b: int) -> int {
+    not_negative(a) + not_negative(b)  //~ trap
+}
+
+test "each holds where its values are in range" {
+    let a = [1, 2, 3];
+    let mut c = Counter { n: 1 };
+    of_another(&a[..], 1) + of_another_slice(&a[..], &a[..], 2)  // => 6
+    ;
+    by_the_error(&a[..], 2) + of_a_parameter_reassigned(&a[..2], 5)  // => 3
+    ;
+    through_a_bound(&a[..], &Careful) + through_dyn(&a[..], &Careful)  // => 2
+    ;
+    one_more_than_anything(&a[..], &mut c)  // => 3
+    ;
+    down(3, 0) + of_the_call_before(&a[..], 0 - 1, 2) + sum_of_two(1, 2)  // => 6
+    ;
+    of_a_parameter_assigned_on_one_way(&a[..], 7, true)  // => 3
+    ;
+    of_an_escape(&a[..], 0) + of_an_escape(&a[..], 2)  // => 3
+}
+
+test "an ensures of the result does not bound the argument" {
+    let a = [1, 2, 3];
+    of_another(&a[..], 0 - 1)
+}
+
+test "an ensures by one slice's length does not bound an index of another" {
+    let a = [1, 2, 3];
+    of_another_slice(&a[..], &a[..1], 2)
+}
+
+test "a later call writes what the first ensured" {
+    let a = [1, 2, 3];
+    let mut c = Counter { n: 1 };
+    changed_by_a_later_call(&a[..], &mut c)
+}
+
+test "a write through another borrow ends what was ensured" {
+    let a = [1, 2, 3];
+    let mut c = Counter { n: 1 };
+    written_between(&a[..], &mut c)
+}
+
+test "a write of the whole value ends what was ensured of a part" {
+    let a = [1, 2, 3];
+    let mut c = Counter { n: 1 };
+    replaced_between(&a[..], &mut c, 0 - 1)
+}
+
+test "leaving with an error ensures nothing" {
+    let a = [1, 2, 3];
+    by_the_error(&a[..], 0 - 1)
+}
+
+test "an ensures of a parameter reassigned is not of the argument" {
+    let a = [1, 2, 3];
+    of_a_parameter_reassigned(&a[..], 1)
+}
+
+test "an ensures of a parameter assigned on one way only" {
+    let a = [1, 2, 3];
+    of_a_parameter_assigned_on_one_way(&a[..], 7, false)
+}
+
+test "a defer writes after the ensures is checked" {
+    let a = [1, 2, 3];
+    let mut c = Counter { n: 1 };
+    written_by_a_defer(&a[..], &mut c)
+}
+
+test "another impl's ensures, through a bound" {
+    let a = [1, 2, 3];
+    through_a_bound(&a[..], &Careless)
+}
+
+test "another impl's ensures, through dyn" {
+    let a = [1, 2, 3];
+    through_dyn(&a[..], &Careless)
+}
+
+test "one more than the value before, which was -1, and then the length" {
+    let a = [1, 2, 3];
+    let mut c = Counter { n: 2 };
+    one_more_than_anything(&a[..], &mut c)
+}
+
+test "an escape checks no ensures" {
+    let a = [1, 0 - 1, 3];
+    of_an_escape(&a[..], 0)
+}
+
+test "a recursive function's own ensures is checked where it returns" {
+    down(3, 0 - 1)
+}
+
+test "the result of the call before" {
+    let a = [1, 2, 3];
+    of_the_call_before(&a[..], 1, 0 - 1)
+}
+
+test "the sum of two results overflows" {
+    sum_of_two(9223372036854775807, 1)
+}

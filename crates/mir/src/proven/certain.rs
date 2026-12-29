@@ -381,6 +381,7 @@ impl<'db> Pass<'_, 'db> {
         if let Some(report) = &mut self.report {
             report.seen.clear();
         }
+        self.forget_read();
     }
 
     /// A check in block `b` that a path comes to: one that cannot pass, with what the

@@ -1,0 +1,11 @@
+---
+source: crates/mir/src/tests.rs
+expression: checks_ensured(ENSURED)
+---
+at: index out of bounds: `xs[i]`: `ensures 0 <= result` of `find`
+pick: index out of bounds: `xs[clamp(i, 0, xs.len() - 1)]`: `ensures lo <= result && result <= hi` of `clamp`
+settled: index out of bounds: `xs[c.n]`: `ensures c.n >= 0` of `settle`
+stepped: overflow: `c.n + 1`: `ensures c.n == old(c.n) + 1` of `next_after`
+last_of_head: index out of bounds: `h[n - 1]`: `ensures result.len() == n` of `head`
+half_at: index out of bounds: `xs[halved(i)]`: `ensures result <= old(n)` of `halved` and `ensures result >= 0` of `halved`
+depth: postcondition broken: `result >= 0`: `ensures result >= 0` of `depth`

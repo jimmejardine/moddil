@@ -252,6 +252,15 @@ impl<'db> Mono<'db> {
         self.items
     }
 
+    /// The database and the program.
+    pub(crate) fn db(&self) -> &'db dyn Db {
+        self.db
+    }
+
+    pub(crate) fn program(&self) -> Program {
+        self.program
+    }
+
     /// The target.
     pub fn target(&self) -> Target {
         self.target
@@ -354,6 +363,17 @@ impl<'db> Mono<'db> {
             crate::inline::inline(self, instance, &mut body);
         }
         Some(crate::proven::left(self, &body))
+    }
+
+    /// The checks removed from the body of `instance`, an item's, because of what a function
+    /// it calls ensures (`moddil perf checks`), each with the clauses that prove it. `None`
+    /// if the program has errors.
+    pub fn checks_ensured(&self, instance: &Instance) -> Option<Vec<crate::Ensured>> {
+        let mut body = self.instance(instance)?;
+        if self.inlines {
+            crate::inline::inline(self, instance, &mut body);
+        }
+        Some(crate::proven::ensured(self, &body))
     }
 
     /// The body of `instance` as [`Mono::instance`] gives it, made once where it was made

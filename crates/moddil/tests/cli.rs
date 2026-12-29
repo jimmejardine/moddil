@@ -2084,6 +2084,56 @@ fn main() -> int {
 }
 ";
 
+const ENSURED: &str = "\
+fn find(xs: &[int], x: int) -> int
+    ensures 0 <= result
+    ensures result <= xs.len()
+{
+    let mut i = 0;
+    while i < xs.len() {
+        if xs[i] == x {
+            return i;
+        }
+        i += 1;
+    }
+    xs.len()
+}
+
+fn at(xs: &[int], x: int) -> int {
+    let i = find(xs, x);
+    if i < xs.len() { xs[i] } else { 0 }
+}
+
+fn main() -> int {
+    let v: Vec<int> = [1, 2, 3];
+    at(v.as_slice(), 2)
+}
+";
+
+/// `moddil perf checks` lists a check removed because of what a function called ensures,
+/// with the `ensures` that proves it: the index in `at`, which `find`'s result is, is not
+/// negative by `find`'s first clause.
+#[test]
+fn perf_checks_names_the_ensures_that_proved_a_check() {
+    let path = file("perf-checks-ensured.moddil", ENSURED);
+    let out = moddil(&["perf", "checks"], &path);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout).replace('\\', "/");
+    let name = path.display().to_string().replace('\\', "/");
+    let want = format!(
+        "at:\n  \
+         {name}:17:23: index out of bounds: `xs[i]`: \
+         removed: `ensures 0 <= result` of `find` proves it\n\
+         no checks left\n\
+         1 check removed by an `ensures` of a function called\n"
+    );
+    assert_eq!(stdout.replace("\r\n", "\n"), want);
+}
+
 /// `moddil perf checks` lists each check left in the mod's functions with its place and why:
 /// the sum's overflow in `total` (not the index under the comparison with `len`, nor the
 /// counter's step), the index that may be negative in `at`, and nothing of `first`.

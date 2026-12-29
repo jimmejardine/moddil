@@ -224,6 +224,16 @@ in debug and release, on every target ([`numerics.md`: Overflow traps](numerics.
     `MIN / -1` too, where it showed the divisor is positive);
   - the overflow check of a counter's step under a bound (`i += 1` where `i < n`), and of
     sums, differences and products of values whose ranges the conditions give.
+  - a check that an `ensures` of a function called proves, where the call returned:
+    `xs[clamp(i, 0, xs.len() - 1)]` under `ensures lo <= result && result <= hi`, an index
+    that is the result of a search with `ensures 0 <= result`, `c.n + 1` after a call with
+    `ensures c.n == old(c.n) + 1` under a bound on `c.n`. The function checks its `ensures`
+    before it returns, so nothing is assumed that is not checked: a clause is read from the
+    function's compiled form, where it is a comparison of `int`s and lengths (or an `&&` of
+    them) over the result, the arguments, what is reached through them, and `old` values;
+    one that reads through a borrow only if the function writes nothing after checking it
+    (a `defer` or a drop at a `return` runs after). A call through `dyn`, a trait's own
+    clauses, and a call that left by an error give nothing.
 - **Not built yet:**
   - a refinement's range (`u8 where self <= 100`), and any number type other than `int`.
 - **A check that cannot pass is an error.** *As built:* the same facts, asked whether they
@@ -242,8 +252,10 @@ in debug and release, on every target ([`numerics.md`: Overflow traps](numerics.
   lists them for the functions of the mod its `main` and its tests reach, each with its
   place, its class, its source and why it was left: an index nothing shows is not negative
   or is below the length, a sum nothing bounds, a comparison no condition gives, a condition
-  the pass does not follow (another number type's, or a call's result). The language server
-  does not show them yet.
+  the pass does not follow (another number type's, or a call's result). A check removed
+  because of what a function called ensures is listed too, as removed, with the `ensures`
+  that proves it (`` `ensures 0 <= result` of `find` ``). The language server does not show
+  them yet.
 - **Local opt-outs** are visible in the code:
   - wrapping operators and `Wrapping<T>` where wrapping is the intended meaning;
   - `get_unchecked` inside `unsafe`, with a stated safety contract ([`unsafe.md`](unsafe.md));

@@ -1,0 +1,25 @@
+---
+source: crates/mir/src/tests.rs
+expression: checks_left(ENSURED)
+---
+at:
+pick:
+settled:
+stepped:
+last_of_head:
+half_at:
+depth:
+find:
+clamp:
+    precondition broken: `lo <= hi`
+    postcondition broken: `lo <= result && result <= hi`
+settle:
+next_after:
+    precondition broken: `c.n < 1000`
+head:
+    precondition broken: `0 <= n`
+    precondition broken: `n <= xs.len()`
+halved:
+    precondition broken: `n >= 0`
+    postcondition broken: `result <= old(n)`
+    postcondition broken: `result >= 0`

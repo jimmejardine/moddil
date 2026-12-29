@@ -301,6 +301,53 @@ report it. Nothing is removed from that body.
   is, and a struct copied into a local whose address is taken. The pass that removes checks
   is as it was: its bodies and snapshots do not change.
 
+### What a callee ensures
+
+[`src/proven/ensured.rs`](src/proven/ensured.rs) makes a callee's `ensures` a fact where a
+call of it returns (`contract.ensures.1`: the function checks each before it returns), so the
+pass removes the checks it implies in the caller: `xs[find(xs, x)]` under
+`ensures 0 <= result && result < xs.len()`.
+
+- **What is read:** `ensures(db, owner)`, a query, reads a function's clauses from the body
+  its instances share (`mir`), where that body asserts them (`TrapClass::Postcondition`), as
+  the facts have each condition there: a comparison of `int`s and lengths, or the comparisons
+  an `&&` of them gives. A side is a constant and at most one value the caller can name: the
+  result (`result`, a field of it, the length of a slice it borrows), which the body moves
+  into a local of its own to be checked; a parameter or what fields and borrows reach from
+  it, of a parameter the body never writes and whose address it never takes; or a value kept
+  on entry (`old(e)`: a local that is no parameter, written once, before any way there wrote
+  a parameter or anything in memory).
+- **What makes a clause one to give.** Every way to a `return` passes its check, and after
+  it writes nothing it read: not the result's local, but to move it back, and, for a clause
+  that reads memory, nothing in memory (a `return` in a scope with a `defer` or a value to
+  drop runs those after the clauses are checked, so a clause that reads through a borrow is
+  not given by such a function). This is asked of the body's blocks, so a body that does not
+  check a clause where it returns gives nothing of it, whatever the builder does.
+- **Where it is noted:** at a call the pass that removes checks follows, which names an
+  instance of a function with a body that no runner does itself (`Call::Direct` without a
+  `Builtin`: not a `dyn` method, a `fn` value, a closure, an intrinsic, a C function or a
+  stub). A generic callee's clauses are those its shared body gives, which hold of every
+  instance; a method called through a bound has the clauses of the impl's method the
+  instance resolves to. What a clause reads of the arguments (a parameter by value, an
+  `old`) is taken before the call: as the facts' own term if the call and the write of its
+  result cannot change it, and by the least and the greatest it can be if they can
+  (`ensures c.n == old(c.n) + 1` after `0 <= c.n && c.n < 10` gives `1 <= c.n <= 10`). The
+  result and what is read through a borrow are terms past the call, after everything in
+  memory is taken to be written, and past the edge an error leaves by, which is given
+  nothing.
+- **A function's own `ensures` at a call of itself** is a fact too, and may prove the check
+  of the same `ensures`. If a check removed were to fail, the first to in a run was proven
+  from calls that had returned, each with its own checks passed: so none does.
+- **Not read:** a trait's method's clauses (`contract.trait.1`), which a function of their
+  own checks, called from each impl's method (a clause names an impl's parameter as the
+  impl's body left it, so each impl would have to be read); a
+  clause with `||`, a call or arithmetic of two values; any number type but `int`; a `Vec`'s
+  length. The pass that reports the checks that cannot pass does not note them (a call's
+  result stays unknown to E1104).
+- **Which clause proved a check:** `Mono::checks_ensured(instance)` follows the body again
+  without each clause noted (and without any), and gives each check proven only with them,
+  with the clauses it needs, for `moddil perf checks`.
+
 ## Small bodies put into their callers
 
 [`src/inline.rs`](src/inline.rs) runs on an item's instance (`Mono::code`) before the checks

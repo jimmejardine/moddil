@@ -1988,3 +1988,231 @@ fn nothing_is_reported_after_a_check_that_cannot_pass() {
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].starts_with("`a[5]`"), "{found:?}");
 }
+
+/// A program whose functions call ones with an `ensures`: the checks of each function after
+/// the first group are proven by what those ensure.
+const ENSURED: &str = r"struct Counter { n: int }
+fn find(xs: &[int], x: int) -> int
+    ensures 0 <= result
+    ensures result <= xs.len()
+{
+    let mut i = 0;
+    while i < xs.len() { if xs[i] == x { return i; } i += 1; }
+    xs.len()
+}
+fn clamp(x: int, lo: int, hi: int) -> int
+    requires lo <= hi
+    ensures lo <= result && result <= hi
+{
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+fn settle(c: &mut Counter) ensures c.n >= 0 { if c.n < 0 { c.n = 0; } }
+fn next_after(c: &mut Counter) -> int
+    requires c.n < 1000
+    ensures c.n == old(c.n) + 1
+{
+    c.n += 1;
+    c.n
+}
+fn head(xs: &[int], n: int) -> &[int]
+    requires 0 <= n
+    requires n <= xs.len()
+    ensures result.len() == n
+{
+    &xs[..n]
+}
+fn halved(mut n: int) -> int
+    requires n >= 0
+    ensures result <= old(n)
+    ensures result >= 0
+{
+    n = n / 2;
+    n
+}
+fn depth(n: int) -> int ensures result >= 0 {
+    if n <= 0 { 0 } else { let below = depth(n - 1); if below < 100 { below + 1 } else { below } }
+}
+fn at(xs: &[int], x: int) -> int {
+    let i = find(xs, x);
+    if i < xs.len() { xs[i] } else { 0 }
+}
+fn pick(xs: &[int], i: int) -> int {
+    if xs.len() == 0 { return 0; }
+    xs[clamp(i, 0, xs.len() - 1)]
+}
+fn settled(xs: &[int], c: &mut Counter) -> int {
+    settle(c);
+    if c.n < xs.len() { xs[c.n] } else { 0 }
+}
+fn stepped(c: &mut Counter) -> int {
+    if 0 <= c.n && c.n < 10 { next_after(c); c.n + 1 } else { 0 }
+}
+fn last_of_head(xs: &[int], n: int) -> int {
+    if 0 < n && n <= xs.len() { let h = head(xs, n); h[n - 1] } else { 0 }
+}
+fn half_at(xs: &[int], i: int) -> int {
+    if 0 <= i && i < xs.len() { xs[halved(i)] } else { 0 }
+}
+fn main() {
+    let a = [1, 2, 3];
+    let mut c = Counter { n: 1 };
+    at(&a[..], 2); pick(&a[..], 1); settled(&a[..], &mut c); stepped(&mut c);
+    last_of_head(&a[..], 2); half_at(&a[..], 1); depth(2);
+}";
+
+/// What a function ensures is a fact where a call of it returns (`crate::proven`: a callee's
+/// `ensures`): `at`, `pick`, `settled`, `stepped`, `last_of_head` and `half_at` keep none of
+/// their own checks, and `depth` not the `ensures` of the result of its call of itself.
+#[test]
+fn a_callee_s_ensures_proves_checks_where_it_is_called() {
+    insta::assert_snapshot!(checks_left(ENSURED));
+}
+
+/// The checks removed by what a callee ensures, each with the clauses that prove it
+/// ([`Mono::checks_ensured`]): under each function's name, its class, its source and the
+/// clauses.
+fn checks_ensured(text: &str) -> String {
+    let db = Database::default();
+    let program = checked(&db, text);
+    let mono = Mono::new(&db, program, moddil_syntax::target::Target::host());
+    let items = mono.items();
+    let reached = collect(&mono, &roots(&db, program), 10_000).expect("few instances");
+    let mut out = String::new();
+    for (code, _) in reached.instances.iter() {
+        let Code::Item(i) = code else { continue };
+        let Item::Fn(f) = i.item else { continue };
+        let sig = &items.fns[f as usize];
+        if sig.src != Src::File(0) {
+            continue;
+        }
+        for check in mono.checks_ensured(i).expect("no errors") {
+            let source = &text[check.range.start as usize..check.range.end as usize];
+            let by = check.by.join(" and ");
+            out.push_str(&format!(
+                "{}: {}: `{source}`: {by}\n",
+                sig.name, check.class
+            ));
+        }
+    }
+    out
+}
+
+/// Each check a callee's `ensures` proves is named with the clauses it needs: one clause, two
+/// of one function, the two comparisons of an `&&`, a clause of the function's own.
+#[test]
+fn the_checks_an_ensures_proves_are_named_with_it() {
+    insta::assert_snapshot!(checks_ensured(ENSURED));
+}
+
+/// What an `ensures` does not give where its function is called (`crate::proven`): each
+/// function here keeps its index's check. The clause is of another value, or of a value
+/// written since; the call left by an error; the function reassigns the parameter, writes
+/// after the clause is checked, or returns by a closure's `escape`, which checks none; the
+/// method is called through `dyn`; the clause is an `||`.
+#[test]
+fn what_a_callee_s_ensures_does_not_prove_is_kept() {
+    let text = r"struct Counter { n: int }
+struct Oops;
+trait Source { fn next_index(&self) -> int; }
+struct Careful;
+impl Source for Careful { fn next_index(&self) -> int ensures result >= 0 { 0 } }
+fn not_negative(x: int) -> int ensures result >= 0 { if x < 0 { 0 } else { x } }
+fn settle(c: &mut Counter) ensures c.n >= 0 { if c.n < 0 { c.n = 0; } }
+fn unsettle(c: &mut Counter) { c.n = 0 - 1; }
+fn checked(x: int) -> int with fail(Oops) ensures result >= 0 { if x < 0 { fail(Oops) } x }
+fn at_most(mut limit: int) -> int ensures result <= limit { limit += 10; limit }
+fn settled_then_not(c: &mut Counter, n: int) ensures c.n >= 0 {
+    defer { c.n = n; }
+    c.n = 0;
+    return;
+}
+fn told(c: &mut Counter) -> bool ensures c.n >= 0 || result { c.n >= 0 }
+fn visit(xs: &[int], f: impl Fn(int)) { for x in xs { f(*x); } }
+fn first_below(xs: &[int], limit: int) -> int ensures result >= 0 {
+    visit(xs, |x| if x < limit { escape x });
+    0
+}
+fn capped(mut limit: int, other: int, lower: bool) -> int ensures result <= limit {
+    if lower { limit = other; }
+    limit
+}
+fn of_another(xs: &[int], i: int) -> int {
+    let k = not_negative(i);
+    if i < xs.len() { xs[i] + k } else { 0 }
+}
+fn changed_by_a_later_call(xs: &[int], c: &mut Counter) -> int {
+    settle(c);
+    unsettle(c);
+    if c.n < xs.len() { xs[c.n] } else { 0 }
+}
+fn written_between(xs: &[int], c: &mut Counter) -> int {
+    settle(c);
+    let d = &mut *c;
+    d.n = 0 - 1;
+    if c.n < xs.len() { xs[c.n] } else { 0 }
+}
+fn by_the_error(xs: &[int], x: int) -> int {
+    let mut i = x;
+    try { i = checked(x)?; } catch { Oops => {} }
+    if i < xs.len() { xs[i] } else { 0 }
+}
+fn of_a_parameter_reassigned(xs: &[int], limit: int) -> int {
+    let i = at_most(limit);
+    if 0 <= limit && limit < xs.len() { xs[i] } else { 0 }
+}
+fn written_by_a_defer(xs: &[int], c: &mut Counter) -> int {
+    settled_then_not(c, 0 - 1);
+    if c.n < xs.len() { xs[c.n] } else { 0 }
+}
+fn through_dyn(xs: &[int], s: &dyn Source) -> int {
+    let i = s.next_index();
+    if i < xs.len() { xs[i] } else { 0 }
+}
+fn of_a_parameter_assigned_on_one_way(xs: &[int], limit: int, lower: bool) -> int {
+    if xs.len() > 0 {
+        let i = capped(limit, xs.len() - 1, lower);
+        if 0 <= i { xs[i] } else { 0 }
+    } else { 0 }
+}
+fn of_an_escape(xs: &[int], limit: int) -> int {
+    let i = first_below(xs, limit);
+    if i < xs.len() { xs[i] } else { 0 }
+}
+fn of_an_or(xs: &[int], c: &mut Counter) -> int {
+    told(c);
+    if c.n < xs.len() { xs[c.n] } else { 0 }
+}
+fn main() {
+    let a = [1, 2, 3];
+    let mut c = Counter { n: 1 };
+    of_another(&a[..], 1); changed_by_a_later_call(&a[..], &mut c);
+    written_between(&a[..], &mut c); by_the_error(&a[..], 1);
+    of_a_parameter_reassigned(&a[..], 1); written_by_a_defer(&a[..], &mut c);
+    through_dyn(&a[..], &Careful); of_an_or(&a[..], &mut c);
+    of_a_parameter_assigned_on_one_way(&a[..], 1, true); of_an_escape(&a[..], 0);
+}";
+    let left = format!("\n{}", checks_left(text));
+    for function in [
+        "of_another",
+        "changed_by_a_later_call",
+        "written_between",
+        "by_the_error",
+        "of_a_parameter_reassigned",
+        "written_by_a_defer",
+        "through_dyn",
+        "of_an_or",
+        "of_a_parameter_assigned_on_one_way",
+        "of_an_escape",
+    ] {
+        let own = left
+            .split_once(&format!("\n{function}:\n"))
+            .map(|(_, rest)| rest.split("\n").take_while(|l| l.starts_with(' ')))
+            .expect("the function is listed");
+        assert!(
+            own.clone().any(|l| l.contains("index out of bounds")),
+            "`{function}` keeps no index check: {:?}",
+            own.collect::<Vec<_>>()
+        );
+    }
+    assert_eq!(checks_ensured(text), "");
+}

@@ -16,7 +16,8 @@ const INSTANCES: usize = 100_000;
 /// (or `only` alone, by its name), the checks left in its compiled code once those its own
 /// conditions prove are removed, each with where it is and why it was left. A check of a
 /// function of the prelude's whose code was put where it is called is the caller's, at the
-/// call.
+/// call. A check removed because of what a function called ensures is listed too, with the
+/// `ensures` that proves it.
 pub(crate) fn checks(checked: &Checked, only: Option<&str>) -> Result<ExitCode, String> {
     let (db, program, files) = (&checked.db, checked.program, &checked.files);
     let items = checked.items();
@@ -35,7 +36,7 @@ pub(crate) fn checks(checked: &Checked, only: Option<&str>) -> Result<ExitCode, 
     let mono = Mono::new(db, program, moddil_syntax::target::Target::host());
     let reached = moddil_mir::collect(&mono, &roots, INSTANCES)
         .ok_or("the program's instances have no end")?;
-    let (mut listed, mut functions, mut total) = (BTreeSet::new(), 0, 0);
+    let (mut listed, mut functions, mut total, mut ensured) = (BTreeSet::new(), 0, 0, 0);
     for (code, _) in reached.instances.iter() {
         let Code::Item(instance) = code else { continue };
         // The mod's own code: a function's, a test's, or a closure's written in one.
@@ -53,36 +54,49 @@ pub(crate) fn checks(checked: &Checked, only: Option<&str>) -> Result<ExitCode, 
         }
         let left = mono.checks_left(instance).unwrap_or_default();
         // An item's instances have the same source: each check of it is listed once.
-        let mut lines = Vec::new();
+        let (mut lines, mut gone) = (Vec::new(), Vec::new());
         let (name, text) = &files[file as usize];
-        for check in left {
-            let (line, col) = moddil_syntax::line_col(text, check.range.start);
+        // A check as a line: where it is, its class, its source and what is said of it.
+        let entry = |range: moddil_syntax::TextRange,
+                     class: moddil_mir::TrapClass,
+                     within: &Option<String>,
+                     said: &str| {
+            let (line, col) = moddil_syntax::line_col(text, range.start);
             let source = text
-                .get(check.range.start as usize..check.range.end as usize)
+                .get(range.start as usize..range.end as usize)
                 .unwrap_or_default();
             let source: String = source.split_whitespace().collect::<Vec<_>>().join(" ");
-            let within = match &check.within {
+            let within = match within {
                 Some(callee) => format!(" (in `{callee}`)"),
                 None => String::new(),
             };
-            let entry = format!(
-                "  {name}:{}:{}: {}: `{source}`{within}: {}",
-                line,
-                col,
-                check.class,
-                check.why.text()
-            );
+            format!("  {name}:{line}:{col}: {class}: `{source}`{within}: {said}")
+        };
+        for check in left {
+            let entry = entry(check.range, check.class, &check.within, check.why.text());
             if listed.insert((instance.item, entry.clone())) {
                 lines.push(entry);
             }
         }
-        if lines.is_empty() {
+        for check in mono.checks_ensured(instance).unwrap_or_default() {
+            let said = match &check.by[..] {
+                [] => "removed: what the functions called before it ensure proves it".to_string(),
+                [one] => format!("removed: {one} proves it"),
+                by => format!("removed: {} prove it", by.join(" and ")),
+            };
+            let entry = entry(check.range, check.class, &check.within, &said);
+            if listed.insert((instance.item, entry.clone())) {
+                gone.push(entry);
+            }
+        }
+        if lines.is_empty() && gone.is_empty() {
             continue;
         }
-        functions += 1;
+        functions += usize::from(!lines.is_empty());
         total += lines.len();
+        ensured += gone.len();
         println!("{}:", body.name);
-        for line in lines {
+        for line in lines.iter().chain(&gone) {
             println!("{line}");
         }
     }
@@ -99,6 +113,12 @@ pub(crate) fn checks(checked: &Checked, only: Option<&str>) -> Result<ExitCode, 
             if total == 1 { "" } else { "s" },
             if functions == 1 { "" } else { "s" }
         ),
+    }
+    if ensured > 0 {
+        println!(
+            "{ensured} check{} removed by an `ensures` of a function called",
+            if ensured == 1 { "" } else { "s" }
+        );
     }
     Ok(ExitCode::SUCCESS)
 }
