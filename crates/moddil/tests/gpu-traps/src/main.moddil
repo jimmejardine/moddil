@@ -1,0 +1,221 @@
+// Run in a browser by `tests/web.rs`: each kind of check a kernel makes, failing in one tile's
+// instance, traps on the GPU as it does on the CPU: the same kind, at the same place, naming the
+// same tile (`gpu.trap.1`, `gpu.trap.2`). And a function a kernel calls fails there as on the
+// CPU: its error goes where the call sends it.
+
+use gpu::{Gpu, GpuRoot, Image, Rgba8, Tile};
+
+/// What each kernel is given: in the tile at (`x`, `y`), its check fails.
+view At {
+    x: int,
+    y: int,
+    big: int,
+    text: &str,
+}
+
+/// 0 in the tile whose check fails, and 1 in the others.
+fn one(p: &At, out: &Tile) -> int {
+    if out.x == p.x && out.y == p.y { 0 } else { 1 }
+}
+
+fn grey(out: &mut Tile, n: int) {
+    out.each(|_, _| Rgba8::grey((n % 256).to::<f32>() ?! "a byte" / 255.0));
+}
+
+/// `big` (2^62) times 2: past `int`.
+#[kernel]
+fn overflows(p: &At, out: &mut Tile) {
+    let k = 2 - one(p, out);
+    let v = p.big * k;
+    grey(out, v % 7);
+}
+
+#[kernel]
+fn divides(p: &At, out: &mut Tile) {
+    let k = one(p, out);
+    let v = p.big / k;
+    grey(out, v % 7);
+}
+
+/// The fourth of three.
+#[kernel]
+fn indexes(p: &At, out: &mut Tile) {
+    let primes = [2, 3, 5];
+    let k = 3 - one(p, out);
+    let v = primes[k];
+    grey(out, v);
+}
+
+#[kernel]
+fn asserts(p: &At, out: &mut Tile) {
+    let k = one(p, out);
+    assert(k > 0);
+    grey(out, k);
+}
+
+fn half(n: int) -> int
+    requires n % 2 == 0
+{
+    n / 2
+}
+
+/// Half of an odd number: the kernel's fault, at its call.
+#[kernel]
+fn requires_even(p: &At, out: &mut Tile) {
+    let k = 3 - one(p, out);
+    let v = 1 + half(k);
+    grey(out, v);
+}
+
+fn positive(n: int) -> int
+    ensures result > 0
+{
+    n
+}
+
+/// A function that does not give what it says it does: its fault, at its clause.
+#[kernel]
+fn ensures_positive(p: &At, out: &mut Tile) {
+    let v = positive(one(p, out));
+    grey(out, v);
+}
+
+struct Span {
+    lo: int,
+    hi: int,
+    invariant lo <= hi,
+}
+
+/// A span whose ends are out of order.
+#[kernel]
+fn breaks_an_invariant(p: &At, out: &mut Tile) {
+    let k = one(p, out);
+    let s = Span { lo: 1, hi: k };
+    grey(out, s.hi);
+}
+
+/// An odd number, where an even one was wanted.
+struct Odd {
+    n: int,
+}
+
+fn halved(n: int) -> int with fail(Odd) {
+    if n % 2 != 0 {
+        fail(Odd { n });
+    }
+    n / 2
+}
+
+/// The same, through a function that passes the failure on.
+fn quartered(n: int) -> int with fail(Odd) {
+    let h = halved(n)?;
+    halved(h)?
+}
+
+/// A function of the program fails, and the kernel said it would not.
+#[kernel]
+fn unexpected(p: &At, out: &mut Tile) {
+    let k = 3 - one(p, out);
+    let v = 1 + halved(k) ?! "an even number";
+    grey(out, v);
+}
+
+/// The failure of a function called by the one the kernel calls.
+#[kernel]
+fn unexpected_passed_on(p: &At, out: &mut Tile) {
+    let k = 6 - one(p, out) * 2;
+    let v = 1 + quartered(k) ?! "a multiple of four";
+    grey(out, v);
+}
+
+/// A function of the prelude fails: a part of the text that ends past its end.
+#[kernel]
+fn unexpected_in_the_prelude(p: &At, out: &mut Tile) {
+    let end = p.text.len() + 1 - one(p, out);
+    let part = p.text.slice_bytes(0..end) ?! "in the text";
+    grey(out, part.len());
+}
+
+/// No colon in the text.
+#[kernel]
+fn unexpected_none(p: &At, out: &mut Tile) {
+    let part = if one(p, out) == 0 { "none" } else { p.text };
+    let at = part.find(":") ?! "a colon";
+    grey(out, at.offset());
+}
+
+#[kernel]
+fn reaches(p: &At, out: &mut Tile) {
+    let k = one(p, out);
+    if k == 0 {
+        unreachable("every tile is another");
+    }
+    grey(out, k);
+}
+
+/// No check fails: a failure is caught, and the error says what the pixel is.
+#[kernel]
+fn catches(p: &At, out: &mut Tile) {
+    let (x, y) = (out.x, out.y);
+    out.each(|px, py| {
+        let n = x + px + (y + py) * 3;
+        let v = try { quartered(n)? } catch {
+            Odd(e) => e.n * 5 + 1,
+        };
+        Rgba8::grey((v % 256).to::<f32>() ?! "a byte" / 255.0)
+    });
+}
+
+/// What becomes of a launch of kernel `which` with `p`, on the `Gpu` installed.
+fn tried(which: int, p: &At) -> String with Gpu, spawn, suspend {
+    let mut image = Image::new(24, 16);
+    try {
+        scope(|s| {
+            match which {
+                0  => s.launch(overflows, p, &mut image),
+                1  => s.launch(divides, p, &mut image),
+                2  => s.launch(indexes, p, &mut image),
+                3  => s.launch(asserts, p, &mut image),
+                4  => s.launch(requires_even, p, &mut image),
+                5  => s.launch(ensures_positive, p, &mut image),
+                6  => s.launch(breaks_an_invariant, p, &mut image),
+                7  => s.launch(unexpected, p, &mut image),
+                8  => s.launch(unexpected_passed_on, p, &mut image),
+                9  => s.launch(unexpected_in_the_prelude, p, &mut image),
+                10 => s.launch(unexpected_none, p, &mut image),
+                _  => s.launch(reaches, p, &mut image),
+            }
+        }, isolate: true)?;
+        fmt"drawn"
+    } catch {
+        t => fmt"{t}",
+    }
+}
+
+fn main(gpu: GpuRoot) {
+    let p = At { x: 8, y: 8, big: 4611686018427387904, text: "to: az" };
+    let names = ["overflow", "division", "index", "assert", "requires", "ensures", "invariant", "unexpected", "passed on", "prelude", "none", "unreachable"];
+    let mut which = 0;
+    while which < names.len() {
+        let on_gpu = with Gpu = &gpu { tried(which, &p) };
+        let on_cpu = with Gpu = gpu::simulator() { tried(which, &p) };
+        let name = names[which];
+        log.info(fmt"{name} on the GPU: {on_gpu}");
+        log.info(fmt"{name} on the CPU: {on_cpu}");
+        which += 1;
+    }
+    // A failure that is caught is no trap: the error's value reaches the code that catches it.
+    let mut on_gpu = Image::new(24, 16);
+    let mut on_cpu = Image::new(24, 16);
+    with Gpu = &gpu {
+        gpu::launch(catches, &p, &mut on_gpu);
+    }
+    with Gpu = gpu::simulator() {
+        gpu::launch(catches, &p, &mut on_cpu);
+    }
+    let (a, b) = (on_gpu.summary(), on_cpu.summary());
+    let same = a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && on_gpu.pixel(5, 3) == on_cpu.pixel(5, 3) && on_gpu.pixel(22, 15) == on_cpu.pixel(22, 15);
+    let word = if same { "agree" } else { "differ" };
+    log.info(fmt"caught failures {word}: {a.0} {b.0}");
+    log.info(fmt"done");
+}

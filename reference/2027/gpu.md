@@ -148,7 +148,11 @@ checked as on the CPU.
 `launch` (or `present`) traps there, on the CPU, in the task that launched, as the check does: of
 its kind, at its place in the kernel's source. A check in tracked code the kernel calls (a
 `Vec`'s index, `#[track_caller]`) is reported where the kernel's own code called it, as on the
-CPU. If several instances trap, it is one of them (**gpu.trap.2** says which). The image is then
+CPU, and so is a broken `requires` of a function it calls. A kernel does not fail
+(**gpu.kernel.1**), and a function it calls may: its error goes where the call sends it, as on
+the CPU, passed on by `?`, caught, or, at a `?!`, an unexpected error, a trap where the `?!` is.
+An error of several types ([Errors](errors.md), **err.set.1**) is not caught in a kernel (E0221):
+which type it is is known only when the kernel runs, as a `dyn`'s is (**gpu.kernel.2**). If several instances trap, it is one of them (**gpu.trap.2** says which). The image is then
 as the instances that ran drew it.
 
 **gpu.trap.2** A trap in a kernel names the instance it was in, by its tile: the trap's note

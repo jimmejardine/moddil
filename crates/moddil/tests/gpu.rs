@@ -367,3 +367,37 @@ fn a_kernel_calls_the_closures_it_keeps_in_values() {
         "{wgsl}"
     );
 }
+
+/// A function a kernel calls fails as on the CPU (`gpu.trap.1`): its error is left in a variable
+/// of the thread's own and `failed` says so, the caller reads both, and a `?!` there is a check
+/// of the kernel's own, an unexpected error; a `requires` is a check at each place its function
+/// is called from.
+#[test]
+fn a_function_a_kernel_calls_fails_to_its_caller() {
+    let root = repo().join("crates/moddil/tests/gpu-traps");
+    let (text, sites, own) = wgsl_checks(&root, "unexpected");
+    assert!(text.contains("var<private> failed: bool;"), "{text}");
+    // The error, an `Odd`, is passed in a variable of its type, and read by the caller.
+    assert!(text.contains("var<private> error0_: Odd;"), "{text}");
+    assert!(text.contains("error0_ = "), "{text}");
+    assert!(text.contains("failed = false;"), "{text}");
+    assert!(sites > 0 && own > 0, "{sites} checks, {own} the program's");
+    // A kernel with no failure to pass has neither variable.
+    let (text, ..) = wgsl_checks(&root, "overflows");
+    assert!(!text.contains("failed"), "{text}");
+    // `half` is called from one place here: its `requires` is a check there, in the program.
+    let db = Database::default();
+    let program = program(&db, &root);
+    let items = moddil_sema::item_tree(&db, program);
+    let kernel = (items.fns.iter())
+        .position(|f| f.kernel && f.name == "requires_even")
+        .expect("the kernel") as u32;
+    let mut layouts = Layouts::new(items, NATIVE_WORD);
+    let mut offsets = |t: &Ty| layouts.parts(t);
+    let (_, sites) = moddil_gpu::wgsl_sites(&db, program, kernel, &mut offsets)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let broken: Vec<_> = (sites.iter())
+        .filter(|(class, ..)| *class == moddil_mir::TrapClass::Precondition)
+        .collect();
+    assert_eq!(broken.len(), 1, "{sites:?}");
+}

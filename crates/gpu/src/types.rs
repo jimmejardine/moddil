@@ -235,7 +235,8 @@ impl<'a> Types<'a> {
             return Ok(*h);
         }
         let h = match &t {
-            // No value; an error set's values are never made, as error edges are not taken.
+            // No value. An error of several types is passed as none: a kernel may say it does
+            // not happen (`?!`) or pass it on, and does not read which it is.
             Ty::Unit | Ty::Never | Ty::Errors(_) => None,
             Ty::Int => Some(self.wide()?),
             Ty::Bool => Some(self.scalar(Scalar::BOOL)),

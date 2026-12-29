@@ -42,7 +42,13 @@
 //!   return if the callee trapped. The host reads the word back and traps there, on the CPU. A
 //!   check in tracked code (`#[track_caller]`, the prelude's) is where the kernel's own code
 //!   called it, as on the CPU: such a function is lowered for each place it is called from, if
-//!   it makes a check.
+//!   it makes a check. So is a function with a `requires`: one that is broken is its caller's
+//!   (`contract.requires.1`).
+//! - **A function that fails** (`err.fail.1`) leaves its error in a variable of the thread's
+//!   own, of the error's type, sets `failed` and returns; its caller takes the call's error
+//!   edge, where the error is read: passed on by `?`, caught, or an unexpected error that `?!`
+//!   said would not happen, a trap where the `?!` is. What the GPU has itself (a conversion)
+//!   does not fail there.
 //! - **Bindings:** the parameters (`@binding(0)`, words in Moddil's own layout, which the
 //!   generated code reads), the image's pixels (`@binding(1)`, packed RGBA8 row by row), its
 //!   width and height (`@binding(2)`), the trap words (`@binding(3)`), and the parameters'
@@ -73,7 +79,7 @@ use moddil_mir::{Body, Mono, Terminator, TrapClass};
 use moddil_sema::{Callee, Code, Db, Diagnostic, Item, ItemTree, Owner, Program, Src, Ty};
 use moddil_syntax::TextRange;
 use naga::valid::{Capabilities, ModuleInfo, ValidationFlags, Validator};
-use naga::{Function, Handle, Module, Span};
+use naga::{Function, GlobalVariable, Handle, Module, Span, Type};
 
 use bindings::Bindings;
 use function::Cap;
@@ -299,6 +305,7 @@ fn lower(
         fns: HashMap::new(),
         sited: HashSet::new(),
         results: HashMap::new(),
+        failures: Failures::default(),
         at: None,
         sites: Vec::new(),
     };
@@ -322,6 +329,42 @@ fn body_of(db: &dyn Db, program: Program, item: Item) -> Result<&Body, String> {
         .ok_or_else(|| "a program with errors".to_string())
 }
 
+/// How a function that fails tells its caller (`err.fail.1`): each thread's own variables,
+/// made the first time the kernel has a failure to pass. WGSL's functions give one value, so
+/// the error is left in a variable of its type and `failed` says there is one: the call's
+/// error edge is taken, where it is read, and the instance goes on from there.
+#[derive(Default)]
+struct Failures {
+    /// Whether the function that returned failed.
+    failed: Option<Handle<GlobalVariable>>,
+    /// The error it failed with, by its type.
+    errors: HashMap<Handle<Type>, Handle<GlobalVariable>>,
+}
+
+impl Lowering<'_> {
+    /// The variable that says whether the function that returned failed.
+    fn failed(&mut self) -> Handle<GlobalVariable> {
+        if let Some(g) = self.failures.failed {
+            return g;
+        }
+        let ty = self.types.scalar(naga::Scalar::BOOL);
+        let g = bindings::private(&mut self.module, "failed", ty);
+        self.failures.failed = Some(g);
+        g
+    }
+
+    /// The variable an error of type `ty` is passed in.
+    fn error(&mut self, ty: Handle<Type>) -> Handle<GlobalVariable> {
+        if let Some(g) = self.failures.errors.get(&ty) {
+            return *g;
+        }
+        let name = format!("error{}", self.failures.errors.len());
+        let g = bindings::private(&mut self.module, &name, ty);
+        self.failures.errors.insert(ty, g);
+        g
+    }
+}
+
 /// A kernel's module being built.
 struct Lowering<'a> {
     /// The program's instances: types made concrete and calls resolved.
@@ -341,6 +384,8 @@ struct Lowering<'a> {
     /// What the slice each instance gives is a slice of, once worked out (`None` meanwhile, and
     /// for one that gives none).
     results: HashMap<Instance, Option<Cap>>,
+    /// The variables a failure is passed in, from the function that fails to its caller.
+    failures: Failures,
     /// The statement being lowered: where an error is.
     at: At,
     /// The checks the kernel makes, by their trap word less one.
@@ -366,7 +411,9 @@ impl Lowering<'_> {
             .mono
             .code(&instance.into())
             .ok_or("a program with errors")?;
-        let tracked = from.filter(|_| function::tracked(&body));
+        // Where its checks are reported, if not where they are: tracked code's, and a broken
+        // `requires`, which is its caller's (`contract.requires.1`).
+        let from = from.filter(|_| function::tracked(&body) || function::requires(&body));
         // No slice among its arguments, however many it has.
         let caps = if caps.iter().all(Option::is_none) {
             &[]
@@ -376,13 +423,13 @@ impl Lowering<'_> {
         // One lowered for no place serves every call, unless it reports a check where it was
         // called from.
         let anywhere = (item, targs.to_vec(), caps.to_vec(), None);
-        let key = (item, targs.to_vec(), caps.to_vec(), tracked);
+        let key = (item, targs.to_vec(), caps.to_vec(), from);
         for k in [&key, &anywhere] {
             if let Some(h) = self.fns.get(k) {
                 return Ok(*h);
             }
         }
-        let (f, sited) = function::lower(self, &body, caps, tracked)?;
+        let (f, sited) = function::lower(self, &body, caps, from)?;
         let h = self.module.functions.append(f, U);
         if sited {
             self.sited.insert(h);

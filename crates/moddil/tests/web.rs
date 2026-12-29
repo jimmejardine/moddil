@@ -476,9 +476,9 @@ fn a_kernel_reads_the_vecs_of_its_parameters_on_webgpu() {
 /// WGSL. `tests/gpu-text`'s three launches of a scope, in flight at once with texts of other
 /// lengths, compared with `==` and by order and cut at a colon, each give the simulator's
 /// image, as does one whose text is empty, and two texts compare each way as they do there;
-/// and a byte past a text's end and a part whose ends
-/// are out of order each fail an isolated scope where the kernel takes them, naming the tile,
-/// as the simulator does.
+/// and a byte past a text's end, a part whose ends are out of order and a part by offsets
+/// that are not the text's (`slice_bytes(..) ?! "…"`, which fails) each fail an isolated scope
+/// where the kernel takes them, naming the tile, as the simulator does.
 #[test]
 fn a_kernel_reads_text_on_webgpu() {
     let Some(chrome) = chrome() else {
@@ -491,7 +491,9 @@ fn a_kernel_reads_text_on_webgpu() {
     // `!=`, the comparisons, `cmp`, `starts_with`, `is_empty` and a slice of its bytes.
     assert!(dom.contains("comparisons agree: 173 215 170"), "{dom}");
     // Each trap, on `runner`: its kind and line (a part's column is the borrow's or the
-    // text's, by the runner, in a kernel or not), and its tile.
+    // text's, by the runner, in a kernel or not), and its tile. The last is a function of
+    // the prelude that fails where the kernel's `?!` said it would not: an unexpected error,
+    // at the `?!`.
     let trapped = |runner: &str| {
         let past = format!(
             "trap 0 on the {runner}: index out of bounds at src/main.moddil:62:13, \
@@ -500,7 +502,11 @@ fn a_kernel_reads_text_on_webgpu() {
         let back = format!("trap 1 on the {runner}: assertion failed at src/main.moddil:70:");
         let tile = "in the kernel instance of the tile at (0, 8)";
         let line = dom.lines().find(|l| l.contains(&back));
-        dom.contains(&past) && line.is_some_and(|l| l.contains(tile))
+        let failed = format!(
+            "trap 2 on the {runner}: unexpected error at src/main.moddil:80:16, \
+             in the kernel instance of the tile at (8, 0)"
+        );
+        dom.contains(&past) && line.is_some_and(|l| l.contains(tile)) && dom.contains(&failed)
     };
     assert!(trapped("CPU"), "{dom}");
     assert!(dom.contains("[info] done"), "{dom}");
@@ -542,6 +548,57 @@ fn a_kernel_calls_the_closures_it_keeps_in_values_on_webgpu() {
         dom.contains("data-gpu=\"used\""),
         "the GPU did not run: {dom}"
     );
+}
+
+/// On WebGPU (SwiftShader's, in a headless Chrome), each kind of check a kernel makes traps as
+/// it does on the CPU (`gpu.trap.1`): `tests/gpu-traps`' kernels each fail one in the instance
+/// of the tile at (8, 8), in an isolated scope, on the GPU and then on the simulator, and the
+/// two say the same: the trap's kind, its line and column, and its tile. An error a function
+/// fails with, which the kernel's `?!` said would not happen, is an unexpected error on both,
+/// where the `?!` is, whether the function is the program's, one that passes on another's
+/// failure, or the prelude's; and a failure that is caught gives the simulator's image.
+#[test]
+fn every_kind_of_trap_in_a_kernel_is_the_simulator_s_on_webgpu() {
+    let Some(chrome) = chrome() else {
+        eprintln!("skipped: no Chrome to run the page in");
+        return;
+    };
+    let dom = on_webgpu(chrome, "gpu-traps", "traps");
+    // What the program logged of kernel `name` on `runner`.
+    let said = |name: &str, runner: &str| {
+        let start = format!("{name} on the {runner}: ");
+        let line = dom.lines().find_map(|l| l.split_once(&start));
+        let (_, said) = line.unwrap_or_else(|| panic!("no `{start}`: {dom}"));
+        said.split('<').next().expect("its text").trim().to_string()
+    };
+    let on_gpu = dom.contains("data-gpu=\"used\"");
+    let traps = [
+        ("overflow", "overflow", "29:13"),
+        ("division", "division by zero", "36:13"),
+        ("index", "index out of bounds", "45:13"),
+        ("assert", "assertion failed", "52:5"),
+        ("requires", "precondition broken", "66:17"),
+        ("ensures", "postcondition broken", "71:13"),
+        ("invariant", "invariant broken", "93:13"),
+        ("unexpected", "unexpected error", "119:17"),
+        ("passed on", "unexpected error", "127:17"),
+        ("prelude", "unexpected error", "135:16"),
+        ("none", "unexpected error", "143:14"),
+        ("unreachable", "unreachable", "151:9"),
+    ];
+    for (name, kind, at) in traps {
+        let want =
+            format!("{kind} at src/main.moddil:{at}, in the kernel instance of the tile at (8, 8)");
+        assert_eq!(said(name, "CPU"), want, "{name}, on the simulator");
+        assert_eq!(said(name, "GPU"), want, "{name}, on the GPU");
+    }
+    assert!(dom.contains("caught failures agree: 33456 33456"), "{dom}");
+    assert!(dom.contains("[info] done"), "{dom}");
+    if dom.contains("data-gpu=\"none\"") && cfg!(target_os = "macos") {
+        eprintln!("no WebGPU adapter: the CPU simulator drew");
+        return;
+    }
+    assert!(on_gpu, "the GPU did not run: {dom}");
 }
 
 /// Builds `tests/opfs`, whose `main` works with files in `out`, into a directory of its own:

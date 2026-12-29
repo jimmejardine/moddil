@@ -90,7 +90,7 @@ fn buffer(
 }
 
 /// The variable `name` each thread has for itself.
-fn private(module: &mut Module, name: &str, ty: Handle<Type>) -> Handle<GlobalVariable> {
+pub(crate) fn private(module: &mut Module, name: &str, ty: Handle<Type>) -> Handle<GlobalVariable> {
     global(module, name, AddressSpace::Private, None, ty)
 }
 

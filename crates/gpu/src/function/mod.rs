@@ -22,7 +22,7 @@ mod text;
 mod tile;
 mod trap;
 
-use moddil_mir::{Body, Statement, Terminator};
+use moddil_mir::{Body, Statement, Terminator, TrapClass};
 use moddil_sema::Ty;
 use naga::{
     Block, Expression, Function, Handle, Literal, LocalVariable, Scalar, Statement as S,
@@ -41,15 +41,23 @@ pub(crate) fn tracked(body: &Body) -> bool {
     body.track_caller || !body.src.is_file()
 }
 
+/// Whether `body` checks a `requires`: one that is broken is reported where the function was
+/// called (`contract.requires.1`).
+pub(crate) fn requires(body: &Body) -> bool {
+    let precondition = |s: &Statement| matches!(s, Statement::Assert { trap, .. } if *trap == TrapClass::Precondition);
+    (body.blocks.iter()).any(|b| b.statements.iter().any(precondition))
+}
+
 /// `body`, an instance's in its own types, with what its slice arguments are slices of,
-/// `arg_caps` (by argument), as a naga function; what it calls is lowered too. Its checks are
-/// reported at `tracked`, if it is tracked code called from there. Also whether any is: its
-/// own, or one of what it calls.
+/// `arg_caps` (by argument), as a naga function; what it calls is lowered too. It was called
+/// from `caller` (`None` for the kernel, and where that does not matter): its checks are
+/// reported there if it is tracked code, and a `requires` of its own that is broken whatever
+/// it is. Also whether any check is: its own, or one of what it calls.
 pub(crate) fn lower(
     l: &mut Lowering<'_>,
     body: &Body,
     arg_caps: &[Option<Cap>],
-    tracked: Tracked,
+    caller: Tracked,
 ) -> Result<(Function, bool), String> {
     // Until its statements: an error is the kernel's, not a statement's.
     l.at = None;
@@ -59,7 +67,8 @@ pub(crate) fn lower(
         w: Writer::new(sanitize(&body.name)),
         vars: Vec::new(),
         caps: Vec::new(),
-        tracked,
+        tracked: caller.filter(|_| tracked(body)),
+        caller,
         sited: false,
         temps: 0,
     };
@@ -89,6 +98,8 @@ struct FnLowering<'l, 'a, 'b> {
     caps: Vec<Option<Cap>>,
     /// Where the body's checks are reported, if it is tracked code called from there.
     tracked: Tracked,
+    /// Where the body was called from, if a check is reported there: a broken `requires` is.
+    caller: Tracked,
     /// Whether a check is reported there: the body's own, or one of what it calls.
     sited: bool,
     /// How many variables it has for elements read from the CPU's memory.
@@ -174,10 +185,11 @@ impl FnLowering<'_, '_, '_> {
     }
 
     /// Each block's statements, and where it goes after them. A block control never reaches
-    /// (one a call unwinds to: a kernel's calls do not) has none, and makes no check.
+    /// (one a call unwinds to: a kernel's calls do not; the error edge of a call of what the
+    /// GPU has itself, which does not fail there) has none, and makes no check.
     fn blocks(&mut self) -> Result<(Vec<Vec<S>>, Vec<Exit>), String> {
         let body = self.body;
-        let reached = reached(body);
+        let reached = self.reached();
         let mut stmts = Vec::new();
         let mut exits = Vec::new();
         for (block, reached) in body.blocks.iter().zip(reached) {
@@ -195,6 +207,40 @@ impl FnLowering<'_, '_, '_> {
             stmts.push(self.w.take());
         }
         Ok((stmts, exits))
+    }
+
+    /// Which of the body's blocks control reaches from its first, by the edges a kernel takes
+    /// ([`Self::exit`]).
+    fn reached(&self) -> Vec<bool> {
+        let body = self.body;
+        let mut reached = vec![false; body.blocks.len()];
+        let mut work = vec![0];
+        while let Some(b) = work.pop() {
+            if b >= reached.len() || std::mem::replace(&mut reached[b], true) {
+                continue;
+            }
+            match &body.blocks[b].terminator {
+                Terminator::Goto(t) | Terminator::Drop { target: t, .. } => work.push(t.index()),
+                Terminator::Call {
+                    callee,
+                    target,
+                    on_error,
+                    ..
+                } => {
+                    work.push(target.index());
+                    if let Some((_, to)) = on_error
+                        && self.can_fail(callee)
+                    {
+                        work.push(to.index());
+                    }
+                }
+                Terminator::SwitchBool { then, else_, .. } => {
+                    work.extend([then.index(), else_.index()]);
+                }
+                _ => {}
+            }
+        }
+        reached
     }
 
     /// The blocks `stmts` (with their exits) in order of control: structured, or, for a shape
@@ -321,45 +367,30 @@ impl FnLowering<'_, '_, '_> {
             }
             Terminator::Return => Exit::Return(self.var_value(0)),
             Terminator::Trap(class, _) => self.abort(*class),
-            Terminator::Unreachable
-            | Terminator::Resume
-            | Terminator::Escape { .. }
-            | Terminator::Fail(_) => self.abort(moddil_mir::TrapClass::Unreachable),
+            Terminator::Fail(error) => self.fail(error)?,
+            Terminator::Unreachable | Terminator::Resume | Terminator::Escape { .. } => {
+                self.abort(TrapClass::Unreachable)
+            }
             Terminator::Select { .. } => return Err("a `select` in a kernel".to_string()),
             Terminator::Call {
                 callee,
                 args,
                 dest,
                 target,
+                on_error,
                 ..
             } => {
                 self.call(callee, args, dest)?;
-                Exit::Goto(target.index())
+                match on_error {
+                    Some((error, to)) if self.can_fail(callee) => {
+                        let failed = self.failed_into(error)?;
+                        Exit::Branch(failed, to.index(), target.index())
+                    }
+                    _ => Exit::Goto(target.index()),
+                }
             }
         })
     }
-}
-
-/// Which of `body`'s blocks control reaches from its first, by the edges a kernel takes
-/// ([`FnLowering::exit`]).
-fn reached(body: &Body) -> Vec<bool> {
-    let mut reached = vec![false; body.blocks.len()];
-    let mut work = vec![0];
-    while let Some(b) = work.pop() {
-        if b >= reached.len() || std::mem::replace(&mut reached[b], true) {
-            continue;
-        }
-        match &body.blocks[b].terminator {
-            Terminator::Goto(t)
-            | Terminator::Drop { target: t, .. }
-            | Terminator::Call { target: t, .. } => work.push(t.index()),
-            Terminator::SwitchBool { then, else_, .. } => {
-                work.extend([then.index(), else_.index()]);
-            }
-            _ => {}
-        }
-    }
-    reached
 }
 
 /// `name` as a WGSL identifier.

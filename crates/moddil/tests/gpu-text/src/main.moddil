@@ -72,6 +72,16 @@ fn backwards(p: &Cut, out: &mut Tile) {
     out.each(|_, _| Rgba8::grey(n.to::<f32>() ?! "small" / 4.0));
 }
 
+/// The text up to a byte offset; in the tile at (8, 0), the offset is one past its end, where
+/// no part of it ends: `slice_bytes` fails, which the kernel said it would not.
+#[kernel]
+fn cut_short(p: &Cut, out: &mut Tile) {
+    let end = if out.x == 8 && out.y == 0 { p.text.len() + 1 } else { p.text.len() };
+    let part = p.text.slice_bytes(0..end) ?! "an offset in the text";
+    let n = part.len();
+    out.each(|_, _| Rgba8::grey(n.to::<f32>() ?! "small" / 4.0));
+}
+
 view Pair {
     a: &str,
     b: &str,
@@ -121,7 +131,7 @@ fn same(a: &Image, b: &Image) -> bool {
     x.0 == y.0 && x.1 == y.1 && x.2 == y.2 && a.pixel(1, 0) == b.pixel(1, 0) && a.pixel(9, 5) == b.pixel(9, 5)
 }
 
-/// What becomes of a launch of one of the two kernels that trap, with `p`, on the `Gpu`
+/// What becomes of a launch of one of the three kernels that trap, with `p`, on the `Gpu`
 /// installed.
 fn tried(which: int, p: &Cut) -> String with Gpu, spawn, suspend {
     let mut image = Image::new(24, 16);
@@ -129,8 +139,10 @@ fn tried(which: int, p: &Cut) -> String with Gpu, spawn, suspend {
         scope(|s| {
             if which == 0 {
                 s.launch(past, p, &mut image);
-            } else {
+            } else if which == 1 {
                 s.launch(backwards, p, &mut image);
+            } else {
+                s.launch(cut_short, p, &mut image);
             }
         }, isolate: true)?;
         fmt"drawn"
@@ -186,11 +198,11 @@ fn main(gpu: GpuRoot) {
     let word = if on_gpu.0 == on_cpu.0 && on_gpu.1 == on_cpu.1 && on_gpu.2 == on_cpu.2 { "agree" } else { "differ" };
     log.info(fmt"comparisons {word}: {on_gpu.0} {on_gpu.1} {on_gpu.2}");
     // A check of text that fails traps its instance, where the kernel made it, naming the
-    // tile, on the GPU as on the CPU: a byte past the end, and a part whose ends are out of
-    // order.
+    // tile, on the GPU as on the CPU: a byte past the end, a part whose ends are out of
+    // order, and a part by its offsets that `?!` said was one.
     let p = Cut { text: "éa" };
     let mut which = 0;
-    while which < 2 {
+    while which < 3 {
         let on_gpu = with Gpu = &gpu { tried(which, &p) };
         let on_cpu = with Gpu = gpu::simulator() { tried(which, &p) };
         log.info(fmt"trap {which} on the GPU: {on_gpu}");

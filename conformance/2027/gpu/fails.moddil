@@ -1,0 +1,132 @@
+// covers: gpu.trap.1, gpu.kernel.1
+//
+// A kernel does not fail, and the functions it calls may: an error goes where the call sends
+// it, as anywhere. A test has no GPU (`gpu.test.1`), so each kernel runs on the CPU, which is
+// what a GPU is held to.
+
+use core::gpu::{Gpu, Image, Rgba8, Simulator};
+
+type Tile = core::gpu::Tile<Rgba8, 8, 8>;
+
+struct At {
+    x: int,
+    y: int,
+}
+
+// 0 in the tile at (`p.x`, `p.y`), and 1 in the others.
+fn one(p: &At, out: &Tile) -> int {
+    if out.x == p.x && out.y == p.y { 0 } else { 1 }
+}
+
+fn grey(out: &mut Tile, n: int) {
+    out.each(|_, _| Rgba8::grey((n % 256).to::<f32>() ?! "a byte" / 255.0));
+}
+
+// An odd number, where an even one was wanted.
+struct Odd {
+    n: int,
+}
+
+fn halved(n: int) -> int with fail(Odd) {
+    if n % 2 != 0 {
+        fail(Odd { n });
+    }
+    n / 2
+}
+
+// The same twice: a failure of the first is passed on.
+fn quartered(n: int) -> int with fail(Odd) {
+    let h = halved(n)?;
+    halved(h)?
+}
+
+#[kernel]
+fn halves(p: &At, out: &mut Tile) {
+    let k = 3 - one(p, out);
+    let v = 1 + halved(k) ?! "an even number";
+    grey(out, v);
+}
+
+#[kernel]
+fn quarters(p: &At, out: &mut Tile) {
+    let k = 6 - one(p, out) * 2;
+    let v = 1 + quartered(k) ?! "a multiple of four";
+    grey(out, v);
+}
+
+// No check fails: each failure is caught, and its error says what the pixel is.
+#[kernel]
+fn catches(p: &At, out: &mut Tile) {
+    let (x, y) = (out.x, out.y);
+    out.each(|px, py| {
+        let n = x + px + (y + py) * 3 + p.x;
+        let v = try { quartered(n)? } catch {
+            Odd(e) => e.n * 5 + 1,
+        };
+        Rgba8::grey((v % 256).to::<f32>() ?! "a byte" / 255.0)
+    });
+}
+
+fn half(n: int) -> int
+    requires n % 2 == 0
+{
+    n / 2
+}
+
+#[kernel]
+fn requires_even(p: &At, out: &mut Tile) {
+    let k = 3 - one(p, out);
+    let v = 1 + half(k);
+    grey(out, v);
+}
+
+// What becomes of a launch of kernel `which`.
+fn tried(which: int) -> String {
+    let mut image = Image::new(24, 16);
+    let p = At { x: 16, y: 8 };
+    let r = with Gpu = (Simulator {}) {
+        try {
+            scope(|s| {
+                match which {
+                    0 => s.launch(halves, &p, &mut image),
+                    1 => s.launch(quarters, &p, &mut image),
+                    _ => s.launch(requires_even, &p, &mut image),
+                }
+            }, isolate: true)?
+        }
+    };
+    match r {
+        Ok(_)  => fmt"drawn",
+        Err(t) => fmt"{t}",
+    }
+}
+
+test "an error `?!` said would not happen is an unexpected error, at the `?!`, naming its tile" {
+    tried(0)  // => "unexpected error at conformance/2027/gpu/fails.moddil:46:17, in the kernel instance of the tile at (16, 8)"
+}
+
+test "so is one a function passed on from what it called" {
+    tried(1)  // => "unexpected error at conformance/2027/gpu/fails.moddil:53:17, in the kernel instance of the tile at (16, 8)"
+}
+
+test "a failure a kernel catches is no trap, and the error is the one raised" {
+    let mut image = Image::new(24, 16);
+    let p = At { x: 0, y: 0 };
+    with Gpu = (Simulator {}) {
+        scope(|s| {
+            s.launch(catches, &p, &mut image);
+        });
+    }
+    let (r, _, _) = image.summary();
+    r  // => 33456
+    ;
+    // Pixel (5, 3) is 14: half of it is odd, 7, which the error holds: a grey of 36.
+    image.pixel(5, 3)  // => Rgba8 { packed: 4280558628 }
+    ;
+    // Pixel (4, 0) is 4, a multiple of four: a grey of 1.
+    image.pixel(4, 0)  // => Rgba8 { packed: 4278255873 }
+}
+
+test "a broken `requires` of a function a kernel calls is reported at the kernel's call" {
+    tried(2)  // => "precondition broken at conformance/2027/gpu/fails.moddil:79:17, in the kernel instance of the tile at (16, 8)"
+}

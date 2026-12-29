@@ -66,6 +66,16 @@ impl FnLowering<'_, '_, '_> {
                 Some(self.wide_of_i32(n)?)
             }
             Rvalue::Holds(_) => return Err("a linear value in a kernel".to_string()),
+            // An error of several types is a value of a type known only when the kernel runs,
+            // as a `dyn`'s is (`gpu.kernel.2`): one type's error is caught as it is.
+            Rvalue::ErrorIs(..) => {
+                return Err(
+                    "a `catch` of an error of several types in a kernel: which type it is \
+                     is known only when the kernel runs; a function that fails with one type \
+                     is caught as any is"
+                        .to_string(),
+                );
+            }
             Rvalue::InBounds(i, place) => Some(self.in_bounds(i, place)?),
             Rvalue::SpanOk(a, b, place) => Some(self.span_ok(a, b, place)?),
             Rvalue::Ref(_, place) => self.place_value(place)?,

@@ -3,7 +3,8 @@
 //! number functions).
 
 use moddil_mir::{
-    BufOp, Builtin, Call, ConvertOp, FloatOp, Instance, Intrinsic, Operand, Place, SliceOp, TileOp,
+    BufOp, Builtin, Call, CatchOp, ConvertOp, FloatOp, Instance, Intrinsic, Operand, Place,
+    RuntimeOp, SliceOp, TileOp,
 };
 use moddil_sema::{Callee, Ty};
 use naga::{Expression, Function, Handle, MathFunction, Statement as S};
@@ -39,6 +40,11 @@ impl FnLowering<'_, '_, '_> {
                     }
                     Intrinsic::Buf(BufOp::AsSlice) => Some(*vals.first().ok_or("a `Buf`")?),
                     Intrinsic::Str(op) => self.text(op, args, &vals, &to)?,
+                    // Where a `catch` arm begins and ends: it takes the errors suppressed with
+                    // the one it catches (`err.suppressed.1`), and a kernel keeps none.
+                    Intrinsic::Runtime(RuntimeOp::Catch(CatchOp::Begin | CatchOp::End)) => {
+                        return Ok(());
+                    }
                     Intrinsic::Float(_, op) => math_function(op).map(|fun| {
                         self.w.emit(Expression::Math {
                             fun,
@@ -121,6 +127,19 @@ impl FnLowering<'_, '_, '_> {
             self.w.store(p, v);
         }
         Ok(())
+    }
+
+    /// Whether a call of `callee` can fail in a kernel: one of a function of the program, lowered
+    /// from its body, whose `fail` is lowered with it ([`Self::fail`]). What the GPU has itself
+    /// (a conversion, the tile's `set`) fails nowhere there, so its error edge is not taken.
+    pub(super) fn can_fail(&self, callee: &Callee) -> bool {
+        match &*self.l.mono.call(callee, &[]) {
+            Call::Direct(_, does) => {
+                matches!(does, None | Some(Builtin::Atomic(_) | Builtin::Kept))
+            }
+            Call::Closure(_) => true,
+            _ => false,
+        }
     }
 
     /// The number `args[0]` (its value `vals[0]`) converted to the call's last type argument.
