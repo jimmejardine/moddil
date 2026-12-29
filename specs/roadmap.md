@@ -98,16 +98,11 @@ Each a commit, with `ci.py bench` and `ci.py scaling` no worse on the machine at
 running task's number stays a call, `moddil_rt_task_id`: read from the task's stack it would
 be a mask and a load, but C calls Moddil on stacks of its own, and 55-70 ns an `Rc`'s share
 and drop is what it is to cost.)
-1. **A connection follows its task.** A connection stays with the reactor it was made on: a
-   task moved by stealing does not register it again, and the bytes for a task whose
-   reactor's worker is busy wait for that worker's next look (61 tasks, or a slice) though
-   another worker is asleep. The worker that resumes the task is to take the connection
-   (`mio` registers it again; an `io_uring` cancels what it asked and asks on its own ring,
-   keeping a result that raced).
 2. **Reactors for the other executors.** The workers of `pinned` and `affine` executors have
    none, and a connection made before the default executor's workers start (in `main`, before
-   its first spawn) stays with the run's: each such worker is to have one (a `pinned` one
-   that busy-polls looks without sleeping), and the connection to move as in 1.
+   its first spawn) stays with the run's while that task reads it: each such worker is to
+   have one (a `pinned` one that busy-polls looks without sleeping), which a connection
+   follows its task to as it does to a default worker's (`Net::settle`).
 3. **A wake that waits.** A task that wakes another and runs on wakes a sleeping worker for
    it each time (one that suspends or ends hands it to its own worker, with no wake): a
    switch between two tasks through rendezvous channels costs about 2 µs under `parallel`

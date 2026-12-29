@@ -25,6 +25,10 @@ use io_uring::{IoUring, Probe, opcode, squeue, types};
 
 use super::{Lent, lock};
 
+/// The `user_data` of a cancellation's own completion, which says nothing: what it cancelled
+/// has a completion of its own.
+const CANCEL: u64 = u64::MAX - 1;
+
 /// The `user_data` of the wake's own receive.
 const WAKE: u64 = u64::MAX;
 
@@ -187,6 +191,7 @@ impl Ring {
                 // Before what the wake was for is looked at: a wake from now on writes again.
                 self.woken.store(false, Ordering::Release);
                 self.listen();
+            } else if data == CANCEL {
             } else {
                 got.push((data, res));
             }
@@ -210,6 +215,14 @@ impl Ring {
             .user_data(data);
         to.lent = true;
         // SAFETY: bytes that are lent are neither touched nor freed (`Lent`).
+        unsafe { self.push(&e) };
+    }
+
+    /// Asks for the operation whose completion has `data` to be ended: its completion then
+    /// comes with what it did before that, or as one that did nothing ([`again`]).
+    pub(super) fn cancel(&self, data: u64) {
+        let e = opcode::AsyncCancel::new(data).build().user_data(CANCEL);
+        // SAFETY: the entry points to nothing.
         unsafe { self.push(&e) };
     }
 

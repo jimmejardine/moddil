@@ -10,6 +10,10 @@
 //! lock of its own, so tasks on different threads read and write different connections without
 //! waiting for each other.
 //!
+//! A connection is **moved** to the reactor of the worker whose task reads it
+//! ([`Net::settle`]): a runtime that moves a task between its workers has the connection
+//! follow, so that what comes for the task wakes the worker that last ran it.
+//!
 //! A reactor waits in one of two ways:
 //!
 //! - **For readiness** (`mio`: epoll, kqueue, IOCP): the OS says which sockets can be read or
@@ -77,6 +81,10 @@ mod ring {
         }
 
         pub(super) fn receive(&self, _: i32, _: &mut Lent, _: u64) {
+            match *self {}
+        }
+
+        pub(super) fn cancel(&self, _: u64) {
             match *self {}
         }
 
@@ -643,6 +651,76 @@ impl Net {
         Ok(id)
     }
 
+    /// Moves connection `conn` to worker reactor `k`, unless it is there: from now on its bytes
+    /// come in that reactor's turns, and what it writes waits for room there. Called by the
+    /// thread whose reactor `k` is, for a connection its task reads.
+    ///
+    /// Where reactors wait for completions, a receive the kernel was handed for the
+    /// connection is cancelled, and it is asked for again of `k`'s ring when that one's
+    /// completion has come in a turn of the reactor it was on: with the bytes, if they came
+    /// first. A send under way ends where it is, and what follows goes to `k`'s. The result is
+    /// then the reactor left, a turn of which brings the move about at once
+    /// ([`Net::try_turn`]); left alone, its next turn does.
+    pub fn settle(&self, conn: usize, k: usize) -> Option<usize> {
+        let c = self.slot(conn)?;
+        self.settled(conn, &mut lock(&c), k)
+    }
+
+    fn settled(&self, conn: usize, c: &mut Conn, k: usize) -> Option<usize> {
+        if c.reactor == k || k == 0 || k >= self.reactors() || c.gone || c.closing {
+            return None;
+        }
+        let was = c.reactor;
+        let (from, to) = (self.reactor(was), self.reactor(k));
+        let mut under_way = None;
+        match (&from.back, &to.back) {
+            (Back::Ready { registry: old, .. }, Back::Ready { registry: new, .. }) => {
+                let interest = if c.for_room {
+                    Interest::READABLE | Interest::WRITABLE
+                } else {
+                    Interest::READABLE
+                };
+                let _ = old.deregister(&mut c.stream);
+                if new.register(&mut c.stream, Token(conn), interest).is_err() {
+                    // It stays where it was.
+                    let _ = old.register(&mut c.stream, Token(conn), interest);
+                    from.again(conn);
+                    return None;
+                }
+            }
+            (Back::Ready { registry: old, .. }, Back::Ring(_)) => {
+                let _ = old.deregister(&mut c.stream);
+                c.for_room = false;
+            }
+            (Back::Ring(ring), Back::Ring(_)) => {
+                if c.receiving {
+                    ring.cancel(data(conn, RECV));
+                    ring.submit();
+                    under_way = Some(was);
+                }
+            }
+            // The workers' reactors wait alike, and the run's for readiness.
+            (Back::Ring(_), Back::Ready { .. }) => return None,
+        }
+        from.conns.fetch_sub(1, Ordering::AcqRel);
+        to.conns.fetch_add(1, Ordering::AcqRel);
+        c.reactor = k;
+        match to.ring() {
+            Some(ring) => {
+                c.receive(ring, conn);
+                c.send(ring, conn);
+            }
+            // What its socket had before it was registered is seen only so.
+            None => to.again(conn),
+        }
+        under_way
+    }
+
+    /// Which reactor connection `conn` is with.
+    pub fn reactor_of(&self, conn: usize) -> Option<usize> {
+        self.slot(conn).map(|c| lock(&c).reactor)
+    }
+
     /// From now on, `id`'s events are wanted: a listener's connections, or a connection's bytes.
     pub fn watch(&self, id: usize) {
         let table = self.table.read().unwrap_or_else(PoisonError::into_inner);
@@ -710,8 +788,22 @@ impl Net {
 
     /// Copies up to `out.len()` of the bytes connection `conn` has received into `out`; how many.
     pub fn take(&self, conn: usize, out: &mut [u8]) -> usize {
-        let Some(c) = self.slot(conn) else { return 0 };
+        self.take_on(conn, out, None).0
+    }
+
+    /// As [`Net::take`], by a task of the worker whose reactor is `here`, where the connection
+    /// is first [moved](Net::settle): with how many bytes, what that gave.
+    pub fn take_on(
+        &self,
+        conn: usize,
+        out: &mut [u8],
+        here: Option<usize>,
+    ) -> (usize, Option<usize>) {
+        let Some(c) = self.slot(conn) else {
+            return (0, None);
+        };
         let mut c = lock(&c);
+        let left = here.and_then(|k| self.settled(conn, &mut c, k));
         let n = out.len().min(c.buf.len());
         let (a, b) = c.buf.as_slices();
         let k = n.min(a.len());
@@ -730,7 +822,7 @@ impl Net {
                 }
             }
         }
-        n
+        (n, left)
     }
 
     /// Sends `bytes` on connection `conn`, all of them, without waiting: what its socket cannot
@@ -1026,7 +1118,10 @@ impl Net {
                     Slot::Conn(conn) => {
                         let mut c = lock(&conn);
                         let events = out.len();
-                        let closed = match (r.ring(), look) {
+                        // The reactor it is with now: what this one says of a connection
+                        // that has moved on is done there ([`Net::settle`]).
+                        let its = self.reactor(c.reactor);
+                        let closed = match (its.ring(), look) {
                             (Some(ring), Look::Done(kind, res)) => {
                                 self.done(ring, id, &mut c, kind, res, &mut out)
                             }
@@ -1036,9 +1131,12 @@ impl Net {
                                 false
                             }
                             (None, Look::Ready(readable, writable)) => {
-                                self.serve(r, id, &mut c, readable, writable, &mut out)
+                                self.serve(its, id, &mut c, readable, writable, &mut out)
                             }
-                            (None, _) => self.serve(r, id, &mut c, true, true, &mut out),
+                            (None, Look::Again) => {
+                                self.serve(its, id, &mut c, true, true, &mut out)
+                            }
+                            (None, Look::Done(..)) => false,
                         };
                         if closed {
                             drop(c);
@@ -1393,6 +1491,76 @@ pub(crate) mod tests {
             net.turn(1, Some(Duration::from_millis(1)), |e| assert!(e.is_empty()));
         }
     }
+    /// A connection moved to another worker's reactor brings its bytes there from then on,
+    /// and none are lost or come twice: with nothing under way, with a receive under way,
+    /// and with bytes that came before the move.
+    #[test]
+    fn a_connection_moved_brings_its_bytes_to_its_new_reactor() {
+        each(3).iter().for_each(moved);
+    }
+
+    fn moved(net: &Net) {
+        let peer = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = peer.local_addr().unwrap().port();
+        let conn = net.connect("127.0.0.1", port, Some(1)).unwrap();
+        let (mut peer, _) = peer.accept().unwrap();
+        let data = |n| move |e: &[Event]| e.contains(&Event::Data(conn, n));
+        let mut out = [0u8; 16];
+        // Not watched yet: nothing is under way.
+        assert_eq!(net.settle(conn, 2), None);
+        assert_eq!(net.reactor_of(conn), Some(2));
+        assert!(!net.busy(1) && net.busy(2));
+        assert_eq!(net.settle(conn, 2), None);
+        net.watch(conn);
+        peer.write_all(b"one").unwrap();
+        assert!(data(3)(&events(net, 2, data(3))));
+        assert_eq!(net.take(conn, &mut out), 3);
+        // Watched, with a receive under way where the kernel has them: the reactor it leaves
+        // has a turn, and no events of it.
+        if let Some(left) = net.settle(conn, 3) {
+            assert_eq!(left, 2);
+            assert!(net.completes());
+        }
+        net.submit();
+        assert!(
+            net.turn(2, Some(Duration::from_millis(50)), |e| e)
+                .is_empty()
+        );
+        peer.write_all(b"two!").unwrap();
+        assert!(data(4)(&events(net, 3, data(4))));
+        assert!(net.turn(2, Some(Duration::ZERO), |e| e).is_empty());
+        assert_eq!(net.take(conn, &mut out), 4);
+        assert_eq!(&out[..4], b"two!");
+        // Bytes that came before the move are brought by one reactor or the other, once.
+        peer.write_all(b"three").unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        net.settle(conn, 1);
+        net.submit();
+        let mut got = net.turn(3, Some(Duration::from_millis(50)), |e| e);
+        if got.is_empty() {
+            got = events(net, 1, data(5));
+        }
+        assert_eq!(got, [Event::Data(conn, 5)]);
+        assert_eq!(net.take(conn, &mut out), 5);
+        assert_eq!(&out[..5], b"three");
+        // What it writes goes from where it is, and what follows comes to it.
+        net.write(conn, b"back").unwrap();
+        net.submit();
+        let mut back = [0u8; 4];
+        peer.set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        peer.read_exact(&mut back).unwrap();
+        assert_eq!(&back, b"back");
+        net.turn(3, Some(Duration::from_millis(20)), |e| {
+            assert!(e.is_empty());
+        });
+        peer.write_all(b"four").unwrap();
+        assert!(data(4)(&events(net, 1, data(4))));
+        drop(peer);
+        let ended = |e: &[Event]| e.contains(&Event::Ended(conn));
+        assert!(ended(&events(net, 1, ended)));
+    }
+
     /// A write handed to the kernel as the reactor's own thread begins a wait is sent: neither
     /// thread takes the other to have handed it over.
     #[test]

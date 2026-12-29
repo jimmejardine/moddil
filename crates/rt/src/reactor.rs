@@ -17,6 +17,10 @@
 //!   reactors wait for completions (`io_uring`), what a worker's tasks write is handed to the
 //!   kernel when the worker looks at its reactor, all of it in one call; a thread that has no
 //!   reactor hands over what it wrote at once.
+//! - **A connection follows its task**: a task that asks for a connection's bytes, or takes
+//!   them, on a worker whose reactor the connection is not with (it was accepted for another,
+//!   or the task was stolen) has it moved to that worker's ([`crate::os::Net::follow`]), so
+//!   what comes next wakes the worker that last ran the task.
 //! - **The run's reactor watches the workers'**, every [`STALE`] while they have connections:
 //!   one with no thread waiting in it and no turn for that long (its worker is in a call that
 //!   does not return, or runs tasks of another executor's) has a turn taken by the run's
@@ -73,7 +77,7 @@ fn serve(
 
 /// Puts `events` into the channels the program waits on, fires the timers due, and gives the
 /// turns that frees to the ready tasks.
-fn deliver(c: &Arc<Ctx>, events: Vec<Event>) {
+pub(crate) fn deliver(c: &Arc<Ctx>, events: Vec<Event>) {
     let mut s = c.lock();
     let st = &mut *s;
     st.sched.bring(events);

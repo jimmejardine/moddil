@@ -95,8 +95,34 @@ mod native {
             self.0.connect(host, port, prefer).map_or(-1, |h| h as i64)
         }
 
-        pub(crate) fn take(&self, conn: usize, out: &mut [u8]) -> usize {
-            let n = self.0.take(conn, out);
+        /// Has connection `conn` follow the task that reads it to this worker's reactor, if
+        /// the worker has one and it is with another (`moddil_os`'s `Net::settle`): the task
+        /// was moved between workers since it last read. A receive the kernel still has for
+        /// it is ended by a turn of the reactor it leaves, whose events `deliver` is given.
+        pub(crate) fn follow(&self, conn: usize, deliver: impl FnOnce(Vec<Event>)) {
+            let Some(k) = crate::executors::reactor_here() else {
+                return;
+            };
+            self.left(self.0.settle(conn, k), deliver);
+        }
+
+        /// A turn of the reactor a connection has left with a receive under way, if it has:
+        /// taken by its own worker if that waits in it, which the completion wakes.
+        fn left(&self, left: Option<usize>, deliver: impl FnOnce(Vec<Event>)) {
+            if let Some(left) = left {
+                self.0.try_turn(left, |e| deliver(events(e)));
+            }
+        }
+
+        /// Takes connection `conn`'s bytes, which first [follows](Net::follow) the task.
+        pub(crate) fn take(
+            &self,
+            conn: usize,
+            out: &mut [u8],
+            deliver: impl FnOnce(Vec<Event>),
+        ) -> usize {
+            let (n, left) = self.0.take_on(conn, out, crate::executors::reactor_here());
+            self.left(left, deliver);
             self.did();
             n
         }

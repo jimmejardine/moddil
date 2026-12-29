@@ -1663,7 +1663,30 @@ pub extern "C" fn os_channel(kind: u64, id: u64) -> u64 {
         4 => OsSource::Launch,
         _ => OsSource::Signals,
     };
+    // A connection is served from the reactor of the worker whose task asks for its bytes.
+    #[cfg(not(target_arch = "wasm32"))]
+    if matches!(kind, OsSource::Arrivals) {
+        follow(id as usize);
+    }
     with(|s| s.sched.os_channel(kind, id as usize) as u64)
+}
+
+/// Has connection `conn` follow the running task to its worker's reactor
+/// ([`crate::os::Net::follow`]), without the run's lock.
+#[cfg(not(target_arch = "wasm32"))]
+fn follow(conn: usize) {
+    let c = ctx();
+    if let Some(n) = c.net.get() {
+        n.follow(conn, |events| brought(&c, events));
+    }
+}
+
+/// What a turn of a reactor taken by a task's thread brought.
+#[cfg(not(target_arch = "wasm32"))]
+fn brought(c: &Arc<Ctx>, events: Vec<crate::os::Event>) {
+    if !events.is_empty() {
+        crate::reactor::deliver(c, events);
+    }
 }
 
 /// `core::os::take`: connection `conn`'s bytes into the `n` at `out`; how many.
@@ -1675,7 +1698,16 @@ pub extern "C" fn os_channel(kind: u64, id: u64) -> u64 {
 pub unsafe extern "C" fn os_take(conn: u64, out: *mut u8, n: u64) -> u64 {
     // SAFETY: the caller gives `n` bytes at `out`.
     let buf = unsafe { std::slice::from_raw_parts_mut(out, n as usize) };
-    with_net(0, |n| n.take(conn as usize, buf)) as u64
+    #[cfg(not(target_arch = "wasm32"))]
+    let n = {
+        let c = ctx();
+        c.net.get().map_or(0, |n| {
+            n.take(conn as usize, buf, |events| brought(&c, events))
+        })
+    };
+    #[cfg(target_arch = "wasm32")]
+    let n = with_net(0, |n| n.take(conn as usize, buf));
+    n as u64
 }
 
 /// `core::os::send`: the `n` bytes at `p` on connection `conn`; 1 if they went.

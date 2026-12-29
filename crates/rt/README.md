@@ -16,7 +16,10 @@ the host takes it once a run ends.
   run's lock and bring the OS's events while tasks run: the run's, on a thread of its own, with
   the listeners and the signals, which also fires the timers; and one for each worker of the
   default executor, with the connections, in which a worker with no task waits, so that bytes
-  arriving for a task asleep wake the worker that runs it, and no other thread. A worker with
+  arriving for a task asleep wake the worker that runs it, and no other thread. A connection
+  follows its task: one whose bytes a task asks for or takes on a worker whose reactor it is
+  not with (it was accepted for another, or the task was stolen) is moved to that worker's.
+  A worker with
   tasks looks at its reactor every 61 of them and once a slice, and the run's reactor takes a
   turn of one left for 10 ms. On Linux a worker's reactor is an `io_uring`, where the kernel
   has one: what the worker's tasks write, and the connections it is to receive for, go to the
