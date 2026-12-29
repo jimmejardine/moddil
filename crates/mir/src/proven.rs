@@ -1740,6 +1740,7 @@ impl<'a, 'db> Pass<'a, 'db> {
                     range,
                     ..
                 } => {
+                    self.asserted(*trap);
                     let Some((local, cond, computed)) = Self::cond(&here, cond) else {
                         self.never(b, &mut st, &here, cond, *expected, (*trap, *range));
                         if let Operand::Copy(p) | Operand::Move(p) = cond
@@ -1752,13 +1753,13 @@ impl<'a, 'db> Pass<'a, 'db> {
                         }
                         continue;
                     };
-                    self.read(&cond, *trap, *range);
+                    self.read(&st, &cond, *trap, *range);
                     if self.proven(&st, &cond, *expected) {
                         // The statement that computed the condition goes too, if only the
                         // `Assert` read it.
                         let alone = self.named[local.index()] == Named::In(b, 2);
                         proven.push((b, at, alone.then_some(computed)));
-                        self.both(&mut st, &cond, *expected);
+                        self.both(b, &mut st, &cond, *expected, (*trap, *range));
                     } else {
                         let check = (*trap, *range, &block.statements[computed]);
                         self.cannot_pass(b, &mut st, &cond, *expected, check);

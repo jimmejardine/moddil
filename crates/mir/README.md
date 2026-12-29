@@ -262,6 +262,13 @@ the body every instance of a function shares (`mir`), so it is one of the progra
 diagnostics, with the ownership checks': `moddil check`, the language server and a build
 report it. Nothing is removed from that body.
 
+- **A check in several places:** the builder copies a `defer`'s body to each way out of its
+  scope, and an `ensures` and a method's invariant checks to each `return`, so one check
+  written is several in the body, at one range. The pass keeps each copy a path comes to
+  (`Seen`), refuted or not, and `reports` gives a diagnostic only for a range and class
+  (and, for a call, a callee) whose every copy is refuted, one of them in a block every
+  target reaches, and which cleanup blocks have no copy of: they are not followed. Copies
+  that know different values give one message with each.
 - **What is reported:** an `Assert` of the classes the language makes (an index or a part, a
   divisor, an overflow, an invariant), at its own place; and a call whose arguments break a
   `requires` of the function it runs, at the call. That check is in the callee's entry, so

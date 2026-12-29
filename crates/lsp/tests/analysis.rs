@@ -101,7 +101,7 @@ fn main() {
     assert_eq!(p[0].range.end, at(text, "half(-4)", 0, 8));
     assert_eq!(
         p[0].message,
-        "this call breaks `requires n > 0` of `half` whenever it runs: `n` is -4"
+        "this call breaks `requires n > 0` of `half` whenever it runs: `half`'s `n` is -4"
     );
 }
 

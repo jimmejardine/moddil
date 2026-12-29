@@ -54,13 +54,20 @@ condition what is known where it stands shows to be false, whichever way control
 that it would trap whenever it ran. Those checks are a call that breaks a `requires` of the
 function it calls, reported at the call, as its trap would be (`withdraw(account, -5)` against
 `requires amount > 0`); an index or a part outside its array or slice (`[1, 2, 3][5]`,
-`xs[xs.len()]`, `&xs[3..1]`); `/` or `%` by zero; `+`, `-` or `*` of `int`s whose result is no
-`int`; and a struct's invariant, a comparison of its fields, where a literal makes it or a
-method leaves it (`Span { lo: 5, hi: 1 }` against `invariant lo <= hi`). What is known is what the
+`xs[xs.len()]`, `&xs[3..1]`); `/` or `%` by zero; `+`, `-`, `*` or `/` of `int`s whose result is
+no `int` (the least `int` divided by `-1`); and a struct's invariant, a comparison of its fields,
+wherever it is checked: where a literal makes the struct, where a method that may write it
+returns, and where a field of it is assigned outside its methods (`Span { lo: 5, hi: 1 }` against
+`invariant lo <= hi`). What is known is what the
 function's own code gives of its `int`s and of its slices' and arrays' lengths: what was assigned,
 the side of a branch taken, a check passed before; of a callee, the `requires` that compare its
-parameters. The message says what is known of the values (`index 5 of an array of length 3`,
-`` `amount` is -5 ``). A check that may pass is no error, whatever is likely: a value from a
+parameters, up to the first clause that may itself trap as it is evaluated (`requires n + 1 > 0`),
+and its trait's are not among them. The message says what is known of the values (`index 5 of an
+array of length 3`), those of a `requires` by the names its function gives them, as that
+function's (`` `withdraw`'s `amount` is -5 ``). A check written once may run at several places: a
+`defer`'s body on each way out of its scope, an `ensures` and a method's invariants at each
+`return`. It is an error only if it cannot pass at any of them a path comes to, and then once,
+with what is known at each. A check that may pass is no error, whatever is likely: a value from a
 parameter, from a call or of another number type, a loop's counter that is in range some of the
 times around, a length that is a const parameter, and one way of two into the check that passes
 are each left to the check when the program runs. Nothing is reported of code no path reaches:

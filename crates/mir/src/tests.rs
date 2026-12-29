@@ -1904,11 +1904,11 @@ fn i() -> Span { Span { lo: 5, hi: 1 } }
     );
     let expected = [
         "`withdraw(acct, -5)`: this call breaks `requires amount > 0` of `withdraw` whenever \
-         it runs: `amount` is -5",
+         it runs: `withdraw`'s `amount` is -5",
         "`withdraw(&mut acct, 50)`: this call breaks `requires amount <= acct.balance` of \
-         `withdraw` whenever it runs: `amount` is 50 and `acct.balance` is 10",
+         `withdraw` whenever it runs: `withdraw`'s `amount` is 50 and its `acct.balance` is 10",
         "`first(&xs[0..0])`: this call breaks `requires xs.len() > 0` of `first` whenever it \
-         runs: `xs.len()` is 0",
+         runs: `first`'s `xs.len()` is 0",
         "`a[5]`: this traps whenever it runs, index out of bounds: index 5 of an array of \
          length 3",
         "`xs[xs.len()]`: this traps whenever it runs, index out of bounds: the index is not \
@@ -1950,6 +1950,34 @@ test \"t\" { let a = [1, 2, 3]; a[5]; positive(-1); }
 ",
     );
     assert_eq!(found, Vec::<String>::new());
+}
+
+/// A check written once and in the body several times (a `defer`'s body at each way out of
+/// its scope, an `ensures` at each `return`) is reported only if every copy a path comes to
+/// is refuted, once, with what each way knows; and a callee's clause is not read after one
+/// whose own evaluation may trap, and names a pattern's values by its bindings.
+#[test]
+fn a_check_in_several_places_is_reported_if_none_can_pass() {
+    let found = certain(
+        "fn below(n: int) requires n + 1 > 0 requires n < 9223372036854775807 {}
+fn pat((x, y): (int, int)) requires x < y {}
+fn a(c: bool) -> int { let a = [1, 2, 3]; let mut i = 1; let mut s = 0;
+    { defer { s += a[i]; } if c { i = 5; return 0; } } s }
+fn b(xs: &[int], c: bool) -> int ensures xs[result] >= 0 { if c { return xs.len(); } 0 }
+fn c(xs: &[int], c: bool) -> int ensures xs[result] >= 0 { if c { return xs.len(); } -1 }
+fn d() { below(9223372036854775807); }
+fn e() { pat((3, 3)); }
+fn f(xs: &[int], n: int) -> &[int] { if n > 5 { &xs[1..n] } else { xs } }
+fn g() -> int { let a = [1, 2, 3]; f(&a[..], 9).len() }
+",
+    );
+    let expected = [
+        "`xs[result]`: this traps whenever it runs, index out of bounds, whichever way control \
+         comes to it: the index is not below the length of a slice; or index -1 of a slice",
+        "`pat((3, 3))`: this call breaks `requires x < y` of `pat` whenever it runs: `pat`'s \
+         `x` is 3 and its `y` is 3",
+    ];
+    assert_eq!(found, expected);
 }
 
 /// After a check that cannot pass nothing is reached: one report, not one for each check

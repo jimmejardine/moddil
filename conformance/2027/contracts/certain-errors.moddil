@@ -16,6 +16,15 @@ impl Span {
     fn collapse(&mut self) {  //~ E1104
         self.hi = self.lo - 1;
     }
+
+    // Its invariant is checked at each `return`, and neither way leaves it holding.
+    fn invert(&mut self, far: bool) {  //~ E1104
+        if far {
+            self.hi = self.lo - 9;
+            return;
+        }
+        self.hi = self.lo - 1;
+    }
 }
 
 fn withdraw(account: &mut Account, amount: int)
@@ -147,4 +156,20 @@ fn twice_over() -> int {
     let a = [1, 2, 3];
     let x = a[5];  //~ E1104
     x + a[6]
+}
+
+// A check written once that runs on each way out of the function: every way refutes it, each
+// with a value of its own.
+fn every_way(xs: &[int], past: bool) -> int
+    ensures xs[result] >= 0  //~ E1104
+{
+    if past {
+        return xs.len();
+    }
+    -1
+}
+
+// A field written outside the struct's methods checks its invariant there.
+fn squeeze(s: &mut Span) {
+    s.hi = s.lo - 1;  //~ E1104
 }

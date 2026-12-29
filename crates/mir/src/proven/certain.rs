@@ -29,7 +29,7 @@
 //! - cleanup code is not followed, and nothing is reported in a branch of an `if const` on the
 //!   target ([`loud`]), in a test, a closure, a const item or code a derive or a template made.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use moddil_sema::{Callee, Code, Db, Diagnostic, Item, Owner, Program, Ty};
 use moddil_syntax::TextRange;
@@ -46,12 +46,34 @@ pub(super) struct Report<'db> {
     program: Program,
     /// For each block, whether a check in it is reported ([`loud`]).
     loud: Vec<bool>,
-    /// The checks that cannot pass, as the body was last followed: each with its place and
-    /// what is known of it.
-    found: Vec<(TextRange, String)>,
+    /// Each check a path comes to, as the body was last followed: one for each copy of it
+    /// in the body ([`Seen`]).
+    seen: Vec<Seen>,
+    /// The checks that cleanup code has a copy of, which is not followed: by their places
+    /// and classes.
+    unwinding: HashSet<(TextRange, TrapClass)>,
     /// For a `bool` local a call gave that is known to be false: what is known of the
     /// condition the callee gave ([`Summary::result`]).
     told: HashMap<Local, String>,
+}
+
+/// A check of the body that a path comes to. A check written once may be in the body several
+/// times: a `defer`'s body where each way out of its scope runs it, an `ensures` and a
+/// method's invariants at each `return`. It cannot pass only if none of them can
+/// ([`reports`]).
+struct Seen {
+    /// Where it is written, and its class: a call that may break a `requires` is of the
+    /// class of a broken one.
+    range: TextRange,
+    class: TrapClass,
+    /// For a call, the function it runs (two calls may be written at one place: a `for`'s
+    /// `into_iter` and `next`); `u32::MAX` for an `Assert`.
+    callee: u32,
+    /// Whether one in its block is reported ([`loud`]).
+    loud: bool,
+    /// If the facts refute it: what the message says of it, and what is known of its
+    /// values. `None` for one that may pass.
+    refuted: Option<(String, String)>,
 }
 
 /// What the pass that reads a callee's conditions keeps ([`summary`]).
@@ -160,16 +182,87 @@ pub(crate) fn certain_checks<'db>(db: &'db dyn Db, owner: Owner<'db>) -> Vec<Dia
         db,
         program,
         loud: loud(body),
-        found: Vec::new(),
+        seen: Vec::new(),
+        unwinding: unwinding(body),
         told: HashMap::new(),
     });
     pass.run();
-    let mut found = pass.report.take().map(|r| r.found).unwrap_or_default();
-    found.sort_by_key(|(range, _)| (range.start, range.end));
-    found.dedup();
-    (found.into_iter())
-        .map(|(range, message)| Diagnostic::error(Code::E1104, range, message))
-        .collect()
+    let report = pass.report.take();
+    report
+        .map(|r| reports(&r.seen, &r.unwinding))
+        .unwrap_or_default()
+}
+
+/// The checks cleanup code has a copy of, by their places and classes: an `Assert`, and a call,
+/// which may break a `requires`. A `defer`'s body runs while a trap or a cancellation unwinds
+/// too, from wherever that began.
+fn unwinding(body: &Body) -> HashSet<(TextRange, TrapClass)> {
+    let mut all = HashSet::new();
+    for block in body.blocks.iter().filter(|b| b.cleanup) {
+        for s in &block.statements {
+            if let Statement::Assert { trap, range, .. } = s {
+                all.insert((*range, *trap));
+            }
+        }
+        if let Terminator::Call { range, .. } = &block.terminator {
+            all.insert((*range, TrapClass::Precondition));
+        }
+    }
+    all
+}
+
+/// The diagnostics of the checks `seen`: one for each check written that cannot pass
+/// whichever way control comes to it. Every copy of it a path comes to is refuted, one of
+/// them where it is reported, and cleanup code has none. Where the copies know different
+/// values, the message gives each.
+fn reports(seen: &[Seen], unwinding: &HashSet<(TextRange, TrapClass)>) -> Vec<Diagnostic> {
+    let mut checks: Vec<(TextRange, TrapClass, u32)> =
+        seen.iter().map(|s| (s.range, s.class, s.callee)).collect();
+    checks.sort_by_key(|(range, class, callee)| (range.start, range.end, *class as u8, *callee));
+    checks.dedup();
+    let mut out = Vec::new();
+    for check in checks {
+        let copies = || {
+            seen.iter()
+                .filter(|s| (s.range, s.class, s.callee) == check)
+        };
+        if unwinding.contains(&(check.0, check.1))
+            || copies().any(|s| s.refuted.is_none())
+            || !copies().any(|s| s.loud)
+        {
+            continue;
+        }
+        let mut ways: Vec<&(String, String)> = Vec::new();
+        for way in copies().filter_map(|s| s.refuted.as_ref()) {
+            if !ways.contains(&way) {
+                ways.push(way);
+            }
+        }
+        let with = |(what, known): &(String, String)| match known.is_empty() {
+            true => what.clone(),
+            false => format!("{what}: {known}"),
+        };
+        let message = match &ways[..] {
+            [one] => with(one),
+            [first, rest @ ..] if rest.iter().all(|w| w.0 == first.0) => {
+                let known: Vec<&str> = (ways.iter().map(|w| w.1.as_str()))
+                    .filter(|k| !k.is_empty())
+                    .collect();
+                format!(
+                    "{}, whichever way control comes to it: {}",
+                    first.0,
+                    known.join("; or ")
+                )
+            }
+            _ => ways
+                .iter()
+                .map(|w| with(w))
+                .collect::<Vec<_>>()
+                .join("; or "),
+        };
+        out.push(Diagnostic::error(Code::E1104, check.0, message));
+    }
+    out
 }
 
 /// What `owner`'s body, a function's, says of every call of it.
@@ -283,20 +376,35 @@ fn say((least, greatest): (i128, i128), floor: i128) -> Option<String> {
 }
 
 impl<'db> Pass<'_, 'db> {
-    /// The checks found so far were of facts that had not settled: they are found again.
+    /// The checks seen so far were of facts that had not settled: they are seen again.
     pub(super) fn forget_found(&mut self) {
         if let Some(report) = &mut self.report {
-            report.found.clear();
+            report.seen.clear();
         }
     }
 
-    /// A check in block `b` that cannot pass, to report.
-    fn find(&mut self, b: usize, range: TextRange, message: String) {
-        if let Some(report) = &mut self.report
-            && report.loud[b]
-        {
-            report.found.push((range, message));
+    /// A check in block `b` that a path comes to: one that cannot pass, with what the
+    /// message says and what is known, or one that may.
+    fn see(
+        &mut self,
+        b: usize,
+        (range, class, callee): (TextRange, TrapClass, u32),
+        refuted: Option<(String, String)>,
+    ) {
+        if let Some(report) = &mut self.report {
+            report.seen.push(Seen {
+                range,
+                class,
+                callee,
+                loud: report.loud[b],
+                refuted,
+            });
         }
+    }
+
+    /// What the message says of an `Assert` of `class` that cannot pass.
+    fn traps(class: TrapClass) -> String {
+        format!("this traps whenever it runs, {}", class.name())
     }
 
     /// Whether the facts give that `cond` is `value`, wherever control comes here.
@@ -375,8 +483,8 @@ impl<'db> Pass<'_, 'db> {
         false
     }
 
-    /// An `Assert` of `cond`, which the facts do not prove: reported if they refute it, and
-    /// nothing after it is reached then.
+    /// An `Assert` of `cond`, which the facts do not prove: one that cannot pass if they
+    /// refute it, and nothing after it is reached then.
     pub(super) fn cannot_pass(
         &mut self,
         b: usize,
@@ -385,15 +493,21 @@ impl<'db> Pass<'_, 'db> {
         expected: bool,
         (class, range, computed): (TrapClass, TextRange, &Statement),
     ) {
-        if self.report.is_none() || st.dead || !self.certainly(st, cond, !expected) {
+        if self.report.is_none() || st.dead {
+            return;
+        }
+        if !self.certainly(st, cond, !expected) {
+            if reported(class) {
+                self.see(b, (range, class, u32::MAX), None);
+            }
             return;
         }
         if reported(class) && self.consistent(st) {
             let known = self.values(st, cond, computed, class);
-            self.find(
+            self.see(
                 b,
-                range,
-                format!("this traps whenever it runs, {}: {known}", class.name()),
+                (range, class, u32::MAX),
+                Some((Self::traps(class), known)),
             );
         }
         st.dead = true;
@@ -401,14 +515,27 @@ impl<'db> Pass<'_, 'db> {
 
     /// An `Assert` the facts prove: if they refute it too, they contradict each other, and
     /// no path comes here.
-    pub(super) fn both(&mut self, st: &mut State, cond: &Cond, expected: bool) {
-        if self.report.is_some() && !st.dead && self.certainly(st, cond, !expected) {
+    pub(super) fn both(
+        &mut self,
+        b: usize,
+        st: &mut State,
+        cond: &Cond,
+        expected: bool,
+        (class, range): (TrapClass, TextRange),
+    ) {
+        if self.report.is_none() || st.dead {
+            return;
+        }
+        if self.certainly(st, cond, !expected) {
             st.dead = true;
+        } else if reported(class) {
+            self.see(b, (range, class, u32::MAX), None);
         }
     }
 
     /// An `Assert` that the `bool` `cond` gives is `expected`, with no condition known in its
-    /// block: reported if it is never that, as a call's result may be known not to be.
+    /// block: one that cannot pass if it is never that, as a call's result may be known not
+    /// to be.
     pub(super) fn never(
         &mut self,
         b: usize,
@@ -421,8 +548,14 @@ impl<'db> Pass<'_, 'db> {
         let Some(report) = &self.report else {
             return;
         };
+        if st.dead {
+            return;
+        }
         let (never_true, never_false) = Self::constant(st, here, cond);
         if !(if expected { never_true } else { never_false }) {
+            if reported(class) {
+                self.see(b, (range, class, u32::MAX), None);
+            }
             return;
         }
         let local = match cond {
@@ -431,14 +564,13 @@ impl<'db> Pass<'_, 'db> {
         };
         // Only what a call told of is reported: its callee's condition, refuted at the call.
         if let Some(known) = report.told.get(&local).cloned()
-            && !st.dead
             && reported(class)
             && self.consistent(st)
         {
-            self.find(
+            self.see(
                 b,
-                range,
-                format!("this traps whenever it runs, {}: {known}", class.name()),
+                (range, class, u32::MAX),
+                Some((Self::traps(class), known)),
             );
         }
         st.dead = true;
@@ -565,8 +697,14 @@ impl<'db> Pass<'_, 'db> {
                     format!("{part} of {what} ends before it starts")
                 } else {
                     match (say(range(b), 0), say(range(len), 0)) {
-                        (Some(to), Some(len)) => {
+                        (Some(to), Some(len)) if exact(b).is_some() => {
                             format!("{part} of {what} ends at {to}, and the length is {len}")
+                        }
+                        (Some(to), Some(len)) => {
+                            format!(
+                                "{part} of {what} ends past the length: its end is {to}, and \
+                                 the length is {len}"
+                            )
                         }
                         _ => format!("{part} of {what} ends past the length"),
                     }
@@ -674,7 +812,7 @@ impl<'db> Pass<'_, 'db> {
         here: &InBlock,
         clause: &Clause,
         args: &[Operand],
-    ) -> Option<(Cond, String)> {
+    ) -> Option<(Cond, Vec<String>)> {
         let a = self.side_here(st, here, &clause.a, args)?;
         let b = self.side_here(st, here, &clause.b, args)?;
         let mut known = Vec::new();
@@ -687,7 +825,7 @@ impl<'db> Pass<'_, 'db> {
                 known.push(format!("`{}` is {value}", side.shown));
             }
         }
-        Some((Cond::Compare(clause.op, a, b), known.join(" and ")))
+        Some((Cond::Compare(clause.op, a, b), known))
     }
 
     /// A call of `callee` with `args`, at `range` in block `b`, before anything it writes is
@@ -715,6 +853,7 @@ impl<'db> Pass<'_, 'db> {
         if summary.args != args.len() {
             return None;
         }
+        let mut may_pass = !summary.requires.is_empty();
         for clause in &summary.requires {
             let Some((cond, known)) = self.clause_here(st, here, clause, args) else {
                 continue;
@@ -723,23 +862,28 @@ impl<'db> Pass<'_, 'db> {
                 && !self.certainly(st, &cond, true)
                 && self.consistent(st)
             {
+                // The values are of the callee's names, not of any the caller has.
                 let name = &self.items.fns[f as usize].name;
-                let clause = clause.written();
-                let known = if known.is_empty() {
-                    String::new()
-                } else {
-                    format!(": {known}")
+                let known = match &known[..] {
+                    [] => String::new(),
+                    [one] => format!("`{name}`'s {one}"),
+                    [one, other, ..] => format!("`{name}`'s {one} and its {other}"),
                 };
-                self.find(
-                    b,
-                    range,
-                    format!(
-                        "this call breaks `requires {clause}` of `{name}` whenever it runs{known}"
-                    ),
+                let what = format!(
+                    "this call breaks `requires {}` of `{name}` whenever it runs",
+                    clause.written()
                 );
+                self.see(b, (range, TrapClass::Precondition, f), Some((what, known)));
                 st.dead = true;
-                return None;
+                may_pass = false;
+                break;
             }
+        }
+        if may_pass {
+            self.see(b, (range, TrapClass::Precondition, f), None);
+        }
+        if st.dead {
+            return None;
         }
         let clause = summary.result.as_ref()?;
         if !dest.projection.is_empty() || self.taken[dest.local.index()] {
@@ -755,7 +899,11 @@ impl<'db> Pass<'_, 'db> {
         let known = if known.is_empty() {
             format!("`{}` does not hold", clause.written())
         } else {
-            format!("`{}` does not hold: {known}", clause.written())
+            format!(
+                "`{}` does not hold: {}",
+                clause.written(),
+                known.join(" and ")
+            )
         };
         (self.report.as_mut()?).told.insert(dest.local, known);
         Some(false)
@@ -806,7 +954,7 @@ impl<'db> Pass<'_, 'db> {
     }
 
     /// One side of a comparison in the body being read, if it is of a parameter as given.
-    fn side(&self, lin: Lin) -> Option<Side> {
+    fn side(&self, st: Option<&State>, lin: Lin) -> Option<Side> {
         if lin.term == ZERO {
             return Some(Side {
                 of: None,
@@ -824,8 +972,37 @@ impl<'db> Pass<'_, 'db> {
         {
             return None;
         }
-        // How it is named: the parameter and the fields from it, or the fields of `self`.
-        let mut shown = (self.body.locals[param].name.clone()).filter(|n| !n.starts_with('{'));
+        // How it is named: the parameter and the fields from it, or the fields of `self`. A
+        // parameter that is a pattern has no name: the value has the name the pattern binds
+        // it to, if a local of that name holds it, and is the argument by its number if not.
+        let named =
+            (self.body.locals[param].name.clone()).filter(|n| !n.starts_with('{') && n != "_");
+        let bound = || {
+            let (same, locals) = (&st?.same, &self.body.locals);
+            same.iter().find_map(|(t, of)| {
+                let place = &self.terms.data[t.0 as usize].place;
+                let is =
+                    *of == Lin {
+                        term: lin.term,
+                        add: 0,
+                    } && place.projection.is_empty();
+                (locals[place.local.index()].name.clone())
+                    .filter(|n| is && !n.starts_with('{') && n != "_")
+            })
+        };
+        if named.is_none()
+            && let Some(name) = bound()
+        {
+            return Some(Side {
+                of: Some((d.kind, (param - 1) as u32, d.place.projection.clone())),
+                add: lin.add,
+                shown: match d.kind {
+                    Kind::Int => name,
+                    _ => format!("{name}.len()"),
+                },
+            });
+        }
+        let mut shown = named.or_else(|| Some(format!("(argument {param})")));
         for (k, proj) in d.place.projection.iter().enumerate() {
             let Projection::Field(n) = proj else {
                 continue;
@@ -856,25 +1033,38 @@ impl<'db> Pass<'_, 'db> {
     }
 
     /// A clause of the body being read, if both its sides are of the parameters as given.
-    fn clause(&self, cond: &Cond, range: TextRange) -> Option<Clause> {
+    fn clause(&self, st: Option<&State>, cond: &Cond, range: TextRange) -> Option<Clause> {
         let Cond::Compare(op, a, b) = cond else {
             return None;
         };
         Some(Clause {
             op: *op,
-            a: self.side(*a)?,
-            b: self.side(*b)?,
+            a: self.side(st, *a)?,
+            b: self.side(st, *b)?,
             range,
             text: None,
         })
     }
 
-    /// An `Assert` of `cond` in the body being read: a `requires`, if it is of that class.
-    pub(super) fn read(&mut self, cond: &Cond, class: TrapClass, range: TextRange) {
+    /// An `Assert` of `class` in the body being read, before its condition is looked at. One
+    /// that is no `requires` may trap first: what a clause computes (`requires n + 1 > 0`
+    /// overflows for the greatest `n`), so that clause and those after it are not read, or
+    /// a call would be said to break one of them where it traps otherwise.
+    pub(super) fn asserted(&mut self, class: TrapClass) {
+        if class != TrapClass::Precondition
+            && let Some(reading) = &mut self.reading
+        {
+            reading.params = true;
+        }
+    }
+
+    /// An `Assert` of `cond` in the body being read, where the facts are `st`: a `requires`,
+    /// if it is of that class.
+    pub(super) fn read(&mut self, st: &State, cond: &Cond, class: TrapClass, range: TextRange) {
         if self.reading.is_none() || class != TrapClass::Precondition {
             return;
         }
-        if let Some(clause) = self.clause(cond, range)
+        if let Some(clause) = self.clause(Some(st), cond, range)
             && let Some(reading) = &mut self.reading
         {
             reading.summary.requires.push(clause);
@@ -887,7 +1077,7 @@ impl<'db> Pass<'_, 'db> {
             return;
         }
         let result = (here.conds.get(&Local::RETURN))
-            .and_then(|(cond, _)| self.clause(cond, TextRange::default()));
+            .and_then(|(cond, _)| self.clause(None, cond, TextRange::default()));
         if let Some(reading) = &mut self.reading {
             reading.summary.result = result;
         }

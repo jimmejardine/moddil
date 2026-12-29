@@ -17,6 +17,21 @@ impl Span {
     fn shrink(&mut self, by: int) {  //~ trap
         self.hi = self.lo - by;
     }
+
+    // Its invariant is checked at each `return`: one way breaks it, the other does not.
+    fn flip(&mut self, inside_out: bool) {
+        if inside_out {
+            self.hi = self.lo - 1;
+            return;
+        }
+        self.hi = self.lo + 1;
+    }
+}
+
+struct Stopped;
+
+fn risky(stop: bool) with fail(Stopped) {
+    if stop { fail(Stopped) }
 }
 
 fn withdraw(account: &mut Account, amount: int)
@@ -145,6 +160,81 @@ fn bumped() -> int {
     let mut i = 0 - 1;
     bump(&mut i);
     a[i]
+}
+
+// A check written once that runs on several ways: a `defer`'s body at each way out of its
+// scope, an `ensures` at each `return`. One way that passes is enough for no error.
+fn deferred(early: bool) -> int {
+    let a = [1, 2, 3];
+    let mut i = 1;
+    let mut sum = 0;
+    {
+        defer {
+            sum += a[i];
+        }
+        if early {
+            i = 5;
+            return 0;
+        }
+    }
+    sum
+}
+
+fn deferred_on_error(stop: bool) -> int with fail(Stopped) {
+    let a = [1, 2, 3];
+    let mut i = 1;
+    let mut sum = 0;
+    {
+        defer {
+            sum += a[i];
+        }
+        i = 5;
+        risky(stop)?;
+        i = 2;
+    }
+    sum
+}
+
+fn deferred_in_a_loop() -> int {
+    let a = [1, 2, 3];
+    let mut i = 0;
+    let mut sum = 0;
+    let mut k = 0;
+    while k < 3 {
+        defer {
+            sum += a[i];
+        }
+        k += 1;
+        if k == 3 {
+            i = 2;
+            break;
+        }
+        if k == 2 {
+            i = 6;
+            continue;
+        }
+        i = 7;
+    }
+    sum
+}
+
+fn ensured(xs: &[int], past: bool) -> int
+    ensures xs[result] >= 0
+{
+    if past {
+        return xs.len();
+    }
+    0
+}
+
+test "one way of several passes" {
+    let a = [1, 2, 3];
+    let mut s = Span { lo: 1, hi: 3 };
+    s.flip(false);
+    let stopped = try { deferred_on_error(false)? } catch {
+        Stopped => 0 - 1,
+    };
+    deferred(false) + ensured(&a[..], false) + stopped + s.hi  // => 7
 }
 
 test "values that pass" {
